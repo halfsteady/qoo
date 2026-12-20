@@ -15,7 +15,7 @@ the cursor focused on them.*
 Everything builds and runs in a container; the machine needs only Docker.
 
     ./dev image        # once: build the container image
-    ./dev test         # 16 end-to-end tests, headless
+    ./dev test         # 25 end-to-end tests, headless
 
 ### 1. From another computer (browser or VNC)
 
@@ -44,6 +44,11 @@ and click and type with your own cursor while it works.
 macOS's built-in Screen Sharing refuses password-less VNC servers; use the
 browser link, or TigerVNC.
 
+`./dev demo 2` runs it with two screens side by side, each on its own
+address (the second on ports 6081 and 5901). Open one in each of two browser
+windows and you have two monitors: each has its own desktops, and a viewer's
+cursor lives on the screen it is looking at.
+
 ### 2. On this machine's own screen, with real mice and keyboards
 
     ./dev bundle       # once: collect qoo and its libraries into ./dist
@@ -53,12 +58,28 @@ Needs no root and no installed packages. It borrows the display and input
 devices from your console login, so you must be logged in on the machine's
 own text console, and that console must be the one on screen.
 
-The compositor and the terminal run natively. The launcher also lists
-whatever desktop apps the machine has installed, plus the dev container's
+The compositor and the terminal run natively, finding the bundled libraries
+by themselves; nothing leaks into the environment, so apps installed on the
+machine run exactly as they would anywhere else. The launcher lists those
+apps (anything with a `.desktop` file), plus the dev container's
 file manager, text editor, image viewer and calculator. Those run from the
 container (`qoo-app thunar`) with your home directory mounted, so they show
-your real files and keep their settings in your real `~/.config`.
+your real files and keep their settings in your real `~/.config`. Their
+notifications reach the desktop too, though without a cursor's colour: the
+container hides which program sent them.
 `./dev hw --headless` runs the same bundle with no screen, for checking it.
+
+Only one monitor, and you want a second screen, or someone else wants to
+work beside you on a desktop of their own? From a terminal inside qoo:
+
+    qoo-share                 # adds a virtual screen and prints its address
+    qoo-share --tailnet       # ...reachable from your other machines too
+    qoo-share stop
+
+The virtual screen sits to the right of the real one. Open the address in a
+browser on another computer: that viewer gets its own cursor, which stays on
+that screen, with that screen's own desktops. (No password; without
+`--tailnet` only this machine can connect, e.g. through an SSH tunnel.)
 
 Plug in two mice and two keyboards:
 
@@ -83,8 +104,32 @@ cursor 2 (see below).
 
 ## The desktop
 
-- **Panel** along the top. *Apps* opens the launcher of the cursor that
-  clicked it. Each window has a button, underlined in the colours of the
+- **Desktops.** Every screen has its own row of desktops (four, unless you
+  say otherwise) and shows one of them; the numbers beside *Apps* switch,
+  and a dot marks the ones with windows on them. A window lives on one
+  desktop of one screen. Putting a desktop away takes its windows out of
+  reach, and when it comes back **every cursor is in the window it was in**,
+  whoever did the switching. Because desktops belong to screens, two people
+  at two screens flip through their own without moving anything on the
+  other's. `Mod+Ctrl+Left/Right` goes to the desktop before or after,
+  `Mod+Ctrl+1`…`9` straight to one; add `Shift` to bring the window you are
+  in. Focusing a window that is put away (from a script, or because an app
+  asked) brings its desktop up.
+- **Several screens.** Each has its own panel, its own desktops and its own
+  wallpaper. A window opens on the screen its cursor is on, maximizes to
+  that screen, and stays with it when screens are rearranged. Drag a window
+  across, or press `Mod+Shift+Left/Right`, to move it to the next screen. If
+  a screen is unplugged or switched off, its windows move to one that is
+  left. Screens need not be real: `qooctl output-add 1920x1080` makes a
+  **virtual screen** that exists only to be viewed from elsewhere.
+![Two screens side by side, each showing a different one of its own desktops](docs/screens.png)
+
+*Two screens. The left one shows its desktop 1, the right one its desktop 3;
+each panel lists only what is on the desktop its screen is showing.*
+
+- **Panel** along the top of each screen. *Apps* opens the launcher of the
+  cursor that clicked it. Each window on the desktop that is showing has a
+  button, underlined in the colours of the
   cursors working in it: click to focus it and bring it forward (for you
   only), click it again to minimize it, middle-click to close. On the right, one pill per
   cursor shows its colour, name and whether it has a mouse and a keyboard.
@@ -96,7 +141,69 @@ cursor 2 (see below).
 - **Windows** have minimize, maximize and close buttons. Drag a title bar to
   the left or right screen edge to fill that half, to the top to maximize;
   drag it away again to restore. Double-click a title bar to maximize.
-- **Wallpaper**: a generated gradient, or `QOO_WALLPAPER=picture.png`.
+- **Wallpaper**: a generated gradient, or `wallpaper = picture.png`.
+- **Notifications** appear top right, on the screen of the cursor they belong
+  to and marked with its colour. qoo is the desktop's notification service,
+  so `notify-send` and anything using libnotify just works; a notification
+  from a program belongs to the cursor that started it. Click one to put it
+  away (and to tell the app, if it asked to hear about clicks). From a
+  script: `qooctl notify 2 'Build finished' 'All tests passed'`.
+- **Lock screen**: `Mod+L`, *Lock screen* in the launcher, `qooctl lock`, or
+  automatically after `lock_after` minutes without input. It covers every
+  screen and stops every cursor: no app hears a key or a click from anyone
+  until the password is typed, on any keyboard. The password is your login
+  password, checked through PAM. (In the demo container there is no login
+  password, so it is `qoo`; set `QOO_LOCK_PASSWORD` to choose another.)
+- **Displays**: resolution, scale (HiDPI, fractional too), rotation,
+  position, on/off. `qooctl outputs` lists them and `qooctl output HDMI-A-1
+  mode 2560x1440 scale 1.5` changes one; display-settings programs that speak
+  the wlr-output-management protocol work as well (`wlr-randr`, and the
+  graphical *wdisplays*, which is in the launcher). The panel, title
+  bars, launcher and cursors are redrawn sharp at the new scale. To make a
+  setting stick, put it in the config file.
+
+![Notifications in two cursors' colours, a display-settings window, and a third-party bar](docs/pieces.png)
+
+*Each notification carries the colour of the cursor whose program sent it.
+The orange cursor has opened wdisplays; the bar along the bottom is waybar,
+listing qoo's windows.*
+
+### Using other people's desktop pieces
+
+qoo speaks the layer-shell protocol, so the bars, wallpaper tools and
+launchers written for sway and friends run here: `waybar`, `swaybg`,
+`fuzzel`, and so on. A bar that reserves an edge keeps windows out
+of it. Taskbars see qoo's windows and can focus, minimize and close them.
+
+They follow the same rule as everything else. A launcher that asks for the
+keyboard gets the keyboard of **the cursor that started it** (or clicked it),
+not everyone's; a click on a taskbar entry focuses that window for the cursor
+that clicked. To use a third-party bar instead of the built-in panel:
+
+    panel = off
+    autostart = waybar
+
+### Settings
+
+`~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
+
+    # comment
+    mod = super                  # or alt
+    terminal = foot
+    wallpaper = ~/Pictures/wall.png
+    panel = on                   # or off
+    pointers = separate          # or shared: every mouse drives cursor 1
+    desktops = 4                 # on each screen, 1 to 9
+    virtual_screens = 1920x1080  # screens with no monitor (a list of sizes)
+    lock_after = 10              # minutes without input; 0 = never
+    keyboard_layout = us,de
+    keyboard_options = grp:alt_shift_toggle
+    output HDMI-A-1 mode 1920x1080@60 scale 1.5 pos 0 0
+    output * scale 2             # every screen
+    autostart = waybar           # one line per program
+
+`qoo -h` lists the environment variable behind each setting; the environment
+wins over the file, so `QOO_MOD=alt qoo` does what it says.
 
 ## Keys and mouse
 
@@ -108,7 +215,11 @@ A shortcut acts for the cursor whose keyboard pressed it.
 | `Mod+Space` or `Mod+D`, or right-click the desktop | my launcher |
 | `Mod+Enter`, or double-click the desktop | open a terminal |
 | `Mod+Q` | close my focused window |
-| `Mod+Tab` | move my focus to another window |
+| `Mod+Tab` | move my focus to another window on this screen |
+| `Mod+Ctrl+Left`, `Mod+Ctrl+Right` | the desktop before / after, on the screen my cursor is on |
+| `Mod+Ctrl+1` … `9` | go to that desktop |
+| the same with `Shift` | …and bring the window I am in |
+| `Mod+Shift+Left` / `Right` / `Up` / `Down` | send my window to the next screen that way |
 | `Mod+Up` or `Mod+F` | maximize / restore |
 | `Mod+Left`, `Mod+Right` | fill the left / right half; again to restore |
 | `Mod+Down` | restore; if already floating, minimize (`Mod+M` always minimizes) |
@@ -117,12 +228,9 @@ A shortcut acts for the cursor whose keyboard pressed it.
 | `Mod+1` … `Mod+9` | send **this keyboard** to cursor N (created if needed) |
 | `Mod+Shift+1` … `9` | send **the mouse I last used** to cursor N |
 | `Print` or `Mod+Shift+S` | screenshot into `~/Pictures` |
+| `Mod+L` | lock the screen |
 | `Mod+Shift+E` | quit qoo |
-| `Ctrl+Alt+F1` … | switch virtual terminal (real hardware) |
-
-Environment: `QOO_TERMINAL` (default `foot`), `QOO_WALLPAPER=file.png`,
-`QOO_PANEL=off`, `QOO_SCREENSHOT=command`, `QOO_POINTERS=shared` (all mice
-drive cursor 1, like an ordinary desktop), `QOO_HEADLESS_SIZE=1920x1080`.
+| `Ctrl+Alt+F1` … | switch virtual terminal (real hardware; not while locked) |
 
 ## How it works
 
@@ -150,9 +258,14 @@ that, in the compositor:
   you paste in next, and never replaces what someone else copied.
 - **Menus and popups** opened by one cursor don't swallow anyone else's input.
 - **The shell follows the same rule.** The panel is shared but acts for
-  whoever clicks it; a launcher belongs to one cursor. Neither is a Wayland
-  client: they are drawn by the compositor, which is what lets them know
-  which cursor they are dealing with.
+  whoever clicks it; a launcher belongs to one cursor; a notification belongs
+  to the cursor whose program sent it. None of these is a Wayland client:
+  they are drawn by the compositor, which is what lets them know which
+  cursor they are dealing with. Third-party shell programs *are* clients, so
+  they get what every app gets: a private seat, driven by one cursor at a
+  time.
+- **Locking is the one thing that is not per cursor.** A lock that left
+  another cursor free to work would not be a lock.
 
 One consequence worth knowing: an app that puts all its windows in one process
 (one browser, `foot --server`, anything under Xwayland) is one app, so two
@@ -183,22 +296,43 @@ art: <https://blinry.org/multi-seat-wayland/>.
 
 ## What is not there yet
 
-- **Notifications, a screen lock, and settings** (display resolution and
-  scaling, keyboard layout beyond `XKB_DEFAULT_*`, a config file).
-- **The layer-shell protocol**, which third-party bars, notification daemons
-  and wallpaper tools use. qoo's own panel and launcher are built in instead.
 - **Dragging between apps**, and middle-click paste between apps. Both work
   inside one app; across apps they need the same bridge the clipboard has.
 - **Xwayland** (X11-only apps), touch, tablets, input methods.
+- **Third-party screen lockers** (swaylock and others use a separate
+  protocol); the built-in lock is the only one. Notifications have no
+  history, and of an app's action buttons only the default action (a click)
+  is offered.
+- **Settings are read at startup only**, and there is no graphical settings
+  app beyond *wdisplays* for screens. No per-device input settings yet
+  (tap-to-click, natural scrolling, pointer speed), no screen mirroring.
+- **Desktops**: no overview of all of them at once, no dragging a window
+  onto a number in the panel, and third-party bars cannot show or switch
+  them (they can list the windows on the desktop that is showing). A window
+  that left an unplugged screen does not go back by itself when the screen
+  returns. No full-screen windows yet.
+- **A desktop needs a screen.** Two people at one monitor see the same
+  desktop; for a desktop of their own, the second person needs a second
+  screen, real or virtual.
 - **Icons**: PNG only, so apps that ship only an SVG icon get a lettered tile.
 - **GPU rendering on this machine**: `./dev hw` renders in software because
   the host has no graphics drivers installed. Fine for a demo at 1080p.
 - **Real mice and keyboards are untested by the suite.** The tests drive
   cursors through the control socket and through VNC viewers, which share
   nearly all of the code path; `./dev hw` was verified to start, draw and exit
-  cleanly on a real screen, but no physical mouse was attached.
+  cleanly on a real screen, but no physical mouse was attached. Likewise two
+  real monitors: several screens are tested with virtual ones only.
 - Windows from apps that draw their own title bar (GTK) get a focus-coloured
   border only; qoo draws the title bar and its buttons for apps that allow it.
+- With screens of different scales, the shell is drawn for the densest one
+  and scaled down on the others.
+
+Two things to know about the lock screen. It is as strong as the session
+around it: under `./dev hw` the text console qoo was started from is still
+logged in behind it, so treat it as a privacy curtain rather than a vault
+until qoo is started by a login manager. And if the password cannot be
+checked (an account with no password, say), the way out is `qooctl quit`
+from an SSH session.
 
 ## Layout
 
@@ -209,6 +343,13 @@ art: <https://blinry.org/multi-seat-wayland/>.
     src/clipboard.c  per-cursor clipboards
     src/panel.c      the panel
     src/launcher.c   per-cursor launchers
+    src/notify.c     notifications (the org.freedesktop.Notifications service)
+    src/lock.c       the lock screen
+    src/output.c     screens: modes, scale, position; virtual screens
+    src/desktop.c    desktops, and which screen a window belongs to
+    src/layer.c      layer-shell clients: third-party bars, wallpapers, launchers
+    src/foreign.c    window list for taskbars, focus requests, idle inhibition
+    src/config.c     the config file
     src/apps.c       installed apps (.desktop files), search, icons
     src/wallpaper.c  desktop background
     src/ipc.c        control socket

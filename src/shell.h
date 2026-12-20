@@ -15,6 +15,8 @@ void qoo_text_size(const char *font, const char *text, int max_width,
 	int *width, int *height);
 void qoo_draw_letter_tile(cairo_t *cr, const char *name, double x, double y,
 	double size);
+int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
+	double y, int width, int max_lines, const float *rgba);
 int qoo_text_draw(cairo_t *cr, const char *font, const char *text, double x,
 	double y, int max_width, const float rgba[4]);
 
@@ -22,6 +24,7 @@ int qoo_text_draw(cairo_t *cr, const char *font, const char *text, double x,
 enum qoo_app_builtin {
 	QOO_APP_NORMAL,
 	QOO_APP_QUIT,
+	QOO_APP_LOCK,
 };
 
 struct qoo_app {

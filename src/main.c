@@ -28,13 +28,20 @@ static void usage(const char *argv0) {
 		"  -s CMD   run CMD once the compositor is up (as cursor 1)\n"
 		"  -d       verbose logging\n"
 		"\n"
-		"Environment:\n"
+		"Settings live in ~/.config/qoo/config (see README); each of these\n"
+		"environment variables overrides its setting there:\n"
 		"  QOO_MOD=super|alt         modifier for compositor bindings (default super)\n"
 		"  QOO_TERMINAL=CMD          terminal for Mod+Return (default foot)\n"
 		"  QOO_SCREENSHOT=CMD        run by Print and Mod+Shift+S (default: grim into ~/Pictures)\n"
 		"  QOO_WALLPAPER=FILE.png    desktop background (default: a generated gradient)\n"
 		"  QOO_PANEL=off             no panel\n"
 		"  QOO_POINTERS=shared       every mouse drives cursor 1 (default: one cursor per mouse)\n"
+		"  QOO_DESKTOPS=N            desktops on each screen, 1 to 9 (default 4)\n"
+		"  QOO_VIRTUAL_SCREENS=LIST  screens with no monitor, e.g. \"1920x1080 1280x720\"\n"
+		"  QOO_LOCK_AFTER=MINUTES    lock the screen after this long without input\n"
+		"  QOO_LOCK_PASSWORD=TEXT    unlock with this instead of the login password (demos)\n"
+		"  QOO_CONFIG=FILE           read this config file instead\n"
+		"  QOO_STARTUP=CMD           same as -s\n"
 		"  QOO_HEADLESS_SIZE=WxH     size of the headless output (default 1920x1080)\n",
 		argv0);
 }
@@ -60,6 +67,7 @@ int main(int argc, char *argv[]) {
 
 	struct qoo_server server = {0};
 	server.ipc_fd = -1;
+	qoo_config_load(&server); // fills in environment variables not already set
 	const char *mod = getenv("QOO_MOD");
 	server.mod = mod && !strcmp(mod, "alt") ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
 	const char *terminal = getenv("QOO_TERMINAL");
@@ -78,6 +86,7 @@ int main(int argc, char *argv[]) {
 		wlr_log(WLR_ERROR, "failed to create backend");
 		return 1;
 	}
+	qoo_desktop_init(&server);
 	server.renderer = wlr_renderer_autocreate(server.backend);
 	if (!server.renderer) {
 		wlr_log(WLR_ERROR, "failed to create renderer");
@@ -89,6 +98,8 @@ int main(int argc, char *argv[]) {
 		wlr_log(WLR_ERROR, "failed to create allocator");
 		return 1;
 	}
+
+	qoo_output_setup_virtual(&server);
 
 	/* Must be in place before any client can connect. */
 	qoo_input_init(&server);
@@ -110,6 +121,9 @@ int main(int argc, char *argv[]) {
 	wlr_ext_output_image_capture_source_manager_v1_create(server.display, 1);
 
 	qoo_toplevel_init(&server);
+	qoo_layer_init(&server);
+	qoo_foreign_init(&server);
+	qoo_lock_init(&server);
 	server.xcursor_mgr = wlr_xcursor_manager_create(NULL, 24);
 
 	const char *socket = wl_display_add_socket_auto(server.display);
@@ -123,6 +137,21 @@ int main(int argc, char *argv[]) {
 		wlr_backend_destroy(server.backend);
 		wl_display_destroy(server.display);
 		return 1;
+	}
+
+	/* Screens that exist only to be looked at from elsewhere. */
+	const char *virtual_screens = getenv("QOO_VIRTUAL_SCREENS");
+	for (const char *p = virtual_screens; p && *p;) {
+		int width = 0, height = 0, used = 0;
+		if (sscanf(p, " %dx%d%n", &width, &height, &used) < 2) {
+			wlr_log(WLR_ERROR, "virtual_screens: expected WIDTHxHEIGHT, got \"%s\"", p);
+			break;
+		}
+		const char *error = qoo_output_add_virtual(&server, width, height, NULL);
+		if (error) {
+			wlr_log(WLR_ERROR, "virtual_screens: %s", error);
+		}
+		p += used;
 	}
 
 	/* Cursor 1 always exists. */
@@ -139,9 +168,19 @@ int main(int argc, char *argv[]) {
 	wl_event_loop_add_signal(server.loop, SIGINT, handle_signal, &server);
 	wl_event_loop_add_signal(server.loop, SIGTERM, handle_signal, &server);
 
-	if (startup_cmd) {
+	qoo_notify_init(&server);
+
+	struct qoo_autostart *entry;
+	wl_list_for_each(entry, &server.autostart, link) {
+		qoo_spawn(&server, first, entry->command);
+	}
+	if (!startup_cmd) {
+		startup_cmd = getenv("QOO_STARTUP");
+	}
+	if (startup_cmd && *startup_cmd) {
 		qoo_spawn(&server, first, startup_cmd);
 	}
+	unsetenv("QOO_STARTUP"); // (not for the programs qoo starts)
 
 	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
 		server.ipc_path ? server.ipc_path : "(none)");

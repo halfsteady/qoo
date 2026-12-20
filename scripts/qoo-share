@@ -1,0 +1,103 @@
+#!/bin/sh
+# Let a screen of this qoo session be seen and used from another machine,
+# in a web browser or a VNC viewer. Whoever connects gets a cursor of their
+# own, and it stays on that screen.
+#
+#   qoo-share                    share a new virtual screen (1920x1080)
+#   qoo-share --new 1280x720     the same, with a size
+#   qoo-share HDMI-A-1           share an existing screen (see: qooctl outputs)
+#   qoo-share --tailnet ...      also listen on this machine's Tailscale address
+#   qoo-share --port 5905 ...    VNC port (the browser port is 180 higher)
+#   qoo-share stop               stop sharing everything
+#
+# A virtual screen is how one person works on this machine's monitor while
+# another works beside them on a desktop of their own.
+#
+# There is no password. By default only this machine itself can connect
+# (reach it through an SSH tunnel); --tailnet opens it to your tailnet.
+set -e
+[ -n "$WAYLAND_DISPLAY" ] || { echo "qoo-share: run this inside a qoo session" >&2; exit 1; }
+RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+IMAGE=${QOO_APP_IMAGE:-qoo-dev}
+PREFIX=qoo-share-$WAYLAND_DISPLAY
+
+if [ "${1:-}" = stop ]; then
+	docker ps -aq --filter "name=^$PREFIX-" | while read -r id; do
+		docker rm -f "$id" >/dev/null 2>&1 || true
+	done
+	echo "no screens are shared now"
+	exit 0
+fi
+
+SCREEN= SIZE=1920x1080 PORT= TAILNET=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--new) SIZE=${2:?--new wants WIDTHxHEIGHT}; shift ;;
+	--port) PORT=${2:?--port wants a number}; shift ;;
+	--tailnet) TAILNET=1 ;;
+	-h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-*) echo "qoo-share: unknown option $1" >&2; exit 1 ;;
+	*) SCREEN=$1 ;;
+	esac
+	shift
+done
+
+if [ -z "$PORT" ]; then
+	# The first VNC port from 5900 that is free, along with its browser port.
+	PORT=$(python3 -c '
+import socket
+def free(port):
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+print(next(p for p in range(5900, 5990) if free(p) and free(p + 180)))')
+fi
+WEB=$((PORT + 180))
+
+ADDED=
+if [ -z "$SCREEN" ]; then
+	SCREEN=$(qooctl output-add "$SIZE" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p')
+	[ -n "$SCREEN" ] || { echo "qoo-share: could not add a virtual screen" >&2; exit 1; }
+	ADDED=$SCREEN
+	echo "added virtual screen $SCREEN ($SIZE)"
+fi
+fail() {
+	echo "qoo-share: $1" >&2
+	[ -n "$ADDED" ] && qooctl output-remove "$ADDED" >/dev/null 2>&1
+	exit 1
+}
+
+PORTS="-p 127.0.0.1:$PORT:5900 -p 127.0.0.1:$WEB:6080"
+HOST=localhost
+if [ -n "$TAILNET" ]; then
+	TS=$(tailscale ip -4 2>/dev/null | head -1 || true)
+	[ -n "$TS" ] || fail "--tailnet, but Tailscale has no address here"
+	PORTS="$PORTS -p $TS:$PORT:5900 -p $TS:$WEB:6080"
+	HOST=$TS
+fi
+
+NAME=$PREFIX-$PORT
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+# shellcheck disable=SC2086
+docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" $PORTS \
+	-v "$RUNTIME/$WAYLAND_DISPLAY:/qoo/wayland" \
+	-e WAYLAND_DISPLAY=/qoo/wayland -e XDG_RUNTIME_DIR=/tmp -e HOME=/tmp \
+	-e SCREEN="$SCREEN" \
+	"$IMAGE" sh -c 'websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/dev/null 2>&1 &
+		exec wayvnc -o "$SCREEN" -t 0.0.0.0 5900' >/dev/null ||
+	fail "could not start the viewer's container"
+sleep 1
+if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" != true ]; then
+	fail "the viewer for $SCREEN did not start (is that a screen? see qooctl outputs)"
+fi
+cat <<MSG
+$SCREEN is shared.
+
+  Browser:     http://$HOST:$WEB/vnc.html?autoconnect=1&resize=scale
+  VNC viewer:  $HOST:$PORT   (no password)
+
+  qoo-share stop    stop sharing
+MSG

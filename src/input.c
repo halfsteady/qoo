@@ -132,6 +132,11 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 			wlr_cursor_detach_input_device(old->wlr_cursor, device->wlr_device);
 		}
 		wlr_cursor_attach_input_device(cursor->wlr_cursor, device->wlr_device);
+		if (device->output) {
+			/* A remote viewer sees one screen; its pointer stays on it. */
+			wlr_cursor_map_input_to_output(cursor->wlr_cursor, device->wlr_device,
+				device->output);
+		}
 	}
 	device->cursor = cursor;
 	wlr_log(WLR_INFO, "device %u (%s) -> cursor %u", device->id,
@@ -148,9 +153,10 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 		old->last_keyboard = NULL;
 		/* The app the old cursor was typing in must not keep believing this
 		 * keyboard's keys are held. */
-		if (old->focus && old->focus->cseat->keyboard_owner == old) {
-			wlr_seat_keyboard_notify_clear_focus(old->focus->cseat->seat);
-			qoo_cseat_sync_keyboard(old->focus->cseat, -1);
+		struct qoo_cseat *typing = qoo_cursor_typing_target(old, NULL);
+		if (typing && typing->keyboard_owner == old) {
+			wlr_seat_keyboard_notify_clear_focus(typing->seat);
+			qoo_cseat_sync_keyboard(typing, -1);
 		}
 	}
 	if (!old->persistent && !qoo_cursor_has_devices(old)) {
@@ -193,9 +199,12 @@ pid_t qoo_spawn(struct qoo_server *server, struct qoo_cursor *cursor,
 static void cycle_focus(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
 	struct qoo_toplevel *toplevel, *fallback = NULL;
-	/* Walk from the bottom of the stack; prefer windows nobody is using. */
+	struct qoo_output *output = qoo_cursor_output(cursor);
+	/* Windows on the screen this cursor is at. Walk from the bottom of the
+	 * stack; prefer windows nobody is using. */
 	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
-		if (!qoo_toplevel_visible(toplevel) || toplevel == cursor->focus) {
+		if (!qoo_toplevel_visible(toplevel) || toplevel == cursor->focus ||
+				toplevel->output != output) {
 			continue;
 		}
 		if (qoo_toplevel_focus_count(toplevel) == 0) {
@@ -243,7 +252,10 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		qoo_spawn(server, cursor, server->screenshot_cmd);
 		return true;
 	}
-	if (relevant != server->mod) {
+	/* Mod+Ctrl is for desktops. */
+	bool desktop_keys = server->mod != WLR_MODIFIER_CTRL &&
+		relevant == (server->mod | WLR_MODIFIER_CTRL);
+	if (relevant != server->mod && !desktop_keys) {
 		return false;
 	}
 	bool shift = mods & WLR_MODIFIER_SHIFT;
@@ -255,6 +267,25 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		return false;
 	}
 	xkb_keysym_t sym = syms[0];
+
+	if (desktop_keys) {
+		/* Left/Right: the desktop before or after; a digit: that one. With
+		 * Shift, the window this cursor is in comes along. All on the screen
+		 * the cursor is at, and no other. */
+		struct qoo_output *output = qoo_cursor_output(cursor);
+		int target;
+		if (sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
+			target = (output ? output->desktop : 0) + (sym == XKB_KEY_Right ? 1 : -1);
+		} else if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+			target = sym - XKB_KEY_1;
+		} else {
+			return false;
+		}
+		if (output) {
+			qoo_desktop_go(output, target, cursor, shift);
+		}
+		return true;
+	}
 
 	if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
 		if (device->synthetic) {
@@ -281,6 +312,18 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			qoo_spawn(server, cursor, server->screenshot_cmd);
 			return true;
 		}
+		/* Send the window to the next screen that way. */
+		enum wlr_direction direction =
+			sym == XKB_KEY_Left ? WLR_DIRECTION_LEFT :
+			sym == XKB_KEY_Right ? WLR_DIRECTION_RIGHT :
+			sym == XKB_KEY_Up ? WLR_DIRECTION_UP :
+			sym == XKB_KEY_Down ? WLR_DIRECTION_DOWN : 0;
+		if (direction) {
+			if (cursor->focus) {
+				qoo_toplevel_send_direction(cursor->focus, direction);
+			}
+			return true;
+		}
 		return false;
 	}
 	switch (sym) {
@@ -294,6 +337,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		return true;
 	case XKB_KEY_Tab:
 		cycle_focus(cursor);
+		return true;
+	case XKB_KEY_l:
+		qoo_lock(server);
 		return true;
 	case XKB_KEY_space:
 	case XKB_KEY_d:
@@ -357,6 +403,14 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 				return;
 			}
 		}
+	} else if (server->locked) {
+		/* Every keyboard types the password and nothing else: no bindings,
+		 * no switching to another virtual terminal. */
+		qoo_lock_key(cursor, kb, event);
+		if (device->nswallowed < QOO_MAX_SWALLOWED_KEYS) {
+			device->swallowed[device->nswallowed++] = event->keycode;
+		}
+		return;
 	} else if (handle_binding(device, event->keycode)) {
 		if (device->nswallowed < QOO_MAX_SWALLOWED_KEYS) {
 			device->swallowed[device->nswallowed++] = event->keycode;
@@ -373,10 +427,10 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		qoo_launcher_key(cursor, kb, event);
 		return;
 	}
-	if (!cursor->focus) {
+	struct qoo_cseat *cs = qoo_cursor_typing_target(cursor, NULL);
+	if (!cs) {
 		return;
 	}
-	struct qoo_cseat *cs = cursor->focus->cseat;
 	if (cs->keyboard_owner != cursor) {
 		/* Another cursor typed in this app last; take the app's keyboard. */
 		qoo_cseat_sync_keyboard(cs,
@@ -390,11 +444,11 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, modifiers);
 	struct qoo_cursor *cursor = device->cursor;
-	if (!cursor || !cursor->focus || cursor->last_keyboard != device) {
+	if (!cursor || cursor->last_keyboard != device) {
 		return;
 	}
-	struct qoo_cseat *cs = cursor->focus->cseat;
-	if (cs->keyboard_owner != cursor) {
+	struct qoo_cseat *cs = qoo_cursor_typing_target(cursor, NULL);
+	if (!cs || cs->keyboard_owner != cursor) {
 		return;
 	}
 	wlr_seat_set_keyboard(cs->seat, device->keyboard);
@@ -463,9 +517,10 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 		}
 		if (cursor->last_keyboard == device) {
 			cursor->last_keyboard = NULL;
-			if (cursor->focus && cursor->focus->cseat->keyboard_owner == cursor) {
-				wlr_seat_keyboard_notify_clear_focus(cursor->focus->cseat->seat);
-				qoo_cseat_sync_keyboard(cursor->focus->cseat, -1);
+			struct qoo_cseat *typing = qoo_cursor_typing_target(cursor, NULL);
+			if (typing && typing->keyboard_owner == cursor) {
+				wlr_seat_keyboard_notify_clear_focus(typing->seat);
+				qoo_cseat_sync_keyboard(typing, -1);
 			}
 		}
 		if (!cursor->persistent && !qoo_cursor_has_devices(cursor)) {
@@ -550,8 +605,12 @@ static void server_new_vptr(struct wl_listener *listener, void *data) {
 	struct qoo_server *server = wl_container_of(listener, server, new_vptr);
 	struct wlr_virtual_pointer_v1_new_pointer_event *event = data;
 	struct wlr_virtual_pointer_v1 *vptr = event->new_pointer;
-	device_create(server, &vptr->pointer.base, qoo_seat_group(
-		event->suggested_seat, wl_resource_get_client(vptr->resource)), true);
+	struct qoo_device *device = device_create(server, &vptr->pointer.base,
+		qoo_seat_group(event->suggested_seat,
+			wl_resource_get_client(vptr->resource)), true);
+	if (device) {
+		device->output = event->suggested_output;
+	}
 }
 
 /* ---- synthetic keyboards (control socket) ------------------------------ */

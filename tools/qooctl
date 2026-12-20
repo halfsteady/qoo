@@ -23,6 +23,24 @@ Every command prints one line of JSON. Examples:
     qooctl launcher 2 open              open | close | toggle cursor 2's launcher;
                                         with no action, just describe it
     qooctl panel                        where the panel's buttons are
+    qooctl notify 2 'Done' 'All good'   show a notification for cursor 2 (0: nobody's)
+    qooctl notifications                list the notifications on screen
+    qooctl dismiss 7                    put notification 7 away
+    qooctl lock                         lock the screen (unlock by typing the password)
+    qooctl locked                       is it locked?
+    qooctl outputs                      list screens, their modes, scale and position
+    qooctl output HDMI-A-1 mode 1920x1080@60 scale 1.5 pos 0 0
+                                        change a screen: mode, scale, pos, transform
+                                        (normal|90|180|270|flipped...), on, off
+    qooctl output-add 1920x1080         add a virtual screen (no monitor; view it remotely)
+    qooctl output-remove HEADLESS-2     take a virtual screen away
+    qooctl desktops                     each screen's desktops and the windows on them
+    qooctl desktop 2 3                  show desktop 3 on the screen cursor 2 is at
+                                        (or: next | prev; add "take" to bring the
+                                        window that cursor is in)
+    qooctl send 5 desktop 2             put window 5 on desktop 2 of its screen
+    qooctl send 5 screen HDMI-A-1       move window 5 to another screen
+    qooctl layers                       surfaces from bars and other layer-shell programs
     qooctl quit
 
 The socket is $QOO_SOCKET, or the only qoo-*.sock in $XDG_RUNTIME_DIR.
@@ -84,6 +102,11 @@ def main(argv):
         # (from the shell) are turned into escapes so they survive the line.
         text = " ".join(args[1:]).replace("\n", "\\n").replace("\t", "\\t")
         reply = qoo.raw(f"{cmd} {args[0]} {text}")
+    elif cmd == "notify" and len(args) >= 2:
+        text = escape(args[1])
+        if len(args) > 2:
+            text += "\\n" + escape(" ".join(args[2:]))
+        reply = qoo.raw(f"notify {args[0]} {text}")
     elif cmd == "cursor-new":
         reply = qoo.raw("cursor-new " + " ".join(args))
     else:

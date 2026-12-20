@@ -55,7 +55,8 @@ struct wlr_keyboard *qoo_cursor_keyboard(struct qoo_cursor *cursor) {
 
 void qoo_cursor_default_image(struct qoo_cursor *cursor) {
 	if (cursor->arrow) {
-		wlr_cursor_set_buffer(cursor->wlr_cursor, cursor->arrow, 2, 2, 1.0f);
+		wlr_cursor_set_buffer(cursor->wlr_cursor, cursor->arrow, 2, 2,
+			(float)qoo_draw_scale());
 	} else {
 		wlr_cursor_set_xcursor(cursor->wlr_cursor, cursor->server->xcursor_mgr,
 			"default");
@@ -67,10 +68,29 @@ static void cursor_update_tag(struct qoo_cursor *cursor) {
 		(int)cursor->wlr_cursor->x + 14, (int)cursor->wlr_cursor->y + 22);
 }
 
+/* (Re)draw this cursor's arrow and name tag at the current drawing scale. */
+void qoo_cursor_redraw(struct qoo_cursor *cursor) {
+	struct wlr_buffer *old = cursor->arrow;
+	cursor->arrow = qoo_draw_arrow(cursor->color);
+	if (!cursor->pointer_cseat || cursor->pointer_cseat->pointer_owner != cursor) {
+		qoo_cursor_default_image(cursor); // (an app's own pointer image stays)
+	}
+	if (old) {
+		wlr_buffer_drop(old);
+	}
+	const float black[4] = {0.05f, 0.05f, 0.07f, 1.0f};
+	struct wlr_buffer *label = qoo_draw_text(cursor->name, "Sans Bold 9", black,
+		cursor->color, 0, 6, 1);
+	qoo_scene_set_buffer(cursor->tag, label);
+	if (label) {
+		wlr_buffer_drop(label);
+	}
+}
+
 /* ---- keyboard focus ---------------------------------------------------- */
 
 /* Change which window this cursor types into, without restacking. */
-static void cursor_set_focus_quiet(struct qoo_cursor *cursor,
+void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel) {
 	struct qoo_server *server = cursor->server;
 	struct qoo_toplevel *old = cursor->focus;
@@ -96,10 +116,68 @@ static void cursor_set_focus_quiet(struct qoo_cursor *cursor,
 void qoo_cursor_set_focus(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel) {
 	if (toplevel) {
+		if (!qoo_toplevel_on_current(toplevel)) {
+			/* It is on a desktop that is put away: bring that desktop up. */
+			qoo_desktop_go(toplevel->output, toplevel->desktop, cursor, false);
+		}
 		qoo_toplevel_set_minimized(toplevel, false);
 		qoo_toplevel_raise(toplevel);
 	}
-	cursor_set_focus_quiet(cursor, toplevel);
+	qoo_cursor_set_focus_quiet(cursor, toplevel);
+}
+
+/* Lend this cursor's keyboard to a layer-shell surface (or take it back). */
+void qoo_cursor_set_layer_focus(struct qoo_cursor *cursor,
+		struct qoo_layer *layer) {
+	struct qoo_layer *old = cursor->layer_focus;
+	if (old == layer) {
+		return;
+	}
+	cursor->layer_focus = layer;
+	cursor->focus_seq = ++cursor->server->seq;
+	if (old) {
+		qoo_cseat_sync_keyboard(old->cseat, -1);
+	}
+	if (cursor->focus) {
+		qoo_cseat_sync_keyboard(cursor->focus->cseat, -1); // loses or regains it
+	}
+	if (layer) {
+		qoo_cseat_sync_keyboard(layer->cseat, -1);
+	}
+}
+
+struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
+		struct wlr_surface **surface) {
+	struct wlr_surface *target = NULL;
+	struct qoo_cseat *cs = NULL;
+	if (cursor->launcher || cursor->server->locked) {
+		/* keys are going to the launcher or the lock screen */
+	} else if (cursor->layer_focus) {
+		target = cursor->layer_focus->layer_surface->surface;
+		cs = cursor->layer_focus->cseat;
+	} else if (cursor->focus) {
+		target = cursor->focus->xdg_toplevel->base->surface;
+		cs = cursor->focus->cseat;
+	}
+	if (surface) {
+		*surface = target;
+	}
+	return cs;
+}
+
+/* The cursor that did something most recently. */
+struct qoo_cursor *qoo_cursor_most_recent(struct qoo_server *server) {
+	struct qoo_cursor *cursor, *best = NULL;
+	uint64_t best_seq = 0;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		uint64_t seq = cursor->key_seq > cursor->pointer_seq ?
+			cursor->key_seq : cursor->pointer_seq;
+		if (!best || seq > best_seq) {
+			best = cursor;
+			best_seq = seq;
+		}
+	}
+	return best;
 }
 
 /* ---- pointer routing --------------------------------------------------- */
@@ -191,6 +269,9 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 		box.y = area.y;
 	}
 	wlr_scene_node_set_position(&cursor->grabbed->tree->node, box.x, box.y);
+	/* Carried onto another screen, it is that screen's window from then on. */
+	qoo_toplevel_follow(cursor->grabbed, cursor->wlr_cursor->x,
+		cursor->wlr_cursor->y);
 	cursor_update_snap(cursor);
 }
 
@@ -238,23 +319,8 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	struct wlr_surface *surface = NULL;
 	double sx = 0, sy = 0;
 	bool dragging = cursor->pointer_cseat && cursor->pointer_cseat->seat->drag;
-	bool grabbing = cursor->grab_surface && cursor->buttons_down > 0 && !dragging;
-	if (!grabbing) {
-		/* The shell sits above the windows: over a launcher or the panel,
-		 * the pointer belongs to no app. */
-		double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
-		struct qoo_cursor *owner = qoo_launcher_at(server, lx, ly);
-		if (owner || qoo_panel_contains(server, lx, ly)) {
-			if (cursor->pointer_cseat) {
-				qoo_cursor_leave_cseat(cursor);
-			}
-			qoo_cursor_default_image(cursor);
-			if (owner == cursor) {
-				qoo_launcher_motion(cursor, lx, ly);
-			}
-			return;
-		}
-	}
+	bool grabbing = cursor->grab_surface && cursor->buttons_down > 0 &&
+		!dragging && !server->locked;
 	if (grabbing) {
 		/* Implicit grab: a held button keeps talking to the pressed surface. */
 		int lx, ly;
@@ -262,13 +328,16 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		surface = cursor->grab_surface;
 		sx = cursor->wlr_cursor->x - lx;
 		sy = cursor->wlr_cursor->y - ly;
-	} else {
+	} else if (!server->locked) {
 		struct qoo_hit hit;
-		if (qoo_hit_test(server, cursor->wlr_cursor->x, cursor->wlr_cursor->y,
-				&hit) && hit.part == QOO_HIT_SURFACE) {
+		qoo_hit_test(server, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
+		if (hit.part == QOO_HIT_SURFACE) {
 			surface = hit.surface;
 			sx = hit.sx;
 			sy = hit.sy;
+		} else if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner == cursor) {
+			/* (Over the shell or a title bar, the pointer belongs to no app.) */
+			qoo_launcher_motion(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y);
 		}
 	}
 
@@ -381,10 +450,12 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	if (cursor->focus != toplevel) {
 		return;
 	}
-	/* Fall back to the topmost window nobody else is using. */
+	/* Fall back to the topmost window on the same screen that nobody else
+	 * is using. */
 	struct qoo_toplevel *next = NULL, *candidate;
 	wl_list_for_each(candidate, &cursor->server->toplevels, link) {
 		if (candidate != toplevel && qoo_toplevel_visible(candidate) &&
+				candidate->output == toplevel->output &&
 				qoo_toplevel_focus_count(candidate) == 0) {
 			next = candidate;
 			break;
@@ -395,7 +466,7 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	qoo_cseat_sync_keyboard(toplevel->cseat, -1);
 	if (next) {
 		/* Not raised: losing a window must not rearrange anyone's screen. */
-		cursor_set_focus_quiet(cursor, next);
+		qoo_cursor_set_focus_quiet(cursor, next);
 	}
 }
 
@@ -425,6 +496,29 @@ static void cursor_dismiss_popups(struct qoo_cursor *cursor,
 			WL_POINTER_BUTTON_STATE_PRESSED);
 		wlr_seat_pointer_notify_button(cs->seat, time, button,
 			WL_POINTER_BUTTON_STATE_RELEASED);
+	}
+}
+
+/* A click on app content: make sure this cursor is the one driving the
+ * app's pointer, then pass the press through. */
+static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
+		struct qoo_cseat *target, uint32_t time, uint32_t button) {
+	qoo_cursor_update_pointer(cursor, time);
+	struct qoo_cseat *cs = cursor->pointer_cseat;
+	if (!cs || cs->pointer_owner != cursor || cs != target) {
+		return;
+	}
+	if (cursor->buttons_down == 1 && hit->node) {
+		cursor_clear_grab(cursor);
+		cursor->grab_surface = hit->surface;
+		cursor->grab_node = hit->node;
+		cursor->grab_node_destroy.notify = cursor_handle_grab_node_destroy;
+		wl_signal_add(&hit->node->events.destroy, &cursor->grab_node_destroy);
+	}
+	if (cursor->nforwarded < QOO_MAX_FORWARDED_BUTTONS) {
+		cursor->forwarded[cursor->nforwarded++] = button;
+		wlr_seat_pointer_notify_button(cs->seat, time, button,
+			WL_POINTER_BUTTON_STATE_PRESSED);
 	}
 }
 
@@ -461,11 +555,16 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		return;
 	}
 
-	/* The shell first: launchers, then the panel. */
+	if (server->locked) {
+		return; // the lock screen takes no clicks
+	}
 	double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
-	struct qoo_cursor *launcher_owner = qoo_launcher_at(server, lx, ly);
-	if (launcher_owner) {
-		if (launcher_owner == cursor && button == BTN_LEFT) {
+	struct qoo_hit hit;
+	qoo_hit_test(server, lx, ly, &hit);
+
+	/* The shell first: launchers, notifications, the panel. */
+	if (hit.part == QOO_HIT_LAUNCHER) {
+		if (hit.launcher_owner == cursor && button == BTN_LEFT) {
 			qoo_launcher_click(cursor, lx, ly);
 		}
 		return; // someone else's launcher is theirs alone
@@ -474,17 +573,33 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		qoo_launcher_close(cursor); // a click elsewhere dismisses mine
 		return;
 	}
-	if (qoo_panel_contains(server, lx, ly)) {
-		cursor_dismiss_popups(cursor, NULL, time, button);
+	if (hit.part == QOO_HIT_TOAST) {
+		qoo_notify_dismiss(server, hit.toast_id);
+		return;
+	}
+	struct qoo_cseat *target = hit.part == QOO_HIT_SURFACE ?
+		qoo_cseat_for_surface(server, hit.surface) : NULL;
+	cursor_dismiss_popups(cursor, target, time, button);
+	if (hit.part == QOO_HIT_PANEL) {
 		qoo_panel_click(cursor, button, lx, ly);
 		return;
 	}
 
-	struct qoo_hit hit;
-	qoo_hit_test(server, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
-	struct qoo_cseat *target = hit.part == QOO_HIT_SURFACE ?
-		qoo_cseat_for_surface(server, hit.surface) : NULL;
-	cursor_dismiss_popups(cursor, target, time, button);
+	if (hit.layer) {
+		/* Another program's bar, launcher or notification. It may take
+		 * this cursor's keyboard if it asked for one. */
+		if (hit.layer->layer_surface->current.keyboard_interactive !=
+				ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
+			qoo_cursor_set_layer_focus(cursor, hit.layer);
+		}
+		cursor_forward_press(cursor, &hit, target, time, button);
+		return;
+	}
+	if (cursor->layer_focus &&
+			cursor->layer_focus->layer_surface->current.keyboard_interactive !=
+			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
+		qoo_cursor_set_layer_focus(cursor, NULL); // clicked away from it
+	}
 
 	/* The second click of a double-click lands where the first one did. */
 	bool same_spot = fabs(lx - cursor->click_x) < 6 && fabs(ly - cursor->click_y) < 6;
@@ -547,30 +662,16 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		return;
 	}
 
-	/* A click on app content: make sure this cursor is the one driving the
-	 * app's pointer, then pass the press through. */
-	qoo_cursor_update_pointer(cursor, time);
-	struct qoo_cseat *cs = cursor->pointer_cseat;
-	if (!cs || cs->pointer_owner != cursor || cs != target) {
-		return;
-	}
-	if (cursor->buttons_down == 1 && hit.node) {
-		cursor_clear_grab(cursor);
-		cursor->grab_surface = hit.surface;
-		cursor->grab_node = hit.node;
-		cursor->grab_node_destroy.notify = cursor_handle_grab_node_destroy;
-		wl_signal_add(&hit.node->events.destroy, &cursor->grab_node_destroy);
-	}
-	if (cursor->nforwarded < QOO_MAX_FORWARDED_BUTTONS) {
-		cursor->forwarded[cursor->nforwarded++] = button;
-		wlr_seat_pointer_notify_button(cs->seat, time, button, state);
-	}
+	cursor_forward_press(cursor, &hit, target, time, button);
 }
 
 void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		enum wl_pointer_axis orientation, double delta, int32_t delta_discrete,
 		enum wl_pointer_axis_source source,
 		enum wl_pointer_axis_relative_direction direction) {
+	if (cursor->server->locked) {
+		return;
+	}
 	struct qoo_cursor *owner = qoo_launcher_at(cursor->server,
 		cursor->wlr_cursor->x, cursor->wlr_cursor->y);
 	if (owner) {
@@ -691,21 +792,21 @@ struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 	cursor->frame.notify = cursor_handle_frame;
 	wl_signal_add(&cursor->wlr_cursor->events.frame, &cursor->frame);
 
-	cursor->arrow = qoo_draw_arrow(cursor->color);
-
-	const float black[4] = {0.05f, 0.05f, 0.07f, 1.0f};
-	struct wlr_buffer *label = qoo_draw_text(cursor->name, "Sans Bold 9", black,
-		cursor->color, 0, 6, 1);
-	cursor->tag = wlr_scene_buffer_create(server->layer_overlay, label);
-	if (label) {
-		wlr_buffer_drop(label);
-	}
+	cursor->tag = wlr_scene_buffer_create(server->layer_overlay, NULL);
+	qoo_cursor_redraw(cursor);
 
 	wl_list_insert(server->cursors.prev, &cursor->link);
 
 	/* Start each cursor in a different spot so they are easy to tell apart. */
 	struct wlr_box box;
 	wlr_output_layout_get_box(server->output_layout, NULL, &box);
+	struct qoo_output *output;
+	wl_list_for_each_reverse(output, &server->outputs, link) {
+		if (!wlr_box_empty(&output->box)) {
+			box = output->box; // the middle of the first screen, not of them all
+			break;
+		}
+	}
 	double x = box.x + box.width / 2.0 + ((int)id - 1) * 48.0;
 	double y = box.y + box.height / 2.0 + ((int)id - 1) * 32.0;
 	wlr_cursor_warp_closest(cursor->wlr_cursor, NULL, x, y);
@@ -727,6 +828,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	qoo_cursor_leave_cseat(cursor);
 	qoo_clip_drop(cursor);
 
+	qoo_cursor_set_layer_focus(cursor, NULL);
 	struct qoo_toplevel *focus = cursor->focus;
 	wl_list_remove(&cursor->link);
 	cursor->focus = NULL;
@@ -754,6 +856,10 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 			if (fallback) {
 				wlr_cursor_attach_input_device(fallback->wlr_cursor,
 					device->wlr_device);
+				if (device->output) {
+					wlr_cursor_map_input_to_output(fallback->wlr_cursor,
+						device->wlr_device, device->output);
+				}
 			}
 		} else {
 			device->cursor = NULL;

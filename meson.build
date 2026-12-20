@@ -21,6 +21,18 @@ libdrm = dependency('libdrm')
 pixman = dependency('pixman-1')
 m = meson.get_compiler('c').find_library('m')
 
+# Optional: the notification service needs sd-bus; unlocking with the login
+# password needs PAM. Without them those two features are left out.
+sdbus = dependency('libsystemd', required: false)
+pam = meson.get_compiler('c').find_library('pam', required: false,
+  has_headers: ['security/pam_appl.h'])
+if sdbus.found()
+  add_project_arguments('-DHAVE_SDBUS', language: 'c')
+endif
+if pam.found()
+  add_project_arguments('-DHAVE_PAM', language: 'c')
+endif
+
 # wlroots headers include generated protocol headers; generate the ones we use.
 wl_protocols = dependency('wayland-protocols')
 wl_protocol_dir = wl_protocols.get_variable('pkgdatadir')
@@ -30,6 +42,8 @@ protocol_xmls = {
   'xdg-shell': wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml',
   'cursor-shape-v1': wl_protocol_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
   'ext-image-copy-capture-v1': wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
+  'wlr-layer-shell-unstable-v1': 'protocol/wlr-layer-shell-unstable-v1.xml',
+  'wlr-output-management-unstable-v1': 'protocol/wlr-output-management-unstable-v1.xml',
 }
 
 protocol_headers = []
@@ -57,9 +71,15 @@ executable('qoo',
     'src/launcher.c',
     'src/panel.c',
     'src/wallpaper.c',
+    'src/layer.c',
+    'src/lock.c',
+    'src/notify.c',
+    'src/config.c',
+    'src/desktop.c',
+    'src/foreign.c',
     protocol_headers,
   ],
-  dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, m],
+  dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, m, sdbus, pam],
   install: true,
 )
 

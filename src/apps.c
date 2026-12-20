@@ -183,6 +183,15 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server) {
 
 	each_data_dir(load_dir_cb, list);
 
+	if (qoo_lock_available(server)) {
+		app = list_add(list);
+		app->name = strdup("Lock screen");
+		app->detail = strdup("Cover the desktop until the password is typed");
+		app->exec = strdup("");
+		app->icon = strdup("system-lock-screen");
+		app->builtin = QOO_APP_LOCK;
+	}
+
 	app = list_add(list);
 	app->name = strdup("Quit qoo");
 	app->detail = strdup("End this session");

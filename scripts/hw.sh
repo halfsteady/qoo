@@ -33,7 +33,6 @@ else
 fi
 
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-export LD_LIBRARY_PATH=$D/lib
 export WLR_RENDERER=${WLR_RENDERER:-pixman}   # software rendering: no GPU drivers needed
 export FONTCONFIG_FILE=$D/etc/fonts/fonts.conf
 export LIBINPUT_QUIRKS_DIR=$D/share/libinput
@@ -43,12 +42,23 @@ export PATH=$D/bin:$PATH
 export XDG_DATA_DIRS=$D/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export QOO_TERMINAL="${QOO_TERMINAL:-foot -c $D/etc/foot.ini}"
 unset WAYLAND_DISPLAY DISPLAY
+# Programs that the session bus starts by itself (a keyring's password
+# prompt, say) are not qoo's children, so they have to be told where the
+# display is. Undone below.
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+	export QOO_STARTUP="dbus-update-activation-environment --systemd WAYLAND_DISPLAY"
+fi
 
 # Not exec: the helper containers that qoo-app started are removed afterwards.
 trap : INT TERM
 status=0
 "$D/bin/qoo" "$@" || status=$?
-docker ps -aq --filter name='^qoo-apps-' 2>/dev/null | while read -r id; do
+docker ps -aq --filter name='^qoo-apps-' --filter name='^qoo-share-' 2>/dev/null | while read -r id; do
 	docker rm -f "$id" >/dev/null 2>&1 || true
 done
+rm -rf "$XDG_RUNTIME_DIR"/qoo-apps-*
+if [ -n "${QOO_STARTUP:-}" ]; then
+	dbus-update-activation-environment WAYLAND_DISPLAY= >/dev/null 2>&1 || true
+	systemctl --user unset-environment WAYLAND_DISPLAY >/dev/null 2>&1 || true
+fi
 exit $status

@@ -128,7 +128,7 @@ static void launcher_render(struct qoo_launcher *launcher) {
 		}
 	}
 	qoo_canvas_end(cr);
-	wlr_scene_buffer_set_buffer(launcher->node, buffer);
+	qoo_scene_set_buffer(launcher->node, buffer);
 	wlr_buffer_drop(buffer);
 }
 
@@ -181,6 +181,10 @@ static void launcher_activate(struct qoo_launcher *launcher) {
 		struct qoo_app *app = &launcher->apps->apps[launcher->results[launcher->selected]];
 		if (app->builtin == QOO_APP_QUIT) {
 			wl_display_terminate(server->display);
+		} else if (app->builtin == QOO_APP_LOCK) {
+			qoo_launcher_close(cursor);
+			qoo_lock(server);
+			return;
 		} else if (app->terminal) {
 			char cmd[2048];
 			snprintf(cmd, sizeof(cmd), "%s -e %s", server->terminal_cmd, app->exec);
@@ -284,7 +288,7 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 }
 
 void qoo_launcher_open(struct qoo_cursor *cursor) {
-	if (cursor->launcher) {
+	if (cursor->launcher || cursor->server->locked) {
 		return;
 	}
 	struct qoo_server *server = cursor->server;

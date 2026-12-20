@@ -8,6 +8,11 @@
  *           program talking to the control socket), and its own keyboard
  *           focus. Several cursors coexist; none can steal another's focus.
  *
+ *   desktop Every screen has its own row of desktops and shows one of them.
+ *           A window lives on one desktop of one screen. People at
+ *           different screens (real ones, or virtual ones seen remotely)
+ *           switch desktops without disturbing each other.
+ *
  *   cseat   A "client seat". Wayland apps expect exactly one seat (one
  *           pointer + one keyboard). Instead of teaching apps about several
  *           cursors, qoo gives every app its own private wl_seat and decides,
@@ -33,6 +38,7 @@
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer.h>
@@ -55,6 +61,8 @@
 #define QOO_MAX_FORWARDED_BUTTONS 8
 #define QOO_MAX_SWALLOWED_KEYS 8
 #define QOO_SPAWN_TABLE 64
+#define QOO_MAX_DESKTOPS 9
+#define QOO_MAX_PARKED 8
 
 struct qoo_server;
 struct qoo_cursor;
@@ -63,6 +71,29 @@ struct qoo_toplevel;
 struct qoo_device;
 struct qoo_launcher;
 struct qoo_panel;
+struct qoo_layer;
+struct qoo_lock;
+struct qoo_notify;
+struct qoo_output;
+
+/* From the config file: settings for a screen, by name ("*" = every one). */
+struct qoo_output_rule {
+	struct wl_list link;
+	char *name;
+	char *settings;
+};
+
+struct qoo_autostart {
+	struct wl_list link;
+	char *command;
+};
+
+/* Scene nodes point back at the window or layer surface they belong to;
+ * both structs begin with this tag so the two can be told apart. */
+enum qoo_node_kind {
+	QOO_NODE_TOPLEVEL = 1,
+	QOO_NODE_LAYER,
+};
 
 enum qoo_cursor_mode {
 	QOO_MODE_PASSTHROUGH,
@@ -75,6 +106,9 @@ enum qoo_hit_part {
 	QOO_HIT_SURFACE,
 	QOO_HIT_TITLEBAR,
 	QOO_HIT_BORDER,
+	QOO_HIT_LAUNCHER, // a cursor's launcher (hit.launcher_owner)
+	QOO_HIT_PANEL,
+	QOO_HIT_TOAST,    // a notification (hit.toast_id)
 };
 
 /* The buttons at the right of a title bar. */
@@ -101,24 +135,39 @@ struct qoo_hit {
 	double sx, sy;
 	uint32_t edges;
 	enum qoo_control control;
+	struct qoo_layer *layer;           // surface belongs to a layer-shell client
+	struct qoo_cursor *launcher_owner;
+	uint32_t toast_id;
 };
 
 struct qoo_server {
 	struct wl_display *display;
 	struct wl_event_loop *loop;
 	struct wlr_backend *backend;
+	struct wlr_backend *headless; // where virtual screens are made
+	bool adding_virtual;
+	int desktops;                 // how many each screen has
 	struct wlr_session *session; // NULL when headless
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
 
 	struct wlr_scene *scene;
 	struct wlr_scene_output_layout *scene_layout;
-	/* Bottom to top: wallpaper, windows, panel, launchers, cursor tags. */
+	/* Bottom to top: wallpaper, [shell background, bottom], windows,
+	 * [shell top], panel, launchers, notifications, [shell overlay], lock
+	 * screen, cursor tags. The bracketed ones hold layer-shell clients. */
 	struct wlr_scene_tree *layer_bg;
+	struct wlr_scene_tree *layer_shell_tree[4]; // by zwlr_layer_shell_v1_layer
 	struct wlr_scene_tree *layer_windows;
 	struct wlr_scene_tree *layer_panel;
 	struct wlr_scene_tree *layer_popups;
+	struct wlr_scene_tree *layer_toasts;
+	struct wlr_scene_tree *layer_lock;
 	struct wlr_scene_tree *layer_overlay;
+
+	struct wlr_layer_shell_v1 *layer_shell;
+	struct wl_listener new_layer_surface;
+	struct wl_list layers; // qoo_layer.link
 	struct wlr_scene_rect *bg_rect;
 	struct wlr_scene_buffer *wallpaper;
 
@@ -130,6 +179,20 @@ struct qoo_server {
 	struct wl_list outputs; // qoo_output.link
 	struct wl_listener new_output;
 	struct wl_listener layout_change;
+	struct wlr_output_manager_v1 *output_mgr; // display settings programs
+	struct wl_listener output_mgr_apply;
+	struct wl_listener output_mgr_test;
+	struct wl_list output_rules; // qoo_output_rule.link
+	struct wl_list autostart;    // qoo_autostart.link
+
+	struct wlr_foreign_toplevel_manager_v1 *foreign_mgr; // window list for bars
+	struct wlr_xdg_activation_v1 *activation;
+	struct wl_listener request_activate;
+	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
+
+	bool locked; // the lock screen is up: no app gets input from anyone
+	struct qoo_lock *lock;
+	struct qoo_notify *notify;
 
 	struct wlr_xdg_shell *xdg_shell;
 	struct wl_listener new_xdg_toplevel;
@@ -183,6 +246,9 @@ struct qoo_output {
 	struct qoo_server *server;
 	struct wlr_output *wlr_output;
 	struct qoo_panel *panel;
+	struct wlr_box box;    // where it is in the layout (empty: switched off)
+	struct wlr_box usable; // what the panel and layer-shell bars leave free
+	int desktop;           // the one it is showing, from 0
 	struct wl_listener frame;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
@@ -206,6 +272,9 @@ struct qoo_cursor {
 
 	/* Keyboard focus: the window this cursor types into. */
 	struct qoo_toplevel *focus;
+	/* A layer-shell surface (another program's launcher or bar) that has
+	 * taken this cursor's keyboard for now; the window focus is kept. */
+	struct qoo_layer *layer_focus;
 	uint64_t focus_seq, key_seq, pointer_seq;
 
 	/* Pointer: the client seat this cursor is currently driving, if any. */
@@ -270,6 +339,7 @@ struct qoo_cseat {
 };
 
 struct qoo_toplevel {
+	enum qoo_node_kind kind; // must be first
 	struct wl_list link;
 	struct qoo_server *server;
 	uint32_t id;
@@ -297,6 +367,15 @@ struct qoo_toplevel {
 	enum qoo_tile tile;
 	struct wlr_box saved; // frame box from before it was tiled
 
+	/* The screen and desktop it lives on. It is on screen only while that
+	 * desktop is the one its screen is showing. */
+	struct qoo_output *output;
+	int desktop;
+	/* Cursors that were typing here when its desktop was put away; they
+	 * get this window back when the desktop returns. */
+	uint32_t parked[QOO_MAX_PARKED];
+	int nparked;
+
 	struct wl_listener map;
 	struct wl_listener unmap;
 	struct wl_listener commit;
@@ -307,6 +386,32 @@ struct qoo_toplevel {
 	struct wl_listener request_minimize;
 	struct wl_listener request_fullscreen;
 	struct wl_listener set_title;
+
+	/* Its entry in the window list that taskbars read (foreign.c). */
+	struct wlr_foreign_toplevel_handle_v1 *foreign;
+	struct wlr_output *foreign_output;
+	struct wl_listener foreign_activate;
+	struct wl_listener foreign_close;
+	struct wl_listener foreign_minimize;
+	struct wl_listener foreign_maximize;
+};
+
+/* A surface from a layer-shell client: a bar, wallpaper, notification or
+ * launcher drawn by some other program. */
+struct qoo_layer {
+	enum qoo_node_kind kind; // must be first
+	struct wl_list link;
+	struct qoo_server *server;
+	struct wlr_layer_surface_v1 *layer_surface;
+	struct wlr_scene_layer_surface_v1 *scene;
+	struct qoo_cseat *cseat;
+	struct qoo_output *output;
+	bool mapped;
+	struct wl_listener map;
+	struct wl_listener unmap;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+	struct wl_listener new_popup;
 };
 
 enum qoo_device_kind {
@@ -325,6 +430,7 @@ struct qoo_device {
 	void *group;
 	bool virtual_device;
 	bool synthetic;
+	struct wlr_output *output; // a remote viewer's pointer stays on its screen
 	struct qoo_cursor *cursor; // NULL: a keyboard waiting for its first key press
 	struct wl_listener destroy;
 
@@ -341,10 +447,73 @@ struct qoo_device {
 	struct wl_listener wake_button;
 };
 
+/* config.c */
+void qoo_config_load(struct qoo_server *server);
+
+/* lock.c: the lock screen */
+void qoo_lock_init(struct qoo_server *server);
+bool qoo_lock(struct qoo_server *server);
+bool qoo_lock_available(struct qoo_server *server);
+void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
+	struct wlr_keyboard_key_event *event);
+void qoo_lock_layout(struct qoo_server *server);
+void qoo_lock_describe(struct qoo_server *server, FILE *out);
+
+/* notify.c: notifications */
+void qoo_notify_init(struct qoo_server *server);
+uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
+	const char *summary, const char *body);
+const char *qoo_notify_add_bus(struct qoo_server *server, const char *path);
+void qoo_notify_dismiss(struct qoo_server *server, uint32_t id);
+uint32_t qoo_notify_at(struct qoo_server *server, double lx, double ly);
+void qoo_notify_relayout(struct qoo_server *server, bool redraw);
+void qoo_notify_describe(struct qoo_server *server, FILE *out);
+
 /* output.c */
 void qoo_output_init(struct qoo_server *server);
+struct qoo_output *qoo_output_by_name(struct qoo_server *server,
+	const char *name);
+const char *qoo_output_configure(struct qoo_output *output,
+	const char *settings);
+void qoo_output_describe(struct qoo_server *server, FILE *out);
 void qoo_output_usable_box(struct qoo_server *server, double lx, double ly,
 	struct wlr_box *box);
+/* The screen under a point, or the nearest one. */
+struct qoo_output *qoo_output_at(struct qoo_server *server, double lx,
+	double ly);
+/* Virtual screens: no monitor behind them, but they can be viewed remotely. */
+void qoo_output_setup_virtual(struct qoo_server *server);
+const char *qoo_output_add_virtual(struct qoo_server *server, int width,
+	int height, struct qoo_output **added);
+const char *qoo_output_remove_virtual(struct qoo_output *output);
+
+/* desktop.c: desktops, and which screen a window belongs to */
+void qoo_desktop_init(struct qoo_server *server);
+struct qoo_output *qoo_cursor_output(struct qoo_cursor *cursor);
+bool qoo_toplevel_on_current(struct qoo_toplevel *toplevel);
+void qoo_toplevel_update_visibility(struct qoo_toplevel *toplevel);
+/* Show another desktop on a screen. `by` (may be NULL) asked for it; with
+ * `take`, the window that cursor is in comes along. */
+void qoo_desktop_go(struct qoo_output *output, int desktop,
+	struct qoo_cursor *by, bool take);
+void qoo_toplevel_send_to_desktop(struct qoo_toplevel *toplevel, int desktop);
+void qoo_toplevel_send_to_output(struct qoo_toplevel *toplevel,
+	struct qoo_output *output);
+void qoo_toplevel_send_direction(struct qoo_toplevel *toplevel,
+	enum wlr_direction direction);
+/* A window is being dragged: it belongs to the screen it is dragged onto. */
+void qoo_toplevel_follow(struct qoo_toplevel *toplevel, double lx, double ly);
+void qoo_desktop_layout_changed(struct qoo_server *server);
+void qoo_desktop_output_gone(struct qoo_output *output);
+void qoo_desktop_describe(struct qoo_server *server, FILE *out);
+
+/* layer.c: surfaces from layer-shell clients */
+void qoo_layer_init(struct qoo_server *server);
+void qoo_layer_arrange(struct qoo_output *output);
+void qoo_layer_output_destroy(struct qoo_output *output);
+void qoo_layer_describe(struct qoo_server *server, FILE *out);
+bool qoo_layer_hit_test(struct qoo_server *server, int shell_layer, double lx,
+	double ly, struct qoo_hit *hit);
 
 /* wallpaper.c */
 void qoo_wallpaper_update(struct qoo_server *server);
@@ -376,6 +545,11 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out);
 struct wlr_buffer *qoo_draw_text(const char *text, const char *font,
 	const float fg[4], const float *bg, int max_width, int pad_x, int pad_y);
 struct wlr_buffer *qoo_draw_arrow(const float color[4]);
+void qoo_draw_set_scale(double scale);
+double qoo_draw_scale(void);
+void qoo_buffer_size(struct wlr_buffer *buffer, int *width, int *height);
+void qoo_scene_set_buffer(struct wlr_scene_buffer *node,
+	struct wlr_buffer *buffer);
 
 /* cseat.c */
 void qoo_cseat_init(struct qoo_server *server);
@@ -396,9 +570,20 @@ struct qoo_cursor *qoo_cursor_by_id(struct qoo_server *server, uint32_t id);
 struct wlr_keyboard *qoo_cursor_keyboard(struct qoo_cursor *cursor);
 void qoo_cursor_set_focus(struct qoo_cursor *cursor,
 	struct qoo_toplevel *toplevel);
+/* The same without bringing the window forward or changing desktops. */
+void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
+	struct qoo_toplevel *toplevel);
+void qoo_cursor_set_layer_focus(struct qoo_cursor *cursor,
+	struct qoo_layer *layer);
+/* The client this cursor's keys currently go to, and which of its surfaces;
+ * NULL while the keys are going to the launcher or nowhere. */
+struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
+	struct wlr_surface **surface);
+struct qoo_cursor *qoo_cursor_most_recent(struct qoo_server *server);
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time);
 void qoo_cursor_leave_cseat(struct qoo_cursor *cursor);
 void qoo_cursor_default_image(struct qoo_cursor *cursor);
+void qoo_cursor_redraw(struct qoo_cursor *cursor);
 void qoo_cursor_warp(struct qoo_cursor *cursor, double lx, double ly,
 	uint32_t time);
 void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
@@ -432,18 +617,34 @@ void qoo_toplevel_init(struct qoo_server *server);
 bool qoo_hit_test(struct qoo_server *server, double lx, double ly,
 	struct qoo_hit *hit);
 void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel);
+void qoo_toplevel_redraw(struct qoo_toplevel *toplevel);
 void qoo_toplevel_raise(struct qoo_toplevel *toplevel);
 void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
 void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 	const struct wlr_box *box);
 void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile);
 void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel);
+void qoo_toplevel_reflow(struct qoo_server *server);
+void qoo_toplevel_refit(struct qoo_toplevel *toplevel);
 void qoo_toplevel_float_for_drag(struct qoo_toplevel *toplevel, double lx);
 void qoo_toplevel_set_minimized(struct qoo_toplevel *toplevel, bool minimized);
 bool qoo_toplevel_visible(struct qoo_toplevel *toplevel);
 const char *qoo_toplevel_title(struct qoo_toplevel *toplevel);
 struct qoo_toplevel *qoo_toplevel_by_id(struct qoo_server *server, uint32_t id);
 int qoo_toplevel_focus_count(struct qoo_toplevel *toplevel);
+/* The cursor a process belongs to: the one that launched it (or one of its
+ * ancestors), or the one typing in the terminal it was started from. */
+struct qoo_cursor *qoo_cursor_for_pid(struct qoo_server *server, pid_t pid,
+	struct qoo_cseat *self);
+struct qoo_cursor *qoo_cseat_owner_cursor(struct qoo_cseat *cs);
+
+/* foreign.c: what other programs may know and ask about windows */
+void qoo_foreign_init(struct qoo_server *server);
+void qoo_foreign_sync(struct qoo_server *server);
+void qoo_foreign_unmap(struct qoo_toplevel *toplevel);
+void qoo_foreign_output_destroy(struct qoo_server *server,
+	struct wlr_output *output);
+bool qoo_idle_inhibited(struct qoo_server *server);
 
 /* clipboard.c */
 void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,

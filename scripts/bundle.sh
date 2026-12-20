@@ -10,6 +10,7 @@ mkdir -p "$D/bin" "$D/lib" "$D/share/fonts" "$D/etc/fonts" "$D/share/libinput"
 cp /src/build/qoo "$D/bin/qoo"
 cp /src/tools/qooctl "$D/bin/qooctl"
 cp /src/scripts/qoo-app "$D/bin/qoo-app"
+cp /src/scripts/qoo-share "$D/bin/qoo-share"
 for tool in foot grim; do
 	cp "$(command -v $tool)" "$D/bin/$tool"
 done
@@ -18,8 +19,18 @@ done
 for bin in "$D"/bin/qoo "$D"/bin/foot "$D"/bin/grim; do
 	ldd "$bin" | awk '/=> \// {print $3}'
 done | sort -u | grep -Ev '/(libc|libm|libdl|libpthread|librt|libresolv|ld-linux[^/]*)\.so' |
+	# PAM and systemd too: the machine's own match its modules and its bus.
+	grep -Ev '/(libpam|libsystemd)\.so' |
 while read -r lib; do
 	cp -L "$lib" "$D/lib/"
+done
+
+# The three programs find the bundled libraries by themselves (an rpath
+# relative to where they sit), so nothing has to be put in the environment:
+# whatever qoo starts, a program installed on the machine included, runs with
+# the machine's own libraries and not these.
+for bin in qoo foot grim; do
+	patchelf --force-rpath --set-rpath '$ORIGIN/../lib' "$D/bin/$bin"
 done
 
 cp /usr/share/fonts/truetype/dejavu/*.ttf "$D/share/fonts/"
@@ -28,6 +39,8 @@ cat > "$D/etc/fonts/fonts.conf" <<'CONF'
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
+  <!-- The machine's own fonts and settings, if it has any, and then ours. -->
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
   <dir prefix="relative">../../share/fonts</dir>
   <cachedir prefix="xdg">fontconfig</cachedir>
   <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>

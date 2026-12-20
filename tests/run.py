@@ -87,11 +87,12 @@ class Vnc:
 class Session:
     """A running headless qoo plus a control connection."""
 
-    def __init__(self, name, env=None):
+    def __init__(self, name, env=None, dbus=False, config=None):
         self.name = name
         self.dir = tempfile.mkdtemp(prefix=f"qoo-{name}-")
         self.runtime = os.path.join(self.dir, "run")
         os.makedirs(self.runtime, mode=0o700)
+        self.helpers = []
         self.env = dict(os.environ)
         self.env.update({
             "XDG_RUNTIME_DIR": self.runtime,
@@ -103,8 +104,22 @@ class Session:
             "HOME": self.dir,
         })
         self.env.pop("WAYLAND_DISPLAY", None)
+        self.env.pop("DBUS_SESSION_BUS_ADDRESS", None)
         self.env.update(env or {})
         self.log = open(os.path.join(OUT, f"{name}.log"), "w")
+        if dbus:
+            # A session bus of its own, as a login session would have.
+            bus = os.path.join(self.runtime, "bus")
+            self.helpers.append(subprocess.Popen(
+                ["dbus-daemon", "--session", "--nofork", f"--address=unix:path={bus}"],
+                env=self.env, stdout=self.log, stderr=subprocess.STDOUT))
+            wait_for(lambda: os.path.exists(bus), "the session bus")
+            self.env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+        if config is not None:
+            path = os.path.join(self.dir, "qoo.conf")
+            with open(path, "w") as f:
+                f.write(config.replace("{dir}", self.dir))
+            self.env["QOO_CONFIG"] = path
         binary = os.environ.get("QOO_BIN", os.path.join(ROOT, "build", "qoo"))
         self.proc = subprocess.Popen([binary],
                                      env=self.env, stdout=self.log, stderr=subprocess.STDOUT)
@@ -115,7 +130,6 @@ class Session:
         self.q = qooctl.Qoo(sock)
         self.env["WAYLAND_DISPLAY"] = "wayland-0"
         self.env["QOO_SOCKET"] = sock
-        self.helpers = []
 
     def vnc_server(self, port, *extra):
         """Start a wayvnc instance on a port and return a viewer connected to it."""
@@ -160,6 +174,26 @@ class Session:
 
     def type(self, cursor, text):
         self.cmd("type", cursor, text=text)
+
+    def run(self, *argv, timeout=20):
+        """Run a helper program inside the session and return its output."""
+        return subprocess.run(argv, env=self.env, check=True, timeout=timeout,
+                              capture_output=True, text=True).stdout
+
+    def pixel(self, label, x, y):
+        """The colour of one screen pixel, from a fresh screenshot."""
+        from PIL import Image
+        with Image.open(self.screenshot(label)) as image:
+            return image.convert("RGB").getpixel((x, y))
+
+    def outputs(self):
+        return {o["name"]: o for o in self.cmd("outputs")["outputs"]}
+
+    def layers(self):
+        return self.cmd("layers")["layers"]
+
+    def notifications(self):
+        return self.cmd("notifications")["notifications"]
 
     def screenshot(self, label):
         path = os.path.join(OUT, f"{self.name}-{label}.png")
@@ -580,11 +614,12 @@ def test_move_a_keyboard_between_cursors(s):
     s.alive()
 
 
-def panel_item(s, kind, item_id=0):
+def panel_item(s, kind, item_id=0, output=None):
     """Centre of a panel item, once the panel has redrawn to show it."""
     def find():
         for item in s.cmd("panel")["items"]:
-            if item["kind"] == kind and item["id"] == item_id:
+            if item["kind"] == kind and item["id"] == item_id and \
+                    output in (None, item["output"]):
                 return item["x"] + item["width"] // 2, item["y"] + item["height"] // 2
     return wait_for(find, f"panel item {kind} {item_id}")
 
@@ -893,6 +928,619 @@ def test_remote_viewers_use_the_shell(s):
     s.alive()
 
 
+def test_layer_shell_clients(s):
+    """Other people's desktop pieces work: a wallpaper program, a bar that
+    reserves space, and a launcher that takes one cursor's keyboard only."""
+    a, b, picked = (os.path.join(s.dir, n) for n in ("a.txt", "b.txt", "picked.txt"))
+    two = s.new_cursor("guest")
+    s.cmd("move", 1, 400, 300)
+    win_a = s.terminal(1, a)
+    s.cmd("move", two, 1100, 500)
+    win_b = s.terminal(two, b)
+    time.sleep(0.5)
+
+    # A wallpaper program paints the desktop behind everything.
+    s.cmd("spawn", 1, text="swaybg -c '#224466'")
+    wait_for(lambda: [l for l in s.layers() if l["layer"] == "background" and l["mapped"]],
+             "swaybg's surface")
+    wait_for(lambda: s.pixel("wallpaper", 30, 880) == (0x22, 0x44, 0x66),
+             "the desktop to show swaybg's colour")
+    # qoo's own panel is still on top of it, and windows are in front.
+    assert s.pixel("wallpaper", 30, 10) != (0x22, 0x44, 0x66)
+
+    # A bar along the bottom reserves its strip: windows keep out of it.
+    usable = s.outputs()["HEADLESS-1"]["usable"]
+    assert (usable["y"], usable["height"]) == (34, 866), usable
+    config = os.path.join(s.dir, "waybar.json")
+    with open(config, "w") as f:
+        json.dump({"layer": "top", "position": "bottom", "height": 30,
+                   "modules-left": ["custom/label"], "modules-center": ["wlr/taskbar"],
+                   "modules-right": ["clock"],
+                   "custom/label": {"format": "a third-party bar"},
+                   "clock": {"tooltip-format": "the time, from a bar's popup"},
+                   "wlr/taskbar": {"format": "{title}", "on-click": "activate"}}, f)
+    style = os.path.join(s.dir, "waybar.css")
+    with open(style, "w") as f:
+        f.write("* { font-family: sans-serif; font-size: 12px; }\n"
+                "window#waybar { background: #a03060; color: white; }\n"
+                "#taskbar button { min-width: 120px; padding: 0; margin: 0; }\n"
+                "tooltip { background: #101010; } tooltip label { color: white; }\n")
+    s.cmd("spawn", 1, text=f"waybar -c {config} -s {style}")
+    bar = wait_for(lambda: [l for l in s.layers() if l["namespace"] == "waybar" and l["mapped"]],
+                   "waybar", timeout=20)[0]
+    assert bar["y"] + bar["height"] == 900 and bar["exclusive_zone"] > 0, bar
+    usable = wait_for(lambda: (u := s.outputs()["HEADLESS-1"]["usable"])["height"] < 866 and u,
+                      "the bar to reserve space")
+    assert usable["y"] + usable["height"] == bar["y"], (usable, bar)
+    s.cmd("tile", win_a["id"], "max")
+    win = wait_for(lambda: (w := s.windows()[win_a["id"]])["height"] == usable["height"] and w,
+                   "the maximized window to stop at the bar")
+    assert win["y"] + win["height"] == bar["y"], win
+    wait_for(lambda: s.pixel("bar", 300, 890) == (0xa0, 0x30, 0x60), "the bar to be drawn")
+    s.cmd("tile", win_a["id"], "none")
+
+    # The bar's taskbar lists qoo's windows. Clicking one focuses it for
+    # the cursor that clicked, and for nobody else.
+    time.sleep(0.5)
+    chosen = set()
+    for x in (740, 860):  # the two buttons, either side of the middle
+        s.cmd("move", two, x, 885)
+        s.cmd("button", two, "left")
+        wait_for(lambda: s.cursors()[two]["focus"] not in chosen, f"a click at {x} to focus a window")
+        chosen.add(s.cursors()[two]["focus"])
+        assert s.cursors()[1]["focus"] == win_a["id"]
+    assert chosen == {win_a["id"], win_b["id"]}, chosen
+    s.screenshot("taskbar")
+    s.click_window(two, win_b["id"])
+    assert s.cursors()[two]["focus"] == win_b["id"]
+
+    # The bar's own popups (here the clock's tooltip) open and close.
+    def bar_popups():
+        return [l for l in s.layers() if l["namespace"] == "waybar"][0]["popups"]
+    assert bar_popups() == 0
+    for x in (1570, 1574, 1578, 1582):
+        s.cmd("move", two, x, 886)
+        time.sleep(0.1)
+    wait_for(lambda: bar_popups() == 1, "the clock's tooltip", timeout=6)
+    s.screenshot("tooltip")
+    s.cmd("move", two, 1100, 500)
+    wait_for(lambda: bar_popups() == 0, "the tooltip to close", timeout=6)
+    s.alive()
+
+    # A launcher from another project asks for the keyboard. It gets the
+    # keyboard of the cursor that started it; the other cursor keeps typing
+    # into its own window.
+    s.type(1, "before ")
+    s.cmd("spawn", two, text=f"sh -c 'printf \"alpha\\nbeta\\ngamma\\n\" | fuzzel --dmenu > {picked}'")
+    menu = wait_for(lambda: [l for l in s.layers() if l["keyboard"] == "exclusive" and l["mapped"]],
+                    "fuzzel")[0]
+    assert menu["typing"] == [two], menu
+    time.sleep(0.3)
+    s.type(two, "gam")
+    s.type(1, "during ")
+    s.screenshot("fuzzel")
+    s.type(two, "\n")
+    expect_file(picked, "gamma\n")
+    wait_for(lambda: not [l for l in s.layers() if l["keyboard"] == "exclusive"], "fuzzel to go")
+    # Its keyboard is back in its own window.
+    s.type(two, "back\n")
+    s.type(1, "after\n")
+    expect_file(a, "before during after\n")
+    expect_file(b, "back\n")
+    assert s.cursors()[1]["focus"] == win_a["id"]
+    assert s.cursors()[two]["focus"] == win_b["id"]
+    s.alive()
+
+
+def test_notifications(s):
+    """qoo is the notification service: notify-send works, and a notification
+    carries the cursor of the program that sent it."""
+    a, clicked = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "clicked.txt")
+    two = s.new_cursor("guest")
+    s.cmd("move", 1, 400, 300)
+    win_a = s.terminal(1, a)
+    assert s.cmd("notifications")["service"] is True
+    info = s.run("gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications",
+                 "--object-path", "/org/freedesktop/Notifications",
+                 "--method", "org.freedesktop.Notifications.GetServerInformation")
+    assert "'qoo'" in info, info
+
+    # Sent by a program cursor 2 started: it is cursor 2's.
+    s.cmd("spawn", two, text="notify-send -a Builder 'Build finished' 'All <b>21</b> tests passed &amp; pushed'")
+    note = wait_for(lambda: s.notifications(), "the notification")[0]
+    assert note["cursor"] == two and note["app"] == "Builder", note
+    assert note["summary"] == "Build finished", note
+    assert note["body"] == "All 21 tests passed & pushed", note  # markup shown as text
+    assert note["visible"] and note["x"] + note["width"] <= 1600 and note["y"] >= 34, note
+
+    # Typed in cursor 1's terminal: it is cursor 1's.
+    s.type(1, "")  # (the terminal runs cat; use a second terminal with a shell)
+    shell = s.spawn_window(1, "foot")
+    time.sleep(0.5)
+    s.type(1, "notify-send -t 0 'From the terminal'\n")
+    wait_for(lambda: len(s.notifications()) == 2, "the second notification")
+    mine = [n for n in s.notifications() if n["summary"] == "From the terminal"][0]
+    assert mine["cursor"] == 1, mine
+    assert mine["y"] > note["y"], (mine, note)  # stacked under the first
+    s.screenshot("stacked")
+
+    # A click puts one away, and does not disturb anyone's focus.
+    s.cmd("move", two, mine["x"] + 100, mine["y"] + 20)
+    s.cmd("button", two, "left")
+    wait_for(lambda: [n["id"] for n in s.notifications()] == [note["id"]], "the click to dismiss it")
+    assert s.cursors()[1]["focus"] == shell["id"]
+
+    # Through the control socket, and expiry.
+    s.cmd("dismiss", note["id"])
+    reply = s.cmd("notify", two, text="From an agent\nwith a body")
+    listed = s.notifications()
+    assert [n["id"] for n in listed] == [reply["id"]] and listed[0]["body"] == "with a body", listed
+    s.cmd("dismiss", reply["id"])
+    s.cmd("spawn", 1, text="notify-send -t 400 'Brief'")
+    wait_for(lambda: s.notifications(), "the brief notification")
+    wait_for(lambda: not s.notifications(), "it to expire", timeout=5)
+
+    # A second bus (the one a container of apps has) can be joined too.
+    other = os.path.join(s.runtime, "other-bus")
+    s.helpers.append(subprocess.Popen(
+        ["dbus-daemon", "--session", "--nofork", f"--address=unix:path={other}"],
+        env=s.env, stdout=s.log, stderr=subprocess.STDOUT))
+    wait_for(lambda: os.path.exists(other), "the second bus")
+    s.cmd("notify-bus", text=other)
+    assert s.cmd("notifications")["buses"] == 2
+    subprocess.run(["notify-send", "From the other bus"], check=True, timeout=10,
+                   env={**s.env, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={other}"})
+    far = wait_for(lambda: s.notifications(), "a notification from the second bus")[0]
+    assert far["summary"] == "From the other bus" and far["cursor"] is None, far
+    s.cmd("dismiss", far["id"])
+    assert s.q.cmd("notify-bus", text="/nonexistent/bus")["ok"] is False
+
+    # An app that wants to hear about the click gets told.
+    s.cmd("spawn", 1, text=f"sh -c 'notify-send -A default=Open \"Click me\" > {clicked}'")
+    button = wait_for(lambda: s.notifications(), "the clickable notification")[0]
+    s.cmd("move", 1, button["x"] + 50, button["y"] + 20)
+    s.cmd("button", 1, "left")
+    expect_file(clicked, "default\n")
+    s.alive()
+
+
+test_notifications.dbus = True
+test_layer_shell_clients.dbus = True  # (waybar wants a session bus)
+
+
+def test_lock_screen(s):
+    """Locked means locked for every cursor: no app hears a key or a click
+    until the password is typed."""
+    a, b = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    two = s.new_cursor("guest")
+    s.cmd("move", 1, 400, 300)
+    win_a = s.terminal(1, a)
+    s.cmd("move", two, 1100, 500)
+    win_b = s.terminal(two, b)
+    time.sleep(0.5)
+    s.type(1, "one ")
+    assert s.cmd("locked")["locked"] is False
+    spot = s.windows()[win_b["id"]]["content"]
+    spot = (spot["x"] + 60, spot["y"] + 400)  # inside window B, clear of the arrows
+    before = s.pixel("unlocked", *spot)
+
+    s.cmd("key", 1, "alt+l")
+    state = s.cmd("locked")
+    assert state["locked"] and state["available"], state
+    covered = s.pixel("locked", *spot)
+    assert covered != before, (spot, before, covered)  # the window is covered
+
+    # Keys from either cursor go to the password field, not to the apps.
+    s.type(two, "hunter2")
+    s.type(1, "xy")
+    assert s.cmd("locked")["entered"] == 9
+    s.cmd("key", two, "BackSpace")
+    assert s.cmd("locked")["entered"] == 8
+    s.cmd("key", 1, "Escape")
+    assert s.cmd("locked")["entered"] == 0
+    # Clicks and shortcuts do nothing.
+    s.click_window(two, win_a["id"])
+    s.cmd("key", two, "alt+space")
+    s.cmd("key", 1, "alt+q")
+    s.cmd("move", 1, 30, 15)
+    s.cmd("button", 1, "left")
+    s.cmd("launcher", two, "open")  # (not even when asked through the socket)
+    cursors = s.cursors()
+    assert cursors[two]["focus"] == win_b["id"] and cursors[two]["launcher"] is False, cursors
+    assert cursors[1]["launcher"] is False and len(s.windows()) == 2
+
+    # A wrong password does not open it.
+    s.type(two, "letmein\n")
+    state = s.cmd("locked")
+    assert state["locked"] and state["failed"] and state["entered"] == 0, state
+    s.screenshot("wrong")
+
+    # The right one does, from any keyboard; apps get their keyboards back.
+    s.type(two, "open sesame\n")
+    assert s.cmd("locked")["locked"] is False
+    assert s.pixel("after", *spot) == before
+    s.type(1, "two\n")
+    s.type(two, "bee\n")
+    expect_file(a, "one two\n")
+    expect_file(b, "bee\n")
+    s.alive()
+
+
+test_lock_screen.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_display_settings(s):
+    """Screens can be resized, scaled and rotated: through qooctl, and by
+    display-settings programs that speak wlr-output-management."""
+    a = os.path.join(s.dir, "a.txt")
+    win = s.terminal(1, a)
+    s.cmd("tile", win["id"], "max")
+    wait_for(lambda: s.windows()[win["id"]]["width"] == 1600, "maximize")
+    out = s.outputs()["HEADLESS-1"]
+    assert (out["width"], out["height"], out["scale"]) == (1600, 900, 1), out
+
+    # A new resolution: the panel and the maximized window follow.
+    s.cmd("output", "HEADLESS-1", "mode", "1280x720")
+    out = s.outputs()["HEADLESS-1"]
+    assert (out["width"], out["height"]) == (1280, 720), out
+    wait_for(lambda: s.windows()[win["id"]]["width"] == 1280, "the window to follow")
+    assert s.windows()[win["id"]]["height"] == 720 - 34
+    from PIL import Image
+    with Image.open(s.screenshot("720p")) as image:
+        assert image.size == (1280, 720), image.size
+
+    # HiDPI: at scale 2 the desktop is half as many points across, and the
+    # screen still has all its pixels.
+    s.cmd("output", "HEADLESS-1", "mode", "1600x900", "scale", "2")
+    out = s.outputs()["HEADLESS-1"]
+    assert (out["width"], out["height"], out["scale"]) == (800, 450, 2), out
+    wait_for(lambda: s.windows()[win["id"]]["width"] == 800, "the window to follow")
+    clock = wait_for(lambda: [i for i in s.cmd("panel")["items"] if i["kind"] == "clock"
+                              and 700 < i["x"] + i["width"] <= 800], "the panel to follow")
+    with Image.open(s.screenshot("hidpi")) as image:
+        assert image.size == (1600, 900), image.size
+    time.sleep(0.3)
+    s.type(1, "sharp\n")
+    expect_file(a, "sharp\n")
+
+    # A display-settings program sees the same thing and can change it.
+    listing = s.run("wlr-randr")
+    assert "HEADLESS-1" in listing and "Scale: 2.0" in listing, listing
+    s.run("wlr-randr", "--output", "HEADLESS-1", "--scale", "1.5", "--transform", "90")
+    out = s.outputs()["HEADLESS-1"]
+    assert (out["scale"], out["transform"]) == (1.5, "90"), out
+    assert (out["width"], out["height"]) == (600, 1066), out
+    s.run("wlr-randr", "--output", "HEADLESS-1", "--scale", "1", "--transform", "normal")
+    out = s.outputs()["HEADLESS-1"]
+    assert (out["width"], out["height"], out["scale"]) == (1600, 900, 1), out
+
+    # Nonsense is refused and changes nothing.
+    for bad in (["mode", "banana"], ["scale", "40"], ["off"], ["wobble"]):
+        reply = s.q.cmd("output", "HEADLESS-1", *bad)
+        assert not reply["ok"], (bad, reply)
+    assert s.q.cmd("output", "NOPE-1", "scale", "2")["ok"] is False
+    assert s.outputs()["HEADLESS-1"]["width"] == 1600
+    s.alive()
+
+
+def test_config_file(s):
+    """Settings come from the config file: screens, autostart, idle lock."""
+    out = s.outputs()["HEADLESS-1"]
+    assert (out["width"], out["height"], out["scale"]) == (640, 400, 2), out
+    assert out["usable"]["y"] == 0 and s.cmd("panel")["items"] == [], out  # panel = off
+    assert s.cmd("desktops")["count"] == 2
+    # The autostart program is running, as cursor 1.
+    win = wait_for(lambda: list(s.windows().values()), "the autostart window")[0]
+    assert win["focused_by"] == [1], win
+    time.sleep(0.5)
+    s.type(1, "started\n")
+    expect_file(os.path.join(s.dir, "auto.txt"), "started\n")
+    # After a few seconds with no input the screen locks itself.
+    assert s.cmd("locked")["after_seconds"] == 3
+    wait_for(lambda: s.cmd("locked")["locked"], "the idle lock", timeout=20)
+    s.type(1, "pw\n")
+    assert s.cmd("locked")["locked"] is False
+    s.alive()
+
+
+test_config_file.env = {"QOO_LOCK_PASSWORD": "pw"}
+test_config_file.config = """
+# a comment
+output HEADLESS-1 mode 1280x800 scale 2   # trailing comment
+lock_after = 0.05
+panel = off
+desktops = 2
+autostart = foot -e sh -c 'cat > {dir}/auto.txt'
+no_such_setting = 1
+"""
+
+
+def test_two_screens(s):
+    """Two screens: each cursor's things appear on the screen it is on, the
+    lock covers both, and switching one off strands nothing."""
+    a, b = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    outs = s.outputs()
+    assert sorted(outs) == ["HEADLESS-1", "HEADLESS-2"], outs
+    L, R = sorted(outs, key=lambda name: outs[name]["x"])  # by position
+    left, right = outs[L], outs[R]
+    assert (left["x"], right["x"], right["width"]) == (0, 1600, 1600), outs
+    two = s.new_cursor("guest")
+    s.cmd("move", 1, 400, 300)
+    s.cmd("move", two, 2400, 400)
+    win_a = s.terminal(1, a)
+    win_b = s.terminal(two, b)
+    assert s.windows()[win_a["id"]]["x"] < 1600 <= s.windows()[win_b["id"]]["x"]
+    time.sleep(0.5)
+
+    # Maximize fills the screen the window is on.
+    s.cmd("tile", win_b["id"], "max")
+    box = wait_for(lambda: (w := s.windows()[win_b["id"]])["width"] == 1600 and w, "maximize")
+    assert (box["x"], box["y"]) == (1600, 34), box
+    s.cmd("tile", win_b["id"], "none")
+
+    # A notification shows on its cursor's screen.
+    mine = s.cmd("notify", 1, text="left")["id"]
+    theirs = s.cmd("notify", two, text="right")["id"]
+    notes = {n["id"]: n for n in s.notifications()}
+    assert notes[mine]["output"] == L and notes[mine]["x"] < 1600, notes
+    assert notes[theirs]["output"] == R and notes[theirs]["x"] > 1600, notes
+
+    # The lock covers both screens.
+    s.cmd("lock")
+    from PIL import Image
+    with Image.open(s.screenshot("locked")) as image:
+        assert image.size == (3200, 900), image.size
+        pixels = image.convert("RGB")
+        for x in (60, 1500, 1700, 3100):
+            r, g, blue = pixels.getpixel((x, 850))
+            assert max(r, g, blue) < 40, (x, (r, g, blue))  # dark everywhere
+    s.type(two, "pw\n")
+    assert s.cmd("locked")["locked"] is False
+
+    # Switch the right-hand screen off: its window and cursor come over,
+    # and its notification moves to the screen that is left.
+    s.cmd("output", R, "off")
+    outs = s.outputs()
+    assert outs[R]["enabled"] is False and outs[L]["enabled"], outs
+    box = wait_for(lambda: (w := s.windows()[win_b["id"]])["x"] < 1600 - 60 and w,
+                   "the stranded window to come back")
+    assert s.cursors()[two]["x"] < 1600, s.cursors()
+    notes = {n["id"]: n for n in s.notifications()}
+    assert notes[theirs]["output"] == L and notes[theirs]["visible"], notes
+    assert s.q.cmd("output", L, "off")["ok"] is False  # the last one stays on
+    s.type(two, "still here\n")
+    expect_file(b, "still here\n")
+    with Image.open(s.screenshot("one-off")) as image:
+        assert image.size == (1600, 900), image.size
+
+    # And on again, to the left this time.
+    s.cmd("output", R, "on", "pos", "-1600", "0")
+    outs = s.outputs()
+    assert outs[R]["enabled"] and outs[R]["x"] == -1600, outs
+    with Image.open(s.screenshot("both-again")) as image:
+        assert image.size == (3200, 900), image.size
+    s.cmd("move", 1, -800, 450)
+    assert s.cursors()[1]["x"] == -800
+    s.type(1, "one\n")
+    expect_file(a, "one\n")
+    s.alive()
+
+
+test_two_screens.env = {"WLR_HEADLESS_OUTPUTS": "2", "QOO_LOCK_PASSWORD": "pw"}
+
+
+def desktops(s):
+    """{screen name: (the desktop it shows, [[window ids] per desktop])}."""
+    return {d["output"]: (d["current"], d["windows"]) for d in s.cmd("desktops")["screens"]}
+
+
+def test_desktops(s):
+    """A screen has several desktops. Putting one away takes its windows out
+    of reach; every cursor gets its own window back when it returns."""
+    a, b, c = (os.path.join(s.dir, f"{n}.txt") for n in "abc")
+    two = s.new_cursor("guest")
+    assert s.cmd("desktops")["count"] == 4 and desktops(s) == {"HEADLESS-1": (1, [[], [], [], []])}
+    s.cmd("move", 1, 400, 350)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1100, 550)
+    win_b = s.terminal(two, b)["id"]
+    time.sleep(0.5)
+    s.type(1, "one\n")
+    s.type(two, "two\n")
+    expect_file(a, "one\n")
+    expect_file(b, "two\n")
+    box = s.windows()[win_a]
+    spot = box["x"] + box["width"] - 80, box["y"] + box["height"] - 40  # inside window A
+    shown = s.pixel("first", *spot)
+
+    # Cursor 1 goes to the next desktop. It is empty: both windows are out of
+    # sight and out of reach, and nothing typed lands anywhere.
+    s.cmd("key", 1, "ctrl+alt+Right")
+    assert desktops(s)["HEADLESS-1"] == (2, [[win_a, win_b], [], [], []])
+    windows, cursors = s.windows(), s.cursors()
+    assert not windows[win_a]["visible"] and not windows[win_b]["visible"], windows
+    assert cursors[1]["focus"] is None and cursors[two]["focus"] is None, cursors
+    assert cursors[1]["desktop"] == 2 and cursors[two]["desktop"] == 2, cursors
+    assert s.pixel("second", *spot) != shown
+    s.cmd("move", two, 1100, 560)
+    s.cmd("button", two, "left")  # where window B was
+    s.type(two, "lost\n")
+    assert [i for i in s.cmd("panel")["items"] if i["kind"] == "window"] == []
+
+    # A window opened here belongs here.
+    win_c = s.terminal(1, c)["id"]
+    assert s.windows()[win_c]["desktop"] == 2 and s.cursors()[1]["focus"] == win_c
+    s.type(1, "three\n")
+    expect_file(c, "three\n")
+
+    # The other cursor clicks "1" in the panel. Everyone is back in the
+    # window they were in, cursor 1 included, though it did nothing.
+    x, y = panel_item(s, "desktop", 1)
+    s.cmd("move", two, x, y)
+    s.cmd("button", two, "left")
+    assert desktops(s)["HEADLESS-1"] == (1, [[win_a, win_b], [win_c], [], []])
+    cursors = s.cursors()
+    assert cursors[1]["focus"] == win_a and cursors[two]["focus"] == win_b, cursors
+    assert not s.windows()[win_c]["visible"]
+    s.type(1, "back\n")
+    s.type(two, "again\n")
+    expect_file(a, "one\nback\n")
+    expect_file(b, "two\nagain\n")  # ("lost" went nowhere)
+    wait_for(lambda: len([i for i in s.cmd("panel")["items"] if i["kind"] == "window"]) == 2,
+             "the panel to list this desktop's two windows")
+
+    # With Shift, the window I am in comes along.
+    s.cmd("key", 1, "ctrl+alt+shift+3")
+    assert desktops(s)["HEADLESS-1"] == (3, [[win_b], [win_c], [win_a], []])
+    assert s.windows()[win_a]["visible"] and s.cursors()[1]["focus"] == win_a
+    assert s.cursors()[two]["focus"] is None
+    s.type(1, "moved\n")
+    expect_file(a, "one\nback\nmoved\n")
+
+    # A window can be sent away without following it...
+    s.cmd("send", win_a, "desktop", 4)
+    assert desktops(s)["HEADLESS-1"] == (3, [[win_b], [win_c], [], [win_a]])
+    assert not s.windows()[win_a]["visible"] and s.cursors()[1]["focus"] is None
+    # ...and focusing a window that is put away brings its desktop up.
+    s.cmd("focus", two, win_b)
+    assert desktops(s)["HEADLESS-1"][0] == 1 and s.cursors()[two]["focus"] == win_b
+    s.type(two, "found\n")
+    expect_file(b, "two\nagain\nfound\n")
+
+    # There is no desktop 0 or 5, and a window can close while put away.
+    assert s.q.cmd("desktop", 1, "prev")["ok"] is False
+    assert s.q.cmd("desktop", 1, 5)["ok"] is False
+    s.cmd("close", win_c)
+    wait_for(lambda: win_c not in s.windows(), "the hidden window to close")
+    s.cmd("desktop", 1, 4)
+    assert s.cursors()[1]["focus"] == win_a  # the one free window there
+    s.screenshot("fourth")
+    s.alive()
+
+
+def test_screens_have_their_own_desktops(s):
+    """Two screens, two people: each flips through desktops without moving
+    anything on the other's screen, and windows can change screens."""
+    a, b = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    outs = s.outputs()
+    L, R = sorted(outs, key=lambda name: outs[name]["x"])
+    two = s.new_cursor("guest")
+    s.cmd("move", 1, 400, 300)
+    s.cmd("move", two, 2400, 400)
+    win_a = s.terminal(1, a)["id"]
+    win_b = s.terminal(two, b)["id"]
+    time.sleep(0.5)
+    windows = s.windows()
+    assert windows[win_a]["output"] == L and windows[win_b]["output"] == R, windows
+
+    # The left screen goes to desktop 2; the right one is untouched.
+    s.cmd("key", 1, "ctrl+alt+2")
+    assert desktops(s) == {L: (2, [[win_a], [], [], []]), R: (1, [[win_b], [], [], []])}
+    assert s.cursors()[two]["focus"] == win_b and s.windows()[win_b]["visible"]
+    s.type(two, "undisturbed\n")
+    expect_file(b, "undisturbed\n")
+    # Each screen's panel has its own row of desktops.
+    x, y = panel_item(s, "desktop", 3, output=R)
+    assert x > 1600
+    s.cmd("move", two, x, y)
+    s.cmd("button", two, "left")
+    assert desktops(s)[L][0] == 2 and desktops(s)[R][0] == 3
+    s.cmd("desktop", 1, 1)
+    s.cmd("desktop", two, 1)
+    assert s.cursors()[1]["focus"] == win_a and s.cursors()[two]["focus"] == win_b
+
+    # Send my window to the screen on the right: it lands on the desktop
+    # that screen is showing, and I keep typing in it.
+    s.cmd("desktop", two, 2)
+    s.cmd("key", 1, "alt+shift+Right")
+    window = s.windows()[win_a]
+    assert window["output"] == R and window["x"] >= 1600 and window["desktop"] == 2, window
+    assert window["visible"] and s.cursors()[1]["focus"] == win_a
+    s.type(1, "over here\n")
+    expect_file(a, "over here\n")
+    # A maximized window fills whichever screen it is sent to.
+    s.cmd("tile", win_a, "max")
+    wait_for(lambda: s.windows()[win_a]["width"] == 1600, "maximize")
+    s.cmd("key", 1, "alt+shift+Left")
+    window = wait_for(lambda: (w := s.windows()[win_a])["x"] == 0 and w, "the window to cross")
+    assert (window["output"], window["width"], window["tile"]) == (L, 1600, "maximized"), window
+    s.cmd("tile", win_a, "none")
+    s.cmd("desktop", two, 1)
+
+    # Dragged across by its title bar, a window changes screens too.
+    window = s.windows()[win_b]
+    x, y = window["x"] + window["width"] // 2, window["y"] + 12
+    s.cmd("move", two, x, y)
+    s.cmd("button", two, "left", "down")
+    for step in range(1, 9):
+        s.cmd("move", two, x - step * 250, y + 20)
+    s.cmd("button", two, "left", "up")
+    assert s.windows()[win_b]["output"] == L and s.windows()[win_b]["x"] < 1600
+    s.cmd("send", win_b, "screen", R)
+    assert s.windows()[win_b]["output"] == R and s.windows()[win_b]["x"] >= 1600
+
+    # Screens can be rearranged; windows stay on their own screen.
+    before = s.windows()[win_b]
+    s.cmd("output", R, "pos", 0, 900)  # below, instead of to the right
+    after = s.windows()[win_b]
+    assert (after["x"], after["y"]) == (before["x"] - 1600, before["y"] + 900), (before, after)
+    assert after["output"] == R
+    s.screenshot("stacked")
+    s.cmd("output", R, "pos", 1600, 0)
+    s.alive()
+
+
+test_screens_have_their_own_desktops.env = {"WLR_HEADLESS_OUTPUTS": "2"}
+
+
+def test_virtual_screens(s):
+    """A screen with no monitor behind it can be added, viewed remotely by
+    someone whose pointer stays on it, and taken away again."""
+    a = os.path.join(s.dir, "a.txt")
+    name = s.cmd("output-add", "1280x720")["name"]
+    outs = s.outputs()
+    assert sorted(outs) == ["HEADLESS-1", name], outs
+    extra = outs[name]
+    assert (extra["x"], extra["width"], extra["height"], extra["virtual"]) == \
+        (1600, 1280, 720, True), extra
+    assert outs["HEADLESS-1"]["virtual"]  # (in a test, every screen is)
+    assert s.q.cmd("output-add", "10x10")["ok"] is False
+
+    # A viewer of that screen sees it alone, and its pointer is on it.
+    viewer = s.vnc_server(5921, "-o", name)
+    assert (viewer.width, viewer.height) == (1280, 720), (viewer.width, viewer.height)
+    viewer.pointer(100, 200)
+    cursor = wait_for(lambda: [c for c in s.cursors().values() if c["output"] == name],
+                      "the viewer's cursor on its screen")[0]
+    assert (cursor["x"], cursor["y"]) == (1700, 200), cursor
+    viewer.pointer(1279, 719)
+    cursor = s.cursors()[cursor["id"]]
+    assert (cursor["x"], cursor["y"]) == (1600 + 1279, 719), cursor
+
+    # What it opens is on its screen, with that screen's own desktops.
+    win = s.terminal(cursor["id"], a)["id"]
+    assert s.windows()[win]["output"] == name
+    time.sleep(0.4)
+    c = s.windows()[win]["content"]
+    viewer.click(c["x"] - 1600 + 40, c["y"] + 40)
+    viewer.type("remote\n")
+    expect_file(a, "remote\n")
+    s.cmd("desktop", cursor["id"], 2)
+    assert desktops(s) == {"HEADLESS-1": (1, [[], [], [], []]), name: (2, [[win], [], [], []])}
+    s.cmd("desktop", cursor["id"], 1)
+
+    # Take the screen away: its window moves to the one that is left.
+    s.cmd("output-remove", name)
+    assert sorted(s.outputs()) == ["HEADLESS-1"]
+    window = wait_for(lambda: (w := s.windows()[win])["output"] == "HEADLESS-1" and w,
+                      "the window to move")
+    assert window["visible"] and window["x"] < 1600, window
+    assert s.q.cmd("output-remove", "HEADLESS-1")["ok"] is False  # the last one
+    again = s.cmd("output-add")["name"]
+    assert (s.outputs()[again]["width"], s.outputs()[again]["height"]) == (1920, 1080)
+    s.alive()
+
+
 TESTS = [
     test_starts,
     test_two_cursors_two_focuses,
@@ -910,6 +1558,15 @@ TESTS = [
     test_launcher_belongs_to_one_cursor,
     test_window_controls,
     test_remote_viewers_use_the_shell,
+    test_layer_shell_clients,
+    test_notifications,
+    test_lock_screen,
+    test_display_settings,
+    test_config_file,
+    test_two_screens,
+    test_desktops,
+    test_screens_have_their_own_desktops,
+    test_virtual_screens,
 ]
 
 
@@ -922,7 +1579,10 @@ def main(argv):
             continue
         session = None
         try:
-            session = Session(test.__name__.removeprefix("test_"))
+            session = Session(test.__name__.removeprefix("test_"),
+                              env=getattr(test, "env", None),
+                              dbus=getattr(test, "dbus", False),
+                              config=getattr(test, "config", None))
             test(session)
             print(f"PASS  {test.__name__}")
         except Exception:

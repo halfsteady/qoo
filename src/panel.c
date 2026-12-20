@@ -1,11 +1,12 @@
 /*
  * The panel: a bar along the top of each screen.
  *
- *   [Apps]  [window] [window] ...            (1) (2) (agent)   Sun 20 Dec 14:05
+ *   [Apps] 1 2 3 4  [window] [window] ...    (1) (2) (agent)   Sun 20 Dec 14:05
  *
  * It is shared by every cursor but acts for the one that clicks it: "Apps"
  * opens that cursor's launcher, a window button focuses that window for that
- * cursor. Window buttons are underlined in the colours of the cursors
+ * cursor. The numbers are this screen's desktops; the window buttons are the
+ * windows on the desktop it is showing. Window buttons are underlined in the colours of the cursors
  * focused on them, so the bar also shows who is working where.
  */
 #include <linux/input-event-codes.h>
@@ -27,6 +28,7 @@ enum panel_item_kind {
 	PANEL_WINDOW,
 	PANEL_CURSOR,
 	PANEL_CLOCK,
+	PANEL_DESKTOP, // id: its number, from 1
 };
 
 struct panel_item {
@@ -65,13 +67,15 @@ static void clock_text(char *buf, size_t size) {
 	strftime(buf, size, "%a %-d %b  %H:%M", &tm);
 }
 
-/* Windows in the order they were opened, so buttons do not jump around. */
-static int panel_windows(struct qoo_server *server, struct qoo_toplevel **out,
+/* The windows on the desktop this screen is showing, in the order they
+ * were opened, so buttons do not jump around. */
+static int panel_windows(struct qoo_panel *panel, struct qoo_toplevel **out,
 		int max) {
 	int n = 0;
 	struct qoo_toplevel *toplevel;
-	wl_list_for_each(toplevel, &server->toplevels, link) {
-		if (toplevel->mapped && n < max) {
+	wl_list_for_each(toplevel, &panel->server->toplevels, link) {
+		if (toplevel->mapped && n < max && qoo_toplevel_on_current(toplevel) &&
+				(toplevel->output == panel->output || !toplevel->output)) {
 			out[n++] = toplevel;
 		}
 	}
@@ -161,6 +165,41 @@ static void panel_render(struct qoo_panel *panel) {
 	panel_add_item(panel, PANEL_APPS, 0, x, 0, apps_w, h);
 	x += apps_w + 10;
 
+	/* This screen's desktops: the one showing is lit, ones with windows on
+	 * them are marked with a dot. */
+	if (server->desktops > 1) {
+		bool occupied[QOO_MAX_DESKTOPS] = {false};
+		struct qoo_toplevel *toplevel;
+		wl_list_for_each(toplevel, &server->toplevels, link) {
+			if (toplevel->output == panel->output && toplevel->desktop >= 0 &&
+					toplevel->desktop < QOO_MAX_DESKTOPS) {
+				occupied[toplevel->desktop] = true;
+			}
+		}
+		const int dw = 24;
+		for (int d = 0; d < server->desktops; d++) {
+			bool current = d == panel->output->desktop;
+			char label[16];
+			snprintf(label, sizeof(label), "%d", d + 1);
+			if (current) {
+				qoo_rounded_rect(cr, x, by, dw, PANEL_BUTTON_H, 7);
+				cairo_set_source_rgba(cr, 1, 1, 1, 0.16);
+				cairo_fill(cr);
+			}
+			qoo_text_size(PANEL_FONT, label, 0, &tw, NULL);
+			qoo_text_draw(cr, PANEL_FONT, label, x + (dw - tw) / 2.0, ty - 1, 0,
+				current || occupied[d] ? color_text : color_dim);
+			if (occupied[d]) {
+				cairo_arc(cr, x + dw / 2.0, by + PANEL_BUTTON_H - 4.5, 1.6, 0, 6.2832);
+				cairo_set_source_rgba(cr, 0.92, 0.93, 0.95, current ? 0.95 : 0.60);
+				cairo_fill(cr);
+			}
+			panel_add_item(panel, PANEL_DESKTOP, (uint32_t)d + 1, x, 0, dw, h);
+			x += dw + 2;
+		}
+		x += 8;
+	}
+
 	/* Right side, laid out from the edge inwards: clock, then cursors. */
 	char clock[64];
 	clock_text(clock, sizeof(clock));
@@ -208,7 +247,7 @@ static void panel_render(struct qoo_panel *panel) {
 
 	/* Windows fill what is left in the middle. */
 	struct qoo_toplevel *windows[64];
-	int n = panel_windows(server, windows, 64);
+	int n = panel_windows(panel, windows, 64);
 	int avail = right - x;
 	if (n > 0 && avail > PANEL_WINDOW_MIN) {
 		int gap = 5;
@@ -278,13 +317,14 @@ static void panel_render(struct qoo_panel *panel) {
 	}
 
 	qoo_canvas_end(cr);
-	wlr_scene_buffer_set_buffer(panel->node, buffer);
+	qoo_scene_set_buffer(panel->node, buffer);
 	wlr_buffer_drop(buffer);
 }
 
 static void panel_idle_render(void *data) {
 	struct qoo_server *server = data;
 	server->panel_idle = NULL;
+	qoo_foreign_sync(server); // third-party taskbars show the same things
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		if (output->panel) {
@@ -295,7 +335,7 @@ static void panel_idle_render(void *data) {
 
 /* Something the panel shows has changed; redraw it once things settle. */
 void qoo_panel_update(struct qoo_server *server) {
-	if (server->panel_height == 0 || server->panel_idle) {
+	if (server->panel_idle) {
 		return;
 	}
 	server->panel_idle =
@@ -376,6 +416,8 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 		}
 		if (item->kind == PANEL_APPS && button == BTN_LEFT) {
 			qoo_launcher_toggle(cursor);
+		} else if (item->kind == PANEL_DESKTOP && button == BTN_LEFT) {
+			qoo_desktop_go(panel->output, (int)item->id - 1, cursor, false);
 		} else if (item->kind == PANEL_WINDOW) {
 			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
 			if (!toplevel) {
@@ -402,7 +444,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 
 /* For the control socket and tests. */
 void qoo_panel_describe(struct qoo_server *server, FILE *out) {
-	static const char *kinds[] = {"apps", "window", "cursor", "clock"};
+	static const char *kinds[] = {"apps", "window", "cursor", "clock", "desktop"};
 	fprintf(out, "{\"ok\":true,\"height\":%d,\"items\":[", server->panel_height);
 	struct qoo_output *output;
 	bool first = true;
@@ -411,9 +453,9 @@ void qoo_panel_describe(struct qoo_server *server, FILE *out) {
 		for (int i = 0; panel && i < panel->nitems; i++) {
 			struct panel_item *item = &panel->items[i];
 			fprintf(out, "%s{\"kind\":\"%s\",\"id\":%u,\"x\":%d,\"y\":%d,"
-				"\"width\":%d,\"height\":%d}", first ? "" : ",", kinds[item->kind],
-				item->id, item->box.x, item->box.y, item->box.width,
-				item->box.height);
+				"\"width\":%d,\"height\":%d,\"output\":\"%s\"}", first ? "" : ",",
+				kinds[item->kind], item->id, item->box.x, item->box.y,
+				item->box.width, item->box.height, output->wlr_output->name);
 			first = false;
 		}
 	}

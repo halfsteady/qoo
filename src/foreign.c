@@ -1,0 +1,198 @@
+/*
+ * What other programs may know and ask about windows.
+ *
+ * - The window list (wlr-foreign-toplevel-management): third-party taskbars
+ *   and docks show the open windows and can focus, minimize or close them.
+ *   A click in such a bar acts for the cursor that clicked it.
+ * - Focus requests (xdg-activation): an app may ask for another window to be
+ *   brought forward, e.g. a link clicked in a terminal opening in a browser
+ *   that is already running. Only the cursor that was using the asking app
+ *   has its focus moved; nobody else's.
+ * - Idle inhibition: a video player can keep the screen from locking itself.
+ */
+#include <stdlib.h>
+#include <string.h>
+#include <wlr/types/wlr_foreign_toplevel_management_v1.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
+#include <wlr/types/wlr_xdg_activation_v1.h>
+
+#include "qoo.h"
+
+static struct qoo_cseat *cseat_for_seat(struct qoo_server *server,
+		struct wlr_seat *seat) {
+	struct qoo_cseat *cs;
+	wl_list_for_each(cs, &server->cseats, link) {
+		if (cs->seat == seat) {
+			return cs;
+		}
+	}
+	return NULL;
+}
+
+/* ---- the window list --------------------------------------------------- */
+
+static void foreign_handle_activate(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel =
+		wl_container_of(listener, toplevel, foreign_activate);
+	struct wlr_foreign_toplevel_handle_v1_activated_event *event = data;
+	/* The seat is the bar's own: whoever is pointing at the bar asked. */
+	struct qoo_cseat *cs = cseat_for_seat(toplevel->server, event->seat);
+	struct qoo_cursor *cursor = cs && cs->pointer_owner ? cs->pointer_owner :
+		cs && cs->keyboard_owner ? cs->keyboard_owner :
+		qoo_cursor_most_recent(toplevel->server);
+	if (cursor && toplevel->mapped) {
+		qoo_cursor_set_focus(cursor, toplevel);
+	}
+}
+
+static void foreign_handle_close(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel =
+		wl_container_of(listener, toplevel, foreign_close);
+	wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+}
+
+static void foreign_handle_minimize(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel =
+		wl_container_of(listener, toplevel, foreign_minimize);
+	struct wlr_foreign_toplevel_handle_v1_minimized_event *event = data;
+	qoo_toplevel_set_minimized(toplevel, event->minimized);
+}
+
+static void foreign_handle_maximize(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel =
+		wl_container_of(listener, toplevel, foreign_maximize);
+	struct wlr_foreign_toplevel_handle_v1_maximized_event *event = data;
+	qoo_toplevel_set_tile(toplevel,
+		event->maximized ? QOO_TILE_MAXIMIZED : QOO_TILE_NONE);
+}
+
+void qoo_foreign_unmap(struct qoo_toplevel *toplevel) {
+	if (!toplevel->foreign) {
+		return;
+	}
+	wl_list_remove(&toplevel->foreign_activate.link);
+	wl_list_remove(&toplevel->foreign_close.link);
+	wl_list_remove(&toplevel->foreign_minimize.link);
+	wl_list_remove(&toplevel->foreign_maximize.link);
+	wlr_foreign_toplevel_handle_v1_destroy(toplevel->foreign);
+	toplevel->foreign = NULL;
+	toplevel->foreign_output = NULL;
+}
+
+static void foreign_map(struct qoo_toplevel *toplevel) {
+	struct qoo_server *server = toplevel->server;
+	toplevel->foreign = wlr_foreign_toplevel_handle_v1_create(server->foreign_mgr);
+	if (!toplevel->foreign) {
+		return;
+	}
+	toplevel->foreign_activate.notify = foreign_handle_activate;
+	wl_signal_add(&toplevel->foreign->events.request_activate,
+		&toplevel->foreign_activate);
+	toplevel->foreign_close.notify = foreign_handle_close;
+	wl_signal_add(&toplevel->foreign->events.request_close,
+		&toplevel->foreign_close);
+	toplevel->foreign_minimize.notify = foreign_handle_minimize;
+	wl_signal_add(&toplevel->foreign->events.request_minimize,
+		&toplevel->foreign_minimize);
+	toplevel->foreign_maximize.notify = foreign_handle_maximize;
+	wl_signal_add(&toplevel->foreign->events.request_maximize,
+		&toplevel->foreign_maximize);
+}
+
+/* Bring the published window list in line with the windows. */
+void qoo_foreign_sync(struct qoo_server *server) {
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (!toplevel->mapped) {
+			continue;
+		}
+		if (!toplevel->foreign) {
+			foreign_map(toplevel);
+			if (!toplevel->foreign) {
+				continue;
+			}
+		}
+		struct wlr_foreign_toplevel_handle_v1 *handle = toplevel->foreign;
+		const char *title = toplevel->xdg_toplevel->title;
+		const char *app_id = toplevel->xdg_toplevel->app_id;
+		title = title ? title : "";
+		app_id = app_id ? app_id : "";
+		if (!handle->title || strcmp(handle->title, title)) {
+			wlr_foreign_toplevel_handle_v1_set_title(handle, title);
+		}
+		if (!handle->app_id || strcmp(handle->app_id, app_id)) {
+			wlr_foreign_toplevel_handle_v1_set_app_id(handle, app_id);
+		}
+		/* A window is "on" its screen while its desktop is the one showing,
+		 * so a bar that lists its own screen's windows lists what is there. */
+		struct wlr_output *output = toplevel->output &&
+			qoo_toplevel_on_current(toplevel) ? toplevel->output->wlr_output : NULL;
+		if (output != toplevel->foreign_output) {
+			if (toplevel->foreign_output) {
+				wlr_foreign_toplevel_handle_v1_output_leave(handle,
+					toplevel->foreign_output);
+			}
+			if (output) {
+				wlr_foreign_toplevel_handle_v1_output_enter(handle, output);
+			}
+			toplevel->foreign_output = output;
+		}
+		wlr_foreign_toplevel_handle_v1_set_activated(handle,
+			qoo_toplevel_focus_count(toplevel) > 0);
+		wlr_foreign_toplevel_handle_v1_set_minimized(handle, toplevel->minimized);
+		wlr_foreign_toplevel_handle_v1_set_maximized(handle,
+			toplevel->tile == QOO_TILE_MAXIMIZED);
+	}
+}
+
+/* A screen is going away; forget it before the window list trips on it. */
+void qoo_foreign_output_destroy(struct qoo_server *server,
+		struct wlr_output *output) {
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->foreign_output == output) {
+			toplevel->foreign_output = NULL;
+		}
+	}
+}
+
+/* ---- focus requests ---------------------------------------------------- */
+
+static void server_request_activate(struct wl_listener *listener, void *data) {
+	struct qoo_server *server =
+		wl_container_of(listener, server, request_activate);
+	struct wlr_xdg_activation_v1_request_activate_event *event = data;
+	struct wlr_xdg_toplevel *xdg_toplevel =
+		wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
+	if (!xdg_toplevel || !event->token->seat) {
+		return; // not a window, or not the result of anyone's input
+	}
+	struct qoo_cseat *cs = cseat_for_seat(server, event->token->seat);
+	struct qoo_cursor *cursor = cs && cs->keyboard_owner ? cs->keyboard_owner :
+		cs ? cs->pointer_owner : NULL;
+	if (!cursor) {
+		return;
+	}
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->xdg_toplevel == xdg_toplevel && toplevel->mapped) {
+			qoo_cursor_set_focus(cursor, toplevel);
+			return;
+		}
+	}
+}
+
+/* Is something (a video, a presentation) asking for the screen to stay on? */
+bool qoo_idle_inhibited(struct qoo_server *server) {
+	return server->idle_inhibit &&
+		!wl_list_empty(&server->idle_inhibit->inhibitors);
+}
+
+void qoo_foreign_init(struct qoo_server *server) {
+	server->foreign_mgr = wlr_foreign_toplevel_manager_v1_create(server->display);
+	server->activation = wlr_xdg_activation_v1_create(server->display);
+	server->request_activate.notify = server_request_activate;
+	wl_signal_add(&server->activation->events.request_activate,
+		&server->request_activate);
+	server->idle_inhibit = wlr_idle_inhibit_v1_create(server->display);
+}

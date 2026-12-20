@@ -18,21 +18,27 @@ running() {
 }
 
 if ! running; then
+	# The container's session bus lives where qoo can reach it too, so that
+	# notifications from these apps appear on the desktop.
+	BUS_DIR=$RUNTIME/$NAME
+	mkdir -p -m 700 "$BUS_DIR"
+	rm -f "$BUS_DIR/bus"
 	docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" \
 		-v "$RUNTIME/$WAYLAND_DISPLAY:/qoo/wayland" \
+		-v "$BUS_DIR:/tmp/run" \
 		-v "$HOME:$HOME" -w "$HOME" \
 		-e HOME="$HOME" -e WAYLAND_DISPLAY=/qoo/wayland \
 		-e XDG_RUNTIME_DIR=/tmp/run -e LANG=C.UTF-8 \
 		-e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/run/bus \
 		-e XCURSOR_THEME=DMZ-White -e NO_AT_BRIDGE=1 -e TZ="${TZ:-}" \
-		"$IMAGE" sh -c 'mkdir -p -m 700 /tmp/run &&
-			exec dbus-daemon --session --nofork --address=unix:path=/tmp/run/bus' \
+		"$IMAGE" dbus-daemon --session --nofork --address=unix:path=/tmp/run/bus \
 		>/dev/null 2>&1 || true   # lost a race with another launch: fine
 	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
 		running && docker exec "$NAME" test -S /tmp/run/bus 2>/dev/null && break
 		sleep 0.1
 	done
 	running || { echo "qoo-app: could not start the $IMAGE container" >&2; exit 1; }
+	qooctl notify-bus "$BUS_DIR/bus" >/dev/null 2>&1 || true
 fi
 
 # QOO_CURSOR tells qoo which cursor the new window belongs to.

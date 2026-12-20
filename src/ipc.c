@@ -59,6 +59,13 @@ static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 	} else {
 		fputs(",\"focus\":null", out);
 	}
+	struct qoo_output *screen = qoo_cursor_output(cursor);
+	if (screen) {
+		fprintf(out, ",\"output\":\"%s\",\"desktop\":%d",
+			screen->wlr_output->name, screen->desktop + 1);
+	} else {
+		fputs(",\"output\":null,\"desktop\":0", out);
+	}
 	fprintf(out, ",\"launcher\":%s", cursor->launcher ? "true" : "false");
 	fputs(",\"devices\":[", out);
 	struct qoo_device *device;
@@ -88,6 +95,13 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 	static const char *tiles[] = {"none", "maximized", "left", "right"};
 	fprintf(out, ",\"minimized\":%s,\"tile\":\"%s\"",
 		toplevel->minimized ? "true" : "false", tiles[toplevel->tile]);
+	if (toplevel->output) {
+		fprintf(out, ",\"output\":\"%s\"", toplevel->output->wlr_output->name);
+	} else {
+		fputs(",\"output\":null", out);
+	}
+	fprintf(out, ",\"desktop\":%d,\"visible\":%s", toplevel->desktop + 1,
+		qoo_toplevel_visible(toplevel) ? "true" : "false");
 	fputs(",\"focused_by\":[", out);
 	struct qoo_cursor *cursor;
 	bool first = true;
@@ -332,6 +346,142 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		fputc('}', out);
 	} else if (!strcmp(cmd, "panel")) {
 		qoo_panel_describe(server, out);
+	} else if (!strcmp(cmd, "lock")) {
+		if (!qoo_lock(server)) {
+			reply_error(out, "no way to check a password here "
+				"(set QOO_LOCK_PASSWORD, or run as a user PAM knows)");
+			return;
+		}
+		qoo_lock_describe(server, out);
+	} else if (!strcmp(cmd, "locked")) {
+		qoo_lock_describe(server, out);
+	} else if (!strcmp(cmd, "notify")) {
+		/* notify CURSOR|0 SUMMARY[\nBODY] */
+		char *word = next_word(&rest);
+		struct qoo_cursor *cursor = NULL;
+		if (strcmp(word, "0")) {
+			cursor = qoo_cursor_by_id(server, (uint32_t)atoi(word));
+			if (!cursor) {
+				reply_error(out, "no such cursor");
+				return;
+			}
+		}
+		unescape(rest);
+		char *body = strchr(rest, '\n');
+		if (body) {
+			*body++ = '\0';
+		}
+		uint32_t id = qoo_notify_show(server, cursor, rest, body);
+		fprintf(out, "{\"ok\":true,\"id\":%u}", id);
+	} else if (!strcmp(cmd, "notify-bus")) {
+		/* notify-bus /path/to/a/bus/socket: be the notification service
+		 * there too (a container of apps has a session bus of its own). */
+		unescape(rest);
+		const char *error = qoo_notify_add_bus(server, rest);
+		if (error) {
+			reply_error(out, error);
+			return;
+		}
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "notifications")) {
+		qoo_notify_describe(server, out);
+	} else if (!strcmp(cmd, "dismiss")) {
+		qoo_notify_dismiss(server, (uint32_t)atoi(next_word(&rest)));
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "layers")) {
+		qoo_layer_describe(server, out);
+	} else if (!strcmp(cmd, "outputs")) {
+		qoo_output_describe(server, out);
+	} else if (!strcmp(cmd, "output")) {
+		/* output NAME mode 1920x1080@60 scale 2 pos 0 0 transform 90 on|off */
+		struct qoo_output *output = qoo_output_by_name(server, next_word(&rest));
+		if (!output) {
+			reply_error(out, "no such screen (see outputs)");
+			return;
+		}
+		const char *error = qoo_output_configure(output, rest);
+		if (error) {
+			reply_error(out, error);
+			return;
+		}
+		qoo_output_describe(server, out);
+	} else if (!strcmp(cmd, "output-add")) {
+		/* output-add [WIDTHxHEIGHT]: a virtual screen, to view remotely */
+		int width = 1920, height = 1080;
+		char *size = next_word(&rest);
+		if (*size && sscanf(size, "%dx%d", &width, &height) != 2) {
+			reply_error(out, "output-add wants WIDTHxHEIGHT");
+			return;
+		}
+		struct qoo_output *added = NULL;
+		const char *error = qoo_output_add_virtual(server, width, height, &added);
+		if (error) {
+			reply_error(out, error);
+			return;
+		}
+		fprintf(out, "{\"ok\":true,\"name\":\"%s\"}", added->wlr_output->name);
+	} else if (!strcmp(cmd, "output-remove")) {
+		struct qoo_output *output = qoo_output_by_name(server, next_word(&rest));
+		if (!output) {
+			reply_error(out, "no such screen (see outputs)");
+			return;
+		}
+		const char *error = qoo_output_remove_virtual(output);
+		if (error) {
+			reply_error(out, error);
+			return;
+		}
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "desktops")) {
+		qoo_desktop_describe(server, out);
+	} else if (!strcmp(cmd, "desktop")) {
+		/* desktop CURSOR N|next|prev [take]: on the screen that cursor is at */
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		struct qoo_output *output = qoo_cursor_output(cursor);
+		if (!output) {
+			reply_error(out, "that cursor is not on any screen");
+			return;
+		}
+		char *which = next_word(&rest);
+		int target = !strcmp(which, "next") ? output->desktop + 1 :
+			!strcmp(which, "prev") ? output->desktop - 1 : atoi(which) - 1;
+		if (target < 0 || target >= server->desktops) {
+			reply_error(out, "no such desktop");
+			return;
+		}
+		qoo_desktop_go(output, target, cursor, !strcmp(next_word(&rest), "take"));
+		qoo_desktop_describe(server, out);
+	} else if (!strcmp(cmd, "send")) {
+		/* send WINDOW desktop N | send WINDOW screen NAME */
+		struct qoo_toplevel *toplevel =
+			qoo_toplevel_by_id(server, (uint32_t)atoi(next_word(&rest)));
+		if (!toplevel || !toplevel->mapped) {
+			reply_error(out, "no such window");
+			return;
+		}
+		char *where = next_word(&rest), *which = next_word(&rest);
+		if (!strcmp(where, "desktop")) {
+			int target = atoi(which) - 1;
+			if (target < 0 || target >= server->desktops) {
+				reply_error(out, "no such desktop");
+				return;
+			}
+			qoo_toplevel_send_to_desktop(toplevel, target);
+		} else if (!strcmp(where, "screen")) {
+			struct qoo_output *output = qoo_output_by_name(server, which);
+			if (!output || wlr_box_empty(&output->box)) {
+				reply_error(out, "no such screen, or it is off (see outputs)");
+				return;
+			}
+			qoo_toplevel_send_to_output(toplevel, output);
+		} else {
+			reply_error(out, "send WINDOW desktop N, or send WINDOW screen NAME");
+			return;
+		}
+		fputs("{\"ok\":true,\"window\":", out);
+		write_window(out, toplevel);
+		fputc('}', out);
 	} else if (!strcmp(cmd, "quit")) {
 		wl_display_terminate(server->display);
 		fputs("{\"ok\":true}", out);

@@ -78,7 +78,7 @@ static bool paint_image(cairo_t *cr, const char *path, int w, int h) {
 	return true;
 }
 
-/* (Re)draw the background to cover every screen. */
+/* (Re)draw the background: every screen gets the whole picture. */
 void qoo_wallpaper_update(struct qoo_server *server) {
 	struct wlr_box box;
 	wlr_output_layout_get_box(server->output_layout, NULL, &box);
@@ -91,8 +91,28 @@ void qoo_wallpaper_update(struct qoo_server *server) {
 		return;
 	}
 	const char *path = getenv("QOO_WALLPAPER");
-	if (!path || !path[0] || !paint_image(cr, path, box.width, box.height)) {
-		paint_generated(cr, box.width, box.height);
+	bool generated = false;
+	cairo_set_source_rgb(cr, 0.07, 0.09, 0.16); // between screens, if anywhere
+	cairo_paint(cr);
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct wlr_box screen;
+		wlr_output_layout_get_box(server->output_layout, output->wlr_output,
+			&screen);
+		if (wlr_box_empty(&screen)) {
+			continue;
+		}
+		cairo_save(cr);
+		cairo_translate(cr, screen.x - box.x, screen.y - box.y);
+		cairo_rectangle(cr, 0, 0, screen.width, screen.height);
+		cairo_clip(cr);
+		if (!path || !path[0] || !paint_image(cr, path, screen.width, screen.height)) {
+			paint_generated(cr, screen.width, screen.height);
+			generated = true;
+		}
+		cairo_restore(cr);
+	}
+	if (generated) {
 		dither(cairo_get_target(cr));
 	}
 	qoo_canvas_end(cr);
@@ -101,7 +121,7 @@ void qoo_wallpaper_update(struct qoo_server *server) {
 		server->wallpaper = wlr_scene_buffer_create(server->layer_bg, NULL);
 	}
 	wlr_scene_node_set_position(&server->wallpaper->node, box.x, box.y);
-	wlr_scene_buffer_set_buffer(server->wallpaper, buffer);
+	qoo_scene_set_buffer(server->wallpaper, buffer);
 	pixman_region32_t opaque;
 	pixman_region32_init_rect(&opaque, 0, 0, box.width, box.height);
 	wlr_scene_buffer_set_opaque_region(server->wallpaper, &opaque);

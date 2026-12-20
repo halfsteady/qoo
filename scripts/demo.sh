@@ -3,6 +3,7 @@
 # VNC viewers. Every viewer that connects gets a cursor of its own.
 #
 #   ./dev demo          start (or restart) the demo
+#   ./dev demo 2        the same with two screens, each on its own address
 #   ./dev demo stop     stop it
 #
 # Listens on localhost and on this machine's Tailscale address only.
@@ -16,18 +17,26 @@ if [ "${1:-}" = stop ]; then
 	exit 0
 fi
 
+SCREENS=${1:-1}
+case "$SCREENS" in [1-4]) ;; *) echo "usage: ./dev demo [1-4 screens | stop]"; exit 1 ;; esac
+
 ./dev build | tail -1
 docker rm -f $NAME >/dev/null 2>&1 || true
 
-PORTS="-p 127.0.0.1:5900:5900 -p 127.0.0.1:6080:6080"
+# Screen N is served on ports 5899+N (VNC) and 6079+N (browser).
 TS=$(tailscale ip -4 2>/dev/null | head -1 || true)
-if [ -n "$TS" ]; then
-	PORTS="$PORTS -p $TS:5900:5900 -p $TS:6080:6080"
-fi
+PORTS=""
+for n in $(seq "$SCREENS"); do
+	for port in $((5899 + n)) $((6079 + n)); do
+		PORTS="$PORTS -p 127.0.0.1:$port:$port"
+		[ -n "$TS" ] && PORTS="$PORTS -p $TS:$port:$port"
+	done
+done
 
 docker run -d --name $NAME --init -u "$(id -u):$(id -g)" $PORTS \
 	-v "$PWD:/src:ro" -w /tmp \
 	-e QOO_HEADLESS_SIZE="${QOO_HEADLESS_SIZE:-1440x810}" \
+	-e QOO_DEMO_SCREENS="$SCREENS" \
 	-e QOO_MOD="${QOO_MOD:-alt}" \
 	-e TZ="$(cat /etc/timezone 2>/dev/null || true)" \
 	qoo-dev sh /src/scripts/demo-session.sh >/dev/null
@@ -38,11 +47,14 @@ sleep 2
 if ! docker ps --format '{{.Names}}' | grep -qx $NAME; then
 	echo "the demo failed to start:"; docker logs $NAME 2>&1 | tail -20; exit 1
 fi
+echo "qoo demo is running."
+echo
+for n in $(seq "$SCREENS"); do
+	[ "$SCREENS" -gt 1 ] && echo "  Screen $n"
+	echo "  Browser:     http://$HOST:$((6079 + n))/vnc.html?autoconnect=1&resize=scale"
+	echo "  VNC viewer:  $HOST:$((5899 + n))   (no password)"
+done
 cat <<MSG
-qoo demo is running.
-
-  Browser:     http://$HOST:6080/vnc.html?autoconnect=1&resize=scale
-  VNC viewer:  $HOST:5900   (no password)
 
 Every browser tab or VNC viewer that connects gets its own cursor.
 Click "Apps" in the panel (or right-click the desktop) for your launcher.

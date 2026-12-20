@@ -1,14 +1,23 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <wlr/backend/headless.h>
+#include <wlr/backend/multi.h>
+#include <wlr/types/wlr_output_management_v1.h>
 
 #include "qoo.h"
+
+static void output_manager_publish(struct qoo_server *server);
 
 static void output_frame(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, frame);
 	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
 		output->server->scene, output->wlr_output);
+	if (!scene_output) {
+		return; // switched off
+	}
 	wlr_scene_output_commit(scene_output, NULL);
 
 	struct timespec now;
@@ -24,12 +33,446 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, destroy);
+	struct qoo_server *server = output->server;
+	qoo_desktop_output_gone(output); // its windows move to a screen that is left
+	struct qoo_device *device;
+	wl_list_for_each(device, &server->devices, link) {
+		if (device->output == output->wlr_output) {
+			device->output = NULL;
+			if (device->cursor) {
+				wlr_cursor_map_input_to_output(device->cursor->wlr_cursor,
+					device->wlr_device, NULL);
+			}
+		}
+	}
+	qoo_foreign_output_destroy(server, output->wlr_output);
+	qoo_layer_output_destroy(output);
 	qoo_panel_output_destroy(output);
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->request_state.link);
 	wl_list_remove(&output->destroy.link);
 	wl_list_remove(&output->link);
+	output->wlr_output->data = NULL;
 	free(output);
+	qoo_notify_relayout(server, false);
+	qoo_lock_layout(server);
+	output_manager_publish(server);
+}
+
+/* Put a screen into the desktop, at (x, y) or wherever there is room. */
+static void output_place(struct qoo_output *output, bool positioned, int x,
+		int y) {
+	struct qoo_server *server = output->server;
+	struct wlr_output_layout_output *l_output = positioned ?
+		wlr_output_layout_add(server->output_layout, output->wlr_output, x, y) :
+		wlr_output_layout_add_auto(server->output_layout, output->wlr_output);
+	if (l_output && !wlr_scene_get_scene_output(server->scene, output->wlr_output)) {
+		struct wlr_scene_output *scene_output =
+			wlr_scene_output_create(server->scene, output->wlr_output);
+		wlr_scene_output_layout_add_output(server->scene_layout, l_output,
+			scene_output);
+	}
+}
+
+/* Take a switched-off screen out of the desktop. */
+static void output_unplace(struct qoo_output *output) {
+	struct qoo_server *server = output->server;
+	struct wlr_scene_output *scene_output =
+		wlr_scene_get_scene_output(server->scene, output->wlr_output);
+	if (scene_output) {
+		wlr_scene_output_destroy(scene_output);
+	}
+	wlr_output_layout_remove(server->output_layout, output->wlr_output);
+}
+
+static int enabled_outputs(struct qoo_server *server) {
+	int count = 0;
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		count += output->wlr_output->enabled ? 1 : 0;
+	}
+	return count;
+}
+
+struct qoo_output *qoo_output_at(struct qoo_server *server, double lx,
+		double ly) {
+	struct wlr_output *output =
+		wlr_output_layout_output_at(server->output_layout, lx, ly);
+	if (!output) {
+		double cx, cy;
+		wlr_output_layout_closest_point(server->output_layout, NULL, lx, ly,
+			&cx, &cy);
+		output = wlr_output_layout_output_at(server->output_layout, cx, cy);
+	}
+	return output ? output->data : NULL;
+}
+
+/* ---- virtual screens --------------------------------------------------- */
+
+static void find_headless(struct wlr_backend *backend, void *data) {
+	struct qoo_server *server = data;
+	if (wlr_backend_is_headless(backend)) {
+		server->headless = backend;
+	}
+}
+
+/* Make sure there is somewhere to create screens that have no monitor. */
+void qoo_output_setup_virtual(struct qoo_server *server) {
+	if (!wlr_backend_is_multi(server->backend)) {
+		return;
+	}
+	wlr_multi_for_each_backend(server->backend, find_headless, server);
+	if (!server->headless) {
+		server->headless = wlr_headless_backend_create(server->loop);
+		if (server->headless &&
+				!wlr_multi_backend_add(server->backend, server->headless)) {
+			wlr_backend_destroy(server->headless);
+			server->headless = NULL;
+		}
+	}
+}
+
+const char *qoo_output_add_virtual(struct qoo_server *server, int width,
+		int height, struct qoo_output **added) {
+	if (!server->headless) {
+		return "virtual screens are not available in this session";
+	}
+	if (width < 320 || height < 200 || width > 8192 || height > 8192) {
+		return "a virtual screen wants a size from 320x200 to 8192x8192";
+	}
+	server->adding_virtual = true;
+	struct wlr_output *wlr_output =
+		wlr_headless_add_output(server->headless, width, height);
+	server->adding_virtual = false;
+	if (!wlr_output || !wlr_output->data) {
+		return "the virtual screen could not be created";
+	}
+	if (added) {
+		*added = wlr_output->data;
+	}
+	return NULL;
+}
+
+const char *qoo_output_remove_virtual(struct qoo_output *output) {
+	if (!wlr_output_is_headless(output->wlr_output)) {
+		return "that is a real screen; switch it off instead (output NAME off)";
+	}
+	int others = 0;
+	struct qoo_output *other;
+	wl_list_for_each(other, &output->server->outputs, link) {
+		others += other != output && other->wlr_output->enabled ? 1 : 0;
+	}
+	if (others == 0) {
+		return "this is the only screen that is on";
+	}
+	wlr_output_destroy(output->wlr_output);
+	return NULL;
+}
+
+struct qoo_output *qoo_output_by_name(struct qoo_server *server,
+		const char *name) {
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (!strcmp(output->wlr_output->name, name)) {
+			return output;
+		}
+	}
+	return NULL;
+}
+
+static const struct {
+	const char *name;
+	enum wl_output_transform transform;
+} transforms[] = {
+	{"normal", WL_OUTPUT_TRANSFORM_NORMAL}, {"90", WL_OUTPUT_TRANSFORM_90},
+	{"180", WL_OUTPUT_TRANSFORM_180}, {"270", WL_OUTPUT_TRANSFORM_270},
+	{"flipped", WL_OUTPUT_TRANSFORM_FLIPPED},
+	{"flipped-90", WL_OUTPUT_TRANSFORM_FLIPPED_90},
+	{"flipped-180", WL_OUTPUT_TRANSFORM_FLIPPED_180},
+	{"flipped-270", WL_OUTPUT_TRANSFORM_FLIPPED_270},
+};
+
+static char *settings_word(char **rest) {
+	char *p = *rest;
+	while (*p == ' ' || *p == '\t') {
+		p++;
+	}
+	char *word = p;
+	while (*p && *p != ' ' && *p != '\t') {
+		p++;
+	}
+	if (*p) {
+		*p++ = '\0';
+	}
+	*rest = p;
+	return word;
+}
+
+/*
+ * Change a screen's settings. `settings` is a list of words:
+ *   mode WxH[@Hz]   scale N   pos X Y   transform normal|90|180|270|flipped...
+ *   on | off
+ * Returns NULL on success, or what was wrong. Nothing changes on failure.
+ */
+const char *qoo_output_configure(struct qoo_output *output,
+		const char *settings) {
+	struct qoo_server *server = output->server;
+	struct wlr_output *wlr_output = output->wlr_output;
+	char *copy = strdup(settings), *rest = copy;
+	const char *error = NULL;
+	bool positioned = false, enable = wlr_output->enabled;
+	int x = 0, y = 0;
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+
+	for (char *word; !error && *(word = settings_word(&rest));) {
+		if (!strcmp(word, "mode")) {
+			int width = 0, height = 0;
+			double hz = 0;
+			if (sscanf(settings_word(&rest), "%dx%d@%lf", &width, &height, &hz) < 2 ||
+					width < 16 || height < 16 || width > 16384 || height > 16384) {
+				error = "mode wants WIDTHxHEIGHT or WIDTHxHEIGHT@HZ";
+				break;
+			}
+			/* One of the screen's own modes if it has it; closest refresh. */
+			struct wlr_output_mode *mode, *best = NULL;
+			wl_list_for_each(mode, &wlr_output->modes, link) {
+				if (mode->width != width || mode->height != height) {
+					continue;
+				}
+				if (!best || (hz > 0 ?
+						fabs(mode->refresh / 1000.0 - hz) < fabs(best->refresh / 1000.0 - hz) :
+						mode->refresh > best->refresh)) {
+					best = mode;
+				}
+			}
+			if (best) {
+				wlr_output_state_set_mode(&state, best);
+			} else if (wl_list_empty(&wlr_output->modes)) {
+				wlr_output_state_set_custom_mode(&state, width, height,
+					(int)((hz > 0 ? hz : 60) * 1000));
+			} else {
+				error = "this screen has no such mode (see qooctl outputs)";
+			}
+		} else if (!strcmp(word, "scale")) {
+			double scale = atof(settings_word(&rest));
+			if (scale < 0.5 || scale > 4) {
+				error = "scale wants a number from 0.5 to 4";
+				break;
+			}
+			/* Fractional scales are sent to apps in 120ths. */
+			wlr_output_state_set_scale(&state, (float)(round(scale * 120) / 120));
+		} else if (!strcmp(word, "pos") || !strcmp(word, "position")) {
+			char *xs = settings_word(&rest), *ys = settings_word(&rest);
+			if (!*xs || !*ys) {
+				error = "pos wants X Y";
+				break;
+			}
+			x = atoi(xs);
+			y = atoi(ys);
+			positioned = true;
+		} else if (!strcmp(word, "transform")) {
+			char *name = settings_word(&rest);
+			size_t i, n = sizeof(transforms) / sizeof(transforms[0]);
+			for (i = 0; i < n && strcmp(transforms[i].name, name); i++) {
+			}
+			if (i == n) {
+				error = "transform wants normal, 90, 180, 270 or flipped[-90|-180|-270]";
+				break;
+			}
+			wlr_output_state_set_transform(&state, transforms[i].transform);
+		} else if (!strcmp(word, "on") || !strcmp(word, "enable")) {
+			enable = true;
+		} else if (!strcmp(word, "off") || !strcmp(word, "disable")) {
+			enable = false;
+		} else {
+			error = "unknown setting (mode, scale, pos, transform, on, off)";
+		}
+	}
+	if (!error && !enable && wlr_output->enabled && enabled_outputs(server) <= 1) {
+		error = "this is the only screen that is on";
+	}
+	if (!error) {
+		if (enable && !wlr_output->enabled &&
+				!(state.committed & WLR_OUTPUT_STATE_MODE) &&
+				!wl_list_empty(&wlr_output->modes)) {
+			/* Coming back on: a real screen needs to be told its mode. */
+			struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
+			if (mode) {
+				wlr_output_state_set_mode(&state, mode);
+			}
+		}
+		wlr_output_state_set_enabled(&state, enable);
+		if (!wlr_output_commit_state(wlr_output, &state)) {
+			error = "the screen refused those settings";
+		}
+	}
+	wlr_output_state_finish(&state);
+	free(copy);
+	if (error) {
+		return error;
+	}
+	if (!enable) {
+		output_unplace(output);
+	} else if (positioned ||
+			!wlr_output_layout_get(server->output_layout, wlr_output)) {
+		output_place(output, positioned, x, y);
+	}
+	return NULL;
+}
+
+/* Settings from the config file for a screen with this name, if any. */
+static void output_apply_rules(struct qoo_output *output) {
+	struct qoo_output_rule *rule;
+	wl_list_for_each(rule, &output->server->output_rules, link) {
+		if (strcmp(rule->name, output->wlr_output->name) && strcmp(rule->name, "*")) {
+			continue;
+		}
+		const char *error = qoo_output_configure(output, rule->settings);
+		if (error) {
+			wlr_log(WLR_ERROR, "config: output %s %s: %s", rule->name,
+				rule->settings, error);
+		}
+	}
+}
+
+void qoo_output_describe(struct qoo_server *server, FILE *out) {
+	fputs("{\"ok\":true,\"outputs\":[", out);
+	bool first = true;
+	struct qoo_output *output;
+	wl_list_for_each_reverse(output, &server->outputs, link) {
+		struct wlr_output *o = output->wlr_output;
+		struct wlr_box box = {0};
+		wlr_output_layout_get_box(server->output_layout, o, &box);
+		size_t t, n = sizeof(transforms) / sizeof(transforms[0]);
+		for (t = 0; t < n - 1 && transforms[t].transform != o->transform; t++) {
+		}
+		fprintf(out, "%s{\"name\":\"%s\",\"enabled\":%s,\"x\":%d,\"y\":%d,"
+			"\"width\":%d,\"height\":%d,\"mode\":{\"width\":%d,\"height\":%d,"
+			"\"refresh\":%.3f},\"scale\":%.4g,\"transform\":\"%s\","
+			"\"usable\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d},"
+			"\"virtual\":%s,\"desktop\":%d,\"modes\":[",
+			first ? "" : ",", o->name, o->enabled ? "true" : "false", box.x, box.y,
+			box.width, box.height, o->width, o->height, o->refresh / 1000.0,
+			o->scale, transforms[t].name, output->usable.x, output->usable.y,
+			output->usable.width, output->usable.height,
+			wlr_output_is_headless(o) ? "true" : "false", output->desktop + 1);
+		first = false;
+		struct wlr_output_mode *mode;
+		bool first_mode = true;
+		wl_list_for_each(mode, &o->modes, link) {
+			fprintf(out, "%s{\"width\":%d,\"height\":%d,\"refresh\":%.3f,"
+				"\"preferred\":%s}", first_mode ? "" : ",", mode->width,
+				mode->height, mode->refresh / 1000.0,
+				mode->preferred ? "true" : "false");
+			first_mode = false;
+		}
+		fputs("]}", out);
+	}
+	fputs("]}", out);
+}
+
+/* ---- wlr-output-management: wlr-randr, wdisplays, kanshi --------------- */
+
+/* Tell display-settings programs what the screens look like now. */
+static void output_manager_publish(struct qoo_server *server) {
+	struct wlr_output_configuration_v1 *config =
+		wlr_output_configuration_v1_create();
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct wlr_output_configuration_head_v1 *head =
+			wlr_output_configuration_head_v1_create(config, output->wlr_output);
+		struct wlr_box box;
+		wlr_output_layout_get_box(server->output_layout, output->wlr_output, &box);
+		head->state.enabled = output->wlr_output->enabled && !wlr_box_empty(&box);
+		head->state.x = box.x;
+		head->state.y = box.y;
+	}
+	wlr_output_manager_v1_set_configuration(server->output_mgr, config);
+}
+
+static void output_manager_apply(struct qoo_server *server,
+		struct wlr_output_configuration_v1 *config, bool test_only) {
+	bool ok = true;
+	struct wlr_output_configuration_head_v1 *head;
+	/* Everything is checked first, so a bad request changes nothing. */
+	wl_list_for_each(head, &config->heads, link) {
+		struct wlr_output_state state;
+		wlr_output_state_init(&state);
+		wlr_output_head_v1_state_apply(&head->state, &state);
+		ok = ok && wlr_output_test_state(head->state.output, &state);
+		wlr_output_state_finish(&state);
+	}
+	if (ok && !test_only) {
+		wl_list_for_each(head, &config->heads, link) {
+			struct wlr_output *wlr_output = head->state.output;
+			struct qoo_output *output = wlr_output->data;
+			struct wlr_output_state state;
+			wlr_output_state_init(&state);
+			wlr_output_head_v1_state_apply(&head->state, &state);
+			bool committed = wlr_output_commit_state(wlr_output, &state);
+			wlr_output_state_finish(&state);
+			ok = ok && committed;
+			if (!committed || !output) {
+				continue;
+			}
+			if (head->state.enabled) {
+				output_place(output, true, head->state.x, head->state.y);
+			} else {
+				output_unplace(output);
+			}
+		}
+	}
+	if (ok) {
+		wlr_output_configuration_v1_send_succeeded(config);
+	} else {
+		wlr_output_configuration_v1_send_failed(config);
+	}
+	wlr_output_configuration_v1_destroy(config);
+	if (!test_only) {
+		output_manager_publish(server);
+	}
+}
+
+static void server_output_mgr_apply(struct wl_listener *listener, void *data) {
+	struct qoo_server *server = wl_container_of(listener, server, output_mgr_apply);
+	output_manager_apply(server, data, false);
+}
+
+static void server_output_mgr_test(struct wl_listener *listener, void *data) {
+	struct qoo_server *server = wl_container_of(listener, server, output_mgr_test);
+	output_manager_apply(server, data, true);
+}
+
+/*
+ * The shell (panel, title bars, launcher, cursors...) is drawn at the scale
+ * of the densest screen. When that changes, everything is drawn again.
+ */
+static void output_update_draw_scale(struct qoo_server *server) {
+	double scale = 1.0;
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->wlr_output->enabled && output->wlr_output->scale > scale) {
+			scale = output->wlr_output->scale;
+		}
+	}
+	if (scale == qoo_draw_scale()) {
+		return;
+	}
+	qoo_draw_set_scale(scale);
+	if (server->xcursor_mgr) {
+		wlr_xcursor_manager_load(server->xcursor_mgr, (float)scale);
+	}
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		qoo_launcher_close(cursor);
+		qoo_cursor_redraw(cursor);
+	}
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		qoo_toplevel_redraw(toplevel);
+	}
+	qoo_notify_relayout(server, true);
 }
 
 static void server_new_output(struct wl_listener *listener, void *data) {
@@ -44,7 +487,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
 	if (mode != NULL) {
 		wlr_output_state_set_mode(&state, mode);
-	} else if (wlr_output_is_headless(wlr_output)) {
+	} else if (wlr_output_is_headless(wlr_output) && !server->adding_virtual) {
 		int width = 1920, height = 1080;
 		const char *size = getenv("QOO_HEADLESS_SIZE");
 		if (size) {
@@ -58,6 +501,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = calloc(1, sizeof(*output));
 	output->wlr_output = wlr_output;
 	output->server = server;
+	wlr_output->data = output;
 	output->frame.notify = output_frame;
 	wl_signal_add(&wlr_output->events.frame, &output->frame);
 	output->request_state.notify = output_request_state;
@@ -66,12 +510,8 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	wl_signal_add(&wlr_output->events.destroy, &output->destroy);
 	wl_list_insert(&server->outputs, &output->link);
 
-	struct wlr_output_layout_output *l_output =
-		wlr_output_layout_add_auto(server->output_layout, wlr_output);
-	struct wlr_scene_output *scene_output =
-		wlr_scene_output_create(server->scene, wlr_output);
-	wlr_scene_output_layout_add_output(server->scene_layout, l_output,
-		scene_output);
+	output_place(output, false, 0, 0);
+	output_apply_rules(output);
 }
 
 static void server_layout_change(struct wl_listener *listener, void *data) {
@@ -80,8 +520,31 @@ static void server_layout_change(struct wl_listener *listener, void *data) {
 	wlr_output_layout_get_box(server->output_layout, NULL, &box);
 	wlr_scene_node_set_position(&server->bg_rect->node, box.x, box.y);
 	wlr_scene_rect_set_size(server->bg_rect, box.width, box.height);
+	output_update_draw_scale(server);
 	qoo_wallpaper_update(server);
 	qoo_panel_layout(server);
+	qoo_desktop_layout_changed(server); // windows stay with their screens
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		wlr_output_layout_get_box(server->output_layout, output->wlr_output,
+			&output->usable);
+		if (output->usable.height > server->panel_height) {
+			output->usable.y += server->panel_height;
+			output->usable.height -= server->panel_height;
+		}
+		qoo_layer_arrange(output); // narrows it further if bars reserve space
+	}
+	qoo_toplevel_reflow(server);
+	qoo_notify_relayout(server, false);
+	qoo_lock_layout(server);
+	output_manager_publish(server);
+	/* No cursor is left behind on a part of the desktop that is gone. */
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		wlr_cursor_warp_closest(cursor->wlr_cursor, NULL, cursor->wlr_cursor->x,
+			cursor->wlr_cursor->y);
+		qoo_cursor_update_pointer(cursor, qoo_now_msec());
+	}
 }
 
 /* The part of the screen under (lx, ly) that windows may use: all of it
@@ -96,6 +559,11 @@ void qoo_output_usable_box(struct qoo_server *server, double lx, double ly,
 		wlr_output_layout_closest_point(server->output_layout, NULL, lx, ly,
 			&cx, &cy);
 		output = wlr_output_layout_output_at(server->output_layout, cx, cy);
+	}
+	struct qoo_output *qoo_output = output ? output->data : NULL;
+	if (qoo_output && qoo_output->usable.width > 0) {
+		*box = qoo_output->usable;
+		return;
 	}
 	wlr_output_layout_get_box(server->output_layout, output, box);
 	if (box->height > server->panel_height) {
@@ -113,16 +581,33 @@ void qoo_output_init(struct qoo_server *server) {
 	server->scene = wlr_scene_create();
 	server->scene_layout =
 		wlr_scene_attach_output_layout(server->scene, server->output_layout);
-	server->layer_bg = wlr_scene_tree_create(&server->scene->tree);
-	server->layer_windows = wlr_scene_tree_create(&server->scene->tree);
-	server->layer_panel = wlr_scene_tree_create(&server->scene->tree);
-	server->layer_popups = wlr_scene_tree_create(&server->scene->tree);
-	server->layer_overlay = wlr_scene_tree_create(&server->scene->tree);
+	struct wlr_scene_tree *root = &server->scene->tree;
+	server->layer_bg = wlr_scene_tree_create(root);
+	server->layer_shell_tree[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND] =
+		wlr_scene_tree_create(root);
+	server->layer_shell_tree[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM] =
+		wlr_scene_tree_create(root);
+	server->layer_windows = wlr_scene_tree_create(root);
+	server->layer_shell_tree[ZWLR_LAYER_SHELL_V1_LAYER_TOP] =
+		wlr_scene_tree_create(root);
+	server->layer_panel = wlr_scene_tree_create(root);
+	server->layer_popups = wlr_scene_tree_create(root);
+	server->layer_toasts = wlr_scene_tree_create(root);
+	server->layer_shell_tree[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] =
+		wlr_scene_tree_create(root);
+	server->layer_lock = wlr_scene_tree_create(root);
+	server->layer_overlay = wlr_scene_tree_create(root);
 
 	const float bg[4] = {0.11f, 0.12f, 0.15f, 1.0f};
 	server->bg_rect = wlr_scene_rect_create(server->layer_bg, 0, 0, bg);
 
 	qoo_panel_init(server);
+
+	server->output_mgr = wlr_output_manager_v1_create(server->display);
+	server->output_mgr_apply.notify = server_output_mgr_apply;
+	wl_signal_add(&server->output_mgr->events.apply, &server->output_mgr_apply);
+	server->output_mgr_test.notify = server_output_mgr_test;
+	wl_signal_add(&server->output_mgr->events.test, &server->output_mgr_test);
 
 	server->layout_change.notify = server_layout_change;
 	wl_signal_add(&server->output_layout->events.change, &server->layout_change);

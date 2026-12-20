@@ -1,0 +1,663 @@
+/*
+ * Notifications. qoo is the desktop's notification service
+ * (org.freedesktop.Notifications on the session bus), so `notify-send` and
+ * every app that uses libnotify shows up here. Each notification is tinted
+ * with the colour of the cursor whose program sent it and appears on that
+ * cursor's screen.
+ *
+ * Without a session bus the service is simply absent; notifications sent
+ * through the control socket still work.
+ */
+#include <stdlib.h>
+#include <string.h>
+#ifdef HAVE_SDBUS
+#include <systemd/sd-bus.h>
+#endif
+
+#include "qoo.h"
+#include "shell.h"
+
+#define TOAST_WIDTH 360
+#define TOAST_GAP 8
+#define TOAST_MARGIN 12
+#define TOAST_VISIBLE 4       // per screen; the rest wait their turn
+#define TOAST_DEFAULT_MS 6000
+
+struct toast {
+	struct wl_list link; // qoo_notify.toasts, oldest first
+	struct qoo_notify *notify;
+	uint32_t id;
+	char *app, *icon, *summary, *body;
+	uint32_t cursor_id;
+	float color[4];
+	bool has_color;
+	bool default_action;
+	int timeout_ms; // 0: stays until dismissed
+	struct qoo_output *output;
+	struct wl_event_source *timer;
+	struct wlr_scene_buffer *node;
+	struct wlr_box box;
+	bool shown;
+	struct notify_bus *bus; // where it came from; NULL: the control socket
+};
+
+/*
+ * A message bus qoo answers notifications on. Usually just the session bus;
+ * a container of apps has a bus of its own, which qoo joins as well
+ * (`qooctl notify-bus`).
+ */
+struct notify_bus {
+	struct wl_list link;
+	struct qoo_notify *notify;
+#ifdef HAVE_SDBUS
+	sd_bus *bus;
+#endif
+	struct wl_event_source *source;
+	char *path;       // NULL for the session bus
+	bool foreign_pids; // its process ids are another namespace's: not ours to read
+};
+
+struct qoo_notify {
+	struct qoo_server *server;
+	struct wl_list toasts;
+	struct wl_list buses;
+	uint32_t next_id;
+};
+
+enum close_reason {
+	CLOSE_EXPIRED = 1,
+	CLOSE_DISMISSED = 2,
+	CLOSE_REQUESTED = 3,
+};
+
+static void notify_layout(struct qoo_notify *notify);
+
+/* ---- drawing ----------------------------------------------------------- */
+
+static void toast_render(struct toast *toast) {
+	const int pad = 12, icon = 32;
+	int text_x = pad + 4 + icon + 10;
+	int text_w = TOAST_WIDTH - text_x - pad;
+	bool has_app = toast->app && toast->app[0];
+	bool has_body = toast->body && toast->body[0];
+	int tw, app_h = 0, summary_h = 0, body_h = 0;
+	if (has_app) {
+		qoo_text_size("Sans 8", toast->app, text_w, &tw, &app_h);
+	}
+	qoo_text_size("Sans Bold 10", toast->summary, text_w, &tw, &summary_h);
+	if (has_body) {
+		body_h = qoo_text_block(NULL, "Sans 9", toast->body, 0, 0, text_w, 4, NULL);
+	}
+	int text_h = app_h + (has_app ? 2 : 0) + summary_h + (has_body ? 3 + body_h : 0);
+	int height = (text_h > icon ? text_h : icon) + 2 * pad;
+
+	struct wlr_buffer *buffer;
+	cairo_t *cr = qoo_canvas_begin(TOAST_WIDTH, height, &buffer);
+	if (!cr) {
+		return;
+	}
+	qoo_rounded_rect(cr, 0.5, 0.5, TOAST_WIDTH - 1, height - 1, 10);
+	cairo_set_source_rgba(cr, 0.125, 0.135, 0.175, 0.97);
+	cairo_fill_preserve(cr);
+	cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+	/* Whose it is: a bar in the sending cursor's colour. */
+	qoo_rounded_rect(cr, 6, 8, 4, height - 16, 2);
+	if (toast->has_color) {
+		cairo_set_source_rgba(cr, toast->color[0], toast->color[1],
+			toast->color[2], 1.0);
+	} else {
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.22);
+	}
+	cairo_fill(cr);
+
+	qoo_icon_draw(cr, toast->icon, has_app ? toast->app : toast->summary,
+		pad + 4, pad, icon);
+
+	const float dim[4] = {0.62f, 0.65f, 0.72f, 1.0f};
+	const float white[4] = {0.95f, 0.96f, 0.98f, 1.0f};
+	const float soft[4] = {0.80f, 0.82f, 0.87f, 1.0f};
+	int y = pad + ((text_h < icon) ? (icon - text_h) / 2 : 0);
+	if (has_app) {
+		qoo_text_draw(cr, "Sans 8", toast->app, text_x, y, text_w, dim);
+		y += app_h + 2;
+	}
+	qoo_text_draw(cr, "Sans Bold 10", toast->summary, text_x, y, text_w, white);
+	y += summary_h + 3;
+	if (has_body) {
+		qoo_text_block(cr, "Sans 9", toast->body, text_x, y, text_w, 4, soft);
+	}
+	qoo_canvas_end(cr);
+
+	qoo_scene_set_buffer(toast->node, buffer);
+	wlr_buffer_drop(buffer);
+	toast->box.width = TOAST_WIDTH;
+	toast->box.height = height;
+}
+
+/* The screen a toast belongs on, if that screen is still around. */
+static struct qoo_output *toast_output(struct toast *toast) {
+	struct qoo_server *server = toast->notify->server;
+	struct qoo_output *output, *last = NULL;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (!output->wlr_output->enabled) {
+			continue;
+		}
+		if (output == toast->output) {
+			return output;
+		}
+		last = output; // (the list is newest first: this ends on the oldest)
+	}
+	return last;
+}
+
+static void notify_layout(struct qoo_notify *notify) {
+	struct qoo_server *server = notify->server;
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct wlr_box area = output->usable;
+		int y = area.y + TOAST_MARGIN, shown = 0;
+		struct toast *toast;
+		wl_list_for_each(toast, &notify->toasts, link) {
+			if (toast_output(toast) != output) {
+				continue;
+			}
+			bool fits = area.width > 0 && shown < TOAST_VISIBLE &&
+				y + toast->box.height <= area.y + area.height;
+			if (fits) {
+				toast->box.x = area.x + area.width - TOAST_WIDTH - TOAST_MARGIN;
+				toast->box.y = y;
+				wlr_scene_node_set_position(&toast->node->node, toast->box.x,
+					toast->box.y);
+				y += toast->box.height + TOAST_GAP;
+				shown++;
+				if (!toast->shown && toast->timeout_ms > 0) {
+					/* The clock starts when it can actually be read. */
+					wl_event_source_timer_update(toast->timer, toast->timeout_ms);
+				}
+			}
+			toast->shown = toast->shown || fits;
+			wlr_scene_node_set_enabled(&toast->node->node, fits);
+		}
+	}
+}
+
+/* Screens changed, or the drawing scale did. */
+void qoo_notify_relayout(struct qoo_server *server, bool redraw) {
+	struct qoo_notify *notify = server->notify;
+	if (!notify) {
+		return;
+	}
+	if (redraw) {
+		struct toast *toast;
+		wl_list_for_each(toast, &notify->toasts, link) {
+			toast_render(toast);
+		}
+	}
+	notify_layout(notify);
+}
+
+/* ---- D-Bus signals ----------------------------------------------------- */
+
+static void notify_emit_closed(struct notify_bus *bus, uint32_t id,
+		uint32_t reason) {
+#ifdef HAVE_SDBUS
+	if (bus) {
+		sd_bus_emit_signal(bus->bus, "/org/freedesktop/Notifications",
+			"org.freedesktop.Notifications", "NotificationClosed", "uu", id,
+			reason);
+		sd_bus_flush(bus->bus);
+	}
+#endif
+}
+
+static void notify_emit_action(struct notify_bus *bus, uint32_t id) {
+#ifdef HAVE_SDBUS
+	if (bus) {
+		sd_bus_emit_signal(bus->bus, "/org/freedesktop/Notifications",
+			"org.freedesktop.Notifications", "ActionInvoked", "us", id,
+			"default");
+	}
+#endif
+}
+
+/* ---- toasts ------------------------------------------------------------ */
+
+static void toast_destroy(struct toast *toast, enum close_reason reason) {
+	struct qoo_notify *notify = toast->notify;
+	struct notify_bus *bus = toast->bus;
+	uint32_t id = toast->id;
+	wl_list_remove(&toast->link);
+	wl_event_source_remove(toast->timer);
+	wlr_scene_node_destroy(&toast->node->node);
+	free(toast->app);
+	free(toast->icon);
+	free(toast->summary);
+	free(toast->body);
+	free(toast);
+	notify_emit_closed(bus, id, reason);
+	notify_layout(notify);
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &notify->server->cursors, link) {
+		qoo_cursor_update_pointer(cursor, qoo_now_msec());
+	}
+}
+
+static int toast_expire(void *data) {
+	toast_destroy(data, CLOSE_EXPIRED);
+	return 0;
+}
+
+static struct toast *toast_by_id(struct qoo_notify *notify, uint32_t id) {
+	struct toast *toast;
+	wl_list_for_each(toast, &notify->toasts, link) {
+		if (toast->id == id) {
+			return toast;
+		}
+	}
+	return NULL;
+}
+
+/* Bodies may carry simple markup (<b>, <a href>, &amp;): show plain text. */
+static char *plain_text(const char *in) {
+	static const struct { const char *entity; char ch; } entities[] = {
+		{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'},
+		{"&apos;", '\''},
+	};
+	char *out = malloc(strlen(in) + 1), *o = out;
+	for (const char *p = in; *p;) {
+		if (*p == '<') {
+			const char *end = strchr(p, '>');
+			if (end && end - p < 200 && (p[1] == '/' ||
+					(p[1] >= 'a' && p[1] <= 'z') || (p[1] >= 'A' && p[1] <= 'Z'))) {
+				p = end + 1;
+				continue;
+			}
+		} else if (*p == '&') {
+			bool matched = false;
+			for (size_t i = 0; i < sizeof(entities) / sizeof(entities[0]); i++) {
+				size_t len = strlen(entities[i].entity);
+				if (!strncmp(p, entities[i].entity, len)) {
+					*o++ = entities[i].ch;
+					p += len;
+					matched = true;
+					break;
+				}
+			}
+			if (matched) {
+				continue;
+			}
+		}
+		*o++ = *p++;
+	}
+	*o = '\0';
+	return out;
+}
+
+/*
+ * Show a notification (or replace the one with id `replaces`). `cursor` is
+ * the cursor it belongs to, if that is known. Returns its id.
+ */
+static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
+		struct qoo_cursor *cursor, uint32_t replaces, const char *app,
+		const char *icon, const char *summary, const char *body, int timeout_ms,
+		bool default_action) {
+	struct qoo_server *server = notify->server;
+	struct toast *toast = replaces ? toast_by_id(notify, replaces) : NULL;
+	if (!toast) {
+		toast = calloc(1, sizeof(*toast));
+		toast->notify = notify;
+		toast->id = ++notify->next_id;
+		if (toast->id == 0) {
+			toast->id = ++notify->next_id;
+		}
+		toast->node = wlr_scene_buffer_create(server->layer_toasts, NULL);
+		wlr_scene_node_set_enabled(&toast->node->node, false);
+		toast->timer = wl_event_loop_add_timer(server->loop, toast_expire, toast);
+		wl_list_insert(notify->toasts.prev, &toast->link);
+	} else {
+		free(toast->app);
+		free(toast->icon);
+		free(toast->summary);
+		free(toast->body);
+		toast->shown = false; // restart its clock
+	}
+	toast->app = strdup(app ? app : "");
+	toast->icon = strdup(icon ? icon : "");
+	toast->summary = plain_text(summary && summary[0] ? summary : "Notification");
+	toast->body = plain_text(body ? body : "");
+	toast->default_action = default_action;
+	toast->bus = bus;
+	toast->timeout_ms = timeout_ms < 0 ? TOAST_DEFAULT_MS : timeout_ms;
+	wl_event_source_timer_update(toast->timer, 0);
+	toast->has_color = cursor != NULL;
+	toast->cursor_id = cursor ? cursor->id : 0;
+	if (cursor) {
+		memcpy(toast->color, cursor->color, sizeof(toast->color));
+	} else {
+		cursor = qoo_cursor_most_recent(server);
+	}
+	struct wlr_output *wlr_output = cursor ? wlr_output_layout_output_at(
+		server->output_layout, cursor->wlr_cursor->x, cursor->wlr_cursor->y) : NULL;
+	toast->output = wlr_output ? wlr_output->data : NULL;
+	toast_render(toast);
+	notify_layout(notify);
+	return toast->id;
+}
+
+uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
+		const char *summary, const char *body) {
+	return server->notify ? notify_show(server->notify, NULL, cursor, 0, "", "",
+		summary, body, -1, false) : 0;
+}
+
+/* A click on a notification: do what it stands for, and put it away. */
+void qoo_notify_dismiss(struct qoo_server *server, uint32_t id) {
+	struct qoo_notify *notify = server->notify;
+	struct toast *toast = notify ? toast_by_id(notify, id) : NULL;
+	if (!toast) {
+		return;
+	}
+	if (toast->default_action) {
+		notify_emit_action(toast->bus, id);
+	}
+	toast_destroy(toast, CLOSE_DISMISSED);
+}
+
+/* The id of the notification under a point, or 0. */
+uint32_t qoo_notify_at(struct qoo_server *server, double lx, double ly) {
+	struct qoo_notify *notify = server->notify;
+	if (!notify) {
+		return 0;
+	}
+	struct toast *toast;
+	wl_list_for_each(toast, &notify->toasts, link) {
+		if (toast->node->node.enabled &&
+				wlr_box_contains_point(&toast->box, lx, ly)) {
+			return toast->id;
+		}
+	}
+	return 0;
+}
+
+static void json_text(FILE *out, const char *text) {
+	fputc('"', out);
+	for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+		if (*p == '"' || *p == '\\') {
+			fprintf(out, "\\%c", *p);
+		} else if (*p < 0x20) {
+			fprintf(out, "\\u%04x", *p);
+		} else {
+			fputc(*p, out);
+		}
+	}
+	fputc('"', out);
+}
+
+void qoo_notify_describe(struct qoo_server *server, FILE *out) {
+	struct qoo_notify *notify = server->notify;
+	fprintf(out, "{\"ok\":true,\"service\":%s,\"buses\":%d,\"notifications\":[",
+		notify && !wl_list_empty(&notify->buses) ? "true" : "false",
+		notify ? wl_list_length(&notify->buses) : 0);
+	bool first = true;
+	struct toast *toast;
+	if (notify) {
+		wl_list_for_each(toast, &notify->toasts, link) {
+			if (!first) fputc(',', out);
+			first = false;
+			fprintf(out, "{\"id\":%u,\"app\":", toast->id);
+			json_text(out, toast->app);
+			fputs(",\"summary\":", out);
+			json_text(out, toast->summary);
+			fputs(",\"body\":", out);
+			json_text(out, toast->body);
+			if (toast->cursor_id) {
+				fprintf(out, ",\"cursor\":%u", toast->cursor_id);
+			} else {
+				fputs(",\"cursor\":null", out);
+			}
+			struct qoo_output *output = toast_output(toast);
+			fputs(",\"output\":", out);
+			json_text(out, output ? output->wlr_output->name : "");
+			fprintf(out, ",\"visible\":%s,\"x\":%d,\"y\":%d,\"width\":%d,"
+				"\"height\":%d}", toast->node->node.enabled ? "true" : "false",
+				toast->box.x, toast->box.y, toast->box.width, toast->box.height);
+		}
+	}
+	fputs("]}", out);
+}
+
+/* ---- the D-Bus service ------------------------------------------------- */
+
+#ifdef HAVE_SDBUS
+static int method_capabilities(sd_bus_message *m, void *data, sd_bus_error *e) {
+	sd_bus_message *reply = NULL;
+	int r = sd_bus_message_new_method_return(m, &reply);
+	if (r >= 0) r = sd_bus_message_open_container(reply, 'a', "s");
+	if (r >= 0) r = sd_bus_message_append(reply, "s", "body");
+	if (r >= 0) r = sd_bus_message_append(reply, "s", "actions");
+	if (r >= 0) r = sd_bus_message_close_container(reply);
+	if (r >= 0) r = sd_bus_send(NULL, reply, NULL);
+	sd_bus_message_unref(reply);
+	return r;
+}
+
+static int method_server_information(sd_bus_message *m, void *data,
+		sd_bus_error *e) {
+	return sd_bus_reply_method_return(m, "ssss", "qoo", "qoo", "0.2", "1.2");
+}
+
+static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
+	struct notify_bus *bus = data;
+	struct qoo_notify *notify = bus->notify;
+	struct qoo_server *server = notify->server;
+	const char *app, *icon, *summary, *body;
+	uint32_t replaces;
+	int r = sd_bus_message_read(m, "susss", &app, &replaces, &icon, &summary,
+		&body);
+	if (r < 0) {
+		return r;
+	}
+	/* Actions come as (key, label) pairs; "default" is what a click does. */
+	bool default_action = false;
+	r = sd_bus_message_enter_container(m, 'a', "s");
+	if (r < 0) {
+		return r;
+	}
+	const char *word;
+	for (int i = 0; (r = sd_bus_message_read(m, "s", &word)) > 0; i++) {
+		if (i % 2 == 0 && !strcmp(word, "default")) {
+			default_action = true;
+		}
+	}
+	if (r < 0 || (r = sd_bus_message_exit_container(m)) < 0) {
+		return r;
+	}
+	uint8_t urgency = 1;
+	r = sd_bus_message_enter_container(m, 'a', "{sv}");
+	if (r < 0) {
+		return r;
+	}
+	while ((r = sd_bus_message_enter_container(m, 'e', "sv")) > 0) {
+		const char *key;
+		if ((r = sd_bus_message_read(m, "s", &key)) < 0) {
+			return r;
+		}
+		if (!strcmp(key, "urgency") &&
+				sd_bus_message_enter_container(m, 'v', "y") > 0) {
+			sd_bus_message_read(m, "y", &urgency);
+			sd_bus_message_exit_container(m);
+		} else if ((r = sd_bus_message_skip(m, "v")) < 0) {
+			return r;
+		}
+		if ((r = sd_bus_message_exit_container(m)) < 0) {
+			return r;
+		}
+	}
+	if (r < 0 || (r = sd_bus_message_exit_container(m)) < 0) {
+		return r;
+	}
+	int32_t timeout;
+	if ((r = sd_bus_message_read(m, "i", &timeout)) < 0) {
+		return r;
+	}
+	if (timeout < 0 && urgency >= 2) {
+		timeout = 0; // critical: stays until dismissed
+	}
+
+	/* Whose program is this? */
+	struct qoo_cursor *cursor = NULL;
+	sd_bus_creds *creds = NULL;
+	pid_t pid = 0;
+	if (!bus->foreign_pids &&
+			sd_bus_query_sender_creds(m, SD_BUS_CREDS_PID, &creds) >= 0) {
+		if (sd_bus_creds_get_pid(creds, &pid) >= 0 && pid > 0) {
+			cursor = qoo_cursor_for_pid(server, pid, NULL);
+		}
+		sd_bus_creds_unref(creds);
+	}
+	uint32_t id = notify_show(notify, bus, cursor, replaces, app, icon, summary,
+		body, timeout, default_action);
+	return sd_bus_reply_method_return(m, "u", id);
+}
+
+static int method_close(sd_bus_message *m, void *data, sd_bus_error *e) {
+	struct notify_bus *bus = data;
+	struct qoo_notify *notify = bus->notify;
+	uint32_t id;
+	int r = sd_bus_message_read(m, "u", &id);
+	if (r < 0) {
+		return r;
+	}
+	r = sd_bus_reply_method_return(m, "");
+	struct toast *toast = toast_by_id(notify, id);
+	if (toast) {
+		toast_destroy(toast, CLOSE_REQUESTED);
+	}
+	return r;
+}
+
+static const sd_bus_vtable notify_vtable[] = {
+	SD_BUS_VTABLE_START(0),
+	SD_BUS_METHOD("GetCapabilities", "", "as", method_capabilities,
+		SD_BUS_VTABLE_UNPRIVILEGED),
+	SD_BUS_METHOD("Notify", "susssasa{sv}i", "u", method_notify,
+		SD_BUS_VTABLE_UNPRIVILEGED),
+	SD_BUS_METHOD("CloseNotification", "u", "", method_close,
+		SD_BUS_VTABLE_UNPRIVILEGED),
+	SD_BUS_METHOD("GetServerInformation", "", "ssss", method_server_information,
+		SD_BUS_VTABLE_UNPRIVILEGED),
+	SD_BUS_SIGNAL("NotificationClosed", "uu", 0),
+	SD_BUS_SIGNAL("ActionInvoked", "us", 0),
+	SD_BUS_VTABLE_END,
+};
+
+static void notify_bus_close(struct notify_bus *bus) {
+	struct toast *toast;
+	wl_list_for_each(toast, &bus->notify->toasts, link) {
+		if (toast->bus == bus) {
+			toast->bus = NULL; // nobody left to tell about it
+		}
+	}
+	if (bus->source) {
+		wl_event_source_remove(bus->source);
+	}
+	if (bus->bus) {
+		sd_bus_close(bus->bus);
+		sd_bus_unref(bus->bus);
+	}
+	wl_list_remove(&bus->link);
+	free(bus->path);
+	free(bus);
+}
+
+static int notify_bus_ready(int fd, uint32_t mask, void *data) {
+	struct notify_bus *bus = data;
+	int r;
+	while ((r = sd_bus_process(bus->bus, NULL)) > 0) {
+	}
+	if (r < 0 || (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR))) {
+		wlr_log(WLR_INFO, "notifications: %s went away",
+			bus->path ? bus->path : "the session bus");
+		notify_bus_close(bus);
+		return 0;
+	}
+	sd_bus_flush(bus->bus);
+	return 0;
+}
+
+/* Become the notification service on a bus: the session bus (path NULL), or
+ * the bus whose socket is at `path`. Returns NULL on success. */
+static const char *notify_bus_open(struct qoo_notify *notify, const char *path) {
+	sd_bus *sdbus = NULL;
+	int r;
+	if (path) {
+		struct notify_bus *known;
+		wl_list_for_each(known, &notify->buses, link) {
+			if (known->path && !strcmp(known->path, path)) {
+				return NULL; // already there
+			}
+		}
+		char address[600];
+		snprintf(address, sizeof(address), "unix:path=%s", path);
+		r = sd_bus_new(&sdbus);
+		if (r >= 0) r = sd_bus_set_address(sdbus, address);
+		if (r >= 0) r = sd_bus_set_bus_client(sdbus, true);
+		if (r >= 0) r = sd_bus_start(sdbus);
+	} else {
+		r = sd_bus_open_user(&sdbus);
+	}
+	if (r < 0) {
+		sd_bus_unref(sdbus);
+		wlr_log(WLR_INFO, "notifications: cannot reach %s (%s)",
+			path ? path : "the session bus", strerror(-r));
+		return "cannot connect to that bus";
+	}
+	struct notify_bus *bus = calloc(1, sizeof(*bus));
+	bus->notify = notify;
+	bus->bus = sdbus;
+	bus->path = path ? strdup(path) : NULL;
+	bus->foreign_pids = path != NULL;
+	wl_list_insert(&notify->buses, &bus->link);
+	r = sd_bus_add_object_vtable(sdbus, NULL, "/org/freedesktop/Notifications",
+		"org.freedesktop.Notifications", notify_vtable, bus);
+	if (r >= 0) {
+		r = sd_bus_request_name(sdbus, "org.freedesktop.Notifications", 0);
+	}
+	if (r < 0) {
+		wlr_log(WLR_INFO, "notifications: another notification service is "
+			"already running on %s (%s); leaving them to it",
+			path ? path : "the session bus", strerror(-r));
+		notify_bus_close(bus);
+		return "another notification service owns that bus";
+	}
+	bus->source = wl_event_loop_add_fd(notify->server->loop, sd_bus_get_fd(sdbus),
+		WL_EVENT_READABLE, notify_bus_ready, bus);
+	notify_bus_ready(-1, 0, bus);
+	wlr_log(WLR_INFO, "notifications: serving org.freedesktop.Notifications on %s",
+		path ? path : "the session bus");
+	return NULL;
+}
+#endif
+
+/* Also answer notifications on the bus whose socket is at `path`. */
+const char *qoo_notify_add_bus(struct qoo_server *server, const char *path) {
+#ifdef HAVE_SDBUS
+	return server->notify ? notify_bus_open(server->notify, path) :
+		"notifications are off";
+#else
+	return "this build has no D-Bus support";
+#endif
+}
+
+void qoo_notify_init(struct qoo_server *server) {
+	struct qoo_notify *notify = calloc(1, sizeof(*notify));
+	notify->server = server;
+	wl_list_init(&notify->toasts);
+	wl_list_init(&notify->buses);
+	server->notify = notify;
+#ifdef HAVE_SDBUS
+	notify_bus_open(notify, NULL);
+#endif
+}

@@ -1,6 +1,7 @@
 /* Small cairo-backed buffers: text labels and the coloured cursor arrows. */
 #include <cairo.h>
 #include <drm_fourcc.h>
+#include <math.h>
 #include <pango/pangocairo.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +14,20 @@
 struct qoo_buffer {
 	struct wlr_buffer base;
 	cairo_surface_t *surface;
+	int width, height; // in layout units; the pixels are draw_scale times that
 };
+
+/* Everything the compositor draws itself is rendered at the scale of the
+ * densest screen, so it stays sharp on HiDPI displays. */
+static double draw_scale = 1.0;
+
+void qoo_draw_set_scale(double scale) {
+	draw_scale = scale >= 1.0 ? scale : 1.0;
+}
+
+double qoo_draw_scale(void) {
+	return draw_scale;
+}
 
 static void buffer_destroy(struct wlr_buffer *wlr_buffer) {
 	struct qoo_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
@@ -43,20 +57,46 @@ static const struct wlr_buffer_impl buffer_impl = {
 	.end_data_ptr_access = buffer_end_data_ptr_access,
 };
 
+/* A width x height image (layout units). Draw on it in those units: the
+ * surface carries the scale. */
 static struct qoo_buffer *buffer_create(int width, int height) {
 	struct qoo_buffer *buffer = calloc(1, sizeof(*buffer));
 	if (!buffer) {
 		return NULL;
 	}
-	buffer->surface =
-		cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+	int pw = (int)ceil(width * draw_scale), ph = (int)ceil(height * draw_scale);
+	buffer->width = width;
+	buffer->height = height;
+	buffer->surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw, ph);
 	if (cairo_surface_status(buffer->surface) != CAIRO_STATUS_SUCCESS) {
 		cairo_surface_destroy(buffer->surface);
 		free(buffer);
 		return NULL;
 	}
-	wlr_buffer_init(&buffer->base, &buffer_impl, width, height);
+	cairo_surface_set_device_scale(buffer->surface, draw_scale, draw_scale);
+	wlr_buffer_init(&buffer->base, &buffer_impl, pw, ph);
 	return buffer;
+}
+
+/* The size of one of our images in layout units. */
+void qoo_buffer_size(struct wlr_buffer *wlr_buffer, int *width, int *height) {
+	if (wlr_buffer && wlr_buffer->impl == &buffer_impl) {
+		struct qoo_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+		*width = buffer->width;
+		*height = buffer->height;
+	} else {
+		*width = wlr_buffer ? wlr_buffer->width : 0;
+		*height = wlr_buffer ? wlr_buffer->height : 0;
+	}
+}
+
+/* Show one of our images in a scene node at its intended size. */
+void qoo_scene_set_buffer(struct wlr_scene_buffer *node,
+		struct wlr_buffer *buffer) {
+	wlr_scene_buffer_set_buffer(node, buffer);
+	int width, height;
+	qoo_buffer_size(buffer, &width, &height);
+	wlr_scene_buffer_set_dest_size(node, width, height);
 }
 
 void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
@@ -207,6 +247,36 @@ int qoo_text_draw(cairo_t *cr, const char *font, const char *text, double x,
 	pango_cairo_show_layout(cr, layout);
 	g_object_unref(layout);
 	return width;
+}
+
+/*
+ * Draw a paragraph, wrapped to `width` and cut off (with an ellipsis) after
+ * max_lines. Returns its height. With cr NULL it only measures.
+ */
+int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
+		double y, int width, int max_lines, const float *rgba) {
+	static cairo_surface_t *probe;
+	cairo_t *use = cr;
+	if (!use) {
+		if (!probe) {
+			probe = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+		}
+		use = cairo_create(probe);
+	}
+	PangoLayout *layout = text_layout(use, font, text, width);
+	pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+	pango_layout_set_height(layout, -max_lines);
+	int w = 0, h = 0;
+	pango_layout_get_pixel_size(layout, &w, &h);
+	if (cr) {
+		cairo_set_source_rgba(cr, rgba[0], rgba[1], rgba[2], rgba[3]);
+		cairo_move_to(cr, x, y);
+		pango_cairo_show_layout(cr, layout);
+	} else {
+		cairo_destroy(use);
+	}
+	g_object_unref(layout);
+	return h;
 }
 
 /* A rounded tile carrying the first letter of a name, tinted by the name:

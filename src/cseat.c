@@ -54,15 +54,18 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	/* Of the cursors focused on one of this client's windows, the one that
 	 * focused or typed most recently is the one the client hears. */
 	struct qoo_cursor *owner = NULL, *cursor;
+	struct wlr_surface *owner_surface = NULL;
 	uint64_t owner_seq = 0;
 	wl_list_for_each(cursor, &server->cursors, link) {
-		if (!cursor->focus || cursor->focus->cseat != cs || cursor->launcher) {
-			continue; // (a cursor with its launcher open types into that)
+		struct wlr_surface *surface;
+		if (qoo_cursor_typing_target(cursor, &surface) != cs) {
+			continue;
 		}
 		uint64_t seq = cursor->focus_seq > cursor->key_seq ?
 			cursor->focus_seq : cursor->key_seq;
 		if (!owner || seq > owner_seq) {
 			owner = cursor;
+			owner_surface = surface;
 			owner_seq = seq;
 		}
 	}
@@ -84,8 +87,8 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 			keys[nkeys++] = kb->keycodes[i];
 		}
 	}
-	wlr_seat_keyboard_notify_enter(cs->seat,
-		owner->focus->xdg_toplevel->base->surface, keys, nkeys, &kb->modifiers);
+	wlr_seat_keyboard_notify_enter(cs->seat, owner_surface, keys, nkeys,
+		&kb->modifiers);
 }
 
 static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
