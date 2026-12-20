@@ -7,8 +7,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libpixman-1-dev libinput-dev libdrm-dev libcairo2-dev libpango1.0-dev \
       foot foot-terminfo grim wayvnc wtype wl-clipboard wayland-utils \
       novnc websockify dbus \
-      mousepad thunar adwaita-icon-theme dmz-cursor-theme \
+      mousepad thunar ristretto galculator \
+      adwaita-icon-theme dmz-cursor-theme tzdata \
       fonts-dejavu-core fonts-noto-core xkb-data python3 python3-pil \
       patchelf file less nano procps \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    # Launcher entries that are helpers rather than apps.
+    && cd /usr/share/applications \
+    && rm -f foot-server.desktop footclient.desktop thunar-bulk-rename.desktop \
+         thunar-settings.desktop org.xfce.mousepad-settings.desktop python3*.desktop
 WORKDIR /src

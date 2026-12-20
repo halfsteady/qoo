@@ -18,6 +18,11 @@ Every command prints one line of JSON. Examples:
     qooctl spawn 2 foot                 launch a program; its window opens for cursor 2
     qooctl attach 3 2                   make input device 3 drive cursor 2
     qooctl close 5                      ask window 5 to close
+    qooctl minimize 5                   hide window 5 (focusing it brings it back)
+    qooctl tile 5 left                  left | right | max | none
+    qooctl launcher 2 open              open | close | toggle cursor 2's launcher;
+                                        with no action, just describe it
+    qooctl panel                        where the panel's buttons are
     qooctl quit
 
 The socket is $QOO_SOCKET, or the only qoo-*.sock in $XDG_RUNTIME_DIR.

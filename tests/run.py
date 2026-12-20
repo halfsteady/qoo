@@ -580,6 +580,319 @@ def test_move_a_keyboard_between_cursors(s):
     s.alive()
 
 
+def panel_item(s, kind, item_id=0):
+    """Centre of a panel item, once the panel has redrawn to show it."""
+    def find():
+        for item in s.cmd("panel")["items"]:
+            if item["kind"] == kind and item["id"] == item_id:
+                return item["x"] + item["width"] // 2, item["y"] + item["height"] // 2
+    return wait_for(find, f"panel item {kind} {item_id}")
+
+
+def test_panel(s):
+    """The panel acts for whichever cursor clicks it."""
+    a, b = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    two = s.new_cursor("guest")
+    s.cmd("move", 1, 400, 350)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1100, 550)
+    win_b = s.terminal(two, b)["id"]
+    kinds = [i["kind"] for i in wait_for(
+        lambda: len(s.cmd("panel")["items"]) >= 6 and s.cmd("panel")["items"], "the panel")]
+    assert kinds.count("window") == 2 and kinds.count("cursor") == 2, kinds
+    assert "apps" in kinds and "clock" in kinds
+
+    # Windows open below the panel, never under it.
+    height = s.cmd("panel")["height"]
+    assert all(w["y"] >= height for w in s.windows().values())
+
+    # Cursor 2 clicks window A's button: A gets cursor 2's focus as well.
+    # Cursor 1 is not disturbed.
+    s.cmd("move", two, *panel_item(s, "window", win_a))
+    s.cmd("button", two, "left")
+    assert s.cursors()[two]["focus"] == win_a
+    assert s.cursors()[1]["focus"] == win_a
+    assert sorted(s.windows()[win_a]["focused_by"]) == [1, two]
+    # Two cursors are in A now, so clicking its button again must not hide it.
+    s.cmd("button", two, "left")
+    assert not s.windows()[win_a]["minimized"]
+
+    # Back to B. Clicking the button of the window only I am in hides it...
+    s.cmd("move", two, *panel_item(s, "window", win_b))
+    s.cmd("button", two, "left")
+    assert s.cursors()[two]["focus"] == win_b
+    s.cmd("button", two, "left")
+    assert s.windows()[win_b]["minimized"]
+    assert s.cursors()[two]["focus"] is None  # A is cursor 1's; not taken over
+    s.type(1, "one keeps typing\n")
+    expect_file(a, "one keeps typing\n")
+    time.sleep(0.3)
+    s.screenshot("minimized")
+
+    # ...and clicking it once more brings it back, focused for me only.
+    s.cmd("button", two, "left")
+    assert not s.windows()[win_b]["minimized"]
+    assert s.cursors()[two]["focus"] == win_b
+    assert s.cursors()[1]["focus"] == win_a
+    s.type(two, "two is back\n")
+    expect_file(b, "two is back\n")
+
+    # "Apps" opens the launcher of the cursor that clicked it.
+    s.cmd("move", two, *panel_item(s, "apps"))
+    s.cmd("button", two, "left")
+    assert s.cursors()[two]["launcher"] and not s.cursors()[1]["launcher"]
+    s.cmd("button", two, "left")
+    assert not s.cursors()[two]["launcher"]
+    s.alive()
+
+
+def test_launcher_belongs_to_one_cursor(s):
+    """A cursor's launcher takes that cursor's keys and nobody else's."""
+    a, b = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    two = s.new_cursor()
+    s.cmd("move", 1, 400, 350)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1100, 550)
+    win_b = s.terminal(two, b)["id"]
+    s.type(1, "before\n")
+    expect_file(a, "before\n")
+
+    s.cmd("key", 1, "alt+space")
+    assert s.cursors()[1]["launcher"]
+    s.type(1, "mousep")
+    s.type(two, "two types while one searches\n")
+    expect_file(b, "two types while one searches\n")
+    state = s.cmd("launcher", 1)["launcher"]
+    assert state["query"] == "mousep", state
+    assert state["results"][0] == "Mousepad", state
+    assert read(a) == "before\n", "the launcher's keys leaked into the terminal"
+    assert s.cursors()[1]["focus"] == win_a  # focus is kept for afterwards
+
+    # Cursor 2 opens its own at the same time; Escape closes only that one.
+    s.cmd("key", two, "alt+space")
+    s.type(two, "thu")
+    assert s.cmd("launcher", two)["launcher"]["results"][0].startswith("Thunar")
+    assert s.cmd("launcher", 1)["launcher"]["query"] == "mousep"
+    time.sleep(0.3)
+    s.screenshot("two-launchers")
+    s.cmd("key", two, "Escape")
+    assert not s.cursors()[two]["launcher"] and s.cursors()[1]["launcher"]
+    s.type(two, "and again\n")
+    expect_file(b, "two types while one searches\nand again\n")
+
+    # Another cursor cannot click through or operate my launcher.
+    mine = s.cmd("launcher", 1)["launcher"]
+    s.cmd("move", two, mine["x"] + 100, mine["first_row_y"] + 10)
+    s.cmd("button", two, "left")
+    assert s.cursors()[1]["launcher"] and s.cursors()[two]["focus"] == win_b
+
+    # Enter starts the app, and its window is cursor 1's alone.
+    before = set(s.windows())
+    s.cmd("key", 1, "Return")
+    assert not s.cursors()[1]["launcher"]
+    editor = wait_for(lambda: set(s.windows()) - before, "the editor").pop()
+    assert s.cursors()[1]["focus"] == editor
+    assert s.cursors()[two]["focus"] == win_b
+
+    # Choosing with the mouse: right-click the desktop, click a row.
+    s.cmd("move", two, 60, 860)
+    s.cmd("button", two, "right")
+    s.type(two, "foot")
+    state = s.cmd("launcher", two)["launcher"]
+    row = state["results"].index("Foot")
+    before = set(s.windows())
+    s.cmd("move", two, state["x"] + 100,
+          state["first_row_y"] + row * state["row_height"] + 10)
+    s.cmd("button", two, "left")
+    term = wait_for(lambda: set(s.windows()) - before, "a terminal from the launcher").pop()
+    assert s.cursors()[two]["focus"] == term
+    assert s.cursors()[1]["focus"] == editor
+
+    # Anything that matches no app is run as a command.
+    marker = os.path.join(s.dir, "ran")
+    s.cmd("launcher", 1, "open")
+    s.type(1, f"touch {marker}")
+    assert s.cmd("launcher", 1)["launcher"]["results"] == []
+    s.cmd("key", 1, "Return")
+    wait_for(lambda: os.path.exists(marker), "the typed command to run")
+
+    # A cursor that goes away takes its launcher with it.
+    three = s.new_cursor()
+    s.cmd("launcher", three, "open")
+    s.type(three, "abc")
+    s.cmd("cursor-remove", three)
+    assert three not in s.cursors()
+    s.type(1, "x")
+    s.alive()
+
+
+def test_window_controls(s):
+    """Title bar buttons, half-screen tiling and minimize."""
+    a, b = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    two = s.new_cursor()
+    s.cmd("move", 1, 500, 400)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1150, 600)
+    win_b = s.terminal(two, b)["id"]
+    top = s.cmd("panel")["height"]
+    time.sleep(0.3)
+
+    def button(window, index):  # 0 = close, 1 = maximize, 2 = minimize
+        w = s.windows()[window]
+        return w["x"] + w["width"] - 3 - 15 - 30 * index, w["y"] + 3 + 13
+
+    def box(window):
+        w = s.windows()[window]
+        return w["x"], w["y"], w["width"], w["height"]
+
+    floating = box(win_a)
+    s.cmd("move", 1, *button(win_a, 1))
+    s.cmd("button", 1, "left")
+    wait_for(lambda: box(win_a) == (0, top, 1600, 900 - top), "window A to fill the screen")
+    assert s.windows()[win_a]["tile"] == "maximized"
+    s.cmd("move", 1, *button(win_a, 1))
+    s.cmd("button", 1, "left")
+    wait_for(lambda: box(win_a) == floating, "window A to restore")
+
+    # Mod+Left / Mod+Right put a window on one half; pressing again restores.
+    s.cmd("key", 1, "alt+Left")
+    wait_for(lambda: box(win_a) == (0, top, 800, 900 - top), "window A on the left half")
+    s.cmd("key", two, "alt+Right")
+    wait_for(lambda: box(win_b) == (800, top, 800, 900 - top), "window B on the right half")
+    s.type(1, "left\n")
+    s.type(two, "right\n")
+    expect_file(a, "left\n")
+    expect_file(b, "right\n")
+    time.sleep(0.3)
+    s.screenshot("halves")
+    s.cmd("key", two, "alt+Right")
+    wait_for(lambda: s.windows()[win_b]["tile"] == "none", "window B to float again")
+
+    # Dragging a tiled window by its title bar pulls it free at its old size.
+    s.cmd("move", 1, 400, top + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 600, top + 200)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A back to its floating size")
+    assert s.windows()[win_a]["tile"] == "none"
+    w = s.windows()[win_a]
+    assert w["x"] < 600 < w["x"] + w["width"] and w["y"] == top + 200 - 14, w
+
+    # A window cannot be dragged up underneath the panel; letting go of it
+    # at the top of the screen maximizes it.
+    s.cmd("move", 1, w["x"] + 60, w["y"] + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, w["x"] + 60, 2)
+    assert s.windows()[win_a]["y"] == top
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a) == (0, top, 1600, 900 - top), "window A to maximize at the top")
+    s.cmd("move", 1, 800, top + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 700, 400)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A to float again")
+
+    # Dropping a window against a screen edge tiles it there.
+    w = s.windows()[win_a]
+    s.cmd("move", 1, w["x"] + 60, w["y"] + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 700, 500)
+    s.cmd("move", 1, 1599, 500)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a) == (800, top, 800, 900 - top), "window A to snap right")
+    s.cmd("move", 1, 1200, top + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 900, 400)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A to float after the snap")
+
+    # Double-clicking the title bar maximizes.
+    w = s.windows()[win_a]
+    s.cmd("move", 1, w["x"] + 60, w["y"] + 14)
+    s.cmd("button", 1, "left")
+    s.cmd("button", 1, "left")
+    wait_for(lambda: s.windows()[win_a]["tile"] == "maximized", "double-click to maximize")
+    s.cmd("key", 1, "alt+Down")
+    wait_for(lambda: s.windows()[win_a]["tile"] == "none", "Mod+Down to restore")
+
+    # Minimize hides A; cursor 2's work in B is untouched, and its focus is
+    # not handed to anyone.
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A to settle")
+    s.cmd("move", 1, *button(win_a, 2))
+    s.cmd("button", 1, "left")
+    assert s.windows()[win_a]["minimized"]
+    assert s.cursors()[1]["focus"] is None
+    assert s.cursors()[two]["focus"] == win_b
+    s.type(two, "still right\n")
+    expect_file(b, "right\nstill right\n")
+    s.cmd("focus", 1, win_a)  # focusing a minimized window restores it
+    assert not s.windows()[win_a]["minimized"]
+    s.type(1, "restored\n")
+    expect_file(a, "left\nrestored\n")
+
+    # Close button.
+    s.cmd("move", 1, *button(win_a, 0))
+    s.cmd("button", 1, "left")
+    wait_for(lambda: win_a not in s.windows(), "window A to close")
+    assert s.cursors()[two]["focus"] == win_b
+    s.alive()
+
+
+def test_remote_viewers_use_the_shell(s):
+    """Two remote viewers work the desktop with mouse and keyboard only,
+    the way someone in a browser would: panel, launcher, title bar buttons."""
+    one = s.vnc_server(5914, "-t")
+    two = Vnc(5914)
+    one.pointer(400, 400)
+    two.pointer(1100, 500)
+    c1, c2 = sorted(wait_for(lambda: len(s.cursors()) == 2 and s.cursors(), "two cursors"))
+
+    # Viewer one: Apps button, search, Enter.
+    one.click(*panel_item(s, "apps"))
+    wait_for(lambda: s.cursors()[c1]["launcher"], "viewer one's launcher")
+    assert not s.cursors()[c2]["launcher"]
+    one.type("mousep")
+    wait_for(lambda: s.cmd("launcher", c1)["launcher"]["query"] == "mousep", "the query")
+    before = set(s.windows())
+    one.type("\n")
+    editor = wait_for(lambda: set(s.windows()) - before, "the editor").pop()
+    assert s.cursors()[c1]["focus"] == editor and s.cursors()[c2]["focus"] is None
+
+    # Viewer two: right-click the desktop, pick the terminal with the mouse.
+    two.pointer(1300, 800)
+    two.pointer(1300, 800, 4)
+    two.pointer(1300, 800, 0)
+    state = wait_for(lambda: s.cmd("launcher", c2)["launcher"], "viewer two's launcher")
+    row = state["results"].index("Terminal")
+    before = set(s.windows())
+    two.click(state["x"] + 120, state["first_row_y"] + row * state["row_height"] + 20)
+    term = wait_for(lambda: set(s.windows()) - before, "the terminal").pop()
+    assert s.cursors()[c2]["focus"] == term and s.cursors()[c1]["focus"] == editor
+    time.sleep(0.8)
+
+    # Each types into their own window; viewer two then maximizes theirs.
+    out = os.path.join(s.dir, "typed.txt")
+    two.type(f"echo from-two > {out}\n")
+    one.type("from one")
+    expect_file(out, "from-two\n")
+    w = s.windows()[term]
+    two.click(w["x"] + w["width"] - 3 - 45, w["y"] + 3 + 13)
+    wait_for(lambda: s.windows()[term]["tile"] == "maximized", "the terminal to maximize")
+    assert s.cursors()[c1]["focus"] == editor
+    time.sleep(0.3)
+    s.screenshot("remote")
+
+    # Viewer one's editor is now buried; its panel button brings it back up
+    # (rather than minimizing it, as it would if it were already in front).
+    one.click(*panel_item(s, "window", editor))
+    wait_for(lambda: list(s.windows())[0] == editor, "the editor to come to the front")
+    assert s.windows()[editor]["focused_by"] == [c1]
+    assert not s.windows()[editor]["minimized"]
+    one.type(" and back")
+    assert s.cursors()[c2]["focus"] == term
+    s.alive()
+
+
 TESTS = [
     test_starts,
     test_two_cursors_two_focuses,
@@ -593,6 +906,10 @@ TESTS = [
     test_gtk_app,
     test_bindings_act_for_their_own_cursor,
     test_move_a_keyboard_between_cursors,
+    test_panel,
+    test_launcher_belongs_to_one_cursor,
+    test_window_controls,
+    test_remote_viewers_use_the_shell,
 ]
 
 

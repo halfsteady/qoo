@@ -1,0 +1,413 @@
+/*
+ * The launcher: a searchable list of apps.
+ *
+ * It belongs to a cursor. It opens where that cursor is, takes that cursor's
+ * keyboard (and nobody else's), and what it launches opens for that cursor.
+ * Several cursors can each have a launcher open at the same time.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
+
+#include "shell.h"
+
+#define LAUNCHER_WIDTH 520
+#define LAUNCHER_SEARCH 46
+#define LAUNCHER_ROW 44
+#define LAUNCHER_ROWS 8
+#define LAUNCHER_PAD 6
+#define LAUNCHER_MAX_RESULTS 256
+
+struct qoo_launcher {
+	struct qoo_cursor *cursor;
+	struct wlr_scene_buffer *node;
+	int x, y, width, height;
+
+	char query[128];
+	struct qoo_app_list *apps;
+	int results[LAUNCHER_MAX_RESULTS];
+	int nresults;
+	int selected;
+	int scroll;
+
+	struct wl_event_source *repeat_timer;
+	uint32_t repeat_keycode;
+	xkb_keysym_t repeat_sym;
+	char repeat_text[8];
+};
+
+static const float text_color[4] = {0.93f, 0.94f, 0.96f, 1.0f};
+static const float dim_color[4] = {0.60f, 0.62f, 0.67f, 1.0f};
+
+static int visible_rows(struct qoo_launcher *launcher) {
+	int rows = launcher->nresults > 0 ? launcher->nresults : 1;
+	return rows > LAUNCHER_ROWS ? LAUNCHER_ROWS : rows;
+}
+
+static void launcher_render(struct qoo_launcher *launcher) {
+	struct qoo_cursor *cursor = launcher->cursor;
+	int rows = visible_rows(launcher);
+	launcher->width = LAUNCHER_WIDTH;
+	launcher->height = LAUNCHER_SEARCH + rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
+
+	struct wlr_buffer *buffer;
+	cairo_t *cr = qoo_canvas_begin(launcher->width, launcher->height, &buffer);
+	if (!cr) {
+		return;
+	}
+	int w = launcher->width, h = launcher->height;
+
+	/* Frame in the owner's colour, so it is obvious whose launcher this is. */
+	qoo_rounded_rect(cr, 0, 0, w, h, 12);
+	cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
+		cursor->color[2], 1.0);
+	cairo_fill(cr);
+	qoo_rounded_rect(cr, 2, 2, w - 4, h - 4, 10);
+	cairo_set_source_rgba(cr, 0.12, 0.13, 0.16, 1.0);
+	cairo_fill(cr);
+
+	/* Search field. */
+	int th, tw;
+	qoo_text_size("Sans 13", "Ag", 0, &tw, &th);
+	double ty = LAUNCHER_PAD + (LAUNCHER_SEARCH - th) / 2.0;
+	double tx = 18;
+	if (launcher->query[0]) {
+		tx += qoo_text_draw(cr, "Sans 13", launcher->query, tx, ty, w - 40,
+			text_color);
+	} else {
+		qoo_text_draw(cr, "Sans 13", "Search apps, or type a command", tx + 6,
+			ty, w - 40, dim_color);
+	}
+	cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
+		cursor->color[2], 1.0);
+	cairo_rectangle(cr, tx + 1, ty + 1, 2, th - 2); // caret
+	cairo_fill(cr);
+	cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
+	cairo_rectangle(cr, 12, LAUNCHER_PAD + LAUNCHER_SEARCH - 1, w - 24, 1);
+	cairo_fill(cr);
+
+	/* Results. */
+	double y = LAUNCHER_PAD + LAUNCHER_SEARCH;
+	if (launcher->nresults == 0) {
+		char line[192];
+		snprintf(line, sizeof(line), "Run “%s”", launcher->query);
+		qoo_rounded_rect(cr, 8, y + 3, w - 16, LAUNCHER_ROW - 6, 8);
+		cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
+			cursor->color[2], 0.28);
+		cairo_fill(cr);
+		qoo_text_size("Sans 11", line, 0, &tw, &th);
+		qoo_text_draw(cr, "Sans 11", line, 20, y + (LAUNCHER_ROW - th) / 2.0,
+			w - 40, text_color);
+	}
+	for (int row = 0; row < rows && launcher->nresults > 0; row++) {
+		int index = launcher->scroll + row;
+		if (index >= launcher->nresults) {
+			break;
+		}
+		struct qoo_app *app = &launcher->apps->apps[launcher->results[index]];
+		double ry = y + row * LAUNCHER_ROW;
+		if (index == launcher->selected) {
+			qoo_rounded_rect(cr, 8, ry + 3, w - 16, LAUNCHER_ROW - 6, 8);
+			cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
+				cursor->color[2], 0.28);
+			cairo_fill(cr);
+		}
+		double icon_size = 28, ix = 18, iy = ry + (LAUNCHER_ROW - icon_size) / 2;
+		qoo_icon_draw(cr, app->icon, app->name, ix, iy, icon_size);
+		qoo_text_size("Sans 11", app->name, 0, &tw, &th);
+		double name_x = ix + icon_size + 12;
+		int name_w = qoo_text_draw(cr, "Sans 11", app->name, name_x,
+			ry + (LAUNCHER_ROW - th) / 2.0, w - (int)name_x - 20, text_color);
+		if (app->detail && app->detail[0]) {
+			int room = w - (int)name_x - name_w - 36;
+			if (room > 60) {
+				qoo_text_draw(cr, "Sans 10", app->detail, name_x + name_w + 12,
+					ry + (LAUNCHER_ROW - th) / 2.0 + 1, room, dim_color);
+			}
+		}
+	}
+	qoo_canvas_end(cr);
+	wlr_scene_buffer_set_buffer(launcher->node, buffer);
+	wlr_buffer_drop(buffer);
+}
+
+static void launcher_refilter(struct qoo_launcher *launcher) {
+	launcher->nresults = qoo_apps_filter(launcher->apps, launcher->query,
+		launcher->results, LAUNCHER_MAX_RESULTS);
+	launcher->selected = 0;
+	launcher->scroll = 0;
+}
+
+static void launcher_select(struct qoo_launcher *launcher, int index) {
+	if (launcher->nresults == 0) {
+		return;
+	}
+	if (index < 0) index = launcher->nresults - 1;
+	if (index >= launcher->nresults) index = 0;
+	launcher->selected = index;
+	if (index < launcher->scroll) {
+		launcher->scroll = index;
+	} else if (index >= launcher->scroll + LAUNCHER_ROWS) {
+		launcher->scroll = index - LAUNCHER_ROWS + 1;
+	}
+}
+
+void qoo_launcher_close(struct qoo_cursor *cursor) {
+	struct qoo_launcher *launcher = cursor->launcher;
+	if (!launcher) {
+		return;
+	}
+	cursor->launcher = NULL;
+	wl_event_source_remove(launcher->repeat_timer);
+	wlr_scene_node_destroy(&launcher->node->node);
+	qoo_apps_free(launcher->apps);
+	free(launcher);
+	/* Give the cursor's keyboard back to its window. */
+	if (cursor->focus) {
+		qoo_cseat_sync_keyboard(cursor->focus->cseat, -1);
+	}
+	qoo_panel_update(cursor->server);
+}
+
+static void launcher_activate(struct qoo_launcher *launcher) {
+	struct qoo_cursor *cursor = launcher->cursor;
+	struct qoo_server *server = cursor->server;
+	if (launcher->nresults == 0) {
+		if (launcher->query[0]) {
+			qoo_spawn(server, cursor, launcher->query);
+		}
+	} else {
+		struct qoo_app *app = &launcher->apps->apps[launcher->results[launcher->selected]];
+		if (app->builtin == QOO_APP_QUIT) {
+			wl_display_terminate(server->display);
+		} else if (app->terminal) {
+			char cmd[2048];
+			snprintf(cmd, sizeof(cmd), "%s -e %s", server->terminal_cmd, app->exec);
+			qoo_spawn(server, cursor, cmd);
+		} else {
+			qoo_spawn(server, cursor, app->exec);
+		}
+	}
+	qoo_launcher_close(cursor);
+}
+
+/* Apply one key. Returns false if the launcher closed as a result. */
+static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
+		const char *text) {
+	size_t len = strlen(launcher->query);
+	switch (sym) {
+	case XKB_KEY_Escape:
+		qoo_launcher_close(launcher->cursor);
+		return false;
+	case XKB_KEY_Return:
+	case XKB_KEY_KP_Enter:
+		launcher_activate(launcher);
+		return false;
+	case XKB_KEY_Down:
+	case XKB_KEY_Tab:
+		launcher_select(launcher, launcher->selected + 1);
+		break;
+	case XKB_KEY_Up:
+	case XKB_KEY_ISO_Left_Tab:
+		launcher_select(launcher, launcher->selected - 1);
+		break;
+	case XKB_KEY_BackSpace:
+		while (len > 0 && ((unsigned char)launcher->query[len - 1] & 0xc0) == 0x80) {
+			len--; // step back over a multi-byte character
+		}
+		if (len > 0) {
+			len--;
+		}
+		launcher->query[len] = '\0';
+		launcher_refilter(launcher);
+		break;
+	default:
+		if (!text || !text[0] || (unsigned char)text[0] < 0x20 || text[0] == 0x7f) {
+			return true;
+		}
+		if (len + strlen(text) < sizeof(launcher->query)) {
+			strcat(launcher->query, text);
+			launcher_refilter(launcher);
+		}
+		break;
+	}
+	launcher_render(launcher);
+	return true;
+}
+
+static int launcher_handle_repeat(void *data) {
+	struct qoo_launcher *launcher = data;
+	if (launcher_apply(launcher, launcher->repeat_sym, launcher->repeat_text)) {
+		wl_event_source_timer_update(launcher->repeat_timer, 40);
+	}
+	return 0;
+}
+
+/* A key from the keyboard of a cursor whose launcher is open. */
+bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
+		struct wlr_keyboard_key_event *event) {
+	struct qoo_launcher *launcher = cursor->launcher;
+	if (!launcher) {
+		return false;
+	}
+	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+		if (event->keycode == launcher->repeat_keycode) {
+			wl_event_source_timer_update(launcher->repeat_timer, 0);
+		}
+		return true;
+	}
+	wl_event_source_timer_update(launcher->repeat_timer, 0);
+
+	xkb_keysym_t sym = xkb_state_key_get_one_sym(kb->xkb_state, event->keycode + 8);
+	char text[8] = {0};
+	uint32_t mods = wlr_keyboard_get_modifiers(kb);
+	if (!(mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO))) {
+		xkb_state_key_get_utf8(kb->xkb_state, event->keycode + 8, text, sizeof(text));
+	} else if ((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u) {
+		launcher->query[0] = '\0';
+		launcher_refilter(launcher);
+		launcher_render(launcher);
+		return true;
+	}
+	if (!launcher_apply(launcher, sym, text)) {
+		return true; // closed
+	}
+	/* Held keys repeat, like in any text field. */
+	if (sym != XKB_KEY_Escape && sym != XKB_KEY_Return) {
+		launcher->repeat_keycode = event->keycode;
+		launcher->repeat_sym = sym;
+		snprintf(launcher->repeat_text, sizeof(launcher->repeat_text), "%s", text);
+		wl_event_source_timer_update(launcher->repeat_timer, 450);
+	}
+	return true;
+}
+
+void qoo_launcher_open(struct qoo_cursor *cursor) {
+	if (cursor->launcher) {
+		return;
+	}
+	struct qoo_server *server = cursor->server;
+	struct qoo_launcher *launcher = calloc(1, sizeof(*launcher));
+	launcher->cursor = cursor;
+	launcher->apps = qoo_apps_load(server);
+	launcher->repeat_timer =
+		wl_event_loop_add_timer(server->loop, launcher_handle_repeat, launcher);
+	launcher->node = wlr_scene_buffer_create(server->layer_popups, NULL);
+	launcher_refilter(launcher);
+
+	/* Open where the cursor is, kept fully on its screen. */
+	struct wlr_box area;
+	qoo_output_usable_box(server, cursor->wlr_cursor->x, cursor->wlr_cursor->y,
+		&area);
+	int full_height = LAUNCHER_SEARCH + LAUNCHER_ROWS * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
+	int x = (int)cursor->wlr_cursor->x - LAUNCHER_WIDTH / 2;
+	int y = (int)cursor->wlr_cursor->y - LAUNCHER_SEARCH / 2;
+	if (area.width > 0) {
+		if (x + LAUNCHER_WIDTH > area.x + area.width - 8) x = area.x + area.width - 8 - LAUNCHER_WIDTH;
+		if (y + full_height > area.y + area.height - 8) y = area.y + area.height - 8 - full_height;
+		if (x < area.x + 8) x = area.x + 8;
+		if (y < area.y + 8) y = area.y + 8;
+	}
+	launcher->x = x;
+	launcher->y = y;
+	wlr_scene_node_set_position(&launcher->node->node, x, y);
+	cursor->launcher = launcher;
+	launcher_render(launcher);
+
+	/* While it is open this cursor's keys go to the launcher, so its window
+	 * must stop expecting them. Other cursors are untouched. */
+	if (cursor->focus) {
+		qoo_cseat_sync_keyboard(cursor->focus->cseat, -1);
+	}
+	qoo_panel_update(server);
+}
+
+void qoo_launcher_toggle(struct qoo_cursor *cursor) {
+	if (cursor->launcher) {
+		qoo_launcher_close(cursor);
+	} else {
+		qoo_launcher_open(cursor);
+	}
+}
+
+/* The cursor whose launcher is under a point, if any. */
+struct qoo_cursor *qoo_launcher_at(struct qoo_server *server, double lx,
+		double ly) {
+	struct qoo_cursor *cursor, *found = NULL;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		struct qoo_launcher *launcher = cursor->launcher;
+		if (launcher && lx >= launcher->x && lx < launcher->x + launcher->width &&
+				ly >= launcher->y && ly < launcher->y + launcher->height) {
+			found = cursor; // later cursors' launchers are drawn on top
+		}
+	}
+	return found;
+}
+
+static int launcher_row_at(struct qoo_launcher *launcher, double ly) {
+	double offset = ly - launcher->y - LAUNCHER_PAD - LAUNCHER_SEARCH;
+	if (offset < 0) {
+		return -1;
+	}
+	int index = launcher->scroll + (int)(offset / LAUNCHER_ROW);
+	return index < launcher->nresults ? index : -1;
+}
+
+/* Pointer moved over owner's launcher: highlight the row under it. */
+void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly) {
+	struct qoo_launcher *launcher = owner->launcher;
+	int index = launcher_row_at(launcher, ly);
+	if (index >= 0 && index != launcher->selected) {
+		launcher->selected = index;
+		launcher_render(launcher);
+	}
+}
+
+void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
+	struct qoo_launcher *launcher = owner->launcher;
+	int index = launcher_row_at(launcher, ly);
+	if (index >= 0) {
+		launcher->selected = index;
+		launcher_activate(launcher);
+	} else if (launcher->nresults == 0 &&
+			ly >= launcher->y + LAUNCHER_PAD + LAUNCHER_SEARCH) {
+		launcher_activate(launcher);
+	}
+}
+
+void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
+	struct qoo_launcher *launcher = owner->launcher;
+	int max = launcher->nresults - LAUNCHER_ROWS;
+	int scroll = launcher->scroll + rows;
+	if (scroll > max) scroll = max;
+	if (scroll < 0) scroll = 0;
+	if (scroll != launcher->scroll) {
+		launcher->scroll = scroll;
+		launcher_render(launcher);
+	}
+}
+
+/* For the control socket and tests. */
+void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
+	struct qoo_launcher *launcher = cursor->launcher;
+	fprintf(out, "{\"cursor\":%u,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,"
+		"\"row_height\":%d,\"first_row_y\":%d,\"selected\":%d,\"query\":\"",
+		cursor->id, launcher->x, launcher->y, launcher->width, launcher->height,
+		LAUNCHER_ROW, launcher->y + LAUNCHER_PAD + LAUNCHER_SEARCH,
+		launcher->selected);
+	for (const char *p = launcher->query; *p; p++) {
+		if (*p == '"' || *p == '\\') fputc('\\', out);
+		fputc(*p, out);
+	}
+	fputs("\",\"results\":[", out);
+	for (int i = 0; i < launcher->nresults && i < 20; i++) {
+		fprintf(out, "%s\"", i ? "," : "");
+		for (const char *p = launcher->apps->apps[launcher->results[i]].name; *p; p++) {
+			if (*p == '"' || *p == '\\') fputc('\\', out);
+			fputc(*p, out);
+		}
+		fputc('"', out);
+	}
+	fputs("]}", out);
+}

@@ -18,6 +18,7 @@ xkbcommon = dependency('xkbcommon')
 pangocairo = dependency('pangocairo')
 libinput = dependency('libinput')
 libdrm = dependency('libdrm')
+pixman = dependency('pixman-1')
 m = meson.get_compiler('c').find_library('m')
 
 # wlroots headers include generated protocol headers; generate the ones we use.
@@ -52,9 +53,13 @@ executable('qoo',
     'src/clipboard.c',
     'src/draw.c',
     'src/ipc.c',
+    'src/apps.c',
+    'src/launcher.c',
+    'src/panel.c',
+    'src/wallpaper.c',
     protocol_headers,
   ],
-  dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, m],
+  dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, m],
   install: true,
 )
 

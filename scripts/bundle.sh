@@ -9,6 +9,7 @@ mkdir -p "$D/bin" "$D/lib" "$D/share/fonts" "$D/etc/fonts" "$D/share/libinput"
 
 cp /src/build/qoo "$D/bin/qoo"
 cp /src/tools/qooctl "$D/bin/qooctl"
+cp /src/scripts/qoo-app "$D/bin/qoo-app"
 for tool in foot grim; do
 	cp "$(command -v $tool)" "$D/bin/$tool"
 done
@@ -31,6 +32,8 @@ cat > "$D/etc/fonts/fonts.conf" <<'CONF'
   <cachedir prefix="xdg">fontconfig</cachedir>
   <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>
   <alias><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>
+  <alias><family>Sans</family><prefer><family>DejaVu Sans</family></prefer></alias>
+  <alias><family>Monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>
 </fontconfig>
 CONF
 cat > "$D/etc/foot.ini" <<'CONF'
@@ -38,4 +41,26 @@ cat > "$D/etc/foot.ini" <<'CONF'
 term=xterm-256color
 font=DejaVu Sans Mono:size=11
 CONF
+# Launcher entries for the container's graphical apps: on the real machine
+# they run through qoo-app (see scripts/qoo-app).
+mkdir -p "$D/share/applications" "$D/share/icons/hicolor/48x48/apps"
+for desktop in /usr/share/applications/*.desktop; do
+	grep -q '^Terminal=true' "$desktop" && continue
+	grep -q '^NoDisplay=true' "$desktop" && continue
+	exe=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$desktop" | head -1)
+	case "$exe" in foot*|"") continue ;; esac   # the bundle has its own terminal
+	sed 's/^Exec=/Exec=qoo-app /; /^TryExec=/d; /^DBusActivatable=/d' "$desktop" \
+		> "$D/share/applications/$(basename "$desktop")"
+	icon=$(sed -n 's/^Icon=//p' "$desktop" | head -1)
+	for size in 48x48 64x64 128x128; do
+		if [ -f "/usr/share/icons/hicolor/$size/apps/$icon.png" ]; then
+			cp "/usr/share/icons/hicolor/$size/apps/$icon.png" \
+				"$D/share/icons/hicolor/48x48/apps/"
+			break
+		fi
+	done
+done
+
+cp /usr/share/icons/hicolor/48x48/apps/foot.png "$D/share/icons/hicolor/48x48/apps/"
+
 echo "bundle: $(ls "$D/lib" | wc -l) libraries, $(du -sh "$D" | cut -f1) in dist/"

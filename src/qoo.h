@@ -20,6 +20,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <sys/types.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
@@ -49,6 +50,8 @@
 
 #define QOO_BORDER 3
 #define QOO_TITLEBAR 26
+#define QOO_CONTROL_WIDTH 30  // one title bar button
+#define QOO_PANEL_HEIGHT 34
 #define QOO_MAX_FORWARDED_BUTTONS 8
 #define QOO_MAX_SWALLOWED_KEYS 8
 #define QOO_SPAWN_TABLE 64
@@ -58,6 +61,8 @@ struct qoo_cursor;
 struct qoo_cseat;
 struct qoo_toplevel;
 struct qoo_device;
+struct qoo_launcher;
+struct qoo_panel;
 
 enum qoo_cursor_mode {
 	QOO_MODE_PASSTHROUGH,
@@ -72,6 +77,22 @@ enum qoo_hit_part {
 	QOO_HIT_BORDER,
 };
 
+/* The buttons at the right of a title bar. */
+enum qoo_control {
+	QOO_CONTROL_NONE,
+	QOO_CONTROL_MINIMIZE,
+	QOO_CONTROL_MAXIMIZE,
+	QOO_CONTROL_CLOSE,
+};
+
+/* Where a window sits when it is not floating freely. */
+enum qoo_tile {
+	QOO_TILE_NONE,
+	QOO_TILE_MAXIMIZED,
+	QOO_TILE_LEFT,
+	QOO_TILE_RIGHT,
+};
+
 struct qoo_hit {
 	struct qoo_toplevel *toplevel;
 	enum qoo_hit_part part;
@@ -79,6 +100,7 @@ struct qoo_hit {
 	struct wlr_scene_node *node;
 	double sx, sy;
 	uint32_t edges;
+	enum qoo_control control;
 };
 
 struct qoo_server {
@@ -91,10 +113,18 @@ struct qoo_server {
 
 	struct wlr_scene *scene;
 	struct wlr_scene_output_layout *scene_layout;
+	/* Bottom to top: wallpaper, windows, panel, launchers, cursor tags. */
 	struct wlr_scene_tree *layer_bg;
 	struct wlr_scene_tree *layer_windows;
+	struct wlr_scene_tree *layer_panel;
+	struct wlr_scene_tree *layer_popups;
 	struct wlr_scene_tree *layer_overlay;
 	struct wlr_scene_rect *bg_rect;
+	struct wlr_scene_buffer *wallpaper;
+
+	int panel_height; // 0 when the panel is switched off
+	struct wl_event_source *panel_idle;
+	struct wl_event_source *clock_timer;
 
 	struct wlr_output_layout *output_layout;
 	struct wl_list outputs; // qoo_output.link
@@ -132,6 +162,7 @@ struct qoo_server {
 	bool shared_pointer;                  // policy: every mouse drives cursor 1
 	uint32_t mod;                         // WLR_MODIFIER_* used for compositor bindings
 	const char *terminal_cmd;
+	const char *screenshot_cmd;
 
 	uint64_t seq; // activity clock: bumped on every focus/key/pointer event
 
@@ -151,6 +182,7 @@ struct qoo_output {
 	struct wl_list link;
 	struct qoo_server *server;
 	struct wlr_output *wlr_output;
+	struct qoo_panel *panel;
 	struct wl_listener frame;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
@@ -187,12 +219,21 @@ struct qoo_cursor {
 	struct wl_listener grab_node_destroy;
 
 	uint32_t desktop_click_time; // for double-click on the empty desktop
+	uint32_t title_click_time;   // for double-click on a title bar
+	struct qoo_toplevel *title_click_toplevel;
+	double click_x, click_y;     // where the first click of a pair landed
+
+	/* This cursor's app launcher, while open. It takes this cursor's keys. */
+	struct qoo_launcher *launcher;
 
 	enum qoo_cursor_mode mode;
 	struct qoo_toplevel *grabbed;
 	double grab_x, grab_y;
 	struct wlr_box grab_box;
 	uint32_t resize_edges;
+	/* While dragging a window against a screen edge: where it would land. */
+	enum qoo_tile snap;
+	struct wlr_scene_rect *snap_rect;
 
 	struct wlr_buffer *arrow;         // this cursor's coloured arrow
 	struct wlr_scene_buffer *tag;     // little name tag that follows the arrow
@@ -243,6 +284,7 @@ struct qoo_toplevel {
 	struct wlr_scene_rect *titlebar;
 	struct wlr_scene_buffer *title;
 	struct wlr_scene_tree *chips;
+	struct wlr_scene_buffer *controls; // minimize / maximize / close
 	int content_w, content_h; // size the frame was last laid out for
 	int title_h;
 
@@ -251,8 +293,9 @@ struct qoo_toplevel {
 	struct wl_listener decoration_request_mode;
 	bool ssd;
 
-	bool maximized;
-	struct wlr_box saved; // frame box before maximize
+	bool minimized;
+	enum qoo_tile tile;
+	struct wlr_box saved; // frame box from before it was tiled
 
 	struct wl_listener map;
 	struct wl_listener unmap;
@@ -261,6 +304,7 @@ struct qoo_toplevel {
 	struct wl_listener request_move;
 	struct wl_listener request_resize;
 	struct wl_listener request_maximize;
+	struct wl_listener request_minimize;
 	struct wl_listener request_fullscreen;
 	struct wl_listener set_title;
 };
@@ -301,6 +345,32 @@ struct qoo_device {
 void qoo_output_init(struct qoo_server *server);
 void qoo_output_usable_box(struct qoo_server *server, double lx, double ly,
 	struct wlr_box *box);
+
+/* wallpaper.c */
+void qoo_wallpaper_update(struct qoo_server *server);
+
+/* panel.c: the bar along the top of each screen */
+void qoo_panel_init(struct qoo_server *server);
+void qoo_panel_layout(struct qoo_server *server);
+void qoo_panel_update(struct qoo_server *server);
+void qoo_panel_output_destroy(struct qoo_output *output);
+bool qoo_panel_contains(struct qoo_server *server, double lx, double ly);
+void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
+	double ly);
+void qoo_panel_describe(struct qoo_server *server, FILE *out);
+
+/* launcher.c: each cursor's own app launcher */
+void qoo_launcher_open(struct qoo_cursor *cursor);
+void qoo_launcher_close(struct qoo_cursor *cursor);
+void qoo_launcher_toggle(struct qoo_cursor *cursor);
+bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
+	struct wlr_keyboard_key_event *event);
+struct qoo_cursor *qoo_launcher_at(struct qoo_server *server, double lx,
+	double ly);
+void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly);
+void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly);
+void qoo_launcher_scroll(struct qoo_cursor *owner, int rows);
+void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out);
 
 /* draw.c */
 struct wlr_buffer *qoo_draw_text(const char *text, const char *font,
@@ -366,8 +436,12 @@ void qoo_toplevel_raise(struct qoo_toplevel *toplevel);
 void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
 void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 	const struct wlr_box *box);
-void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel,
-	struct qoo_cursor *cursor);
+void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile);
+void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel);
+void qoo_toplevel_float_for_drag(struct qoo_toplevel *toplevel, double lx);
+void qoo_toplevel_set_minimized(struct qoo_toplevel *toplevel, bool minimized);
+bool qoo_toplevel_visible(struct qoo_toplevel *toplevel);
+const char *qoo_toplevel_title(struct qoo_toplevel *toplevel);
 struct qoo_toplevel *qoo_toplevel_by_id(struct qoo_server *server, uint32_t id);
 int qoo_toplevel_focus_count(struct qoo_toplevel *toplevel);
 

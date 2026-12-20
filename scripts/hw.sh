@@ -11,27 +11,44 @@ cd "$(dirname "$0")/.."
 D=$PWD/dist
 [ -x "$D/bin/qoo" ] || { echo "no bundle yet: run ./dev bundle first"; exit 1; }
 
-SESSION=$(loginctl list-sessions --no-legend 2>/dev/null |
-	awk -v u="$(id -un)" '$3 == u && $4 == "seat0" {print $1; exit}')
-if [ -z "$SESSION" ]; then
-	echo "You are not logged in on this machine's own console (seat0)."
-	echo "Log in at the screen/keyboard once (text login is fine), then retry."
-	exit 1
-fi
-if [ "$(loginctl show-session "$SESSION" -p Active --value)" != yes ]; then
-	echo "Your console session ($SESSION) is not the one on screen."
-	echo "Switch to it (Ctrl+Alt+F$(loginctl show-session "$SESSION" -p VTNr --value)) and retry."
-	exit 1
+if [ "${1:-}" = --headless ]; then
+	# No screen at all: for checking the bundle itself. Drive it with qooctl.
+	shift
+	export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1
+else
+	SESSION=$(loginctl list-sessions --no-legend 2>/dev/null |
+		awk -v u="$(id -un)" '$3 == u && $4 == "seat0" {print $1; exit}')
+	if [ -z "$SESSION" ]; then
+		echo "You are not logged in on this machine's own console (seat0)."
+		echo "Log in at the screen/keyboard once (text login is fine), then retry."
+		exit 1
+	fi
+	if [ "$(loginctl show-session "$SESSION" -p Active --value)" != yes ]; then
+		echo "Your console session ($SESSION) is not the one on screen."
+		echo "Switch to it (Ctrl+Alt+F$(loginctl show-session "$SESSION" -p VTNr --value)) and retry."
+		exit 1
+	fi
+	export XDG_SESSION_ID=$SESSION
+	export LIBSEAT_BACKEND=logind
 fi
 
-export XDG_SESSION_ID=$SESSION
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 export LD_LIBRARY_PATH=$D/lib
-export LIBSEAT_BACKEND=logind
 export WLR_RENDERER=${WLR_RENDERER:-pixman}   # software rendering: no GPU drivers needed
 export FONTCONFIG_FILE=$D/etc/fonts/fonts.conf
 export LIBINPUT_QUIRKS_DIR=$D/share/libinput
 export PATH=$D/bin:$PATH
+# The bundle's launcher entries (apps that run from the container) come
+# before whatever is installed on the machine itself.
+export XDG_DATA_DIRS=$D/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 export QOO_TERMINAL="${QOO_TERMINAL:-foot -c $D/etc/foot.ini}"
 unset WAYLAND_DISPLAY DISPLAY
-exec "$D/bin/qoo" "$@"
+
+# Not exec: the helper containers that qoo-app started are removed afterwards.
+trap : INT TERM
+status=0
+"$D/bin/qoo" "$@" || status=$?
+docker ps -aq --filter name='^qoo-apps-' 2>/dev/null | while read -r id; do
+	docker rm -f "$id" >/dev/null 2>&1 || true
+done
+exit $status

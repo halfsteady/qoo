@@ -29,6 +29,7 @@ docker run -d --name $NAME --init -u "$(id -u):$(id -g)" $PORTS \
 	-v "$PWD:/src:ro" -w /tmp \
 	-e QOO_HEADLESS_SIZE="${QOO_HEADLESS_SIZE:-1440x810}" \
 	-e QOO_MOD="${QOO_MOD:-alt}" \
+	-e TZ="$(cat /etc/timezone 2>/dev/null || true)" \
 	qoo-dev sh /src/scripts/demo-session.sh >/dev/null
 
 HOST=${TS:+$(tailscale status --self --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["HostName"])' 2>/dev/null || echo "$TS")}
@@ -44,7 +45,9 @@ qoo demo is running.
   VNC viewer:  $HOST:5900   (no password)
 
 Every browser tab or VNC viewer that connects gets its own cursor.
-Alt+Enter opens a terminal for your cursor. More keys: see README.md.
+Click "Apps" in the panel (or right-click the desktop) for your launcher.
+Shortcuts use Alt here; from a Mac browser that is the left Command key,
+and macOS keeps several of those for itself, so the mouse is the sure way.
 
   ./dev agent         add a scripted cursor that works alongside you
   ./dev ctl cursors   inspect / drive it from here (./dev ctl help)

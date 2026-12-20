@@ -136,6 +136,7 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	device->cursor = cursor;
 	wlr_log(WLR_INFO, "device %u (%s) -> cursor %u", device->id,
 		device->wlr_device->name ? device->wlr_device->name : "?", cursor->id);
+	qoo_panel_update(device->server);
 
 	if (!old) {
 		return;
@@ -194,7 +195,7 @@ static void cycle_focus(struct qoo_cursor *cursor) {
 	struct qoo_toplevel *toplevel, *fallback = NULL;
 	/* Walk from the bottom of the stack; prefer windows nobody is using. */
 	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
-		if (!toplevel->mapped || toplevel == cursor->focus) {
+		if (!qoo_toplevel_visible(toplevel) || toplevel == cursor->focus) {
 			continue;
 		}
 		if (qoo_toplevel_focus_count(toplevel) == 0) {
@@ -238,6 +239,10 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	uint32_t mods = wlr_keyboard_get_modifiers(kb);
 	uint32_t relevant = mods &
 		(WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO | WLR_MODIFIER_CTRL);
+	if (relevant == 0 && nsyms > 0 && syms[0] == XKB_KEY_Print) {
+		qoo_spawn(server, cursor, server->screenshot_cmd);
+		return true;
+	}
 	if (relevant != server->mod) {
 		return false;
 	}
@@ -272,6 +277,10 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			wl_display_terminate(server->display);
 			return true;
 		}
+		if (sym == XKB_KEY_s) {
+			qoo_spawn(server, cursor, server->screenshot_cmd);
+			return true;
+		}
 		return false;
 	}
 	switch (sym) {
@@ -286,9 +295,33 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	case XKB_KEY_Tab:
 		cycle_focus(cursor);
 		return true;
+	case XKB_KEY_space:
+	case XKB_KEY_d:
+		qoo_launcher_toggle(cursor);
+		return true;
 	case XKB_KEY_f:
+	case XKB_KEY_Up:
 		if (cursor->focus) {
-			qoo_toplevel_toggle_maximize(cursor->focus, cursor);
+			qoo_toplevel_toggle_maximize(cursor->focus);
+		}
+		return true;
+	case XKB_KEY_Left:
+	case XKB_KEY_Right:
+		if (cursor->focus) {
+			enum qoo_tile side = sym == XKB_KEY_Left ? QOO_TILE_LEFT : QOO_TILE_RIGHT;
+			qoo_toplevel_set_tile(cursor->focus,
+				cursor->focus->tile == side ? QOO_TILE_NONE : side);
+		}
+		return true;
+	case XKB_KEY_Down:
+	case XKB_KEY_m:
+		if (!cursor->focus) {
+			return true;
+		}
+		if (sym == XKB_KEY_Down && cursor->focus->tile != QOO_TILE_NONE) {
+			qoo_toplevel_set_tile(cursor->focus, QOO_TILE_NONE);
+		} else {
+			qoo_toplevel_set_minimized(cursor->focus, true);
 		}
 		return true;
 	default:
@@ -333,7 +366,14 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 
 	/* The binding may have moved this keyboard to another cursor. */
 	cursor = device->cursor;
-	if (!cursor || !cursor->focus) {
+	if (!cursor) {
+		return;
+	}
+	if (cursor->launcher) {
+		qoo_launcher_key(cursor, kb, event);
+		return;
+	}
+	if (!cursor->focus) {
 		return;
 	}
 	struct qoo_cseat *cs = cursor->focus->cseat;
@@ -432,6 +472,7 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 			qoo_cursor_destroy(cursor);
 		}
 	}
+	qoo_panel_update(device->server);
 	free(device);
 }
 

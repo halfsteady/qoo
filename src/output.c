@@ -24,6 +24,7 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, destroy);
+	qoo_panel_output_destroy(output);
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->request_state.link);
 	wl_list_remove(&output->destroy.link);
@@ -79,14 +80,28 @@ static void server_layout_change(struct wl_listener *listener, void *data) {
 	wlr_output_layout_get_box(server->output_layout, NULL, &box);
 	wlr_scene_node_set_position(&server->bg_rect->node, box.x, box.y);
 	wlr_scene_rect_set_size(server->bg_rect, box.width, box.height);
+	qoo_wallpaper_update(server);
+	qoo_panel_layout(server);
 }
 
-/* The box of the output under (lx, ly), in layout coordinates. */
+/* The part of the screen under (lx, ly) that windows may use: all of it
+ * except the panel. In layout coordinates. */
 void qoo_output_usable_box(struct qoo_server *server, double lx, double ly,
 		struct wlr_box *box) {
 	struct wlr_output *output =
 		wlr_output_layout_output_at(server->output_layout, lx, ly);
+	if (!output) {
+		/* Off every screen (a window dragged partly out): use the nearest. */
+		double cx, cy;
+		wlr_output_layout_closest_point(server->output_layout, NULL, lx, ly,
+			&cx, &cy);
+		output = wlr_output_layout_output_at(server->output_layout, cx, cy);
+	}
 	wlr_output_layout_get_box(server->output_layout, output, box);
+	if (box->height > server->panel_height) {
+		box->y += server->panel_height;
+		box->height -= server->panel_height;
+	}
 }
 
 void qoo_output_init(struct qoo_server *server) {
@@ -100,10 +115,14 @@ void qoo_output_init(struct qoo_server *server) {
 		wlr_scene_attach_output_layout(server->scene, server->output_layout);
 	server->layer_bg = wlr_scene_tree_create(&server->scene->tree);
 	server->layer_windows = wlr_scene_tree_create(&server->scene->tree);
+	server->layer_panel = wlr_scene_tree_create(&server->scene->tree);
+	server->layer_popups = wlr_scene_tree_create(&server->scene->tree);
 	server->layer_overlay = wlr_scene_tree_create(&server->scene->tree);
 
 	const float bg[4] = {0.11f, 0.12f, 0.15f, 1.0f};
 	server->bg_rect = wlr_scene_rect_create(server->layer_bg, 0, 0, bg);
+
+	qoo_panel_init(server);
 
 	server->layout_change.notify = server_layout_change;
 	wl_signal_add(&server->output_layout->events.change, &server->layout_change);

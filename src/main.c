@@ -31,6 +31,9 @@ static void usage(const char *argv0) {
 		"Environment:\n"
 		"  QOO_MOD=super|alt         modifier for compositor bindings (default super)\n"
 		"  QOO_TERMINAL=CMD          terminal for Mod+Return (default foot)\n"
+		"  QOO_SCREENSHOT=CMD        run by Print and Mod+Shift+S (default: grim into ~/Pictures)\n"
+		"  QOO_WALLPAPER=FILE.png    desktop background (default: a generated gradient)\n"
+		"  QOO_PANEL=off             no panel\n"
 		"  QOO_POINTERS=shared       every mouse drives cursor 1 (default: one cursor per mouse)\n"
 		"  QOO_HEADLESS_SIZE=WxH     size of the headless output (default 1920x1080)\n",
 		argv0);
@@ -61,6 +64,10 @@ int main(int argc, char *argv[]) {
 	server.mod = mod && !strcmp(mod, "alt") ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
 	const char *terminal = getenv("QOO_TERMINAL");
 	server.terminal_cmd = terminal && terminal[0] ? terminal : "foot";
+	const char *screenshot = getenv("QOO_SCREENSHOT");
+	server.screenshot_cmd = screenshot && screenshot[0] ? screenshot :
+		"mkdir -p \"$HOME/Pictures\" && "
+		"grim \"$HOME/Pictures/qoo-$(date +%Y%m%d-%H%M%S).png\"";
 	const char *pointers = getenv("QOO_POINTERS");
 	server.shared_pointer = pointers && !strcmp(pointers, "shared");
 
@@ -142,6 +149,16 @@ int main(int argc, char *argv[]) {
 
 	qoo_ipc_finish(&server);
 	wl_display_destroy_clients(server.display);
+	/* The display is never torn down (see below), so remove its socket by
+	 * hand rather than leave a dead one for the next program to find. */
+	const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+	if (runtime_dir) {
+		char path[512];
+		snprintf(path, sizeof(path), "%s/%s", runtime_dir, socket);
+		unlink(path);
+		snprintf(path, sizeof(path), "%s/%s.lock", runtime_dir, socket);
+		unlink(path);
+	}
 	/* Hand the screen and input devices back (matters on real hardware);
 	 * the process is exiting, so the kernel reclaims everything else. */
 	wl_list_remove(&server.new_input.link);

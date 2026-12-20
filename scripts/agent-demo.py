@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A scripted cursor that works alongside you.
 
-Creates its own cursor, opens its own terminal and types into it for a while.
+Creates its own cursor, opens a terminal from its own launcher and types into
+it for a while.
 Whatever you do with your cursor in the meantime, neither of you can take the
 other's focus. This is the same control socket an AI agent would use.
 
@@ -42,7 +43,13 @@ def main():
     try:
         cmd("move", cursor, 1000, 520)
         before = {w["id"] for w in cmd("windows")["windows"]}
-        cmd("spawn", cursor, text="foot")
+        # Open a terminal the way a person would: from the launcher.
+        cmd("launcher", cursor, "open")
+        for ch in "terminal":
+            cmd("type", cursor, text=ch)
+            time.sleep(0.07)
+        time.sleep(0.5)
+        cmd("key", cursor, "Return")
         window = None
         for _ in range(100):
             new = [w for w in cmd("windows")["windows"] if w["id"] not in before]

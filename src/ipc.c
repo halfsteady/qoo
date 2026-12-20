@@ -59,6 +59,7 @@ static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 	} else {
 		fputs(",\"focus\":null", out);
 	}
+	fprintf(out, ",\"launcher\":%s", cursor->launcher ? "true" : "false");
 	fputs(",\"devices\":[", out);
 	struct qoo_device *device;
 	bool first = true;
@@ -84,6 +85,9 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 	fprintf(out, ",\"content\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}",
 		box.x + QOO_BORDER, box.y + QOO_BORDER + title, toplevel->content_w,
 		toplevel->content_h);
+	static const char *tiles[] = {"none", "maximized", "left", "right"};
+	fprintf(out, ",\"minimized\":%s,\"tile\":\"%s\"",
+		toplevel->minimized ? "true" : "false", tiles[toplevel->tile]);
 	fputs(",\"focused_by\":[", out);
 	struct qoo_cursor *cursor;
 	bool first = true;
@@ -291,6 +295,43 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "minimize") || !strcmp(cmd, "tile")) {
+		struct qoo_toplevel *toplevel =
+			qoo_toplevel_by_id(server, (uint32_t)atoi(next_word(&rest)));
+		if (!toplevel) {
+			reply_error(out, "no such window");
+			return;
+		}
+		if (!strcmp(cmd, "minimize")) {
+			qoo_toplevel_set_minimized(toplevel, true);
+		} else {
+			char *how = next_word(&rest);
+			qoo_toplevel_set_tile(toplevel,
+				!strcmp(how, "left") ? QOO_TILE_LEFT :
+				!strcmp(how, "right") ? QOO_TILE_RIGHT :
+				!strcmp(how, "max") ? QOO_TILE_MAXIMIZED : QOO_TILE_NONE);
+		}
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "launcher")) {
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		char *action = next_word(&rest);
+		if (!strcmp(action, "open")) {
+			qoo_launcher_open(cursor);
+		} else if (!strcmp(action, "close")) {
+			qoo_launcher_close(cursor);
+		} else if (!strcmp(action, "toggle")) {
+			qoo_launcher_toggle(cursor);
+		}
+		fputs("{\"ok\":true,\"launcher\":", out);
+		if (cursor->launcher) {
+			qoo_launcher_describe(cursor, out);
+		} else {
+			fputs("null", out);
+		}
+		fputc('}', out);
+	} else if (!strcmp(cmd, "panel")) {
+		qoo_panel_describe(server, out);
 	} else if (!strcmp(cmd, "quit")) {
 		wl_display_terminate(server->display);
 		fputs("{\"ok\":true}", out);

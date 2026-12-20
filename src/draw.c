@@ -2,10 +2,13 @@
 #include <cairo.h>
 #include <drm_fourcc.h>
 #include <pango/pangocairo.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wlr/interfaces/wlr_buffer.h>
 
 #include "qoo.h"
+#include "shell.h"
 
 struct qoo_buffer {
 	struct wlr_buffer base;
@@ -56,7 +59,7 @@ static struct qoo_buffer *buffer_create(int width, int height) {
 	return buffer;
 }
 
-static void rounded_rect(cairo_t *cr, double x, double y, double w, double h,
+void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
 		double r) {
 	cairo_new_sub_path(cr);
 	cairo_arc(cr, x + w - r, y + r, r, -1.5708, 0);
@@ -96,7 +99,7 @@ struct wlr_buffer *qoo_draw_text(const char *text, const char *font,
 		cairo_t *cr = cairo_create(buffer->surface);
 		if (bg) {
 			double r = height / 2.0 < 6 ? height / 2.0 : 6;
-			rounded_rect(cr, 0, 0, width, height, r);
+			qoo_rounded_rect(cr, 0, 0, width, height, r);
 			cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], bg[3]);
 			cairo_fill(cr);
 		}
@@ -143,4 +146,105 @@ struct wlr_buffer *qoo_draw_arrow(const float color[4]) {
 	cairo_destroy(cr);
 	cairo_surface_flush(buffer->surface);
 	return &buffer->base;
+}
+
+/* ---- free-form drawing (panel, launcher, wallpaper) ------------------- */
+
+/* Start drawing a width x height image. Finish with qoo_canvas_end(), then
+ * hand *buffer to the scene and wlr_buffer_drop() it. */
+cairo_t *qoo_canvas_begin(int width, int height, struct wlr_buffer **buffer) {
+	struct qoo_buffer *qbuf = buffer_create(width > 0 ? width : 1,
+		height > 0 ? height : 1);
+	if (!qbuf) {
+		*buffer = NULL;
+		return NULL;
+	}
+	*buffer = &qbuf->base;
+	return cairo_create(qbuf->surface);
+}
+
+void qoo_canvas_end(cairo_t *cr) {
+	cairo_surface_t *surface = cairo_get_target(cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(surface);
+}
+
+static PangoLayout *text_layout(cairo_t *cr, const char *font, const char *text,
+		int max_width) {
+	PangoLayout *layout = pango_cairo_create_layout(cr);
+	PangoFontDescription *desc = pango_font_description_from_string(font);
+	pango_layout_set_font_description(layout, desc);
+	pango_font_description_free(desc);
+	pango_layout_set_text(layout, text, -1);
+	if (max_width > 0) {
+		pango_layout_set_width(layout, max_width * PANGO_SCALE);
+		pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+	}
+	return layout;
+}
+
+void qoo_text_size(const char *font, const char *text, int max_width,
+		int *width, int *height) {
+	static cairo_surface_t *probe;
+	if (!probe) {
+		probe = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+	}
+	cairo_t *cr = cairo_create(probe);
+	PangoLayout *layout = text_layout(cr, font, text, max_width);
+	pango_layout_get_pixel_size(layout, width, height);
+	g_object_unref(layout);
+	cairo_destroy(cr);
+}
+
+/* Draw one line of text with its top-left at (x, y). Returns its width. */
+int qoo_text_draw(cairo_t *cr, const char *font, const char *text, double x,
+		double y, int max_width, const float rgba[4]) {
+	PangoLayout *layout = text_layout(cr, font, text, max_width);
+	int width = 0, height = 0;
+	pango_layout_get_pixel_size(layout, &width, &height);
+	cairo_set_source_rgba(cr, rgba[0], rgba[1], rgba[2], rgba[3]);
+	cairo_move_to(cr, x, y);
+	pango_cairo_show_layout(cr, layout);
+	g_object_unref(layout);
+	return width;
+}
+
+/* A rounded tile carrying the first letter of a name, tinted by the name:
+ * the stand-in for an app that has no icon. */
+void qoo_draw_letter_tile(cairo_t *cr, const char *name, double x, double y,
+		double size) {
+	static const float tints[][3] = {
+		{0.33f, 0.55f, 0.90f}, {0.90f, 0.52f, 0.25f}, {0.32f, 0.70f, 0.48f},
+		{0.82f, 0.40f, 0.62f}, {0.58f, 0.47f, 0.88f}, {0.80f, 0.68f, 0.25f},
+		{0.28f, 0.68f, 0.72f}, {0.85f, 0.38f, 0.36f},
+	};
+	if (!name || !name[0]) {
+		name = "?";
+	}
+	unsigned hash = 5381;
+	for (const char *p = name; *p; p++) {
+		hash = hash * 33 + (unsigned char)*p;
+	}
+	const float *tint = tints[hash % (sizeof(tints) / sizeof(tints[0]))];
+	qoo_rounded_rect(cr, x, y, size, size, size / 4);
+	cairo_set_source_rgb(cr, tint[0], tint[1], tint[2]);
+	cairo_fill(cr);
+
+	char letter[8] = {0};
+	size_t len = 1;
+	unsigned char first = (unsigned char)name[0];
+	if (first >= 0xf0) len = 4;
+	else if (first >= 0xe0) len = 3;
+	else if (first >= 0xc0) len = 2;
+	memcpy(letter, name, strnlen(name, len));
+	if (letter[0] >= 'a' && letter[0] <= 'z') {
+		letter[0] -= 32;
+	}
+	char font[32];
+	snprintf(font, sizeof(font), "Sans Bold %d", (int)(size * 0.42));
+	int tw, th;
+	qoo_text_size(font, letter, 0, &tw, &th);
+	const float white[4] = {1, 1, 1, 0.96f};
+	qoo_text_draw(cr, font, letter, x + (size - tw) / 2.0, y + (size - th) / 2.0,
+		0, white);
 }

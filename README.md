@@ -4,17 +4,18 @@ A Wayland compositor (window manager) in which **every cursor has its own
 focus**. Several mice and keyboards — or programs — each drive their own
 cursor, and what one of them clicks or types never disturbs the others.
 
-![Two cursors typing into two terminals at once](docs/two-cursors.png)
+![Two cursors at work: one in its launcher, one typing in a terminal](docs/desktop.png)
 
-*A remote viewer (blue) and a scripted agent (orange) typing at the same time.
-Each window's frame takes the colour of the cursor focused on it.*
+*Cursor 1 (blue) is searching its launcher while a scripted agent (orange)
+types in its own terminal. Window frames and panel buttons take the colour of
+the cursor focused on them.*
 
 ## Try it
 
 Everything builds and runs in a container; the machine needs only Docker.
 
     ./dev image        # once: build the container image
-    ./dev test         # 12 end-to-end tests, headless
+    ./dev test         # 16 end-to-end tests, headless
 
 ### 1. From another computer (browser or VNC)
 
@@ -24,14 +25,19 @@ then open `http://<this-machine>:6080/vnc.html?autoconnect=1&resize=scale`
 (or point a VNC viewer at `<this-machine>:5900`).
 
 **Every browser tab or viewer that connects gets its own cursor.** Open the
-link twice — or once on the Mac and once on a phone or tablet — and each one
+link twice — or once on a laptop and once on a phone or tablet — and each one
 has its own pointer and its own keyboard focus. It listens only on localhost
-and the Tailscale address, with no password.
+and the machine's Tailscale address, with no password.
+
+Click **Apps** in the panel, or right-click the desktop, to open your
+launcher. Shortcuts use Alt in the demo. In a browser on a Mac that means the
+**left ⌘ key** (the viewer maps it to Alt), and macOS keeps ⌘Q, ⌘Tab and
+⌘Space for itself, so there the mouse is the dependable way to do everything.
 
 One computer has one physical pointer, so two tabs on the same Mac take turns.
 To see two cursors working *simultaneously*, use a second device, or:
 
-    ./dev agent        # a scripted cursor opens a terminal and types for a minute
+    ./dev agent        # a scripted cursor opens its launcher, starts a terminal, types for a minute
 
 and click and type with your own cursor while it works.
 
@@ -46,6 +52,13 @@ browser link, or TigerVNC.
 Needs no root and no installed packages. It borrows the display and input
 devices from your console login, so you must be logged in on the machine's
 own text console, and that console must be the one on screen.
+
+The compositor and the terminal run natively. The launcher also lists
+whatever desktop apps the machine has installed, plus the dev container's
+file manager, text editor, image viewer and calculator. Those run from the
+container (`qoo-app thunar`) with your home directory mounted, so they show
+your real files and keep their settings in your real `~/.config`.
+`./dev hw --headless` runs the same bundle with no screen, for checking it.
 
 Plug in two mice and two keyboards:
 
@@ -68,6 +81,23 @@ cursor 2 (see below).
 `./dev ctl help` lists everything. `./dev ctl` talks to the running demo;
 `tools/qooctl` is the same tool for any qoo (it finds `$QOO_SOCKET`).
 
+## The desktop
+
+- **Panel** along the top. *Apps* opens the launcher of the cursor that
+  clicked it. Each window has a button, underlined in the colours of the
+  cursors working in it: click to focus it and bring it forward (for you
+  only), click it again to minimize it, middle-click to close. On the right, one pill per
+  cursor shows its colour, name and whether it has a mouse and a keyboard.
+- **Launcher**, one per cursor, opening where that cursor is. Type to search
+  installed apps; Enter starts the top match; anything that matches no app
+  is run as a command. While it is open it takes that cursor's keys and
+  nobody else's, and what it starts opens focused for that cursor only. Two
+  people can each have theirs open at once.
+- **Windows** have minimize, maximize and close buttons. Drag a title bar to
+  the left or right screen edge to fill that half, to the top to maximize;
+  drag it away again to restore. Double-click a title bar to maximize.
+- **Wallpaper**: a generated gradient, or `QOO_WALLPAPER=picture.png`.
+
 ## Keys and mouse
 
 `Mod` is **Super** on real hardware and **Alt** in the demo (`QOO_MOD=super|alt`).
@@ -75,19 +105,23 @@ A shortcut acts for the cursor whose keyboard pressed it.
 
 | | |
 |---|---|
-| `Mod+Enter` | open a terminal |
-| double-click the empty desktop | open a terminal (no keyboard needed) |
+| `Mod+Space` or `Mod+D`, or right-click the desktop | my launcher |
+| `Mod+Enter`, or double-click the desktop | open a terminal |
 | `Mod+Q` | close my focused window |
 | `Mod+Tab` | move my focus to another window |
-| `Mod+F` | maximize / restore |
+| `Mod+Up` or `Mod+F` | maximize / restore |
+| `Mod+Left`, `Mod+Right` | fill the left / right half; again to restore |
+| `Mod+Down` | restore; if already floating, minimize (`Mod+M` always minimizes) |
 | drag a title bar, or `Mod`+drag anywhere | move a window |
 | drag a window edge, or `Mod`+right-drag | resize |
 | `Mod+1` … `Mod+9` | send **this keyboard** to cursor N (created if needed) |
 | `Mod+Shift+1` … `9` | send **the mouse I last used** to cursor N |
+| `Print` or `Mod+Shift+S` | screenshot into `~/Pictures` |
 | `Mod+Shift+E` | quit qoo |
 | `Ctrl+Alt+F1` … | switch virtual terminal (real hardware) |
 
-Environment: `QOO_TERMINAL` (default `foot`), `QOO_POINTERS=shared` (all mice
+Environment: `QOO_TERMINAL` (default `foot`), `QOO_WALLPAPER=file.png`,
+`QOO_PANEL=off`, `QOO_SCREENSHOT=command`, `QOO_POINTERS=shared` (all mice
 drive cursor 1, like an ordinary desktop), `QOO_HEADLESS_SIZE=1920x1080`.
 
 ## How it works
@@ -115,6 +149,10 @@ that, in the compositor:
 - **Clipboard** is per cursor: what you copy follows you into whichever app
   you paste in next, and never replaces what someone else copied.
 - **Menus and popups** opened by one cursor don't swallow anyone else's input.
+- **The shell follows the same rule.** The panel is shared but acts for
+  whoever clicks it; a launcher belongs to one cursor. Neither is a Wayland
+  client: they are drawn by the compositor, which is what lets them know
+  which cursor they are dealing with.
 
 One consequence worth knowing: an app that puts all its windows in one process
 (one browser, `foot --server`, anything under Xwayland) is one app, so two
@@ -145,30 +183,40 @@ art: <https://blinry.org/multi-seat-wayland/>.
 
 ## What is not there yet
 
-- **A shell**: no launcher, panel or wallpaper. Apps are started from a
-  terminal or `qooctl spawn`. (Needs the layer-shell protocol.)
+- **Notifications, a screen lock, and settings** (display resolution and
+  scaling, keyboard layout beyond `XKB_DEFAULT_*`, a config file).
+- **The layer-shell protocol**, which third-party bars, notification daemons
+  and wallpaper tools use. qoo's own panel and launcher are built in instead.
 - **Dragging between apps**, and middle-click paste between apps. Both work
   inside one app; across apps they need the same bridge the clipboard has.
-- **Xwayland** (X11-only apps), touch, tablets, multiple-monitor configuration,
-  screen locking, input methods.
+- **Xwayland** (X11-only apps), touch, tablets, input methods.
+- **Icons**: PNG only, so apps that ship only an SVG icon get a lettered tile.
 - **GPU rendering on this machine**: `./dev hw` renders in software because
   the host has no graphics drivers installed. Fine for a demo at 1080p.
 - **Real mice and keyboards are untested by the suite.** The tests drive
   cursors through the control socket and through VNC viewers, which share
   nearly all of the code path; `./dev hw` was verified to start, draw and exit
-  cleanly on the real screen, but no physical mouse was attached.
+  cleanly on a real screen, but no physical mouse was attached.
 - Windows from apps that draw their own title bar (GTK) get a focus-coloured
-  border only; qoo draws the title bar for apps that allow it.
+  border only; qoo draws the title bar and its buttons for apps that allow it.
 
 ## Layout
 
     src/cseat.c      private seat per app; the registry filter that hides them
-    src/cursor.c     cursors: pointer routing, focus, move/resize
+    src/cursor.c     cursors: pointer routing, focus, move/resize, edge snapping
     src/input.c      devices → cursors, shortcuts, synthetic keyboards
-    src/toplevel.c   windows, frames, placement, who a new window belongs to
+    src/toplevel.c   windows, frames, tiling, who a new window belongs to
     src/clipboard.c  per-cursor clipboards
+    src/panel.c      the panel
+    src/launcher.c   per-cursor launchers
+    src/apps.c       installed apps (.desktop files), search, icons
+    src/wallpaper.c  desktop background
     src/ipc.c        control socket
-    src/draw.c       text and cursor images
+    src/draw.c       text, cursor images, canvases
     tools/qooctl     control-socket client (also a Python module)
     tests/run.py     end-to-end tests; screenshots in tests/out/
     scripts/         demo, agent, bundle and real-hardware launchers
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

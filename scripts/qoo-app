@@ -1,0 +1,39 @@
+#!/bin/sh
+# Run a graphical app from the qoo-dev container on this qoo session.
+#
+#   qoo-app thunar
+#
+# For machines where the compositor runs natively (./dev hw) but no desktop
+# apps are installed. The app sees your real home directory. The helper
+# container starts on first use and is removed when qoo exits.
+set -e
+[ -n "$WAYLAND_DISPLAY" ] || { echo "qoo-app: run this inside a qoo session" >&2; exit 1; }
+[ $# -gt 0 ] || { echo "usage: qoo-app COMMAND [ARGS...]" >&2; exit 1; }
+RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+NAME=qoo-apps-$WAYLAND_DISPLAY
+IMAGE=${QOO_APP_IMAGE:-qoo-dev}
+
+running() {
+	[ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]
+}
+
+if ! running; then
+	docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" \
+		-v "$RUNTIME/$WAYLAND_DISPLAY:/qoo/wayland" \
+		-v "$HOME:$HOME" -w "$HOME" \
+		-e HOME="$HOME" -e WAYLAND_DISPLAY=/qoo/wayland \
+		-e XDG_RUNTIME_DIR=/tmp/run -e LANG=C.UTF-8 \
+		-e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/run/bus \
+		-e XCURSOR_THEME=DMZ-White -e NO_AT_BRIDGE=1 -e TZ="${TZ:-}" \
+		"$IMAGE" sh -c 'mkdir -p -m 700 /tmp/run &&
+			exec dbus-daemon --session --nofork --address=unix:path=/tmp/run/bus' \
+		>/dev/null 2>&1 || true   # lost a race with another launch: fine
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+		running && docker exec "$NAME" test -S /tmp/run/bus 2>/dev/null && break
+		sleep 0.1
+	done
+	running || { echo "qoo-app: could not start the $IMAGE container" >&2; exit 1; }
+fi
+
+# QOO_CURSOR tells qoo which cursor the new window belongs to.
+exec docker exec -e QOO_CURSOR="${QOO_CURSOR:-}" "$NAME" "$@"

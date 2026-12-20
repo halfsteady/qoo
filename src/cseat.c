@@ -56,8 +56,8 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	struct qoo_cursor *owner = NULL, *cursor;
 	uint64_t owner_seq = 0;
 	wl_list_for_each(cursor, &server->cursors, link) {
-		if (!cursor->focus || cursor->focus->cseat != cs) {
-			continue;
+		if (!cursor->focus || cursor->focus->cseat != cs || cursor->launcher) {
+			continue; // (a cursor with its launcher open types into that)
 		}
 		uint64_t seq = cursor->focus_seq > cursor->key_seq ?
 			cursor->focus_seq : cursor->key_seq;

@@ -5,6 +5,7 @@
  * changes because of what another cursor does.
  */
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,6 +96,7 @@ static void cursor_set_focus_quiet(struct qoo_cursor *cursor,
 void qoo_cursor_set_focus(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel) {
 	if (toplevel) {
+		qoo_toplevel_set_minimized(toplevel, false);
 		qoo_toplevel_raise(toplevel);
 	}
 	cursor_set_focus_quiet(cursor, toplevel);
@@ -136,12 +138,60 @@ static void cursor_handle_grab_node_destroy(struct wl_listener *listener,
 	cursor_clear_grab(cursor);
 }
 
+/* Dragging a window to the left or right edge offers that half of the
+ * screen; to the top, all of it. A tinted outline shows what would happen. */
+static void cursor_update_snap(struct qoo_cursor *cursor) {
+	struct qoo_server *server = cursor->server;
+	double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
+	struct wlr_box area, screen;
+	qoo_output_usable_box(server, lx, ly, &area);
+	wlr_output_layout_get_box(server->output_layout,
+		wlr_output_layout_output_at(server->output_layout, lx, ly), &screen);
+	enum qoo_tile snap = QOO_TILE_NONE;
+	if (area.width > 0 && screen.width > 0) {
+		if (ly < area.y + (area.y > screen.y ? 0 : 3)) {
+			snap = QOO_TILE_MAXIMIZED;
+		} else if (lx < screen.x + 6) {
+			snap = QOO_TILE_LEFT;
+			area.width /= 2;
+		} else if (lx >= screen.x + screen.width - 6) {
+			snap = QOO_TILE_RIGHT;
+			area.x += area.width / 2;
+			area.width -= area.width / 2;
+		}
+	}
+	cursor->snap = snap;
+	if (snap == QOO_TILE_NONE) {
+		if (cursor->snap_rect) {
+			wlr_scene_node_set_enabled(&cursor->snap_rect->node, false);
+		}
+		return;
+	}
+	if (!cursor->snap_rect) {
+		const float tint[4] = {cursor->color[0] * 0.22f, cursor->color[1] * 0.22f,
+			cursor->color[2] * 0.22f, 0.22f};
+		cursor->snap_rect = wlr_scene_rect_create(server->layer_panel, 0, 0, tint);
+		wlr_scene_node_lower_to_bottom(&cursor->snap_rect->node);
+	}
+	wlr_scene_node_set_position(&cursor->snap_rect->node, area.x, area.y);
+	wlr_scene_rect_set_size(cursor->snap_rect, area.width, area.height);
+	wlr_scene_node_set_enabled(&cursor->snap_rect->node, true);
+}
+
 static void cursor_process_move(struct qoo_cursor *cursor) {
 	struct wlr_box box;
 	qoo_toplevel_frame_box(cursor->grabbed, &box);
 	box.x = (int)(cursor->wlr_cursor->x - cursor->grab_x);
 	box.y = (int)(cursor->wlr_cursor->y - cursor->grab_y);
+	/* A title bar must never slide under the panel, out of reach. */
+	struct wlr_box area;
+	qoo_output_usable_box(cursor->server, cursor->wlr_cursor->x,
+		cursor->wlr_cursor->y, &area);
+	if (area.height > 0 && box.y < area.y) {
+		box.y = area.y;
+	}
 	wlr_scene_node_set_position(&cursor->grabbed->tree->node, box.x, box.y);
+	cursor_update_snap(cursor);
 }
 
 static void cursor_process_resize(struct qoo_cursor *cursor) {
@@ -188,7 +238,24 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	struct wlr_surface *surface = NULL;
 	double sx = 0, sy = 0;
 	bool dragging = cursor->pointer_cseat && cursor->pointer_cseat->seat->drag;
-	if (cursor->grab_surface && cursor->buttons_down > 0 && !dragging) {
+	bool grabbing = cursor->grab_surface && cursor->buttons_down > 0 && !dragging;
+	if (!grabbing) {
+		/* The shell sits above the windows: over a launcher or the panel,
+		 * the pointer belongs to no app. */
+		double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
+		struct qoo_cursor *owner = qoo_launcher_at(server, lx, ly);
+		if (owner || qoo_panel_contains(server, lx, ly)) {
+			if (cursor->pointer_cseat) {
+				qoo_cursor_leave_cseat(cursor);
+			}
+			qoo_cursor_default_image(cursor);
+			if (owner == cursor) {
+				qoo_launcher_motion(cursor, lx, ly);
+			}
+			return;
+		}
+	}
+	if (grabbing) {
 		/* Implicit grab: a held button keeps talking to the pressed surface. */
 		int lx, ly;
 		wlr_scene_node_coords(cursor->grab_node, &lx, &ly);
@@ -252,8 +319,14 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 			return;
 		}
 	}
-	if (toplevel->maximized) {
+	if (mode == QOO_MODE_MOVE) {
+		/* Dragging a maximized or half-screen window pulls it free. */
+		qoo_toplevel_float_for_drag(toplevel, cursor->wlr_cursor->x);
+	} else if (toplevel->tile == QOO_TILE_MAXIMIZED) {
 		return;
+	} else if (toplevel->tile != QOO_TILE_NONE) {
+		toplevel->tile = QOO_TILE_NONE; // resized by hand: floating from here on
+		wlr_xdg_toplevel_set_tiled(toplevel->xdg_toplevel, 0);
 	}
 	cursor->grabbed = toplevel;
 	cursor->mode = mode;
@@ -284,16 +357,26 @@ void qoo_cursor_end_interactive(struct qoo_cursor *cursor) {
 	if (cursor->mode == QOO_MODE_RESIZE && cursor->grabbed) {
 		wlr_xdg_toplevel_set_resizing(cursor->grabbed->xdg_toplevel, false);
 	}
+	struct qoo_toplevel *dropped =
+		cursor->mode == QOO_MODE_MOVE ? cursor->grabbed : NULL;
+	enum qoo_tile snap = cursor->snap;
 	cursor->mode = QOO_MODE_PASSTHROUGH;
 	cursor->grabbed = NULL;
+	cursor->snap = QOO_TILE_NONE;
+	if (cursor->snap_rect) {
+		wlr_scene_node_set_enabled(&cursor->snap_rect->node, false);
+	}
+	if (dropped && snap != QOO_TILE_NONE) {
+		qoo_toplevel_set_tile(dropped, snap); // let go against a screen edge
+	}
 }
 
 /* A window is going away: drop every reference this cursor has to it. */
 void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel) {
 	if (cursor->grabbed == toplevel) {
-		cursor->mode = QOO_MODE_PASSTHROUGH;
-		cursor->grabbed = NULL;
+		cursor->grabbed = NULL; // nothing left to drop
+		qoo_cursor_end_interactive(cursor);
 	}
 	if (cursor->focus != toplevel) {
 		return;
@@ -301,7 +384,7 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	/* Fall back to the topmost window nobody else is using. */
 	struct qoo_toplevel *next = NULL, *candidate;
 	wl_list_for_each(candidate, &cursor->server->toplevels, link) {
-		if (candidate != toplevel && candidate->mapped &&
+		if (candidate != toplevel && qoo_toplevel_visible(candidate) &&
 				qoo_toplevel_focus_count(candidate) == 0) {
 			next = candidate;
 			break;
@@ -378,21 +461,47 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		return;
 	}
 
+	/* The shell first: launchers, then the panel. */
+	double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
+	struct qoo_cursor *launcher_owner = qoo_launcher_at(server, lx, ly);
+	if (launcher_owner) {
+		if (launcher_owner == cursor && button == BTN_LEFT) {
+			qoo_launcher_click(cursor, lx, ly);
+		}
+		return; // someone else's launcher is theirs alone
+	}
+	if (cursor->launcher) {
+		qoo_launcher_close(cursor); // a click elsewhere dismisses mine
+		return;
+	}
+	if (qoo_panel_contains(server, lx, ly)) {
+		cursor_dismiss_popups(cursor, NULL, time, button);
+		qoo_panel_click(cursor, button, lx, ly);
+		return;
+	}
+
 	struct qoo_hit hit;
 	qoo_hit_test(server, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
 	struct qoo_cseat *target = hit.part == QOO_HIT_SURFACE ?
 		qoo_cseat_for_surface(server, hit.surface) : NULL;
 	cursor_dismiss_popups(cursor, target, time, button);
 
+	/* The second click of a double-click lands where the first one did. */
+	bool same_spot = fabs(lx - cursor->click_x) < 6 && fabs(ly - cursor->click_y) < 6;
+	cursor->click_x = lx;
+	cursor->click_y = ly;
+
 	if (!hit.toplevel) {
 		/* Double-click on the empty desktop: a terminal for this cursor.
 		 * (A mouse-only way in, for when shortcuts are out of reach.) */
-		if (button == BTN_LEFT && cursor->desktop_click_time != 0 &&
+		if (button == BTN_LEFT && cursor->desktop_click_time != 0 && same_spot &&
 				time - cursor->desktop_click_time < 400) {
 			cursor->desktop_click_time = 0;
 			qoo_spawn(server, cursor, server->terminal_cmd);
 		} else if (button == BTN_LEFT) {
 			cursor->desktop_click_time = time ? time : 1;
+		} else if (button == BTN_RIGHT) {
+			qoo_launcher_open(cursor);
 		}
 		return;
 	}
@@ -412,7 +521,20 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		return;
 	}
 	if (hit.part == QOO_HIT_TITLEBAR) {
-		if (button == BTN_LEFT) {
+		if (button != BTN_LEFT) {
+			return;
+		}
+		bool again = cursor->title_click_toplevel == hit.toplevel && same_spot &&
+			time - cursor->title_click_time < 400;
+		cursor->title_click_toplevel = again ? NULL : hit.toplevel;
+		cursor->title_click_time = time;
+		if (hit.control == QOO_CONTROL_CLOSE) {
+			wlr_xdg_toplevel_send_close(hit.toplevel->xdg_toplevel);
+		} else if (hit.control == QOO_CONTROL_MAXIMIZE || again) {
+			qoo_toplevel_toggle_maximize(hit.toplevel); // also on double-click
+		} else if (hit.control == QOO_CONTROL_MINIMIZE) {
+			qoo_toplevel_set_minimized(hit.toplevel, true);
+		} else {
 			qoo_cursor_begin_interactive(cursor, hit.toplevel, QOO_MODE_MOVE, 0);
 		}
 		return;
@@ -449,6 +571,14 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		enum wl_pointer_axis orientation, double delta, int32_t delta_discrete,
 		enum wl_pointer_axis_source source,
 		enum wl_pointer_axis_relative_direction direction) {
+	struct qoo_cursor *owner = qoo_launcher_at(cursor->server,
+		cursor->wlr_cursor->x, cursor->wlr_cursor->y);
+	if (owner) {
+		if (owner == cursor && orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+			qoo_launcher_scroll(cursor, delta > 0 ? 1 : -1);
+		}
+		return;
+	}
 	struct qoo_cseat *cs = cursor->pointer_cseat;
 	if (cs && cs->pointer_owner == cursor) {
 		wlr_seat_pointer_notify_axis(cs->seat, time, orientation, delta,
@@ -583,6 +713,7 @@ struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 	cursor_update_tag(cursor);
 
 	wlr_log(WLR_INFO, "cursor %u (%s) created", cursor->id, cursor->name);
+	qoo_panel_update(server);
 	return cursor;
 }
 
@@ -590,6 +721,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
 	wlr_log(WLR_INFO, "cursor %u (%s) removed", cursor->id, cursor->name);
 
+	qoo_launcher_close(cursor);
 	qoo_cursor_end_interactive(cursor);
 	cursor_clear_grab(cursor);
 	qoo_cursor_leave_cseat(cursor);
@@ -641,8 +773,12 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	wl_list_remove(&cursor->frame.link);
 	wlr_cursor_destroy(cursor->wlr_cursor);
 	wlr_scene_node_destroy(&cursor->tag->node);
+	if (cursor->snap_rect) {
+		wlr_scene_node_destroy(&cursor->snap_rect->node);
+	}
 	if (cursor->arrow) {
 		wlr_buffer_drop(cursor->arrow);
 	}
 	free(cursor);
+	qoo_panel_update(server);
 }
