@@ -1,0 +1,151 @@
+#include <getopt.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <wlr/types/wlr_ext_image_capture_source_v1.h>
+#include <wlr/types/wlr_ext_image_copy_capture_v1.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
+#include <wlr/types/wlr_screencopy_v1.h>
+#include <wlr/types/wlr_single_pixel_buffer_v1.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_viewporter.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
+
+#include "qoo.h"
+
+static int handle_signal(int signal_number, void *data) {
+	struct qoo_server *server = data;
+	wl_display_terminate(server->display);
+	return 0;
+}
+
+static void usage(const char *argv0) {
+	printf("Usage: %s [-s startup-command] [-d]\n"
+		"\n"
+		"  -s CMD   run CMD once the compositor is up (as cursor 1)\n"
+		"  -d       verbose logging\n"
+		"\n"
+		"Environment:\n"
+		"  QOO_MOD=super|alt         modifier for compositor bindings (default super)\n"
+		"  QOO_TERMINAL=CMD          terminal for Mod+Return (default foot)\n"
+		"  QOO_POINTERS=shared       every mouse drives cursor 1 (default: one cursor per mouse)\n"
+		"  QOO_HEADLESS_SIZE=WxH     size of the headless output (default 1920x1080)\n",
+		argv0);
+}
+
+int main(int argc, char *argv[]) {
+	char *startup_cmd = NULL;
+	enum wlr_log_importance verbosity = WLR_INFO;
+	int c;
+	while ((c = getopt(argc, argv, "s:dh")) != -1) {
+		switch (c) {
+		case 's':
+			startup_cmd = optarg;
+			break;
+		case 'd':
+			verbosity = WLR_DEBUG;
+			break;
+		default:
+			usage(argv[0]);
+			return c == 'h' ? 0 : 1;
+		}
+	}
+	wlr_log_init(verbosity, NULL);
+
+	struct qoo_server server = {0};
+	server.ipc_fd = -1;
+	const char *mod = getenv("QOO_MOD");
+	server.mod = mod && !strcmp(mod, "alt") ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
+	const char *terminal = getenv("QOO_TERMINAL");
+	server.terminal_cmd = terminal && terminal[0] ? terminal : "foot";
+	const char *pointers = getenv("QOO_POINTERS");
+	server.shared_pointer = pointers && !strcmp(pointers, "shared");
+
+	server.display = wl_display_create();
+	server.loop = wl_display_get_event_loop(server.display);
+	server.backend = wlr_backend_autocreate(server.loop, &server.session);
+	if (!server.backend) {
+		wlr_log(WLR_ERROR, "failed to create backend");
+		return 1;
+	}
+	server.renderer = wlr_renderer_autocreate(server.backend);
+	if (!server.renderer) {
+		wlr_log(WLR_ERROR, "failed to create renderer");
+		return 1;
+	}
+	wlr_renderer_init_wl_display(server.renderer, server.display);
+	server.allocator = wlr_allocator_autocreate(server.backend, server.renderer);
+	if (!server.allocator) {
+		wlr_log(WLR_ERROR, "failed to create allocator");
+		return 1;
+	}
+
+	/* Must be in place before any client can connect. */
+	qoo_input_init(&server);
+	qoo_cseat_init(&server);
+
+	wlr_compositor_create(server.display, 6, server.renderer);
+	wlr_subcompositor_create(server.display);
+	wlr_data_device_manager_create(server.display);
+	wlr_primary_selection_v1_device_manager_create(server.display);
+	wlr_viewporter_create(server.display);
+	wlr_single_pixel_buffer_manager_v1_create(server.display);
+	wlr_fractional_scale_manager_v1_create(server.display, 1);
+
+	qoo_output_init(&server);
+	wlr_xdg_output_manager_v1_create(server.display, server.output_layout);
+	/* Screen capture: screenshots (grim) and remote viewing (wayvnc). */
+	wlr_screencopy_manager_v1_create(server.display);
+	wlr_ext_image_copy_capture_manager_v1_create(server.display, 1);
+	wlr_ext_output_image_capture_source_manager_v1_create(server.display, 1);
+
+	qoo_toplevel_init(&server);
+	server.xcursor_mgr = wlr_xcursor_manager_create(NULL, 24);
+
+	const char *socket = wl_display_add_socket_auto(server.display);
+	if (!socket) {
+		wlr_log(WLR_ERROR, "failed to open a Wayland socket");
+		wlr_backend_destroy(server.backend);
+		return 1;
+	}
+	if (!wlr_backend_start(server.backend)) {
+		wlr_log(WLR_ERROR, "failed to start backend");
+		wlr_backend_destroy(server.backend);
+		wl_display_destroy(server.display);
+		return 1;
+	}
+
+	/* Cursor 1 always exists. */
+	struct qoo_cursor *first = qoo_cursor_create(&server, NULL, true);
+
+	setenv("WAYLAND_DISPLAY", socket, true);
+	if (!qoo_ipc_init(&server, socket)) {
+		wlr_log(WLR_ERROR, "control socket unavailable");
+	}
+
+	struct sigaction ignore = {.sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT};
+	sigaction(SIGCHLD, &ignore, NULL);
+	signal(SIGPIPE, SIG_IGN);
+	wl_event_loop_add_signal(server.loop, SIGINT, handle_signal, &server);
+	wl_event_loop_add_signal(server.loop, SIGTERM, handle_signal, &server);
+
+	if (startup_cmd) {
+		qoo_spawn(&server, first, startup_cmd);
+	}
+
+	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
+		server.ipc_path ? server.ipc_path : "(none)");
+	wl_display_run(server.display);
+
+	qoo_ipc_finish(&server);
+	wl_display_destroy_clients(server.display);
+	/* Hand the screen and input devices back (matters on real hardware);
+	 * the process is exiting, so the kernel reclaims everything else. */
+	wl_list_remove(&server.new_input.link);
+	wl_list_remove(&server.new_output.link);
+	wlr_backend_destroy(server.backend);
+	_exit(0);
+}

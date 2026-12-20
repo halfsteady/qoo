@@ -1,0 +1,174 @@
+# qoo
+
+A Wayland compositor (window manager) in which **every cursor has its own
+focus**. Several mice and keyboards — or programs — each drive their own
+cursor, and what one of them clicks or types never disturbs the others.
+
+![Two cursors typing into two terminals at once](docs/two-cursors.png)
+
+*A remote viewer (blue) and a scripted agent (orange) typing at the same time.
+Each window's frame takes the colour of the cursor focused on it.*
+
+## Try it
+
+Everything builds and runs in a container; the machine needs only Docker.
+
+    ./dev image        # once: build the container image
+    ./dev test         # 12 end-to-end tests, headless
+
+### 1. From another computer (browser or VNC)
+
+    ./dev demo
+
+then open `http://<this-machine>:6080/vnc.html?autoconnect=1&resize=scale`
+(or point a VNC viewer at `<this-machine>:5900`).
+
+**Every browser tab or viewer that connects gets its own cursor.** Open the
+link twice — or once on the Mac and once on a phone or tablet — and each one
+has its own pointer and its own keyboard focus. It listens only on localhost
+and the Tailscale address, with no password.
+
+One computer has one physical pointer, so two tabs on the same Mac take turns.
+To see two cursors working *simultaneously*, use a second device, or:
+
+    ./dev agent        # a scripted cursor opens a terminal and types for a minute
+
+and click and type with your own cursor while it works.
+
+macOS's built-in Screen Sharing refuses password-less VNC servers; use the
+browser link, or TigerVNC.
+
+### 2. On this machine's own screen, with real mice and keyboards
+
+    ./dev bundle       # once: collect qoo and its libraries into ./dist
+    ./dev hw           # take over the screen; Ctrl+C here to stop
+
+Needs no root and no installed packages. It borrows the display and input
+devices from your console login, so you must be logged in on the machine's
+own text console, and that console must be the one on screen.
+
+Plug in two mice and two keyboards:
+
+- each mouse gets its own cursor the first time it moves;
+- each keyboard joins a cursor the first time it types — the cursor whose
+  mouse moved most recently and has no keyboard yet. **Wiggle your mouse, then
+  type**, and the two are paired.
+
+If a pairing comes out crossed, `Super+2` on a keyboard sends that keyboard to
+cursor 2 (see below).
+
+### 3. From a script or an agent
+
+    ./dev ctl cursor-new agent      # → {"cursor": {"id": 2, ...}}
+    ./dev ctl spawn 2 foot          # its window opens focused for cursor 2 only
+    ./dev ctl type 2 'echo hi\n'
+    ./dev ctl move 2 400 300
+    ./dev ctl button 2 left
+
+`./dev ctl help` lists everything. `./dev ctl` talks to the running demo;
+`tools/qooctl` is the same tool for any qoo (it finds `$QOO_SOCKET`).
+
+## Keys and mouse
+
+`Mod` is **Super** on real hardware and **Alt** in the demo (`QOO_MOD=super|alt`).
+A shortcut acts for the cursor whose keyboard pressed it.
+
+| | |
+|---|---|
+| `Mod+Enter` | open a terminal |
+| double-click the empty desktop | open a terminal (no keyboard needed) |
+| `Mod+Q` | close my focused window |
+| `Mod+Tab` | move my focus to another window |
+| `Mod+F` | maximize / restore |
+| drag a title bar, or `Mod`+drag anywhere | move a window |
+| drag a window edge, or `Mod`+right-drag | resize |
+| `Mod+1` … `Mod+9` | send **this keyboard** to cursor N (created if needed) |
+| `Mod+Shift+1` … `9` | send **the mouse I last used** to cursor N |
+| `Mod+Shift+E` | quit qoo |
+| `Ctrl+Alt+F1` … | switch virtual terminal (real hardware) |
+
+Environment: `QOO_TERMINAL` (default `foot`), `QOO_POINTERS=shared` (all mice
+drive cursor 1, like an ordinary desktop), `QOO_HEADLESS_SIZE=1920x1080`.
+
+## How it works
+
+Wayland apps expect exactly one "seat": one pointer, one keyboard, one focus.
+Compositors that support several users (sway, river) advertise several seats
+to every app, and most apps handle that badly — Chromium and Kitty only ever
+listen to the first seat, GTK4 and Firefox miss seats added later, some
+toolkits lose input entirely.
+
+qoo does the opposite. **Every app gets a private seat that only it can see**,
+so each app lives in an ordinary single-user world. The cursors exist above
+that, in the compositor:
+
+- **A cursor** is a pointer position, the devices driving it, and the window
+  it types into. Focus belongs to the cursor, not to the desktop.
+- **Pointer.** Whichever cursor is over an app's window drives that app's
+  pointer. If two cursors are over the same app, the most recent one does, and
+  a cursor in the middle of a click or drag is never interrupted.
+- **Keyboard.** Each cursor's keys go to its own focused window. Two cursors in
+  two apps never meet. Two cursors in the *same* app share that app's single
+  keyboard: inside one app, they count as one user.
+- **New windows** take the focus of the cursor that caused them (it launched
+  the program, or typed the command in a terminal) and of nobody else.
+- **Clipboard** is per cursor: what you copy follows you into whichever app
+  you paste in next, and never replaces what someone else copied.
+- **Menus and popups** opened by one cursor don't swallow anyone else's input.
+
+One consequence worth knowing: an app that puts all its windows in one process
+(one browser, `foot --server`, anything under Xwayland) is one app, so two
+cursors in two of its windows share a keyboard. Separate processes are
+separate.
+
+Remote viewers plug into the same model: qoo implements the standard
+virtual-pointer, virtual-keyboard, screen-capture and transient-seat
+protocols, so `wayvnc -t` gives each viewer a seat of its own, which qoo turns
+into a cursor.
+
+## Why this foundation
+
+Built on **wlroots 0.19** in C (what Ubuntu 26.04 ships). It is the only stack
+where everything the first milestone needs already exists: a headless backend
+for tests, screen capture, synthetic input, and a small reference compositor
+to start from. Smithay (Rust) would have meant writing the headless backend
+and screen capture ourselves. The trade-off is visual effects: the wlroots
+scene graph has no blur, rounded corners or shaders, so that will later mean
+SceneFX or our own render pass. All drawing is confined to `draw.c`,
+`toplevel.c` and `cursor.c` to keep that swap contained.
+
+Prior art: X11's Multi-Pointer X (2009) had per-pointer focus but no window
+manager or toolkit followed; sway and river have real multi-seat; KWin,
+Mutter, Hyprland and niri are single-seat by design. Nobody appears to ship
+the private-seat-per-app design. A good survey of the multi-seat state of the
+art: <https://blinry.org/multi-seat-wayland/>.
+
+## What is not there yet
+
+- **A shell**: no launcher, panel or wallpaper. Apps are started from a
+  terminal or `qooctl spawn`. (Needs the layer-shell protocol.)
+- **Dragging between apps**, and middle-click paste between apps. Both work
+  inside one app; across apps they need the same bridge the clipboard has.
+- **Xwayland** (X11-only apps), touch, tablets, multiple-monitor configuration,
+  screen locking, input methods.
+- **GPU rendering on this machine**: `./dev hw` renders in software because
+  the host has no graphics drivers installed. Fine for a demo at 1080p.
+- **Real mice and keyboards are untested by the suite.** The tests drive
+  cursors through the control socket and through VNC viewers, which share
+  nearly all of the code path; `./dev hw` was verified to start, draw and exit
+  cleanly on the real screen, but no physical mouse was attached.
+- Windows from apps that draw their own title bar (GTK) get a focus-coloured
+  border only; qoo draws the title bar for apps that allow it.
+
+## Layout
+
+    src/cseat.c      private seat per app; the registry filter that hides them
+    src/cursor.c     cursors: pointer routing, focus, move/resize
+    src/input.c      devices → cursors, shortcuts, synthetic keyboards
+    src/toplevel.c   windows, frames, placement, who a new window belongs to
+    src/clipboard.c  per-cursor clipboards
+    src/ipc.c        control socket
+    src/draw.c       text and cursor images
+    tools/qooctl     control-socket client (also a Python module)
+    tests/run.py     end-to-end tests; screenshots in tests/out/
+    scripts/         demo, agent, bundle and real-hardware launchers

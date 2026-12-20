@@ -1,0 +1,706 @@
+/*
+ * Input devices and how they map onto cursors.
+ *
+ * Devices bind to a cursor lazily, on first use:
+ *   - a mouse that moves for the first time gets a cursor of its own
+ *     (or cursor 1, if no mouse is driving that yet);
+ *   - a keyboard that types for the first time joins the cursor whose mouse
+ *     moved most recently and that has no keyboard yet.
+ * So "wiggle your mouse, then type" pairs a keyboard with a mouse. Devices
+ * that belong together (the nodes of one physical device, or the pointer and
+ * keyboard of one remote-desktop client) start out on the same cursor.
+ * Bindings and the control socket can reassign any device afterwards.
+ */
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+#include <unistd.h>
+#include <wlr/backend/libinput.h>
+#include <wlr/backend/session.h>
+#include <wlr/interfaces/wlr_keyboard.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
+
+#include "qoo.h"
+
+uint32_t qoo_now_msec(void) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000);
+}
+
+struct qoo_device *qoo_device_by_id(struct qoo_server *server, uint32_t id) {
+	struct qoo_device *device;
+	wl_list_for_each(device, &server->devices, link) {
+		if (device->id == id) {
+			return device;
+		}
+	}
+	return NULL;
+}
+
+/* ---- assignment -------------------------------------------------------- */
+
+static struct qoo_cursor *first_cursor(struct qoo_server *server) {
+	if (wl_list_empty(&server->cursors)) {
+		return qoo_cursor_create(server, NULL, true);
+	}
+	struct qoo_cursor *cursor = wl_container_of(server->cursors.next, cursor, link);
+	return cursor;
+}
+
+static bool cursor_has_kind(struct qoo_cursor *cursor, enum qoo_device_kind kind) {
+	struct qoo_device *device;
+	wl_list_for_each(device, &cursor->server->devices, link) {
+		if (device->cursor == cursor && device->kind == kind && !device->synthetic) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static struct qoo_cursor *sibling_cursor(struct qoo_device *device) {
+	if (!device->group) {
+		return NULL;
+	}
+	struct qoo_device *other;
+	wl_list_for_each(other, &device->server->devices, link) {
+		if (other != device && other->group == device->group && other->cursor) {
+			return other->cursor;
+		}
+	}
+	return NULL;
+}
+
+static struct qoo_cursor *pick_cursor_for_pointer(struct qoo_device *device) {
+	struct qoo_server *server = device->server;
+	struct qoo_cursor *cursor = sibling_cursor(device);
+	if (cursor) {
+		return cursor;
+	}
+	cursor = first_cursor(server);
+	if (server->shared_pointer || !cursor_has_kind(cursor, QOO_DEVICE_POINTER)) {
+		return cursor;
+	}
+	return qoo_cursor_create(server, NULL, false);
+}
+
+static struct qoo_cursor *pick_cursor_for_keyboard(struct qoo_device *device) {
+	struct qoo_server *server = device->server;
+	struct qoo_cursor *cursor = sibling_cursor(device);
+	if (cursor) {
+		return cursor;
+	}
+	struct qoo_cursor *best = NULL, *best_free = NULL;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (!qoo_cursor_has_devices(cursor)) {
+			continue; // e.g. a cursor driven only by the control socket
+		}
+		if (!best || cursor->pointer_seq > best->pointer_seq) {
+			best = cursor;
+		}
+		if (!cursor_has_kind(cursor, QOO_DEVICE_KEYBOARD) &&
+				(!best_free || cursor->pointer_seq > best_free->pointer_seq)) {
+			best_free = cursor;
+		}
+	}
+	if (best_free) {
+		return best_free;
+	}
+	return best ? best : first_cursor(server);
+}
+
+static void pointer_remove_wake(struct qoo_device *device) {
+	if (device->waking) {
+		wl_list_remove(&device->wake_motion.link);
+		wl_list_remove(&device->wake_motion_absolute.link);
+		wl_list_remove(&device->wake_button.link);
+		device->waking = false;
+	}
+}
+
+void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
+	struct qoo_cursor *old = device->cursor;
+	if (old == cursor || !cursor) {
+		return;
+	}
+	if (device->kind == QOO_DEVICE_POINTER) {
+		pointer_remove_wake(device);
+		if (old) {
+			wlr_cursor_detach_input_device(old->wlr_cursor, device->wlr_device);
+		}
+		wlr_cursor_attach_input_device(cursor->wlr_cursor, device->wlr_device);
+	}
+	device->cursor = cursor;
+	wlr_log(WLR_INFO, "device %u (%s) -> cursor %u", device->id,
+		device->wlr_device->name ? device->wlr_device->name : "?", cursor->id);
+
+	if (!old) {
+		return;
+	}
+	if (old->last_pointer == device) {
+		old->last_pointer = NULL;
+	}
+	if (old->last_keyboard == device) {
+		old->last_keyboard = NULL;
+		/* The app the old cursor was typing in must not keep believing this
+		 * keyboard's keys are held. */
+		if (old->focus && old->focus->cseat->keyboard_owner == old) {
+			wlr_seat_keyboard_notify_clear_focus(old->focus->cseat->seat);
+			qoo_cseat_sync_keyboard(old->focus->cseat, -1);
+		}
+	}
+	if (!old->persistent && !qoo_cursor_has_devices(old)) {
+		qoo_cursor_destroy(old);
+	}
+}
+
+/* ---- spawning ---------------------------------------------------------- */
+
+pid_t qoo_spawn(struct qoo_server *server, struct qoo_cursor *cursor,
+		const char *cmd) {
+	pid_t pid = fork();
+	if (pid < 0) {
+		return -1;
+	}
+	if (pid == 0) {
+		setsid();
+		sigset_t set;
+		sigemptyset(&set);
+		sigprocmask(SIG_SETMASK, &set, NULL);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGPIPE, SIG_DFL);
+		if (cursor) {
+			char id[16];
+			snprintf(id, sizeof(id), "%u", cursor->id);
+			setenv("QOO_CURSOR", id, 1);
+		}
+		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
+		_exit(127);
+	}
+	/* Remember who launched it, so its window gets that cursor's focus. */
+	server->spawns[server->spawn_next].pid = pid;
+	server->spawns[server->spawn_next].cursor_id = cursor ? cursor->id : 0;
+	server->spawn_next = (server->spawn_next + 1) % QOO_SPAWN_TABLE;
+	return pid;
+}
+
+/* ---- compositor key bindings ------------------------------------------- */
+
+static void cycle_focus(struct qoo_cursor *cursor) {
+	struct qoo_server *server = cursor->server;
+	struct qoo_toplevel *toplevel, *fallback = NULL;
+	/* Walk from the bottom of the stack; prefer windows nobody is using. */
+	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
+		if (!toplevel->mapped || toplevel == cursor->focus) {
+			continue;
+		}
+		if (qoo_toplevel_focus_count(toplevel) == 0) {
+			qoo_cursor_set_focus(cursor, toplevel);
+			return;
+		}
+		if (!fallback) {
+			fallback = toplevel;
+		}
+	}
+	if (fallback) {
+		qoo_cursor_set_focus(cursor, fallback);
+	}
+}
+
+static struct qoo_cursor *cursor_for_slot(struct qoo_server *server, uint32_t n) {
+	struct qoo_cursor *cursor = qoo_cursor_by_id(server, n);
+	return cursor ? cursor : qoo_cursor_create(server, NULL, false);
+}
+
+static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
+	struct qoo_server *server = device->server;
+	struct qoo_cursor *cursor = device->cursor;
+	struct wlr_keyboard *kb = device->keyboard;
+	xkb_keycode_t xkb_code = keycode + 8;
+
+	/* VT switching must work no matter what. */
+	const xkb_keysym_t *syms;
+	int nsyms = xkb_state_key_get_syms(kb->xkb_state, xkb_code, &syms);
+	for (int i = 0; i < nsyms; i++) {
+		if (syms[i] >= XKB_KEY_XF86Switch_VT_1 &&
+				syms[i] <= XKB_KEY_XF86Switch_VT_12) {
+			if (server->session) {
+				wlr_session_change_vt(server->session,
+					syms[i] - XKB_KEY_XF86Switch_VT_1 + 1);
+			}
+			return true;
+		}
+	}
+
+	uint32_t mods = wlr_keyboard_get_modifiers(kb);
+	uint32_t relevant = mods &
+		(WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO | WLR_MODIFIER_CTRL);
+	if (relevant != server->mod) {
+		return false;
+	}
+	bool shift = mods & WLR_MODIFIER_SHIFT;
+
+	xkb_layout_index_t layout = xkb_state_key_get_layout(kb->xkb_state, xkb_code);
+	nsyms = xkb_keymap_key_get_syms_by_level(kb->keymap, xkb_code, layout, 0,
+		&syms);
+	if (nsyms < 1) {
+		return false;
+	}
+	xkb_keysym_t sym = syms[0];
+
+	if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+		if (device->synthetic) {
+			return true; // a control-socket keyboard belongs to its cursor
+		}
+		struct qoo_cursor *target = cursor_for_slot(server, sym - XKB_KEY_0);
+		if (shift) {
+			/* Send the mouse I last used to cursor N. */
+			if (cursor->last_pointer) {
+				qoo_device_assign(cursor->last_pointer, target);
+			}
+		} else {
+			/* Send this keyboard to cursor N. */
+			qoo_device_assign(device, target);
+		}
+		return true;
+	}
+	if (shift) {
+		if (sym == XKB_KEY_e) {
+			wl_display_terminate(server->display);
+			return true;
+		}
+		return false;
+	}
+	switch (sym) {
+	case XKB_KEY_Return:
+		qoo_spawn(server, cursor, server->terminal_cmd);
+		return true;
+	case XKB_KEY_q:
+		if (cursor->focus) {
+			wlr_xdg_toplevel_send_close(cursor->focus->xdg_toplevel);
+		}
+		return true;
+	case XKB_KEY_Tab:
+		cycle_focus(cursor);
+		return true;
+	case XKB_KEY_f:
+		if (cursor->focus) {
+			qoo_toplevel_toggle_maximize(cursor->focus, cursor);
+		}
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* ---- keyboards --------------------------------------------------------- */
+
+static void keyboard_handle_key(struct wl_listener *listener, void *data) {
+	struct qoo_device *device = wl_container_of(listener, device, key);
+	struct qoo_server *server = device->server;
+	struct wlr_keyboard_key_event *event = data;
+	struct wlr_keyboard *kb = device->keyboard;
+	if (!kb->keymap || !kb->xkb_state) {
+		return;
+	}
+	if (!device->cursor) {
+		qoo_device_assign(device, pick_cursor_for_keyboard(device));
+	}
+	struct qoo_cursor *cursor = device->cursor;
+	if (!cursor) {
+		return;
+	}
+	cursor->key_seq = ++server->seq;
+	cursor->last_keyboard = device;
+
+	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+		/* The release of a key we consumed as a binding is consumed too. */
+		for (int i = 0; i < device->nswallowed; i++) {
+			if (device->swallowed[i] == event->keycode) {
+				device->swallowed[i] = device->swallowed[--device->nswallowed];
+				return;
+			}
+		}
+	} else if (handle_binding(device, event->keycode)) {
+		if (device->nswallowed < QOO_MAX_SWALLOWED_KEYS) {
+			device->swallowed[device->nswallowed++] = event->keycode;
+		}
+		return;
+	}
+
+	/* The binding may have moved this keyboard to another cursor. */
+	cursor = device->cursor;
+	if (!cursor || !cursor->focus) {
+		return;
+	}
+	struct qoo_cseat *cs = cursor->focus->cseat;
+	if (cs->keyboard_owner != cursor) {
+		/* Another cursor typed in this app last; take the app's keyboard. */
+		qoo_cseat_sync_keyboard(cs,
+			event->state == WL_KEYBOARD_KEY_STATE_PRESSED ? (int)event->keycode : -1);
+	}
+	wlr_seat_set_keyboard(cs->seat, kb);
+	wlr_seat_keyboard_notify_key(cs->seat, event->time_msec, event->keycode,
+		event->state);
+}
+
+static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) {
+	struct qoo_device *device = wl_container_of(listener, device, modifiers);
+	struct qoo_cursor *cursor = device->cursor;
+	if (!cursor || !cursor->focus || cursor->last_keyboard != device) {
+		return;
+	}
+	struct qoo_cseat *cs = cursor->focus->cseat;
+	if (cs->keyboard_owner != cursor) {
+		return;
+	}
+	wlr_seat_set_keyboard(cs->seat, device->keyboard);
+	wlr_seat_keyboard_notify_modifiers(cs->seat, &device->keyboard->modifiers);
+}
+
+/* ---- pointers ---------------------------------------------------------- */
+
+/*
+ * First event from a pointer nobody has used yet: give it a cursor, then
+ * deliver this event by hand (the cursor only starts listening afterwards).
+ */
+static struct qoo_cursor *pointer_wake(struct qoo_device *device) {
+	qoo_device_assign(device, pick_cursor_for_pointer(device));
+	struct qoo_cursor *cursor = device->cursor;
+	cursor->pointer_seq = ++device->server->seq;
+	cursor->last_pointer = device;
+	return cursor;
+}
+
+static void pointer_handle_wake_motion(struct wl_listener *listener, void *data) {
+	struct qoo_device *device = wl_container_of(listener, device, wake_motion);
+	struct wlr_pointer_motion_event *event = data;
+	struct qoo_cursor *cursor = pointer_wake(device);
+	wlr_cursor_move(cursor->wlr_cursor, device->wlr_device, event->delta_x,
+		event->delta_y);
+	qoo_cursor_update_pointer(cursor, event->time_msec);
+}
+
+static void pointer_handle_wake_motion_absolute(struct wl_listener *listener,
+		void *data) {
+	struct qoo_device *device =
+		wl_container_of(listener, device, wake_motion_absolute);
+	struct wlr_pointer_motion_absolute_event *event = data;
+	struct qoo_cursor *cursor = pointer_wake(device);
+	wlr_cursor_warp_absolute(cursor->wlr_cursor, device->wlr_device, event->x,
+		event->y);
+	qoo_cursor_update_pointer(cursor, event->time_msec);
+}
+
+static void pointer_handle_wake_button(struct wl_listener *listener, void *data) {
+	struct qoo_device *device = wl_container_of(listener, device, wake_button);
+	struct wlr_pointer_button_event *event = data;
+	struct qoo_cursor *cursor = pointer_wake(device);
+	qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
+}
+
+/* ---- device lifecycle -------------------------------------------------- */
+
+static void device_handle_destroy(struct wl_listener *listener, void *data) {
+	struct qoo_device *device = wl_container_of(listener, device, destroy);
+	struct qoo_cursor *cursor = device->cursor;
+
+	wl_list_remove(&device->destroy.link);
+	wl_list_remove(&device->link);
+	if (device->kind == QOO_DEVICE_KEYBOARD) {
+		wl_list_remove(&device->key.link);
+		wl_list_remove(&device->modifiers.link);
+	} else {
+		pointer_remove_wake(device);
+	}
+
+	if (cursor) {
+		if (cursor->last_pointer == device) {
+			cursor->last_pointer = NULL;
+		}
+		if (cursor->last_keyboard == device) {
+			cursor->last_keyboard = NULL;
+			if (cursor->focus && cursor->focus->cseat->keyboard_owner == cursor) {
+				wlr_seat_keyboard_notify_clear_focus(cursor->focus->cseat->seat);
+				qoo_cseat_sync_keyboard(cursor->focus->cseat, -1);
+			}
+		}
+		if (!cursor->persistent && !qoo_cursor_has_devices(cursor)) {
+			qoo_cursor_destroy(cursor);
+		}
+	}
+	free(device);
+}
+
+static struct qoo_device *device_create(struct qoo_server *server,
+		struct wlr_input_device *wlr_device, void *group, bool virtual_device) {
+	enum qoo_device_kind kind;
+	if (wlr_device->type == WLR_INPUT_DEVICE_KEYBOARD) {
+		kind = QOO_DEVICE_KEYBOARD;
+	} else if (wlr_device->type == WLR_INPUT_DEVICE_POINTER) {
+		kind = QOO_DEVICE_POINTER;
+	} else {
+		return NULL; // touch, tablets, switches: not yet
+	}
+
+	struct qoo_device *device = calloc(1, sizeof(*device));
+	device->server = server;
+	device->id = ++server->next_device_id;
+	device->kind = kind;
+	device->wlr_device = wlr_device;
+	device->group = group;
+	device->virtual_device = virtual_device;
+	wlr_device->data = device;
+	device->destroy.notify = device_handle_destroy;
+	wl_signal_add(&wlr_device->events.destroy, &device->destroy);
+	wl_list_insert(server->devices.prev, &device->link);
+
+	if (kind == QOO_DEVICE_KEYBOARD) {
+		struct wlr_keyboard *kb = wlr_keyboard_from_input_device(wlr_device);
+		device->keyboard = kb;
+		if (!virtual_device) {
+			/* Virtual keyboards bring their own keymap. */
+			wlr_keyboard_set_keymap(kb, server->keymap);
+		}
+		wlr_keyboard_set_repeat_info(kb, 25, 600);
+		device->key.notify = keyboard_handle_key;
+		wl_signal_add(&kb->events.key, &device->key);
+		device->modifiers.notify = keyboard_handle_modifiers;
+		wl_signal_add(&kb->events.modifiers, &device->modifiers);
+	} else {
+		struct wlr_pointer *pointer = wlr_pointer_from_input_device(wlr_device);
+		device->wake_motion.notify = pointer_handle_wake_motion;
+		wl_signal_add(&pointer->events.motion, &device->wake_motion);
+		device->wake_motion_absolute.notify = pointer_handle_wake_motion_absolute;
+		wl_signal_add(&pointer->events.motion_absolute,
+			&device->wake_motion_absolute);
+		device->wake_button.notify = pointer_handle_wake_button;
+		wl_signal_add(&pointer->events.button, &device->wake_button);
+		device->waking = true;
+	}
+	wlr_log(WLR_INFO, "device %u added: %s (%s)", device->id,
+		wlr_device->name ? wlr_device->name : "?",
+		kind == QOO_DEVICE_KEYBOARD ? "keyboard" : "pointer");
+	return device;
+}
+
+static void server_new_input(struct wl_listener *listener, void *data) {
+	struct qoo_server *server = wl_container_of(listener, server, new_input);
+	struct wlr_input_device *wlr_device = data;
+	void *group = NULL;
+	if (wlr_input_device_is_libinput(wlr_device)) {
+		group = libinput_device_get_device_group(
+			wlr_libinput_get_device_handle(wlr_device));
+	}
+	device_create(server, wlr_device, group, false);
+}
+
+static void server_new_vkbd(struct wl_listener *listener, void *data) {
+	struct qoo_server *server = wl_container_of(listener, server, new_vkbd);
+	struct wlr_virtual_keyboard_v1 *vkbd = data;
+	device_create(server, &vkbd->keyboard.base, qoo_seat_group(vkbd->seat,
+		wl_resource_get_client(vkbd->resource)), true);
+}
+
+static void server_new_vptr(struct wl_listener *listener, void *data) {
+	struct qoo_server *server = wl_container_of(listener, server, new_vptr);
+	struct wlr_virtual_pointer_v1_new_pointer_event *event = data;
+	struct wlr_virtual_pointer_v1 *vptr = event->new_pointer;
+	device_create(server, &vptr->pointer.base, qoo_seat_group(
+		event->suggested_seat, wl_resource_get_client(vptr->resource)), true);
+}
+
+/* ---- synthetic keyboards (control socket) ------------------------------ */
+
+static const struct wlr_keyboard_impl synth_impl = {
+	.name = "qoo-synthetic",
+};
+
+struct wlr_keyboard *qoo_cursor_synth_keyboard(struct qoo_cursor *cursor) {
+	if (cursor->synth) {
+		return cursor->synth;
+	}
+	struct wlr_keyboard *kb = calloc(1, sizeof(*kb));
+	char name[48];
+	snprintf(name, sizeof(name), "qoo-synthetic-%u", cursor->id);
+	wlr_keyboard_init(kb, &synth_impl, name);
+	struct qoo_device *device =
+		device_create(cursor->server, &kb->base, NULL, false);
+	device->synthetic = true;
+	device->cursor = cursor;
+	cursor->synth = kb;
+	return kb;
+}
+
+static void synth_key(struct wlr_keyboard *kb, xkb_keycode_t xkb_code,
+		bool pressed) {
+	struct wlr_keyboard_key_event event = {
+		.time_msec = qoo_now_msec(),
+		.keycode = xkb_code - 8,
+		.update_state = true,
+		.state = pressed ? WL_KEYBOARD_KEY_STATE_PRESSED :
+			WL_KEYBOARD_KEY_STATE_RELEASED,
+	};
+	wlr_keyboard_notify_key(kb, &event);
+}
+
+/* Find the key (and shift level 0/1) that produces a keysym. */
+static bool find_key(struct xkb_keymap *keymap, xkb_keysym_t want,
+		xkb_keycode_t *code, int *level) {
+	xkb_keycode_t min = xkb_keymap_min_keycode(keymap);
+	xkb_keycode_t max = xkb_keymap_max_keycode(keymap);
+	for (int lvl = 0; lvl < 2; lvl++) {
+		for (xkb_keycode_t kc = min; kc <= max; kc++) {
+			const xkb_keysym_t *syms;
+			int n = xkb_keymap_key_get_syms_by_level(keymap, kc, 0, lvl, &syms);
+			if (n == 1 && syms[0] == want) {
+				*code = kc;
+				*level = lvl;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static xkb_keysym_t keysym_for_char(uint32_t ch) {
+	switch (ch) {
+	case '\n': return XKB_KEY_Return;
+	case '\t': return XKB_KEY_Tab;
+	case 0x1b: return XKB_KEY_Escape;
+	case 0x7f: return XKB_KEY_BackSpace;
+	default: return xkb_utf32_to_keysym(ch);
+	}
+}
+
+static bool synth_tap(struct wlr_keyboard *kb, xkb_keysym_t sym) {
+	xkb_keycode_t code, shift_code;
+	int level, shift_level;
+	if (!find_key(kb->keymap, sym, &code, &level)) {
+		return false;
+	}
+	bool shift = level == 1 &&
+		find_key(kb->keymap, XKB_KEY_Shift_L, &shift_code, &shift_level);
+	if (shift) synth_key(kb, shift_code, true);
+	synth_key(kb, code, true);
+	synth_key(kb, code, false);
+	if (shift) synth_key(kb, shift_code, false);
+	return true;
+}
+
+/* Type text as this cursor. Returns false if some character has no key. */
+bool qoo_synth_type(struct qoo_cursor *cursor, const char *utf8) {
+	struct wlr_keyboard *kb = qoo_cursor_synth_keyboard(cursor);
+	bool ok = true;
+	const unsigned char *p = (const unsigned char *)utf8;
+	while (*p) {
+		uint32_t ch;
+		int len;
+		if (*p < 0x80) { ch = *p; len = 1; }
+		else if ((*p & 0xe0) == 0xc0) { ch = *p & 0x1f; len = 2; }
+		else if ((*p & 0xf0) == 0xe0) { ch = *p & 0x0f; len = 3; }
+		else { ch = *p & 0x07; len = 4; }
+		for (int i = 1; i < len; i++) {
+			if ((p[i] & 0xc0) != 0x80) {
+				return false;
+			}
+			ch = (ch << 6) | (p[i] & 0x3f);
+		}
+		p += len;
+		if (!synth_tap(kb, keysym_for_char(ch))) {
+			ok = false;
+		}
+	}
+	return ok;
+}
+
+/* Press a key combination such as "ctrl+shift+c", "Return" or "alt+Tab". */
+bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo, int action) {
+	struct wlr_keyboard *kb = qoo_cursor_synth_keyboard(cursor);
+	xkb_keycode_t codes[8];
+	int ncodes = 0;
+
+	char buf[128];
+	snprintf(buf, sizeof(buf), "%s", combo);
+	char *save = NULL;
+	for (char *tok = strtok_r(buf, "+", &save); tok && ncodes < 7;
+			tok = strtok_r(NULL, "+", &save)) {
+		xkb_keysym_t sym;
+		if (!strcasecmp(tok, "ctrl") || !strcasecmp(tok, "control")) {
+			sym = XKB_KEY_Control_L;
+		} else if (!strcasecmp(tok, "shift")) {
+			sym = XKB_KEY_Shift_L;
+		} else if (!strcasecmp(tok, "alt")) {
+			sym = XKB_KEY_Alt_L;
+		} else if (!strcasecmp(tok, "super") || !strcasecmp(tok, "logo")) {
+			sym = XKB_KEY_Super_L;
+		} else {
+			sym = xkb_keysym_from_name(tok, XKB_KEYSYM_NO_FLAGS);
+			if (sym == XKB_KEY_NoSymbol) {
+				sym = xkb_keysym_from_name(tok, XKB_KEYSYM_CASE_INSENSITIVE);
+			}
+		}
+		xkb_keycode_t code;
+		int level;
+		if (sym == XKB_KEY_NoSymbol || !find_key(kb->keymap, sym, &code, &level)) {
+			return false;
+		}
+		if (level == 1) {
+			xkb_keycode_t shift_code;
+			int shift_level;
+			if (find_key(kb->keymap, XKB_KEY_Shift_L, &shift_code, &shift_level)) {
+				codes[ncodes++] = shift_code;
+			}
+		}
+		codes[ncodes++] = code;
+	}
+	if (ncodes == 0) {
+		return false;
+	}
+	if (action == 0 || action == 1) {
+		for (int i = 0; i < ncodes; i++) synth_key(kb, codes[i], true);
+	}
+	if (action == 0 || action == 2) {
+		for (int i = ncodes - 1; i >= 0; i--) synth_key(kb, codes[i], false);
+	}
+	return true;
+}
+
+/* ---- setup ------------------------------------------------------------- */
+
+static const struct wlr_keyboard_impl idle_impl = {
+	.name = "qoo-idle",
+};
+
+void qoo_input_init(struct qoo_server *server) {
+	wl_list_init(&server->devices);
+	wl_list_init(&server->cursors);
+
+	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct xkb_rule_names rules = {
+		.layout = getenv("XKB_DEFAULT_LAYOUT"),
+		.variant = getenv("XKB_DEFAULT_VARIANT"),
+		.options = getenv("XKB_DEFAULT_OPTIONS"),
+	};
+	server->keymap = xkb_keymap_new_from_names(context, &rules,
+		XKB_KEYMAP_COMPILE_NO_FLAGS);
+	xkb_context_unref(context);
+
+	wlr_keyboard_init(&server->idle_keyboard, &idle_impl, "qoo-idle");
+	wlr_keyboard_set_keymap(&server->idle_keyboard, server->keymap);
+
+	server->new_input.notify = server_new_input;
+	wl_signal_add(&server->backend->events.new_input, &server->new_input);
+
+	server->vkbd_mgr = wlr_virtual_keyboard_manager_v1_create(server->display);
+	server->new_vkbd.notify = server_new_vkbd;
+	wl_signal_add(&server->vkbd_mgr->events.new_virtual_keyboard,
+		&server->new_vkbd);
+	server->vptr_mgr = wlr_virtual_pointer_manager_v1_create(server->display);
+	server->new_vptr.notify = server_new_vptr;
+	wl_signal_add(&server->vptr_mgr->events.new_virtual_pointer,
+		&server->new_vptr);
+}

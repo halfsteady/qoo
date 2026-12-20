@@ -1,0 +1,14 @@
+# Build, test and demo environment for qoo. The host needs only Docker.
+FROM ubuntu:26.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential meson ninja-build pkg-config ca-certificates git gdb \
+      libwlroots-0.19-dev libwayland-dev wayland-protocols libxkbcommon-dev \
+      libpixman-1-dev libinput-dev libdrm-dev libcairo2-dev libpango1.0-dev \
+      foot foot-terminfo grim wayvnc wtype wl-clipboard wayland-utils \
+      novnc websockify dbus \
+      mousepad thunar adwaita-icon-theme dmz-cursor-theme \
+      fonts-dejavu-core fonts-noto-core xkb-data python3 python3-pil \
+      patchelf file less nano procps \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src

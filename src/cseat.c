@@ -1,0 +1,285 @@
+/*
+ * Client seats: every Wayland client gets a wl_seat global that only it can
+ * see. This is what lets several cursors hold keyboard focus at once without
+ * any app having to understand multiple seats.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <wayland-server-protocol.h>
+#include <wlr/types/wlr_transient_seat_v1.h>
+
+#include "qoo.h"
+
+/* Hide every wl_seat global from every client except the one it was made for. */
+static bool global_filter(const struct wl_client *client,
+		const struct wl_global *global, void *data) {
+	struct qoo_server *server = data;
+	if (wl_global_get_interface(global) != &wl_seat_interface) {
+		return true;
+	}
+	struct wlr_seat *seat = wl_global_get_user_data(global);
+	if (seat == NULL) {
+		return false; // global is being torn down
+	}
+	struct qoo_cseat *cs = seat->data;
+	if (cs == NULL) {
+		// wlr_seat_create() announces the global before we can tag it.
+		return client == server->seat_for_client;
+	}
+	return cs->client == client;
+}
+
+struct qoo_cseat *qoo_cseat_for_client(struct qoo_server *server,
+		struct wl_client *client) {
+	struct qoo_cseat *cs;
+	wl_list_for_each(cs, &server->cseats, link) {
+		if (cs->client == client) {
+			return cs;
+		}
+	}
+	return NULL;
+}
+
+struct qoo_cseat *qoo_cseat_for_surface(struct qoo_server *server,
+		struct wlr_surface *surface) {
+	if (!surface || !surface->resource) {
+		return NULL;
+	}
+	return qoo_cseat_for_client(server, wl_resource_get_client(surface->resource));
+}
+
+void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
+	struct qoo_server *server = cs->server;
+
+	/* Of the cursors focused on one of this client's windows, the one that
+	 * focused or typed most recently is the one the client hears. */
+	struct qoo_cursor *owner = NULL, *cursor;
+	uint64_t owner_seq = 0;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (!cursor->focus || cursor->focus->cseat != cs) {
+			continue;
+		}
+		uint64_t seq = cursor->focus_seq > cursor->key_seq ?
+			cursor->focus_seq : cursor->key_seq;
+		if (!owner || seq > owner_seq) {
+			owner = cursor;
+			owner_seq = seq;
+		}
+	}
+	cs->keyboard_owner = owner;
+	if (!owner) {
+		wlr_seat_keyboard_notify_clear_focus(cs->seat);
+		return;
+	}
+
+	qoo_clip_offer(cs, owner);
+
+	struct wlr_keyboard *kb = qoo_cursor_keyboard(owner);
+	wlr_seat_set_keyboard(cs->seat, kb);
+
+	uint32_t keys[WLR_KEYBOARD_KEYS_CAP];
+	size_t nkeys = 0;
+	for (size_t i = 0; i < kb->num_keycodes; i++) {
+		if ((int)kb->keycodes[i] != skip_key) {
+			keys[nkeys++] = kb->keycodes[i];
+		}
+	}
+	wlr_seat_keyboard_notify_enter(cs->seat,
+		owner->focus->xdg_toplevel->base->surface, keys, nkeys, &kb->modifiers);
+}
+
+static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
+	struct qoo_cseat *cs = wl_container_of(listener, cs, request_set_cursor);
+	struct wlr_seat_pointer_request_set_cursor_event *event = data;
+	if (!cs->pointer_owner ||
+			cs->seat->pointer_state.focused_client != event->seat_client) {
+		return;
+	}
+	wlr_cursor_set_surface(cs->pointer_owner->wlr_cursor, event->surface,
+		event->hotspot_x, event->hotspot_y);
+}
+
+static void cseat_request_set_selection(struct wl_listener *listener, void *data) {
+	struct qoo_cseat *cs = wl_container_of(listener, cs, request_set_selection);
+	struct wlr_seat_request_set_selection_event *event = data;
+	qoo_clip_request(cs, event->source, event->serial);
+}
+
+static void cseat_request_set_primary_selection(struct wl_listener *listener,
+		void *data) {
+	struct qoo_cseat *cs =
+		wl_container_of(listener, cs, request_set_primary_selection);
+	struct wlr_seat_request_set_primary_selection_event *event = data;
+	/* Primary selection (middle-click paste) stays inside the app for now. */
+	wlr_seat_set_primary_selection(cs->seat, event->source, event->serial);
+}
+
+static void cseat_request_start_drag(struct wl_listener *listener, void *data) {
+	struct qoo_cseat *cs = wl_container_of(listener, cs, request_start_drag);
+	struct wlr_seat_request_start_drag_event *event = data;
+	/* Drags work inside one app; dragging between apps needs a bridge that
+	 * does not exist yet. */
+	if (wlr_seat_validate_pointer_grab_serial(cs->seat, event->origin,
+			event->serial)) {
+		wlr_seat_start_pointer_drag(cs->seat, event->drag, event->serial);
+	} else {
+		wlr_data_source_destroy(event->drag->source);
+	}
+}
+
+static void cseat_client_destroy(struct wl_listener *listener, void *data) {
+	struct qoo_cseat *cs = wl_container_of(listener, cs, client_destroy);
+	struct qoo_server *server = cs->server;
+
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->pointer_cseat == cs) {
+			cursor->pointer_cseat = NULL;
+			cursor->nforwarded = 0;
+			qoo_cursor_default_image(cursor);
+		}
+	}
+
+	wl_list_remove(&cs->client_destroy.link);
+	wl_list_remove(&cs->request_set_cursor.link);
+	wl_list_remove(&cs->request_set_selection.link);
+	wl_list_remove(&cs->request_set_primary_selection.link);
+	wl_list_remove(&cs->request_start_drag.link);
+	wl_list_remove(&cs->link);
+	wlr_seat_destroy(cs->seat);
+	free(cs);
+}
+
+static void server_client_created(struct wl_listener *listener, void *data) {
+	struct qoo_server *server = wl_container_of(listener, server, client_created);
+	struct wl_client *client = data;
+
+	struct qoo_cseat *cs = calloc(1, sizeof(*cs));
+	cs->server = server;
+	cs->client = client;
+	wl_client_get_credentials(client, &cs->pid, NULL, NULL);
+
+	server->seat_for_client = client;
+	cs->seat = wlr_seat_create(server->display, "seat0");
+	server->seat_for_client = NULL;
+	cs->seat->data = cs;
+	/* Capabilities never change, so apps never see seat hotplug. */
+	wlr_seat_set_capabilities(cs->seat,
+		WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+	wlr_seat_set_keyboard(cs->seat, &server->idle_keyboard);
+
+	cs->request_set_cursor.notify = cseat_request_set_cursor;
+	wl_signal_add(&cs->seat->events.request_set_cursor, &cs->request_set_cursor);
+	cs->request_set_selection.notify = cseat_request_set_selection;
+	wl_signal_add(&cs->seat->events.request_set_selection,
+		&cs->request_set_selection);
+	cs->request_set_primary_selection.notify = cseat_request_set_primary_selection;
+	wl_signal_add(&cs->seat->events.request_set_primary_selection,
+		&cs->request_set_primary_selection);
+	cs->request_start_drag.notify = cseat_request_start_drag;
+	wl_signal_add(&cs->seat->events.request_start_drag, &cs->request_start_drag);
+
+	/* "Late" = after all of the client's resources are gone, so nothing
+	 * still points into the seat when it is destroyed. */
+	cs->client_destroy.notify = cseat_client_destroy;
+	wl_client_add_destroy_late_listener(client, &cs->client_destroy);
+
+	wl_list_insert(&server->cseats, &cs->link);
+}
+
+static void server_request_set_shape(struct wl_listener *listener, void *data) {
+	struct qoo_server *server =
+		wl_container_of(listener, server, request_set_shape);
+	struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
+	if (event->device_type != WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER) {
+		return;
+	}
+	struct qoo_cseat *cs = event->seat_client->seat->data;
+	if (!cs || !cs->pointer_owner ||
+			cs->seat->pointer_state.focused_client != event->seat_client) {
+		return;
+	}
+	if (event->shape == WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT) {
+		qoo_cursor_default_image(cs->pointer_owner);
+	} else {
+		wlr_cursor_set_xcursor(cs->pointer_owner->wlr_cursor,
+			server->xcursor_mgr, wlr_cursor_shape_v1_name(event->shape));
+	}
+}
+
+/*
+ * Transient seats: a remote-desktop server (wayvnc -t) asks for a fresh seat
+ * for each viewer that connects. Here such a seat is only a handle: the
+ * virtual pointer and keyboard created on it form one group, and so drive
+ * one cursor of their own. Only the requesting client can see the seat.
+ */
+static void transient_free(void *data) {
+	free(data);
+}
+
+static void transient_handle_seat_destroy(struct wl_listener *listener,
+		void *data) {
+	struct qoo_cseat *cs = wl_container_of(listener, cs, client_destroy);
+	wl_list_remove(&cs->client_destroy.link);
+	/* The seat still consults the global filter (and so this struct) while
+	 * it withdraws its global, right after this signal. Free afterwards. */
+	wl_event_loop_add_idle(cs->server->loop, transient_free, cs);
+}
+
+static void server_create_transient_seat(struct wl_listener *listener,
+		void *data) {
+	struct qoo_server *server =
+		wl_container_of(listener, server, create_transient_seat);
+	struct wlr_transient_seat_v1 *transient = data;
+	struct wl_client *client = wl_resource_get_client(transient->resource);
+
+	static unsigned counter;
+	char name[32];
+	snprintf(name, sizeof(name), "viewer-%u", ++counter);
+
+	struct qoo_cseat *cs = calloc(1, sizeof(*cs));
+	cs->server = server;
+	cs->client = client;
+	cs->transient = true;
+	wl_list_init(&cs->link);
+	server->seat_for_client = client;
+	cs->seat = wlr_seat_create(server->display, name);
+	server->seat_for_client = NULL;
+	cs->seat->data = cs;
+	wlr_seat_set_capabilities(cs->seat,
+		WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+	/* wlroots destroys the seat when the client lets go of it. */
+	cs->client_destroy.notify = transient_handle_seat_destroy;
+	wl_signal_add(&cs->seat->events.destroy, &cs->client_destroy);
+
+	wlr_transient_seat_v1_ready(transient, cs->seat);
+}
+
+/* The grouping key for a virtual input device created on a seat. */
+void *qoo_seat_group(struct wlr_seat *seat, struct wl_client *client) {
+	struct qoo_cseat *cs = seat ? seat->data : NULL;
+	if (cs && cs->transient) {
+		return seat;
+	}
+	return client;
+}
+
+void qoo_cseat_init(struct qoo_server *server) {
+	struct wlr_transient_seat_manager_v1 *transient_mgr =
+		wlr_transient_seat_manager_v1_create(server->display);
+	server->create_transient_seat.notify = server_create_transient_seat;
+	wl_signal_add(&transient_mgr->events.create_seat,
+		&server->create_transient_seat);
+
+	wl_list_init(&server->cseats);
+	wl_display_set_global_filter(server->display, global_filter, server);
+	server->client_created.notify = server_client_created;
+	wl_display_add_client_created_listener(server->display,
+		&server->client_created);
+
+	server->cursor_shape_mgr =
+		wlr_cursor_shape_manager_v1_create(server->display, 1);
+	server->request_set_shape.notify = server_request_set_shape;
+	wl_signal_add(&server->cursor_shape_mgr->events.request_set_shape,
+		&server->request_set_shape);
+}

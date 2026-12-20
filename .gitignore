@@ -1,0 +1,6 @@
+build/
+build-asan/
+tests/out/
+__pycache__/
+dist/
+qoo-demo.png

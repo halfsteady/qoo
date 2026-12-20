@@ -1,0 +1,61 @@
+project('qoo', 'c',
+  version: '0.1.0',
+  default_options: ['c_std=c11', 'warning_level=2', 'buildtype=debugoptimized'],
+)
+
+add_project_arguments(
+  '-DWLR_USE_UNSTABLE',
+  '-D_POSIX_C_SOURCE=200809L',
+  '-D_GNU_SOURCE',
+  '-Wno-unused-parameter',
+  '-Wno-missing-field-initializers',
+  language: 'c',
+)
+
+wlroots = dependency('wlroots-0.19')
+wayland_server = dependency('wayland-server')
+xkbcommon = dependency('xkbcommon')
+pangocairo = dependency('pangocairo')
+libinput = dependency('libinput')
+libdrm = dependency('libdrm')
+m = meson.get_compiler('c').find_library('m')
+
+# wlroots headers include generated protocol headers; generate the ones we use.
+wl_protocols = dependency('wayland-protocols')
+wl_protocol_dir = wl_protocols.get_variable('pkgdatadir')
+scanner = find_program('wayland-scanner')
+
+protocol_xmls = {
+  'xdg-shell': wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml',
+  'cursor-shape-v1': wl_protocol_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
+  'ext-image-copy-capture-v1': wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
+}
+
+protocol_headers = []
+foreach name, xml : protocol_xmls
+  protocol_headers += custom_target(
+    name + '-protocol-h',
+    input: xml,
+    output: name + '-protocol.h',
+    command: [scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+  )
+endforeach
+
+executable('qoo',
+  [
+    'src/main.c',
+    'src/output.c',
+    'src/cseat.c',
+    'src/cursor.c',
+    'src/input.c',
+    'src/toplevel.c',
+    'src/clipboard.c',
+    'src/draw.c',
+    'src/ipc.c',
+    protocol_headers,
+  ],
+  dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, m],
+  install: true,
+)
+
+install_data('tools/qooctl', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')

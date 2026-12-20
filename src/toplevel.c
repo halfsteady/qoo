@@ -1,0 +1,668 @@
+/* Application windows: frames, titles, placement, and who gets focus. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "qoo.h"
+
+struct qoo_popup {
+	struct wlr_xdg_popup *xdg_popup;
+	struct qoo_server *server;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+};
+
+static const float color_unfocused[4] = {0.27f, 0.28f, 0.32f, 1.0f};
+static const float color_titlebar[4] = {0.16f, 0.17f, 0.20f, 1.0f};
+static const float color_titlebar_active[4] = {0.21f, 0.22f, 0.27f, 1.0f};
+static const float color_title[4] = {0.92f, 0.93f, 0.95f, 1.0f};
+static const float color_title_dim[4] = {0.60f, 0.62f, 0.66f, 1.0f};
+
+static int titlebar_height(struct qoo_toplevel *toplevel) {
+	return toplevel->ssd ? QOO_TITLEBAR : 0;
+}
+
+struct qoo_toplevel *qoo_toplevel_by_id(struct qoo_server *server, uint32_t id) {
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->id == id) {
+			return toplevel;
+		}
+	}
+	return NULL;
+}
+
+int qoo_toplevel_focus_count(struct qoo_toplevel *toplevel) {
+	int count = 0;
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &toplevel->server->cursors, link) {
+		if (cursor->focus == toplevel) {
+			count++;
+		}
+	}
+	return count;
+}
+
+static struct qoo_toplevel *toplevel_from_node(struct wlr_scene_node *node) {
+	struct wlr_scene_tree *tree = node->parent;
+	while (tree != NULL && tree->node.data == NULL) {
+		tree = tree->node.parent;
+	}
+	return tree ? tree->node.data : NULL;
+}
+
+void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box) {
+	box->x = toplevel->tree->node.x;
+	box->y = toplevel->tree->node.y;
+	box->width = toplevel->content_w + 2 * QOO_BORDER;
+	box->height = toplevel->content_h + titlebar_height(toplevel) + 2 * QOO_BORDER;
+}
+
+void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
+		const struct wlr_box *box) {
+	wlr_scene_node_set_position(&toplevel->tree->node, box->x, box->y);
+	int width = box->width - 2 * QOO_BORDER;
+	int height = box->height - titlebar_height(toplevel) - 2 * QOO_BORDER;
+	wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
+		width > 1 ? width : 1, height > 1 ? height : 1);
+}
+
+/* What is under a point: app content, a title bar, or a resize border. */
+bool qoo_hit_test(struct qoo_server *server, double lx, double ly,
+		struct qoo_hit *hit) {
+	memset(hit, 0, sizeof(*hit));
+	double sx, sy;
+	struct wlr_scene_node *node =
+		wlr_scene_node_at(&server->layer_windows->node, lx, ly, &sx, &sy);
+	if (!node) {
+		return false;
+	}
+	hit->toplevel = toplevel_from_node(node);
+	if (!hit->toplevel) {
+		return false;
+	}
+	if (node->type == WLR_SCENE_NODE_BUFFER) {
+		struct wlr_scene_surface *scene_surface =
+			wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
+		if (scene_surface) {
+			hit->part = QOO_HIT_SURFACE;
+			hit->surface = scene_surface->surface;
+			hit->node = node;
+			hit->sx = sx;
+			hit->sy = sy;
+			return true;
+		}
+	}
+	struct wlr_box box;
+	qoo_toplevel_frame_box(hit->toplevel, &box);
+	int title = titlebar_height(hit->toplevel);
+	if (title > 0 && ly >= box.y + QOO_BORDER && ly < box.y + QOO_BORDER + title &&
+			lx >= box.x + QOO_BORDER && lx < box.x + box.width - QOO_BORDER) {
+		hit->part = QOO_HIT_TITLEBAR;
+		return true;
+	}
+	hit->part = QOO_HIT_BORDER;
+	const int corner = 14;
+	if (lx < box.x + corner) hit->edges |= WLR_EDGE_LEFT;
+	if (lx >= box.x + box.width - corner) hit->edges |= WLR_EDGE_RIGHT;
+	if (ly < box.y + corner) hit->edges |= WLR_EDGE_TOP;
+	if (ly >= box.y + box.height - corner) hit->edges |= WLR_EDGE_BOTTOM;
+	return true;
+}
+
+/* ---- frame ------------------------------------------------------------- */
+
+static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
+	int avail = toplevel->content_w - 16 - chips_w;
+	if (!toplevel->ssd || avail < 24) {
+		wlr_scene_buffer_set_buffer(toplevel->title, NULL);
+		return;
+	}
+	const char *text = toplevel->xdg_toplevel->title;
+	if (!text || !text[0]) {
+		text = toplevel->xdg_toplevel->app_id;
+	}
+	if (!text || !text[0]) {
+		text = "window";
+	}
+	bool active = qoo_toplevel_focus_count(toplevel) > 0;
+	struct wlr_buffer *buffer = qoo_draw_text(text, "Sans 10",
+		active ? color_title : color_title_dim, NULL, avail, 0, 0);
+	wlr_scene_buffer_set_buffer(toplevel->title, buffer);
+	if (buffer) {
+		wlr_scene_node_set_position(&toplevel->title->node,
+			QOO_BORDER + 8 + chips_w,
+			QOO_BORDER + (QOO_TITLEBAR - buffer->height) / 2);
+		wlr_buffer_drop(buffer);
+	}
+}
+
+/* Colour the frame for whoever is focused on this window, and tell the app
+ * whether it is active. Several cursors may be focused on one window. */
+void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel) {
+	struct qoo_server *server = toplevel->server;
+	struct qoo_cursor *cursor, *latest = NULL;
+	int count = 0;
+
+	struct wlr_scene_node *node, *tmp;
+	wl_list_for_each_safe(node, tmp, &toplevel->chips->children, link) {
+		wlr_scene_node_destroy(node);
+	}
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->focus != toplevel) {
+			continue;
+		}
+		if (!latest || cursor->focus_seq > latest->focus_seq) {
+			latest = cursor;
+		}
+		struct wlr_scene_rect *chip =
+			wlr_scene_rect_create(toplevel->chips, 10, 10, cursor->color);
+		wlr_scene_node_set_position(&chip->node, count * 14, 0);
+		count++;
+	}
+
+	const float *frame = latest ? latest->color : color_unfocused;
+	for (int i = 0; i < 4; i++) {
+		wlr_scene_rect_set_color(toplevel->border[i], frame);
+	}
+	wlr_scene_rect_set_color(toplevel->titlebar,
+		count > 0 ? color_titlebar_active : color_titlebar);
+	toplevel_render_title(toplevel, count > 0 ? count * 14 + 2 : 0);
+
+	if (toplevel->xdg_toplevel->base->initialized) {
+		wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, count > 0);
+	}
+}
+
+static void toplevel_layout(struct qoo_toplevel *toplevel) {
+	struct wlr_xdg_surface *xdg_surface = toplevel->xdg_toplevel->base;
+	struct wlr_box geo = xdg_surface->geometry;
+	if (geo.width <= 0 || geo.height <= 0) {
+		geo.x = geo.y = 0;
+		geo.width = xdg_surface->surface->current.width;
+		geo.height = xdg_surface->surface->current.height;
+	}
+	int b = QOO_BORDER, t = titlebar_height(toplevel);
+	int w = geo.width, h = geo.height;
+	int outer_w = w + 2 * b, outer_h = h + t + 2 * b;
+	bool resized = w != toplevel->content_w || t != toplevel->title_h;
+
+	/* The scene helper already shifts the surface by its geometry offset
+	 * (an app's invisible shadow margin), so content starts at the frame. */
+	wlr_scene_node_set_position(&toplevel->surface_tree->node, b, b + t);
+
+	wlr_scene_node_set_position(&toplevel->border[0]->node, 0, 0);
+	wlr_scene_rect_set_size(toplevel->border[0], outer_w, b);
+	wlr_scene_node_set_position(&toplevel->border[1]->node, 0, outer_h - b);
+	wlr_scene_rect_set_size(toplevel->border[1], outer_w, b);
+	wlr_scene_node_set_position(&toplevel->border[2]->node, 0, b);
+	wlr_scene_rect_set_size(toplevel->border[2], b, outer_h - 2 * b);
+	wlr_scene_node_set_position(&toplevel->border[3]->node, outer_w - b, b);
+	wlr_scene_rect_set_size(toplevel->border[3], b, outer_h - 2 * b);
+
+	wlr_scene_node_set_enabled(&toplevel->titlebar->node, t > 0);
+	wlr_scene_node_set_enabled(&toplevel->chips->node, t > 0);
+	wlr_scene_node_set_enabled(&toplevel->title->node, t > 0);
+	wlr_scene_node_set_position(&toplevel->titlebar->node, b, b);
+	wlr_scene_rect_set_size(toplevel->titlebar, w, t);
+	wlr_scene_node_set_position(&toplevel->chips->node, b + 8,
+		b + (QOO_TITLEBAR - 10) / 2);
+
+	toplevel->content_w = w;
+	toplevel->content_h = h;
+	toplevel->title_h = t;
+	if (resized) {
+		int count = qoo_toplevel_focus_count(toplevel);
+		toplevel_render_title(toplevel, count > 0 ? count * 14 + 2 : 0);
+	}
+}
+
+void qoo_toplevel_raise(struct qoo_toplevel *toplevel) {
+	if (!toplevel->mapped) {
+		return;
+	}
+	wlr_scene_node_raise_to_top(&toplevel->tree->node);
+	wl_list_remove(&toplevel->link);
+	wl_list_insert(&toplevel->server->toplevels, &toplevel->link);
+}
+
+void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel,
+		struct qoo_cursor *cursor) {
+	if (!toplevel->mapped) {
+		return;
+	}
+	struct qoo_cursor *other;
+	wl_list_for_each(other, &toplevel->server->cursors, link) {
+		if (other->grabbed == toplevel) {
+			return; // someone is dragging it
+		}
+	}
+	if (!toplevel->maximized) {
+		qoo_toplevel_frame_box(toplevel, &toplevel->saved);
+		struct wlr_box box;
+		double lx = toplevel->saved.x + toplevel->saved.width / 2.0;
+		double ly = toplevel->saved.y + toplevel->saved.height / 2.0;
+		if (cursor) {
+			lx = cursor->wlr_cursor->x;
+			ly = cursor->wlr_cursor->y;
+		}
+		qoo_output_usable_box(toplevel->server, lx, ly, &box);
+		if (box.width <= 0 || box.height <= 0) {
+			return;
+		}
+		toplevel->maximized = true;
+		wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel, true);
+		qoo_toplevel_set_frame_box(toplevel, &box);
+	} else {
+		toplevel->maximized = false;
+		wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel, false);
+		qoo_toplevel_set_frame_box(toplevel, &toplevel->saved);
+	}
+}
+
+/* ---- who does a new window belong to? ---------------------------------- */
+
+static pid_t parent_pid(pid_t pid) {
+	char path[64], buf[512];
+	snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+	FILE *f = fopen(path, "r");
+	if (!f) {
+		return 0;
+	}
+	size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[n] = '\0';
+	char *paren = strrchr(buf, ')'); // the command name may contain anything
+	int ppid = 0;
+	if (!paren || sscanf(paren + 1, " %*c %d", &ppid) != 1) {
+		return 0;
+	}
+	return ppid;
+}
+
+static uint32_t environ_cursor_id(pid_t pid) {
+	char path[64];
+	snprintf(path, sizeof(path), "/proc/%d/environ", (int)pid);
+	FILE *f = fopen(path, "r");
+	if (!f) {
+		return 0;
+	}
+	static char buf[65536];
+	size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[n] = '\0';
+	const char *key = "QOO_CURSOR=";
+	for (size_t i = 0; i < n; i += strlen(buf + i) + 1) {
+		if (strncmp(buf + i, key, strlen(key)) == 0) {
+			return (uint32_t)atoi(buf + i + strlen(key));
+		}
+	}
+	return 0;
+}
+
+/*
+ * A new window should take the focus of the cursor that caused it, and of
+ * nobody else. In order: the cursor already typing in this app; the cursor
+ * that launched this process (or typed the command in a terminal that did);
+ * the cursor recorded in the process's environment.
+ */
+static struct qoo_cursor *toplevel_pick_owner(struct qoo_toplevel *toplevel) {
+	struct qoo_server *server = toplevel->server;
+	struct qoo_cseat *cs = toplevel->cseat;
+	if (cs->keyboard_owner) {
+		return cs->keyboard_owner;
+	}
+
+	pid_t pid = cs->pid;
+	int depth = 0;
+	for (pid_t p = pid; p > 1 && depth < 32; p = parent_pid(p), depth++) {
+		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
+			if (server->spawns[i].pid == p && server->spawns[i].cursor_id) {
+				struct qoo_cursor *cursor =
+					qoo_cursor_by_id(server, server->spawns[i].cursor_id);
+				if (cursor) {
+					return cursor;
+				}
+			}
+		}
+		struct qoo_cseat *other;
+		wl_list_for_each(other, &server->cseats, link) {
+			if (other == cs || other->pid != p) {
+				continue;
+			}
+			struct qoo_cursor *cursor = other->keyboard_owner ?
+				other->keyboard_owner : other->pointer_owner;
+			if (cursor) {
+				return cursor;
+			}
+		}
+	}
+
+	struct qoo_cursor *cursor = qoo_cursor_by_id(server, environ_cursor_id(pid));
+	if (cursor) {
+		return cursor;
+	}
+	if (wl_list_length(&server->cursors) == 1) {
+		cursor = wl_container_of(server->cursors.next, cursor, link);
+		return cursor;
+	}
+	return NULL;
+}
+
+/* ---- xdg_toplevel events ----------------------------------------------- */
+
+static void toplevel_handle_map(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, map);
+	struct qoo_server *server = toplevel->server;
+
+	toplevel->mapped = true;
+	wl_list_remove(&toplevel->link);
+	wl_list_insert(&server->toplevels, &toplevel->link);
+	toplevel_layout(toplevel);
+
+	struct qoo_cursor *owner = toplevel_pick_owner(toplevel);
+
+	/* Open near the cursor that asked for it, cascading a little. */
+	struct wlr_box frame, area;
+	qoo_toplevel_frame_box(toplevel, &frame);
+	double lx = owner ? owner->wlr_cursor->x : 0;
+	double ly = owner ? owner->wlr_cursor->y : 0;
+	qoo_output_usable_box(server, lx, ly, &area);
+	int step = (int)(toplevel->id % 6) * 28;
+	int x = owner ? (int)lx - frame.width / 2 + step : area.x + 60 + step;
+	int y = owner ? (int)ly - frame.height / 2 + step : area.y + 60 + step;
+	if (area.width > 0 && area.height > 0) {
+		if (x + frame.width > area.x + area.width) x = area.x + area.width - frame.width;
+		if (y + frame.height > area.y + area.height) y = area.y + area.height - frame.height;
+		if (x < area.x) x = area.x;
+		if (y < area.y) y = area.y;
+	}
+	wlr_scene_node_set_position(&toplevel->tree->node, x, y);
+	wlr_scene_node_set_enabled(&toplevel->tree->node, true);
+	wlr_scene_node_raise_to_top(&toplevel->tree->node);
+
+	qoo_toplevel_refresh_focus(toplevel);
+	if (owner) {
+		qoo_cursor_set_focus(owner, toplevel);
+	}
+	wlr_log(WLR_INFO, "window %u mapped (pid %d) for cursor %u", toplevel->id,
+		(int)toplevel->cseat->pid, owner ? owner->id : 0);
+}
+
+static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
+	struct qoo_server *server = toplevel->server;
+
+	toplevel->mapped = false;
+	wlr_scene_node_set_enabled(&toplevel->tree->node, false);
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		qoo_cursor_forget_toplevel(cursor, toplevel);
+	}
+	wl_list_remove(&toplevel->link);
+	wl_list_init(&toplevel->link);
+	wl_list_for_each(cursor, &server->cursors, link) {
+		qoo_cursor_update_pointer(cursor, qoo_now_msec());
+	}
+}
+
+static void toplevel_handle_commit(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, commit);
+	struct wlr_xdg_surface *xdg_surface = toplevel->xdg_toplevel->base;
+	if (xdg_surface->initial_commit) {
+		if (toplevel->decoration) {
+			wlr_xdg_toplevel_decoration_v1_set_mode(toplevel->decoration,
+				WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+		}
+		wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, 0, 0);
+		return;
+	}
+	if (toplevel->mapped) {
+		toplevel_layout(toplevel);
+	}
+}
+
+static void toplevel_handle_set_title(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, set_title);
+	int count = qoo_toplevel_focus_count(toplevel);
+	toplevel_render_title(toplevel, count > 0 ? count * 14 + 2 : 0);
+}
+
+static void toplevel_drop_decoration(struct qoo_toplevel *toplevel) {
+	if (toplevel->decoration) {
+		wl_list_remove(&toplevel->decoration_destroy.link);
+		wl_list_remove(&toplevel->decoration_request_mode.link);
+		toplevel->decoration = NULL;
+	}
+}
+
+static void toplevel_handle_destroy(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, destroy);
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &toplevel->server->cursors, link) {
+		if (cursor->grabbed == toplevel) {
+			cursor->grabbed = NULL;
+			cursor->mode = QOO_MODE_PASSTHROUGH;
+		}
+		if (cursor->focus == toplevel) {
+			cursor->focus = NULL;
+		}
+	}
+	toplevel_drop_decoration(toplevel);
+	wl_list_remove(&toplevel->map.link);
+	wl_list_remove(&toplevel->unmap.link);
+	wl_list_remove(&toplevel->commit.link);
+	wl_list_remove(&toplevel->destroy.link);
+	wl_list_remove(&toplevel->request_move.link);
+	wl_list_remove(&toplevel->request_resize.link);
+	wl_list_remove(&toplevel->request_maximize.link);
+	wl_list_remove(&toplevel->request_fullscreen.link);
+	wl_list_remove(&toplevel->set_title.link);
+	wl_list_remove(&toplevel->link);
+	wlr_scene_node_destroy(&toplevel->tree->node);
+	free(toplevel);
+}
+
+/* The cursor whose click the app is reacting to. */
+static struct qoo_cursor *toplevel_acting_cursor(struct qoo_toplevel *toplevel) {
+	struct qoo_cursor *cursor = toplevel->cseat->pointer_owner;
+	return cursor && cursor->buttons_down > 0 ? cursor : NULL;
+}
+
+static void toplevel_handle_request_move(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, request_move);
+	struct qoo_cursor *cursor = toplevel_acting_cursor(toplevel);
+	if (cursor) {
+		qoo_cursor_begin_interactive(cursor, toplevel, QOO_MODE_MOVE, 0);
+	}
+}
+
+static void toplevel_handle_request_resize(struct wl_listener *listener,
+		void *data) {
+	struct qoo_toplevel *toplevel =
+		wl_container_of(listener, toplevel, request_resize);
+	struct wlr_xdg_toplevel_resize_event *event = data;
+	struct qoo_cursor *cursor = toplevel_acting_cursor(toplevel);
+	if (cursor) {
+		qoo_cursor_begin_interactive(cursor, toplevel, QOO_MODE_RESIZE,
+			event->edges);
+	}
+}
+
+static void toplevel_handle_request_maximize(struct wl_listener *listener,
+		void *data) {
+	struct qoo_toplevel *toplevel =
+		wl_container_of(listener, toplevel, request_maximize);
+	if (!toplevel->xdg_toplevel->base->initialized) {
+		return;
+	}
+	if (toplevel->mapped &&
+			toplevel->xdg_toplevel->requested.maximized != toplevel->maximized) {
+		qoo_toplevel_toggle_maximize(toplevel, toplevel->cseat->pointer_owner);
+	}
+	wlr_xdg_surface_schedule_configure(toplevel->xdg_toplevel->base);
+}
+
+static void toplevel_handle_request_fullscreen(struct wl_listener *listener,
+		void *data) {
+	struct qoo_toplevel *toplevel =
+		wl_container_of(listener, toplevel, request_fullscreen);
+	if (toplevel->xdg_toplevel->base->initialized) {
+		wlr_xdg_surface_schedule_configure(toplevel->xdg_toplevel->base);
+	}
+}
+
+static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
+	struct qoo_server *server = wl_container_of(listener, server, new_xdg_toplevel);
+	struct wlr_xdg_toplevel *xdg_toplevel = data;
+
+	struct qoo_toplevel *toplevel = calloc(1, sizeof(*toplevel));
+	toplevel->server = server;
+	toplevel->id = ++server->next_toplevel_id;
+	toplevel->xdg_toplevel = xdg_toplevel;
+	toplevel->cseat = qoo_cseat_for_client(server,
+		wl_resource_get_client(xdg_toplevel->resource));
+	wl_list_init(&toplevel->link);
+
+	toplevel->tree = wlr_scene_tree_create(server->layer_windows);
+	toplevel->tree->node.data = toplevel;
+	wlr_scene_node_set_enabled(&toplevel->tree->node, false);
+	for (int i = 0; i < 4; i++) {
+		toplevel->border[i] =
+			wlr_scene_rect_create(toplevel->tree, 0, 0, color_unfocused);
+	}
+	toplevel->titlebar = wlr_scene_rect_create(toplevel->tree, 0, 0, color_titlebar);
+	toplevel->chips = wlr_scene_tree_create(toplevel->tree);
+	toplevel->title = wlr_scene_buffer_create(toplevel->tree, NULL);
+	toplevel->surface_tree =
+		wlr_scene_xdg_surface_create(toplevel->tree, xdg_toplevel->base);
+	toplevel->surface_tree->node.data = toplevel;
+	xdg_toplevel->base->data = toplevel->surface_tree;
+
+	toplevel->map.notify = toplevel_handle_map;
+	wl_signal_add(&xdg_toplevel->base->surface->events.map, &toplevel->map);
+	toplevel->unmap.notify = toplevel_handle_unmap;
+	wl_signal_add(&xdg_toplevel->base->surface->events.unmap, &toplevel->unmap);
+	toplevel->commit.notify = toplevel_handle_commit;
+	wl_signal_add(&xdg_toplevel->base->surface->events.commit, &toplevel->commit);
+	toplevel->destroy.notify = toplevel_handle_destroy;
+	wl_signal_add(&xdg_toplevel->events.destroy, &toplevel->destroy);
+	toplevel->request_move.notify = toplevel_handle_request_move;
+	wl_signal_add(&xdg_toplevel->events.request_move, &toplevel->request_move);
+	toplevel->request_resize.notify = toplevel_handle_request_resize;
+	wl_signal_add(&xdg_toplevel->events.request_resize, &toplevel->request_resize);
+	toplevel->request_maximize.notify = toplevel_handle_request_maximize;
+	wl_signal_add(&xdg_toplevel->events.request_maximize,
+		&toplevel->request_maximize);
+	toplevel->request_fullscreen.notify = toplevel_handle_request_fullscreen;
+	wl_signal_add(&xdg_toplevel->events.request_fullscreen,
+		&toplevel->request_fullscreen);
+	toplevel->set_title.notify = toplevel_handle_set_title;
+	wl_signal_add(&xdg_toplevel->events.set_title, &toplevel->set_title);
+}
+
+/* ---- decorations ------------------------------------------------------- */
+
+static void decoration_handle_destroy(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel =
+		wl_container_of(listener, toplevel, decoration_destroy);
+	toplevel_drop_decoration(toplevel);
+}
+
+static void decoration_handle_request_mode(struct wl_listener *listener,
+		void *data) {
+	struct qoo_toplevel *toplevel =
+		wl_container_of(listener, toplevel, decoration_request_mode);
+	if (toplevel->xdg_toplevel->base->initialized) {
+		wlr_xdg_toplevel_decoration_v1_set_mode(toplevel->decoration,
+			WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
+}
+
+static void server_new_decoration(struct wl_listener *listener, void *data) {
+	struct wlr_xdg_toplevel_decoration_v1 *decoration = data;
+	struct wlr_scene_tree *tree = decoration->toplevel->base->data;
+	struct qoo_toplevel *toplevel = tree ? tree->node.data : NULL;
+	if (!toplevel || toplevel->decoration) {
+		return;
+	}
+	/* The app agreed to let qoo draw its title bar. */
+	toplevel->decoration = decoration;
+	toplevel->ssd = true;
+	toplevel->decoration_destroy.notify = decoration_handle_destroy;
+	wl_signal_add(&decoration->events.destroy, &toplevel->decoration_destroy);
+	toplevel->decoration_request_mode.notify = decoration_handle_request_mode;
+	wl_signal_add(&decoration->events.request_mode,
+		&toplevel->decoration_request_mode);
+	if (toplevel->xdg_toplevel->base->initialized) {
+		wlr_xdg_toplevel_decoration_v1_set_mode(decoration,
+			WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
+}
+
+/* ---- popups (menus, tooltips) ------------------------------------------ */
+
+static void popup_handle_commit(struct wl_listener *listener, void *data) {
+	struct qoo_popup *popup = wl_container_of(listener, popup, commit);
+	if (!popup->xdg_popup->base->initial_commit) {
+		return;
+	}
+	/* Keep the popup on the screen its window is on. */
+	struct wlr_scene_tree *tree = popup->xdg_popup->base->data;
+	struct qoo_toplevel *toplevel = tree ? toplevel_from_node(&tree->node) : NULL;
+	if (toplevel) {
+		int lx, ly;
+		wlr_scene_node_coords(&toplevel->surface_tree->node, &lx, &ly);
+		struct wlr_box area;
+		qoo_output_usable_box(popup->server, lx, ly, &area);
+		if (area.width > 0 && area.height > 0) {
+			area.x -= lx;
+			area.y -= ly;
+			wlr_xdg_popup_unconstrain_from_box(popup->xdg_popup, &area);
+		}
+	}
+	wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
+}
+
+static void popup_handle_destroy(struct wl_listener *listener, void *data) {
+	struct qoo_popup *popup = wl_container_of(listener, popup, destroy);
+	wl_list_remove(&popup->commit.link);
+	wl_list_remove(&popup->destroy.link);
+	free(popup);
+}
+
+static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
+	struct qoo_server *server = wl_container_of(listener, server, new_xdg_popup);
+	struct wlr_xdg_popup *xdg_popup = data;
+	struct wlr_xdg_surface *parent =
+		wlr_xdg_surface_try_from_wlr_surface(xdg_popup->parent);
+	if (!parent || !parent->data) {
+		return;
+	}
+	struct qoo_popup *popup = calloc(1, sizeof(*popup));
+	popup->xdg_popup = xdg_popup;
+	popup->server = server;
+	struct wlr_scene_tree *parent_tree = parent->data;
+	xdg_popup->base->data =
+		wlr_scene_xdg_surface_create(parent_tree, xdg_popup->base);
+
+	popup->commit.notify = popup_handle_commit;
+	wl_signal_add(&xdg_popup->base->surface->events.commit, &popup->commit);
+	popup->destroy.notify = popup_handle_destroy;
+	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
+}
+
+void qoo_toplevel_init(struct qoo_server *server) {
+	wl_list_init(&server->toplevels);
+	server->xdg_shell = wlr_xdg_shell_create(server->display, 5);
+	server->new_xdg_toplevel.notify = server_new_xdg_toplevel;
+	wl_signal_add(&server->xdg_shell->events.new_toplevel,
+		&server->new_xdg_toplevel);
+	server->new_xdg_popup.notify = server_new_xdg_popup;
+	wl_signal_add(&server->xdg_shell->events.new_popup, &server->new_xdg_popup);
+
+	server->decoration_mgr = wlr_xdg_decoration_manager_v1_create(server->display);
+	server->new_decoration.notify = server_new_decoration;
+	wl_signal_add(&server->decoration_mgr->events.new_toplevel_decoration,
+		&server->new_decoration);
+}

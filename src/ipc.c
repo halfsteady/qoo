@@ -1,0 +1,417 @@
+/*
+ * Control socket. One text command per line in, one line of JSON out.
+ *
+ * This is how a program (a test, a script, an AI agent) gets a cursor of its
+ * own: it creates one, then moves, clicks and types with it, with its own
+ * focus, without disturbing anyone else's. See tools/qooctl.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input-event-codes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include "qoo.h"
+
+struct ipc_client {
+	struct wl_list link;
+	struct qoo_server *server;
+	int fd;
+	struct wl_event_source *source;
+	char buf[16384];
+	size_t len;
+};
+
+static void json_string(FILE *out, const char *s) {
+	fputc('"', out);
+	for (; s && *s; s++) {
+		unsigned char c = (unsigned char)*s;
+		if (c == '"' || c == '\\') {
+			fprintf(out, "\\%c", c);
+		} else if (c < 0x20) {
+			fprintf(out, "\\u%04x", c);
+		} else {
+			fputc(c, out);
+		}
+	}
+	fputc('"', out);
+}
+
+static void reply_error(FILE *out, const char *message) {
+	fputs("{\"ok\":false,\"error\":", out);
+	json_string(out, message);
+	fputc('}', out);
+}
+
+static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
+	fprintf(out, "{\"id\":%u,\"name\":", cursor->id);
+	json_string(out, cursor->name);
+	fprintf(out, ",\"x\":%d,\"y\":%d,\"color\":\"#%02x%02x%02x\",\"persistent\":%s",
+		(int)cursor->wlr_cursor->x, (int)cursor->wlr_cursor->y,
+		(int)(cursor->color[0] * 255), (int)(cursor->color[1] * 255),
+		(int)(cursor->color[2] * 255), cursor->persistent ? "true" : "false");
+	if (cursor->focus) {
+		fprintf(out, ",\"focus\":%u", cursor->focus->id);
+	} else {
+		fputs(",\"focus\":null", out);
+	}
+	fputs(",\"devices\":[", out);
+	struct qoo_device *device;
+	bool first = true;
+	wl_list_for_each(device, &cursor->server->devices, link) {
+		if (device->cursor == cursor && !device->synthetic) {
+			fprintf(out, "%s%u", first ? "" : ",", device->id);
+			first = false;
+		}
+	}
+	fputs("]}", out);
+}
+
+static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
+	struct wlr_box box;
+	qoo_toplevel_frame_box(toplevel, &box);
+	int title = toplevel->ssd ? QOO_TITLEBAR : 0;
+	fprintf(out, "{\"id\":%u,\"title\":", toplevel->id);
+	json_string(out, toplevel->xdg_toplevel->title);
+	fputs(",\"app_id\":", out);
+	json_string(out, toplevel->xdg_toplevel->app_id);
+	fprintf(out, ",\"pid\":%d,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d",
+		(int)toplevel->cseat->pid, box.x, box.y, box.width, box.height);
+	fprintf(out, ",\"content\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}",
+		box.x + QOO_BORDER, box.y + QOO_BORDER + title, toplevel->content_w,
+		toplevel->content_h);
+	fputs(",\"focused_by\":[", out);
+	struct qoo_cursor *cursor;
+	bool first = true;
+	wl_list_for_each(cursor, &toplevel->server->cursors, link) {
+		if (cursor->focus == toplevel) {
+			fprintf(out, "%s%u", first ? "" : ",", cursor->id);
+			first = false;
+		}
+	}
+	fputs("]}", out);
+}
+
+/* Undo \n, \t and \\ escapes in place. */
+static void unescape(char *s) {
+	char *w = s;
+	for (; *s; s++) {
+		if (*s == '\\' && s[1]) {
+			s++;
+			*w++ = *s == 'n' ? '\n' : *s == 't' ? '\t' : *s == 'e' ? 0x1b : *s;
+		} else {
+			*w++ = *s;
+		}
+	}
+	*w = '\0';
+}
+
+/* Split off the next space-delimited word; returns "" at the end. */
+static char *next_word(char **rest) {
+	char *s = *rest;
+	while (*s == ' ') s++;
+	char *word = s;
+	while (*s && *s != ' ') s++;
+	if (*s) {
+		*s++ = '\0'; // exactly one separator, so free text keeps its spaces
+	}
+	*rest = s;
+	return word;
+}
+
+static struct qoo_cursor *arg_cursor(struct qoo_server *server, char **rest,
+		FILE *out) {
+	char *word = next_word(rest);
+	struct qoo_cursor *cursor = qoo_cursor_by_id(server, (uint32_t)atoi(word));
+	if (!cursor) {
+		reply_error(out, "no such cursor");
+	}
+	return cursor;
+}
+
+static void handle_command(struct qoo_server *server, char *line, FILE *out) {
+	char *rest = line;
+	char *cmd = next_word(&rest);
+	uint32_t now = qoo_now_msec();
+
+	if (!strcmp(cmd, "cursors")) {
+		fputs("{\"ok\":true,\"cursors\":[", out);
+		struct qoo_cursor *cursor;
+		bool first = true;
+		wl_list_for_each(cursor, &server->cursors, link) {
+			if (!first) fputc(',', out);
+			first = false;
+			write_cursor(out, cursor);
+		}
+		fputs("]}", out);
+	} else if (!strcmp(cmd, "windows")) {
+		fputs("{\"ok\":true,\"windows\":[", out);
+		struct qoo_toplevel *toplevel;
+		bool first = true;
+		wl_list_for_each(toplevel, &server->toplevels, link) {
+			if (!first) fputc(',', out);
+			first = false;
+			write_window(out, toplevel);
+		}
+		fputs("]}", out);
+	} else if (!strcmp(cmd, "devices")) {
+		fputs("{\"ok\":true,\"devices\":[", out);
+		struct qoo_device *device;
+		bool first = true;
+		wl_list_for_each(device, &server->devices, link) {
+			if (device->synthetic) {
+				continue;
+			}
+			if (!first) fputc(',', out);
+			first = false;
+			fprintf(out, "{\"id\":%u,\"kind\":\"%s\",\"name\":", device->id,
+				device->kind == QOO_DEVICE_KEYBOARD ? "keyboard" : "pointer");
+			json_string(out, device->wlr_device->name);
+			fprintf(out, ",\"virtual\":%s", device->virtual_device ? "true" : "false");
+			if (device->cursor) {
+				fprintf(out, ",\"cursor\":%u}", device->cursor->id);
+			} else {
+				fputs(",\"cursor\":null}", out);
+			}
+		}
+		fputs("]}", out);
+	} else if (!strcmp(cmd, "cursor-new")) {
+		unescape(rest);
+		struct qoo_cursor *cursor = qoo_cursor_create(server, rest, true);
+		fputs("{\"ok\":true,\"cursor\":", out);
+		write_cursor(out, cursor);
+		fputc('}', out);
+	} else if (!strcmp(cmd, "cursor-remove")) {
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		if (wl_list_length(&server->cursors) <= 1) {
+			reply_error(out, "cannot remove the last cursor");
+			return;
+		}
+		qoo_cursor_destroy(cursor);
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "move") || !strcmp(cmd, "move-rel")) {
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		double x = atof(next_word(&rest));
+		double y = atof(next_word(&rest));
+		if (!strcmp(cmd, "move-rel")) {
+			x += cursor->wlr_cursor->x;
+			y += cursor->wlr_cursor->y;
+		}
+		qoo_cursor_warp(cursor, x, y, now);
+		fprintf(out, "{\"ok\":true,\"x\":%d,\"y\":%d}", (int)cursor->wlr_cursor->x,
+			(int)cursor->wlr_cursor->y);
+	} else if (!strcmp(cmd, "button")) {
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		char *which = next_word(&rest);
+		char *action = next_word(&rest);
+		uint32_t button = !strcmp(which, "right") ? BTN_RIGHT :
+			!strcmp(which, "middle") ? BTN_MIDDLE : BTN_LEFT;
+		if (!strcmp(action, "down") || !action[0] || !strcmp(action, "click")) {
+			qoo_cursor_button(cursor, now, button, WL_POINTER_BUTTON_STATE_PRESSED);
+			qoo_cursor_frame(cursor);
+		}
+		if (!strcmp(action, "up") || !action[0] || !strcmp(action, "click")) {
+			qoo_cursor_button(cursor, now, button, WL_POINTER_BUTTON_STATE_RELEASED);
+			qoo_cursor_frame(cursor);
+		}
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "scroll")) {
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		double amount = atof(next_word(&rest));
+		qoo_cursor_axis(cursor, now, WL_POINTER_AXIS_VERTICAL_SCROLL, amount * 15,
+			(int32_t)(amount * 120), WL_POINTER_AXIS_SOURCE_WHEEL,
+			WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+		qoo_cursor_frame(cursor);
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "key")) {
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		char *combo = next_word(&rest);
+		char *action = next_word(&rest);
+		int mode = !strcmp(action, "down") ? 1 : !strcmp(action, "up") ? 2 : 0;
+		if (qoo_synth_combo(cursor, combo, mode)) {
+			fputs("{\"ok\":true}", out);
+		} else {
+			reply_error(out, "unknown key");
+		}
+	} else if (!strcmp(cmd, "type")) {
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		unescape(rest);
+		if (qoo_synth_type(cursor, rest)) {
+			fputs("{\"ok\":true}", out);
+		} else {
+			reply_error(out, "some characters have no key in the keymap");
+		}
+	} else if (!strcmp(cmd, "focus")) {
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		char *word = next_word(&rest);
+		struct qoo_toplevel *toplevel = NULL;
+		if (strcmp(word, "none")) {
+			toplevel = qoo_toplevel_by_id(server, (uint32_t)atoi(word));
+			if (!toplevel) {
+				reply_error(out, "no such window");
+				return;
+			}
+		}
+		qoo_cursor_set_focus(cursor, toplevel);
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "spawn")) {
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		unescape(rest);
+		pid_t pid = qoo_spawn(server, cursor, rest);
+		fprintf(out, "{\"ok\":%s,\"pid\":%d}", pid > 0 ? "true" : "false", (int)pid);
+	} else if (!strcmp(cmd, "attach")) {
+		struct qoo_device *device =
+			qoo_device_by_id(server, (uint32_t)atoi(next_word(&rest)));
+		if (!device || device->synthetic) {
+			reply_error(out, "no such device");
+			return;
+		}
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		qoo_device_assign(device, cursor);
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "close")) {
+		struct qoo_toplevel *toplevel =
+			qoo_toplevel_by_id(server, (uint32_t)atoi(next_word(&rest)));
+		if (!toplevel) {
+			reply_error(out, "no such window");
+			return;
+		}
+		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "quit")) {
+		wl_display_terminate(server->display);
+		fputs("{\"ok\":true}", out);
+	} else {
+		reply_error(out, "unknown command");
+	}
+}
+
+static void ipc_client_close(struct ipc_client *client) {
+	wl_event_source_remove(client->source);
+	close(client->fd);
+	wl_list_remove(&client->link);
+	free(client);
+}
+
+static void ipc_run_line(struct ipc_client *client, char *line) {
+	char *reply = NULL;
+	size_t size = 0;
+	FILE *out = open_memstream(&reply, &size);
+	handle_command(client->server, line, out);
+	fputc('\n', out);
+	fclose(out);
+	size_t off = 0;
+	while (off < size) {
+		ssize_t n = send(client->fd, reply + off, size - off, MSG_NOSIGNAL);
+		if (n <= 0) {
+			if (n < 0 && (errno == EINTR || errno == EAGAIN)) {
+				continue;
+			}
+			break;
+		}
+		off += (size_t)n;
+	}
+	free(reply);
+}
+
+static int ipc_client_readable(int fd, uint32_t mask, void *data) {
+	struct ipc_client *client = data;
+	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
+		ipc_client_close(client);
+		return 0;
+	}
+	ssize_t n = recv(fd, client->buf + client->len,
+		sizeof(client->buf) - 1 - client->len, MSG_DONTWAIT);
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+		ipc_client_close(client);
+		return 0;
+	}
+	if (n < 0) {
+		return 0;
+	}
+	client->len += (size_t)n;
+	client->buf[client->len] = '\0';
+
+	char *start = client->buf, *nl;
+	while ((nl = memchr(start, '\n', client->len - (size_t)(start - client->buf)))) {
+		*nl = '\0';
+		if (nl > start && nl[-1] == '\r') {
+			nl[-1] = '\0';
+		}
+		ipc_run_line(client, start);
+		start = nl + 1;
+	}
+	size_t remaining = client->len - (size_t)(start - client->buf);
+	memmove(client->buf, start, remaining);
+	client->len = remaining;
+	if (client->len >= sizeof(client->buf) - 1) {
+		ipc_client_close(client); // line too long
+	}
+	return 0;
+}
+
+static int ipc_accept(int fd, uint32_t mask, void *data) {
+	struct qoo_server *server = data;
+	int client_fd = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
+	if (client_fd < 0) {
+		return 0;
+	}
+	struct ipc_client *client = calloc(1, sizeof(*client));
+	client->server = server;
+	client->fd = client_fd;
+	client->source = wl_event_loop_add_fd(server->loop, client_fd,
+		WL_EVENT_READABLE, ipc_client_readable, client);
+	wl_list_insert(&server->ipc_clients, &client->link);
+	return 0;
+}
+
+bool qoo_ipc_init(struct qoo_server *server, const char *socket_name) {
+	wl_list_init(&server->ipc_clients);
+	const char *runtime = getenv("XDG_RUNTIME_DIR");
+	if (!runtime) {
+		return false;
+	}
+	struct sockaddr_un addr = {.sun_family = AF_UNIX};
+	int len = snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/qoo-%s.sock",
+		runtime, socket_name);
+	if (len < 0 || (size_t)len >= sizeof(addr.sun_path)) {
+		return false;
+	}
+	server->ipc_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (server->ipc_fd < 0) {
+		return false;
+	}
+	unlink(addr.sun_path);
+	if (bind(server->ipc_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 ||
+			listen(server->ipc_fd, 16) < 0) {
+		close(server->ipc_fd);
+		server->ipc_fd = -1;
+		return false;
+	}
+	server->ipc_path = strdup(addr.sun_path);
+	server->ipc_source = wl_event_loop_add_fd(server->loop, server->ipc_fd,
+		WL_EVENT_READABLE, ipc_accept, server);
+	setenv("QOO_SOCKET", server->ipc_path, 1);
+	return true;
+}
+
+void qoo_ipc_finish(struct qoo_server *server) {
+	if (server->ipc_path) {
+		unlink(server->ipc_path);
+		free(server->ipc_path);
+		server->ipc_path = NULL;
+	}
+}

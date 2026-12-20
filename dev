@@ -1,0 +1,63 @@
+#!/bin/sh
+# Developer entry point. Everything runs inside the qoo-dev container, so the
+# host needs nothing but Docker.
+#
+#   ./dev image        build the container image
+#   ./dev build        compile qoo into ./build
+#   ./dev test         headless end-to-end tests
+#   ./dev shell        a shell in the container
+#   ./dev demo         run qoo headless; view it from a browser or VNC viewer
+#   ./dev demo stop    stop the demo
+#   ./dev agent [sec]  add a scripted cursor to the running demo
+#   ./dev ctl ...      qooctl against the running demo (./dev ctl help)
+#   ./dev shot [file]  screenshot of the running demo
+#   ./dev bundle       collect qoo + its libraries into ./dist for this machine
+#   ./dev hw           run qoo on this machine's real screen and input devices
+set -e
+cd "$(dirname "$0")"
+IMAGE=qoo-dev
+RUN="docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp/home -v $PWD:/src -w /src"
+
+case "${1:-}" in
+image)
+	docker build -t $IMAGE docker
+	;;
+build)
+	$RUN $IMAGE sh -c 'test -d build || meson setup build >/dev/null; ninja -C build'
+	;;
+test)
+	shift
+	$RUN $IMAGE sh -c 'test -d build || meson setup build >/dev/null; ninja -C build >/dev/null && python3 tests/run.py "$@"' sh "$@"
+	;;
+shell)
+	$RUN -it $IMAGE bash
+	;;
+demo)
+	shift
+	exec sh scripts/demo.sh "$@"
+	;;
+bundle)
+	./dev build | tail -1
+	$RUN $IMAGE sh scripts/bundle.sh
+	;;
+hw)
+	shift
+	exec sh scripts/hw.sh "$@"
+	;;
+agent)
+	shift
+	exec docker exec -e XDG_RUNTIME_DIR=/tmp/run qoo-demo python3 /src/scripts/agent-demo.py "$@"
+	;;
+ctl)
+	shift
+	exec docker exec -e XDG_RUNTIME_DIR=/tmp/run qoo-demo /src/tools/qooctl "$@"
+	;;
+shot)
+	docker exec -e XDG_RUNTIME_DIR=/tmp/run -e WAYLAND_DISPLAY=wayland-0 qoo-demo grim -c - > "${2:-qoo-demo.png}"
+	echo "wrote ${2:-qoo-demo.png}"
+	;;
+*)
+	sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+	exit 1
+	;;
+esac
