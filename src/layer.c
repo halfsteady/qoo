@@ -203,7 +203,7 @@ static void layer_claim_keyboard(struct qoo_layer *layer) {
 static void layer_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_layer *layer = wl_container_of(listener, layer, map);
 	layer->mapped = true;
-	qoo_arrange_changed(layer->server, NULL);
+	qoo_arrange_changed_screens(layer->server);
 	qoo_layer_arrange(layer->output);
 	layer_claim_keyboard(layer);
 	layer_update_pointers(layer->server);
@@ -212,7 +212,7 @@ static void layer_handle_map(struct wl_listener *listener, void *data) {
 static void layer_handle_unmap(struct wl_listener *listener, void *data) {
 	struct qoo_layer *layer = wl_container_of(listener, layer, unmap);
 	layer->mapped = false;
-	qoo_arrange_changed(layer->server, NULL);
+	qoo_arrange_changed_screens(layer->server);
 	layer_drop_focus(layer);
 	qoo_layer_arrange(layer->output);
 	layer_update_pointers(layer->server);

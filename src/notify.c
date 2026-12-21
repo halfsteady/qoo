@@ -153,7 +153,7 @@ static struct qoo_output *toast_output(struct toast *toast) {
 }
 
 static void notify_layout(struct qoo_notify *notify) {
-	qoo_arrange_changed(notify->server, NULL);
+	qoo_arrange_changed_screens(notify->server);
 	struct qoo_server *server = notify->server;
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {

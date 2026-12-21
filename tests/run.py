@@ -9,6 +9,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -1114,7 +1115,7 @@ def test_desktop_menu(s):
     menu = sheet(s)
     assert menu["kind"] == "menu" and menu["title"] == "Desktop 2", menu
     assert [r["id"] for r in menu["rows"] if r["kind"] == "item"] == \
-        ["go", "rename", "add", "remove", "share", "settings"], menu
+        ["go", "rename", "colour", "add", "remove", "share", "settings"], menu
     area = s.outputs()[out]["usable"]
     assert menu["y"] >= area["y"] and menu["x"] >= 0 and \
         menu["y"] + menu["height"] <= area["y"] + area["height"], menu
@@ -1482,7 +1483,7 @@ echo eof > {said}.end
     page_now = sheet(s)
     assert page_now["kind"] == "settings" and page_now["page"] == "general", page_now
     assert [p["id"] for p in page_now["pages"]] == \
-        ["general", "desktops", "windows", "qooers", "agents", "about"]
+        ["general", "appearance", "desktops", "windows", "qooers", "agents", "about"]
     assert page_now["width"] == 820 and 0 < page_now["x"] and \
         page_now["x"] + page_now["width"] < 1600
 
@@ -1702,12 +1703,120 @@ echo eof > {said}.end
     s.alive()
 
 
+def test_appearance(s):
+    """Settings → Appearance: the background (a style, or a picture found in
+    the usual places or typed), the clock, the size of the pointers."""
+    from PIL import Image
+    pictures = os.path.join(s.dir, "Pictures")
+    os.makedirs(pictures)
+    Image.new("RGB", (320, 180), (200, 40, 40)).save(os.path.join(pictures, "red.png"))
+    Image.new("RGB", (4000, 2400), (40, 60, 200)).save(os.path.join(pictures, "blue.jpg"), quality=95)
+    with open(os.path.join(pictures, "notes.jpg"), "w") as f:
+        f.write("not a picture at all\n")
+    with open(os.path.join(pictures, "words.txt"), "w") as f:
+        f.write("nor this\n")
+    settings = lambda: s.cmd("settings")["settings"]
+    spot = 800, 600
+    dusk = s.pixel("dusk", *spot)
+
+    s.cmd("sheet", 1, "settings", "appearance")
+    page = sheet(s)
+    assert page["page"] == "appearance", page
+    styles = [r["id"] for r in page["rows"] if r["id"].startswith("backdrop-")]
+    assert styles[:3] == ["backdrop-dusk", "backdrop-ocean", "backdrop-forest"] and len(styles) == 8
+    assert sheet_row(s, "backdrop-dusk")["on"] and not sheet_row(s, "backdrop-forest")["on"]
+    # The pictures that are pictures, by what is in them and not their names.
+    found = {r["label"]: r["id"] for r in page["rows"] if r["id"].startswith("picture-")}
+    assert sorted(found) == ["blue.jpg", "red.png"], found
+
+    # A style: at once, behind the page, and kept.
+    click_row(s, "backdrop-forest")
+    assert settings()["backdrop"] == "forest" and sheet_row(s, "backdrop-forest")["on"]
+    assert not sheet_row(s, "backdrop-dusk")["on"]
+    forest = s.pixel("forest", 60, 600)  # (beside the page)
+    r, g, b = forest
+    assert g > r and g > b, forest
+    click_row(s, "backdrop-mist")
+    assert min(s.pixel("mist", 60, 600)) > 120
+
+    # A picture from the list: a JPEG far bigger than the screen...
+    click_row(s, found["blue.jpg"])
+    assert settings()["wallpaper"].endswith("/Pictures/blue.jpg")
+    assert near(s.pixel("blue", 60, 600), (40, 60, 200), by=12)
+    assert sheet_row(s, found["blue.jpg"])["on"] and not sheet_row(s, "backdrop-mist")["on"]
+    # ...a PNG...
+    click_row(s, found["red.png"])
+    assert near(s.pixel("red", 60, 600), (200, 40, 40), by=4)
+    # ...and one typed, with ~ for home.
+    click_row(s, "wallpaper")
+    for _ in range(80):
+        s.cmd("key", 1, "BackSpace")
+    s.type(1, "~/Pictures/blue.jpg\n")
+    wait_for(lambda: near(s.pixel("typed", 60, 600), (40, 60, 200), by=12), "the typed picture")
+    assert settings()["wallpaper"] == "~/Pictures/blue.jpg"
+    # A file that is no picture: the style shows, and the page says why.
+    click_row(s, "wallpaper")
+    for _ in range(80):
+        s.cmd("key", 1, "BackSpace")
+    s.type(1, "~/Pictures/notes.jpg\n")
+    wait_for(lambda: min(s.pixel("unreadable", 60, 600)) > 120, "the style to show instead")
+    assert any("could not read" in r["label"] for r in sheet(s)["rows"])
+    assert sheet_row(s, "backdrop-mist")["on"]
+    # Choosing a style puts the picture away.
+    click_row(s, "backdrop-dusk")
+    assert "wallpaper" not in settings() and settings()["backdrop"] == "dusk"
+    assert sheet_row(s, "wallpaper")["value"] == ""
+    s.cmd("key", 1, "Escape")
+    assert s.pixel("dusk-again", *spot) == dusk
+
+    # The clock: 12 hours, no date.
+    clock = lambda: next(i for i in s.cmd("panel")["items"] if i["kind"] == "clock")
+    wide = clock()["width"]
+    s.cmd("sheet", 1, "settings", "appearance")
+    assert sheet_row(s, "clock")["value"] == "0 to 23" and sheet_row(s, "clock_date")["on"]
+    click_row(s, "clock_date")
+    assert settings()["clock_date"] == "off" and not sheet_row(s, "clock_date")["on"]
+    wait_for(lambda: clock()["width"] < wide - 40, "the date to go from the bar")
+    short = clock()["width"]
+    click_row(s, "clock")
+    assert settings()["clock"] == "12" and sheet_row(s, "clock")["value"].startswith("1 to 12")
+    wait_for(lambda: clock()["width"] > short + 8, "am or pm in the bar")
+    s.screenshot("twelve")
+    click_row(s, "clock")
+    click_row(s, "clock_date")
+    assert "clock" not in settings() and "clock_date" not in settings()
+    wait_for(lambda: clock()["width"] == wide, "the clock as it was")
+
+    # Pointers: bigger at once.
+    assert sheet_row(s, "cursor_size")["value"] == "Ordinary"
+    s.cmd("key", 1, "Escape")
+    s.cmd("move", 1, 500, 500)
+    tag = 500 + 28 + 3, 500 + 52 + 7  # where its name tag is at twice the size
+    assert not near(s.pixel("small", *tag), (66, 153, 255))
+    s.cmd("sheet", 1, "settings", "appearance")
+    click_row(s, "cursor_size")
+    click_row(s, "cursor_size")
+    assert settings()["cursor_size"] == "48" and sheet_row(s, "cursor_size")["value"] == "Larger"
+    s.cmd("key", 1, "Escape")
+    s.cmd("move", 1, 500, 500)
+    assert near(s.pixel("big", *tag), (66, 153, 255))
+    s.alive()
+
+
 def test_settings_are_read_at_start(s):
     """What Settings kept last time is how qoo starts: under the environment,
     over the config file."""
     assert desktop_names(s) == ["Front", "", "Back"]
     assert s.cursors()[1]["name"] == "Zed" and s.cursors()[1]["color"] == "#102030"
     assert s.cmd("settings")["settings"]["terminal"] == "foot -T kept"
+    # Colours, who is kept off which desktop, the background, the clock.
+    assert desktops_of(s, "colors") == [None, "#34c28a", None]
+    assert desktops_of(s, "closed") == [[], [], [1, 7]]
+    assert s.q.cmd("desktop", 1, 3)["ok"] is False
+    r, g, b = s.pixel("ember", 300, 800)
+    assert r > g and r > b, (r, g, b)
+    clock = next(i for i in s.cmd("panel")["items"] if i["kind"] == "clock")
+    assert 50 < clock["width"] < 90, clock  # (no date; am or pm, from the config file)
     before = set(s.windows())
     s.cmd("key", 1, "alt+Return")
     new = wait_for(lambda: set(s.windows()) - before, "a terminal")
@@ -1720,9 +1829,12 @@ def test_settings_are_read_at_start(s):
     s.alive()
 
 
-test_settings_are_read_at_start.config = "terminal = foot -T config\ndesktops = 6\n"
+test_settings_are_read_at_start.config = (
+    "terminal = foot -T config\ndesktops = 6\nbackdrop = forest\nclock = 12\n")
 test_settings_are_read_at_start.settings = (
     "desktops.HEADLESS-1 = Front||Back\nqooer.1 = Zed|#102030\n"
+    "desktop_colors.HEADLESS-1 = |#34c28a|\ndesktop_closed.HEADLESS-1 = ||1,7\n"
+    "backdrop = ember\nclock_date = off\n"
     "terminal = foot -T kept\nfullscreen = window\n")
 
 
@@ -2187,9 +2299,190 @@ def desktops(s):
     return {d["output"]: (d["current"], d["windows"]) for d in s.cmd("desktops")["screens"]}
 
 
+def desktops_of(s, what, output="HEADLESS-1"):
+    """One of the per-desktop lists of a screen: qooers, closed, colors, names."""
+    return [screen[what] for screen in s.cmd("desktops")["screens"] if screen["output"] == output][0]
+
+
+def near(pixel, rgb, by=40):
+    return all(abs(a - b) <= by for a, b in zip(pixel[:3], rgb))
+
+
+def shot_pixel(reply, x, y):
+    """One pixel of a picture that `shot` gave back, by its place on the desktop."""
+    import base64
+    import io
+    from PIL import Image
+    assert reply["ok"], str(reply)[:200]
+    with Image.open(io.BytesIO(base64.b64decode(reply["png"]))) as image:
+        return image.convert("RGB").getpixel((int((x - reply["x"]) * reply["scale"]),
+                                              int((y - reply["y"]) * reply["scale"])))
+
+
+def files_equal(a, b, below=40):
+    """Are two screenshots the same picture, under the panel (whose clock ticks)?"""
+    from PIL import Image, ImageChops
+    with Image.open(a) as one, Image.open(b) as two:
+        box = (0, below, one.width, one.height)
+        return ImageChops.difference(one.convert("RGB").crop(box),
+                                     two.convert("RGB").crop(box)).getbbox() is None
+
+
+def shot_image(reply):
+    import base64
+    import io
+    from PIL import Image
+    assert reply["ok"], str(reply)[:200]
+    return Image.open(io.BytesIO(base64.b64decode(reply["png"]))).convert("RGB")
+
+
+def test_a_program_works_out_of_sight(s):
+    """A program with a cursor of its own works on a desktop nobody is
+    looking at, in a real app: menus open where its pointer is, its pointer
+    stays its own, a full-screen window takes it along and not the screen, a
+    screen that changes is followed, another screen's desktops are its to
+    use as well, and when the loan ends its windows are where they were."""
+    from PIL import ImageChops
+    out = "HEADLESS-1"
+    share = s.cmd("share", "new", "helper")["share"]
+    cid = share["cursor"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.raw("as " + share["token"])["ok"]
+    a = os.path.join(s.dir, "a.txt")
+    s.cmd("move", 1, 400, 300)
+    mine = s.terminal(1, a)["id"]
+    time.sleep(0.3)
+
+    def refused(reply, code):
+        return reply["ok"] is False and reply["code"] == code
+
+    def window(which):
+        return [w for w in agent.cmd("windows")["windows"] if w["id"] == which][0]
+
+    assert agent.cmd("desktop", cid, 2)["ok"]
+    assert desktops_of(s, "background") == [2] and desktops_of(s, "current") == 1
+    assert agent.cmd("move", cid, 700, 450)["ok"]
+    seen = s.screenshot("before")
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text="dbus-run-session -- mousepad")["ok"]
+    editor = wait_for(lambda: set(s.windows()) - before, "the editor").pop()
+    time.sleep(1.0)
+    assert s.windows()[editor]["desktop"] == 2 and not s.windows()[editor]["visible"]
+    assert window(editor)["visible"] and desktops_of(s, "current") == 1
+    assert agent.cmd("type", cid, text="typed out of sight")["ok"]
+    time.sleep(0.5)
+    # The app hides its pointer while it is typed into. This one stays: it
+    # is the only sign of where the program is.
+    me = agent.cmd("me")["cursor"]
+    assert me["shape"] not in ("app", None) and me["focus"] == editor, me
+    content = window(editor)["content"]
+    typed = shot_image(agent.cmd("shot", "window", editor))
+    # A menu of the app's opens under its pointer, in its picture.
+    assert agent.cmd("click", cid, content["x"] + 25, content["y"] + 55)["ok"]
+    time.sleep(0.6)
+    opened = shot_image(agent.cmd("shot", "cursor", cid))
+    assert agent.cmd("key", cid, "Escape")["ok"]
+    time.sleep(0.4)
+    closed = shot_image(agent.cmd("shot", "cursor", cid))
+    under = (content["x"] + 5, content["y"] + 75, content["x"] + 150, content["y"] + 260)
+    assert ImageChops.difference(opened.crop(under), closed.crop(under)).getbbox(), "no menu"
+    assert typed.size == (window(editor)["width"], window(editor)["height"])
+    # While I typed where I am, and saw none of it.
+    assert files_equal(seen, s.screenshot("after"))
+    s.type(1, "mine\n")
+    expect_file(a, "mine\n")
+    assert s.cursors()[1]["focus"] == mine
+
+    # Stopped, it is stopped there too; let go on, it goes on. A refusal
+    # says whether anything had been done: nothing, for one made at the
+    # outset; something, for a drag stopped half way.
+    box = window(editor)
+    agent.file.write(f"drag {cid} {box['x'] + 300} {box['y'] + 12} {box['x'] + 400} {box['y'] + 62}\n".encode())
+    agent.file.flush()
+    time.sleep(0.05)
+    s.cmd("share-pause", share["id"], "on")
+    reply = json.loads(agent.file.readline())
+    assert refused(reply, "paused") and reply["dispatched"] is True, reply
+    reply = agent.cmd("type", cid, text="no")
+    assert refused(reply, "paused") and reply["dispatched"] is False, reply
+    s.cmd("share-pause", share["id"], "off")
+    assert agent.cmd("type", cid, text=" and on")["ok"]
+
+    # Full screen: the window gets a desktop to itself and its cursor goes
+    # with it. Mine stays where it is.
+    assert agent.cmd("fullscreen", editor, "on")["ok"]
+    wait_for(lambda: (window(editor)["width"], window(editor)["height"]) == (1600, 900), "full screen")
+    screen = [d for d in s.cmd("desktops")["screens"] if d["output"] == out][0]
+    assert screen["current"] == 1 and screen["made_for"] == [0, 0, editor, 0, 0], screen
+    assert screen["background"] == [3] and s.cursors()[cid]["desktop"] == 3, screen
+    assert agent.cmd("panel")["items"] == []  # (covered, as it would be on the screen)
+    full = agent.cmd("shot", "cursor", cid)
+    assert full["width"] == 1600 and shot_pixel(full, 800, 5) != s.pixel("panel", 800, 5)
+    assert agent.cmd("type", cid, text=" in full")["ok"]
+    assert agent.cmd("fullscreen", editor, "off")["ok"]
+    wait_for(lambda: window(editor)["width"] < 1600, "a window again")
+    screen = [d for d in s.cmd("desktops")["screens"] if d["output"] == out][0]
+    assert screen["current"] == 1 and screen["made_for"] == [0, 0, 0, 0], screen
+    assert screen["background"] == [2] and s.cursors()[cid]["desktop"] == 2, screen
+    assert s.cursors()[cid]["focus"] == editor and agent.cmd("panel")["items"]
+
+    # The screen changes: the desktop out of sight is still as big as it.
+    s.cmd("output", out, "mode", "1280x720")
+    small = agent.cmd("shot", "cursor", cid)
+    assert (small["width"], small["height"]) == (1280, 720), small
+    s.cmd("output", out, "scale", 2)
+    dense = agent.cmd("shot", "cursor", cid)
+    assert (dense["width"], dense["height"], dense["scale"]) == (1280, 720, 2), dense
+    s.cmd("output", out, "mode", "1600x900", "scale", 1)
+    assert agent.cmd("shot", "cursor", cid)["width"] == 1600
+
+    # Another screen: its desktops are its to go about in the same way, and
+    # mine there are not turned.
+    other = s.cmd("output-add", "1280x720")["name"]  # to the right, from x=1600
+    assert other == "HEADLESS-2"  # (what is kept out of sight does not use up names)
+    assert agent.cmd("desktop", cid, 1)["ok"] and s.cursors()[cid]["here"]
+    assert agent.cmd("move", cid, 1600 + 300, 300)["ok"]
+    assert s.cursors()[cid]["output"] == other
+    assert agent.cmd("desktop", cid, 3)["ok"]
+    assert desktops_of(s, "background", other) == [3] and desktops_of(s, "current", other) == 1
+    b = os.path.join(s.dir, "b.txt")
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text=f"foot -e sh -c 'cat > {b}'")["ok"]
+    term = wait_for(lambda: set(s.windows()) - before, "its terminal").pop()
+    time.sleep(0.4)
+    assert (s.windows()[term]["output"], s.windows()[term]["desktop"]) == (other, 3)
+    assert agent.cmd("type", cid, text="over here\n")["ok"]
+    expect_file(b, "over here\n")
+    there = agent.cmd("shot", "cursor", cid)
+    assert (there["output"], there["x"], there["width"]) == (other, 1600, 1280), there
+    assert agent.cmd("move", cid, 100, 100)["ok"]  # (out of sight it stays on its screen)
+    assert s.cursors()[cid]["output"] == other and s.cursors()[cid]["x"] == 1600
+    # That screen goes: so does the loan's place on it; the window moves to
+    # the screen that is left, and the program is there, on what it shows.
+    s.cmd("output-remove", other)
+    assert desktops_of(s, "background") == [] and s.cursors()[cid]["here"]
+    assert s.windows()[term]["output"] == out
+
+    # The loan ends while it is out of sight: what it opened is still there.
+    assert agent.cmd("focus", cid, editor)["ok"]
+    assert desktops_of(s, "background") == [2]
+    s.cmd("unshare", share["id"])
+    assert desktops_of(s, "background") == [] and cid not in s.cursors()
+    assert s.windows()[editor]["desktop"] == 2 and not s.windows()[editor]["visible"]
+    s.cmd("key", 1, "ctrl+alt+2")
+    assert s.windows()[editor]["visible"]
+    s.cmd("focus", 1, editor)
+    s.type(1, ", then by me")
+    time.sleep(0.3)
+    s.screenshot("mine-now")
+    s.alive()
+
+
 def test_desktops(s):
     """A screen has several desktops. Putting one away takes its windows out
-    of reach; every cursor gets its own window back when it returns."""
+    of reach; every cursor gets its own window back when it returns. A cursor
+    is on one desktop: when another turns the screen away it stays behind,
+    out of sight, until it uses its mouse or keyboard."""
     a, b, c = (os.path.join(s.dir, f"{n}.txt") for n in "abc")
     two = s.new_cursor("guest")
     assert s.cmd("desktops")["count"] == 4 and desktops(s) == {"HEADLESS-1": (1, [[], [], [], []])}
@@ -2213,9 +2506,19 @@ def test_desktops(s):
     windows, cursors = s.windows(), s.cursors()
     assert not windows[win_a]["visible"] and not windows[win_b]["visible"], windows
     assert cursors[1]["focus"] is None and cursors[two]["focus"] is None, cursors
-    assert cursors[1]["desktop"] == 2 and cursors[two]["desktop"] == 2, cursors
+    # The other cursor did not ask to go: it is still on desktop 1, and is
+    # not drawn on this one.
+    assert (cursors[1]["desktop"], cursors[1]["here"]) == (2, True), cursors
+    assert (cursors[two]["desktop"], cursors[two]["here"]) == (1, False), cursors
+    assert desktops_of(s, "qooers") == [[two], [1], [], []]
     assert s.pixel("second", *spot) != shown
+    tag = 1100 + 14 + 3, 550 + 26 + 7  # on its name tag, were it drawn
+    assert not near(s.pixel("gone", *tag), (255, 148, 41))
+    # It moves its mouse: it comes over to what the screen is showing.
     s.cmd("move", two, 1100, 560)
+    cursors = s.cursors()
+    assert (cursors[two]["desktop"], cursors[two]["here"]) == (2, True), cursors
+    assert near(s.pixel("came", 1100 + 14 + 3, 560 + 26 + 7), (255, 148, 41))
     s.cmd("button", two, "left")  # where window B was
     s.type(two, "lost\n")
     assert [i for i in s.cmd("panel")["items"] if i["kind"] == "window"] == []
@@ -2226,16 +2529,20 @@ def test_desktops(s):
     s.type(1, "three\n")
     expect_file(c, "three\n")
 
-    # The other cursor clicks "1" in the panel. Everyone is back in the
-    # window they were in, cursor 1 included, though it did nothing.
+    # The other cursor clicks "1" in the panel, and is back in the window
+    # it was in. Cursor 1 did nothing, so it is still on desktop 2 with its
+    # window there...
     x, y = panel_item(s, "desktop", 1)
     s.cmd("move", two, x, y)
     s.cmd("button", two, "left")
     assert desktops(s)["HEADLESS-1"] == (1, [[win_a, win_b], [win_c], [], []])
     cursors = s.cursors()
-    assert cursors[1]["focus"] == win_a and cursors[two]["focus"] == win_b, cursors
+    assert cursors[two]["focus"] == win_b and cursors[two]["here"], cursors
+    assert (cursors[1]["desktop"], cursors[1]["here"], cursors[1]["focus"]) == (2, False, None), cursors
     assert not s.windows()[win_c]["visible"]
+    # ...until it types: then it is here, in the window it had here.
     s.type(1, "back\n")
+    assert s.cursors()[1]["focus"] == win_a and s.cursors()[1]["here"]
     s.type(two, "again\n")
     expect_file(a, "one\nback\n")
     expect_file(b, "two\nagain\n")  # ("lost" went nowhere)
@@ -2269,6 +2576,363 @@ def test_desktops(s):
     assert s.cursors()[1]["focus"] == win_a  # the one free window there
     s.screenshot("fourth")
     s.alive()
+
+
+def test_qooers_stay_on_their_desktop(s):
+    """A cursor lent to a program is on one desktop, and it is the program
+    that says which. When the person turns the screen to another, the one
+    the program is on is kept going out of sight: its cursor is not drawn on
+    the screen, and it goes on working there, with pictures of what it is
+    doing. It can be kept to particular desktops, desktops have colours, and
+    pointing at a qooer in the panel shows where it is."""
+    sock = s.env["QOO_SOCKET"]
+    a, b = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    share = s.cmd("share", "new", "work/task @ somewhere.example")["share"]
+    cid = share["cursor"]
+    assert s.cursors()[cid]["name"] == "work/task"  # (short, for the screen)
+    agent = qooctl.Qoo(sock)
+    assert agent.raw("as " + share["token"])["ok"]
+
+    def refused(reply, code):
+        return reply["ok"] is False and reply["code"] == code
+
+    assert agent.cmd("move", cid, 500, 400)["ok"]
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text=f"foot -e sh -c 'cat > {a}'")["ok"]
+    win_a = wait_for(lambda: set(s.windows()) - before, "the agent's window").pop()
+    time.sleep(0.4)
+    assert agent.cmd("type", cid, text="one\n")["ok"]
+    expect_file(a, "one\n")
+    tag = 500 + 14 + 3, 400 + 26 + 7  # on its name tag
+    orange = (255, 148, 41)
+    assert near(s.pixel("there", *tag), orange)
+
+    # I go to desktop 2. The agent is still on 1, which is kept going out of
+    # sight: it is gone from my screen, and carries on working there.
+    s.cmd("move", 1, 1000, 500)
+    s.cmd("key", 1, "ctrl+alt+2")
+    me = agent.cmd("me")["cursor"]
+    assert (me["desktop"], me["here"], me["live"], me["focus"]) == (1, False, True, win_a), me
+    assert desktops_of(s, "qooers") == [[cid], [1], [], []]
+    assert desktops_of(s, "background") == [1]
+    assert not near(s.pixel("away", *tag), orange)
+    assert agent.cmd("type", cid, text="two\n")["ok"]
+    expect_file(a, "one\ntwo\n")
+    # It sees its own desktop: its pointer and name, its window, its panel.
+    shot = agent.cmd("shot", "cursor", cid)
+    assert shot["width"] == 1600 and ".d1-" in shot["frame"], shot["frame"]
+    assert re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", shot["frame"]), shot["frame"]
+    assert near(shot_pixel(shot, *tag), orange)
+    box = agent.cmd("windows")["windows"][0]
+    assert box["id"] == win_a and box["visible"] and not s.windows()[win_a]["visible"]
+    inside = box["x"] + box["width"] - 80, box["y"] + box["height"] - 40
+    assert shot_pixel(shot, *inside) != s.pixel("mine", *inside)  # (wallpaper, for me)
+    assert shot_pixel(agent.cmd("shot", "window", win_a), *inside) == shot_pixel(shot, *inside)
+    items = agent.cmd("panel")["items"]
+    assert [i["id"] for i in items if i["kind"] == "window"] == [win_a], items
+    # Meanwhile I work on mine, and neither of us is in the other's way.
+    win_b = s.terminal(1, b)["id"]
+    time.sleep(0.3)
+    s.type(1, "mine\n")
+    assert agent.cmd("type", cid, text="three\n")["ok"]
+    expect_file(b, "mine\n")
+    expect_file(a, "one\ntwo\nthree\n")
+    assert s.cursors()[1]["focus"] == win_b and s.cursors()[cid]["focus"] == win_a
+    # What it opens is on its desktop, and its pointer finds things there.
+    c = os.path.join(s.dir, "c.txt")
+    before = set(s.windows())
+    assert agent.cmd("move", cid, 900, 600)["ok"]
+    assert agent.cmd("spawn", cid, text=f"foot -e sh -c 'cat > {c}'")["ok"]
+    win_c = wait_for(lambda: set(s.windows()) - before, "its second window").pop()
+    time.sleep(0.4)
+    assert desktops_of(s, "windows") == [[win_a, win_c], [win_b], [], []]
+    assert s.cursors()[cid]["focus"] == win_c and s.cursors()[1]["focus"] == win_b
+    assert agent.cmd("type", cid, text="new\n")["ok"]
+    expect_file(c, "new\n")
+    frame = agent.cmd("shot", "cursor", cid)["frame"]
+    assert agent.cmd("guard", f"frame={frame}", "click", cid, box["x"] + 30, box["y"] + 60)["ok"]
+    assert s.cursors()[cid]["focus"] == win_a
+    # What I do on my screen does not make its picture out of date...
+    frame = agent.cmd("shot", "cursor", cid)["frame"]
+    right_click(s, 1, 1300, 800)
+    s.cmd("key", 1, "Escape")
+    assert agent.cmd("guard", f"frame={frame}", "click", cid, box["x"] + 30, box["y"] + 60)["ok"]
+    # ...what changes on its desktop does: a window it drags by the title.
+    assert agent.cmd("drag", cid, box["x"] + 200, box["y"] + 12, box["x"] + 260, box["y"] + 52)["ok"]
+    moved = [w for w in agent.cmd("windows")["windows"] if w["id"] == win_a][0]
+    assert (moved["x"], moved["y"]) == (box["x"] + 60, box["y"] + 40), (box, moved)
+    stale = agent.cmd("guard", f"frame={frame}", "click", cid, 600, 400)
+    assert refused(stale, "stale_ref") and stale["dispatched"] is False, stale
+    # Its launcher opens there, not on my screen.
+    mine = s.screenshot("before-launcher")
+    assert agent.cmd("launcher", cid, "open")["ok"]
+    menu = agent.cmd("launcher", cid)["launcher"]
+    assert files_equal(mine, s.screenshot("after-launcher"))
+    edge = menu["x"] + 4, menu["y"] + menu["height"] // 2
+    with_it = shot_pixel(agent.cmd("shot", "cursor", cid), *edge)
+    assert agent.cmd("launcher", cid, "close")["ok"]
+    assert shot_pixel(agent.cmd("shot", "cursor", cid), *edge) != with_it
+    # Someone at the desk moving it does not bring it over either.
+    s.cmd("move", cid, 700, 500)
+    assert s.cursors()[cid]["here"] is False and not near(s.pixel("still", 717, 533), orange)
+    # In the panel it is faint, with where it is; pointing at it there says more.
+    x, y = panel_item(s, "cursor", cid)
+    s.cmd("move", 1, x, y)
+    tip = lambda: [t for t in s.cmd("tips")["cursors"] if t["id"] == 1][0]
+    wait_for(lambda: tip()["showing"], "the note about it")
+    assert tip()["on"] == {"kind": "cursor", "id": cid}
+    assert "Lent to work/task @ somewhere.example" in tip()["text"], tip()
+    assert "On desktop 1, out of sight: it carries on there" in tip()["text"], tip()
+    s.screenshot("pointing")
+    s.cmd("move", 1, 1000, 500)
+    assert tip()["on"] is None and not tip()["showing"]
+
+    # It goes to another desktop by itself. My screen is not turned.
+    assert agent.cmd("desktop", cid, 3)["ok"]
+    assert s.cmd("desktops")["screens"][0]["current"] == 2
+    me = agent.cmd("me")["cursor"]
+    assert (me["desktop"], me["live"], me["focus"]) == (3, True, None), me
+    assert desktops_of(s, "background") == [3] and desktops_of(s, "qooers") == [[], [1], [cid], []]
+    assert [w["id"] for w in agent.cmd("windows")["windows"] if w["visible"]] == []
+    # Back again, it is in the window it had there; and with "take" the
+    # window it is in goes along.
+    assert agent.cmd("desktop", cid, "prev")["ok"] is not False
+    assert agent.cmd("desktop", cid, 1)["ok"]
+    assert s.cursors()[cid]["focus"] == win_a
+    assert agent.cmd("desktop", cid, 3, "take")["ok"]
+    assert desktops_of(s, "windows") == [[win_c], [win_b], [win_a], []]
+    assert s.cursors()[cid]["focus"] == win_a and s.cursors()[cid]["desktop"] == 3
+    assert agent.cmd("type", cid, text="four\n")["ok"]
+    expect_file(a, "one\ntwo\nthree\nfour\n")
+    # Asking for a window that is elsewhere takes it (alone) to where that is.
+    assert agent.cmd("focus", cid, win_c)["ok"]
+    assert s.cursors()[cid]["desktop"] == 1 and s.cmd("desktops")["screens"][0]["current"] == 2
+    assert agent.cmd("type", cid, text="again\n")["ok"]
+    expect_file(c, "new\nagain\n")
+    # When it comes to the desktop I am on, it is there on my screen...
+    assert agent.cmd("desktop", cid, 2)["ok"]
+    assert agent.cmd("move", cid, 500, 400)["ok"]
+    me = agent.cmd("me")["cursor"]
+    assert (me["desktop"], me["here"], me["live"]) == (2, True, True), me
+    assert desktops_of(s, "background") == [] and near(s.pixel("joined", *tag), orange)
+    assert ".d" not in agent.cmd("shot", "cursor", cid)["frame"]
+    # ...and when I turn to the one it is on, I find it and its work there.
+    assert agent.cmd("desktop", cid, 1)["ok"] and agent.cmd("focus", cid, win_c)["ok"]
+    assert desktops_of(s, "background") == [1]
+    s.cmd("key", 1, "ctrl+alt+1")
+    cursors = s.cursors()
+    assert cursors[cid]["here"] and cursors[cid]["focus"] == win_c, cursors
+    assert desktops_of(s, "background") == [] and desktops_of(s, "qooers") == [[1, cid], [], [], []]
+    assert near(s.pixel("found", *tag), orange) and s.windows()[win_c]["visible"]
+
+    # A drag that I turn the screen away under goes on to its end.
+    spot = [w for w in s.cmd("windows")["windows"] if w["id"] == win_c][0]
+    agent.file.write(f"drag {cid} {spot['x'] + 200} {spot['y'] + 12} {spot['x'] + 300} {spot['y'] + 62}\n".encode())
+    agent.file.flush()
+    time.sleep(0.05)
+    s.cmd("key", 1, "ctrl+alt+2")
+    reply = json.loads(agent.file.readline())
+    assert reply["ok"], reply
+    after = [w for w in agent.cmd("windows")["windows"] if w["id"] == win_c][0]
+    assert (after["x"], after["y"]) == (spot["x"] + 100, spot["y"] + 50), (spot, after)
+    assert s.cursors()[cid]["here"] is False and s.cursors()[cid]["live"]
+    s.cmd("key", 1, "ctrl+alt+1")
+    s.cmd("move", 1, 1000, 500)
+    # Pointing at it now puts a ring round its pointer.
+    x, y = panel_item(s, "cursor", cid)
+    s.cmd("move", 1, x, y)
+    ring = lambda: [t for t in s.cmd("tips")["cursors"] if t["id"] == cid][0]["ring"]
+    assert ring()
+    s.screenshot("ringed")
+    s.cmd("move", 1, 1000, 500)
+    assert not ring()
+
+    # Kept to desktop 1: right-click its name in the panel and say so.
+    right_click(s, 1, x, y)
+    rows = {r["id"]: r for r in sheet(s)["rows"]}
+    assert [rows[f"desk-{n}"]["on"] for n in (1, 2, 3, 4)] == [True] * 4, rows
+    assert not rows["all"]["enabled"]
+    click_row(s, "desk-3")
+    assert desktops_of(s, "closed") == [[], [], [cid], []]
+    click_row(s, "only")
+    assert desktops_of(s, "closed") == [[], [cid], [cid], [cid]]
+    assert [sheet_row(s, f"desk-{n}")["on"] for n in (1, 2, 3, 4)] == [True, False, False, False]
+    s.cmd("key", 1, "Escape")
+    assert s.q.cmd("desktop-open", "HEADLESS-1", 1, cid, "off")["ok"] is False  # (its last one)
+    # Other desktops are not there for it: their windows, going to them,
+    # sending things to them.
+    assert [w["id"] for w in agent.cmd("windows")["windows"]] == [win_c]
+    assert sorted(w["id"] for w in s.cmd("windows")["windows"]) == sorted([win_a, win_b, win_c])
+    assert agent.cmd("desktops")["screens"][0]["windows"] == [[win_c], [], [], []]
+    assert agent.cmd("desktop", cid, 2)["ok"] is False
+    assert refused(agent.cmd("focus", cid, win_b), "denied")
+    assert refused(agent.cmd("send", win_c, "desktop", 2), "denied")
+    assert refused(agent.cmd("pin", win_c, "desktops", "on"), "denied")
+    # A new desktop is not open to it either, and removing one keeps the rest.
+    assert s.cmd("desktop-add", "HEADLESS-1")["desktop"] == 5
+    assert desktops_of(s, "closed") == [[], [cid], [cid], [cid], [cid]]
+    s.cmd("desktop-remove", "HEADLESS-1", 4)
+    assert desktops_of(s, "closed") == [[], [cid], [cid], [cid]]
+    # When I leave it carries on, on the one desktop it has.
+    s.cmd("key", 1, "ctrl+alt+2")
+    assert agent.cmd("type", cid, text="kept\n")["ok"]
+    expect_file(c, "new\nagain\nkept\n")
+    assert agent.cmd("desktop", cid, 2)["ok"] is False
+    assert s.cmd("desktops")["screens"][0]["current"] == 2 and s.cursors()[cid]["desktop"] == 1
+    # Kept off the desktop it is on, it moves to one it may use: the one
+    # showing, if that is one. Its window stays behind, and is its again
+    # when it may go back.
+    click = lambda row: (right_click(s, 1, *panel_item(s, "cursor", cid)), click_row(s, row))
+    click("all")
+    s.cmd("key", 1, "Escape")
+    assert desktops_of(s, "closed") == [[], [], [], []]
+    s.cmd("desktop-open", "HEADLESS-1", 1, cid, "off")
+    cursors = s.cursors()
+    assert (cursors[cid]["desktop"], cursors[cid]["here"], cursors[cid]["focus"]) == (2, True, None), cursors
+    assert desktops_of(s, "background") == []
+    assert agent.cmd("desktop", cid, 1)["ok"] is False
+    s.cmd("desktop-open", "HEADLESS-1", 1, cid, "on")
+    assert agent.cmd("desktop", cid, 1)["ok"]
+    assert s.cursors()[cid]["focus"] == win_c and desktops_of(s, "background") == [1]
+    # A desktop is kept going only while a program is on it. One that is
+    # taken away from under it leaves it on the next; a share that ends
+    # leaves its windows where they were.
+    s.cmd("desktop-remove", "HEADLESS-1", 1)
+    cursors = s.cursors()
+    assert [sorted(d) for d in desktops_of(s, "windows")] == [sorted([win_b, win_c]), [win_a], []]
+    assert cursors[cid]["here"] and desktops_of(s, "background") == []
+    s.cmd("desktop-add", "HEADLESS-1")
+    assert agent.cmd("desktop", cid, 2)["ok"] and desktops_of(s, "background") == [2]
+    s.cmd("desktop-add", "HEADLESS-1", 1)  # (one put in before it: it is on 3 now)
+    assert desktops_of(s, "background") == [3] and s.cursors()[cid]["desktop"] == 3
+    assert agent.cmd("type", cid, text="five\n")["ok"]
+    expect_file(a, "one\ntwo\nthree\nfour\nfive\n")
+    s.cmd("desktop-remove", "HEADLESS-1", 1)
+    assert desktops_of(s, "background") == [2]
+    s.cmd("key", 1, "ctrl+alt+1")
+
+    # A desktop's colour: from its menu, kept, and drawn on its place in the bar.
+    x, y = panel_item(s, "desktop", 2)
+    plain = s.pixel("plain", x - 9, y + 9)
+    right_click(s, 1, x, y)
+    assert sheet_row(s, "colour")["value"] == "none"
+    click_row(s, "colour")
+    assert desktops_of(s, "colors") == [None, "#4c8dff", None, None]
+    click_row(s, "colour")
+    assert desktops_of(s, "colors") == [None, "#34c28a", None, None]
+    # ...and who can use it, there too.
+    click_row(s, f"open-{cid}")
+    assert desktops_of(s, "closed") == [[], [cid], [], []]
+    assert not sheet_row(s, f"open-{cid}")["on"] and sheet_row(s, "open-1")["on"]
+    s.cmd("key", 1, "Escape")
+    tinted = s.pixel("tinted", x - 9, y + 9)
+    assert tinted != plain and tinted[1] > tinted[0] and tinted[1] > tinted[2], (plain, tinted)
+    saved = s.cmd("settings")["settings"]
+    assert saved["desktop_colors.HEADLESS-1"] == "|#34c28a||"
+    assert "desktop_closed.HEADLESS-1" not in saved  # (one made to be lent: not kept)
+    assert s.cmd("desktop-color", "HEADLESS-1", 2, "none")["ok"]
+    assert desktops_of(s, "colors") == [None] * 4
+
+    # Lent "to the desktop that is showing": the share is kept to it from
+    # the start, and the question says so.
+    s.cmd("unshare", share["id"])
+    assert desktops_of(s, "closed") == [[], [], [], []]
+    s.cmd("set", "agent.desktop", text="on")
+    s.cmd("share", "ask", "Bridge")
+    question = lambda: [n for n in s.notifications() if n["summary"] == "Lend a cursor to an agent?"]
+    note = wait_for(question, "the question")[0]
+    assert "Only the desktop showing now" in note["body"], note
+    s.cmd("click", 1, note["x"] + 30, note["y"] + 20)
+    lent = s.cmd("share", "asked")["request"]["share"]["cursor"]
+    assert desktops_of(s, "closed") == [[], [lent], [lent], [lent]]
+
+    # A person's qooer can be kept to desktops as well, and that is remembered.
+    two = s.new_cursor("guest")
+    s.cmd("desktop-open", "HEADLESS-1", 2, two, "off")
+    assert s.cmd("settings")["settings"]["desktop_closed.HEADLESS-1"] == f"|{two}||"
+    s.cmd("move", two, 300, 300)
+    s.cmd("key", two, "ctrl+alt+2")  # its keys do not take the screen there
+    assert s.cmd("desktops")["screens"][0]["current"] == 1
+    assert s.q.cmd("desktop", two, 2)["ok"] is False
+    # Settings → Qooers: a click keeps it to the desktop it is on, another
+    # gives it them all back.
+    s.cmd("sheet", 1, "settings", "qooers")
+    assert sheet_row(s, f"desktops-{two}")["value"] == "Only desktop 1, desktop 3, desktop 4"
+    click_row(s, f"desktops-{two}")
+    assert sheet_row(s, f"desktops-{two}")["value"] == "All of them"
+    assert "desktop_closed.HEADLESS-1" not in s.cmd("settings")["settings"]
+    click_row(s, f"desktops-{two}")
+    assert sheet_row(s, f"desktops-{two}")["value"] == "Only desktop 1"
+    assert s.cmd("settings")["settings"]["desktop_closed.HEADLESS-1"] == f"|{two}|{two}|{two}"
+    s.cmd("key", 1, "Escape")
+    # I go to desktop 2: it stays, and moving its mouse does not bring it.
+    s.cmd("key", 1, "ctrl+alt+2")
+    s.cmd("move", two, 320, 320)
+    cursors = s.cursors()
+    assert (cursors[two]["desktop"], cursors[two]["here"]) == (1, False), cursors
+    assert not near(s.pixel("kept", 320 + 14 + 3, 320 + 26 + 7), (52, 199, 89))
+    s.cmd("key", 1, "ctrl+alt+1")
+    assert s.cursors()[two]["here"]
+    # When a qooer goes, so does what was said about it, and the ring it
+    # had put round another by pointing at it.
+    s.cmd("move", two, *panel_item(s, "cursor", lent))
+    tips = lambda: {t["id"]: t for t in s.cmd("tips")["cursors"]}
+    wait_for(lambda: tips()[two]["showing"], "its note")
+    assert tips()[lent]["ring"]
+    s.cmd("cursor-remove", two)
+    assert not tips()[lent]["ring"]
+    assert desktops_of(s, "closed") == [[], [lent], [lent], [lent]]
+    s.alive()
+
+
+def test_a_running_app_opens_a_window_for_whoever_asked(s):
+    """Many apps are one program however often they are started: start one a
+    second time and the one already running opens the window. That window is
+    the doing of whoever started it the second time, not of whoever is using
+    the app: it opens where they are, and is theirs to type in."""
+    s.cmd("move", 1, 400, 300)
+    mine = s.spawn_window(1, "mousepad")["id"]
+    time.sleep(1.0)
+    share = s.cmd("share", "new", "helper")["share"]
+    cid = share["cursor"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.raw("as " + share["token"])["ok"]
+    assert agent.cmd("desktop", cid, 2)["ok"] and agent.cmd("move", cid, 900, 500)["ok"]
+
+    # A program on a desktop out of sight starts the editor I have open.
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text="mousepad --opening-mode=window")["ok"]
+    its = wait_for(lambda: set(s.windows()) - before, "its window").pop()
+    time.sleep(0.5)
+    windows = s.windows()
+    assert windows[its]["pid"] == windows[mine]["pid"]  # (the same program)
+    assert (windows[its]["desktop"], windows[its]["focused_by"]) == (2, [cid]), windows[its]
+    assert s.cursors()[1]["focus"] == mine and desktops_of(s, "current") == 1
+    assert not windows[its]["visible"]  # (nothing came up in front of me)
+    assert [w["id"] for w in agent.cmd("windows")["windows"] if w["visible"]] == [its]
+
+    # A window I open in it myself is still mine, there and then...
+    before = set(s.windows())
+    s.cmd("key", 1, "ctrl+shift+n")
+    new = wait_for(lambda: set(s.windows()) - before, "my new window").pop()
+    time.sleep(0.3)
+    assert (s.windows()[new]["desktop"], s.windows()[new]["focused_by"]) == (1, [1])
+    # ...and someone else at the desk who starts it gets one of their own.
+    two = s.new_cursor("guest")
+    s.cmd("move", two, 1200, 600)
+    before = set(s.windows())
+    s.cmd("spawn", two, text="mousepad --opening-mode=window")
+    theirs = wait_for(lambda: set(s.windows()) - before, "the guest's window").pop()
+    time.sleep(0.3)
+    assert s.windows()[theirs]["focused_by"] == [two] and s.cursors()[1]["focus"] == new
+    # Kept off a desktop, the program is told so in a way it can act on.
+    s.cmd("desktop-open", "HEADLESS-1", 3, cid, "off")
+    reply = agent.cmd("desktop", cid, 3)
+    assert (reply["ok"], reply["code"], reply["dispatched"]) == (False, "denied", False), reply
+    s.alive()
+
+
+test_a_running_app_opens_a_window_for_whoever_asked.dbus = True
 
 
 def test_screens_have_their_own_desktops(s):
@@ -3003,6 +3667,7 @@ TESTS = [
     test_desktop_menu,
     test_snap_and_pin,
     test_settings_page,
+    test_appearance,
     test_settings_are_read_at_start,
     test_remote_viewers_use_the_shell,
     test_layer_shell_clients,
@@ -3012,6 +3677,9 @@ TESTS = [
     test_config_file,
     test_two_screens,
     test_desktops,
+    test_qooers_stay_on_their_desktop,
+    test_a_program_works_out_of_sight,
+    test_a_running_app_opens_a_window_for_whoever_asked,
     test_screens_have_their_own_desktops,
     test_virtual_screens,
     test_pointer_images,

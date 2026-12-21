@@ -49,24 +49,27 @@ static cairo_status_t png_write(void *closure, const unsigned char *data,
 /* The picture `output` is showing, or the part of it inside `crop` (layout
  * coordinates), as a PNG: into the file at `path`, or with no path as
  * base64 text on `out`. *taken is the part pictured, in layout coordinates. */
-bool qoo_shot(struct qoo_output *output, const struct wlr_box *crop,
-		const char *path, FILE *out, struct wlr_box *taken, int *width,
-		int *height) {
+bool qoo_shot(struct qoo_output *output, struct qoo_shadow *view,
+		const struct wlr_box *crop, const char *path, FILE *out,
+		struct wlr_box *taken, int *width, int *height) {
 	struct qoo_server *server = output->server;
 	if (wlr_box_empty(&output->box)) {
 		return false;
 	}
-	/* Bring the picture up to date with anything that has just changed. */
-	struct wlr_scene_output *scene_output =
+	/* Bring the picture up to date with anything that has just changed.
+	 * (With a view: the picture of that desktop, which is drawn out of
+	 * sight, in the place of the screen's.) */
+	struct wlr_scene_output *scene_output = view ? view->scene_output :
 		wlr_scene_get_scene_output(server->scene, output->wlr_output);
 	if (scene_output) {
 		wlr_scene_output_commit(scene_output, NULL);
 	}
-	if (!output->shown) {
+	struct wlr_buffer *shown = view ? view->shown : output->shown;
+	if (!shown) {
 		return false;
 	}
 	struct wlr_texture *texture =
-		wlr_texture_from_buffer(server->renderer, output->shown);
+		wlr_texture_from_buffer(server->renderer, shown);
 	if (!texture) {
 		return false;
 	}

@@ -145,7 +145,7 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	}
 	cursor->launcher = NULL;
 	cursor->focus_gen++;
-	qoo_arrange_changed(cursor->server, NULL);
+	qoo_arrange_changed_by(cursor);
 	wl_event_source_remove(launcher->repeat_timer);
 	wlr_scene_node_destroy(&launcher->node->node);
 	if (launcher->apps) {
@@ -185,7 +185,10 @@ static void launcher_activate(struct qoo_launcher *launcher) {
 			snprintf(cmd, sizeof(cmd), "%s -e %s", server->terminal_cmd, app->exec);
 			qoo_spawn(server, cursor, cmd);
 		} else {
-			qoo_spawn(server, cursor, app->exec);
+			char names[160];
+			snprintf(names, sizeof(names), "%s %s", app->id ? app->id : "",
+				app->wm_class ? app->wm_class : "");
+			qoo_spawn_app(server, cursor, app->exec, names);
 		}
 	}
 	qoo_launcher_close(cursor);
@@ -299,7 +302,7 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 	struct qoo_launcher *launcher = calloc(1, sizeof(*launcher));
 	launcher->cursor = cursor;
 	cursor->focus_gen++; // its keys go here now
-	qoo_arrange_changed(server, NULL);
+	qoo_arrange_changed_by(cursor);
 	launcher->repeat_timer =
 		wl_event_loop_add_timer(server->loop, launcher_handle_repeat, launcher);
 	launcher->node = wlr_scene_buffer_create(server->layer_popups, NULL);
@@ -311,6 +314,19 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 	}
 	qoo_panel_update(server);
 	return launcher;
+}
+
+/* Its picture is where its cursor's desktop is drawn. */
+static void launcher_place_node(struct qoo_launcher *launcher) {
+	struct qoo_shadow *view = qoo_cursor_view(launcher->cursor);
+	wlr_scene_node_set_position(&launcher->node->node,
+		launcher->x + (view ? view->dx : 0), launcher->y + (view ? view->dy : 0));
+}
+
+void qoo_launcher_replace(struct qoo_cursor *cursor) {
+	if (cursor->launcher) {
+		launcher_place_node(cursor->launcher);
+	}
 }
 
 /* Put it with its corner at (x, y), kept fully on the screen that is there. */
@@ -330,8 +346,8 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	launcher->y = y;
 	launcher->width = width;
 	launcher->height = height;
-	wlr_scene_node_set_position(&launcher->node->node, x, y);
-	qoo_arrange_changed(cursor->server, NULL);
+	launcher_place_node(launcher);
+	qoo_arrange_changed_by(cursor);
 }
 
 void qoo_launcher_open(struct qoo_cursor *cursor) {
@@ -361,7 +377,7 @@ void qoo_launcher_open(struct qoo_cursor *cursor) {
 	}
 	launcher->x = x;
 	launcher->y = y;
-	wlr_scene_node_set_position(&launcher->node->node, x, y);
+	launcher_place_node(launcher);
 	launcher_render(launcher);
 }
 
@@ -374,12 +390,12 @@ void qoo_launcher_toggle(struct qoo_cursor *cursor) {
 }
 
 /* The cursor whose launcher is under a point, if any. */
-struct qoo_cursor *qoo_launcher_at(struct qoo_server *server, double lx,
-		double ly) {
+struct qoo_cursor *qoo_launcher_at(struct qoo_server *server,
+		struct qoo_shadow *view, double lx, double ly) {
 	struct qoo_cursor *cursor, *found = NULL;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_launcher *launcher = cursor->launcher;
-		if (launcher && lx >= launcher->x && lx < launcher->x + launcher->width &&
+		if (launcher && qoo_cursor_view(cursor) == view && lx >= launcher->x && lx < launcher->x + launcher->width &&
 				ly >= launcher->y && ly < launcher->y + launcher->height) {
 			found = cursor; // later cursors' launchers are drawn on top
 		}

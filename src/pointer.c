@@ -499,6 +499,11 @@ double qoo_pointer_zoom(void) {
 	return zoom;
 }
 
+/* Another size for qoo's own pointers (24 is the ordinary one). */
+void qoo_pointer_set_size(int size) {
+	zoom = (size < 8 ? 24 : size > 256 ? 256 : size) / 24.0;
+}
+
 /* One shape in one colour, at the drawing scale. The hot spot comes back in
  * layout units. */
 struct wlr_buffer *qoo_draw_shape(enum qoo_shape shape, const float color[4],

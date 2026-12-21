@@ -497,6 +497,15 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	struct qoo_server *server = wl_container_of(listener, server, new_output);
 	struct wlr_output *wlr_output = data;
 
+	if (wlr_output_is_headless(wlr_output)) {
+		/* Screens without a monitor are numbered as they come: 1, 2, 3.
+		 * (Not by wlroots, which also counts the outputs that desktops out
+		 * of sight are drawn on, so that a screen's name, by which its
+		 * settings are kept, would depend on what had gone on before.) */
+		char name[32];
+		snprintf(name, sizeof(name), "HEADLESS-%u", ++server->headless_count);
+		wlr_output_set_name(wlr_output, name);
+	}
 	wlr_output_init_render(wlr_output, server->allocator, server->renderer);
 	/* Every cursor is drawn into the picture, never on the screen's one
 	 * hardware cursor plane: there are several of them, and a screen
@@ -572,6 +581,7 @@ static void server_layout_change(struct wl_listener *listener, void *data) {
 			cursor->wlr_cursor->y);
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());
 	}
+	qoo_views_sync(server); // (desktops out of sight are as big as their screens)
 }
 
 /* The part of the screen under (lx, ly) that windows may use: all of it
@@ -624,6 +634,7 @@ void qoo_output_init(struct qoo_server *server) {
 		wlr_scene_tree_create(root);
 	server->layer_lock = wlr_scene_tree_create(root);
 	server->layer_overlay = wlr_scene_tree_create(root);
+	qoo_view_init(server);
 
 	const float bg[4] = {0.11f, 0.12f, 0.15f, 1.0f};
 	server->bg_rect = wlr_scene_rect_create(server->layer_bg, 0, 0, bg);

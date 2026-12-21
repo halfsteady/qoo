@@ -1,6 +1,18 @@
 # What changed in qoo
 
-## 0.5.0 — unreleased
+## 0.6.0 — 2026-12-21
+
+- A qooer is on one desktop at a time, and is seen only there. When someone else turns the screen to another desktop it stays behind: a person's comes over when they next use their mouse or keyboard.
+- A cursor lent to a program works on desktops nobody is looking at. The desktop it is on is kept going out of sight, with its windows, panel and pointer, and the program's clicks, keys and pictures are of that desktop. It goes to another desktop by itself (`desktop`, or by focusing a window that is elsewhere) without turning the screen, and the screen being turned does not move it. Go to its desktop and you find it at work.
+- When a qooer starts an app that someone else already has running, and the running app opens the window, that window belongs to the qooer who asked: it opens on their desktop and takes their focus, not the other person's.
+- A refusal on the control socket says whether anything had been done (`"dispatched"`), and screens without a monitor keep their names (HEADLESS-2 is the second one, whatever else has gone on).
+- You can say which desktops a qooer may use: tick them in its right-click menu, or *Only this desktop* / *All of them*; a desktop's own menu lists who can use it. A lent cursor kept to desktops is not told about windows on the others and cannot go or send anything there. *Keep it to the desktop that is showing*, under *When lending*, starts a loan that way.
+- Desktops have colours: *Colour* in a desktop's menu or on the Desktops page. Small dots on a desktop in the bar show who is on it.
+- Pointing at things in the bar lights them, and after a moment says what they are. Pointing at a qooer puts a ring round its pointer on the screen, or round the desktop it is on, without changing anything for it.
+- Settings → Appearance: eight background styles, or a picture (PNG, and now JPEG) typed or picked from ~/Pictures; a 12 or 24 hour clock with or without the date; the size of the pointers, changed while qoo runs.
+- A lent cursor's name on screen is the short one (the task, not the machine after it), and its pointer no longer disappears while an app hides its own.
+
+## 0.5.0 — 2026-12-21
 
 - A Settings page (in the launcher, or Mod+comma): shortcut key, terminal, wallpaper, locking, desktops, windows, qooers, agents, and this history. What you choose is kept in ~/.config/qoo/settings.
 - Right-click menus: on a desktop in the bar (rename, add, remove, share), on a title bar or a window's button (snap, pin, move, close), on a qooer's pill (rename, colour, pause or end a loan), and on the bar itself.

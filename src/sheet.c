@@ -4,6 +4,8 @@
  * place a cursor's launcher goes, so like the launcher it belongs to one
  * cursor: that cursor's keys go to it, and nobody else can use it.
  */
+#include <strings.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -43,26 +45,27 @@ static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
 enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL };
 enum page {
-	PAGE_GENERAL, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS, PAGE_AGENTS,
-	PAGE_ABOUT, PAGE_COUNT,
+	PAGE_GENERAL, PAGE_LOOK, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
+	PAGE_AGENTS, PAGE_ABOUT, PAGE_COUNT,
 };
-static const char *const page_names[PAGE_COUNT] = {"General", "Desktops",
-	"Windows", "Qooers", "Agents", "About"};
-static const char *const page_ids[PAGE_COUNT] = {"general", "desktops",
-	"windows", "qooers", "agents", "about"};
+static const char *const page_names[PAGE_COUNT] = {"General", "Appearance",
+	"Desktops", "Windows", "Qooers", "Agents", "About"};
+static const char *const page_ids[PAGE_COUNT] = {"general", "appearance",
+	"desktops", "windows", "qooers", "agents", "about"};
 
 enum row_kind { ROW_HEADER, ROW_TEXT, ROW_SEP, ROW_ITEM, ROW_FIELD, ROW_SNAP };
 
 enum action {
 	ACT_NONE,
 	ACT_DESK_GO, ACT_DESK_RENAME, ACT_DESK_NAME_SET, ACT_DESK_ADD,
-	ACT_DESK_REMOVE,
+	ACT_DESK_REMOVE, ACT_DESK_COLOR,
 	ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
-	ACT_Q_SCREEN, ACT_Q_END, ACT_Q_ADD,
+	ACT_Q_SCREEN, ACT_Q_OPEN, ACT_Q_ONLY, ACT_Q_KEEP, ACT_Q_END, ACT_Q_ADD,
 	ACT_OPEN_SETTINGS, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER,
 	ACT_SET_MOD, ACT_SET_LOCK, ACT_SET_FULLSCREEN, ACT_SET_KEY, ACT_SET_FLAG,
+	ACT_SET_TO, ACT_SET_BACKDROP, ACT_SET_PICTURE,
 	ACT_AGENT_SCREEN,
 	ACT_INSTALL_URL, ACT_INSTALL_REMOVE, ACT_INSTALL_LEND,
 	ACT_INSTALL_TASK, ACT_INSTALL_STOP, ACT_INSTALL_DRAFT, ACT_INSTALL_ADD,
@@ -199,6 +202,44 @@ static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 	row->danger = true;
 }
 
+static void color_of(struct sheet_row *row, uint32_t rgb) {
+	row->swatch = rgb != 0;
+	row->color[0] = ((rgb >> 16) & 0xff) / 255.0f;
+	row->color[1] = ((rgb >> 8) & 0xff) / 255.0f;
+	row->color[2] = (rgb & 0xff) / 255.0f;
+}
+
+/* "Main", or "desktop 2". */
+static void desktop_called(struct qoo_output *output, int d, char *text,
+		size_t size, bool capital) {
+	char label[40];
+	qoo_desktop_label(output, d, label, sizeof(label));
+	if (output->desktop_names[d][0] || output->desktop_owner[d]) {
+		snprintf(text, size, "%s", label);
+	} else {
+		snprintf(text, size, "%s %s", capital ? "Desktop" : "desktop", label);
+	}
+}
+
+/* Which desktops a qooer can use, in words. */
+static void kept_to(struct qoo_cursor *about, struct qoo_output *output,
+		char *text, size_t size) {
+	if (!output || !qoo_cursor_kept(about, output)) {
+		snprintf(text, size, "All of them");
+		return;
+	}
+	size_t n = (size_t)snprintf(text, size, "Only ");
+	bool first = true;
+	for (int d = 0; d < output->ndesktops && n < size; d++) {
+		if (qoo_desktop_open_to(output, d, about)) {
+			char name[48];
+			desktop_called(output, d, name, sizeof(name), false);
+			n += (size_t)snprintf(text + n, size - n, "%s%s", first ? "" : ", ", name);
+			first = false;
+		}
+	}
+}
+
 static bool build_desktop_menu(struct qoo_sheet *sheet,
 		struct qoo_server *server) {
 	struct qoo_output *output = qoo_output_by_name(server, sheet->output);
@@ -215,6 +256,11 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	struct sheet_row *row = add_item(sheet, "go", "Go to this desktop", ACT_DESK_GO);
 	row->disabled = d == output->desktop;
 	add_item(sheet, "rename", "Rename…", ACT_DESK_RENAME);
+	row = add_item(sheet, "colour", "Colour", ACT_DESK_COLOR);
+	row->stay = true;
+	color_of(row, output->desktop_color[d]);
+	snprintf(row->value, sizeof(row->value), "%s",
+		output->desktop_color[d] ? "" : "none");
 	row = add_item(sheet, "add", "New desktop after this one", ACT_DESK_ADD);
 	row->disabled = output->ndesktops >= QOO_MAX_DESKTOPS;
 	if (output->desktop_owner[d]) {
@@ -224,6 +270,25 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 		row = add_item(sheet, "remove", "Remove this desktop", ACT_DESK_REMOVE);
 		row->danger = true;
 		row->disabled = output->ndesktops <= 1;
+	}
+	/* Who may use it: tick and untick. (Not yourself off the one you are
+	 * looking at, and nobody off their last.) */
+	if (wl_list_length(&server->cursors) > 1) {
+		add_header(sheet, "Who can use it");
+		struct qoo_cursor *about, *by = sheet->launcher->cursor;
+		wl_list_for_each(about, &server->cursors, link) {
+			char id[48], label[96];
+			snprintf(id, sizeof(id), "open-%u", about->id);
+			snprintf(label, sizeof(label), "%s%s", about->name,
+				about == by ? "  (you)" : "");
+			row = add_item(sheet, id, label, ACT_Q_OPEN);
+			row->a = about->id;
+			row->stay = true;
+			row->check = qoo_desktop_open_to(output, d, about);
+			row->swatch = true;
+			memcpy(row->color, about->color, sizeof(row->color));
+			row->disabled = about == by && d == output->desktop;
+		}
 	}
 	add_sep(sheet);
 	add_item(sheet, "share", "Share this screen with an agent…", ACT_OPEN_AGENTS);
@@ -327,10 +392,51 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	row->stay = true;
 	row->swatch = true;
 	memcpy(row->color, about->color, sizeof(row->color));
+	/* Where it is, and where it may go. */
+	struct qoo_output *at = NULL;
+	int on = qoo_cursor_desktop(about, &at);
+	if (at) {
+		char name[48], line[160], id[48];
+		desktop_called(at, on, name, sizeof(name), false);
+		snprintf(line, sizeof(line), "Desktops it can use  \xc2\xb7  it is on %s", name);
+		add_header(sheet, line);
+		if (!qoo_cursor_here(about) && qoo_desktop_open_to(at, on, by)) {
+			snprintf(line, sizeof(line), "Go to %s, where it is", name);
+			row = add_item(sheet, "go", line, ACT_DESK_GO);
+			row->b = on;
+			snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
+		}
+		for (int d = 0; d < at->ndesktops; d++) {
+			desktop_called(at, d, name, sizeof(name), true);
+			snprintf(id, sizeof(id), "desk-%d", d + 1);
+			row = add_item(sheet, id, name, ACT_Q_OPEN);
+			row->a = about->id;
+			row->b = d;
+			row->stay = true;
+			row->check = qoo_desktop_open_to(at, d, about);
+			color_of(row, at->desktop_color[d]);
+			row->disabled = about == by && d == at->desktop;
+			snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
+		}
+		desktop_called(at, on, name, sizeof(name), false);
+		snprintf(line, sizeof(line), "Only %s", name);
+		row = add_item(sheet, "only", line, ACT_Q_ONLY);
+		row->a = about->id;
+		row->b = on;
+		row->stay = true;
+		snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
+		row = add_item(sheet, "all", "All of them", ACT_Q_ONLY);
+		row->a = about->id;
+		row->b = -1;
+		row->stay = true;
+		row->disabled = !qoo_cursor_kept(about, at);
+		snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
+	}
 	if (grant) {
 		add_sep(sheet);
 		add_grant_rows(sheet, server, grant);
 	} else if (qooer_removable(server, by, about)) {
+		add_sep(sheet);
 		row = add_item(sheet, "remove", "Remove", ACT_Q_REMOVE);
 		row->a = about->id;
 		row->danger = true;
@@ -386,10 +492,6 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 		setting_or_env(server, "screenshot", "QOO_SCREENSHOT"),
 		"the command Mod+Shift+S runs", ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "screenshot");
-	row = add_field(sheet, "wallpaper", "Wallpaper",
-		setting_or_env(server, "wallpaper", "QOO_WALLPAPER"),
-		"a picture file; empty for the plain colour", ACT_SET_KEY);
-	snprintf(row->ref, sizeof(row->ref), "wallpaper");
 	row = add_item(sheet, "lock_after", "Lock when nobody is here", ACT_SET_LOCK);
 	double minutes = atof(setting_or_env(server, "lock_after", "QOO_LOCK_AFTER"));
 	if (!qoo_lock_available(server)) {
@@ -401,10 +503,122 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	} else {
 		snprintf(row->value, sizeof(row->value), "Never");
 	}
+	row = add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
+	row->b = PAGE_LOOK;
 	add_text(sheet, "Type in a box and press Enter. What you choose here is kept "
 		"in ~/.config/qoo/settings and comes back next time; your own "
 		"~/.config/qoo/config still works, and anything set in the environment "
 		"when qoo starts wins over both.");
+}
+
+/* The pictures in the usual places, newest name last: up to max of them.
+ * (Top level only; a folder of thousands is not read to the end.) */
+#define MAX_PICTURES 12
+static int find_pictures(char found[][256], int max) {
+	const char *home = getenv("HOME");
+	const char *places[] = {"%s/Pictures/Wallpapers", "%s/Pictures",
+		"%s/.local/share/backgrounds", "/usr/share/backgrounds"};
+	int n = 0;
+	for (size_t p = 0; p < sizeof(places) / sizeof(places[0]) && n < max; p++) {
+		char dir[200];
+		if (strchr(places[p], '%')) {
+			if (!home) {
+				continue;
+			}
+			snprintf(dir, sizeof(dir), places[p], home);
+		} else {
+			snprintf(dir, sizeof(dir), "%s", places[p]);
+		}
+		struct dirent **names = NULL;
+		int count = scandir(dir, &names, NULL, alphasort);
+		for (int i = 0; i < count; i++) {
+			const char *name = names[i]->d_name, *dot = strrchr(name, '.');
+			bool picture = dot && (!strcasecmp(dot, ".png") ||
+				!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg"));
+			char path[256];
+			if (picture && n < max && i < 400 && name[0] != '.' &&
+					snprintf(path, sizeof(path), "%s/%s", dir, name) < (int)sizeof(path) &&
+					qoo_wallpaper_can_read(path)) {
+				snprintf(found[n++], 256, "%s", path);
+			}
+			free(names[i]);
+		}
+		free(names);
+	}
+	return n;
+}
+
+static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
+	const char *picture = setting_or_env(server, "wallpaper", "QOO_WALLPAPER");
+	bool pictured = picture[0] && !qoo_wallpaper_failed();
+	struct sheet_row *row;
+	char id[48];
+
+	add_header(sheet, "Background");
+	int current = qoo_backdrop_current(server);
+	for (int i = 0; i < qoo_backdrop_count(); i++) {
+		snprintf(id, sizeof(id), "backdrop-%s", qoo_backdrop_id(i));
+		row = add_item(sheet, id, qoo_backdrop_label(i), ACT_SET_BACKDROP);
+		snprintf(row->ref, sizeof(row->ref), "%s", qoo_backdrop_id(i));
+		row->check = !pictured && i == current;
+		row->swatch = true;
+		qoo_backdrop_color(i, row->color);
+	}
+	add_header(sheet, "Or a picture");
+	row = add_field(sheet, "wallpaper", "Picture file", picture,
+		"a PNG or JPEG, such as ~/Pictures/hills.jpg", ACT_SET_KEY);
+	snprintf(row->ref, sizeof(row->ref), "wallpaper");
+	if (picture[0] && qoo_wallpaper_failed()) {
+		add_text(sheet, "qoo could not read that file as a PNG or JPEG picture, "
+			"so the style above is showing.");
+	}
+	char found[MAX_PICTURES][256];
+	int n = find_pictures(found, MAX_PICTURES);
+	for (int i = 0; i < n; i++) {
+		const char *name = strrchr(found[i], '/');
+		snprintf(id, sizeof(id), "picture-%d", i + 1);
+		row = add_item(sheet, id, name ? name + 1 : found[i], ACT_SET_PICTURE);
+		row->b = i;
+		row->check = pictured && !strcmp(picture, found[i]);
+	}
+	add_text(sheet, n ? "Pictures in ~/Pictures, ~/Pictures/Wallpapers and "
+		"/usr/share/backgrounds are listed here. A picture is scaled to cover "
+		"each screen; choosing a style puts the picture away." :
+		"Pictures put in ~/Pictures or ~/Pictures/Wallpapers are listed here. "
+		"A picture is scaled to cover each screen; choosing a style puts the "
+		"picture away.");
+
+	add_header(sheet, "Clock");
+	const char *hours = setting_or_env(server, "clock", "QOO_CLOCK");
+	bool twelve = !strcmp(hours, "12");
+	row = add_item(sheet, "clock", "Hours", ACT_SET_TO);
+	snprintf(row->ref, sizeof(row->ref), "clock");
+	snprintf(row->hint, sizeof(row->hint), "%s", twelve ? "" : "12");
+	snprintf(row->value, sizeof(row->value), "%s", twelve ? "1 to 12, am and pm" :
+		"0 to 23");
+	row = add_item(sheet, "clock_date", "Show the date", ACT_SET_TO);
+	snprintf(row->ref, sizeof(row->ref), "clock_date");
+	row->check = strcmp(setting_or_env(server, "clock_date", "QOO_CLOCK_DATE"), "off") != 0;
+	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "");
+
+	add_header(sheet, "Pointers");
+	static const int sizes[] = {24, 32, 48, 64};
+	static const char *const size_names[] = {"Ordinary", "Large", "Larger", "Huge"};
+	int size = atoi(setting_or_env(server, "cursor_size", "XCURSOR_SIZE"));
+	size_t at = 0, nsizes = sizeof(sizes) / sizeof(sizes[0]);
+	for (size_t i = 0; i < nsizes; i++) {
+		if (size >= sizes[i]) {
+			at = i;
+		}
+	}
+	row = add_item(sheet, "cursor_size", "Size", ACT_SET_TO);
+	snprintf(row->ref, sizeof(row->ref), "cursor_size");
+	snprintf(row->hint, sizeof(row->hint), "%d", sizes[(at + 1) % nsizes]);
+	snprintf(row->value, sizeof(row->value), "%s", size_names[at]);
+	add_text(sheet, "Every qooer's pointer changes at once. An app that draws "
+		"its own pointer takes the new size the next time it is opened. Each "
+		"qooer's colour and name are on the Qooers page, and each desktop's "
+		"colour on the Desktops page.");
 }
 
 static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
@@ -434,6 +648,13 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 				snprintf(row->tail, sizeof(row->tail), "Remove");
 				row->tail_action = ACT_DESK_REMOVE;
 			}
+			snprintf(id, sizeof(id), "colour-%s-%d", output->wlr_output->name, d + 1);
+			row = add_item(sheet, id, "    Its colour in the bar", ACT_DESK_COLOR);
+			snprintf(row->ref, sizeof(row->ref), "%s", output->wlr_output->name);
+			row->b = d;
+			color_of(row, output->desktop_color[d]);
+			snprintf(row->value, sizeof(row->value), "%s",
+				output->desktop_color[d] ? "" : "none");
 		}
 		snprintf(id, sizeof(id), "add-%s", output->wlr_output->name);
 		struct sheet_row *row = add_item(sheet, id, "+  New desktop", ACT_DESK_ADD);
@@ -504,6 +725,19 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->a = about->id;
 		row->swatch = true;
 		memcpy(row->color, about->color, sizeof(row->color));
+		struct qoo_output *at = NULL;
+		int on = qoo_cursor_desktop(about, &at);
+		if (at) {
+			char where[48];
+			desktop_called(at, on, where, sizeof(where), false);
+			snprintf(id, sizeof(id), "desktops-%u", about->id);
+			snprintf(label, sizeof(label), "Desktops it can use  \xc2\xb7  it is on %s", where);
+			struct sheet_row *keep = add_item(sheet, id, label, ACT_Q_KEEP);
+			keep->a = about->id;
+			keep->b = on;
+			snprintf(keep->ref, sizeof(keep->ref), "%s", at->wlr_output->name);
+			kept_to(about, at, keep->value, sizeof(keep->value));
+		}
 		if (grant) {
 			snprintf(row->value, sizeof(row->value), "lent to %.180s (%s)",
 				grant->label, grant->view ? "may look" : "may act");
@@ -516,10 +750,13 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 	}
 	add_sep(sheet);
 	add_item(sheet, "add", "+  New qooer", ACT_Q_ADD);
-	char line[320];
+	char line[480];
 	snprintf(line, sizeof(line), "To give a new qooer a mouse or keyboard, hold "
 		"%s and press its number on that keyboard, or click with that mouse "
-		"while holding it.", mod_name(server));
+		"while holding it. A qooer is on one desktop at a time and is only "
+		"seen there. Click “Desktops it can use” to keep one to the "
+		"desktop it is on, or right-click its name in the bar to pick them "
+		"one by one.", mod_name(server));
 	add_text(sheet, line);
 }
 
@@ -1167,6 +1404,12 @@ static void build_agents(struct qoo_sheet *sheet, struct qoo_server *server) {
 	bool control = !strcmp(setting_or_env(server, "agent.control", NULL), "on");
 	row->check = control;
 	snprintf(row->value, sizeof(row->value), "%s", control ? "it may act" : "it may only look");
+	row = add_item(sheet, "agent.desktop", "Keep it to the desktop that is showing",
+		ACT_SET_FLAG);
+	snprintf(row->ref, sizeof(row->ref), "agent.desktop");
+	row->check = !strcmp(setting_or_env(server, "agent.desktop", NULL), "on");
+	snprintf(row->value, sizeof(row->value), "%s", row->check ?
+		"it stays on that one" : "it may use them all");
 	row = add_item(sheet, "agent.screen", "Share", ACT_AGENT_SCREEN);
 	const char *screen = setting_or_env(server, "agent.screen", NULL);
 	snprintf(row->value, sizeof(row->value), "%s", screen[0] ? screen : "All screens");
@@ -1358,6 +1601,7 @@ static bool sheet_rebuild(struct qoo_launcher *launcher) {
 		case PAGE_QOOERS: build_qooers(sheet, server, cursor); break;
 		case PAGE_AGENTS: build_agents(sheet, server); break;
 		case PAGE_ABOUT: build_about(sheet); break;
+		case PAGE_LOOK: build_look(sheet, server); break;
 		default: build_general(sheet, server); break;
 		}
 	} else if (sheet->menu == MENU_DESKTOP) {
@@ -1795,6 +2039,11 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			qoo_desktop_remove(output, row.b);
 		}
 		break;
+	case ACT_DESK_COLOR:
+		if (output) {
+			qoo_desktop_next_color(output, row.b);
+		}
+		break;
 
 	case ACT_WIN_MAX:
 		qoo_toplevel_toggle_maximize(window);
@@ -1837,7 +2086,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	case ACT_Q_REMOVE:
 		if (qooer_removable(server, cursor, about)) {
+			uint32_t id = about->id;
 			qoo_cursor_destroy(about);
+			qoo_desktop_forget_cursor(server, id);
 		}
 		break;
 	case ACT_Q_PAUSE:
@@ -1858,6 +2109,23 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 				after = each == about->fence;
 			}
 			qoo_grant_set_fence(server, grant, next);
+		}
+		break;
+	case ACT_Q_OPEN:
+		if (output) {
+			qoo_desktop_set_open(output, row.b, about,
+				!qoo_desktop_open_to(output, row.b, about));
+		}
+		break;
+	case ACT_Q_ONLY:
+		if (output) {
+			qoo_desktop_keep_to(about, output, row.b);
+		}
+		break;
+	case ACT_Q_KEEP:
+		if (output) {
+			qoo_desktop_keep_to(about, output,
+				qoo_cursor_kept(about, output) ? -1 : row.b);
 		}
 		break;
 	case ACT_Q_END:
@@ -1896,6 +2164,23 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_SET_KEY:
 		qoo_setting_set(server, row.ref, row.value[0] ? row.value : NULL);
 		break;
+	case ACT_SET_TO:
+		/* (The row carries what a click turns the setting to.) */
+		qoo_setting_set(server, row.ref, row.hint[0] ? row.hint : NULL);
+		break;
+	case ACT_SET_BACKDROP:
+		qoo_setting_set(server, "backdrop", row.ref);
+		qoo_setting_set(server, "wallpaper", NULL);
+		break;
+	case ACT_SET_PICTURE: {
+		char found[MAX_PICTURES][256];
+		int n = find_pictures(found, MAX_PICTURES);
+		const char *name = row.b >= 0 && row.b < n ? strrchr(found[row.b], '/') : NULL;
+		if (name && !strcmp(name + 1, row.label)) { // (still the one the row named)
+			qoo_setting_set(server, "wallpaper", found[row.b]);
+		}
+		break;
+	}
 	case ACT_SET_FLAG: {
 		const char *now = qoo_setting_get(server, row.ref);
 		qoo_setting_set(server, row.ref, now && !strcmp(now, "on") ? NULL : "on");

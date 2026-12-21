@@ -21,6 +21,7 @@
 #include <wlr/backend/libinput.h>
 #include <wlr/backend/session.h>
 #include <wlr/interfaces/wlr_keyboard.h>
+#include <wlr/types/wlr_xdg_activation_v1.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include "qoo.h"
@@ -172,12 +173,39 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 
 pid_t qoo_spawn(struct qoo_server *server, struct qoo_cursor *cursor,
 		const char *cmd) {
+	return qoo_spawn_app(server, cursor, cmd, NULL);
+}
+
+pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
+		const char *cmd, const char *names) {
+	/* What it starts may not be a new program at all: many apps, asked to
+	 * start a second time, have the one already running open a window, and
+	 * that one may be someone else's. So the launch carries a token
+	 * (xdg-activation) that such an app hands on, and the window that
+	 * comes of it is then known to be this cursor's doing. */
+	char token[64] = "";
+	if (cursor && server->activation) {
+		struct wlr_xdg_activation_token_v1 *made =
+			wlr_xdg_activation_token_v1_create(server->activation);
+		if (made) {
+			made->data = (void *)(uintptr_t)cursor->id;
+			snprintf(token, sizeof(token), "%s",
+				wlr_xdg_activation_token_v1_get_name(made));
+		}
+	}
 	pid_t pid = fork();
 	if (pid < 0) {
 		return -1;
 	}
 	if (pid == 0) {
 		setsid();
+		if (token[0]) {
+			setenv("XDG_ACTIVATION_TOKEN", token, 1);
+			setenv("DESKTOP_STARTUP_ID", token, 1);
+		} else {
+			unsetenv("XDG_ACTIVATION_TOKEN");
+			unsetenv("DESKTOP_STARTUP_ID");
+		}
 		sigset_t set;
 		sigemptyset(&set);
 		sigprocmask(SIG_SETMASK, &set, NULL);
@@ -194,6 +222,10 @@ pid_t qoo_spawn(struct qoo_server *server, struct qoo_cursor *cursor,
 	/* Remember who launched it, so its window gets that cursor's focus. */
 	server->spawns[server->spawn_next].pid = pid;
 	server->spawns[server->spawn_next].cursor_id = cursor ? cursor->id : 0;
+	server->spawns[server->spawn_next].time = qoo_now_msec();
+	server->spawns[server->spawn_next].used = false;
+	snprintf(server->spawns[server->spawn_next].what,
+		sizeof(server->spawns[0].what), "%s %s", names ? names : "", cmd);
 	server->spawn_next = (server->spawn_next + 1) % QOO_SPAWN_TABLE;
 	return pid;
 }
@@ -208,7 +240,8 @@ static void cycle_focus(struct qoo_cursor *cursor) {
 	 * stack; prefer windows nobody is using. */
 	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
 		if (!qoo_toplevel_visible(toplevel) || toplevel == cursor->focus ||
-				toplevel->output != output) {
+				toplevel->output != output ||
+				!qoo_toplevel_in_reach(toplevel, cursor)) {
 			continue;
 		}
 		if (qoo_toplevel_focus_count(toplevel) == 0) {
@@ -288,7 +321,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		struct qoo_output *output = qoo_cursor_output(cursor);
 		int target;
 		if (sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
-			target = (output ? output->desktop : 0) + (sym == XKB_KEY_Right ? 1 : -1);
+			target = (!output ? 0 : qoo_cursor_roams(cursor) ?
+				qoo_cursor_desktop(cursor, NULL) : output->desktop) +
+				(sym == XKB_KEY_Right ? 1 : -1);
 		} else if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
 			target = sym - XKB_KEY_1;
 		} else {
@@ -298,6 +333,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			qoo_desktop_go(output, target, cursor, shift);
 		}
 		return true;
+	}
+	if (cursor && !qoo_cursor_live(cursor)) {
+		return true; // not on the desktop that is showing: its keys do nothing
 	}
 
 	if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
@@ -449,6 +487,9 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	}
 	cursor->key_seq = ++server->seq;
 	cursor->last_keyboard = device;
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		qoo_cursor_arrive(cursor); // (a qooer that stayed behind comes over)
+	}
 
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		/* The release of a key we consumed as a binding is consumed too. */

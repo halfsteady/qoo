@@ -135,8 +135,26 @@ either in front of an action, `guard frame=… focus=… type 3 hello`, and it
 is refused (`"code": "stale_ref"`) if a window, launcher or notification
 has moved since the picture, or if its keys now go somewhere else, say
 because its window closed. Every refusal carries a `code`: `denied`,
-`paused`, `ended`, `locked` or `stale_ref`. Pausing a share puts everything
-it saw before out of date as well.
+`paused`, `ended`, `locked`, `away` or `stale_ref`, and says whether
+anything had been done: `"dispatched": false` when it was refused at the
+outset, `true` for a drag that was stopped half way (look again before
+doing anything else). Pausing a share puts everything it saw before out of
+date as well.
+
+A lent cursor is **on a desktop of its own choosing**: the one it was lent
+on, until it goes to another with `desktop` (or by focusing a window that
+is elsewhere). That moves the cursor and nothing else. Your screen is never
+turned for it, and when you turn the screen to another desktop it does not
+follow you: the desktop it is on is **kept going out of sight**, at the size
+of its screen, and the program goes on clicking and typing there. Its
+pictures (`shot cursor`, `shot window`, `shot screen`) are of that desktop,
+with its own panel, pointer and name; `windows` says `"visible"` as the
+program sees it, and `me` says `"here": false, "live": true` while nobody
+is looking. Turn the screen to that desktop and there it is, mid-sentence.
+`desktops` lists the ones being kept going as `"background"`. (A person's
+own cursor that is shared with a program is still a person's: it is where
+its person is, and if it is left behind on a desktop that is put away, its
+requests are refused with the code `away` until that desktop shows again.)
 
 Going somewhere and acting there can be one step, so that nothing moves in
 between and no button is left held if the program is stopped half way:
@@ -172,7 +190,8 @@ question on the desktop before anything is lent. A loan is to a task, which
 means to every terminal in it. Each install has its own connection, so the
 desktop can be lent to tasks on several at once, and *Disconnect* ends one.
 Under *When lending* you say whether it may click and type or only look,
-and whether it gets every screen or one; right-clicking a desktop and
+whether it gets every screen or one, and whether it is kept to the desktop
+that is showing when you lend; right-clicking a desktop and
 choosing *Share this screen with an agent…* opens the page with that screen
 filled in.
 
@@ -189,7 +208,13 @@ this machine to find the others. An address is `https://`, or `http://`
 for this machine only.
 
 A lent cursor is a pair of hands at your desk: it can click and type in any
-window it can reach. To keep it out of yours, **keep it to one screen**:
+window it can reach. To keep it out of yours, **keep it to a desktop**:
+right-click its pill in the panel and untick the desktops it should not
+use, or choose *Only this desktop* (`qooctl desktop-open HEADLESS-1 2 3 off`
+keeps cursor 3 off desktop 2). It is then told nothing about the windows on
+the others and cannot go there or send a window there; on the ones it may
+use it works whether you are looking or not. Or **keep it to one screen**,
+which need not be one you look at:
 
     qooctl output-add 1600x900                  # → {"name": "HEADLESS-2"}: a screen for it
     qooctl share new screen=HEADLESS-2 claude   # or: share ask screen=HEADLESS-2 claude
@@ -223,7 +248,31 @@ about your windows and what is on your screens, not about your files.
   asked) brings its desktop up. **Right-click a desktop** in the panel to
   name it, add one after it or take it away (its windows move to the one
   before); a named desktop shows its name instead of its number, and the
-  names are remembered for each screen.
+  names are remembered for each screen. The same menu gives a desktop a
+  **colour**, and lists **who can use it**.
+- **A qooer is on one desktop.** Whoever turns the screen to another
+  desktop goes there, with anyone holding a window or typing in one that
+  goes too; everybody else stays on the desktop they were on, out of sight,
+  and small dots on each desktop in the panel show who is where. A person
+  who stayed behind comes over as soon as they touch their mouse or
+  keyboard. A cursor lent to a program does not, and does not have to: the
+  desktop it is on **carries on out of sight**, and it goes from desktop to
+  desktop by itself without turning anyone's screen. So an agent can build
+  something on desktop 3 while you write on desktop 1; its pill in the
+  panel is faint and says where it is, and going there shows you what it
+  has been doing. Right-click a qooer's pill to tick the desktops it may
+  use, keep it to the one it is on, or go to where it is.
+
+  ![Two pictures taken at the same moment: the desktop on the screen, and the one an agent is working on out of sight](docs/background.png)
+
+  *The same moment, twice. Left: what is on the screen, Ann's desktop.
+  Right: the desktop the agent is working on, which no screen is showing.*
+
+  ![An agent's cursor kept to one desktop, ringed because someone is pointing at its name in the panel](docs/qooers.png)
+
+  *Ann points at the agent's pill: a ring shows where its pointer is, and a
+  note says what it was lent for, where it is and which desktops it is kept
+  to. Nothing changes for the agent.*
 - **Right-click menus.** On a desktop in the panel; on a title bar or a
   window's button in the panel (snap, full screen, pin, move to another
   desktop or screen, minimize, close); on a qooer's pill (rename, colour,
@@ -264,7 +313,10 @@ each panel lists only what is on the desktop its screen is showing.*
   button, underlined in the colours of the
   cursors working in it: click to focus it and bring it forward (for you
   only), click it again to minimize it, middle-click to close. On the right, one pill per
-  cursor shows its colour, name and whether it has a mouse and a keyboard.
+  cursor shows its colour, name and whether it has a mouse and a keyboard
+  (faint, with where it is, when it is on a desktop that is not showing).
+  Whatever a pointer rests on lights up and, after a moment, says what it
+  is; resting on a qooer's pill rings that qooer's pointer on the screen.
 - **Launcher**, one per cursor, opening where that cursor is. Type to search
   installed apps; Enter starts the top match; anything that matches no app
   is run as a command. While it is open it takes that cursor's keys and
@@ -293,7 +345,10 @@ each panel lists only what is on the desktop its screen is showing.*
   the desk, someone watching from a browser, a program you lent one to.
   Each has a name and a colour, which you can change (right-click its pill,
   or Settings) and which are remembered.
-- **Wallpaper**: a generated gradient, or `wallpaper = picture.png`.
+- **Background**: one of eight generated styles (`backdrop = ocean`), or a
+  picture, PNG or JPEG, scaled to cover each screen (`wallpaper =
+  ~/Pictures/hills.jpg`). Both are in Settings → Appearance, which lists
+  the pictures in `~/Pictures`.
 - **Notifications** appear top right, on the screen of the cursor they belong
   to and marked with its colour. qoo is the desktop's notification service,
   so `notify-send` and anything using libnotify just works; a notification
@@ -340,18 +395,22 @@ that clicked. To use a third-party bar instead of the built-in panel:
 **Settings** is in the launcher (and on `Mod+,`): a page drawn by qoo, for
 the cursor that opened it.
 
-- *General*: the shortcut key, terminal, screenshot command, wallpaper, and
-  when to lock.
-- *Desktops*: every screen's desktops, to name, add and remove.
+- *General*: the shortcut key, terminal, screenshot command, and when to
+  lock.
+- *Appearance*: the background (a style or a picture), the clock (12 or 24
+  hours, with or without the date) and the size of the pointers.
+- *Desktops*: every screen's desktops, to name, colour, add and remove.
 - *Windows*: whether a full-screen app gets a desktop of its own, and the
   keys for snapping and pinning.
-- *Qooers*: everyone's name and colour; make one, remove one, pause or end
-  a loan.
+- *Qooers*: everyone's name and colour, and the desktops each may use;
+  make one, remove one, pause or end a loan.
 - *Agents*: the Controlplaine installs you have added, to lend this desktop
   to a task on one, and what is lent right now.
 - *About*: the version and what changed in each ([CHANGELOG.md](CHANGELOG.md)).
 
 ![The Settings page, showing three qooers, one of them lent to a program](docs/settings.png)
+
+![The Appearance page: background styles, pictures found in the Pictures folder, the clock](docs/appearance.png)
 
 What you choose takes effect at once and is kept in `~/.config/qoo/settings`
 (or `$QOO_SETTINGS`), a file qoo writes. `qooctl set terminal kitty` does the
@@ -362,7 +421,10 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     # comment
     mod = super                  # or alt
     terminal = foot
-    wallpaper = ~/Pictures/wall.png
+    wallpaper = ~/Pictures/wall.jpg   # a PNG or JPEG; or, without one:
+    backdrop = ocean             # dusk ocean forest ember plum slate mist night
+    clock = 24                   # or 12
+    clock_date = on              # or off: the time alone
     panel = on                   # or off
     pointers = separate          # or shared: every mouse drives cursor 1
     cursor_size = 24             # how big pointers are drawn; 48 is double
@@ -437,7 +499,13 @@ that, in the compositor:
   two apps never meet. Two cursors in the *same* app share that app's single
   keyboard: inside one app, they count as one user.
 - **New windows** take the focus of the cursor that caused them (it launched
-  the program, or typed the command in a terminal) and of nobody else.
+  the program, or typed the command in a terminal) and of nobody else. That
+  holds when the program was already running, too: many apps are one
+  program however often they are started, so when one cursor starts an
+  editor that another has open, the window the running editor opens is the
+  second cursor's, where that cursor is, and nothing comes up in front of
+  the first. (An app that answers by adding a tab to a window it has, or by
+  showing that window again, does as it likes.)
 - **Clipboard** is per cursor: what you copy follows you into whichever app
   you paste in next, and never replaces what someone else copied.
 - **Menus and popups** opened by one cursor don't swallow anyone else's input.
@@ -487,8 +555,10 @@ art: <https://blinry.org/multi-seat-wayland/>.
   protocol); the built-in lock is the only one. Notifications have no
   history, and of an app's action buttons only the default action (a click)
   is offered.
-- **Settings**: the keyboard layout, pointer size and theme, and the panel
-  being on or off are still read at startup only, from the config file.
+- **Settings**: the keyboard layout, pointer theme, and the panel being on
+  or off are still read at startup only, from the config file. A picture
+  background is a PNG or JPEG (no WebP or SVG), one for every screen and
+  desktop.
   Screens are set up with *wdisplays*, not the Settings page. No per-device
   input settings yet (tap-to-click, natural scrolling, pointer speed), no
   screen mirroring. A text box in Settings has no cursor keys or paste:
@@ -499,9 +569,12 @@ art: <https://blinry.org/multi-seat-wayland/>.
   showing). A window that left an unplugged screen does not go back by
   itself when the screen returns. Desktops made for full-screen windows are
   not remembered between runs.
-- **A desktop needs a screen.** Two people at one monitor see the same
-  desktop; for a desktop of their own, the second person needs a second
-  screen, real or virtual.
+- **A person's desktop needs a screen.** Two people at one monitor (or
+  two viewers of one VNC share) see the same desktop; for a desktop of
+  their own, the second person needs a second screen, real or virtual.
+  Programs do not: a lent cursor works on desktops that are out of sight.
+  Those have the panel but not notifications or other apps' bars, and a
+  window dragged there cannot be dropped onto another desktop.
 - **Icons**: PNG only, so apps that ship only an SVG icon get a lettered tile.
 - **GPU rendering on this machine**: `./dev hw` renders in software because
   the host has no graphics drivers installed. Fine for a demo at 1080p.
@@ -538,6 +611,7 @@ from an SSH session.
     src/lock.c       the lock screen
     src/output.c     screens: modes, scale, position; virtual screens
     src/desktop.c    desktops, and which screen a window belongs to
+    src/view.c       desktops kept going out of sight, for programs working there
     src/layer.c      layer-shell clients: third-party bars, wallpapers, launchers
     src/foreign.c    window list for taskbars, focus requests, idle inhibition
     src/config.c     the config file

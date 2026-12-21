@@ -40,10 +40,40 @@ static bool has_controls(struct qoo_toplevel *toplevel) {
 	return titlebar_height(toplevel) > 0 && toplevel->content_w >= 170;
 }
 
-/* On screen: open, not minimized, and on the desktop its screen is showing. */
-bool qoo_toplevel_visible(struct qoo_toplevel *toplevel) {
+/* On its screen: open, not minimized, and on the desktop that screen is
+ * showing. */
+bool qoo_toplevel_showing(struct qoo_toplevel *toplevel) {
 	return toplevel->mapped && !toplevel->minimized &&
 		qoo_toplevel_on_current(toplevel);
+}
+
+/* Being drawn: on its screen, or on a desktop kept going out of sight. */
+bool qoo_toplevel_visible(struct qoo_toplevel *toplevel) {
+	return toplevel->mapped && !toplevel->minimized &&
+		(qoo_toplevel_on_current(toplevel) || qoo_toplevel_view(toplevel));
+}
+
+/* Draw a window where its desktop is: under the screen's windows, or with
+ * the ones of a desktop out of sight. True if that was a move. */
+bool qoo_toplevel_apply_view(struct qoo_toplevel *toplevel) {
+	struct qoo_shadow *view = qoo_toplevel_view(toplevel);
+	struct wlr_scene_tree *parent = view ? view->windows :
+		toplevel->server->layer_windows;
+	bool moved = toplevel->tree->node.parent != parent;
+	if (moved) {
+		wlr_scene_node_reparent(&toplevel->tree->node, parent);
+	}
+	wlr_scene_node_set_enabled(&toplevel->tree->node,
+		qoo_toplevel_visible(toplevel));
+	return moved;
+}
+
+/* Windows that changed places are stacked as the list has them again. */
+void qoo_toplevel_restack(struct qoo_server *server) {
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
+		wlr_scene_node_raise_to_top(&toplevel->tree->node);
+	}
 }
 
 /* The room a window has: its own screen, less the panel and any bars. */
@@ -107,7 +137,7 @@ void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box) 
 void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 		const struct wlr_box *box) {
 	wlr_scene_node_set_position(&toplevel->tree->node, box->x, box->y);
-	qoo_arrange_changed(toplevel->server, toplevel->output);
+	qoo_arrange_changed_of(toplevel);
 	int b = border_width(toplevel);
 	int width = box->width - 2 * b;
 	int height = box->height - titlebar_height(toplevel) - 2 * b;
@@ -116,16 +146,17 @@ void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 }
 
 /* Which window is under a point: its content, title bar, or resize border. */
-static bool hit_test_windows(struct qoo_server *server, double lx, double ly,
-		struct qoo_hit *hit) {
+static bool hit_test_windows(struct qoo_server *server,
+		struct qoo_shadow *view, double lx, double ly, struct qoo_hit *hit) {
 	double sx, sy;
-	struct wlr_scene_node *node =
-		wlr_scene_node_at(&server->layer_windows->node, lx, ly, &sx, &sy);
+	struct wlr_scene_node *node = wlr_scene_node_at(&server->layer_windows->node,
+		lx + (view ? view->dx : 0), ly + (view ? view->dy : 0), &sx, &sy);
 	if (!node) {
 		return false;
 	}
 	hit->toplevel = toplevel_from_node(node);
-	if (!hit->toplevel) {
+	if (!hit->toplevel || qoo_toplevel_view(hit->toplevel) != view) {
+		hit->toplevel = NULL;
 		return false;
 	}
 	if (node->type == WLR_SCENE_NODE_BUFFER) {
@@ -164,9 +195,27 @@ static bool hit_test_windows(struct qoo_server *server, double lx, double ly,
 }
 
 /* What is under a point, from the top of the stack down. */
-bool qoo_hit_test(struct qoo_server *server, double lx, double ly,
-		struct qoo_hit *hit) {
+bool qoo_hit_test(struct qoo_server *server, struct qoo_shadow *view,
+		double lx, double ly, struct qoo_hit *hit) {
 	memset(hit, 0, sizeof(*hit));
+	if (view) {
+		/* On a desktop out of sight there is that desktop and no more: its
+		 * launchers, its panel, its windows. */
+		hit->launcher_owner = qoo_launcher_at(server, view, lx, ly);
+		if (hit->launcher_owner) {
+			hit->part = QOO_HIT_LAUNCHER;
+			return true;
+		}
+		if (qoo_panel_contains(server, view, lx, ly)) {
+			hit->part = QOO_HIT_PANEL;
+			return true;
+		}
+		if (hit_test_windows(server, view, lx, ly, hit)) {
+			return true;
+		}
+		memset(hit, 0, sizeof(*hit));
+		return false;
+	}
 	if (qoo_layer_hit_test(server, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, lx, ly, hit)) {
 		return true;
 	}
@@ -175,17 +224,17 @@ bool qoo_hit_test(struct qoo_server *server, double lx, double ly,
 		hit->part = QOO_HIT_TOAST;
 		return true;
 	}
-	hit->launcher_owner = qoo_launcher_at(server, lx, ly);
+	hit->launcher_owner = qoo_launcher_at(server, NULL, lx, ly);
 	if (hit->launcher_owner) {
 		hit->part = QOO_HIT_LAUNCHER;
 		return true;
 	}
-	if (qoo_panel_contains(server, lx, ly)) {
+	if (qoo_panel_contains(server, NULL, lx, ly)) {
 		hit->part = QOO_HIT_PANEL;
 		return true;
 	}
 	if (qoo_layer_hit_test(server, ZWLR_LAYER_SHELL_V1_LAYER_TOP, lx, ly, hit) ||
-			hit_test_windows(server, lx, ly, hit) ||
+			hit_test_windows(server, NULL, lx, ly, hit) ||
 			qoo_layer_hit_test(server, ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, lx, ly, hit) ||
 			qoo_layer_hit_test(server, ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, lx, ly, hit)) {
 		return true;
@@ -320,7 +369,7 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 	bool resized = w != toplevel->content_w || t != toplevel->title_h ||
 		b != toplevel->border_w;
 	if (resized || h != toplevel->content_h) {
-		qoo_arrange_changed(toplevel->server, toplevel->output);
+		qoo_arrange_changed_of(toplevel);
 	}
 
 	/* The scene helper already shifts the surface by its geometry offset
@@ -374,7 +423,9 @@ void qoo_toplevel_raise(struct qoo_toplevel *toplevel) {
 				break;
 			}
 			after = &other->link;
-			lowest_pinned = other;
+			if (other->tree->node.parent == toplevel->tree->node.parent) {
+				lowest_pinned = other; // (of the ones drawn with it)
+			}
 		}
 	}
 	if (lowest_pinned) {
@@ -384,7 +435,7 @@ void qoo_toplevel_raise(struct qoo_toplevel *toplevel) {
 		wlr_scene_node_raise_to_top(&toplevel->tree->node);
 	}
 	if (toplevel->link.prev != after) {
-		qoo_arrange_changed(server, toplevel->output); // (not already there)
+		qoo_arrange_changed_of(toplevel); // (not already there)
 	}
 	wl_list_remove(&toplevel->link);
 	wl_list_insert(after, &toplevel->link);
@@ -398,7 +449,7 @@ void qoo_toplevel_set_on_top(struct qoo_toplevel *toplevel, bool on_top) {
 	}
 	toplevel->on_top = on_top;
 	qoo_toplevel_raise(toplevel);
-	qoo_arrange_changed(toplevel->server, toplevel->output);
+	qoo_arrange_changed_of(toplevel);
 	qoo_toplevel_refresh_focus(toplevel);
 }
 
@@ -618,13 +669,14 @@ void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel) {
  */
 void qoo_covered_update(struct qoo_server *server) {
 	qoo_desktop_sweep(server);
+	qoo_views_covered(server);
 	struct qoo_output *output;
 	bool any = false;
 	wl_list_for_each(output, &server->outputs, link) {
 		bool full_top = false;
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
-			if (toplevel->output == output && qoo_toplevel_visible(toplevel) &&
+			if (toplevel->output == output && qoo_toplevel_showing(toplevel) &&
 					!toplevel->on_top) {
 				full_top = toplevel->fullscreen;
 				break;
@@ -636,7 +688,7 @@ void qoo_covered_update(struct qoo_server *server) {
 		struct qoo_cursor *pointer;
 		wl_list_for_each(pointer, &server->cursors, link) {
 			double x = pointer->wlr_cursor->x, y = pointer->wlr_cursor->y;
-			if (full_top && server->panel_height > 0 &&
+			if (full_top && server->panel_height > 0 && qoo_cursor_here(pointer) &&
 					pointer->mode == QOO_MODE_PASSTHROUGH &&
 					wlr_box_contains_point(&output->box, x, y) &&
 					(y < output->box.y + 2 ||
@@ -698,9 +750,17 @@ void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen)
 		if (made >= 0) {
 			toplevel->desktop = made;
 			toplevel->nparked = 0;
+			/* A program's cursor that is in it goes where it goes. */
+			struct qoo_cursor *in;
+			wl_list_for_each(in, &server->cursors, link) {
+				if (in->focus == toplevel && qoo_cursor_roams(in)) {
+					qoo_cursor_put(in, output, made);
+				}
+			}
 			if (showing) {
 				qoo_desktop_go(output, made, NULL, false);
 			} else {
+				qoo_views_sync(server);
 				qoo_toplevel_update_visibility(toplevel);
 			}
 		}
@@ -833,6 +893,73 @@ struct qoo_cursor *qoo_cursor_for_pid(struct qoo_server *server, pid_t pid,
 	return qoo_cursor_by_id(server, environ_cursor_id(pid));
 }
 
+/* Is this word of a launch a name for the app whose windows call themselves
+ * `app_id`? ("mousepad" is, for org.xfce.mousepad; so is the whole of it.) */
+static bool names_app(const char *word, size_t len, const char *app_id) {
+	const char *last = strrchr(app_id, '.');
+	last = last ? last + 1 : app_id;
+	return len >= 3 && ((strlen(app_id) == len && !strncasecmp(word, app_id, len)) ||
+		(strlen(last) == len && !strncasecmp(word, last, len)));
+}
+
+/*
+ * An app that is already running opens a window. Usually that is the doing
+ * of whoever is using it. But many apps are one program however often they
+ * are started: start one a second time and the first opens the window. So
+ * if another cursor has just launched something of this app's name, and
+ * nothing has come of that launch yet, the window is that cursor's.
+ */
+static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
+		struct qoo_cursor *owner) {
+	struct qoo_server *server = toplevel->server;
+	const char *app_id = toplevel->xdg_toplevel->app_id;
+	uint32_t now = qoo_now_msec();
+	/* A launch whose own program opened this is spent. */
+	int depth = 0;
+	for (pid_t p = toplevel->cseat->pid; p > 1 && depth < 32; p = parent_pid(p), depth++) {
+		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
+			if (server->spawns[i].pid == p) {
+				server->spawns[i].used = true;
+			}
+		}
+	}
+	if (!toplevel->cseat->had_window || !app_id || !app_id[0]) {
+		return NULL;
+	}
+	int found = -1;
+	for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
+		if (server->spawns[i].used || !server->spawns[i].cursor_id ||
+				!server->spawns[i].time || now - server->spawns[i].time > 5000 ||
+				(owner && server->spawns[i].cursor_id == owner->id) ||
+				(found >= 0 && server->spawns[found].time >= server->spawns[i].time)) {
+			continue;
+		}
+		for (const char *word = server->spawns[i].what; *word;) {
+			size_t len = strcspn(word, " \t");
+			const char *name = word;
+			for (size_t k = 0; k < len; k++) {
+				if (word[k] == '/') {
+					name = word + k + 1; // (the program, not the way to it)
+				}
+			}
+			size_t name_len = len - (size_t)(name - word);
+			if (name_len > 8 && !strncmp(name + name_len - 8, ".desktop", 8)) {
+				name_len -= 8;
+			}
+			if (names_app(name, name_len, app_id)) {
+				found = i;
+				break;
+			}
+			word += len + strspn(word + len, " \t");
+		}
+	}
+	if (found < 0) {
+		return NULL;
+	}
+	server->spawns[found].used = true;
+	return qoo_cursor_by_id(server, server->spawns[found].cursor_id);
+}
+
 /*
  * A new window should take the focus of the cursor that caused it, and of
  * nobody else. In order: the cursor already typing in this app; the cursor
@@ -866,7 +993,20 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	wl_list_insert(&server->toplevels, &toplevel->link);
 	toplevel_layout(toplevel);
 
-	struct qoo_cursor *owner = qoo_cseat_owner_cursor(toplevel->cseat);
+	/* Whose it is: the cursor that asked for it, if it said so (it may have
+	 * asked an app that someone else is running); or the app's own. */
+	struct qoo_cursor *owner = toplevel->asked_by ?
+		qoo_cursor_by_id(server, toplevel->asked_by) : NULL;
+	if (!owner) {
+		owner = qoo_cseat_owner_cursor(toplevel->cseat);
+		struct qoo_cursor *other = launched_elsewhere(toplevel, owner);
+		if (other) {
+			owner = other;
+		}
+	}
+	toplevel->cseat->had_window = true;
+	toplevel->asked_by = 0;
+	toplevel->mapped_at = qoo_now_msec();
 
 	/* It belongs to the screen its cursor is on, and to the desktop that
 	 * screen is showing. Nobody's cursor: wherever something last happened. */
@@ -874,7 +1014,17 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	toplevel->output = near ? qoo_cursor_output(near) :
 		qoo_output_at(server, 0, 0);
 	toplevel->desktop = toplevel->output ? toplevel->output->desktop : 0;
+	if (owner && qoo_cursor_roams(owner) && toplevel->output) {
+		/* (What a program opens is on the desktop its cursor is on, which
+		 * need not be the one showing.) */
+		struct qoo_output *at = NULL;
+		int on = qoo_cursor_desktop(owner, &at);
+		if (at == toplevel->output) {
+			toplevel->desktop = on;
+		}
+	}
 	toplevel->nparked = 0;
+	qoo_toplevel_apply_view(toplevel);
 
 	/* Open near the cursor that asked for it, cascading a little. */
 	struct wlr_box frame, area;
@@ -895,7 +1045,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		if (y < area.y) y = area.y;
 	}
 	wlr_scene_node_set_position(&toplevel->tree->node, x, y);
-	qoo_arrange_changed(server, NULL);
+	qoo_arrange_changed_of(toplevel);
 	if (area.width > 0 && area.height > 0 &&
 			(frame.width > area.width || frame.height > area.height)) {
 		/* It asked for more room than there is: it gets what there is. */
@@ -904,7 +1054,8 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 			frame.height > area.height ? area.height : frame.height};
 		qoo_toplevel_set_frame_box(toplevel, &fit);
 	}
-	wlr_scene_node_set_enabled(&toplevel->tree->node, true);
+	wlr_scene_node_set_enabled(&toplevel->tree->node,
+		qoo_toplevel_visible(toplevel));
 	wlr_scene_node_raise_to_top(&toplevel->tree->node);
 
 	qoo_toplevel_refresh_focus(toplevel);
@@ -919,9 +1070,48 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		(int)toplevel->cseat->pid, owner ? owner->id : 0);
 }
 
+/* A window that has just opened turns out to have been asked for by
+ * another cursor than the one it was given to (an app that was already
+ * running opened it, for a launch that was this cursor's): it goes to where
+ * that cursor is, and is its. One that was open all along is only gone to. */
+void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor) {
+	struct qoo_server *server = toplevel->server;
+	struct qoo_output *at = NULL;
+	int on = qoo_cursor_desktop(cursor, &at);
+	bool fresh = qoo_now_msec() - toplevel->mapped_at < 3000;
+	if (fresh && cursor->focus != toplevel && at && !wlr_box_empty(&at->box) &&
+			!toplevel->sticky && !toplevel->fullscreen) {
+		struct qoo_cursor *other;
+		wl_list_for_each(other, &server->cursors, link) {
+			if (other != cursor && other->focus == toplevel) {
+				qoo_cursor_forget_toplevel(other, toplevel);
+			}
+		}
+		if (toplevel->output != at) {
+			qoo_toplevel_send_to_output(toplevel, at);
+		}
+		if (toplevel->output == at && toplevel->desktop != on) {
+			qoo_toplevel_send_to_desktop(toplevel, on);
+		}
+		struct wlr_box frame, area = at->usable;
+		qoo_toplevel_frame_box(toplevel, &frame);
+		int x = (int)cursor->wlr_cursor->x - frame.width / 2;
+		int y = (int)cursor->wlr_cursor->y - frame.height / 2;
+		if (x + frame.width > area.x + area.width) x = area.x + area.width - frame.width;
+		if (y + frame.height > area.y + area.height) y = area.y + area.height - frame.height;
+		if (x < area.x) x = area.x;
+		if (y < area.y) y = area.y;
+		wlr_scene_node_set_position(&toplevel->tree->node, x, y);
+		qoo_toplevel_update_visibility(toplevel);
+		qoo_toplevel_refresh_focus(toplevel);
+	}
+	qoo_cursor_set_focus(cursor, toplevel);
+	qoo_panel_update(server);
+}
+
 static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
-	qoo_arrange_changed(toplevel->server, NULL);
+	qoo_arrange_changed_of(toplevel);
 	struct qoo_server *server = toplevel->server;
 
 	toplevel->mapped = false;
@@ -1181,6 +1371,11 @@ static void popup_handle_commit(struct wl_listener *listener, void *data) {
 	if (toplevel) {
 		int lx, ly;
 		wlr_scene_node_coords(&toplevel->surface_tree->node, &lx, &ly);
+		struct qoo_shadow *view = qoo_toplevel_view(toplevel);
+		if (view) {
+			lx -= view->dx; // (where it would be on its screen)
+			ly -= view->dy;
+		}
 		struct wlr_box area;
 		qoo_output_usable_box(popup->server, lx, ly, &area);
 		if (area.width > 0 && area.height > 0) {

@@ -43,6 +43,8 @@ Every command prints one line of JSON. Examples:
     qooctl output-remove HEADLESS-2     take a virtual screen away
     qooctl desktops                     each screen's desktops and the windows on them
     qooctl desktop 2 3                  show desktop 3 on the screen cursor 2 is at
+                                        (a cursor lent to a program goes there alone:
+                                        the screen is not turned)
                                         (or: next | prev; add "take" to bring the
                                         window that cursor is in)
     qooctl send 5 desktop 2             put window 5 on desktop 2 of its screen
@@ -51,6 +53,12 @@ Every command prints one line of JSON. Examples:
                                         without a number, at the end)
     qooctl desktop-name HEADLESS-1 2 Mail   name a desktop (no name: its number again)
     qooctl desktop-remove HEADLESS-1 2  take one away; its windows move to the one before
+    qooctl desktop-color HEADLESS-1 2 '#34c28a'
+                                        its colour in the bar (or: next | none)
+    qooctl desktop-open HEADLESS-1 2 3 off
+                                        keep cursor 3 off desktop 2 (on: let it back)
+    qooctl tips                         what each pointer is on in the bar, and what
+                                        the bar says about it
     qooctl set terminal kitty           change a setting now and keep it (no value:
                                         forget it); the names are the config file's
     qooctl settings                     what has been set that way

@@ -62,6 +62,14 @@ static void reply_error(FILE *out, const char *message) {
 	fputc('}', out);
 }
 
+/* Not allowed, and nothing was done: said the way a lent cursor's other
+ * refusals are, so that a program can tell. */
+static void reply_denied(FILE *out, const char *message) {
+	fputs("{\"ok\":false,\"error\":", out);
+	json_string(out, message);
+	fputs(",\"code\":\"denied\",\"dispatched\":false}", out);
+}
+
 static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 	fprintf(out, "{\"id\":%u,\"name\":", cursor->id);
 	json_string(out, cursor->name);
@@ -84,13 +92,18 @@ static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 	/* The pointer image showing: one of qoo's, or the app's own. */
 	fprintf(out, ",\"shape\":\"%s\"", cursor->shape < 0 ? "app" :
 		qoo_shape_name((enum qoo_shape)cursor->shape));
-	struct qoo_output *screen = qoo_cursor_output(cursor);
+	/* Where it is: the desktop it is on, and whether that one is showing
+	 * (it is drawn, and can act, only while it is). */
+	struct qoo_output *screen = NULL;
+	int desktop = qoo_cursor_desktop(cursor, &screen);
 	if (screen) {
 		fprintf(out, ",\"output\":\"%s\",\"desktop\":%d",
-			screen->wlr_output->name, screen->desktop + 1);
+			screen->wlr_output->name, desktop + 1);
 	} else {
 		fputs(",\"output\":null,\"desktop\":0", out);
 	}
+	fprintf(out, ",\"here\":%s,\"live\":%s", qoo_cursor_here(cursor) ? "true" : "false",
+		qoo_cursor_live(cursor) ? "true" : "false");
 	fprintf(out, ",\"launcher\":%s", cursor->launcher ? "true" : "false");
 	fputs(",\"devices\":[", out);
 	struct qoo_device *device;
@@ -127,8 +140,12 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 	} else {
 		fputs(",\"output\":null", out);
 	}
+	/* (Visible to whoever asks: a program sees the desktop it is on.) */
+	struct qoo_cursor *asking = toplevel->server->ipc_cursor;
 	fprintf(out, ",\"desktop\":%d,\"visible\":%s", toplevel->desktop + 1,
-		qoo_toplevel_visible(toplevel) ? "true" : "false");
+		(asking && qoo_cursor_roams(asking) ?
+			qoo_toplevel_visible(toplevel) && qoo_toplevel_with(toplevel, asking) :
+			qoo_toplevel_showing(toplevel)) ? "true" : "false");
 	fputs(",\"focused_by\":[", out);
 	struct qoo_cursor *cursor;
 	bool first = true;
@@ -202,6 +219,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		wl_list_for_each(toplevel, &server->toplevels, link) {
 			if (server->ipc_fence && toplevel->output != server->ipc_fence) {
 				continue;
+			}
+			if (toplevel->output && !qoo_desktop_open_to(toplevel->output,
+					toplevel->desktop, server->ipc_cursor)) {
+				continue; // (on a desktop this share is kept off)
 			}
 			if (!first) fputc(',', out);
 			first = false;
@@ -337,18 +358,26 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		while (*rest == ' ') rest++;
 		const char *path = *rest ? rest : NULL;
 		struct qoo_output *output = NULL;
+		struct qoo_shadow *view = NULL; // a desktop out of sight, pictured
 		struct wlr_box box, *crop = NULL;
 		if (!strcmp(kind, "screen")) {
 			output = qoo_output_by_name(server, which);
+			/* (For a program: that screen as it is for its cursor.) */
+			if (output && server->ipc_cursor &&
+					qoo_cursor_output(server->ipc_cursor) == output) {
+				view = qoo_cursor_view(server->ipc_cursor);
+			}
 		} else if (!strcmp(kind, "cursor")) {
 			struct qoo_cursor *cursor =
 				qoo_cursor_by_id(server, (uint32_t)atoi(which));
 			output = cursor ? qoo_cursor_output(cursor) : NULL;
+			view = cursor ? qoo_cursor_view(cursor) : NULL;
 		} else if (!strcmp(kind, "window")) {
 			struct qoo_toplevel *toplevel =
 				qoo_toplevel_by_id(server, (uint32_t)atoi(which));
 			if (toplevel && qoo_toplevel_visible(toplevel)) {
 				output = toplevel->output;
+				view = qoo_toplevel_view(toplevel);
 				qoo_toplevel_frame_box(toplevel, &box);
 				crop = &box;
 			}
@@ -364,7 +393,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		FILE *text = path ? NULL : open_memstream(&png, &size);
 		struct wlr_box taken;
 		int width, height;
-		bool ok = qoo_shot(output, crop, path, text, &taken, &width, &height);
+		bool ok = qoo_shot(output, view, crop, path, text, &taken, &width, &height);
 		if (text) {
 			fclose(text);
 		}
@@ -374,7 +403,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			/* A point (px, py) of the picture is at x + px / scale,
 			 * y + py / scale on the desktop. */
 			char frame[96];
-			qoo_frame_token(output, frame, sizeof(frame));
+			qoo_frame_token_for(output, view, frame, sizeof(frame));
 			fprintf(out, "{\"ok\":true,\"output\":\"%s\",\"x\":%d,\"y\":%d,"
 				"\"width\":%d,\"height\":%d,\"scale\":%g,\"frame\":\"%s\"",
 				output->wlr_output->name, taken.x, taken.y, width, height,
@@ -409,7 +438,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			reply_error(out, "cannot remove the last cursor");
 			return;
 		}
+		uint32_t id = cursor->id;
 		qoo_cursor_destroy(cursor);
+		qoo_desktop_forget_cursor(server, id); // (the number may be used again)
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "move") || !strcmp(cmd, "move-rel")) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
@@ -561,6 +592,11 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			}
 		}
 		qoo_cursor_set_focus(cursor, toplevel);
+		if (toplevel && cursor->focus != toplevel && qoo_cursor_roams(cursor)) {
+			/* (On a desktop it may not go to, or put away on another screen.) */
+			reply_denied(out, "that window is out of this cursor's reach");
+			return;
+		}
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "spawn")) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
@@ -592,10 +628,15 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "tips")) {
+		qoo_panel_tips(server, out);
 	} else if (!strcmp(cmd, "desktop-add") || !strcmp(cmd, "desktop-remove") ||
-			!strcmp(cmd, "desktop-name")) {
+			!strcmp(cmd, "desktop-name") || !strcmp(cmd, "desktop-color") ||
+			!strcmp(cmd, "desktop-open")) {
 		/* desktop-add OUTPUT [AFTER] [name]; desktop-remove OUTPUT N;
-		 * desktop-name OUTPUT N [name] */
+		 * desktop-name OUTPUT N [name]; desktop-color OUTPUT N [#rrggbb|next];
+		 * desktop-open OUTPUT N CURSOR on|off (off: that cursor is kept
+		 * off it) */
 		struct qoo_output *output = qoo_output_by_name(server, next_word(&rest));
 		if (!output) {
 			reply_error(out, "no such output");
@@ -623,6 +664,31 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (!strcmp(cmd, "desktop-name")) {
 			unescape(rest);
 			qoo_desktop_set_name(output, which, rest);
+		} else if (!strcmp(cmd, "desktop-color")) {
+			char *color = next_word(&rest);
+			unsigned rgb = 0;
+			if (!strcmp(color, "next")) {
+				qoo_desktop_next_color(output, which);
+			} else if (!color[0] || !strcmp(color, "none")) {
+				qoo_desktop_set_color(output, which, 0);
+			} else if (strlen(color) == 7 && sscanf(color, "#%6x", &rgb) == 1) {
+				qoo_desktop_set_color(output, which, rgb);
+			} else {
+				reply_error(out, "usage: desktop-color OUTPUT N [#rrggbb|next|none]");
+				return;
+			}
+		} else if (!strcmp(cmd, "desktop-open")) {
+			struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+			if (!cursor) return;
+			char *open = next_word(&rest);
+			if (strcmp(open, "on") && strcmp(open, "off")) {
+				reply_error(out, "usage: desktop-open OUTPUT N CURSOR on|off");
+				return;
+			}
+			if (!qoo_desktop_set_open(output, which, cursor, !strcmp(open, "on"))) {
+				reply_error(out, "a cursor keeps at least one desktop of a screen");
+				return;
+			}
 		} else if (output->desktop_owner[which] ||
 				!qoo_desktop_remove(output, which)) {
 			reply_error(out, output->desktop_owner[which] ?
@@ -867,10 +933,17 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		char *which = next_word(&rest);
-		int target = !strcmp(which, "next") ? output->desktop + 1 :
-			!strcmp(which, "prev") ? output->desktop - 1 : atoi(which) - 1;
+		/* (From the one showing; for a program's cursor, from the one it is on.) */
+		int on = qoo_cursor_roams(cursor) ? qoo_cursor_desktop(cursor, NULL) :
+			output->desktop;
+		int target = !strcmp(which, "next") ? on + 1 :
+			!strcmp(which, "prev") ? on - 1 : atoi(which) - 1;
 		if (target < 0 || target >= output->ndesktops) {
 			reply_error(out, "no such desktop");
+			return;
+		}
+		if (!qoo_desktop_open_to(output, target, cursor)) {
+			reply_denied(out, "that desktop is not open to this cursor");
 			return;
 		}
 		qoo_desktop_go(output, target, cursor, !strcmp(next_word(&rest), "take"));
@@ -1006,6 +1079,25 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		struct qoo_cursor *cursor =
 			grant ? qoo_cursor_by_id(server, grant->cursor) : NULL;
 		server->ipc_fence = cursor ? cursor->fence : NULL;
+		server->ipc_cursor = cursor;
+		/* It is on a desktop that is not showing and is not kept going out
+		 * of sight (a person's own cursor that was shared, whose person is
+		 * elsewhere; or one that could not be kept going): it can ask how
+		 * things stand, and no more, until it shows again. */
+		if (!why && cursor && !qoo_cursor_live(cursor)) {
+			char word[16] = "";
+			sscanf(line, "%15s", word);
+			static const char *const still[] = {"me", "bind", "windows",
+				"desktops", "outputs", "panel", "desktop", NULL};
+			bool allowed = false;
+			for (int i = 0; still[i]; i++) {
+				allowed = allowed || !strcmp(word, still[i]);
+			}
+			if (!allowed) {
+				code = "away";
+				why = "this cursor's desktop is not the one showing; it carries on when it is";
+			}
+		}
 		char token[96] = "";
 		if (!why && cursor) {
 			qoo_focus_token(cursor, token, sizeof(token));
@@ -1020,7 +1112,9 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		if (why || !cursor) {
 			fputs("{\"ok\":false,\"error\":", out);
 			json_string(out, why ? why : "this share has ended");
-			fprintf(out, ",\"code\":\"%s\"}", why ? code : "ended");
+			/* (Refused before anything was done: nothing moved, nothing
+			 * was pressed.) */
+			fprintf(out, ",\"code\":\"%s\",\"dispatched\":false}", why ? code : "ended");
 		} else if (!strcmp(line, "bind")) {
 			/* From now on this share lasts only as long as this connection:
 			 * a program that crashes does not leave its cursor behind. */
@@ -1045,7 +1139,23 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		}
 		server->token_rev = 0;
 		server->ipc_fence = NULL;
+		server->ipc_cursor = NULL;
 	} else {
+		/* Someone at the desk speaking for a cursor: it comes over to the
+		 * desktop that is showing, as it would for its own mouse. */
+		char word[16] = "";
+		unsigned id = 0;
+		static const char *const acting[] = {"move", "move-rel", "button",
+			"scroll", "key", "type", "focus", "spawn", "launcher", "click",
+			"drag", "scroll-at", "sheet", NULL};
+		if (sscanf(line, "%15s %u", word, &id) == 2) {
+			struct qoo_cursor *cursor = qoo_cursor_by_id(server, id);
+			for (int i = 0; cursor && acting[i]; i++) {
+				if (!strcmp(word, acting[i])) {
+					qoo_cursor_arrive(cursor);
+				}
+			}
+		}
 		handle_command(server, line, out);
 	}
 	fputc('\n', out);
@@ -1084,7 +1194,8 @@ static int ipc_drag_step(void *data) {
 		qoo_grant_by_id(server, client->grant) : NULL;
 	/* What a lent cursor may do can change while it is at it. */
 	const char *code = !cursor || (client->grant && !grant) ? "ended" :
-		grant && grant->paused ? "paused" : server->locked ? "locked" : NULL;
+		grant && grant->paused ? "paused" : server->locked ? "locked" :
+		!qoo_cursor_live(cursor) ? "away" : NULL; // (its desktop was put away)
 	uint32_t now = qoo_now_msec();
 	int step = ++client->drag_step;
 	if (!code && step <= DRAG_STEPS) {
@@ -1107,7 +1218,8 @@ static int ipc_drag_step(void *data) {
 	client->drag_timer = NULL;
 	char reply[200];
 	int size = code ? snprintf(reply, sizeof(reply), "{\"ok\":false,\"error\":"
-			"\"the drag was cut short\",\"code\":\"%s\"}\n", code) :
+			"\"the drag was cut short\",\"code\":\"%s\",\"dispatched\":true}\n",
+			code) :
 		snprintf(reply, sizeof(reply), "{\"ok\":true,\"x\":%d,\"y\":%d}\n",
 			(int)cursor->wlr_cursor->x, (int)cursor->wlr_cursor->y);
 	ipc_send(client, reply, (size_t)size);

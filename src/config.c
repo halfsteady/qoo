@@ -35,6 +35,9 @@ static const struct {
 	{"terminal", "QOO_TERMINAL"},
 	{"screenshot", "QOO_SCREENSHOT"},
 	{"wallpaper", "QOO_WALLPAPER"},
+	{"backdrop", "QOO_BACKDROP"},
+	{"clock", "QOO_CLOCK"},
+	{"clock_date", "QOO_CLOCK_DATE"},
 	{"panel", "QOO_PANEL"},
 	{"pointers", "QOO_POINTERS"},
 	{"desktops", "QOO_DESKTOPS"},
@@ -257,8 +260,22 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		const char *screenshot = getenv("QOO_SCREENSHOT");
 		server->screenshot_cmd = screenshot && screenshot[0] ? screenshot :
 			QOO_SCREENSHOT_DEFAULT;
-	} else if (!strcmp(key, "wallpaper")) {
+	} else if (!strcmp(key, "wallpaper") || !strcmp(key, "backdrop")) {
 		qoo_wallpaper_update(server);
+	} else if (!strcmp(key, "clock") || !strcmp(key, "clock_date")) {
+		qoo_panel_update(server);
+	} else if (!strcmp(key, "cursor_size")) {
+		/* qoo's own pointers change now; an app picks its size up when it
+		 * starts. */
+		if (!value) {
+			setenv("XCURSOR_SIZE", "24", 1);
+		}
+		qoo_pointer_set_size(value ? atoi(value) : 24);
+		struct qoo_cursor *cursor;
+		wl_list_for_each(cursor, &server->cursors, link) {
+			qoo_cursor_redraw(cursor);
+			qoo_cursor_update_pointer(cursor, qoo_now_msec());
+		}
 	} else if (!strcmp(key, "lock_after")) {
 		qoo_lock_set_after(server, value ? atof(value) : 0);
 	} else if (!strcmp(key, "fullscreen")) {

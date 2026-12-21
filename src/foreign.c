@@ -166,21 +166,34 @@ static void server_request_activate(struct wl_listener *listener, void *data) {
 	struct wlr_xdg_activation_v1_request_activate_event *event = data;
 	struct wlr_xdg_toplevel *xdg_toplevel =
 		wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
-	if (!xdg_toplevel || !event->token->seat) {
+	uint32_t launched_by = (uint32_t)(uintptr_t)event->token->data;
+	if (!xdg_toplevel || (!event->token->seat && !launched_by)) {
 		return; // not a window, or not the result of anyone's input
 	}
-	struct qoo_cseat *cs = cseat_for_seat(server, event->token->seat);
-	struct qoo_cursor *cursor = cs && cs->keyboard_owner ? cs->keyboard_owner :
+	/* Whose doing it is: the cursor that launched something (the token is
+	 * one qoo gave out with the launch), or the one using the app that asks. */
+	struct qoo_cseat *cs = launched_by ? NULL :
+		cseat_for_seat(server, event->token->seat);
+	struct qoo_cursor *cursor = launched_by ? qoo_cursor_by_id(server, launched_by) :
+		cs && cs->keyboard_owner ? cs->keyboard_owner :
 		cs ? cs->pointer_owner : NULL;
 	if (!cursor) {
 		return;
 	}
-	struct qoo_toplevel *toplevel;
-	wl_list_for_each(toplevel, &server->toplevels, link) {
-		if (toplevel->xdg_toplevel == xdg_toplevel && toplevel->mapped) {
-			qoo_cursor_set_focus(cursor, toplevel);
-			return;
-		}
+	struct wlr_scene_tree *tree = xdg_toplevel->base->data;
+	struct qoo_toplevel *toplevel = tree ? tree->node.data : NULL;
+	if (!toplevel || toplevel->kind != QOO_NODE_TOPLEVEL ||
+			toplevel->xdg_toplevel != xdg_toplevel) {
+		return;
+	}
+	wlr_log(WLR_DEBUG, "window %u asked for by cursor %u (%s)", toplevel->id,
+		cursor->id, toplevel->mapped ? "open" : "not open yet");
+	if (!toplevel->mapped) {
+		toplevel->asked_by = launched_by; // (it is that cursor's when it opens)
+	} else if (launched_by) {
+		qoo_toplevel_claim(toplevel, cursor);
+	} else {
+		qoo_cursor_set_focus(cursor, toplevel);
 	}
 }
 

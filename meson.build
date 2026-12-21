@@ -1,5 +1,5 @@
 project('qoo', 'c',
-  version: '0.5.0',
+  version: '0.6.0',
   default_options: ['c_std=c11', 'warning_level=2', 'buildtype=debugoptimized'],
 )
 
@@ -32,6 +32,11 @@ if sdbus.found()
 endif
 if pam.found()
   add_project_arguments('-DHAVE_PAM', language: 'c')
+endif
+# Optional: a JPEG picture as the background (PNG always works).
+jpeg = dependency('libjpeg', required: false)
+if jpeg.found()
+  add_project_arguments('-DHAVE_JPEG', language: 'c')
 endif
 
 # wlroots headers include generated protocol headers; generate the ones we use.
@@ -90,10 +95,11 @@ executable('qoo',
     'src/config.c',
     'src/desktop.c',
     'src/foreign.c',
+    'src/view.c',
     protocol_headers,
     changelog_h,
   ],
-  dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, m, sdbus, pam],
+  dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, m, sdbus, pam, jpeg],
   install: true,
 )
 

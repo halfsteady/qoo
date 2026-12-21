@@ -98,6 +98,16 @@ static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 			cs->seat->pointer_state.focused_client != event->seat_client) {
 		return;
 	}
+	if (!cs->pointer_owner->shown) {
+		return;
+	}
+	if (qoo_cursor_roams(cs->pointer_owner)) {
+		/* A program's pointer is always one of qoo's own drawings, in its
+		 * colour: people need to see where it is and whose it is, and an
+		 * app may not hide it (as one does while it is typed into). */
+		qoo_cursor_default_image(cs->pointer_owner);
+		return;
+	}
 	cs->pointer_owner->shape = -1; // the app paints its own
 	wlr_cursor_set_surface(cs->pointer_owner->wlr_cursor, event->surface,
 		event->hotspot_x, event->hotspot_y);
