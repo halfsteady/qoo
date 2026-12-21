@@ -433,6 +433,14 @@ static int lock_tick(void *data) {
 	return 0;
 }
 
+/* Lock after this many minutes without anyone doing anything; 0: never. */
+void qoo_lock_set_after(struct qoo_server *server, double minutes) {
+	if (server->lock) {
+		server->lock->after_ms = minutes > 0 ? (int)(minutes * 60000) : 0;
+		server->lock->active_at = qoo_now_msec();
+	}
+}
+
 void qoo_lock_describe(struct qoo_server *server, FILE *out) {
 	struct qoo_lock *lock = server->lock;
 	fprintf(out, "{\"ok\":true,\"locked\":%s,\"available\":%s,\"entered\":%d,"

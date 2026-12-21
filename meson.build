@@ -1,5 +1,5 @@
 project('qoo', 'c',
-  version: '0.1.0',
+  version: '0.5.0',
   default_options: ['c_std=c11', 'warning_level=2', 'buildtype=debugoptimized'],
 )
 
@@ -9,6 +9,7 @@ add_project_arguments(
   '-D_GNU_SOURCE',
   '-Wno-unused-parameter',
   '-Wno-missing-field-initializers',
+  '-DQOO_VERSION="' + meson.project_version() + '"',
   language: 'c',
 )
 
@@ -56,6 +57,14 @@ foreach name, xml : protocol_xmls
   )
 endforeach
 
+# The release history, for the About page.
+changelog_h = custom_target('changelog-h',
+  input: 'CHANGELOG.md',
+  output: 'changelog.h',
+  command: [find_program('python3'), files('tools/embed.py'), 'qoo_changelog',
+    '@INPUT@', '@OUTPUT@'],
+)
+
 executable('qoo',
   [
     'src/main.c',
@@ -70,9 +79,10 @@ executable('qoo',
     'src/apps.c',
     'src/launcher.c',
     'src/panel.c',
-  'src/grant.c',
-  'src/pointer.c',
-  'src/shot.c',
+    'src/sheet.c',
+    'src/grant.c',
+    'src/pointer.c',
+    'src/shot.c',
     'src/wallpaper.c',
     'src/layer.c',
     'src/lock.c',
@@ -81,6 +91,7 @@ executable('qoo',
     'src/desktop.c',
     'src/foreign.c',
     protocol_headers,
+    changelog_h,
   ],
   dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, m, sdbus, pam],
   install: true,

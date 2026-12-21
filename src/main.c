@@ -74,8 +74,9 @@ int main(int argc, char *argv[]) {
 	server.terminal_cmd = terminal && terminal[0] ? terminal : "foot";
 	const char *screenshot = getenv("QOO_SCREENSHOT");
 	server.screenshot_cmd = screenshot && screenshot[0] ? screenshot :
-		"mkdir -p \"$HOME/Pictures\" && "
-		"grim \"$HOME/Pictures/qoo-$(date +%Y%m%d-%H%M%S).png\"";
+		QOO_SCREENSHOT_DEFAULT;
+	const char *fullscreen = getenv("QOO_FULLSCREEN");
+	server.fullscreen_desktop = !fullscreen || strcmp(fullscreen, "window");
 	const char *pointers = getenv("QOO_POINTERS");
 	server.shared_pointer = pointers && !strcmp(pointers, "shared");
 
@@ -186,6 +187,7 @@ int main(int argc, char *argv[]) {
 		server.ipc_path ? server.ipc_path : "(none)");
 	wl_display_run(server.display);
 
+	qoo_agent_stop(&server);
 	qoo_ipc_finish(&server);
 	wl_display_destroy_clients(server.display);
 	/* The display is never torn down (see below), so remove its socket by

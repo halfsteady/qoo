@@ -22,7 +22,8 @@ struct qoo_output *qoo_cursor_output(struct qoo_cursor *cursor) {
 }
 
 bool qoo_toplevel_on_current(struct qoo_toplevel *toplevel) {
-	return !toplevel->output || toplevel->desktop == toplevel->output->desktop;
+	return !toplevel->output || toplevel->sticky ||
+		toplevel->desktop == toplevel->output->desktop;
 }
 
 void qoo_toplevel_update_visibility(struct qoo_toplevel *toplevel) {
@@ -59,11 +60,17 @@ static void desktop_switch(struct qoo_output *output, int desktop,
 	struct qoo_cursor *cursor;
 	struct qoo_toplevel *toplevel;
 
-	/* A window somebody is holding (dragging, resizing) comes along. */
+	/* A window somebody is holding (dragging, resizing) comes along, and so
+	 * do the windows pinned to every desktop. */
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_toplevel *held = cursor->grabbed;
 		if (held && held->output == output && held->desktop == old) {
 			held->desktop = desktop;
+		}
+	}
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->output == output && toplevel->sticky) {
+			toplevel->desktop = desktop;
 		}
 	}
 
@@ -133,8 +140,7 @@ static void desktop_switch(struct qoo_output *output, int desktop,
 
 void qoo_desktop_go(struct qoo_output *output, int desktop,
 		struct qoo_cursor *by, bool take) {
-	struct qoo_server *server = output->server;
-	if (desktop < 0 || desktop >= server->desktops ||
+	if (desktop < 0 || desktop >= output->ndesktops ||
 			desktop == output->desktop) {
 		return;
 	}
@@ -148,7 +154,8 @@ void qoo_desktop_go(struct qoo_output *output, int desktop,
 /* Put a window on another desktop of its screen, without following it. */
 void qoo_toplevel_send_to_desktop(struct qoo_toplevel *toplevel, int desktop) {
 	struct qoo_server *server = toplevel->server;
-	if (!toplevel->output || desktop < 0 || desktop >= server->desktops ||
+	if (!toplevel->output || desktop < 0 ||
+			desktop >= toplevel->output->ndesktops ||
 			desktop == toplevel->desktop) {
 		return;
 	}
@@ -345,10 +352,23 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 				(server->ipc_fence && output != server->ipc_fence)) {
 			continue;
 		}
-		fprintf(out, "%s{\"output\":\"%s\",\"current\":%d,\"windows\":[",
+		fprintf(out, "%s{\"output\":\"%s\",\"current\":%d,\"names\":[",
 			first ? "" : ",", output->wlr_output->name, output->desktop + 1);
+		for (int d = 0; d < output->ndesktops; d++) {
+			fprintf(out, "%s\"", d ? "," : "");
+			for (const char *p = output->desktop_names[d]; *p; p++) {
+				if (*p == '"' || *p == '\\') fputc('\\', out);
+				fputc(*p, out);
+			}
+			fputc('"', out);
+		}
+		fputs("],\"made_for\":[", out);
+		for (int d = 0; d < output->ndesktops; d++) {
+			fprintf(out, "%s%u", d ? "," : "", output->desktop_owner[d]);
+		}
+		fputs("],\"windows\":[", out);
 		first = false;
-		for (int d = 0; d < server->desktops; d++) {
+		for (int d = 0; d < output->ndesktops; d++) {
 			fprintf(out, "%s[", d ? "," : "");
 			bool first_window = true;
 			struct qoo_toplevel *toplevel;
@@ -363,6 +383,228 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 		fputs("]}", out);
 	}
 	fputs("]}", out);
+}
+
+/* ---- a screen's own row of desktops ------------------------------------ */
+
+/* The names of a screen's ordinary desktops, remembered between runs. */
+static void desktops_save(struct qoo_output *output) {
+	char key[96], value[QOO_MAX_DESKTOPS * 33 + 1] = "";
+	snprintf(key, sizeof(key), "desktops.%s", output->wlr_output->name);
+	bool first = true;
+	for (int d = 0; d < output->ndesktops; d++) {
+		if (output->desktop_owner[d]) {
+			continue; // (made for a full-screen window: it goes with it)
+		}
+		if (!first) {
+			strcat(value, "|");
+		}
+		first = false;
+		strcat(value, output->desktop_names[d]);
+	}
+	qoo_setting_set(output->server, key, value);
+}
+
+static void clean_name(char *to, size_t size, const char *from) {
+	size_t n = 0;
+	while (from && *from == ' ') {
+		from++;
+	}
+	for (; from && *from && n + 1 < size; from++) {
+		if (*from != '|' && (unsigned char)*from >= 0x20) {
+			to[n++] = *from;
+		}
+	}
+	/* (Cut short, it must not end part of the way through a character.) */
+	size_t start = n;
+	while (start > 0 && ((unsigned char)to[start - 1] & 0xc0) == 0x80) {
+		start--;
+	}
+	if (start > 0 && ((unsigned char)to[start - 1] & 0x80)) {
+		unsigned char lead = (unsigned char)to[start - 1];
+		size_t want = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2;
+		if (n - (start - 1) < want) {
+			n = start - 1;
+		}
+	}
+	while (n > 0 && to[n - 1] == ' ') {
+		n--;
+	}
+	to[n] = '\0';
+}
+
+/* A new screen: as many desktops as last time, with their names. */
+void qoo_desktop_output_init(struct qoo_output *output) {
+	struct qoo_server *server = output->server;
+	char key[96];
+	snprintf(key, sizeof(key), "desktops.%s", output->wlr_output->name);
+	const char *saved = qoo_setting_get(server, key);
+	output->ndesktops = 0;
+	if (saved) {
+		char copy[QOO_MAX_DESKTOPS * 33 + 1];
+		snprintf(copy, sizeof(copy), "%s", saved);
+		for (char *name = copy; name && output->ndesktops < QOO_MAX_DESKTOPS;) {
+			char *bar = strchr(name, '|');
+			if (bar) {
+				*bar = '\0';
+			}
+			clean_name(output->desktop_names[output->ndesktops],
+				sizeof(output->desktop_names[0]), name);
+			output->ndesktops++;
+			name = bar ? bar + 1 : NULL;
+		}
+	}
+	if (output->ndesktops == 0) {
+		output->ndesktops = server->desktops;
+	}
+}
+
+/* What a desktop is called: its name, else its number. */
+void qoo_desktop_label(struct qoo_output *output, int desktop, char *label,
+		size_t size) {
+	struct qoo_toplevel *owner = desktop >= 0 && desktop < output->ndesktops &&
+		output->desktop_owner[desktop] ?
+		qoo_toplevel_by_id(output->server, output->desktop_owner[desktop]) : NULL;
+	if (owner && qoo_toplevel_title(owner)[0]) {
+		clean_name(label, size, qoo_toplevel_title(owner)); // (as it is now)
+	} else if (desktop >= 0 && desktop < output->ndesktops &&
+			output->desktop_names[desktop][0]) {
+		snprintf(label, size, "%s", output->desktop_names[desktop]);
+	} else {
+		snprintf(label, size, "%d", desktop + 1);
+	}
+}
+
+void qoo_desktop_set_name(struct qoo_output *output, int desktop,
+		const char *name) {
+	if (desktop < 0 || desktop >= output->ndesktops) {
+		return;
+	}
+	clean_name(output->desktop_names[desktop], sizeof(output->desktop_names[0]),
+		name);
+	desktops_save(output);
+	qoo_panel_update(output->server);
+}
+
+/* A new desktop at `index` (the ones from there on move up one). Returns
+ * where it is, or -1 if the screen has as many as it can. */
+int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
+		uint32_t owner) {
+	struct qoo_server *server = output->server;
+	if (output->ndesktops >= QOO_MAX_DESKTOPS) {
+		return -1;
+	}
+	index = index < 0 ? 0 : index > output->ndesktops ? output->ndesktops : index;
+	for (int d = output->ndesktops; d > index; d--) {
+		memcpy(output->desktop_names[d], output->desktop_names[d - 1],
+			sizeof(output->desktop_names[0]));
+		output->desktop_owner[d] = output->desktop_owner[d - 1];
+	}
+	clean_name(output->desktop_names[index], sizeof(output->desktop_names[0]),
+		name);
+	output->desktop_owner[index] = owner;
+	output->ndesktops++;
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->output == output && toplevel->desktop >= index) {
+			toplevel->desktop++;
+		}
+	}
+	if (output->desktop >= index) {
+		output->desktop++;
+	}
+	if (!owner) {
+		desktops_save(output);
+	}
+	qoo_panel_update(server);
+	return index;
+}
+
+/* Take a desktop away. Its windows move to the one before it (the one
+ * after, for the first). A screen keeps at least one. */
+bool qoo_desktop_remove(struct qoo_output *output, int index) {
+	struct qoo_server *server = output->server;
+	if (index < 0 || index >= output->ndesktops || output->ndesktops <= 1) {
+		return false;
+	}
+	int target = index > 0 ? index - 1 : 1;
+	bool owned = output->desktop_owner[index] != 0;
+	if (owned) {
+		/* Back to where the full-screen window came from: the nearest
+		 * ordinary desktop before it. */
+		for (int d = index - 1; d >= 0; d--) {
+			if (!output->desktop_owner[d]) {
+				target = d;
+				break;
+			}
+		}
+	}
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->output == output && toplevel->desktop == index) {
+			toplevel->desktop = target;
+			toplevel->nparked = 0;
+		}
+	}
+	if (output->desktop == index) {
+		desktop_switch(output, target, NULL);
+	}
+	for (int d = index; d + 1 < output->ndesktops; d++) {
+		memcpy(output->desktop_names[d], output->desktop_names[d + 1],
+			sizeof(output->desktop_names[0]));
+		output->desktop_owner[d] = output->desktop_owner[d + 1];
+	}
+	output->ndesktops--;
+	output->desktop_names[output->ndesktops][0] = '\0';
+	output->desktop_owner[output->ndesktops] = 0;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->output == output && toplevel->desktop > index) {
+			toplevel->desktop--;
+		}
+	}
+	if (output->desktop > index) {
+		output->desktop--;
+	}
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->output == output) {
+			qoo_toplevel_update_visibility(toplevel);
+		}
+	}
+	if (!owned) {
+		desktops_save(output);
+	}
+	update_pointers(server);
+	qoo_panel_update(server);
+	return true;
+}
+
+/* A desktop made for a full-screen window goes once that window is no
+ * longer full screen on it: closed, restored, or taken somewhere else. */
+void qoo_desktop_sweep(struct qoo_server *server) {
+	static bool busy;
+	if (busy) {
+		return;
+	}
+	busy = true;
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		for (int d = 0; d < output->ndesktops; d++) {
+			uint32_t owner = output->desktop_owner[d];
+			if (!owner) {
+				continue;
+			}
+			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, owner);
+			if (toplevel && toplevel->mapped && toplevel->fullscreen &&
+					toplevel->output == output && toplevel->desktop == d) {
+				continue;
+			}
+			if (!qoo_desktop_remove(output, d)) {
+				output->desktop_owner[d] = 0; // (the only one left: it stays)
+			}
+			d = -1; // the row has changed: look again from the start
+		}
+	}
+	busy = false;
 }
 
 void qoo_desktop_init(struct qoo_server *server) {

@@ -167,7 +167,8 @@ static void panel_render(struct qoo_panel *panel) {
 
 	/* This screen's desktops: the one showing is lit, ones with windows on
 	 * them are marked with a dot. */
-	if (server->desktops > 1) {
+	{
+		struct qoo_output *output = panel->output;
 		bool occupied[QOO_MAX_DESKTOPS] = {false};
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
@@ -176,19 +177,26 @@ static void panel_render(struct qoo_panel *panel) {
 				occupied[toplevel->desktop] = true;
 			}
 		}
-		const int dw = 24;
-		for (int d = 0; d < server->desktops; d++) {
-			bool current = d == panel->output->desktop;
-			char label[16];
-			snprintf(label, sizeof(label), "%d", d + 1);
+		for (int d = 0; d < output->ndesktops; d++) {
+			bool current = d == output->desktop;
+			char label[160];
+			qoo_desktop_label(output, d, label, sizeof(label));
+			/* A number gets a square; a name gets the room it needs. */
+			int dw = 24;
+			qoo_text_size(PANEL_FONT, label, 0, &tw, NULL);
+			if (output->desktop_names[d][0] || output->desktop_owner[d]) {
+				dw = (tw > 96 ? 96 : tw) + 16;
+			}
 			if (current) {
 				qoo_rounded_rect(cr, x, by, dw, PANEL_BUTTON_H, 7);
 				cairo_set_source_rgba(cr, 1, 1, 1, 0.16);
 				cairo_fill(cr);
 			}
-			qoo_text_size(PANEL_FONT, label, 0, &tw, NULL);
-			qoo_text_draw(cr, PANEL_FONT, label, x + (dw - tw) / 2.0, ty - 1, 0,
-				current || occupied[d] ? color_text : color_dim);
+			if (tw > dw - 8) {
+				tw = dw - 8;
+			}
+			qoo_text_draw(cr, PANEL_FONT, label, x + (dw - tw) / 2.0, ty - 1,
+				dw - 8, current || occupied[d] ? color_text : color_dim);
 			if (occupied[d]) {
 				cairo_arc(cr, x + dw / 2.0, by + PANEL_BUTTON_H - 4.5, 1.6, 0, 6.2832);
 				cairo_set_source_rgba(cr, 0.92, 0.93, 0.95, current ? 0.95 : 0.60);
@@ -439,6 +447,21 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 		}
 		if (item->kind == PANEL_APPS && button == BTN_LEFT) {
 			qoo_launcher_toggle(cursor);
+		} else if (item->kind == PANEL_CURSOR && button == BTN_RIGHT) {
+			struct qoo_cursor *about = qoo_cursor_by_id(server, item->id);
+			if (about) {
+				qoo_menu_qooer(cursor, about);
+			}
+			return;
+		} else if (item->kind == PANEL_DESKTOP && button == BTN_RIGHT) {
+			qoo_menu_desktop(cursor, panel->output, (int)item->id - 1);
+			return;
+		} else if (item->kind == PANEL_WINDOW && button == BTN_RIGHT) {
+			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
+			if (toplevel) {
+				qoo_menu_window(cursor, toplevel);
+			}
+			return;
 		} else if (item->kind == PANEL_CURSOR) {
 			/* A cursor lent to a program: click its pill to stop it and to
 			 * let it carry on, middle-click to end the loan. (Not something
@@ -476,6 +499,9 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			}
 		}
 		return;
+	}
+	if (button == BTN_RIGHT) {
+		qoo_menu_panel(cursor, panel->output); // (the empty part of the bar)
 	}
 }
 

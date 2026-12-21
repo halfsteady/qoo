@@ -22,7 +22,10 @@ Every command prints one line of JSON. Examples:
     qooctl attach 3 2                   make input device 3 drive cursor 2
     qooctl close 5                      ask window 5 to close
     qooctl minimize 5                   hide window 5 (focusing it brings it back)
-    qooctl tile 5 left                  left | right | max | none
+    qooctl tile 5 left                  left | right | top-left | top-right |
+                                        bottom-left | bottom-right | max | none
+    qooctl pin 5 top [on|off]           keep window 5 above the others
+    qooctl pin 5 desktops [on|off]      show it on every desktop of its screen
     qooctl fullscreen 5 [on|off]        the whole screen, no frame or panel (no word: toggle)
     qooctl launcher 2 open              open | close | toggle cursor 2's launcher;
                                         with no action, just describe it
@@ -43,6 +46,19 @@ Every command prints one line of JSON. Examples:
                                         (or: next | prev; add "take" to bring the
                                         window that cursor is in)
     qooctl send 5 desktop 2             put window 5 on desktop 2 of its screen
+    qooctl desktop-add HEADLESS-1 [2] [Name]
+                                        a new desktop on that screen (after desktop 2;
+                                        without a number, at the end)
+    qooctl desktop-name HEADLESS-1 2 Mail   name a desktop (no name: its number again)
+    qooctl desktop-remove HEADLESS-1 2  take one away; its windows move to the one before
+    qooctl set terminal kitty           change a setting now and keep it (no value:
+                                        forget it); the names are the config file's
+    qooctl settings                     what has been set that way
+    qooctl cursor-name 2 Ann            what a cursor is called
+    qooctl cursor-color 2 '#ff8800'     and its colour
+    qooctl sheet 2 settings [page]      open Settings for cursor 2; also: desktop
+                                        OUTPUT N | window ID | qooer ID | panel OUTPUT
+                                        (their right-click menus) | close
     qooctl send 5 screen HDMI-A-1       move window 5 to another screen
     qooctl share new claude             lend a new cursor to a program: prints its
                                         secret (QOO_SHARE=secret qooctl ... then

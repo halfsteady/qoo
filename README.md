@@ -158,7 +158,35 @@ The lent cursor is on the desktop like any other, with its name on its tag.
 No mouse or keyboard is ever attached to a cursor made for a program.
 In the panel its pill has a ring around the dot. **Click the pill to pause
 it** (everything it asks is refused until you click again), **middle-click
-to end the loan**; `qooctl shares`, `share-pause`, `unshare` do the same.
+to end the loan**, right-click for a menu with both and the screen it is
+kept to; `qooctl shares`, `share-pause`, `unshare` do the same.
+
+**Settings → Agents** does this without a terminal, for Controlplaine. You
+add each Controlplaine **install** you use once: type its address (and a
+name, or it takes the one the install gives itself), or press *Find the
+installs this machine's Controlplaine knows* and pick from those. The one
+on this machine is there to start with. *Lend this desktop to a task…* then
+asks that install which tasks it has, there and then, and lists them, with
+the one you lent to last time marked; pick one, and qoo puts the usual
+question on the desktop before anything is lent. A loan is to a task, which
+means to every terminal in it. Each install has its own connection, so the
+desktop can be lent to tasks on several at once, and *Disconnect* ends one.
+Under *When lending* you say whether it may click and type or only look,
+and whether it gets every screen or one; right-clicking a desktop and
+choosing *Share this screen with an agent…* opens the page with that screen
+filled in.
+
+Behind the page is Controlplaine's bridge, `controlplaine-qoo`, which qoo
+starts once per install (`-server`, `-name`, `-screen`, `-control` as
+filled in, `QOO_SOCKET` in its environment) and keeps for as long as the
+loan lasts; closing qoo ends them all. Another bridge that takes the same
+arguments can stand in: `qooctl set agent.command my-bridge`. qoo itself
+talks to a Controlplaine only when you press a button for it, with `curl`:
+`GET /api/health` to ask an install who it is when you add it (one found
+through this machine's Controlplaine must be who that Controlplaine says it
+is, or it is not added), and `GET /api/federation/peers` of the one on
+this machine to find the others. An address is `https://`, or `http://`
+for this machine only.
 
 A lent cursor is a pair of hands at your desk: it can click and type in any
 window it can reach. To keep it out of yours, **keep it to one screen**:
@@ -192,7 +220,22 @@ about your windows and what is on your screens, not about your files.
   other's. `Mod+Ctrl+Left/Right` goes to the desktop before or after,
   `Mod+Ctrl+1`…`9` straight to one; add `Shift` to bring the window you are
   in. Focusing a window that is put away (from a script, or because an app
-  asked) brings its desktop up.
+  asked) brings its desktop up. **Right-click a desktop** in the panel to
+  name it, add one after it or take it away (its windows move to the one
+  before); a named desktop shows its name instead of its number, and the
+  names are remembered for each screen.
+- **Right-click menus.** On a desktop in the panel; on a title bar or a
+  window's button in the panel (snap, full screen, pin, move to another
+  desktop or screen, minimize, close); on a qooer's pill (rename, colour,
+  pause or end a loan); and on the empty part of the panel (new desktop,
+  Settings, lock). A menu belongs to the cursor that opened it, in that
+  cursor's colour, and works from the keyboard too: arrows, Enter, Escape.
+
+  ![Two menus open at once, one in each cursor's colour](docs/menus.png)
+
+  *Ann has right-clicked the desktop called Mail; Ben has right-clicked a
+  title bar and is choosing a quarter of the screen for his window.*
+
 - **Several screens.** Each has its own panel, its own desktops and its own
   wallpaper. A window opens on the screen its cursor is on, maximizes to
   that screen, and stays with it when screens are rearranged. Drag a window
@@ -228,13 +271,28 @@ each panel lists only what is on the desktop its screen is showing.*
   nobody else's, and what it starts opens focused for that cursor only. Two
   people can each have theirs open at once.
 - **Windows** have minimize, maximize and close buttons. Drag a title bar to
-  the left or right screen edge to fill that half, to the top to maximize;
-  drag it away again to restore. Double-click a title bar to maximize.
+  the left or right screen edge to fill that half, **into a corner for that
+  quarter**, to the top to maximize; drag it away again to restore.
+  `Mod+Left/Right` take a half, and from a half `Mod+Up/Down` take its
+  quarters. Double-click a title bar to maximize.
+- **Pinning.** `Mod+P` keeps a window **on top** of the ones that are not
+  pinned, whoever brings them forward. `Mod+Shift+P` shows it on **every
+  desktop** of its screen. A pinned window says so in its title bar; both
+  switches are in the window's right-click menu, and `qooctl pin 5 top`.
 - **Full screen.** `Mod+Shift+F`, an app's own way of asking (F11 in a
   browser, a video's button), or `qooctl fullscreen 5`: the window takes its
-  whole screen, with no frame and no panel. When another window comes to the
-  front the panel is back, and the full-screen window waits behind it at
-  full size. Only that screen is affected.
+  whole screen, with no frame and no panel. As on a Mac it gets **a desktop
+  of its own**, next to the one it was on and named after it, so the other
+  windows stay where they were, one desktop to the left; the desktop goes
+  when the window leaves full screen or closes. Push a pointer against the
+  top edge and the panel comes back for as long as the pointer stays on it.
+  Only that screen is affected. With `fullscreen = window` it covers the
+  desktop it is on instead, and the panel is back whenever another window
+  comes to the front.
+- **Qooers.** That is what qoo calls whoever is behind a cursor: a person at
+  the desk, someone watching from a browser, a program you lent one to.
+  Each has a name and a colour, which you can change (right-click its pill,
+  or Settings) and which are remembered.
 - **Wallpaper**: a generated gradient, or `wallpaper = picture.png`.
 - **Notifications** appear top right, on the screen of the cursor they belong
   to and marked with its colour. qoo is the desktop's notification service,
@@ -279,7 +337,27 @@ that clicked. To use a third-party bar instead of the built-in panel:
 
 ### Settings
 
-`~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
+**Settings** is in the launcher (and on `Mod+,`): a page drawn by qoo, for
+the cursor that opened it.
+
+- *General*: the shortcut key, terminal, screenshot command, wallpaper, and
+  when to lock.
+- *Desktops*: every screen's desktops, to name, add and remove.
+- *Windows*: whether a full-screen app gets a desktop of its own, and the
+  keys for snapping and pinning.
+- *Qooers*: everyone's name and colour; make one, remove one, pause or end
+  a loan.
+- *Agents*: the Controlplaine installs you have added, to lend this desktop
+  to a task on one, and what is lent right now.
+- *About*: the version and what changed in each ([CHANGELOG.md](CHANGELOG.md)).
+
+![The Settings page, showing three qooers, one of them lent to a program](docs/settings.png)
+
+What you choose takes effect at once and is kept in `~/.config/qoo/settings`
+(or `$QOO_SETTINGS`), a file qoo writes. `qooctl set terminal kitty` does the
+same from a script, and `qooctl settings` lists what has been set.
+
+Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
 
     # comment
     mod = super                  # or alt
@@ -290,7 +368,9 @@ that clicked. To use a third-party bar instead of the built-in panel:
     cursor_size = 24             # how big pointers are drawn; 48 is double
     cursor_theme = Adwaita       # for apps that paint their own pointer
                                  # (default: qoo's own drawings)
-    desktops = 4                 # on each screen, 1 to 9
+    desktops = 4                 # on each screen to start with, 1 to 12
+    fullscreen = desktop         # a full-screen window gets its own desktop
+                                 # (or window: it covers the one it is on)
     virtual_screens = 1920x1080  # screens with no monitor (a list of sizes)
     lock_after = 10              # minutes without input; 0 = never
     keyboard_layout = us,de
@@ -299,8 +379,9 @@ that clicked. To use a third-party bar instead of the built-in panel:
     output * scale 2             # every screen
     autostart = waybar           # one line per program
 
-`qoo -h` lists the environment variable behind each setting; the environment
-wins over the file, so `QOO_MOD=alt qoo` does what it says.
+`qoo -h` lists the environment variable behind each setting. The environment
+wins over what Settings kept, which wins over the config file, so
+`QOO_MOD=alt qoo` does what it says.
 
 ## Keys and mouse
 
@@ -318,8 +399,13 @@ A shortcut acts for the cursor whose keyboard pressed it.
 | the same with `Shift` | …and bring the window I am in |
 | `Mod+Shift+Left` / `Right` / `Up` / `Down` | send my window to the next screen that way |
 | `Mod+Up` or `Mod+F` | maximize / restore |
-| `Mod+Shift+F` | the whole screen, with no frame and no panel; again to go back |
+| `Mod+Shift+F` | full screen, on a desktop of its own; again to go back |
 | `Mod+Left`, `Mod+Right` | fill the left / right half; again to restore |
+| `Mod+Up`, `Mod+Down` from a half | the top / bottom quarter on that side; back the other way |
+| `Mod+P` | keep my window on top of the others; again to stop |
+| `Mod+Shift+P` | show my window on every desktop of its screen; again to stop |
+| `Mod+,` | Settings |
+| right-click a desktop, a title bar, a panel button or a pill | its menu |
 | `Mod+Down` | restore; if already floating, minimize (`Mod+M` always minimizes) |
 | drag a title bar, or `Mod`+drag anywhere | move a window |
 | drag a window edge, or `Mod`+right-drag | resize |
@@ -401,14 +487,18 @@ art: <https://blinry.org/multi-seat-wayland/>.
   protocol); the built-in lock is the only one. Notifications have no
   history, and of an app's action buttons only the default action (a click)
   is offered.
-- **Settings are read at startup only**, and there is no graphical settings
-  app beyond *wdisplays* for screens. No per-device input settings yet
-  (tap-to-click, natural scrolling, pointer speed), no screen mirroring.
+- **Settings**: the keyboard layout, pointer size and theme, and the panel
+  being on or off are still read at startup only, from the config file.
+  Screens are set up with *wdisplays*, not the Settings page. No per-device
+  input settings yet (tap-to-click, natural scrolling, pointer speed), no
+  screen mirroring. A text box in Settings has no cursor keys or paste:
+  type, Backspace, Enter.
 - **Desktops**: no overview of all of them at once, no dragging a window
-  onto a number in the panel, and third-party bars cannot show or switch
-  them (they can list the windows on the desktop that is showing). A window
-  that left an unplugged screen does not go back by itself when the screen
-  returns.
+  onto a desktop in the panel, no reordering, and third-party bars cannot
+  show or switch them (they can list the windows on the desktop that is
+  showing). A window that left an unplugged screen does not go back by
+  itself when the screen returns. Desktops made for full-screen windows are
+  not remembered between runs.
 - **A desktop needs a screen.** Two people at one monitor see the same
   desktop; for a desktop of their own, the second person needs a second
   screen, real or virtual.

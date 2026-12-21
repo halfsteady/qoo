@@ -26,7 +26,20 @@ struct ipc_client {
 	size_t len;
 	uint32_t grant; // not 0: this connection may only act as a shared cursor
 	bool bound;     // ...and that share ends when this connection does
+	/* A drag on its way: the button is down, the pointer travels a step at
+	 * a time, and the answer is owed when the button comes up. */
+	struct wl_event_source *drag_timer;
+	uint32_t drag_cursor, drag_button;
+	double drag_x, drag_y, drag_to_x, drag_to_y;
+	int drag_step;
 };
+
+/* A drag takes about a quarter of a second, as a hand's would: an app
+ * that moves its own window, or starts a drag-and-drop, does so by asking
+ * for it while the button is still held, which it cannot if press, travel
+ * and release all reach it at once. */
+#define DRAG_STEPS 12
+#define DRAG_STEP_MS 16
 
 static void json_string(FILE *out, const char *s) {
 	fputc('"', out);
@@ -54,8 +67,8 @@ static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 	json_string(out, cursor->name);
 	fprintf(out, ",\"x\":%d,\"y\":%d,\"color\":\"#%02x%02x%02x\",\"persistent\":%s",
 		(int)cursor->wlr_cursor->x, (int)cursor->wlr_cursor->y,
-		(int)(cursor->color[0] * 255), (int)(cursor->color[1] * 255),
-		(int)(cursor->color[2] * 255), cursor->persistent ? "true" : "false");
+		(int)(cursor->color[0] * 255 + 0.5f), (int)(cursor->color[1] * 255 + 0.5f),
+		(int)(cursor->color[2] * 255 + 0.5f), cursor->persistent ? "true" : "false");
 	if (cursor->focus) {
 		fprintf(out, ",\"focus\":%u", cursor->focus->id);
 	} else {
@@ -104,10 +117,11 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 	fprintf(out, ",\"content\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}",
 		box.x + b, box.y + b + title, toplevel->content_w,
 		toplevel->content_h);
-	static const char *tiles[] = {"none", "maximized", "left", "right"};
-	fprintf(out, ",\"minimized\":%s,\"tile\":\"%s\",\"fullscreen\":%s",
-		toplevel->minimized ? "true" : "false", tiles[toplevel->tile],
-		toplevel->fullscreen ? "true" : "false");
+	fprintf(out, ",\"minimized\":%s,\"tile\":\"%s\",\"fullscreen\":%s,"
+		"\"on_top\":%s,\"every_desktop\":%s",
+		toplevel->minimized ? "true" : "false", qoo_tile_name(toplevel->tile),
+		toplevel->fullscreen ? "true" : "false",
+		toplevel->on_top ? "true" : "false", toplevel->sticky ? "true" : "false");
 	if (toplevel->output) {
 		fprintf(out, ",\"output\":\"%s\"", toplevel->output->wlr_output->name);
 	} else {
@@ -163,6 +177,8 @@ static struct qoo_cursor *arg_cursor(struct qoo_server *server, char **rest,
 	}
 	return cursor;
 }
+
+static int ipc_drag_step(void *data);
 
 static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	char *rest = line;
@@ -457,6 +473,24 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				!strcmp(which, "middle") ? BTN_MIDDLE : BTN_LEFT;
 			int count = !strcmp(cmd, "click") ? atoi(next_word(&rest)) : 1;
 			count = count < 1 ? 1 : count > 3 ? 3 : count;
+			struct ipc_client *client = server->ipc_current;
+			if (!strcmp(cmd, "drag") && client && !client->drag_timer) {
+				/* Press now; ipc_drag_step does the rest and answers. */
+				qoo_cursor_button(cursor, now, button,
+					WL_POINTER_BUTTON_STATE_PRESSED);
+				qoo_cursor_frame(cursor);
+				client->drag_cursor = cursor->id;
+				client->drag_button = button;
+				client->drag_x = x;
+				client->drag_y = y;
+				client->drag_to_x = to_x;
+				client->drag_to_y = to_y;
+				client->drag_step = 0;
+				client->drag_timer =
+					wl_event_loop_add_timer(server->loop, ipc_drag_step, client);
+				wl_event_source_timer_update(client->drag_timer, DRAG_STEP_MS);
+				return;
+			}
 			for (int i = 0; i < count; i++, now += 12) {
 				qoo_cursor_button(cursor, now, button,
 					WL_POINTER_BUTTON_STATE_PRESSED);
@@ -558,6 +592,138 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "desktop-add") || !strcmp(cmd, "desktop-remove") ||
+			!strcmp(cmd, "desktop-name")) {
+		/* desktop-add OUTPUT [AFTER] [name]; desktop-remove OUTPUT N;
+		 * desktop-name OUTPUT N [name] */
+		struct qoo_output *output = qoo_output_by_name(server, next_word(&rest));
+		if (!output) {
+			reply_error(out, "no such output");
+			return;
+		}
+		if (!strcmp(cmd, "desktop-add")) {
+			int after = output->ndesktops;
+			if (rest[0] >= '0' && rest[0] <= '9') {
+				after = atoi(next_word(&rest));
+			}
+			unescape(rest);
+			int made = qoo_desktop_insert(output, after, rest, 0);
+			if (made < 0) {
+				reply_error(out, "that screen has as many desktops as it can");
+				return;
+			}
+			fprintf(out, "{\"ok\":true,\"desktop\":%d}", made + 1);
+			return;
+		}
+		int which = atoi(next_word(&rest)) - 1;
+		if (which < 0 || which >= output->ndesktops) {
+			reply_error(out, "no such desktop");
+			return;
+		}
+		if (!strcmp(cmd, "desktop-name")) {
+			unescape(rest);
+			qoo_desktop_set_name(output, which, rest);
+		} else if (output->desktop_owner[which] ||
+				!qoo_desktop_remove(output, which)) {
+			reply_error(out, output->desktop_owner[which] ?
+				"that desktop belongs to a full-screen window" :
+				"a screen keeps one desktop");
+			return;
+		}
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "set")) {
+		/* set KEY [VALUE]: change a setting now and keep it (no value:
+		 * forget it). settings: what has been set this way. */
+		char *key = next_word(&rest);
+		if (!key[0] || strchr(key, '=')) {
+			reply_error(out, "usage: set KEY [VALUE]");
+			return;
+		}
+		unescape(rest);
+		qoo_setting_set(server, key, rest[0] ? rest : NULL);
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "settings")) {
+		qoo_settings_describe(server, out);
+	} else if (!strcmp(cmd, "cursor-name") || !strcmp(cmd, "cursor-color")) {
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		if (!strcmp(cmd, "cursor-name")) {
+			unescape(rest);
+			qoo_cursor_set_name(cursor, rest);
+		} else {
+			unsigned r, g, b;
+			if (sscanf(rest, "#%2x%2x%2x", &r, &g, &b) != 3) {
+				reply_error(out, "usage: cursor-color CURSOR #rrggbb");
+				return;
+			}
+			const float rgb[3] = {r / 255.0f, g / 255.0f, b / 255.0f};
+			qoo_cursor_set_color(cursor, rgb);
+		}
+		fputs("{\"ok\":true,\"cursor\":", out);
+		write_cursor(out, cursor);
+		fputc('}', out);
+	} else if (!strcmp(cmd, "sheet")) {
+		/* sheet CURSOR settings [PAGE] | desktop OUTPUT N | window ID |
+		 * qooer ID | panel OUTPUT | close: what a right click or the
+		 * launcher would open for that cursor. */
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		char *what = next_word(&rest);
+		if (!strcmp(what, "settings")) {
+			char *page = next_word(&rest);
+			qoo_settings_open(cursor, page[0] ? page : NULL);
+		} else if (!strcmp(what, "desktop") || !strcmp(what, "panel")) {
+			struct qoo_output *output = qoo_output_by_name(server, next_word(&rest));
+			if (!output) {
+				reply_error(out, "no such output");
+				return;
+			}
+			if (!strcmp(what, "panel")) {
+				qoo_menu_panel(cursor, output);
+			} else {
+				qoo_menu_desktop(cursor, output, atoi(next_word(&rest)) - 1);
+			}
+		} else if (!strcmp(what, "window")) {
+			struct qoo_toplevel *toplevel =
+				qoo_toplevel_by_id(server, (uint32_t)atoi(next_word(&rest)));
+			if (!toplevel || !toplevel->mapped) {
+				reply_error(out, "no such window");
+				return;
+			}
+			qoo_menu_window(cursor, toplevel);
+		} else if (!strcmp(what, "qooer")) {
+			struct qoo_cursor *about =
+				qoo_cursor_by_id(server, (uint32_t)atoi(next_word(&rest)));
+			if (!about) {
+				reply_error(out, "no such cursor");
+				return;
+			}
+			qoo_menu_qooer(cursor, about);
+		} else {
+			qoo_launcher_close(cursor);
+		}
+		fprintf(out, "{\"ok\":true,\"open\":%s}", cursor->launcher ? "true" : "false");
+	} else if (!strcmp(cmd, "pin")) {
+		/* pin WINDOW top|desktops [on|off]: keep it above other windows, or
+		 * on every desktop of its screen (no word: the other way round). */
+		struct qoo_toplevel *toplevel =
+			qoo_toplevel_by_id(server, (uint32_t)atoi(next_word(&rest)));
+		char *what = next_word(&rest), *how = next_word(&rest);
+		bool top = !strcmp(what, "top");
+		if (!toplevel || !toplevel->mapped || (!top && strcmp(what, "desktops"))) {
+			reply_error(out, toplevel ? "usage: pin WINDOW top|desktops [on|off]" :
+				"no such window");
+			return;
+		}
+		bool now = top ? toplevel->on_top : toplevel->sticky;
+		bool want = !strcmp(how, "on") ? true : !strcmp(how, "off") ? false : !now;
+		if (top) {
+			qoo_toplevel_set_on_top(toplevel, want);
+		} else {
+			qoo_toplevel_set_sticky(toplevel, want);
+		}
+		fprintf(out, "{\"ok\":true,\"on_top\":%s,\"every_desktop\":%s}",
+			toplevel->on_top ? "true" : "false", toplevel->sticky ? "true" : "false");
 	} else if (!strcmp(cmd, "fullscreen")) {
 		struct qoo_toplevel *toplevel =
 			qoo_toplevel_by_id(server, (uint32_t)atoi(next_word(&rest)));
@@ -580,11 +746,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (!strcmp(cmd, "minimize")) {
 			qoo_toplevel_set_minimized(toplevel, true);
 		} else {
-			char *how = next_word(&rest);
-			qoo_toplevel_set_tile(toplevel,
-				!strcmp(how, "left") ? QOO_TILE_LEFT :
-				!strcmp(how, "right") ? QOO_TILE_RIGHT :
-				!strcmp(how, "max") ? QOO_TILE_MAXIMIZED : QOO_TILE_NONE);
+			qoo_toplevel_set_tile(toplevel, qoo_tile_by_name(next_word(&rest)));
 		}
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "launcher")) {
@@ -707,7 +869,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		char *which = next_word(&rest);
 		int target = !strcmp(which, "next") ? output->desktop + 1 :
 			!strcmp(which, "prev") ? output->desktop - 1 : atoi(which) - 1;
-		if (target < 0 || target >= server->desktops) {
+		if (target < 0 || target >= output->ndesktops) {
 			reply_error(out, "no such desktop");
 			return;
 		}
@@ -724,7 +886,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		char *where = next_word(&rest), *which = next_word(&rest);
 		if (!strcmp(where, "desktop")) {
 			int target = atoi(which) - 1;
-			if (target < 0 || target >= server->desktops) {
+			if (target < 0 || !toplevel->output ||
+					target >= toplevel->output->ndesktops) {
 				reply_error(out, "no such desktop");
 				return;
 			}
@@ -764,6 +927,15 @@ static void ipc_client_close(struct ipc_client *client) {
 	if (lent) {
 		qoo_cursor_release_buttons(lent);
 	}
+	if (client->drag_timer) {
+		struct qoo_cursor *dragging =
+			qoo_cursor_by_id(client->server, client->drag_cursor);
+		wl_event_source_remove(client->drag_timer);
+		client->drag_timer = NULL;
+		if (dragging) {
+			qoo_cursor_release_buttons(dragging);
+		}
+	}
 	if (grant && client->bound) {
 		qoo_grant_revoke(client->server, grant); // it asked for that: "bind"
 	}
@@ -771,6 +943,20 @@ static void ipc_client_close(struct ipc_client *client) {
 	close(client->fd);
 	wl_list_remove(&client->link);
 	free(client);
+}
+
+static void ipc_send(struct ipc_client *client, const char *reply, size_t size) {
+	size_t off = 0;
+	while (off < size) {
+		ssize_t n = send(client->fd, reply + off, size - off, MSG_NOSIGNAL);
+		if (n <= 0) {
+			if (n < 0 && (errno == EINTR || errno == EAGAIN)) {
+				continue;
+			}
+			break;
+		}
+		off += (size_t)n;
+	}
 }
 
 static void ipc_run_line(struct ipc_client *client, char *line) {
@@ -864,18 +1050,69 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 	}
 	fputc('\n', out);
 	fclose(out);
-	size_t off = 0;
-	while (off < size) {
-		ssize_t n = send(client->fd, reply + off, size - off, MSG_NOSIGNAL);
-		if (n <= 0) {
-			if (n < 0 && (errno == EINTR || errno == EAGAIN)) {
-				continue;
-			}
-			break;
-		}
-		off += (size_t)n;
+	if (!client->drag_timer) { // (a drag answers when it is done)
+		ipc_send(client, reply, size);
 	}
 	free(reply);
+}
+
+/* Run the whole lines that have arrived, up to one that takes time. */
+static void ipc_client_run(struct ipc_client *client) {
+	char *start = client->buf, *nl;
+	while (!client->drag_timer &&
+			(nl = memchr(start, '\n', client->len - (size_t)(start - client->buf)))) {
+		*nl = '\0';
+		if (nl > start && nl[-1] == '\r') {
+			nl[-1] = '\0';
+		}
+		ipc_run_line(client, start);
+		start = nl + 1;
+	}
+	size_t remaining = client->len - (size_t)(start - client->buf);
+	memmove(client->buf, start, remaining);
+	client->len = remaining;
+	if (client->len >= sizeof(client->buf) - 1) {
+		ipc_client_close(client); // line too long
+	}
+}
+
+static int ipc_drag_step(void *data) {
+	struct ipc_client *client = data;
+	struct qoo_server *server = client->server;
+	struct qoo_cursor *cursor = qoo_cursor_by_id(server, client->drag_cursor);
+	struct qoo_grant *grant = client->grant ?
+		qoo_grant_by_id(server, client->grant) : NULL;
+	/* What a lent cursor may do can change while it is at it. */
+	const char *code = !cursor || (client->grant && !grant) ? "ended" :
+		grant && grant->paused ? "paused" : server->locked ? "locked" : NULL;
+	uint32_t now = qoo_now_msec();
+	int step = ++client->drag_step;
+	if (!code && step <= DRAG_STEPS) {
+		qoo_cursor_warp(cursor,
+			client->drag_x + (client->drag_to_x - client->drag_x) * step / DRAG_STEPS,
+			client->drag_y + (client->drag_to_y - client->drag_y) * step / DRAG_STEPS,
+			now);
+		qoo_cursor_frame(cursor);
+		/* (and a moment at the end, for whatever is under it to catch up) */
+		wl_event_source_timer_update(client->drag_timer,
+			step < DRAG_STEPS ? DRAG_STEP_MS : DRAG_STEP_MS * 3);
+		return 0;
+	}
+	if (cursor) {
+		qoo_cursor_button(cursor, now, client->drag_button,
+			WL_POINTER_BUTTON_STATE_RELEASED);
+		qoo_cursor_frame(cursor);
+	}
+	wl_event_source_remove(client->drag_timer);
+	client->drag_timer = NULL;
+	char reply[200];
+	int size = code ? snprintf(reply, sizeof(reply), "{\"ok\":false,\"error\":"
+			"\"the drag was cut short\",\"code\":\"%s\"}\n", code) :
+		snprintf(reply, sizeof(reply), "{\"ok\":true,\"x\":%d,\"y\":%d}\n",
+			(int)cursor->wlr_cursor->x, (int)cursor->wlr_cursor->y);
+	ipc_send(client, reply, (size_t)size);
+	ipc_client_run(client); // what it sent meanwhile (which may end it)
+	return 0;
 }
 
 static int ipc_client_readable(int fd, uint32_t mask, void *data) {
@@ -896,21 +1133,7 @@ static int ipc_client_readable(int fd, uint32_t mask, void *data) {
 	client->len += (size_t)n;
 	client->buf[client->len] = '\0';
 
-	char *start = client->buf, *nl;
-	while ((nl = memchr(start, '\n', client->len - (size_t)(start - client->buf)))) {
-		*nl = '\0';
-		if (nl > start && nl[-1] == '\r') {
-			nl[-1] = '\0';
-		}
-		ipc_run_line(client, start);
-		start = nl + 1;
-	}
-	size_t remaining = client->len - (size_t)(start - client->buf);
-	memmove(client->buf, start, remaining);
-	client->len = remaining;
-	if (client->len >= sizeof(client->buf) - 1) {
-		ipc_client_close(client); // line too long
-	}
+	ipc_client_run(client);
 	return 0;
 }
 

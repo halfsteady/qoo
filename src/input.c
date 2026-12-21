@@ -337,6 +337,12 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			}
 			return true;
 		}
+		if (sym == XKB_KEY_p) {
+			if (cursor->focus) {
+				qoo_toplevel_set_sticky(cursor->focus, !cursor->focus->sticky);
+			}
+			return true;
+		}
 		/* Send the window to the next screen that way. */
 		enum wlr_direction direction =
 			sym == XKB_KEY_Left ? WLR_DIRECTION_LEFT :
@@ -355,6 +361,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	case XKB_KEY_Return:
 		qoo_spawn(server, cursor, server->terminal_cmd);
 		return true;
+	case XKB_KEY_comma:
+		qoo_settings_open(cursor, NULL);
+		return true;
 	case XKB_KEY_q:
 		if (cursor->focus) {
 			wlr_xdg_toplevel_send_close(cursor->focus->xdg_toplevel);
@@ -372,17 +381,32 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	case XKB_KEY_d:
 		qoo_launcher_toggle(cursor);
 		return true;
+	case XKB_KEY_p:
+		if (cursor->focus) {
+			qoo_toplevel_set_on_top(cursor->focus, !cursor->focus->on_top);
+		}
+		return true;
 	case XKB_KEY_f:
 	case XKB_KEY_Up:
 		if (cursor->focus) {
-			qoo_toplevel_toggle_maximize(cursor->focus);
+			/* From a half, Up takes the top quarter. */
+			enum qoo_tile step = sym == XKB_KEY_Up ?
+				qoo_tile_step(cursor->focus->tile, 0, -1) : cursor->focus->tile;
+			if (step != cursor->focus->tile) {
+				qoo_toplevel_set_tile(cursor->focus, step);
+			} else {
+				qoo_toplevel_toggle_maximize(cursor->focus);
+			}
 		}
 		return true;
 	case XKB_KEY_Left:
 	case XKB_KEY_Right:
 		if (cursor->focus) {
 			enum qoo_tile side = sym == XKB_KEY_Left ? QOO_TILE_LEFT : QOO_TILE_RIGHT;
+			enum qoo_tile step = qoo_tile_step(cursor->focus->tile,
+				sym == XKB_KEY_Left ? -1 : 1, 0);
 			qoo_toplevel_set_tile(cursor->focus,
+				step != cursor->focus->tile ? step :
 				cursor->focus->tile == side ? QOO_TILE_NONE : side);
 		}
 		return true;
@@ -391,7 +415,11 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		if (!cursor->focus) {
 			return true;
 		}
-		if (sym == XKB_KEY_Down && cursor->focus->tile != QOO_TILE_NONE) {
+		if (sym == XKB_KEY_Down &&
+				qoo_tile_step(cursor->focus->tile, 0, 1) != cursor->focus->tile) {
+			qoo_toplevel_set_tile(cursor->focus,
+				qoo_tile_step(cursor->focus->tile, 0, 1));
+		} else if (sym == XKB_KEY_Down && cursor->focus->tile != QOO_TILE_NONE) {
 			qoo_toplevel_set_tile(cursor->focus, QOO_TILE_NONE);
 		} else {
 			qoo_toplevel_set_minimized(cursor->focus, true);

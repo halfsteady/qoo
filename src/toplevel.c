@@ -241,6 +241,13 @@ static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
 		return;
 	}
 	const char *text = qoo_toplevel_title(toplevel);
+	char pinned[256];
+	if (toplevel->on_top || toplevel->sticky) {
+		snprintf(pinned, sizeof(pinned), "%s  ·  %s", text,
+			toplevel->on_top && toplevel->sticky ? "on top, every desktop" :
+			toplevel->on_top ? "on top" : "every desktop");
+		text = pinned;
+	}
 	bool active = qoo_toplevel_focus_count(toplevel) > 0;
 	struct wlr_buffer *buffer = qoo_draw_text(text, "Sans 10",
 		active ? color_title : color_title_dim, NULL, avail, 0, 0);
@@ -354,13 +361,140 @@ void qoo_toplevel_raise(struct qoo_toplevel *toplevel) {
 	if (!toplevel->mapped) {
 		return;
 	}
-	wlr_scene_node_raise_to_top(&toplevel->tree->node);
-	if (toplevel->server->toplevels.next != &toplevel->link) {
-		qoo_arrange_changed(toplevel->server, toplevel->output); // (not already on top)
+	/* Windows pinned on top stay above the ones that are not. */
+	struct qoo_server *server = toplevel->server;
+	struct wl_list *after = &server->toplevels;
+	struct qoo_toplevel *other, *lowest_pinned = NULL;
+	if (!toplevel->on_top) {
+		wl_list_for_each(other, &server->toplevels, link) {
+			if (other == toplevel) {
+				continue;
+			}
+			if (!other->on_top) {
+				break;
+			}
+			after = &other->link;
+			lowest_pinned = other;
+		}
+	}
+	if (lowest_pinned) {
+		wlr_scene_node_place_below(&toplevel->tree->node,
+			&lowest_pinned->tree->node);
+	} else {
+		wlr_scene_node_raise_to_top(&toplevel->tree->node);
+	}
+	if (toplevel->link.prev != after) {
+		qoo_arrange_changed(server, toplevel->output); // (not already there)
 	}
 	wl_list_remove(&toplevel->link);
-	wl_list_insert(&toplevel->server->toplevels, &toplevel->link);
-	qoo_covered_update(toplevel->server);
+	wl_list_insert(after, &toplevel->link);
+	qoo_covered_update(server);
+}
+
+/* Keep a window above the ones that are not pinned, or stop. */
+void qoo_toplevel_set_on_top(struct qoo_toplevel *toplevel, bool on_top) {
+	if (!toplevel->mapped || toplevel->on_top == on_top) {
+		return;
+	}
+	toplevel->on_top = on_top;
+	qoo_toplevel_raise(toplevel);
+	qoo_arrange_changed(toplevel->server, toplevel->output);
+	qoo_toplevel_refresh_focus(toplevel);
+}
+
+/* Show a window on every desktop of its screen, or only on one again. */
+void qoo_toplevel_set_sticky(struct qoo_toplevel *toplevel, bool sticky) {
+	if (!toplevel->mapped || toplevel->sticky == sticky) {
+		return;
+	}
+	toplevel->sticky = sticky;
+	if (toplevel->output) {
+		toplevel->desktop = toplevel->output->desktop;
+	}
+	qoo_toplevel_update_visibility(toplevel);
+	qoo_toplevel_refresh_focus(toplevel);
+}
+
+/* ---- tiles: halves and quarters of a screen ----------------------------- */
+
+static const char *const tile_names[QOO_TILE_COUNT] = {"none", "maximized",
+	"left", "right", "top-left", "top-right", "bottom-left", "bottom-right"};
+
+const char *qoo_tile_name(enum qoo_tile tile) {
+	return tile < QOO_TILE_COUNT ? tile_names[tile] : "none";
+}
+
+enum qoo_tile qoo_tile_by_name(const char *name) {
+	if (!strcmp(name, "max")) {
+		return QOO_TILE_MAXIMIZED;
+	}
+	for (int i = 0; i < QOO_TILE_COUNT; i++) {
+		if (!strcmp(name, tile_names[i])) {
+			return i;
+		}
+	}
+	return QOO_TILE_NONE;
+}
+
+static bool tile_is_left(enum qoo_tile t) {
+	return t == QOO_TILE_LEFT || t == QOO_TILE_TOP_LEFT || t == QOO_TILE_BOTTOM_LEFT;
+}
+
+static bool tile_is_right(enum qoo_tile t) {
+	return t == QOO_TILE_RIGHT || t == QOO_TILE_TOP_RIGHT || t == QOO_TILE_BOTTOM_RIGHT;
+}
+
+static bool tile_is_top(enum qoo_tile t) {
+	return t == QOO_TILE_TOP_LEFT || t == QOO_TILE_TOP_RIGHT;
+}
+
+static bool tile_is_bottom(enum qoo_tile t) {
+	return t == QOO_TILE_BOTTOM_LEFT || t == QOO_TILE_BOTTOM_RIGHT;
+}
+
+/* The part of `area` a tile takes. */
+void qoo_tile_box(const struct wlr_box *area, enum qoo_tile tile,
+		struct wlr_box *box) {
+	*box = *area;
+	if (tile_is_left(tile)) {
+		box->width = area->width / 2;
+	} else if (tile_is_right(tile)) {
+		box->x += area->width / 2;
+		box->width -= area->width / 2;
+	}
+	if (tile_is_top(tile)) {
+		box->height = area->height / 2;
+	} else if (tile_is_bottom(tile)) {
+		box->y += area->height / 2;
+		box->height -= area->height / 2;
+	}
+}
+
+/*
+ * Where an arrow key takes a tiled window. A half goes to its quarters with
+ * Up and Down, a quarter goes back to its half, or across to the other
+ * side. Returns the same tile where the arrow means something else.
+ */
+enum qoo_tile qoo_tile_step(enum qoo_tile tile, int dx, int dy) {
+	bool left = tile_is_left(tile), right = tile_is_right(tile);
+	bool top = tile_is_top(tile), bottom = tile_is_bottom(tile);
+	if (!left && !right) {
+		return tile;
+	}
+	if (dy < 0) {
+		return bottom ? (left ? QOO_TILE_LEFT : QOO_TILE_RIGHT) :
+			top ? tile : (left ? QOO_TILE_TOP_LEFT : QOO_TILE_TOP_RIGHT);
+	} else if (dy > 0) {
+		return top ? (left ? QOO_TILE_LEFT : QOO_TILE_RIGHT) :
+			bottom ? tile : (left ? QOO_TILE_BOTTOM_LEFT : QOO_TILE_BOTTOM_RIGHT);
+	} else if ((dx < 0 && right) || (dx > 0 && left)) {
+		if (top) {
+			return left ? QOO_TILE_TOP_RIGHT : QOO_TILE_TOP_LEFT;
+		} else if (bottom) {
+			return left ? QOO_TILE_BOTTOM_RIGHT : QOO_TILE_BOTTOM_LEFT;
+		}
+	}
+	return tile;
 }
 
 static bool toplevel_being_dragged(struct qoo_toplevel *toplevel) {
@@ -378,10 +512,10 @@ static void toplevel_send_tile_state(struct qoo_toplevel *toplevel) {
 	wlr_xdg_toplevel_set_maximized(toplevel->xdg_toplevel,
 		tile == QOO_TILE_MAXIMIZED);
 	uint32_t edges = 0;
-	if (tile == QOO_TILE_LEFT) {
-		edges = WLR_EDGE_LEFT | WLR_EDGE_TOP | WLR_EDGE_BOTTOM;
-	} else if (tile == QOO_TILE_RIGHT) {
-		edges = WLR_EDGE_RIGHT | WLR_EDGE_TOP | WLR_EDGE_BOTTOM;
+	if (tile_is_left(tile) || tile_is_right(tile)) {
+		edges = (tile_is_left(tile) ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT) |
+			(tile_is_top(tile) ? WLR_EDGE_TOP : tile_is_bottom(tile) ?
+				WLR_EDGE_BOTTOM : WLR_EDGE_TOP | WLR_EDGE_BOTTOM);
 	}
 	wlr_xdg_toplevel_set_tiled(toplevel->xdg_toplevel, edges);
 }
@@ -414,12 +548,8 @@ void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile) {
 					titlebar_height(toplevel) + 2 * QOO_BORDER;
 			}
 		}
-		if (tile == QOO_TILE_LEFT) {
-			box.width /= 2;
-		} else if (tile == QOO_TILE_RIGHT) {
-			box.x += box.width / 2;
-			box.width -= box.width / 2;
-		}
+		struct wlr_box area = box;
+		qoo_tile_box(&area, tile, &box);
 	}
 	toplevel->tile = tile;
 	toplevel_send_tile_state(toplevel);
@@ -454,13 +584,7 @@ void qoo_toplevel_refit(struct qoo_toplevel *toplevel) {
 			next = toplevel->output->box;
 		}
 	} else if (toplevel->tile != QOO_TILE_NONE) {
-		next = area;
-		if (toplevel->tile == QOO_TILE_LEFT) {
-			next.width /= 2;
-		} else if (toplevel->tile == QOO_TILE_RIGHT) {
-			next.x += next.width / 2;
-			next.width -= next.width / 2;
-		}
+		qoo_tile_box(&area, toplevel->tile, &next);
 	} else {
 		/* Keep the title bar where a pointer can reach it. */
 		int reach = 80;
@@ -493,16 +617,37 @@ void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel) {
  * stays as big as the screen either way.
  */
 void qoo_covered_update(struct qoo_server *server) {
+	qoo_desktop_sweep(server);
 	struct qoo_output *output;
+	bool any = false;
 	wl_list_for_each(output, &server->outputs, link) {
-		bool covered = false;
+		bool full_top = false;
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
-			if (toplevel->output == output && qoo_toplevel_visible(toplevel)) {
-				covered = toplevel->fullscreen;
+			if (toplevel->output == output && qoo_toplevel_visible(toplevel) &&
+					!toplevel->on_top) {
+				full_top = toplevel->fullscreen;
 				break;
 			}
 		}
+		/* A pointer pushed against the top edge brings the panel back for as
+		 * long as some pointer stays on it. */
+		bool peek = false;
+		struct qoo_cursor *pointer;
+		wl_list_for_each(pointer, &server->cursors, link) {
+			double x = pointer->wlr_cursor->x, y = pointer->wlr_cursor->y;
+			if (full_top && server->panel_height > 0 &&
+					pointer->mode == QOO_MODE_PASSTHROUGH &&
+					wlr_box_contains_point(&output->box, x, y) &&
+					(y < output->box.y + 2 ||
+					(output->peek && y < output->box.y + server->panel_height))) {
+				peek = true;
+			}
+		}
+		output->full_top = full_top;
+		output->peek = peek;
+		any = any || full_top;
+		bool covered = full_top && !peek;
 		if (covered == output->covered) {
 			continue;
 		}
@@ -515,6 +660,7 @@ void qoo_covered_update(struct qoo_server *server) {
 			qoo_cursor_update_pointer(cursor, qoo_now_msec());
 		}
 	}
+	server->any_full_top = any;
 }
 
 /* Fill the whole screen with nothing around it, or go back to how it was. */
@@ -542,19 +688,30 @@ void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen)
 		box = toplevel->unfull;
 	}
 	toplevel->fullscreen = fullscreen;
+	if (fullscreen && server->fullscreen_desktop && !toplevel->sticky) {
+		/* As on a Mac: it gets a desktop to itself, next to the one it was
+		 * on, and that desktop goes when it leaves full screen. */
+		struct qoo_output *output = toplevel->output;
+		bool showing = qoo_toplevel_on_current(toplevel);
+		int made = qoo_desktop_insert(output, toplevel->desktop + 1,
+			qoo_toplevel_title(toplevel), toplevel->id);
+		if (made >= 0) {
+			toplevel->desktop = made;
+			toplevel->nparked = 0;
+			if (showing) {
+				qoo_desktop_go(output, made, NULL, false);
+			} else {
+				qoo_toplevel_update_visibility(toplevel);
+			}
+		}
+	}
 	wlr_xdg_toplevel_set_fullscreen(toplevel->xdg_toplevel, fullscreen);
 	if (!fullscreen && toplevel->tile != QOO_TILE_NONE) {
 		/* Back into its tile, on the screen as it is now. */
 		struct wlr_box area;
 		toplevel_area(toplevel, &area);
 		if (!wlr_box_empty(&area)) {
-			box = area;
-			if (toplevel->tile == QOO_TILE_LEFT) {
-				box.width /= 2;
-			} else if (toplevel->tile == QOO_TILE_RIGHT) {
-				box.x += box.width / 2;
-				box.width -= box.width / 2;
-			}
+			qoo_tile_box(&area, toplevel->tile, &box);
 		}
 	}
 	qoo_toplevel_set_frame_box(toplevel, &box);
@@ -771,6 +928,8 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	toplevel->minimized = false;
 	toplevel->tile = QOO_TILE_NONE;
 	toplevel->fullscreen = false;
+	toplevel->on_top = false;
+	toplevel->sticky = false;
 	qoo_foreign_unmap(toplevel);
 	wlr_scene_node_set_enabled(&toplevel->tree->node, false);
 	struct qoo_cursor *cursor;

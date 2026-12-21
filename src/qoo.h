@@ -60,7 +60,9 @@
 #define QOO_MAX_FORWARDED_BUTTONS 8
 #define QOO_MAX_SWALLOWED_KEYS 8
 #define QOO_SPAWN_TABLE 64
-#define QOO_MAX_DESKTOPS 9
+#define QOO_MAX_DESKTOPS 12
+#define QOO_SCREENSHOT_DEFAULT "mkdir -p \"$HOME/Pictures\" && " \
+	"grim \"$HOME/Pictures/qoo-$(date +%Y%m%d-%H%M%S).png\""
 #define QOO_MAX_PARKED 8
 
 struct qoo_server;
@@ -80,6 +82,21 @@ struct qoo_output_rule {
 	struct wl_list link;
 	char *name;
 	char *settings;
+};
+
+#define QOO_MAX_INSTALLS 12
+struct qoo_install {
+	uint32_t id;     // for as long as qoo runs
+	char name[48];
+	char url[256];
+	char task[96];   // what it was last lent to
+	char cpi[72];    // who it said it was when it was added ("": not asked)
+	pid_t pid;       // its adapter, while one is running
+	int in;          // what that adapter listens to (0: none)
+};
+
+struct qoo_kv {
+	char *key, *value;
 };
 
 struct qoo_autostart {
@@ -124,6 +141,11 @@ enum qoo_tile {
 	QOO_TILE_MAXIMIZED,
 	QOO_TILE_LEFT,
 	QOO_TILE_RIGHT,
+	QOO_TILE_TOP_LEFT,
+	QOO_TILE_TOP_RIGHT,
+	QOO_TILE_BOTTOM_LEFT,
+	QOO_TILE_BOTTOM_RIGHT,
+	QOO_TILE_COUNT,
 };
 
 /* A cursor lent to a program outside (grant.c). */
@@ -201,7 +223,33 @@ struct qoo_server {
 	struct wlr_backend *backend;
 	struct wlr_backend *headless; // where virtual screens are made
 	bool adding_virtual;
-	int desktops;                 // how many each screen has
+	int desktops;                 // how many a screen starts with
+	struct qoo_kv *kv;            // settings chosen while running (config.c)
+	int nkv;
+	bool fullscreen_desktop;      // a full-screen window gets a desktop of its own
+	bool any_full_top;            // some screen has a full-screen window on top
+	/* Controlplaine installs to lend this desktop to (sheet.c). */
+	struct qoo_install installs[QOO_MAX_INSTALLS];
+	int ninstalls;
+	uint32_t install_ids;
+	bool installs_loaded;
+	char install_draft_name[48], install_draft_url[256]; // one being added
+	pid_t agent_dying[QOO_MAX_INSTALLS]; // adapters asked to stop
+	/* An install being added, while it is asked who it is; and the ones
+	 * this machine's Controlplaine knows, when asked for. */
+	struct {
+		bool active;
+		pid_t pid;
+		char name[48], url[256], expect[72];
+	} install_pending;
+	struct {
+		char name[48], url[256], cpi[72];
+	} install_found[QOO_MAX_INSTALLS];
+	int ninstall_found;
+	int install_find;             // 0 not asked, 1 asking, 2 answered
+	pid_t install_find_pid;
+	char install_note[240];       // what came of the last of those
+	struct wl_event_source *agent_reaper;
 	struct wlr_session *session; // NULL when headless
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
@@ -310,7 +358,14 @@ struct qoo_output {
 	struct wlr_box box;    // where it is in the layout (empty: switched off)
 	struct wlr_box usable; // what the panel and layer-shell bars leave free
 	int desktop;           // the one it is showing, from 0
+	int ndesktops;         // how many it has
+	char desktop_names[QOO_MAX_DESKTOPS][32];  // "" = known by its number
+	/* A desktop made for one full-screen window, which goes when that window
+	 * leaves full screen: the window's id, else 0. */
+	uint32_t desktop_owner[QOO_MAX_DESKTOPS];
 	bool covered;          // a full-screen window is on top: no panel, no bars
+	bool full_top;         // (...unless a pointer at the top edge is asking for it)
+	bool peek;
 	struct wlr_buffer *shown; // the picture on it now (for screenshots)
 	uint32_t arrange;         // counts changes to what is where on it
 	struct wl_listener frame;
@@ -360,6 +415,7 @@ struct qoo_cursor {
 	uint32_t title_click_time;   // for double-click on a title bar
 	struct qoo_toplevel *title_click_toplevel;
 	double click_x, click_y;     // where the first click of a pair landed
+	double press_x, press_y;     // where the button now held went down
 
 	/* This cursor's app launcher, while open. It takes this cursor's keys. */
 	struct qoo_launcher *launcher;
@@ -439,6 +495,8 @@ struct qoo_toplevel {
 	enum qoo_tile tile;
 	struct wlr_box saved; // frame box from before it was tiled
 	bool fullscreen;       // the whole screen, no frame, over the panel
+	bool on_top;           // pinned above the windows that are not
+	bool sticky;           // pinned to every desktop of its screen
 	struct wlr_box unfull; // frame box from before it went full screen
 
 	/* The screen and desktop it lives on. It is on screen only while that
@@ -523,6 +581,10 @@ struct qoo_device {
 
 /* config.c */
 void qoo_config_load(struct qoo_server *server);
+const char *qoo_setting_get(struct qoo_server *server, const char *key);
+void qoo_setting_set(struct qoo_server *server, const char *key,
+	const char *value);
+void qoo_settings_describe(struct qoo_server *server, FILE *out);
 
 /* lock.c: the lock screen */
 void qoo_lock_init(struct qoo_server *server);
@@ -532,6 +594,7 @@ void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	struct wlr_keyboard_key_event *event);
 void qoo_lock_layout(struct qoo_server *server);
 void qoo_lock_describe(struct qoo_server *server, FILE *out);
+void qoo_lock_set_after(struct qoo_server *server, double minutes);
 
 /* notify.c: notifications */
 void qoo_notify_init(struct qoo_server *server);
@@ -565,6 +628,14 @@ const char *qoo_output_remove_virtual(struct qoo_output *output);
 
 /* desktop.c: desktops, and which screen a window belongs to */
 void qoo_desktop_init(struct qoo_server *server);
+void qoo_desktop_output_init(struct qoo_output *output);
+void qoo_desktop_label(struct qoo_output *output, int desktop, char *label,
+	size_t size);
+void qoo_desktop_set_name(struct qoo_output *output, int desktop,
+	const char *name);
+int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
+	uint32_t owner);
+bool qoo_desktop_remove(struct qoo_output *output, int index);
 struct qoo_output *qoo_cursor_output(struct qoo_cursor *cursor);
 bool qoo_toplevel_on_current(struct qoo_toplevel *toplevel);
 void qoo_toplevel_update_visibility(struct qoo_toplevel *toplevel);
@@ -752,6 +823,26 @@ void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile);
 void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel);
 void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen);
+void qoo_toplevel_set_on_top(struct qoo_toplevel *toplevel, bool on_top);
+void qoo_toplevel_set_sticky(struct qoo_toplevel *toplevel, bool sticky);
+void qoo_tile_box(const struct wlr_box *area, enum qoo_tile tile,
+	struct wlr_box *box);
+const char *qoo_tile_name(enum qoo_tile tile);
+enum qoo_tile qoo_tile_by_name(const char *name);
+enum qoo_tile qoo_tile_step(enum qoo_tile tile, int dx, int dy);
+void qoo_desktop_sweep(struct qoo_server *server);
+
+/* Right-click menus and the settings page (sheet.c). */
+void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
+	int desktop);
+void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_cursor *about);
+void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output);
+void qoo_settings_open(struct qoo_cursor *cursor, const char *page);
+void qoo_agent_stop(struct qoo_server *server);
+void qoo_cursor_set_name(struct qoo_cursor *cursor, const char *name);
+void qoo_cursor_set_color(struct qoo_cursor *cursor, const float rgb[3]);
+void qoo_cursor_next_color(struct qoo_cursor *cursor);
 void qoo_covered_update(struct qoo_server *server);
 int qoo_toplevel_border(struct qoo_toplevel *toplevel);
 int qoo_toplevel_titlebar(struct qoo_toplevel *toplevel);

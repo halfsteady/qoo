@@ -24,6 +24,76 @@ static const float palette[][3] = {
 	{0.96f, 0.33f, 0.31f}, // red
 };
 
+/* A cursor's name or colour has changed: show it everywhere, and keep it. */
+static void cursor_restyled(struct qoo_cursor *cursor) {
+	struct qoo_server *server = cursor->server;
+	char key[32], value[64];
+	snprintf(key, sizeof(key), "qooer.%u", cursor->id);
+	snprintf(value, sizeof(value), "%s|#%02x%02x%02x", cursor->name,
+		(unsigned)(cursor->color[0] * 255 + 0.5f),
+		(unsigned)(cursor->color[1] * 255 + 0.5f),
+		(unsigned)(cursor->color[2] * 255 + 0.5f));
+	qoo_setting_set(server, key, value);
+	if (cursor->snap_rect) {
+		wlr_scene_node_destroy(&cursor->snap_rect->node); // (made again, tinted)
+		cursor->snap_rect = NULL;
+	}
+	qoo_cursor_redraw(cursor);
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (cursor->focus == toplevel) {
+			qoo_toplevel_refresh_focus(toplevel);
+		}
+	}
+	qoo_panel_update(server);
+}
+
+void qoo_cursor_set_name(struct qoo_cursor *cursor, const char *name) {
+	char clean[sizeof(cursor->name)];
+	size_t n = 0;
+	while (name && *name == ' ') {
+		name++;
+	}
+	for (; name && *name && n + 1 < sizeof(clean); name++) {
+		if (*name != '|' && (unsigned char)*name >= 0x20) {
+			clean[n++] = *name;
+		}
+	}
+	while (n > 0 && clean[n - 1] == ' ') {
+		n--;
+	}
+	clean[n] = '\0';
+	if (n == 0) {
+		snprintf(clean, sizeof(clean), "%u", cursor->id);
+	}
+	snprintf(cursor->name, sizeof(cursor->name), "%s", clean);
+	cursor_restyled(cursor);
+}
+
+void qoo_cursor_set_color(struct qoo_cursor *cursor, const float rgb[3]) {
+	cursor->color[0] = rgb[0];
+	cursor->color[1] = rgb[1];
+	cursor->color[2] = rgb[2];
+	cursor_restyled(cursor);
+}
+
+/* The colour after this one, of the ones cursors are given. */
+void qoo_cursor_next_color(struct qoo_cursor *cursor) {
+	size_t ncolors = sizeof(palette) / sizeof(palette[0]), at = 0;
+	float best = 10;
+	for (size_t i = 0; i < ncolors; i++) {
+		float d = 0;
+		for (int c = 0; c < 3; c++) {
+			d += (palette[i][c] - cursor->color[c]) * (palette[i][c] - cursor->color[c]);
+		}
+		if (d < best) {
+			best = d;
+			at = i;
+		}
+	}
+	qoo_cursor_set_color(cursor, palette[(at + 1) % ncolors]);
+}
+
 struct qoo_cursor *qoo_cursor_by_id(struct qoo_server *server, uint32_t id) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
@@ -262,16 +332,21 @@ static void cursor_update_snap(struct qoo_cursor *cursor) {
 		wlr_output_layout_output_at(server->output_layout, lx, ly), &screen);
 	enum qoo_tile snap = QOO_TILE_NONE;
 	if (area.width > 0 && screen.width > 0) {
-		if (ly < area.y + (area.y > screen.y ? 0 : 3)) {
+		/* The top edge maximizes, a side edge takes that half, and a corner
+		 * (the ends of a side edge) takes that quarter. */
+		const int corner = 90;
+		bool left = lx < screen.x + 6, right = lx >= screen.x + screen.width - 6;
+		bool top = ly < area.y + corner;
+		bool bottom = ly >= screen.y + screen.height - corner;
+		if (left || right) {
+			snap = top ? (left ? QOO_TILE_TOP_LEFT : QOO_TILE_TOP_RIGHT) :
+				bottom ? (left ? QOO_TILE_BOTTOM_LEFT : QOO_TILE_BOTTOM_RIGHT) :
+				(left ? QOO_TILE_LEFT : QOO_TILE_RIGHT);
+		} else if (ly < area.y + (area.y > screen.y ? 0 : 3)) {
 			snap = QOO_TILE_MAXIMIZED;
-		} else if (lx < screen.x + 6) {
-			snap = QOO_TILE_LEFT;
-			area.width /= 2;
-		} else if (lx >= screen.x + screen.width - 6) {
-			snap = QOO_TILE_RIGHT;
-			area.x += area.width / 2;
-			area.width -= area.width / 2;
 		}
+		struct wlr_box whole = area;
+		qoo_tile_box(&whole, snap, &area);
 	}
 	cursor->snap = snap;
 	if (snap == QOO_TILE_NONE) {
@@ -353,6 +428,9 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	struct qoo_server *server = cursor->server;
 	cursor_update_tag(cursor);
+	if (server->any_full_top) {
+		qoo_covered_update(server); // (a pointer at the top edge shows the panel)
+	}
 
 	if (cursor->mode == QOO_MODE_MOVE) {
 		cursor_process_move(cursor);
@@ -454,9 +532,24 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 	struct wlr_box box;
 	qoo_toplevel_frame_box(toplevel, &box);
 	if (mode == QOO_MODE_MOVE) {
-		cursor->grab_x = cursor->wlr_cursor->x - box.x;
-		cursor->grab_y = cursor->wlr_cursor->y - box.y;
+		/* An app that draws its own title bar asks for the move only once
+		 * the pointer has travelled a little with the button held. The
+		 * window is held by where it was pressed, not by where the pointer
+		 * has got to since, so it does not trail behind by that much. */
+		double hold_x = cursor->wlr_cursor->x, hold_y = cursor->wlr_cursor->y;
+		bool late = cursor->buttons_down > 0 &&
+			(cursor->press_x != hold_x || cursor->press_y != hold_y) &&
+			wlr_box_contains_point(&box, cursor->press_x, cursor->press_y);
+		if (late) {
+			hold_x = cursor->press_x;
+			hold_y = cursor->press_y;
+		}
+		cursor->grab_x = hold_x - box.x;
+		cursor->grab_y = hold_y - box.y;
 		qoo_cursor_set_shape(cursor, QOO_SHAPE_GRABBING);
+		if (late) {
+			cursor_process_move(cursor); // (catch up with the pointer now)
+		}
 	} else {
 		double border_x = box.x + ((edges & WLR_EDGE_RIGHT) ? box.width : 0);
 		double border_y = box.y + ((edges & WLR_EDGE_BOTTOM) ? box.height : 0);
@@ -488,7 +581,25 @@ void qoo_cursor_end_interactive(struct qoo_cursor *cursor) {
 		wlr_scene_node_set_enabled(&cursor->snap_rect->node, false);
 	}
 	if (dropped && snap != QOO_TILE_NONE) {
-		qoo_toplevel_set_tile(dropped, snap); // let go against a screen edge
+		/* Let go against a screen edge. Where it was dropped is half off
+		 * the screen, so what it goes back to later is the nearest place
+		 * that is wholly on it. */
+		struct wlr_box box, area;
+		qoo_toplevel_frame_box(dropped, &box);
+		qoo_output_usable_box(cursor->server, cursor->wlr_cursor->x,
+			cursor->wlr_cursor->y, &area);
+		if (area.width > 0) {
+			if (box.x + box.width > area.x + area.width) {
+				box.x = area.x + area.width - box.width;
+			}
+			if (box.y + box.height > area.y + area.height) {
+				box.y = area.y + area.height - box.height;
+			}
+			if (box.x < area.x) box.x = area.x;
+			if (box.y < area.y) box.y = area.y;
+			wlr_scene_node_set_position(&dropped->tree->node, box.x, box.y);
+		}
+		qoo_toplevel_set_tile(dropped, snap);
 	}
 }
 
@@ -618,7 +729,10 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		return;
 	}
 
-	cursor->buttons_down++;
+	if (cursor->buttons_down++ == 0) {
+		cursor->press_x = cursor->wlr_cursor->x;
+		cursor->press_y = cursor->wlr_cursor->y;
+	}
 	if (cursor->mode != QOO_MODE_PASSTHROUGH) {
 		return;
 	}
@@ -706,6 +820,9 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		return;
 	}
 	if (hit.part == QOO_HIT_TITLEBAR) {
+		if (button == BTN_RIGHT && hit.control == QOO_CONTROL_NONE) {
+			qoo_menu_window(cursor, hit.toplevel);
+		}
 		if (button != BTN_LEFT) {
 			return;
 		}
@@ -847,6 +964,24 @@ struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 	cursor->color[1] = rgb[1];
 	cursor->color[2] = rgb[2];
 	cursor->color[3] = 1.0f;
+	/* What this one was called and coloured last time, if it was changed. */
+	char key[32];
+	snprintf(key, sizeof(key), "qooer.%u", id);
+	const char *saved = qoo_setting_get(server, key);
+	if (saved) {
+		const char *bar = strchr(saved, '|');
+		unsigned r, g, b;
+		if (bar && sscanf(bar + 1, "#%2x%2x%2x", &r, &g, &b) == 3) {
+			cursor->color[0] = r / 255.0f;
+			cursor->color[1] = g / 255.0f;
+			cursor->color[2] = b / 255.0f;
+		}
+		size_t len = bar ? (size_t)(bar - saved) : strlen(saved);
+		if (!(name && name[0]) && len > 0 && len < sizeof(cursor->name)) {
+			memcpy(cursor->name, saved, len);
+			cursor->name[len] = '\0';
+		}
+	}
 
 	cursor->wlr_cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(cursor->wlr_cursor, server->output_layout);

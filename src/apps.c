@@ -196,6 +196,15 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session) {
 
 	if (session) {
 		app = list_add(list);
+		app->name = strdup("Settings");
+		app->detail = strdup("Desktops, qooers, agents and the rest of qoo");
+		app->exec = strdup("");
+		app->icon = strdup("preferences-system");
+		app->builtin = QOO_APP_SETTINGS;
+	}
+
+	if (session) {
+		app = list_add(list);
 		app->name = strdup("Quit qoo");
 		app->detail = strdup("End this session");
 		app->exec = strdup("");

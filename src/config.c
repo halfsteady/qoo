@@ -8,6 +8,8 @@
  *   panel = on                   # or off
  *   pointers = separate          # or shared: every mouse drives cursor 1
  *   lock_after = 10              # minutes without input; 0 = never
+ *   fullscreen = desktop         # a full-screen window gets a desktop of its
+ *                                # own (or window: it stays where it is)
  *   keyboard_layout = us,de
  *   keyboard_variant = ,nodeadkeys
  *   keyboard_options = grp:alt_shift_toggle
@@ -22,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "qoo.h"
 
@@ -43,6 +46,7 @@ static const struct {
 	{"keyboard_model", "XKB_DEFAULT_MODEL"},
 	{"cursor_theme", "XCURSOR_THEME"},
 	{"cursor_size", "XCURSOR_SIZE"},
+	{"fullscreen", "QOO_FULLSCREEN"},
 };
 
 static char *trim(char *text) {
@@ -126,9 +130,195 @@ static void config_line(struct qoo_server *server, const char *path, int number,
 	wlr_log(WLR_ERROR, "%s:%d: unknown setting \"%s\"", path, number, key);
 }
 
+/*
+ * Settings chosen while qoo is running (the Settings page, right-click
+ * menus, qooctl set). They are kept apart from the config file, which is
+ * the person's own to write: ~/.config/qoo/settings, `name = value` lines
+ * that qoo rewrites whole. On start they come before the config file and
+ * after the environment.
+ */
+static void settings_path(char *path, size_t size) {
+	const char *explicit_path = getenv("QOO_SETTINGS");
+	const char *config_home = getenv("XDG_CONFIG_HOME");
+	const char *home = getenv("HOME");
+	path[0] = '\0';
+	if (explicit_path && explicit_path[0]) {
+		snprintf(path, size, "%s", explicit_path);
+	} else if (config_home && config_home[0]) {
+		snprintf(path, size, "%s/qoo/settings", config_home);
+	} else if (home) {
+		snprintf(path, size, "%s/.config/qoo/settings", home);
+	}
+}
+
+const char *qoo_setting_get(struct qoo_server *server, const char *key) {
+	for (int i = 0; i < server->nkv; i++) {
+		if (!strcmp(server->kv[i].key, key)) {
+			return server->kv[i].value;
+		}
+	}
+	return NULL;
+}
+
+static void setting_put(struct qoo_server *server, const char *key,
+		const char *value) {
+	for (int i = 0; i < server->nkv; i++) {
+		if (strcmp(server->kv[i].key, key)) {
+			continue;
+		}
+		free(server->kv[i].value);
+		if (value) {
+			server->kv[i].value = strdup(value);
+		} else {
+			free(server->kv[i].key);
+			server->kv[i] = server->kv[--server->nkv];
+		}
+		return;
+	}
+	if (!value) {
+		return;
+	}
+	struct qoo_kv *grown = realloc(server->kv, (server->nkv + 1) * sizeof(*grown));
+	if (!grown) {
+		return;
+	}
+	server->kv = grown;
+	server->kv[server->nkv].key = strdup(key);
+	server->kv[server->nkv].value = strdup(value);
+	server->nkv++;
+}
+
+static int kv_compare(const void *a, const void *b) {
+	return strcmp(((const struct qoo_kv *)a)->key, ((const struct qoo_kv *)b)->key);
+}
+
+static void settings_save(struct qoo_server *server) {
+	char path[512], tmp[540], dir[512];
+	settings_path(path, sizeof(path));
+	if (!path[0]) {
+		return;
+	}
+	snprintf(dir, sizeof(dir), "%s", path);
+	for (char *p = dir + 1; *p; p++) {
+		if (*p == '/') {
+			*p = '\0';
+			mkdir(dir, 0700);
+			*p = '/';
+		}
+	}
+	snprintf(tmp, sizeof(tmp), "%s.new", path);
+	FILE *file = fopen(tmp, "w");
+	if (!file) {
+		wlr_log(WLR_ERROR, "settings: cannot write %s", tmp);
+		return;
+	}
+	fputs("# Written by qoo (Settings). Your own settings go in ./config.\n", file);
+	qsort(server->kv, server->nkv, sizeof(*server->kv), kv_compare);
+	for (int i = 0; i < server->nkv; i++) {
+		fprintf(file, "%s = %s\n", server->kv[i].key, server->kv[i].value);
+	}
+	if (fclose(file) == 0) {
+		rename(tmp, path);
+	}
+}
+
+static const char *setting_env(const char *key) {
+	for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
+		if (!strcmp(key, settings[i].key)) {
+			return settings[i].env;
+		}
+	}
+	return NULL;
+}
+
+/* Change a setting now, and keep it. NULL forgets it. */
+void qoo_setting_set(struct qoo_server *server, const char *key,
+		const char *value) {
+	setting_put(server, key, value);
+	settings_save(server);
+	const char *env = setting_env(key);
+	if (env) {
+		char *expanded = value && !strcmp(key, "wallpaper") ?
+			expand_home(value) : value ? strdup(value) : NULL;
+		if (expanded) {
+			setenv(env, expanded, 1);
+		} else {
+			unsetenv(env);
+		}
+		free(expanded);
+	}
+	if (!strcmp(key, "mod")) {
+		server->mod = value && !strcmp(value, "alt") ? WLR_MODIFIER_ALT :
+			WLR_MODIFIER_LOGO;
+	} else if (!strcmp(key, "terminal")) {
+		const char *terminal = getenv("QOO_TERMINAL");
+		server->terminal_cmd = terminal && terminal[0] ? terminal : "foot";
+	} else if (!strcmp(key, "screenshot")) {
+		const char *screenshot = getenv("QOO_SCREENSHOT");
+		server->screenshot_cmd = screenshot && screenshot[0] ? screenshot :
+			QOO_SCREENSHOT_DEFAULT;
+	} else if (!strcmp(key, "wallpaper")) {
+		qoo_wallpaper_update(server);
+	} else if (!strcmp(key, "lock_after")) {
+		qoo_lock_set_after(server, value ? atof(value) : 0);
+	} else if (!strcmp(key, "fullscreen")) {
+		server->fullscreen_desktop = !value || strcmp(value, "window");
+	}
+}
+
+void qoo_settings_describe(struct qoo_server *server, FILE *out) {
+	fputs("{\"ok\":true,\"settings\":{", out);
+	for (int i = 0; i < server->nkv; i++) {
+		fprintf(out, "%s\"", i ? "," : "");
+		for (const char *p = server->kv[i].key; *p; p++) {
+			if (*p == '"' || *p == '\\') fputc('\\', out);
+			fputc(*p, out);
+		}
+		fputs("\":\"", out);
+		for (const char *p = server->kv[i].value; *p; p++) {
+			if (*p == '"' || *p == '\\') fputc('\\', out);
+			fputc((unsigned char)*p < 0x20 ? ' ' : *p, out);
+		}
+		fputc('"', out);
+	}
+	fputs("}}", out);
+}
+
+static void settings_load(struct qoo_server *server) {
+	char path[512];
+	settings_path(path, sizeof(path));
+	FILE *file = path[0] ? fopen(path, "r") : NULL;
+	if (!file) {
+		return;
+	}
+	char *line = NULL;
+	size_t size = 0;
+	while (getline(&line, &size, file) >= 0) {
+		char *text = trim(line);
+		char *equals = strchr(text, '=');
+		if (!*text || *text == '#' || !equals) {
+			continue;
+		}
+		*equals = '\0';
+		char *key = trim(text), *value = trim(equals + 1);
+		setting_put(server, key, value);
+		const char *env = setting_env(key);
+		if (env) {
+			char *expanded = !strcmp(key, "wallpaper") ? expand_home(value) :
+				strdup(value);
+			setenv(env, expanded, 0); // the environment wins
+			free(expanded);
+		}
+	}
+	free(line);
+	fclose(file);
+	wlr_log(WLR_INFO, "settings: read %s", path);
+}
+
 void qoo_config_load(struct qoo_server *server) {
 	wl_list_init(&server->output_rules);
 	wl_list_init(&server->autostart);
+	settings_load(server);
 	char path[512];
 	const char *explicit_path = getenv("QOO_CONFIG");
 	const char *config_home = getenv("XDG_CONFIG_HOME");

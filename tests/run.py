@@ -128,7 +128,7 @@ class Vnc:
 class Session:
     """A running headless qoo plus a control connection."""
 
-    def __init__(self, name, env=None, dbus=False, config=None):
+    def __init__(self, name, env=None, dbus=False, config=None, settings=None):
         self.name = name
         self.dir = tempfile.mkdtemp(prefix=f"qoo-{name}-")
         self.runtime = os.path.join(self.dir, "run")
@@ -156,6 +156,11 @@ class Session:
                 env=self.env, stdout=self.log, stderr=subprocess.STDOUT))
             wait_for(lambda: os.path.exists(bus), "the session bus")
             self.env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+        if settings is not None:
+            path = os.path.join(self.dir, "qoo.settings")
+            with open(path, "w") as f:
+                f.write(settings)
+            self.env["QOO_SETTINGS"] = path
         if config is not None:
             path = os.path.join(self.dir, "qoo.conf")
             with open(path, "w") as f:
@@ -567,6 +572,27 @@ def test_gtk_app(s):
     s.cmd("key", 1, "Escape")
     assert s.cursors()[two]["focus"] == term["id"]
     assert s.cursors()[1]["focus"] == editor["id"]
+
+    # A drag by the title bar the app draws itself moves the window, by as
+    # far as the pointer went: the app asks for the move only once it sees
+    # the pointer travel with the button held, so the drag takes a moment.
+    time.sleep(0.3)
+    box = s.windows()[editor["id"]]
+    grip = (box["content"]["x"] + box["content"]["width"] // 2, box["content"]["y"] + 14)
+    began = time.time()
+    reply = s.cmd("drag", 1, grip[0], grip[1], grip[0] + 260, grip[1] + 120)
+    assert reply["ok"] and (reply["x"], reply["y"]) == (grip[0] + 260, grip[1] + 120), reply
+    assert time.time() - began > 0.15
+    moved = s.windows()[editor["id"]]  # (it has moved by the time the drag answers)
+    assert (moved["x"], moved["y"]) == (box["x"] + 260, box["y"] + 120), (box, moved)
+    assert (moved["width"], moved["height"]) == (box["width"], box["height"])
+    assert s.cursors()[1]["shape"] != "grabbing"  # the button is up again
+    s.cmd("move", 1, grip[0] + 300, grip[1] + 300)
+    time.sleep(0.2)
+    assert s.windows()[editor["id"]]["x"] == box["x"] + 260
+    # The other cursor carried on through it.
+    s.type(two, "and still\n")
+    expect_file(a, "meanwhile\nstill mine\nand still\n")
     s.alive()
 
 
@@ -1034,6 +1060,670 @@ def test_full_screen(s):
     time.sleep(0.3)
     s.screenshot("full-screen")
     s.alive()
+
+
+test_full_screen.config = "fullscreen = window\n"
+
+
+def sheet(s, cursor=1):
+    """The menu, question or settings page a cursor has open, or None."""
+    return s.cmd("launcher", cursor)["launcher"]
+
+
+def sheet_row(s, row_id, cursor=1):
+    def find():
+        for row in (sheet(s, cursor) or {}).get("rows", []):
+            if row["id"] == row_id:
+                return row
+    return wait_for(find, f"row {row_id!r} in cursor {cursor}'s sheet")
+
+
+def click_row(s, row_id, cursor=1, part=None):
+    row = sheet_row(s, row_id, cursor)
+    for _ in range(40):  # (a long page scrolls, with the wheel)
+        if row["visible"]:
+            break
+        page = sheet(s, cursor)
+        s.cmd("move", cursor, page["x"] + page["width"] - 60, page["y"] + page["height"] // 2)
+        s.cmd("scroll", cursor, 1 if row["y"] > page["y"] + page["height"] // 2 else -1)
+        row = sheet_row(s, row_id, cursor)
+    assert row["visible"] and (part or row["enabled"]), row
+    box = row[part] if part else row
+    s.cmd("move", cursor, box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+    s.cmd("button", cursor, "left")
+
+
+def right_click(s, cursor, x, y):
+    s.cmd("move", cursor, x, y)
+    s.cmd("button", cursor, "right")
+
+
+def desktop_names(s, output="HEADLESS-1"):
+    return next(d["names"] for d in s.cmd("desktops")["screens"] if d["output"] == output)
+
+
+def test_desktop_menu(s):
+    """Right-clicking a desktop in the panel gives its menu: go there, name
+    it, add one after it, take it away. Each screen keeps its own row, and
+    the names are remembered."""
+    out = "HEADLESS-1"
+    f = os.path.join(s.dir, "a.txt")
+    assert desktop_names(s) == ["", "", "", ""]
+
+    right_click(s, 1, *panel_item(s, "desktop", 2))
+    menu = sheet(s)
+    assert menu["kind"] == "menu" and menu["title"] == "Desktop 2", menu
+    assert [r["id"] for r in menu["rows"] if r["kind"] == "item"] == \
+        ["go", "rename", "add", "remove", "share", "settings"], menu
+    area = s.outputs()[out]["usable"]
+    assert menu["y"] >= area["y"] and menu["x"] >= 0 and \
+        menu["y"] + menu["height"] <= area["y"] + area["height"], menu
+    assert s.cursors()[1]["launcher"]
+
+    # Rename: a one-line question; Enter keeps it.
+    click_row(s, "rename")
+    assert sheet(s)["kind"] == "prompt"
+    s.type(1, "Mail\n")
+    wait_for(lambda: desktop_names(s) == ["", "Mail", "", ""], "desktop 2 to be called Mail")
+    assert not s.cursors()[1]["launcher"]
+    wide = next(i for i in s.cmd("panel")["items"] if i["kind"] == "desktop" and i["id"] == 2)
+    narrow = next(i for i in s.cmd("panel")["items"] if i["kind"] == "desktop" and i["id"] == 1)
+    assert wide["width"] > narrow["width"], (wide, narrow)
+
+    # Go there from the menu; the row for where I am is switched off.
+    right_click(s, 1, *panel_item(s, "desktop", 2))
+    assert sheet(s)["title"].startswith("Mail")
+    s.screenshot("menu")
+    click_row(s, "go")
+    assert desktops(s)[out][0] == 2
+    right_click(s, 1, *panel_item(s, "desktop", 2))
+    assert sheet_row(s, "go")["enabled"] is False
+
+    # A new one after it, which I am taken to.
+    click_row(s, "add")
+    wait_for(lambda: desktop_names(s) == ["", "Mail", "", "", ""], "a fifth desktop")
+    assert desktops(s)[out][0] == 3
+
+    # Taking away the one I am on: its window and I go to the one before.
+    win = s.terminal(1, f)["id"]
+    assert desktops(s)[out][1][2] == [win]
+    right_click(s, 1, *panel_item(s, "desktop", 3))
+    click_row(s, "remove")
+    wait_for(lambda: desktop_names(s) == ["", "Mail", "", ""], "the new desktop to go")
+    current, windows = desktops(s)[out]
+    assert current == 2 and windows[1] == [win], (current, windows)
+    s.type(1, "still here\n")
+    expect_file(f, "still here\n")
+
+    # Escape, or a click somewhere else, puts a menu away.
+    right_click(s, 1, *panel_item(s, "desktop", 1))
+    s.cmd("key", 1, "Escape")
+    assert not s.cursors()[1]["launcher"]
+    right_click(s, 1, *panel_item(s, "desktop", 1))
+    s.cmd("move", 1, 1200, 700)
+    s.cmd("button", 1, "left")
+    assert not s.cursors()[1]["launcher"] and desktop_names(s) == ["", "Mail", "", ""]
+
+    # The keyboard works a menu too: down to "rename", Enter.
+    right_click(s, 1, *panel_item(s, "desktop", 4))
+    for key in ("Down", "Down", "Return"):
+        s.cmd("key", 1, key)
+    assert sheet(s)["kind"] == "prompt"
+    s.type(1, "Music\n")
+    wait_for(lambda: desktop_names(s) == ["", "Mail", "", "Music"], "desktop 4 to be called Music")
+
+    # The same from the control socket.
+    assert s.cmd("desktop-add", out, text="Late")["desktop"] == 5
+    s.cmd("desktop-name", out, 1, text="Home")
+    assert desktop_names(s) == ["Home", "Mail", "", "Music", "Late"]
+    s.cmd("desktop-remove", out, 5)
+    s.cmd("desktop-name", out, 4)
+    assert desktop_names(s) == ["Home", "Mail", "", ""]
+    assert s.q.cmd("desktop-remove", out, 9)["ok"] is False
+    assert s.cmd("settings")["settings"]["desktops." + out] == "Home|Mail||"
+
+    # A screen that was set up before comes back as it was.
+    s.cmd("set", "desktops.HEADLESS-2", text="Left|Right")
+    name = s.cmd("output-add", "1280x720")["name"]
+    assert name == "HEADLESS-2" and desktop_names(s, name) == ["Left", "Right"]
+    assert desktop_names(s) == ["Home", "Mail", "", ""]  # (each screen its own)
+    s.cmd("output-remove", name)
+
+    # A screen keeps one desktop.
+    for _ in range(3):
+        s.cmd("desktop-remove", out, 1)
+    assert desktop_names(s) == [""] and s.q.cmd("desktop-remove", out, 1)["ok"] is False
+    assert win in s.windows() and desktops(s)[out] == (1, [[win]])
+
+    # The bar has a menu of its own, and a lent cursor gets none of these.
+    assert s.cmd("sheet", 1, "panel", out)["open"]
+    assert [r["id"] for r in sheet(s)["rows"] if r["kind"] == "item"][:3] == \
+        ["apps", "add", "settings"]
+    click_row(s, "add")
+    wait_for(lambda: len(desktop_names(s)) == 2, "a desktop from the bar's menu")
+    lent = s.cmd("share", "new", "bot")["share"]["cursor"]
+    assert s.cmd("sheet", lent, "desktop", out, 1)["open"] is False
+    assert s.cmd("sheet", lent, "settings")["open"] is False
+    s.screenshot("desktop-menu")
+    s.alive()
+
+
+def test_snap_and_pin(s):
+    """Windows snap to quarters as well as halves, and can be pinned: on top
+    of the others, or to every desktop. All of it is in the menu a right
+    click on a title bar gives."""
+    a, b = (os.path.join(s.dir, n) for n in ("a.txt", "b.txt"))
+    two = s.new_cursor()
+    s.cmd("move", 1, 500, 400)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1100, 600)
+    win_b = s.terminal(two, b)["id"]
+    top = s.cmd("panel")["height"]
+    half_h = (900 - top) // 2
+    time.sleep(0.3)
+
+    def box(window):
+        w = s.windows()[window]
+        return w["x"], w["y"], w["width"], w["height"]
+
+    def title(window):
+        w = s.windows()[window]
+        return w["x"] + 80, (w["y"] + w["content"]["y"]) // 2
+
+    quarters = {
+        "top-left": (0, top, 800, half_h),
+        "top-right": (800, top, 800, half_h),
+        "bottom-left": (0, top + half_h, 800, 900 - top - half_h),
+        "bottom-right": (800, top + half_h, 800, 900 - top - half_h),
+    }
+    floating = box(win_a)
+
+    # The keys: a half, then Up and Down for its quarters, and across.
+    steps = [("alt+Left", "left"), ("alt+Up", "top-left"), ("alt+Right", "top-right"),
+             ("alt+Down", "right"), ("alt+Down", "bottom-right"), ("alt+Left", "bottom-left"),
+             ("alt+Up", "left")]
+    for key, tile in steps:
+        s.cmd("key", 1, key)
+        wait_for(lambda: s.windows()[win_a]["tile"] == tile, f"{key} to give {tile}")
+        if tile in quarters:
+            wait_for(lambda: box(win_a) == quarters[tile], f"window A in the {tile} quarter")
+    s.cmd("key", 1, "alt+Left")
+    wait_for(lambda: box(win_a) == floating, "window A floating again, where it was")
+
+    # Dragged into a corner it takes that quarter; out again it is as it was.
+    x, y = title(win_a)
+    s.cmd("move", 1, x, y)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 1599, 899)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: box(win_a) == quarters["bottom-right"], "a window dropped in a corner")
+    assert s.windows()[win_a]["tile"] == "bottom-right"
+    s.cmd("tile", win_a, "none")
+    wait_for(lambda: s.windows()[win_a]["tile"] == "none", "window A floating")
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A its own size again")
+    x, y, w, h = box(win_a)  # (not where it was let go, half off the screen)
+    assert x + w <= 1600 and y + h <= 900, box(win_a)
+
+    # The menu: every snap is one click.
+    right_click(s, 1, *title(win_a))
+    menu = sheet(s)
+    assert menu["kind"] == "menu" and \
+        {"maximize", "fullscreen", "snap", "on-top", "every-desktop", "minimize", "close"} <= \
+        {r["id"] for r in menu["rows"]}, menu
+    s.screenshot("window-menu")
+    cells = {c["tile"]: c for c in sheet_row(s, "snap")["cells"]}
+    assert set(cells) == set(quarters) | {"left", "right", "maximized"}
+    cell = cells["top-right"]
+    s.cmd("move", 1, cell["x"] + cell["width"] // 2, cell["y"] + cell["height"] // 2)
+    s.cmd("button", 1, "left")
+    wait_for(lambda: box(win_a) == quarters["top-right"], "the menu to snap window A")
+    assert not s.cursors()[1]["launcher"]
+    s.cmd("tile", win_a, "none")
+    wait_for(lambda: box(win_a)[2:] == floating[2:], "window A its own size again")
+
+    # On top: it stays above a window somebody else brings forward.
+    s.cmd("focus", 1, win_a)
+    s.cmd("key", 1, "alt+p")
+    assert s.windows()[win_a]["on_top"] is True
+    s.cmd("focus", two, win_b)
+    assert list(s.windows()) == [win_a, win_b]
+    s.type(two, "under\n")
+    expect_file(b, "under\n")  # (focus is not the same thing as being in front)
+    right_click(s, two, *title(win_b))
+    assert sheet_row(s, "on-top", two)["on"] is False
+    s.cmd("key", two, "Escape")
+    right_click(s, 1, *title(win_a))
+    assert sheet_row(s, "on-top")["on"] is True
+    click_row(s, "on-top")
+    assert s.windows()[win_a]["on_top"] is False
+    s.cmd("focus", two, win_b)
+    s.cmd("click", two, *title(win_b))
+    assert list(s.windows()) == [win_b, win_a]
+    assert s.cmd("pin", win_a, "top", "on")["on_top"] is True
+    assert list(s.windows()) == [win_a, win_b]
+    s.cmd("pin", win_a, "top", "off")
+
+    # On every desktop: it is there whichever one its screen shows.
+    s.cmd("focus", 1, win_a)
+    s.cmd("key", 1, "alt+shift+p")
+    assert s.windows()[win_a]["every_desktop"] is True
+    s.cmd("desktop", two, 3)
+    current, windows = desktops(s)["HEADLESS-1"]
+    assert current == 3 and windows[2] == [win_a] and windows[0] == [win_b], windows
+    assert s.windows()[win_a]["visible"] and not s.windows()[win_b]["visible"]
+    s.type(1, "everywhere\n")
+    expect_file(a, "everywhere\n")
+    s.cmd("pin", win_a, "desktops", "off")
+    s.cmd("desktop", two, 1)
+    assert desktops(s)["HEADLESS-1"][1][2] == [win_a]  # it stayed where it was let go
+
+    # The window's button in the panel has the same menu.
+    right_click(s, two, *panel_item(s, "window", win_b))
+    assert sheet(s, two)["title"] and sheet_row(s, "send-2", two)["enabled"]
+    click_row(s, "send-2", two)
+    assert desktops(s)["HEADLESS-1"][1][1] == [win_b]
+    s.screenshot("snap-and-pin")
+    s.alive()
+
+
+def test_full_screen_desktop(s):
+    """As on a Mac: a full-screen window gets a desktop to itself, next to
+    the one it was on, and that desktop goes when it leaves full screen. The
+    panel comes back while a pointer is pushed against the top edge."""
+    out = "HEADLESS-1"
+    a, b, c = (os.path.join(s.dir, n) for n in ("a.txt", "b.txt", "c.txt"))
+    two = s.new_cursor()
+    s.cmd("move", 1, 500, 400)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1100, 600)
+    win_b = s.terminal(two, b)["id"]
+    time.sleep(0.3)
+
+    def box(window):
+        w = s.windows()[window]
+        return w["x"], w["y"], w["width"], w["height"]
+
+    def panel_shown():
+        return bool(s.cmd("panel")["items"])
+
+    def screen():
+        return next(d for d in s.cmd("desktops")["screens"] if d["output"] == out)
+
+    floating = box(win_a)
+    s.cmd("key", 1, "alt+shift+f")
+    wait_for(lambda: box(win_a) == (0, 0, 1600, 900), "window A to take the whole screen")
+    d = screen()
+    assert d["current"] == 2 and d["windows"] == [[win_b], [win_a], [], [], []], d
+    assert d["made_for"] == [0, win_a, 0, 0, 0] and d["names"][1], d
+    assert not panel_shown()
+    # The other person was taken along with the screen; their window is where it was.
+    s.type(1, "alone\n")
+    expect_file(a, "alone\n")
+
+    # The top edge: the panel is back for as long as a pointer stays on it.
+    s.cmd("move", two, 700, 0)
+    wait_for(panel_shown, "the panel at the top edge")
+    labels = [i for i in s.cmd("panel")["items"] if i["kind"] == "desktop"]
+    assert len(labels) == 5 and labels[1]["width"] > labels[0]["width"], labels
+    s.cmd("move", two, 700, 14)
+    assert panel_shown()
+    x, y = panel_item(s, "desktop", 1)
+    s.cmd("move", two, x, y)
+    s.cmd("button", two, "left")
+    assert screen()["current"] == 1 and panel_shown()
+    s.type(two, "back home\n")
+    expect_file(b, "back home\n")
+    s.cmd("desktop", two, 2)
+    s.cmd("move", two, 700, 300)
+    wait_for(lambda: not panel_shown(), "the panel to step aside again")
+
+    # Its desktop cannot be taken away from under it, only left.
+    assert s.q.cmd("desktop-remove", out, 2)["ok"] is False
+    right_click(s, two, 700, 0)
+    s.cmd("sheet", two, "desktop", out, 2)
+    assert sheet_row(s, "remove", two)["label"] == "Leave full screen"
+    click_row(s, "remove", two)
+    wait_for(lambda: box(win_a) == floating, "window A back where it was")
+    d = screen()
+    assert d["current"] == 1 and sorted(d["windows"][0]) == [win_a, win_b] and \
+        d["made_for"] == [0, 0, 0, 0], d
+    assert panel_shown()
+
+    # From desktop 3, it comes back to desktop 3.
+    s.cmd("send", win_a, "desktop", 3)
+    s.cmd("desktop", 1, 3)
+    s.cmd("focus", 1, win_a)
+    s.cmd("fullscreen", win_a, "on")
+    wait_for(lambda: screen()["made_for"] == [0, 0, 0, win_a, 0], "a desktop after the third")
+    assert screen()["current"] == 4
+    s.cmd("fullscreen", win_a, "off")
+    wait_for(lambda: len(screen()["names"]) == 4, "that desktop to go")
+    d = screen()
+    assert d["current"] == 3 and d["windows"][2] == [win_a], d
+
+    # Closing the app takes its desktop with it.
+    s.cmd("fullscreen", win_a, "on")
+    wait_for(lambda: len(screen()["names"]) == 5, "a desktop for window A")
+    s.cmd("close", win_a)
+    wait_for(lambda: win_a not in s.windows(), "window A to close")
+    wait_for(lambda: len(screen()["names"]) == 5 - 1, "its desktop to go with it")
+    assert screen()["current"] == 3 and panel_shown()
+
+    # An app that opens full screen gets one from the start.
+    s.cmd("desktop", 1, 1)
+    win_c = s.spawn_window(1, f"foot --fullscreen -e sh -c 'cat > {c}'")["id"]
+    wait_for(lambda: box(win_c) == (0, 0, 1600, 900), "a window that opens full screen")
+    wait_for(lambda: screen()["made_for"] == [0, win_c, 0, 0, 0], "its own desktop")
+    assert screen()["current"] == 2 and screen()["windows"][0] == [win_b]
+    s.type(1, "asked\n")
+    expect_file(c, "asked\n")
+
+    # Only ordinary desktops are remembered.
+    assert "desktops." + out not in s.cmd("settings")["settings"] or \
+        s.cmd("settings")["settings"]["desktops." + out] == "|||"
+
+    # Switched off in Settings, it covers the desktop it is on instead.
+    s.cmd("fullscreen", win_c, "off")
+    wait_for(lambda: len(screen()["names"]) == 4, "four desktops again")
+    s.cmd("set", "fullscreen", "window")
+    s.cmd("fullscreen", win_c, "on")
+    wait_for(lambda: box(win_c) == (0, 0, 1600, 900), "window C full screen in place")
+    assert len(screen()["names"]) == 4 and screen()["current"] == 1
+    time.sleep(0.3)
+    s.screenshot("full-screen-desktop")
+    s.alive()
+
+
+def test_settings_page(s):
+    """Settings: a page drawn by qoo, for the cursor that opened it. What is
+    chosen takes effect at once and is kept for next time."""
+    adapter = os.path.join(s.dir, "adapter")
+    said = os.path.join(s.dir, "adapter.txt")
+    with open(adapter, "w") as f:
+        f.write(f"""#!/bin/sh
+# Like the real one: with no task it lists them and waits for a number; it
+# runs until it is told to stop or its input ends.
+task=
+case " $* " in *' -task '*) task=given ;; esac
+if [ -z "$task" ]; then
+    echo 'Choose a task on http://127.0.0.1:1' >&2
+    echo '  1  demo/main' >&2
+    echo '  2  other/side' >&2
+    printf 'Task number (Enter to cancel) ' >&2
+    read n || {{ echo no task selected >&2; exit 1; }}
+    [ "$n" = stop ] && exit 0
+    echo >&2
+    echo "$n" > {said}.number
+fi
+echo "$QOO_SOCKET" > {said}.sock
+printf '%s\\n' "$@" > {said}
+echo waiting for the desk >&2
+while read line; do
+    [ "$line" = stop ] && {{ echo stop > {said}.end; exit 0; }}
+done
+echo eof > {said}.end
+""")
+    os.chmod(adapter, 0o755)
+
+    def settings():
+        return s.cmd("settings")["settings"]
+
+    def page(name):
+        box = next(p for p in sheet(s)["pages"] if p["id"] == name)
+        s.cmd("move", 1, box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
+        s.cmd("button", 1, "left")
+        assert sheet(s)["page"] == name
+        time.sleep(0.2)
+        s.screenshot(f"settings-{name}")
+
+    # It is in the launcher like an app.
+    s.cmd("launcher", 1, "open")
+    s.type(1, "settings\n")
+    page_now = sheet(s)
+    assert page_now["kind"] == "settings" and page_now["page"] == "general", page_now
+    assert [p["id"] for p in page_now["pages"]] == \
+        ["general", "desktops", "windows", "qooers", "agents", "about"]
+    assert page_now["width"] == 820 and 0 < page_now["x"] and \
+        page_now["x"] + page_now["width"] < 1600
+
+    # General: a box is typed into and Enter keeps it.
+    click_row(s, "terminal")
+    s.type(1, "foot -T from-settings\n")
+    wait_for(lambda: settings().get("terminal") == "foot -T from-settings", "the terminal to be kept")
+    assert sheet_row(s, "terminal")["value"] == "foot -T from-settings"
+    assert sheet_row(s, "mod")["value"] == "Alt"
+    s.cmd("key", 1, "Escape")
+    assert not s.cursors()[1]["launcher"]
+    before = set(s.windows())
+    s.cmd("key", 1, "alt+Return")
+    new = wait_for(lambda: set(s.windows()) - before, "a terminal from the new setting")
+    win = new.pop()
+    wait_for(lambda: s.windows()[win]["title"] == "from-settings", "the terminal that was asked for")
+
+    # Mod+comma opens it too; the pages are down the side.
+    s.cmd("key", 1, "alt+comma")
+    assert sheet(s)["kind"] == "settings"
+    page("desktops")
+    click_row(s, "desk-HEADLESS-1-2")
+    s.type(1, "Work")
+    s.cmd("key", 1, "Down")  # (moving on keeps what was typed, like Enter)
+    wait_for(lambda: desktop_names(s) == ["", "Work", "", ""], "desktop 2 to be called Work")
+    click_row(s, "add-HEADLESS-1")
+    wait_for(lambda: len(desktop_names(s)) == 5, "a fifth desktop")
+    click_row(s, "desk-HEADLESS-1-5", part="tail")
+    wait_for(lambda: desktop_names(s) == ["", "Work", "", ""], "the fifth desktop to go")
+
+    page("windows")
+    assert sheet_row(s, "fullscreen")["on"] is True
+    click_row(s, "fullscreen")
+    assert sheet_row(s, "fullscreen")["on"] is False and settings()["fullscreen"] == "window"
+    click_row(s, "fullscreen")
+    assert settings()["fullscreen"] == "desktop"
+
+    # Qooers: a name, a colour, one more, one fewer.
+    page("qooers")
+    click_row(s, "name-1")
+    s.cmd("key", 1, "BackSpace")
+    s.type(1, "Ann\n")
+    wait_for(lambda: s.cursors()[1]["name"] == "Ann", "qooer 1 to be called Ann")
+    was = s.cursors()[1]["color"]
+    click_row(s, "colour-1")
+    wait_for(lambda: s.cursors()[1]["color"] != was, "a new colour for qooer 1")
+    assert settings()["qooer.1"] == "Ann|" + s.cursors()[1]["color"]
+    assert "tail" not in sheet_row(s, "name-1")  # (nobody removes themselves)
+    click_row(s, "add")
+    wait_for(lambda: len(s.cursors()) == 2, "a second qooer")
+    two = max(s.cursors())
+    click_row(s, f"name-{two}", part="tail")
+    wait_for(lambda: len(s.cursors()) == 1, "the second qooer to go")
+
+    # A lent one can be paused and ended from here.
+    lent = s.cmd("share", "new", "bot")["share"]["cursor"]
+    wait_for(lambda: sheet_row(s, f"pause-{lent}"), "the page to notice the loan")
+    click_row(s, f"pause-{lent}")
+    assert s.cursors()[lent]["shared"]["paused"] is True
+    assert sheet_row(s, f"pause-{lent}")["on"] is True
+    click_row(s, f"end-{lent}")
+    wait_for(lambda: lent not in s.cursors(), "the loan to end")
+
+    # Agents: a Controlplaine install is added once, and asked for its tasks
+    # whenever the desktop is to be lent.
+    s.cmd("set", "agent.command", text=adapter)
+    page("agents")
+
+    def ids():
+        return [r["id"] for r in sheet(s)["rows"]]
+
+    first = sheet_row(s, "install-1")  # (the one on this machine is there to start with)
+    assert (first["label"], first["value"]) == ("This machine", "http://127.0.0.1:7710"), first
+    click_row(s, "new-name")
+    s.type(1, "Studio")
+    s.cmd("key", 1, "Tab")
+    s.type(1, "studio, upstairs\n")  # (not an address: nothing is added)
+    click_row(s, "add-install")
+    assert "install-2" not in ids() and sheet_row(s, "new-server")["value"] == "studio, upstairs"
+    click_row(s, "new-server")
+    for _ in "studio, upstairs":
+        s.cmd("key", 1, "BackSpace")
+    s.type(1, "https://cp.example/\n")
+    click_row(s, "add-install")
+    second = sheet_row(s, "install-2")  # (added although nothing answers there to say who it is)
+    assert (second["label"], second["value"]) == ("Studio", "https://cp.example"), second
+    assert settings()["install.2"] == "Studio|https://cp.example||" and settings()["installs"] == "2"
+    assert "did not answer" in sheet_row(s, "note")["label"]
+    assert sheet_row(s, "new-name")["value"] == "" and sheet_row(s, "new-server")["value"] == ""
+
+    assert sheet_row(s, "agent.control")["value"] == "it may only look"
+    click_row(s, "agent.control")
+    assert sheet_row(s, "agent.control")["value"] == "it may act" and sheet_row(s, "agent.control")["on"]
+    click_row(s, "agent.screen")
+    assert sheet_row(s, "agent.screen")["value"] == "HEADLESS-1"
+
+    # Lending: the install's adapter is started, lists its tasks and waits.
+    click_row(s, "lend-2")
+    wait_for(lambda: [r["label"] for r in sheet(s)["rows"] if r["id"].startswith("task-2-")] ==
+             ["demo/main", "other/side"], "the tasks the install has")
+    assert sheet_row(s, "stop-2")["label"] == "Cancel" and not os.path.exists(said)
+    click_row(s, "task-2-2")
+    expect_file(said + ".number", "2\n")  # (told on its input, not started again)
+    expect_file(said, "-server\nhttps://cp.example\n-screen\nHEADLESS-1\n-control\n")
+    assert read(said + ".sock").strip() == s.env["QOO_SOCKET"]
+    assert settings()["install.2"] == "Studio|https://cp.example|other/side|"
+    wait_for(lambda: sheet_row(s, "stop-2")["label"] == "Disconnect", "the page to say it runs")
+    wait_for(lambda: any("waiting for the desk" in r["label"] for r in sheet(s)["rows"]),
+             "the page to show what the adapter says")
+
+    # Each install has its own: another can be asked meanwhile, and put down.
+    click_row(s, "lend-1")
+    wait_for(lambda: "task-1-1" in ids(), "the other install's tasks")
+    click_row(s, "stop-1")
+    wait_for(lambda: "lend-1" in ids() and "task-1-1" not in ids(), "the other install put down")
+    assert sheet_row(s, "stop-2")["label"] == "Disconnect"
+    time.sleep(0.5)
+    if os.path.exists(said + ".end"):
+        os.remove(said + ".end")
+    click_row(s, "stop-2")
+    expect_file(said + ".end", "stop\n")
+
+    # Next time the install is asked afresh, and the task it was lent to
+    # last is marked in the list. The adapter runs for as long as qoo keeps
+    # its input open, not just until it has started.
+    os.remove(said + ".end")
+    os.remove(said + ".number")
+    wait_for(lambda: "lend-2" in ids(), "the install to be free again")
+    click_row(s, "lend-2")
+    wait_for(lambda: "task-2-2" in ids(), "its tasks again")
+    # (and each says what it would be lent for)
+    assert sheet_row(s, "task-2-2")["value"] == "last time · lend to click and type"
+    assert sheet_row(s, "task-2-1")["value"] == "lend to click and type"
+    click_row(s, "task-2-1")
+    expect_file(said + ".number", "1\n")
+    wait_for(lambda: sheet_row(s, "stop-2")["label"] == "Disconnect", "it to run again")
+    time.sleep(1.0)
+    assert sheet_row(s, "stop-2")["label"] == "Disconnect" and not os.path.exists(said + ".end")
+
+    # Taking an install away stops what it was doing.
+    click_row(s, "install-2", part="tail")
+    wait_for(lambda: "install-2" not in ids(), "the install to go")
+    expect_file(said + ".end", "stop\n")
+    assert settings()["installs"] == "1" and "install.2" not in settings()
+    click_row(s, "agent.screen")
+    assert sheet_row(s, "agent.screen")["value"] == "All screens"
+
+    # An install says who it is when it is added, and the Controlplaine on
+    # this machine can be asked which ones it knows.
+    def site(port, cpi, name, peers=()):
+        root = os.path.join(s.dir, f"site-{port}")
+        os.makedirs(os.path.join(root, "api", "federation"))
+        with open(os.path.join(root, "api", "health"), "w") as f:
+            json.dump({"ok": True, "installation": {"name": name, "icon": "bolt"},
+                       "installation_id": cpi, "owner_features": ["send_v1", "qoo_v1"]}, f)
+        with open(os.path.join(root, "api", "federation", "peers"), "w") as f:
+            json.dump({"peers": [{"installation_id": c, "alias": a, "created_at": "x",
+                                  "origin": f"http://127.0.0.1:{p}"} for a, c, p in peers]}, f)
+        s.helpers.append(subprocess.Popen(
+            [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1",
+             "--directory", root], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+    site(8471, "cpi_here", "Here", [("Faraway", "cpi_far", 8472), ("Impostor", "cpi_other", 8472)])
+    site(8472, "cpi_far", "Far Away Studio")
+    time.sleep(0.5)
+    s.cmd("set", "agent.local", text="http://127.0.0.1:8471")
+    assert "suggest-1" not in ids()  # (nothing is asked until the person asks)
+    click_row(s, "find")
+    wait_for(lambda: [(r["label"], r["value"]) for r in sheet(s)["rows"] if r["id"].startswith("suggest-")] ==
+             [("Add Faraway", "http://127.0.0.1:8472"), ("Add Impostor", "http://127.0.0.1:8472")],
+             "the installs this machine's Controlplaine knows")
+    # One that is not who the local Controlplaine says it is stays out.
+    click_row(s, "suggest-2")
+    wait_for(lambda: "not the install" in sheet_row(s, "note")["label"], "the impostor to be refused")
+    assert "install-2" not in ids()
+    click_row(s, "suggest-1")
+    wait_for(lambda: "install-2" in ids(), "the install that was found")
+    found = sheet_row(s, "install-2")
+    assert (found["label"], found["value"]) == ("Faraway", "http://127.0.0.1:8472"), found
+    assert settings()["install.2"] == "Faraway|http://127.0.0.1:8472||cpi_far"
+    assert "suggest-1" not in ids()  # (it is in the list now; no need to offer it)
+    # Typed with no name, it gets the name the install gives itself.
+    click_row(s, "install-2", part="tail")
+    wait_for(lambda: "install-2" not in ids(), "it to go again")
+    click_row(s, "new-server")
+    s.type(1, "http://127.0.0.1:8472\n")
+    click_row(s, "add-install")
+    wait_for(lambda: "install-2" in ids(), "the install typed in")
+    assert sheet_row(s, "install-2")["label"] == "Far Away Studio"
+    # Unencrypted is for this machine only.
+    click_row(s, "new-server")
+    s.type(1, "http://cp.example\n")
+    click_row(s, "add-install")
+    assert "Not added" in sheet_row(s, "note")["label"] and "install-3" not in ids()
+
+    # About: the version, and what changed in each.
+    page("about")
+    headers = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "header"]
+    assert headers[0].startswith("qoo ") and any(h.startswith("0.1.0") for h in headers), headers
+
+    # Left and Right turn the pages; a second cursor has its own.
+    s.cmd("key", 1, "Right")
+    assert sheet(s)["page"] == "general"
+    other = s.new_cursor()
+    assert s.cmd("sheet", other, "settings", "windows")["open"]
+    assert sheet(s, other)["page"] == "windows" and sheet(s)["page"] == "general"
+    s.cmd("key", other, "Escape")
+    assert sheet(s, other) is None and sheet(s)["kind"] == "settings"
+    s.cmd("key", 1, "Escape")
+
+    # All of it is in one file, to be read next time.
+    assert not subprocess.run(["pgrep", "-f", adapter], capture_output=True).stdout
+    kept = read(os.path.join(os.environ.get("XDG_CONFIG_HOME") or
+                             os.path.join(s.dir, ".config"), "qoo", "settings"))
+    assert "terminal = foot -T from-settings\n" in kept and "qooer.1 = Ann|" in kept and \
+        "desktops.HEADLESS-1 = |Work||\n" in kept, kept
+    s.alive()
+
+
+def test_settings_are_read_at_start(s):
+    """What Settings kept last time is how qoo starts: under the environment,
+    over the config file."""
+    assert desktop_names(s) == ["Front", "", "Back"]
+    assert s.cursors()[1]["name"] == "Zed" and s.cursors()[1]["color"] == "#102030"
+    assert s.cmd("settings")["settings"]["terminal"] == "foot -T kept"
+    before = set(s.windows())
+    s.cmd("key", 1, "alt+Return")
+    new = wait_for(lambda: set(s.windows()) - before, "a terminal")
+    win = new.pop()
+    wait_for(lambda: s.windows()[win]["title"] == "kept", "the terminal Settings chose")
+    # (fullscreen = window was kept: no desktop is made for a full-screen window)
+    s.cmd("fullscreen", win, "on")
+    wait_for(lambda: s.windows()[win]["fullscreen"], "full screen")
+    assert len(desktop_names(s)) == 3
+    s.alive()
+
+
+test_settings_are_read_at_start.config = "terminal = foot -T config\ndesktops = 6\n"
+test_settings_are_read_at_start.settings = (
+    "desktops.HEADLESS-1 = Front||Back\nqooer.1 = Zed|#102030\n"
+    "terminal = foot -T kept\nfullscreen = window\n")
 
 
 def test_remote_viewers_use_the_shell(s):
@@ -2309,6 +2999,11 @@ TESTS = [
     test_launcher_belongs_to_one_cursor,
     test_window_controls,
     test_full_screen,
+    test_full_screen_desktop,
+    test_desktop_menu,
+    test_snap_and_pin,
+    test_settings_page,
+    test_settings_are_read_at_start,
     test_remote_viewers_use_the_shell,
     test_layer_shell_clients,
     test_notifications,
@@ -2339,7 +3034,8 @@ def main(argv):
             session = Session(test.__name__.removeprefix("test_"),
                               env=getattr(test, "env", None),
                               dbus=getattr(test, "dbus", False),
-                              config=getattr(test, "config", None))
+                              config=getattr(test, "config", None),
+                              settings=getattr(test, "settings", None))
             test(session)
             print(f"PASS  {test.__name__}")
         except Exception:

@@ -447,7 +447,7 @@ const char *qoo_grant_check(struct qoo_server *server, uint32_t grant_id,
 		const char *window = NULL;
 		if (!strcmp(cmd, "close") || !strcmp(cmd, "minimize") ||
 				!strcmp(cmd, "tile") || !strcmp(cmd, "fullscreen") ||
-				!strcmp(cmd, "send")) {
+				!strcmp(cmd, "pin") || !strcmp(cmd, "send")) {
 			window = first;
 		} else if (!strcmp(cmd, "focus") ||
 				(!strcmp(cmd, "shot") && !strcmp(first, "window"))) {
@@ -504,7 +504,7 @@ const char *qoo_grant_check(struct qoo_server *server, uint32_t grant_id,
 	}
 	/* Looking around, and handling windows the way anyone at the desk can. */
 	static const char *const plain[] = {"me", "windows", "desktops", "outputs",
-		"panel", "close", "minimize", "tile", "fullscreen", "send", NULL};
+		"panel", "close", "minimize", "tile", "fullscreen", "pin", "send", NULL};
 	for (int i = 0; plain[i]; i++) {
 		if (!strcmp(cmd, plain[i])) {
 			return NULL;

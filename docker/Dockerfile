@@ -18,4 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && cd /usr/share/applications \
     && rm -f foot-server.desktop footclient.desktop thunar-bulk-rename.desktop \
          thunar-settings.desktop org.xfce.mousepad-settings.desktop python3*.desktop
+# (curl: Settings asks a Controlplaine install who it is with it.)
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src

@@ -17,25 +17,6 @@
 #define LAUNCHER_ROW 44
 #define LAUNCHER_ROWS 8
 #define LAUNCHER_PAD 6
-#define LAUNCHER_MAX_RESULTS 256
-
-struct qoo_launcher {
-	struct qoo_cursor *cursor;
-	struct wlr_scene_buffer *node;
-	int x, y, width, height;
-
-	char query[128];
-	struct qoo_app_list *apps;
-	int results[LAUNCHER_MAX_RESULTS];
-	int nresults;
-	int selected;
-	int scroll;
-
-	struct wl_event_source *repeat_timer;
-	uint32_t repeat_keycode;
-	xkb_keysym_t repeat_sym;
-	char repeat_text[8];
-};
 
 static const float text_color[4] = {0.93f, 0.94f, 0.96f, 1.0f};
 static const float dim_color[4] = {0.60f, 0.62f, 0.67f, 1.0f};
@@ -46,6 +27,10 @@ static int visible_rows(struct qoo_launcher *launcher) {
 }
 
 static void launcher_render(struct qoo_launcher *launcher) {
+	if (launcher->sheet) {
+		qoo_sheet_render(launcher);
+		return;
+	}
 	struct qoo_cursor *cursor = launcher->cursor;
 	int rows = visible_rows(launcher);
 	launcher->width = LAUNCHER_WIDTH;
@@ -163,7 +148,12 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	qoo_arrange_changed(cursor->server, NULL);
 	wl_event_source_remove(launcher->repeat_timer);
 	wlr_scene_node_destroy(&launcher->node->node);
-	qoo_apps_free(launcher->apps);
+	if (launcher->apps) {
+		qoo_apps_free(launcher->apps);
+	}
+	if (launcher->sheet) {
+		qoo_sheet_free(launcher->sheet);
+	}
 	free(launcher);
 	/* Give the cursor's keyboard back to its window. */
 	if (cursor->focus) {
@@ -183,6 +173,9 @@ static void launcher_activate(struct qoo_launcher *launcher) {
 		struct qoo_app *app = &launcher->apps->apps[launcher->results[launcher->selected]];
 		if (app->builtin == QOO_APP_QUIT) {
 			wl_display_terminate(server->display);
+		} else if (app->builtin == QOO_APP_SETTINGS) {
+			qoo_settings_open(cursor, NULL); // (which takes this one's place)
+			return;
 		} else if (app->builtin == QOO_APP_LOCK) {
 			qoo_launcher_close(cursor);
 			qoo_lock(server);
@@ -201,6 +194,9 @@ static void launcher_activate(struct qoo_launcher *launcher) {
 /* Apply one key. Returns false if the launcher closed as a result. */
 static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		const char *text) {
+	if (launcher->sheet) {
+		return qoo_sheet_key(launcher, sym, text);
+	}
 	size_t len = strlen(launcher->query);
 	switch (sym) {
 	case XKB_KEY_Escape:
@@ -270,7 +266,7 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	uint32_t mods = wlr_keyboard_get_modifiers(kb);
 	if (!(mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO))) {
 		xkb_state_key_get_utf8(kb->xkb_state, event->keycode + 8, text, sizeof(text));
-	} else if ((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u) {
+	} else if ((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u && !launcher->sheet) {
 		launcher->query[0] = '\0';
 		launcher_refilter(launcher);
 		launcher_render(launcher);
@@ -280,7 +276,8 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 		return true; // closed
 	}
 	/* Held keys repeat, like in any text field. */
-	if (sym != XKB_KEY_Escape && sym != XKB_KEY_Return) {
+	if (sym != XKB_KEY_Escape && sym != XKB_KEY_Return &&
+			(!launcher->sheet || qoo_sheet_repeats(launcher, sym))) {
 		launcher->repeat_keycode = event->keycode;
 		launcher->repeat_sym = sym;
 		snprintf(launcher->repeat_text, sizeof(launcher->repeat_text), "%s", text);
@@ -289,19 +286,64 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	return true;
 }
 
+/* Something new in front of this cursor (whatever it had open closes). The
+ * caller fills it in, places it and draws it. */
+struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
+	struct qoo_server *server = cursor->server;
+	if (server->locked) {
+		return NULL;
+	}
+	if (cursor->launcher) {
+		qoo_launcher_close(cursor);
+	}
+	struct qoo_launcher *launcher = calloc(1, sizeof(*launcher));
+	launcher->cursor = cursor;
+	cursor->focus_gen++; // its keys go here now
+	qoo_arrange_changed(server, NULL);
+	launcher->repeat_timer =
+		wl_event_loop_add_timer(server->loop, launcher_handle_repeat, launcher);
+	launcher->node = wlr_scene_buffer_create(server->layer_popups, NULL);
+	cursor->launcher = launcher;
+	/* While it is open this cursor's keys go to it, so its window must stop
+	 * expecting them. Other cursors are untouched. */
+	if (cursor->focus) {
+		qoo_cseat_sync_keyboard(cursor->focus->cseat, -1);
+	}
+	qoo_panel_update(server);
+	return launcher;
+}
+
+/* Put it with its corner at (x, y), kept fully on the screen that is there. */
+void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
+		int height) {
+	struct qoo_cursor *cursor = launcher->cursor;
+	struct wlr_box area;
+	qoo_output_usable_box(cursor->server, cursor->wlr_cursor->x,
+		cursor->wlr_cursor->y, &area);
+	if (area.width > 0) {
+		if (x + width > area.x + area.width - 8) x = area.x + area.width - 8 - width;
+		if (y + height > area.y + area.height - 8) y = area.y + area.height - 8 - height;
+		if (x < area.x + 8) x = area.x + 8;
+		if (y < area.y + 8) y = area.y + 8;
+	}
+	launcher->x = x;
+	launcher->y = y;
+	launcher->width = width;
+	launcher->height = height;
+	wlr_scene_node_set_position(&launcher->node->node, x, y);
+	qoo_arrange_changed(cursor->server, NULL);
+}
+
 void qoo_launcher_open(struct qoo_cursor *cursor) {
 	if (cursor->launcher || cursor->server->locked) {
 		return;
 	}
 	struct qoo_server *server = cursor->server;
-	struct qoo_launcher *launcher = calloc(1, sizeof(*launcher));
-	launcher->cursor = cursor;
-	cursor->focus_gen++; // its keys go to the launcher now
-	qoo_arrange_changed(server, NULL);
+	struct qoo_launcher *launcher = qoo_popup_create(cursor);
+	if (!launcher) {
+		return;
+	}
 	launcher->apps = qoo_apps_load(server, !qoo_grant_for_cursor(server, cursor->id));
-	launcher->repeat_timer =
-		wl_event_loop_add_timer(server->loop, launcher_handle_repeat, launcher);
-	launcher->node = wlr_scene_buffer_create(server->layer_popups, NULL);
 	launcher_refilter(launcher);
 
 	/* Open where the cursor is, kept fully on its screen. */
@@ -320,15 +362,7 @@ void qoo_launcher_open(struct qoo_cursor *cursor) {
 	launcher->x = x;
 	launcher->y = y;
 	wlr_scene_node_set_position(&launcher->node->node, x, y);
-	cursor->launcher = launcher;
 	launcher_render(launcher);
-
-	/* While it is open this cursor's keys go to the launcher, so its window
-	 * must stop expecting them. Other cursors are untouched. */
-	if (cursor->focus) {
-		qoo_cseat_sync_keyboard(cursor->focus->cseat, -1);
-	}
-	qoo_panel_update(server);
 }
 
 void qoo_launcher_toggle(struct qoo_cursor *cursor) {
@@ -365,6 +399,10 @@ static int launcher_row_at(struct qoo_launcher *launcher, double ly) {
 /* Pointer moved over owner's launcher: highlight the row under it. */
 void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly) {
 	struct qoo_launcher *launcher = owner->launcher;
+	if (launcher->sheet) {
+		qoo_sheet_motion(launcher, lx, ly);
+		return;
+	}
 	int index = launcher_row_at(launcher, ly);
 	if (index >= 0 && index != launcher->selected) {
 		launcher->selected = index;
@@ -374,6 +412,10 @@ void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly) {
 
 void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 	struct qoo_launcher *launcher = owner->launcher;
+	if (launcher->sheet) {
+		qoo_sheet_click(launcher, lx, ly);
+		return;
+	}
 	int index = launcher_row_at(launcher, ly);
 	if (index >= 0) {
 		launcher->selected = index;
@@ -386,6 +428,10 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 
 void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 	struct qoo_launcher *launcher = owner->launcher;
+	if (launcher->sheet) {
+		qoo_sheet_scroll(launcher, rows * 2);
+		return;
+	}
 	int max = launcher->nresults - LAUNCHER_ROWS;
 	int scroll = launcher->scroll + rows;
 	if (scroll > max) scroll = max;
@@ -399,6 +445,10 @@ void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 /* For the control socket and tests. */
 void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 	struct qoo_launcher *launcher = cursor->launcher;
+	if (launcher->sheet) {
+		qoo_sheet_describe(launcher, out);
+		return;
+	}
 	fprintf(out, "{\"cursor\":%u,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,"
 		"\"row_height\":%d,\"first_row_y\":%d,\"selected\":%d,\"query\":\"",
 		cursor->id, launcher->x, launcher->y, launcher->width, launcher->height,
