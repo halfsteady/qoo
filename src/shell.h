@@ -35,6 +35,7 @@ struct qoo_app {
 	char *icon;
 	char *id;       // desktop file name without ".desktop"
 	char *wm_class; // StartupWMClass, if the app declares one
+	char *new_window; // how to ask it for another window while it runs, if known
 	bool terminal;
 	enum qoo_app_builtin builtin;
 	int score;

@@ -902,6 +902,24 @@ static bool names_app(const char *word, size_t len, const char *app_id) {
 		(strlen(last) == len && !strncasecmp(word, last, len)));
 }
 
+/* Does an app (by its desktop file's name, or the class it declares) have a
+ * window open? */
+bool qoo_app_has_window(struct qoo_server *server, const char *id, const char *wm_class) {
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		const char *app_id = toplevel->xdg_toplevel->app_id;
+		if (!toplevel->xdg_toplevel->base->surface->mapped || !app_id || !app_id[0]) {
+			continue;
+		}
+		if ((id && names_app(id, strlen(id), app_id)) ||
+				(wm_class && names_app(wm_class, strlen(wm_class), app_id)) ||
+				(id && names_app(app_id, strlen(app_id), id))) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /*
  * An app that is already running opens a window. Usually that is the doing
  * of whoever is using it. But many apps are one program however often they

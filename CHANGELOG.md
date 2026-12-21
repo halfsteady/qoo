@@ -1,5 +1,9 @@
 # What changed in qoo
 
+## Unreleased
+
+- Picking an app that is already running from a launcher opens a new window for whoever picked it, on their desktop. Before, an app such as Mousepad added a tab to a window it already had, which could be someone else's, on a desktop the picker was not looking at. qoo uses the app's `new-window` desktop action, and knows the way for a few apps that have none.
+
 ## 0.6.0 — 2026-12-21
 
 - A qooer is on one desktop at a time, and is seen only there. When someone else turns the screen to another desktop it stays behind: a person's comes over when they next use their mouse or keyboard.

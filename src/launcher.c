@@ -188,7 +188,11 @@ static void launcher_activate(struct qoo_launcher *launcher) {
 			char names[160];
 			snprintf(names, sizeof(names), "%s %s", app->id ? app->id : "",
 				app->wm_class ? app->wm_class : "");
-			qoo_spawn_app(server, cursor, app->exec, names);
+			/* From an app that is already running, a window of one's own:
+			 * left to itself it might add a tab to someone else's. */
+			bool another = app->new_window && !app->terminal &&
+				qoo_app_has_window(server, app->id, app->wm_class);
+			qoo_spawn_app(server, cursor, another ? app->new_window : app->exec, names);
 		}
 	}
 	qoo_launcher_close(cursor);

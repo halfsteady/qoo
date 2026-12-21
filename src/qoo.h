@@ -835,6 +835,7 @@ bool qoo_toplevel_apply_view(struct qoo_toplevel *toplevel);
 void qoo_toplevel_restack(struct qoo_server *server);
 bool qoo_toplevel_showing(struct qoo_toplevel *toplevel);
 void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor);
+bool qoo_app_has_window(struct qoo_server *server, const char *id, const char *wm_class);
 void qoo_cursor_put(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
 

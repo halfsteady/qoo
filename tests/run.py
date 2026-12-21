@@ -2935,6 +2935,63 @@ def test_a_running_app_opens_a_window_for_whoever_asked(s):
 test_a_running_app_opens_a_window_for_whoever_asked.dbus = True
 
 
+def test_picking_a_running_app_opens_another_window(s):
+    """Picked from a launcher, an app that is already running opens a window
+    for whoever picked it, where they are. Left to itself it might add a tab
+    to a window someone else has, on a desktop the picker cannot see."""
+    def pick(cursor, name):
+        before = set(s.windows())
+        s.cmd("launcher", cursor, "open")
+        s.type(cursor, name)
+        assert s.cmd("launcher", cursor)["launcher"]["results"][0].lower().startswith(name)
+        s.cmd("key", cursor, "Return")
+        new = wait_for(lambda: set(s.windows()) - before, f"a window from picking {name}")
+        time.sleep(0.5)
+        return new.pop()
+
+    # An app of this test's own: it says how in its desktop file.
+    apps = os.path.join(s.dir, ".local", "share", "applications")
+    os.makedirs(apps)
+    with open(os.path.join(apps, "scribble.desktop"), "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Scribble\n"
+                "Exec=foot -a scribble -T first sleep 60 %U\nActions=about;new-window;\n\n"
+                "[Desktop Action about]\nName=About\nExec=foot -a scribble -T about sleep 60\n\n"
+                "[Desktop Action new-window]\nName=New Window\n"
+                "Exec=foot -a scribble -T another sleep 60\n")
+    s.cmd("move", 1, 400, 300)
+    one = pick(1, "scribble")
+    two = pick(1, "scribble")
+    assert [s.windows()[w]["title"] for w in (one, two)] == ["first", "another"], s.windows()
+
+    # Mousepad says nothing, and by itself would add a tab; qoo knows how to ask.
+    mine = pick(1, "mousepad")
+    share = s.cmd("share", "new", "helper")["share"]
+    cid = share["cursor"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.raw("as " + share["token"])["ok"]
+    assert agent.cmd("desktop", cid, 2)["ok"] and agent.cmd("move", cid, 900, 500)["ok"]
+    before = set(s.windows())
+    assert agent.cmd("launcher", cid, "open")["ok"]
+    assert agent.cmd("type", cid, text="mousepad")["ok"]
+    assert agent.cmd("key", cid, "Return")["ok"]
+    its = wait_for(lambda: set(s.windows()) - before, "the program's window").pop()
+    time.sleep(0.5)
+    windows = s.windows()
+    assert windows[its]["pid"] == windows[mine]["pid"]  # (the same program)
+    assert (windows[its]["desktop"], windows[its]["focused_by"]) == (2, [cid]), windows[its]
+    assert s.cursors()[1]["focus"] == mine and desktops_of(s, "current") == 1
+
+    # And I, on my desktop, picking the app the program now has open too.
+    again = pick(1, "mousepad")
+    windows = s.windows()
+    assert (windows[again]["desktop"], windows[again]["focused_by"]) == (1, [1]), windows[again]
+    assert windows[its]["focused_by"] == [cid]
+    s.alive()
+
+
+test_picking_a_running_app_opens_another_window.dbus = True
+
+
 def test_screens_have_their_own_desktops(s):
     """Two screens, two people: each flips through desktops without moving
     anything on the other's screen, and windows can change screens."""
@@ -3680,6 +3737,7 @@ TESTS = [
     test_qooers_stay_on_their_desktop,
     test_a_program_works_out_of_sight,
     test_a_running_app_opens_a_window_for_whoever_asked,
+    test_picking_a_running_app_opens_another_window,
     test_screens_have_their_own_desktops,
     test_virtual_screens,
     test_pointer_images,

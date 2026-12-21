@@ -504,8 +504,12 @@ that, in the compositor:
   program however often they are started, so when one cursor starts an
   editor that another has open, the window the running editor opens is the
   second cursor's, where that cursor is, and nothing comes up in front of
-  the first. (An app that answers by adding a tab to a window it has, or by
-  showing that window again, does as it likes.)
+  the first. Some apps answer a second start with a tab in a window they
+  already have, wherever that is; so when an app picked from a launcher is
+  already running, qoo asks it for a new window outright: with the
+  `new-window` action of its desktop file, or, for the few apps that have
+  none (Mousepad is one), in the way `src/apps.c` lists. An app started
+  some other way, by a command typed in a terminal, say, does as it likes.
 - **Clipboard** is per cursor: what you copy follows you into whichever app
   you paste in next, and never replaces what someone else copied.
 - **Menus and popups** opened by one cursor don't swallow anyone else's input.

@@ -43,6 +43,38 @@ static char *clean_exec(const char *exec) {
 	return result;
 }
 
+/*
+ * Many apps are one program however often they are started, and some answer
+ * a second start with a tab in a window they already have, wherever that
+ * is, or with nothing at all. Whoever picks an app from a launcher wants a
+ * window in front of them, so qoo asks a running app for one outright. An
+ * app says how in its desktop file, as an action called "new-window" (or
+ * near enough); for the few that do not, the way is written down here.
+ */
+static const struct {
+	const char *id, *arguments;
+} new_window_arguments[] = {
+	{"org.xfce.mousepad", "--opening-mode=window"},
+	{"mousepad", "--opening-mode=window"},
+	{"pluma", "--new-window"},
+	{"xed", "--new-window"},
+	{"org.x.editor", "--new-window"},
+	{"geany", "--new-instance"},
+};
+
+/* How well a desktop action's name says "a new window": 0 is not at all. */
+static int new_window_action(const char *id, size_t len) {
+	char plain[32];
+	size_t n = 0;
+	for (size_t i = 0; i < len && n + 1 < sizeof(plain); i++) {
+		if (id[i] != '-' && id[i] != '_') {
+			plain[n++] = (char)tolower((unsigned char)id[i]);
+		}
+	}
+	plain[n] = '\0';
+	return !strcmp(plain, "newwindow") ? 2 : !strcmp(plain, "newemptywindow") ? 1 : 0;
+}
+
 static bool list_has_name(struct qoo_app_list *list, const char *name) {
 	for (int i = 0; i < list->count; i++) {
 		if (!strcasecmp(list->apps[i].name, name)) {
@@ -66,23 +98,31 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 	}
 	char line[2048];
 	char *name = NULL, *generic = NULL, *comment = NULL, *exec = NULL, *icon = NULL;
-	char *wm_class = NULL;
+	char *wm_class = NULL, *new_window = NULL;
 	bool in_entry = false, hidden = false, terminal = false, is_app = false;
+	int in_action = 0, action = 0; // how well this group, and the one kept, fit
 	while (fgets(line, sizeof(line), f)) {
 		if (line[0] == '[') {
 			in_entry = !strncmp(line, "[Desktop Entry]", 15);
-			continue;
-		}
-		if (!in_entry) {
+			in_action = 0;
+			if (!strncmp(line, "[Desktop Action ", 16)) {
+				in_action = new_window_action(line + 16, strcspn(line + 16, "]\r\n"));
+			}
 			continue;
 		}
 		char *eq = strchr(line, '=');
-		if (!eq) {
+		if (!eq || (!in_entry && !in_action)) {
 			continue;
 		}
 		*eq = '\0';
 		char *key = trimmed(line), *value = trimmed(eq + 1);
-		if (!strcmp(key, "Name") && !name) {
+		if (in_action) {
+			if (!strcmp(key, "Exec") && in_action > action && value[0]) {
+				free(new_window);
+				new_window = clean_exec(value);
+				action = in_action;
+			}
+		} else if (!strcmp(key, "Name") && !name) {
 			name = strdup(value);
 		} else if (!strcmp(key, "GenericName") && !generic) {
 			generic = strdup(value);
@@ -124,8 +164,18 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 		base = base ? base + 1 : path;
 		app->id = strndup(base, strlen(base) - strlen(".desktop"));
 		app->terminal = terminal;
+		for (size_t i = 0; !new_window && i < sizeof(new_window_arguments) /
+				sizeof(new_window_arguments[0]); i++) {
+			if (!strcasecmp(app->id, new_window_arguments[i].id)) {
+				size_t size = strlen(exec) + strlen(new_window_arguments[i].arguments) + 2;
+				new_window = malloc(size);
+				snprintf(new_window, size, "%s %s", exec, new_window_arguments[i].arguments);
+			}
+		}
+		app->new_window = new_window;
 		return;
 	}
+	free(new_window);
 	free(wm_class);
 	free(name);
 	free(generic);
@@ -227,6 +277,7 @@ void qoo_apps_free(struct qoo_app_list *list) {
 		free(app->icon);
 		free(app->id);
 		free(app->wm_class);
+		free(app->new_window);
 	}
 	free(list->apps);
 	free(list);
