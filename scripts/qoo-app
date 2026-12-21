@@ -21,16 +21,19 @@ if ! running; then
 	# The container's session bus lives where qoo can reach it too, so that
 	# notifications from these apps appear on the desktop.
 	BUS_DIR=$RUNTIME/$NAME
-	mkdir -p -m 700 "$BUS_DIR"
+	mkdir -p -m 700 "$BUS_DIR" "$RUNTIME/qoo-cursors"
 	rm -f "$BUS_DIR/bus"
 	docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" \
 		-v "$RUNTIME/$WAYLAND_DISPLAY:/qoo/wayland" \
 		-v "$BUS_DIR:/tmp/run" \
+		-v "$RUNTIME/qoo-cursors:/usr/local/share/icons:ro" \
 		-v "$HOME:$HOME" -w "$HOME" \
 		-e HOME="$HOME" -e WAYLAND_DISPLAY=/qoo/wayland \
 		-e XDG_RUNTIME_DIR=/tmp/run -e LANG=C.UTF-8 \
 		-e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/run/bus \
-		-e XCURSOR_THEME=DMZ-White -e NO_AT_BRIDGE=1 -e TZ="${TZ:-}" \
+		-e XCURSOR_THEME="${XCURSOR_THEME:-qoo}" \
+		-e XCURSOR_PATH=/usr/local/share/icons:/usr/share/icons \
+		-e NO_AT_BRIDGE=1 -e TZ="${TZ:-}" \
 		"$IMAGE" dbus-daemon --session --nofork --address=unix:path=/tmp/run/bus \
 		>/dev/null 2>&1 || true   # lost a race with another launch: fine
 	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do

@@ -80,6 +80,47 @@ class Vnc:
             self.s.sendall(struct.pack("!BBxxI", 4, 0, sym))
             time.sleep(0.02)
 
+    def _read(self, count):
+        data = b""
+        while len(data) < count:
+            chunk = self.s.recv(count - len(data))
+            assert chunk, "VNC server closed the connection"
+            data += chunk
+        return data
+
+    def frame(self):
+        """Ask for the whole picture the way a full viewer does, one that
+        can draw a pointer of its own if the server hands it one. Returns
+        (pixel(x, y) -> (r, g, b), [sizes of the pointer images sent])."""
+        width, height = self.width, self.height
+        # 32-bit pixels; encodings: raw, and the "cursor" pseudo-encoding.
+        self.s.sendall(struct.pack("!BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
+        self.s.sendall(struct.pack("!BxHii", 2, 2, 0, -239))
+        self.s.sendall(struct.pack("!BBHHHH", 3, 0, 0, 0, width, height))
+        picture, pointers, covered = bytearray(width * height * 4), [], 0
+        while covered < width * height:
+            assert self._read(1)[0] == 0, "expected a framebuffer update"
+            self._read(1)
+            for _ in range(struct.unpack("!H", self._read(2))[0]):
+                x, y, w, h, encoding = struct.unpack("!HHHHi", self._read(12))
+                if encoding == -239:
+                    self._read(w * h * 4 + ((w + 7) // 8) * h)
+                    pointers.append((w, h))
+                    continue
+                assert encoding == 0, f"unexpected encoding {encoding}"
+                data = self._read(w * h * 4)
+                for row in range(h):
+                    at = ((y + row) * width + x) * 4
+                    picture[at:at + w * 4] = data[row * w * 4:(row + 1) * w * 4]
+                covered += w * h
+            if covered < width * height:
+                self.s.sendall(struct.pack("!BBHHHH", 3, 1, 0, 0, width, height))
+
+        def pixel(x, y):
+            b, g, r = picture[(y * width + x) * 4:(y * width + x) * 4 + 3]
+            return r, g, b
+        return pixel, pointers
+
     def close(self):
         self.s.close()
 
@@ -872,6 +913,128 @@ def test_window_controls(s):
     assert s.cursors()[two]["focus"] == win_b
     s.alive()
 
+    # A window that asks for more room than the screen has gets the screen.
+    s.cmd("move", 1, 800, 450)
+    big = s.spawn_window(1, "foot --window-size-pixels=2400x1400")["id"]
+    def fits():  # (a terminal rounds its size down to whole characters)
+        x, y, w, h = box(big)
+        return x >= 0 and y >= top and x + w <= 1600 and y + h <= 900 and \
+            w > 1500 and h > 800
+    wait_for(fits, "the big window cut to fit")
+    assert s.windows()[big]["tile"] == "none"
+
+
+def test_full_screen(s):
+    """A window can take the whole screen: no frame around it and no panel
+    above it, until another window comes to the front."""
+    a, b, c = (os.path.join(s.dir, n) for n in ("a.txt", "b.txt", "c.txt"))
+    two = s.new_cursor()
+    s.cmd("move", 1, 500, 400)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1100, 600)
+    win_b = s.terminal(two, b)["id"]
+    top = s.cmd("panel")["height"]
+    time.sleep(0.3)
+
+    def box(window):
+        w = s.windows()[window]
+        return w["x"], w["y"], w["width"], w["height"]
+
+    def panel_shown():
+        return bool(s.cmd("panel")["items"])
+
+    floating = box(win_a)
+    panel_colour = s.pixel("fs-before", 800, 4)
+    assert panel_shown() and not s.windows()[win_a]["fullscreen"]
+
+    # Mod+Shift+F, for the window that cursor is in.
+    s.cmd("key", 1, "alt+shift+f")
+    wait_for(lambda: box(win_a) == (0, 0, 1600, 900), "window A to take the whole screen")
+    w = s.windows()[win_a]
+    assert w["fullscreen"] and w["content"] == {"x": 0, "y": 0, "width": 1600, "height": 900}, w
+    assert not panel_shown()
+    wait_for(lambda: s.pixel("fs-on", 800, 4) != panel_colour, "the panel to be gone")
+    window_colour = s.pixel("fs-on", 800, 4)
+    assert not s.windows()[win_b]["fullscreen"]
+
+    # Everybody still types where they were, the other window being behind.
+    s.type(1, "whole screen\n")
+    s.type(two, "behind\n")
+    expect_file(a, "whole screen\n")
+    expect_file(b, "behind\n")
+
+    # Where the panel was is the window now: a click there goes to it, and
+    # the window cannot be dragged, resized or tiled out of the screen.
+    s.cmd("move", two, 20, 10)
+    s.cmd("button", two, "left")
+    assert s.cursors()[two]["focus"] == win_a and not s.cursors()[two]["launcher"]
+    s.cmd("tile", win_a, "left")
+    s.cmd("move", 1, 800, 1)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 600, 300)
+    s.cmd("button", 1, "left", "up")
+    assert box(win_a) == (0, 0, 1600, 900) and s.windows()[win_a]["tile"] == "none"
+
+    # Another window coming to the front brings the panel back. The first
+    # one is still as big as the screen, behind it.
+    s.cmd("focus", two, win_b)
+    wait_for(panel_shown, "the panel to come back")
+    wait_for(lambda: s.pixel("fs-behind", 800, 4) != window_colour, "the panel drawn again")
+    assert box(win_a) == (0, 0, 1600, 900) and s.windows()[win_a]["fullscreen"]
+    s.cmd("focus", 1, win_a)
+    wait_for(lambda: not panel_shown(), "the panel to step aside again")
+
+    # Out again: the same place and size as before.
+    assert s.cmd("fullscreen", win_a, "off")["fullscreen"] is False
+    wait_for(lambda: box(win_a) == floating, "window A back where it was")
+    assert panel_shown()
+    wait_for(lambda: s.pixel("fs-off", 800, 4) == panel_colour, "the panel as it was")
+
+    # A tiled window goes back into its tile.
+    s.cmd("tile", win_a, "left")
+    wait_for(lambda: box(win_a) == (0, top, 800, 900 - top), "window A on the left half")
+    assert s.cmd("fullscreen", win_a)["fullscreen"] is True
+    wait_for(lambda: box(win_a) == (0, 0, 1600, 900), "window A full screen from a tile")
+    s.cmd("fullscreen", win_a)
+    wait_for(lambda: box(win_a) == (0, top, 800, 900 - top), "window A back on the left half")
+    assert s.windows()[win_a]["tile"] == "left"
+
+    # Putting it away, or switching desktops, brings the panel back too.
+    s.cmd("fullscreen", win_a, "on")
+    wait_for(lambda: not panel_shown(), "the panel to step aside")
+    s.cmd("minimize", win_a)
+    wait_for(panel_shown, "the panel back with the window minimized")
+    s.cmd("focus", 1, win_a)
+    wait_for(lambda: not panel_shown(), "the panel gone with the window back")
+    s.cmd("desktop", 1, 2)
+    assert panel_shown()
+    s.cmd("desktop", 1, 1)
+    assert not panel_shown()
+
+    # On another screen it fills that one, and only that screen's panel goes.
+    name = s.cmd("output-add", "1280x720")["name"]
+    s.cmd("send", win_a, "screen", name)
+    wait_for(lambda: box(win_a) == (1600, 0, 1280, 720), "window A to fill the other screen")
+    shown = {i["output"] for i in s.cmd("panel")["items"]}
+    assert shown == {"HEADLESS-1"}, shown
+    s.cmd("output-remove", name)
+    wait_for(lambda: box(win_a) == (0, 0, 1600, 900), "window A to fill the screen that is left")
+
+    # Closing it gives the panel back.
+    s.cmd("close", win_a)
+    wait_for(lambda: win_a not in s.windows(), "window A to close")
+    assert panel_shown()
+
+    # An app can ask for it itself, from the start.
+    win_c = s.spawn_window(1, f"foot --fullscreen -e sh -c 'cat > {c}'")["id"]
+    wait_for(lambda: box(win_c) == (0, 0, 1600, 900), "a window that opens full screen")
+    assert s.windows()[win_c]["fullscreen"] and not panel_shown()
+    s.type(1, "asked\n")
+    expect_file(c, "asked\n")
+    time.sleep(0.3)
+    s.screenshot("full-screen")
+    s.alive()
+
 
 def test_remote_viewers_use_the_shell(s):
     """Two remote viewers work the desktop with mouse and keyboard only,
@@ -1541,6 +1704,594 @@ def test_virtual_screens(s):
     s.alive()
 
 
+def test_pointer_images(s):
+    """qoo draws the pointers itself, in each cursor's colour: the shape an
+    app asks for, and its own over window edges and while dragging."""
+    def shape(cursor=1):
+        return s.cursors()[cursor]["shape"]
+
+    def colour(cursor):
+        return tuple(int(s.cursors()[cursor]["color"][i:i + 2], 16) for i in (1, 3, 5))
+
+    s.cmd("move", 1, 300, 600)
+    assert shape() == "default"
+    win = s.terminal(1, os.path.join(s.dir, "a.txt"))
+    c = win["content"]
+    s.cmd("move", 1, c["x"] + 200, c["y"] + 100)
+    wait_for(lambda: shape() == "text", "the terminal's text pointer")
+    # In the cursor's own colour, not a theme's black or white.
+    stem = s.pixel("text", c["x"] + 200, c["y"] + 100)
+    assert max(abs(a - b) for a, b in zip(stem, colour(1))) < 64, (stem, colour(1))  # (a thin line)
+
+    # Window edges and corners say which way they resize.
+    right, bottom = win["x"] + win["width"] - 1, win["y"] + win["height"] - 1
+    middle = win["y"] + win["height"] // 2
+    s.cmd("move", 1, right, middle)
+    assert shape() == "ew-resize"
+    s.cmd("move", 1, win["x"] + win["width"] // 2, bottom)
+    assert shape() == "ns-resize"
+    s.cmd("move", 1, right, bottom)
+    assert shape() == "nwse-resize"
+    s.cmd("move", 1, win["x"], bottom)
+    assert shape() == "nesw-resize"
+    # The shape holds for the whole drag, wherever the pointer goes.
+    s.cmd("move", 1, right, middle)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, right + 60, middle + 40)
+    assert shape() == "ew-resize"
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: s.windows()[win["id"]]["width"] > win["width"] + 40, "the window to grow")
+    assert shape() == "default"
+    s.cmd("move", 1, win["x"] + 200, win["y"] + 12)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, win["x"] + 230, win["y"] + 40)
+    assert shape() == "grabbing"
+    s.cmd("button", 1, "left", "up")
+    assert shape() == "default"
+
+    # Programs that paint their own pointer are handed a theme of the same
+    # drawings; each file holds several sizes, and old names point at new.
+    theme = os.path.join(s.runtime, "qoo-cursors", "qoo", "cursors")
+    with open(os.path.join(theme, "pointer"), "rb") as f:
+        magic, _, _, count = struct.unpack("<4sIII", f.read(16))
+        sizes = [struct.unpack("<III", f.read(12))[1] for _ in range(count)]
+    assert magic == b"Xcur" and sizes == [24, 36, 48, 72], (magic, sizes)
+    assert os.readlink(os.path.join(theme, "hand2")) == "pointer"
+    probe = subprocess.run([sys.executable, "-c", """
+import ctypes, os, sys
+lib = ctypes.CDLL("libXcursor.so.1")
+class Image(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_uint) for n in "version size width height xhot yhot delay".split()]
+lib.XcursorLibraryLoadImage.restype = ctypes.POINTER(Image)
+for name, size in (("left_ptr", 24), ("xterm", 48), ("sb_h_double_arrow", 24)):
+    image = lib.XcursorLibraryLoadImage(name.encode(), os.environ["XCURSOR_THEME"].encode(), size)
+    print(name, image.contents.width, image.contents.xhot, image.contents.yhot)
+"""], env={**s.env, "XCURSOR_THEME": "qoo", "XCURSOR_PATH": os.path.join(s.runtime, "qoo-cursors")},
+        capture_output=True, text=True)
+    assert probe.stdout.split("\n")[:3] == [
+        "left_ptr 32 4 3", "xterm 64 32 32", "sb_h_double_arrow 32 16 16"], probe
+
+    # A remote viewer sees every cursor in the picture it is sent, and is
+    # not handed a pointer image to draw for itself.
+    two = s.new_cursor("guest")
+    s.cmd("move", 1, 200, 700)
+    s.cmd("move", two, 500, 700)
+    viewer = s.vnc_server(5931)
+    time.sleep(0.5)
+    pixel, pointers = viewer.frame()
+    assert pointers == [] or all(size == (0, 0) for size in pointers), pointers
+    for cursor, x in ((1, 200), (two, 500)):
+        body = pixel(x + 3, 700 + 9)  # inside the arrow
+        assert max(abs(a - b) for a, b in zip(body, colour(cursor))) < 12, (cursor, body)
+    s.screenshot("pointers")
+    s.alive()
+
+
+def test_shared_cursor(s):
+    """A cursor lent to a program: its connection can be that cursor and
+    nothing else, and the person at the desk can stop it."""
+    sock = s.env["QOO_SOCKET"]
+    share = s.cmd("share", "new", "claude")["share"]
+    cid, secret = share["cursor"], share["token"]
+    assert len(secret) == 40 and s.cursors()[cid]["name"] == "claude"
+    assert s.cursors()[cid]["shared"] == {"id": share["id"], "cursor": cid, "access": "act",
+                                          "paused": False, "revision": 1, "screen": None,
+                                          "label": "claude"}
+    assert "token" not in json.dumps(s.cmd("shares")) and "token" not in json.dumps(s.cmd("cursors"))
+    assert s.q.cmd("share", cid, "again")["ok"] is False  # one share per cursor
+
+    agent = qooctl.Qoo(sock)
+    assert agent.raw("as " + secret)["ok"]
+    assert agent.cmd("me")["cursor"]["id"] == cid
+
+    # It works as itself: opens a terminal, types, looks at the screen.
+    a = os.path.join(s.dir, "a.txt")
+    assert agent.cmd("move", cid, 500, 400)["ok"]
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text=f"foot -e sh -c 'cat > {a}'")["ok"]
+    win = wait_for(lambda: set(s.windows()) - before, "the agent's window").pop()
+    assert s.windows()[win]["focused_by"] == [cid]
+    time.sleep(0.4)
+    assert agent.cmd("type", cid, text="hello\n")["ok"]
+    expect_file(a, "hello\n")
+    assert [w["id"] for w in agent.cmd("windows")["windows"]] == [win]
+    shot = agent.cmd("shot", "cursor", cid)
+    assert shot["ok"] and len(shot["png"]) > 1000 and shot["width"] == 1600
+    assert agent.cmd("shot", "window", win)["ok"]
+
+    # It cannot be anyone else, or run qoo.
+    for words in (("move", 1, 5, 5), ("type", 1, "x"), ("key", 1, "a"), ("spawn", 1, "foot"),
+                  ("shot", "cursor", 1), ("quit",), ("lock",), ("cursors",), ("cursor-new", "x"),
+                  ("cursor-remove", 1), ("output-add",), ("output", "HEADLESS-1", "scale", 2),
+                  ("share", "new", "more"), ("shares",), ("unshare", share["id"]),
+                  ("share-pause", share["id"], "off"), ("notify", "x"), ("shape", cid, "text"),
+                  ("shot", "cursor", cid, os.path.join(s.dir, "stolen.png")),
+                  ("as", "x")):
+        reply = agent.cmd(*words)
+        assert reply["ok"] is False, (words, str(reply)[:200])
+    assert "png" in agent.cmd("shot", "cursor", cid, " ")  # (no file name: no file)
+    assert agent.raw("as " + secret)["ok"]  # (the "as x" above lost it nothing it had)
+    assert not os.path.exists(os.path.join(s.dir, "stolen.png")) and not os.path.exists(" ")
+    assert s.cursors()[1]["x"] != 5
+    # Nor with the keys that quit and lock.
+    assert agent.cmd("key", cid, "alt+shift+e")["ok"] and agent.cmd("key", cid, "alt+l")["ok"]
+    s.alive()
+    assert s.cmd("locked")["locked"] is False
+
+    # "As it was when I looked": a picture names the arrangement it shows,
+    # and an action guarded by that name is refused once things have moved.
+    def refused(reply, code):
+        return reply["ok"] is False and reply["code"] == code
+    frame = agent.cmd("shot", "cursor", cid)["frame"]
+    assert agent.cmd("guard", f"frame={frame}", "move", cid, 520, 420)["ok"]
+    assert agent.cmd("shot", "cursor", cid)["frame"] == frame  # (pointers moving is no change)
+    assert agent.cmd("type", cid, text="typing changes nothing either\n")["ok"]
+    assert agent.cmd("guard", f"frame={frame}", "button", cid, "left")["ok"]
+    mine = s.windows()[win]
+    other = s.terminal(1, os.path.join(s.dir, "other.txt"))["id"]  # a window appears
+    reply = agent.cmd("guard", f"frame={frame}", "move", cid, 600, 400)
+    assert refused(reply, "stale_ref") and s.cursors()[cid]["x"] == 520, reply
+    frame = agent.cmd("shot", "cursor", cid)["frame"]
+    assert agent.cmd("guard", f"frame={frame}", "move", cid, 530, 420)["ok"]
+    s.cmd("tile", mine["id"], "left")  # a window moves
+    wait_for(lambda: s.windows()[win]["x"] == 0, "the window to tile")
+    assert refused(agent.cmd("guard", f"frame={frame}", "button", cid, "left"), "stale_ref")
+    s.cmd("tile", mine["id"], "none")
+    assert refused(agent.cmd("guard", "frame=F00000000-HEADLESS-1-0", "move", cid, 1, 1), "stale_ref")
+
+    # The same for typing: guarded by where its keys went when it looked.
+    me = agent.cmd("me")
+    key = me["focus_ref"]
+    assert me["cursor"]["focus"] == win and me["launcher"] is False and len(me["epoch"]) == 8
+    assert agent.cmd("guard", f"focus={key}", "type", cid, text="guarded\n")["ok"]
+    expect_file(a, "hello\ntyping changes nothing either\nguarded\n")
+    offered = agent.cmd("launcher", cid, "open")["launcher"]["results"]  # its keys now go to its launcher
+    assert "Terminal" in offered and "Quit qoo" not in offered and "Lock screen" not in offered, offered
+    assert "Quit qoo" in s.cmd("launcher", 1, "open")["launcher"]["results"]
+    s.cmd("launcher", 1, "close")
+    assert refused(agent.cmd("guard", f"focus={key}", "type", cid, text="rm -rf\n"), "stale_ref")
+    assert agent.cmd("me")["launcher"] is True
+    assert agent.cmd("launcher", cid, "close")["launcher"] is None
+    assert agent.cmd("launcher", 1, "open")["ok"] is False and s.q.cmd("launcher", 1, "close")["ok"]
+    key = agent.cmd("me")["focus_ref"]
+    assert agent.cmd("guard", f"frame={agent.cmd('shot', 'cursor', cid)['frame']}", f"focus={key}",
+                     "type", cid, text="both\n")["ok"]
+    # Its window closes under it; its keys fall to the other window, and a
+    # guarded line meant for the first is not typed there.
+    assert agent.cmd("focus", cid, other)["ok"] and agent.cmd("focus", cid, win)["ok"]
+    key = agent.cmd("me")["focus_ref"]
+    agent.cmd("close", win)
+    wait_for(lambda: win not in s.windows(), "the agent's window to close")
+    assert s.cursors()[cid]["focus"] != win
+    assert refused(agent.cmd("guard", f"focus={key}", "type", cid, text="for my own window\n"), "stale_ref")
+    time.sleep(0.3)
+    assert open(os.path.join(s.dir, "other.txt")).read() == ""
+    s.cmd("close", other)
+    wait_for(lambda: not s.windows(), "the windows to close")
+    win = wait_for(lambda: agent.cmd("spawn", cid, text=f"foot -e sh -c 'cat >> {a}'")["ok"] and
+                   wait_for(lambda: list(s.windows()), "a new window"), "the agent's new window")[0]
+    time.sleep(0.4)
+    with open(a, "w"):
+        pass
+    agent.cmd("type", cid, text="hello\n")
+    expect_file(a, "hello\n")
+    assert refused(agent.cmd("quit"), "denied") and refused(agent.cmd("move", 1, 5, 5), "denied")
+
+    # Going somewhere and acting there is one step, so nothing can move in
+    # between and no button is left held: click, drag, scroll-at.
+    box = s.windows()[win]
+    frame = agent.cmd("shot", "cursor", cid)["frame"]
+    reply = agent.cmd("guard", f"frame={frame}", "click", cid, box["x"] + 200, box["y"] + 200, "left", 2)
+    assert reply["ok"] and (reply["x"], reply["y"]) == (box["x"] + 200, box["y"] + 200), reply
+    assert agent.cmd("guard", f"frame={frame}", "scroll-at", cid, box["x"] + 100, box["y"] + 100, 2)["ok"]
+    assert agent.cmd("type", cid, text="clicked\n")["ok"]
+    expect_file(a, "hello\nclicked\n")
+    # A drag by its title bar moves the window (and so the picture is old).
+    reply = agent.cmd("guard", f"frame={frame}", "drag", cid, box["x"] + 150, box["y"] + 12,
+                      box["x"] + 250, box["y"] + 72)
+    assert reply["ok"], reply
+    wait_for(lambda: s.windows()[win]["x"] == box["x"] + 100, "the drag to move the window")
+    assert s.windows()[win]["y"] == box["y"] + 60
+    assert refused(agent.cmd("guard", f"frame={frame}", "click", cid, 5, 5), "stale_ref")
+    agent.cmd("move", cid, box["x"] + 300, box["y"] + 200)  # the button is up again
+    time.sleep(0.2)
+    assert s.windows()[win]["x"] == box["x"] + 100
+    # A program that goes away with a button held does not leave it held.
+    box = s.windows()[win]
+    gone = qooctl.Qoo(sock)
+    assert gone.raw("as " + secret)["ok"]
+    gone.cmd("move", cid, box["x"] + 150, box["y"] + 12)
+    gone.cmd("button", cid, "left", "down")
+    gone.sock.close()
+    gone.file.close()
+    time.sleep(0.2)
+    agent.cmd("move", cid, box["x"] + 300, box["y"] + 200)
+    time.sleep(0.2)
+    assert s.windows()[win]["x"] == box["x"], (s.windows()[win], box)
+    agent.cmd("click", cid, box["x"] + 200, box["y"] + 200)
+
+    # The bridge can have qoo ask whoever is at the desk, on the desktop.
+    asked = s.cmd("share", "ask", "Controlplaine")["request"]
+    assert asked["state"] == "pending" and s.q.cmd("share", "ask", "another")["ok"] is False
+    question = lambda: [n for n in s.notifications() if n["summary"] == "Lend a cursor to an agent?"]
+    note = wait_for(question, "the question")[0]
+    assert "Controlplaine" in note["body"], note
+    s.screenshot("asking")
+    agent.cmd("click", cid, note["x"] + 30, note["y"] + 20)  # a lent cursor cannot answer it
+    assert s.cmd("share", "asked")["request"] == asked and question()
+    s.cmd("move", 1, note["x"] + 30, note["y"] + 20)
+    s.cmd("button", 1, "left")
+    answer = s.cmd("share", "asked")["request"]
+    assert answer["id"] == asked["id"] and answer["state"] == "allowed" and not question(), answer
+    assert answer["share"]["label"] == "Controlplaine" and len(answer["share"]["token"]) == 40
+    assert s.cursors()[answer["share"]["cursor"]]["name"] == "Controlplaine"
+    s.cmd("unshare", answer["share"]["id"])
+    assert "share" not in s.cmd("share", "asked")["request"]
+    # A right click says no; so does letting it lapse.
+    again = s.cmd("share", "ask", "Someone")["request"]
+    assert again["id"] == asked["id"] + 1
+    note = wait_for(question, "the second question")[0]
+    s.cmd("move", 1, note["x"] + 30, note["y"] + 20)
+    s.cmd("button", 1, "right")
+    answer = s.cmd("share", "asked")["request"]
+    assert answer["state"] == "denied" and "share" not in answer and not question(), answer
+    assert len(s.cmd("shares")["shares"]) == 1
+    # The question lasts no longer than the connection that asked it: a
+    # bridge that has gone cannot be handed a cursor by a late click.
+    bridge = qooctl.Qoo(sock)
+    assert bridge.cmd("share", "ask", "Gone")["request"]["state"] == "pending"
+    wait_for(question, "the third question")
+    bridge.sock.close()
+    bridge.file.close()
+    wait_for(lambda: not question(), "the question to be withdrawn")
+    assert s.cmd("share", "asked")["request"]["state"] == "denied"
+    # ...nor keep one that was allowed before it heard so.
+    bridge = qooctl.Qoo(sock)
+    bridge.cmd("share", "ask", "Gone")
+    note = wait_for(question, "the fourth question")[0]
+    s.cmd("click", 1, note["x"] + 30, note["y"] + 20)
+    assert len(s.cmd("shares")["shares"]) == 2
+    bridge.sock.close()
+    bridge.file.close()
+    wait_for(lambda: len(s.cmd("shares")["shares"]) == 1, "the unheard share to be undone")
+    assert s.cmd("share", "asked")["request"]["state"] == "denied"
+
+    # A share to watch only: pictures and lists, and no hands.
+    asked = s.cmd("share", "ask-view", "Watcher")["request"]
+    assert asked["access"] == "view" and asked["state"] == "pending"
+    watching = lambda: [n for n in s.notifications() if n["summary"] == "Let an agent watch this desktop?"]
+    note = wait_for(watching, "the question about watching")[0]
+    assert note["id"] == asked["notification"] and "cannot click or type" in note["body"], note
+    s.screenshot("asking-to-watch")
+    s.cmd("click", 1, note["x"] + 30, note["y"] + 20)
+    seen = s.cmd("share", "asked")["request"]["share"]
+    assert seen["access"] == "view" and s.cursors()[seen["cursor"]]["shared"]["access"] == "view"
+    watcher = qooctl.Qoo(sock)
+    assert watcher.raw("as " + seen["token"])["share"]["access"] == "view"
+    wid = seen["cursor"]
+    assert watcher.cmd("me")["cursor"]["id"] == wid and watcher.cmd("windows")["ok"]
+    assert watcher.cmd("shot", "cursor", wid)["png"] and watcher.cmd("shot", "window", win)["png"]
+    was = s.cursors()[wid]
+    for words in (("move", wid, 5, 5), ("click", wid, 5, 5), ("key", wid, "Return"),
+                  ("focus", wid, win), ("close", win), ("tile", win, "left"),
+                  ("launcher", wid, "open"), ("desktop", wid, 2), ("shot", "cursor", cid)):
+        assert refused(watcher.cmd(*words), "denied"), words
+    assert refused(watcher.cmd("type", wid, text="x"), "denied")
+    assert refused(watcher.cmd("spawn", wid, text="foot"), "denied")
+    assert s.cursors()[wid] == was and win in s.windows()
+    # A program can tie its share to its connection, so that a crash does
+    # not leave a cursor behind. Others on the same share are not tied.
+    other = qooctl.Qoo(sock)
+    assert other.raw("as " + seen["token"])["ok"] and other.cmd("me")["bound"] is False
+    other.sock.close()
+    other.file.close()
+    time.sleep(0.2)
+    assert watcher.cmd("me")["ok"] and watcher.cmd("bind") == {"ok": True, "bound": True}
+    assert watcher.cmd("me")["bound"] is True and refused(watcher.cmd("bind", "x"), "denied")
+    watcher.sock.close()
+    watcher.file.close()
+    wait_for(lambda: wid not in s.cursors(), "the bound share to end with its connection")
+    assert len(s.cmd("shares")["shares"]) == 1
+    s.cmd("move", 1, 300, 300)
+
+    # No mouse or keyboard is ever attached to a cursor made for a program:
+    # not a new device looking for a home, and not by the keys that send
+    # one's keyboard to cursor N.
+    viewer = s.vnc_server(5941)
+    viewer.pointer(900, 700)
+    human = wait_for(lambda: [d for d in s.cmd("devices")["devices"] if d["cursor"]], "the viewer's devices")
+    assert all(d["cursor"] not in (cid,) for d in human), human
+    for sym, down in ((0xFFE9, 1), (ord(str(cid)), 1), (ord(str(cid)), 0), (0xFFE9, 0)):  # Alt+N
+        viewer.s.sendall(struct.pack("!BBxxI", 4, down, sym))
+        time.sleep(0.05)
+    time.sleep(0.3)
+    devices = s.cmd("devices")["devices"]
+    assert devices and all(d["cursor"] != cid for d in devices), devices
+    assert s.q.cmd("attach", devices[0]["id"], cid)["ok"] is False
+    viewer.close()
+    s.helpers[-1].terminate()
+    wait_for(lambda: len(s.cursors()) == 2, "the viewer's cursor to go")
+
+    # A wrong secret gets a connection nothing, then or afterwards.
+    stranger = qooctl.Qoo(sock)
+    assert stranger.raw("as " + "0" * 40)["ok"] is False
+    assert stranger.cmd("cursors")["ok"] is False and stranger.cmd("quit")["ok"] is False
+    # qooctl takes the secret from the environment.
+    run = lambda *words: json.loads(subprocess.run(
+        [sys.executable, os.path.join(ROOT, "tools", "qooctl"), *words],
+        env={**s.env, "QOO_SHARE": secret}, capture_output=True, text=True).stdout)
+    assert run("me")["cursor"]["id"] == cid and run("quit")["ok"] is False
+
+    # The person at the desk clicks its pill in the panel: it stops...
+    before = agent.cmd("me")
+    frame = agent.cmd("shot", "cursor", cid)["frame"]
+    assert before["paused"] is False and before["locked"] is False and before["revision"] == 1
+    x, y = panel_item(s, "cursor", cid)
+    s.cmd("move", 1, x, y)
+    s.cmd("button", 1, "left")
+    assert s.cmd("shares")["shares"][0]["paused"] is True
+    me = agent.cmd("me")  # (which it can still ask)
+    assert me["ok"] and me["paused"] is True and me["revision"] == 2, me
+    reply = agent.cmd("type", cid, text="while paused\n")
+    assert reply["ok"] is False and reply["code"] == "paused", reply
+    assert agent.cmd("shot", "cursor", cid)["ok"] is False
+    s.screenshot("paused")
+    # ...and carries on when clicked again. It cannot click that for itself.
+    s.cmd("button", 1, "left")
+    assert s.cmd("shares")["shares"][0]["paused"] is False
+    # What it saw before the pause no longer counts, though nothing moved.
+    me = agent.cmd("me")
+    assert me["paused"] is False and me["revision"] == 3 and me["focus_ref"] != before["focus_ref"]
+    assert refused(agent.cmd("guard", f"frame={frame}", "move", cid, 3, 3), "stale_ref")
+    assert refused(agent.cmd("guard", f"focus={before['focus_ref']}", "type", cid, text="x"), "stale_ref")
+    assert agent.cmd("guard", f"focus={me['focus_ref']}", "move", cid, x, y)["ok"]
+    assert agent.cmd("button", cid, "left")["ok"]
+    assert agent.cmd("button", cid, "middle")["ok"]
+    assert s.cmd("shares")["shares"] == [{"id": share["id"], "cursor": cid, "access": "act",
+                                          "paused": False, "revision": 3, "screen": None,
+                                          "label": "claude"}]
+    assert agent.cmd("move", cid, 500, 400)["ok"] and agent.cmd("button", cid, "left")["ok"]
+    assert agent.cmd("type", cid, text="again\n")["ok"]
+    expect_file(a, "hello\nclicked\nagain\n")
+
+    # Nothing gets through a locked screen.
+    s.cmd("lock")
+    reply = agent.cmd("shot", "cursor", cid)
+    assert reply["ok"] is False and reply["code"] == "locked", reply
+    assert agent.cmd("type", cid, text="pw\n")["ok"] is False
+    assert agent.cmd("me")["locked"] is True and s.q.cmd("share", "ask", "x")["ok"] is False
+    s.type(1, "pw\n")
+    assert s.cmd("locked")["locked"] is False and agent.cmd("me")["ok"]
+
+    # A middle click on the pill ends the loan; its cursor goes with it.
+    x, y = panel_item(s, "cursor", cid)
+    s.cmd("move", 1, x, y)
+    s.cmd("button", 1, "middle")
+    assert s.cmd("shares")["shares"] == [] and cid not in s.cursors()
+    reply = agent.cmd("me")
+    assert reply["ok"] is False and reply["code"] == "ended", reply
+    assert qooctl.Qoo(sock).raw("as " + secret)["ok"] is False
+    # An existing cursor can be lent as well; ending that leaves the cursor.
+    two = s.new_cursor("guest")
+    lent = s.cmd("share", two, "a helper")["share"]
+    assert lent["label"] == "a helper" and lent["cursor"] == two
+    s.cmd("unshare", lent["id"])
+    assert two in s.cursors() and s.cursors()[two]["shared"] is None
+    s.alive()
+
+
+test_shared_cursor.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
+def test_share_kept_to_one_screen(s):
+    """A share can be kept to one screen. Its cursor cannot leave that screen,
+    and what is on the others is not its to see, click or type in."""
+    sock = s.env["QOO_SOCKET"]
+    a, b = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    own = s.cmd("output-add", "1280x720")["name"]  # to the right, from x=1600
+    s.cmd("move", 1, 500, 400)
+    mine = s.terminal(1, a)["id"]
+    time.sleep(0.3)
+
+    def refused(reply, code="denied"):
+        return reply["ok"] is False and reply["code"] == code
+
+    assert s.q.cmd("share", "new", "screen=NOWHERE", "agent")["ok"] is False
+    assert s.q.cmd("share", 1, f"screen={own}", "me")["ok"] is False  # (not a cursor with a mouse)
+    assert s.cursors()[1]["shared"] is None
+    share = s.cmd("share", "new", f"screen={own}", "agent")["share"]
+    cid = share["cursor"]
+    assert share["screen"] == own and share["label"] == "agent", share
+    assert s.cursors()[cid]["output"] == own and s.cursors()[cid]["shared"]["screen"] == own
+    agent = qooctl.Qoo(sock)
+    assert agent.raw("as " + share["token"])["share"]["screen"] == own
+    assert agent.cmd("me")["screen"] == own
+
+    # It is told about its own screen and nothing else.
+    assert [o["name"] for o in agent.cmd("outputs")["outputs"]] == [own]
+    assert agent.cmd("windows")["windows"] == []
+    assert [d["output"] for d in agent.cmd("desktops")["screens"]] == [own]
+    assert {i["output"] for i in agent.cmd("panel")["items"]} == {own}
+    assert agent.cmd("shot", "screen", own)["png"] and agent.cmd("shot", "cursor", cid)["png"]
+    assert refused(agent.cmd("shot", "screen", "HEADLESS-1"))
+    assert refused(agent.cmd("shot", "window", mine))
+
+    # It cannot go to the other screen, or handle a window there.
+    for words in (("move", cid, 500, 400), ("click", cid, 500, 400),
+                  ("drag", cid, 1700, 300, 500, 400), ("scroll-at", cid, 500, 400, 1),
+                  ("focus", cid, mine), ("close", mine), ("minimize", mine),
+                  ("tile", mine, "left"), ("fullscreen", mine), ("send", mine, "desktop", 2)):
+        assert refused(agent.cmd(*words)), words
+    assert agent.cmd("move", cid, 1650, 300)["ok"]
+    assert agent.cmd("move-rel", cid, -500, 0)["ok"]
+    assert (s.cursors()[cid]["x"], s.cursors()[cid]["output"]) == (1600, own), s.cursors()[cid]
+    w = s.windows()[mine]
+    assert not w["minimized"] and w["tile"] == "none" and w["focused_by"] == [1]
+
+    # What it opens is on its screen, and its to use.
+    assert agent.cmd("move", cid, 2200, 350)["ok"]
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text=f"foot -e sh -c 'cat > {b}'")["ok"]
+    win = wait_for(lambda: set(s.windows()) - before, "the agent's window").pop()
+    assert s.windows()[win]["output"] == own
+    assert [w["id"] for w in agent.cmd("windows")["windows"]] == [win]
+    assert agent.cmd("type", cid, text="kept in\n")["ok"]
+    expect_file(b, "kept in\n")
+
+    # It cannot send that window off its screen, by command or by key.
+    assert refused(agent.cmd("send", win, "screen", "HEADLESS-1"))
+    assert agent.cmd("key", cid, "alt+shift+Left")["ok"]
+    time.sleep(0.2)
+    assert s.windows()[win]["output"] == own
+
+    # If someone at the desk takes the window to another screen, the share's
+    # keys stop going to it.
+    s.cmd("send", win, "screen", "HEADLESS-1")
+    assert s.windows()[win]["output"] == "HEADLESS-1"
+    assert s.cursors()[cid]["focus"] is None and cid not in s.windows()[win]["focused_by"]
+    assert agent.cmd("type", cid, text="gone\n")["ok"]
+    assert refused(agent.cmd("focus", cid, win)) and agent.cmd("windows")["windows"] == []
+    time.sleep(0.3)
+    assert read(b) == "kept in\n"
+
+    # A window of another screen that hangs over onto its own is still not
+    # its to click or type in.
+    w = s.windows()[mine]
+    s.cmd("move", 1, w["x"] + 60, w["y"] + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 1500, 300)
+    s.cmd("button", 1, "left", "up")
+    w = s.windows()[mine]
+    assert w["output"] == "HEADLESS-1" and w["x"] + w["width"] > 1700, w
+    assert agent.cmd("click", cid, 1660, w["y"] + 120)["ok"]
+    assert s.cursors()[cid]["focus"] is None and s.windows()[mine]["focused_by"] == [1]
+    assert agent.cmd("type", cid, text="not mine\n")["ok"]
+    time.sleep(0.3)
+    assert read(a) == ""
+
+    # Whoever is at the desk can let it go anywhere, or keep it in again.
+    revision = agent.cmd("me")["revision"]
+    s.cmd("share-screen", share["id"], "any")
+    assert s.cursors()[cid]["shared"]["screen"] is None and agent.cmd("me")["screen"] is None
+    assert agent.cmd("move", cid, 500, 400)["ok"] and s.cursors()[cid]["output"] == "HEADLESS-1"
+    assert len(agent.cmd("outputs")["outputs"]) == 2
+    s.cmd("share-screen", share["id"], own)
+    assert s.cursors()[cid]["output"] == own and agent.cmd("me")["revision"] == revision + 2
+    assert refused(agent.cmd("move", cid, 500, 400))
+    assert s.q.cmd("share-screen", share["id"], "NOWHERE")["ok"] is False
+
+    # Asking for one says which screen, and the answer keeps to it.
+    asked = s.cmd("share", "ask", f"screen={own}", "Helper")["request"]
+    assert asked["screen"] == own and asked["state"] == "pending"
+    note = wait_for(lambda: [n for n in s.notifications()
+                             if n["summary"] == "Lend a cursor to an agent?"], "the question")[0]
+    assert f"Only screen {own}" in note["body"], note
+    s.screenshot("asking-for-one-screen")
+    s.cmd("click", 1, note["x"] + 30, note["y"] + 20)
+    helper = s.cmd("share", "asked")["request"]["share"]
+    assert helper["screen"] == own and s.cursors()[helper["cursor"]]["output"] == own
+
+    # The screen goes away: the shares kept to it end, and are not let loose
+    # on the screens that are left.
+    s.cmd("output-remove", own)
+    wait_for(lambda: s.cmd("shares")["shares"] == [], "the shares to end with their screen")
+    assert cid not in s.cursors() and helper["cursor"] not in s.cursors()
+    assert refused(agent.cmd("me"), "ended")
+    s.alive()
+
+
+def test_pictures(s):
+    """The control socket hands out pictures of a screen or a window."""
+    import base64, io
+    from PIL import Image
+    win = s.terminal(1, os.path.join(s.dir, "a.txt"))
+    time.sleep(0.4)
+    s.cmd("move", 1, 100, 800)
+
+    # A whole screen, into a file. It matches what a capture program sees.
+    path = os.path.join(s.dir, "screen.png")
+    shot = s.cmd("shot", "screen", "HEADLESS-1", path)
+    assert (shot["x"], shot["y"], shot["width"], shot["height"], shot["scale"]) == \
+        (0, 0, 1600, 900, 1), shot
+    with Image.open(path) as mine, Image.open(s.screenshot("grim")) as theirs:
+        assert mine.size == (1600, 900)
+        a, b = mine.convert("RGB"), theirs.convert("RGB")
+        for spot in ((20, 12), (win["x"] + 30, win["y"] + 12), (800, 450), (104, 808), (1500, 880)):
+            assert a.getpixel(spot) == b.getpixel(spot), (spot, a.getpixel(spot), b.getpixel(spot))
+
+    # It is current: what was typed a moment ago is in it.
+    c = win["content"]
+    before = s.cmd("shot", "window", win["id"])
+    s.type(1, "XXXXXXXXXXXXXXXXXXXX")
+    time.sleep(0.3)
+    after = s.cmd("shot", "window", win["id"])
+    assert (after["x"], after["y"], after["width"], after["height"]) == \
+        (win["x"], win["y"], win["width"], win["height"]), (after, win)
+    assert after["png"] != before["png"]
+    with Image.open(io.BytesIO(base64.b64decode(after["png"]))) as image:
+        assert image.size == (win["width"], win["height"])
+        # (the window's own corner, not the desktop's)
+        whole = Image.open(path).convert("RGB")
+        assert image.convert("RGB").getpixel((40, 12)) == whole.getpixel((win["x"] + 40, win["y"] + 12))
+
+    # The screen a cursor is on; a window that is put away has no picture.
+    assert s.cmd("shot", "cursor", 1, os.path.join(s.dir, "c.png"))["output"] == "HEADLESS-1"
+    s.cmd("minimize", win["id"])
+    assert s.q.cmd("shot", "window", win["id"])["ok"] is False
+    assert s.q.cmd("shot", "screen", "NOPE")["ok"] is False
+    s.alive()
+
+
+def test_pictures_at_scale(s):
+    """On a scaled screen a picture has every pixel, and says how to get
+    from its pixels back to places on the desktop."""
+    from PIL import Image
+    path = os.path.join(s.dir, "screen.png")
+    shot = s.cmd("shot", "screen", "HEADLESS-1", path)
+    assert (shot["width"], shot["height"], shot["scale"]) == (1600, 900, 2), shot
+    win = s.terminal(1, os.path.join(s.dir, "a.txt"))
+    time.sleep(0.5)
+    win = s.windows()[win["id"]]
+    assert win["y"] + win["height"] <= 450, win  # (it opened at a size that fits)
+    # Drag it half way off the bottom of the screen.
+    s.cmd("move", 1, win["x"] + 60, win["y"] + 14)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, win["x"] + 60, win["y"] + 14 + 200)
+    s.cmd("button", 1, "left", "up")
+    win = s.windows()[win["id"]]
+    assert win["y"] + win["height"] > 450, win
+    shot = s.cmd("shot", "window", win["id"], path)
+    assert (shot["x"], shot["y"]) == (win["x"], win["y"]), (shot, win)
+    with Image.open(path) as image:
+        # (only the part of the window that is on the 800x450 screen)
+        assert image.size == (shot["width"], shot["height"]) == \
+            (win["width"] * 2, (450 - win["y"]) * 2), (image.size, shot, win)
+    s.alive()
+
+
+test_pictures_at_scale.config = "output * scale 2\n"
+
+
 TESTS = [
     test_starts,
     test_two_cursors_two_focuses,
@@ -1557,6 +2308,7 @@ TESTS = [
     test_panel,
     test_launcher_belongs_to_one_cursor,
     test_window_controls,
+    test_full_screen,
     test_remote_viewers_use_the_shell,
     test_layer_shell_clients,
     test_notifications,
@@ -1567,6 +2319,11 @@ TESTS = [
     test_desktops,
     test_screens_have_their_own_desktops,
     test_virtual_screens,
+    test_pointer_images,
+    test_pictures,
+    test_pictures_at_scale,
+    test_shared_cursor,
+    test_share_kept_to_one_screen,
 ]
 
 

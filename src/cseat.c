@@ -98,6 +98,7 @@ static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 			cs->seat->pointer_state.focused_client != event->seat_client) {
 		return;
 	}
+	cs->pointer_owner->shape = -1; // the app paints its own
 	wlr_cursor_set_surface(cs->pointer_owner->wlr_cursor, event->surface,
 		event->hotspot_x, event->hotspot_y);
 }
@@ -202,12 +203,9 @@ static void server_request_set_shape(struct wl_listener *listener, void *data) {
 			cs->seat->pointer_state.focused_client != event->seat_client) {
 		return;
 	}
-	if (event->shape == WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT) {
-		qoo_cursor_default_image(cs->pointer_owner);
-	} else {
-		wlr_cursor_set_xcursor(cs->pointer_owner->wlr_cursor,
-			server->xcursor_mgr, wlr_cursor_shape_v1_name(event->shape));
-	}
+	/* The app names a shape; the image is qoo's, in the cursor's colour. */
+	qoo_cursor_set_shape(cs->pointer_owner,
+		qoo_shape_from_name(wlr_cursor_shape_v1_name(event->shape)));
 }
 
 /*

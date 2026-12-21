@@ -47,7 +47,6 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
-#include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/box.h>
@@ -127,6 +126,62 @@ enum qoo_tile {
 	QOO_TILE_RIGHT,
 };
 
+/* A cursor lent to a program outside (grant.c). */
+struct qoo_grant {
+	struct wl_list link;
+	uint32_t id;
+	char token[41];   // the secret that proves a connection may use it
+	char label[64];   // who it was shared with
+	uint32_t cursor;
+	bool own_cursor;  // the cursor was made for this share and ends with it
+	bool paused;
+	bool view;         // it may look, and nothing else
+	uint32_t revision; // goes up whenever it is paused or resumed
+};
+
+/* Someone at the desk is being asked whether to lend a cursor (grant.c). */
+enum qoo_ask_state { QOO_ASK_NONE, QOO_ASK_PENDING, QOO_ASK_ALLOWED, QOO_ASK_DENIED };
+struct qoo_ask {
+	uint32_t id;
+	enum qoo_ask_state state;
+	uint32_t toast; // the notification that asks
+	uint32_t grant; // the share that came of it
+	bool view;      // asking only to look
+	void *asker;    // the connection that asked, while it is still there
+	bool collected; // the asker has been told the answer was yes
+	char label[64];
+	char screen[32]; // the one screen it is to be kept to, if any
+};
+
+/* The pointer images qoo draws (pointer.c). */
+enum qoo_shape {
+	QOO_SHAPE_ARROW,
+	QOO_SHAPE_TEXT,
+	QOO_SHAPE_VERTICAL_TEXT,
+	QOO_SHAPE_POINTER,
+	QOO_SHAPE_GRAB,
+	QOO_SHAPE_GRABBING,
+	QOO_SHAPE_MOVE,
+	QOO_SHAPE_RESIZE_EW,
+	QOO_SHAPE_RESIZE_NS,
+	QOO_SHAPE_RESIZE_NWSE,
+	QOO_SHAPE_RESIZE_NESW,
+	QOO_SHAPE_COL_RESIZE,
+	QOO_SHAPE_ROW_RESIZE,
+	QOO_SHAPE_CROSSHAIR,
+	QOO_SHAPE_CELL,
+	QOO_SHAPE_WAIT,
+	QOO_SHAPE_PROGRESS,
+	QOO_SHAPE_NOT_ALLOWED,
+	QOO_SHAPE_HELP,
+	QOO_SHAPE_CONTEXT_MENU,
+	QOO_SHAPE_COPY,
+	QOO_SHAPE_ALIAS,
+	QOO_SHAPE_ZOOM_IN,
+	QOO_SHAPE_ZOOM_OUT,
+	QOO_SHAPE_COUNT,
+};
+
 struct qoo_hit {
 	struct qoo_toplevel *toplevel;
 	enum qoo_hit_part part;
@@ -191,6 +246,13 @@ struct qoo_server {
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 
 	bool locked; // the lock screen is up: no app gets input from anyone
+	struct wl_list grants; // qoo_grant.link: cursors shared with programs
+	uint32_t next_grant_id;
+	uint32_t epoch;        // different every time qoo starts
+	uint32_t token_rev;    // the share revision that tokens being made carry
+	struct qoo_output *ipc_fence; // the one screen the running command may see
+	void *ipc_current;     // the control connection whose command is running
+	struct qoo_ask ask;
 	struct qoo_lock *lock;
 	struct qoo_notify *notify;
 
@@ -202,7 +264,6 @@ struct qoo_server {
 	struct wl_list toplevels; // qoo_toplevel.link, topmost first
 	uint32_t next_toplevel_id;
 
-	struct wlr_xcursor_manager *xcursor_mgr;
 	struct wlr_cursor_shape_manager_v1 *cursor_shape_mgr;
 	struct wl_listener request_set_shape;
 
@@ -249,7 +310,11 @@ struct qoo_output {
 	struct wlr_box box;    // where it is in the layout (empty: switched off)
 	struct wlr_box usable; // what the panel and layer-shell bars leave free
 	int desktop;           // the one it is showing, from 0
+	bool covered;          // a full-screen window is on top: no panel, no bars
+	struct wlr_buffer *shown; // the picture on it now (for screenshots)
+	uint32_t arrange;         // counts changes to what is where on it
 	struct wl_listener frame;
+	struct wl_listener commit;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
 };
@@ -276,6 +341,10 @@ struct qoo_cursor {
 	 * taken this cursor's keyboard for now; the window focus is kept. */
 	struct qoo_layer *layer_focus;
 	uint64_t focus_seq, key_seq, pointer_seq;
+	uint32_t focus_gen; // counts changes to where this cursor's keys go
+	/* A lent cursor may be kept to one screen: it cannot leave it, and the
+	 * windows on other screens are not its to see, click or type in. */
+	struct qoo_output *fence;
 
 	/* Pointer: the client seat this cursor is currently driving, if any. */
 	struct qoo_cseat *pointer_cseat;
@@ -304,7 +373,10 @@ struct qoo_cursor {
 	enum qoo_tile snap;
 	struct wlr_scene_rect *snap_rect;
 
-	struct wlr_buffer *arrow;         // this cursor's coloured arrow
+	/* This cursor's pointer images, in its colour, drawn when first needed. */
+	struct wlr_buffer *images[QOO_SHAPE_COUNT];
+	int hot[QOO_SHAPE_COUNT][2];
+	int shape;                        // the one showing; -1: an app's own image
 	struct wlr_scene_buffer *tag;     // little name tag that follows the arrow
 
 	struct qoo_device *last_pointer;  // most recently used devices
@@ -356,7 +428,7 @@ struct qoo_toplevel {
 	struct wlr_scene_tree *chips;
 	struct wlr_scene_buffer *controls; // minimize / maximize / close
 	int content_w, content_h; // size the frame was last laid out for
-	int title_h;
+	int title_h, border_w;
 
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
 	struct wl_listener decoration_destroy;
@@ -366,6 +438,8 @@ struct qoo_toplevel {
 	bool minimized;
 	enum qoo_tile tile;
 	struct wlr_box saved; // frame box from before it was tiled
+	bool fullscreen;       // the whole screen, no frame, over the panel
+	struct wlr_box unfull; // frame box from before it went full screen
 
 	/* The screen and desktop it lives on. It is on screen only while that
 	 * desktop is the one its screen is showing. */
@@ -461,6 +535,8 @@ void qoo_lock_describe(struct qoo_server *server, FILE *out);
 
 /* notify.c: notifications */
 void qoo_notify_init(struct qoo_server *server);
+uint32_t qoo_notify_ask(struct qoo_server *server, const char *summary,
+	const char *body, int timeout_ms);
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 	const char *summary, const char *body);
 const char *qoo_notify_add_bus(struct qoo_server *server, const char *path);
@@ -510,6 +586,7 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out);
 /* layer.c: surfaces from layer-shell clients */
 void qoo_layer_init(struct qoo_server *server);
 void qoo_layer_arrange(struct qoo_output *output);
+void qoo_layer_covered(struct qoo_output *output);
 void qoo_layer_output_destroy(struct qoo_output *output);
 void qoo_layer_describe(struct qoo_server *server, FILE *out);
 bool qoo_layer_hit_test(struct qoo_server *server, int shell_layer, double lx,
@@ -523,6 +600,7 @@ void qoo_panel_init(struct qoo_server *server);
 void qoo_panel_layout(struct qoo_server *server);
 void qoo_panel_update(struct qoo_server *server);
 void qoo_panel_output_destroy(struct qoo_output *output);
+void qoo_panel_covered(struct qoo_output *output);
 bool qoo_panel_contains(struct qoo_server *server, double lx, double ly);
 void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 	double ly);
@@ -544,7 +622,54 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out);
 /* draw.c */
 struct wlr_buffer *qoo_draw_text(const char *text, const char *font,
 	const float fg[4], const float *bg, int max_width, int pad_x, int pad_y);
-struct wlr_buffer *qoo_draw_arrow(const float color[4]);
+
+/* grant.c: sharing a cursor with a program */
+struct qoo_grant *qoo_grant_by_id(struct qoo_server *server, uint32_t id);
+struct qoo_grant *qoo_grant_by_token(struct qoo_server *server,
+	const char *token);
+struct qoo_grant *qoo_grant_for_cursor(struct qoo_server *server,
+	uint32_t cursor);
+struct qoo_grant *qoo_grant_create(struct qoo_server *server,
+	struct qoo_cursor *cursor, const char *label, bool view);
+void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant);
+void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
+	bool paused);
+void qoo_grant_cursor_gone(struct qoo_server *server, uint32_t cursor);
+void qoo_grant_set_fence(struct qoo_server *server, struct qoo_grant *grant,
+	struct qoo_output *output);
+void qoo_grant_fence_sweep(struct qoo_server *server);
+void qoo_grant_output_gone(struct qoo_output *output);
+void qoo_grant_write(struct qoo_server *server, FILE *out,
+	struct qoo_grant *grant, bool with_token);
+const char *qoo_grant_check(struct qoo_server *server, uint32_t grant_id,
+	const char *line, const char **code);
+bool qoo_grant_dedicated(struct qoo_server *server, struct qoo_cursor *cursor);
+uint32_t qoo_epoch(struct qoo_server *server);
+void qoo_arrange_changed(struct qoo_server *server, struct qoo_output *output);
+void qoo_frame_token(struct qoo_output *output, char *token, size_t size);
+bool qoo_frame_current(struct qoo_server *server, const char *token);
+void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size);
+bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
+	struct qoo_output *screen);
+void qoo_grant_ask_gone(struct qoo_server *server, void *asker);
+void qoo_grant_ask_write(struct qoo_server *server, FILE *out);
+bool qoo_grant_ask_click(struct qoo_cursor *cursor, uint32_t toast,
+	uint32_t button);
+void qoo_grant_ask_closed(struct qoo_server *server, uint32_t toast);
+
+/* shot.c: pictures of a screen */
+bool qoo_shot(struct qoo_output *output, const struct wlr_box *crop,
+	const char *path, FILE *out, struct wlr_box *taken, int *width,
+	int *height);
+
+/* pointer.c: the pointer images */
+void qoo_pointer_init(void);
+double qoo_pointer_zoom(void);
+enum qoo_shape qoo_shape_from_name(const char *name);
+const char *qoo_shape_name(enum qoo_shape shape);
+enum qoo_shape qoo_shape_for_edges(uint32_t edges);
+struct wlr_buffer *qoo_draw_shape(enum qoo_shape shape, const float color[4],
+	int *hot_x, int *hot_y);
 void qoo_draw_set_scale(double scale);
 double qoo_draw_scale(void);
 void qoo_buffer_size(struct wlr_buffer *buffer, int *width, int *height);
@@ -566,6 +691,7 @@ void *qoo_seat_group(struct wlr_seat *seat, struct wl_client *client);
 struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 	const char *name, bool persistent);
 void qoo_cursor_destroy(struct qoo_cursor *cursor);
+void qoo_cursor_release_buttons(struct qoo_cursor *cursor);
 struct qoo_cursor *qoo_cursor_by_id(struct qoo_server *server, uint32_t id);
 struct wlr_keyboard *qoo_cursor_keyboard(struct qoo_cursor *cursor);
 void qoo_cursor_set_focus(struct qoo_cursor *cursor,
@@ -583,6 +709,7 @@ struct qoo_cursor *qoo_cursor_most_recent(struct qoo_server *server);
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time);
 void qoo_cursor_leave_cseat(struct qoo_cursor *cursor);
 void qoo_cursor_default_image(struct qoo_cursor *cursor);
+void qoo_cursor_set_shape(struct qoo_cursor *cursor, enum qoo_shape shape);
 void qoo_cursor_redraw(struct qoo_cursor *cursor);
 void qoo_cursor_warp(struct qoo_cursor *cursor, double lx, double ly,
 	uint32_t time);
@@ -624,6 +751,10 @@ void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 	const struct wlr_box *box);
 void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile);
 void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel);
+void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen);
+void qoo_covered_update(struct qoo_server *server);
+int qoo_toplevel_border(struct qoo_toplevel *toplevel);
+int qoo_toplevel_titlebar(struct qoo_toplevel *toplevel);
 void qoo_toplevel_reflow(struct qoo_server *server);
 void qoo_toplevel_refit(struct qoo_toplevel *toplevel);
 void qoo_toplevel_float_for_drag(struct qoo_toplevel *toplevel, double lx);

@@ -159,6 +159,8 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 		return;
 	}
 	cursor->launcher = NULL;
+	cursor->focus_gen++;
+	qoo_arrange_changed(cursor->server, NULL);
 	wl_event_source_remove(launcher->repeat_timer);
 	wlr_scene_node_destroy(&launcher->node->node);
 	qoo_apps_free(launcher->apps);
@@ -294,7 +296,9 @@ void qoo_launcher_open(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
 	struct qoo_launcher *launcher = calloc(1, sizeof(*launcher));
 	launcher->cursor = cursor;
-	launcher->apps = qoo_apps_load(server);
+	cursor->focus_gen++; // its keys go to the launcher now
+	qoo_arrange_changed(server, NULL);
+	launcher->apps = qoo_apps_load(server, !qoo_grant_for_cursor(server, cursor->id));
 	launcher->repeat_timer =
 		wl_event_loop_add_timer(server->loop, launcher_handle_repeat, launcher);
 	launcher->node = wlr_scene_buffer_create(server->layer_popups, NULL);

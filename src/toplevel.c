@@ -18,13 +18,26 @@ static const float color_titlebar_active[4] = {0.21f, 0.22f, 0.27f, 1.0f};
 static const float color_title[4] = {0.92f, 0.93f, 0.95f, 1.0f};
 static const float color_title_dim[4] = {0.60f, 0.62f, 0.66f, 1.0f};
 
+/* A full-screen window has no frame at all. */
 static int titlebar_height(struct qoo_toplevel *toplevel) {
-	return toplevel->ssd ? QOO_TITLEBAR : 0;
+	return toplevel->ssd && !toplevel->fullscreen ? QOO_TITLEBAR : 0;
+}
+
+static int border_width(struct qoo_toplevel *toplevel) {
+	return toplevel->fullscreen ? 0 : QOO_BORDER;
+}
+
+int qoo_toplevel_border(struct qoo_toplevel *toplevel) {
+	return border_width(toplevel);
+}
+
+int qoo_toplevel_titlebar(struct qoo_toplevel *toplevel) {
+	return titlebar_height(toplevel);
 }
 
 /* Title bar buttons are dropped on windows too narrow to hold them. */
 static bool has_controls(struct qoo_toplevel *toplevel) {
-	return toplevel->ssd && toplevel->content_w >= 170;
+	return titlebar_height(toplevel) > 0 && toplevel->content_w >= 170;
 }
 
 /* On screen: open, not minimized, and on the desktop its screen is showing. */
@@ -86,15 +99,18 @@ static struct qoo_toplevel *toplevel_from_node(struct wlr_scene_node *node) {
 void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box) {
 	box->x = toplevel->tree->node.x;
 	box->y = toplevel->tree->node.y;
-	box->width = toplevel->content_w + 2 * QOO_BORDER;
-	box->height = toplevel->content_h + titlebar_height(toplevel) + 2 * QOO_BORDER;
+	int b = border_width(toplevel);
+	box->width = toplevel->content_w + 2 * b;
+	box->height = toplevel->content_h + titlebar_height(toplevel) + 2 * b;
 }
 
 void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 		const struct wlr_box *box) {
 	wlr_scene_node_set_position(&toplevel->tree->node, box->x, box->y);
-	int width = box->width - 2 * QOO_BORDER;
-	int height = box->height - titlebar_height(toplevel) - 2 * QOO_BORDER;
+	qoo_arrange_changed(toplevel->server, toplevel->output);
+	int b = border_width(toplevel);
+	int width = box->width - 2 * b;
+	int height = box->height - titlebar_height(toplevel) - 2 * b;
 	wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
 		width > 1 ? width : 1, height > 1 ? height : 1);
 }
@@ -126,11 +142,11 @@ static bool hit_test_windows(struct qoo_server *server, double lx, double ly,
 	}
 	struct wlr_box box;
 	qoo_toplevel_frame_box(hit->toplevel, &box);
-	int title = titlebar_height(hit->toplevel);
-	if (title > 0 && ly >= box.y + QOO_BORDER && ly < box.y + QOO_BORDER + title &&
-			lx >= box.x + QOO_BORDER && lx < box.x + box.width - QOO_BORDER) {
+	int title = titlebar_height(hit->toplevel), b = border_width(hit->toplevel);
+	if (title > 0 && ly >= box.y + b && ly < box.y + b + title &&
+			lx >= box.x + b && lx < box.x + box.width - b) {
 		hit->part = QOO_HIT_TITLEBAR;
-		int from_right = box.x + box.width - QOO_BORDER - 1 - (int)lx;
+		int from_right = box.x + box.width - b - 1 - (int)lx;
 		if (has_controls(hit->toplevel) && from_right < 3 * QOO_CONTROL_WIDTH) {
 			static const enum qoo_control order[] = {QOO_CONTROL_CLOSE,
 				QOO_CONTROL_MAXIMIZE, QOO_CONTROL_MINIMIZE};
@@ -291,10 +307,14 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 		geo.width = xdg_surface->surface->current.width;
 		geo.height = xdg_surface->surface->current.height;
 	}
-	int b = QOO_BORDER, t = titlebar_height(toplevel);
+	int b = border_width(toplevel), t = titlebar_height(toplevel);
 	int w = geo.width, h = geo.height;
 	int outer_w = w + 2 * b, outer_h = h + t + 2 * b;
-	bool resized = w != toplevel->content_w || t != toplevel->title_h;
+	bool resized = w != toplevel->content_w || t != toplevel->title_h ||
+		b != toplevel->border_w;
+	if (resized || h != toplevel->content_h) {
+		qoo_arrange_changed(toplevel->server, toplevel->output);
+	}
 
 	/* The scene helper already shifts the surface by its geometry offset
 	 * (an app's invisible shadow margin), so content starts at the frame. */
@@ -320,6 +340,7 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 	toplevel->content_w = w;
 	toplevel->content_h = h;
 	toplevel->title_h = t;
+	toplevel->border_w = b;
 	wlr_scene_node_set_enabled(&toplevel->controls->node, has_controls(toplevel));
 	wlr_scene_node_set_position(&toplevel->controls->node,
 		b + w - 3 * QOO_CONTROL_WIDTH, b);
@@ -334,8 +355,12 @@ void qoo_toplevel_raise(struct qoo_toplevel *toplevel) {
 		return;
 	}
 	wlr_scene_node_raise_to_top(&toplevel->tree->node);
+	if (toplevel->server->toplevels.next != &toplevel->link) {
+		qoo_arrange_changed(toplevel->server, toplevel->output); // (not already on top)
+	}
 	wl_list_remove(&toplevel->link);
 	wl_list_insert(&toplevel->server->toplevels, &toplevel->link);
+	qoo_covered_update(toplevel->server);
 }
 
 static bool toplevel_being_dragged(struct qoo_toplevel *toplevel) {
@@ -363,7 +388,7 @@ static void toplevel_send_tile_state(struct qoo_toplevel *toplevel) {
 
 /* Fill the screen, fill one half of it, or go back to floating. */
 void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile) {
-	if (!toplevel->mapped || toplevel->tile == tile ||
+	if (!toplevel->mapped || toplevel->tile == tile || toplevel->fullscreen ||
 			toplevel_being_dragged(toplevel)) {
 		return;
 	}
@@ -424,7 +449,11 @@ void qoo_toplevel_refit(struct qoo_toplevel *toplevel) {
 		return;
 	}
 	next = frame;
-	if (toplevel->tile != QOO_TILE_NONE) {
+	if (toplevel->fullscreen) {
+		if (toplevel->output && !wlr_box_empty(&toplevel->output->box)) {
+			next = toplevel->output->box;
+		}
+	} else if (toplevel->tile != QOO_TILE_NONE) {
 		next = area;
 		if (toplevel->tile == QOO_TILE_LEFT) {
 			next.width /= 2;
@@ -458,10 +487,93 @@ void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel) {
 		QOO_TILE_NONE : QOO_TILE_MAXIMIZED);
 }
 
+/*
+ * Which screens have a full-screen window on top? Those lose their panel and
+ * the bars above windows until something else comes to the front. The window
+ * stays as big as the screen either way.
+ */
+void qoo_covered_update(struct qoo_server *server) {
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		bool covered = false;
+		struct qoo_toplevel *toplevel;
+		wl_list_for_each(toplevel, &server->toplevels, link) {
+			if (toplevel->output == output && qoo_toplevel_visible(toplevel)) {
+				covered = toplevel->fullscreen;
+				break;
+			}
+		}
+		if (covered == output->covered) {
+			continue;
+		}
+		output->covered = covered;
+		qoo_arrange_changed(server, output);
+		qoo_panel_covered(output);
+		qoo_layer_covered(output);
+		struct qoo_cursor *cursor;
+		wl_list_for_each(cursor, &server->cursors, link) {
+			qoo_cursor_update_pointer(cursor, qoo_now_msec());
+		}
+	}
+}
+
+/* Fill the whole screen with nothing around it, or go back to how it was. */
+void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen) {
+	struct qoo_server *server = toplevel->server;
+	if (!toplevel->mapped || toplevel->fullscreen == fullscreen ||
+			toplevel_being_dragged(toplevel)) {
+		return;
+	}
+	struct wlr_box box;
+	if (fullscreen) {
+		if (!toplevel->output || wlr_box_empty(&toplevel->output->box)) {
+			return;
+		}
+		qoo_toplevel_frame_box(toplevel, &toplevel->unfull);
+		struct wlr_xdg_toplevel_configure *asked =
+			&toplevel->xdg_toplevel->scheduled;
+		if (asked->width > 0 && asked->height > 0) {
+			toplevel->unfull.width = asked->width + 2 * QOO_BORDER;
+			toplevel->unfull.height = asked->height +
+				titlebar_height(toplevel) + 2 * QOO_BORDER;
+		}
+		box = toplevel->output->box;
+	} else {
+		box = toplevel->unfull;
+	}
+	toplevel->fullscreen = fullscreen;
+	wlr_xdg_toplevel_set_fullscreen(toplevel->xdg_toplevel, fullscreen);
+	if (!fullscreen && toplevel->tile != QOO_TILE_NONE) {
+		/* Back into its tile, on the screen as it is now. */
+		struct wlr_box area;
+		toplevel_area(toplevel, &area);
+		if (!wlr_box_empty(&area)) {
+			box = area;
+			if (toplevel->tile == QOO_TILE_LEFT) {
+				box.width /= 2;
+			} else if (toplevel->tile == QOO_TILE_RIGHT) {
+				box.x += box.width / 2;
+				box.width -= box.width / 2;
+			}
+		}
+	}
+	qoo_toplevel_set_frame_box(toplevel, &box);
+	toplevel_layout(toplevel); // the frame goes, or comes back, right away
+	if (fullscreen) {
+		qoo_toplevel_raise(toplevel);
+	}
+	qoo_covered_update(server);
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		qoo_cursor_update_pointer(cursor, qoo_now_msec());
+	}
+	qoo_panel_update(server);
+}
+
 /* A tiled window is being dragged away by its title bar: shrink it back to
  * its floating size, keeping the same spot of the title bar under lx. */
 void qoo_toplevel_float_for_drag(struct qoo_toplevel *toplevel, double lx) {
-	if (toplevel->tile == QOO_TILE_NONE) {
+	if (toplevel->tile == QOO_TILE_NONE || toplevel->fullscreen) {
 		return;
 	}
 	struct wlr_box box, next = toplevel->saved;
@@ -626,6 +738,15 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		if (y < area.y) y = area.y;
 	}
 	wlr_scene_node_set_position(&toplevel->tree->node, x, y);
+	qoo_arrange_changed(server, NULL);
+	if (area.width > 0 && area.height > 0 &&
+			(frame.width > area.width || frame.height > area.height)) {
+		/* It asked for more room than there is: it gets what there is. */
+		struct wlr_box fit = {x, y,
+			frame.width > area.width ? area.width : frame.width,
+			frame.height > area.height ? area.height : frame.height};
+		qoo_toplevel_set_frame_box(toplevel, &fit);
+	}
 	wlr_scene_node_set_enabled(&toplevel->tree->node, true);
 	wlr_scene_node_raise_to_top(&toplevel->tree->node);
 
@@ -633,17 +754,23 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	if (owner) {
 		qoo_cursor_set_focus(owner, toplevel);
 	}
+	if (toplevel->xdg_toplevel->requested.fullscreen) {
+		qoo_toplevel_set_fullscreen(toplevel, true);
+	}
+	qoo_covered_update(server);
 	wlr_log(WLR_INFO, "window %u mapped (pid %d) for cursor %u", toplevel->id,
 		(int)toplevel->cseat->pid, owner ? owner->id : 0);
 }
 
 static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
+	qoo_arrange_changed(toplevel->server, NULL);
 	struct qoo_server *server = toplevel->server;
 
 	toplevel->mapped = false;
 	toplevel->minimized = false;
 	toplevel->tile = QOO_TILE_NONE;
+	toplevel->fullscreen = false;
 	qoo_foreign_unmap(toplevel);
 	wlr_scene_node_set_enabled(&toplevel->tree->node, false);
 	struct qoo_cursor *cursor;
@@ -655,6 +782,7 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());
 	}
+	qoo_covered_update(server);
 	qoo_panel_update(server);
 }
 
@@ -702,6 +830,7 @@ static void toplevel_handle_destroy(struct wl_listener *listener, void *data) {
 		}
 		if (cursor->focus == toplevel) {
 			cursor->focus = NULL;
+			cursor->focus_gen++;
 		}
 	}
 	toplevel_drop_decoration(toplevel);
@@ -775,9 +904,14 @@ static void toplevel_handle_request_fullscreen(struct wl_listener *listener,
 		void *data) {
 	struct qoo_toplevel *toplevel =
 		wl_container_of(listener, toplevel, request_fullscreen);
-	if (toplevel->xdg_toplevel->base->initialized) {
-		wlr_xdg_surface_schedule_configure(toplevel->xdg_toplevel->base);
+	if (!toplevel->xdg_toplevel->base->initialized) {
+		return;
 	}
+	if (toplevel->mapped) {
+		qoo_toplevel_set_fullscreen(toplevel,
+			toplevel->xdg_toplevel->requested.fullscreen);
+	}
+	wlr_xdg_surface_schedule_configure(toplevel->xdg_toplevel->base);
 }
 
 static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {

@@ -226,10 +226,24 @@ static void panel_render(struct qoo_panel *panel) {
 			(PANEL_BUTTON_H - 2) / 2.0);
 		cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
 		cairo_fill(cr);
-		cairo_arc(cr, px + 9 + 4.5, h / 2.0, 4.5, 0, 6.2832);
+		struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
 		cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
 			cursor->color[2], 1.0);
-		cairo_fill(cr);
+		if (grant && grant->paused) {
+			/* Lent to a program, and stopped for now: a pause sign. */
+			cairo_rectangle(cr, px + 9 + 0.5, h / 2.0 - 4.5, 3, 9);
+			cairo_rectangle(cr, px + 9 + 5.5, h / 2.0 - 4.5, 3, 9);
+			cairo_fill(cr);
+		} else {
+			cairo_arc(cr, px + 9 + 4.5, h / 2.0, grant ? 3.0 : 4.5, 0, 6.2832);
+			cairo_fill(cr);
+			if (grant) {
+				/* Lent to a program: a ring around its dot. */
+				cairo_arc(cr, px + 9 + 4.5, h / 2.0, 5.6, 0, 6.2832);
+				cairo_set_line_width(cr, 1.4);
+				cairo_stroke(cr);
+			}
+		}
 		double cx = px + 9 + 9 + 6;
 		cx += qoo_text_draw(cr, PANEL_FONT, name, cx, ty, 110, color_text);
 		cairo_set_source_rgba(cr, 0.92, 0.93, 0.95, 0.70);
@@ -360,12 +374,20 @@ void qoo_panel_layout(struct qoo_server *server) {
 			panel->output = output;
 			panel->node = wlr_scene_buffer_create(server->layer_panel, NULL);
 			output->panel = panel;
+			qoo_panel_covered(output);
 		}
 		output->panel->box =
 			(struct wlr_box){box.x, box.y, box.width, server->panel_height};
 		wlr_scene_node_set_position(&output->panel->node->node, box.x, box.y);
 	}
 	qoo_panel_update(server);
+}
+
+/* The panel steps aside for a full-screen window. */
+void qoo_panel_covered(struct qoo_output *output) {
+	if (output->panel) {
+		wlr_scene_node_set_enabled(&output->panel->node->node, !output->covered);
+	}
 }
 
 void qoo_panel_output_destroy(struct qoo_output *output) {
@@ -381,7 +403,8 @@ static struct qoo_panel *panel_at(struct qoo_server *server, double lx,
 		double ly) {
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
-		if (output->panel && wlr_box_contains_point(&output->panel->box, lx, ly)) {
+		if (output->panel && !output->covered &&
+				wlr_box_contains_point(&output->panel->box, lx, ly)) {
 			return output->panel;
 		}
 	}
@@ -416,6 +439,20 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 		}
 		if (item->kind == PANEL_APPS && button == BTN_LEFT) {
 			qoo_launcher_toggle(cursor);
+		} else if (item->kind == PANEL_CURSOR) {
+			/* A cursor lent to a program: click its pill to stop it and to
+			 * let it carry on, middle-click to end the loan. (Not something
+			 * a lent cursor can do for itself or another.) */
+			struct qoo_grant *grant = qoo_grant_for_cursor(server, item->id);
+			if (!grant || qoo_grant_for_cursor(server, cursor->id)) {
+				break;
+			}
+			if (button == BTN_LEFT) {
+				qoo_grant_set_paused(server, grant, !grant->paused);
+			} else if (button == BTN_MIDDLE) {
+				qoo_grant_revoke(server, grant);
+			}
+			return; // (the panel has been redrawn; its items are new)
 		} else if (item->kind == PANEL_DESKTOP && button == BTN_LEFT) {
 			qoo_desktop_go(panel->output, (int)item->id - 1, cursor, false);
 		} else if (item->kind == PANEL_WINDOW) {
@@ -450,7 +487,8 @@ void qoo_panel_describe(struct qoo_server *server, FILE *out) {
 	bool first = true;
 	wl_list_for_each(output, &server->outputs, link) {
 		struct qoo_panel *panel = output->panel;
-		for (int i = 0; panel && i < panel->nitems; i++) {
+		for (int i = 0; panel && !output->covered &&
+				(!server->ipc_fence || output == server->ipc_fence) && i < panel->nitems; i++) {
 			struct panel_item *item = &panel->items[i];
 			fprintf(out, "%s{\"kind\":\"%s\",\"id\":%u,\"x\":%d,\"y\":%d,"
 				"\"width\":%d,\"height\":%d,\"output\":\"%s\"}", first ? "" : ",",

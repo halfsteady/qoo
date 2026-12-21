@@ -122,6 +122,10 @@ static void pointer_remove_wake(struct qoo_device *device) {
 }
 
 void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
+	if (cursor && !device->synthetic && qoo_grant_dedicated(device->server, cursor)) {
+		/* Never onto a cursor that is a program's: a new one instead. */
+		cursor = qoo_cursor_create(device->server, NULL, false);
+	}
 	struct qoo_cursor *old = device->cursor;
 	if (old == cursor || !cursor) {
 		return;
@@ -225,11 +229,20 @@ static struct qoo_cursor *cursor_for_slot(struct qoo_server *server, uint32_t n)
 	return cursor ? cursor : qoo_cursor_create(server, NULL, false);
 }
 
+/* A cursor made to be lent to a program is the program's alone. */
+static bool takes_devices(struct qoo_cursor *cursor) {
+	return !qoo_grant_dedicated(cursor->server, cursor);
+}
+
 static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	struct qoo_server *server = device->server;
 	struct qoo_cursor *cursor = device->cursor;
 	struct wlr_keyboard *kb = device->keyboard;
 	xkb_keycode_t xkb_code = keycode + 8;
+
+	/* A cursor lent to a program gets no say over qoo itself: it cannot
+	 * switch consoles, quit or lock. */
+	bool lent = cursor && qoo_grant_for_cursor(server, cursor->id);
 
 	/* VT switching must work no matter what. */
 	const xkb_keysym_t *syms;
@@ -237,7 +250,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	for (int i = 0; i < nsyms; i++) {
 		if (syms[i] >= XKB_KEY_XF86Switch_VT_1 &&
 				syms[i] <= XKB_KEY_XF86Switch_VT_12) {
-			if (server->session) {
+			if (server->session && !lent) {
 				wlr_session_change_vt(server->session,
 					syms[i] - XKB_KEY_XF86Switch_VT_1 + 1);
 			}
@@ -292,6 +305,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			return true; // a control-socket keyboard belongs to its cursor
 		}
 		struct qoo_cursor *target = cursor_for_slot(server, sym - XKB_KEY_0);
+		if (!takes_devices(target)) {
+			return true;
+		}
 		if (shift) {
 			/* Send the mouse I last used to cursor N. */
 			if (cursor->last_pointer) {
@@ -305,11 +321,20 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	}
 	if (shift) {
 		if (sym == XKB_KEY_e) {
-			wl_display_terminate(server->display);
+			if (!lent) {
+				wl_display_terminate(server->display);
+			}
 			return true;
 		}
 		if (sym == XKB_KEY_s) {
 			qoo_spawn(server, cursor, server->screenshot_cmd);
+			return true;
+		}
+		if (sym == XKB_KEY_f) {
+			if (cursor->focus) {
+				qoo_toplevel_set_fullscreen(cursor->focus,
+					!cursor->focus->fullscreen);
+			}
 			return true;
 		}
 		/* Send the window to the next screen that way. */
@@ -319,7 +344,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			sym == XKB_KEY_Up ? WLR_DIRECTION_UP :
 			sym == XKB_KEY_Down ? WLR_DIRECTION_DOWN : 0;
 		if (direction) {
-			if (cursor->focus) {
+			if (cursor->focus && !cursor->fence) {
 				qoo_toplevel_send_direction(cursor->focus, direction);
 			}
 			return true;
@@ -339,7 +364,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		cycle_focus(cursor);
 		return true;
 	case XKB_KEY_l:
-		qoo_lock(server);
+		if (!lent) {
+			qoo_lock(server);
+		}
 		return true;
 	case XKB_KEY_space:
 	case XKB_KEY_d:
@@ -778,6 +805,7 @@ static const struct wlr_keyboard_impl idle_impl = {
 void qoo_input_init(struct qoo_server *server) {
 	wl_list_init(&server->devices);
 	wl_list_init(&server->cursors);
+	wl_list_init(&server->grants);
 
 	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	struct xkb_rule_names rules = {

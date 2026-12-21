@@ -13,6 +13,8 @@
 #   ./dev shot [file]  screenshot of the running demo
 #   ./dev bundle       collect qoo + its libraries into ./dist for this machine
 #   ./dev hw           run qoo on this machine's real screen and input devices
+#   ./dev host         run qoo on this machine with no screen; use it from a browser
+#   ./dev host stop    stop that
 set -e
 cd "$(dirname "$0")"
 IMAGE=qoo-dev
@@ -44,6 +46,10 @@ hw)
 	shift
 	exec sh scripts/hw.sh "$@"
 	;;
+host)
+	shift
+	exec sh scripts/host.sh "$@"
+	;;
 agent)
 	shift
 	exec docker exec -e XDG_RUNTIME_DIR=/tmp/run qoo-demo python3 /src/scripts/agent-demo.py "$@"
@@ -57,7 +63,7 @@ shot)
 	echo "wrote ${2:-qoo-demo.png}"
 	;;
 *)
-	sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
 	exit 1
 	;;
 esac

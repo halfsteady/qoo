@@ -158,36 +158,6 @@ struct wlr_buffer *qoo_draw_text(const char *text, const char *font,
 	return buffer ? &buffer->base : NULL;
 }
 
-/* A classic arrow pointer filled with the cursor's colour. Hotspot is (2,2). */
-struct wlr_buffer *qoo_draw_arrow(const float color[4]) {
-	struct qoo_buffer *buffer = buffer_create(28, 28);
-	if (!buffer) {
-		return NULL;
-	}
-	cairo_t *cr = cairo_create(buffer->surface);
-	cairo_translate(cr, 2, 2);
-	cairo_move_to(cr, 0, 0);
-	cairo_line_to(cr, 0, 19);
-	cairo_line_to(cr, 5, 14.5);
-	cairo_line_to(cr, 9, 23);
-	cairo_line_to(cr, 12.5, 21.3);
-	cairo_line_to(cr, 8.5, 13);
-	cairo_line_to(cr, 15, 13);
-	cairo_close_path(cr);
-	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-	cairo_set_source_rgba(cr, 0, 0, 0, 0.9);
-	cairo_set_line_width(cr, 3.4);
-	cairo_stroke_preserve(cr);
-	cairo_set_source_rgba(cr, 1, 1, 1, 1);
-	cairo_set_line_width(cr, 1.6);
-	cairo_stroke_preserve(cr);
-	cairo_set_source_rgba(cr, color[0], color[1], color[2], 1);
-	cairo_fill(cr);
-	cairo_destroy(cr);
-	cairo_surface_flush(buffer->surface);
-	return &buffer->base;
-}
-
 /* ---- free-form drawing (panel, launcher, wallpaper) ------------------- */
 
 /* Start drawing a width x height image. Finish with qoo_canvas_end(), then

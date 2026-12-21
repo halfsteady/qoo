@@ -44,7 +44,7 @@ struct qoo_app_list {
 	int count;
 };
 
-struct qoo_app_list *qoo_apps_load(struct qoo_server *server);
+struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session);
 void qoo_apps_free(struct qoo_app_list *list);
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, int *out,
 	int max);

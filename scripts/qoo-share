@@ -87,7 +87,7 @@ docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" $PORTS \
 	-e WAYLAND_DISPLAY=/qoo/wayland -e XDG_RUNTIME_DIR=/tmp -e HOME=/tmp \
 	-e SCREEN="$SCREEN" \
 	"$IMAGE" sh -c 'websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/dev/null 2>&1 &
-		exec wayvnc -o "$SCREEN" -t 0.0.0.0 5900' >/dev/null ||
+		exec wayvnc -o "$SCREEN" -f 60 -t 0.0.0.0 5900' >/dev/null ||
 	fail "could not start the viewer's container"
 sleep 1
 if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" != true ]; then

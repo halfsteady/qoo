@@ -96,11 +96,28 @@ void qoo_layer_arrange(struct qoo_output *output) {
 			}
 		}
 	}
+	qoo_layer_covered(output);
 	if (!wlr_box_equal(&output->usable, &usable)) {
 		/* A bar appeared, went away or changed size. */
 		output->usable = usable;
 		qoo_toplevel_reflow(server);
 		qoo_notify_relayout(server, false);
+	}
+}
+
+/* Bars above the windows are put away while a full-screen window is on top
+ * of their screen. */
+void qoo_layer_covered(struct qoo_output *output) {
+	struct qoo_layer *layer;
+	wl_list_for_each(layer, &output->server->layers, link) {
+		struct wlr_layer_surface_v1 *ls = layer->layer_surface;
+		if (layer->output != output || !ls->initialized) {
+			continue;
+		}
+		bool hidden = output->covered &&
+			ls->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+		wlr_scene_node_set_enabled(&layer->scene->tree->node,
+			layer->mapped && !hidden);
 	}
 }
 
@@ -186,6 +203,7 @@ static void layer_claim_keyboard(struct qoo_layer *layer) {
 static void layer_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_layer *layer = wl_container_of(listener, layer, map);
 	layer->mapped = true;
+	qoo_arrange_changed(layer->server, NULL);
 	qoo_layer_arrange(layer->output);
 	layer_claim_keyboard(layer);
 	layer_update_pointers(layer->server);
@@ -194,6 +212,7 @@ static void layer_handle_map(struct wl_listener *listener, void *data) {
 static void layer_handle_unmap(struct wl_listener *listener, void *data) {
 	struct qoo_layer *layer = wl_container_of(listener, layer, unmap);
 	layer->mapped = false;
+	qoo_arrange_changed(layer->server, NULL);
 	layer_drop_focus(layer);
 	qoo_layer_arrange(layer->output);
 	layer_update_pointers(layer->server);

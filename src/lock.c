@@ -228,6 +228,7 @@ bool qoo_lock(struct qoo_server *server) {
 		qoo_cursor_leave_cseat(cursor);
 	}
 	server->locked = true;
+	qoo_arrange_changed(server, NULL);
 	lock->len = 0;
 	lock->message = NULL;
 	lock->failed = false;
@@ -248,6 +249,7 @@ static void lock_unlock(struct qoo_lock *lock) {
 		free(view);
 	}
 	server->locked = false;
+	qoo_arrange_changed(server, NULL);
 	lock->active_at = qoo_now_msec();
 	lock_resync(server);
 	wlr_log(WLR_INFO, "screen unlocked");

@@ -153,6 +153,7 @@ static struct qoo_output *toast_output(struct toast *toast) {
 }
 
 static void notify_layout(struct qoo_notify *notify) {
+	qoo_arrange_changed(notify->server, NULL);
 	struct qoo_server *server = notify->server;
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
@@ -236,6 +237,7 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	free(toast->summary);
 	free(toast->body);
 	free(toast);
+	qoo_grant_ask_closed(notify->server, id);
 	notify_emit_closed(bus, id, reason);
 	notify_layout(notify);
 	struct qoo_cursor *cursor;
@@ -344,6 +346,14 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	toast_render(toast);
 	notify_layout(notify);
 	return toast->id;
+}
+
+/* A notification that asks something of whoever is at the desk, and stays
+ * up for a given time. */
+uint32_t qoo_notify_ask(struct qoo_server *server, const char *summary,
+		const char *body, int timeout_ms) {
+	return server->notify ? notify_show(server->notify, NULL, NULL, 0, "", "",
+		summary, body, timeout_ms, false) : 0;
 }
 
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,

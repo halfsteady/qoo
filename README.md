@@ -15,7 +15,7 @@ the cursor focused on them.*
 Everything builds and runs in a container; the machine needs only Docker.
 
     ./dev image        # once: build the container image
-    ./dev test         # 25 end-to-end tests, headless
+    ./dev test         # 29 end-to-end tests, headless
 
 ### 1. From another computer (browser or VNC)
 
@@ -69,6 +69,15 @@ notifications reach the desktop too, though without a cursor's colour: the
 container hides which program sent them.
 `./dev hw --headless` runs the same bundle with no screen, for checking it.
 
+No screen free, or you are somewhere else? `./dev host` runs that bundle on
+the machine with no screen at all and serves it to a browser (port 6082)
+or a VNC viewer (5902), the way the demo is served. The difference from the
+demo is that nothing is in a container: the launcher has the apps installed
+on the machine, a browser included, and they see your real files. It
+listens on localhost and on the machine's Tailscale address, without a
+password, so anyone on your tailnet who opens it has a terminal as you.
+`./dev host stop` ends it.
+
 Only one monitor, and you want a second screen, or someone else wants to
 work beside you on a desktop of their own? From a terminal inside qoo:
 
@@ -99,8 +108,77 @@ cursor 2 (see below).
     ./dev ctl move 2 400 300
     ./dev ctl button 2 left
 
+    ./dev ctl shot cursor 2 look.png    # what is on the screen cursor 2 is at
+
 `./dev ctl help` lists everything. `./dev ctl` talks to the running demo;
 `tools/qooctl` is the same tool for any qoo (it finds `$QOO_SOCKET`).
+
+### 4. Lending a cursor to an agent
+
+The control socket can do anything, so it is not what you hand to a program
+you only half trust. Lend it a cursor instead:
+
+    qooctl share new claude      # → {"share": {"id": 1, "cursor": 3, "token": "9f2c…"}}
+
+A connection that starts with `as <token>` (or `QOO_SHARE=<token> qooctl …`)
+**is that cursor and nothing else**. It can move, click, type, start
+programs, handle windows, switch desktops, and ask for pictures of the
+screen (`shot`, returned in the reply). It cannot act as another cursor,
+make or remove cursors, change screens, lock or quit qoo (not by a command
+and not with the keys for it), write files through `shot`, or see or end
+shares. While the screen is locked it can do nothing at all.
+
+A program looks, thinks, then acts, and the desktop may have changed in
+between. So a picture comes with a `frame` name for the arrangement it
+shows, and `me` gives a `focus_ref` for where the cursor's keys go. Put
+either in front of an action, `guard frame=… focus=… type 3 hello`, and it
+is refused (`"code": "stale_ref"`) if a window, launcher or notification
+has moved since the picture, or if its keys now go somewhere else, say
+because its window closed. Every refusal carries a `code`: `denied`,
+`paused`, `ended`, `locked` or `stale_ref`. Pausing a share puts everything
+it saw before out of date as well.
+
+Going somewhere and acting there can be one step, so that nothing moves in
+between and no button is left held if the program is stopped half way:
+`click 3 X Y [left|right|middle [COUNT]]`, `drag 3 X Y TO_X TO_Y` and
+`scroll-at 3 X Y DOWN [RIGHT]`.
+
+A program acting for you (a bridge to an agent service, say) need not decide
+by itself that a cursor may be lent. `qooctl share ask NAME` puts the
+question on the desktop as a notification: a click from someone at the desk
+allows it, a right click or leaving it alone refuses, and a lent cursor's
+click does not count. The question lasts only as long as the program that
+asked is still connected. `qooctl share ask-view NAME` asks for less: to
+**watch only**. Such a share gets pictures and the list of windows, and
+qoo refuses it everything else. A program that sends `bind` on its
+connection ties the share to it: if the program dies, the share ends and
+its cursor goes.
+
+The lent cursor is on the desktop like any other, with its name on its tag.
+No mouse or keyboard is ever attached to a cursor made for a program.
+In the panel its pill has a ring around the dot. **Click the pill to pause
+it** (everything it asks is refused until you click again), **middle-click
+to end the loan**; `qooctl shares`, `share-pause`, `unshare` do the same.
+
+A lent cursor is a pair of hands at your desk: it can click and type in any
+window it can reach. To keep it out of yours, **keep it to one screen**:
+
+    qooctl output-add 1600x900                  # → {"name": "HEADLESS-2"}: a screen for it
+    qooctl share new screen=HEADLESS-2 claude   # or: share ask screen=HEADLESS-2 claude
+
+Its cursor then cannot leave that screen. It is told about that screen
+only: the windows, desktops and panel there, and pictures of it and nothing
+else. A window on another screen is not its to focus, close, move or look
+at, even one that hangs over onto its own; it cannot send its own windows
+away either. If someone takes a window of its to another screen, its keys
+stop going there. `qooctl share-screen 1 NAME` puts a share that is already
+running on a screen (`any` lets it go again), and the question that
+`share ask` puts on the desktop says which screen it is asking for. When
+the screen goes away, the shares kept to it end.
+
+What this still does not do: keep it out of your account. A terminal on its
+own screen is a terminal, and what it starts there runs as you. The fence is
+about your windows and what is on your screens, not about your files.
 
 ## The desktop
 
@@ -127,6 +205,17 @@ cursor 2 (see below).
 *Two screens. The left one shows its desktop 1, the right one its desktop 3;
 each panel lists only what is on the desktop its screen is showing.*
 
+- **Pointers** are qoo's own drawings, in each cursor's colour, with its
+  name on a tag beside it: the arrow, and also the text beam, the hand, the
+  resize arrows and the rest, whichever an app asks for. They are vectors,
+  sharp at any screen scale or size (`cursor_size`). Every pointer is part
+  of the picture, so a remote viewer or a screenshot shows them all, and a
+  viewer is not handed a second pointer of its own to draw. Apps that paint
+  their own pointer rather than asking for one by name get the same
+  drawings as a theme, in a neutral dark ink.
+
+  ![The pointer shapes, each in a different cursor's colour](docs/pointers.png)
+
 - **Panel** along the top of each screen. *Apps* opens the launcher of the
   cursor that clicked it. Each window on the desktop that is showing has a
   button, underlined in the colours of the
@@ -141,6 +230,11 @@ each panel lists only what is on the desktop its screen is showing.*
 - **Windows** have minimize, maximize and close buttons. Drag a title bar to
   the left or right screen edge to fill that half, to the top to maximize;
   drag it away again to restore. Double-click a title bar to maximize.
+- **Full screen.** `Mod+Shift+F`, an app's own way of asking (F11 in a
+  browser, a video's button), or `qooctl fullscreen 5`: the window takes its
+  whole screen, with no frame and no panel. When another window comes to the
+  front the panel is back, and the full-screen window waits behind it at
+  full size. Only that screen is affected.
 - **Wallpaper**: a generated gradient, or `wallpaper = picture.png`.
 - **Notifications** appear top right, on the screen of the cursor they belong
   to and marked with its colour. qoo is the desktop's notification service,
@@ -193,6 +287,9 @@ that clicked. To use a third-party bar instead of the built-in panel:
     wallpaper = ~/Pictures/wall.png
     panel = on                   # or off
     pointers = separate          # or shared: every mouse drives cursor 1
+    cursor_size = 24             # how big pointers are drawn; 48 is double
+    cursor_theme = Adwaita       # for apps that paint their own pointer
+                                 # (default: qoo's own drawings)
     desktops = 4                 # on each screen, 1 to 9
     virtual_screens = 1920x1080  # screens with no monitor (a list of sizes)
     lock_after = 10              # minutes without input; 0 = never
@@ -221,6 +318,7 @@ A shortcut acts for the cursor whose keyboard pressed it.
 | the same with `Shift` | …and bring the window I am in |
 | `Mod+Shift+Left` / `Right` / `Up` / `Down` | send my window to the next screen that way |
 | `Mod+Up` or `Mod+F` | maximize / restore |
+| `Mod+Shift+F` | the whole screen, with no frame and no panel; again to go back |
 | `Mod+Left`, `Mod+Right` | fill the left / right half; again to restore |
 | `Mod+Down` | restore; if already floating, minimize (`Mod+M` always minimizes) |
 | drag a title bar, or `Mod`+drag anywhere | move a window |
@@ -310,7 +408,7 @@ art: <https://blinry.org/multi-seat-wayland/>.
   onto a number in the panel, and third-party bars cannot show or switch
   them (they can list the windows on the desktop that is showing). A window
   that left an unplugged screen does not go back by itself when the screen
-  returns. No full-screen windows yet.
+  returns.
 - **A desktop needs a screen.** Two people at one monitor see the same
   desktop; for a desktop of their own, the second person needs a second
   screen, real or virtual.
@@ -341,6 +439,9 @@ from an SSH session.
     src/input.c      devices → cursors, shortcuts, synthetic keyboards
     src/toplevel.c   windows, frames, tiling, who a new window belongs to
     src/clipboard.c  per-cursor clipboards
+    src/pointer.c    the pointer images, and the theme written from them
+    src/grant.c      cursors lent to programs: what such a connection may do
+    src/shot.c       pictures of a screen for the control socket
     src/panel.c      the panel
     src/launcher.c   per-cursor launchers
     src/notify.c     notifications (the org.freedesktop.Notifications service)
@@ -353,7 +454,7 @@ from an SSH session.
     src/apps.c       installed apps (.desktop files), search, icons
     src/wallpaper.c  desktop background
     src/ipc.c        control socket
-    src/draw.c       text, cursor images, canvases
+    src/draw.c       text, canvases
     tools/qooctl     control-socket client (also a Python module)
     tests/run.py     end-to-end tests; screenshots in tests/out/
     scripts/         demo, agent, bundle and real-hardware launchers

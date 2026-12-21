@@ -142,6 +142,8 @@ void qoo_foreign_sync(struct qoo_server *server) {
 		wlr_foreign_toplevel_handle_v1_set_minimized(handle, toplevel->minimized);
 		wlr_foreign_toplevel_handle_v1_set_maximized(handle,
 			toplevel->tile == QOO_TILE_MAXIMIZED);
+		wlr_foreign_toplevel_handle_v1_set_fullscreen(handle,
+			toplevel->fullscreen);
 	}
 }
 

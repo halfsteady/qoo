@@ -24,6 +24,8 @@ struct ipc_client {
 	struct wl_event_source *source;
 	char buf[16384];
 	size_t len;
+	uint32_t grant; // not 0: this connection may only act as a shared cursor
+	bool bound;     // ...and that share ends when this connection does
 };
 
 static void json_string(FILE *out, const char *s) {
@@ -59,6 +61,16 @@ static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 	} else {
 		fputs(",\"focus\":null", out);
 	}
+	struct qoo_grant *grant = qoo_grant_for_cursor(cursor->server, cursor->id);
+	if (grant) {
+		fputs(",\"shared\":", out);
+		qoo_grant_write(cursor->server, out, grant, false);
+	} else {
+		fputs(",\"shared\":null", out);
+	}
+	/* The pointer image showing: one of qoo's, or the app's own. */
+	fprintf(out, ",\"shape\":\"%s\"", cursor->shape < 0 ? "app" :
+		qoo_shape_name((enum qoo_shape)cursor->shape));
 	struct qoo_output *screen = qoo_cursor_output(cursor);
 	if (screen) {
 		fprintf(out, ",\"output\":\"%s\",\"desktop\":%d",
@@ -82,7 +94,7 @@ static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 	struct wlr_box box;
 	qoo_toplevel_frame_box(toplevel, &box);
-	int title = toplevel->ssd ? QOO_TITLEBAR : 0;
+	int title = qoo_toplevel_titlebar(toplevel), b = qoo_toplevel_border(toplevel);
 	fprintf(out, "{\"id\":%u,\"title\":", toplevel->id);
 	json_string(out, toplevel->xdg_toplevel->title);
 	fputs(",\"app_id\":", out);
@@ -90,11 +102,12 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 	fprintf(out, ",\"pid\":%d,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d",
 		(int)toplevel->cseat->pid, box.x, box.y, box.width, box.height);
 	fprintf(out, ",\"content\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}",
-		box.x + QOO_BORDER, box.y + QOO_BORDER + title, toplevel->content_w,
+		box.x + b, box.y + b + title, toplevel->content_w,
 		toplevel->content_h);
 	static const char *tiles[] = {"none", "maximized", "left", "right"};
-	fprintf(out, ",\"minimized\":%s,\"tile\":\"%s\"",
-		toplevel->minimized ? "true" : "false", tiles[toplevel->tile]);
+	fprintf(out, ",\"minimized\":%s,\"tile\":\"%s\",\"fullscreen\":%s",
+		toplevel->minimized ? "true" : "false", tiles[toplevel->tile],
+		toplevel->fullscreen ? "true" : "false");
 	if (toplevel->output) {
 		fprintf(out, ",\"output\":\"%s\"", toplevel->output->wlr_output->name);
 	} else {
@@ -171,6 +184,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		struct qoo_toplevel *toplevel;
 		bool first = true;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
+			if (server->ipc_fence && toplevel->output != server->ipc_fence) {
+				continue;
+			}
 			if (!first) fputc(',', out);
 			first = false;
 			write_window(out, toplevel);
@@ -197,6 +213,173 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			}
 		}
 		fputs("]}", out);
+	} else if (!strcmp(cmd, "share")) {
+		/* share new|CURSOR [LABEL]: lend a cursor (a new one, or this one)
+		 * to a program, which gets the secret in the reply. */
+		char *which = next_word(&rest);
+		struct qoo_cursor *cursor = NULL;
+		bool view = !strcmp(which, "ask-view") || !strcmp(which, "new-view");
+		/* "screen=NAME" before the label keeps the share to that screen. */
+		struct qoo_output *screen = NULL;
+		while (*rest == ' ') rest++;
+		if (strcmp(which, "asked") && !strncmp(rest, "screen=", 7)) {
+			char *name = next_word(&rest) + 7;
+			screen = qoo_output_by_name(server, name);
+			if (!screen || wlr_box_empty(&screen->box)) {
+				reply_error(out, "no such screen, or it is off (see outputs)");
+				return;
+			}
+			while (*rest == ' ') rest++;
+		}
+		if (!strcmp(which, "ask") || !strcmp(which, "ask-view")) {
+			/* share ask LABEL: put the question to whoever is at the desk;
+			 * "share asked" then says how it went, with the share and its
+			 * secret once it is allowed. (ask-view: to look only.) The
+			 * question lasts no longer than the connection that asked. */
+			unescape(rest);
+			if (!qoo_grant_ask(server, rest, view, screen)) {
+				reply_error(out, server->locked ? "the screen is locked" :
+					"another request is already waiting for an answer");
+				return;
+			}
+			fputs("{\"ok\":true,\"request\":", out);
+			qoo_grant_ask_write(server, out);
+			fputc('}', out);
+			return;
+		} else if (!strcmp(which, "asked")) {
+			fputs("{\"ok\":true,\"request\":", out);
+			qoo_grant_ask_write(server, out);
+			fputc('}', out);
+			return;
+		}
+		if (strcmp(which, "new") && strcmp(which, "new-view")) {
+			cursor = qoo_cursor_by_id(server, (uint32_t)atoi(which));
+			if (!cursor) {
+				reply_error(out, "usage: share new|new-view|ask|ask-view|CURSOR [screen=NAME] [LABEL]");
+				return;
+			}
+			if (screen) {
+				/* (A cursor with a mouse of its own goes where the mouse goes.) */
+				reply_error(out, "only a cursor made for the share can be kept to a screen");
+				return;
+			}
+		}
+		unescape(rest);
+		struct qoo_grant *grant = qoo_grant_create(server, cursor, rest, view);
+		if (!grant) {
+			reply_error(out, "that cursor is already shared");
+			return;
+		}
+		if (screen) {
+			qoo_grant_set_fence(server, grant, screen);
+		}
+		fputs("{\"ok\":true,\"share\":", out);
+		qoo_grant_write(server, out, grant, true);
+		fputc('}', out);
+	} else if (!strcmp(cmd, "shares")) {
+		fputs("{\"ok\":true,\"shares\":[", out);
+		struct qoo_grant *grant;
+		bool first = true;
+		wl_list_for_each(grant, &server->grants, link) {
+			if (!first) fputc(',', out);
+			first = false;
+			qoo_grant_write(server, out, grant, false);
+		}
+		fputs("]}", out);
+	} else if (!strcmp(cmd, "unshare") || !strcmp(cmd, "share-pause") ||
+			!strcmp(cmd, "share-screen")) {
+		struct qoo_grant *grant =
+			qoo_grant_by_id(server, (uint32_t)atoi(next_word(&rest)));
+		if (!grant) {
+			reply_error(out, "no such share");
+			return;
+		}
+		if (!strcmp(cmd, "unshare")) {
+			qoo_grant_revoke(server, grant);
+		} else if (!strcmp(cmd, "share-screen")) {
+			/* share-screen ID NAME|any: keep it to one screen, or let it go. */
+			char *name = next_word(&rest);
+			struct qoo_output *screen = qoo_output_by_name(server, name);
+			if (strcmp(name, "any") && (!screen || wlr_box_empty(&screen->box))) {
+				reply_error(out, "no such screen, or it is off (see outputs)");
+				return;
+			}
+			if (screen && !grant->own_cursor) {
+				reply_error(out, "only a cursor made for the share can be kept to a screen");
+				return;
+			}
+			qoo_grant_set_fence(server, grant, screen);
+		} else {
+			qoo_grant_set_paused(server, grant, strcmp(next_word(&rest), "off"));
+		}
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "shot")) {
+		/* shot screen NAME | window ID | cursor ID  [FILE]
+		 * A picture of a screen, of a window as it shows on its screen, or
+		 * of the screen a cursor is on: into FILE, or back as base64. */
+		char *kind = next_word(&rest), *which = next_word(&rest);
+		while (*rest == ' ') rest++;
+		const char *path = *rest ? rest : NULL;
+		struct qoo_output *output = NULL;
+		struct wlr_box box, *crop = NULL;
+		if (!strcmp(kind, "screen")) {
+			output = qoo_output_by_name(server, which);
+		} else if (!strcmp(kind, "cursor")) {
+			struct qoo_cursor *cursor =
+				qoo_cursor_by_id(server, (uint32_t)atoi(which));
+			output = cursor ? qoo_cursor_output(cursor) : NULL;
+		} else if (!strcmp(kind, "window")) {
+			struct qoo_toplevel *toplevel =
+				qoo_toplevel_by_id(server, (uint32_t)atoi(which));
+			if (toplevel && qoo_toplevel_visible(toplevel)) {
+				output = toplevel->output;
+				qoo_toplevel_frame_box(toplevel, &box);
+				crop = &box;
+			}
+		}
+		if (!output) {
+			reply_error(out, "usage: shot screen NAME | window ID | cursor ID "
+				"[FILE]  (a window must be showing)");
+			return;
+		}
+		/* The reply is built aside: nothing of it is sent if this fails. */
+		char *png = NULL;
+		size_t size = 0;
+		FILE *text = path ? NULL : open_memstream(&png, &size);
+		struct wlr_box taken;
+		int width, height;
+		bool ok = qoo_shot(output, crop, path, text, &taken, &width, &height);
+		if (text) {
+			fclose(text);
+		}
+		if (!ok) {
+			reply_error(out, "could not take the picture");
+		} else {
+			/* A point (px, py) of the picture is at x + px / scale,
+			 * y + py / scale on the desktop. */
+			char frame[96];
+			qoo_frame_token(output, frame, sizeof(frame));
+			fprintf(out, "{\"ok\":true,\"output\":\"%s\",\"x\":%d,\"y\":%d,"
+				"\"width\":%d,\"height\":%d,\"scale\":%g,\"frame\":\"%s\"",
+				output->wlr_output->name, taken.x, taken.y, width, height,
+				taken.width > 0 ? (double)width / taken.width : 1.0, frame);
+			if (path) {
+				fputs(",\"path\":", out);
+				json_string(out, path);
+			} else {
+				fputs(",\"png\":\"", out);
+				fwrite(png, 1, size, out);
+				fputc('"', out);
+			}
+			fputc('}', out);
+		}
+		free(png);
+	} else if (!strcmp(cmd, "shape")) {
+		/* Show a pointer image until the cursor next moves (for looking). */
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		qoo_cursor_set_shape(cursor, qoo_shape_from_name(next_word(&rest)));
+		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "cursor-new")) {
 		unescape(rest);
 		struct qoo_cursor *cursor = qoo_cursor_create(server, rest, true);
@@ -240,13 +423,75 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			qoo_cursor_frame(cursor);
 		}
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "click") || !strcmp(cmd, "drag") ||
+			!strcmp(cmd, "scroll-at")) {
+		/* Go somewhere and act there, as one step that nothing can come
+		 * between:
+		 *   click CURSOR X Y [left|right|middle [COUNT]]
+		 *   drag CURSOR X Y TO_X TO_Y [left|right|middle]
+		 *   scroll-at CURSOR X Y DOWN [RIGHT] */
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		double x = atof(next_word(&rest)), y = atof(next_word(&rest));
+		qoo_cursor_warp(cursor, x, y, now);
+		if (!strcmp(cmd, "scroll-at")) {
+			double amounts[2] = {atof(next_word(&rest)), atof(next_word(&rest))};
+			for (int axis = 0; axis < 2; axis++) {
+				if (amounts[axis] != 0) {
+					qoo_cursor_axis(cursor, now, axis == 0 ?
+						WL_POINTER_AXIS_VERTICAL_SCROLL :
+						WL_POINTER_AXIS_HORIZONTAL_SCROLL, amounts[axis] * 15,
+						(int32_t)(amounts[axis] * 120), WL_POINTER_AXIS_SOURCE_WHEEL,
+						WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+				}
+			}
+			qoo_cursor_frame(cursor);
+		} else {
+			double to_x = 0, to_y = 0;
+			if (!strcmp(cmd, "drag")) {
+				to_x = atof(next_word(&rest));
+				to_y = atof(next_word(&rest));
+			}
+			char *which = next_word(&rest);
+			uint32_t button = !strcmp(which, "right") ? BTN_RIGHT :
+				!strcmp(which, "middle") ? BTN_MIDDLE : BTN_LEFT;
+			int count = !strcmp(cmd, "click") ? atoi(next_word(&rest)) : 1;
+			count = count < 1 ? 1 : count > 3 ? 3 : count;
+			for (int i = 0; i < count; i++, now += 12) {
+				qoo_cursor_button(cursor, now, button,
+					WL_POINTER_BUTTON_STATE_PRESSED);
+				qoo_cursor_frame(cursor);
+				if (!strcmp(cmd, "drag")) {
+					/* In steps: apps start a drag only once the pointer
+					 * has travelled a little with the button held. */
+					for (int step = 1; step <= 8; step++) {
+						qoo_cursor_warp(cursor, x + (to_x - x) * step / 8,
+							y + (to_y - y) * step / 8, now + (uint32_t)step);
+					}
+				}
+				qoo_cursor_button(cursor, now + 9, button,
+					WL_POINTER_BUTTON_STATE_RELEASED);
+				qoo_cursor_frame(cursor);
+			}
+		}
+		fprintf(out, "{\"ok\":true,\"x\":%d,\"y\":%d}", (int)cursor->wlr_cursor->x,
+			(int)cursor->wlr_cursor->y);
 	} else if (!strcmp(cmd, "scroll")) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
+		/* scroll CURSOR DOWN [RIGHT]: wheel clicks, negative for up / left */
 		double amount = atof(next_word(&rest));
-		qoo_cursor_axis(cursor, now, WL_POINTER_AXIS_VERTICAL_SCROLL, amount * 15,
-			(int32_t)(amount * 120), WL_POINTER_AXIS_SOURCE_WHEEL,
-			WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+		double across = atof(next_word(&rest));
+		if (amount != 0 || across == 0) {
+			qoo_cursor_axis(cursor, now, WL_POINTER_AXIS_VERTICAL_SCROLL,
+				amount * 15, (int32_t)(amount * 120), WL_POINTER_AXIS_SOURCE_WHEEL,
+				WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+		}
+		if (across != 0) {
+			qoo_cursor_axis(cursor, now, WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+				across * 15, (int32_t)(across * 120), WL_POINTER_AXIS_SOURCE_WHEEL,
+				WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+		}
 		qoo_cursor_frame(cursor);
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "key")) {
@@ -298,6 +543,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
+		if (qoo_grant_dedicated(server, cursor)) {
+			reply_error(out, "that cursor is lent to a program and takes no devices");
+			return;
+		}
 		qoo_device_assign(device, cursor);
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "close")) {
@@ -309,6 +558,18 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "fullscreen")) {
+		struct qoo_toplevel *toplevel =
+			qoo_toplevel_by_id(server, (uint32_t)atoi(next_word(&rest)));
+		if (!toplevel) {
+			reply_error(out, "no such window");
+			return;
+		}
+		char *how = next_word(&rest);
+		qoo_toplevel_set_fullscreen(toplevel, !strcmp(how, "on") ? true :
+			!strcmp(how, "off") ? false : !toplevel->fullscreen);
+		fprintf(out, "{\"ok\":true,\"fullscreen\":%s}",
+			toplevel->fullscreen ? "true" : "false");
 	} else if (!strcmp(cmd, "minimize") || !strcmp(cmd, "tile")) {
 		struct qoo_toplevel *toplevel =
 			qoo_toplevel_by_id(server, (uint32_t)atoi(next_word(&rest)));
@@ -491,6 +752,21 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 }
 
 static void ipc_client_close(struct ipc_client *client) {
+	qoo_grant_ask_gone(client->server, client);
+	if (client->server->ipc_current == client) {
+		client->server->ipc_current = NULL;
+	}
+	/* A lent cursor whose program has gone must not be left mid-drag. */
+	struct qoo_grant *grant = client->grant ?
+		qoo_grant_by_id(client->server, client->grant) : NULL;
+	struct qoo_cursor *lent = grant ?
+		qoo_cursor_by_id(client->server, grant->cursor) : NULL;
+	if (lent) {
+		qoo_cursor_release_buttons(lent);
+	}
+	if (grant && client->bound) {
+		qoo_grant_revoke(client->server, grant); // it asked for that: "bind"
+	}
 	wl_event_source_remove(client->source);
 	close(client->fd);
 	wl_list_remove(&client->link);
@@ -498,10 +774,94 @@ static void ipc_client_close(struct ipc_client *client) {
 }
 
 static void ipc_run_line(struct ipc_client *client, char *line) {
+	client->server->ipc_current = client;
 	char *reply = NULL;
 	size_t size = 0;
 	FILE *out = open_memstream(&reply, &size);
-	handle_command(client->server, line, out);
+	struct qoo_server *server = client->server;
+	if (!strncmp(line, "as ", 3)) {
+		/* as SECRET: from here on this connection is a shared cursor's, and
+		 * can do only what that share allows. There is no way back. */
+		struct qoo_grant *grant = qoo_grant_by_token(server, line + 3);
+		if (grant) {
+			client->grant = grant->id;
+			fputs("{\"ok\":true,\"share\":", out);
+			qoo_grant_write(server, out, grant, false);
+			fputc('}', out);
+		} else {
+			if (!client->grant) {
+				client->grant = UINT32_MAX; // (a wrong secret earns nothing)
+			}
+			reply_error(out, "no such share");
+		}
+	} else if (client->grant) {
+		/* "guard frame=F focus=K <command>": do it only if the screen is
+		 * still arranged as in the picture that gave F, and this cursor's
+		 * keys still go where they went when K was given. */
+		const char *frame = NULL, *focus = NULL;
+		if (!strncmp(line, "guard ", 6)) {
+			line += 6;
+			for (;;) {
+				while (*line == ' ') line++;
+				const char **which = !strncmp(line, "frame=", 6) ? &frame :
+					!strncmp(line, "focus=", 6) ? &focus : NULL;
+				if (!which) break;
+				*which = line + 6;
+				while (*line && *line != ' ') line++;
+				if (*line) *line++ = '\0';
+			}
+		}
+		const char *code = "denied";
+		const char *why = qoo_grant_check(server, client->grant, line, &code);
+		struct qoo_grant *grant = qoo_grant_by_id(server, client->grant);
+		/* The tokens it is given, and the ones it gives back, carry the
+		 * share's revision: a pause puts everything it saw out of date. */
+		server->token_rev = grant ? grant->revision : 0;
+		struct qoo_cursor *cursor =
+			grant ? qoo_cursor_by_id(server, grant->cursor) : NULL;
+		server->ipc_fence = cursor ? cursor->fence : NULL;
+		char token[96] = "";
+		if (!why && cursor) {
+			qoo_focus_token(cursor, token, sizeof(token));
+			if (frame && !qoo_frame_current(server, frame)) {
+				code = "stale_ref";
+				why = "the screen is not arranged as it was in that picture; look again";
+			} else if (focus && strcmp(focus, token)) {
+				code = "stale_ref";
+				why = "this cursor's keys no longer go where they did; look again";
+			}
+		}
+		if (why || !cursor) {
+			fputs("{\"ok\":false,\"error\":", out);
+			json_string(out, why ? why : "this share has ended");
+			fprintf(out, ",\"code\":\"%s\"}", why ? code : "ended");
+		} else if (!strcmp(line, "bind")) {
+			/* From now on this share lasts only as long as this connection:
+			 * a program that crashes does not leave its cursor behind. */
+			client->bound = true;
+			fputs("{\"ok\":true,\"bound\":true}", out);
+		} else if (!strcmp(line, "me")) {
+			/* Who am I: with the token for where my keys go now. */
+			fputs("{\"ok\":true,\"cursor\":", out);
+			write_cursor(out, cursor);
+			if (cursor->fence) {
+				fprintf(out, ",\"screen\":\"%s\"", cursor->fence->wlr_output->name);
+			} else {
+				fputs(",\"screen\":null", out);
+			}
+			fprintf(out, ",\"focus_ref\":\"%s\",\"launcher\":%s,\"epoch\":\"%08x\","
+				"\"paused\":%s,\"locked\":%s,\"revision\":%u,\"bound\":%s}", token,
+				cursor->launcher ? "true" : "false", qoo_epoch(server),
+				grant->paused ? "true" : "false", server->locked ? "true" : "false",
+				grant->revision, client->bound ? "true" : "false");
+		} else {
+			handle_command(server, line, out);
+		}
+		server->token_rev = 0;
+		server->ipc_fence = NULL;
+	} else {
+		handle_command(server, line, out);
+	}
 	fputc('\n', out);
 	fclose(out);
 	size_t off = 0;

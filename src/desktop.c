@@ -28,6 +28,9 @@ bool qoo_toplevel_on_current(struct qoo_toplevel *toplevel) {
 void qoo_toplevel_update_visibility(struct qoo_toplevel *toplevel) {
 	wlr_scene_node_set_enabled(&toplevel->tree->node,
 		qoo_toplevel_visible(toplevel));
+	qoo_arrange_changed(toplevel->server, NULL);
+	qoo_covered_update(toplevel->server);
+	qoo_grant_fence_sweep(toplevel->server);
 }
 
 static void update_pointers(struct qoo_server *server) {
@@ -183,6 +186,8 @@ void qoo_toplevel_send_to_output(struct qoo_toplevel *toplevel,
 	toplevel->nparked = 0;
 	toplevel->saved.x += dx;
 	toplevel->saved.y += dy;
+	toplevel->unfull.x += dx;
+	toplevel->unfull.y += dy;
 	int x = frame.x + dx, y = frame.y + dy;
 	if (x + frame.width > output->usable.x + output->usable.width) {
 		x = output->usable.x + output->usable.width - frame.width;
@@ -193,6 +198,7 @@ void qoo_toplevel_send_to_output(struct qoo_toplevel *toplevel,
 	x = x < output->usable.x ? output->usable.x : x;
 	y = y < output->usable.y ? output->usable.y : y;
 	wlr_scene_node_set_position(&toplevel->tree->node, x, y);
+	qoo_arrange_changed(toplevel->server, NULL);
 	qoo_toplevel_refit(toplevel); // a tiled window fills its new screen
 	qoo_toplevel_update_visibility(toplevel);
 	if (!was_visible && qoo_toplevel_visible(toplevel)) {
@@ -257,10 +263,13 @@ void qoo_desktop_output_gone(struct qoo_output *output) {
 			continue; // no screens at all; adopted when one appears
 		}
 		int dx = target->box.x - output->box.x, dy = target->box.y - output->box.y;
+		qoo_arrange_changed(toplevel->server, NULL);
 		wlr_scene_node_set_position(&toplevel->tree->node,
 			toplevel->tree->node.x + dx, toplevel->tree->node.y + dy);
 		toplevel->saved.x += dx;
 		toplevel->saved.y += dy;
+		toplevel->unfull.x += dx;
+		toplevel->unfull.y += dy;
 		if (showing) {
 			toplevel->desktop = target->desktop;
 		} else {
@@ -272,6 +281,7 @@ void qoo_desktop_output_gone(struct qoo_output *output) {
 		qoo_toplevel_update_visibility(toplevel);
 	}
 	output->box = (struct wlr_box){0};
+	qoo_grant_output_gone(output);
 	qoo_panel_update(server);
 }
 
@@ -291,10 +301,13 @@ void qoo_desktop_layout_changed(struct qoo_server *server) {
 				if (toplevel->output != output) {
 					continue;
 				}
+				qoo_arrange_changed(toplevel->server, NULL);
 				wlr_scene_node_set_position(&toplevel->tree->node,
 					toplevel->tree->node.x + dx, toplevel->tree->node.y + dy);
 				toplevel->saved.x += dx;
 				toplevel->saved.y += dy;
+				toplevel->unfull.x += dx;
+				toplevel->unfull.y += dy;
 			}
 		}
 		output->box = box;
@@ -328,7 +341,8 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 	bool first = true;
 	struct qoo_output *output;
 	wl_list_for_each_reverse(output, &server->outputs, link) {
-		if (wlr_box_empty(&output->box)) {
+		if (wlr_box_empty(&output->box) ||
+				(server->ipc_fence && output != server->ipc_fence)) {
 			continue;
 		}
 		fprintf(out, "%s{\"output\":\"%s\",\"current\":%d,\"windows\":[",

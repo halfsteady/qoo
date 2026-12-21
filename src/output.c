@@ -25,6 +25,20 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	wlr_scene_output_send_frame_done(scene_output, &now);
 }
 
+/* Keep hold of the picture each screen is showing. */
+static void output_commit(struct wl_listener *listener, void *data) {
+	struct qoo_output *output = wl_container_of(listener, output, commit);
+	const struct wlr_output_event_commit *event = data;
+	if (!(event->state->committed & WLR_OUTPUT_STATE_BUFFER)) {
+		return;
+	}
+	if (output->shown) {
+		wlr_buffer_unlock(output->shown);
+	}
+	output->shown = event->state->buffer ?
+		wlr_buffer_lock(event->state->buffer) : NULL;
+}
+
 static void output_request_state(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, request_state);
 	const struct wlr_output_event_request_state *event = data;
@@ -48,7 +62,11 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	qoo_foreign_output_destroy(server, output->wlr_output);
 	qoo_layer_output_destroy(output);
 	qoo_panel_output_destroy(output);
+	if (output->shown) {
+		wlr_buffer_unlock(output->shown);
+	}
 	wl_list_remove(&output->frame.link);
+	wl_list_remove(&output->commit.link);
 	wl_list_remove(&output->request_state.link);
 	wl_list_remove(&output->destroy.link);
 	wl_list_remove(&output->link);
@@ -341,6 +359,9 @@ void qoo_output_describe(struct qoo_server *server, FILE *out) {
 	bool first = true;
 	struct qoo_output *output;
 	wl_list_for_each_reverse(output, &server->outputs, link) {
+		if (server->ipc_fence && output != server->ipc_fence) {
+			continue;
+		}
 		struct wlr_output *o = output->wlr_output;
 		struct wlr_box box = {0};
 		wlr_output_layout_get_box(server->output_layout, o, &box);
@@ -460,9 +481,6 @@ static void output_update_draw_scale(struct qoo_server *server) {
 		return;
 	}
 	qoo_draw_set_scale(scale);
-	if (server->xcursor_mgr) {
-		wlr_xcursor_manager_load(server->xcursor_mgr, (float)scale);
-	}
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_launcher_close(cursor);
@@ -480,6 +498,12 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	struct wlr_output *wlr_output = data;
 
 	wlr_output_init_render(wlr_output, server->allocator, server->renderer);
+	/* Every cursor is drawn into the picture, never on the screen's one
+	 * hardware cursor plane: there are several of them, and a screen
+	 * capture (a remote viewer, a screenshot) has to show them all. A cursor
+	 * on the plane would be left out of the picture and handed to each
+	 * viewer as its own pointer instead. */
+	wlr_output_lock_software_cursors(wlr_output, true);
 
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
@@ -504,6 +528,8 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	wlr_output->data = output;
 	output->frame.notify = output_frame;
 	wl_signal_add(&wlr_output->events.frame, &output->frame);
+	output->commit.notify = output_commit;
+	wl_signal_add(&wlr_output->events.commit, &output->commit);
 	output->request_state.notify = output_request_state;
 	wl_signal_add(&wlr_output->events.request_state, &output->request_state);
 	output->destroy.notify = output_destroy;

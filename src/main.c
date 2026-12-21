@@ -124,7 +124,7 @@ int main(int argc, char *argv[]) {
 	qoo_layer_init(&server);
 	qoo_foreign_init(&server);
 	qoo_lock_init(&server);
-	server.xcursor_mgr = wlr_xcursor_manager_create(NULL, 24);
+	qoo_pointer_init();
 
 	const char *socket = wl_display_add_socket_auto(server.display);
 	if (!socket) {

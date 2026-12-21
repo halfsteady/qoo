@@ -12,6 +12,9 @@ Every command prints one line of JSON. Examples:
     qooctl move-rel 2 10 -5
     qooctl button 2 left                click (or: button 2 left down / up)
     qooctl scroll 2 1
+    qooctl click 2 400 300 left 2       go there and click, in one step (twice)
+    qooctl drag 2 400 300 600 420       press there, go to the second point, let go
+    qooctl scroll-at 2 400 300 3        go there and scroll down three clicks
     qooctl type 2 'echo hello\\n'        type text as cursor 2
     qooctl key 2 ctrl+c                 press a key combination
     qooctl focus 2 5                    focus window 5 for cursor 2 (or "none")
@@ -20,6 +23,7 @@ Every command prints one line of JSON. Examples:
     qooctl close 5                      ask window 5 to close
     qooctl minimize 5                   hide window 5 (focusing it brings it back)
     qooctl tile 5 left                  left | right | max | none
+    qooctl fullscreen 5 [on|off]        the whole screen, no frame or panel (no word: toggle)
     qooctl launcher 2 open              open | close | toggle cursor 2's launcher;
                                         with no action, just describe it
     qooctl panel                        where the panel's buttons are
@@ -40,6 +44,23 @@ Every command prints one line of JSON. Examples:
                                         window that cursor is in)
     qooctl send 5 desktop 2             put window 5 on desktop 2 of its screen
     qooctl send 5 screen HDMI-A-1       move window 5 to another screen
+    qooctl share new claude             lend a new cursor to a program: prints its
+                                        secret (QOO_SHARE=secret qooctl ... then
+                                        acts as that cursor and nothing else)
+    qooctl share ask claude             ...after asking whoever is at the desk
+    qooctl share ask-view claude        ask to let it watch only: pictures, no input
+    qooctl share new screen=HEADLESS-2 claude
+                                        ...kept to one screen: it cannot leave it,
+                                        or see or touch what is on the others
+                                        (screen=NAME works with ask and ask-view too)
+    qooctl share-screen 1 HEADLESS-2    keep share 1 to a screen from now on (or: any)
+    qooctl shares                       who has a cursor on loan
+    qooctl share-pause 1 on|off         stop a share for a while
+    qooctl unshare 1                    end it (its cursor goes too)
+    qooctl shot screen HEADLESS-1 a.png   a picture of a screen, as it is now
+    qooctl shot window 5 a.png            ...of one window (as it shows on screen)
+    qooctl shot cursor 2 a.png            ...of the screen cursor 2 is on
+                                        (with no file name: base64 in the reply)
     qooctl layers                       surfaces from bars and other layer-shell programs
     qooctl quit
 
@@ -50,6 +71,7 @@ import json
 import os
 import socket
 import sys
+import time
 
 
 def socket_path():
@@ -74,6 +96,10 @@ class Qoo:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.connect(path or socket_path())
         self.file = self.sock.makefile("rwb")
+        # With the secret of a shared cursor, be that cursor and no more.
+        share = os.environ.get("QOO_SHARE")
+        if share and not self.raw("as " + share).get("ok"):
+            raise PermissionError("QOO_SHARE is not the secret of a share")
 
     def raw(self, line):
         self.file.write(line.encode() + b"\n")
@@ -109,6 +135,13 @@ def main(argv):
         reply = qoo.raw(f"notify {args[0]} {text}")
     elif cmd == "cursor-new":
         reply = qoo.raw("cursor-new " + " ".join(args))
+    elif cmd == "share" and args[:1] in (["ask"], ["ask-view"]):
+        # The question is withdrawn when the one who asked goes away, so
+        # stay until whoever is at the desk has answered (or 45 s pass).
+        reply = qoo.raw(f"share {args[0]} " + escape(" ".join(args[1:])))
+        while reply.get("ok") and reply["request"]["state"] == "pending":
+            time.sleep(0.3)
+            reply = qoo.cmd("share", "asked")
     else:
         reply = qoo.cmd(cmd, *args)
     print(json.dumps(reply))
