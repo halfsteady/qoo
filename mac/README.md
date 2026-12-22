@@ -406,17 +406,22 @@ the focus.
 - At most 1 MiB of text. CLIP_DATA goes behind everything else that waits, in
   parts of 64 KiB, so that a key never waits for it. So a newer CLIP can come
   before the CLIP_DATA of an older one.
-- Neither side takes the other's word for it that somebody has asked. The viewer
-  sends text only in the two seconds after it has sent ⌘V to that instance, and
-  only for the newest CLIP; and it takes a CLIP only in the three seconds after ⌘C
-  or ⌘X. Everything else gets result 1, or is ignored.
+- The viewer does not take the host's word for it that somebody has asked. A ⌘V it
+  has sent is good for one CLIP_GET, for the CLIP that was the newest as the key
+  went down, and for two seconds, in which the text has to be there as well. A ⌘C
+  or ⌘X is good for one CLIP, for three seconds. Both end at once, also for text
+  that is on its way, when the keys go to another window, when the clipboard
+  changes, when the switch is turned off and when the Mac is locked. Whatever is
+  asked for after that gets result 1; a CLIP is ignored.
+- So a copy that takes the app longer than the cursor stays in its window is lost.
 - A new connection starts with nothing. The viewer sends CLIP again for an
   instance that has the keys.
 
 **Pasting on the Mac.** This is ⌘V from qoo only, also with Shift and Option, not
 the app's own Paste menu.
-It pastes what the cursor has copied, or nothing: **never something else that
-happens to be on the Mac's pasteboard.**
+It pastes what the cursor has copied, or nothing. **It never falls back on what
+else is on the Mac's pasteboard.** (What the host cannot rule out is said at the
+end of each of these two parts.)
 
 - As the key goes down the host notes the serial, the instance, the window and
   whose turn it is. It looks again whether they are still the same before it
@@ -459,7 +464,11 @@ host can see the difference.
   (`org.nspasteboard.ConcealedType`, `…TransientType`: password managers do). Not
   every program marks its secrets.
 - macOS does not say which program wrote it. If another one writes in just that
-  second, its text can be taken for the copy. The switch at the Mac says so, too.
+  second, that can be taken for the copy. With copying to qoo on, its text can get
+  to qoo. With pasting only, no text does, but ⌘V in a Mac app can paste it there,
+  where whoever looks at that window in qoo sees it. The switches at the Mac say so.
+- The switch for pasting also says that qoo then learns that something was copied,
+  and that this takes the place of what the cursor had copied before.
 - What the host itself has put there is not a copy.
 
 ### Alive

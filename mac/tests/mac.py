@@ -1723,6 +1723,165 @@ def test_mac_paste_nothing_wrong(s):
     assert pastes(s, mac, w) == "late"
 
 
+def test_mac_paste_only_what_was_meant(s):
+    """Command+V is good for the text that was there as it was typed, once, and
+    only as long as nothing has changed. The pretend Mac asks for more."""
+    mac = start(s, "--command", "super")
+    mac.clipboard, mac.asks = 1, False
+    mac.status()
+    a = opened(s, mac, 11, 1, title="A", w=300, h=200)
+    b = opened(s, mac, 12, 1, title="B", w=300, h=200)
+    put(s, mac, a, 100, 100)
+    put(s, mac, b, 600, 100)
+    assert a.instance == b.instance
+
+    def typed(key="super+v"):
+        count = len(mac.said("key", down=0))
+        s.cmd("key", 1, key)
+        wait_for(lambda: len(mac.said("key", down=0)) >= count + len(key.split("+")), key)
+
+    def serial():
+        return mac.clips[a.instance]["serial"]
+
+    def asked(which=None):
+        before = len(mac.pastes)
+        mac.want(a.instance, which or serial())
+        return wait_for(lambda: mac.pastes[before:], "the answer", 1)[0]
+    copied_in_qoo(s, 1, b"first")
+    on_the_mac(s, mac, a, fakemac.TEXT)
+    assert asked() == 1, "nobody has typed anything"
+    typed()
+    assert [asked(), asked()] == ["first", 1], "once for each"
+    for key in ("ctrl+super+v", "ctrl+v", "super+c", "super+b"):
+        typed(key)
+        assert asked() == 1, key
+    typed("shift+super+v")
+    assert asked() == "first", "that is one as well"
+    # Something else is copied between the key and the question.
+    typed()
+    old = serial()
+    copied_in_qoo(s, 1, b"second")
+    on_the_mac(s, mac, a, fakemac.TEXT)
+    assert serial() > old and [asked(old), asked()] == [1, 1]
+    # The keys go to another window of the same app, and back.
+    typed()
+    s.click_window(1, b.here)
+    s.click_window(1, a.here)
+    wait_for(lambda: s.cursors()[1]["focus"] == a.here, "the focus")
+    assert asked() == 1
+    # It is switched off as it is typed, or in between.
+    mac.clipboard = 0
+    mac.status()
+    typed()
+    mac.clipboard = 1
+    count = len(mac.said("clip"))
+    mac.status()
+    wait_for(lambda: len(mac.said("clip")) > count, "the Mac to know")
+    assert asked() == 1
+    typed()
+    for mac.clipboard in (0, 1):
+        count = len(mac.said("clip"))
+        mac.status()
+    wait_for(lambda: len(mac.said("clip")) > count, "the Mac to know")
+    assert asked() == 1
+    # The Mac is locked in between.
+    typed()
+    mac.status(1)
+    mac.status(0)
+    wait_for(lambda: mac.said("focus", 11, on=1)[-1]["at"] > mac.said("focus", 11, on=0)[-1]["at"], "the keys")
+    assert asked() == 1
+    typed()
+    assert asked() == "second"
+
+    # The same while the text is on its way. (Each is told at once.)
+    owner = copied_in_qoo(s, 1, b"slow")
+    on_the_mac(s, mac, a, fakemac.TEXT)
+    def locked():
+        mac.status(1)
+        mac.status(0)
+    def switched():
+        for mac.clipboard in (0, 1):
+            mac.status()
+    def elsewhere():
+        s.click_window(1, b.here)
+    def back():
+        with mac.lock:
+            mac.draw(a)
+            mac.draw(b)
+        on_the_mac(s, mac, a, fakemac.TEXT)
+    for change in (locked, switched, elsewhere):
+        back()
+        os.kill(owner, signal.SIGSTOP)
+        try:
+            typed()
+            before = len(mac.pastes)
+            mac.want(a.instance, serial())
+            time.sleep(0.2)
+            assert len(mac.pastes) == before
+            change()
+            wait_for(lambda: mac.pastes[before:] == [1], f"no answer after {change.__name__}", 1)
+        finally:
+            os.kill(owner, signal.SIGCONT)
+        time.sleep(0.3)
+        assert mac.pastes[before:] == [1], mac.pastes[before:]
+    back()
+    typed()
+    assert asked() == "slow"
+    # What is unlocked again hears first what could be pasted, then who types.
+    mac.status(1)
+    mac.clipboard = 0
+    mac.status()
+    count = len(mac.heard)
+    mac.clipboard = 1
+    mac.status(0)
+    wait_for(lambda: [m["name"] for m in mac.heard[count:]
+                      if m["name"] == "clip" or m.get("on") and m["name"] == "focus"] == ["clip", "focus"],
+             "the clipboard before the keys")
+
+
+def test_mac_late_copy(s):
+    """A copy that is announced late, or twice, is nobody else's."""
+    mac = start(s, "--command", "super")
+    mac.clipboard = 1
+    mac.status()
+    a = opened(s, mac, 11, 1, title="A", w=300, h=200)
+    two = s.cmd("cursor-new", "")["cursor"]["id"]
+    copied_in_qoo(s, two, b"the other's")
+    copied_in_qoo(s, 1, b"mine")
+    on_the_mac(s, mac, a, fakemac.TEXT)
+    s.cmd("key", 1, "super+c")
+    wait_for(lambda: mac.said("key", 11, letter=ord("c"), down=0), "the key")
+    s.cmd("focus", 1, "none")
+    before = mac.clips[a.instance]["serial"]
+    on_the_mac(s, mac, a, fakemac.TEXT, two)
+    wait_for(lambda: mac.clips[a.instance]["serial"] > before, "the Mac to know")
+    mac.copy(a, "late")
+    time.sleep(0.3)
+    assert mac.clips[a.instance]["what"] == fakemac.TEXT and pastes(s, mac, a, two) == "the other's"
+    # One key, one copy.
+    s.cmd("key", two, "super+c")
+    wait_for(lambda: len(mac.said("key", 11, letter=ord("c"), down=0)) == 2, "the key")
+    mac.copy(a, "asked for")
+    wait_for(lambda: mac.clips[a.instance]["what"] == fakemac.THERE, "the Mac to hear of it")
+    first = mac.clips[a.instance]["copy"]
+    mac.copy(a, "by itself")
+    time.sleep(0.3)
+    assert mac.clips[a.instance]["copy"] == first and pastes(s, mac, a, two) == "no longer there"
+    # Locked in between: then not at all.
+    copied_in_qoo(s, two, b"newer")
+    on_the_mac(s, mac, a, fakemac.TEXT, two)
+    s.cmd("key", two, "super+c")
+    wait_for(lambda: len(mac.said("key", 11, letter=ord("c"), down=0)) == 3, "the key")
+    mac.status(1)
+    mac.status(0)
+    mac.copy(a, "late again")
+    time.sleep(0.3)
+    assert mac.clips[a.instance]["what"] == fakemac.TEXT, mac.clips
+    # A number that cannot be: that is no way to talk.
+    mac.want(a.instance, 0)
+    wait_for(lambda: mac.said("bye", reason=2), "it to complain")
+
+
 def test_mac_copy_stays_there(s):
     """What is copied in a Mac app can be pasted in all of them, as it is. In
     qoo it is only known that it is there."""

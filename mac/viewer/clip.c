@@ -17,9 +17,8 @@
 
 #define TEXT_MAX (1u << 20)
 #define FETCHES_MAX 4
-#define FETCH_MS 2000 // (the host waits for half of that)
-#define PASTE_MS 2000 // after cmd-V, in which it may have the text
-#define COPY_MS 3000  // after cmd-C, in which it may say that there is a copy
+#define PASTE_MS 2000 // after cmd-V, for the text to get there (the host waits for half of that)
+#define COPY_MS 3000  // after cmd-C, for the host to say that there is a copy
 
 /* What was copied on the Mac is known by this, wherever it is pasted. */
 #define MARK "application/x-qoo-mac-copy;v="
@@ -48,7 +47,10 @@ struct clip {
 	struct wl_data_device *device;
 	struct offer *fresh, *selection, *dragged;
 	uint32_t serial;      // the CLIP that told the Mac of the selection; 0: not told
-	int64_t paste, copy;  // until when it may: see above
+	/* What somebody has typed is good for one answer each, and not for long. */
+	uint32_t paste;       // cmd-V, for the text in this CLIP; 0: no
+	bool copy;            // cmd-C
+	int64_t paste_until, copy_until;
 	struct wl_list fetches;
 	struct wl_data_source *copied; // what we have put on qoo's clipboard
 };
@@ -63,6 +65,20 @@ static int64_t now_ms(void) {
 
 static bool pasting(const struct viewer *viewer) {
 	return viewer->link && !viewer->trouble && viewer->clipboard & WIRE_CLIPBOARD_PASTE;
+}
+
+void clip_typed(struct clip *clip, uint32_t letter, uint8_t held) {
+	if (!clip || !pasting(clip->instance->viewer)) {
+		return;
+	}
+	held &= (uint8_t)~WIRE_CAPS;
+	if (letter == 'v' && (held & (WIRE_COMMAND | WIRE_CONTROL)) == WIRE_COMMAND) {
+		clip->paste = clip->serial;
+		clip->paste_until = now_ms() + PASTE_MS;
+	} else if ((letter == 'c' || letter == 'x') && held == WIRE_COMMAND) {
+		clip->copy = true;
+		clip->copy_until = now_ms() + COPY_MS;
+	}
 }
 
 void clip_tell(struct clip *clip) {
@@ -108,10 +124,7 @@ static void fetch_free(struct fetch *fetch) {
 
 static void fetch_done(struct fetch *fetch, enum wire_clip_result result) {
 	struct instance *instance = fetch->clip->instance;
-	/* (The Mac may have been locked, or somebody there may have changed their
-	 * mind, while it was on its way.) */
-	if (result == WIRE_CLIP_HERE && (!pasting(instance->viewer) ||
-			!wire_is_text(fetch->data, fetch->size))) {
+	if (result == WIRE_CLIP_HERE && !wire_is_text(fetch->data, fetch->size)) {
 		result = WIRE_CLIP_GONE;
 	}
 	answer(instance->viewer, instance->id, fetch->serial, result, fetch->data,
@@ -141,7 +154,19 @@ static int fetch_readable(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
-static bool fetch_begin(struct clip *clip) {
+void clip_forbid(struct clip *clip) {
+	if (!clip) {
+		return;
+	}
+	clip->paste = 0;
+	clip->copy = false;
+	struct fetch *fetch, *next;
+	wl_list_for_each_safe(fetch, next, &clip->fetches, link) {
+		fetch_done(fetch, WIRE_CLIP_GONE);
+	}
+}
+
+static bool fetch_begin(struct clip *clip, int64_t left) {
 	int ends[2];
 	struct fetch *fetch = calloc(1, sizeof(*fetch));
 	uint8_t *data = malloc(TEXT_MAX + 1);
@@ -162,7 +187,7 @@ static bool fetch_begin(struct clip *clip) {
 	fetch->readable = wl_event_loop_add_fd(loop, ends[0], WL_EVENT_READABLE,
 		fetch_readable, fetch);
 	fetch->late = wl_event_loop_add_timer(loop, fetch_late, fetch);
-	wl_event_source_timer_update(fetch->late, FETCH_MS);
+	wl_event_source_timer_update(fetch->late, (int)left);
 	wl_list_insert(&clip->fetches, &fetch->link);
 	return true;
 }
@@ -170,9 +195,13 @@ static bool fetch_begin(struct clip *clip) {
 void clip_wanted(struct viewer *viewer, uint32_t id, uint32_t serial) {
 	struct instance *instance = instance_by_id(viewer, id);
 	struct clip *clip = instance ? instance->clip : NULL;
-	if (!clip || !serial || serial != clip->serial || !pasting(viewer) ||
-			!clip->selection || !clip->selection->text || now_ms() > clip->paste ||
-			wl_list_length(&clip->fetches) >= FETCHES_MAX || !fetch_begin(clip)) {
+	int64_t left = clip ? clip->paste_until - now_ms() : 0;
+	bool typed = clip && clip->paste == serial && left > 0;
+	if (typed) {
+		clip->paste = 0;
+	}
+	if (!typed || serial != clip->serial || !clip->selection || !clip->selection->text ||
+			wl_list_length(&clip->fetches) >= FETCHES_MAX || !fetch_begin(clip, left)) {
 		answer(viewer, id, serial, WIRE_CLIP_GONE, NULL, 0);
 	}
 }
@@ -248,6 +277,7 @@ static void take(struct clip *clip, struct offer **as, struct wl_data_offer *it)
 static void device_selection(void *data, struct wl_data_device *device,
 		struct wl_data_offer *it) {
 	struct clip *clip = data;
+	clip_forbid(clip);
 	take(clip, &clip->selection, it);
 	clip->serial = 0;
 	clip_tell(clip);
@@ -318,9 +348,10 @@ static const struct wl_data_source_listener source_listener = {
 void clip_copied(struct instance *instance, uint32_t serial) {
 	struct clip *clip = instance->clip;
 	struct viewer *viewer = instance->viewer;
-	if (!clip || !serial || !pasting(viewer) || now_ms() > clip->copy) {
+	if (!clip || !clip->copy || !pasting(viewer) || now_ms() > clip->copy_until) {
 		return;
 	}
+	clip->copy = false;
 	struct wl_data_source *source =
 		wl_data_device_manager_create_data_source(instance->clipboards);
 	char mark[sizeof(MARK_FORM) + 32];
@@ -332,14 +363,6 @@ void clip_copied(struct instance *instance, uint32_t serial) {
 		wl_data_source_destroy(clip->copied);
 	}
 	clip->copied = source;
-}
-
-void clip_asked(struct clip *clip, uint32_t letter) {
-	if (clip && letter == 'v') {
-		clip->paste = now_ms() + PASTE_MS;
-	} else if (clip && (letter == 'c' || letter == 'x')) {
-		clip->copy = now_ms() + COPY_MS;
-	}
 }
 
 /* ---- its life ---------------------------------------------------------------------- */
@@ -382,8 +405,8 @@ void clip_destroy(struct clip *clip) {
 void clip_lost(struct clip *clip) {
 	if (clip) {
 		clip_stop(clip);
-		clip->serial = 0;
-		clip->paste = clip->copy = 0;
+		clip->serial = clip->paste = 0;
+		clip->copy = false;
 	}
 }
 
@@ -400,7 +423,9 @@ void clips_allowed(struct viewer *viewer, uint8_t clipboard) {
 	viewer->clipboard = clipboard;
 	struct instance *instance;
 	wl_list_for_each(instance, &viewer->instances, link) {
-		if (instance->clip && !before) {
+		if (!(clipboard & WIRE_CLIPBOARD_PASTE)) {
+			clip_forbid(instance->clip);
+		} else if (instance->clip && !before) {
 			instance->clip->serial = 0;
 		}
 		clip_tell(instance->clip);
