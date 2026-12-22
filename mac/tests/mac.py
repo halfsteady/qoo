@@ -1827,6 +1827,24 @@ def test_mac_paste_only_what_was_meant(s):
     back()
     typed()
     assert asked() == "slow"
+    # It comes too late, and the viewer is too busy to notice until both are so.
+    owner = copied_in_qoo(s, 1, b"", "-t", "text/plain;charset=utf-8")
+    on_the_mac(s, mac, a, fakemac.TEXT)
+    typed()
+    assert asked() == "", "(even nothing is something)"
+    os.kill(owner, signal.SIGSTOP)
+    try:
+        typed()
+        before = len(mac.pastes)
+        mac.want(a.instance, serial())
+        time.sleep(0.3)
+        s.viewer.send_signal(signal.SIGSTOP)
+    finally:
+        os.kill(owner, signal.SIGCONT)
+    time.sleep(2.0)
+    s.viewer.send_signal(signal.SIGCONT)
+    wait_for(lambda: mac.pastes[before:], "the answer", 1)
+    assert mac.pastes[before:] == [1], mac.pastes[before:]
     # What is unlocked again hears first what could be pasted, then who types.
     mac.status(1)
     mac.clipboard = 0
