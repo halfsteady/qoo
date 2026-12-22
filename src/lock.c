@@ -273,6 +273,7 @@ bool qoo_lock(struct qoo_server *server) {
 		qoo_cursor_leave_cseat(cursor);
 	}
 	server->locked = true;
+	server->locks++;
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		qoo_anim_output_gone(output); // (nothing goes on behind it)

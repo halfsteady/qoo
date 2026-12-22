@@ -364,6 +364,7 @@ struct qoo_server {
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 
 	bool locked; // the lock screen is up: no app gets input from anyone
+	uint32_t locks; // how often it has been
 	struct wl_list grants; // qoo_grant.link: cursors shared with programs
 	uint32_t next_grant_id;
 	uint32_t epoch;        // different every time qoo starts

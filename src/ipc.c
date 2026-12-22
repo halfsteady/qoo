@@ -31,13 +31,16 @@ struct ipc_client {
 	 * nothing more for it until it has. */
 	char *unsent;
 	size_t unsent_len, unsent_at;
-	/* A picture being made, and the reply it goes into. Its share as it was
-	 * when it asked: if that has changed since, it does not get the picture,
-	 * nor the rest of one. (Where in `unsent` the picture is.) */
+	struct wl_event_source *unsent_timer;
+	/* It is a share's, and was let do what it asked last. How things stood
+	 * then: if that has changed since, it gets no more of the answer. */
+	bool asked;
+	uint32_t asked_revision, asked_locks;
+	/* A picture being made, and the reply it goes into. (And where it is in
+	 * `unsent`.) */
 	struct qoo_shot_job *shot;
 	char *shot_reply, *shot_path;
-	uint32_t shot_revision;
-	uint32_t shot_audience; // not 0: it is what they see, and this their revision
+	uint32_t shot_audience; // not 0: it is what they see, sent back
 	size_t unsent_from, unsent_to;
 	/* A picture asked for while things are on the move there: asked again
 	 * in a moment, when they have arrived. */
@@ -71,6 +74,9 @@ struct ipc_client {
  * disconnected for it. Anything shorter than a stretch goes at once. */
 #define TYPE_STRETCH 128
 #define TYPE_STEP_MS 8
+
+/* A program that takes nothing of its answer for this long is let go. */
+#define UNSENT_MS 10000
 
 static void reply_error(FILE *out, const char *message) {
 	fputs("{\"ok\":false,\"error\":", out);
@@ -432,8 +438,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				client->shot_reply = NULL;
 			}
 			client->shot_path = path ? strdup(path) : NULL;
-			client->shot_audience = (uint32_t)atoi(which);
-			client->shot_revision = audience ? qoo_audience_revision(audience) : 0;
+			client->shot_audience = path ? 0 : (uint32_t)atoi(which);
+			client->asked_revision = qoo_audience_revision(audience);
+			client->asked_locks = server->locks;
 			return;
 		} else if (!strcmp(kind, "cursor")) {
 			struct qoo_cursor *cursor =
@@ -501,8 +508,6 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			client->shot_reply = NULL;
 		}
 		client->shot_path = path ? strdup(path) : NULL;
-		client->shot_audience = 0;
-		client->shot_revision = server->token_rev;
 	} else if (!strcmp(cmd, "audiences")) {
 		qoo_audience_write_all(server, out);
 	} else if (!strcmp(cmd, "audience")) {
@@ -1228,6 +1233,9 @@ static void ipc_client_close(struct ipc_client *client) {
 	free(client->shot_reply);
 	free(client->shot_path);
 	free(client->unsent);
+	if (client->unsent_timer) {
+		wl_event_source_remove(client->unsent_timer);
+	}
 	ipc_type_end(client);
 	free(client->again);
 	if (client->again_timer) {
@@ -1280,8 +1288,15 @@ static size_t ipc_write(struct ipc_client *client, const char *data, size_t size
 	return sent;
 }
 
+static int ipc_unsent_long(void *data) {
+	wlr_log(WLR_INFO, "a program on the control socket does not read its answer");
+	ipc_client_close(data);
+	return 0;
+}
+
 /* Answer a program. One that does not read is not waited for: the rest is
- * kept until it does. (There is one answer at a time to keep.) */
+ * kept until it does, or for a while. (There is one answer at a time to
+ * keep.) */
 static void ipc_send(struct ipc_client *client, const char *reply, size_t size) {
 	size_t sent = client->unsent ? 0 : ipc_write(client, reply, size);
 	if (sent == size) {
@@ -1300,6 +1315,11 @@ static void ipc_send(struct ipc_client *client, const char *reply, size_t size) 
 	client->unsent = keep;
 	client->unsent_len = left + size - sent;
 	client->unsent_at = 0;
+	if (!client->unsent_timer) {
+		client->unsent_timer = wl_event_loop_add_timer(client->server->loop,
+			ipc_unsent_long, client);
+	}
+	wl_event_source_timer_update(client->unsent_timer, UNSENT_MS);
 }
 
 static void ipc_run_line(struct ipc_client *client, char *line);
@@ -1319,6 +1339,8 @@ static int ipc_again(void *data) {
 
 static void ipc_run_line(struct ipc_client *client, char *line) {
 	client->server->ipc_current = client;
+	client->asked = false;
+	client->shot_audience = 0;
 	char *whole = strdup(line); // (it is taken apart below)
 	char *reply = NULL;
 	size_t size = 0;
@@ -1395,6 +1417,9 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 				why = "this cursor's keys no longer go where they did; look again";
 			}
 		}
+		client->asked = !why && cursor && !grant->paused && !server->locked;
+		client->asked_revision = server->token_rev;
+		client->asked_locks = server->locks;
 		if (why || !cursor) {
 			fputs("{\"ok\":false,\"error\":", out);
 			qoo_json_string(out, why ? why : "this share has ended");
@@ -1500,14 +1525,29 @@ static void ipc_client_answer(struct ipc_client *client, const char *reply) {
 	ipc_client_run(client);
 }
 
-/* What a lent cursor may do can change while it is at it. Why it has to
- * stop, or NULL to go on. */
-static const char *ipc_stopped(struct ipc_client *client, struct qoo_cursor *cursor) {
+/* What a share may see and do can change while something takes its time: a
+ * drag, a long text, a picture that is made, an answer that is read slowly.
+ * Why that has to stop, or NULL to go on. (Something that was changed and
+ * changed back has changed.) */
+static const char *ipc_withheld(struct ipc_client *client) {
 	struct qoo_server *server = client->server;
-	struct qoo_grant *grant = client->grant ?
-		qoo_grant_by_id(server, client->grant) : NULL;
-	return !cursor || (client->grant && !grant) ? "ended" :
-		grant && grant->paused ? "paused" : server->locked ? "locked" :
+	if (client->shot_audience) { // (for somebody else, and theirs has changed)
+		return server->locks == client->asked_locks && qoo_audience_current(server,
+			client->shot_audience, client->asked_revision) ? NULL : "stale_ref";
+	}
+	if (!client->asked) {
+		return NULL;
+	}
+	struct qoo_grant *grant = qoo_grant_by_id(server, client->grant);
+	return !grant ? "ended" : grant->paused ? "paused" : server->locked ? "locked" :
+		grant->revision != client->asked_revision ||
+		server->locks != client->asked_locks ? "stale_ref" : NULL;
+}
+
+/* The same for what a cursor is in the middle of doing. */
+static const char *ipc_stopped(struct ipc_client *client, struct qoo_cursor *cursor) {
+	const char *code = ipc_withheld(client);
+	return code ? code : !cursor ? "ended" : client->server->locked ? "locked" :
 		!qoo_cursor_live(cursor) ? "away" : NULL; // (its desktop was put away)
 }
 
@@ -1580,35 +1620,26 @@ static int ipc_type_step(void *data) {
 	return 0;
 }
 
-/* A picture takes a while to make, and a large one a while to send. Why a
- * share does not get it any more, or NULL if it does. */
-static const char *ipc_shot_withheld(struct ipc_client *client) {
-	if (client->shot_audience) {
-		return client->shot_path || qoo_audience_current(client->server,
-			client->shot_audience, client->shot_revision) ? NULL : "stale_ref";
-	}
-	struct qoo_grant *grant = qoo_grant_by_id(client->server, client->grant);
-	return !client->grant ? NULL : !grant ? "ended" :
-		grant->paused ? "paused" : client->server->locked ? "locked" :
-		grant->revision != client->shot_revision ? "stale_ref" : NULL;
-}
-
 /* (After what has been said of it already, or with nothing before it.) */
 static void write_withheld(FILE *out, const char *code) {
 	fprintf(out, "\"ok\":false,\"error\":\"what may be seen there changed while "
 		"the picture was on its way\",\"code\":\"%s\",\"dispatched\":false}\n", code);
 }
 
-/* The rest of a picture that has only been sent in part: not any more, if
- * the share has changed. The answer ends there, and says so. */
-static void ipc_shot_cut(struct ipc_client *client) {
-	const char *code = client->unsent_at < client->unsent_to ?
-		ipc_shot_withheld(client) : NULL;
+/* The rest of an answer that has only been sent in part: not any more, if
+ * the share has changed. A picture ends there, and the answer says so. (If
+ * all of it has gone, so may the few words after it.) Any other answer has
+ * no such end: false, and that is the end of the connection. */
+static bool ipc_cut(struct ipc_client *client) {
+	const char *code = ipc_withheld(client);
+	if (!code || (client->unsent_to > 0 && client->unsent_at >= client->unsent_to)) {
+		return true;
+	}
 	char *end = NULL;
 	size_t size = 0;
-	FILE *out = code ? open_memstream(&end, &size) : NULL;
+	FILE *out = client->unsent_to > 0 ? open_memstream(&end, &size) : NULL;
 	if (!out) {
-		return;
+		return false;
 	}
 	if (client->unsent_at < client->unsent_from) {
 		fwrite(client->unsent + client->unsent_at, 1,
@@ -1621,16 +1652,21 @@ static void ipc_shot_cut(struct ipc_client *client) {
 	client->unsent = end;
 	client->unsent_len = size;
 	client->unsent_at = client->unsent_from = client->unsent_to = 0;
+	client->asked = false; // (what is left is not from the desktop)
+	client->shot_audience = 0;
+	return true;
 }
 
 /* The picture is ready. */
 static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size) {
 	struct ipc_client *client = data;
-	const char *code = ipc_shot_withheld(client);
+	const char *code = ipc_withheld(client);
 	char *reply = NULL;
 	size_t length = 0, from = 0;
 	FILE *out = open_memstream(&reply, &length);
 	if (code) {
+		client->asked = false;
+		client->shot_audience = 0;
 		fputc('{', out);
 		write_withheld(out, code);
 	} else if (!ok || !client->shot_reply) {
@@ -1669,14 +1705,22 @@ static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size) 
 static int ipc_client_event(int fd, uint32_t mask, void *data) {
 	struct ipc_client *client = data;
 	if (client->unsent && (mask & WL_EVENT_WRITABLE)) {
-		ipc_shot_cut(client);
-		client->unsent_at += ipc_write(client, client->unsent + client->unsent_at,
+		if (!ipc_cut(client)) {
+			ipc_client_close(client);
+			return 0;
+		}
+		size_t sent = ipc_write(client, client->unsent + client->unsent_at,
 			client->unsent_len - client->unsent_at);
+		client->unsent_at += sent;
+		if (sent > 0) {
+			wl_event_source_timer_update(client->unsent_timer, UNSENT_MS);
+		}
 		if (client->unsent_at >= client->unsent_len) {
 			free(client->unsent);
 			client->unsent = NULL;
 			client->unsent_len = client->unsent_at = 0;
 			client->unsent_from = client->unsent_to = 0;
+			wl_event_source_timer_update(client->unsent_timer, 0);
 			if (!ipc_client_run(client)) {
 				return 0;
 			}
