@@ -3175,7 +3175,7 @@ def test_pointer_images(s):
     assert shape() == "ew-resize"
     s.cmd("button", 1, "left", "up")
     wait_for(lambda: s.windows()[win["id"]]["width"] > win["width"] + 40, "the window to grow")
-    assert shape() == "default"
+    wait_for(lambda: shape() == "default", "the pointer's own shape again")  # (it grows in steps)
     s.cmd("move", 1, win["x"] + 200, win["y"] + 12)
     s.cmd("button", 1, "left", "down")
     s.cmd("move", 1, win["x"] + 230, win["y"] + 40)
@@ -4024,8 +4024,10 @@ def test_a_picture_stops_with_its_share(s):
             change(what, share)
             line += take(conn)
             reply = json.loads(line)
-            code = what if what in ("ended", "paused", "locked") else "stale_ref"
-            assert reply["ok"] is False and reply["code"] == code, (what, read, line[-300:])
+            codes = [what if what in ("ended", "paused", "locked") else "stale_ref"]
+            # (It may have been stopped there and then, before that was over.)
+            codes += {"resumed": ["paused"], "unlocked": ["locked"]}.get(what, [])
+            assert reply["ok"] is False and reply["code"] in codes, (what, read, line[-300:])
             assert reply["dispatched"] is False and reply["error"], line[-300:]
             assert len(line) < read + whole / 2, (what, read, len(line))
             # The connection goes on, and answers what is asked next.
@@ -4956,6 +4958,7 @@ said=$(for word; do printf '%s\\n' "$word"; done; echo ----)
 printf '%s\\n' "$said" >> {tools}/log
 case "$1" in
 inspect) [ -e {tools}/up ] && echo true ;;
+ps) case "$*" in *name=*) [ ! -e {tools}/up ] || echo it ;; esac ;;
 run)
 	sleep "$(cat {tools}/slow 2>/dev/null || echo 0)"
 	for word; do case "$word" in *,dst=/qoo/wayland) echo "$word" > {tools}/door ;; esac; done
@@ -4966,11 +4969,19 @@ exec)
 	[ "$1" = test ] && {{ [ -e {tools}/ready ]; exit; }}
 	[ -e {tools}/ready ] || {{ echo too early; exit 1; }}
 	WAYLAND_DISPLAY=$(sed 's/.*"src=\\([^"]*\\)".*/\\1/' {tools}/door) exec "$@" ;;
-rm) rm -f {tools}/up {tools}/ready ;;
+rm)
+	[ ! -e {tools}/stuck ] || {{ rm {tools}/stuck; exit 1; }}
+	rm -f {tools}/up {tools}/ready ;;
 esac
 """)
+    with open(os.path.join(tools, "flock"), "w") as f:
+        f.write(f"""#!/bin/sh
+[ ! -e {tools}/no-lock ] || {{ rm {tools}/no-lock; exit 1; }}
+exec {shutil.which("flock")} "$@"
+""")
     shutil.copy(os.path.join(ROOT, "scripts", "qoo-apart"), tools)
-    os.chmod(os.path.join(tools, "docker"), 0o755)
+    for name in ("docker", "flock"):
+        os.chmod(os.path.join(tools, name), 0o755)
     log = os.path.join(tools, "log")
 
     def calls(*kinds):
@@ -5098,17 +5109,22 @@ def test_an_agents_container_is_ended_once(s):
     s.cmd("close", titles()["two"])
     wait_for(lambda: calls("rm"), "it to be ended")
 
-    # The loan ends while the container is still being made.
+    # The loan ends while the container is still being made. (And the first
+    # try at a turn fails, and then the first at removing it: neither is left
+    # at that, and it is not removed out of turn, before it is there.)
     with open(slow, "w") as f:
         f.write("1.5")
     share, agent = lend(s, "claude")
     assert agent.cmd("spawn", share["cursor"], text="foot")["ok"]
     wait_for(lambda: len(calls("run")) == 2, "it to be under way")
+    for fault in ("no-lock", "stuck"):
+        open(os.path.join(APART_TOOLS, fault), "w").close()
     s.cmd("unshare", share["id"])
     second = calls("run")[1]
-    wait_for(lambda: len(calls("rm")) == 2, "that one to be ended")
+    ended = ["rm", "-f", second[second.index("--name") + 1]]
+    wait_for(lambda: len(calls("rm")) == 3, "that one to be ended")
     time.sleep(0.5)
-    assert calls("rm") == [["rm", "-f", name], ["rm", "-f", second[second.index("--name") + 1]]]
+    assert calls("rm") == [["rm", "-f", name], ended, ended]
     assert not os.path.exists(os.path.join(APART_TOOLS, "up")) and len(calls("exec")) == 2
     assert not [f for f in os.listdir(s.runtime) if "agent" in f], os.listdir(s.runtime)
     s.alive()

@@ -12,7 +12,9 @@
 #
 # When the loan ends the door goes, and nothing more is started; the container
 # stays while a window of it is open, and only "end" removes it. Making and
-# ending take turns, so that one that is still being made is ended too.
+# ending take turns, so that one that is still being made is ended too: "end"
+# waits for as long as it takes, which is not for ever, as nothing that is
+# asked of Docker is.
 set -e
 IMAGE=${QOO_APP_IMAGE:-qoo-dev}
 NAME=$2
@@ -21,12 +23,18 @@ case "$NAME" in qoo-agent-*) ;; *) echo "usage: see $0" >&2; exit 1 ;; esac
 LOCK=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$NAME.lock
 
 fail() {
-	echo "qoo-apart: $1" >&2
-	qooctl notify 0 "An agent's program did not start" "$1" >/dev/null 2>&1 || true
+	echo "qoo-apart: $2" >&2
+	timeout 10 qooctl notify 0 "$1" "$2" >/dev/null 2>&1 || true
 	exit 1
 }
+unstarted() {
+	fail "An agent's program did not start" "$1"
+}
 running() {
-	[ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]
+	[ "$(timeout 10 docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]
+}
+gone() {
+	left=$(timeout 10 docker ps -aq --filter "name=^$NAME\$" 2>/dev/null) && [ -z "$left" ]
 }
 # A path as a part of --mount, which are set apart by commas.
 part() {
@@ -35,16 +43,16 @@ part() {
 
 make() {
 	# What a qoo that was here before did not get to end.
-	docker ps -a --filter "label=qoo.session=$QOO_SOCKET" --format '{{.Names}}' 2>/dev/null |
+	timeout 10 docker ps -a --filter "label=qoo.session=$QOO_SOCKET" --format '{{.Names}}' 2>/dev/null |
 	while read -r old; do
 		case "$old" in "${NAME%-*}"-*) continue ;; esac
-		docker rm -f "$old" >/dev/null 2>&1 || true
+		timeout 20 docker rm -f "$old" >/dev/null 2>&1 || true
 		rm -f "${LOCK%/*}/$old.lock"
 	done
 	mkdir -p "$FOLDER"
 	chmod 700 "$FOLDER"
 	# (--mount, and not -v, which makes a folder of a door that has just gone.)
-	docker run -d --rm --init --pull never --name "$NAME" \
+	timeout 40 docker run -d --rm --init --pull never --name "$NAME" \
 		--label "qoo.session=$QOO_SOCKET" -u "$(id -u):$(id -g)" \
 		--network none --hostname agent --dns 127.0.0.1 --dns-search . \
 		--cap-drop ALL --security-opt no-new-privileges \
@@ -63,8 +71,13 @@ make() {
 case "$1" in
 end)
 	(
-		flock -w 60 9 || true
-		docker rm -f "$NAME" >/dev/null 2>&1 || true
+		n=0
+		until flock 9 && { timeout 20 docker rm -f "$NAME" >/dev/null 2>&1; gone; }; do
+			n=$((n + 1))
+			[ $n -lt 10 ] || fail "An agent's programs may still be running" \
+				"Their container could not be ended: docker rm -f $NAME"
+			sleep $n
+		done
 		rm -f "$LOCK"
 	) 9>"$LOCK"
 	exit 0 ;;
@@ -79,15 +92,14 @@ late() {
 	exit 3
 }
 (
-	flock -w 60 9 || fail "Its container takes too long to start."
+	flock -w 90 9 || unstarted "Its container takes too long to start."
 	[ -S "$DOOR" ] || late
 	SAID=
 	running || SAID=$(make) || true
-	n=0
-	until running && docker exec "$NAME" test -S /tmp/run/bus 2>/dev/null; do
+	limit=$(($(date +%s) + 15))
+	until running && timeout 10 docker exec "$NAME" test -S /tmp/run/bus 2>/dev/null; do
 		[ -S "$DOOR" ] || late
-		n=$((n + 1))
-		[ $n -lt 50 ] || fail "Its container could not be started. ${SAID:-}"
+		[ "$(date +%s)" -lt $limit ] || unstarted "Its container could not be started. ${SAID:-}"
 		sleep 0.1
 	done
 ) 9>"$LOCK" || {
