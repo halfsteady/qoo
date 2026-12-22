@@ -12,6 +12,7 @@ struct ListedWindow {
     let number: UInt32
     let owner: WindowOwner
     var info: WindowInfo
+    var visible = true
     var role: UInt8 = 0
     var parent: UInt32 = 0
 }
@@ -23,7 +24,7 @@ struct ListedWindow {
 
 @MainActor protocol WindowSource: AnyObject {
     var authorized: Bool { get }
-    func list(_ apps: [UInt32: SharedApp]) async throws -> (windows: [ListedWindow], omitted: Bool)
+    func list(_ apps: [UInt32: SharedApp]) async throws -> (windows: [ListedWindow], omitted: Set<UInt32>)
     func attach(_ window: ListedWindow, session: WindowSession,
                 failed: @escaping () -> Void) throws -> any WindowStream
 }
@@ -52,17 +53,23 @@ struct ListedWindow {
     private var revision = 0
     private var listing: Task<Void, Never>?
     private var stopped = false
-    private var omitted = false
-    private var failed = false
+    private var warned = Set<SharedApp>()
+    private var retrying = Set<UInt32>()
+    private let now: () -> TimeInterval
+    private var started: TimeInterval = 0
+    private var failingSince: TimeInterval?
+    private var expired = false
+    private let grace: TimeInterval = 5
     private var permission: Bool?
     var canCapture: Bool { permission == true }
     private var scale: CGFloat = 1
 
     init(peer: Connection, source: any WindowSource, available: @escaping () -> Bool,
-         discard: @escaping (UInt32, Bool) -> Bool) {
+         now: @escaping () -> TimeInterval, discard: @escaping (UInt32, Bool) -> Bool) {
         self.peer = peer
         self.source = source
         self.available = available
+        self.now = now
         self.discard = discard
     }
 
@@ -71,24 +78,38 @@ struct ListedWindow {
         try permissionChanged()
     }
 
+    private func invalidateScan() {
+        revision += 1
+        listing?.cancel()
+        listing = nil
+    }
+
     private func permissionChanged() throws {
         let authorized = source.authorized
         guard permission != authorized else { return }
         permission = authorized
-        revision += 1
-        listing?.cancel()
+        invalidateScan()
+        failingSince = nil
+        expired = false
         if !authorized { try removeAll() }
         try peer.send(.status(authorized, .viewOnly, 0, false))
     }
 
     func set(_ id: UInt32, _ app: SharedApp, shown: Bool) throws {
-        revision += 1
-        listing?.cancel()
+        invalidateScan()
         if shown {
             apps[id] = app
         } else {
             apps.removeValue(forKey: id)
             try removeAll(app: id)
+        }
+    }
+
+    // Retry only windows already retired at the time of this request.
+    // Active streams keep their credit, layout and wire identity.
+    func retry(_ app: UInt32) {
+        for entry in entries.values where entry.owner.app == app && entry.session.ended {
+            retrying.insert(entry.id)
         }
     }
 
@@ -100,8 +121,7 @@ struct ListedWindow {
 
     func stop() {
         stopped = true
-        revision += 1
-        listing?.cancel()
+        invalidateScan()
         for entry in entries.values {
             entry.session.retire()
             entry.stream.stop()
@@ -116,6 +136,7 @@ struct ListedWindow {
 
     private func remove(_ number: UInt32, revoked: Bool = false) throws {
         guard let entry = entries.removeValue(forKey: number) else { return }
+        retrying.remove(entry.id)
         let active = !entry.session.ended
         entry.session.retire()
         entry.stream.stop()
@@ -138,30 +159,49 @@ struct ListedWindow {
         }
     }
 
+    private func scanFailed(since start: TimeInterval) throws {
+        if failingSince == nil {
+            failingSince = start
+            try peer.send(.notice(2, "Cannot update Mac windows. Retrying."))
+        }
+        if let since = failingSince, !expired, now() - since >= grace {
+            expired = true
+            try removeAll()
+        }
+    }
+
     func tick() throws {
         guard !stopped, !peer.ended else { return }
         try permissionChanged()
         guard permission == true, !apps.isEmpty else { return }
         for entry in entries.values { entry.stream.checkTimeout() }
-        guard listing == nil else { return }
+        // Cancellation alone cannot make an unresponsive framework return.
+        // Retire the token so a late callback cannot replace a newer scan.
+        if listing != nil && now() - started >= grace {
+            invalidateScan()
+            try scanFailed(since: started)
+        } else if let since = failingSince, !expired, now() - since >= grace {
+            try scanFailed(since: since)
+        }
+        guard listing == nil, !stopped, !peer.ended else { return }
         let token = revision
+        started = now()
         listing = Task { [weak self, source, apps] in
-            let result: (windows: [ListedWindow], omitted: Bool)?
+            let result: (windows: [ListedWindow], omitted: Set<UInt32>)?
             do { result = try await source.list(apps) }
             catch { result = nil }
-            guard let self else { return }
-            defer { self.listing = nil }
-            guard !self.stopped, !self.peer.ended, token == self.revision, self.available() else { return }
+            guard let self, token == self.revision else { return }
+            self.listing = nil
+            guard !self.stopped, !self.peer.ended, self.available() else { return }
             do {
                 try self.permissionChanged()
                 guard self.permission == true else { return }
-                guard let result else {
-                    try self.removeAll()
-                    if !self.failed { try self.peer.send(.notice(2, "Cannot enumerate Mac windows")) }
-                    self.failed = true
+                guard let result, self.now() - self.started < self.grace else {
+                    try self.scanFailed(since: self.started)
                     return
                 }
-                self.failed = false
+                self.failingSince = nil
+                self.expired = false
                 try self.apply(result.windows, omitted: result.omitted)
             } catch { _ = try? self.peer.send(.bye(3, "Cannot update Mac windows")) }
         }
@@ -188,9 +228,12 @@ struct ListedWindow {
 
     // Parents precede their direct children. An unresolved or cross-process
     // parent is never guessed. Keep retired entries until the window goes.
-    private func apply(_ rows: [ListedWindow], omitted: Bool) throws {
+    private func apply(_ rows: [ListedWindow], omitted: Set<UInt32>) throws {
         var missed = omitted
-        let candidates = rows.filter { apps[$0.owner.app] != nil && $0.info.valid && $0.number != 0 }
+        let candidates = rows.filter {
+            apps[$0.owner.app] != nil && $0.info.valid && $0.number != 0 &&
+                ($0.visible || entries[$0.number]?.owner == $0.owner)
+        }
         let numbers = Set(candidates.map(\.number))
         let roots = Set(candidates.filter { $0.parent == 0 }.map(\.number))
         try removeEntries { !numbers.contains($0.key) }
@@ -199,9 +242,14 @@ struct ListedWindow {
             var parent: UInt32 = 0
             if row.parent != 0 {
                 guard roots.contains(row.parent), let base = entries[row.parent], base.owner == row.owner,
-                      !base.session.ended, base.route.parent == 0 else {
+                      base.route.parent == 0 else {
                     try remove(row.number)
-                    missed = true
+                    missed.insert(row.owner.app)
+                    continue
+                }
+                // Closing the parent in the viewer also hides its sheets.
+                guard !base.session.ended else {
+                    try remove(row.number)
                     continue
                 }
                 parent = base.id
@@ -212,7 +260,7 @@ struct ListedWindow {
             }
             guard let instance = instances[row.owner] else { throw HostError.invalidMessage }
             let route = WindowRoute(app: row.owner.app, instance: instance, parent: parent, role: row.role)
-            if let entry = entries[row.number], route == entry.route {
+            if let entry = entries[row.number], route == entry.route, !retrying.contains(entry.id) {
                 try entry.session.update(row.info)
                 continue
             }
@@ -231,7 +279,7 @@ struct ListedWindow {
                 }
             } catch {
                 used.remove(id)
-                missed = true
+                missed.insert(row.owner.app)
                 continue
             }
             session.onEnd = { [weak self, weak stream] in
@@ -241,9 +289,9 @@ struct ListedWindow {
             entries[row.number] = Entry(id: id, owner: row.owner, route: route, session: session, stream: stream)
             try session.update(row.info)
         }
-        if missed && !self.omitted {
-            try peer.send(.notice(1, "Some windows could not be identified. Use them on the Mac."))
+        for id in missed.sorted() {
+            guard let app = apps[id], warned.insert(app).inserted else { continue }
+            try peer.send(.notice(1, "Some windows of \(app.name) could not be identified. Use them on the Mac."))
         }
-        self.omitted = missed
     }
 }
