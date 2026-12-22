@@ -1,0 +1,144 @@
+# Mac host and feasibility probes
+
+The alpha host's Swift protocol reader and writer, H.264 encoder and
+Annex B converter live in `src/`.
+The local experiments in `probe/` use AppKit, SwiftUI, ScreenCaptureKit and
+VideoToolbox. No network server runs here. Build on macOS 15 or later
+with Swift 6 and a matching SDK.
+
+    cd mac/host
+    make check
+    build/qoo-probe preflight
+    build/qoo-probe encode
+    build/qoo-probe slices
+
+The default command is `preflight`. It checks the current process's graphics
+session, active display count, Screen Recording and Accessibility. It never
+requests permission. Run it from the same launcher you will use for the test.
+A sandbox or a background launcher can report different results from Terminal.
+
+`make check` tests marker decoding, blank frames, simulated input reports, latency summaries and
+H.264 packet conversion without a desktop. It also checks the five shared
+protocol examples, fragmented and interleaved reads, and invalid fields.
+
+`make check-examples` reads the viewer's `../tests/wire.txt`. It checks
+host packets byte for byte, decodes viewer packets and rejects malformed
+viewer packets. The viewer's C tests cover malformed host packets. If the
+viewer is in a separate checkout, use
+`make check-examples EXAMPLES=/path/to/mac/tests/wire.txt`.
+
+`make check-pipe` uses Python 3, VideoToolbox, ffmpeg and ffprobe. It compares
+each picture's declared pixel dimensions and key flag with the decoded
+frame. It runs
+`build/qoo-probe fixture-stdio` with binary QMAC on stdin and stdout. This
+view-only source advertises a single synthetic app after the viewer HELLO.
+Send SHOW for app 1 or all apps to receive a fixed 320×192 test pattern.
+The bar moves once, then stays still. REDRAW and LIVE resume return a fresh
+keyframe. Input receives RESULT 3 (unsupported). The fixture has no access
+to actual windows through the protocol. It is a short integration test,
+without production timeouts or a connection to the live capture probe.
+
+`make check-video` also needs VideoToolbox, Python 3, ffmpeg and ffprobe.
+It encodes a moving bar, forces a keyframe with the same content, then
+resizes. It checks decoded pixels, dimensions, keyframe flags and color
+metadata, restarting the decoder at each recovery point. To reproduce
+the viewer test, run `build/qoo-probe fixture-video`. Each line gives a
+name, pixel width, pixel height, key flag and one base64 Annex B access
+unit. Feed the decoded bytes as one packet per picture.
+
+`encode` times 60 generated 1920×1200 NV12 frames at 15 Mbps.
+Each submission waits for the H.264 callback before reusing the buffer. This
+includes the first frame and scheduling overhead. It excludes drawing,
+screen capture, transport, decoding and presentation.
+
+`slices` compares standard and low-latency rate control on a 3200×2000 moving
+bar and changing grid. It counts H.264 slice NAL units per frame, first at
+the default and then with an 8192-byte limit if supported. Zero indicates
+no usable slice for that submission. Neither benchmark uses real windows.
+
+## Supervised desktop tests
+
+Use a disposable desktop. After source review, run `make app` in a clean
+checkout of the reviewed commit. The build runs `codesign --verify --strict`
+to check bundle integrity. This cannot establish which source produced a
+prebuilt bundle. Open the newly built `build/Qoo Probe.app` from Finder.
+The app displays the test results.
+It checks permissions without prompting and waits for a button click.
+It saves no pictures and never reads the clipboard.
+
+In System Settings → Privacy & Security, add **Qoo Probe** under
+[Screen & System Audio Recording](https://support.apple.com/guide/mac-help/control-access-screen-system-audio-recording-mchld6aa7d23/mac)
+for **Capture** and [Accessibility](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac)
+for **AppKit input** and **SwiftUI input**. Leave Terminal unchanged.
+Press **Recheck** or quit and reopen the app if needed. Revoke temporary
+access after the tests.
+
+The default signature is ad hoc. Keep the same app in place while testing.
+The CLI and tests build separately, so `make check` leaves the bundle alone.
+Rebuilding the app may require a new grant. For a consistent signing identity
+across rebuilds, use `make app SIGN_IDENTITY="Apple Development: …"` with
+the same valid local identity each time. See Apple's
+[code signing guidance](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/).
+
+### Background input
+
+Choose **AppKit input** or **SwiftUI input** when the desktop is idle.
+Run one at a time. A and B are separate instances of this executable. The
+second variant uses a SwiftUI text field in an AppKit window. Both use the
+same AppKit button. B exits after 90 seconds. Close A to end the test.
+
+1. Click B's empty field once to set its insertion point.
+2. In A, click **Key B** and leave the keyboard and mouse alone for three
+   seconds. The probe focuses A's field and waits two seconds before posting
+   one tagged q down/up pair to B's PID. Check that only B gained q. Start
+   with an empty B for the exact marker check.
+3. When A says **Ready**, repeat with **Click B**, then **AX press**.
+   Leave both windows alone during each trial. Close A when finished.
+
+For **Key B** and **Click B**, confirmation requires the matching event
+tag in B and the expected field change or button action. **AX press**
+requires both a successful call and a button action. All three check that
+A kept focus. A local key or click during the trial, an untagged event in B
+or lost focus can make a trial inconclusive. No global input monitor runs.
+An unconfirmed result means evidence was missing within the observation
+interval. These tests do not measure simultaneous human typing.
+
+The probe has no arbitrary PID option and no global event fallback. This
+does not establish behavior for Safari, Chrome, Electron, Terminal or a
+second window in the same process. Those need separate disposable fixtures.
+
+### Capture and latency
+
+Choose **Capture**. No display is created. The probe streams only its own
+window at two pixels per point. Check the reported backing scale before
+calling a result native Retina. It runs four seconds each visible, covered
+by an opaque window, miniaturized and restored. During the final 12 seconds,
+switch to another Space for several seconds and return. Check the actual
+`mini`, `active-space` and `visible` flags before accepting the phase label.
+
+The window draws a counter with complementary light and dark bars. Two
+outer guards locate the strip on the center row despite horizontal padding.
+The first visible phase must produce a fresh encode to continue. Only a
+complete frame containing a new counter drawn in the same phase contributes
+a latency sample. Times run from the start of AppKit drawing to delivery of
+a nonempty encoded sample. The capture callback reads a strip of luma and
+a 64×9 grid of brightness samples, so
+the result includes that diagnostic overhead. At most two frames are being
+encoded at once. The sampled brightness range and number of distinct grids
+help diagnose blank or changing frames. Neither proves a fresh draw.
+
+Compare timer ticks, AppKit draws, complete frames and fresh encodes. Fewer
+draws than ticks can mean the app suspended drawing. Complete frames without
+fresh counters may be repeats. A phase without draws cannot establish whether
+ScreenCaptureKit would have delivered new content. Compare with the restored
+baseline. An animated AppKit test does not establish Chrome occlusion policy.
+
+### Menus, popovers, sheets and dialogs
+
+Choose **Popups**. Open each control in turn and leave it open for at least a second. Compare
+the source window number with added and removed WindowServer entries,
+layers and AppKit parent numbers. Zero means no known relationship.
+The inspector filters to this process and samples every 100 ms, including
+during menu tracking. AppKit gives ground truth for our own fixtures only.
+System-hosted helpers can be absent, and this does not establish that
+ScreenCaptureKit can stream each item independently.
