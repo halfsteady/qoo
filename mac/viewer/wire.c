@@ -119,7 +119,7 @@ bool wire_get_status(struct wire_in in, struct wire_status *out) {
 	out->input = wire_u8(&in);
 	out->session = wire_u8(&in);
 	out->front = wire_u8(&in);
-	return !in.bad && out->session <= 2;
+	return !in.bad && out->input <= WIRE_INPUT_NEVER && out->session <= 2;
 }
 
 bool wire_get_app(struct wire_in in, struct wire_app *out) {

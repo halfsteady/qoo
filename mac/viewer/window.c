@@ -552,7 +552,7 @@ static void window_open(struct window *window) {
 		window->toplevel = xdg_surface_get_toplevel(window->xdg);
 		xdg_toplevel_add_listener(window->toplevel, &toplevel_listener, window);
 		char id[256];
-		snprintf(id, sizeof(id), "%s", instance->app->bundle ? instance->app->bundle : "mac");
+		snprintf(id, sizeof(id), "%s", instance->app->bundle);
 		xdg_toplevel_set_app_id(window->toplevel, id);
 		if (window->parent && window->parent->toplevel) {
 			xdg_toplevel_set_parent(window->toplevel, window->parent->toplevel);

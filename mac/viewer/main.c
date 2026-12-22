@@ -21,9 +21,14 @@ static void forget_all(struct viewer *viewer) {
 	}
 }
 
-static void keep(char **to, struct wire_str from) {
+static bool keep(char **to, struct wire_str from) {
+	char *text = strndup(from.text, wire_str_fit(from, 255));
+	if (!text) {
+		return false;
+	}
 	free(*to);
-	*to = strndup(from.text, wire_str_fit(from, 255));
+	*to = text;
+	return true;
 }
 
 void put_words(FILE *to, const char *text, size_t length) {
@@ -117,11 +122,10 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 	}
 	case WIRE_APP: {
 		struct wire_app about;
-		if (!id || !wire_get_app(body, &about) || !(app = app_know(viewer, id))) {
+		if (!id || !wire_get_app(body, &about) || !(app = app_know(viewer, id)) ||
+				!keep(&app->bundle, about.bundle) || !keep(&app->name, about.name)) {
 			return false;
 		}
-		keep(&app->bundle, about.bundle);
-		keep(&app->name, about.name);
 		app->running = about.running;
 		if (viewer->listed) {
 			app_listed_late(app);
@@ -288,16 +292,34 @@ static const char USAGE[] =
 	"  -l, --list           print the Mac's apps: name, bundle id, running or -\n"
 	"  -c, --command KEY    which key is Command: alt (default), super or ctrl\n"
 	"  -s, --scale N        pixels for each point, 0.5 to 4 (default 1)\n"
-	"  -p, --program PATH   the host on the Mac, as its shell would take it, if\n"
-	"                       ssh does not find qoo-mac-host there\n"
+	"  -p, --program PATH   where the host is on the Mac, if ssh does not find\n"
+	"                       qoo-mac-host there: from / or from your home folder\n"
 	"      --socket PATH    a socket on this machine instead of ssh\n"
 	"  -h, --help\n"
 	"      --version\n";
 
+/* As one word for the shell on the Mac: ssh hands it all it is given as a line. */
+static char *shell_word(const char *text) {
+	char *word = malloc(4 * strlen(text) + 3), *end = word;
+	if (!word) {
+		return NULL;
+	}
+	*end++ = '\'';
+	for (; *text; text++) {
+		if (*text == '\'') {
+			end = stpcpy(end, "'\\''");
+		} else {
+			*end++ = *text;
+		}
+	}
+	strcpy(end, "'");
+	return word;
+}
+
 int main(int argc, char *argv[]) {
 	struct viewer viewer = { .command = COMMAND_ALT, .scale = 1 };
 	const char *socket = NULL;
-	char *program = "qoo-mac-host";
+	const char *program = "qoo-mac-host";
 	enum { SOCKET = 256, VERSION };
 	static const struct option options[] = {
 		{ "list", no_argument, NULL, 'l' },
@@ -379,10 +401,12 @@ int main(int argc, char *argv[]) {
 		viewer.patience = PINGS_MISSED;
 		viewer.link = link_to_socket(viewer.loop, socket, &handler, &viewer);
 	} else {
+		char *word = shell_word(program);
 		char *ssh[] = { "ssh", "-T", "-o", "ServerAliveInterval=5", "--",
-			mac, program, "--stdio", NULL };
+			mac, word, "--stdio", NULL };
 		viewer.patience = LOGIN_SECONDS;
-		viewer.link = link_to_program(viewer.loop, ssh, &handler, &viewer);
+		viewer.link = word ? link_to_program(viewer.loop, ssh, &handler, &viewer) : NULL;
+		free(word);
 	}
 	if (!viewer.link) {
 		fprintf(stderr, "qoo-mac: cannot reach %s: %s\n",

@@ -874,17 +874,25 @@ def test_mac_options(s):
     assert told("--help")[0] == 0 and re.match(r"qoo-mac \d", told("--version")[1])
     assert told("--scale", "9", "mac")[0] == 2 and told("--command", "tab", "mac")[0] == 2
     assert told("-oProxyCommand=true")[0] == 2 and told("--", "-oProxyCommand=true")[0] == 2
-    # What it asks ssh for.
-    os.mkdir(os.path.join(s.runtime, "bin"))
-    ssh = os.path.join(s.runtime, "bin", "ssh")
-    with open(ssh, "w") as f:
-        f.write('#!/bin/sh\nfor word; do echo "[$word]"; done >&2\n')
-    os.chmod(ssh, 0o755)
-    s.env["PATH"] = os.path.dirname(ssh) + ":" + s.env.get("PATH", os.environ["PATH"])
-    for options, program in ((), "qoo-mac-host"), (("-p", "~/qoo/host"), "~/qoo/host"):
+    # What runs on the Mac. Like the real one, this ssh makes one line of the
+    # words after the name, for a shell in the home folder there.
+    home = os.path.join(s.runtime, "home")
+    odd = "Bob's $(touch oops) `touch oops`; \\"
+    for name, text in (("bin/ssh", 'while [ "$1" != -- ]; do shift; done; shift\n'
+                        f'echo "to [$1]" >&2; shift; cd "{home}" && exec sh -c "$*"\n'),
+                       ("bin/qoo-mac-host", 'echo "found by name [$*]" >&2\n'),
+                       (f"home/{odd}/host", 'echo "found by path [$*]" >&2\n')):
+        path = os.path.join(s.runtime, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + text)
+        os.chmod(path, 0o755)
+    s.env["PATH"] = os.path.join(s.runtime, "bin") + ":" + s.env.get("PATH", os.environ["PATH"])
+    for options, how in ((), "name"), (("-p", f"{odd}/host"), "path"), \
+            (("--program", f"{home}/{odd}/host"), "path"):
         code, text = told(*options, "me@mac", "Notes")
-        assert code == 1 and f"[--]\n[me@mac]\n[{program}]\n[--stdio]\n" in text, text
-        assert "Notes]" not in text, text
+        assert code == 1 and f"to [me@mac]\nfound by {how} [--stdio]\n" in text, text
+    assert os.listdir(home) == [odd], os.listdir(home)
     code, text = told("--socket", "/nowhere")
     assert code == 1 and "cannot reach /nowhere" in text, text
 
