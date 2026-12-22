@@ -1164,6 +1164,33 @@ def test_mac_locked(s):
         mac.draw(a)
         mac.draw(b)
     wait_for(lambda: titles(s) == ["A", "B"], "the titles")
+    # Locked with a letter held: it is let go of, and does not go on by itself.
+    s.click_window(1, a.here)
+    wait_for(lambda: s.cursors()[1]["focus"] == a.here, "the focus")
+    s.cmd("key", 1, "x", "down")
+    wait_for(lambda: mac.said("key", 11, repeat=1), "it to repeat")
+    mac.heard.clear()
+    mac.status(1)
+    wait_for(lambda: mac.said("focus", 11, on=0), "the keys to be let go of")
+    mac.heard.clear()
+    s.cmd("key", 1, "y", "down")
+    s.cmd("focus", 1, b.here)
+    s.cmd("focus", 1, a.here)
+    s.click_window(1, a.here)
+    time.sleep(0.8)  # (longer than it takes a key to repeat)
+    told = [m for m in mac.heard if m["name"] in ("key", "button", "motion", "scroll", "focus", "leave")]
+    assert not told, told
+    with mac.lock:
+        mac.status(0)
+        mac.draw(a)
+        mac.draw(b)
+    wait_for(lambda: mac.said("focus", 11, on=1), "the focus again")
+    for key in "xy":
+        s.cmd("key", 1, key, "up")
+    time.sleep(0.8)
+    assert not mac.said("key") and len(mac.said("focus")) == 1, mac.heard
+    s.type(1, "z")
+    wait_for(lambda: mac.said("key", 11, text="z"), "a letter")
     # It sleeps, and is gone; and is back, but still locked.
     mac.status(2)
     wait_for(lambda: "asleep" in titles(s)[0], "the titles")

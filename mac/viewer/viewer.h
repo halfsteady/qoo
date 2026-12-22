@@ -282,14 +282,17 @@ void input_forget(struct input *input, struct window *window);
 /* The Mac no longer knows what is held down here. */
 void input_lost(struct input *input);
 void input_found(struct input *input, struct window *window); // (after that)
+/* The Mac is locked or asleep: it lets go of everything, and until it is in use
+ * again it is told nothing. */
+void input_pause(struct input *input);
+void input_resume(struct input *input);
 void input_shape(struct input *input);
 /* The last press or key: what qoo wants to see before a menu may take the
  * clicks. 0: none. */
 uint32_t input_press_serial(struct input *input);
 /* The same of the press the Mac knows by this number, if it is still down. */
 uint32_t input_drag_serial(struct input *input, uint32_t sequence);
-/* qoo has taken over a drag, or there is nothing to point at any more: as far
- * as the Mac goes, the button is up. */
+/* qoo has taken over a drag: as far as the Mac goes, the button is up. */
 void input_drop_buttons(struct input *input);
 
 #endif
