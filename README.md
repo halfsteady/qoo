@@ -222,18 +222,20 @@ To let it use more, right-click:
   pick (`qooctl window-open 5 2 on` lets the agent with cursor 2 use window 5;
   `all` in place of the 2, every agent);
 - a **desktop** in the bar: the same for whatever window is on it, now or
-  later (`qooctl desktop-use HEADLESS-1 2 all on`). A window taken off that
-  desktop is not theirs any more;
+  later (`qooctl desktop-use HEADLESS-1 2 all on`), for as long as it is there;
 - the agent's **pill**: *Use every window*, as before there was such a limit
   (`qooctl share-windows 1 all`; `qooctl share new windows=all claude`; for
   every loan from now on, Settings → Agents).
 
-Untick it and the agent is out of the window there and then, in the middle of a
-word if need be. What one agent was given ends with its loan. A window it opens
-in an app of yours is open to it in the same way, and one that you open in an
-app of its is yours. A window's title, or its button in the bar, says who it is
-open to and who started it. If you lend your own cursor (`qooctl share 1 ...`)
-none of this applies: whose click it is cannot be told.
+Untick it and that right ends there and then, in the middle of a word if need
+be. The agent is out of the window once nothing else lets it in: a window can
+be open to it by itself, by its desktop and by *Use every window*, and the
+switch in the window's menu stays on, and says why, while one of the others
+does. What one agent was given ends with its loan. A window it opens in an app
+of yours is open to it in the same way, and one that you open in an app of its
+is yours. A window's title, or its button in the bar, says who it is open to
+and who started it. If you lend your own cursor (`qooctl share 1 ...`) none of
+this applies: whose click it is cannot be told.
 
 To keep it from even seeing what is yours, **keep it to a desktop**:
 right-click its pill in the panel and untick the desktops it should not
@@ -269,17 +271,21 @@ you can find its way to your other windows, and to anything else that you can.
 A terminal of yours that you open to an agent is the same: what it types there
 runs as you.
 
-For a wall, tick *Keep programs it starts in a container* in Settings → Agents,
-or say so for one loan: `qooctl share new apart=on claude`. What the agent
-starts then runs in a container of its own, made when it first needs one. In
-there are the apps of the `qoo-dev` image, a folder that is this loan's
+To shut in what it starts from then on, tick *Keep programs it starts in a
+container* in Settings → Agents, or say so for one loan: `qooctl share new
+apart=on claude`. That runs in a container of its own, made when it first needs
+one. In there are the apps of the `qoo-dev` image, a folder that is this loan's
 (`qooctl shares` says where it is; it is kept, and `qooctl share new apart=on
 folder=site claude` gives a loan one that you name and can give again), and the
 socket. Your files are not in there, nor the control socket, nor any network:
 with one it could reach whatever listens on this machine, a shared screen
-included. When the loan ends its windows stay for you to look at; when the last
-of them has closed, the container goes. It needs Docker and `./dev image`;
-where there is none, such an agent starts nothing at all.
+included. It needs Docker and `./dev image`; where there is none, such an agent
+starts nothing at all.
+
+Ending a loan takes the agent's cursor away at once, and stops nothing it has
+started. The windows it opened stay until you close them, and a program without
+a window may go on running; its files stay where they are. Only a container
+ends with all that is in it, soon after the last window from it has closed.
 
 ## The desktop
 

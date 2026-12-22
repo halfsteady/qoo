@@ -416,7 +416,7 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
 	if (ask->state == QOO_ASK_PENDING || server->locked) {
 		return false;
 	}
-	char body[600], where[200] = "";
+	char body[800], where[200] = "";
 	qoo_text_copy(ask->label, sizeof(ask->label), label && *label ? label : "an agent");
 	snprintf(ask->screen, sizeof(ask->screen), "%s",
 		screen ? screen->wlr_output->name : "");
@@ -437,13 +437,15 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
 			"Leave this alone to refuse.",
 			ask->label, where);
 	} else {
-		snprintf(body, sizeof(body), "\"%s\" wants a cursor of its own here. It will be "
-			"able to see this desktop, and click and type in %s.%s%s\n"
+		snprintf(body, sizeof(body), "\"%s\" wants a cursor of its own here.%s\n"
+			"It can see: the desktops it may be on, your windows included.\n"
+			"It can use: %s.\n"
+			"Its programs: %s.\n"
 			"Leave this alone to refuse.",
-			ask->label, all_windows ? "every window on it" :
-			"the windows it opens (you can open others to it)", where,
-			apart == QOO_APART_BOX ? "" :
-			" Programs it starts run as you, with your files.");
+			ask->label, where, all_windows ? "every window it can see" :
+			"the windows it opens, and those you open to it",
+			apart == QOO_APART_BOX ? "in a container, without your files or a network" :
+			"run as you, with your files and network");
 	}
 	uint32_t toast = qoo_notify_ask(server, view ? "Let an agent watch this desktop?" :
 		"Lend a cursor to an agent?", body, 45000);

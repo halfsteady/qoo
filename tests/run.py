@@ -5819,6 +5819,16 @@ def test_the_menus_open_windows_to_agents(s):
     s.screenshot("desktop")
     click_row(s, f"let-{cid}")
     wait_for(lambda: usable() == {mine, its}, "the desktop to be opened")
+    # Open to it twice over: taking one away leaves the other, and it says so.
+    s.cmd("window-open", mine, cid, "on")
+    s.cmd("sheet", 1, "window", mine)
+    row = sheet_row(s, f"let-{cid}")
+    assert row["on"] and row["enabled"]
+    click_row(s, f"let-{cid}")
+    row = wait_for(lambda: (lambda r: r if r["value"] else None)(sheet_row(s, f"let-{cid}")), "the reason")
+    assert row["on"] and not row["enabled"] and "desktop" in row["value"], row
+    assert usable() == {mine, its}
+    s.cmd("sheet", 1, "desktop", out, 1)
     click_row(s, f"let-{cid}")
     wait_for(lambda: usable() == {its}, "the desktop to be closed")
     s.cmd("sheet", 1, "qooer", cid)
