@@ -172,6 +172,7 @@ class FakeMac:
         self.copies = {}         # serial -> its instance, and the count then
         self.wanted = {}         # serial -> who waits for that text
         self.pastes = []         # what came of each Command+V
+        self.asks = True         # for the text, by itself, when it needs it
         self.listen()
 
     # -- the tests' side ---------------------------------------------------
@@ -227,7 +228,8 @@ class FakeMac:
             self.pastes.append("as it is")
             w.text += self.board[1]
         elif clip["what"] == TEXT:
-            self.want(w.instance, clip["serial"], w)
+            if self.asks:
+                self.want(w.instance, clip["serial"], w)
         else:
             self.pastes.append("no longer there")
 

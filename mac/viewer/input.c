@@ -269,9 +269,6 @@ static void send_key(struct input *input, struct mac_key key, bool down, bool re
 	}
 	struct wire_out *out = begin(input, WIRE_V_KEY, input->focus);
 	if (out) {
-		if (down && key.held & WIRE_COMMAND) {
-			clip_asked(input->instance->clip, key.letter);
-		}
 		put_sequence(input, out);
 		wire_put_u16(out, key.code);
 		wire_put_u32(out, key.letter);
@@ -280,6 +277,9 @@ static void send_key(struct input *input, struct mac_key key, bool down, bool re
 		wire_put_u8(out, key.held);
 		wire_put_str(out, key.text);
 		send(input);
+		if (down) {
+			clip_typed(input->instance->clip, key.letter, key.held);
+		}
 	}
 }
 
@@ -363,6 +363,7 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard,
 }
 
 static void let_go_keys(struct input *input) {
+	clip_forbid(input->instance->clip);
 	repeat_stop(input);
 	input->ndown = 0;
 	send_focus(input, input->focus, false); // (which lets go of all keys)

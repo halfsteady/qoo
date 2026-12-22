@@ -315,8 +315,11 @@ void clip_destroy(struct clip *clip);
 /* Tell the Mac what would be pasted there now, if it is to know that and does
  * not yet. */
 void clip_tell(struct clip *clip);
-/* Command and this letter have been typed. */
-void clip_asked(struct clip *clip, uint32_t letter);
+/* This has been typed, and the Mac knows: it may be cmd-V or cmd-C. */
+void clip_typed(struct clip *clip, uint32_t letter, uint8_t held);
+/* The keys go elsewhere, or the Mac is locked: what was typed before that is no
+ * reason any more to give the Mac anything, or to take a copy from it. */
+void clip_forbid(struct clip *clip);
 /* The Mac asks for the text; and it says that this app has copied something. */
 void clip_wanted(struct viewer *viewer, uint32_t instance, uint32_t serial);
 void clip_copied(struct instance *instance, uint32_t serial);

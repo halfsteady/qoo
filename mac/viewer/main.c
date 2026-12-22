@@ -131,9 +131,9 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 			say_status(viewer, &status);
 		}
 		viewer->blind = !status.capture;
+		clips_allowed(viewer, status.clipboard);
 		apps_trouble(viewer, status.session == 0 ? NULL :
 			status.session == 1 ? "the Mac is locked" : "the Mac is asleep");
-		clips_allowed(viewer, status.clipboard);
 		return true;
 	}
 	case WIRE_APP: {
@@ -227,7 +227,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 	case WIRE_CLIP: {
 		uint32_t serial = wire_u32(&body);
 		uint8_t what = wire_u8(&body);
-		if (!id || body.bad || what < WIRE_CLIP_TEXT || what >= WIRE_CLIP_COUNT) {
+		if (!id || body.bad || !serial || what < WIRE_CLIP_TEXT || what >= WIRE_CLIP_COUNT) {
 			return false;
 		}
 		/* (Its text cannot be pasted in qoo yet, only in Mac apps.) */
@@ -238,10 +238,11 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 	}
 	case WIRE_CLIP_GET: {
 		uint32_t serial = wire_u32(&body);
-		if (id && !body.bad) {
-			clip_wanted(viewer, id, serial);
+		if (!id || body.bad || !serial) {
+			return false;
 		}
-		return id && !body.bad;
+		clip_wanted(viewer, id, serial);
+		return true;
 	}
 	case WIRE_CLIP_DATA:
 		return true; // (we have asked for none)
