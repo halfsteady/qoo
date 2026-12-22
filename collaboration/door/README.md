@@ -12,7 +12,7 @@ Each device uses [two private Unix sockets](route.js) in a temporary directory. 
 
 The tests exercise actual connections, including closure at the client, revocation before startup finishes and unexpected worker loss. They cover unknown sessions, attempted route selection, two devices, single-device logout, losing a named grant or group membership, source withdrawal, reconnect, delayed frames, delayed shutdown notifications and losing the compositor. The fixture compares visible object IDs and boxes when a setting changes. That shortcut works for the few static read-only objects here. A real compositor must also invalidate streams for replacements, sensitive fields, policy changes and source changes that leave IDs unchanged.
 
-**Limits.** This is an in-process model behind a test-only HTTP endpoint. There is no public listener, sign-in screen, device persistence, expiry timer, TLS, Wayland protocol, WebSocket implementation, VNC encoder or production isolation. Do not deploy the fixture. It cannot measure time to blank a real client or prove a browser discarded earlier pixels.
+**JavaScript fixture limits.** This is an in-process model behind a test-only HTTP endpoint. There is no public listener, sign-in screen, device persistence, expiry timer, TLS, Wayland protocol, WebSocket implementation, VNC encoder or production isolation. Do not deploy the fixture. It cannot measure time to blank a real client or prove a browser discarded earlier pixels.
 
 ## Which gateway to reuse
 
@@ -25,9 +25,32 @@ For the first remote pilot, use an established TLS reverse proxy with WebSocket 
 
 **An output name cannot enforce isolation.** Upstream [WayVNC's output removal handler](https://github.com/any1/wayvnc/blob/master/src/main.c#L247-L275) can switch to the previous output. Verify the exact packaged version. Give its Wayland connection only the selected audience's output and permitted capture interfaces. Disable input, clipboard and output switching. Keep control sockets private. If isolation cannot be enforced, keep using the local picture experiment. Before a pilot, remove a test output while a clearly marked owner display remains live and verify that no client ever sees that display, even for one frame.
 
-## Local interface for the Linux experiment
+## Local process supervisor
 
-[The audience experiment at 6d20ca1](https://github.com/halfsteady/qoo/blob/6d20ca1b84dc2585dd2419ac163f4b055c96b99d/src/audience.c) draws a picture independently of the owner's camera. It currently exposes commands to the trusted control socket. The following streaming interface is a proposal.
+[LocalView](supervisor.py) is a separate Python prototype for the [Linux audience branch at c4a94a5](https://github.com/halfsteady/qoo/blob/c4a94a595ed39c9c2648993cec8b3f0abcf66e75/src/audience.c). It starts no TCP listener and provides no sign-in. Use only inside a disposable headless Qoo test environment with made-up content.
+
+Each device owns a fresh control connection. It asks for `audience new-bound HEADLESS-1 1 fixture`, checks that the response describes an empty, bound, hidden-by-default view with a private display socket, then waits for a successful reply for every explicitly included window. Only then does it start input-disabled WayVNC and a one-shot websockify worker. The worker accepts a single WebSocket connection on a private Unix socket. A reconnect requires a new instance.
+
+Closing the keeper ends the bound audience. Control loss or either worker exiting stops its partner and removes the private directory. Startup has a ten-second deadline and also accepts cancellation. On withdrawal call `close()` on every affected device and wait for it before opening any replacements. Changing a live window rule alone cannot retract a frame already held in a transport buffer. A removed desktop goes dark on the compositor side. The prototype has no subscription for that change. Unexpected termination of the supervisor itself can leave an unattached proxy behind. A deployment needs process-group supervision and an independent expiry limit.
+
+### Checks
+
+Run the following from the collaboration branch root with Python 3.9 or later. The first command uses disposable stand-ins. The optional second command adds a real proxy test with a synthetic picture source. It needs websockify on PATH and the websockets package in the Python environment. The versions tested together on macOS were websockify 0.13.0 and websockets 15.0.1.
+
+```sh
+python3 -B collaboration/door/test_supervisor.py -v
+QOO_TEST_REAL_PROXY=1 python3 -B collaboration/door/test_supervisor.py -v
+```
+
+For the full Linux check, make both checkouts available inside the Qoo development container. Build the audience checkout first. Its `build/qoo`, test helpers, foot, WayVNC and websockify must be available. Run this from the collaboration checkout, passing the root of the built audience checkout.
+
+```sh
+python3 -B collaboration/door/check_linux.py /path/to/built/audience
+```
+
+[The Linux check](check_linux.py) creates its own disposable headless session using the upstream test helper. It checks two different window lists, both WebSocket upgrades and VNC greetings, continued service for the other device after one ends, shutdown on viewer disconnect and no added cursors. It sends no remote input and saves no images. The [compositor tests](https://github.com/halfsteady/qoo/blob/c4a94a595ed39c9c2648993cec8b3f0abcf66e75/tests/run.py#L4298-L4403) separately check actual pixels.
+
+### Streaming contract
 
 | Boundary | Contract |
 |---|---|
@@ -53,4 +76,4 @@ On withdrawal, Qoo stops frame delivery and cuts capture clients directly. The s
 
 **At the viewer**, clear the canvas and cached previews on disconnection and start any replacement blank. A trusted viewer can help hide old content. Bytes already handed to another system, including network buffers, may still arrive or have been saved. No design can recall them. Record policy change, capture stop, connection close and viewer blanking separately when measuring latency.
 
-The local tests establish the intended behavior at one process boundary. The next integration check should use two differently marked synthetic outputs, a slow reader and a renderer paused before delivery. Require the surviving stream to keep receiving its own pictures, the revoked stream to close, and no old frame to appear after reauthorization.
+The JavaScript fixture checks the intended behavior at one process boundary. The Python tests add worker lifecycle checks. The next integration check should use two differently marked synthetic outputs, a slow reader and a renderer paused before delivery. Require the surviving stream to keep receiving its own pictures, the revoked stream to close, and no old frame to appear after reauthorization.
