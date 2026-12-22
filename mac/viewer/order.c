@@ -46,7 +46,7 @@ static void order_done(struct order *order, struct answer *answer, int status) {
 		door_answer(order->caller, status, answer->out_text, answer->err_text);
 	} else {
 		fputs(answer->out_text, stdout);
-		fputs(answer->err_text, stderr);
+		say_lines(answer->err_text);
 		viewer->status = status;
 		viewer->done = viewer->done || order->request.kind != REQUEST_OPEN;
 	}
@@ -60,7 +60,7 @@ static void say_unclear(struct viewer *viewer, const char *name, FILE *err) {
 		"bundle id:\n", name);
 	struct app *app;
 	wl_list_for_each(app, &viewer->apps, link) {
-		if (app->name && !strcasecmp(app->name, name)) {
+		if (app->id && app->name && !strcasecmp(app->name, name)) {
 			fputs("  ", err);
 			put_words(err, app->bundle, strlen(app->bundle));
 			fputc('\n', err);
@@ -74,8 +74,8 @@ static struct app *find(struct order *order, const char *name, bool *unclear, FI
 	if (!app && *unclear) {
 		say_unclear(order->viewer, name, err);
 	} else if (!app) {
-		fprintf(err, "qoo-mac: the Mac has no app called %s "
-			"(qoo-mac --list MAC says which it has)\n", name);
+		fprintf(err, "qoo-mac: the Mac has no app called %s, or does not share it "
+			"(qoo-mac --list MAC says what it does)\n", name);
 	}
 	return app;
 }
@@ -134,7 +134,7 @@ static bool still_there(void *data, const char *bundle) {
 	struct viewer *viewer = data;
 	struct app *app;
 	wl_list_for_each(app, &viewer->apps, link) {
-		if (!strcmp(app->bundle, bundle)) {
+		if (app->id && !strcmp(app->bundle, bundle)) {
 			return true;
 		}
 	}
@@ -143,6 +143,9 @@ static bool still_there(void *data, const char *bundle) {
 
 static bool meant(struct order *order, struct app *app) {
 	bool unclear;
+	if (!app->id) {
+		return false; // (it was there before the line broke)
+	}
 	for (int i = 0; i < order->request.count; i++) {
 		if (app_find(order->viewer, order->request.names[i], &unclear) == app) {
 			return true;
@@ -234,6 +237,17 @@ static void refuse_entries(struct order *order, struct answer *answer) {
 
 /* ---- orders ---------------------------------------------------------------------- */
 
+/* (Without those from before the line broke.) */
+static bool names_none(struct viewer *viewer) {
+	struct app *app;
+	wl_list_for_each(app, &viewer->apps, link) {
+		if (app->id) {
+			return false;
+		}
+	}
+	return true;
+}
+
 static void carry_out(struct order *order) {
 	struct viewer *viewer = order->viewer;
 	struct answer answer;
@@ -244,7 +258,7 @@ static void carry_out(struct order *order) {
 		/* (The entries start us as we were started, not whoever asks.) */
 		if (!launcher_possible(&viewer->launcher, answer.err)) {
 			order_done(order, &answer, 1);
-		} else if (wl_list_empty(&viewer->apps)) {
+		} else if (names_none(viewer)) {
 			refuse_entries(order, &answer);
 		} else {
 			answer_drop(&answer);
@@ -253,7 +267,7 @@ static void carry_out(struct order *order) {
 		return;
 	}
 	bool named = order->request.count || order->request.kind != REQUEST_OPEN;
-	if (named && wl_list_empty(&viewer->apps)) {
+	if (named && names_none(viewer)) {
 		fprintf(answer.err, "qoo-mac: the Mac names no apps. If somebody there "
 			"chooses what is shown, leave the names out\n");
 	}
@@ -290,8 +304,22 @@ bool order_take(struct viewer *viewer, struct request *request, struct caller *c
 	wl_list_insert(viewer->orders.prev, &order->link);
 	if (viewer->listed) {
 		carry_out(order);
+	} else {
+		reach_hurry(viewer);
 	}
 	return true;
+}
+
+void orders_refuse(struct viewer *viewer) {
+	struct order *order, *next;
+	wl_list_for_each_safe(order, next, &viewer->orders, link) {
+		struct answer answer;
+		if (order->caller && answer_begin(&answer)) {
+			fprintf(answer.err, "qoo-mac: %s cannot be reached now\n",
+				viewer->socket ? viewer->socket : viewer->mac);
+			order_done(order, &answer, 1);
+		}
+	}
 }
 
 static void on_asked(void *data, struct request *request, struct caller *caller) {

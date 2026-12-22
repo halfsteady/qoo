@@ -49,8 +49,8 @@ struct input {
 static struct wire_out *begin(struct input *input, enum wire_kind kind,
 		struct window *window) {
 	struct link *link = input->instance->viewer->link;
-	if (!link || !window) {
-		return NULL;
+	if (!link || !window || !window->id) {
+		return NULL; // (the Mac does not know it, or not yet again)
 	}
 	struct wire_out *out = link_begin(link, kind, window->id);
 	wire_put_u32(out, 0);
@@ -567,6 +567,24 @@ void input_forget(struct input *input, struct window *window) {
 	}
 	if (input && input->focus == window) {
 		let_go_keyboard(input);
+	}
+}
+
+void input_lost(struct input *input) {
+	if (!input) {
+		return;
+	}
+	repeat_stop(input);
+	input->ndown = 0;
+	input->buttons = 0;
+	input->drag_sequence = 0;
+	input->moved = false;
+	memset(&input->scroll, 0, sizeof(input->scroll));
+}
+
+void input_found(struct input *input, struct window *window) {
+	if (input->focus == window) {
+		send_focus(input, window, true);
 	}
 }
 

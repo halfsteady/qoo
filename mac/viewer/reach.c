@@ -1,0 +1,206 @@
+/* Getting to the Mac, noticing when it no longer answers, and trying again. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "viewer.h"
+
+#define PINGS_MISSED 8
+#define LOGIN_SECONDS 120 // for ssh, which may be asking for a password
+#define PAUSE_MAX_MS 30000
+#define TRIES_TOLD 3      // before it goes on without a word about each
+#define HELD_SECONDS 10   // and then the next break counts as a new one
+#define NAMED_SECONDS 5   // for the host to name the windows it had before
+#define CHOSEN_SECONDS 60 // and for somebody there to choose them
+
+/* As one word for the shell on the Mac: ssh hands it all it is given as a line. */
+static char *shell_word(const char *text) {
+	char *word = malloc(4 * strlen(text) + 3), *end = word;
+	if (!word) {
+		return NULL;
+	}
+	*end++ = '\'';
+	for (; *text; text++) {
+		if (*text == '\'') {
+			end = stpcpy(end, "'\\''");
+		} else {
+			*end++ = *text;
+		}
+	}
+	strcpy(end, "'");
+	return word;
+}
+
+static void say_hello(struct viewer *viewer) {
+	struct wire_out *out = link_begin(viewer->link, WIRE_V_HELLO, 0);
+	wire_put_u32(out, WIRE_MAGIC);
+	wire_put_u16(out, WIRE_MAJOR);
+	wire_put_u16(out, WIRE_MINOR);
+	wire_put_str(out, "qoo-mac " QOO_VERSION);
+	wire_put_f32(out, 0); // (the size of the screen: not known yet)
+	wire_put_f32(out, 0);
+	wire_put_f32(out, (float)viewer->scale);
+	wire_put_u8(out, 1);
+	wire_put_u8(out, WIRE_H264);
+	link_send(viewer->link);
+}
+
+bool reach(struct viewer *viewer) {
+	viewer->met = viewer->listed = false;
+	viewer->pings = viewer->pongs = 0;
+	viewer->sequence = 0;
+	if (viewer->socket) {
+		viewer->patience = PINGS_MISSED;
+		viewer->link = link_to_socket(viewer->loop, viewer->socket, &host_handler, viewer);
+	} else {
+		char *program = shell_word(viewer->program);
+		char *ssh[] = { "ssh", viewer->tries < TRIES_TOLD ? "-T" : "-Tq",
+			"-o", "ServerAliveInterval=5", "-o", "ConnectTimeout=15", "--",
+			viewer->mac, program, "--stdio", NULL };
+		viewer->patience = LOGIN_SECONDS;
+		viewer->link = program ?
+			link_to_program(viewer->loop, ssh, &host_handler, viewer) : NULL;
+		free(program);
+	}
+	if (viewer->link) {
+		say_hello(viewer);
+	}
+	return viewer->link;
+}
+
+void reach_done(struct viewer *viewer) {
+	viewer->listed = true;
+	viewer->known = !viewer->quiet;
+	if (viewer->lost) {
+		fprintf(stderr, "qoo-mac: connected again\n");
+		viewer->lost = false;
+		viewer->back = 1;
+		apps_show_again(viewer);
+	}
+}
+
+/* ---- when the line breaks ---------------------------------------------------- */
+
+static void parted(struct viewer *viewer, const char *why, bool again) {
+	if (!viewer->lost || viewer->tries < TRIES_TOLD) {
+		fprintf(stderr, "qoo-mac: the connection to the Mac is over: %s\n", why);
+	}
+	viewer->link = NULL;
+	if (again && viewer->known) {
+		viewer->parted = true;
+	} else {
+		if (viewer->socket || viewer->met) {
+			say_apart("the connection is over: %s", why);
+		} else {
+			say_apart("it cannot be reached. This, in a terminal, says why:\n"
+				"qoo-mac %s", viewer->mac);
+		}
+		viewer->status = 1;
+		viewer->done = true;
+	}
+}
+
+static void on_closed(void *data, const char *why, bool broken) {
+	parted(data, why, broken);
+}
+
+const struct link_handler host_handler = { .message = host_message, .closed = on_closed };
+
+static int try_again(void *data) {
+	struct viewer *viewer = data;
+	if (!viewer->link && !reach(viewer)) {
+		viewer->parted = true;
+	}
+	return 0;
+}
+
+void reach_tend(struct viewer *viewer) {
+	if (!viewer->parted) {
+		return;
+	}
+	viewer->parted = false;
+	link_destroy(viewer->link); // (there is one if it said goodbye)
+	viewer->link = NULL;
+	viewer->met = viewer->listed = viewer->blind = false;
+	viewer->back = 0;
+	if (!viewer->lost) {
+		fprintf(stderr, "qoo-mac: trying to reach the Mac again; until then its "
+			"windows are grey\n");
+		viewer->lost = true;
+		apps_lost(viewer);
+	}
+	orders_refuse(viewer);
+	int pause = viewer->tries < 5 ? 1000 << viewer->tries : PAUSE_MAX_MS;
+	viewer->tries++;
+	if (!viewer->again) {
+		viewer->again = wl_event_loop_add_timer(viewer->loop, try_again, viewer);
+	}
+	wl_event_source_timer_update(viewer->again, pause);
+}
+
+void reach_hurry(struct viewer *viewer) {
+	if (viewer->lost && !viewer->link && viewer->again) {
+		wl_event_source_timer_update(viewer->again, 1);
+	}
+}
+
+/* ---- every second ------------------------------------------------------------ */
+
+void reach_ping(struct viewer *viewer) {
+	wire_put_u64(link_begin(viewer->link, WIRE_V_PING, 0), ++viewer->pings);
+	link_send(viewer->link);
+}
+
+/* The apps somebody named have no window left, and have not had one for a
+ * while: there is no reason to keep the Mac busy with us. (Nor to try to reach
+ * it, if somebody has closed all the grey ones.) */
+static void see_if_that_was_all(struct viewer *viewer) {
+	struct instance *instance;
+	/* (Somebody may be on the way to System Settings to allow it.) */
+	bool windows = viewer->quiet || viewer->blind || !wl_list_empty(&viewer->orders) ||
+		(!viewer->lost && (viewer->all || !viewer->listed));
+	wl_list_for_each(instance, &viewer->instances, link) {
+		windows = windows || !wl_list_empty(&instance->windows);
+	}
+	viewer->idle = windows ? 0 : viewer->idle + 1;
+	/* (An app that is still starting gets twice as long.) */
+	if (viewer->idle > (viewer->opened ? 1 : 2) * viewer->linger) {
+		fprintf(stderr, "qoo-mac: no windows left; that was all\n");
+		viewer->done = true;
+	}
+}
+
+/* Those of an app that the host has named go first: that is all there is of
+ * it. (On a locked Mac, or without the permission to see windows, nothing is
+ * named, so that time does not count.) */
+static void see_what_is_missing(struct viewer *viewer) {
+	if (viewer->back && !viewer->trouble && !viewer->blind) {
+		viewer->back++;
+		if (viewer->back > CHOSEN_SECONDS) {
+			apps_sweep(viewer, true);
+			viewer->back = 0;
+		} else if (viewer->back > NAMED_SECONDS) {
+			apps_sweep(viewer, false);
+		}
+	}
+}
+
+void reach_second(struct viewer *viewer) {
+	if (viewer->link && viewer->met) {
+		if (viewer->pings - viewer->pongs >= PINGS_MISSED) {
+			link_destroy(viewer->link);
+			parted(viewer, "the Mac does not answer", true);
+			return;
+		}
+		if (viewer->pongs > HELD_SECONDS) {
+			viewer->tries = 0;
+		}
+		reach_ping(viewer);
+	} else if (viewer->link && --viewer->patience <= 0) {
+		link_destroy(viewer->link);
+		parted(viewer, "nothing there speaks our language", true);
+		return;
+	}
+	see_what_is_missing(viewer);
+	see_if_that_was_all(viewer);
+}

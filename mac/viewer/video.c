@@ -28,6 +28,7 @@ struct video {
 	pthread_cond_t changed;
 	int wake_fd;
 	bool stop;
+	bool busy, dropping; // it has a picture in hand; and nobody wants that any more
 	uint32_t broken; // the last picture that could not be used
 	float corner;
 	struct waiting waiting[WAITING];
@@ -157,7 +158,7 @@ static bool decoder_open(struct video *video) {
 /* A picture to draw into: one nobody has, or one nobody took in time. Waits
  * for the compositor to be done with one. */
 static int image_free(struct video *video) {
-	while (!video->stop) {
+	while (!video->stop && !video->dropping) {
 		int found = -1;
 		for (int i = 0; i < VIDEO_IMAGES; i++) {
 			if (video->state[i] == FREE) {
@@ -190,6 +191,7 @@ static void *video_run(void *data) {
 		video->nwaiting--;
 		memmove(video->waiting, video->waiting + 1,
 			(size_t)video->nwaiting * sizeof(job));
+		video->busy = true;
 		pthread_mutex_unlock(&video->lock);
 
 		uint64_t start = now_usec();
@@ -220,6 +222,7 @@ static void *video_run(void *data) {
 			struct video_image *image = &video->images[at];
 			float corner = video->corner;
 			video->state[at] = FILLING;
+			image->number = 0; // (what it was is no longer in it)
 			pthread_mutex_unlock(&video->lock);
 			bool fine = convert(video, image);
 			if (fine) {
@@ -247,6 +250,8 @@ static void *video_run(void *data) {
 		if (!got) {
 			video->broken = job.about.number;
 		}
+		video->busy = false;
+		pthread_cond_broadcast(&video->changed);
 		uint64_t one = 1;
 		if (write(video->wake_fd, &one, sizeof(one)) < 0) {
 			// (it is full: whoever reads it has been told)
@@ -354,6 +359,67 @@ void video_give_back(struct video *video, struct video_image *image) {
 	video->state[image - video->images] = FREE;
 	pthread_cond_broadcast(&video->changed);
 	pthread_mutex_unlock(&video->lock);
+}
+
+/* Grey, and with little between light and dark. (The colours of a see-through
+ * pixel are as faint as it is, so the grey has to be too.) */
+static void fade(const struct video_image *from, struct video_image *to) {
+	size_t size = (size_t)from->stride * (size_t)from->height;
+	const uint8_t *in = from->pixels;
+	uint8_t *out = to->pixels;
+	for (size_t i = 0; i < size; i += 4) {
+		unsigned light = (29u * in[i] + 150u * in[i + 1] + 77u * in[i + 2]) >> 8;
+		uint8_t grey = (uint8_t)(light / 2 + in[i + 3] / 4u);
+		out[i + 3] = in[i + 3];
+		out[i] = out[i + 1] = out[i + 2] = grey;
+	}
+}
+
+struct video_image *video_fade(struct video *video, uint32_t showing) {
+	pthread_mutex_lock(&video->lock);
+	for (int i = 0; i < video->nwaiting; i++) {
+		av_packet_free(&video->waiting[i].packet);
+	}
+	video->nwaiting = 0;
+	video->dropping = true;
+	pthread_cond_broadcast(&video->changed);
+	while (video->busy) {
+		pthread_cond_wait(&video->changed, &video->lock);
+	}
+	video->dropping = false;
+	video->broken = 0;
+	/* The thread sleeps for as long as we have the lock: all of it is ours. */
+	int from = -1, to = -1;
+	for (int i = 0; i < VIDEO_IMAGES; i++) {
+		if (video->state[i] == READY ||
+				(from < 0 && showing && video->images[i].number == showing)) {
+			from = i;
+		}
+	}
+	if (from >= 0 && video->state[from] != TAKEN) {
+		to = from;
+	}
+	for (int i = 0; from >= 0 && to < 0 && i < VIDEO_IMAGES; i++) {
+		if (video->state[i] == FREE && image_fit(video, &video->images[i],
+				video->images[from].width, video->images[from].height)) {
+			to = i;
+		}
+	}
+	struct video_image *image = to < 0 ? NULL : &video->images[to];
+	if (image) {
+		const struct video_image *source = &video->images[from];
+		fade(source, image);
+		image->seen_width = source->seen_width;
+		image->seen_height = source->seen_height;
+		image->points_width = source->points_width;
+		image->points_height = source->points_height;
+		image->corner = source->corner;
+		image->serial = source->serial;
+		image->number = image->geometry = image->decode_usec = 0;
+		video->state[to] = TAKEN;
+	}
+	pthread_mutex_unlock(&video->lock);
+	return image;
 }
 
 uint32_t video_broken(struct video *video) {

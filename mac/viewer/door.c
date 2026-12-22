@@ -1,5 +1,7 @@
 #include "door.h"
 
+#include "say.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -313,7 +315,7 @@ int door_hand_over(const char *mac, const struct request *request) {
 	if (size >= 5 && length <= size - 5) {
 		status = (unsigned char)answer[0];
 		copy_out(answer + 5, length, stdout);
-		copy_out(answer + 5 + length, size - 5 - length, stderr);
+		say_lines(answer + 5 + length); // (the stream ends it with a zero)
 	}
 	free(answer);
 	return status;

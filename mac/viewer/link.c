@@ -47,7 +47,7 @@ struct link {
 	bool closing, said_bye, deaf;
 };
 
-static void over(struct link *link, const char *why) {
+static void over(struct link *link, const char *why, bool broken) {
 	if (link->closing) {
 		return;
 	}
@@ -55,7 +55,7 @@ static void over(struct link *link, const char *why) {
 	const struct link_handler *handler = link->handler;
 	void *data = link->data;
 	link_destroy(link);
-	handler->closed(data, why);
+	handler->closed(data, why, broken);
 }
 
 static const char *write_out(struct link *link);
@@ -79,7 +79,7 @@ void link_deafen(struct link *link) {
 
 static void refuse(struct link *link, const char *why) {
 	link_bye(link, WIRE_BYE_BAD, why);
-	over(link, why);
+	over(link, why, false);
 }
 
 /* ---- in ------------------------------------------------------------------ */
@@ -155,7 +155,7 @@ static int link_readable(int fd, uint32_t mask, void *data) {
 				return 0;
 			}
 			if (got <= 0) {
-				over(link, got < 0 ? strerror(errno) : "it hung up");
+				over(link, got < 0 ? strerror(errno) : "it hung up", true);
 				return 0;
 			}
 			link->have += (size_t)got;
@@ -233,14 +233,14 @@ static const char *write_out(struct link *link) {
 static void link_write(struct link *link) {
 	const char *why = write_out(link);
 	if (why) {
-		over(link, why);
+		over(link, why, true);
 	}
 }
 
 static int link_writable(int fd, uint32_t mask, void *data) {
 	struct link *link = data;
 	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
-		over(link, "it hung up");
+		over(link, "it hung up", true);
 		return 0;
 	}
 	link_write(link);

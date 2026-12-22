@@ -546,19 +546,18 @@ def test_mac_that_talks_nonsense(s):
         "a window that changes its instance": told() + told(instance=101),
         "a window that becomes a dialog": told() + told(role=fakemac.DIALOG),
         "parts without end": (head(0x22, 1 << 20, flags=1) + bytes(1 << 20)) * 34,
-        "it hangs up": None,
     }
     for what, data in bad.items():
         mac = start(s)
         opened(s, mac, 8, 1, title="A", w=200, h=100)
         try:
-            mac.raw(data) if data else mac.conn.shutdown(2)
+            mac.raw(data)
         except OSError:
             pass  # (it hung up on us half way)
         wait_for(lambda: s.viewer.poll() is not None, f"it to give up on {what}")
         assert s.viewer.returncode == 1, (what, s.viewer.returncode, run.read(s.mac_log))
         assert "the connection to the Mac is over" in run.read(s.mac_log), what
-        if data and len(data) < 1000:
+        if len(data) < 1000:
             wait_for(lambda: mac.said("bye", reason=2), f"it to say why, for {what}")
         mac.close()
         wait_for(lambda: not s.windows(), "its windows to go")
@@ -903,6 +902,262 @@ def test_mac_goodbyes(s):
     assert done.returncode == 1 and "nothing there speaks our language" in done.stderr, done
 
 
+def grey(colour):
+    b, g, r = reversed(colour)
+    return ((29 * b + 150 * g + 77 * r) // 256 // 2 + 63,) * 3
+
+
+def spot(s, w):
+    x, y, _, _ = content(s, w)
+    return x + 30, y + 30
+
+
+def titles(s):
+    return sorted(w["title"] for w in s.windows().values())
+
+
+def put(s, mac, w, x, y):
+    """Drag it there by its title bar."""
+    was, count = content(s, w), len(mac.said("button", w.id))
+    mac.on["button"] = lambda w, m: m["down"] and mac.ask(w, fakemac.MOVE, m["sequence"])
+    s.cmd("move", 1, was[0] + 20, was[1] + 10)
+    s.cmd("button", 1, "left", "down")
+    wait_for(lambda: len(mac.said("button", w.id)) == count + 2, "the Mac to be let go of")
+    s.cmd("move", 1, x + 20, y + 10)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: content(s, w)[:2] == (x, y), "it to have moved")
+    mac.on.pop("button")
+    s.cmd("move", 1, 1590, 890)  # (the pointer has a colour too)
+
+
+AWAY = " (the Mac cannot be reached)"
+
+
+def test_mac_comes_back(s):
+    """The line breaks: the windows stay, but grey. It is there again: they are
+    the same windows, where they were, with the keys where they were."""
+    mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+    s.macs = [mac]
+    for id, name in enumerate(("Notes", "Browser", "Other"), 1):
+        mac.app(id, f"com.example.{name}", name)
+    connect(s, mac, "Notes", "Browser")
+    a = opened(s, mac, 11, 1, title="Draft", w=400, h=300, color=BLUE)
+    b = opened(s, mac, 12, 1, title="Draft", w=400, h=240, color=RED)
+    c = opened(s, mac, 21, 2, title="News", w=500, h=300, color=GREEN)
+    d = opened(s, mac, 13, 1, title="Going", w=200, h=100, color=RED)
+    s.cmd("tile", c.here, "right")
+    put(s, mac, d, 400, 560)
+    put(s, mac, a, 60, 80)
+    put(s, mac, b, 60, 420)
+    wait_for(lambda: mac.said("focus", 12, on=1), "the focus")
+    menu = mac.window(14, 1, title="", role=fakemac.MENU, parent=11, x=10, y=10, w=80, h=60)
+    wait_for(lambda: mac.said("shown", 14), "the menu")
+    time.sleep(0.3)
+    before = s.windows()
+    spots = {w: spot(s, w) for w in (a, b, c)}
+    mac.go_away()
+    wait_for(lambda: titles(s) == sorted(t + AWAY for t in ("Draft", "Draft", "News", "Going")),
+             "the titles to say so")
+    for w, was in ((a, BLUE), (b, RED), (c, GREEN)):
+        colour(s, "away", *spots[w], grey(was))
+    assert {id: w["content"] for id, w in s.windows().items()} == \
+        {id: w["content"] for id, w in before.items()}, s.windows()
+    s.type(1, "lost")  # (nobody is there to hear it)
+
+    # A new start of the host. Meanwhile one was closed, one is new.
+    wait_for(lambda: mac.conn is None, "the pretend Mac to notice")
+    mac.windows.pop(menu.id)
+    mac.windows.pop(d.id)
+    mac.renumber()
+    a.color, c.title, c.w = GREEN, "Old news", 420
+    mac.windows[1099] = fakemac.Window(mac, 1099, 1001, "New", w=200, h=100, color=BLUE)
+    mac.heard.clear()
+    mac.listen()
+    wait_for(lambda: "New" in titles(s), "it to be connected again", 12)
+    # (The Browser's window has another title, and its number: it cannot be told
+    # that this is the same one. So the old one goes, a little later.)
+    wait_for(lambda: titles(s) == ["Draft", "Draft", "New", "Old news"], "the rest to go", 12)
+    after = s.windows()
+    for w, now in ((a, GREEN), (b, RED)):
+        assert after[w.here]["content"] == before[w.here]["content"], (after[w.here], before[w.here])
+        colour(s, "back", *spots[w], now)
+    s.cmd("focus", 1, b.here)  # (the new window has it now, as a new window does)
+    s.type(1, "here")
+    wait_for(lambda: b.text == "here", "the keys to arrive")
+    assert a.text == ""
+    assert not mac.said("open") and sorted(m["id"] for m in mac.said("show")) == [1001, 1002]
+    assert mac.viewers == 2 and s.viewer.poll() is None
+    assert "connected again" in run.read(s.mac_log)
+
+
+def test_mac_same_numbers(s):
+    """A host that keeps its numbers makes it certain which window is which,
+    whatever they are called; and a window that qoo has made larger is that
+    large again."""
+    mac = start(s)
+    a = opened(s, mac, 11, 1, title="One", w=400, h=300, color=BLUE)
+    b = opened(s, mac, 12, 1, title="Two", w=400, h=300, color=RED)
+    s.cmd("tile", a.here, "left")
+    wait_for(lambda: a.h > 700 and a.serial, "its new size")
+    put(s, mac, b, 1000, 300)
+    s.cmd("focus", 1, a.here)
+    size = a.w, a.h
+    for i in range(2):  # (it breaks twice)
+        mac.conn.shutdown(socket.SHUT_RDWR)
+        wait_for(lambda: mac.conn is None, "the pretend Mac to notice")
+        with mac.lock:
+            a.title, b.title = f"A{i}", f"B{i}"
+            a.w, a.h, a.serial = 400, 300, 0
+        wait_for(lambda: mac.viewers == 2 + i, "it to be connected again", 6)
+        wait_for(lambda: titles(s) == [f"A{i}", f"B{i}"], "both to be known")
+        wait_for(lambda: (a.w, a.h) == size, "the size to be asked for")
+        colour(s, "a", *spot(s, a), BLUE)
+        colour(s, "b", *spot(s, b), RED)
+        s.type(1, "x")  # (the Mac has to be told anew who has the keys)
+        wait_for(lambda: a.text == "x" * (i + 1), "the keys to arrive")
+        assert mac.said("focus", 11, on=1)[-1]["at"] > mac.said("size", 11)[-1]["at"]
+    assert s.windows()[a.here]["title"] == "A1" and s.windows()[b.here]["title"] == "B1"
+
+
+def test_mac_stays_away(s):
+    """What one can do meanwhile: ask for something (and be told that it is of
+    no use), close the grey windows, and that is then all."""
+    mac = mac_with_apps(s)
+    s.env["QOO_MAC_LINGER"] = "2"
+    connect(s, mac, "Notes")
+    a = opened(s, mac, 11, 1, title="A", w=300, h=200, color=BLUE)
+    b = opened(s, mac, 12, 1, title="B", w=300, h=200, color=RED)
+    c = opened(s, mac, 13, 1, title="C", w=300, h=200, role=fakemac.DIALOG, parent=11)
+    mac.go_away()
+    wait_for(lambda: titles(s) == ["A" + AWAY, "B" + AWAY, "C" + AWAY], "the titles")
+    for argv in (("Browser",), ("--list",)):
+        began = time.monotonic()
+        done = subprocess.run([BIN, "--socket", mac.path, *argv], env=s.env,
+                              capture_output=True, text=True, timeout=10)
+        assert done.returncode == 1 and "cannot be reached now" in done.stderr, done
+        assert time.monotonic() - began < 2, "it waited"
+    s.cmd("close", a.here)
+    s.cmd("close", c.here)
+    wait_for(lambda: titles(s) == ["B" + AWAY], "those to go")
+    time.sleep(3)
+    assert s.viewer.poll() is None
+    s.cmd("close", b.here)
+    assert s.viewer.wait(8) == 0 and "that was all" in run.read(s.mac_log), run.read(s.mac_log)
+    assert run.read(s.mac_log).count("is over") <= 3, run.read(s.mac_log)
+
+
+def test_mac_is_busy(s):
+    """A Mac that lets nobody in for now is tried again; but not the first time,
+    and not when somebody there has pressed Stop."""
+    mac = mac_with_apps(s)
+    mac.refuse = "Only one viewer can connect."
+    connect(s, mac, "Notes")
+    assert s.viewer.wait(5) == 1 and mac.refuse in run.read(s.mac_log), run.read(s.mac_log)
+    mac.refuse = None
+    connect(s, mac, "Notes")
+    a = opened(s, mac, 11, 1, title="A", w=300, h=200, color=BLUE)
+    mac.refuse = "Sharing ended."
+    was = mac.viewers
+    mac.raw(struct.pack("!IHHIB", 3, 0x002, 0, 0, 3) + b"\0\0")
+    wait_for(lambda: titles(s) == ["A" + AWAY], "the title")
+    wait_for(lambda: mac.viewers >= was + 2, "it to try twice", 8)
+    mac.refuse = None
+    wait_for(lambda: titles(s) == ["A"], "it to be let in", 10)
+    colour(s, "back", *spot(s, a), BLUE)
+    assert "Sharing ended" not in run.read(s.mac_log)
+    mac.raw(struct.pack("!IHHIB", 3, 0x002, 0, 0, 0) + b"\0\0")
+    assert s.viewer.wait(5) == 0
+
+
+def test_mac_comes_back_through_ssh(s):
+    """The same through a program: when ssh ends, another is started. The first
+    ones may say what is wrong; those after them are told to be quiet."""
+    mac = mac_with_apps(s)
+    path, said = os.path.join(s.runtime, "bin", "ssh"), os.path.join(s.runtime, "said")
+    os.mkdir(os.path.dirname(path))
+    with open(path, "w") as f:
+        f.write(f'''#!/usr/bin/env python3
+import os, socket, sys, threading
+with open({said!r}, "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+s = socket.socket(socket.AF_UNIX)
+try:
+    s.connect({mac.path!r})
+except OSError:
+    sys.exit("ssh: no way there")
+def copy(read, write):
+    while data := read(65536):
+        write(data)
+    os._exit(255)
+threading.Thread(target=copy, args=(lambda n: os.read(0, n), s.sendall)).start()
+copy(s.recv, lambda data: os.write(1, data))
+''')
+    os.chmod(path, 0o755)
+    s.env["PATH"] = os.path.dirname(path) + ":" + s.env.get("PATH", os.environ["PATH"])
+    s.mac_log = os.path.join(run.OUT, f"{s.name}-qoo-mac.log")
+    with open(s.mac_log, "w") as log:
+        s.viewer = subprocess.Popen([BIN, "me@mac", "Notes"], env=s.env, stdout=log, stderr=log)
+    s.helpers.append(s.viewer)
+    a = opened(s, mac, 11, 1, title="A", w=300, h=200, color=BLUE)
+    mac.go_away()
+    wait_for(lambda: titles(s) == ["A" + AWAY], "the title")
+    wait_for(lambda: len(run.read(said).splitlines()) == 5, "four more tries", 25)
+    mac.listen()
+    wait_for(lambda: titles(s) == ["A"], "it to be back", 20)
+    colour(s, "back", *spot(s, a), BLUE)
+    tries = [line.split()[0] for line in run.read(said).splitlines()]
+    assert tries[:5] == ["-T", "-T", "-T", "-Tq", "-Tq"], tries
+    assert all(" -- me@mac 'qoo-mac-host' --stdio" in line for line in run.read(said).splitlines())
+    left = [p for p in os.listdir("/proc") if p.isdigit() and
+            run.read(f"/proc/{p}/stat").partition(") ")[2].split()[1:2] == [str(s.viewer.pid)]]
+    assert len(left) == 1, f"{len(left)} programs instead of one ssh"
+
+
+def test_mac_locked(s):
+    """The Mac is locked: that is said, and there is nothing to click on. It
+    is unlocked: all goes on."""
+    mac = start(s)
+    a = opened(s, mac, 11, 1, title="A", w=300, h=200, color=BLUE)
+    b = opened(s, mac, 12, 1, title="B", w=300, h=200, color=RED, corner=20)
+    put(s, mac, a, 100, 100)
+    put(s, mac, b, 500, 100)
+    s.click_window(1, a.here)
+    wait_for(lambda: mac.said("button", 11), "a click")
+    x, y, w, h = content(s, b)
+    outside = s.pixel("before", x + 1, y + 1)  # (the corner is cut out)
+    for session, word in ((1, "locked"), (2, "asleep")):
+        mac.status(session)
+        wait_for(lambda: titles(s) == [f"A (the Mac is {word})", f"B (the Mac is {word})"], "the titles")
+        colour(s, word, *spot(s, a), grey(BLUE))
+        colour(s, word, *spot(s, b), grey(RED))
+        colour(s, word, x + 1, y + 1, outside)
+        count = len(mac.said("button"))
+        s.click_window(1, a.here)
+        time.sleep(0.2)
+        assert len(mac.said("button")) == count, "it clicked on nothing"
+        with mac.lock:
+            mac.status(0)
+            a.color = GREEN
+            mac.draw(a)
+            mac.draw(b)
+        wait_for(lambda: titles(s) == ["A", "B"], "the titles")
+        colour(s, "again", *spot(s, a), GREEN)
+        colour(s, "again", *spot(s, b), RED)
+        s.click_window(1, a.here)
+        wait_for(lambda: len(mac.said("button")) > count, "a click")
+        a.color = BLUE
+        mac.draw(a)
+        colour(s, "again", *spot(s, a), BLUE)
+    # It sleeps, and is gone; and is back, but still locked.
+    mac.status(2)
+    wait_for(lambda: "asleep" in titles(s)[0], "the titles")
+    mac.session = 1
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    wait_for(lambda: titles(s) == ["A (the Mac is locked)", "B (the Mac is locked)"], "it to be back", 8)
+    mac.status(0)
+    wait_for(lambda: titles(s) == ["A", "B"], "the titles")
+
+
 def test_mac_chosen_apps(s):
     """Only the apps somebody names are asked for, by name or by bundle id."""
     mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
@@ -1071,6 +1326,39 @@ def test_mac_ends_by_itself(s):
     assert s.viewer.poll() is None
 
 
+def test_mac_is_not_allowed_yet(s):
+    """The host may not see windows: that is said, and waited for, although an
+    app without windows would be the end otherwise. macOS then wants the host
+    to be started anew: that is one more broken line."""
+    mac = mac_with_apps(s)
+    s.env["QOO_MAC_LINGER"] = "1"
+    mac.capture = 0
+    connect(s, mac, "Notes")
+    wait_for(lambda: "Screen Recording" in run.read(s.mac_log), "the word about it")
+    for mac.session in (1, 0, 0):
+        mac.status()
+    time.sleep(4)
+    assert s.viewer.poll() is None, run.read(s.mac_log)
+    assert run.read(s.mac_log).count("Screen Recording") == 1, run.read(s.mac_log)
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    mac.capture = 1
+    wait_for(lambda: mac.said("show", 1), "it to ask again", 6)
+    a = opened(s, mac, 11, 1, title="A", w=300, h=200, color=BLUE)
+    # It is taken away again. The window is not named then, but not gone either.
+    mac.capture = 0
+    mac.shown = set()
+    held, mac.windows = mac.windows, {}
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    wait_for(lambda: mac.viewers == 3, "it to be connected again", 6)
+    time.sleep(7)
+    assert titles(s) == ["A" + AWAY], titles(s)
+    mac.windows = held
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    mac.capture = 1
+    wait_for(lambda: titles(s) == ["A"], "it to be there again", 8)
+    colour(s, "again", *spot(s, a), BLUE)
+
+
 def test_mac_apps_in_the_launcher(s):
     """The Mac's apps can be put in the launcher here, with their icons. What
     the Mac calls them cannot make an entry do something else."""
@@ -1102,7 +1390,7 @@ def test_mac_apps_in_the_launcher(s):
                             "com.example.Odd.desktop"], made
     notes = made["com.example.Notes.desktop"]
     assert notes["Name"] == "Notes" and notes["StartupWMClass"] == "com.example.Notes", notes
-    assert notes["Exec"] == f'"{BIN}" "--socket" "{mac.path}" "com.example.Notes"', notes
+    assert notes["Exec"] == f'"{BIN}" "--notify" "--socket" "{mac.path}" "com.example.Notes"', notes
     assert made["com.example.Odd.desktop"]["Name"] == "OddExec=touch oops Näme", made
     assert os.listdir(f"{home}/icons/hicolor/128x128/apps") == [notes["Icon"] + ".png"]
     assert "Icon" not in made["com.example.Browser.desktop"]
@@ -1159,6 +1447,49 @@ def test_mac_apps_in_the_launcher(s):
     item = next(i for i in s.cmd("panel")["items"] if i["kind"] == "window")
     wait_for(lambda: any(near(s.pixel("icon", item["x"] + dx, 17), (230, 40, 160), 30)
                          for dx in range(6, 26, 4)), "its icon in the bar")
+
+
+def test_mac_says_it_in_qoo(s):
+    """Started where nobody sees a terminal, what goes wrong is said in a
+    notification; and a Mac that never stops complaining is not heard for ever."""
+    there = lambda: s.cmd("notifications")["notifications"]
+    said = lambda: [(n["summary"], n["body"]) for n in there()]
+    clear = lambda: [s.cmd("dismiss", n["id"]) for n in there()]
+    s.env["PATH"] = os.path.join(s.runtime, "bin") + ":" + s.env.get("PATH", os.environ["PATH"])
+    os.mkdir(os.path.join(s.runtime, "bin"))
+    with open(os.path.join(s.runtime, "bin", "ssh"), "w") as f:
+        f.write("#!/bin/sh\nexit 255\n")
+    os.chmod(f.name, 0o755)
+    assert subprocess.run([BIN, "--notify", "me@mac", "Notes"], env=s.env, timeout=5).returncode == 1
+    wait_for(lambda: said() == [("The Mac me@mac", "It cannot be reached. This, in a terminal, "
+                                 "says why:\nqoo-mac me@mac")], f"the word: {said()}")
+    s.screenshot("word")
+    clear()
+    mac = mac_with_apps(s)
+    mac.input = 0
+    connect(s, mac, "--notify", "Notes")
+    opened(s, mac, 11, 1, title="A", w=300, h=200)
+    title = "The Mac " + mac.path
+    wait_for(lambda: len(said()) == 1 and "Accessibility" in said()[0][1], "a word about input")
+    clear()
+    mac.notice("Something \\n opened \u00e9\n" + "\u00fc" * 400)
+    wait_for(lambda: said(), "the Mac's word")
+    assert said()[0][0] == title and said()[0][1].startswith("From the Mac: Something \\n opened \u00e9 \u00fc"), said()
+    clear()
+    done = subprocess.run([BIN, "--socket", mac.path, "--notify", "Nonesuch"], env=s.env, timeout=5)
+    wait_for(lambda: said(), "the word about Nonesuch")
+    assert said()[0][1].startswith("The Mac has no app called Nonesuch") and done.returncode == 1, said()
+    clear()
+    assert subprocess.run([BIN, "--notify", "--socket", mac.path, "\\nowhere\nnow"], env=s.env,
+                          timeout=5).returncode == 1
+    wait_for(lambda: said(), "a word with odd letters")
+    assert "called \\nowhere\nnow," in said()[0][1], said()
+    clear()
+    for i in range(50):
+        mac.notice(f"Complaint {i}")
+    wait_for(lambda: "Complaint 49" in run.read(s.mac_log), "all to be read")
+    time.sleep(0.2)
+    assert 1 <= len(said()) <= 4, said()
 
 
 def test_mac_options(s):
