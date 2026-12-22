@@ -168,8 +168,9 @@ grey window closes it here only.
 After a new connection the host's numbers are new, so `qoo-mac` finds out which
 window is which: one of the same app and role, and of the same title or number.
 What the host has not named again after five seconds has been closed at the Mac,
-and goes. (Not while the Mac is locked or may not see windows yet.) (A minute, if it does not name the app either: somebody there may be
-choosing.)
+and goes. After a minute, if it does not name the app either: somebody there may
+be choosing. (Time while the Mac is locked, or may not see windows yet, does not
+count.)
 
 The first connection is not tried again, and neither is one that ended for a
 reason that will not pass: see BYE. A locked or sleeping Mac greys the windows in
@@ -237,7 +238,7 @@ Each side sends HELLO first and reads nothing else before the other's.
 | `0x001` HELLO | `u32 magic` "QMAC", `u16 major` 1, `u16 minor` 0, `str` program and version |
 | `0x101` HELLO | the same, then `f32 width, height` of the qoo screen (0, 0 = not known, as it is so far), `f32 scale` pixels per point, `u8 n`, `n × u8 codec` it can show (1 = H.264) |
 | `0x002`, `0x102` BYE | the last message; nothing after it is read. `u8 reason`, `str text`. 0 done (somebody pressed Stop), 1 wrong version, 2 bad message, 3 not now: nothing is shared, another viewer is connected, or the Mac was locked and somebody has to start again there, 4 replaced by another viewer. After 3, and after a stream that just ends, a viewer that was connected before tries again; after the others it does not |
-| `0x003` STATUS | `u8 capture`, `u8 input` (0 = macOS does not allow it, 1 = it does, 2 = this host is only for looking), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change. While `session` is not 0 the viewer shows the windows grey. When it is 0 again, the next picture of each live window is a key picture |
+| `0x003` STATUS | `u8 capture`, `u8 input` (0 = macOS does not allow it, 1 = it does, 2 = this host is only for looking), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change. While `session` is not 0 the viewer shows the windows grey. When it is 0 again, the next picture of each live window is a key picture. As it stops being 0 the viewer lets go of buttons and keys (LEAVE, FOCUS 0) and sends no input until it is 0 again; then FOCUS 1. The host lets go of everything by itself all the same |
 
 ### Apps and windows
 

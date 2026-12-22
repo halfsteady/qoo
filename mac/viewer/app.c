@@ -462,11 +462,16 @@ void apps_trouble(struct viewer *viewer, const char *trouble) {
 	if (trouble == viewer->trouble) {
 		return;
 	}
-	viewer->trouble = trouble;
 	struct instance *instance;
+	if (trouble && !viewer->trouble) {
+		wl_list_for_each(instance, &viewer->instances, link) {
+			input_pause(instance->input); // (while there is a place to say)
+		}
+	}
+	viewer->trouble = trouble;
 	wl_list_for_each(instance, &viewer->instances, link) {
-		if (trouble && instance->input) {
-			input_drop_buttons(instance->input); // while there is a place to say
+		if (!trouble) {
+			input_resume(instance->input);
 		}
 		struct window *window;
 		wl_list_for_each(window, &instance->windows, link) {
