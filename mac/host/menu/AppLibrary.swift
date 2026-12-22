@@ -62,6 +62,7 @@ extension SharedApp {
         var enabled: Bool
     }
 
+    let history = WindowHistory(log: WindowLog().submit)
     var source: (any WindowSource)? { MacWindows(library: self) }
     private let defaults: UserDefaults
     private let key = "LocalAppChoices"
@@ -78,7 +79,11 @@ extension SharedApp {
     }
 
     func add(_ app: SharedApp, enabled: Bool = false) {
-        choices.removeAll { $0.app.bundle.caseInsensitiveCompare(app.bundle) == .orderedSame }
+        choices.removeAll { choice in
+            guard choice.app.bundle.caseInsensitiveCompare(app.bundle) == .orderedSame else { return false }
+            history.forget(choice.app)
+            return true
+        }
         choices.append(Choice(app: app, enabled: enabled))
         icons.removeAll()
         save()
@@ -87,6 +92,7 @@ extension SharedApp {
     func toggle(_ index: Int) {
         guard choices.indices.contains(index) else { return }
         choices[index].enabled.toggle()
+        if !choices[index].enabled { history.forget(choices[index].app) }
         save()
     }
 

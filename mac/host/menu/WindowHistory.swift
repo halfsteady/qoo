@@ -1,0 +1,95 @@
+import Foundation
+
+// Shared by viewer sessions in the same host. No wire ids, titles, pixels,
+// filters or live streams survive here. An app id can change on reconnect.
+@MainActor final class WindowHistory {
+    private struct Key: Hashable {
+        let number: UInt32
+        let pid: Int32
+        let launched: Date
+
+        init(_ row: ListedWindow) {
+            number = row.number
+            pid = row.owner.pid
+            launched = row.owner.launched
+        }
+    }
+
+    private struct Record {
+        let seen: Bool
+        let onScreen: Bool
+        let layer: Int
+        let size: CGSize
+        let verdict: String
+
+        func line(_ key: Key, app: SharedApp, gone: Bool = false) -> String {
+            let bundle = app.bundle.utf8.prefix(255).map { byte -> UInt8 in
+                switch byte {
+                case 45, 46, 48...57, 65...90, 95, 97...122: return byte
+                default: return 95
+                }
+            }
+            let name = String(decoding: bundle, as: UTF8.self)
+            let dimensions = "\(size.width)x\(size.height)"
+            return "app=\(name) number=\(key.number) layer=\(layer) size=\(dimensions) " +
+                "onScreen=\(gone ? false : onScreen) verdict=\(gone ? "gone" : verdict)"
+        }
+    }
+
+    private var records = [SharedApp: [Key: Record]]()
+    private var inFlight = 0
+    private let log: (String) -> Void
+
+    init(log: @escaping (String) -> Void = { _ in }) { self.log = log }
+
+    func forget(_ app: SharedApp) { records.removeValue(forKey: app) }
+
+    // Cancellation does not mean ScreenCaptureKit has actually returned.
+    func reserve() -> Bool {
+        guard inFlight < 2 else { return false }
+        inFlight += 1
+        return true
+    }
+
+    func returned(after seconds: TimeInterval, cancelled: Bool) {
+        inFlight -= 1
+        if seconds > 0.5 {
+            log("lookup seconds=\(seconds) cancelled=\(cancelled)")
+        }
+    }
+
+    func timedOut(after seconds: TimeInterval) {
+        log("lookup timeout seconds=\(seconds) outstanding=\(inFlight)")
+    }
+
+    func seen(_ row: ListedWindow, app: SharedApp) -> Bool {
+        records[app]?[Key(row)]?.seen == true
+    }
+
+    // Only a successful scan of this subscription can establish that a
+    // window disappeared. A failed scan or SHOW 0 says nothing about it.
+    func record(_ rows: [ListedWindow], apps: [UInt32: SharedApp],
+                decision: (ListedWindow) -> String) {
+        var next = [SharedApp: [Key: Record]]()
+        for row in rows {
+            guard let app = apps[row.owner.app] else { continue }
+            let key = Key(row)
+            let old = records[app]?[key]
+            let seen = old?.seen == true || (row.visible && row.excluded == nil && row.info.valid && row.number != 0)
+            let record = Record(seen: seen, onScreen: row.onScreen ?? row.visible,
+                                layer: row.layer, size: row.info.points, verdict: decision(row))
+            if old?.verdict != record.verdict || old?.onScreen != record.onScreen || old?.layer != record.layer {
+                log(record.line(key, app: app))
+            }
+            next[app, default: [:]][key] = record
+        }
+        for app in apps.values {
+            if let previous = records[app] {
+                for (key, old) in previous where next[app]?[key] == nil {
+                    log(old.line(key, app: app, gone: true))
+                }
+            }
+            records[app] = next[app]
+        }
+    }
+}

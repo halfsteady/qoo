@@ -21,6 +21,7 @@ import CoreGraphics
     var streams = [UInt32: FakeStream]()
     var hold = false
     var holding = false
+    var holdAll = false
     var omitted = Set<UInt32>()
     var started = 0
     var finished = 0
@@ -29,7 +30,7 @@ import CoreGraphics
         started += 1
         let result = rows
         // Simulate a framework lookup that completes despite cancellation.
-        if hold && !holding {
+        if hold && (!holding || holdAll) {
             holding = true
             while hold { await Task.yield() }
             holding = false
@@ -258,6 +259,130 @@ extension MenuTests {
         try check(packets.last?.body.first == 3)
         print("PASS uncheck while scanning, permission loss, list failure and lock stop streams")
         try await discardChecks()
+    }
+
+    static func historyChecks(folder: URL) async throws {
+        let app = SharedApp(bundle: "org.fixture.test", name: "Example", path: "/fake/Test.app", requirement: Data([1]))
+        let other = SharedApp(bundle: "org.fixture.other", name: "Other", path: "/fake/Other.app", requirement: Data([2]))
+        let catalog = FakeApps()
+        let source = FakeWindows()
+        source.authorized = true
+        catalog.source = source
+        catalog.allowed = [app]
+        var lines = [String]()
+        catalog.history = WindowHistory { lines.append($0) }
+        var time: TimeInterval = 0
+        var packets = [Packet]()
+        var reader = Framer()
+        func connect() throws -> AppSession {
+            let session = try AppSession(apps: catalog, available: { true }, now: { time }) { data in
+                try reader.feed(data) { packets.append($0); return true }
+            }
+            try session.receive(id: 0, message: .hello(0, "test", 0, 0, 1, [1]))
+            try session.receive(id: 0, message: .show(true))
+            return session
+        }
+        func scan(_ session: AppSession) async throws {
+            let count = source.finished
+            try session.tick()
+            try await wait { source.finished > count }
+        }
+        let info = WindowInfo(points: CGSize(width: 123, height: 234), title: "PRIVATE TITLE")
+        let launch = Date(timeIntervalSince1970: 1)
+        let first = WindowOwner(app: 1, pid: 31, launched: launch)
+        let renumbered = WindowOwner(app: 2, pid: 31, launched: launch)
+        source.rows = [ListedWindow(number: 7, owner: first, info: info),
+                       ListedWindow(number: 8, owner: first, info: info, layer: 101, excluded: .layer)]
+        let initial = try connect()
+        try await scan(initial)
+        try await scan(initial)
+        try check(lines.count == 2 && lines[0].contains("verdict=taken") && lines[1].contains("layer=101"))
+        try check(source.streams[8] == nil)
+        try initial.restrictSharing(.locked)
+        catalog.allowed = [other, app]
+        let resumed = try connect()
+        let hidden = ListedWindow(number: 7, owner: renumbered, info: info, visible: false)
+        source.rows = [hidden]
+        try await scan(resumed)
+        try check(packets.last?.kind == 0x20 && packets.last?.id == 7 && source.streams[7]?.stopped == false)
+        try check(lines.contains { $0.contains("number=7") && $0.contains("onScreen=false verdict=kept") })
+        try check(lines.contains { $0.contains("number=8") && $0.contains("verdict=gone") })
+        try resumed.receive(id: 2, message: .show(false))
+        try await scan(resumed) // Only the other app is subscribed.
+        try resumed.receive(id: 2, message: .show(true))
+        try await scan(resumed)
+        try check(packets.last?.kind == 0x20 && packets.last?.id != 7 && source.streams[7]?.stopped == false)
+        source.fail = true
+        try await scan(resumed)
+        time += 6
+        try await scan(resumed)
+        try check(source.streams[7]?.stopped == true)
+        source.fail = false
+        try await scan(resumed)
+        try check(source.streams[7]?.stopped == false)
+        let nextLaunch = WindowOwner(app: 2, pid: 31, launched: .distantFuture)
+        source.rows = [ListedWindow(number: 7, owner: nextLaunch, info: info, visible: false)]
+        try await scan(resumed)
+        try check(source.streams[7]?.stopped == true && lines.last?.contains("verdict=gone") == true)
+        source.rows = [ListedWindow(number: 7, owner: nextLaunch, info: info)]
+        try await scan(resumed)
+        try check(source.streams[7]?.stopped == false)
+        source.rows = []
+        try await scan(resumed)
+        try check(lines.last?.contains("number=7") == true && lines.last?.contains("verdict=gone") == true)
+        source.rows = [ListedWindow(number: 7, owner: nextLaunch, info: info, visible: false)]
+        try await scan(resumed)
+        try check(source.streams[7]?.stopped == true && lines.last?.contains("verdict=unseen") == true)
+        try check(lines.allSatisfy { !$0.contains(info.title) && !$0.contains(app.path) })
+        try check(!packets.contains { $0.body.range(of: Data("verdict=".utf8)) != nil })
+        print("PASS hidden windows across lock, renumbering, SHOW and outages, forget missing and relaunched windows")
+
+        source.holdAll = true
+        source.hold = true
+        source.rows = [ListedWindow(number: 56, owner: renumbered, info: info)]
+        try resumed.tick()
+        try await wait { source.started - source.finished == 1 }
+        time += 5.1
+        try resumed.tick()
+        try await wait { source.started - source.finished == 2 }
+        time += 5.1
+        try resumed.tick()
+        resumed.shutdown()
+        let latest = try connect()
+        for _ in 0..<10 {
+            time += 6
+            try latest.tick()
+            await Task.yield()
+        }
+        try check(source.started - source.finished == 2 && packets.last?.kind == 0x25)
+        source.hold = false
+        try await wait { source.started == source.finished }
+        try check(source.streams[56] == nil)
+        try check(lines.filter { $0.contains("lookup timeout") }.count == 2)
+        try check(lines.filter { $0.contains("lookup seconds=") }.count == 2)
+        source.rows = [ListedWindow(number: 57, owner: renumbered, info: info)]
+        try await scan(latest)
+        try check(source.streams[57]?.stopped == false)
+        latest.shutdown()
+        print("PASS two outstanding lookups across reconnects, timeout log and recovery without stale results")
+
+        let local = try Local(folder: folder.path)
+        let url = folder.appendingPathComponent("windows.log")
+        WindowLog.append(lines[0], to: local)
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        try check(attributes[.posixPermissions] as? Int == 0o600)
+        try check(String(contentsOf: url, encoding: .utf8).contains("app=org.fixture.test number=7"))
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(WindowLog.byteLimit))
+        try handle.close()
+        WindowLog.append("rotated", to: local)
+        try check(String(contentsOf: url, encoding: .utf8) == "rotated\n")
+        let target = folder.appendingPathComponent("other-file")
+        try FileManager.default.moveItem(at: url, to: target)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: target)
+        WindowLog.append("refused", to: local)
+        try check(String(contentsOf: target, encoding: .utf8) == "rotated\n")
+        print("PASS local window log deduplication, no titles or wire leakage, owner mode, limit and symlink refusal")
     }
 
     private static func discardChecks() async throws {

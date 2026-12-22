@@ -35,7 +35,7 @@ struct Local {
         }
     }
 
-    private func directory(create: Bool) throws -> Int32 {
+    func directory(create: Bool) throws -> Int32 {
         if create && mkdir(folder, 0o700) != 0 && errno != EEXIST {
             throw LocalError("Cannot create sharing folder")
         }

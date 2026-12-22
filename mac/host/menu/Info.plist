@@ -6,7 +6,7 @@
     <key>CFBundleIdentifier</key><string>com.halfsteady.qoo.mac-host</string>
     <key>CFBundleName</key><string>Qoo Mac Host</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleVersion</key><string>4</string>
     <key>CFBundleShortVersionString</key><string>0.1</string>
     <key>LSMinimumSystemVersion</key><string>15.2</string>
     <key>LSUIElement</key><true/>

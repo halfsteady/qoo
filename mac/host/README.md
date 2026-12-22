@@ -71,12 +71,17 @@ Closing a window in qoo leaves it open on the Mac. Another SHOW 1 or
 OPEN for the app brings back closed or failed windows with fresh IDs.
 The host keeps existing windows through brief lookup failures. After
 five seconds it drops them, retries discovery and ignores late results.
-Revocation and lock bypass that grace period.
+Revocation and lock bypass that grace period. At most two lookups can
+be outstanding across all viewers. If both calls are stuck, the host
+waits for one to return. Quit and reopen the host if neither returns.
 
 Only normal-layer windows in the verified process are candidates.
 A window must first be on screen with nonzero opacity and both sides
 larger than one point. Once seen, it stays eligible while hidden,
 minimized or on another Space if macOS still lists it for that launch.
+The host remembers this in memory across connections, pauses in sharing
+and failed scans. A successful scan that no longer lists the window,
+a new process, unchecking the app or quitting the host clears eligibility.
 An app can retain a closed window. Real tab and close behavior is
 unverified. Menus and status items are skipped silently. Warnings for
 unidentified windows are limited to one per app per connection.
@@ -100,6 +105,24 @@ stopped app. After one second of checking it sends a progress notice.
 It verifies the selection again before calling Launch Services and
 requests no activation. The app itself can still take focus or decide
 whether to create a window.
+
+### Local window diagnostics
+
+In app mode the host writes changes to `~/.qoo-share/windows.log` on the
+Mac. Each entry includes the time in Unix seconds, the app bundle ID,
+Mac window number, layer, size in points, on-screen flag and decision.
+The host records only subscribed apps with verified owners. No window
+titles, contents, paths or images are logged. The log stays on the Mac.
+It is readable only by the login account, starts over at 256 KiB and
+may skip entries if the disk is busy. It also records lookups taking
+over half a second and five-second timeouts.
+
+After opening and closing a second disposable document, look for its
+number in the log. A change from `taken` to `gone` means the window
+left the list. `kept` means macOS still lists a previously visible
+window that no longer meets the initial visibility check. `unseen`
+means a window has never passed that check. `layer` marks a skipped
+overlay. If you want to remove the log, quit the host first.
 
 ### View one picked window
 
