@@ -707,8 +707,9 @@ def test_mac_fewer_pixels(s):
     """A window with more pixels than the Mac's encoder takes comes with fewer.
     It is as large as before, and so are the places in it."""
     mac = start(s)
-    w = opened(s, mac, 11, 1, title="Large", w=600, h=400, color=BLUE)
+    w = opened(s, mac, 11, 1, title="Large", w=600, h=400, color=BLUE, corner=20)
     s.cmd("move", 1, 5, 5)  # (or the pointer is what a look finds)
+    corners = []
     for most, tint in ((200, GREEN), (16384, RED), (90, BLUE)):
         w.most_pixels = most
         mac.change(w, color=tint)
@@ -717,12 +718,44 @@ def test_mac_fewer_pixels(s):
         assert size == [600, 400], (most, size)
         for at in ((12, 12), (300, 200), (588, 388)):
             colour(s, f"most-{most}", x + at[0], y + at[1], tint)
+        corners.append(s.pixel(f"most-{most}", x + 1, y + 1))
         s.cmd("click", 1, x + 500, y + 300)
         up = wait_for(lambda: mac.said("button", 11, down=0), "the click")[-1]
         assert (up["x"], up["y"]) == (500, 300), (most, up)
         s.cmd("move", 1, 5, 5)
         assert not mac.said("redraw"), "a good picture was turned down"
         mac.heard.clear()
+    mac.gone(w)
+    wait_for(lambda: not s.windows(), "it to go")
+    desktop = s.pixel("gone", x + 1, y + 1)
+    assert all(near(c, desktop, 20) for c in corners), f"{corners}, but behind them is {desktop}"
+
+
+def test_mac_round_corners(s):
+    """Round corners show what is behind the window, and the plain ground only
+    where the picture does not fill it."""
+    mac = start(s)
+    s.cmd("move", 1, 5, 5)
+    under = opened(s, mac, 11, 1, title="Under", w=1500, h=800, color=GREEN)
+    w = opened(s, mac, 12, 1, title="Round", w=400, h=300, color=RED, corner=24,
+               least=(400, 300), most=(400, 300))
+    x, y, *_ = content(s, w)
+
+    def corners(want, width=400, height=300):
+        for at in ((1, 1), (width - 2, 1), (1, height - 2), (width - 2, height - 2)):
+            colour(s, "corner", x + at[0], y + at[1], want)
+    corners(GREEN)
+    for at in ((200, 2), (2, 150), (200, 150), (12, 12)):
+        colour(s, "corner", x + at[0], y + at[1], RED)
+    mac.change(under, color=BLUE)  # (behind it, something goes on)
+    corners(BLUE)
+    mac.change(w, corner=0)
+    corners(RED)
+    mac.change(w, corner=24)
+    corners(BLUE)
+    s.cmd("fullscreen", w.here)
+    x, y, width, height = wait_for(lambda: content(s, w)[2] > 1000 and content(s, w), "full screen")
+    corners((30, 30, 30), width, height)
 
 
 def test_mac_goodbyes(s):

@@ -92,7 +92,6 @@ struct image_buffer {
 	struct wl_buffer *buffer;
 	struct video_image *image; // while the compositor has it
 	unsigned made;             // which memory it was made for
-	bool see_through;
 };
 
 struct window {
@@ -112,7 +111,7 @@ struct window {
 	struct wl_surface *surface, *picture;
 	struct wl_subsurface *sub;
 	struct wp_viewport *surface_view, *picture_view;
-	struct wl_buffer *plain;
+	struct wl_buffer *plain, *clear; // what is under the picture
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
 	struct xdg_popup *popup;
