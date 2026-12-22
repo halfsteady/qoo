@@ -116,6 +116,7 @@ static unsigned read_all(struct wire_in in) {
 	}
 	if (wire_get_status(in, &status)) {
 		CHECK(status.input <= WIRE_INPUT_NEVER && status.session <= 2);
+		sum += status.clipboard;
 	}
 	if (wire_get_app(in, &app)) {
 		sum += touch(app.bundle.text, app.bundle.length);

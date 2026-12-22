@@ -74,13 +74,20 @@ static size_t letter(const uint8_t *at, size_t left) {
 	return count;
 }
 
+bool wire_is_text(const uint8_t *data, size_t size) {
+	for (size_t at = 0, count; at < size; at += count) {
+		count = letter(data + at, size - at);
+		if (!count) {
+			return false;
+		}
+	}
+	return true;
+}
+
 struct wire_str wire_str(struct wire_in *in) {
 	struct wire_str s = { .length = wire_u16(in) };
 	s.text = (const char *)take(in, s.length);
-	for (size_t at = 0, count; !in->bad && at < s.length; at += count) {
-		count = letter((const uint8_t *)s.text + at, s.length - at);
-		in->bad = !count;
-	}
+	in->bad = in->bad || !wire_is_text((const uint8_t *)s.text, s.length);
 	if (in->bad) {
 		s = (struct wire_str){ .text = "" };
 	}
@@ -119,6 +126,7 @@ bool wire_get_status(struct wire_in in, struct wire_status *out) {
 	out->input = wire_u8(&in);
 	out->session = wire_u8(&in);
 	out->front = wire_u8(&in);
+	out->clipboard = in.at < in.end ? wire_u8(&in) : 0; // (an older host has none)
 	return !in.bad && out->input <= WIRE_INPUT_NEVER && out->session <= 2;
 }
 
@@ -184,7 +192,7 @@ bool wire_get_picture(struct wire_in in, struct wire_picture *out) {
 
 bool wire_get_pointer(struct wire_in in, struct wire_pointer *out) {
 	*out = (struct wire_pointer){ .shape = wire_u8(&in), .scale = 1 };
-	if (out->shape != 255) {
+	if (out->shape != WIRE_POINTER_DRAWN) {
 		return !in.bad;
 	}
 	out->width = wire_u16(&in);

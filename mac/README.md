@@ -251,14 +251,14 @@ Each side sends HELLO first and reads nothing else before the other's.
 | `0x021` WINDOW_GONE | window | |
 | `0x022` PICTURE | window | see below |
 | `0x023` ASK | window | `u8 what`, `u32 sequence` of the BUTTON it comes from, or 0. 1 move, 2 minimise, 3 full screen, 4 leave full screen, 5 zoom, 6 come to the front, 7 look here |
-| `0x024` POINTER | instance | `u8 shape`: a number from `wp_cursor_shape_v1`, 0 none, 255 a picture: `u16 w, h, hot x, hot y` in pixels, `f32 scale`, RGBA |
+| `0x024` POINTER | instance | `u8 shape`: a number from `wp_cursor_shape_v1`, 0 none, 255 a picture: `u16 w, h, hot x, hot y` in pixels (at most 512 each way, and the hot spot is in it), `f32 scale` in pixels for each point (0.5 to 8), then `w × h` times RGBA, the colours already multiplied by the alpha, as a Mac bitmap has them. What an agent points with is drawn by qoo all the same |
 | `0x025` NOTICE | window or 0 | `u8 what`, `str text` for people. 1: something opened that can only be used at the Mac. 2: too much is being shown for the Mac to keep up |
 | `0x026` RESULT | window | `u32 sequence`, `u8 result`: what became of a piece of input, see Input |
 | `0x110` SHOW | app | `u8 on`. Send this app's windows, or stop. id 0: every app. It holds while the app quits and starts again |
-| `0x111` OPEN | app | What a click on it in the Dock does: start it, or have it open a window if it has none. The host asks macOS not to bring it to the front; the app itself may do so all the same, and it decides whether it opens a window. Implies SHOW |
+| `0x111` OPEN | app | What a click on it in the Dock does: start it, or have it open a window if it has none. The host asks macOS not to bring it to the front; the app itself may do so all the same, and it decides whether it opens a window. Implies SHOW, and brings back windows that were closed here only (see CLOSE) or could not be shown |
 | `0x112` ICON | app | |
 | `0x120` SIZE | window | `u32 serial`, `f32 width, height`, `f32 scale`: please be this large. Newer ones replace older ones |
-| `0x121` CLOSE | window | press its close button. The window may stay, to ask something |
+| `0x121` CLOSE | window | press its close button. The window may stay, to ask something. A host that is only for looking leaves the window open at the Mac: it sends WINDOW_GONE, and the window again under a new number after the next SHOW 1 or OPEN for its app |
 | `0x122` SHOWN | window | `u32 number`, `u32` microseconds it took to decode. Every picture up to this number is done with, seen or not |
 | `0x123` DISMISS | window | put this menu or popover away |
 | `0x124` REDRAW | window | the last picture could not be used, see below |
@@ -370,6 +370,107 @@ held down besides the key or button itself: 1 shift, 2 control, 4 option,
   cannot do that, 4 dropped while it waited. "Passed on" means given to macOS;
   what the app made of it nobody can promise.
 
+### The clipboard
+
+*(To be agreed. The viewer can paste on the Mac; the host has none of it yet, and
+nobody has written copying to qoo.)*
+
+In qoo every cursor has a clipboard of its own. A Mac has one, the pasteboard,
+for all its apps. The two are not kept the same. What a cursor has copied goes to
+the Mac when it pastes there, and what it copies there comes to its clipboard.
+
+| Kind | id | Body |
+|---|---|---|
+| `0x030` CLIP | instance | `u32 serial`, `u8 what`: this app has copied something, asked to from qoo. 1 = plain text, 2 = something that can be pasted only on the Mac |
+| `0x140` CLIP | instance | `u32 serial`, `u8 what`, `u32 instance, u32 copy`: this is what would be pasted in this app now. 0 = nothing, 1 = plain text, 2 = only what was copied on the Mac. The last two say which copy that was, by its instance and the serial of its CLIP; 0, 0: it comes from elsewhere |
+| `0x031`, `0x141` CLIP_GET | instance | `u32 serial`, of a CLIP with `what` 1 that the other side has sent for it: let me have it |
+| `0x032`, `0x142` CLIP_DATA | instance | `u32 serial`, `u8 result` (0 here it is, 1 no longer there, 2 too large), then UTF-8 to the end of the body |
+
+A CLIP says that there is something, not what. **No text travels until somebody
+pastes**: a password copied in qoo does not go to the Mac because a Mac app has
+the focus.
+
+- Somebody at the Mac switches it on, each way for itself; at first both are off.
+  STATUS gets one more byte at its end, `u8 clipboard`: bit 0, pasting from qoo;
+  bit 1, copying to qoo. A host that does not send it has neither.
+
+  | | ⌘V from qoo | CLIP from the host |
+  |---|---|---|
+  | neither | a key like others: the Mac's own pasteboard | none |
+  | pasting only | as below | `what` is always 2: that something was copied, and no text |
+  | copying only | a key like others | as below |
+  | both | as below | as below |
+
+- Every CLIP has a new `serial`, counted for each direction. Every CLIP_GET gets
+  exactly one CLIP_DATA. One with an old serial gets result 1, not what is newer.
+- At most 1 MiB of text. CLIP_DATA goes behind everything else that waits, in
+  parts of 64 KiB, so that a key never waits for it. So a newer CLIP can come
+  before the CLIP_DATA of an older one.
+- The viewer does not take the host's word for it that somebody has asked. A ⌘V it
+  has sent is good for one CLIP_GET, for the CLIP that was the newest as the key
+  went down, and for two seconds, in which the text has to be there as well. A ⌘C
+  or ⌘X is good for one CLIP, for three seconds. Both end at once, also for text
+  that is on its way, when the keys go to another window, when the clipboard
+  changes, when the switch is turned off and when the Mac is locked. Whatever is
+  asked for after that gets result 1; a CLIP is ignored.
+- So a copy that takes the app longer than the cursor stays in its window is lost.
+- A new connection starts with nothing. The viewer sends CLIP again for an
+  instance that has the keys.
+
+**Pasting on the Mac.** This is ⌘V from qoo only, also with Shift and Option, not
+the app's own Paste menu.
+It pastes what the cursor has copied, or nothing. **It never falls back on what
+else is on the Mac's pasteboard.** (What the host cannot rule out is said at the
+end of each of these two parts.)
+
+- As the key goes down the host notes the serial, the instance, the window and
+  whose turn it is. It looks again whether they are still the same before it
+  changes the pasteboard, and once more before the keys go in.
+- If `instance, copy` name a CLIP this host has sent in this same connection, and
+  the pasteboard has not changed since (`changeCount`), ⌘V goes in as it is. So
+  between two Mac apps nothing is lost, and pictures and files work too.
+- Whoever types ⌘C and at once ⌘V means that copy, before anybody has been told of
+  it. So if ⌘C or ⌘X went in less than a second ago, in the same turn, and the
+  pasteboard has not changed since, the host waits for that first. And a CLIP it
+  has sent counts as what is to be pasted in that instance until the viewer sends
+  one.
+- Otherwise, with `what` 1, the host asks for the text. It holds ⌘V with all of its
+  keys, and everything after it for that instance, until the text is there. The
+  rest of the host goes on meanwhile. Then it puts the text on the pasteboard, and
+  lets the keys go in.
+- Nothing is pasted if there has been no CLIP, or it says there is nothing, or only
+  something on the Mac that is no longer there; if the text is too large, not
+  UTF-8 or gone; if a newer CLIP has come since; if it takes more than a second;
+  or if the window, the turn, the permission or the connection has gone. What was
+  held gets RESULT 4, and there is a NOTICE. Keys and buttons that went down before
+  are let go of as always.
+- The text replaces what was on the pasteboard, and that is not put back. The
+  switch at the Mac says so. (There is no way to put back everything that may be
+  there.)
+- Other programs can write to the pasteboard at any moment. The host checks its
+  `changeCount` right before the keys go in and gives up if it is not its own. The
+  time between that and the app reading it cannot be closed.
+
+**Copying on the Mac.** ⌘C or ⌘X from qoo is what asks for it. What somebody
+copies at the Mac is not told, nor what an app puts there by itself, as far as the
+host can see the difference.
+
+- The first change of the pasteboard within a second after that key went in, in
+  the same turn, is taken for its copy.
+- Copying to qoo is on: if it has plain text, the host keeps that, as the
+  pasteboard may be another's a moment later, and sends `what` 1.
+- `what` is 2, and the host does not read it, if copying to qoo is off, if there is
+  no plain text, or if it is marked as concealed or transient
+  (`org.nspasteboard.ConcealedType`, `…TransientType`: password managers do). Not
+  every program marks its secrets.
+- macOS does not say which program wrote it. If another one writes in just that
+  second, that can be taken for the copy. With copying to qoo on, its text can get
+  to qoo. With pasting only, no text does, but ⌘V in a Mac app can paste it there,
+  where whoever looks at that window in qoo sees it. The switches at the Mac say so.
+- The switch for pasting also says that qoo then learns that something was copied,
+  and that this takes the place of what the cursor had copied before.
+- What the host itself has put there is not a copy.
+
 ### Alive
 
 | Kind | Body |
@@ -386,9 +487,7 @@ Eight seconds without a PONG, or without a PING, and the other side is gone.
 
 ## Not in version 1
 
-- **The clipboard.** `0x030`–`0x032` and `0x140`–`0x142` are kept for it. It will
-  be off until switched on, plain text first, and only for copies that can be
-  put down to one instance and one cursor.
+- On the clipboard: pictures, styled text and files.
 - **Who is who.** A Wayland seat does not say which qoo cursor is behind it, so
   for now `cursor` and `who` are 0. qoo will get a small protocol to tell.
 - The Mac's menu bar (its shortcuts work), sound, files and dragging between

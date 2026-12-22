@@ -49,6 +49,7 @@ bool reach(struct viewer *viewer) {
 	viewer->met = viewer->listed = false;
 	viewer->pings = viewer->pongs = 0;
 	viewer->sequence = 0;
+	clips_start(viewer);
 	if (viewer->socket) {
 		viewer->patience = PINGS_MISSED;
 		viewer->link = link_to_socket(viewer->loop, viewer->socket, &host_handler, viewer);

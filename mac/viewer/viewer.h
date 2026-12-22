@@ -85,6 +85,9 @@ struct viewer {
 	struct wire_status said; // of this, people have been told
 	uint64_t pings, pongs;
 	uint32_t sequence; // of the last press, key or scroll
+	uint8_t clipboard; // enum wire_clipboard: what is switched on at the Mac
+	uint32_t clips;    // the last CLIP
+	uint64_t secret;   // so that we know what was copied through this connection
 	int status;        // what to exit with
 	bool done;
 };
@@ -125,9 +128,12 @@ struct instance {
 	struct wp_cursor_shape_manager_v1 *shapes;
 	struct xdg_activation_v1 *activation;
 	struct wl_seat *seat;
+	struct wl_data_device_manager *clipboards;
 	struct wl_list windows; // struct window
 	struct input *input;
+	struct clip *clip;      // NULL: there are none here
 	uint8_t shape;          // of the pointer, as the Mac app wants it
+	struct drawing *drawing; // its own, if it has had one
 	bool failed;            // the connection broke; end it when it is safe
 	bool behind;            // it does not take all we have to say
 };
@@ -282,6 +288,7 @@ void input_forget(struct input *input, struct window *window);
 /* The Mac no longer knows what is held down here. */
 void input_lost(struct input *input);
 void input_found(struct input *input, struct window *window); // (after that)
+bool input_has_keys(struct input *input); // what is typed goes to one of its windows
 /* The Mac is locked or asleep: it lets go of everything, and until it is in use
  * again it is told nothing. */
 void input_pause(struct input *input);
@@ -294,5 +301,30 @@ uint32_t input_press_serial(struct input *input);
 uint32_t input_drag_serial(struct input *input, uint32_t sequence);
 /* qoo has taken over a drag: as far as the Mac goes, the button is up. */
 void input_drop_buttons(struct input *input);
+
+/* shape.c */
+void shape_told(struct instance *instance, const struct wire_pointer *pointer);
+/* The picture that is the pointer, and which point of it points. NULL: it is a
+ * shape with a name. */
+struct wl_surface *shape_drawing(struct instance *instance, int *hot_x, int *hot_y);
+void shape_forget(struct instance *instance);
+
+/* clip.c */
+struct clip *clip_create(struct instance *instance);
+void clip_destroy(struct clip *clip);
+/* Tell the Mac what would be pasted there now, if it is to know that and does
+ * not yet. */
+void clip_tell(struct clip *clip);
+/* This has been typed, and the Mac knows: it may be cmd-V or cmd-C. */
+void clip_typed(struct clip *clip, uint32_t letter, uint8_t held);
+/* The keys go elsewhere, or the Mac is locked: what was typed before that is no
+ * reason any more to give the Mac anything, or to take a copy from it. */
+void clip_forbid(struct clip *clip);
+/* The Mac asks for the text; and it says that this app has copied something. */
+void clip_wanted(struct viewer *viewer, uint32_t instance, uint32_t serial);
+void clip_copied(struct instance *instance, uint32_t serial);
+void clip_lost(struct clip *clip);
+void clips_start(struct viewer *viewer); // (with each connection)
+void clips_allowed(struct viewer *viewer, uint8_t clipboard);
 
 #endif

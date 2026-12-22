@@ -36,7 +36,7 @@ endforeach
 
 executable('qoo-mac',
   ['main.c', 'reach.c', 'app.c', 'input.c', 'window.c', 'video.c', 'keys.c', 'link.c',
-    'wire.c', 'order.c', 'door.c', 'launcher.c', 'say.c', generated],
+    'wire.c', 'clip.c', 'shape.c', 'order.c', 'door.c', 'launcher.c', 'say.c', generated],
   dependencies: [
     dependency('wayland-client'),
     dependency('wayland-server'), # (its event loop)

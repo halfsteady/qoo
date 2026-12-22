@@ -122,8 +122,10 @@ void input_shape(struct input *input) {
 		return;
 	}
 	uint8_t shape = input->instance->shape;
-	if (!shape) {
-		wl_pointer_set_cursor(input->pointer, input->enter_serial, NULL, 0, 0);
+	int hot_x = 0, hot_y = 0;
+	struct wl_surface *drawing = shape_drawing(input->instance, &hot_x, &hot_y);
+	if (!shape || drawing) {
+		wl_pointer_set_cursor(input->pointer, input->enter_serial, drawing, hot_x, hot_y);
 	} else if (input->shape) {
 		wp_cursor_shape_device_v1_set_shape(input->shape, input->enter_serial, shape);
 	}
@@ -275,6 +277,9 @@ static void send_key(struct input *input, struct mac_key key, bool down, bool re
 		wire_put_u8(out, key.held);
 		wire_put_str(out, key.text);
 		send(input);
+		if (down) {
+			clip_typed(input->instance->clip, key.letter, key.held);
+		}
 	}
 }
 
@@ -358,6 +363,7 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard,
 }
 
 static void let_go_keys(struct input *input) {
+	clip_forbid(input->instance->clip);
 	repeat_stop(input);
 	input->ndown = 0;
 	send_focus(input, input->focus, false); // (which lets go of all keys)
@@ -385,6 +391,7 @@ static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t se
 	if (window != input->focus) {
 		let_go_keyboard(input);
 		input->focus = window;
+		clip_tell(input->instance->clip);
 		send_focus(input, window, true);
 	}
 }
@@ -593,8 +600,13 @@ void input_lost(struct input *input) {
 
 void input_found(struct input *input, struct window *window) {
 	if (input->focus == window) {
+		clip_tell(input->instance->clip);
 		send_focus(input, window, true);
 	}
+}
+
+bool input_has_keys(struct input *input) {
+	return input && input->focus && input->focus->id;
 }
 
 void input_pause(struct input *input) {
