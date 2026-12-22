@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "cursor-shape-v1-client.h"
 #include "single-pixel-buffer-v1-client.h"
@@ -41,6 +42,132 @@ void app_destroy(struct app *app) {
 	free(app->bundle);
 	free(app->name);
 	free(app);
+}
+
+static bool same(const char *one, const char *other) {
+	return one && other && !strcasecmp(one, other);
+}
+
+/* `start` it if it does not run. */
+static void ask_for(struct app *app, bool start) {
+	struct link *link = app->viewer->link;
+	start = start && !app->running;
+	if (app->shown || !link) {
+		return;
+	}
+	app->shown = true;
+	struct wire_out *out = link_begin(link, start ? WIRE_V_OPEN : WIRE_V_SHOW, app->id);
+	if (!start) {
+		wire_put_u8(out, 1);
+	}
+	link_send(link);
+}
+
+/* Which app is meant. A bundle id means that one, whatever the names of others. */
+static struct app *find(struct viewer *viewer, struct wanted *wanted) {
+	struct app *app, *found = NULL;
+	wl_list_for_each(app, &viewer->apps, link) {
+		if (same(app->bundle, wanted->name)) {
+			wanted->unclear = false;
+			return app;
+		}
+		if (same(app->name, wanted->name)) {
+			wanted->unclear = found;
+			found = found ? found : app;
+		}
+	}
+	return wanted->unclear ? NULL : found;
+}
+
+static void say_unclear(struct viewer *viewer, struct wanted *wanted) {
+	fprintf(stderr, "qoo-mac: the Mac has several apps called %s. Name one by its "
+		"bundle id:\n", wanted->name);
+	struct app *app;
+	wl_list_for_each(app, &viewer->apps, link) {
+		if (same(app->name, wanted->name) && app->bundle) {
+			fputs("  ", stderr);
+			put_words(stderr, app->bundle, strlen(app->bundle));
+			fputc('\n', stderr);
+		}
+	}
+}
+
+void app_listed_late(struct app *app) {
+	struct viewer *viewer = app->viewer;
+	for (int i = 0; i < viewer->wanted_count; i++) {
+		struct wanted *wanted = &viewer->wanted[i];
+		if (!wanted->bundle && !wanted->unclear && find(viewer, wanted) == app) {
+			wanted->bundle = strdup(app->bundle);
+		}
+		/* (Not started: it is long since somebody asked, and it may have been
+		 * quit, or updated.) */
+		if (same(app->bundle, wanted->bundle)) {
+			ask_for(app, false);
+		}
+	}
+}
+
+bool app_asked_for(struct viewer *viewer, uint32_t id) {
+	struct app *app = app_by_id(viewer, id);
+	return !viewer->list && (!viewer->wanted_count || !app || app->shown);
+}
+
+static int by_name(const void *a, const void *b) {
+	const struct app *one = *(struct app *const *)a, *other = *(struct app *const *)b;
+	int order = strcasecmp(one->name, other->name);
+	return order ? order : strcmp(one->bundle, other->bundle);
+}
+
+static void print_apps(struct viewer *viewer) {
+	size_t count = (size_t)wl_list_length(&viewer->apps), i = 0;
+	struct app **apps = calloc(count + 1, sizeof(*apps)), *app;
+	if (!apps) {
+		return;
+	}
+	wl_list_for_each(app, &viewer->apps, link) {
+		if (app->name && app->bundle) {
+			apps[i++] = app;
+		}
+	}
+	qsort(apps, count = i, sizeof(*apps), by_name);
+	for (i = 0; i < count; i++) {
+		put_words(stdout, apps[i]->name, strlen(apps[i]->name));
+		putchar('\t');
+		put_words(stdout, apps[i]->bundle, strlen(apps[i]->bundle));
+		puts(apps[i]->running ? "\trunning" : "\t-");
+	}
+	free(apps);
+}
+
+void apps_listed(struct viewer *viewer) {
+	if (wl_list_empty(&viewer->apps) && (viewer->list || viewer->wanted_count)) {
+		fprintf(stderr, "qoo-mac: the Mac names no apps. If somebody there chooses "
+			"what is shown, leave the names out\n");
+	}
+	if (viewer->list) {
+		print_apps(viewer);
+		viewer->done = true;
+		return;
+	}
+	int found = 0;
+	for (int i = 0; i < viewer->wanted_count; i++) {
+		struct wanted *wanted = &viewer->wanted[i];
+		struct app *app = find(viewer, wanted);
+		if (app) {
+			found++;
+			wanted->bundle = strdup(app->bundle);
+			ask_for(app, true);
+		} else if (wanted->unclear) {
+			say_unclear(viewer, wanted);
+		} else {
+			fprintf(stderr, "qoo-mac: the Mac has no app called %s "
+				"(qoo-mac --list MAC says which it has)\n", wanted->name);
+		}
+	}
+	if (viewer->wanted_count && !found) {
+		viewer->status = 1;
+		viewer->done = true;
+	}
 }
 
 struct instance *instance_by_id(struct viewer *viewer, uint32_t id) {

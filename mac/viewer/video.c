@@ -224,6 +224,7 @@ static void *video_run(void *data) {
 			if (fine) {
 				cut_corners(image,
 					(double)corner * image->width / job.about.points_width);
+				image->corner = (double)corner;
 				image->number = job.about.number;
 				image->geometry = job.about.geometry;
 				image->serial = job.about.serial;

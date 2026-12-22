@@ -177,9 +177,7 @@ static struct image_buffer *buffer_for(struct window *window,
 			buffer = b;
 		}
 	}
-	bool see_through = window->corner > 0;
-	if (buffer->buffer && buffer->made == image->made &&
-			buffer->see_through == see_through) {
+	if (buffer->buffer && buffer->made == image->made) {
 		return buffer;
 	}
 	if (buffer->buffer) {
@@ -189,9 +187,8 @@ static struct image_buffer *buffer_for(struct window *window,
 		(int32_t)image->room);
 	buffer->window = window;
 	buffer->made = image->made;
-	buffer->see_through = see_through;
 	buffer->buffer = wl_shm_pool_create_buffer(pool, 0, image->width, image->height,
-		image->stride, see_through ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
+		image->stride, WL_SHM_FORMAT_ARGB8888);
 	wl_buffer_add_listener(buffer->buffer, &buffer_listener, buffer);
 	wl_shm_pool_destroy(pool);
 	return buffer;
@@ -228,6 +225,22 @@ static void frame_shown(void *data, struct wl_callback *callback, uint32_t time)
 
 static const struct wl_callback_listener frame_listener = { .done = frame_shown };
 
+/* What is behind this part of a surface need not be drawn: all but the corners.
+ *
+ * It is said for every surface, and none has a buffer that is opaque by nature:
+ * wlroots (0.19) does not notice when such a one makes way for one that is not,
+ * and what was hidden behind it stays black. */
+static void set_solid(struct window *window, struct wl_surface *surface,
+		int width, int height, int corner) {
+	struct wl_region *region = wl_compositor_create_region(window->instance->compositor);
+	if (width > 2 * corner && height > 2 * corner) {
+		wl_region_add(region, corner, 0, width - 2 * corner, height);
+		wl_region_add(region, 0, corner, width, height - 2 * corner);
+	}
+	wl_surface_set_opaque_region(surface, region);
+	wl_region_destroy(region);
+}
+
 static void draw_picture(struct window *window) {
 	struct video_image *image = window->next;
 	if (!image || window->frame) {
@@ -240,11 +253,16 @@ static void draw_picture(struct window *window) {
 	window->picture_geometry = image->geometry;
 	window->picture_width = (double)image->points_width;
 	window->picture_height = (double)image->points_height;
+	window->picture_corner = image->corner;
 	window->showing = image->number;
 	window->showing_usec = image->decode_usec;
 	wl_surface_attach(window->picture, buffer->buffer, 0, 0);
 	wp_viewport_set_destination(window->picture_view,
 		whole(window->picture_width), whole(window->picture_height));
+	/* (A stretched pixel reaches as far as it is large.) */
+	set_solid(window, window->picture, whole(window->picture_width),
+		whole(window->picture_height), image->corner > 0 ?
+			(int)ceil(image->corner + window->picture_width / image->width) : 0);
 	wl_surface_damage_buffer(window->picture, 0, 0, image->width, image->height);
 	window->frame = wl_surface_frame(window->picture);
 	wl_callback_add_listener(window->frame, &frame_listener, window);
@@ -252,6 +270,18 @@ static void draw_picture(struct window *window) {
 }
 
 /* Everything as it should be now, in one step. */
+/* What lies under the picture: nothing where it has round corners, and a plain
+ * dark ground where it does not fill the window. */
+static void draw_ground(struct window *window) {
+	bool fills = window->picture_width && !window->offset_x && !window->offset_y &&
+		window->box_width == whole(window->picture_width) &&
+		window->box_height == whole(window->picture_height);
+	bool clear = window->popup || (fills && window->picture_corner > 0 && !window->fullscreen);
+	wl_surface_attach(window->surface, clear ? window->clear : window->plain, 0, 0);
+	wl_surface_damage_buffer(window->surface, 0, 0, 1, 1);
+	set_solid(window, window->surface, clear ? 0 : window->box_width, window->box_height, 0);
+}
+
 static void window_draw(struct window *window) {
 	if (!window->configured) {
 		return; // qoo has to speak first
@@ -261,12 +291,11 @@ static void window_draw(struct window *window) {
 	wl_subsurface_set_position(window->sub, (int)window->offset_x,
 		(int)window->offset_y);
 	wl_surface_commit(window->picture);
-	wl_surface_attach(window->surface, window->plain, 0, 0);
+	draw_ground(window);
 	wp_viewport_set_destination(window->surface_view, window->box_width,
 		window->box_height);
 	xdg_surface_set_window_geometry(window->xdg, 0, 0, window->box_width,
 		window->box_height);
-	wl_surface_damage_buffer(window->surface, 0, 0, 1, 1);
 	wl_surface_commit(window->surface);
 	window->mapped = true;
 	if (window->patience) {
@@ -503,9 +532,11 @@ static void window_open(struct window *window) {
 	wl_surface_set_input_region(window->picture, none);
 	wl_region_destroy(none);
 	bool popup = is_popup(window->role) && window->parent;
-	uint32_t dark = popup ? 0 : 0x1e1e1e1eu;
+	uint32_t dark = 0x1e1e1e1eu;
 	window->plain = wp_single_pixel_buffer_manager_v1_create_u32_rgba_buffer(
-		instance->pixels, dark, dark, dark, popup ? 0 : UINT32_MAX);
+		instance->pixels, dark, dark, dark, UINT32_MAX - 1); // (see set_solid)
+	window->clear = wp_single_pixel_buffer_manager_v1_create_u32_rgba_buffer(
+		instance->pixels, 0, 0, 0, 0);
 
 	window->xdg = xdg_wm_base_get_xdg_surface(instance->wm, window->surface);
 	xdg_surface_add_listener(window->xdg, &surface_listener, window);
@@ -597,7 +628,6 @@ bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *a
 	window->min_height = (double)about->min_height;
 	window->max_width = (double)about->max_width;
 	window->max_height = (double)about->max_height;
-	window->corner = (double)about->corner;
 	video_set_corner(window->video, about->corner);
 	bool renamed = set_text(&window->title, about->title);
 	if (fresh) {
@@ -654,6 +684,7 @@ void window_destroy(struct window *window) {
 	wl_surface_destroy(window->picture);
 	wl_surface_destroy(window->surface);
 	wl_buffer_destroy(window->plain);
+	wl_buffer_destroy(window->clear);
 	for (int i = 0; i < VIDEO_IMAGES; i++) {
 		if (window->buffers[i].buffer) {
 			wl_buffer_destroy(window->buffers[i].buffer);

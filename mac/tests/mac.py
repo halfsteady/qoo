@@ -27,20 +27,24 @@ BIN = os.environ.get("QOO_MAC_BIN", os.path.join(run.ROOT, "build-mac", "qoo-mac
 BLUE, GREEN, RED, WHITE = (40, 70, 200), (60, 160, 90), (200, 60, 50), (250, 250, 250)
 
 
-def start(s, *options, show=True):
+def start(s, *options):
     """A pretend Mac with two apps, and qoo-mac connected to it."""
     mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
     s.macs = getattr(s, "macs", []) + [mac]
     mac.app(1, "com.example.Notes", "Notes")
     mac.app(2, "com.example.Browser", "Browser")
-    s.mac_log = os.path.join(run.OUT, f"{s.name}-qoo-mac.log")
-    with open(s.mac_log, "w") as log:
-        s.viewer = subprocess.Popen([BIN, *options, "--socket", mac.path], env=s.env,
-                                    stdout=log, stderr=subprocess.STDOUT)
-    s.helpers.append(s.viewer)
+    connect(s, mac, *options)
     wait_for(lambda: mac.said("show") or s.viewer.poll() is not None, "qoo-mac to connect")
     assert s.viewer.poll() is None, run.read(s.mac_log)
     return mac
+
+
+def connect(s, mac, *options):
+    s.mac_log = os.path.join(run.OUT, f"{s.name}-qoo-mac.log")
+    with open(s.mac_log, "w") as log:
+        s.viewer = subprocess.Popen([BIN, "--socket", mac.path, *options], env=s.env,
+                                    stdout=log, stderr=subprocess.STDOUT)
+    s.helpers.append(s.viewer)
 
 
 def opened(s, mac, id, app, **about):
@@ -703,8 +707,9 @@ def test_mac_fewer_pixels(s):
     """A window with more pixels than the Mac's encoder takes comes with fewer.
     It is as large as before, and so are the places in it."""
     mac = start(s)
-    w = opened(s, mac, 11, 1, title="Large", w=600, h=400, color=BLUE)
+    w = opened(s, mac, 11, 1, title="Large", w=600, h=400, color=BLUE, corner=20)
     s.cmd("move", 1, 5, 5)  # (or the pointer is what a look finds)
+    corners = []
     for most, tint in ((200, GREEN), (16384, RED), (90, BLUE)):
         w.most_pixels = most
         mac.change(w, color=tint)
@@ -713,12 +718,44 @@ def test_mac_fewer_pixels(s):
         assert size == [600, 400], (most, size)
         for at in ((12, 12), (300, 200), (588, 388)):
             colour(s, f"most-{most}", x + at[0], y + at[1], tint)
+        corners.append(s.pixel(f"most-{most}", x + 1, y + 1))
         s.cmd("click", 1, x + 500, y + 300)
         up = wait_for(lambda: mac.said("button", 11, down=0), "the click")[-1]
         assert (up["x"], up["y"]) == (500, 300), (most, up)
         s.cmd("move", 1, 5, 5)
         assert not mac.said("redraw"), "a good picture was turned down"
         mac.heard.clear()
+    mac.gone(w)
+    wait_for(lambda: not s.windows(), "it to go")
+    desktop = s.pixel("gone", x + 1, y + 1)
+    assert all(near(c, desktop, 20) for c in corners), f"{corners}, but behind them is {desktop}"
+
+
+def test_mac_round_corners(s):
+    """Round corners show what is behind the window, and the plain ground only
+    where the picture does not fill it."""
+    mac = start(s)
+    s.cmd("move", 1, 5, 5)
+    under = opened(s, mac, 11, 1, title="Under", w=1500, h=800, color=GREEN)
+    w = opened(s, mac, 12, 1, title="Round", w=400, h=300, color=RED, corner=24,
+               least=(400, 300), most=(400, 300))
+    x, y, *_ = content(s, w)
+
+    def corners(want, width=400, height=300):
+        for at in ((1, 1), (width - 2, 1), (1, height - 2), (width - 2, height - 2)):
+            colour(s, "corner", x + at[0], y + at[1], want)
+    corners(GREEN)
+    for at in ((200, 2), (2, 150), (200, 150), (12, 12)):
+        colour(s, "corner", x + at[0], y + at[1], RED)
+    mac.change(under, color=BLUE)  # (behind it, something goes on)
+    corners(BLUE)
+    mac.change(w, corner=0)
+    corners(RED)
+    mac.change(w, corner=24)
+    corners(BLUE)
+    s.cmd("fullscreen", w.here)
+    x, y, width, height = wait_for(lambda: content(s, w)[2] > 1000 and content(s, w), "full screen")
+    corners((30, 30, 30), width, height)
 
 
 def test_mac_goodbyes(s):
@@ -742,6 +779,92 @@ def test_mac_goodbyes(s):
     assert done.returncode == 1 and "nothing there speaks our language" in done.stderr, done
 
 
+def test_mac_chosen_apps(s):
+    """Only the apps somebody names are asked for, by name or by bundle id."""
+    mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+    s.macs = [mac]
+    mac.app(1, "com.example.Notes", "Notes")
+    mac.app(2, "com.example.Browser", "Browser")
+    mac.app(10, "com.example.Fake", "com.example.Mail")  # (named like another's bundle id)
+    mac.app(3, "com.example.Mail", "Mail", running=0)
+    mac.app(4, "com.example.Twin", "Twin")
+    mac.app(5, "org.example.Twin", "Twin", running=0)
+    mac.app(6, "net.example.Pair", "Pair", running=0)
+    mac.app(7, "com.example.Pair", "Pair")
+    connect(s, mac, "notes", "com.example.NOTES", "com.example.mail", "Twin",
+            "net.example.pair", "Nonesuch")
+    wait_for(lambda: "Nonesuch" in run.read(s.mac_log), "the word about Nonesuch")
+    text = run.read(s.mac_log)
+    assert text.count("no app called") == 1, text  # (two names for Notes are fine)
+    assert "several apps called Twin" in text and "Pair" not in text, text
+    assert "  com.example.Twin\n  org.example.Twin\n" in text, text
+    opened(s, mac, 11, 1, title="Note", w=300, h=200)
+    mail = opened(s, mac, 13, 3, title="Letters", w=300, h=200)
+    assert [m["id"] for m in mac.said("show")] == [1], mac.said("show")
+    assert [m["id"] for m in mac.said("open")] == [3, 6], mac.said("open")
+
+    # A Mac that sends more than it was asked for: that is not shown.
+    mac.shown.add(0)
+    mac.window(12, 2, title="Private", w=300, h=200)
+    mac.change(mail, title="Letters!")
+    wait_for(lambda: s.windows()[mail.here]["title"] == "Letters!", "what comes after it")
+    assert len(s.windows()) == 2 and not mac.said("shown", 12), s.windows()
+    mac.shown.discard(0)
+
+    # Somebody quits it: it stays that way, until it is started at the Mac.
+    mac.gone(mail)
+    mac.app(3, "com.example.Mail", "Mail", running=0)
+    wait_for(lambda: mail.here not in s.windows(), "Mail to go")
+    mac.app(3, "com.example.Mail", "Mail")
+    opened(s, mac, 14, 3, title="Letters again", w=300, h=200, instance=301)
+    # An update takes it away and brings it back. That is no reason to start it.
+    mac.app_gone(3)
+    wait_for(lambda: len(s.windows()) == 1, "Mail to go once more")
+    mac.windows.pop(14)
+    mac.app(8, "com.example.Mail", "Mail", running=0)
+    wait_for(lambda: mac.said("show", 8), "the new Mail to be asked for")
+    # And the one that was not there is asked for when it is.
+    mac.app(9, "com.example.Nonesuch", "Nonesuch")
+    wait_for(lambda: mac.said("show", 9), "Nonesuch to be asked for")
+    assert [m["id"] for m in mac.said("open")] == [3, 6], mac.said("open")
+    assert [m["id"] for m in mac.said("show")] == [1, 8, 9], mac.said("show")
+    assert [w["title"] for w in s.windows().values()] == ["Note"], s.windows()
+
+
+def test_mac_app_list(s):
+    """--list prints the apps and shows nothing; a name the Mac does not have
+    is an end with a word about it."""
+    mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+    s.macs = [mac]
+    mac.app(1, "com.example.Notes", "Notes")
+    mac.app(2, "com.example.browser", "a browser", running=0)
+    mac.app(3, "com.example.Odd", "Odd\033]0;x\007\tone")
+    mac.window(11, 1, title="Note")
+
+    def told(*argv):
+        done = subprocess.run([BIN, "--socket", mac.path, *argv], env=s.env,
+                              capture_output=True, text=True, timeout=10)
+        return done.returncode, done.stdout, done.stderr
+    code, out, _ = told("--list")
+    assert code == 0 and out == (
+        "a browser\tcom.example.browser\t-\n"
+        "Notes\tcom.example.Notes\trunning\n"
+        "Odd ]0;x  one\tcom.example.Odd\trunning\n"), (code, out)
+    assert not mac.said("show") and not mac.said("open"), mac.heard
+    for mac.input, word in ((0, "Accessibility"), (2, "only for looking"), (1, "")):
+        err = told("--list")[2]
+        assert word in err and ("Accessibility" in err) == (mac.input == 0), (mac.input, err)
+    code, out, err = told("Nonesuch")
+    assert code == 1 and "no app called Nonesuch" in err and not out, (code, out, err)
+    assert told("--list", "Notes")[0] == 2
+    mac.apps.clear()
+    mac.windows.clear()
+    for argv, code in ((("--list",), 0), (("Notes",), 1)):  # (somebody there is to choose)
+        got = told(*argv)
+        assert got[:2] == (code, "") and "names no apps" in got[2], (argv, got)
+    assert not s.windows() and not mac.said("show"), mac.heard
+
+
 def test_mac_options(s):
     """It says what is wrong instead of starting."""
     def told(*argv):
@@ -751,6 +874,17 @@ def test_mac_options(s):
     assert told("--help")[0] == 0 and re.match(r"qoo-mac \d", told("--version")[1])
     assert told("--scale", "9", "mac")[0] == 2 and told("--command", "tab", "mac")[0] == 2
     assert told("-oProxyCommand=true")[0] == 2 and told("--", "-oProxyCommand=true")[0] == 2
+    # What it asks ssh for.
+    os.mkdir(os.path.join(s.runtime, "bin"))
+    ssh = os.path.join(s.runtime, "bin", "ssh")
+    with open(ssh, "w") as f:
+        f.write('#!/bin/sh\nfor word; do echo "[$word]"; done >&2\n')
+    os.chmod(ssh, 0o755)
+    s.env["PATH"] = os.path.dirname(ssh) + ":" + s.env.get("PATH", os.environ["PATH"])
+    for options, program in ((), "qoo-mac-host"), (("-p", "~/qoo/host"), "~/qoo/host"):
+        code, text = told(*options, "me@mac", "Notes")
+        assert code == 1 and f"[--]\n[me@mac]\n[{program}]\n[--stdio]\n" in text, text
+        assert "Notes]" not in text, text
     code, text = told("--socket", "/nowhere")
     assert code == 1 and "cannot reach /nowhere" in text, text
 

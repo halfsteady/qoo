@@ -17,6 +17,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <wayland-client.h>
 #include <wayland-server-core.h>
 #include <xkbcommon/xkbcommon.h>
@@ -25,12 +26,22 @@
 #include "link.h"
 #include "video.h"
 
+/* An app somebody named, by its name or its bundle id. */
+struct wanted {
+	const char *name;
+	char *bundle; // of the app it is, once that is known
+	bool unclear; // there are several of that name
+};
+
 struct viewer {
 	struct wl_event_loop *loop;
 	struct link *link; // NULL: not connected
 	enum command_key command;
 	double scale;      // pixels asked for, for each point
-	bool all;          // every app's windows, not only of those opened here
+	struct wanted *wanted;
+	int wanted_count;  // 0: every app
+	bool list;         // only say which apps there are
+	bool listed;       // the host has named them all
 	struct wl_list apps; // struct app
 	struct wl_list instances; // struct instance
 	int wake_fd;       // some window has a picture
@@ -49,6 +60,7 @@ struct app {
 	uint32_t id;
 	char *bundle, *name;
 	bool running;
+	bool shown; // its windows have been asked for
 };
 
 /* An app that runs, and its connection while it has windows. */
@@ -81,7 +93,6 @@ struct image_buffer {
 	struct wl_buffer *buffer;
 	struct video_image *image; // while the compositor has it
 	unsigned made;             // which memory it was made for
-	bool see_through;
 };
 
 struct window {
@@ -95,13 +106,12 @@ struct window {
 	double x, y;                // from the parent, for a menu
 	double width, height;       // what the Mac says it is
 	double min_width, min_height, max_width, max_height;
-	double corner;
 
 	/* The surface qoo knows is a plain rectangle; the picture lies on it. */
 	struct wl_surface *surface, *picture;
 	struct wl_subsurface *sub;
 	struct wp_viewport *surface_view, *picture_view;
-	struct wl_buffer *plain;
+	struct wl_buffer *plain, *clear; // what is under the picture
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
 	struct xdg_popup *popup;
@@ -121,7 +131,7 @@ struct window {
 	struct video_image *next;   // decoded, not on screen
 	struct wl_callback *frame;  // the picture in front of it is not yet shown
 	uint32_t showing, showing_usec, picture_serial, picture_geometry;
-	double picture_width, picture_height;
+	double picture_width, picture_height, picture_corner;
 	struct wl_event_source *patience; // for the first picture
 	struct wl_event_source *unseen;   // a picture nobody has seen for so long
 	bool resting;               // nobody sees it, and the Mac knows
@@ -136,6 +146,12 @@ struct window {
 struct app *app_by_id(struct viewer *viewer, uint32_t id);
 struct app *app_know(struct viewer *viewer, uint32_t id);
 void app_destroy(struct app *app); // (and all that run of it)
+/* The host has named all its apps: print them, or ask for those we want. */
+void apps_listed(struct viewer *viewer);
+/* It names one more, or one again: ask for that if it is one we want. */
+void app_listed_late(struct app *app);
+/* False: the host sends windows of an app that nobody asked for. */
+bool app_asked_for(struct viewer *viewer, uint32_t id);
 struct instance *instance_by_id(struct viewer *viewer, uint32_t id);
 struct instance *instance_know(struct app *app, uint32_t id);
 bool instance_connect(struct instance *instance); // (does nothing if it is)
@@ -143,6 +159,10 @@ void instance_destroy(struct instance *instance);
 /* Between turns of the loop: read what is waiting, send what is written, and
  * let go of connections nobody needs. */
 void instance_tend(struct instance *instance);
+
+/* main.c */
+/* Words from the Mac, without what would do something to a terminal. */
+void put_words(FILE *to, const char *text, size_t length);
 
 /* window.c */
 struct window *window_by_id(struct viewer *viewer, uint32_t id);

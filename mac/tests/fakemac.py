@@ -130,9 +130,11 @@ class FakeMac:
     def __init__(self, path):
         self.path = path
         self.windows, self.apps, self.heard = {}, {}, []
+        self.shown = set()       # the apps it wants to see; 0: every one
         self.wrong = []          # what the viewer did against the agreement
         self.sequence = 0
         self.answer = PASSED_ON  # to input
+        self.input = 1           # 0: macOS does not allow it, 2: only for looking
         self.lock = threading.RLock()
         self.conn = None
         self.hello = None
@@ -144,28 +146,34 @@ class FakeMac:
         threading.Thread(target=self._serve, daemon=True).start()
 
     # -- the tests' side ---------------------------------------------------
-    def app(self, id, bundle, name):
-        self.apps[id] = (bundle, name)
-        self._send(APP, id, string(bundle) + string(name) + b"\1")
+    def app(self, id, bundle, name, running=1):
+        with self.lock:
+            self.apps[id] = bundle, name, running
+            self._send(APP, id, string(bundle) + string(name) + bytes([running]))
+
+    def app_gone(self, id):
+        with self.lock:
+            self.apps.pop(id)
+            self.shown.discard(id)
+            self._send(APP_GONE, id)
 
     def window(self, id, app, **about):
         with self.lock:
             w = self.windows[id] = Window(self, id, app, **about)
-            self._send(WINDOW, id, w.told())
-            self.draw(w)
+            self._tell(w)
         return w
 
     def change(self, w, /, **about):
         with self.lock:
             for key, value in about.items():
                 setattr(w, key, value)
-            self._send(WINDOW, w.id, w.told())
-            self.draw(w)
+            self._tell(w)
 
     def gone(self, w):
         with self.lock:
             self.windows.pop(w.id, None)
-            self._send(WINDOW_GONE, w.id)
+            if self._asked_for(w):
+                self._send(WINDOW_GONE, w.id)
 
     def ask(self, w, what, sequence=0):
         self._send(ASK, w.id, struct.pack("!BI", what, sequence))
@@ -186,7 +194,7 @@ class FakeMac:
         with self.lock:
             w.changed = True
             if self.conn is None or w.waiting >= 2 or self.held_back or \
-                    not w.live or w.id not in self.windows:
+                    not w.live or w.id not in self.windows or not self._asked_for(w):
                 return
             w.changed = False
             image = w.draw()
@@ -217,6 +225,15 @@ class FakeMac:
         os.unlink(self.path)
 
     # -- the wire ------------------------------------------------------------
+    def _asked_for(self, w):
+        """(A test may put a 0 into `shown`, for a Mac that sends too much.)"""
+        return bool(self.shown & {0, w.app})
+
+    def _tell(self, w):
+        if self._asked_for(w):
+            self._send(WINDOW, w.id, w.told())
+            self.draw(w)
+
     def _send(self, kind, id, body=b""):
         with self.lock:
             if self.conn is None:
@@ -257,10 +274,11 @@ class FakeMac:
                       "scale": r.take("f"), "codecs": list(r.data[r.at + 1:])}
         with self.lock:
             self.conn = conn
+            self.shown = set()
             self._send(HELLO, 0, struct.pack("!IHH", MAGIC, 1, 0) + string("fakemac"))
-            self._send(STATUS, 0, b"\1\1\0\1")
-            for id, (bundle, name) in self.apps.items():
-                self._send(APP, id, string(bundle) + string(name) + b"\1")
+            self._send(STATUS, 0, bytes([1, self.input, 0, 1]))
+            for id, about in list(self.apps.items()):
+                self.app(id, *about)
         while True:
             try:
                 m = parse(*message())
@@ -281,6 +299,8 @@ class FakeMac:
         if name == "key":
             assert not (m["text"] and m["held"] & 14), f"text in a shortcut: {m}"
             assert not m["text"] or m["down"], f"a release that types: {m}"
+        if name in ("show", "open"):
+            assert m["id"] in self.apps or (name == "show" and not m["id"]), f"{m}: no such app"
         if name == "live" and w:
             assert bool(m["on"]) != w.live, f"{m} twice"
         if name == "shown" and w:
@@ -296,10 +316,13 @@ class FakeMac:
                 old = m.get("geometry", w and w.geometry) != (w and w.geometry)
                 self._send(RESULT, m["id"], struct.pack(
                     "!IB", m["sequence"], OLD_PICTURE if old and m.get("down", 1) else self.answer))
-            if name == "show" and m["on"]:
+            if name == "open":
+                self.app(m["id"], *self.apps[m["id"]][:2])
+            if name == "open" or (name == "show" and m["on"]):
+                self.shown.add(m["id"])
                 for other in self.windows.values():
-                    self._send(WINDOW, other.id, other.told())
-                    self.draw(other)
+                    if m["id"] in (0, other.app):
+                        self._tell(other)
             if name in self.on and w:
                 self.on[name](w, m)
             elif w and name == "size":

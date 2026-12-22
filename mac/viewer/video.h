@@ -23,6 +23,7 @@ struct video_image {
 	unsigned made;           // which memory this is: another number, other memory
 	uint32_t number, geometry, serial; // of the picture it is
 	float points_width, points_height;
+	double corner;           // cut out of it, in points
 	uint32_t decode_usec;
 };
 
