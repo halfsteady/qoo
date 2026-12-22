@@ -163,6 +163,12 @@ void qoo_plane_map(struct qoo_output *output, int desktop, struct qoo_map *map) 
 	}
 }
 
+/* How far its view has gone from where it began, and its windows with it. */
+void qoo_plane_gone(struct qoo_output *output, int desktop, double *x, double *y) {
+	*x = qoo_plane_on(output, desktop) ? state(output, desktop)->x : 0;
+	*y = qoo_plane_on(output, desktop) ? state(output, desktop)->y : 0;
+}
+
 /* The same for the desktop a window is on, as it is drawn now: out of sight
  * nothing is made bigger or smaller. */
 void qoo_toplevel_map(struct qoo_toplevel *toplevel, struct qoo_map *map) {
@@ -450,7 +456,8 @@ static void drawn_map(struct qoo_plane *plane, struct qoo_map *map) {
 	}
 }
 
-static uint64_t window_sum(struct qoo_toplevel *toplevel) {
+/* Another number as soon as a copy of that window would look different. */
+uint64_t qoo_toplevel_sum(struct qoo_toplevel *toplevel) {
 	uint64_t sum = 0xcbf29ce484222325u ^ toplevel->id;
 	struct wlr_scene_node *node;
 	wl_list_for_each(node, &toplevel->tree->children, link) {
@@ -494,7 +501,7 @@ static void copies_refresh(struct qoo_plane *plane) {
 			k++;
 		}
 		struct plane_copy *copy = &plane->copy[plane->ncopies++];
-		uint64_t sum = window_sum(toplevel);
+		uint64_t sum = qoo_toplevel_sum(toplevel);
 		copy->id = toplevel->id;
 		copy->sum = sum;
 		if (k < nold && old[k].sum == sum) {
@@ -900,11 +907,13 @@ void qoo_plane_frame_done(struct qoo_output *output, struct timespec *now) {
 /* Every surface there is: when an app draws, its copy is out of date. */
 struct watched {
 	struct qoo_server *server;
+	struct wlr_surface *surface;
 	struct wl_listener commit, destroy;
 };
 
 static void watched_commit(struct wl_listener *listener, void *data) {
 	struct watched *watched = wl_container_of(listener, watched, commit);
+	qoo_audience_drawn(watched->server, watched->surface);
 	struct qoo_output *output;
 	wl_list_for_each(output, &watched->server->outputs, link) {
 		if (qoo_plane_copying(output)) {
@@ -925,6 +934,7 @@ static void new_surface(struct wl_listener *listener, void *data) {
 	struct wlr_surface *surface = data;
 	struct watched *watched = calloc(1, sizeof(*watched));
 	watched->server = server;
+	watched->surface = surface;
 	watched->commit.notify = watched_commit;
 	wl_signal_add(&surface->events.commit, &watched->commit);
 	watched->destroy.notify = watched_destroy;

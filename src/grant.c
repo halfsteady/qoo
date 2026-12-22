@@ -295,9 +295,11 @@ void qoo_arrange_changed(struct qoo_server *server, struct qoo_output *output) {
 	if (output) {
 		output->arrange++;
 		qoo_plane_touch(output);
+		qoo_audience_touch(server);
 		return;
 	}
 	qoo_arrange_changed_screens(server);
+	qoo_audience_touch(server);
 	server->view_arrange++; // (and on the desktops out of sight)
 }
 
@@ -324,6 +326,7 @@ void qoo_arrange_changed_by(struct qoo_cursor *cursor) {
 void qoo_arrange_changed_of(struct qoo_toplevel *toplevel) {
 	if (qoo_toplevel_view(toplevel)) {
 		toplevel->server->view_arrange++;
+		qoo_audience_touch(toplevel->server);
 	} else if (toplevel->output) {
 		qoo_arrange_changed(toplevel->server, toplevel->output);
 	} else {
@@ -656,6 +659,10 @@ static const char *check_words(struct qoo_server *server,
 		}
 		if (!strcmp(word[1], "cursor") && (uint32_t)atoi(word[2]) != grant->cursor) {
 			return "a shared cursor can only act as itself";
+		}
+		if (strcmp(word[1], "cursor") && strcmp(word[1], "window") &&
+				strcmp(word[1], "screen")) {
+			return "not something a shared cursor can do"; // (another's picture)
 		}
 		return NULL;
 	}

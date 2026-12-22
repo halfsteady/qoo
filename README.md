@@ -176,6 +176,25 @@ qoo refuses it everything else. A program that sends `bind` on its
 connection ties the share to it: if the program dies, the share ends and
 its cursor goes.
 
+**A desktop as somebody else sees it** (an experiment, only on this branch):
+an *audience* is one more picture of a desktop, for somebody who may not see
+all of it. For them each window is `hidden` (it is, until you say otherwise),
+a `box` in its place that says nothing about what is in it, or `shown`. They
+look from where they like, whatever the screen is showing.
+
+    qooctl audience new HEADLESS-1 1 Bea      # desktop 1, for Bea → {"audience": {"id": 1, …
+    qooctl audience 1 window 5 shown          # window 5; `others` is every other window
+    qooctl audience 1 view fit                # or: home, or X Y ZOOM (the middle, how near)
+    qooctl audience 1 see                     # what Bea is told is there
+    qooctl shot audience 1 bea.png            # what Bea sees
+    qooctl audiences ; qooctl audience 1 end
+
+What is hidden leaves no trace in either. The bar, menus, notifications and
+pointers are not in it at all. It is a picture and nothing more so far: nobody
+can sign in to it, click in it, or watch it from elsewhere. And it does not
+keep out a program that runs in the session, which can picture the screens
+for itself, so it is no protection from somebody who can start one there.
+
 The lent cursor is on the desktop like any other, with its name on its tag.
 No mouse or keyboard is ever attached to a cursor made for a program.
 In the panel its pill has a ring around the dot. **Click the pill to pause
@@ -704,6 +723,7 @@ from an SSH session.
     src/foreign.c    window list for taskbars, focus requests, idle inhibition
     src/config.c     the config file
     src/apps.c       installed apps (.desktop files), search, icons
+    src/audience.c   a desktop as somebody else sees it
     src/wallpaper.c  desktop background
     src/ipc.c        control socket
     src/draw.c       text, canvases

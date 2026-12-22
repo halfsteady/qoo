@@ -37,6 +37,7 @@ struct ipc_client {
 	struct qoo_shot_job *shot;
 	char *shot_reply, *shot_path;
 	uint32_t shot_revision;
+	uint32_t shot_audience; // not 0: it is what they see, and this their revision
 	size_t unsent_from, unsent_to;
 	/* A picture asked for while things are on the move there: asked again
 	 * in a moment, when they have arrived. */
@@ -413,6 +414,27 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 					qoo_cursor_output(server->ipc_cursor) == output) {
 				view = qoo_cursor_view(server->ipc_cursor);
 			}
+		} else if (!strcmp(kind, "audience")) {
+			/* (What somebody else sees: a picture of its own.) */
+			struct ipc_client *client = server->ipc_current;
+			struct qoo_audience *audience =
+				qoo_audience_by_id(server, (uint32_t)atoi(which));
+			int width, height;
+			client->shot = audience ? qoo_audience_shot(audience, path, &width,
+				&height, ipc_shot_done, client) : NULL;
+			if (!client->shot) {
+				reply_error(out, audience ? "could not take the picture" :
+					"no such audience");
+				return;
+			}
+			if (asprintf(&client->shot_reply, "{\"audience\":%d,\"width\":%d,"
+					"\"height\":%d", atoi(which), width, height) < 0) {
+				client->shot_reply = NULL;
+			}
+			client->shot_path = path ? strdup(path) : NULL;
+			client->shot_audience = (uint32_t)atoi(which);
+			client->shot_revision = audience ? qoo_audience_revision(audience) : 0;
+			return;
 		} else if (!strcmp(kind, "cursor")) {
 			struct qoo_cursor *cursor =
 				qoo_cursor_by_id(server, (uint32_t)atoi(which));
@@ -438,8 +460,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			}
 		}
 		if (!output) {
-			reply_error(out, "usage: shot screen NAME | window ID | cursor ID "
-				"[FILE]  (a window must be showing)");
+			reply_error(out, "usage: shot screen NAME | window ID | cursor ID | "
+				"audience ID [FILE]  (a window must be showing)");
 			return;
 		}
 		struct ipc_client *client = server->ipc_current;
@@ -479,7 +501,15 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			client->shot_reply = NULL;
 		}
 		client->shot_path = path ? strdup(path) : NULL;
+		client->shot_audience = 0;
 		client->shot_revision = server->token_rev;
+	} else if (!strcmp(cmd, "audiences")) {
+		qoo_audience_write_all(server, out);
+	} else if (!strcmp(cmd, "audience")) {
+		const char *why = qoo_audience_command(server, rest, out);
+		if (why) {
+			reply_error(out, why);
+		}
 	} else if (!strcmp(cmd, "shape")) {
 		/* Show a pointer image until the cursor next moves (for looking). */
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
@@ -1553,6 +1583,10 @@ static int ipc_type_step(void *data) {
 /* A picture takes a while to make, and a large one a while to send. Why a
  * share does not get it any more, or NULL if it does. */
 static const char *ipc_shot_withheld(struct ipc_client *client) {
+	if (client->shot_audience) {
+		return client->shot_path || qoo_audience_current(client->server,
+			client->shot_audience, client->shot_revision) ? NULL : "stale_ref";
+	}
 	struct qoo_grant *grant = qoo_grant_by_id(client->server, client->grant);
 	return !client->grant ? NULL : !grant ? "ended" :
 		grant->paused ? "paused" : client->server->locked ? "locked" :
@@ -1561,7 +1595,7 @@ static const char *ipc_shot_withheld(struct ipc_client *client) {
 
 /* (After what has been said of it already, or with nothing before it.) */
 static void write_withheld(FILE *out, const char *code) {
-	fprintf(out, "\"ok\":false,\"error\":\"what this share may see changed while "
+	fprintf(out, "\"ok\":false,\"error\":\"what may be seen there changed while "
 		"the picture was on its way\",\"code\":\"%s\",\"dispatched\":false}\n", code);
 }
 

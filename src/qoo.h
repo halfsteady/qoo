@@ -283,7 +283,9 @@ struct qoo_server {
 	/* Desktops kept going out of sight (view.c). */
 	struct wlr_backend *view_backend;
 	struct wl_listener view_new_output;
-	struct qoo_shadow *view_making;
+	struct wlr_output **view_making;
+	struct wl_list audiences; // qoo_audience.link: other people's pictures
+	uint32_t next_audience_id;
 	struct wl_list shadows; // qoo_shadow.link
 	bool views_syncing, views_again;
 	uint32_t view_arrange; // counts changes to what is where out of sight
@@ -866,6 +868,8 @@ bool qoo_plane_everywhere(struct qoo_server *server);
 bool qoo_toplevel_on_plane(struct qoo_toplevel *toplevel);
 void qoo_plane_map(struct qoo_output *output, int desktop, struct qoo_map *map);
 void qoo_toplevel_map(struct qoo_toplevel *toplevel, struct qoo_map *map);
+void qoo_plane_gone(struct qoo_output *output, int desktop, double *x, double *y);
+uint64_t qoo_toplevel_sum(struct qoo_toplevel *toplevel);
 void qoo_map_box(const struct qoo_map *map, struct wlr_box *box);
 void qoo_map_back(const struct qoo_map *map, struct wlr_box *box);
 void qoo_plane_point(struct qoo_cursor *cursor, double lx, double ly, double *x,
@@ -1021,10 +1025,30 @@ typedef void (*qoo_shot_done)(void *data, bool ok, const char *base64,
 struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view,
 	const struct wlr_box *crop, const char *path, struct wlr_box *taken,
 	int *width, int *height, qoo_shot_done done, void *data);
+struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *on,
+	struct wlr_buffer *shown, const struct wlr_box *box, const struct wlr_box *crop,
+	const char *path, struct wlr_box *taken, int *width, int *height,
+	qoo_shot_done done, void *data);
 void qoo_shot_forget(struct qoo_shot_job *job);
+
+/* audience.c: a desktop as somebody else sees it, who may not see it all */
+struct qoo_audience;
+void qoo_audience_init(struct qoo_server *server);
+void qoo_audience_touch(struct qoo_server *server);
+void qoo_audience_drawn(struct qoo_server *server, struct wlr_surface *surface);
+void qoo_audience_repaint(struct qoo_server *server);
+void qoo_audience_renumber(struct qoo_output *output, int index, int by);
+struct qoo_audience *qoo_audience_by_id(struct qoo_server *server, uint32_t id);
+uint32_t qoo_audience_revision(struct qoo_audience *audience);
+bool qoo_audience_current(struct qoo_server *server, uint32_t id, uint32_t revision);
+struct qoo_shot_job *qoo_audience_shot(struct qoo_audience *audience,
+	const char *path, int *width, int *height, qoo_shot_done done, void *data);
+void qoo_audience_write_all(struct qoo_server *server, FILE *out);
+const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *out);
 
 /* view.c: desktops that carry on while they are not on their screen */
 void qoo_view_init(struct qoo_server *server);
+struct wlr_output *qoo_view_output(struct qoo_server *server, int width, int height);
 void qoo_views_sync(struct qoo_server *server);
 void qoo_views_renumber(struct qoo_output *output, int index, int by);
 void qoo_views_repaint(struct qoo_server *server);

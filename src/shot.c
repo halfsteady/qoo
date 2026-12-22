@@ -162,35 +162,18 @@ static int shot_finished(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
-/* The picture `output` is showing as of now, or the part of it inside `crop`
- * (layout coordinates), as a PNG: into the file at `path`, or with no path
- * as base64 text. *taken is the part pictured, in layout coordinates. `done`
- * is called with it once it is ready. NULL if there is no picture to take. */
-struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view,
+/* `shown`, which is what `on` shows at `box`, or the part of it inside
+ * `crop` (both in the same coordinates), as a PNG: into the file at `path`,
+ * or with no path as base64 text. *taken is the part pictured. `done` is
+ * called with it once it is ready. NULL if there is no picture to take. */
+struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *on,
+		struct wlr_buffer *shown, const struct wlr_box *box,
 		const struct wlr_box *crop, const char *path, struct wlr_box *taken,
 		int *width, int *height, qoo_shot_done done, void *data) {
-	struct qoo_server *server = output->server;
-	if (wlr_box_empty(&output->box)) {
-		return NULL;
-	}
 	/* Which part: the whole screen, or what of `crop` is on it. */
-	struct wlr_box part = output->box;
-	if (crop && !wlr_box_intersection(&part, &output->box, crop)) {
-		return NULL;
-	}
-	/* Bring the picture up to date with anything that has just changed.
-	 * (With a view: the picture of that desktop, which is drawn out of
-	 * sight, in the place of the screen's.) */
-	struct wlr_scene_output *scene_output = view ? view->scene_output :
-		wlr_scene_get_scene_output(server->scene, output->wlr_output);
-	if (scene_output) {
-		if (!view) {
-			qoo_plane_tick(output);
-		}
-		wlr_scene_output_commit(scene_output, NULL);
-	}
-	struct wlr_buffer *shown = view ? view->shown : output->shown;
-	if (!shown) {
+	struct wlr_box part = *box;
+	if (!shown || wlr_box_empty(box) ||
+			(crop && !wlr_box_intersection(&part, box, crop))) {
 		return NULL;
 	}
 	struct wlr_texture *texture =
@@ -214,7 +197,7 @@ struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view
 	if (ok) {
 		/* The screen the way it is seen: W x H pixels. Where three of them
 		 * are in the picture says where all of them are. */
-		enum wl_output_transform turned = output->wlr_output->transform;
+		enum wl_output_transform turned = on->transform;
 		int seen_w = turned & 1 ? full_h : full_w, seen_h = turned & 1 ? full_w : full_h;
 		ptrdiff_t at[3];
 		for (int i = 0; i < 3; i++) {
@@ -225,10 +208,10 @@ struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view
 		}
 		job->across = at[1] - at[0];
 		job->down = at[2] - at[0];
-		double sx = (double)seen_w / output->box.width;
-		double sy = (double)seen_h / output->box.height;
-		int x = (int)((part.x - output->box.x) * sx);
-		int y = (int)((part.y - output->box.y) * sy);
+		double sx = (double)seen_w / box->width;
+		double sy = (double)seen_h / box->height;
+		int x = (int)((part.x - box->x) * sx);
+		int y = (int)((part.y - box->y) * sy);
 		job->width = (int)(part.width * sx);
 		job->height = (int)(part.height * sy);
 		job->origin = at[0] + x * job->across + y * job->down;
@@ -258,6 +241,26 @@ struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view
 	*width = job->width;
 	*height = job->height;
 	return job;
+}
+
+/* The picture `output` is showing as of now (with a view: that desktop of it,
+ * which is drawn out of sight, in the place of the screen's), or the part of
+ * it inside `crop` (layout coordinates). */
+struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view,
+		const struct wlr_box *crop, const char *path, struct wlr_box *taken,
+		int *width, int *height, qoo_shot_done done, void *data) {
+	struct qoo_server *server = output->server;
+	/* Bring the picture up to date with anything that has just changed. */
+	struct wlr_scene_output *scene_output = view ? view->scene_output :
+		wlr_scene_get_scene_output(server->scene, output->wlr_output);
+	if (scene_output && !wlr_box_empty(&output->box)) {
+		if (!view) {
+			qoo_plane_tick(output);
+		}
+		wlr_scene_output_commit(scene_output, NULL);
+	}
+	return qoo_shot_of(server, output->wlr_output, view ? view->shown : output->shown,
+		&output->box, crop, path, taken, width, height, done, data);
 }
 
 /* Whoever wanted it has gone. (The thread runs to its end by itself.) */

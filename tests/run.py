@@ -3996,6 +3996,200 @@ def test_a_picture_stops_with_its_share(s):
                 s.cmd("unshare", share["id"])
 
 
+def put(s, window, x, y):
+    """Drag a window by its title bar, so that its corner is at (x, y)."""
+    w = s.windows()[window]
+    s.cmd("drag", 1, w["x"] + 60, w["y"] + 10, x + 60, y + 10)
+    wait_for(lambda: (s.windows()[window]["x"], s.windows()[window]["y"]) == (x, y), "it to be there")
+
+
+def seen_by(s, audience):
+    """What an audience is told it sees, and the picture it gets of that."""
+    told = s.cmd("audience", audience, "see")
+    return told, s.cmd("shot", "audience", audience)["png"]
+
+
+def steady(s, audience):
+    """The same, once nothing in it is still on its way."""
+    last = [seen_by(s, audience)]
+
+    def still():
+        time.sleep(0.25)
+        last.append(seen_by(s, audience))
+        return last[-1] == last[-2] and last[-1]
+    return wait_for(still, "the picture to settle")
+
+
+def test_an_audience_sees_what_it_is_shown(s):
+    """A picture of a desktop for somebody else: windows are hidden from them,
+    boxes, or shown. What is hidden leaves no trace: the picture and what is
+    said about it are the same, byte for byte, as when it is not there."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    a = s.spawn_window(1, "foot -T list -W 50x12 -e sh -c 'echo shared; cat'")["id"]
+    put(s, a, 100, 100)
+    s.cmd("move", 1, 700, 800)
+    bea = s.cmd("audience", "new", "HEADLESS-1", 1, "Bea")["audience"]["id"]
+    told, blank = steady(s, bea)
+    assert told["windows"] == [] and told["there"] is True
+    s.cmd("audience", bea, "window", a, "shown")
+    told, alone = steady(s, bea)
+    assert [w["title"] for w in told["windows"]] == ["list"] and alone != blank
+    assert (told["windows"][0]["x"], told["windows"][0]["y"], told["windows"][0]["id"]) == (100, 100, 1)
+
+    # A window nobody spoke of: over the shared one, far off, and always drawing.
+    b = s.spawn_window(1, "foot -T secret -W 40x10 -e sh -c 'while :; do date +%N; sleep 0.02; done'")["id"]
+    put(s, b, 150, 130)
+    c = s.spawn_window(1, "foot -T far -W 40x10 -e cat")["id"]
+    put(s, c, 1000, 500)
+    s.click_window(1, a, 5, 5)  # (whose keys go where is seen on the windows)
+    s.cmd("move", 1, 700, 800)
+    assert steady(s, bea) == (told, alone)
+    s.cmd("audience", bea, "view", "fit")
+    fitted = steady(s, bea)
+    assert "secret" not in json.dumps(fitted[0]) and len(fitted[0]["windows"]) == 1
+    s.cmd("close", c)
+    s.cmd("close", b)
+    wait_for(lambda: list(s.windows()) == [a], "them to close")
+    s.cmd("audience", bea, "view", "home")
+    assert steady(s, bea) == (told, alone)
+    s.cmd("audience", bea, "view", "fit")
+    assert steady(s, bea) == fitted
+    s.cmd("audience", bea, "view", "home")
+
+    # The next one it is shown has the number after the last it knew: no gap.
+    d = s.spawn_window(1, "foot -T second -W 40x10 -e cat")["id"]
+    put(s, d, 800, 400)
+    s.cmd("audience", bea, "window", d, "shown")
+    told = seen_by(s, bea)[0]
+    assert [(w["id"], w["title"]) for w in told["windows"]] == [(2, "second"), (1, "list")]
+
+    # A box says where, and nothing about what: two windows of one size, one
+    # after the other, are the same to look at.
+    s.cmd("audience", bea, "window", d, "box")
+    s.click_window(1, a, 5, 5)
+    s.cmd("move", 1, 700, 800)
+    told, box = steady(s, bea)
+    front = [w for w in told["windows"] if "box" in w]
+    assert [sorted(w) for w in front] == [["box", "height", "width", "x", "y"]], told
+    picture = shot_image({"ok": True, "png": box})
+    assert picture.getpixel((820, 410)) == picture.getpixel((900, 480)) == (51, 56, 69), told
+    s.cmd("close", d)
+    wait_for(lambda: list(s.windows()) == [a], "it to close")
+    e = s.spawn_window(1, "foot -T other -W 40x10 -e sh -c 'echo something else; cat'")["id"]
+    put(s, e, 800, 400)
+    s.cmd("audience", bea, "window", e, "box")
+    s.click_window(1, a, 5, 5)
+    s.cmd("move", 1, 700, 800)
+    assert steady(s, bea) == (told, box)
+
+    # Taken away, it is not in the very next picture.
+    s.cmd("audience", bea, "window", a, "hidden")
+    s.cmd("audience", bea, "window", e, "hidden")
+    assert seen_by(s, bea)[1] == blank
+
+    # New windows can be boxes from the start, or shown; and the screen being
+    # locked is the end of all of it for as long.
+    s.cmd("audience", bea, "window", "others", "box")
+    f = s.spawn_window(1, "foot -T new -e cat")["id"]
+    assert [w for w in seen_by(s, bea)[0]["windows"] if "title" in w or "id" in w] == []
+    assert len(seen_by(s, bea)[0]["windows"]) == 1
+    s.cmd("audience", bea, "window", f, "shown")
+    s.cmd("audience", bea, "window", a, "shown")
+    assert len(seen_by(s, bea)[0]["windows"]) == 2
+    s.cmd("lock")
+    locked = s.cmd("audience", bea, "see")
+    assert locked["windows"] == [] and locked["there"] is False
+    s.alive()
+
+
+def test_an_audience_goes_its_own_way(s):
+    """What somebody else sees of a desktop goes on while the screen shows
+    another, moves its view, or has something in front; and it comes to an
+    end with the desktop, or when it is told to."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    a = s.spawn_window(1, "foot -T clock -W 50x12 -e sh -c 'while :; do date +%N; sleep 0.05; done'")["id"]
+    put(s, a, 200, 150)
+    aud = s.cmd("audience", "new", "HEADLESS-1", 1, "Kai")["audience"]["id"]
+    s.cmd("audience", aud, "window", a, "shown")
+
+    def runs():
+        first = s.cmd("shot", "audience", aud)["png"]
+        time.sleep(0.4)
+        return first != s.cmd("shot", "audience", aud)["png"]
+    place = s.cmd("audience", aud, "see")["windows"]
+    assert runs()
+
+    # The people at the screen look elsewhere on it, and from further off.
+    s.cmd("view", 1, "pan", 700, -300)
+    wait_for(lambda: s.windows()[a]["x"] != 200, "their view to move")
+    time.sleep(0.5)
+    assert s.cmd("audience", aud, "see")["windows"] == place and runs()
+    s.cmd("view", 1, "zoom", 0.5)
+    time.sleep(0.5)
+    assert s.cmd("audience", aud, "see")["windows"] == place and runs()
+    s.cmd("view", 1, "reset")
+    s.cmd("view", 1, "to", a)
+    time.sleep(0.5)
+
+    # Something covers it there; the screen turns to another desktop.
+    cover = s.spawn_window(1, "foot -T cover -e cat")["id"]
+    s.cmd("tile", cover, "full")
+    time.sleep(0.4)
+    assert [w["title"] for w in s.cmd("audience", aud, "see")["windows"]] == ["clock"] and runs()
+    s.cmd("close", cover)
+    s.cmd("desktop", 1, 2)
+    time.sleep(0.4)
+    assert s.cmd("audience", aud, "see")["windows"] == place and runs()
+
+    # Their own view of it: where they like, how near they like.
+    s.cmd("audience", aud, "view", 400, 300, 2)
+    near = s.cmd("audience", aud, "see")
+    assert near["zoom"] == 2 and near["windows"][0]["width"] == 2 * place[0]["width"]
+    assert near["windows"][0]["x"] == 800 + (200 - 400) * 2 and runs()
+    s.cmd("audience", aud, "view", "home")
+
+    # Put away, it is not there; back, it is.
+    s.cmd("minimize", a)
+    wait_for(lambda: not s.cmd("audience", aud, "see")["windows"], "it to go")
+    s.cmd("focus", 1, a)
+    wait_for(lambda: s.cmd("audience", aud, "see")["windows"] == place, "it to be back")
+
+    # Another desktop goes in before it, and it is still the same one.
+    s.cmd("desktop-add", "HEADLESS-1")
+    s.cmd("desktop", 1, 2)
+    s.cmd("desktop-remove", "HEADLESS-1", 2)
+    assert s.cmd("audiences")["audiences"][0]["desktop"] == 1
+    # A program with a lent cursor has no business with any of this.
+    share = s.cmd("share", "new", "agent")["share"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.raw("as " + share["token"])["ok"]
+    for words in (("audiences",), ("audience", aud, "see"), ("shot", "audience", aud),
+                  ("audience", "new", "HEADLESS-1", 1), ("audience", aud, "end"),
+                  ("audience", aud, "window", a, "shown")):
+        assert agent.cmd(*words)["code"] == "denied", words
+    for words in (("audience",), ("audience", 99, "see"), ("audience", aud, "window", 99, "shown"),
+                  ("audience", aud, "window", a, "seen"), ("audience", aud, "view", 1, 2),
+                  ("audience", aud, "view", "nan", 2, 1), ("audience", "new", "HEADLESS-9", 1),
+                  ("audience", "new", "HEADLESS-1", 0), ("shot", "audience", 99)):
+        assert s.q.cmd(*words)["ok"] is False, words
+
+    # The desktop goes, and a second one with its screen: nothing to see.
+    s.cmd("output-add", "1280x720")
+    other = s.cmd("audience", "new", "HEADLESS-2", 1, "Jo")["audience"]["id"]
+    s.cmd("audience", other, "window", "others", "shown")
+    s.cmd("output-remove", "HEADLESS-2")
+    assert s.cmd("audience", other, "see")["there"] is False
+    s.cmd("desktop-remove", "HEADLESS-1", 1)
+    gone = s.cmd("audience", aud, "see")
+    assert gone["there"] is False and gone["windows"] == []
+    assert s.cmd("shot", "audience", aud)["png"]
+    s.cmd("audience", other, "end")
+    assert [x["id"] for x in s.cmd("audiences")["audiences"]] == [aud]
+    s.cmd("audience", aud, "end")
+    assert s.cmd("audiences")["audiences"] == []
+    s.alive()
+
+
 def test_nobody_else_answers_the_question(s):
     """An app cannot rewrite, or close, the question whether to lend a cursor
     (nor another app's notification from another bus), and gets no more
@@ -5489,6 +5683,8 @@ TESTS = [
     test_nothing_is_left_held,
     test_a_share_cannot_get_round_its_limits,
     test_a_picture_stops_with_its_share,
+    test_an_audience_sees_what_it_is_shown,
+    test_an_audience_goes_its_own_way,
     test_nobody_else_answers_the_question,
     test_apps_cannot_stop_the_desktop,
     test_launcher_runs_commands,

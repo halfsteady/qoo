@@ -127,7 +127,19 @@ static void view_new_output(struct wl_listener *listener, void *data) {
 		return;
 	}
 	wlr_output_init_render(wlr_output, server->allocator, server->renderer);
-	server->view_making->wlr_output = wlr_output;
+	*server->view_making = wlr_output;
+}
+
+/* One more output that nothing displays, or NULL. */
+struct wlr_output *qoo_view_output(struct qoo_server *server, int width, int height) {
+	struct wlr_output *made = NULL;
+	if (server->view_backend) {
+		server->view_making = &made;
+		wlr_headless_add_output(server->view_backend, width > 0 ? (unsigned)width : 1280,
+			height > 0 ? (unsigned)height : 720);
+		server->view_making = NULL;
+	}
+	return made;
 }
 
 static void shadow_wallpaper(struct qoo_shadow *shadow) {
@@ -196,11 +208,8 @@ static struct qoo_shadow *shadow_create(struct qoo_output *output, int desktop) 
 			taken = taken || other->slot == shadow->slot;
 		}
 	}
-	server->view_making = shadow;
-	wlr_headless_add_output(server->view_backend, output->wlr_output->width > 0 ?
-		(unsigned)output->wlr_output->width : 1280,
-		output->wlr_output->height > 0 ? (unsigned)output->wlr_output->height : 720);
-	server->view_making = NULL;
+	shadow->wlr_output = qoo_view_output(server, output->wlr_output->width,
+		output->wlr_output->height);
 	if (!shadow->wlr_output) {
 		free(shadow);
 		return NULL;
@@ -247,6 +256,7 @@ static void shadow_free(struct qoo_shadow *shadow) {
  * ones after it have another number now. (By 0: the screen has gone, and
  * all of them with it.) */
 void qoo_views_renumber(struct qoo_output *output, int index, int by) {
+	qoo_audience_renumber(output, index, by);
 	struct qoo_shadow *shadow;
 	wl_list_for_each(shadow, &output->server->shadows, link) {
 		if (shadow->output != output) {
@@ -266,6 +276,7 @@ void qoo_views_renumber(struct qoo_output *output, int index, int by) {
 
 /* The background changed: the shadows have it too. */
 void qoo_views_repaint(struct qoo_server *server) {
+	qoo_audience_repaint(server);
 	struct qoo_shadow *shadow;
 	wl_list_for_each(shadow, &server->shadows, link) {
 		shadow_wallpaper(shadow);
@@ -368,6 +379,7 @@ void qoo_views_sync(struct qoo_server *server) {
 
 void qoo_view_init(struct qoo_server *server) {
 	wl_list_init(&server->shadows);
+	qoo_audience_init(server);
 	/* A backend of their own, so that they are never taken for screens. */
 	server->view_backend = wlr_headless_backend_create(server->loop);
 	if (!server->view_backend) {
