@@ -371,44 +371,66 @@ held down besides the key or button itself: 1 shift, 2 control, 4 option,
 
 ### The clipboard
 
-*(Agreed text first; neither side has written it yet.)*
+*(To be agreed first; neither side has written it yet.)*
 
-In qoo every cursor has a clipboard of its own. A Mac has one for everybody. So
-the host never mirrors it: it says whose copy something was, and puts on the
-Mac's what the cursor that pastes has on its own.
+In qoo every cursor has a clipboard of its own. A Mac has one, the pasteboard,
+for all its apps. The two are not kept the same. What a cursor has copied goes to
+the Mac when it pastes there, and what it copies there comes to its clipboard.
 
 | Kind | id | Body |
 |---|---|---|
-| `0x030`, `0x140` CLIP | instance | `u32 serial`, `u8 what`: 1 = plain text, 0 = nothing (more). From the host: this app has copied something. From the viewer: this is what would be pasted in this app now. It says that there is something, not what |
-| `0x031`, `0x141` CLIP_GET | instance | `u32 serial`: of the newest CLIP the other side has sent for it. Let me have it |
+| `0x030` CLIP | instance | `u32 serial`, `u8 what` (1 = plain text): this app has copied something, asked to from qoo |
+| `0x140` CLIP | instance | `u32 serial`, `u8 what` (1 = plain text, 0 = nothing), `u32 instance, u32 copy`: this is what would be pasted in this app now. The last two say which copy on the Mac it is, by its instance and the serial of its CLIP; 0, 0: it comes from elsewhere |
+| `0x031`, `0x141` CLIP_GET | instance | `u32 serial`, of a CLIP the other side has sent for it: let me have it |
 | `0x032`, `0x142` CLIP_DATA | instance | `u32 serial`, `u8 result` (0 here it is, 1 no longer there, 2 too large), then UTF-8 to the end of the body |
 
-- It is off until somebody at the Mac switches it on. STATUS gets one more byte
-  at its end, `u8 clipboard`: 1 = on. A host that does not send it has none.
-  While it is off neither side sends any of the six.
+A CLIP says that there is something, not what. **Nothing travels until somebody
+pastes**: a password copied in qoo does not go to the Mac because a Mac app has
+the focus.
+
+- Both ways are off until somebody at the Mac switches them on, each for itself.
+  STATUS gets one more byte at its end, `u8 clipboard`: bit 0, pasting from qoo;
+  bit 1, copying to qoo. A host that does not send it has neither. Without its bit
+  none of the messages for that way are sent, and ⌘C and ⌘V are keys like others,
+  with the Mac's own pasteboard.
 - Every CLIP has a new `serial`, counted for each direction. Every CLIP_GET gets
   exactly one CLIP_DATA. One with an old serial gets result 1, not what is newer.
-- **Nothing travels until somebody pastes.** A password copied in qoo does not go
-  to the Mac because a Mac app has the focus.
 - At most 1 MiB of text. CLIP_DATA goes behind everything else that waits, in
   parts of 64 KiB, so that a key never waits for it. It keeps its order towards
   other CLIP messages.
-- **Copied on the Mac.** The host sends CLIP only for a change of the pasteboard
-  that came in the turn of an instance, from that app, after input from qoo. It
-  keeps the text then, as the pasteboard may be somebody else's a moment later.
-  What is marked as concealed or transient (`org.nspasteboard.ConcealedType`,
-  `…TransientType`: password managers do) is never announced.
-- **Pasted on the Mac.** When ⌘V is next for an instance with a CLIP from the
-  viewer, the host asks for it first and holds that key, and the turn, until it
-  is there, for at most a second. After that second the key is dropped (RESULT 4,
-  with a NOTICE): never is somebody else's text pasted. For the app's own Paste
-  menu the pasteboard gets a promise in the instance's turn, answered the same way.
-- After the turn the host puts back what was on the pasteboard, if it is still
-  what the host had put there. It can put back only what it could read.
-- What the host put on the pasteboard itself is not announced as a copy, nor does
-  the viewer send CLIP for what it has just taken from the same instance.
 - A new connection starts with nothing. The viewer sends CLIP again for an
   instance that has the keys.
+
+**Pasting on the Mac.** This is ⌘V from qoo only, not the app's own Paste menu.
+
+- If `instance, copy` name a copy that is still on the pasteboard, untouched since
+  (`changeCount`), ⌘V goes in as it is. So between two Mac apps nothing is lost of
+  what plain text has no room for.
+- Otherwise the host asks for the text, and holds ⌘V with all of its keys, and
+  everything after it for that instance, until it is there. The rest of the host
+  goes on meanwhile. Then it puts the text on the pasteboard, checks once more
+  whose turn it is, and lets the keys go in.
+- After one second, or when the window, the turn, the permission or the
+  connection has gone, nothing is pasted: RESULT 4 for what was held, and a NOTICE.
+- It replaces what was on the pasteboard, and that is not put back. The switch at
+  the Mac says so. (There is no way to put back everything that may be there.)
+- Other programs can write to the pasteboard at any moment. The host checks its
+  `changeCount` right before the keys go in and gives up if it is not its own. The
+  time between that and the app reading it cannot be closed.
+
+**Copying on the Mac.** ⌘C or ⌘X from qoo is what asks for it. Nothing else is
+ever sent: not what somebody copies at the Mac, not what an app puts there by
+itself.
+
+- The first change of the pasteboard within a second after that key went in, in
+  the same turn, is taken for its copy, and CLIP is sent. The host keeps the text,
+  as the pasteboard may be another's a moment later.
+- macOS does not say which program wrote it. If another one writes in just that
+  second, its text can be taken for the copy. The switch at the Mac says so, too.
+- What is marked as concealed or transient (`org.nspasteboard.ConcealedType`,
+  `…TransientType`: password managers do) is not taken. That helps, but not every
+  program marks its secrets.
+- What the host itself has put there is not a copy.
 
 ### Alive
 
