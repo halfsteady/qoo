@@ -1148,6 +1148,22 @@ def test_mac_locked(s):
         a.color = BLUE
         mac.draw(a)
         colour(s, "again", *spot(s, a), BLUE)
+    # Locked with a button held: the Mac is told to let go of it, once.
+    s.cmd("move", 1, *spot(s, a))
+    mac.heard.clear()
+    s.cmd("button", 1, "left", "down")
+    wait_for(lambda: mac.said("button", 11), "the press")
+    mac.status(1)
+    wait_for(lambda: [m["down"] for m in mac.said("button", 11)] == [1, 0], "it to be let go of")
+    s.cmd("button", 1, "left", "up")
+    s.cmd("move", 1, 3, 893)
+    time.sleep(0.2)
+    assert len(mac.said("button")) == 2, mac.said("button")
+    with mac.lock:
+        mac.status(0)
+        mac.draw(a)
+        mac.draw(b)
+    wait_for(lambda: titles(s) == ["A", "B"], "the titles")
     # It sleeps, and is gone; and is back, but still locked.
     mac.status(2)
     wait_for(lambda: "asleep" in titles(s)[0], "the titles")

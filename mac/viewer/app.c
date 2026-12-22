@@ -465,6 +465,9 @@ void apps_trouble(struct viewer *viewer, const char *trouble) {
 	viewer->trouble = trouble;
 	struct instance *instance;
 	wl_list_for_each(instance, &viewer->instances, link) {
+		if (trouble && instance->input) {
+			input_drop_buttons(instance->input); // while there is a place to say
+		}
 		struct window *window;
 		wl_list_for_each(window, &instance->windows, link) {
 			window_title(window);
