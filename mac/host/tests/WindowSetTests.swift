@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 @MainActor private final class FakeStream: WindowStream {
     let session: WindowSession
@@ -19,17 +20,23 @@ import Foundation
     var rows = [ListedWindow]()
     var streams = [UInt32: FakeStream]()
     var hold = false
+    var holding = false
+    var omitted = Set<UInt32>()
     var started = 0
     var finished = 0
     var fail = false
-    func list(_ apps: [UInt32: SharedApp]) async throws -> (windows: [ListedWindow], omitted: Bool) {
+    func list(_ apps: [UInt32: SharedApp]) async throws -> (windows: [ListedWindow], omitted: Set<UInt32>) {
         started += 1
         let result = rows
         // Simulate a framework lookup that completes despite cancellation.
-        while hold { await Task.yield() }
+        if hold && !holding {
+            holding = true
+            while hold { await Task.yield() }
+            holding = false
+        }
         finished += 1
         if fail { throw VideoError("Unavailable") }
-        return (result, false)
+        return (result, omitted)
     }
 
     func attach(_ window: ListedWindow, session: WindowSession,
@@ -51,7 +58,8 @@ extension MenuTests {
         var packets = [Packet]()
         var discarded = [UInt32]()
         var reader = Framer()
-        let session = try AppSession(apps: apps, available: { true },
+        var now: TimeInterval = 0
+        let session = try AppSession(apps: apps, available: { true }, now: { now },
                                      discard: { id, _ in discarded.append(id); return false }) { data in
             try reader.feed(data) { packets.append($0); return true }
         }
@@ -71,6 +79,20 @@ extension MenuTests {
         let bounds = CGRect(x: 0, y: 0, width: 600, height: 500)
         let dialog = CGRect(x: 30, y: 10, width: 300, height: 200)
         let info = WindowInfo(points: bounds.size, title: "Test")
+        try check(WindowVisibility.admit(onScreen: true, alpha: 0.1, size: bounds.size))
+        try check(!WindowVisibility.admit(onScreen: true, alpha: 0, size: bounds.size))
+        try check(!WindowVisibility.admit(onScreen: false, alpha: 1, size: bounds.size))
+        try check(!WindowVisibility.admit(onScreen: true, alpha: 1, size: CGSize(width: 1, height: 1)))
+        try check(WindowVisibility.title("", fallback: "App") == "App")
+        try check(WindowVisibility.title("  ", fallback: "App") == "App")
+        try check(WindowVisibility.title("Title", fallback: "App") == "Title")
+        try check(!WindowVisibility.warn(layer: Int(CGWindowLevelForKey(.popUpMenuWindow))))
+        try check(!WindowVisibility.warn(layer: Int(CGWindowLevelForKey(.statusWindow))))
+        try check(!WindowVisibility.warn(layer: Int(CGWindowLevelForKey(.mainMenuWindow))))
+        source.authorized = true
+        source.rows = [ListedWindow(number: 11, owner: one, info: info, visible: false)]
+        try await scan()
+        try check(source.streams.isEmpty)
         let sheet = ListedWindow(number: 12, owner: one, info: WindowInfo(points: dialog.size, title: "Child"))
         let parent = ListedWindow(number: 11, owner: one, info: info)
         let other = ListedWindow(number: 21, owner: two, info: info)
@@ -98,6 +120,21 @@ extension MenuTests {
         try check(child.float() == 30 && child.float() == 10)
         try check(source.streams.count == 3)
         print("PASS permission gate, two apps, confirmed sheet, ambiguous and cross-process parent rejected")
+
+        let notices = packets.count
+        source.rows = rows
+        source.rows[1].visible = false
+        try await scan()
+        try check(source.streams[11]?.stopped == false && packets.count == notices)
+        source.omitted = [2]
+        try await scan()
+        try check(packets.count == notices)
+        source.omitted = [1, 2]
+        try await scan()
+        try check(packets.count == notices + 1 && packets.last?.kind == 0x25)
+        source.omitted = []
+        source.rows[1].visible = true
+        print("PASS first visibility, hidden window retention, title fallback and one notice per app")
 
         guard let a = source.streams[11], let b = source.streams[21], let c = source.streams[12]
         else { throw VideoError("Missing fake window") }
@@ -146,6 +183,24 @@ extension MenuTests {
         try check(packets.suffix(2).map(\.kind) == [0x21, 0x25] && !b.stopped && !session.peer.ended)
         print("PASS resize and close, recycled window and process numbers, isolated stream failure")
 
+        let failedID = packets[packets.count - 2].id
+        try await scan()
+        try check(source.streams[11]?.stopped == true)
+        try session.receive(id: 1, message: .show(true))
+        try await scan()
+        guard let restoredID = packets.last?.id else { throw VideoError("No restored window") }
+        try check(packets.last?.kind == 0x20 && restoredID != failedID && source.streams[11]?.stopped == false)
+        try session.receive(id: restoredID, message: .close)
+        try check(packets.last == Host.windowGone.packet(id: restoredID))
+        try await scan()
+        try check(source.streams[11]?.stopped == true)
+        try session.receive(id: 1, message: .open)
+        try await scan()
+        try check(packets.last?.kind == 0x20 && packets.last?.id != restoredID && source.streams[11]?.stopped == false)
+        try session.receive(id: restoredID, message: .close)
+        try check(source.streams[11]?.stopped == false && source.streams[21] === b && !b.stopped)
+        print("PASS repeated SHOW restores a failed stream, OPEN restores viewer close under a fresh ID")
+
         source.hold = true
         source.rows.append(ListedWindow(number: 24, owner: two, info: info))
         try session.tick()
@@ -165,11 +220,39 @@ extension MenuTests {
         try check(source.streams[11]?.stopped == true && packets.last == (try Host.status(false, .viewOnly, 0, false).packet()))
         source.authorized = true
         try await scan()
+        let stable = source.streams[11]
         source.fail = true
         try await scan()
-        try check(source.streams[11]?.stopped == true && packets.last?.kind == 0x25)
+        try check(stable?.stopped == false && packets.last?.kind == 0x25)
+        let countAfterFailure = packets.count
+        now += 4.9
+        try await scan()
         source.fail = false
         try await scan()
+        try check(packets.count == countAfterFailure && source.streams[11] === stable)
+        source.fail = true
+        try await scan()
+        now += 5.1
+        try await scan()
+        try check(stable?.stopped == true && packets.last?.kind == 0x21)
+        source.fail = false
+        try await scan()
+        let beforeTimeout = source.streams[11]
+        source.hold = true
+        source.rows = [ListedWindow(number: 51, owner: one, info: info)]
+        try session.tick()
+        try await wait { source.started > source.finished }
+        now += 5.1
+        source.rows = [parent]
+        try session.tick()
+        try check(beforeTimeout?.stopped == true)
+        // The retry publishes even while the first request is stuck.
+        try await wait { source.streams[11]?.stopped == false && source.holding }
+        let recovered = source.streams[11]
+        source.hold = false
+        try await wait { source.finished == source.started }
+        try check(source.streams[51] == nil && source.streams[11] === recovered && recovered?.stopped == false)
+        print("PASS transient inventory errors keep places, prolonged failure and hung scan recover")
         try session.restrictSharing(.locked)
         try check(source.streams[11]?.stopped == true && packets.suffix(2).map(\.kind) == [3, 2])
         try check(packets.last?.body.first == 3)

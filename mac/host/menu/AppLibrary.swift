@@ -100,8 +100,12 @@ extension SharedApp {
         choices.compactMap { $0.enabled && $0.app.matches() ? $0.app : nil }
     }
 
+    func enabled(_ app: SharedApp) -> Bool {
+        choices.contains { $0.enabled && $0.app == app }
+    }
+
     func permits(_ app: SharedApp) -> Bool {
-        choices.contains { $0.enabled && $0.app == app } && app.matches()
+        enabled(app) && app.matches()
     }
 
     private func instances(_ app: SharedApp) -> [NSRunningApplication] {

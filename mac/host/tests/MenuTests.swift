@@ -54,9 +54,18 @@ import Foundation
         try check(!FileManager.default.fileExists(atPath: socket))
         print("PASS explicit start, busy session, cancel during startup and wait, lock and socket cleanup")
 
+        var acquired = 0
+        var released = 0
+        host.holdDisplay = {
+            acquired += 1
+            return { released += 1 }
+        }
+        try check(!host.keepAwake)
+        host.setKeepAwake(true)
         for round in 0..<4 {
             host.start(folder: folder.path)
             try await wait { host.phase == .waiting }
+            try check(acquired == released)
             let fd = try local.connectViewer()
             let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             if round == 0 {
@@ -78,7 +87,12 @@ import Foundation
                 try file.write(contentsOf: Packet(kind: 0x101, id: 0, body: body.data).framed())
                 try await wait { host.viewer != nil }
                 try check(host.viewer == "qootest" && host.selection == nil)
+                try check(acquired == released + 1)
                 if round == 1 {
+                    host.setKeepAwake(false)
+                    try check(acquired == released)
+                    host.setKeepAwake(true)
+                    try check(acquired == released + 1)
                     try file.close()
                 } else if round == 2 {
                     host.stop()
@@ -96,10 +110,13 @@ import Foundation
                 try reader.finish()
                 try check(kinds == [1, 3, 2])
             }
+            try check(acquired == released)
             try? file.close()
             try check(host.viewer == nil && host.selection == nil)
             try check(!FileManager.default.fileExists(atPath: socket))
         }
+        try check(acquired == 4 && released == 4)
+        print("PASS simulated display hold only from HELLO through disconnect, disable or Stop")
         try check(Sharing.label(String(repeating: "a", count: 256)).count == 64)
         try check(Sharing.label("\n") == "Unknown")
         print("PASS connect vs Stop, bounded viewer label, disconnect, Stop with BYE and fresh sessions")

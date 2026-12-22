@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import IOKit.pwr_mgt
 
 // App mode accepts one viewer at a time until a local Stop. A picker
 // selection belongs to just one connection.
@@ -24,6 +25,39 @@ import Foundation
     var sharingApps: Bool { apps != nil }
     var screen = { ScreenState(CGSessionCopyCurrentDictionary() as? [String: Any]) }
     private var cancelWait: DispatchSemaphore?
+
+    // Off on every launch. Only a viewer that completed HELLO qualifies.
+    private(set) var keepAwake = false
+    private var releaseDisplay: (() -> Void)?
+    var holdDisplay: () -> (() -> Void)? = {
+        var id = IOPMAssertionID(0)
+        let kind = kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString
+        let reason = "Qoo Mac Host has a connected viewer" as CFString
+        guard IOPMAssertionCreateWithName(kind, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                          reason, &id) == kIOReturnSuccess else { return nil }
+        return { IOPMAssertionRelease(id) }
+    }
+
+    func setKeepAwake(_ on: Bool) {
+        keepAwake = on
+        updateDisplay()
+        changed?()
+    }
+
+    private func updateDisplay() {
+        guard keepAwake, viewer != nil, phase != .stopping else {
+            releaseDisplay?()
+            releaseDisplay = nil
+            return
+        }
+        if releaseDisplay == nil {
+            releaseDisplay = holdDisplay()
+            if releaseDisplay == nil {
+                keepAwake = false
+                problem = "Cannot keep the display awake"
+            }
+        }
+    }
 
     // Viewer HELLO is a program label supplied by the other end. Keep it
     // on one line and separate from the verified local account.
@@ -107,10 +141,15 @@ import Foundation
                 self.selection = "\(Self.label(name)) · window \(id)"
                 self.phase = .sharing
             }
+            self.updateDisplay()
             self.changed?()
         }
         next.completed = { [weak self] code in
-            if let self, code != 0, self.phase != .stopping { self.problem = "Viewer session ended" }
+            if let self {
+                self.viewer = nil
+                self.updateDisplay()
+                if code != 0, self.phase != .stopping { self.problem = "Viewer session ended" }
+            }
             done.signal()
         }
         do {
@@ -130,6 +169,7 @@ import Foundation
     func stop() {
         guard phase != .idle && phase != .stopping else { return }
         phase = .stopping
+        updateDisplay()
         cancelWait?.signal()
         server?.cancel()
         changed?()
@@ -138,6 +178,7 @@ import Foundation
     private func finish(_ error: String?, folder: String?) {
         if let error, phase != .stopping { problem = error }
         viewer = nil
+        updateDisplay()
         selection = nil
         server = nil
         cancelWait = nil
