@@ -284,20 +284,21 @@ import AppKit
 
     private func checkFocus() -> Bool {
         guard running else { return false }
+        let foreground = front(child)
         guard window.isKeyWindow, NSApp.isActive, field.currentEditor() != nil, field.stringValue.isEmpty,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() else {
-            finish("A is no longer frontmost, key and editing an empty field")
+              foreground == .a else {
+            finish("A is no longer frontmost, key and editing an empty field" + foreground.stopDetail)
             return false
         }
         guard setupOnly || AXIsProcessTrusted() else { finish("Accessibility access lost"); return false }
         return true
     }
 
-    private func front(_ child: Child) -> Startup.Front {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return .unknown }
-        if pid == getpid() { return .a }
-        if child.process.isRunning && pid == child.process.processIdentifier { return .b }
-        return .other
+    private func front(_ child: Child?) -> Startup.Front {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return .unknown }
+        if app.processIdentifier == getpid() { return .a }
+        if let child, child.process.isRunning && app.processIdentifier == child.process.processIdentifier { return .b }
+        return .other(app.bundleIdentifier)
     }
 
     private func settle(_ child: Child, state: FixtureFocus) throws {
@@ -315,7 +316,7 @@ import AppKit
             if field.currentEditor() == nil { window.makeFirstResponder(field) }
         case .ready:
             guard checkFocus(), let settled = startup else { return }
-            if setupOnly || settled.losses > 0 || state.changes > 0 || state.yielded {
+            if setupOnly || settled.losses > 0 || state.changes > 0 || state.yielded || !state.parentMatches {
                 lines.append("Setup group \(groupIndex + 1) settled — " + settled.detail)
             }
             startup = nil
@@ -439,12 +440,16 @@ import AppKit
         guard running, !recovering else { return }
         if startup != nil {
             startup?.lostFocus()
-            if let child, front(child) == .other { finish("Another app became frontmost during setup") }
+            if let child {
+                let foreground = front(child)
+                if case .other = foreground { finish("Another app became frontmost during setup" + foreground.stopDetail) }
+            }
             return
         }
         guard sequence.inFlight else {
-            let foreground = child.map { front($0).rawValue } ?? "-"
-            finish("A lost focus before dispatch, front=\(foreground) key=\(window.isKeyWindow) active=\(NSApp.isActive)")
+            let foreground = front(child)
+            finish("A lost focus before dispatch, front=\(foreground.label) key=\(window.isKeyWindow) active=\(NSApp.isActive)"
+                + foreground.stopDetail)
             return
         }
         lostA = true
@@ -455,7 +460,7 @@ import AppKit
         let childInFront = foreground == .b
         guard foreground == .a || childInFront,
               !lostA || focus?.tookFocus == true || childInFront else {
-            finish("Unexpected loss of focus in A")
+            finish("Unexpected loss of focus in A" + foreground.stopDetail)
             return
         }
         if childInFront && focus?.tookFocus != true { lines.append("B frontmost at end of trial") }
@@ -469,7 +474,8 @@ import AppKit
     private func recover(_ previous: Child, deadline: DispatchTime) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, generation] in
             guard let self, self.running, self.generation == generation, self.recovering else { return }
-            if NSApp.isActive && !previous.process.isRunning {
+            let foreground = self.front(previous)
+            if foreground.canRecover(active: NSApp.isActive, childRunning: previous.process.isRunning) {
                 if !self.window.isKeyWindow { self.window.makeKey() }
                 if self.field.currentEditor() == nil { self.window.makeFirstResponder(self.field) }
                 if self.window.isKeyWindow && self.field.currentEditor() != nil {
@@ -479,7 +485,7 @@ import AppKit
                     return
                 }
             }
-            if DispatchTime.now() >= deadline { self.finish("A did not recover within two seconds") }
+            if DispatchTime.now() >= deadline { self.finish("A did not recover within two seconds" + foreground.stopDetail) }
             else { self.recover(previous, deadline: deadline) }
         }
     }

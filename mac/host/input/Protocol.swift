@@ -61,10 +61,36 @@ struct FixtureFocus: Codable {
     let key: String?
     let changes: Int
     let yielded: Bool
+    let parentMatches: Bool
+
+    static func sameExecutable(_ parent: URL?, _ own: URL?) -> Bool {
+        guard let parent, let own, parent.isFileURL, own.isFileURL else { return false }
+        return parent.resolvingSymlinksInPath().path == own.resolvingSymlinksInPath().path
+    }
 }
 
 struct Startup {
-    enum Front: String { case a = "A", b = "B", unknown, other }
+    enum Front: Equatable {
+        case a, b, unknown, other(String?)
+
+        var label: String {
+            switch self {
+            case .a: return "A"
+            case .b: return "B"
+            case .unknown: return "unknown"
+            case .other: return "other"
+            }
+        }
+
+        var stopDetail: String {
+            guard case .other(let id) = self else { return "" }
+            return " bundle=\(id ?? "unknown")"
+        }
+
+        func canRecover(active: Bool, childRunning: Bool) -> Bool {
+            self == .a && active && !childRunning
+        }
+    }
     enum Decision { case wait, activateA, restoreEditor, ready }
     private var firstStable: TimeInterval?
     private var lastChange = 0
@@ -79,16 +105,19 @@ struct Startup {
 
     mutating func sample(front: Front, active: Bool, key: Bool, editing: Bool,
                          b: FixtureFocus, at time: TimeInterval) throws -> Decision {
-        detail = "front=\(front.rawValue) A(active=\(active),key=\(key),editing=\(editing),losses=\(losses))"
+        detail = "front=\(front.label) A(active=\(active),key=\(key),editing=\(editing),losses=\(losses))"
             + " B(active=\(b.active),key=\(b.key ?? "-"),changes=\(b.changes),yielded=\(b.yielded))"
-        guard front != .other else { throw ProbeFailure.stopped("Another app became frontmost during setup") }
+        if !b.parentMatches { detail += " parent mismatch" }
+        if case .other = front {
+            throw ProbeFailure.stopped("Another app became frontmost during setup" + front.stopDetail)
+        }
         if b.changes != lastChange {
             firstStable = nil
             lastChange = b.changes
         }
         guard front == .a, active, key, editing, !b.active, b.key == nil else {
             firstStable = nil
-            if front == .b && b.yielded && !requested {
+            if front == .b && b.parentMatches && b.yielded && !requested {
                 requested = true
                 return .activateA
             }

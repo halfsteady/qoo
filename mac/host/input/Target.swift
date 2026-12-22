@@ -168,15 +168,16 @@ private struct SwiftField: View {
             guard starting, main.isVisible, other.isVisible else { stop("B unavailable during setup") }
             // Yield only to our own controller. A independently checks the
             // foreground PID and both window owners before accepting.
-            if !yielded, NSApp.isActive, let parent = NSRunningApplication(processIdentifier: getppid()),
-               parent.executableURL == Bundle.main.executableURL,
+            let parent = NSRunningApplication(processIdentifier: getppid())
+            let matches = FixtureFocus.sameExecutable(parent?.executableURL, Bundle.main.executableURL)
+            if !yielded, NSApp.isActive, let parent, matches,
                NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
                 NSApp.yieldActivation(to: parent)
                 yielded = true
             }
             let key = main.isKeyWindow ? "main" : (other.isKeyWindow ? "second" : nil)
             reply(.startup(FixtureFocus(active: NSApp.isActive, key: key,
-                                        changes: startupChanges, yielded: yielded)))
+                                        changes: startupChanges, yielded: yielded, parentMatches: matches)))
         case let .arm(step, token):
             starting = false
             checkFocus()

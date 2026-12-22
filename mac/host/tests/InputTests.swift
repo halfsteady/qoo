@@ -50,9 +50,9 @@ private func rejected(_ action: () throws -> Void) throws {
         }
         print("PASS two trial sequences, stale tags, repeated dispatch and premature results")
 
-        let quiet = FixtureFocus(active: false, key: nil, changes: 0, yielded: false)
-        let foreground = FixtureFocus(active: true, key: "main", changes: 2, yielded: true)
-        let returned = FixtureFocus(active: false, key: nil, changes: 2, yielded: true)
+        let quiet = FixtureFocus(active: false, key: nil, changes: 0, yielded: false, parentMatches: true)
+        let foreground = FixtureFocus(active: true, key: "main", changes: 2, yielded: true, parentMatches: true)
+        let returned = FixtureFocus(active: false, key: nil, changes: 2, yielded: true, parentMatches: true)
         var startup = Startup()
         func sample(_ t: Double, _ b: FixtureFocus, front: Startup.Front = .a,
                     editing: Bool = true) throws -> Startup.Decision {
@@ -76,7 +76,32 @@ private func rejected(_ action: () throws -> Void) throws {
         try check(try sample(1.5, returned) == .wait)
         try check(try sample(1.75, returned) == .ready)
         try check(try sample(2, foreground) == .wait)
-        try rejected { _ = try sample(2.1, foreground, front: .other) }
+        let unrelated = Startup.Front.other("org.example.fixture")
+        do {
+            _ = try sample(2.1, foreground, front: unrelated)
+            throw ProbeFailure.stopped("Accepted another foreground app")
+        } catch ProbeFailure.stopped(let reason) {
+            try check(reason == "Another app became frontmost during setup bundle=org.example.fixture")
+            try check(!startup.detail.contains("org.example.fixture"))
+        }
+        try check(Startup.Front.other(nil).stopDetail == " bundle=unknown")
+        for front in [Startup.Front.b, .unknown, unrelated] {
+            try check(!front.canRecover(active: true, childRunning: false))
+        }
+        try check(!Startup.Front.a.canRecover(active: false, childRunning: false))
+        try check(!Startup.Front.a.canRecover(active: true, childRunning: true))
+        try check(Startup.Front.a.canRecover(active: true, childRunning: false))
+        try check(Startup.Front.a.stopDetail.isEmpty && Startup.Front.b.stopDetail.isEmpty)
+        let own = URL(fileURLWithPath: #filePath).absoluteURL
+        let relative = URL(fileURLWithPath: own.lastPathComponent, relativeTo: own.deletingLastPathComponent())
+        try check(FixtureFocus.sameExecutable(relative, own))
+        try check(!FixtureFocus.sameExecutable(nil, nil))
+        try check(!FixtureFocus.sameExecutable(own.appendingPathExtension("other"), own))
+        let mismatch = FixtureFocus(active: true, key: "main", changes: 2, yielded: false, parentMatches: false)
+        startup = Startup()
+        try check(try sample(3, mismatch, front: .b) == .wait)
+        try check(startup.detail.contains("parent mismatch"))
+        print("PASS recovery waits for foreground, parent path comparison and interruption diagnostics")
         var setup = SequenceGuard([.key], setupOnly: true)
         try setup.begin()
         let setupTag = setup.tag

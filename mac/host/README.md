@@ -211,7 +211,11 @@ child before accepting the handoff. Once B reports its windows, A waits
 up to three seconds for 200 ms of stable focus. A must be frontmost,
 active, key and editing an empty field. B must be inactive with neither
 window key. An unrelated foreground app stops setup. The summary reports
-startup focus separately from any focus change caused by a trial.
+startup focus separately from any focus change caused by a trial. A
+parent executable path mismatch appears in the startup line and prevents
+B from yielding. If another app takes focus and stops the run, the stop
+line can include that app's bundle identifier. Review or redact it before
+sharing. The probe records no app name or window title.
 
 A sends only fixed test events and Accessibility requests to its own child.
 It checks that both window IDs still belong to the child and the intended
@@ -219,9 +223,9 @@ point is inside the expected window. B reports whether a tagged event arrived,
 which control acted and where a test letter landed. No typed text or screen
 coordinates appear in the summary. If B takes focus during a trial, the
 report lists the first key window and activation times relative to the
-start of dispatch. A closes B and waits up to two seconds to regain focus
-and resume editing. A stalled click reports partial observations after
-five seconds and the next group starts with a fresh B.
+start of dispatch. A closes B and waits up to two seconds to become
+frontmost, active, key and editing again. A stalled click reports partial
+observations after five seconds and the next group starts with a fresh B.
 
 After the countdown, manual clicks, drags, scrolling or keys observed in A
 or B stop the run. Moving the pointer alone is harmless. Press Escape in A
