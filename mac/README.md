@@ -24,7 +24,7 @@ how it is to be used, once there is a host:
     qoo-mac MAC                            # the windows of every app
 
 `MAC` is a name ssh knows. ssh has to find `qoo-mac-host` there, or be told
-where it is with `--program`.
+where it is with `--program PATH`.
 
 Each window of a Mac app becomes an ordinary window in qoo. The app keeps
 running on macOS. Its picture comes over as video, and what qoo's cursors do
