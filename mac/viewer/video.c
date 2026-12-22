@@ -89,8 +89,9 @@ static bool image_fit(struct video *video, struct video_image *image, int width,
 /* A picture has no see-through parts, but a Mac window has round corners.
  * Cut them out again, with soft edges. */
 static void cut_corners(struct video_image *image, double radius) {
+	int width = (int)ceil(image->seen_width), height = (int)ceil(image->seen_height);
 	int r = (int)ceil(radius);
-	if (r < 1 || r * 2 > image->width || r * 2 > image->height) {
+	if (r < 1 || r * 2 > width || r * 2 > height) {
 		return;
 	}
 	for (int y = 0; y < r; y++) {
@@ -101,8 +102,8 @@ static void cut_corners(struct video_image *image, double radius) {
 				break; // (inside, and so is the rest of this row)
 			}
 			unsigned part = cover <= 0 ? 0 : (unsigned)(cover * 255);
-			int xs[2] = { x, image->width - 1 - x };
-			int ys[2] = { y, image->height - 1 - y };
+			int xs[2] = { x, width - 1 - x };
+			int ys[2] = { y, height - 1 - y };
 			for (int i = 0; i < 4; i++) {
 				uint8_t *p = image->pixels + ys[i / 2] * image->stride + xs[i % 2] * 4;
 				for (int c = 0; c < 3; c++) {
@@ -222,8 +223,10 @@ static void *video_run(void *data) {
 			pthread_mutex_unlock(&video->lock);
 			bool fine = convert(video, image);
 			if (fine) {
+				image->seen_width = job.about.seen_width;
+				image->seen_height = job.about.seen_height;
 				cut_corners(image,
-					(double)corner * image->width / job.about.points_width);
+					(double)corner * image->seen_width / job.about.points_width);
 				image->corner = (double)corner;
 				image->number = job.about.number;
 				image->geometry = job.about.geometry;

@@ -251,18 +251,20 @@ static void draw_picture(struct window *window) {
 	buffer->image = image;
 	window->picture_serial = image->serial;
 	window->picture_geometry = image->geometry;
-	window->picture_width = (double)image->points_width;
-	window->picture_height = (double)image->points_height;
+	window->picture_width = image->points_width;
+	window->picture_height = image->points_height;
 	window->picture_corner = image->corner;
 	window->showing = image->number;
 	window->showing_usec = image->decode_usec;
 	wl_surface_attach(window->picture, buffer->buffer, 0, 0);
+	wp_viewport_set_source(window->picture_view, 0, 0,
+		wl_fixed_from_double(image->seen_width), wl_fixed_from_double(image->seen_height));
 	wp_viewport_set_destination(window->picture_view,
 		whole(window->picture_width), whole(window->picture_height));
 	/* (A stretched pixel reaches as far as it is large.) */
 	set_solid(window, window->picture, whole(window->picture_width),
 		whole(window->picture_height), image->corner > 0 ?
-			(int)ceil(image->corner + window->picture_width / image->width) : 0);
+			(int)ceil(image->corner + window->picture_width / image->seen_width) : 0);
 	wl_surface_damage_buffer(window->picture, 0, 0, image->width, image->height);
 	window->frame = wl_surface_frame(window->picture);
 	wl_callback_add_listener(window->frame, &frame_listener, window);
@@ -323,6 +325,18 @@ void window_check_video(struct window *window) {
 	}
 }
 
+/* Encoders take even sides only, so there may be a column or a row more than
+ * the window has. How many of these pixels are the window's; `*points` becomes
+ * how large those are. */
+static double seen(int pixels, double *points, double window) {
+	double more = (*points - window) * pixels / *points;
+	if (more <= 0 || more >= 2) {
+		return pixels; // (a picture of another size, which has its reasons)
+	}
+	*points = window;
+	return pixels - more;
+}
+
 void window_picture(struct window *window, const struct wire_picture *picture) {
 	if (picture->key) {
 		window->redrawing = false;
@@ -336,9 +350,14 @@ void window_picture(struct window *window, const struct wire_picture *picture) {
 		.number = picture->number, .geometry = picture->geometry,
 		.serial = picture->serial, .key = picture->key,
 		.width = picture->width, .height = picture->height,
-		.points_width = picture->points_width,
-		.points_height = picture->points_height,
+		.seen_width = picture->width, .seen_height = picture->height,
+		.points_width = (double)picture->points_width,
+		.points_height = (double)picture->points_height,
 	};
+	if (picture->geometry == window->geometry) {
+		packet.seen_width = seen(packet.width, &packet.points_width, window->width);
+		packet.seen_height = seen(packet.height, &packet.points_height, window->height);
+	}
 	if (picture->codec != WIRE_H264 || !video_push(window->video, &packet)) {
 		ask_redraw(window);
 	}
@@ -624,6 +643,7 @@ bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *a
 	window->y = (double)about->y;
 	window->width = (double)about->width;
 	window->height = (double)about->height;
+	window->geometry = about->geometry;
 	window->min_width = (double)about->min_width;
 	window->min_height = (double)about->min_height;
 	window->max_width = (double)about->max_width;

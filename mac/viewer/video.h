@@ -22,7 +22,8 @@ struct video_image {
 	int width, height, stride;
 	unsigned made;           // which memory this is: another number, other memory
 	uint32_t number, geometry, serial; // of the picture it is
-	float points_width, points_height;
+	double seen_width, seen_height;     // the part to show, in pixels
+	double points_width, points_height; // and how large that is
 	double corner;           // cut out of it, in points
 	uint32_t decode_usec;
 };
@@ -33,7 +34,7 @@ struct video_packet {
 	uint32_t number, geometry, serial;
 	bool key;
 	int width, height; // that it has to have
-	float points_width, points_height;
+	double seen_width, seen_height, points_width, points_height;
 };
 
 /* `wake_fd` is an eventfd, written when there is something to take. */

@@ -4,6 +4,7 @@ It speaks the wire of ../README.md through a Unix socket. Its windows are
 drawings: the colour is the app's, and what is typed is written on them. All
 that it is told is kept in `heard`, in order, for a test to look at.
 """
+import math
 import os
 import socket
 import struct
@@ -103,6 +104,8 @@ class Window:
         self.serial = self.number = 0
         self.scale = 1.0
         self.most_pixels = 16384  # a side of a picture; the encoder takes no more
+        self.spare = None      # a colour: for the column and row that make sides even
+        self.points = None     # what a picture covers, if not just the window
         self.waiting = 0       # pictures on their way
         self.changed = True    # and one more is due
         self.most_waiting = 0
@@ -119,6 +122,16 @@ class Window:
     def draw(self):
         """(The top left corner is the app's colour, bright; a test can look.)"""
         scale = min(self.scale, self.most_pixels / max(self.w, self.h))
+        self.points = None
+        if self.spare:
+            inside = [math.ceil(v * scale) for v in (self.w, self.h)]
+            image = Image.new("RGB", tuple(v + v % 2 for v in inside), self.spare)
+            self.points = tuple(v / scale for v in image.size)
+            image.paste(self.color, (0, 0, *inside))
+            for x in range(40, inside[0] - 40, 2):  # (fine lines: a blur would show)
+                image.paste((255, 255, 255), (x, 40, x + 1, 60))
+                image.paste((0, 0, 0), (x + 1, 40, x + 2, 60))
+            return image
         width, height = (max(16, int(v * scale + 0.5) // 2 * 2) for v in (self.w, self.h))
         image = Image.new("RGB", (width, height), self.color)
         if self.text:
@@ -206,7 +219,7 @@ class FakeMac:
             w.waiting += 1
             w.most_waiting = max(w.most_waiting, w.waiting)
             self._send(PICTURE, w.id, struct.pack(
-                "!IIIBBHHffQ", w.number, w.geometry, w.serial, 1, key, *size, w.w, w.h,
+                "!IIIBBHHffQ", w.number, w.geometry, w.serial, 1, key, *size, *(w.points or (w.w, w.h)),
                 time.monotonic_ns() // 1000) + data)
 
     def _afresh(self, w):

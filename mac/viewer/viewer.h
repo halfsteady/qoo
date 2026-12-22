@@ -105,6 +105,7 @@ struct window {
 	char *title;
 	double x, y;                // from the parent, for a menu
 	double width, height;       // what the Mac says it is
+	uint32_t geometry;          // its count of changes to that
 	double min_width, min_height, max_width, max_height;
 
 	/* The surface qoo knows is a plain rectangle; the picture lies on it. */
