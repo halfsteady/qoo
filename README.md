@@ -138,8 +138,11 @@ because its window closed. Every refusal carries a `code`: `denied`,
 `paused`, `ended`, `locked`, `away` or `stale_ref`, and says whether
 anything had been done: `"dispatched": false` when it was refused at the
 outset, `true` for a drag that was stopped half way (look again before
-doing anything else). Pausing a share puts everything it saw before out of
-date as well.
+doing anything else). Pausing a share, keeping it to a screen, or closing a
+desktop to it puts everything it saw before out of date as well. A picture
+that is still being made or sent at that moment, or when the share ends or
+the screen is locked, stops there: the answer says `"ok": false` and why
+(what there is of a `png` in it is no use).
 
 A lent cursor is **on a desktop of its own choosing**: the one it was lent
 on, until it goes to another with `desktop` (or by focusing a window that
