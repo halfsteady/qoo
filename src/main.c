@@ -195,6 +195,9 @@ int main(int argc, char *argv[]) {
 		}
 	}
 	unsetenv("QOO_STARTUP"); // (not for the programs qoo starts)
+	unsetenv("QOO_BY"); // (and these are about a qoo that this one may run in)
+	unsetenv("QOO_LOAN");
+	unsetenv("QOO_SESSION");
 
 	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
 		server.ipc_path ? server.ipc_path : "(none)");

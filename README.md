@@ -216,7 +216,9 @@ for this machine only.
 **It uses its own windows, and yours when you say so.** A lent cursor clicks
 and types in the windows it has opened. The others it sees, as anyone at the
 desk would, but a click there does nothing, and it cannot close or move them.
-To let it use more, right-click:
+Notifications for you, and the bars and launchers of other programs, are not
+its to press either. A window of its that fills the screen does so on a desktop
+of its own, without turning yours to it. To let it use more, right-click:
 
 - a **window**'s title: *Agents that can use it*, every agent or the ones you
   pick (`qooctl window-open 5 2 on` lets the agent with cursor 2 use window 5;
@@ -231,11 +233,18 @@ Untick it and that right ends there and then, in the middle of a word if need
 be. The agent is out of the window once nothing else lets it in: a window can
 be open to it by itself, by its desktop and by *Use every window*, and the
 switch in the window's menu stays on, and says why, while one of the others
-does. What one agent was given ends with its loan. A window it opens in an app
-of yours is open to it in the same way, and one that you open in an app of its
-is yours. A window's title, or its button in the bar, says who it is open to
-and who started it. If you lend your own cursor (`qooctl share 1 ...`) none of
-this applies: whose click it is cannot be told.
+does. What one agent was given ends with its loan. A desktop goes for the
+windows on it: send a window there, or remove the desktop it was on so that it
+ends up there, and it is open too.
+
+A window it opens in an app of yours is open to it in the same way, and can be
+closed to it. In an app that it started, what you open from inside one of its
+windows is its; start that app yourself, and the window you get is yours. When
+the two of you are in one app, a window that opens goes to whoever has just
+clicked there or pressed a key such as Enter or Ctrl+N. A window's title, or
+its button in the bar, says who it is open to and who started it. If you lend
+your own cursor (`qooctl share 1 ...`) none of this applies: whose click it is
+cannot be told.
 
 To keep it from even seeing what is yours, **keep it to a desktop**:
 right-click its pill in the panel and untick the desktops it should not

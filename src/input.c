@@ -192,6 +192,38 @@ void qoo_child_signals(void) {
 	}
 }
 
+/* The program that a command runs: its first word, but for what only starts
+ * another ("env A=b mousepad", "gtk-launch org.xfce.mousepad"). */
+static const char *program_of(const char *cmd, size_t *len) {
+	static const char *const starters[] = {"env", "exec", "nohup", "setsid",
+		"qoo-app", "dbus-run-session", "gtk-launch", "gapplication", "launch",
+		"flatpak", "snap", "run", NULL};
+	bool after = false; // (their options are not it either)
+	for (const char *word = cmd + strspn(cmd, " \t"); *word;
+			word += *len, word += strspn(word, " \t")) {
+		*len = strcspn(word, " \t");
+		bool starter = memchr(word, '=', *len) || (after && word[0] == '-');
+		for (int i = 0; starters[i] && !starter; i++) {
+			starter = strlen(starters[i]) == *len && !strncmp(word, starters[i], *len);
+		}
+		if (!starter) {
+			return word;
+		}
+		after = true;
+	}
+	*len = 0;
+	return "";
+}
+
+struct qoo_launch *qoo_launch_by_number(struct qoo_server *server, uint32_t number) {
+	for (int i = 0; number && i < QOO_SPAWN_TABLE; i++) {
+		if (server->spawns[i].number == number) {
+			return &server->spawns[i];
+		}
+	}
+	return NULL;
+}
+
 pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 		const char *cmd, const char *names) {
 	/* (A program with a lent cursor is not the person: what it starts is
@@ -210,11 +242,12 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 	 * (xdg-activation) that such an app hands on, and the window that
 	 * comes of it is then known to be this cursor's doing. */
 	char token[64] = "";
+	uint32_t number = ++server->launches;
 	if (cursor && server->activation) {
 		struct wlr_xdg_activation_token_v1 *made =
 			wlr_xdg_activation_token_v1_create(server->activation);
 		if (made) {
-			made->data = (void *)(uintptr_t)cursor->id;
+			made->data = (void *)(uintptr_t)number;
 			snprintf(token, sizeof(token), "%s",
 				wlr_xdg_activation_token_v1_get_name(made));
 		}
@@ -237,6 +270,12 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 			char id[16];
 			snprintf(id, sizeof(id), "%u", cursor->id);
 			setenv("QOO_CURSOR", id, 1);
+			char by[32];
+			qoo_cursor_mark(cursor, by, sizeof(by));
+			setenv("QOO_BY", by, 1);
+		} else {
+			unsetenv("QOO_CURSOR");
+			unsetenv("QOO_BY");
 		}
 		struct qoo_grant *grant = cursor ?
 			qoo_grant_for_cursor(server, cursor->id) : NULL;
@@ -253,14 +292,21 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 		_exit(127);
 	}
 	/* Remember who launched it, so its window gets that cursor's focus. */
+	server->spawns[server->spawn_next].number = number;
 	server->spawns[server->spawn_next].pid = pid;
 	server->spawns[server->spawn_next].cursor_id = cursor ? cursor->id : 0;
 	server->spawns[server->spawn_next].time = qoo_now_msec();
 	server->spawns[server->spawn_next].used = false;
 	server->spawns[server->spawn_next].boxed = door && qoo_door_boxed(door);
 	server->spawns[server->spawn_next].orphan = false;
+	/* (Of what an agent runs, the program and no more: any word would do to
+	 * have the next window of an app by that name.) */
+	size_t len = strlen(cmd);
+	const char *program = cursor && qoo_cursor_roams(cursor) ?
+		program_of(cmd, &len) : cmd;
 	snprintf(server->spawns[server->spawn_next].what,
-		sizeof(server->spawns[0].what), "%s %s", names ? names : "", cmd);
+		sizeof(server->spawns[0].what), "%s %.*s", names ? names : "", (int)len,
+		program);
 	server->spawn_next = (server->spawn_next + 1) % QOO_SPAWN_TABLE;
 	return pid;
 }
@@ -426,7 +472,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		if (sym == XKB_KEY_f) {
 			if (cursor->focus) {
 				qoo_toplevel_set_fullscreen(cursor->focus,
-					!cursor->focus->fullscreen);
+					!cursor->focus->fullscreen, lent);
 			}
 			return true;
 		}
@@ -563,6 +609,17 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 
 /* ---- keyboards --------------------------------------------------------- */
 
+/* Is this key one that has an app do something, rather than text for it? */
+static bool key_acts(struct wlr_keyboard *kb, uint32_t keycode) {
+	if (wlr_keyboard_get_modifiers(kb) &
+			(WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO)) {
+		return true;
+	}
+	xkb_keysym_t sym = xkb_state_key_get_one_sym(kb->xkb_state, keycode + 8);
+	return sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter ||
+		(sym >= XKB_KEY_F1 && sym <= XKB_KEY_F35);
+}
+
 static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, key);
 	struct qoo_server *server = device->server;
@@ -633,6 +690,20 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	if (!cs) {
 		return;
 	}
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		if (qoo_cursor_unheard(cursor)) {
+			if (device->nswallowed < QOO_MAX_SWALLOWED_KEYS) {
+				device->swallowed[device->nswallowed++] = event->keycode;
+			}
+			return;
+		}
+		/* (Text is the lesser sign: it does not hide what somebody else has
+		 * just done there.) */
+		struct qoo_cursor *actor = qoo_cseat_actor(cs);
+		if (!actor || actor == cursor || key_acts(kb, event->keycode)) {
+			qoo_cseat_acted(cs, cursor);
+		}
+	}
 	if (cs->keyboard_owner != cursor) {
 		/* Another cursor typed in this app last; take the app's keyboard. */
 		qoo_cseat_sync_keyboard(cs,
@@ -662,7 +733,7 @@ static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) 
 		return;
 	}
 	struct qoo_cseat *cs = qoo_cursor_typing_target(cursor, NULL);
-	if (!cs || cs->keyboard_owner != cursor) {
+	if (!cs || cs->keyboard_owner != cursor || qoo_cursor_unheard(cursor)) {
 		return;
 	}
 	wlr_seat_set_keyboard(cs->seat, device->keyboard);

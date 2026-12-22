@@ -669,7 +669,11 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			}
 		}
 		char names[200];
-		qoo_let_names(server, &output->desktop_let[d], names, sizeof(names));
+		struct qoo_let *let = qoo_desktop_let_of(output, d);
+		names[0] = '\0';
+		if (let) {
+			qoo_let_names(server, let, names, sizeof(names));
+		}
 		if (names[0]) {
 			SAY("\nIts windows are open to %s", names);
 		}

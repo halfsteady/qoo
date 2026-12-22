@@ -121,10 +121,32 @@ static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 		event->hotspot_x, event->hotspot_y);
 }
 
-/* Who is using this app, for things it says someone asked for: whoever is
- * typing in it, or has just clicked in it. A pointer passing over it is no
- * request. */
+/* A cursor has pressed something in this app: what the app does next, such as
+ * opening a window, is likely its doing. */
+void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	cs->acted_by = cursor->serial;
+	cs->acted_at = qoo_now_msec();
+}
+
+/* Whose doing is it, if anybody has just done something there? */
+struct qoo_cursor *qoo_cseat_actor(struct qoo_cseat *cs) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &cs->server->cursors, link) {
+		if (cursor->serial == cs->acted_by) {
+			return qoo_now_msec() - cs->acted_at < 2000 ? cursor : NULL;
+		}
+	}
+	return NULL;
+}
+
+/* Who is using this app, for things it says someone asked for: whoever has
+ * just done something in it, or is typing in it. A pointer passing over it is
+ * no request. */
 struct qoo_cursor *qoo_cseat_user(struct qoo_cseat *cs) {
+	struct qoo_cursor *actor = qoo_cseat_actor(cs);
+	if (actor) {
+		return actor;
+	}
 	if (cs->keyboard_owner) {
 		return cs->keyboard_owner;
 	}

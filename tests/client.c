@@ -1,0 +1,423 @@
+/*
+ * A Wayland program that does what a test tells it to: windows, menus and
+ * panels, and nothing by itself. For what no ordinary program does on demand,
+ * such as opening a window late, or for somebody else.
+ *
+ *     client FIFO LOG [APP-ID]
+ *
+ * It reads commands from FIFO, one to a line, and says in LOG what it hears.
+ *
+ *     new NAME [PARENT|- [TOKEN]]  open a window (for the launch with TOKEN)
+ *     activate NAME TOKEN          ask for that window to be shown
+ *     next NAME key|click NEW      open NEW when n is typed, or a button is
+ *                                  let go, in NAME
+ *     menu NAME PARENT             open a menu that takes the keyboard
+ *     panel NAME LAYER             a panel that can be typed in, on that layer
+ *     hide NAME, show NAME         take a window away, and bring it back
+ *     full NAME                    ask to fill the screen
+ *     env NAME                     say what is in the environment
+ */
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <poll.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include "activation.h"
+#include "layer.h"
+#include "shell.h"
+
+#define KEY_N 49
+
+struct surface {
+	struct surface *next;
+	char name[64], opens_by_key[64], opens_by_click[64];
+	struct wl_surface *wl;
+	struct xdg_surface *xdg;
+	struct xdg_toplevel *toplevel;
+	int width, height;
+};
+
+static struct wl_compositor *compositor;
+static struct wl_shm *shm;
+static struct xdg_wm_base *shell;
+static struct wl_seat *seat;
+static struct xdg_activation_v1 *activation;
+static struct zwlr_layer_shell_v1 *layers;
+static struct surface *surfaces, *pointed, *typing;
+static const char *app_id = "client";
+static uint32_t last_serial;
+static FILE *out;
+
+static void say(const char *format, ...) {
+	va_list args;
+	va_start(args, format);
+	vfprintf(out, format, args);
+	va_end(args);
+	fputc('\n', out);
+	fflush(out);
+}
+
+static const char *name_of(struct surface *surface) {
+	return surface ? surface->name : "?";
+}
+
+static struct surface *by_name(const char *name) {
+	struct surface *surface = surfaces;
+	while (surface && strcmp(surface->name, name)) {
+		surface = surface->next;
+	}
+	return surface;
+}
+
+static struct surface *by_wl(struct wl_surface *wl) {
+	struct surface *surface = surfaces;
+	while (surface && surface->wl != wl) {
+		surface = surface->next;
+	}
+	return surface;
+}
+
+/* ---- what is shown -------------------------------------------------------- */
+
+static struct surface *surface_new(const char *name, int width, int height) {
+	struct surface *surface = calloc(1, sizeof(*surface));
+	snprintf(surface->name, sizeof(surface->name), "%s", name);
+	surface->width = width;
+	surface->height = height;
+	surface->wl = wl_compositor_create_surface(compositor);
+	surface->next = surfaces;
+	surfaces = surface;
+	return surface;
+}
+
+static void draw(struct surface *surface) {
+	int stride = surface->width * 4, size = stride * surface->height;
+	int fd = memfd_create("client", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, size) < 0) {
+		exit(1);
+	}
+	uint32_t *pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	for (int i = 0; i < size / 4; i++) {
+		pixels[i] = 0xff336699;
+	}
+	munmap(pixels, size);
+	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, surface->width,
+		surface->height, stride, WL_SHM_FORMAT_XRGB8888);
+	wl_shm_pool_destroy(pool);
+	close(fd);
+	wl_surface_attach(surface->wl, buffer, 0, 0);
+	wl_surface_damage(surface->wl, 0, 0, surface->width, surface->height);
+	wl_surface_commit(surface->wl);
+}
+
+static void xdg_configure(void *data, struct xdg_surface *xdg, uint32_t serial) {
+	xdg_surface_ack_configure(xdg, serial);
+	draw(data);
+}
+static const struct xdg_surface_listener xdg_listener = {xdg_configure};
+
+static void toplevel_configure(void *data, struct xdg_toplevel *toplevel,
+		int32_t width, int32_t height, struct wl_array *states) {
+	struct surface *surface = data;
+	if (width > 0 && height > 0) {
+		surface->width = width;
+		surface->height = height;
+	}
+	bool resizing = false;
+	uint32_t *state;
+	wl_array_for_each(state, states) {
+		resizing = resizing || *state == XDG_TOPLEVEL_STATE_RESIZING;
+	}
+	say("size %s %d %d%s", surface->name, width, height, resizing ? " resizing" : "");
+}
+static void toplevel_close(void *data, struct xdg_toplevel *toplevel) {
+	say("close %s", name_of(data));
+}
+static const struct xdg_toplevel_listener toplevel_listener = {
+	.configure = toplevel_configure, .close = toplevel_close,
+};
+
+static void window_new(const char *name, const char *parent, const char *token) {
+	struct surface *surface = surface_new(name, 300, 200), *of = by_name(parent);
+	surface->xdg = xdg_wm_base_get_xdg_surface(shell, surface->wl);
+	xdg_surface_add_listener(surface->xdg, &xdg_listener, surface);
+	surface->toplevel = xdg_surface_get_toplevel(surface->xdg);
+	xdg_toplevel_add_listener(surface->toplevel, &toplevel_listener, surface);
+	xdg_toplevel_set_title(surface->toplevel, name);
+	xdg_toplevel_set_app_id(surface->toplevel, app_id);
+	if (of) {
+		xdg_toplevel_set_parent(surface->toplevel, of->toplevel);
+	}
+	if (token[0]) {
+		xdg_activation_v1_activate(activation, token, surface->wl);
+	}
+	wl_surface_commit(surface->wl);
+}
+
+static void popup_configure(void *data, struct xdg_popup *popup, int32_t x,
+		int32_t y, int32_t width, int32_t height) {
+}
+static void popup_done(void *data, struct xdg_popup *popup) {
+	say("done %s", name_of(data));
+}
+static const struct xdg_popup_listener popup_listener = {
+	.configure = popup_configure, .popup_done = popup_done,
+};
+
+static void menu_new(const char *name, struct surface *parent) {
+	struct surface *surface = surface_new(name, 120, 100);
+	surface->xdg = xdg_wm_base_get_xdg_surface(shell, surface->wl);
+	xdg_surface_add_listener(surface->xdg, &xdg_listener, surface);
+	struct xdg_positioner *where = xdg_wm_base_create_positioner(shell);
+	xdg_positioner_set_size(where, surface->width, surface->height);
+	xdg_positioner_set_anchor_rect(where, 10, 10, 1, 1);
+	struct xdg_popup *popup = xdg_surface_get_popup(surface->xdg, parent->xdg, where);
+	xdg_popup_add_listener(popup, &popup_listener, surface);
+	xdg_popup_grab(popup, seat, last_serial);
+	wl_surface_commit(surface->wl);
+}
+
+static void layer_configure(void *data, struct zwlr_layer_surface_v1 *layer,
+		uint32_t serial, uint32_t width, uint32_t height) {
+	zwlr_layer_surface_v1_ack_configure(layer, serial);
+	draw(data);
+}
+static void layer_closed(void *data, struct zwlr_layer_surface_v1 *layer) {
+	say("close %s", name_of(data));
+}
+static const struct zwlr_layer_surface_v1_listener layer_listener = {
+	layer_configure, layer_closed,
+};
+
+static void panel_new(const char *name, const char *layer) {
+	static const char *const names[] = {"background", "bottom", "top", "overlay"};
+	uint32_t which = 0;
+	while (which < 3 && strcmp(names[which], layer)) {
+		which++;
+	}
+	struct surface *surface = surface_new(name, 400, 200);
+	struct zwlr_layer_surface_v1 *shown = zwlr_layer_shell_v1_get_layer_surface(
+		layers, surface->wl, NULL, which, name);
+	zwlr_layer_surface_v1_add_listener(shown, &layer_listener, surface);
+	zwlr_layer_surface_v1_set_size(shown, surface->width, surface->height);
+	zwlr_layer_surface_v1_set_anchor(shown, which ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM :
+		ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
+	zwlr_layer_surface_v1_set_keyboard_interactivity(shown,
+		ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
+	wl_surface_commit(surface->wl);
+}
+
+/* ---- what is heard -------------------------------------------------------- */
+
+static void open_next(char *name) {
+	if (name[0]) {
+		window_new(name, "", "");
+		name[0] = '\0';
+	}
+}
+
+static void keyboard_keymap(void *data, struct wl_keyboard *keyboard,
+		uint32_t format, int32_t fd, uint32_t size) {
+	close(fd);
+}
+static void keyboard_enter(void *data, struct wl_keyboard *keyboard,
+		uint32_t serial, struct wl_surface *wl, struct wl_array *keys) {
+	typing = by_wl(wl);
+}
+static void keyboard_leave(void *data, struct wl_keyboard *keyboard,
+		uint32_t serial, struct wl_surface *wl) {
+	typing = NULL;
+}
+static void keyboard_key(void *data, struct wl_keyboard *keyboard,
+		uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
+	last_serial = serial;
+	say("key %s %s", name_of(typing), state ? "down" : "up");
+	if (state && key == KEY_N && typing) {
+		open_next(typing->opens_by_key);
+	}
+}
+static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard,
+		uint32_t serial, uint32_t depressed, uint32_t latched, uint32_t locked,
+		uint32_t group) {
+}
+static void keyboard_repeat(void *data, struct wl_keyboard *keyboard,
+		int32_t rate, int32_t delay) {
+}
+static const struct wl_keyboard_listener keyboard_listener = {
+	keyboard_keymap, keyboard_enter, keyboard_leave, keyboard_key,
+	keyboard_modifiers, keyboard_repeat,
+};
+
+static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
+		struct wl_surface *wl, wl_fixed_t x, wl_fixed_t y) {
+	pointed = by_wl(wl);
+	say("enter %s", name_of(pointed));
+}
+static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
+		struct wl_surface *wl) {
+	say("leave %s", name_of(pointed));
+	pointed = NULL;
+}
+static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
+		wl_fixed_t x, wl_fixed_t y) {
+}
+static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial,
+		uint32_t time, uint32_t button, uint32_t state) {
+	last_serial = serial;
+	say("button %s %s", name_of(pointed), state ? "down" : "up");
+	if (!state && pointed) {
+		open_next(pointed->opens_by_click);
+	}
+}
+static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time,
+		uint32_t axis, wl_fixed_t value) {
+	say("scroll %s", name_of(pointed));
+}
+static void pointer_frame(void *data, struct wl_pointer *pointer) {
+}
+static void pointer_source(void *data, struct wl_pointer *pointer, uint32_t source) {
+}
+static void pointer_stop(void *data, struct wl_pointer *pointer, uint32_t time,
+		uint32_t axis) {
+}
+static void pointer_discrete(void *data, struct wl_pointer *pointer, uint32_t axis,
+		int32_t steps) {
+}
+static const struct wl_pointer_listener pointer_listener = {
+	pointer_enter, pointer_leave, pointer_motion, pointer_button, pointer_axis,
+	pointer_frame, pointer_source, pointer_stop, pointer_discrete,
+};
+
+static void seat_capabilities(void *data, struct wl_seat *which, uint32_t has) {
+	static struct wl_pointer *pointer;
+	static struct wl_keyboard *keyboard;
+	if ((has & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
+		pointer = wl_seat_get_pointer(which);
+		wl_pointer_add_listener(pointer, &pointer_listener, NULL);
+	}
+	if ((has & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard) {
+		keyboard = wl_seat_get_keyboard(which);
+		wl_keyboard_add_listener(keyboard, &keyboard_listener, NULL);
+	}
+}
+static void seat_name(void *data, struct wl_seat *which, const char *name) {
+}
+static const struct wl_seat_listener seat_listener = {seat_capabilities, seat_name};
+
+static void shell_ping(void *data, struct xdg_wm_base *which, uint32_t serial) {
+	xdg_wm_base_pong(which, serial);
+}
+static const struct xdg_wm_base_listener shell_listener = {shell_ping};
+
+static void registry_global(void *data, struct wl_registry *registry,
+		uint32_t number, const char *what, uint32_t version) {
+	if (!strcmp(what, wl_compositor_interface.name)) {
+		compositor = wl_registry_bind(registry, number, &wl_compositor_interface, 4);
+	} else if (!strcmp(what, wl_shm_interface.name)) {
+		shm = wl_registry_bind(registry, number, &wl_shm_interface, 1);
+	} else if (!strcmp(what, xdg_wm_base_interface.name)) {
+		shell = wl_registry_bind(registry, number, &xdg_wm_base_interface, 1);
+		xdg_wm_base_add_listener(shell, &shell_listener, NULL);
+	} else if (!strcmp(what, wl_seat_interface.name)) {
+		seat = wl_registry_bind(registry, number, &wl_seat_interface, 5);
+		wl_seat_add_listener(seat, &seat_listener, NULL);
+	} else if (!strcmp(what, xdg_activation_v1_interface.name)) {
+		activation = wl_registry_bind(registry, number, &xdg_activation_v1_interface, 1);
+	} else if (!strcmp(what, zwlr_layer_shell_v1_interface.name)) {
+		layers = wl_registry_bind(registry, number, &zwlr_layer_shell_v1_interface, 4);
+	}
+}
+static void registry_gone(void *data, struct wl_registry *registry, uint32_t number) {
+}
+static const struct wl_registry_listener registry_listener = {
+	registry_global, registry_gone,
+};
+
+/* ---- being told ----------------------------------------------------------- */
+
+static void obey(char *line) {
+	char *word[4] = {"", "", "", ""};
+	int count = 0;
+	for (char *at = strtok(line, " "); at && count < 4; at = strtok(NULL, " ")) {
+		word[count++] = at;
+	}
+	struct surface *it = by_name(word[1]);
+	if (!strcmp(word[0], "new")) {
+		window_new(word[1], word[2], word[3]);
+	} else if (!strcmp(word[0], "env")) {
+		const char *value = getenv(word[1]);
+		say("env %s %s", word[1], value ? value : "");
+	} else if (!strcmp(word[0], "panel") && layers) {
+		panel_new(word[1], word[2]);
+	} else if (!strcmp(word[0], "menu") && by_name(word[2])) {
+		menu_new(word[1], by_name(word[2]));
+	} else if (!it) {
+		say("cannot %s", word[0]);
+		return;
+	} else if (!strcmp(word[0], "activate")) {
+		xdg_activation_v1_activate(activation, word[2], it->wl);
+	} else if (!strcmp(word[0], "next")) {
+		snprintf(!strcmp(word[2], "key") ? it->opens_by_key : it->opens_by_click,
+			sizeof(it->opens_by_key), "%s", word[3]);
+	} else if (!strcmp(word[0], "hide")) {
+		wl_surface_attach(it->wl, NULL, 0, 0);
+		wl_surface_commit(it->wl);
+	} else if (!strcmp(word[0], "show")) {
+		xdg_toplevel_set_title(it->toplevel, it->name);
+		xdg_toplevel_set_app_id(it->toplevel, app_id);
+		wl_surface_commit(it->wl);
+	} else if (!strcmp(word[0], "full")) {
+		xdg_toplevel_set_fullscreen(it->toplevel, NULL);
+	} else {
+		say("cannot %s", word[0]);
+		return;
+	}
+	say("did %s", word[0]);
+}
+
+int main(int argc, char **argv) {
+	out = argc > 2 ? fopen(argv[2], "a") : NULL;
+	struct wl_display *display = out ? wl_display_connect(NULL) : NULL;
+	if (!display) {
+		return 1;
+	}
+	app_id = argc > 3 ? argv[3] : app_id;
+	wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
+	wl_display_roundtrip(display);
+	wl_display_roundtrip(display);
+	mkfifo(argv[1], 0600);
+	int fifo = open(argv[1], O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	if (fifo < 0 || !compositor || !shm || !shell || !seat || !activation) {
+		return 1;
+	}
+	say("ready");
+	char line[1024];
+	size_t length = 0;
+	struct pollfd fds[] = {{wl_display_get_fd(display), POLLIN, 0}, {fifo, POLLIN, 0}};
+	while (wl_display_flush(display) >= 0 && poll(fds, 2, -1) >= 0) {
+		if (fds[0].revents && wl_display_dispatch(display) < 0) {
+			break;
+		}
+		char character;
+		while ((fds[1].revents & POLLIN) && read(fifo, &character, 1) == 1) {
+			if (character != '\n' && length < sizeof(line) - 1) {
+				line[length++] = character;
+				continue;
+			}
+			line[length] = '\0';
+			length = 0;
+			obey(line);
+		}
+	}
+	say("gone");
+	return 0;
+}

@@ -891,7 +891,8 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 			fputs("],\"open_to\":[", out);
 			for (int d = 0; d < output->ndesktops; d++) {
 				fputs(d ? "," : "", out);
-				qoo_let_write(server, out, &output->desktop_let[d]);
+				struct qoo_let nobody = {0}, *let = qoo_desktop_let_of(output, d);
+				qoo_let_write(server, out, let ? let : &nobody);
 			}
 		}
 		fputs("],\"qooers\":[", out);
@@ -1323,9 +1324,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	output->desktop_color[index] = 0;
 	output->planes[index] = (struct qoo_plane_state){
 		.on = !owner && qoo_plane_usual(), .zoom = 1};
-	/* (An agent goes on using a window that has gone full screen.) */
-	output->desktop_let[index] = owner && index > 0 ? output->desktop_let[index - 1] :
-		(struct qoo_let){0};
+	output->desktop_let[index] = (struct qoo_let){0}; // (to nobody; see access.c)
 	/* Who may use it: one made for a full-screen window, whoever could use
 	 * the desktop that window came from; a plain new one, everyone who is
 	 * not being kept to particular desktops. */
@@ -1349,6 +1348,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	}
 	memcpy(output->desktop_barred[index], barred, sizeof(barred));
 	output->ndesktops++;
+	qoo_sheet_renumber(output, index, 1);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		if (cursor->away && cursor->away_output == output &&
@@ -1425,6 +1425,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 		}
 	}
 	qoo_views_renumber(output, index, -1);
+	qoo_sheet_renumber(output, index, -1);
 	for (int d = index; d + 1 < output->ndesktops; d++) {
 		memcpy(output->desktop_names[d], output->desktop_names[d + 1],
 			sizeof(output->desktop_names[0]));

@@ -439,7 +439,10 @@ struct qoo_server {
 
 	uint64_t seq; // activity clock: bumped on every focus/key/pointer event
 
-	struct {
+	/* What has been started, by whom. A launch has a number of its own: that
+	 * of a cursor is given to the next one when it has gone. */
+	struct qoo_launch {
+		uint32_t number;
 		pid_t pid;
 		uint32_t cursor_id;
 		uint32_t time;  // when
@@ -449,6 +452,8 @@ struct qoo_server {
 		char what[192]; // the command, and the app's names if it was one
 	} spawns[QOO_SPAWN_TABLE];
 	int spawn_next;
+	uint32_t launches;
+	uint32_t cursors_made;
 
 	int ipc_fd;
 	char *ipc_path;
@@ -497,6 +502,7 @@ struct qoo_cursor {
 	struct wl_list link;
 	struct qoo_server *server;
 	uint32_t id;
+	uint32_t serial; // (the number above goes to another when this one has gone)
 	char name[32];
 	float color[4];
 	bool persistent; // survives having no devices (cursor 1, control-socket cursors)
@@ -624,6 +630,8 @@ struct qoo_cseat {
 	struct qoo_cursor *keyboard_owner;
 	bool had_window; // it has opened one before: an app that is running
 	uint32_t pressed_at; // when a button was last pressed in it
+	/* The cursor that last did something there that can open a window. */
+	uint32_t acted_by, acted_at;
 	struct wlr_data_source *offered_clip; // real source behind the current selection proxy
 
 	struct wl_listener client_destroy;
@@ -641,8 +649,9 @@ struct qoo_toplevel {
 	struct wlr_xdg_toplevel *xdg_toplevel;
 	struct qoo_cseat *cseat;
 	bool mapped;
-	/* The cursor that asked for this window, when that is known and is not
-	 * the one the app belongs to (see qoo_spawn), and when it appeared. */
+	/* The launch that asked for this window, when that is known (see
+	 * qoo_spawn); whether there is no doubt left whose doing it was; and when
+	 * it appeared. */
 	uint32_t asked_by;
 	bool asked;
 	uint32_t mapped_at;
@@ -810,6 +819,8 @@ void qoo_notify_dismiss(struct qoo_server *server, uint32_t id);
 void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 	double lx, double ly);
 uint32_t qoo_notify_at(struct qoo_server *server, double lx, double ly);
+bool qoo_notify_may(struct qoo_cursor *cursor, uint32_t id);
+void qoo_notify_forget_cursor(struct qoo_server *server, uint32_t cursor);
 void qoo_notify_relayout(struct qoo_server *server, bool redraw);
 void qoo_notify_describe(struct qoo_server *server, FILE *out);
 
@@ -1045,6 +1056,8 @@ struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark)
 enum qoo_may qoo_grant_may(struct qoo_grant *grant, struct qoo_toplevel *toplevel);
 bool qoo_may_use(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 bool qoo_may_use_layer(struct qoo_cursor *cursor, struct qoo_layer *layer);
+bool qoo_held(struct qoo_cursor *cursor);
+struct qoo_let *qoo_desktop_let_of(struct qoo_output *output, int desktop);
 void qoo_access_sweep(struct qoo_server *server);
 void qoo_access_forget(struct qoo_server *server, uint32_t grant);
 bool qoo_access_chosen(struct qoo_server *server);
@@ -1123,6 +1136,7 @@ bool qoo_cursor_roams(struct qoo_cursor *cursor);
 bool qoo_cursor_live(struct qoo_cursor *cursor);
 bool qoo_toplevel_with(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor);
 struct qoo_toplevel *qoo_toplevel_from_node(struct wlr_scene_node *node);
+struct qoo_toplevel *qoo_toplevel_of_surface(struct wlr_surface *surface);
 bool qoo_toplevel_in_reach(struct qoo_toplevel *toplevel,
 	struct qoo_cursor *cursor);
 void qoo_panel_view_layout(struct qoo_shadow *shadow);
@@ -1134,7 +1148,10 @@ bool qoo_toplevel_apply_view(struct qoo_toplevel *toplevel);
 void qoo_toplevel_restack(struct qoo_server *server);
 void qoo_toplevel_hide(struct qoo_toplevel *toplevel, bool hidden);
 bool qoo_toplevel_showing(struct qoo_toplevel *toplevel);
-void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor);
+void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch);
+struct qoo_launch *qoo_launch_by_number(struct qoo_server *server, uint32_t number);
+void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor);
+struct qoo_cursor *qoo_cseat_actor(struct qoo_cseat *cs);
 bool qoo_app_has_window(struct qoo_server *server, const char *id, const char *wm_class);
 void qoo_cursor_put(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
@@ -1171,6 +1188,8 @@ struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 void qoo_cursor_destroy(struct qoo_cursor *cursor);
 void qoo_cursor_release_buttons(struct qoo_cursor *cursor);
 struct qoo_cursor *qoo_cursor_by_id(struct qoo_server *server, uint32_t id);
+void qoo_cursor_mark(struct qoo_cursor *cursor, char *mark, size_t size);
+struct qoo_cursor *qoo_cursor_by_mark(struct qoo_server *server, const char *mark);
 struct wlr_keyboard *qoo_cursor_keyboard(struct qoo_cursor *cursor);
 void qoo_cursor_set_focus(struct qoo_cursor *cursor,
 	struct qoo_toplevel *toplevel);
@@ -1185,6 +1204,8 @@ struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
 	struct wlr_surface **surface);
 struct qoo_cursor *qoo_cursor_most_recent(struct qoo_server *server);
 bool qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly);
+bool qoo_cursor_unheard(struct qoo_cursor *cursor);
+void qoo_cursor_drop_buttons(struct qoo_cursor *cursor);
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time);
 void qoo_cursor_leave_cseat(struct qoo_cursor *cursor);
 void qoo_cursor_default_image(struct qoo_cursor *cursor);
@@ -1239,7 +1260,8 @@ void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 	const struct wlr_box *box);
 void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile);
 void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel);
-void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen);
+void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen,
+	bool aside);
 void qoo_toplevel_set_on_top(struct qoo_toplevel *toplevel, bool on_top);
 void qoo_toplevel_set_sticky(struct qoo_toplevel *toplevel, bool sticky);
 void qoo_tile_box(const struct wlr_box *area, enum qoo_tile tile,
@@ -1268,6 +1290,7 @@ void qoo_cursor_park(struct qoo_cursor *cursor);
 void qoo_cursor_unpark(struct qoo_cursor *cursor);
 
 /* Right-click menus and the settings page (sheet.c). */
+void qoo_sheet_renumber(struct qoo_output *output, int index, int by);
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);

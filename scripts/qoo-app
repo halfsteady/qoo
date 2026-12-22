@@ -62,7 +62,7 @@ fi
 
 # QOO_CURSOR and the token tell qoo which cursor the new window belongs to.
 exec docker exec -e WAYLAND_DISPLAY="$INSIDE" -e QOO_CURSOR="${QOO_CURSOR:-}" \
-	-e QOO_LOAN="${QOO_LOAN:-}" \
+	-e QOO_BY="${QOO_BY:-}" -e QOO_LOAN="${QOO_LOAN:-}" \
 	-e XDG_ACTIVATION_TOKEN="${XDG_ACTIVATION_TOKEN:-}" \
 	-e DESKTOP_STARTUP_ID="${DESKTOP_STARTUP_ID:-}" \
 	-e XCURSOR_SIZE="${XCURSOR_SIZE:-24}" "$NAME" "$@"

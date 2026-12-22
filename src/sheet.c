@@ -382,7 +382,10 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 			row->disabled = about == by && d == output->desktop;
 		}
 	}
-	add_let_rows(sheet, server, NULL, &output->desktop_let[d]);
+	/* (One made for a full-screen window: what goes for that window.) */
+	struct qoo_toplevel *owner =
+		qoo_toplevel_by_id(server, output->desktop_owner[d]);
+	add_let_rows(sheet, server, owner, owner ? &owner->let : &output->desktop_let[d]);
 	add_sep(sheet);
 	add_item(sheet, "share", "Share this screen with an agent…", ACT_OPEN_AGENTS);
 	row = add_item(sheet, "settings", "Desktop settings…", ACT_OPEN_SETTINGS);
@@ -392,11 +395,47 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 		if (sheet->rows[i].action == ACT_DESK_LET) {
 			sheet->rows[i].a = (uint32_t)sheet->rows[i].b; // (the cursor)
 		}
-		if (sheet->rows[i].action != ACT_OPEN_SETTINGS) {
+		if (sheet->rows[i].action == ACT_WIN_LET) {
+			sheet->rows[i].a = output->desktop_owner[d]; // (and b is the cursor)
+		} else if (sheet->rows[i].action != ACT_OPEN_SETTINGS) {
 			sheet->rows[i].b = d;
 		}
 	}
 	return true;
+}
+
+/* A desktop of this screen has come, or gone: menus that are open go on being
+ * about the one they were opened for. */
+void qoo_sheet_renumber(struct qoo_output *output, int index, int by) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &output->server->cursors, link) {
+		struct qoo_sheet *sheet = cursor->launcher ? cursor->launcher->sheet : NULL;
+		if (!sheet) {
+			continue;
+		}
+		const char *screen = output->wlr_output->name;
+		if (!strcmp(sheet->output, screen) && sheet->desktop >= index) {
+			sheet->desktop = by < 0 && sheet->desktop == index ? -1 :
+				sheet->desktop + by;
+		}
+		for (int i = 0; i < sheet->nrows; i++) {
+			struct sheet_row *row = &sheet->rows[i];
+			struct qoo_toplevel *window = row->action == ACT_WIN_SEND_DESK ?
+				qoo_toplevel_by_id(output->server, row->a) : NULL;
+			bool here = window ? window->output == output : !strcmp(row->ref, screen) &&
+				((row->action >= ACT_DESK_GO && row->action <= ACT_DESK_LET) ||
+				row->action == ACT_Q_OPEN || row->action == ACT_Q_ONLY ||
+				row->action == ACT_Q_KEEP);
+			if (!here || row->b < index) {
+				continue;
+			} else if (by < 0 && row->b == index) {
+				row->action = ACT_NONE;
+				row->disabled = true;
+			} else {
+				row->b += by;
+			}
+		}
+	}
 }
 
 static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server,
@@ -2329,7 +2368,8 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_toplevel_toggle_maximize(window);
 		break;
 	case ACT_WIN_FULL:
-		qoo_toplevel_set_fullscreen(window, !window->fullscreen);
+		qoo_toplevel_set_fullscreen(window, !window->fullscreen,
+			qoo_cursor_roams(cursor));
 		break;
 	case ACT_WIN_TILE:
 		if (row.b >= 0 && row.b < SNAP_CELLS) {

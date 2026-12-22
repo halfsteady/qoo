@@ -161,7 +161,7 @@ void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 		/* Let go of anything it was holding. */
 		qoo_launcher_close(cursor); // (nobody else could, and it is in the way)
 		qoo_cursor_end_interactive(cursor);
-		qoo_cursor_release_buttons(cursor);
+		qoo_cursor_drop_buttons(cursor);
 		qoo_synth_release(cursor);
 	}
 	qoo_panel_update(server);

@@ -43,6 +43,19 @@ static struct qoo_toplevel *parent_of(struct qoo_toplevel *toplevel) {
 	return above && above->kind == QOO_NODE_TOPLEVEL ? above : NULL;
 }
 
+/* Who may use what is on a desktop. One that was made for a full-screen window
+ * goes with the desktop that window came from, the nearest ordinary one before
+ * it: NULL if there is none. */
+struct qoo_let *qoo_desktop_let_of(struct qoo_output *output, int desktop) {
+	if (!output || desktop < 0 || desktop >= output->ndesktops) {
+		return NULL;
+	}
+	while (desktop >= 0 && output->desktop_owner[desktop]) {
+		desktop--;
+	}
+	return desktop >= 0 ? &output->desktop_let[desktop] : NULL;
+}
+
 /* May this loan's cursor use that window, and by what? */
 enum qoo_may qoo_grant_may(struct qoo_grant *grant, struct qoo_toplevel *toplevel) {
 	if (!grant || !grant->own_cursor || grant->all_windows) {
@@ -57,12 +70,16 @@ enum qoo_may qoo_grant_may(struct qoo_grant *grant, struct qoo_toplevel *topleve
 			return QOO_MAY_WINDOW;
 		}
 	}
-	/* (One that is on every desktop is not on any of them.) */
-	struct qoo_output *output = toplevel->output;
-	return output && !toplevel->sticky && toplevel->desktop >= 0 &&
-		toplevel->desktop < output->ndesktops &&
-		let_has(&output->desktop_let[toplevel->desktop], grant->id) ?
-		QOO_MAY_DESKTOP : QOO_MAY_NOT;
+	/* (One that is on every desktop is not on any of them; and one that is
+	 * here because its screen has gone was not put here by anybody.) */
+	struct qoo_let *let = toplevel->sticky || toplevel->home.screen[0] ? NULL :
+		qoo_desktop_let_of(toplevel->output, toplevel->desktop);
+	return let && let_has(let, grant->id) ? QOO_MAY_DESKTOP : QOO_MAY_NOT;
+}
+
+/* Is this an agent's cursor that is held to some of the windows? */
+bool qoo_held(struct qoo_cursor *cursor) {
+	return held_by(cursor) != NULL;
 }
 
 bool qoo_may_use(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
@@ -71,13 +88,25 @@ bool qoo_may_use(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 }
 
 /* The same for a bar, a launcher, or whatever else another program shows
- * around the windows. (What is behind them all is the desktop.) */
+ * around the windows or behind them. */
 bool qoo_may_use_layer(struct qoo_cursor *cursor, struct qoo_layer *layer) {
-	return !held_by(cursor) || layer->lent_to == cursor->id ||
-		layer->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
+	return !held_by(cursor) || layer->lent_to == cursor->id;
 }
 
 /* ---- saying so ------------------------------------------------------------ */
+
+/* Is it holding a button down on something that is not its to use? */
+static bool pressed_on_other(struct qoo_cursor *cursor) {
+	struct wlr_surface *surface = cursor->grab_surface;
+	if (!surface) {
+		return false;
+	}
+	struct qoo_toplevel *toplevel = qoo_toplevel_of_surface(surface);
+	struct wlr_layer_surface_v1 *layer =
+		wlr_layer_surface_v1_try_from_wlr_surface(wlr_surface_get_root_surface(surface));
+	return (toplevel && !qoo_may_use(cursor, toplevel)) || (layer && layer->data &&
+		!qoo_may_use_layer(cursor, layer->data));
+}
 
 /* Something may have been taken from an agent that it has in its hands. */
 void qoo_access_sweep(struct qoo_server *server) {
@@ -86,19 +115,22 @@ void qoo_access_sweep(struct qoo_server *server) {
 		if (!held_by(cursor)) {
 			continue;
 		}
-		struct qoo_toplevel *focus = cursor->focus, *pressed = cursor->grab_node ?
-			qoo_toplevel_from_node(cursor->grab_node) : NULL;
+		struct qoo_toplevel *focus = cursor->focus;
+		struct qoo_layer *layer = cursor->layer_focus;
 		bool typing = focus && !qoo_may_use(cursor, focus);
+		bool in_layer = layer && !qoo_may_use_layer(cursor, layer);
 		bool holding = cursor->grabbed && !qoo_may_use(cursor, cursor->grabbed);
-		if (!typing && !holding && !(pressed && !qoo_may_use(cursor, pressed))) {
+		if (!typing && !in_layer && !holding && !pressed_on_other(cursor)) {
 			continue;
 		}
 		qoo_grant_narrowed(server, cursor->id); // (a drag or a text under way ends)
-		if (holding) {
-			cursor->grabbed = NULL; // (it stays where it is)
-			qoo_cursor_end_interactive(cursor);
+		cursor->snap = QOO_TILE_NONE; // (what it was moving stays where it is)
+		qoo_cursor_end_interactive(cursor);
+		qoo_cursor_drop_buttons(cursor);
+		if (in_layer) {
+			qoo_synth_release(cursor);
+			qoo_cursor_set_layer_focus(cursor, NULL);
 		}
-		qoo_cursor_release_buttons(cursor);
 		if (typing) {
 			qoo_synth_release(cursor);
 			qoo_cursor_forget_toplevel(cursor, focus);
@@ -155,6 +187,9 @@ bool qoo_desktop_let(struct qoo_output *output, int desktop, struct qoo_grant *g
 		bool on) {
 	if (desktop < 0 || desktop >= output->ndesktops) {
 		return false;
+	}
+	if (output->desktop_owner[desktop]) {
+		return false; // (it goes with another)
 	}
 	bool done = let_set(&output->desktop_let[desktop], grant, on);
 	qoo_desktops_save(output);

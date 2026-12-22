@@ -280,6 +280,7 @@ static bool arg_optional(char **rest, double *value, FILE *out) {
 	return !**rest || arg_number(rest, value, out);
 }
 
+#define MENU_OPEN "a menu is open in another window of that app, and has its keys"
 #define UNTYPABLE "some of that is not text that can be typed"
 
 static int ipc_drag_step(void *data);
@@ -731,6 +732,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			reply_denied(out, "this cursor is in no window, and its keys go nowhere: "
 				"focus one it may use, or open one");
 			return;
+		} else if (server->ipc_cursor && qoo_cursor_unheard(cursor)) {
+			fputs("{\"ok\":false,\"error\":\"" MENU_OPEN "\",\"code\":\"busy\","
+				"\"dispatched\":false}", out);
+			return;
 		}
 		bool ok = true;
 		size_t typed = qoo_synth_type(cursor, rest, TYPE_STRETCH, &ok);
@@ -816,7 +821,18 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			reply_error(out, "no such window");
 		} else if (arg_agent(server, &rest, &grant, &on, out)) {
 			if (qoo_window_let(toplevel, grant, on)) {
-				fputs("{\"ok\":true}", out);
+				/* Who can use it now, for whatever reason. */
+				fputs("{\"ok\":true,\"usable_by\":[", out);
+				struct qoo_grant *each;
+				bool first = true;
+				wl_list_for_each(each, &server->grants, link) {
+					if (each->own_cursor && !each->view &&
+							qoo_grant_may(each, toplevel) != QOO_MAY_NOT) {
+						fprintf(out, "%s%u", first ? "" : ",", each->cursor);
+						first = false;
+					}
+				}
+				fputs("]}", out);
 			} else {
 				reply_error(out, "it is open to as many as can be already");
 			}
@@ -918,7 +934,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			bool on;
 			if (!arg_agent(server, &rest, &grant, &on, out)) return;
 			if (!qoo_desktop_let(output, which, grant, on)) {
-				reply_error(out, "it is open to as many as can be already");
+				reply_error(out, output->desktop_owner[which] ? "that one is a "
+					"full-screen window's: open the window (window-open), or the "
+					"desktop it came from" : "it is open to as many as can be already");
 				return;
 			}
 		} else if (output->desktop_owner[which] ||
@@ -1035,7 +1053,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		char *how = qoo_next_word(&rest);
 		qoo_toplevel_set_fullscreen(toplevel, !strcmp(how, "on") ? true :
-			!strcmp(how, "off") ? false : !toplevel->fullscreen);
+			!strcmp(how, "off") ? false : !toplevel->fullscreen,
+			server->ipc_cursor && qoo_cursor_roams(server->ipc_cursor));
 		fprintf(out, "{\"ok\":true,\"fullscreen\":%s}",
 			toplevel->fullscreen ? "true" : "false");
 	} else if (!strcmp(cmd, "minimize") || !strcmp(cmd, "tile")) {
@@ -1349,7 +1368,7 @@ static void ipc_client_close(struct ipc_client *client) {
 	struct qoo_cursor *lent = grant ?
 		qoo_cursor_by_id(client->server, grant->cursor) : NULL;
 	if (lent) {
-		qoo_cursor_release_buttons(lent);
+		qoo_cursor_drop_buttons(lent);
 		qoo_synth_release(lent);
 	}
 	if (client->drag_timer) {
@@ -1693,6 +1712,9 @@ static int ipc_type_step(void *data) {
 	if (!code && cursor->focus_gen != client->type_gen) {
 		code = "stale_ref";
 	}
+	if (!code && qoo_cursor_unheard(cursor)) {
+		code = "busy";
+	}
 	if (!code) {
 		const char *rest = client->type_text + client->type_at;
 		client->type_at += qoo_synth_type(cursor, rest, TYPE_STRETCH, &client->type_ok);
@@ -1706,7 +1728,8 @@ static int ipc_type_step(void *data) {
 	if (code) {
 		snprintf(reply, sizeof(reply), "{\"ok\":false,\"error\":\"the typing was "
 			"cut short%s\",\"code\":\"%s\",\"dispatched\":true}\n",
-			!strcmp(code, "stale_ref") ? ": the keys go somewhere else now" : "", code);
+			!strcmp(code, "stale_ref") ? ": the keys go somewhere else now" :
+			!strcmp(code, "busy") ? ": " MENU_OPEN : "", code);
 	} else {
 		snprintf(reply, sizeof(reply), "%s", client->type_ok ? "{\"ok\":true}\n" :
 			"{\"ok\":false,\"error\":\"" UNTYPABLE "\"}\n");
