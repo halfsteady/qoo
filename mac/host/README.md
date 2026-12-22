@@ -87,8 +87,10 @@ simulated encoder failure and input refusal without inspecting the desktop.
 It includes `make -C mac/host check-relay`, which exercises temporary
 sockets, simultaneous reads and writes, one viewer per start, missing and
 stale sockets, stalled pipes and final messages with a synthetic stream.
-The earlier NV12 host has streamed a real window over SSH. The BGRA
-path, visible corners and behavior during a drag still need a live check.
+A live BGRA check over SSH showed sharp TextEdit text at 603×505 points
+and at sampled sizes during a resize to 841×696. All four initial corners
+were rounded without dark edges. Only the upper left corner was visible
+at the final size. This check did not measure smoothness or color accuracy.
 `make -C mac/host check-video` also decodes a synthetic 603×505 window
 with FFmpeg to check single-pixel lines and both spare edges. It checks
 six flat sRGB patches after encoding from even BGRA, padded BGRA and
@@ -176,6 +178,69 @@ screen capture, transport, decoding and presentation.
 bar and changing grid. It counts H.264 slice NAL units per frame, first at
 the default and then with an 8192-byte limit if supported. Zero indicates
 no usable slice for that submission. Neither benchmark uses real windows.
+
+## One-button input experiment
+
+Qoo Input Probe is a separate local test app in `input/`. It has its own
+bundle identifier, `com.halfsteady.qoo.input-probe`. It neither replaces
+Qoo Probe nor adds input to the view-only host. No capture or network
+connection is involved.
+
+- `make check-input` in this directory compiles the app code and runs
+  simulated trials and pipe tests without opening windows or sending input.
+- `make input-app` creates `build/Qoo Input Probe.app`. It uses ad hoc
+  signing by default. Use the same reviewed build throughout a run.
+- For a supervised trial on a disposable desktop, allow **Qoo Input Probe**
+  under Privacy & Security → Accessibility. It needs no Screen Recording
+  or Input Monitoring permission. Use a main display with at least
+  836 × 480 points available. Keep the windows unobscured.
+- Open the app, click **Start** once in A and leave the mouse and keyboard
+  alone for about a minute. After a three-second countdown, B opens and
+  closes two windows for each of 12 groups with AppKit fields and then
+  12 with SwiftUI fields. Leave focus changes to the probe. When A selects
+  the summary, press ⌘C to copy it. Remove the temporary permission when done.
+
+A sends only fixed test events and Accessibility requests to its own child.
+It checks that both window IDs still belong to the child and the intended
+point is inside the expected window. B reports whether a tagged event arrived,
+which control acted and where a test letter landed. No typed text or screen
+coordinates appear in the summary. If B takes focus during a trial, the
+report lists the first key window and activation times relative to the
+start of dispatch. A closes B and waits up to two seconds to regain focus
+and resume editing. A stalled click reports partial observations after
+five seconds and the next group starts with a fresh B.
+
+After the countdown, manual clicks, drags, scrolling or keys observed in A
+or B stop the run. Moving the pointer alone is harmless. Press Escape in A
+to interrupt. Unexpected focus loss, a moved or missing target, failed
+recovery or a timeout outside a dispatched click stops the run. The
+monitors are local and cannot detect all activity in other apps.
+
+Both variants use two otherwise identical AppKit buttons. `click` and
+`firstMouse` target buttons that refuse and accept first mouse respectively.
+The `ID` variants add two window-number hints to clicks and scrolling.
+The `Window` variants construct AppKit mouse events using B's window
+number and local point before posting the Core Graphics events to B.
+If either event cannot be constructed, the probe posts neither, reports
+the missing event and continues.
+The report distinguishes the raw window number, pointer location, hit test,
+first-mouse query, mouseDown handler and button action. An unseen mouse-up
+can mean the button's tracking loop consumed it. `press` is a separate
+AXPress test. `scroll` needs both a tagged wheel event and a change in the
+scroll view's offset.
+
+For AXPress and AXFocused the probe checks the control identifier and
+role. It retries this lookup at 100 ms intervals for up to one second
+and reports the attempt count. Only a verified control receives an
+action, once. The focus timer excludes lookup time.
+
+The first key tests a locally initialized responder without a manual click.
+The last pairs request AXFocused on the second field, then on the other
+window's field. Each request and its tagged q share one B. If the request
+takes focus, the probe skips that key because B must be in the background.
+A key targets the child process, so AX readback alone does not establish which
+field received it. The summary reports the observed destination separately.
+These results apply to the fixtures only.
 
 ## Supervised desktop tests
 
