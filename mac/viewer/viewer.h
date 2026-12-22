@@ -6,6 +6,7 @@
  *   link.c    the connection; wire.c the bytes on it
  *   order.c   what people ask of it: show this app, list them all
  *   door.c    a later qoo-mac handing that over; launcher.c launcher entries
+ *   say.c     words for people, also when nobody reads a terminal
  *   app.c     the Mac's apps, and each one that runs: a Wayland connection
  *   input.c   what its pointer and keyboard do, told to the Mac
  *   window.c  one window: its frame of surfaces and its size
@@ -29,6 +30,7 @@
 #include "keys.h"
 #include "launcher.h"
 #include "link.h"
+#include "say.h"
 #include "video.h"
 
 /* An app somebody named, by its name or its bundle id. */
@@ -44,7 +46,8 @@ struct order {
 	struct viewer *viewer;
 	struct request request;
 	struct caller *caller; // NULL: the command line
-	int icons;             // still to come from the Mac
+	uint32_t *icons;       // of these apps, still to come from the Mac
+	int icon_count;
 	struct wl_event_source *patience; // for those
 };
 
@@ -78,6 +81,8 @@ struct viewer {
 	struct wl_event_source *again; // the next one
 	int back;          // seconds since it was; 0: every window has been found
 	const char *trouble; // what is wrong with the Mac, for the titles; or NULL
+	bool blind;        // macOS does not let the host see any window yet
+	struct wire_status said; // of this, people have been told
 	uint64_t pings, pongs;
 	uint32_t sequence; // of the last press, key or scroll
 	int status;        // what to exit with
@@ -238,9 +243,10 @@ void reach_tend(struct viewer *viewer);
 /* Carried out as soon as the host has named its apps. Takes the request. */
 bool order_take(struct viewer *viewer, struct request *request, struct caller *caller);
 void orders_ready(struct viewer *viewer); // (now it has)
-void order_icon_came(struct viewer *viewer, struct app *app);
 /* The Mac cannot be reached: tell those who wait at the door. */
 void orders_refuse(struct viewer *viewer);
+/* This app's icon is there, or will never be. */
+void orders_icon_settled(struct viewer *viewer, uint32_t app);
 void orders_forget(struct viewer *viewer);
 extern const struct door_handler order_door;
 

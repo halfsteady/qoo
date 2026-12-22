@@ -89,6 +89,12 @@ static void parted(struct viewer *viewer, const char *why, bool again) {
 	if (again && viewer->known) {
 		viewer->parted = true;
 	} else {
+		if (viewer->socket || viewer->met) {
+			say_apart("the connection is over: %s", why);
+		} else {
+			say_apart("it cannot be reached. This, in a terminal, says why:\n"
+				"qoo-mac %s", viewer->mac);
+		}
 		viewer->status = 1;
 		viewer->done = true;
 	}
@@ -115,7 +121,7 @@ void reach_tend(struct viewer *viewer) {
 	viewer->parted = false;
 	link_destroy(viewer->link); // (there is one if it said goodbye)
 	viewer->link = NULL;
-	viewer->met = viewer->listed = false;
+	viewer->met = viewer->listed = viewer->blind = false;
 	viewer->back = 0;
 	if (!viewer->lost) {
 		fprintf(stderr, "qoo-mac: trying to reach the Mac again; until then its "
@@ -150,7 +156,8 @@ void reach_ping(struct viewer *viewer) {
  * it, if somebody has closed all the grey ones.) */
 static void see_if_that_was_all(struct viewer *viewer) {
 	struct instance *instance;
-	bool windows = viewer->quiet || !wl_list_empty(&viewer->orders) ||
+	/* (Somebody may be on the way to System Settings to allow it.) */
+	bool windows = viewer->quiet || viewer->blind || !wl_list_empty(&viewer->orders) ||
 		(!viewer->lost && (viewer->all || !viewer->listed));
 	wl_list_for_each(instance, &viewer->instances, link) {
 		windows = windows || !wl_list_empty(&instance->windows);
@@ -164,9 +171,10 @@ static void see_if_that_was_all(struct viewer *viewer) {
 }
 
 /* Those of an app that the host has named go first: that is all there is of
- * it. (On a locked Mac nothing is named, so that time does not count.) */
+ * it. (On a locked Mac, or without the permission to see windows, nothing is
+ * named, so that time does not count.) */
 static void see_what_is_missing(struct viewer *viewer) {
-	if (viewer->back && !viewer->trouble) {
+	if (viewer->back && !viewer->trouble && !viewer->blind) {
 		viewer->back++;
 		if (viewer->back > CHOSEN_SECONDS) {
 			apps_sweep(viewer, true);

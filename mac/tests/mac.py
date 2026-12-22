@@ -1326,6 +1326,39 @@ def test_mac_ends_by_itself(s):
     assert s.viewer.poll() is None
 
 
+def test_mac_is_not_allowed_yet(s):
+    """The host may not see windows: that is said, and waited for, although an
+    app without windows would be the end otherwise. macOS then wants the host
+    to be started anew: that is one more broken line."""
+    mac = mac_with_apps(s)
+    s.env["QOO_MAC_LINGER"] = "1"
+    mac.capture = 0
+    connect(s, mac, "Notes")
+    wait_for(lambda: "Screen Recording" in run.read(s.mac_log), "the word about it")
+    for mac.session in (1, 0, 0):
+        mac.status()
+    time.sleep(4)
+    assert s.viewer.poll() is None, run.read(s.mac_log)
+    assert run.read(s.mac_log).count("Screen Recording") == 1, run.read(s.mac_log)
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    mac.capture = 1
+    wait_for(lambda: mac.said("show", 1), "it to ask again", 6)
+    a = opened(s, mac, 11, 1, title="A", w=300, h=200, color=BLUE)
+    # It is taken away again. The window is not named then, but not gone either.
+    mac.capture = 0
+    mac.shown = set()
+    held, mac.windows = mac.windows, {}
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    wait_for(lambda: mac.viewers == 3, "it to be connected again", 6)
+    time.sleep(7)
+    assert titles(s) == ["A" + AWAY], titles(s)
+    mac.windows = held
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    mac.capture = 1
+    wait_for(lambda: titles(s) == ["A"], "it to be there again", 8)
+    colour(s, "again", *spot(s, a), BLUE)
+
+
 def test_mac_apps_in_the_launcher(s):
     """The Mac's apps can be put in the launcher here, with their icons. What
     the Mac calls them cannot make an entry do something else."""
@@ -1357,7 +1390,7 @@ def test_mac_apps_in_the_launcher(s):
                             "com.example.Odd.desktop"], made
     notes = made["com.example.Notes.desktop"]
     assert notes["Name"] == "Notes" and notes["StartupWMClass"] == "com.example.Notes", notes
-    assert notes["Exec"] == f'"{BIN}" "--socket" "{mac.path}" "com.example.Notes"', notes
+    assert notes["Exec"] == f'"{BIN}" "--notify" "--socket" "{mac.path}" "com.example.Notes"', notes
     assert made["com.example.Odd.desktop"]["Name"] == "OddExec=touch oops Näme", made
     assert os.listdir(f"{home}/icons/hicolor/128x128/apps") == [notes["Icon"] + ".png"]
     assert "Icon" not in made["com.example.Browser.desktop"]
@@ -1369,12 +1402,38 @@ def test_mac_apps_in_the_launcher(s):
     assert len(os.listdir(f"{home}/applications")) == 4
     assert "1 no longer there" in told("-L")[1]
     assert len(os.listdir(f"{home}/applications")) == 3
+    # It names none: that may be for now only, so what is there stays.
+    apps, mac.apps = mac.apps, {}
+    code, out, err = told("-L")
+    assert code == 1 and not out and "names no apps" in err and "--no-launcher" in err, (code, out, err)
+    assert len(os.listdir(f"{home}/applications")) == 3
+    mac.apps = apps
+    # An app that goes while its icon is awaited does not keep the others waiting.
+    mac.on["icon"] = lambda app: app == 1 and mac.app_gone(2)
+    began, late = time.monotonic(), mac.icons.pop(2)
+    code, out, _ = told("-L")
+    assert code == 0 and out.startswith("1 app of") and time.monotonic() - began < 5, out
+    mac.on.clear()
+    mac.icons[2] = late
+    mac.app(2, "com.example.Browser", "Browser", running=0)
+    assert told("-L")[1].startswith("2 apps of")
     code, out, _ = told("--no-launcher")
     assert code == 0 and out.startswith("2 apps of") and os.listdir(f"{home}/applications") == ["mine.desktop"]
     assert not os.listdir(f"{home}/icons/hicolor/128x128/apps")
     code, _, err = told("-p", "a $(touch oops)", "-L")
     assert code == 1 and "cannot have" in err, err
     assert not mac.said("show") and not mac.said("open")
+    # The entries start the qoo-mac that is running, as that one was started: so
+    # it is that one which has to be possible in an entry.
+    odd = os.path.join(s.runtime, "a $(b)")
+    connect(s, mac, "-p", odd, "Notes")
+    wait_for(lambda: mac.said("open"), "it to connect")
+    code, _, err = told("-L")
+    assert code == 1 and "cannot have" in err and not os.listdir(
+        f"{home}/icons/hicolor/128x128/apps"), err
+    s.viewer.terminate()
+    assert s.viewer.wait(5) == 0
+    mac.heard.clear()
     # In qoo: picked from the launcher, it opens, with its icon in the bar.
     told("--launcher", XDG_DATA_HOME=s.env.get("XDG_DATA_HOME") or
          os.path.join(s.env["HOME"], ".local/share"))
@@ -1388,6 +1447,49 @@ def test_mac_apps_in_the_launcher(s):
     item = next(i for i in s.cmd("panel")["items"] if i["kind"] == "window")
     wait_for(lambda: any(near(s.pixel("icon", item["x"] + dx, 17), (230, 40, 160), 30)
                          for dx in range(6, 26, 4)), "its icon in the bar")
+
+
+def test_mac_says_it_in_qoo(s):
+    """Started where nobody sees a terminal, what goes wrong is said in a
+    notification; and a Mac that never stops complaining is not heard for ever."""
+    there = lambda: s.cmd("notifications")["notifications"]
+    said = lambda: [(n["summary"], n["body"]) for n in there()]
+    clear = lambda: [s.cmd("dismiss", n["id"]) for n in there()]
+    s.env["PATH"] = os.path.join(s.runtime, "bin") + ":" + s.env.get("PATH", os.environ["PATH"])
+    os.mkdir(os.path.join(s.runtime, "bin"))
+    with open(os.path.join(s.runtime, "bin", "ssh"), "w") as f:
+        f.write("#!/bin/sh\nexit 255\n")
+    os.chmod(f.name, 0o755)
+    assert subprocess.run([BIN, "--notify", "me@mac", "Notes"], env=s.env, timeout=5).returncode == 1
+    wait_for(lambda: said() == [("The Mac me@mac", "It cannot be reached. This, in a terminal, "
+                                 "says why:\nqoo-mac me@mac")], f"the word: {said()}")
+    s.screenshot("word")
+    clear()
+    mac = mac_with_apps(s)
+    mac.input = 0
+    connect(s, mac, "--notify", "Notes")
+    opened(s, mac, 11, 1, title="A", w=300, h=200)
+    title = "The Mac " + mac.path
+    wait_for(lambda: len(said()) == 1 and "Accessibility" in said()[0][1], "a word about input")
+    clear()
+    mac.notice("Something \\n opened \u00e9\n" + "\u00fc" * 400)
+    wait_for(lambda: said(), "the Mac's word")
+    assert said()[0][0] == title and said()[0][1].startswith("From the Mac: Something \\n opened \u00e9 \u00fc"), said()
+    clear()
+    done = subprocess.run([BIN, "--socket", mac.path, "--notify", "Nonesuch"], env=s.env, timeout=5)
+    wait_for(lambda: said(), "the word about Nonesuch")
+    assert said()[0][1].startswith("The Mac has no app called Nonesuch") and done.returncode == 1, said()
+    clear()
+    assert subprocess.run([BIN, "--notify", "--socket", mac.path, "\\nowhere\nnow"], env=s.env,
+                          timeout=5).returncode == 1
+    wait_for(lambda: said(), "a word with odd letters")
+    assert "called \\nowhere\nnow," in said()[0][1], said()
+    clear()
+    for i in range(50):
+        mac.notice(f"Complaint {i}")
+    wait_for(lambda: "Complaint 49" in run.read(s.mac_log), "all to be read")
+    time.sleep(0.2)
+    assert 1 <= len(said()) <= 4, said()
 
 
 def test_mac_options(s):

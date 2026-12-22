@@ -21,12 +21,20 @@ static bool answer_begin(struct answer *answer) {
 	return answer->out && answer->err;
 }
 
+static void answer_drop(struct answer *answer) {
+	fclose(answer->out);
+	fclose(answer->err);
+	free(answer->out_text);
+	free(answer->err_text);
+}
+
 static void order_free(struct order *order) {
 	wl_list_remove(&order->link);
 	if (order->patience) {
 		wl_event_source_remove(order->patience);
 	}
 	request_free(&order->request);
+	free(order->icons);
 	free(order);
 }
 
@@ -38,7 +46,7 @@ static void order_done(struct order *order, struct answer *answer, int status) {
 		door_answer(order->caller, status, answer->out_text, answer->err_text);
 	} else {
 		fputs(answer->out_text, stdout);
-		fputs(answer->err_text, stderr);
+		say_lines(answer->err_text);
 		viewer->status = status;
 		viewer->done = viewer->done || order->request.kind != REQUEST_OPEN;
 	}
@@ -66,8 +74,8 @@ static struct app *find(struct order *order, const char *name, bool *unclear, FI
 	if (!app && *unclear) {
 		say_unclear(order->viewer, name, err);
 	} else if (!app) {
-		fprintf(err, "qoo-mac: the Mac has no app called %s "
-			"(qoo-mac --list MAC says which it has)\n", name);
+		fprintf(err, "qoo-mac: the Mac has no app called %s, or does not share it "
+			"(qoo-mac --list MAC says what it does)\n", name);
 	}
 	return app;
 }
@@ -188,14 +196,15 @@ static int icons_late(void *data) {
 static void ask_icons(struct order *order) {
 	struct viewer *viewer = order->viewer;
 	struct app *app;
+	order->icons = calloc((size_t)wl_list_length(&viewer->apps) + 1, sizeof(*order->icons));
 	wl_list_for_each(app, &viewer->apps, link) {
-		if (!app->icon && meant(order, app)) {
-			order->icons++;
+		if (order->icons && !app->icon && meant(order, app)) {
+			order->icons[order->icon_count++] = app->id;
 			link_begin(viewer->link, WIRE_V_ICON, app->id);
 			link_send(viewer->link);
 		}
 	}
-	if (!order->icons) {
+	if (!order->icon_count) {
 		write_entries(order);
 		return;
 	}
@@ -203,29 +212,62 @@ static void ask_icons(struct order *order) {
 	wl_event_source_timer_update(order->patience, ICONS_MS);
 }
 
-void order_icon_came(struct viewer *viewer, struct app *app) {
+void orders_icon_settled(struct viewer *viewer, uint32_t app) {
 	struct order *order, *next;
 	wl_list_for_each_safe(order, next, &viewer->orders, link) {
-		if (order->icons && meant(order, app) && --order->icons == 0) {
-			write_entries(order);
+		for (int i = 0; i < order->icon_count; i++) {
+			if (order->icons[i] == app) {
+				order->icons[i] = order->icons[--order->icon_count];
+				if (!order->icon_count) {
+					write_entries(order);
+				}
+				break;
+			}
 		}
 	}
 }
 
+/* The Mac names no apps: maybe none are shared any more, or somebody there
+ * chooses each time. Which it is we do not know, so nothing is taken out. */
+static void refuse_entries(struct order *order, struct answer *answer) {
+	fprintf(answer->err, "qoo-mac: the Mac names no apps, so none were put in the "
+		"launcher. What is in there stays; --no-launcher takes it out\n");
+	order_done(order, answer, 1);
+}
+
 /* ---- orders ---------------------------------------------------------------------- */
+
+/* (Without those from before the line broke.) */
+static bool names_none(struct viewer *viewer) {
+	struct app *app;
+	wl_list_for_each(app, &viewer->apps, link) {
+		if (app->id) {
+			return false;
+		}
+	}
+	return true;
+}
 
 static void carry_out(struct order *order) {
 	struct viewer *viewer = order->viewer;
 	struct answer answer;
-	if (order->request.kind == REQUEST_LAUNCHER && !wl_list_empty(&viewer->apps)) {
-		ask_icons(order);
-		return;
-	}
 	if (!answer_begin(&answer)) {
 		return;
 	}
+	if (order->request.kind == REQUEST_LAUNCHER) {
+		/* (The entries start us as we were started, not whoever asks.) */
+		if (!launcher_possible(&viewer->launcher, answer.err)) {
+			order_done(order, &answer, 1);
+		} else if (names_none(viewer)) {
+			refuse_entries(order, &answer);
+		} else {
+			answer_drop(&answer);
+			ask_icons(order);
+		}
+		return;
+	}
 	bool named = order->request.count || order->request.kind != REQUEST_OPEN;
-	if (named && wl_list_empty(&viewer->apps)) {
+	if (named && names_none(viewer)) {
 		fprintf(answer.err, "qoo-mac: the Mac names no apps. If somebody there "
 			"chooses what is shown, leave the names out\n");
 	}
@@ -233,7 +275,7 @@ static void carry_out(struct order *order) {
 		open_apps(order, &answer);
 	} else {
 		apps_print(viewer, answer.out);
-		order_done(order, &answer, order->request.kind != REQUEST_LIST);
+		order_done(order, &answer, 0);
 	}
 }
 

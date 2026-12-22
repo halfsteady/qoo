@@ -1,0 +1,128 @@
+import Foundation
+
+// Only temporary sockets and synthetic protocol messages. Never send SHOW,
+// initialize NSApplication, inspect windows or request a privacy grant.
+@main @MainActor struct MenuTests {
+    static func check(_ test: Bool, line: Int = #line) throws {
+        if !test { throw VideoError("Menu check failed at line \(line)") }
+    }
+
+    static func wait(_ ready: () -> Bool, line: Int = #line) async throws {
+        for _ in 0..<500 {
+            if ready() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw VideoError("Menu timeout at line \(line)")
+    }
+
+    static func main() async {
+        do {
+            if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--check-identity" {
+                try checkIdentity(URL(fileURLWithPath: CommandLine.arguments[2]))
+            } else {
+                try await run()
+            }
+        }
+        catch { diagnostic(String(describing: error)); exit(1) }
+    }
+
+    static func run() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qoo-" + UUID().uuidString.prefix(8))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socket = folder.appendingPathComponent("s").path
+        try await appChecks(folder: folder.path)
+        let local = try Local(folder: folder.path)
+        let host = Sharing()
+        try check(host.phase == .idle && !FileManager.default.fileExists(atPath: socket))
+        host.start(folder: folder.path)
+        host.stop()
+        try await wait { host.phase == .idle }
+        try check(!FileManager.default.fileExists(atPath: socket))
+        host.start(folder: folder.path)
+        try await wait { host.phase == .waiting || host.problem != nil }
+        if let problem = host.problem { throw VideoError(problem) }
+        let second = Sharing()
+        second.start(folder: folder.path)
+        try await wait { second.phase == .idle }
+        try check(second.problem != nil && host.phase == .waiting)
+        host.stop()
+        try await wait { host.phase == .idle }
+        try check(!FileManager.default.fileExists(atPath: socket))
+        print("PASS explicit start, busy session, cancel during startup and wait, lock and socket cleanup")
+
+        for round in 0..<4 {
+            host.start(folder: folder.path)
+            try await wait { host.phase == .waiting }
+            let fd = try local.connectViewer()
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            if round == 0 {
+                // No main-queue callback can have run since connect.
+                host.stop()
+            } else {
+                try await wait { host.phase == .connected }
+                try check(!FileManager.default.fileExists(atPath: socket))
+                var body = Body()
+                body.put(UInt32(0x514d4143))
+                body.put(UInt16(1))
+                body.put(UInt16(0))
+                try body.string("  qoo\n\t\u{202e}test ")
+                try body.float(0)
+                try body.float(0)
+                try body.float(1)
+                body.byte(1)
+                body.byte(1)
+                try file.write(contentsOf: Packet(kind: 0x101, id: 0, body: body.data).framed())
+                try await wait { host.viewer != nil }
+                try check(host.viewer == "qootest" && host.selection == nil)
+                if round == 1 {
+                    try file.close()
+                } else if round == 2 {
+                    host.stop()
+                    host.stop()
+                } else {
+                    try file.write(contentsOf: Packet(kind: 0x102, id: 0, body: Data([0, 0, 0])).framed())
+                }
+            }
+            try await wait { host.phase == .idle }
+            if round == 2 {
+                let data = try file.readToEnd() ?? Data()
+                var kinds = [UInt16]()
+                var reader = Framer()
+                try reader.feed(data) { packet in kinds.append(packet.kind); return true }
+                try reader.finish()
+                try check(kinds == [1, 3, 2])
+            }
+            try? file.close()
+            try check(host.viewer == nil && host.selection == nil)
+            try check(!FileManager.default.fileExists(atPath: socket))
+        }
+        try check(Sharing.label(String(repeating: "a", count: 256)).count == 64)
+        try check(Sharing.label("\n") == "Unknown")
+        print("PASS connect vs Stop, bounded viewer label, disconnect, Stop with BYE and fresh sessions")
+
+        let pipe = Pipe()
+        let fd = pipe.fileHandleForWriting.fileDescriptor
+        try check(fcntl(fd, F_SETFL, O_NONBLOCK) == 0)
+        let pending = DispatchGroup()
+        let output = Output(fd: fd, pending: pending)
+        var results = [Int32]()
+        output.completed = { results.append($0) }
+        try output.write(Data(repeating: 1, count: 4 * 1024 * 1024))
+        try await wait {
+            var event = pollfd(fd: pipe.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            return poll(&event, 1, 0) == 1
+        }
+        output.discardPictures()
+        output.finish(0)
+        try await wait { pending.wait(timeout: .now()) == .success }
+        try check(results == [1])
+        do {
+            try output.write(Data([1]))
+            throw VideoError("Accepted a late frame")
+        } catch let error as VideoError where String(describing: error).contains("Viewer stalled") {}
+        print("PASS partial picture cancelled, writer retired once, late frame refused")
+    }
+}

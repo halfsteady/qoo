@@ -1,0 +1,183 @@
+import AppKit
+import UniformTypeIdentifiers
+
+@MainActor final class HostMenu: NSObject, NSApplicationDelegate {
+    private let host = Sharing()
+    private let library = AppLibrary()
+    private let choices = NSMenu(title: "Apps")
+    private let choose = NSMenuItem(title: "Apps", action: nil, keyEquivalent: "")
+    private let startApps = NSMenuItem(title: "Start App Sharing…", action: #selector(beginApps), keyEquivalent: "")
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let menu = NSMenu()
+    private let state = NSMenuItem()
+    private let account = NSMenuItem()
+    private let viewer = NSMenuItem()
+    private let selection = NSMenuItem()
+    private let error = NSMenuItem()
+    private let start = NSMenuItem(title: "Share One Window…", action: #selector(begin), keyEquivalent: "")
+    private let stop = NSMenuItem(title: "Stop Sharing", action: #selector(end), keyEquivalent: "")
+    private var quitting = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        menu.autoenablesItems = false
+        for row in [state, account, viewer, selection, error] {
+            row.isEnabled = false
+            menu.addItem(row)
+        }
+        menu.addItem(.separator())
+        choose.submenu = choices
+        menu.addItem(choose)
+        choices.autoenablesItems = false
+        rebuild()
+        for row in [startApps, start, stop] {
+            row.target = self
+            menu.addItem(row)
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Qoo Mac Host", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.menu = menu
+        host.changed = { [weak self] in self?.update() }
+        for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(unavailable),
+                                                              name: name, object: nil)
+        }
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(unavailable), name: Notification.Name("com.apple.screenIsLocked"),
+            object: nil, suspensionBehavior: .deliverImmediately)
+        update()
+    }
+
+    @objc private nonisolated func unavailable(_ note: Notification) {
+        // Also stop a listener between viewers, when there is no Server.
+        Task { @MainActor in self.host.stop() }
+    }
+
+    private func rebuild() {
+        choices.removeAllItems()
+        choices.addItem(withTitle: "Add Apps…", action: #selector(addApps), keyEquivalent: "").target = self
+        if !library.choices.isEmpty { choices.addItem(.separator()) }
+        for (index, choice) in library.choices.enumerated() {
+            let name = Sharing.label(choice.app.name)
+            let row = choices.addItem(withTitle: "\(name)  ·  \(Sharing.label(choice.app.bundle))",
+                                      action: #selector(toggle(_:)), keyEquivalent: "")
+            row.target = self
+            row.tag = index
+            row.state = choice.enabled ? .on : .off
+            row.toolTip = choice.app.path
+        }
+        if library.choices.contains(where: { !$0.enabled }) {
+            choices.addItem(.separator())
+            choices.addItem(withTitle: "Forget Unchecked Apps", action: #selector(forget), keyEquivalent: "").target = self
+        }
+        choose.title = "Apps · \(library.choices.filter(\.enabled).count) checked"
+    }
+
+    @objc private func addApps() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = true
+        panel.message = "Add apps to the menu. Check each app separately to allow sharing."
+        panel.prompt = "Add"
+        NSApp.activate()
+        guard panel.runModal() == .OK else { return }
+        var missed = false
+        for url in panel.urls {
+            guard let app = SharedApp.read(url) else { missed = true; continue }
+            if !library.choices.contains(where: { $0.app == app }) { library.add(app) }
+        }
+        rebuild()
+        host.appsChanged()
+        if missed { explain("Some apps could not be verified", "Choose signed applications other than this host.") }
+    }
+
+    private func explain(_ title: String, _ message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.runModal()
+    }
+
+    @objc private func forget() {
+        library.forgetUnchecked()
+        rebuild()
+    }
+
+    @objc private func toggle(_ item: NSMenuItem) {
+        guard library.choices.indices.contains(item.tag) else { return }
+        let choice = library.choices[item.tag]
+        if !choice.enabled {
+            guard choice.app.matches() else {
+                explain("App unavailable", "Select this app again if it moved or its signature changed.")
+                return
+            }
+            if host.sharingApps && !confirm([choice.app]) { return }
+        }
+        library.toggle(item.tag)
+        rebuild()
+        host.appsChanged()
+    }
+
+    private func confirm(_ apps: [SharedApp]) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Let viewers list and open these apps?"
+        let names = apps.map { Sharing.label($0.name) }.joined(separator: ", ")
+        alert.informativeText = names + "\n\nAny viewer connected through this Mac account can see app names, icons and running status and ask to open these apps until you stop sharing. The host keeps waiting after a disconnect. This build does not share their windows or control them."
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    @objc private func beginApps() {
+        let apps = library.allowed
+        guard !apps.isEmpty, apps.count == library.choices.filter(\.enabled).count else {
+            explain("Check the app list", "Check at least one available app. Uncheck or replace apps that have moved or changed identity.")
+            return
+        }
+        if confirm(apps) { host.start(apps: library) }
+    }
+
+    @objc private func begin() { host.start() }
+    @objc private func end() { host.stop() }
+
+    private func update() {
+        let idle = host.phase == .idle
+        let connected = [.connected, .choosing, .sharing].contains(host.phase)
+        let active = host.phase == .sharing || host.sharingApps
+        let icon = active ? "rectangle.inset.filled.and.person.filled" : "macwindow"
+        let button = item.button
+        button?.image = NSImage(systemSymbolName: icon, accessibilityDescription: "Qoo Mac Host")
+        button?.imagePosition = .imageLeading
+        button?.title = active ? " Qoo · Sharing" : " Qoo"
+        button?.toolTip = "Qoo Mac Host — \(host.phase.rawValue)"
+        state.title = host.phase.rawValue
+        account.isHidden = !connected
+        account.title = "Local account · \(NSUserName())"
+        viewer.isHidden = host.viewer == nil
+        viewer.title = "Viewer reports · \(host.viewer ?? "")"
+        selection.title = host.sharingApps ? "App list and launch only" : (host.selection ?? "No window shared")
+        selection.isHidden = idle
+        error.isHidden = host.problem == nil
+        error.title = host.problem ?? ""
+        startApps.isHidden = !idle
+        startApps.isEnabled = library.choices.contains(where: { $0.enabled })
+        start.isHidden = !idle
+        stop.isHidden = idle
+        stop.isEnabled = host.phase != .stopping
+        if idle && quitting { NSApp.reply(toApplicationShouldTerminate: true) }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard host.phase != .idle else { return .terminateNow }
+        quitting = true
+        host.stop()
+        return .terminateLater
+    }
+}
+
+guard Bundle.main.bundleIdentifier == "com.halfsteady.qoo.mac-host" else { exit(2) }
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let delegate = HostMenu()
+app.delegate = delegate
+withExtendedLifetime(delegate) { app.run() }

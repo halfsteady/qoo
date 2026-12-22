@@ -100,7 +100,7 @@ func runRelay(folder: String? = nil) throws {
         fd = try Local(folder: folder).connectViewer()
     } catch {
         let reason = (error as? LocalError)?.viewerMessage
-            ?? "Start qoo-mac-share in Terminal on the Mac, then reconnect."
+            ?? "Start qoo-mac-share in Terminal or use Qoo Mac Host on the Mac, then reconnect."
         let output = FileHandle.standardOutput
         try output.write(contentsOf: Host.hello("qoo-mac/1").packet().framed())
         try output.write(contentsOf: Host.bye(3, reason).packet().framed())
