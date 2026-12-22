@@ -132,9 +132,13 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 
 /* End a share. A cursor that was made for it goes with it. */
 void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant) {
+	if (grant->guest) {
+		qoo_audience_close(server, grant->guest); // (they are shown out)
+		return;
+	}
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, grant->cursor);
 	bool remove = grant->own_cursor && cursor &&
-		wl_list_length(&server->cursors) > 1;
+		(cursor->guest || qoo_cursor_count(server) > 1);
 	wlr_log(WLR_INFO, "share %u (\"%s\") ended", grant->id, grant->label);
 	wl_list_remove(&grant->link);
 	qoo_door_over(server, grant->id);
@@ -157,7 +161,13 @@ void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 	grant->paused = paused;
 	grant->revision++; // what it saw before no longer counts
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, grant->cursor);
-	if (paused && cursor) {
+	if (grant->guest) {
+		qoo_audience_set_paused(server, grant->guest, paused);
+	}
+	if (cursor && grant->guest) {
+		qoo_guest_let_go(cursor);
+		qoo_cursor_update_pointer(cursor, qoo_now_msec());
+	} else if (paused && cursor) {
 		/* Let go of anything it was holding. */
 		qoo_launcher_close(cursor); // (nobody else could, and it is in the way)
 		qoo_cursor_end_interactive(cursor);
@@ -180,7 +190,7 @@ void qoo_grant_narrowed(struct qoo_server *server, uint32_t cursor) {
 void qoo_grant_set_fence(struct qoo_server *server, struct qoo_grant *grant,
 		struct qoo_output *output) {
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, grant->cursor);
-	if (!cursor || cursor->fence == output) {
+	if (!cursor || cursor->fence == output || grant->guest) {
 		return;
 	}
 	cursor->fence = output;
@@ -285,6 +295,10 @@ void qoo_grant_write(struct qoo_server *server, FILE *out,
 	qoo_json_string(out, grant->label);
 	if (with_token) {
 		fprintf(out, ",\"token\":\"%s\"", grant->token);
+	}
+	if (grant->guest) { // (what they may use: `audiences`)
+		fprintf(out, ",\"audience\":%u}", grant->guest);
+		return;
 	}
 	if (!grant->view) {
 		fprintf(out, ",\"windows\":\"%s\"", grant->all_windows ? "all" : "own");

@@ -496,13 +496,29 @@ void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	lock_render(lock);
 }
 
+/* This changes when somebody at the desk does something. What a guest does
+ * (guest.c) is no reason to leave it open. */
+static uint64_t last_done(struct qoo_server *server) {
+	uint64_t seq = 0;
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (!cursor->guest) {
+			seq = cursor->focus_seq > seq ? cursor->focus_seq : seq;
+			seq = cursor->key_seq > seq ? cursor->key_seq : seq;
+			seq = cursor->pointer_seq > seq ? cursor->pointer_seq : seq;
+		}
+	}
+	return seq;
+}
+
 /* Every few seconds: keep the clock right, and lock an idle desktop. */
 static int lock_tick(void *data) {
 	struct qoo_lock *lock = data;
 	struct qoo_server *server = lock->server;
 	uint32_t now = qoo_now_msec();
-	if (server->seq != lock->seen_seq || qoo_idle_inhibited(server)) {
-		lock->seen_seq = server->seq;
+	uint64_t done = last_done(server);
+	if (done != lock->seen_seq || qoo_idle_inhibited(server)) {
+		lock->seen_seq = done;
 		lock->active_at = now;
 	}
 	if (server->locked) {

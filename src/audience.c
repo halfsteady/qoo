@@ -8,6 +8,9 @@
  * is until somebody says otherwise. They look at it from where they like,
  * near by or far off, whatever the people at the screen are looking at.
  *
+ * An audience only looks, unless it was made to do more: then a window can be
+ * one more thing to them, which is theirs to use (guest.c).
+ *
  * The picture is a scene of its own, and everything in it was put there on
  * purpose: copies of what is in the windows that are shown (anim.c), a plain
  * frame round each, boxes, and the background. The panel, notifications,
@@ -17,7 +20,7 @@
  * they would see somebody turn to one that is hidden.) The menus of a window
  * go with it. A dialog is a window like any other: hidden, until shown.
  *
- * An audience only looks. It knows windows by numbers of its own, counted
+ * It knows windows by numbers of its own, counted
  * from the ones it was let see, so that there are no gaps to wonder about.
  *
  * To watch it live there is a door for each audience: a socket of its own. A
@@ -51,8 +54,9 @@
 #define ZOOM_MOST 2.0
 #define FIT_MARGIN 48
 
-enum sight { SIGHT_HIDDEN, SIGHT_BOX, SIGHT_SHOWN };
-static const char *const sight_names[] = {"hidden", "box", "shown", NULL};
+/* (In this order: each is more than the one before.) */
+enum sight { SIGHT_HIDDEN, SIGHT_BOX, SIGHT_SHOWN, SIGHT_USE };
+static const char *const sight_names[] = {"hidden", "box", "shown", "use", NULL};
 
 struct right { // what was said about one window
 	uint32_t id;
@@ -61,7 +65,8 @@ struct right { // what was said about one window
 
 struct item { // what there is of one window in the picture
 	uint32_t id, handle;
-	enum sight sight;
+	enum sight sight; // (no more than shown: that is all there is to see)
+	bool use;
 	struct wlr_box frame; // on the desktop
 	int border, bar;      // how much of that is the frame's
 	struct wlr_scene_tree *tree;
@@ -104,6 +109,8 @@ struct qoo_audience {
 	struct wlr_scene_output *scene_output;
 	struct wlr_scene_buffer *wallpaper;
 	struct wlr_scene_tree *windows;
+	struct wlr_scene_buffer *pointer; // their own, if they have one
+	struct wlr_buffer *pointer_image; // (only to tell whether it is another)
 	struct item *item; // from the back to the front
 	int nitem;
 	struct wlr_buffer *shown;
@@ -113,6 +120,9 @@ struct qoo_audience {
 
 	void *keeper; // the connection it ends with, if it was made to
 	bool strict;  // whoever watches is shown out when they are to see less
+	bool input;   // they may have a pointer and a keyboard, and use windows
+	bool lost;    // what it looked at has just gone, and nobody was told yet
+	bool paused;  // but nothing of it is heard, whoever comes, until it is over
 	char *door; // the path of the socket
 	int door_fd;
 	struct wl_event_source *door_source;
@@ -152,6 +162,12 @@ static enum sight sight_of(struct qoo_audience *audience, uint32_t window) {
 		}
 	}
 	return audience->others;
+}
+
+/* What there is of it to see. */
+static enum sight look_of(struct qoo_audience *audience, uint32_t window) {
+	enum sight sight = sight_of(audience, window);
+	return sight > SIGHT_SHOWN ? SIGHT_SHOWN : sight;
 }
 
 /* Is there anything of this window on that desktop, for them? */
@@ -271,6 +287,7 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 		struct qoo_toplevel *toplevel) {
 	/* (The same for every window, whoever is in it, and whatever.) */
 	static const float edge[4] = {0.42f, 0.45f, 0.52f, 1};
+	static const float edge_use[4] = {0.36f, 0.62f, 0.95f, 1}; // (they can work in it)
 	static const float face[4] = {0.20f, 0.22f, 0.27f, 1};
 	static const float name[4] = {0.92f, 0.93f, 0.95f, 1};
 	bool made = !item->tree;
@@ -279,6 +296,13 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 		item->face = wlr_scene_rect_create(item->tree, 0, 0, face);
 		for (int i = 0; i < 4; i++) {
 			item->edge[i] = wlr_scene_rect_create(item->tree, 0, 0, edge);
+		}
+	}
+	bool use = sight_of(audience, item->id) == SIGHT_USE;
+	if (use != item->use) {
+		item->use = use;
+		for (int i = 0; i < 4; i++) {
+			wlr_scene_rect_set_color(item->edge[i], use ? edge_use : edge);
 		}
 	}
 	item->border = item->sight == SIGHT_SHOWN ? toplevel->border_w : 1;
@@ -325,7 +349,7 @@ static void refresh(struct qoo_audience *audience) {
 			continue;
 		}
 		struct item *item = &audience->item[audience->nitem++];
-		enum sight sight = sight_of(audience, toplevel->id);
+		enum sight sight = look_of(audience, toplevel->id);
 		int k = 0;
 		while (k < nold && (old[k].id != toplevel->id || old[k].sight != sight)) {
 			k++;
@@ -424,9 +448,10 @@ static void tell_owner(struct qoo_server *server) {
 		struct qoo_audience *audience;
 		wl_list_for_each(audience, &server->audiences, link) {
 			if (n < sizeof(names) && sees(audience, toplevel) &&
-					sight_of(audience, toplevel->id) == SIGHT_SHOWN) {
-				n += (size_t)snprintf(names + n, sizeof(names) - n, "%s%s",
-					n > 0 ? ", " : "", audience->name[0] ? audience->name : "somebody");
+					look_of(audience, toplevel->id) == SIGHT_SHOWN) {
+				n += (size_t)snprintf(names + n, sizeof(names) - n, "%s%s%s",
+					n > 0 ? ", " : "", audience->name[0] ? audience->name : "somebody",
+					sight_of(audience, toplevel->id) == SIGHT_USE ? " (may use it)" : "");
 			}
 		}
 		if (strcmp(names, toplevel->seen_by)) {
@@ -483,7 +508,7 @@ void qoo_audience_drawn(struct qoo_server *server, struct wlr_surface *surface) 
 		struct qoo_audience *audience;
 		wl_list_for_each(audience, &server->audiences, link) {
 			if (sees(audience, toplevel) &&
-					sight_of(audience, toplevel->id) == SIGHT_SHOWN) {
+					look_of(audience, toplevel->id) == SIGHT_SHOWN) {
 				audience->dirty = true;
 				wlr_output_schedule_frame(audience->wlr_output);
 			}
@@ -550,8 +575,16 @@ bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client
 					"ext_image_copy_capture_manager_v1",
 					"ext_output_image_capture_source_manager_v1", NULL};
 				bool found = screen && screen == audience->wlr_output;
+				/* (Of the seats there are they find the one made for them, see
+				 * global_filter. There is no clipboard here.) */
+				static const char *const hands[] = {"wl_seat",
+					"zwlr_virtual_pointer_manager_v1",
+					"zwp_virtual_keyboard_manager_v1", NULL};
 				for (int i = 0; means[i]; i++) {
 					found = found || !strcmp(what, means[i]);
+				}
+				for (int i = 0; hands[i] && audience->input; i++) {
+					found = found || !strcmp(what, hands[i]);
 				}
 				return found;
 			}
@@ -588,10 +621,19 @@ static int door_open(int fd, uint32_t mask, void *data) {
 	watcher->destroy.notify = watcher_destroy;
 	wl_client_add_destroy_listener(watcher->client, &watcher->destroy);
 	wl_list_insert(&audience->watchers, &watcher->link);
+	if (audience->input) {
+		qoo_cseat_handle(server, watcher->client);
+	}
 	return 0;
 }
 
 static void door_shut(struct qoo_audience *audience) {
+	struct qoo_grant *grant = qoo_guest_grant(audience->server, audience->id);
+	struct qoo_cursor *guest = grant ?
+		qoo_cursor_by_id(audience->server, grant->cursor) : NULL;
+	if (guest) {
+		qoo_guest_let_go(guest); // (what they are holding comes to nothing)
+	}
 	struct watcher *watcher, *tmp;
 	wl_list_for_each_safe(watcher, tmp, &audience->watchers, link) {
 		wl_client_destroy(watcher->client);
@@ -643,12 +685,17 @@ static bool door_make(struct qoo_audience *audience) {
 /* What they may see has changed since it was at that revision: make it so. */
 static bool settle(struct qoo_audience *audience, uint32_t revision) {
 	bool out = audience->strict && audience->revision != revision;
+	/* (What they may not use they let go of, and now: what they do next may
+	 * be here already.) */
+	qoo_access_sweep(audience->server);
 	if (out) {
 		door_shut(audience);
 	}
 	/* (Never in before it is so: if it could not be made so, they wait at
 	 * no door until it can, see audience_look.) */
-	return present(audience) && (!out || door_make(audience));
+	bool done = present(audience) && (!out || door_make(audience));
+	qoo_guest_look(audience->server, audience->id);
+	return done;
 }
 
 /* ---- coming and going ----------------------------------------------------- */
@@ -694,7 +741,7 @@ static void audience_end(struct qoo_audience *audience) {
 }
 
 static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
-		const char *name) {
+		const char *name, bool input) {
 	struct qoo_server *server = output->server;
 	struct qoo_audience *audience = calloc(1, sizeof(*audience));
 	audience->server = server;
@@ -702,6 +749,7 @@ static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 	snprintf(audience->name, sizeof(audience->name), "%s", name);
 	audience->output = output;
 	audience->desktop = desktop;
+	audience->input = input;
 	audience->width = output->box.width;
 	audience->height = output->box.height;
 	view_home(audience);
@@ -727,6 +775,8 @@ static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 	wlr_scene_rect_create(root, audience->width, audience->height, dark);
 	audience->wallpaper = wlr_scene_buffer_create(root, NULL);
 	audience->windows = wlr_scene_tree_create(root);
+	audience->pointer = wlr_scene_buffer_create(root, NULL);
+	wlr_scene_node_set_enabled(&audience->pointer->node, false);
 	audience->scene_output =
 		wlr_scene_output_create(audience->scene, audience->wlr_output);
 	wallpaper(audience);
@@ -761,9 +811,34 @@ void qoo_audience_renumber(struct qoo_output *output, int index, int by) {
 		if (by == 0 || (by < 0 && audience->desktop == index)) {
 			audience->output = NULL;
 			audience->revision++;
-			settle(audience, audience->revision - 1);
+			audience->lost = true; // (told once all is in its new place)
 		} else if (audience->desktop > index || (by > 0 && audience->desktop == index)) {
 			audience->desktop += by;
+		}
+	}
+}
+
+/* Everything has its new number: show those out who were on what has gone. */
+void qoo_audiences_lost(struct qoo_server *server) {
+	struct qoo_audience *audience;
+	wl_list_for_each(audience, &server->audiences, link) {
+		if (audience->lost) {
+			audience->lost = false;
+			settle(audience, audience->revision - 1);
+		}
+	}
+}
+
+/* A window has closed. If its app shows it again it is one that has just
+ * opened, and nothing has been said about that. */
+void qoo_audience_closed(struct qoo_toplevel *toplevel) {
+	struct qoo_audience *audience;
+	wl_list_for_each(audience, &toplevel->server->audiences, link) {
+		for (int i = 0; i < audience->nright; i++) {
+			if (audience->right[i].id == toplevel->id) {
+				audience->right[i] = audience->right[--audience->nright];
+				break;
+			}
 		}
 	}
 }
@@ -826,6 +901,9 @@ static void write_seen(struct qoo_audience *audience, FILE *out) {
 		} else {
 			fputs("\"box\":true,", out);
 		}
+		if (item->use) {
+			fputs("\"use\":true,", out);
+		}
 		struct wlr_box spot = spot_of(audience, item);
 		fprintf(out, "\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}", spot.x,
 			spot.y, spot.width, spot.height);
@@ -846,6 +924,15 @@ static void write_audience(struct qoo_audience *audience, FILE *out) {
 	}
 	fputs(",\"socket\":", out);
 	qoo_json_string(out, audience->door ? audience->door : "");
+	fprintf(out, ",\"input\":%s,\"paused\":%s,\"guest\":",
+		audience->input ? "true" : "false", audience->paused ? "true" : "false");
+	struct qoo_grant *grant = qoo_guest_grant(audience->server, audience->id);
+	if (grant) {
+		fprintf(out, "{\"cursor\":%u,\"share\":%u,\"paused\":%s}", grant->cursor,
+			grant->id, grant->paused ? "true" : "false");
+	} else {
+		fputs("null", out);
+	}
 	fprintf(out, ",\"bound\":%s,\"strict\":%s,\"watching\":%d,\"width\":%d,"
 		"\"height\":%d,\"others\":\"%s\",\"windows\":{",
 		audience->keeper ? "true" : "false", audience->strict ? "true" : "false",
@@ -931,14 +1018,16 @@ const char *qoo_audience_sight(struct qoo_server *server, uint32_t id, uint32_t 
 	return sight_names[audience ? sight_of(audience, window) : SIGHT_HIDDEN];
 }
 
-/* Hidden, a box, shown, and hidden again: a window, or with 0 all those that
- * nothing else was said about. (By way of the box: one click too
- * many does not show anybody what is in it.) */
+/* Hidden, a box, shown, for a guest to use, and hidden again: a window, or
+ * with 0 all those that nothing else was said about. (By way of the box: one
+ * click too many does not show anybody what is in it. And a window is theirs
+ * to use when that is said of it, never because it has just opened.) */
 void qoo_audience_turn(struct qoo_server *server, uint32_t id, uint32_t window) {
 	struct qoo_audience *audience = qoo_audience_by_id(server, id);
 	if (audience && (!window || qoo_toplevel_by_id(server, window))) {
 		uint32_t revision = audience->revision;
-		right_set(audience, window, (sight_of(audience, window) + 1) % 3);
+		int most = window && audience->input ? SIGHT_USE : SIGHT_SHOWN;
+		right_set(audience, window, (sight_of(audience, window) + 1) % (most + 1));
 		settle(audience, revision);
 		tell_owner(server);
 	}
@@ -951,9 +1040,185 @@ void qoo_audience_close(struct qoo_server *server, uint32_t id) {
 	}
 }
 
-#define USAGE "usage: audience new|new-bound|new-strict OUTPUT DESKTOP [NAME] | " \
+/* ---- for their guest (guest.c) --------------------------------------------- */
+
+/* Whose guest is a program that makes a pointer or a keyboard? 0: nobody's. */
+uint32_t qoo_audience_let_act(struct qoo_server *server, struct wl_client *client) {
+	struct qoo_audience *audience;
+	wl_list_for_each(audience, &server->audiences, link) {
+		struct watcher *watcher;
+		wl_list_for_each(watcher, &audience->watchers, link) {
+			if (watcher->client == client && audience->input) {
+				return audience->id;
+			}
+		}
+	}
+	return 0;
+}
+
+/* A guest who is paused stays so when they go and come again, which is another
+ * loan. */
+void qoo_audience_set_paused(struct qoo_server *server, uint32_t id, bool paused) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	if (audience) {
+		audience->paused = paused;
+	}
+}
+
+bool qoo_audience_paused(struct qoo_server *server, uint32_t id) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	return !audience || audience->paused;
+}
+
+const char *qoo_audience_name(struct qoo_server *server, uint32_t id) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	return audience && audience->name[0] ? audience->name : "guest";
+}
+
+void qoo_audience_size(struct qoo_server *server, uint32_t id, int *width, int *height) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	if (audience) {
+		*width = audience->width;
+		*height = audience->height;
+	}
+}
+
+/* The desktop they look at. False: it has gone. */
+bool qoo_audience_place(struct qoo_server *server, uint32_t id,
+		struct qoo_output **output, int *desktop) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	if (!audience || !audience->output) {
+		return false;
+	}
+	*output = audience->output;
+	*desktop = audience->desktop;
+	return true;
+}
+
+/* A point of their picture: where on the desktop that is. */
+static void point_of(struct qoo_audience *audience, double px, double py, double *x,
+		double *y) {
+	*x = audience->x + (px - audience->width / 2.0) / audience->zoom;
+	*y = audience->y + (py - audience->height / 2.0) / audience->zoom;
+}
+
+/* The same as windows have it, whose places change when the people at the
+ * screen move their view (see place_of). */
+void qoo_audience_spot(struct qoo_server *server, uint32_t id, double px, double py,
+		double *x, double *y) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	*x = *y = 0;
+	if (audience && audience->output) {
+		double gone_x, gone_y;
+		qoo_plane_gone(audience->output, audience->desktop, &gone_x, &gone_y);
+		point_of(audience, px, py, x, y);
+		*x += audience->output->box.x - (int)gone_x;
+		*y += audience->output->box.y - (int)gone_y;
+	}
+}
+
+/* And among the parts of one window, wherever that is drawn. */
+void qoo_audience_among(struct qoo_server *server, uint32_t id,
+		struct qoo_toplevel *toplevel, double px, double py, double *x, double *y) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	*x = *y = 0;
+	if (audience && audience->output) {
+		struct wlr_box frame;
+		int at_x, at_y;
+		place_of(audience, toplevel, &frame);
+		point_of(audience, px, py, x, y);
+		wlr_scene_node_coords(&toplevel->tree->node, &at_x, &at_y);
+		*x += at_x - frame.x;
+		*y += at_y - frame.y;
+	}
+}
+
+/* May they use it, as things are? */
+bool qoo_audience_uses(struct qoo_server *server, uint32_t id,
+		struct qoo_toplevel *toplevel) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	return audience && audience->input && !server->locked &&
+		sees(audience, toplevel) && sight_of(audience, toplevel->id) == SIGHT_USE;
+}
+
+/* What is at a point of their picture: a part of a window they may use, or
+ * something in the way of it, or nothing. */
+void qoo_audience_at(struct qoo_server *server, uint32_t id, double px, double py,
+		struct qoo_hit *hit) {
+	*hit = (struct qoo_hit){0};
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	if (!audience) {
+		return;
+	}
+	if (audience->dirty) {
+		refresh(audience);
+	}
+	for (int i = audience->nitem - 1; i >= 0; i--) {
+		struct item *item = &audience->item[i];
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
+		if (toplevel && item->mirror) {
+			/* (A menu can stick out of its window.) */
+			double x, y, sx, sy;
+			qoo_audience_among(server, id, toplevel, px, py, &x, &y);
+			struct wlr_scene_node *node =
+				wlr_scene_node_at(&toplevel->surface_tree->node, x, y, &sx, &sy);
+			struct wlr_scene_surface *surface = node &&
+				node->type == WLR_SCENE_NODE_BUFFER ? wlr_scene_surface_try_from_buffer(
+				wlr_scene_buffer_from_node(node)) : NULL;
+			if (surface) {
+				hit->part = QOO_HIT_BARRED;
+				if (qoo_audience_uses(server, id, toplevel)) {
+					hit->part = QOO_HIT_SURFACE;
+					hit->toplevel = toplevel;
+					hit->surface = surface->surface;
+					hit->node = node;
+					hit->sx = sx;
+					hit->sy = sy;
+				}
+				return;
+			}
+		}
+		struct wlr_box spot = spot_of(audience, item);
+		if (wlr_box_contains_point(&spot, px, py)) {
+			hit->part = QOO_HIT_BARRED;
+			return;
+		}
+	}
+}
+
+/* Their own pointer is in their picture. (Nobody else's is.) */
+void qoo_audience_pointer(struct qoo_cursor *cursor) {
+	struct qoo_audience *audience = qoo_audience_by_id(cursor->server, cursor->guest);
+	int shape = cursor->shape < 0 ? QOO_SHAPE_ARROW : cursor->shape;
+	struct wlr_buffer *image = cursor->images[shape];
+	if (!audience || !audience->pointer) {
+		return;
+	}
+	if (image && image != audience->pointer_image) {
+		qoo_scene_set_buffer(audience->pointer, image);
+		audience->pointer_image = image;
+	}
+	wlr_scene_node_set_enabled(&audience->pointer->node, image != NULL);
+	wlr_scene_node_set_position(&audience->pointer->node,
+		(int)cursor->guest_x - cursor->hot[shape][0],
+		(int)cursor->guest_y - cursor->hot[shape][1]);
+}
+
+/* They have none any more. */
+void qoo_audience_pointer_gone(struct qoo_server *server, uint32_t id) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	if (audience && audience->pointer) {
+		wlr_scene_buffer_set_buffer(audience->pointer, NULL);
+		wlr_scene_node_set_enabled(&audience->pointer->node, false);
+		audience->pointer_image = NULL;
+	}
+}
+
+/* ---- being told ------------------------------------------------------------- */
+
+#define USAGE "usage: audience new|new-bound|new-strict [input=on] OUTPUT DESKTOP [NAME] | " \
 	"audience ID end | " \
-	"audience ID window WINDOW|others hidden|box|shown | " \
+	"audience ID window WINDOW|others hidden|box|shown|use | " \
 	"audience ID view home|fit|X Y ZOOM | audience ID see"
 
 /* Why not, or NULL when it is done and answered. */
@@ -961,14 +1226,19 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 	char *which = qoo_next_word(&rest);
 	bool strict = !strcmp(which, "new-strict");
 	if (strict || !strcmp(which, "new") || !strcmp(which, "new-bound")) {
-		struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
+		char *word = qoo_next_word(&rest);
+		bool input = !strcmp(word, "input=on");
+		if (input || !strcmp(word, "input=off")) {
+			word = qoo_next_word(&rest);
+		}
+		struct qoo_output *output = qoo_output_by_name(server, word);
 		int desktop = atoi(qoo_next_word(&rest)) - 1;
 		if (!output || wlr_box_empty(&output->box) || desktop < 0 ||
 				desktop >= output->ndesktops) {
 			return USAGE;
 		}
 		while (*rest == ' ') rest++;
-		struct qoo_audience *audience = audience_new(output, desktop, rest);
+		struct qoo_audience *audience = audience_new(output, desktop, rest, input);
 		if (!audience) {
 			return "a picture for them could not be made";
 		}
@@ -1001,7 +1271,13 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		if (!sight_names[sight]) {
 			return USAGE;
 		}
-		if (!strcmp(window, "others")) {
+		if (sight == SIGHT_USE && !audience->input) {
+			return "they only look: an audience that may use windows is made with input=on";
+		} else if (!strcmp(window, "others")) {
+			if (sight == SIGHT_USE) {
+				return "that is said of one window at a time: new ones are never theirs "
+					"to use from the start";
+			}
 			right_set(audience, 0, sight);
 		} else if (qoo_toplevel_by_id(server, (uint32_t)atoi(window))) {
 			right_set(audience, (uint32_t)atoi(window), sight);
@@ -1030,6 +1306,7 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 			return USAGE;
 		}
 		refresh(audience);
+		qoo_guest_look(server, audience->id); // (they point at something else now)
 	} else {
 		return USAGE;
 	}

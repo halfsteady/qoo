@@ -60,6 +60,20 @@ struct qoo_cseat *qoo_cseat_for_surface(struct qoo_server *server,
 	return qoo_cseat_for_client(server, wl_resource_get_client(surface->resource));
 }
 
+/* A cursor is about to be out of this app with keys down on it. Somebody else
+ * may be in the same window: the app would then not hear that anything has
+ * changed, and go on with that key, for them. */
+void qoo_cseat_drop_keys(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	struct qoo_device *device;
+	wl_list_for_each(device, &cs->server->devices, link) {
+		if (device->cursor == cursor && device->keyboard &&
+				device->keyboard->num_keycodes > 0) {
+			wlr_seat_keyboard_notify_clear_focus(cs->seat);
+			return;
+		}
+	}
+}
+
 void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	struct qoo_server *server = cs->server;
 
@@ -289,17 +303,8 @@ static void transient_handle_seat_destroy(struct wl_listener *listener,
 	wl_event_loop_add_idle(cs->server->loop, transient_free, cs);
 }
 
-static void server_create_transient_seat(struct wl_listener *listener,
-		void *data) {
-	struct qoo_server *server =
-		wl_container_of(listener, server, create_transient_seat);
-	struct wlr_transient_seat_v1 *transient = data;
-	struct wl_client *client = wl_resource_get_client(transient->resource);
-
-	static unsigned counter;
-	char name[32];
-	snprintf(name, sizeof(name), "viewer-%u", ++counter);
-
+static struct wlr_seat *handle_create(struct qoo_server *server,
+		struct wl_client *client, const char *name) {
 	struct qoo_cseat *cs = calloc(1, sizeof(*cs));
 	cs->server = server;
 	cs->client = client;
@@ -314,8 +319,41 @@ static void server_create_transient_seat(struct wl_listener *listener,
 	/* wlroots destroys the seat when the client lets go of it. */
 	cs->client_destroy.notify = transient_handle_seat_destroy;
 	wl_signal_add(&cs->seat->events.destroy, &cs->client_destroy);
+	return cs->seat;
+}
 
-	wlr_transient_seat_v1_ready(transient, cs->seat);
+static void server_create_transient_seat(struct wl_listener *listener,
+		void *data) {
+	struct qoo_server *server =
+		wl_container_of(listener, server, create_transient_seat);
+	struct wlr_transient_seat_v1 *transient = data;
+	static unsigned counter;
+	char name[32];
+	snprintf(name, sizeof(name), "viewer-%u", ++counter);
+	wlr_transient_seat_v1_ready(transient, handle_create(server,
+		wl_resource_get_client(transient->resource), name));
+}
+
+/* The same for a program that has come in by an audience's door, and has no
+ * seat of an app: something to make its pointer and keyboard on. It goes when
+ * the program does. */
+struct handle {
+	struct wlr_seat *seat;
+	struct wl_listener gone;
+};
+
+static void handle_gone(struct wl_listener *listener, void *data) {
+	struct handle *handle = wl_container_of(listener, handle, gone);
+	wl_list_remove(&handle->gone.link);
+	wlr_seat_destroy(handle->seat);
+	free(handle);
+}
+
+void qoo_cseat_handle(struct qoo_server *server, struct wl_client *client) {
+	struct handle *handle = calloc(1, sizeof(*handle));
+	handle->seat = handle_create(server, client, "seat0");
+	handle->gone.notify = handle_gone;
+	wl_client_add_destroy_late_listener(client, &handle->gone);
 }
 
 /* The grouping key for a virtual input device created on a seat. */

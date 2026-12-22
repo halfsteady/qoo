@@ -740,6 +740,7 @@ void qoo_desktop_output_gone(struct qoo_output *output) {
 	settle(server);
 	qoo_views_renumber(output, -1, 0); // (nothing of it is kept going)
 	qoo_views_sync(server);
+	qoo_audiences_lost(server);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		if (cursor->hover_output == output) {
@@ -1462,6 +1463,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	}
 	settle(server);
 	qoo_views_sync(server);
+	qoo_audiences_lost(server);
 	qoo_desktop_drop_strays(server);
 	update_pointers(server);
 	qoo_panel_update(server);

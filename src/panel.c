@@ -621,7 +621,11 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			qoo_desktop_label(at, on, where, sizeof(where));
 		}
 		SAY("Qooer %s%s", about->name, about == cursor ? " (you)" : "");
-		if (grant) {
+		if (grant && grant->guest) {
+			SAY("\nA guest, who sees this desktop from elsewhere\nThey may click "
+				"and type in the windows you let them use%s",
+				grant->paused ? " (paused now)" : "");
+		} else if (grant) {
 			SAY("\nLent to %s\nIt may %s%s", grant->label,
 				grant->view ? "look, not touch" : grant->all_windows ?
 				"click and type in every window" : "click and type in its own windows, "

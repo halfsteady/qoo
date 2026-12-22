@@ -31,6 +31,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "activation.h"
+#include "idle.h"
 #include "layer.h"
 #include "shell.h"
 
@@ -51,9 +52,14 @@ static struct xdg_wm_base *shell;
 static struct wl_seat *seat;
 static struct xdg_activation_v1 *activation;
 static struct zwlr_layer_shell_v1 *layers;
+static struct zwp_idle_inhibit_manager_v1 *idle;
+static struct wl_data_device_manager *clipboards;
+static struct wl_data_device *clipboard;
+static struct wl_data_offer *copied; // what there is to paste
 static struct surface *surfaces, *pointed, *typing;
 static const char *app_id = "client";
 static uint32_t last_serial;
+static int at_x, at_y; // the pointer, in what it is on
 static FILE *out;
 
 static void say(const char *format, ...) {
@@ -154,6 +160,9 @@ static void window_new(const char *name, const char *parent, const char *token) 
 	xdg_toplevel_add_listener(surface->toplevel, &toplevel_listener, surface);
 	xdg_toplevel_set_title(surface->toplevel, name);
 	xdg_toplevel_set_app_id(surface->toplevel, app_id);
+	if (!strncmp(name, "FULL", 4)) {
+		xdg_toplevel_set_fullscreen(surface->toplevel, NULL);
+	}
 	if (of) {
 		xdg_toplevel_set_parent(surface->toplevel, of->toplevel);
 	}
@@ -232,9 +241,11 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard,
 static void keyboard_enter(void *data, struct wl_keyboard *keyboard,
 		uint32_t serial, struct wl_surface *wl, struct wl_array *keys) {
 	typing = by_wl(wl);
+	say("typing %s", name_of(typing));
 }
 static void keyboard_leave(void *data, struct wl_keyboard *keyboard,
 		uint32_t serial, struct wl_surface *wl) {
+	say("nottyping %s", name_of(typing));
 	typing = NULL;
 }
 static void keyboard_key(void *data, struct wl_keyboard *keyboard,
@@ -260,6 +271,8 @@ static const struct wl_keyboard_listener keyboard_listener = {
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
 		struct wl_surface *wl, wl_fixed_t x, wl_fixed_t y) {
 	pointed = by_wl(wl);
+	at_x = wl_fixed_to_int(x);
+	at_y = wl_fixed_to_int(y);
 	say("enter %s", name_of(pointed));
 }
 static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
@@ -269,11 +282,14 @@ static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t seria
 }
 static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
 		wl_fixed_t x, wl_fixed_t y) {
+	at_x = wl_fixed_to_int(x);
+	at_y = wl_fixed_to_int(y);
 }
 static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial,
 		uint32_t time, uint32_t button, uint32_t state) {
 	last_serial = serial;
 	say("button %s %s", name_of(pointed), state ? "down" : "up");
+	say("at %s %d %d", name_of(pointed), at_x, at_y);
 	if (!state && pointed) {
 		open_next(pointed->opens_by_click);
 	}
@@ -313,6 +329,73 @@ static void seat_name(void *data, struct wl_seat *which, const char *name) {
 }
 static const struct wl_seat_listener seat_listener = {seat_capabilities, seat_name};
 
+/* The clipboard: "copy WINDOW TEXT", and "paste WINDOW" says what comes. */
+static void source_target(void *data, struct wl_data_source *source,
+		const char *type) {
+}
+static void source_send(void *data, struct wl_data_source *source,
+		const char *type, int32_t fd) {
+	if (write(fd, data, strlen(data)) < 0) {
+		say("cannot send");
+	}
+	close(fd);
+}
+static void source_cancelled(void *data, struct wl_data_source *source) {
+}
+static const struct wl_data_source_listener source_listener = {
+	source_target, source_send, source_cancelled,
+};
+static void offer_type(void *data, struct wl_data_offer *offer, const char *type) {
+}
+static const struct wl_data_offer_listener offer_listener = {offer_type};
+static void clipboard_offer(void *data, struct wl_data_device *device,
+		struct wl_data_offer *offer) {
+	wl_data_offer_add_listener(offer, &offer_listener, NULL);
+}
+static void clipboard_enter(void *data, struct wl_data_device *device,
+		uint32_t serial, struct wl_surface *wl, wl_fixed_t x, wl_fixed_t y,
+		struct wl_data_offer *offer) {
+}
+static void clipboard_leave(void *data, struct wl_data_device *device) {
+}
+static void clipboard_motion(void *data, struct wl_data_device *device,
+		uint32_t time, wl_fixed_t x, wl_fixed_t y) {
+}
+static void clipboard_drop(void *data, struct wl_data_device *device) {
+}
+static void clipboard_selection(void *data, struct wl_data_device *device,
+		struct wl_data_offer *offer) {
+	copied = offer;
+}
+static const struct wl_data_device_listener clipboard_listener = {
+	clipboard_offer, clipboard_enter, clipboard_leave, clipboard_motion,
+	clipboard_drop, clipboard_selection,
+};
+
+static void copy(const char *text) {
+	struct wl_data_source *source =
+		wl_data_device_manager_create_data_source(clipboards);
+	wl_data_source_add_listener(source, &source_listener, strdup(text));
+	wl_data_source_offer(source, "text/plain");
+	wl_data_device_set_selection(clipboard, source, last_serial);
+}
+
+static void paste(struct wl_display *display) {
+	int ends[2];
+	char got[200] = "";
+	if (copied && pipe(ends) == 0) {
+		wl_data_offer_receive(copied, "text/plain", ends[1]);
+		close(ends[1]);
+		wl_display_flush(display);
+		struct pollfd fd = {ends[0], POLLIN, 0};
+		if (poll(&fd, 1, 1000) > 0 && read(ends[0], got, sizeof(got) - 1) < 0) {
+			say("cannot read");
+		}
+		close(ends[0]);
+	}
+	say("pasted %s", got[0] ? got : "nothing");
+}
+
 static void shell_ping(void *data, struct xdg_wm_base *which, uint32_t serial) {
 	xdg_wm_base_pong(which, serial);
 }
@@ -334,6 +417,10 @@ static void registry_global(void *data, struct wl_registry *registry,
 		activation = wl_registry_bind(registry, number, &xdg_activation_v1_interface, 1);
 	} else if (!strcmp(what, zwlr_layer_shell_v1_interface.name)) {
 		layers = wl_registry_bind(registry, number, &zwlr_layer_shell_v1_interface, 4);
+	} else if (!strcmp(what, zwp_idle_inhibit_manager_v1_interface.name)) {
+		idle = wl_registry_bind(registry, number, &zwp_idle_inhibit_manager_v1_interface, 1);
+	} else if (!strcmp(what, wl_data_device_manager_interface.name)) {
+		clipboards = wl_registry_bind(registry, number, &wl_data_device_manager_interface, 1);
 	}
 }
 static void registry_gone(void *data, struct wl_registry *registry, uint32_t number) {
@@ -344,7 +431,7 @@ static const struct wl_registry_listener registry_listener = {
 
 /* ---- being told ----------------------------------------------------------- */
 
-static void obey(char *line) {
+static void obey(struct wl_display *display, char *line) {
 	char *word[4] = {"", "", "", ""};
 	int count = 0;
 	for (char *at = strtok(line, " "); at && count < 4; at = strtok(NULL, " ")) {
@@ -377,6 +464,13 @@ static void obey(char *line) {
 		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "full")) {
 		xdg_toplevel_set_fullscreen(it->toplevel, NULL);
+	} else if (!strcmp(word[0], "awake") && idle) { // (as a film does)
+		zwp_idle_inhibit_manager_v1_create_inhibitor(idle, it->wl);
+		wl_surface_commit(it->wl);
+	} else if (!strcmp(word[0], "copy") && clipboard) {
+		copy(word[2]);
+	} else if (!strcmp(word[0], "paste") && clipboard) {
+		paste(display);
 	} else {
 		say("cannot %s", word[0]);
 		return;
@@ -394,6 +488,10 @@ int main(int argc, char **argv) {
 	wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
 	wl_display_roundtrip(display);
 	wl_display_roundtrip(display);
+	if (clipboards && seat) {
+		clipboard = wl_data_device_manager_get_data_device(clipboards, seat);
+		wl_data_device_add_listener(clipboard, &clipboard_listener, NULL);
+	}
 	mkfifo(argv[1], 0600);
 	int fifo = open(argv[1], O_RDWR | O_NONBLOCK | O_CLOEXEC);
 	if (fifo < 0 || !compositor || !shm || !shell || !seat || !activation) {
@@ -415,7 +513,7 @@ int main(int argc, char **argv) {
 			}
 			line[length] = '\0';
 			length = 0;
-			obey(line);
+			obey(display, line);
 		}
 	}
 	say("gone");

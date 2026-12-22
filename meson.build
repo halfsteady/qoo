@@ -52,6 +52,7 @@ protocol_xmls = {
   'ext-image-copy-capture-v1': wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
   'wlr-layer-shell-unstable-v1': 'protocol/wlr-layer-shell-unstable-v1.xml',
   'wlr-output-management-unstable-v1': 'protocol/wlr-output-management-unstable-v1.xml',
+  'virtual-keyboard-unstable-v1': 'protocol/virtual-keyboard-unstable-v1.xml',
 }
 
 protocol_headers = []
@@ -63,6 +64,13 @@ foreach name, xml : protocol_xmls
     command: [scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
   )
 endforeach
+
+# (This one qoo speaks itself, see src/vkbd.c.)
+vkbd_protocol_c = custom_target('virtual-keyboard-unstable-v1-protocol-c',
+  input: 'protocol/virtual-keyboard-unstable-v1.xml',
+  output: 'virtual-keyboard-unstable-v1-protocol.c',
+  command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
 
 # The release history, for the About page.
 changelog_h = custom_target('changelog-h',
@@ -89,6 +97,7 @@ executable('qoo',
     'src/anim.c',
     'src/apps.c',
     'src/audience.c',
+    'src/guest.c',
     'src/launcher.c',
     'src/panel.c',
     'src/sheet.c',
@@ -105,7 +114,9 @@ executable('qoo',
     'src/access.c',
     'src/foreign.c',
     'src/view.c',
+    'src/vkbd.c',
     protocol_headers,
+    vkbd_protocol_c,
     changelog_h,
   ],
   dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, png, threads, m, sdbus, pam, jpeg],

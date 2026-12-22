@@ -45,11 +45,8 @@ struct qoo_device *qoo_device_by_id(struct qoo_server *server, uint32_t id) {
 /* ---- assignment -------------------------------------------------------- */
 
 static struct qoo_cursor *first_cursor(struct qoo_server *server) {
-	if (wl_list_empty(&server->cursors)) {
-		return qoo_cursor_create(server, NULL, true);
-	}
-	struct qoo_cursor *cursor = wl_container_of(server->cursors.next, cursor, link);
-	return cursor;
+	struct qoo_cursor *cursor = qoo_cursor_first(server);
+	return cursor ? cursor : qoo_cursor_create(server, NULL, true);
 }
 
 static bool cursor_has_kind(struct qoo_cursor *cursor, enum qoo_device_kind kind) {
@@ -96,7 +93,7 @@ static struct qoo_cursor *pick_cursor_for_keyboard(struct qoo_device *device) {
 	}
 	struct qoo_cursor *best = NULL, *best_free = NULL;
 	wl_list_for_each(cursor, &server->cursors, link) {
-		if (!qoo_cursor_has_devices(cursor)) {
+		if (!qoo_cursor_has_devices(cursor) || cursor->guest) {
 			continue; // e.g. a cursor driven only by the control socket
 		}
 		if (!best || cursor->pointer_seq > best->pointer_seq) {
@@ -123,6 +120,9 @@ static void pointer_remove_wake(struct qoo_device *device) {
 }
 
 void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
+	if (device->guest) {
+		return; // (a guest's never moves any cursor but theirs)
+	}
 	if (cursor && !device->synthetic && qoo_grant_dedicated(device->server, cursor)) {
 		/* Never onto a cursor that is a program's: a new one instead. */
 		cursor = qoo_cursor_create(device->server, NULL, false);
@@ -620,12 +620,49 @@ static bool key_acts(struct wlr_keyboard *kb, uint32_t keycode) {
 		(sym >= XKB_KEY_F1 && sym <= XKB_KEY_F35);
 }
 
+static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
+		struct wlr_keyboard_key_event *event);
+
+/* Was the press of this key kept from the app? Then so is its release. */
+static bool take_out(uint32_t *keys, int *nkeys, uint32_t keycode) {
+	for (int i = 0; i < *nkeys; i++) {
+		if (keys[i] == keycode) {
+			keys[i] = keys[--*nkeys];
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool unswallow(struct qoo_device *device, uint32_t keycode) {
+	return take_out(device->swallowed, &device->nswallowed, keycode);
+}
+
 static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, key);
 	struct qoo_server *server = device->server;
 	struct wlr_keyboard_key_event *event = data;
 	struct wlr_keyboard *kb = device->keyboard;
 	if (!kb->keymap || !kb->xkb_state) {
+		return;
+	}
+	if (device->guest) {
+		/* A guest's keys are for the app they have clicked in: qoo does not
+		 * look at them, and its lock screen does not hear of them. */
+		bool press = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+		bool was_down = take_out(device->held, &device->nheld, event->keycode);
+		if (press ? device->nheld == WLR_KEYBOARD_KEYS_CAP : !was_down) {
+			return; // (more than anybody has fingers for; or let go of, unpressed)
+		}
+		if (press) {
+			device->held[device->nheld++] = event->keycode;
+		}
+		bool kept = unswallow(device, event->keycode) && !press;
+		if (!kept && device->cursor && qoo_guest_heard(device->cursor)) {
+			device->cursor->key_seq = ++server->seq;
+			device->cursor->last_keyboard = device;
+			key_to_app(device, device->cursor, event);
+		}
 		return;
 	}
 	if (!device->cursor) {
@@ -643,11 +680,8 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		/* The release of a key we consumed as a binding is consumed too. */
-		for (int i = 0; i < device->nswallowed; i++) {
-			if (device->swallowed[i] == event->keycode) {
-				device->swallowed[i] = device->swallowed[--device->nswallowed];
-				return;
-			}
+		if (unswallow(device, event->keycode)) {
+			return;
 		}
 	} else if (server->locked) {
 		/* Every keyboard types the password and nothing else: no bindings,
@@ -686,6 +720,12 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		}
 		return;
 	}
+	key_to_app(device, cursor, event);
+}
+
+static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
+		struct wlr_keyboard_key_event *event) {
+	struct wlr_keyboard *kb = device->keyboard;
 	struct qoo_cseat *cs = qoo_cursor_typing_target(cursor, NULL);
 	if (!cs) {
 		return;
@@ -703,6 +743,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		if (!actor || actor == cursor || key_acts(kb, event->keycode)) {
 			qoo_cseat_acted(cs, cursor);
 		}
+		cs->guests = cursor->guest != 0;
 	}
 	if (cs->keyboard_owner != cursor) {
 		/* Another cursor typed in this app last; take the app's keyboard. */
@@ -801,6 +842,9 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 			cursor->last_pointer = NULL;
 			/* (A viewer that leaves, or a mouse that is unplugged, with a
 			 * button down: nobody is left to let go of it.) */
+			if (device->guest) {
+				qoo_cursor_drop_buttons(cursor); // (nor is it to be a click)
+			}
 			qoo_cursor_release_buttons(cursor);
 			if (cursor->swipe.on) {
 				qoo_swipe_end(cursor, true);
@@ -817,6 +861,9 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 		if (!cursor->persistent && !qoo_cursor_has_devices(cursor)) {
 			qoo_cursor_destroy(cursor);
 		}
+	}
+	if (device->guest) {
+		qoo_guest_left(device);
 	}
 	qoo_panel_update(device->server);
 	free(device);
@@ -885,21 +932,29 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 	device_create(server, wlr_device, group, false);
 }
 
-static void server_new_vkbd(struct wl_listener *listener, void *data) {
-	struct qoo_server *server = wl_container_of(listener, server, new_vkbd);
-	struct wlr_virtual_keyboard_v1 *vkbd = data;
-	device_create(server, &vkbd->keyboard.base, qoo_seat_group(vkbd->seat,
-		wl_resource_get_client(vkbd->resource)), true);
+void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
+		struct wlr_seat *seat, struct wl_resource *resource) {
+	struct wl_client *client = wl_resource_get_client(resource);
+	struct qoo_device *device = device_create(server, &keyboard->base,
+		qoo_seat_group(seat, client), true);
+	uint32_t audience = qoo_audience_let_act(server, client);
+	if (device && audience) {
+		qoo_guest_take(device, audience, resource);
+	}
 }
 
 static void server_new_vptr(struct wl_listener *listener, void *data) {
 	struct qoo_server *server = wl_container_of(listener, server, new_vptr);
 	struct wlr_virtual_pointer_v1_new_pointer_event *event = data;
 	struct wlr_virtual_pointer_v1 *vptr = event->new_pointer;
+	struct wl_client *client = wl_resource_get_client(vptr->resource);
 	struct qoo_device *device = device_create(server, &vptr->pointer.base,
-		qoo_seat_group(event->suggested_seat,
-			wl_resource_get_client(vptr->resource)), true);
-	if (device) {
+		qoo_seat_group(event->suggested_seat, client), true);
+	uint32_t audience = qoo_audience_let_act(server, client);
+	if (device && audience) {
+		pointer_remove_wake(device);
+		qoo_guest_take(device, audience, vptr->resource);
+	} else if (device) {
 		device->output = event->suggested_output;
 	}
 }
@@ -1183,10 +1238,7 @@ void qoo_input_init(struct qoo_server *server) {
 	server->new_input.notify = server_new_input;
 	wl_signal_add(&server->backend->events.new_input, &server->new_input);
 
-	server->vkbd_mgr = wlr_virtual_keyboard_manager_v1_create(server->display);
-	server->new_vkbd.notify = server_new_vkbd;
-	wl_signal_add(&server->vkbd_mgr->events.new_virtual_keyboard,
-		&server->new_vkbd);
+	qoo_vkbd_init(server);
 	server->vptr_mgr = wlr_virtual_pointer_manager_v1_create(server->display);
 	server->new_vptr.notify = server_new_vptr;
 	wl_signal_add(&server->vptr_mgr->events.new_virtual_pointer,

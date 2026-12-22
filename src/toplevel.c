@@ -900,7 +900,8 @@ void qoo_covered_update(struct qoo_server *server) {
 		struct qoo_cursor *pointer;
 		wl_list_for_each(pointer, &server->cursors, link) {
 			double x = pointer->wlr_cursor->x, y = pointer->wlr_cursor->y;
-			if (full_top && server->panel_height > 0 && qoo_cursor_here(pointer) &&
+			if (full_top && !pointer->guest && server->panel_height > 0 &&
+					qoo_cursor_here(pointer) &&
 					pointer->mode == QOO_MODE_PASSTHROUGH &&
 					wlr_box_contains_point(&output->box, x, y) &&
 					(y < output->box.y + 2 ||
@@ -1263,11 +1264,7 @@ struct qoo_cursor *qoo_cseat_owner_cursor(struct qoo_cseat *cs) {
 	if (cursor) {
 		return cursor;
 	}
-	if (wl_list_length(&server->cursors) == 1) {
-		cursor = wl_container_of(server->cursors.next, cursor, link);
-		return cursor;
-	}
-	return NULL;
+	return qoo_cursor_count(server) == 1 ? qoo_cursor_first(server) : NULL;
 }
 
 /*
@@ -1295,7 +1292,9 @@ static void opened_for(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
 	struct qoo_cseat *cs = toplevel->cseat;
 	struct qoo_grant *grant = cursor ?
 		qoo_grant_for_cursor(server, cursor->id) : NULL;
-	grant = grant && grant->own_cursor ? grant : NULL;
+	/* (What comes of what a guest does in an app is no more theirs than it
+	 * was: what they see and may use is said in audience.c.) */
+	grant = grant && grant->own_cursor && !grant->guest ? grant : NULL;
 	bool boxed = cs->door && qoo_door_boxed(cs->door);
 	struct qoo_grant *from = cs->door ? qoo_grant_by_id(server, qoo_door_grant(cs->door)) :
 		qoo_grant_by_mark(server, environ_of(cs->pid, "QOO_LOAN="));
@@ -1335,6 +1334,13 @@ static bool agents_doing(struct qoo_toplevel *toplevel) {
 		agent = agent || (cursor->focus == toplevel && qoo_cursor_roams(cursor));
 	}
 	return agent;
+}
+
+/* Is what this app asks for a guest's doing? To use a window is not to say how
+ * big it is, or where. (It need not ask at once. So it is theirs until somebody
+ * else does something there.) */
+static bool guests_doing(struct qoo_toplevel *toplevel) {
+	return toplevel->cseat->guests;
 }
 
 static void toplevel_handle_map(struct wl_listener *listener, void *data) {
@@ -1435,7 +1441,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	if (owner) {
 		qoo_cursor_set_focus(owner, toplevel);
 	}
-	if (toplevel->xdg_toplevel->requested.fullscreen) {
+	if (toplevel->xdg_toplevel->requested.fullscreen && !guests_doing(toplevel)) {
 		qoo_toplevel_set_fullscreen(toplevel, true, owner ? qoo_cursor_roams(owner) :
 			agents_doing(toplevel));
 	}
@@ -1512,6 +1518,7 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	toplevel->sticky = false;
 	toplevel->planar = false;
 	qoo_foreign_unmap(toplevel);
+	qoo_audience_closed(toplevel);
 	wlr_scene_node_set_enabled(&toplevel->tree->node, false);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
@@ -1632,7 +1639,7 @@ static void toplevel_handle_request_maximize(struct wl_listener *listener,
 		return;
 	}
 	bool maximized = toplevel->tile == QOO_TILE_MAXIMIZED;
-	if (toplevel->mapped &&
+	if (toplevel->mapped && !guests_doing(toplevel) &&
 			toplevel->xdg_toplevel->requested.maximized != maximized) {
 		qoo_toplevel_toggle_maximize(toplevel);
 	}
@@ -1643,7 +1650,7 @@ static void toplevel_handle_request_minimize(struct wl_listener *listener,
 		void *data) {
 	struct qoo_toplevel *toplevel =
 		wl_container_of(listener, toplevel, request_minimize);
-	if (toplevel->xdg_toplevel->requested.minimized) {
+	if (toplevel->xdg_toplevel->requested.minimized && !guests_doing(toplevel)) {
 		qoo_toplevel_set_minimized(toplevel, true);
 	}
 }
@@ -1655,7 +1662,7 @@ static void toplevel_handle_request_fullscreen(struct wl_listener *listener,
 	if (!toplevel->xdg_toplevel->base->initialized) {
 		return;
 	}
-	if (toplevel->mapped) {
+	if (toplevel->mapped && !guests_doing(toplevel)) {
 		qoo_toplevel_set_fullscreen(toplevel,
 			toplevel->xdg_toplevel->requested.fullscreen, agents_doing(toplevel));
 	}

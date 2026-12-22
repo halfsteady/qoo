@@ -209,6 +209,9 @@ bool qoo_idle_inhibited(struct qoo_server *server) {
 		return false;
 	}
 	wl_list_for_each(inhibitor, &server->idle_inhibit->inhibitors, link) {
+		if (inhibitor->data) {
+			continue; // (a guest's)
+		}
 		struct wlr_surface *surface =
 			wlr_surface_get_root_surface(inhibitor->surface);
 		if (!surface || !surface->mapped) {
@@ -230,6 +233,14 @@ bool qoo_idle_inhibited(struct qoo_server *server) {
 	return false;
 }
 
+/* A film that a guest has started is not for whoever is at the desk. */
+static void server_new_inhibitor(struct wl_listener *listener, void *data) {
+	struct qoo_server *server = wl_container_of(listener, server, new_inhibitor);
+	struct wlr_idle_inhibitor_v1 *inhibitor = data;
+	struct qoo_cseat *cs = qoo_cseat_for_surface(server, inhibitor->surface);
+	inhibitor->data = cs && cs->guests ? cs : NULL; // (only that it is there)
+}
+
 void qoo_foreign_init(struct qoo_server *server) {
 	server->foreign_mgr = wlr_foreign_toplevel_manager_v1_create(server->display);
 	server->activation = wlr_xdg_activation_v1_create(server->display);
@@ -237,4 +248,7 @@ void qoo_foreign_init(struct qoo_server *server) {
 	wl_signal_add(&server->activation->events.request_activate,
 		&server->request_activate);
 	server->idle_inhibit = wlr_idle_inhibit_v1_create(server->display);
+	server->new_inhibitor.notify = server_new_inhibitor;
+	wl_signal_add(&server->idle_inhibit->events.new_inhibitor,
+		&server->new_inhibitor);
 }

@@ -23,7 +23,8 @@
 static struct qoo_grant *held_by(struct qoo_cursor *cursor) {
 	struct qoo_grant *grant = cursor ?
 		qoo_grant_for_cursor(cursor->server, cursor->id) : NULL;
-	return grant && grant->own_cursor && !grant->all_windows ? grant : NULL;
+	return grant && grant->own_cursor && (grant->guest || !grant->all_windows) ?
+		grant : NULL;
 }
 
 static bool let_has(const struct qoo_let *let, uint32_t grant) {
@@ -58,6 +59,11 @@ struct qoo_let *qoo_desktop_let_of(struct qoo_output *output, int desktop) {
 
 /* May this loan's cursor use that window, and by what? */
 enum qoo_may qoo_grant_may(struct qoo_grant *grant, struct qoo_toplevel *toplevel) {
+	if (grant && grant->guest) {
+		/* (Nothing said here of agents is about a guest.) */
+		return qoo_audience_uses(toplevel->server, grant->guest, toplevel) ?
+			QOO_MAY_WINDOW : QOO_MAY_NOT;
+	}
 	if (!grant || !grant->own_cursor || grant->all_windows) {
 		return QOO_MAY_ALL;
 	}
@@ -199,6 +205,9 @@ bool qoo_desktop_let(struct qoo_output *output, int desktop, struct qoo_grant *g
 
 void qoo_grant_set_all_windows(struct qoo_server *server, struct qoo_grant *grant,
 		bool all) {
+	if (grant->guest) {
+		return;
+	}
 	grant->all_windows = all;
 	changed(server);
 }

@@ -178,8 +178,7 @@ qoo refuses it everything else. A program that sends `bind` on its
 connection ties the share to it: if the program dies, the share ends and
 its cursor goes.
 
-**A desktop as somebody else sees it** (an experiment, only on this branch):
-an *audience* is one more picture of a desktop, for somebody who may not see
+**A desktop as somebody else sees it**: an *audience* is one more picture of a desktop, for somebody who may not see
 all of it. For them each window is `hidden` (it is, until you say otherwise),
 a `box` in its place that says nothing about what is in it, or `shown`. They
 look from where they like, whatever the screen is showing.
@@ -215,10 +214,46 @@ you chose for it, and has another `"socket"` in `audiences`.
 
     WAYLAND_DISPLAY=/run/user/1000/qoo-wayland-0-audience-5f3a91c2-1-0 wayvnc -d 127.0.0.1 5910
 
-It is for looking and nothing more so far: qoo asks nobody who they are, and
-nobody can click there. And it does not keep out a program that runs in the
-session, which can picture the screens for itself, so it is no protection
-from somebody who can start one there.
+qoo asks nobody who they are: whoever can open that socket is let in, so what
+you put in front of it has to ask. And it does not keep out a program that runs
+in the session, which can picture the screens for itself, so it is no
+protection from somebody who can start one there. The program at the socket (the
+VNC server, not whoever looks through it) can also tell from the numbers qoo
+hands out how much is going on elsewhere, such as how many keys are pressed,
+though not what.
+
+**A guest who may do more than look.** Make the audience with `input=on`, and
+start the VNC server without `-d`:
+
+    qooctl audience new-strict input=on HEADLESS-1 1 Bea
+    qooctl audience 1 window 5 use            # or, from its menu: *Can use it*
+
+There is then one more step for a window: Bea can *use* it, which is to click,
+scroll and type in it and in its menus. It is not to move, resize or close it by
+its frame, to bring it to the front, or to have it fill the screen, which the
+app cannot do by itself either until somebody else has done something in it. You
+say so of one window at a time; one that has just opened is never a guest's to
+use, and one that opens because of what they did is yours, and hidden from them.
+While somebody is connected they have a cursor with their name. Click its pill in
+the bar to pause it, which it stays if they go and come again, and right-click
+for *Show them out*. A window they may use has *Seen by Bea (may use it)* in its
+title.
+
+They click on what is in their own picture, wherever the screen is looking and
+whatever lies on top there. The bar, the launcher, notifications, shortcuts, the
+lock screen and what is hidden from them are out of their reach. When you take
+something away they have let go of it: a button that was down is no click, and a
+key does not go on. What you have copied is not theirs to paste, but for the last
+thing below, and nothing they do keeps the screen from locking itself, not even
+a film they start.
+
+**To let somebody use an app is to let them use all of it.** qoo decides which
+windows they are in, not what an app does there: in an editor they can open
+your other files, in a browser go wherever you are signed in, and in a terminal
+do all that you can. One that draws its own title bar has a close button there,
+and that is the app's: they can press it. An app also remembers what was copied
+in it, so what you copy in one window of it they can paste in another of the same
+app. Give this to people you would let sit at that app.
 
 The lent cursor is on the desktop like any other, with its name on its tag.
 No mouse or keyboard is ever attached to a cursor made for a program.
@@ -320,7 +355,8 @@ So the limit to its own windows stops an agent from getting into yours by
 accident. It is **not a wall** against one that means to: a program that runs as
 you can find its way to your other windows, and to anything else that you can.
 A terminal of yours that you open to an agent is the same: what it types there
-runs as you.
+runs as you. And any app is opened to it whole: its other files, and what you
+last copied in that same app.
 
 To shut in what it starts from then on, tick *Keep programs it starts in a
 container* in Settings → Agents, or say so for one loan: `qooctl share new
@@ -798,6 +834,7 @@ from an SSH session.
     src/output.c     screens: modes, scale, position; virtual screens
     src/desktop.c    desktops, and which screen a window belongs to
     src/view.c       desktops kept going out of sight, for programs working there
+    src/vkbd.c       keyboards that a program is, such as a VNC server's
     src/plane.c      infinite desktops: the view, zoom, and the map
     src/overview.c   all desktops at once, previews of one, touchpad swipes
     src/anim.c       animations, and the live copies of windows they move
@@ -806,6 +843,7 @@ from an SSH session.
     src/config.c     the config file
     src/apps.c       installed apps (.desktop files), search, icons
     src/audience.c   a desktop as somebody else sees it
+    src/guest.c      the pointer and keys of somebody who may use windows there
     src/wallpaper.c  desktop background
     src/ipc.c        control socket
     src/draw.c       text, canvases

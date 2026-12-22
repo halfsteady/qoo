@@ -149,6 +149,9 @@ struct wlr_keyboard *qoo_cursor_keyboard(struct qoo_cursor *cursor) {
  * screen draws a pointer there). */
 static void cursor_show_image(struct qoo_cursor *cursor) {
 	int shape = cursor->shape;
+	if (cursor->guest) {
+		qoo_audience_pointer(cursor); // (and in the picture they have)
+	}
 	if (shape < 0 || !cursor->images[shape] || !cursor->shown) {
 		return;
 	}
@@ -184,6 +187,9 @@ void qoo_cursor_default_image(struct qoo_cursor *cursor) {
 }
 
 static void cursor_update_tag(struct qoo_cursor *cursor) {
+	if (cursor->guest) {
+		qoo_audience_pointer(cursor);
+	}
 	double zoom = qoo_pointer_zoom();
 	struct qoo_shadow *view = qoo_cursor_view(cursor);
 	int dx = view ? view->dx : 0, dy = view ? view->dy : 0;
@@ -266,6 +272,7 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 	cursor->focus_seq = ++server->seq;
 	if (old) {
 		qoo_toplevel_refresh_focus(old);
+		qoo_cseat_drop_keys(old->cseat, cursor);
 		qoo_cseat_sync_keyboard(old->cseat, -1);
 	}
 	if (toplevel) {
@@ -278,6 +285,10 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 
 /* Focus a window on purpose: it also comes to the front. */
 static void cursor_take(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	if (cursor->guest) {
+		qoo_cursor_set_focus_quiet(cursor, toplevel);
+		return; // (what is in front is not theirs to say)
+	}
 	if (toplevel && kept_from(cursor, toplevel)) {
 		return;
 	}
@@ -320,7 +331,7 @@ static void cursor_take(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel
 void qoo_cursor_set_focus(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel) {
 	cursor_take(cursor, toplevel);
-	if (toplevel && cursor->focus == toplevel) {
+	if (toplevel && cursor->focus == toplevel && !cursor->guest) {
 		qoo_plane_reveal(cursor, toplevel);
 	}
 }
@@ -336,9 +347,13 @@ void qoo_cursor_set_layer_focus(struct qoo_cursor *cursor,
 	cursor->focus_gen++;
 	cursor->focus_seq = ++cursor->server->seq;
 	if (old) {
+		qoo_cseat_drop_keys(old->cseat, cursor);
 		qoo_cseat_sync_keyboard(old->cseat, -1);
 	}
 	if (cursor->focus) {
+		if (!old) {
+			qoo_cseat_drop_keys(cursor->focus->cseat, cursor);
+		}
 		qoo_cseat_sync_keyboard(cursor->focus->cseat, -1); // loses or regains it
 	}
 	if (layer) {
@@ -397,14 +412,35 @@ struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
 	return cs;
 }
 
-/* The cursor that did something most recently. */
+/* The cursor that did something most recently. (A guest is not at the desk.) */
+/* How many there are, and the first: of those that are at the desk. (A guest
+ * comes and goes, and nothing is ever left to them.) */
+int qoo_cursor_count(struct qoo_server *server) {
+	int count = 0;
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		count += !cursor->guest;
+	}
+	return count;
+}
+
+struct qoo_cursor *qoo_cursor_first(struct qoo_server *server) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (!cursor->guest) {
+			return cursor;
+		}
+	}
+	return NULL;
+}
+
 struct qoo_cursor *qoo_cursor_most_recent(struct qoo_server *server) {
 	struct qoo_cursor *cursor, *best = NULL;
 	uint64_t best_seq = 0;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		uint64_t seq = cursor->key_seq > cursor->pointer_seq ?
 			cursor->key_seq : cursor->pointer_seq;
-		if (!best || seq > best_seq) {
+		if (!cursor->guest && (!best || seq > best_seq)) {
 			best = cursor;
 			best_seq = seq;
 		}
@@ -596,6 +632,10 @@ static void cursor_process_resize(struct qoo_cursor *cursor) {
  * window of another screen that hangs over onto its own. */
 static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 		struct qoo_hit *hit) {
+	if (cursor->guest) {
+		qoo_guest_hit(cursor, hit); // (it is in their picture that they point)
+		return;
+	}
 	qoo_hit_test(cursor->server, qoo_cursor_view(cursor), lx, ly, hit);
 	if (cursor->fence && hit->toplevel && hit->toplevel->output != cursor->fence) {
 		memset(hit, 0, sizeof(*hit));
@@ -636,6 +676,9 @@ bool qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 /* Work out what is under the cursor and deliver enter/motion to it. */
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	struct qoo_server *server = cursor->server;
+	if (cursor->guest) {
+		qoo_guest_place(cursor);
+	}
 	bool live = qoo_cursor_live(cursor);
 	struct qoo_shadow *view = live ? qoo_cursor_view(cursor) : NULL;
 	if ((view != NULL) != cursor->in_view) {
@@ -661,8 +704,10 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	if (!live) {
 		return;
 	}
-	qoo_panel_hover(cursor);
-	if (!view && server->any_full_top) {
+	if (!cursor->guest) {
+		qoo_panel_hover(cursor);
+	}
+	if (!view && server->any_full_top && !cursor->guest) {
 		qoo_covered_update(server); // (a pointer at the top edge shows the panel)
 	}
 
@@ -683,7 +728,10 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	bool dragging = cursor->pointer_cseat && cursor->pointer_cseat->seat->drag;
 	bool grabbing = cursor->grab_surface && cursor->buttons_down > 0 &&
 		!dragging && !server->locked;
-	if (grabbing) {
+	if (grabbing && cursor->guest) {
+		surface = cursor->grab_surface;
+		qoo_guest_on(cursor, surface, cursor->grab_node, &sx, &sy);
+	} else if (grabbing) {
 		/* Implicit grab: a held button keeps talking to the pressed surface. */
 		int lx, ly;
 		wlr_scene_node_coords(cursor->grab_node, &lx, &ly);
@@ -702,7 +750,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	} else if (!server->locked) {
 		struct qoo_hit hit;
 		cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
-		if (!view) {
+		if (!view && !cursor->guest) {
 			qoo_plane_map_motion(cursor);
 		}
 		if (hit.part == QOO_HIT_SURFACE) {
@@ -761,6 +809,9 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel, enum qoo_cursor_mode mode,
 		uint32_t edges) {
+	if (cursor->guest) {
+		return; // (to use a window is not to move it)
+	}
 	/* One cursor per window at a time for move/resize. */
 	struct qoo_cursor *other;
 	wl_list_for_each(other, &cursor->server->cursors, link) {
@@ -882,8 +933,9 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	/* Fall back to the topmost window on the same screen that nobody else
 	 * is using. */
 	struct qoo_toplevel *next = NULL, *candidate;
+	/* (A guest's keys go where they have clicked, and nowhere else.) */
 	wl_list_for_each(candidate, &cursor->server->toplevels, link) {
-		if (candidate != toplevel && qoo_toplevel_visible(candidate) &&
+		if (!cursor->guest && candidate != toplevel && qoo_toplevel_visible(candidate) &&
 				candidate->output == toplevel->output &&
 				qoo_toplevel_in_reach(candidate, cursor) &&
 				qoo_toplevel_focus_count(candidate) == 0) {
@@ -897,6 +949,7 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	if (toplevel->mapped) {
 		qoo_toplevel_refresh_focus(toplevel); // (it is only somewhere else)
 	}
+	qoo_cseat_drop_keys(toplevel->cseat, cursor);
 	qoo_cseat_sync_keyboard(toplevel->cseat, -1);
 	if (next) {
 		/* Not raised: losing a window must not rearrange anyone's screen. */
@@ -943,6 +996,15 @@ static void cursor_dismiss_popups(struct qoo_cursor *cursor,
 	}
 }
 
+/* It is this cursor's hands that the app is in: what is pasted there by a press
+ * is what this one has copied, whoever has typed there meanwhile. */
+static void hands_on(struct qoo_cursor *cursor, struct qoo_cseat *cs) {
+	if (cs->keyboard_owner != cursor && qoo_cursor_typing_target(cursor, NULL) == cs) {
+		cursor->focus_seq = ++cursor->server->seq;
+		qoo_cseat_sync_keyboard(cs, -1);
+	}
+}
+
 /* A click on app content: make sure this cursor is the one driving the
  * app's pointer, then pass the press through. */
 static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
@@ -964,8 +1026,27 @@ static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
 		cursor->forwarded[cursor->nforwarded++] = button;
 		cs->pressed_at = qoo_now_msec();
 		qoo_cseat_acted(cs, cursor);
+		cs->guests = cursor->guest != 0;
+		hands_on(cursor, cs);
 		wlr_seat_pointer_notify_button(cs->seat, time, button,
 			WL_POINTER_BUTTON_STATE_PRESSED);
+	}
+}
+
+/* A guest's press: it is for what they point at, or for nothing at all. */
+static void cursor_guest_press(struct qoo_cursor *cursor, uint32_t time,
+		uint32_t button) {
+	struct qoo_hit hit;
+	cursor_hit_test(cursor, 0, 0, &hit);
+	struct qoo_cseat *target = hit.part == QOO_HIT_SURFACE ?
+		qoo_cseat_for_surface(cursor->server, hit.surface) : NULL;
+	cursor_dismiss_popups(cursor, target, time, button);
+	if (!target || !hit.toplevel) {
+		return;
+	}
+	qoo_cursor_set_focus_quiet(cursor, hit.toplevel);
+	if (cursor->focus == hit.toplevel) {
+		cursor_forward_press(cursor, &hit, target, time, button);
 	}
 }
 
@@ -1010,6 +1091,8 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 			struct qoo_cseat *cs = cursor->pointer_cseat;
 			if (cs && cs->pointer_owner == cursor) {
 				qoo_cseat_acted(cs, cursor);
+				cs->guests = cursor->guest != 0;
+				hands_on(cursor, cs);
 				wlr_seat_pointer_notify_button(cs->seat, time, button, state);
 			}
 			break;
@@ -1037,6 +1120,10 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 
 	if (server->locked) {
 		return; // the lock screen takes no clicks
+	}
+	if (cursor->guest) {
+		cursor_guest_press(cursor, time, button);
+		return;
 	}
 	double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
 	struct qoo_hit hit;
@@ -1167,6 +1254,23 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	cursor_forward_press(cursor, &hit, target, time, button);
 }
 
+static void cursor_scroll_app(struct qoo_cursor *cursor, uint32_t time,
+		enum wl_pointer_axis orientation, double delta, int32_t delta_discrete,
+		enum wl_pointer_axis_source source,
+		enum wl_pointer_axis_relative_direction direction) {
+	struct qoo_cseat *cs = cursor->pointer_cseat;
+	if (cs && cs->pointer_owner == cursor) {
+		struct wlr_seat_pointer_state *state = &cs->seat->pointer_state;
+		if (state->sent_axis_source && state->cached_axis_source != source) {
+			/* (Two kinds of wheel in one go. A program can say that, and
+			 * wlroots takes it for a mistake of ours, and ends qoo.) */
+			wlr_seat_pointer_notify_frame(cs->seat);
+		}
+		wlr_seat_pointer_notify_axis(cs->seat, time, orientation, delta,
+			delta_discrete, source, direction);
+	}
+}
+
 void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		enum wl_pointer_axis orientation, double delta, int32_t delta_discrete,
 		enum wl_pointer_axis_source source,
@@ -1174,6 +1278,11 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 	qoo_cursor_arrive(cursor);
 	cursor->pointer_seq = ++cursor->server->seq;
 	if (cursor->server->locked || !qoo_cursor_live(cursor)) {
+		return;
+	}
+	if (cursor->guest) {
+		cursor_scroll_app(cursor, time, orientation, delta, delta_discrete, source,
+			direction);
 		return;
 	}
 	struct qoo_cursor *owner = qoo_launcher_at(cursor->server,
@@ -1212,11 +1321,8 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 			return;
 		}
 	}
-	struct qoo_cseat *cs = cursor->pointer_cseat;
-	if (cs && cs->pointer_owner == cursor) {
-		wlr_seat_pointer_notify_axis(cs->seat, time, orientation, delta,
-			delta_discrete, source, direction);
-	}
+	cursor_scroll_app(cursor, time, orientation, delta, delta_discrete, source,
+		direction);
 }
 
 void qoo_cursor_frame(struct qoo_cursor *cursor) {
@@ -1449,6 +1555,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	cursor->focus = NULL;
 	if (focus) {
 		qoo_toplevel_refresh_focus(focus);
+		qoo_cseat_drop_keys(focus->cseat, cursor);
 		qoo_cseat_sync_keyboard(focus->cseat, -1);
 	}
 
@@ -1472,8 +1579,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 
 	/* Devices left behind: mice fall back to the first remaining cursor,
 	 * keyboards wait for their next key press. */
-	struct qoo_cursor *fallback = wl_list_empty(&server->cursors) ? NULL :
-		wl_container_of(server->cursors.next, fallback, link);
+	struct qoo_cursor *fallback = qoo_cursor_first(server);
 	struct qoo_device *device, *tmp;
 	wl_list_for_each_safe(device, tmp, &server->devices, link) {
 		if (device->cursor != cursor) {
@@ -1481,6 +1587,10 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 		}
 		if (device->synthetic) {
 			device->cursor = NULL; // freed with cursor->synth below
+			continue;
+		}
+		if (device->guest) {
+			device->cursor = NULL; // (a guest's, and nobody else's: it is dead)
 			continue;
 		}
 		if (device->kind == QOO_DEVICE_POINTER) {

@@ -46,7 +46,6 @@
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
-#include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -204,6 +203,7 @@ struct qoo_grant {
 	bool paused;
 	bool view;         // it may look, and nothing else
 	bool all_windows;  // it may use every window, not only what it opens
+	uint32_t guest;    // the audience whose guest it stands for, if it does (guest.c)
 	enum qoo_apart apart;
 	char folder[96];  // ... and where they find their files (door.c)
 	uint32_t revision; // goes up when it is paused or resumed, kept to a
@@ -392,6 +392,7 @@ struct qoo_server {
 	struct wlr_xdg_activation_v1 *activation;
 	struct wl_listener request_activate;
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
+	struct wl_listener new_inhibitor;
 
 	bool locked; // the lock screen is up: no app gets input from anyone
 	uint32_t locks; // how often it has been
@@ -428,8 +429,6 @@ struct qoo_server {
 	struct wl_list devices; // qoo_device.link
 	uint32_t next_device_id;
 	struct wl_listener new_input;
-	struct wlr_virtual_keyboard_manager_v1 *vkbd_mgr;
-	struct wl_listener new_vkbd;
 	struct wlr_virtual_pointer_manager_v1 *vptr_mgr;
 	struct wl_listener new_vptr;
 
@@ -615,6 +614,11 @@ struct qoo_cursor {
 	struct wlr_data_source *clip;
 	struct wl_listener clip_destroy;
 	struct qoo_cseat *clip_from; // the app it was copied in
+
+	/* A guest's: the audience they are, and where they point in the picture
+	 * they have. (What wlr_cursor says is for others to see.) */
+	uint32_t guest;
+	double guest_x, guest_y;
 };
 
 /* The private wl_seat of one client. */
@@ -635,6 +639,7 @@ struct qoo_cseat {
 	uint32_t pressed_at; // when a button was last pressed in it
 	/* The cursor that last did something there that can open a window. */
 	uint32_t acted_by, acted_at;
+	bool guests; // the last to do anything at all there was a guest
 	struct wlr_data_source *offered_clip; // real source behind the current selection proxy
 
 	struct wl_listener client_destroy;
@@ -766,6 +771,7 @@ enum qoo_device_kind {
 	QOO_DEVICE_KEYBOARD,
 };
 
+#define QOO_GUEST_HEARS 5 // the events of a guest's pointer
 struct qoo_device {
 	struct wl_list link;
 	struct qoo_server *server;
@@ -777,6 +783,8 @@ struct qoo_device {
 	void *group;
 	bool virtual_device;
 	bool synthetic;
+	uint32_t guest; // it came in by this audience's door, and moves no other cursor
+	struct wl_listener guest_on[QOO_GUEST_HEARS], guest_going;
 	struct wlr_output *output; // a remote viewer's pointer stays on its screen
 	struct qoo_cursor *cursor; // NULL: a keyboard waiting for its first key press
 	struct wl_listener destroy;
@@ -786,6 +794,8 @@ struct qoo_device {
 	struct wl_listener modifiers;
 	uint32_t swallowed[QOO_MAX_SWALLOWED_KEYS];
 	int nswallowed;
+	uint32_t held[WLR_KEYBOARD_KEYS_CAP]; // on a guest's: the keys that are down
+	int nheld;
 
 	/* An unassigned pointer listens for its first event ("waking"). */
 	bool waking;
@@ -1156,12 +1166,44 @@ struct qoo_shot_job *qoo_audience_shot(struct qoo_audience *audience,
 	const char *path, int *width, int *height, qoo_shot_done done, void *data);
 void qoo_audience_write_all(struct qoo_server *server, FILE *out);
 const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *out);
+uint32_t qoo_audience_let_act(struct qoo_server *server, struct wl_client *client);
+void qoo_audience_set_paused(struct qoo_server *server, uint32_t id, bool paused);
+bool qoo_audience_paused(struct qoo_server *server, uint32_t id);
+const char *qoo_audience_name(struct qoo_server *server, uint32_t id);
+void qoo_audience_size(struct qoo_server *server, uint32_t id, int *width, int *height);
+bool qoo_audience_place(struct qoo_server *server, uint32_t id,
+	struct qoo_output **output, int *desktop);
+void qoo_audience_spot(struct qoo_server *server, uint32_t id, double px, double py,
+	double *x, double *y);
+void qoo_audience_among(struct qoo_server *server, uint32_t id,
+	struct qoo_toplevel *toplevel, double px, double py, double *x, double *y);
+void qoo_audience_at(struct qoo_server *server, uint32_t id, double px, double py,
+	struct qoo_hit *hit);
+bool qoo_audience_uses(struct qoo_server *server, uint32_t id,
+	struct qoo_toplevel *toplevel);
+void qoo_audience_pointer(struct qoo_cursor *cursor);
+void qoo_audience_pointer_gone(struct qoo_server *server, uint32_t id);
+
+/* guest.c: somebody who looks from elsewhere, and may use some of it */
+void qoo_guest_take(struct qoo_device *device, uint32_t audience,
+	struct wl_resource *resource);
+void qoo_guest_left(struct qoo_device *device);
+struct qoo_grant *qoo_guest_grant(struct qoo_server *server, uint32_t audience);
+bool qoo_guest_heard(struct qoo_cursor *cursor);
+void qoo_guest_let_go(struct qoo_cursor *cursor);
+void qoo_guest_look(struct qoo_server *server, uint32_t audience);
+void qoo_guest_place(struct qoo_cursor *cursor);
+void qoo_guest_hit(struct qoo_cursor *cursor, struct qoo_hit *hit);
+void qoo_guest_on(struct qoo_cursor *cursor, struct wlr_surface *surface,
+	struct wlr_scene_node *node, double *sx, double *sy);
 
 /* view.c: desktops that carry on while they are not on their screen */
 void qoo_view_init(struct qoo_server *server);
 struct wlr_output *qoo_view_output(struct qoo_server *server, int width, int height);
 void qoo_views_sync(struct qoo_server *server);
 void qoo_views_renumber(struct qoo_output *output, int index, int by);
+void qoo_audiences_lost(struct qoo_server *server);
+void qoo_audience_closed(struct qoo_toplevel *toplevel);
 void qoo_views_repaint(struct qoo_server *server);
 void qoo_views_covered(struct qoo_server *server);
 struct qoo_shadow *qoo_view_of(struct qoo_output *output, int desktop);
@@ -1186,6 +1228,7 @@ bool qoo_toplevel_showing(struct qoo_toplevel *toplevel);
 void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch);
 struct qoo_launch *qoo_launch_by_number(struct qoo_server *server, uint32_t number);
 void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor);
+void qoo_cseat_drop_keys(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 struct qoo_cursor *qoo_cseat_actor(struct qoo_cseat *cs);
 bool qoo_app_has_window(struct qoo_server *server, const char *id, const char *wm_class);
 void qoo_cursor_put(struct qoo_cursor *cursor, struct qoo_output *output,
@@ -1208,6 +1251,7 @@ void qoo_scene_set_buffer(struct wlr_scene_buffer *node,
 
 /* cseat.c */
 void qoo_cseat_init(struct qoo_server *server);
+void qoo_cseat_handle(struct qoo_server *server, struct wl_client *client);
 struct qoo_cseat *qoo_cseat_for_client(struct qoo_server *server,
 	struct wl_client *client);
 struct qoo_cseat *qoo_cseat_for_surface(struct qoo_server *server,
@@ -1240,6 +1284,11 @@ struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
 struct qoo_cursor *qoo_cursor_most_recent(struct qoo_server *server);
 bool qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly);
 bool qoo_cursor_unheard(struct qoo_cursor *cursor);
+int qoo_cursor_count(struct qoo_server *server);
+struct qoo_cursor *qoo_cursor_first(struct qoo_server *server);
+void qoo_vkbd_init(struct qoo_server *server);
+void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
+	struct wlr_seat *seat, struct wl_resource *resource);
 void qoo_cursor_drop_buttons(struct qoo_cursor *cursor);
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time);
 void qoo_cursor_leave_cseat(struct qoo_cursor *cursor);

@@ -251,7 +251,8 @@ static bool arg_agent(struct qoo_server *server, char **rest, struct qoo_grant *
 	*grant = strcmp(who, "all") ? qoo_grant_for_cursor(server, (uint32_t)atoi(who)) : NULL;
 	*on = !strcmp(how, "on");
 	const char *wrong = !*on && strcmp(how, "off") ? "say who (all, or a cursor), and "
-		"on or off" : strcmp(who, "all") && (!*grant || !(*grant)->own_cursor) ?
+		"on or off" : strcmp(who, "all") && (!*grant || !(*grant)->own_cursor ||
+			(*grant)->guest) ?
 		"that cursor is not lent to an agent" : NULL;
 	if (wrong) {
 		reply_error(out, wrong);
@@ -625,7 +626,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	} else if (!strcmp(cmd, "cursor-remove")) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
-		if (wl_list_length(&server->cursors) <= 1) {
+		if (!cursor->guest && qoo_cursor_count(server) <= 1) {
 			reply_error(out, "cannot remove the last cursor");
 			return;
 		}
@@ -823,7 +824,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	} else if (!strcmp(cmd, "attach")) {
 		struct qoo_device *device =
 			qoo_device_by_id(server, (uint32_t)atoi(qoo_next_word(&rest)));
-		if (!device || device->synthetic) {
+		if (!device || device->synthetic || device->guest) {
 			reply_error(out, "no such device");
 			return;
 		}

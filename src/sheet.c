@@ -213,7 +213,7 @@ static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 static bool qooer_removable(struct qoo_server *server, struct qoo_cursor *by,
 		struct qoo_cursor *about) {
 	return about != by && about->id != 1 && !qoo_cursor_has_devices(about) &&
-		!is_lent(server, about) && wl_list_length(&server->cursors) > 1;
+		!is_lent(server, about) && qoo_cursor_count(server) > 1;
 }
 
 static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
@@ -225,7 +225,7 @@ static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 	row->a = grant->cursor;
 	row->check = grant->paused;
 	row->stay = true;
-	if (grant->own_cursor && lent) {
+	if (grant->own_cursor && lent && !grant->guest) {
 		snprintf(id, sizeof(id), "screen-%u", grant->cursor);
 		row = add_item(sheet, id, "Kept to", ACT_Q_SCREEN);
 		row->a = grant->cursor;
@@ -233,7 +233,7 @@ static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		snprintf(row->value, sizeof(row->value), "%s",
 			lent->fence ? lent->fence->wlr_output->name : "Any screen");
 	}
-	if (grant->own_cursor && !grant->view) {
+	if (grant->own_cursor && !grant->view && !grant->guest) {
 		snprintf(id, sizeof(id), "windows-%u", grant->cursor);
 		row = add_item(sheet, id, "Use every window", ACT_Q_WINDOWS);
 		row->a = grant->cursor;
@@ -243,7 +243,7 @@ static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 			"only what it opens");
 	}
 	snprintf(id, sizeof(id), "end-%u", grant->cursor);
-	row = add_item(sheet, id, "End the loan", ACT_Q_END);
+	row = add_item(sheet, id, grant->guest ? "Show them out" : "End the loan", ACT_Q_END);
 	row->a = grant->cursor;
 	row->danger = true;
 }
@@ -261,7 +261,7 @@ static void add_let_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 	struct qoo_grant *grant;
 	wl_list_for_each(grant, &server->grants, link) {
 		struct qoo_cursor *cursor = qoo_cursor_by_id(server, grant->cursor);
-		if (!cursor || !grant->own_cursor || grant->view) {
+		if (!cursor || !grant->own_cursor || grant->view || grant->guest) {
 			continue;
 		}
 		char id[48];
@@ -332,7 +332,8 @@ static void say_seen(struct sheet_row *row, struct qoo_server *server,
 	const char *sight = qoo_audience_sight(server, audience, window);
 	snprintf(row->value, sizeof(row->value), "%s",
 		!strcmp(sight, "hidden") ? "Nothing" :
-		!strcmp(sight, "box") ? "A grey box" : "All of it");
+		!strcmp(sight, "box") ? "A grey box" :
+		!strcmp(sight, "use") ? "Can use it" : "All of it");
 	row->stay = true;
 }
 
@@ -409,10 +410,13 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	}
 	/* Who may use it: tick and untick. (Not yourself off the one you are
 	 * looking at, and nobody off their last.) */
-	if (wl_list_length(&server->cursors) > 1) {
+	if (qoo_cursor_count(server) > 1) {
 		add_header(sheet, "Who can be on it");
 		struct qoo_cursor *about, *by = sheet->launcher->cursor;
 		wl_list_for_each(about, &server->cursors, link) {
+			if (about->guest) {
+				continue; // (see below, with the others who look at it)
+			}
 			char id[48], label[96];
 			snprintf(id, sizeof(id), "open-%u", about->id);
 			snprintf(label, sizeof(label), "%s%s", about->name,
@@ -574,8 +578,9 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	}
 	struct qoo_grant *grant = qoo_grant_for_cursor(server, about->id);
 	if (grant) {
-		snprintf(sheet->title, sizeof(sheet->title), "Qooer %s  ·  lent to %s",
-			about->name, grant->label);
+		snprintf(sheet->title, sizeof(sheet->title), grant->guest ?
+			"Qooer %s  ·  a guest" : "Qooer %s  ·  lent to %s", about->name,
+			grant->label);
 	} else {
 		snprintf(sheet->title, sizeof(sheet->title), "Qooer %s%s", about->name,
 			about == by ? "  ·  you" : "");
@@ -590,7 +595,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	/* Where it is, and where it may go. */
 	struct qoo_output *at = NULL;
 	int on = qoo_cursor_desktop(about, &at);
-	if (at) {
+	if (at && !about->guest) { // (a guest is where they look)
 		char name[48], line[160], id[48];
 		desktop_called(at, on, name, sizeof(name), false);
 		snprintf(line, sizeof(line), "Desktops it can use  \xc2\xb7  it is on %s", name);
@@ -1003,7 +1008,7 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 		memcpy(row->color, about->color, sizeof(row->color));
 		struct qoo_output *at = NULL;
 		int on = qoo_cursor_desktop(about, &at);
-		if (at) {
+		if (at && !about->guest) {
 			char where[48];
 			desktop_called(at, on, where, sizeof(where), false);
 			snprintf(id, sizeof(id), "desktops-%u", about->id);
@@ -1015,8 +1020,9 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 			kept_to(about, at, keep->value, sizeof(keep->value));
 		}
 		if (grant) {
-			snprintf(row->value, sizeof(row->value), "lent to %.180s (%s)",
-				grant->label, grant->view ? "may look" : "may act");
+			snprintf(row->value, sizeof(row->value), grant->guest ? "a guest" :
+				"lent to %.180s (%s)", grant->label, grant->view ? "may look" :
+				"may act");
 			add_grant_rows(sheet, server, grant);
 		} else {
 			snprintf(row->value, sizeof(row->value), "%s",
