@@ -48,19 +48,19 @@ final class WindowPixels {
     }
 
     // A circular corner reaches the diagonal at r * (1 - 1/sqrt(2)).
-    // Only accept four similar crossings. Square, opaque or ambiguous
-    // corners are left alone. No colour values enter the estimate.
-    static func corner(_ frame: CVPixelBuffer, points: CGSize) -> Float {
+    // Four opaque corners are square. Insufficient or conflicting evidence
+    // leaves the last estimate in force. Only alpha enters the estimate.
+    static func corner(_ frame: CVPixelBuffer, points: CGSize) -> Float? {
         guard CVPixelBufferGetPixelFormatType(frame) == kCVPixelFormatType_32BGRA,
-              CVPixelBufferLockBaseAddress(frame, .readOnly) == kCVReturnSuccess else { return 0 }
+              CVPixelBufferLockBaseAddress(frame, .readOnly) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(frame) else { return 0 }
+        guard let base = CVPixelBufferGetBaseAddress(frame) else { return nil }
         let w = CVPixelBufferGetWidth(frame), h = CVPixelBufferGetHeight(frame)
         let stride = CVPixelBufferGetBytesPerRow(frame)
         let scale = min(CGFloat(w) / points.width, CGFloat(h) / points.height)
         let diagonal = (1 - sqrt(0.5)) * scale
         let limit = min(min(w, h) / 2, Int(ceil(64 * diagonal)) + 1)
-        guard limit > 1 else { return 0 }
+        guard limit > 1 else { return nil }
         var radii = [CGFloat]()
         for side in 0..<4 {
             var previous: CGFloat = 0
@@ -69,7 +69,7 @@ final class WindowPixels {
                 let y = side & 2 == 0 ? i : h - 1 - i
                 let a = CGFloat(base.load(fromByteOffset: y * stride + x * 4 + 3, as: UInt8.self))
                 if a >= 128 {
-                    guard i > 0 else { return 0 }
+                    if i == 0 { radii.append(0); break }
                     let at = CGFloat(i) - 0.5 + (127.5 - previous) / (a - previous)
                     radii.append(at / diagonal)
                     break
@@ -77,9 +77,10 @@ final class WindowPixels {
                 previous = a
             }
         }
-        guard radii.count == 4, let low = radii.min(), let high = radii.max(),
-              high - low <= max(2, 2 / scale), high <= min(64, min(points.width, points.height) / 2)
-        else { return 0 }
-        return Float((radii.reduce(0, +) / 4).rounded())
+        guard radii.count == 4, let low = radii.min(), let high = radii.max() else { return nil }
+        if high == 0 { return 0 }
+        guard low > 0, high - low <= max(2, 2 / scale), high <= min(64, min(points.width, points.height) / 2)
+        else { return nil }
+        return Float(ceil(radii.reduce(0, +) / 4))
     }
 }

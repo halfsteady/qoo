@@ -33,7 +33,10 @@ struct PictureLayout: Equatable {
     let points: CGSize
 
     init(_ window: CGSize, scale: CGFloat, ceiling: Int, pad: Bool = true) {
-        let w = Int(ceil(window.width * scale)), h = Int(ceil(window.height * scale))
+        // A wire Float such as 1.1 can put an integral edge a fraction
+        // of a thousandth of a pixel above the intended integer.
+        func side(_ value: CGFloat) -> Int { Int(ceil(value * scale - 0.001)) }
+        let w = side(window.width), h = side(window.height)
         let even = Pixels(width: w + w % 2, height: h + h % 2)
         let covered = CGSize(width: CGFloat(even.width) / scale, height: CGFloat(even.height) / scale)
         if pad, min(w, h) >= 16, max(even.width, even.height) <= ceiling,
@@ -47,12 +50,6 @@ struct PictureLayout: Equatable {
             source = coded
             points = window
         }
-    }
-
-    // During a drag the old stream still has its original spare edges.
-    func stretched(to window: CGSize) -> CGSize {
-        CGSize(width: min(32768, window.width * CGFloat(coded.width) / CGFloat(source.width)),
-               height: min(32768, window.height * CGFloat(coded.height) / CGFloat(source.height)))
     }
 }
 

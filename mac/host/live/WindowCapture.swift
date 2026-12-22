@@ -20,7 +20,7 @@ import AppKit
 
     init(_ session: WindowSession,
          makeEncoder: @escaping (Pixels) throws -> PictureEncoder = {
-             try Encoder(width: $0.width, height: $0.height)
+             try Encoder(width: $0.width, height: $0.height, sRGB: true)
          }, failed: @escaping (Error) -> Void) {
         self.session = session
         self.makeEncoder = makeEncoder
@@ -38,12 +38,6 @@ import AppKit
         first = true
         latest = nil
         pending = false
-    }
-
-    func invalidateFrame() {
-        latest = nil
-        pending = false
-        first = true
     }
 
     func accept(_ buffer: CVPixelBuffer) {
@@ -143,6 +137,7 @@ import AppKit
     private var revision = 0
     private var configured = -1
     private var awaitingFrame = false
+    private var freshRevision: Int?
     private var measureCorner = false
     private var lastContentSize: CGSize?
     private let failed: (Error) -> Void
@@ -155,7 +150,6 @@ import AppKit
         self.failed = failed
         pump = FramePump(session, failed: failed)
         super.init()
-        session.invalidateFrame = { [weak self] in self?.pump.invalidateFrame() }
         session.configure = { [weak self] _ in self?.reconfigure() }
         session.pictureDue = { [weak self] resend in
             if resend { self?.pump.resend() }
@@ -184,7 +178,6 @@ import AppKit
         }
         let title = row[kCGWindowName as String] as? String ?? selected.title ?? app.applicationName
         try session.update(WindowInfo(points: rect.size, title: title))
-        session.settleResize(now: ProcessInfo.processInfo.systemUptime)
     }
 
     func stop() {
@@ -222,11 +215,14 @@ import AppKit
                         config.width = pixels.width
                         config.height = pixels.height
                         config.shouldBeOpaque = false
+                        config.colorSpaceName = CGColorSpace.sRGB
+                        if !session.useBGRA { config.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2 }
                         config.pixelFormat = session.useBGRA ? kCVPixelFormatType_32BGRA
                             : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
                         awaitingFrame = true
                         measureCorner = session.useBGRA
                         let updating = stream != nil
+                        freshRevision = updating ? nil : next
                         if let stream {
                             try await stream.updateConfiguration(config)
                         } else {
@@ -235,18 +231,13 @@ import AppKit
                             try capture.addStreamOutput(self, type: .screen, sampleHandlerQueue: .main)
                             try await capture.startCapture()
                         }
-                        // A still window may need a restart after an update.
-                        // If even a fresh stream cannot deliver an exact BGRA
-                        // frame, retain the original NV12 path for this session.
-                        if updating || session.useBGRA {
+                        // An update of a still window may need one restart.
+                        // Silence on a new stream is normal while minimized.
+                        if updating {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                                 guard let self, next == self.revision, self.awaitingFrame,
                                       !self.session.peer.ended, self.session.pixels != nil else { return }
-                                if updating { self.reconfigure(restart: true) }
-                                else {
-                                    do { try self.session.useVideoRange() }
-                                    catch { self.failed(error) }
-                                }
+                                self.reconfigure(restart: true)
                             }
                         }
                     } else if let old = stream {
@@ -293,12 +284,19 @@ import AppKit
             lastContentSize = rect.size
             do { try refresh() } catch { failed(error); return }
         }
-        guard let expected = session.layout?.source, CVPixelBufferGetWidth(frame) == expected.width,
-              CVPixelBufferGetHeight(frame) == expected.height,
+        guard let expected = session.layout?.source else { return }
+        guard CVPixelBufferGetWidth(frame) == expected.width, CVPixelBufferGetHeight(frame) == expected.height,
               CVPixelBufferGetPixelFormatType(frame) == (session.useBGRA ? kCVPixelFormatType_32BGRA
-                  : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) else { return }
+                  : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) else {
+            // A complete mismatched frame on a fresh stream is evidence
+            // of an unsupported format. Updates can have old frames in flight.
+            if session.useBGRA, awaitingFrame, freshRevision == revision {
+                do { try session.useVideoRange() } catch { failed(error) }
+            }
+            return
+        }
         awaitingFrame = false
-        if measureCorner, session.resizeDeadline == nil, let points = session.points {
+        if measureCorner, let points = session.points {
             measureCorner = false
             do { try session.measuredCorner(WindowPixels.corner(frame, points: points)) }
             catch { failed(error); return }
