@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <sys/types.h>
+#include <time.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
 #include <wlr/render/allocator.h>
@@ -78,6 +79,20 @@ struct qoo_layer;
 struct qoo_lock;
 struct qoo_notify;
 struct qoo_output;
+struct qoo_plane;
+
+/* How a desktop is seen on its screen: a point p of it is at x + p * zoom. */
+struct qoo_map {
+	double x, y, zoom;
+};
+
+/* A desktop without edges: how far the middle of the view has come from
+ * where it began (whole points, and what is left over), and how big things
+ * are in it (plane.c). */
+struct qoo_plane_state {
+	bool on;
+	double x, y, rest_x, rest_y, zoom;
+};
 
 /* From the config file: settings for a screen, by name ("*" = every one). */
 struct qoo_output_rule {
@@ -117,6 +132,7 @@ enum qoo_cursor_mode {
 	QOO_MODE_PASSTHROUGH,
 	QOO_MODE_MOVE,
 	QOO_MODE_RESIZE,
+	QOO_MODE_PAN, // an infinite desktop, or a place on its map, is in its hand
 };
 
 enum qoo_hit_part {
@@ -128,6 +144,7 @@ enum qoo_hit_part {
 	QOO_HIT_PANEL,
 	QOO_HIT_TOAST,    // a notification (hit.toast_id)
 	QOO_HIT_OVERVIEW, // the view of all desktops
+	QOO_HIT_MAP,      // the map of an infinite desktop
 };
 
 /* The buttons at the right of a title bar. */
@@ -250,6 +267,8 @@ struct qoo_server {
 	struct wl_event_source *anim_timer;
 	uint32_t anim_round;
 	int keep_still; // while above 0, a screen that turns is not seen to
+	struct wl_listener new_surface;     // (plane.c)
+	struct wl_event_source *edge_timer; // a window held against an edge
 
 	/* Screens that have gone, and which desktop each was showing. */
 	struct {
@@ -300,12 +319,15 @@ struct qoo_server {
 
 	struct wlr_scene *scene;
 	struct wlr_scene_output_layout *scene_layout;
-	/* Bottom to top: wallpaper, [shell background, bottom], windows,
-	 * [shell top], panel, launchers, notifications, [shell overlay], lock
-	 * screen, cursor tags. The bracketed ones hold layer-shell clients. */
+	/* Bottom to top: wallpaper, [shell background, bottom], what is drawn of
+	 * infinite desktops, windows, their maps, copies on the move, [shell
+	 * top], panel, launchers, notifications, [shell overlay], lock screen,
+	 * cursor tags. The bracketed ones hold layer-shell clients. */
 	struct wlr_scene_tree *layer_bg;
 	struct wlr_scene_tree *layer_shell_tree[4]; // by zwlr_layer_shell_v1_layer
+	struct wlr_scene_tree *layer_plane; // the grid, and copies at another size
 	struct wlr_scene_tree *layer_windows;
+	struct wlr_scene_tree *layer_map;
 	struct wlr_scene_tree *layer_panel;
 	struct wlr_scene_tree *layer_stage; // copies on the move, and the overview
 	struct wlr_scene_tree *layer_popups;
@@ -413,6 +435,8 @@ struct qoo_output {
 	 * leaves full screen: the window's id, else 0. */
 	uint32_t desktop_owner[QOO_MAX_DESKTOPS];
 	uint32_t desktop_color[QOO_MAX_DESKTOPS]; // 0: none; else 0xff000000 | rgb
+	struct qoo_plane_state planes[QOO_MAX_DESKTOPS]; // the infinite ones
+	struct qoo_plane *plane; // what is drawn of the one showing
 	/* The cursors kept off each desktop, by id (0: nobody in that place). */
 	uint32_t desktop_barred[QOO_MAX_DESKTOPS][QOO_MAX_BARRED];
 	bool covered;          // a full-screen window is on top: no panel, no bars
@@ -449,6 +473,9 @@ struct qoo_cursor {
 	struct wl_listener swipe_begin;
 	struct wl_listener swipe_update;
 	struct wl_listener swipe_end;
+	struct wl_listener pinch_begin;
+	struct wl_listener pinch_update;
+	struct wl_listener pinch_end;
 	struct {
 		bool on;
 		char way, was; // 'x' or 'y'; overview 'o'pen or 'c'losed to begin with
@@ -508,6 +535,16 @@ struct qoo_cursor {
 
 	/* This cursor's app launcher, while open. It takes this cursor's keys. */
 	struct qoo_launcher *launcher;
+
+	/* The infinite desktop it is moving about (QOO_MODE_PAN). */
+	struct qoo_output *pan_output;
+	int pan_desktop;
+	bool pan_map, pan_moved; // by its map; it has been moved
+	double pan_x, pan_y;     // where the pointer was
+	uint32_t pan_scrolled;   // when it last moved one with the wheel
+	double pinch_from;       // how big things were when two fingers went down
+	bool edging;             // it holds a window against the edge of one
+	bool grab_plane;         // what it pressed (grab_surface) is on one
 
 	enum qoo_cursor_mode mode;
 	struct qoo_toplevel *grabbed;
@@ -588,6 +625,8 @@ struct qoo_toplevel {
 	float frame_color[4];
 	float (*chip_colors)[4]; // one for each of the chips
 	bool hidden; // not drawn: a copy of it is, on its way here
+	bool planar; // it lies on an infinite desktop, perhaps far off the screen
+	int tile_x, tile_y; // tiled there: where the screenful is that it is part of
 
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
 	struct wl_listener decoration_destroy;
@@ -614,6 +653,7 @@ struct qoo_toplevel {
 		int desktop;
 		int x, y;
 		struct wlr_box saved, unfull;
+		int tile_x, tile_y;
 		enum qoo_tile tile;
 		bool fullscreen;
 	} home;
@@ -774,6 +814,7 @@ void qoo_toplevel_follow(struct qoo_toplevel *toplevel, double lx, double ly);
 void qoo_desktop_layout_changed(struct qoo_server *server);
 void qoo_desktop_output_gone(struct qoo_output *output);
 void qoo_desktop_describe(struct qoo_server *server, FILE *out);
+void qoo_desktops_save(struct qoo_output *output);
 
 /* layer.c: surfaces from layer-shell clients */
 void qoo_layer_init(struct qoo_server *server);
@@ -801,17 +842,64 @@ void qoo_anim_tick(struct qoo_server *server);
 bool qoo_anim_busy(struct qoo_output *output);
 void qoo_anim_settle(struct qoo_server *server, struct qoo_output *output);
 void qoo_anim_output_gone(struct qoo_output *output);
+void qoo_effects_drop_on(struct qoo_output *output);
 void qoo_effect_open(struct qoo_toplevel *toplevel);
 void qoo_effect_close(struct qoo_toplevel *toplevel);
 void qoo_effect_tuck(struct qoo_toplevel *toplevel, bool away);
-struct qoo_effect *qoo_effect_reshape(struct qoo_toplevel *toplevel);
-void qoo_effect_reshape_to(struct qoo_effect *effect, const struct wlr_box *box);
+void qoo_effect_reshape(struct qoo_toplevel *toplevel);
+void qoo_effect_reshape_to(struct qoo_toplevel *toplevel, const struct wlr_box *box);
 void qoo_effect_drop(struct qoo_toplevel *toplevel);
 void qoo_fade_in(struct qoo_output *output, struct wlr_scene_buffer *node);
 void qoo_slide(struct qoo_output *output, int from, int to);
 void qoo_slide_hold(struct qoo_output *output, double pos);
 void qoo_slide_return(struct qoo_output *output);
 void qoo_slide_drop(struct qoo_output *output);
+
+/* plane.c: infinite desktops */
+void qoo_plane_init(struct qoo_server *server, struct wlr_compositor *compositor);
+bool qoo_plane_on(struct qoo_output *output, int desktop);
+bool qoo_plane_set(struct qoo_output *output, int desktop, bool on);
+void qoo_plane_set_all(struct qoo_server *server, bool on);
+bool qoo_plane_usual(void);
+bool qoo_plane_everywhere(struct qoo_server *server);
+bool qoo_toplevel_on_plane(struct qoo_toplevel *toplevel);
+void qoo_plane_map(struct qoo_output *output, int desktop, struct qoo_map *map);
+void qoo_toplevel_map(struct qoo_toplevel *toplevel, struct qoo_map *map);
+void qoo_map_box(const struct qoo_map *map, struct wlr_box *box);
+void qoo_map_back(const struct qoo_map *map, struct wlr_box *box);
+void qoo_plane_point(struct qoo_cursor *cursor, double lx, double ly, double *x,
+	double *y);
+void qoo_plane_area(struct qoo_cursor *cursor, struct wlr_box *area);
+struct wlr_scene_tree *qoo_plane_tree(struct qoo_output *output);
+bool qoo_plane_copying(struct qoo_output *output);
+bool qoo_plane_near(struct qoo_toplevel *toplevel);
+void qoo_plane_touch(struct qoo_output *output);
+void qoo_plane_sync(struct qoo_output *output);
+void qoo_plane_touch_all(struct qoo_server *server);
+void qoo_plane_tick(struct qoo_output *output);
+void qoo_plane_flush(struct qoo_server *server);
+void qoo_plane_frame_done(struct qoo_output *output, struct timespec *now);
+void qoo_plane_settle(struct qoo_output *output);
+void qoo_plane_output_gone(struct qoo_output *output);
+bool qoo_plane_movable(struct qoo_cursor *cursor);
+void qoo_plane_step(struct qoo_cursor *cursor, int by, bool here);
+void qoo_plane_toggle(struct qoo_cursor *cursor, bool here);
+bool qoo_plane_nudge(struct qoo_cursor *cursor, int dx, int dy);
+void qoo_plane_reveal(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+void qoo_plane_grab(struct qoo_cursor *cursor);
+void qoo_plane_drag(struct qoo_cursor *cursor);
+void qoo_plane_let_go(struct qoo_cursor *cursor);
+void qoo_plane_edge(struct qoo_cursor *cursor);
+bool qoo_plane_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientation,
+	double delta, bool wheel, uint32_t mods, bool empty);
+void qoo_plane_pinch(struct qoo_cursor *cursor, char what, double scale, double dx,
+	double dy);
+bool qoo_plane_map_at(struct qoo_server *server, double lx, double ly);
+void qoo_plane_map_motion(struct qoo_cursor *cursor);
+void qoo_plane_map_press(struct qoo_cursor *cursor, uint32_t button);
+void qoo_plane_write(struct qoo_output *output, int desktop, FILE *out);
+void qoo_plane_describe(struct qoo_cursor *cursor, FILE *out);
+const char *qoo_plane_command(struct qoo_cursor *cursor, char *rest);
 
 /* overview.c */
 void qoo_overview_open(struct qoo_cursor *cursor);

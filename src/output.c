@@ -22,11 +22,13 @@ static void output_frame(struct wl_listener *listener, void *data) {
 		return; // switched off
 	}
 	qoo_anim_tick(output->server);
+	qoo_plane_tick(output);
 	wlr_scene_output_commit(scene_output, NULL);
 
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(scene_output, &now);
+	qoo_plane_frame_done(output, &now);
 }
 
 /* Keep hold of the picture each screen is showing. */
@@ -634,6 +636,7 @@ static void server_layout_change(struct wl_listener *listener, void *data) {
 			output->usable.height -= server->panel_height;
 		}
 		qoo_layer_arrange(output); // narrows it further if bars reserve space
+		qoo_plane_touch(output);
 	}
 	qoo_toplevel_reflow(server);
 	qoo_notify_relayout(server, false);
@@ -689,7 +692,9 @@ void qoo_output_init(struct qoo_server *server) {
 		wlr_scene_tree_create(root);
 	server->layer_shell_tree[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM] =
 		wlr_scene_tree_create(root);
+	server->layer_plane = wlr_scene_tree_create(root);
 	server->layer_windows = wlr_scene_tree_create(root);
+	server->layer_map = wlr_scene_tree_create(root);
 	server->layer_stage = wlr_scene_tree_create(root);
 	server->layer_shell_tree[ZWLR_LAYER_SHELL_V1_LAYER_TOP] =
 		wlr_scene_tree_create(root);

@@ -285,11 +285,10 @@ uint32_t qoo_epoch(struct qoo_server *server) {
 void qoo_arrange_changed(struct qoo_server *server, struct qoo_output *output) {
 	if (output) {
 		output->arrange++;
+		qoo_plane_touch(output);
 		return;
 	}
-	wl_list_for_each(output, &server->outputs, link) {
-		output->arrange++;
-	}
+	qoo_arrange_changed_screens(server);
 	server->view_arrange++; // (and on the desktops out of sight)
 }
 
@@ -299,6 +298,7 @@ void qoo_arrange_changed_screens(struct qoo_server *server) {
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		output->arrange++;
+		qoo_plane_touch(output);
 	}
 }
 
@@ -316,7 +316,7 @@ void qoo_arrange_changed_of(struct qoo_toplevel *toplevel) {
 	if (qoo_toplevel_view(toplevel)) {
 		toplevel->server->view_arrange++;
 	} else if (toplevel->output) {
-		toplevel->output->arrange++;
+		qoo_arrange_changed(toplevel->server, toplevel->output);
 	} else {
 		qoo_arrange_changed_screens(toplevel->server);
 	}
@@ -630,7 +630,7 @@ static const char *check_words(struct qoo_server *server,
 	/* Things it does as its own cursor: the first word names the cursor. */
 	static const char *const as_cursor[] = {"move", "move-rel", "button",
 		"scroll", "key", "type", "focus", "spawn", "desktop", "launcher",
-		"click", "drag", "scroll-at", NULL};
+		"click", "drag", "scroll-at", "view", "pinch", NULL};
 	if (one_of(word[0], as_cursor)) {
 		return (uint32_t)atoi(word[1]) == grant->cursor ? NULL :
 			"a shared cursor can only act as itself";

@@ -184,6 +184,9 @@ struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view
 	struct wlr_scene_output *scene_output = view ? view->scene_output :
 		wlr_scene_get_scene_output(server->scene, output->wlr_output);
 	if (scene_output) {
+		if (!view) {
+			qoo_plane_tick(output);
+		}
 		wlr_scene_output_commit(scene_output, NULL);
 	}
 	struct wlr_buffer *shown = view ? view->shown : output->shown;

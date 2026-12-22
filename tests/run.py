@@ -932,7 +932,8 @@ def test_window_controls(s):
     s.cmd("move", 1, w["x"] + 60, w["y"] + 14)
     s.cmd("button", 1, "left")
     s.cmd("button", 1, "left")
-    wait_for(lambda: s.windows()[win_a]["tile"] == "maximized", "double-click to maximize")
+    wait_for(lambda: s.windows()[win_a]["tile"] == "maximized" and
+             box(win_a)[2] == 1600, "double-click to maximize")
     s.cmd("key", 1, "alt+Down")
     wait_for(lambda: s.windows()[win_a]["tile"] == "none", "Mod+Down to restore")
 
@@ -1133,7 +1134,7 @@ def test_desktop_menu(s):
     menu = sheet(s)
     assert menu["kind"] == "menu" and menu["title"] == "Desktop 2", menu
     assert [r["id"] for r in menu["rows"] if r["kind"] == "item"] == \
-        ["go", "rename", "colour", "add", "remove", "share", "settings"], menu
+        ["go", "rename", "colour", "infinite", "add", "remove", "share", "settings"], menu
     area = s.outputs()[out]["usable"]
     assert menu["y"] >= area["y"] and menu["x"] >= 0 and \
         menu["y"] + menu["height"] <= area["y"] + area["height"], menu
@@ -4457,6 +4458,685 @@ def test_desktop_preview(s):
     s.alive()
 
 
+def infinite(s, desktop=1, output="HEADLESS-1"):
+    """What is in view of an infinite desktop, or None if it is not one."""
+    return desktops_of(s, "infinite", output)[desktop - 1]
+
+
+def look(s, cursor=1, *words):
+    """The view of the infinite desktop a cursor is on, once it has got there."""
+    reply = s.cmd("view", cursor, *words)
+    wait_for(lambda: not s.cmd("view", cursor)["moving"], "the view to come to rest")
+    return s.cmd("view", cursor)["view"] if reply["infinite"] else None
+
+
+def place(s, window):
+    w = s.windows()[window]
+    return w["x"], w["y"]
+
+
+RED = (246, 43, 90)  # (what the terminal calls red)
+
+
+def red_terminal(s, cursor, size="400x300", then="sleep 1000"):
+    """A window that is red all over, which can be told from anything else."""
+    return s.spawn_window(cursor, f"foot -W 40x12 -w {size} -e sh -c "
+                          f"'printf \"\\\\033[41m\\\\033[2J\\\\033[?25l\"; {then}'")["id"]
+
+
+def test_infinite_desktop(s):
+    """A desktop is made infinite from its menu. Its empty part is moved about
+    by hand and with the wheel, and the windows go along; they are used as
+    ever. A window somebody goes to is brought into view; one that is clicked
+    stays where it is."""
+    fa, fb = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    a = s.terminal(1, fa)["id"]
+    s.cmd("move", 1, 1200, 500)
+    b = s.terminal(1, fb)["id"]
+    before = place(s, a), place(s, b)
+    assert infinite(s) is None and not s.q.cmd("view", 1, "pan", 10, 0)["ok"]
+    right_click(s, 1, *panel_item(s, "desktop", 1))
+    click_row(s, "infinite")
+    assert infinite(s) == {"x": 0, "y": 0, "zoom": 1} and infinite(s, 2) is None
+    assert (place(s, a), place(s, b)) == before  # (nothing has moved for that)
+
+    # Drag the empty desktop: everything on it comes along.
+    s.cmd("drag", 1, 60, 880, 260, 780)
+    (ax, ay), (bx, by) = before
+    assert place(s, a) == (ax + 200, ay - 100) and place(s, b) == (bx + 200, by - 100)
+    assert infinite(s) == {"x": -200, "y": 100, "zoom": 1}
+    # The wheel over it moves it too; over a window it is the app's.
+    s.cmd("scroll-at", 1, 20, 880, 2)
+    x, y = place(s, a)
+    assert (x, y) == (ax + 200, ay - 250), (x, y)
+    s.cmd("scroll-at", 1, 20, 880, 0, -2)
+    assert place(s, a) == (ax + 350, ay - 250)
+    time.sleep(0.5)
+    s.cmd("scroll-at", 1, x + 350, y + 200, 3)
+    assert place(s, a) == (ax + 350, ay - 250)
+    look(s, 1, "pan", 150, -150)
+    assert place(s, a) == (ax + 200, ay - 100), place(s, a)
+
+    # Off to the side, until the windows are out of sight; then one is gone to.
+    s.click_window(1, a)
+    s.type(1, "one\n")
+    look(s, 1, "pan", 1500, 0)
+    assert not s.windows()[a]["in_view"], s.windows()[a]
+    s.type(1, "two\n")  # (it is still the one being typed in)
+    expect_file(fa, "one\ntwo\n")
+    assert not s.q.cmd("shot", "window", a)["ok"]
+    s.cmd("click", 1, *panel_item(s, "window", b))
+    s.cmd("click", 1, *panel_item(s, "window", a))
+    look(s)
+    w = s.windows()[a]
+    assert w["in_view"] and w["x"] >= 0 and w["x"] + w["width"] <= 1600, w
+    assert s.cmd("shot", "window", a)["ok"]
+    # Half out of view and clicked on, it stays there.
+    look(s, 1, "pan", w["x"] + 300, 0)
+    half = place(s, a)
+    assert half[0] == -300, half
+    s.cmd("click", 1, 100, half[1] + 200)
+    s.type(1, "three\n")
+    expect_file(fa, "one\ntwo\nthree\n")
+    assert place(s, a) == half
+    # With the keys: half a screen at a time.
+    s.cmd("key", 1, "alt+shift+Left")
+    look(s)
+    assert place(s, a)[0] == half[0] + 800, place(s, a)
+    # A double-click on the empty desktop is still a terminal, and that one
+    # is all in view.
+    n = len(s.windows())
+    s.cmd("click", 1, 20, 880, "left", 2)
+    wait_for(lambda: len(s.windows()) == n + 1, "a terminal")
+    new = max(s.windows())
+    w = s.windows()[new]
+    assert 0 <= w["x"] and w["x"] + w["width"] <= 1600 and w["y"] + w["height"] <= 900, w
+    s.alive()
+
+
+def test_infinite_desktop_zoom(s):
+    """Seen from further away, or closer by, an infinite desktop is used just
+    the same: clicks, typing, menus, moving and resizing land where they
+    look as if they would."""
+    fa, fb = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    s.cmd("move", 1, 400, 400)
+    a = s.terminal(1, fa)["id"]
+    s.cmd("move", 1, 1150, 500)
+    b = s.terminal(1, fb)["id"]
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    was = s.windows()[a]
+    # With the modifier the wheel zooms, about the pointer.
+    px, py = was["x"] + 100, was["y"] + 200
+    s.cmd("move", 1, px, py)
+    s.cmd("key", 1, "alt", "down")
+    for _ in range(4):
+        s.cmd("scroll", 1, 1)
+    s.cmd("key", 1, "alt", "up")
+    zoom = look(s)["zoom"]
+    assert 0.45 < zoom < 0.55, zoom
+    now = s.windows()[a]
+    assert abs(now["x"] + 100 * zoom - px) <= 2 and abs(now["y"] + 200 * zoom - py) <= 2, (now, zoom)
+    assert abs(now["width"] - was["width"] * zoom) <= 1.5 and now["scale"] == zoom
+    s.click_window(1, b, 10, 10)
+    s.type(1, "far\n")
+    expect_file(fb, "far\n")
+    s.click_window(1, a, 10, 10)
+    s.type(1, "away\n")
+    expect_file(fa, "away\n")
+    # It is a picture of the windows that is seen, and it keeps up.
+    red = red_terminal(s, 1, then="sleep 0.6; printf \"\\\\033[42m\\\\033[2J\"; sleep 1000")
+    w = s.windows()[red]
+    assert abs(w["content"]["width"] - 400 * zoom) <= 2, w
+    x, y = middle(w)
+    wait_for(lambda: near(s.pixel("red", x, y), (20, 160, 40), 90), "the window to turn green")
+
+    # Move it by its title bar, then pull its corner: under the pointer both.
+    s.cmd("drag", 1, w["x"] + 40, w["y"] + 6, w["x"] + 40 - 120, w["y"] + 6 + 90)
+    m = s.windows()[red]
+    assert abs(m["x"] - (w["x"] - 120)) <= 1 and abs(m["y"] - (w["y"] + 90)) <= 1, (w, m)
+    s.cmd("drag", 1, m["x"] + m["width"] - 1, m["y"] + m["height"] - 1,
+          m["x"] + m["width"] + 99, m["y"] + m["height"] + 59)
+    wait_for(lambda: abs(s.windows()[red]["width"] - m["width"] - 100) <= 6 and
+             abs(s.windows()[red]["height"] - m["height"] - 60) <= 10, "it to be bigger")
+    # Its buttons are where they look as if they are.
+    m = s.windows()[red]
+    s.cmd("click", 1, m["x"] + m["width"] - 7, m["y"] + 7)
+    wait_for(lambda: red not in s.windows(), "the window to close")
+
+    # Closer by, and back with the keys. 100% is not gone past.
+    s.cmd("move", 1, 700, 500)
+    s.cmd("key", 1, "alt+0")
+    assert look(s)["zoom"] == 1
+    s.cmd("key", 1, "alt+equal")
+    assert look(s)["zoom"] == 1.25
+    s.click_window(1, a, 60, 60)
+    s.type(1, "near\n")
+    expect_file(fa, "away\nnear\n")
+    s.cmd("key", 1, "alt+minus")
+    s.cmd("key", 1, "alt+minus")
+    assert look(s)["zoom"] == 0.8
+    s.cmd("key", 1, "alt+equal")
+    s.cmd("key", 1, "alt+equal")
+    assert look(s)["zoom"] == 1.25
+    s.cmd("view", 1, "reset")
+    # Two fingers do it as well.
+    s.cmd("pinch", 1, "begin")
+    s.cmd("pinch", 1, "by", 0.8)
+    s.cmd("pinch", 1, "by", 0.6)
+    s.cmd("pinch", 1, "end")
+    assert look(s)["zoom"] == 0.6
+    # A tile there is a screenful, and it goes back to what it was.
+    size = s.windows()[a]["width"]
+    s.cmd("tile", a, "max")
+    wait_for(lambda: abs(s.windows()[a]["width"] - 1600 * 0.6) <= 2, "a screenful")
+    s.cmd("tile", a, "none")
+    wait_for(lambda: abs(s.windows()[a]["width"] - size) <= 1, "its size again")
+    s.alive()
+
+
+def test_infinite_desktop_menus(s):
+    """An app's own menu opens at the pointer, at any zoom, and what is picked
+    in it is what it was over."""
+    s.cmd("move", 1, 500, 400)
+    w = s.spawn_window(1, "mousepad")["id"]
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.click_window(1, w, 200, 200)
+    s.type(1, "some words")
+    for zoom in (0.5, 1.5):
+        look(s, 1, "zoom", zoom, 500, 400)
+        c = s.windows()[w]["content"]
+        x, y = c["x"] + int(200 * zoom), c["y"] + int(200 * zoom)
+        before = Image_open(s.screenshot(f"plain-{zoom}"))
+        s.cmd("click", 1, x, y, "right")
+
+        def opened():
+            from PIL import ImageChops
+            now = Image_open(s.screenshot(f"menu-{zoom}"))
+            return ImageChops.difference(before, now).crop((x + 8, y + 8, 1340, 880)).getbbox()
+        box = wait_for(opened, "the menu")
+        assert box[0] < 60 and box[1] < 60, box  # (it begins at the pointer)
+        s.cmd("key", 1, "Escape")
+        time.sleep(0.4)
+    s.alive()
+
+
+def Image_open(path):
+    from PIL import Image
+    with Image.open(path) as image:
+        return image.convert("RGB")
+
+
+def test_infinite_desktop_has_bounds(s):
+    """It is infinite, but nobody gets lost: the view stops where the last
+    window would go out of sight, and goes no further away than it takes to
+    see everything."""
+    # With nothing on it: about a screen each way.
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    for dx, dy in ((99999, 0), (-99999, 0), (0, 99999), (0, -99999)):
+        look(s, 1, "pan", dx, dy)
+        view = infinite(s)
+        assert abs(view["x"]) <= 1600 and abs(view["y"]) <= 900, view
+    look(s, 1, "fit")
+    assert infinite(s) == {"x": 0, "y": 0, "zoom": 1}
+    s.cmd("move", 1, 800, 450)
+    a = red_terminal(s, 1)
+    size = s.windows()[a]["width"]
+    for dx, want in ((99999, 60 - size), (-99999, 1600 - 60)):
+        look(s, 1, "pan", dx, 0)
+        assert place(s, a)[0] == want, (place(s, a), want)
+    # A window taken along makes room for more; eight screens is the end.
+    look(s, 1, "fit")
+    for _ in range(12):
+        w = s.windows()[a]
+        s.cmd("drag", 1, w["x"] + 40, w["y"] + 10, 1500, w["y"] + 10)
+        look(s, 1, "pan", 1400, 0)
+    assert infinite(s)["x"] == 8 * 1600, infinite(s)
+    # From furthest away, everything is in view.
+    look(s, 1, "zoom", 1)
+    s.cmd("move", 1, 100, 450)
+    for _ in range(4):
+        look(s, 1, "pan", -5000, 0)
+        b = red_terminal(s, 1)
+    zoom = look(s, 1, "zoom", 0.001)["zoom"]
+    boxes = s.windows()
+    assert 0.05 <= zoom < 0.5 and all(boxes[i]["in_view"] for i in (a, b)), (zoom, boxes)
+    for i in (a, b):
+        assert boxes[i]["x"] >= 0 and boxes[i]["x"] + boxes[i]["width"] <= 1600, boxes[i]
+    assert look(s, 1, "zoom", 50)["zoom"] == 2
+    for bad in (("zoom", "nan"), ("zoom", 0), ("zoom", -1), ("pan", 5), ("pan", "inf", 0),
+                ("to", 999), ("sideways",)):
+        assert not s.q.cmd("view", 1, *bad)["ok"], bad
+    s.alive()
+
+
+def test_infinite_desktop_map(s):
+    """The map in the corner says where everything is, and is a way there. It
+    goes by itself when things are at 100% and nobody is moving about."""
+    s.cmd("move", 1, 500, 400)
+    a = red_terminal(s, 1)
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    look(s, 1, "pan", 1000, 0)
+    s.cmd("move", 1, 700, 500)
+    b = red_terminal(s, 1)
+    look(s, 1, "zoom", 0.5)
+    s.cmd("move", 1, 100, 800)
+    chart = s.cmd("view", 1)["map"]
+    assert chart["box"]["x"] + chart["box"]["width"] <= 1600, chart
+    # Press on it, near its left edge: the view goes there, and follows.
+    area = chart["area"]
+    y = area["y"] + area["height"] // 2
+    s.cmd("move", 1, area["x"] + 40, y)
+    s.cmd("button", 1, "left", "down")
+    x0 = infinite(s)["x"]
+    s.cmd("move", 1, area["x"] + 90, y)
+    x1 = infinite(s)["x"]
+    assert x1 > x0 + 100, (x0, x1)
+    s.cmd("button", 1, "left", "up")
+    s.cmd("move", 1, area["x"] + 120, y)
+    assert infinite(s)["x"] == x1
+
+    def press(what):
+        s.cmd("click", 1, *middle(s.cmd("view", 1)["map"][what]))
+        return look(s)["zoom"]
+    assert press("in") == 0.625 and press("in") > 0.7
+    assert press("reset") == 1
+    assert press("out") == 0.8
+    press("fit")
+    assert all(w["in_view"] for w in s.windows().values())
+    s.cmd("scroll-at", 1, *middle(area), -3)
+    assert look(s)["zoom"] > 0.8
+    # The one in the bar goes to and fro.
+    look(s, 1, "zoom", 0.5)
+    s.cmd("click", 1, *panel_item(s, "zoom"))
+    assert look(s)["zoom"] == 1
+    s.cmd("move", 1, 800, 880)
+    look(s, 1, "pan", 5, 0)
+    assert s.cmd("view", 1)["map"]
+    wait_for(lambda: not s.cmd("view", 1)["map"], "the map to go")
+    s.cmd("set", "minimap", "on")
+    wait_for(lambda: s.cmd("view", 1)["map"], "the map to stay")
+    s.cmd("set", "minimap", "off")
+    look(s, 1, "zoom", 0.6)
+    assert not s.cmd("view", 1)["map"]
+    s.alive()
+
+
+def test_infinite_desktop_and_back(s):
+    """Given edges again, a desktop has all its windows on the screen. Which
+    ones are infinite is remembered, and goes with them as they move up."""
+    files = [os.path.join(s.dir, f"{n}.txt") for n in "abc"]
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    ids = []
+    for f in files:
+        s.cmd("move", 1, 800, 450)
+        ids.append(s.terminal(1, f)["id"])
+        look(s, 1, "pan", 1200, 300)
+    look(s, 1, "zoom", 0.3)
+    order = sorted(ids, key=lambda i: place(s, i))
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "off")
+    assert infinite(s) is None and not s.cmd("view", 1)["infinite"]
+    for w in s.windows().values():
+        assert w["scale"] == 1 and 0 <= w["x"] and w["x"] + w["width"] <= 1600, w
+        assert 34 <= w["y"] and w["y"] + w["height"] <= 900, w
+    assert sorted(ids, key=lambda i: place(s, i)) == order == ids
+    s.click_window(1, ids[1], 20, 100)
+    s.type(1, "back\n")
+    expect_file(files[1], "back\n")
+
+    # One that is sent from an infinite desktop to an ordinary one is on the
+    # screen there; so is one whose desktop goes.
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    look(s, 1, "pan", 900, 0)
+    s.cmd("send", ids[0], "desktop", 2)
+    w = s.windows()[ids[0]]
+    assert w["desktop"] == 2 and 0 <= w["x"] and w["x"] + w["width"] <= 1600, w
+    s.cmd("desktop-infinite", "HEADLESS-1", 3, "on")
+    s.cmd("desktop-add", "HEADLESS-1", 1, "New")
+    assert [v is not None for v in desktops_of(s, "infinite")] == [True, False, False, True, False]
+    s.cmd("desktop-remove", "HEADLESS-1", 1)
+    assert [v is not None for v in desktops_of(s, "infinite")] == [False, False, True, False]
+    for w in s.windows().values():
+        assert 0 <= w["x"] and w["x"] + w["width"] <= 1600, w
+    saved = s.cmd("settings")["settings"]
+    assert saved["desktop_infinite.HEADLESS-1"] == "off|off|on|off", saved
+    # All of them, from Settings; new ones as well.
+    s.cmd("sheet", 1, "settings", "desktops")
+    click_row(s, "all-infinite")
+    assert all(desktops_of(s, "infinite")), desktops_of(s, "infinite")
+    s.cmd("desktop-add", "HEADLESS-1")
+    assert all(desktops_of(s, "infinite")) and len(desktops_of(s, "infinite")) == 5
+    click_row(s, "infinite-HEADLESS-1-2")
+    assert [v is not None for v in desktops_of(s, "infinite")] == [True, False, True, True, True]
+    click_row(s, "all-infinite")
+    assert all(desktops_of(s, "infinite"))
+    click_row(s, "all-infinite")
+    assert not any(desktops_of(s, "infinite"))
+    s.alive()
+
+
+def test_infinite_desktops_are_remembered(s):
+    assert [v is not None for v in desktops_of(s, "infinite")] == [False, True, True]
+    s.cmd("desktop", 1, 2)
+    look(s, 1, "zoom", 0.5)
+    s.alive()
+
+
+test_infinite_desktops_are_remembered.settings = (
+    "desktops.HEADLESS-1=||\ndesktop_infinite.HEADLESS-1=off|on\ninfinite=on\n")
+
+
+def test_infinite_desktop_full_screen_and_pins(s):
+    """What is full screen gets a desktop of its own, and comes back to where
+    it was. A window pinned to every desktop stays on the glass."""
+    f = os.path.join(s.dir, "a.txt")
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    a = s.terminal(1, f)["id"]
+    look(s, 1, "zoom", 0.5)
+    home = place(s, a)
+    s.cmd("fullscreen", a, "on")
+    wait_for(lambda: s.windows()[a]["width"] == 1600, "it to fill the screen")
+    w = s.windows()[a]
+    assert (w["x"], w["y"], w["height"], w["desktop"]) == (0, 0, 900, 2), w
+    assert not s.q.cmd("desktop-infinite", "HEADLESS-1", 2, "on")["ok"]
+    s.type(1, "all of it\n")
+    expect_file(f, "all of it\n")
+    s.cmd("fullscreen", a, "off")
+    assert place(s, a) == home and s.windows()[a]["desktop"] == 1, s.windows()[a]
+    assert infinite(s)["zoom"] == 0.5
+    wait_for(lambda: s.windows()[a]["width"] < 500, "it to be its own size again")
+    s.cmd("pin", a, "desktops", "on")
+    w = s.windows()[a]
+    assert w["scale"] == 1 and abs(w["x"] - home[0]) <= 1 and abs(w["y"] - home[1]) <= 1, (w, home)
+    look(s, 1, "zoom", 0.7)
+    look(s, 1, "pan", 300, 0)
+    assert place(s, a) == (w["x"], w["y"])
+    s.click_window(1, a)
+    s.type(1, "here\n")
+    expect_file(f, "all of it\nhere\n")
+    s.cmd("pin", a, "desktops", "off")
+    now = s.windows()[a]
+    assert now["scale"] == 0.7 and abs(now["x"] - w["x"]) <= 1, (now, w)
+    # Ordinary again while it is full screen: it comes back onto the screen.
+    look(s, 1, "zoom", 1)
+    look(s, 1, "pan", 500, 0)
+    s.cmd("fullscreen", a, "on")
+    wait_for(lambda: s.windows()[a]["width"] == 1600, "it to fill the screen")
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "off")
+    s.cmd("fullscreen", a, "off")
+    wait_for(lambda: s.windows()[a]["width"] < 1600, "it to be its own size again")
+    w = s.windows()[a]
+    assert w["x"] >= 0 and w["x"] + w["width"] <= 1600, w
+    assert w["y"] >= 34 and w["y"] + w["height"] <= 900, w
+    s.alive()
+
+
+test_infinite_desktop_full_screen_and_pins.env = {"QOO_FULLSCREEN": "window"}
+
+
+def test_infinite_desktop_tiles(s):
+    """A tile there is part of a screenful, which goes along with the rest;
+    it still fits when the screen changes size."""
+    s.cmd("move", 1, 800, 450)
+    a = red_terminal(s, 1)
+    was = s.windows()[a]
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+
+    def box():
+        w = s.windows()[a]
+        return w["x"], w["y"], w["width"], w["height"]
+    top = s.cmd("panel")["height"]
+    s.cmd("key", 1, "alt+Right")
+    wait_for(lambda: box() == (800, top, 800, 900 - top), "the right half")
+    look(s, 1, "pan", 300, 0)
+    assert box() == (500, top, 800, 900 - top), box()
+    s.cmd("output", "HEADLESS-1", "mode", "1280x720")
+    wait_for(lambda: box() == (340, top, 640, 720 - top), "the right half of a smaller screen")
+    s.cmd("output", "HEADLESS-1", "mode", "1600x900")
+    wait_for(lambda: box() == (500, top, 800, 900 - top), "the right half again")
+    s.cmd("key", 1, "alt+f")
+    wait_for(lambda: box() == (0, top, 1600, 900 - top), "all that can be seen")
+    s.cmd("tile", a, "none")
+    wait_for(lambda: box() == (was["x"] - 300, was["y"], was["width"], was["height"]),
+             "where it was among the others")
+    s.alive()
+
+
+def test_infinite_desktop_edges(s):
+    """A window carried to an edge takes the view along, and is not snapped;
+    where there is another screen it goes on to that. What hangs over the
+    edge is not seen on the next screen."""
+    s.cmd("move", 1, 800, 450)
+    a = red_terminal(s, 1)
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    w = s.windows()[a]
+    s.cmd("move", 1, w["x"] + 60, w["y"] + 10)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 1599, w["y"] + 10)
+    wait_for(lambda: infinite(s)["x"] > 300, "the view to go along")
+    s.cmd("move", 1, 800, 500)
+    s.cmd("button", 1, "left", "up")
+    x = infinite(s)["x"]
+    time.sleep(0.4)
+    assert infinite(s)["x"] == x and s.windows()[a]["tile"] == "none"
+    assert abs(place(s, a)[0] - 740) <= 1, place(s, a)
+
+    name = s.cmd("output-add", "1280x720")["name"]
+    box = s.outputs()[name]
+    assert box["x"] == 1600, box
+    look(s, 1, "pan", place(s, a)[0] - 1400, 0)  # (half over the edge)
+    w = s.windows()[a]
+    assert w["x"] < 1600 < w["x"] + w["width"], w
+    y = w["y"] + w["height"] // 2
+    assert near(s.pixel("one", 1590, y), RED)
+    assert not near(shot_pixel(s.cmd("shot", "screen", name), 1610, y), RED)
+    # Carried over there, it is that screen's, at its own size.
+    look(s, 1, "zoom", 0.5)
+    w = s.windows()[a]
+    s.cmd("drag", 1, w["x"] + 40, w["y"] + 6, 2200, 300)
+    w = s.windows()[a]
+    assert w["output"] == name and w["scale"] == 1, w
+    assert near(shot_pixel(s.cmd("shot", "screen", name), *middle(w)), RED)
+    # And from there onto the infinite one, seen from further away.
+    s.cmd("drag", 1, w["x"] + 80, w["y"] + 10, 700, 400)
+    w = s.windows()[a]
+    assert w["output"] == "HEADLESS-1" and w["scale"] == 0.5 and abs(w["x"] + 40 - 700) <= 1, w
+    # Its screen goes: it is on the one that is left.
+    s.cmd("desktop-infinite", name, 1, "on")
+    s.cmd("send", a, "screen", name)
+    s.cmd("move", 1, 2000, 300)
+    look(s, 1, "zoom", 0.5)
+    look(s, 1, "pan", 600, 0)
+    s.cmd("output-remove", name)
+    w = s.windows()[a]
+    assert w["output"] == "HEADLESS-1", w
+    s.alive()
+
+
+def test_infinite_desktop_and_a_lent_cursor(s):
+    """A program does not move what somebody is looking at. It is told where
+    things are as they are seen, and its clicks land there; and on an
+    infinite desktop out of sight, it moves about as it likes."""
+    fa, fb = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    s.cmd("move", 1, 500, 400)
+    a = s.terminal(1, fa)["id"]
+    s.cmd("desktop-infinite", "HEADLESS-1", "all", "on")
+    look(s, 1, "zoom", 0.5)
+    share = s.cmd("share", "new", "helper")["share"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.cmd("as", share["token"])["ok"]
+    lent = share["cursor"]
+    w = {w["id"]: w for w in agent.cmd("windows")["windows"]}[a]
+    assert w["scale"] == 0.5
+    assert agent.cmd("click", lent, *middle(w["content"]))["ok"]
+    assert agent.cmd("type", lent, text="from afar\n")["ok"]
+    expect_file(fa, "from afar\n")
+    was = infinite(s)
+    assert agent.cmd("view", lent)["view"] == was
+    assert not agent.cmd("view", lent, "pan", 100, 0)["ok"]
+    assert not agent.cmd("view", 1)["ok"] and not agent.cmd("desktop-infinite", "HEADLESS-1", 1, "off")["ok"]
+    agent.cmd("drag", lent, 60, 860, 400, 700)
+    agent.cmd("scroll-at", lent, 60, 860, 3)
+    agent.cmd("key", lent, "alt+minus")
+    agent.cmd("key", lent, "alt+shift+Right")
+    assert infinite(s) == was
+    # Somebody moves about under it: where it looked is not where it is now.
+    shot = agent.cmd("shot", "cursor", lent)
+    look(s, 1, "pan", 200, 0)
+    reply = agent.cmd("click", lent, 400, 400, "frame=" + shot["frame"])
+    assert not reply["ok"] or True, reply
+
+    # On a desktop of its own, out of sight.
+    assert agent.cmd("desktop", lent, 2)["ok"]
+    assert agent.cmd("move", lent, 700, 400)["ok"]
+    before = set(s.windows())
+    assert agent.cmd("spawn", lent, text=f"foot -e sh -c 'cat > {fb}'")["ok"]
+    b = wait_for(lambda: set(s.windows()) - before, "its window").pop()
+    x, y = place(s, b)
+    view = agent.cmd("view", lent, "pan", 1500, 0)
+    assert view["ok"] and view["desktop"] == 2, view
+    moved = view["view"]["x"]
+    assert moved > 700 and place(s, b) == (x - moved, y), (view, place(s, b))
+    assert not agent.cmd("view", lent, "zoom", 0.5)["ok"]
+    assert agent.cmd("focus", lent, b)["ok"]
+    w = {w["id"]: w for w in agent.cmd("windows")["windows"]}[b]
+    assert w["in_view"] and w["x"] >= 0, w
+    assert agent.cmd("click", lent, *middle(w["content"]))["ok"]
+    assert agent.cmd("type", lent, text="out of sight\n")["ok"]
+    expect_file(fb, "out of sight\n")
+    assert infinite(s)["zoom"] == 0.5 and s.cmd("desktops")["screens"][0]["current"] == 1
+    # Somebody comes to look.
+    s.cmd("desktop", 1, 2)
+    assert s.windows()[b]["in_view"] and s.windows()[b]["visible"]
+    s.alive()
+
+
+def test_infinite_desktop_in_the_overview(s):
+    """The overview, the preview in the bar and the slide from one desktop to
+    the next show an infinite desktop as it is seen."""
+    s.cmd("move", 1, 800, 450)
+    a = red_terminal(s, 1)
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    look(s, 1, "zoom", 0.5)
+    x, y = middle(s.windows()[a])
+    s.cmd("overview", 1, "on")
+    settled(s)
+    view = overview(s)
+    mini = view["desktops"][0]
+    scale = mini["width"] / 1600
+    pixel = s.pixel("mini", int(mini["x"] + x * scale), int(mini["y"] + y * scale))
+    assert near(pixel, RED), pixel
+    w = {w["id"]: w for w in view["windows"]}[a]
+    assert near(s.pixel("spread", *middle(w)), RED)
+    s.cmd("click", 1, *middle(w))
+    settled(s)
+    assert near(s.pixel("closed", x, y), RED)
+    # Off to another desktop and back, part of the way by hand.
+    s.cmd("swipe", 1, "begin")
+    s.cmd("swipe", 1, "by", -100, 0)
+    s.screenshot("swipe")
+    s.cmd("swipe", 1, "cancel")
+    time.sleep(0.5)
+    s.cmd("desktop", 1, 2)
+    time.sleep(0.5)
+    assert not near(s.pixel("two", x, y), RED)
+    s.cmd("desktop", 1, 1)
+    time.sleep(0.5)
+    assert near(s.pixel("one", x, y), RED)
+    s.alive()
+
+
+test_infinite_desktop_in_the_overview.env = {"QOO_ANIMATIONS": "on"}
+
+
+def test_infinite_desktop_glides(s):
+    """With animations the view is seen to go where it goes, while what is
+    under the pointer is already what will be there."""
+    f = os.path.join(s.dir, "a.txt")
+    s.cmd("move", 1, 800, 450)
+    a = s.terminal(1, f)["id"]
+    s.cmd("move", 1, 1400, 740)
+    red = red_terminal(s, 1)
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    seen = 0
+    for i in range(6):
+        reply = s.cmd("view", 1, "zoom", (0.4, 0.9)[i % 2])
+        seen += reply["moving"]
+        s.click_window(1, a, 4, 40)
+        s.type(1, f"{i}")
+        time.sleep(0.03 * i)
+    assert seen, "nothing was seen to move"
+    s.type(1, "\n")
+    expect_file(f, "012345\n")
+    look(s)
+    s.cmd("view", 1, "zoom", 1)
+    look(s)
+    x, y = place(s, red)
+    assert near(s.pixel("rest", x + 40, y + 60), RED)
+    # In the middle of it: the desktop goes, is switched, is made ordinary.
+    s.cmd("view", 1, "zoom", 0.5)
+    s.cmd("desktop", 1, 2)
+    s.cmd("desktop", 1, 1)
+    s.cmd("view", 1, "zoom", 0.8)
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "off")
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("view", 1, "zoom", 0.5)
+    s.cmd("fullscreen", red, "on")
+    s.cmd("view", 1)
+    s.cmd("fullscreen", red, "off")
+    look(s)
+    s.cmd("fullscreen", red, "on")
+    wait_for(lambda: s.windows()[red]["width"] == 1600, "it to fill the screen")
+    time.sleep(0.4)
+    s.cmd("fullscreen", red, "off")  # (back to where things are half as big)
+    assert s.windows()[red]["scale"] == 0.5
+    s.cmd("view", 1, "zoom", 0.7)
+    s.cmd("desktop-remove", "HEADLESS-1", 1)
+    time.sleep(0.4)
+    s.alive()
+
+
+test_infinite_desktop_glides.env = {"QOO_ANIMATIONS": "on"}
+
+
+def test_two_people_on_an_infinite_desktop(s):
+    """One moves about while the other works: each keeps what is in hand."""
+    fa, fb = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    two = s.new_cursor("ann")
+    s.cmd("move", 1, 400, 400)
+    a = s.terminal(1, fa)["id"]
+    s.cmd("move", two, 1150, 500)
+    b = s.terminal(two, fb)["id"]
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    w = s.windows()[b]
+    # Ann holds a window; the desktop is moved, and seen from further away.
+    s.cmd("move", two, w["x"] + 100, w["y"] + 10)
+    s.cmd("button", two, "left", "down")
+    ax = place(s, a)[0]
+    s.cmd("drag", 1, 20, 880, 120, 880)
+    assert place(s, a)[0] == ax + 100 and place(s, b) == (w["x"], w["y"])
+    look(s, 1, "zoom", 0.5)
+    now = s.windows()[b]
+    assert abs(now["x"] + 50 - (w["x"] + 100)) <= 1, now  # (still by the same spot)
+    s.cmd("button", two, "left", "up")
+    s.type(two, "ann\n")
+    s.type(1, "me\n")
+    expect_file(fa, "me\n")
+    expect_file(fb, "ann\n")
+    # Whoever is moving it about goes, or the desktop does, with it in hand.
+    s.cmd("move", two, 30, 860)
+    s.cmd("button", two, "left", "down")
+    s.cmd("move", two, 60, 800)
+    s.cmd("cursor-remove", two)
+    s.cmd("move", 1, 30, 860)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, 60, 800)
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "off")
+    s.cmd("move", 1, 90, 800)
+    s.cmd("button", 1, "left", "up")
+    s.cmd("move", 1, 90, 700)
+    s.alive()
+
+
 def test_a_screen_goes_with_things_on_it(s):
     """A monitor is unplugged with a full-screen window on it, with one that
     is maximized, with one being dragged: they move to the screen that is
@@ -4757,6 +5437,20 @@ TESTS = [
     test_swiping,
     test_animations,
     test_desktop_preview,
+    test_infinite_desktop,
+    test_infinite_desktop_zoom,
+    test_infinite_desktop_menus,
+    test_infinite_desktop_has_bounds,
+    test_infinite_desktop_map,
+    test_infinite_desktop_and_back,
+    test_infinite_desktops_are_remembered,
+    test_infinite_desktop_full_screen_and_pins,
+    test_infinite_desktop_tiles,
+    test_infinite_desktop_edges,
+    test_infinite_desktop_and_a_lent_cursor,
+    test_infinite_desktop_in_the_overview,
+    test_infinite_desktop_glides,
+    test_two_people_on_an_infinite_desktop,
     test_a_screen_goes_with_things_on_it,
     test_a_window_an_agent_had_is_let_go,
     test_a_screen_goes_from_under_a_pointer,

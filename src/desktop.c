@@ -295,6 +295,7 @@ static void desktop_switch(struct qoo_output *output, int desktop,
 	struct qoo_server *server = output->server;
 	int old = output->desktop;
 	sweep_held++;
+	qoo_plane_settle(output);
 	struct qoo_cursor *cursor;
 	struct qoo_toplevel *toplevel;
 
@@ -380,6 +381,7 @@ static void desktop_switch(struct qoo_output *output, int desktop,
 			qoo_toplevel_update_visibility(toplevel);
 		}
 	}
+	qoo_plane_sync(output); // (one of the two may be an infinite one)
 
 	/* The desktop coming up: everyone gets back the window they had. */
 	wl_list_for_each(toplevel, &server->toplevels, link) {
@@ -556,6 +558,8 @@ void qoo_toplevel_send_to_output(struct qoo_toplevel *toplevel,
 	toplevel->nparked = 0;
 	toplevel->saved.x += dx;
 	toplevel->saved.y += dy;
+	toplevel->tile_x += dx;
+	toplevel->tile_y += dy;
 	toplevel->unfull.x += dx;
 	toplevel->unfull.y += dy;
 	int x = frame.x + dx, y = frame.y + dy;
@@ -638,6 +642,8 @@ static void remember_home(struct qoo_toplevel *toplevel) {
 	toplevel->home.x = toplevel->tree->node.x - x;
 	toplevel->home.y = toplevel->tree->node.y - y;
 	toplevel->home.saved = moved_box(toplevel->saved, -x, -y);
+	toplevel->home.tile_x = toplevel->tile_x - x;
+	toplevel->home.tile_y = toplevel->tile_y - y;
 	toplevel->home.unfull = moved_box(toplevel->unfull, -x, -y);
 	toplevel->home.tile = toplevel->tile;
 	toplevel->home.fullscreen = toplevel->fullscreen;
@@ -657,6 +663,8 @@ static void go_home(struct qoo_toplevel *toplevel, struct qoo_output *output) {
 		moved_box(toplevel->saved, x - from.x, y - from.y);
 	toplevel->unfull = same ? moved_box(toplevel->home.unfull, x, y) :
 		moved_box(toplevel->unfull, x - from.x, y - from.y);
+	toplevel->tile_x = x + toplevel->home.tile_x;
+	toplevel->tile_y = y + toplevel->home.tile_y;
 	toplevel->output = output;
 	toplevel->desktop = toplevel->sticky ? output->desktop :
 		ordinary_desktop(output, toplevel->home.desktop);
@@ -712,6 +720,8 @@ void qoo_desktop_output_gone(struct qoo_output *output) {
 			toplevel->tree->node.x + dx, toplevel->tree->node.y + dy);
 		toplevel->saved.x += dx;
 		toplevel->saved.y += dy;
+		toplevel->tile_x += dx;
+		toplevel->tile_y += dy;
 		toplevel->unfull.x += dx;
 		toplevel->unfull.y += dy;
 		if (showing) {
@@ -726,6 +736,7 @@ void qoo_desktop_output_gone(struct qoo_output *output) {
 		qoo_toplevel_update_visibility(toplevel);
 	}
 	output->box = (struct wlr_box){0};
+	qoo_plane_output_gone(output);
 	settle(server);
 	qoo_views_renumber(output, -1, 0); // (nothing of it is kept going)
 	qoo_views_sync(server);
@@ -761,6 +772,8 @@ void qoo_desktop_layout_changed(struct qoo_server *server) {
 					toplevel->tree->node.x + dx, toplevel->tree->node.y + dy);
 				toplevel->saved.x += dx;
 				toplevel->saved.y += dy;
+				toplevel->tile_x += dx;
+				toplevel->tile_y += dy;
 				toplevel->unfull.x += dx;
 				toplevel->unfull.y += dy;
 			}
@@ -855,6 +868,12 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 				fprintf(out, "%snull", d ? "," : "");
 			}
 		}
+		/* The infinite ones, and what is in view of each. */
+		fputs("],\"infinite\":[", out);
+		for (int d = 0; d < output->ndesktops; d++) {
+			fputs(d ? "," : "", out);
+			qoo_plane_write(output, d, out);
+		}
 		fputs("],\"closed\":[", out);
 		for (int d = 0; d < output->ndesktops; d++) {
 			fprintf(out, "%s[", d ? "," : "");
@@ -916,7 +935,7 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 /* ---- a screen's own row of desktops ------------------------------------ */
 
 /* The names of a screen's ordinary desktops, remembered between runs. */
-static void desktops_save(struct qoo_output *output) {
+void qoo_desktops_save(struct qoo_output *output) {
 	char key[96], value[QOO_MAX_DESKTOPS * 33 + 1] = "";
 	snprintf(key, sizeof(key), "desktops.%s", output->wlr_output->name);
 	bool first = true;
@@ -968,6 +987,19 @@ static void desktops_save(struct qoo_output *output) {
 	qoo_setting_set(output->server, key, any_color ? colors : NULL);
 	snprintf(key, sizeof(key), "desktop_closed.%s", output->wlr_output->name);
 	qoo_setting_set(output->server, key, any_closed ? closed : NULL);
+
+	/* And which are infinite, unless that is the usual thing for all. */
+	char infinite[QOO_MAX_DESKTOPS * 4 + 1] = "";
+	bool usual = qoo_plane_usual(), any_other = false;
+	for (int d = 0; d < output->ndesktops; d++) {
+		if (!output->desktop_owner[d]) {
+			strcat(infinite, infinite[0] ? "|" : "");
+			strcat(infinite, output->planes[d].on ? "on" : "off");
+			any_other = any_other || output->planes[d].on != usual;
+		}
+	}
+	snprintf(key, sizeof(key), "desktop_infinite.%s", output->wlr_output->name);
+	qoo_setting_set(output->server, key, any_other ? infinite : NULL);
 }
 
 static void refresh(struct qoo_server *server) {
@@ -1009,7 +1041,7 @@ bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 		}
 		row[slot] = cursor->id;
 	}
-	desktops_save(output);
+	qoo_desktops_save(output);
 	refresh(output->server);
 	qoo_desktop_drop_strays(output->server); // (typing there from another screen)
 	return true;
@@ -1047,7 +1079,7 @@ bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *output,
 			row[slot] = cursor->id;
 		}
 	}
-	desktops_save(output);
+	qoo_desktops_save(output);
 	refresh(output->server);
 	return true;
 }
@@ -1067,7 +1099,7 @@ void qoo_desktop_forget_cursor(struct qoo_server *server, uint32_t id) {
 			}
 		}
 		if (changed) {
-			desktops_save(output);
+			qoo_desktops_save(output);
 		}
 	}
 }
@@ -1081,7 +1113,7 @@ void qoo_desktop_set_color(struct qoo_output *output, int desktop, uint32_t colo
 		return;
 	}
 	output->desktop_color[desktop] = color ? 0xff000000u | color : 0;
-	desktops_save(output);
+	qoo_desktops_save(output);
 	qoo_panel_update(output->server);
 }
 
@@ -1163,6 +1195,10 @@ void qoo_desktop_output_init(struct qoo_output *output) {
 	snprintf(key, sizeof(key), "desktop_colors.%s", output->wlr_output->name);
 	saved = qoo_setting_get(server, key);
 	int d = 0;
+	for (int i = 0; i < QOO_MAX_DESKTOPS; i++) {
+		output->planes[i] = (struct qoo_plane_state){
+			.on = i < output->ndesktops && qoo_plane_usual(), .zoom = 1};
+	}
 	for (const char *at = saved; at && d < output->ndesktops; d++) {
 		unsigned rgb;
 		if (sscanf(at, "#%6x", &rgb) == 1) {
@@ -1182,6 +1218,14 @@ void qoo_desktop_output_init(struct qoo_output *output) {
 			at += *at == ',';
 		}
 		at = end ? end + 1 : NULL;
+	}
+	snprintf(key, sizeof(key), "desktop_infinite.%s", output->wlr_output->name);
+	saved = qoo_setting_get(server, key);
+	d = 0;
+	for (const char *at = saved; at && d < output->ndesktops; d++) {
+		output->planes[d].on = !strncmp(at, "on", 2);
+		at = strchr(at, '|');
+		at = at ? at + 1 : NULL;
 	}
 }
 
@@ -1212,7 +1256,7 @@ void qoo_desktop_set_name(struct qoo_output *output, int desktop,
 	}
 	clean_name(output->desktop_names[desktop], sizeof(output->desktop_names[0]),
 		name);
-	desktops_save(output);
+	qoo_desktops_save(output);
 	qoo_panel_update(output->server);
 }
 
@@ -1225,11 +1269,13 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 		return -1;
 	}
 	index = index < 0 ? 0 : index > output->ndesktops ? output->ndesktops : index;
+	qoo_plane_settle(output);
 	for (int d = output->ndesktops; d > index; d--) {
 		memcpy(output->desktop_names[d], output->desktop_names[d - 1],
 			sizeof(output->desktop_names[0]));
 		output->desktop_owner[d] = output->desktop_owner[d - 1];
 		output->desktop_color[d] = output->desktop_color[d - 1];
+		output->planes[d] = output->planes[d - 1];
 		memcpy(output->desktop_barred[d], output->desktop_barred[d - 1],
 			sizeof(output->desktop_barred[0]));
 	}
@@ -1237,6 +1283,8 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 		name);
 	output->desktop_owner[index] = owner;
 	output->desktop_color[index] = 0;
+	output->planes[index] = (struct qoo_plane_state){
+		.on = !owner && qoo_plane_usual(), .zoom = 1};
 	/* Who may use it: one made for a full-screen window, whoever could use
 	 * the desktop that window came from; a plain new one, everyone who is
 	 * not being kept to particular desktops. */
@@ -1285,7 +1333,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 		output->desktop++;
 	}
 	if (!owner) {
-		desktops_save(output);
+		qoo_desktops_save(output);
 	}
 	qoo_views_sync(server);
 	qoo_panel_update(server);
@@ -1301,6 +1349,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	}
 	int target = index > 0 ? index - 1 : 1;
 	sweep_held++;
+	qoo_plane_settle(output);
 	bool owned = output->desktop_owner[index] != 0;
 	if (owned) {
 		/* Back to where the full-screen window came from: the nearest
@@ -1340,6 +1389,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 			sizeof(output->desktop_names[0]));
 		output->desktop_owner[d] = output->desktop_owner[d + 1];
 		output->desktop_color[d] = output->desktop_color[d + 1];
+		output->planes[d] = output->planes[d + 1];
 		memcpy(output->desktop_barred[d], output->desktop_barred[d + 1],
 			sizeof(output->desktop_barred[0]));
 	}
@@ -1347,6 +1397,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	output->desktop_names[output->ndesktops][0] = '\0';
 	output->desktop_owner[output->ndesktops] = 0;
 	output->desktop_color[output->ndesktops] = 0;
+	output->planes[output->ndesktops] = (struct qoo_plane_state){.zoom = 1};
 	memset(output->desktop_barred[output->ndesktops], 0,
 		sizeof(output->desktop_barred[0]));
 	wl_list_for_each(toplevel, &server->toplevels, link) {
@@ -1363,7 +1414,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 		}
 	}
 	if (!owned) {
-		desktops_save(output);
+		qoo_desktops_save(output);
 	}
 	settle(server);
 	qoo_views_sync(server);

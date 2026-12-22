@@ -39,6 +39,8 @@ static void usage(const char *argv0) {
 		"  QOO_CLOCK=12|24           the panel's clock (default 24)\n"
 		"  QOO_CLOCK_DATE=off        the time without the date\n"
 		"  QOO_ANIMATIONS=off        nothing slides, grows or fades\n"
+		"  QOO_INFINITE=on           desktops are infinite unless told otherwise\n"
+		"  QOO_MINIMAP=on|off        the map of an infinite desktop: always, or never\n"
 		"  QOO_PANEL=off             no panel\n"
 		"  QOO_POINTERS=shared       every mouse drives cursor 1 (default: one cursor per mouse)\n"
 		"  QOO_DESKTOPS=N            desktops on each screen, 1 to 9 (default 4)\n"
@@ -114,7 +116,8 @@ int main(int argc, char *argv[]) {
 	qoo_input_init(&server);
 	qoo_cseat_init(&server);
 
-	wlr_compositor_create(server.display, 6, server.renderer);
+	struct wlr_compositor *compositor =
+		wlr_compositor_create(server.display, 6, server.renderer);
 	wlr_subcompositor_create(server.display);
 	wlr_data_device_manager_create(server.display);
 	wlr_primary_selection_v1_device_manager_create(server.display);
@@ -123,6 +126,7 @@ int main(int argc, char *argv[]) {
 	wlr_fractional_scale_manager_v1_create(server.display, 1);
 
 	qoo_anim_init(&server);
+	qoo_plane_init(&server, compositor);
 	qoo_output_init(&server);
 	wlr_xdg_output_manager_v1_create(server.display, server.output_layout);
 	/* Screen capture: screenshots (grim) and remote viewing (wayvnc). */

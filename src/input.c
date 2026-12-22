@@ -404,13 +404,25 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			}
 			return true;
 		}
+		if ((sym == XKB_KEY_plus || sym == XKB_KEY_equal) &&
+				qoo_plane_movable(cursor)) {
+			qoo_plane_step(cursor, 1, true);
+			return true;
+		}
 		if (sym == XKB_KEY_p) {
 			if (cursor->focus && !(lent && qoo_cursor_restricted(cursor))) {
 				qoo_toplevel_set_sticky(cursor->focus, !cursor->focus->sticky);
 			}
 			return true;
 		}
-		/* Send the window to the next screen that way. */
+		/* Look further that way on an infinite desktop; on another, send the
+		 * window to the next screen there. */
+		if ((sym == XKB_KEY_Left || sym == XKB_KEY_Right || sym == XKB_KEY_Up ||
+				sym == XKB_KEY_Down) && qoo_plane_nudge(cursor,
+				(sym == XKB_KEY_Right) - (sym == XKB_KEY_Left),
+				(sym == XKB_KEY_Down) - (sym == XKB_KEY_Up))) {
+			return true;
+		}
 		enum wlr_direction direction =
 			sym == XKB_KEY_Left ? WLR_DIRECTION_LEFT :
 			sym == XKB_KEY_Right ? WLR_DIRECTION_RIGHT :
@@ -423,6 +435,27 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			return true;
 		}
 		return false;
+	}
+	if (qoo_plane_movable(cursor)) {
+		/* An infinite desktop: closer by, further away, all of it. */
+		switch (sym) {
+		case XKB_KEY_equal:
+		case XKB_KEY_plus:
+		case XKB_KEY_KP_Add:
+			qoo_plane_step(cursor, 1, true);
+			return true;
+		case XKB_KEY_minus:
+		case XKB_KEY_KP_Subtract:
+			qoo_plane_step(cursor, -1, true);
+			return true;
+		case XKB_KEY_0:
+		case XKB_KEY_KP_0:
+		case XKB_KEY_KP_Insert:
+			qoo_plane_toggle(cursor, true);
+			return true;
+		default:
+			break;
+		}
 	}
 	switch (sym) {
 	case XKB_KEY_Return:

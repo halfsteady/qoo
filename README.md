@@ -272,6 +272,33 @@ about your windows and what is on your screens, not about your files.
 
   *Desktop 1 is showing, with its four windows. The second desktop was made
   for an editor in full screen and has its name; the third is called Mail.*
+- **Infinite desktops.** Right-click a desktop in the panel and tick
+  *Infinite*, and it has no edges: windows can lie anywhere, and the screen
+  is what you see of it. It has a grid, and an ∞ in the panel. **Move about**
+  by dragging its empty part (or anything, with the middle button and
+  `Mod`), with the wheel or two fingers over it, or with
+  `Mod+Shift`+arrows; a window held against the edge of the screen takes the
+  view along. **Zoom** with `Mod`+wheel, `Mod+plus` and `Mod+minus`, or by
+  pinching, from 200% down to where everything fits; `Mod+0` shows
+  everything, and again goes back to 100%. Windows can be clicked, typed in,
+  moved and resized at any size. A **map** in the corner shows where the
+  windows are and what you see of them: click or drag in it to go there. It
+  goes away by itself at 100% (*Map in the corner* in Settings → Desktops
+  keeps it, or leaves it out). You cannot get lost: the view stops where the
+  last window would go out of sight, and going to a window, from the panel
+  or with `Mod+Tab`, brings it into view. Any desktop can be infinite, or
+  all of them (Settings → Desktops), and it is remembered. Untick it and the
+  windows are all put back on the screen. What is different there: windows
+  do not snap at the edges (the keys for halves and quarters still work, and
+  mean a part of what you see), one pinned to every desktop stays where it
+  is on the glass, and one that goes full screen gets a desktop of its own.
+  People at the same screen share the view; a cursor lent to a program
+  cannot move it, only that of an infinite desktop nobody is looking at.
+
+  ![An infinite desktop seen from further away, with the map in the corner](docs/infinite.png)
+
+  *Six windows on one infinite desktop, at half size. The map shows what is
+  in view, and what is not.*
 - **Swiping.** Three fingers sideways on a touchpad pull the next desktop in,
   as far and as fast as the fingers go; let go early and it slides back.
 - **Movement.** Desktops slide past, windows grow and fade in and out, and a
@@ -432,7 +459,8 @@ the cursor that opened it.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
-- *Desktops*: every screen's desktops, to name, colour, add and remove.
+- *Desktops*: every screen's desktops, to name, colour, add and remove, and
+  which of them are infinite.
 - *Windows*: whether a full-screen app gets a desktop of its own, and the
   keys for snapping and pinning.
 - *Qooers*: everyone's name and colour, and the desktops each may use;
@@ -465,6 +493,10 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     cursor_theme = Adwaita       # for apps that paint their own pointer
                                  # (default: qoo's own drawings)
     desktops = 4                 # on each screen to start with, 1 to 12
+    infinite = off               # or on: desktops have no edges, unless
+                                 # you say otherwise for one of them
+    minimap = auto               # the map of an infinite one: when it is of
+                                 # use, or always (on), or never (off)
     fullscreen = desktop         # a full-screen window gets its own desktop
                                  # (or window: it covers the one it is on)
     virtual_screens = 1920x1080  # screens with no monitor (a list of sizes)
@@ -497,7 +529,10 @@ A shortcut acts for the cursor whose keyboard pressed it.
 | the same with `Shift` | …and bring the window I am in |
 | `Mod+Ctrl+Up` or `Mod+W` | all desktops at once; again, `Mod+Ctrl+Down` or Escape to go back |
 | three fingers on a touchpad | sideways: the desktop before / after; up: all desktops; down: back |
-| `Mod+Shift+Left` / `Right` / `Up` / `Down` | send my window to the next screen that way |
+| `Mod+Shift+Left` / `Right` / `Up` / `Down` | send my window to the next screen that way; on an infinite desktop, move the view |
+| on an infinite desktop: drag its empty part, or the wheel there | move the view |
+| `Mod`+wheel, `Mod+plus`, `Mod+minus`, or a pinch | zoom in and out |
+| `Mod+0` | see everything; again for 100% |
 | `Mod+Up` or `Mod+F` | maximize / restore |
 | `Mod+Shift+F` | full screen, on a desktop of its own; again to go back |
 | `Mod+Left`, `Mod+Right` | fill the left / right half; again to restore |
@@ -610,8 +645,11 @@ art: <https://blinry.org/multi-seat-wayland/>.
   switch them (they can list the windows on the desktop that is showing).
   Desktops made for full-screen windows are not remembered between runs.
 - **Touchpad gestures** are qoo's own: apps are not told of swipes and
-  pinches. The swipes have been tried by command (`qooctl swipe`), not yet
-  on a real touchpad.
+  pinches. Both have been tried by command (`qooctl swipe`, `qooctl pinch`),
+  not yet on a real touchpad.
+- **Infinite desktops** seen from closer by than 100% are enlarged pictures:
+  apps are not asked to draw themselves sharper. Where everything lies on one
+  is kept while qoo runs, like the windows themselves.
 - **A person's desktop needs a screen.** Two people at one monitor (or
   two viewers of one VNC share) see the same desktop; for a desktop of
   their own, the second person needs a second screen, real or virtual.
@@ -656,6 +694,7 @@ from an SSH session.
     src/output.c     screens: modes, scale, position; virtual screens
     src/desktop.c    desktops, and which screen a window belongs to
     src/view.c       desktops kept going out of sight, for programs working there
+    src/plane.c      infinite desktops: the view, zoom, and the map
     src/overview.c   all desktops at once, previews of one, touchpad swipes
     src/anim.c       animations, and the live copies of windows they move
     src/layer.c      layer-shell clients: third-party bars, wallpapers, launchers

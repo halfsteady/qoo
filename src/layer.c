@@ -110,6 +110,7 @@ void qoo_layer_arrange(struct qoo_output *output) {
 	if (!wlr_box_equal(&output->usable, &usable)) {
 		/* A bar appeared, went away or changed size. */
 		output->usable = usable;
+		qoo_plane_touch(output);
 		qoo_toplevel_reflow(server);
 		qoo_notify_relayout(server, false);
 	}

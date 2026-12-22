@@ -1,4 +1,5 @@
 /* Application windows: frames, titles, placement, and who gets focus. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,18 +54,60 @@ bool qoo_toplevel_visible(struct qoo_toplevel *toplevel) {
 		(qoo_toplevel_on_current(toplevel) || qoo_toplevel_view(toplevel));
 }
 
-/* Draw a window where its desktop is: under the screen's windows, or with
- * the ones of a desktop out of sight. True if that was a move. */
+static bool toplevel_being_dragged(struct qoo_toplevel *toplevel);
+
+/* The nearest place to `box` that is wholly in `area`, or has its top left
+ * corner there. */
+static void put_inside(struct wlr_box *box, const struct wlr_box *area) {
+	if (box->x + box->width > area->x + area->width) {
+		box->x = area->x + area->width - box->width;
+	}
+	if (box->y + box->height > area->y + area->height) {
+		box->y = area->y + area->height - box->height;
+	}
+	box->x = box->x < area->x ? area->x : box->x;
+	box->y = box->y < area->y ? area->y : box->y;
+}
+
+/* It comes from an infinite desktop, where it may have been anywhere, and is
+ * somewhere now that has edges. */
+static void come_ashore(struct qoo_toplevel *toplevel) {
+	if (!toplevel->output || wlr_box_empty(&toplevel->output->usable)) {
+		return;
+	}
+	struct wlr_box frame, *area = &toplevel->output->usable;
+	qoo_toplevel_frame_box(toplevel, &frame);
+	put_inside(&frame, area);
+	put_inside(&toplevel->saved, area);
+	wlr_scene_node_set_position(&toplevel->tree->node, frame.x, frame.y);
+	if (toplevel->tile != QOO_TILE_NONE) {
+		qoo_toplevel_refit(toplevel);
+	}
+}
+
+/* Draw a window where its desktop is: among the screen's windows, on the
+ * infinite desktop it shows, or with the ones of a desktop out of sight.
+ * True if that was a move. */
 bool qoo_toplevel_apply_view(struct qoo_toplevel *toplevel) {
 	struct qoo_shadow *view = qoo_toplevel_view(toplevel);
+	bool plane = qoo_toplevel_on_plane(toplevel);
 	struct wlr_scene_tree *parent = view ? view->windows :
-		toplevel->server->layer_windows;
+		plane && qoo_toplevel_on_current(toplevel) ?
+			qoo_plane_tree(toplevel->output) : toplevel->server->layer_windows;
 	bool moved = toplevel->tree->node.parent != parent;
 	if (moved) {
 		wlr_scene_node_reparent(&toplevel->tree->node, parent);
 	}
+	if (plane) {
+		toplevel->planar = true;
+	} else if (toplevel->planar && toplevel->mapped && !toplevel->fullscreen) {
+		toplevel->planar = false; // (full screen, it may be on its way back)
+		if (!toplevel_being_dragged(toplevel)) {
+			come_ashore(toplevel);
+		}
+	}
 	wlr_scene_node_set_enabled(&toplevel->tree->node,
-		qoo_toplevel_visible(toplevel));
+		qoo_toplevel_visible(toplevel) && (!plane || qoo_plane_near(toplevel)));
 	return moved;
 }
 
@@ -108,16 +151,48 @@ void qoo_toplevel_restack(struct qoo_server *server) {
 	}
 }
 
-/* The room a window has: its own screen, less the panel and any bars. */
+/* The room a window has: its own screen, less the panel and any bars. (Of an
+ * infinite desktop, what that shows of it.) */
 static void toplevel_area(struct qoo_toplevel *toplevel, struct wlr_box *area) {
 	if (toplevel->output && !wlr_box_empty(&toplevel->output->usable)) {
+		struct qoo_map map;
 		*area = toplevel->output->usable;
+		qoo_toplevel_map(toplevel, &map);
+		qoo_map_back(&map, area);
 		return;
 	}
 	struct wlr_box frame;
 	qoo_toplevel_frame_box(toplevel, &frame);
 	qoo_output_usable_box(toplevel->server, frame.x + frame.width / 2.0,
 		frame.y + frame.height / 2.0, area);
+}
+
+/* The room for a tile: a screenful. On an infinite desktop seen from further
+ * away, or closer by, that is the one around the window. */
+static void tile_area(struct qoo_toplevel *toplevel, struct wlr_box *area) {
+	struct qoo_map map;
+	toplevel_area(toplevel, area);
+	qoo_toplevel_map(toplevel, &map);
+	if (map.zoom != 1) {
+		struct wlr_box frame;
+		qoo_toplevel_frame_box(toplevel, &frame);
+		*area = toplevel->output->usable;
+		area->x = frame.x + (frame.width - area->width) / 2;
+		area->y = frame.y + (frame.height - area->height) / 2;
+	}
+}
+
+/* And where that is for one that is tiled already. */
+static void tiled_area(struct qoo_toplevel *toplevel, struct wlr_box *area) {
+	if (toplevel->planar && toplevel->output) {
+		*area = toplevel->output->usable;
+		area->x = toplevel->tile_x;
+		area->y = toplevel->tile_y;
+	} else {
+		toplevel_area(toplevel, area);
+		toplevel->tile_x = area->x;
+		toplevel->tile_y = area->y;
+	}
 }
 
 const char *qoo_toplevel_title(struct qoo_toplevel *toplevel) {
@@ -207,6 +282,15 @@ static bool hit_test_windows(struct qoo_server *server,
 	double sx, sy;
 	struct wlr_scene_node *node = wlr_scene_node_at(&server->layer_windows->node,
 		lx + (view ? view->dx : 0), ly + (view ? view->dy : 0), &sx, &sy);
+	struct qoo_output *output = node || view ? NULL : qoo_output_at(server, lx, ly);
+	if (output && qoo_plane_copying(output)) {
+		/* What is seen here are copies: which of the windows is that? */
+		struct qoo_map map;
+		qoo_plane_map(output, output->desktop, &map);
+		lx = (lx - map.x) / map.zoom;
+		ly = (ly - map.y) / map.zoom;
+		node = wlr_scene_node_at(&qoo_plane_tree(output)->node, lx, ly, &sx, &sy);
+	}
 	if (!node) {
 		return false;
 	}
@@ -233,7 +317,7 @@ static bool hit_test_windows(struct qoo_server *server,
 	if (title > 0 && ly >= box.y + b && ly < box.y + b + title &&
 			lx >= box.x + b && lx < box.x + box.width - b) {
 		hit->part = QOO_HIT_TITLEBAR;
-		int from_right = box.x + box.width - b - 1 - (int)lx;
+		int from_right = box.x + box.width - b - 1 - (int)floor(lx);
 		if (has_controls(hit->toplevel) && from_right < 3 * QOO_CONTROL_WIDTH) {
 			static const enum qoo_control order[] = {QOO_CONTROL_CLOSE,
 				QOO_CONTROL_MAXIMIZE, QOO_CONTROL_MINIMIZE};
@@ -289,8 +373,14 @@ bool qoo_hit_test(struct qoo_server *server, struct qoo_shadow *view,
 		hit->part = QOO_HIT_PANEL;
 		return true;
 	}
-	if (qoo_layer_hit_test(server, ZWLR_LAYER_SHELL_V1_LAYER_TOP, lx, ly, hit) ||
-			hit_test_windows(server, NULL, lx, ly, hit) ||
+	if (qoo_layer_hit_test(server, ZWLR_LAYER_SHELL_V1_LAYER_TOP, lx, ly, hit)) {
+		return true;
+	}
+	if (qoo_plane_map_at(server, lx, ly)) {
+		hit->part = QOO_HIT_MAP;
+		return true;
+	}
+	if (hit_test_windows(server, NULL, lx, ly, hit) ||
 			qoo_layer_hit_test(server, ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, lx, ly, hit) ||
 			qoo_layer_hit_test(server, ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, lx, ly, hit)) {
 		return true;
@@ -543,9 +633,23 @@ void qoo_toplevel_set_sticky(struct qoo_toplevel *toplevel, bool sticky) {
 	if (!toplevel->mapped || toplevel->sticky == sticky) {
 		return;
 	}
+	struct qoo_map map;
+	qoo_toplevel_map(toplevel, &map);
 	toplevel->sticky = sticky;
 	if (toplevel->output) {
 		toplevel->desktop = toplevel->output->desktop;
+	}
+	if (sticky) {
+		/* (From an infinite desktop onto the glass, where it is seen; and
+		 * back.) */
+		struct wlr_scene_node *node = &toplevel->tree->node;
+		wlr_scene_node_set_position(node, (int)(map.x + node->x * map.zoom),
+			(int)(map.y + node->y * map.zoom));
+	} else {
+		struct wlr_scene_node *node = &toplevel->tree->node;
+		qoo_toplevel_map(toplevel, &map);
+		wlr_scene_node_set_position(node, (int)((node->x - map.x) / map.zoom),
+			(int)((node->y - map.y) / map.zoom));
 	}
 	qoo_toplevel_update_visibility(toplevel);
 	qoo_desktop_drop_strays(toplevel->server);
@@ -664,13 +768,13 @@ void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile) {
 		return;
 	}
 	struct wlr_box box;
-	struct qoo_effect *effect = qoo_effect_reshape(toplevel);
+	qoo_effect_reshape(toplevel);
 	if (tile == QOO_TILE_NONE) {
 		box = toplevel->saved;
 	} else {
 		struct wlr_box frame;
 		qoo_toplevel_frame_box(toplevel, &frame);
-		toplevel_area(toplevel, &box);
+		tile_area(toplevel, &box);
 		if (box.width <= 0 || box.height <= 0) {
 			qoo_effect_drop(toplevel);
 			return;
@@ -688,12 +792,14 @@ void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile) {
 			}
 		}
 		struct wlr_box area = box;
+		toplevel->tile_x = area.x;
+		toplevel->tile_y = area.y;
 		qoo_tile_box(&area, tile, &box);
 	}
 	toplevel->tile = tile;
 	toplevel_send_tile_state(toplevel);
 	qoo_toplevel_set_frame_box(toplevel, &box);
-	qoo_effect_reshape_to(effect, &box);
+	qoo_effect_reshape_to(toplevel, &box);
 }
 
 /*
@@ -709,12 +815,13 @@ void qoo_toplevel_reflow(struct qoo_server *server) {
 
 /* One window: fit it to its screen as it is now. */
 void qoo_toplevel_refit(struct qoo_toplevel *toplevel) {
-	if (!toplevel->mapped || toplevel_being_dragged(toplevel)) {
-		return;
+	if (!toplevel->mapped || toplevel_being_dragged(toplevel) ||
+			(qoo_toplevel_on_plane(toplevel) && toplevel->tile == QOO_TILE_NONE)) {
+		return; // (on an infinite desktop, nothing is out of reach)
 	}
 	struct wlr_box frame, area, next;
 	qoo_toplevel_frame_box(toplevel, &frame);
-	toplevel_area(toplevel, &area);
+	tiled_area(toplevel, &area);
 	if (area.width <= 0 || area.height <= 0) {
 		return;
 	}
@@ -812,6 +919,7 @@ void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen)
 		return;
 	}
 	struct wlr_box box;
+	bool plane = qoo_toplevel_on_plane(toplevel);
 	if (fullscreen) {
 		if (!toplevel->output || wlr_box_empty(&toplevel->output->box)) {
 			return;
@@ -830,12 +938,13 @@ void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen)
 	}
 	/* (It is seen to grow or shrink; the desktop it gets, or gives up, is not
 	 * seen to turn as well.) */
-	struct qoo_effect *effect = qoo_effect_reshape(toplevel);
+	qoo_effect_reshape(toplevel);
 	server->keep_still++;
 	toplevel->fullscreen = fullscreen;
-	if (fullscreen && server->fullscreen_desktop && !toplevel->sticky) {
+	if (fullscreen && (server->fullscreen_desktop || plane) && !toplevel->sticky) {
 		/* As on a Mac: it gets a desktop to itself, next to the one it was
-		 * on, and that desktop goes when it leaves full screen. */
+		 * on, and that desktop goes when it leaves full screen. (From an
+		 * infinite one, always: it would be in the way of the rest there.) */
 		struct qoo_output *output = toplevel->output;
 		bool showing = qoo_toplevel_on_current(toplevel);
 		int made = qoo_desktop_insert(output, toplevel->desktop + 1, "",
@@ -860,7 +969,7 @@ void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen)
 	if (!fullscreen && toplevel->tile != QOO_TILE_NONE) {
 		/* Back into its tile, on the screen as it is now. */
 		struct wlr_box area;
-		toplevel_area(toplevel, &area);
+		tiled_area(toplevel, &area);
 		if (!wlr_box_empty(&area)) {
 			qoo_tile_box(&area, toplevel->tile, &box);
 		}
@@ -872,7 +981,7 @@ void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen)
 	}
 	qoo_covered_update(server);
 	server->keep_still--;
-	qoo_effect_reshape_to(effect, &box);
+	qoo_effect_reshape_to(toplevel, &box);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());
@@ -1167,6 +1276,16 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	if (wlr_box_empty(&area)) {
 		qoo_output_usable_box(server, lx, ly, &area);
 	}
+	if (owner) {
+		qoo_plane_point(owner, lx, ly, &lx, &ly);
+	}
+	/* (However much of an infinite desktop there is to be seen, no window is
+	 * to be bigger than the screen.) */
+	int most_w = area.width, most_h = area.height;
+	if (qoo_toplevel_on_plane(toplevel)) {
+		most_w = toplevel->output->usable.width;
+		most_h = toplevel->output->usable.height;
+	}
 	int step = (int)(toplevel->id % 6) * 28;
 	int x = owner ? (int)lx - frame.width / 2 + step : area.x + 60 + step;
 	int y = owner ? (int)ly - frame.height / 2 + step : area.y + 60 + step;
@@ -1179,15 +1298,14 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	wlr_scene_node_set_position(&toplevel->tree->node, x, y);
 	qoo_arrange_changed_of(toplevel);
 	if (area.width > 0 && area.height > 0 &&
-			(frame.width > area.width || frame.height > area.height)) {
+			(frame.width > most_w || frame.height > most_h)) {
 		/* It asked for more room than there is: it gets what there is. */
 		struct wlr_box fit = {x, y,
-			frame.width > area.width ? area.width : frame.width,
-			frame.height > area.height ? area.height : frame.height};
+			frame.width > most_w ? most_w : frame.width,
+			frame.height > most_h ? most_h : frame.height};
 		qoo_toplevel_set_frame_box(toplevel, &fit);
 	}
-	wlr_scene_node_set_enabled(&toplevel->tree->node,
-		qoo_toplevel_visible(toplevel));
+	qoo_toplevel_apply_view(toplevel);
 	wlr_scene_node_raise_to_top(&toplevel->tree->node);
 
 	qoo_toplevel_refresh_focus(toplevel);
@@ -1228,15 +1346,15 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor
 		if (toplevel->output == at && toplevel->desktop != on) {
 			qoo_toplevel_send_to_desktop(toplevel, on);
 		}
-		struct wlr_box frame, area = at->usable;
+		struct wlr_box frame, area;
+		double x, y;
+		qoo_plane_point(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &x, &y);
+		toplevel_area(toplevel, &area);
 		qoo_toplevel_frame_box(toplevel, &frame);
-		int x = (int)cursor->wlr_cursor->x - frame.width / 2;
-		int y = (int)cursor->wlr_cursor->y - frame.height / 2;
-		if (x + frame.width > area.x + area.width) x = area.x + area.width - frame.width;
-		if (y + frame.height > area.y + area.height) y = area.y + area.height - frame.height;
-		if (x < area.x) x = area.x;
-		if (y < area.y) y = area.y;
-		wlr_scene_node_set_position(&toplevel->tree->node, x, y);
+		frame.x = (int)x - frame.width / 2;
+		frame.y = (int)y - frame.height / 2;
+		put_inside(&frame, &area);
+		wlr_scene_node_set_position(&toplevel->tree->node, frame.x, frame.y);
 		qoo_toplevel_update_visibility(toplevel);
 		qoo_toplevel_refresh_focus(toplevel);
 	}
@@ -1256,6 +1374,7 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	toplevel->fullscreen = false;
 	toplevel->on_top = false;
 	toplevel->sticky = false;
+	toplevel->planar = false;
 	qoo_foreign_unmap(toplevel);
 	wlr_scene_node_set_enabled(&toplevel->tree->node, false);
 	struct qoo_cursor *cursor;
@@ -1518,7 +1637,11 @@ static void popup_handle_commit(struct wl_listener *listener, void *data) {
 			ly -= view->dy;
 		}
 		struct wlr_box area;
-		qoo_output_usable_box(popup->server, lx, ly, &area);
+		if (qoo_toplevel_on_plane(toplevel)) {
+			toplevel_area(toplevel, &area); // (as much as can be seen of it)
+		} else {
+			qoo_output_usable_box(popup->server, lx, ly, &area);
+		}
 		if (area.width > 0 && area.height > 0) {
 			area.x -= lx;
 			area.y -= ly;

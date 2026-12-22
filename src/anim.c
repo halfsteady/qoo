@@ -530,6 +530,7 @@ static struct qoo_effect *effect_new(struct qoo_toplevel *toplevel,
 	struct qoo_output *output = toplevel->output;
 	qoo_effect_drop(toplevel);
 	if (!qoo_anim_can(output) || output->overview || output->slide ||
+			(qoo_plane_copying(output) && !toplevel->sticky) ||
 			!qoo_toplevel_on_current(toplevel) || !in_front(toplevel)) {
 		return NULL;
 	}
@@ -599,12 +600,21 @@ void qoo_effect_tuck(struct qoo_toplevel *toplevel, bool away) {
 
 /* It is going to be somewhere else, or another size: call this before, and
  * the other one after. */
-struct qoo_effect *qoo_effect_reshape(struct qoo_toplevel *toplevel) {
-	return qoo_toplevel_showing(toplevel) ?
-		effect_new(toplevel, EFFECT_RESHAPE) : NULL;
+void qoo_effect_reshape(struct qoo_toplevel *toplevel) {
+	if (qoo_toplevel_showing(toplevel)) {
+		effect_new(toplevel, EFFECT_RESHAPE);
+	}
 }
 
-void qoo_effect_reshape_to(struct qoo_effect *effect, const struct wlr_box *box) {
+void qoo_effect_reshape_to(struct qoo_toplevel *toplevel, const struct wlr_box *box) {
+	/* (If it is still there: what was done in between, such as switching
+	 * desktops, can have put an end to it.) */
+	struct qoo_effect *each, *effect = NULL;
+	wl_list_for_each(each, &toplevel->server->effects, link) {
+		if (each->toplevel == toplevel && each->kind == EFFECT_RESHAPE && !each->anim) {
+			effect = each;
+		}
+	}
 	if (effect) {
 		effect->to = *box;
 		effect->before = effect->mirror;
@@ -654,7 +664,7 @@ void qoo_fade_in(struct qoo_output *output, struct wlr_scene_buffer *node) {
 
 struct slide_item {
 	struct qoo_mirror *mirror;
-	int x, y;
+	double x, y, scale;
 	int at;     // -1: from the desktop on the left, 1: on the right
 	bool still; // (on every desktop, or behind them all)
 };
@@ -683,13 +693,13 @@ void qoo_stage_backdrop_back(struct qoo_output *output) {
 	}
 }
 
-static void slide_add(struct qoo_slide *slide, struct wlr_scene_node *of, int x,
-		int y, int at, bool still) {
+static void slide_add(struct qoo_slide *slide, struct wlr_scene_node *of, double x,
+		double y, double scale, int at, bool still) {
 	slide->items = realloc(slide->items,
 		(size_t)(slide->n + 1) * sizeof(*slide->items));
 	slide->items[slide->n++] = (struct slide_item){
-		.mirror = qoo_mirror_create(slide->tree, of), .x = x, .y = y, .at = at,
-		.still = still,
+		.mirror = qoo_mirror_create(slide->tree, of), .x = x, .y = y,
+		.scale = scale, .at = at, .still = still,
 	};
 }
 
@@ -698,7 +708,8 @@ static void slide_place(struct qoo_slide *slide) {
 	for (int i = 0; i < slide->n; i++) {
 		struct slide_item *item = &slide->items[i];
 		double off = item->still ? 0 : (item->at - slide->pos) * box->width;
-		qoo_mirror_place(item->mirror, item->x + off, item->y, 1, 1, 1, box);
+		qoo_mirror_place(item->mirror, item->x + off, item->y, item->scale,
+			item->scale, 1, box);
 	}
 }
 
@@ -716,7 +727,7 @@ static struct qoo_slide *slide_new(struct qoo_output *output, const int desktops
 			if (layer->output == output && layer->mapped && !layer->put_away &&
 					(int)layer->layer_surface->current.layer == pass) {
 				struct wlr_scene_node *node = &layer->scene->tree->node;
-				slide_add(slide, node, node->x, node->y, 0, true);
+				slide_add(slide, node, node->x, node->y, 1, 0, true);
 			}
 		}
 	}
@@ -728,9 +739,13 @@ static struct qoo_slide *slide_new(struct qoo_output *output, const int desktops
 		for (int i = 0; i < 3; i++) {
 			if (toplevel->sticky ? i == 1 : toplevel->desktop == desktops[i]) {
 				struct wlr_box frame;
+				struct qoo_map map = {0, 0, 1};
 				qoo_toplevel_frame_box(toplevel, &frame);
-				slide_add(slide, &toplevel->tree->node, frame.x, frame.y, i - 1,
-					toplevel->sticky);
+				if (qoo_toplevel_on_plane(toplevel)) {
+					qoo_plane_map(output, toplevel->desktop, &map);
+				}
+				slide_add(slide, &toplevel->tree->node, map.x + frame.x * map.zoom,
+					map.y + frame.y * map.zoom, map.zoom, i - 1, toplevel->sticky);
 			}
 		}
 	}
@@ -752,6 +767,7 @@ void qoo_slide_drop(struct qoo_output *output) {
 	wlr_scene_node_destroy(&slide->tree->node);
 	free(slide->items);
 	free(slide);
+	qoo_plane_touch(output); // (what was behind it is to be seen again)
 }
 
 static void slide_step(void *data, double t) {
@@ -776,7 +792,7 @@ static void slide_go(struct qoo_slide *slide, double to) {
 		slide_step, slide_done, slide);
 }
 
-static void effects_drop_on(struct qoo_output *output) {
+void qoo_effects_drop_on(struct qoo_output *output) {
 	struct qoo_effect *effect, *tmp;
 	wl_list_for_each_safe(effect, tmp, &output->server->effects, link) {
 		if (effect->output == output) {
@@ -792,7 +808,7 @@ void qoo_slide(struct qoo_output *output, int from, int to) {
 	if (output->server->keep_still || !qoo_anim_can(output)) {
 		return;
 	}
-	effects_drop_on(output);
+	qoo_effects_drop_on(output);
 	if (slide && slide->held) {
 		slide_go(slide, side); // (pushed there by hand: on from where it is)
 		return;
@@ -818,7 +834,7 @@ void qoo_slide_hold(struct qoo_output *output, double pos) {
 	}
 	if (!slide || !slide->held) {
 		qoo_anim_settle(output->server, output);
-		effects_drop_on(output);
+		qoo_effects_drop_on(output);
 		int d = output->desktop;
 		int desktops[3] = {d - 1, d, d + 1 < output->ndesktops ? d + 1 : -1};
 		slide = slide_new(output, desktops);
@@ -842,8 +858,9 @@ void qoo_slide_return(struct qoo_output *output) {
 void qoo_anim_output_gone(struct qoo_output *output) {
 	qoo_panel_tips_drop(output);
 	qoo_overview_drop(output);
+	qoo_plane_settle(output);
 	qoo_anim_settle(output->server, output);
-	effects_drop_on(output);
+	qoo_effects_drop_on(output);
 }
 
 void qoo_anim_init(struct qoo_server *server) {

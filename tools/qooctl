@@ -63,6 +63,18 @@ Every command prints one line of JSON. Examples:
                                         its colour in the bar (or: next | none)
     qooctl desktop-open HEADLESS-1 2 3 off
                                         keep cursor 3 off desktop 2 (on: let it back)
+    qooctl desktop-infinite HEADLESS-1 2 on
+                                        make desktop 2 infinite, or not (off, toggle;
+                                        "all" for every desktop of that screen)
+    qooctl view 1                       what cursor 1 sees of the infinite desktop it is
+                                        on: how far it is from where it began, how big
+                                        things are, and where its map is
+    qooctl view 1 pan 400 0             move about (in points of the desktop)
+    qooctl view 1 zoom 0.5              how big things are (or: in | out; then X Y, the
+                                        point that stays put); also: fit | reset
+    qooctl view 1 to 5                  bring window 5 into view
+    qooctl pinch 1 begin                two fingers on a touchpad: then
+                                        "pinch 1 by 0.8" ..., "pinch 1 end"
     qooctl tips                         what each pointer is on in the bar, and what
                                         the bar says about it
     qooctl set terminal kitty           change a setting now and keep it (no value:

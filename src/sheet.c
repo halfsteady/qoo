@@ -61,7 +61,8 @@ enum row_kind { ROW_HEADER, ROW_TEXT, ROW_SEP, ROW_ITEM, ROW_FIELD, ROW_SNAP };
 enum action {
 	ACT_NONE,
 	ACT_DESK_GO, ACT_DESK_RENAME, ACT_DESK_NAME_SET, ACT_DESK_ADD,
-	ACT_DESK_REMOVE, ACT_DESK_COLOR,
+	ACT_DESK_REMOVE, ACT_DESK_COLOR, ACT_DESK_INFINITE, ACT_DESK_ALL_INFINITE,
+	ACT_DESK_FIT,
 	ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
@@ -295,6 +296,14 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	color_of(row, output->desktop_color[d]);
 	snprintf(row->value, sizeof(row->value), "%s",
 		output->desktop_color[d] ? "" : "none");
+	row = add_item(sheet, "infinite", "Infinite: no edges, zoom in and out",
+		ACT_DESK_INFINITE);
+	row->check = output->planes[d].on;
+	row->disabled = output->desktop_owner[d] != 0;
+	if (output->planes[d].on && d == output->desktop) {
+		add_item(sheet, "fit", output->planes[d].zoom == 1 ? "See all of it" :
+			"Back to 100%", ACT_DESK_FIT);
+	}
 	row = add_item(sheet, "add", "New desktop after this one", ACT_DESK_ADD);
 	row->disabled = output->ndesktops >= QOO_MAX_DESKTOPS;
 	if (output->desktop_owner[d]) {
@@ -721,6 +730,23 @@ static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
 
 static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 	struct qoo_output *output;
+	struct sheet_row *every = add_item(sheet, "all-infinite",
+		"Every desktop is infinite", ACT_DESK_ALL_INFINITE);
+	every->check = qoo_plane_everywhere(server);
+	char how[480];
+	snprintf(how, sizeof(how), "An infinite desktop has no edges. Drag its empty "
+		"part, or scroll there, to move about; %s and the wheel go closer and "
+		"further away, and %s+0 shows all of it. The map in the corner says where "
+		"everything is. Below, or in a desktop's right-click menu in the bar, it "
+		"is for that one alone.", mod_name(server), mod_name(server));
+	add_text(sheet, how);
+	const char *map = setting_or_env(server, "minimap", "QOO_MINIMAP");
+	bool always = !strcmp(map, "on"), never = !strcmp(map, "off");
+	every = add_item(sheet, "minimap", "The map in the corner", ACT_SET_TO);
+	snprintf(every->ref, sizeof(every->ref), "minimap");
+	snprintf(every->hint, sizeof(every->hint), "%s", always ? "off" : never ? "auto" : "on");
+	snprintf(every->value, sizeof(every->value), "%s", always ? "Always" :
+		never ? "Never" : "While moving about");
 	wl_list_for_each(output, &server->outputs, link) {
 		char line[160], id[48];
 		snprintf(line, sizeof(line), "%s  ·  %d×%d", output->wlr_output->name,
@@ -753,6 +779,11 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 			color_of(row, output->desktop_color[d]);
 			snprintf(row->value, sizeof(row->value), "%s",
 				output->desktop_color[d] ? "" : "none");
+			snprintf(id, sizeof(id), "infinite-%s-%d", output->wlr_output->name, d + 1);
+			row = add_item(sheet, id, "    Infinite", ACT_DESK_INFINITE);
+			snprintf(row->ref, sizeof(row->ref), "%s", output->wlr_output->name);
+			row->b = d;
+			row->check = output->planes[d].on;
 		}
 		snprintf(id, sizeof(id), "add-%s", output->wlr_output->name);
 		struct sheet_row *row = add_item(sheet, id, "+  New desktop", ACT_DESK_ADD);
@@ -2187,6 +2218,23 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		if (output) {
 			qoo_desktop_next_color(output, row.b);
 		}
+		break;
+	case ACT_DESK_INFINITE:
+		if (output && row.b < output->ndesktops) {
+			bool on = !output->planes[row.b].on;
+			if (qoo_plane_set(output, row.b, on) && on && sheet->kind == SHEET_MENU) {
+				snprintf(text, sizeof(text), "Drag the empty desktop to move about. "
+					"%s and the wheel go closer and further away, and %s+0 shows "
+					"all of it.", mod_name(server), mod_name(server));
+				qoo_notify_show(server, cursor, "This desktop has no edges now", text);
+			}
+		}
+		break;
+	case ACT_DESK_ALL_INFINITE:
+		qoo_plane_set_all(server, !qoo_plane_everywhere(server));
+		break;
+	case ACT_DESK_FIT:
+		qoo_plane_toggle(cursor, false);
 		break;
 
 	case ACT_WIN_MAX:

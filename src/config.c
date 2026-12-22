@@ -8,6 +8,8 @@
  *   panel = on                   # or off
  *   pointers = separate          # or shared: every mouse drives cursor 1
  *   animations = on              # or off
+ *   infinite = off               # or on: desktops without edges
+ *   minimap = auto               # the map of one: or on (always), or off
  *   lock_after = 10              # minutes without input; 0 = never
  *   fullscreen = desktop         # a full-screen window gets a desktop of its
  *                                # own (or window: it stays where it is)
@@ -40,6 +42,8 @@ static const struct {
 	{"clock", "QOO_CLOCK"},
 	{"clock_date", "QOO_CLOCK_DATE"},
 	{"animations", "QOO_ANIMATIONS"},
+	{"infinite", "QOO_INFINITE"},
+	{"minimap", "QOO_MINIMAP"},
 	{"panel", "QOO_PANEL"},
 	{"pointers", "QOO_POINTERS"},
 	{"desktops", "QOO_DESKTOPS"},
@@ -267,7 +271,7 @@ static const char *setting_env(const char *key) {
  * families of them: a screen's desktops, how to lend, and so on.) */
 bool qoo_setting_known(const char *key) {
 	static const char *const families[] = {"agent.", "desktops.",
-		"desktop_colors.", "desktop_closed.", "installs"};
+		"desktop_colors.", "desktop_closed.", "desktop_infinite.", "installs"};
 	for (size_t i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
 		if (!strncmp(key, families[i], strlen(families[i]))) {
 			return true;
@@ -330,6 +334,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		qoo_wallpaper_update(server);
 	} else if (!strcmp(key, "clock") || !strcmp(key, "clock_date")) {
 		qoo_panel_update(server);
+	} else if (!strcmp(key, "minimap")) {
+		qoo_plane_touch_all(server);
 	} else if (!strcmp(key, "cursor_size")) {
 		/* qoo's own pointers change now; an app picks its size up when it
 		 * starts. */

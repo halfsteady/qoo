@@ -128,19 +128,29 @@ static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 	fputs("]}", out);
 }
 
+/* Where a window is, for a pointer that is to go there: as it is seen, which
+ * on an infinite desktop can be smaller or bigger than the app has made it. */
 static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
-	struct wlr_box box;
+	struct wlr_box box, content, seen;
+	struct qoo_map map;
 	qoo_toplevel_frame_box(toplevel, &box);
 	int title = qoo_toplevel_titlebar(toplevel), b = qoo_toplevel_border(toplevel);
+	content = (struct wlr_box){box.x + b, box.y + b + title, toplevel->content_w,
+		toplevel->content_h};
+	qoo_toplevel_map(toplevel, &map);
+	qoo_map_box(&map, &box);
+	qoo_map_box(&map, &content);
+	bool in_view = toplevel->output &&
+		wlr_box_intersection(&seen, &box, &toplevel->output->box);
 	fprintf(out, "{\"id\":%u,\"title\":", toplevel->id);
 	qoo_json_string(out, toplevel->xdg_toplevel->title);
 	fputs(",\"app_id\":", out);
 	qoo_json_string(out, toplevel->xdg_toplevel->app_id);
 	fprintf(out, ",\"pid\":%d,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d",
 		(int)toplevel->cseat->pid, box.x, box.y, box.width, box.height);
-	fprintf(out, ",\"content\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}",
-		box.x + b, box.y + b + title, toplevel->content_w,
-		toplevel->content_h);
+	fprintf(out, ",\"content\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}"
+		",\"scale\":%.4g,\"in_view\":%s", content.x, content.y, content.width,
+		content.height, map.zoom, in_view ? "true" : "false");
 	fprintf(out, ",\"minimized\":%s,\"tile\":\"%s\",\"fullscreen\":%s,"
 		"\"on_top\":%s,\"every_desktop\":%s",
 		toplevel->minimized ? "true" : "false", qoo_tile_name(toplevel->tile),
@@ -232,6 +242,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	char *rest = line;
 	char *cmd = qoo_next_word(&rest);
 	uint32_t now = qoo_now_msec();
+	qoo_plane_flush(server); // (things are where the last command put them)
 
 	if (!strcmp(cmd, "cursors")) {
 		fputs("{\"ok\":true,\"cursors\":[", out);
@@ -409,8 +420,17 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			if (toplevel && qoo_toplevel_visible(toplevel)) {
 				output = toplevel->output;
 				view = qoo_toplevel_view(toplevel);
+				struct qoo_map map;
 				qoo_toplevel_frame_box(toplevel, &box);
+				qoo_toplevel_map(toplevel, &map);
+				qoo_map_box(&map, &box);
 				crop = &box;
+				struct wlr_box seen;
+				if (output && !wlr_box_intersection(&seen, &box, &output->box)) {
+					reply_error(out, "that window is out of view on its infinite "
+						"desktop (view CURSOR to WINDOW, or focus it, brings it in)");
+					return;
+				}
 			}
 		}
 		if (!output) {
@@ -674,11 +694,11 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		qoo_panel_tips(server, out);
 	} else if (!strcmp(cmd, "desktop-add") || !strcmp(cmd, "desktop-remove") ||
 			!strcmp(cmd, "desktop-name") || !strcmp(cmd, "desktop-color") ||
-			!strcmp(cmd, "desktop-open")) {
+			!strcmp(cmd, "desktop-open") || !strcmp(cmd, "desktop-infinite")) {
 		/* desktop-add OUTPUT [AFTER] [name]; desktop-remove OUTPUT N;
 		 * desktop-name OUTPUT N [name]; desktop-color OUTPUT N [#rrggbb|next];
 		 * desktop-open OUTPUT N CURSOR on|off (off: that cursor is kept
-		 * off it) */
+		 * off it); desktop-infinite OUTPUT N|all on|off|toggle */
 		struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
 		if (!output) {
 			reply_error(out, "no such output");
@@ -696,6 +716,29 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				return;
 			}
 			fprintf(out, "{\"ok\":true,\"desktop\":%d}", made + 1);
+			return;
+		}
+		if (!strcmp(cmd, "desktop-infinite")) {
+			char *number = qoo_next_word(&rest), *how = qoo_next_word(&rest);
+			bool all = !strcmp(number, "all"), toggle = !strcmp(how, "toggle");
+			if (!toggle && strcmp(how, "on") && strcmp(how, "off")) {
+				reply_error(out, "usage: desktop-infinite OUTPUT N|all on|off|toggle");
+				return;
+			}
+			int first = all ? 0 : atoi(number) - 1;
+			int last = all ? output->ndesktops - 1 : first;
+			if (first < 0 || last >= output->ndesktops) {
+				reply_error(out, "no such desktop");
+				return;
+			}
+			for (int d = first; d <= last; d++) {
+				if (!qoo_plane_set(output, d, toggle ? !qoo_plane_on(output, d) :
+						!strcmp(how, "on")) && !all) {
+					reply_error(out, "that desktop belongs to a full-screen window");
+					return;
+				}
+			}
+			qoo_desktop_describe(server, out);
 			return;
 		}
 		int which = atoi(qoo_next_word(&rest)) - 1;
@@ -1022,6 +1065,35 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "view")) {
+		/* view CURSOR [pan DX DY | zoom in|out|N [X Y] | fit | reset |
+		 * to WINDOW]: of the infinite desktop that cursor is on; and how it
+		 * stands */
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		const char *why = qoo_plane_command(cursor, rest);
+		if (why) {
+			reply_error(out, why);
+			return;
+		}
+		qoo_plane_describe(cursor, out);
+	} else if (!strcmp(cmd, "pinch")) {
+		/* pinch CURSOR begin | by SCALE [DX DY] | end: two fingers on a
+		 * touchpad (SCALE: how far apart they are, 1 being where they began) */
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		char *what = qoo_next_word(&rest);
+		double scale = 1, dx = 0, dy = 0;
+		if (!strcmp(what, "by") && (!arg_number(&rest, &scale, out) ||
+				!arg_optional(&rest, &dx, out) || !arg_optional(&rest, &dy, out))) {
+			return;
+		} else if (strcmp(what, "by") && strcmp(what, "begin") && strcmp(what, "end")) {
+			reply_error(out, "usage: pinch CURSOR begin | by SCALE [DX DY] | end");
+			return;
+		}
+		qoo_plane_pinch(cursor, what[0] == 'e' ? 'e' : what[1] == 'e' ? 'b' : 'u',
+			scale, dx, dy);
+		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "desktop")) {
 		/* desktop CURSOR N|next|prev [take]: on the screen that cursor is at */
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
@@ -1326,7 +1398,8 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		unsigned id = 0;
 		static const char *const acting[] = {"move", "move-rel", "button",
 			"scroll", "key", "type", "focus", "spawn", "launcher", "click",
-			"drag", "scroll-at", "sheet", "overview", "swipe", NULL};
+			"drag", "scroll-at", "sheet", "overview", "swipe", "view", "pinch",
+			NULL};
 		if (sscanf(line, "%15s %u", word, &id) == 2) {
 			struct qoo_cursor *cursor = qoo_cursor_by_id(server, id);
 			for (int i = 0; cursor && acting[i]; i++) {

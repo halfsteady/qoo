@@ -60,7 +60,7 @@ struct qoo_toplevel *qoo_desktop_full(struct qoo_output *output, int desktop) {
 
 struct mini_window {
 	struct qoo_mirror *mirror;
-	int x, y; // from the corner of the screen
+	double x, y, scale; // from the corner of the screen
 };
 
 struct qoo_mini {
@@ -86,15 +86,24 @@ static uint64_t desktop_sum(struct qoo_output *output, int desktop) {
 			sum = qoo_mirror_sum(&toplevel->tree->node, sum);
 		}
 	}
+	/* (An infinite one can be seen from another distance.) */
+	struct qoo_map map;
+	uint64_t bits[3];
+	qoo_plane_map(output, desktop, &map);
+	memcpy(bits, &map, sizeof(bits));
+	for (int i = 0; i < 3; i++) {
+		sum = (sum ^ bits[i] ^ bits[i] >> 29) * 0x100000001b3u;
+	}
 	return sum;
 }
 
-static void mini_add(struct qoo_mini *mini, struct wlr_scene_node *of, int x, int y) {
+static void mini_add(struct qoo_mini *mini, struct wlr_scene_node *of, double x,
+		double y, double scale) {
 	mini->windows = realloc(mini->windows,
 		(size_t)(mini->n + 1) * sizeof(*mini->windows));
 	mini->windows[mini->n++] = (struct mini_window){
 		qoo_mirror_create(mini->tree, of), x - mini->output->box.x,
-		y - mini->output->box.y};
+		y - mini->output->box.y, scale};
 }
 
 static void mini_clear(struct qoo_mini *mini) {
@@ -114,7 +123,7 @@ static void mini_fill(struct qoo_mini *mini) {
 			if (layer->output == mini->output && layer->mapped && !layer->put_away &&
 					(int)layer->layer_surface->current.layer == pass) {
 				struct wlr_scene_node *node = &layer->scene->tree->node;
-				mini_add(mini, node, node->x, node->y);
+				mini_add(mini, node, node->x, node->y, 1);
 			}
 		}
 	}
@@ -124,9 +133,17 @@ static void mini_fill(struct qoo_mini *mini) {
 	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
 		if (on_desktop(toplevel, mini->output, mini->desktop) && !toplevel->minimized) {
 			struct wlr_box frame;
+			struct qoo_map map = {0, 0, 1};
 			qoo_toplevel_frame_box(toplevel, &frame);
-			mini_add(mini, &toplevel->tree->node, frame.x, frame.y);
+			if (qoo_toplevel_on_plane(toplevel)) {
+				qoo_plane_map(mini->output, mini->desktop, &map);
+			}
+			mini_add(mini, &toplevel->tree->node, map.x + frame.x * map.zoom,
+				map.y + frame.y * map.zoom, map.zoom);
 		}
+	}
+	if (qoo_plane_on(mini->output, mini->desktop)) {
+		wlr_scene_node_raise_to_top(&mini->band->node); // (they go under the panel)
 	}
 	mini->sum = desktop_sum(mini->output, mini->desktop);
 }
@@ -159,7 +176,8 @@ void qoo_mini_place(struct qoo_mini *mini, double x, double y, double alpha) {
 	for (int i = 0; i < mini->n; i++) {
 		struct mini_window *window = &mini->windows[i];
 		qoo_mirror_place(window->mirror, clip.x + window->x * scale,
-			clip.y + window->y * scale, scale, scale, alpha, &seen);
+			clip.y + window->y * scale, scale * window->scale, scale * window->scale,
+			alpha, &seen);
 	}
 }
 
@@ -211,7 +229,8 @@ struct ov_window {
 	uint32_t id;
 	int desktop;
 	bool minimized;
-	struct wlr_box frame; // where it is
+	struct wlr_box frame; // where it is among the others, and how big
+	struct wlr_box from;  // where it is seen
 	struct wlr_box slot;  // and where it goes here
 	struct qoo_mirror *mirror;
 	struct qoo_piece label;
@@ -412,7 +431,7 @@ static struct ov_window *window_by_id(struct qoo_overview *ov, uint32_t id) {
 /* Where a window is drawn now. */
 static void window_box(struct qoo_overview *ov, struct ov_window *window,
 		double *x, double *y, double *w, double *h, double *alpha) {
-	struct wlr_box *slot = &window->slot, *frame = &window->frame;
+	struct wlr_box *slot = &window->slot, *frame = &window->from;
 	double off = (window->desktop - ov->pos) * ov->output->box.width;
 	bool home = window->desktop == ov->output->desktop && !window->minimized;
 	double t = home ? ov->open : 1;
@@ -583,6 +602,12 @@ static void windows_fill(struct qoo_overview *ov) {
 		qoo_toplevel_frame_box(toplevel, &window->frame);
 		window->frame.width = window->frame.width > 0 ? window->frame.width : 1;
 		window->frame.height = window->frame.height > 0 ? window->frame.height : 1;
+		window->from = window->frame;
+		if (qoo_toplevel_on_plane(toplevel)) {
+			struct qoo_map map;
+			qoo_plane_map(output, toplevel->desktop, &map);
+			qoo_map_box(&map, &window->from);
+		}
 		window->mirror = qoo_mirror_create(ov->spread, &toplevel->tree->node);
 	}
 	for (int d = 0; d < output->ndesktops; d++) {
@@ -759,6 +784,7 @@ static void overview_destroy(struct qoo_overview *ov) {
 		qoo_mini_destroy(ov->desktops[d].mini);
 	}
 	wlr_scene_node_destroy(&ov->tree->node); // (and all that is in it)
+	qoo_plane_touch(ov->output);
 	free(ov);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {

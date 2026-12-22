@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Infinite desktops**: right-click a desktop in the bar and tick *Infinite*, and it has no edges any more (all of them at once: Settings → Desktops). Drag its empty part, or use the wheel or two fingers there, to move about; Mod+wheel, Mod+plus and Mod+minus or a pinch to zoom, Mod+0 to see everything and to come back. Windows work at any size. A map in the corner shows where things are and takes you there. You cannot get lost: the view stops at the outermost windows. Untick it, and its windows are all put back on the screen.
 - **All desktops at once** (Mod+Ctrl+Up or Mod+W, the new button in the bar, the Mission Control key, or three fingers up): a live picture of every desktop of the screen, and the windows of the one showing side by side. Go through them with the arrows, the wheel or a swipe; click a window or a desktop to go there; drag a window onto a desktop, or onto + for a new one.
 - **Swipe** with three fingers sideways to pull the next desktop in.
 - **Point at a desktop in the bar** and it is shown in small, live, and says when something is full screen.
