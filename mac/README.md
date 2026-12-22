@@ -251,8 +251,12 @@ PICTURE: `u32 number`, `u32 geometry`, `u32 serial` of the last SIZE it follows
 (0 none), `u8 codec`, `u8 key` (1 = decodable by itself), `u16 width, height` in
 pixels, `f32 width, height` in points, `u64` capture time in the host's
 microseconds, then one whole H.264 access unit in Annex B, in any number of
-slices. BT.709, video range, 4:2:0, no reordering. At most 16384 pixels a side
-and 36 million in all.
+slices. 4:2:0, no reordering. At most 16384 pixels a side and 36 million in all.
+
+The colours are sRGB, turned into YCbCr with the matrix of BT.709 in video range.
+The viewer turns them back and applies no curve. So the host must not let the
+encoder convert to the transfer curve of BT.709 on the way: that makes a middle
+grey of 128 a darker 115. It marks the stream with the curve of sRGB instead.
 
 A picture may have fewer pixels than its points times the scale of SIZE, and has
 to where the encoder takes no more: the one Mac measured so far (macOS 27,
