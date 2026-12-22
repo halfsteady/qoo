@@ -84,7 +84,7 @@ static void say_unclear(struct viewer *viewer, struct wanted *wanted) {
 		"bundle id:\n", wanted->name);
 	struct app *app;
 	wl_list_for_each(app, &viewer->apps, link) {
-		if (same(app->name, wanted->name) && app->bundle) {
+		if (same(app->name, wanted->name)) {
 			fputs("  ", stderr);
 			put_words(stderr, app->bundle, strlen(app->bundle));
 			fputc('\n', stderr);
@@ -119,17 +119,15 @@ static int by_name(const void *a, const void *b) {
 }
 
 static void print_apps(struct viewer *viewer) {
-	size_t count = (size_t)wl_list_length(&viewer->apps), i = 0;
-	struct app **apps = calloc(count + 1, sizeof(*apps)), *app;
+	size_t count = 0, i;
+	struct app **apps = calloc((size_t)wl_list_length(&viewer->apps) + 1, sizeof(*apps)), *app;
 	if (!apps) {
 		return;
 	}
 	wl_list_for_each(app, &viewer->apps, link) {
-		if (app->name && app->bundle) {
-			apps[i++] = app;
-		}
+		apps[count++] = app;
 	}
-	qsort(apps, count = i, sizeof(*apps), by_name);
+	qsort(apps, count, sizeof(*apps), by_name);
 	for (i = 0; i < count; i++) {
 		put_words(stdout, apps[i]->name, strlen(apps[i]->name));
 		putchar('\t');

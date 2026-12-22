@@ -21,9 +21,14 @@ static void forget_all(struct viewer *viewer) {
 	}
 }
 
-static void keep(char **to, struct wire_str from) {
+static bool keep(char **to, struct wire_str from) {
+	char *text = strndup(from.text, wire_str_fit(from, 255));
+	if (!text) {
+		return false;
+	}
 	free(*to);
-	*to = strndup(from.text, wire_str_fit(from, 255));
+	*to = text;
+	return true;
 }
 
 void put_words(FILE *to, const char *text, size_t length) {
@@ -117,11 +122,10 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 	}
 	case WIRE_APP: {
 		struct wire_app about;
-		if (!id || !wire_get_app(body, &about) || !(app = app_know(viewer, id))) {
+		if (!id || !wire_get_app(body, &about) || !(app = app_know(viewer, id)) ||
+				!keep(&app->bundle, about.bundle) || !keep(&app->name, about.name)) {
 			return false;
 		}
-		keep(&app->bundle, about.bundle);
-		keep(&app->name, about.name);
 		app->running = about.running;
 		if (viewer->listed) {
 			app_listed_late(app);
