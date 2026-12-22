@@ -35,28 +35,51 @@ the same socket and lock. Starting a second host leaves the first alone.
    other Spaces as shared. To limit access to one document use the picker.
    The menu bar indicates sharing even between viewers. The host accepts
    one viewer at a time and waits again after a disconnect.
-3. With an app-aware viewer, \`qoo-mac --list MAC\` lists allowed names,
-   bundle IDs and running status. \`qoo-mac --launcher MAC\` also requests
-   icons. \`qoo-mac MAC "App Name"\` requests a background open.
-   \`qoo-mac MAC\` subscribes to windows of all checked apps.
+3. With an app-aware viewer, `qoo-mac --list MAC` lists allowed names,
+   bundle IDs and running status. `qoo-mac --launcher MAC` also requests
+   icons. `qoo-mac MAC "App Name"` requests a background open.
+   `qoo-mac MAC` subscribes to windows of all checked apps.
 4. Uncheck an app to revoke access for the current and future viewers.
    This leaves the Mac app running. **Stop Sharing** ends the connection
    and the wait. A detected lock, sleep or session switch stops sharing
    and signals the viewer to keep its places for reconnect. Start again
    locally. Stop before leaving the Mac.
 
+**Keep Display Awake While Connected** starts off on every launch.
+When enabled, the host asks macOS to prevent idle display sleep only
+while a viewer is connected. This can leave the Mac visible and unlocked
+longer. It uses more power. The request ends on disconnect, Stop, or
+a detected lock or sleep. The option does not change Lock Screen settings.
+Do not rely on it to prevent a screen saver or lock. See
+[Apple's idle display assertion](https://developer.apple.com/documentation/iokit/kiopmassertiontypepreventuseridledisplaysleep)
+and [Lock Screen settings](https://support.apple.com/guide/mac-help/mh11784/mac).
+
 The host never requests Screen Recording or Accessibility in app mode.
 It tells the viewer when capture is unavailable. With capture access,
 it looks for windows of subscribed apps up to four times a second and
 checks the owning process against the chosen bundle path and signing
-requirement. A process relaunch gets a new instance. Each window has its
+requirement. The host caches the result for that process and launch
+date, checks local consent during discovery, and verifies the process
+again before attaching a window. A relaunch gets a new instance. Each window has its
 own capture, size, stream of H.264 pictures and two-picture allowance.
 Pausing a window stops its capture. Closing one on the Mac leaves the
 others connected. Unchecking an app removes its queued pictures and
 windows before its app listing. If a revoked picture has already started
 to go out, the host disconnects to avoid sending the rest.
 
+Closing a window in qoo leaves it open on the Mac. Another SHOW 1 or
+OPEN for the app brings back closed or failed windows with fresh IDs.
+The host keeps existing windows through brief lookup failures. After
+five seconds it drops them, retries discovery and ignores late results.
+Revocation and lock bypass that grace period.
+
 Only normal-layer windows in the verified process are candidates.
+A window must first be on screen with nonzero opacity and both sides
+larger than one point. Once seen, it stays eligible while hidden,
+minimized or on another Space if macOS still lists it for that launch.
+An app can retain a closed window. Real tab and close behavior is
+unverified. Menus and status items are skipped silently. Warnings for
+unidentified windows are limited to one per app per connection.
 With existing Accessibility access the host also reads window roles and
 sheet relationships in those processes. It links a sheet only when
 Accessibility identifies its parent and both windows match unique
@@ -167,7 +190,9 @@ It covers a busy host, cancellation during start, wait and connect,
 disconnect, restarting from idle and discarding a partial picture. The
 app tests use a fake catalog and synthetic windows for SHOW, OPEN, ICON,
 sheet relationships, process relaunch, permission changes, revocation
-during enumeration, pause, resize, stream failure, reconnect and lock.
+during enumeration, first visibility, pause, resize, stream failure,
+reopening, timed-out enumeration, reconnect and lock. Display sleep
+tests use an injected stand-in and leave power management alone.
 They never open the menu, picker or a real app. To check the signed
 bundle on disk after building both targets, run
 `build/menu-tests --check-identity "build/Qoo Mac Host.app"` in this

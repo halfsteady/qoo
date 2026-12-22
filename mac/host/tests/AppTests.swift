@@ -35,6 +35,11 @@ extension MenuTests {
         else { throw VideoError("Missing test executable identity") }
         let fixture = SharedApp(bundle: "fixture", name: "fixture", path: executable.path, requirement: rule)
         try check(fixture.matchesProcess(getpid()) && !app.matchesProcess(getpid()))
+        let started = ContinuousClock.now
+        for _ in 0..<100 {
+            try check(app.matches() && fixture.matchesProcess(getpid()))
+        }
+        print("100 basic bundle and running test process checks", started.duration(to: .now))
         print("PASS running test process matches its own requirement and rejects another signed app")
         let start = ContinuousClock.now
         try check(app.matches(checkExecutable: true))

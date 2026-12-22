@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
     private let library = AppLibrary()
     private let choices = NSMenu(title: "Apps")
     private let choose = NSMenuItem(title: "Apps", action: nil, keyEquivalent: "")
+    private let awake = NSMenuItem(title: "Keep Display Awake While Connected",
+                                   action: #selector(toggleAwake), keyEquivalent: "")
     private let startApps = NSMenuItem(title: "Start App Sharing…", action: #selector(beginApps), keyEquivalent: "")
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
@@ -29,7 +31,7 @@ import UniformTypeIdentifiers
         menu.addItem(choose)
         choices.autoenablesItems = false
         rebuild()
-        for row in [startApps, start, stop] {
+        for row in [awake, startApps, start, stop] {
             row.target = self
             menu.addItem(row)
         }
@@ -147,6 +149,18 @@ import UniformTypeIdentifiers
         if confirm(apps) { host.start(apps: library) }
     }
 
+    @objc private func toggleAwake() {
+        if !host.keepAwake {
+            let alert = NSAlert()
+            alert.messageText = "Keep the display awake while a viewer is connected?"
+            alert.informativeText = "This can leave the Mac unlocked and visible longer and use more battery. Locking the Mac still stops sharing. The setting resets when you quit."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Keep Awake")
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
+        host.setKeepAwake(!host.keepAwake)
+    }
+
     @objc private func begin() { host.start() }
     @objc private func end() { host.stop() }
 
@@ -169,6 +183,7 @@ import UniformTypeIdentifiers
         selection.isHidden = idle
         error.isHidden = host.problem == nil
         error.title = host.problem ?? ""
+        awake.state = host.keepAwake ? .on : .off
         startApps.isHidden = !idle
         startApps.isEnabled = library.choices.contains(where: { $0.enabled })
         start.isHidden = !idle
