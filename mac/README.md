@@ -245,6 +245,12 @@ microseconds, then one whole H.264 access unit in Annex B, in any number of
 slices. BT.709, video range, 4:2:0, no reordering. At most 16384 pixels a side
 and 36 million in all.
 
+A picture may have fewer pixels than its points times the scale of SIZE, and has
+to where the encoder takes no more: the one Mac measured so far (macOS 27,
+H.264, low latency) stops at 4096 pixels a side and at 34560 blocks of 16 by 16,
+about 8.8 million pixels. The size in points stays what it is, and the viewer
+stretches the picture to it. Another size in pixels starts with a key picture.
+
 - A picture carries the geometry and serial it was captured with, not newer
   ones that came while it was being encoded.
 - The first picture is a key picture with its parameter sets, and so is the
