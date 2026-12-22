@@ -590,6 +590,8 @@ art: <https://blinry.org/multi-seat-wayland/>.
 
 ## What is not there yet
 
+- **Mac apps as windows in qoo**: an alpha that cannot be used yet, kept apart
+  in [`mac/`](mac/README.md).
 - **Dragging between apps**, and middle-click paste between apps. Both work
   inside one app; across apps they need the same bridge the clipboard has.
 - **Xwayland** (X11-only apps), touch, tablets, input methods.
