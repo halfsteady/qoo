@@ -924,8 +924,8 @@ def test_mac_chosen_apps(s):
     assert "  com.example.Twin\n  org.example.Twin\n" in text, text
     opened(s, mac, 11, 1, title="Note", w=300, h=200)
     mail = opened(s, mac, 13, 3, title="Letters", w=300, h=200)
-    assert [m["id"] for m in mac.said("show")] == [1], mac.said("show")
-    assert [m["id"] for m in mac.said("open")] == [3, 6], mac.said("open")
+    assert not mac.said("show"), mac.said("show")
+    assert [m["id"] for m in mac.said("open")] == [1, 3, 6], mac.said("open")
 
     # A Mac that sends more than it was asked for: that is not shown.
     mac.shown.add(0)
@@ -950,8 +950,8 @@ def test_mac_chosen_apps(s):
     # And the one that was not there is asked for when it is.
     mac.app(9, "com.example.Nonesuch", "Nonesuch")
     wait_for(lambda: mac.said("show", 9), "Nonesuch to be asked for")
-    assert [m["id"] for m in mac.said("open")] == [3, 6], mac.said("open")
-    assert [m["id"] for m in mac.said("show")] == [1, 8, 9], mac.said("show")
+    assert [m["id"] for m in mac.said("open")] == [1, 3, 6], mac.said("open")
+    assert [m["id"] for m in mac.said("show")] == [8, 9], mac.said("show")
     assert [w["title"] for w in s.windows().values()] == ["Note"], s.windows()
 
 
@@ -987,6 +987,152 @@ def test_mac_app_list(s):
         got = told(*argv)
         assert got[:2] == (code, "") and "names no apps" in got[2], (argv, got)
     assert not s.windows() and not mac.said("show"), mac.heard
+
+
+def mac_with_apps(s):
+    mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+    s.macs = [mac]
+    mac.app(1, "com.example.Notes", "Notes")
+    mac.app(2, "com.example.Browser", "Browser", running=0)
+    return mac
+
+
+def test_mac_one_connection(s):
+    """Who starts another app of the same Mac gets it through the qoo-mac that
+    is running, and the window is theirs: on their desktop, with their keys."""
+    mac = mac_with_apps(s)
+    other = s.new_cursor("ann")
+    ids = iter(range(11, 99))
+
+    def bring_up(app):
+        if app == 2 or not any(w.app == app for w in mac.windows.values()):
+            mac.window(next(ids), app, title=f"Of {app}", w=300, h=200)
+    mac.on["open"] = bring_up
+    command = f"{BIN} --socket {mac.path}"
+    s.cmd("spawn", 1, text=f"{command} Notes 2>{s.dir}/first")
+    notes = wait_for(lambda: list(s.windows()), "Notes")[0]
+    # Two more at once, by somebody else, while the first is there.
+    s.cmd("move", other, 1200, 600)
+    s.cmd("spawn", other, text=f"{command} Browser >{s.dir}/second 2>&1; echo $? >>{s.dir}/second")
+    wait_for(lambda: len(s.windows()) == 2, "the Browser")
+    browser = max(s.windows())
+    wait_for(lambda: s.cursors()[other]["focus"] == browser, "it to be Ann's")
+    assert s.cursors()[1]["focus"] == notes, s.cursors()
+    wait_for(lambda: run.read(f"{s.dir}/second") == "0\n", "the second start to be done")
+    assert mac.viewers == 1, mac.viewers
+    s.type(other, "hers")
+    s.type(1, "mine")
+    wait_for(lambda: mac.windows[11].text == "mine" and mac.windows[12].text == "hers", "the words")
+    # One that is open and brings up no other: it is gone to.
+    s.cmd("spawn", other, text=f"{command} notes")
+    wait_for(lambda: s.cursors()[other]["focus"] == notes, "Ann to be in Notes", 5)
+    assert len(s.windows()) == 2 and mac.viewers == 1
+
+    def told(*argv):
+        done = subprocess.run([BIN, "--socket", mac.path, *argv], env=s.env,
+                              capture_output=True, text=True, timeout=10)
+        return done.returncode, done.stdout, done.stderr
+    assert told("--list") == (0, "Browser\tcom.example.Browser\trunning\n"
+                              "Notes\tcom.example.Notes\trunning\n", "")
+    code, out, err = told("Nonesuch")
+    assert code == 1 and not out and "no app called Nonesuch" in err, (code, out, err)
+    # It is killed, and leaves its socket lying about: the next one starts anew.
+    first = wait_for(lambda: [w["pid"] for w in s.windows().values()], "its process")[0]
+    os.kill(first, 9)
+    wait_for(lambda: not s.windows(), "its windows to go")
+    mac.windows.clear()
+    s.cmd("spawn", 1, text=f"{command} Notes")
+    wait_for(lambda: len(s.windows()) == 1 and mac.viewers == 2, "a new one", 10)
+    # Several at once make one, too.
+    os.kill([w["pid"] for w in s.windows().values()][0], 15)
+    wait_for(lambda: not s.windows(), "its windows to go")
+    mac.windows.clear()
+    starts = [subprocess.Popen([BIN, "--socket", mac.path, name], env=s.env,
+                               stderr=subprocess.DEVNULL) for name in ("Notes", "Browser", "Notes")]
+    s.helpers += starts
+    wait_for(lambda: len(s.windows()) >= 2, "both apps", 10)
+    wait_for(lambda: sum(p.poll() is None for p in starts) == 1, "the others to hand over", 10)
+    assert mac.viewers == 3, mac.viewers
+
+
+def test_mac_ends_by_itself(s):
+    """When the last window of the apps it was started for has gone, it goes."""
+    mac = mac_with_apps(s)
+    s.env["QOO_MAC_LINGER"] = "2"
+    connect(s, mac, "Notes")
+    w = opened(s, mac, 11, 1, title="A", w=300, h=200)
+    time.sleep(3.5)
+    assert s.viewer.poll() is None
+    mac.gone(w)
+    assert s.viewer.wait(8) == 0 and "that was all" in run.read(s.mac_log), run.read(s.mac_log)
+    connect(s, mac)  # (one for every app stays)
+    wait_for(lambda: mac.said("show"), "it to connect")
+    time.sleep(5)
+    assert s.viewer.poll() is None
+
+
+def test_mac_apps_in_the_launcher(s):
+    """The Mac's apps can be put in the launcher here, with their icons. What
+    the Mac calls them cannot make an entry do something else."""
+    mac = mac_with_apps(s)
+    icon = os.path.join(s.dir, "icon.png")
+    Image.new("RGBA", (128, 128), (230, 40, 160, 255)).save(icon)
+    with open(icon, "rb") as f:
+        mac.icons = {1: f.read(), 2: b"not a picture", 3: b"", 4: b"", 5: b""}
+    mac.app(3, "com.example.Odd", "Odd\nExec=touch oops\n\\ Näme")
+    mac.app(4, "../../com.example.Up", "Up")
+    mac.app(5, "com.example.x\"; touch oops", "Quote")
+    home = os.path.join(s.dir, "share")
+    env = {**s.env, "XDG_DATA_HOME": home}
+
+    def told(*argv, **more):
+        done = subprocess.run([BIN, "--socket", mac.path, *argv], env={**env, **more},
+                              capture_output=True, text=True, timeout=25)
+        return done.returncode, done.stdout, done.stderr
+
+    def entries():
+        folder = os.path.join(home, "applications")
+        return {name.split(".", 2)[2]: dict(line.split("=", 1) for line in
+                run.read(os.path.join(folder, name)).splitlines()[1:])
+                for name in os.listdir(folder)}
+    code, out, err = told("--launcher")
+    assert code == 0 and out == f"3 apps of {mac.path} in the launcher\n" and "2 could not" in err, (out, err)
+    made = entries()
+    assert sorted(made) == ["com.example.Browser.desktop", "com.example.Notes.desktop",
+                            "com.example.Odd.desktop"], made
+    notes = made["com.example.Notes.desktop"]
+    assert notes["Name"] == "Notes" and notes["StartupWMClass"] == "com.example.Notes", notes
+    assert notes["Exec"] == f'"{BIN}" "--socket" "{mac.path}" "com.example.Notes"', notes
+    assert made["com.example.Odd.desktop"]["Name"] == "OddExec=touch oops Näme", made
+    assert os.listdir(f"{home}/icons/hicolor/128x128/apps") == [notes["Icon"] + ".png"]
+    assert "Icon" not in made["com.example.Browser.desktop"]
+    # One app only; and what the Mac no longer has goes, and nothing else does.
+    with open(f"{home}/applications/mine.desktop", "w") as f:
+        f.write("[Desktop Entry]\nX-Qoo-Mac=" + mac.path + "\n")
+    mac.app_gone(3)
+    assert told("--launcher", "Notes")[1].startswith("1 app of")
+    assert len(os.listdir(f"{home}/applications")) == 4
+    assert "1 no longer there" in told("-L")[1]
+    assert len(os.listdir(f"{home}/applications")) == 3
+    code, out, _ = told("--no-launcher")
+    assert code == 0 and out.startswith("2 apps of") and os.listdir(f"{home}/applications") == ["mine.desktop"]
+    assert not os.listdir(f"{home}/icons/hicolor/128x128/apps")
+    code, _, err = told("-p", "a $(touch oops)", "-L")
+    assert code == 1 and "cannot have" in err, err
+    assert not mac.said("show") and not mac.said("open")
+    # In qoo: picked from the launcher, it opens, with its icon in the bar.
+    told("--launcher", XDG_DATA_HOME=s.env.get("XDG_DATA_HOME") or
+         os.path.join(s.env["HOME"], ".local/share"))
+    mac.on["open"] = lambda app: mac.window(11, app, title="From the launcher", w=300, h=200)
+    s.cmd("key", 1, "alt+space")
+    s.type(1, "notes")
+    wait_for(lambda: "Notes" in str(s.cmd("launcher", 1)), "it to be found")
+    s.type(1, "\n")
+    w = wait_for(lambda: list(s.windows().values()), "its window", 10)[0]
+    assert w["title"] == "From the launcher" and w["focused_by"] == [1], w
+    item = next(i for i in s.cmd("panel")["items"] if i["kind"] == "window")
+    wait_for(lambda: any(near(s.pixel("icon", item["x"] + dx, 17), (230, 40, 160), 30)
+                         for dx in range(6, 26, 4)), "its icon in the bar")
 
 
 def test_mac_options(s):

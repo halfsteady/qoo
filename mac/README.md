@@ -10,10 +10,11 @@
 | Showing Mac windows in qoo: open, close, size, full screen, menus, dialogs | works, with a pretend Mac |
 | Pointer, keyboard, dragging a title bar, focus for each cursor | works, with a pretend Mac |
 | Choosing apps by name, listing them | works, with a pretend Mac |
+| Mac apps in the launcher here, with their icons; one connection for all of them | works, with a pretend Mac |
 | Pictures from a real Mac's encoder | four of them, shown right |
 | The host on the Mac (`host/`) | being written |
 | Two people, or a person and an agent, in two Mac apps of one login | an open question: see Turns |
-| Clipboard, Mac apps in the launcher, reconnecting, pointers an app draws itself | not yet |
+| Clipboard, reconnecting, pointers an app draws itself | not yet |
 | Sound, the Mac's menu bar, files, dragging between apps | later |
 
 To build and test the Linux half: `./dev image`, then `./dev mac test`. This is
@@ -22,6 +23,10 @@ how it is to be used, once there is a host:
     qoo-mac --list MAC                     # which apps it has
     qoo-mac MAC Notes "Google Chrome"      # their windows; starts them if need be
     qoo-mac MAC                            # the windows of every app
+    qoo-mac --launcher MAC                 # its apps in the launcher here
+
+`./dev mac bundle` puts a `qoo-mac` into `dist-mac/bin` that runs on this
+machine without the container; launcher entries start the one that made them.
 
 `MAC` is a name ssh knows. ssh has to find `qoo-mac-host` there, or be told
 where it is with `--program PATH`.
@@ -86,6 +91,19 @@ Wayland connection for each running Mac app (each *instance*, so an app started
 twice has two). qoo gives each its own seat, so a cursor in Notes and a cursor
 in Safari each have their own focus and pointer, as in any two Linux apps. Two
 cursors inside one app count as one user, which is also what macOS thinks.
+
+**One qoo-mac for each Mac.** A second one started for the same Mac hands over
+what it was asked to the one that is running and ends, so picking Notes and
+then Safari in the launcher makes one connection. The new window belongs to
+whoever picked it, also when somebody else started the first (qoo's launch
+token goes along, xdg-activation). Started with names of apps, it ends by
+itself a minute after their last window has gone. Which key is Command, the
+scale and so on are those of the first.
+
+**The launcher.** `--launcher` writes a `.desktop` file and an icon for each app
+the Mac names, into `~/.local/share`, and takes out those it no longer has;
+`--no-launcher` takes them all out. A name or bundle id from the Mac that could
+mean anything special in such a file is left out.
 
 **Turns.** A Mac login has one keyboard focus, and someone may be sitting at
 that Mac. So:
@@ -215,7 +233,7 @@ Each side sends HELLO first and reads nothing else before the other's.
 | `0x025` NOTICE | window or 0 | `u8 what`, `str text` for people. 1: something opened that can only be used at the Mac. 2: too much is being shown for the Mac to keep up |
 | `0x026` RESULT | window | `u32 sequence`, `u8 result`: what became of a piece of input, see Input |
 | `0x110` SHOW | app | `u8 on`. Send this app's windows, or stop. id 0: every app. It holds while the app quits and starts again |
-| `0x111` OPEN | app | Start it, or bring up a window. Implies SHOW |
+| `0x111` OPEN | app | What a click on it in the Dock does: start it, or have it open a window if it has none. But it is not brought to the front of the Mac. Implies SHOW |
 | `0x112` ICON | app | |
 | `0x120` SIZE | window | `u32 serial`, `f32 width, height`, `f32 scale`: please be this large. Newer ones replace older ones |
 | `0x121` CLOSE | window | press its close button. The window may stay, to ask something |

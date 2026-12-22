@@ -23,6 +23,7 @@ foreach name, xml : {
   'viewporter': 'stable/viewporter/viewporter.xml',
   'tablet-v2': 'stable/tablet/tablet-v2.xml', # (cursor-shape mentions it)
   'cursor-shape-v1': 'staging/cursor-shape/cursor-shape-v1.xml',
+  'xdg-activation-v1': 'staging/xdg-activation/xdg-activation-v1.xml',
   'single-pixel-buffer-v1': 'staging/single-pixel-buffer/single-pixel-buffer-v1.xml',
 }
   generated += custom_target(name + '-client-h',
@@ -35,7 +36,7 @@ endforeach
 
 executable('qoo-mac',
   ['main.c', 'app.c', 'input.c', 'window.c', 'video.c', 'keys.c', 'link.c',
-    'wire.c', generated],
+    'wire.c', 'order.c', 'door.c', 'launcher.c', generated],
   dependencies: [
     dependency('wayland-client'),
     dependency('wayland-server'), # (its event loop)

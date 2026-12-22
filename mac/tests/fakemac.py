@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 import h264
 
-HELLO, BYE, STATUS, APP, APP_GONE = 0x001, 0x002, 0x003, 0x010, 0x012
+HELLO, BYE, STATUS, APP, APP_ICON, APP_GONE = 0x001, 0x002, 0x003, 0x010, 0x011, 0x012
 WINDOW, WINDOW_GONE, PICTURE, ASK, POINTER = 0x020, 0x021, 0x022, 0x023, 0x024
 NOTICE, RESULT, PONG = 0x025, 0x026, 0x050
 PASSED_ON, NO_TURN, OLD_PICTURE, UNSUPPORTED, DROPPED = range(5)
@@ -143,6 +143,8 @@ class FakeMac:
     def __init__(self, path):
         self.path = path
         self.windows, self.apps, self.heard = {}, {}, []
+        self.icons = {}          # app -> PNG
+        self.viewers = 0         # how many there have been
         self.shown = set()       # the apps it wants to see; 0: every one
         self.wrong = []          # what the viewer did against the agreement
         self.sequence = 0
@@ -287,6 +289,8 @@ class FakeMac:
                       "scale": r.take("f"), "codecs": list(r.data[r.at + 1:])}
         with self.lock:
             self.conn = conn
+            self.viewers += 1
+            self.sequence = 0
             self.shown = set()
             self._send(HELLO, 0, struct.pack("!IHH", MAGIC, 1, 0) + string("fakemac"))
             self._send(STATUS, 0, bytes([1, self.input, 0, 1]))
@@ -331,11 +335,15 @@ class FakeMac:
                     "!IB", m["sequence"], OLD_PICTURE if old and m.get("down", 1) else self.answer))
             if name == "open":
                 self.app(m["id"], *self.apps[m["id"]][:2])
+            if name == "icon" and m["id"] in self.icons:
+                self._send(APP_ICON, m["id"], self.icons[m["id"]])
             if name == "open" or (name == "show" and m["on"]):
                 self.shown.add(m["id"])
                 for other in self.windows.values():
                     if m["id"] in (0, other.app):
                         self._tell(other)
+            if name == "open" and name in self.on:
+                self.on[name](m["id"])
             if name in self.on and w:
                 self.on[name](w, m)
             elif w and name == "size":

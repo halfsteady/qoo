@@ -1,0 +1,211 @@
+#include "launcher.h"
+
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define PREFIX "qoo-mac."
+#define MARK "X-Qoo-Mac="
+#define BUNDLE_MAX 150
+#define ICON_MAX (1u << 20)
+
+/* Everything here comes from another machine and ends up in a file that a
+ * launcher runs: so only what cannot mean anything special goes in. */
+static bool plain(const char *text, const char *also, size_t most) {
+	size_t length = strlen(text);
+	for (size_t i = 0; i < length; i++) {
+		unsigned char c = (unsigned char)text[i];
+		if (!(c < 0x80 && isalnum(c)) && !strchr(also, c)) {
+			return false;
+		}
+	}
+	return length > 0 && length <= most;
+}
+
+static bool good_bundle(const char *bundle) {
+	return plain(bundle, ".-_", BUNDLE_MAX) && bundle[0] != '.';
+}
+
+static bool data_home(char *to, size_t size) {
+	const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+	int length = data && data[0] == '/' ? snprintf(to, size, "%s", data) :
+		home && home[0] == '/' ? snprintf(to, size, "%s/.local/share", home) : -1;
+	return length > 0 && (size_t)length < size;
+}
+
+static bool make_folders(const char *path) {
+	char part[1024];
+	if (snprintf(part, sizeof(part), "%s", path) >= (int)sizeof(part)) {
+		return false;
+	}
+	for (char *c = part + 1; ; c++) {
+		if (*c == '/' || !*c) {
+			char was = *c;
+			*c = '\0';
+			if (mkdir(part, 0755) != 0 && errno != EEXIST) {
+				return false;
+			}
+			if (!(*c = was)) {
+				return true;
+			}
+		}
+	}
+}
+
+/* Two Macs may have the same app. */
+static unsigned sum(const char *mac) {
+	unsigned s = 0x811c9dc5u; // (FNV-1a)
+	for (; *mac; mac++) {
+		s = (s ^ (unsigned char)*mac) * 0x01000193u;
+	}
+	return s;
+}
+
+static bool entry_name(char *to, size_t size, const char *mac, const char *bundle) {
+	int length = snprintf(to, size, PREFIX "%08x.%s", sum(mac), bundle);
+	return length > 0 && (size_t)length < size;
+}
+
+/* All of it or nothing: a launcher may be reading. */
+static bool put_file(const char *path, const void *data, size_t size, FILE *err) {
+	char beside[1200];
+	int length = snprintf(beside, sizeof(beside), "%s.XXXXXX", path);
+	int fd = length < (int)sizeof(beside) ? mkstemp(beside) : -1;
+	const char *at = data;
+	bool good = fd >= 0;
+	while (good && size > 0) {
+		ssize_t put = write(fd, at, size);
+		good = put > 0 || (put < 0 && errno == EINTR);
+		at += put > 0 ? put : 0;
+		size -= put > 0 ? (size_t)put : 0;
+	}
+	good = good && fchmod(fd, 0644) == 0;
+	int why = errno;
+	if (fd >= 0) {
+		good = close(fd) == 0 && good;
+	}
+	if (good && rename(beside, path) == 0) {
+		return true;
+	}
+	fprintf(err, "qoo-mac: cannot write %s: %s\n", path, strerror(good ? errno : why));
+	if (fd >= 0) {
+		unlink(beside);
+	}
+	return false;
+}
+
+#define WORD "/@._:+,=~-"
+
+bool launcher_possible(const struct launcher *launcher, FILE *err) {
+	for (const char *const *word = launcher->words; *word; word++) {
+		if (!plain(*word, WORD " ", 1000)) {
+			fprintf(err, "qoo-mac: a launcher entry cannot have \"%s\" in it: only "
+				"letters, digits, spaces and " WORD "\n", *word);
+			return false;
+		}
+	}
+	return true;
+}
+
+bool launcher_add(const struct launcher *launcher, const char *bundle, const char *name,
+		const uint8_t *icon, size_t size, FILE *err) {
+	char home[700], folder[800], path[1100], entry[256];
+	if (!good_bundle(bundle) || !entry_name(entry, sizeof(entry), launcher->mac, bundle) ||
+			!data_home(home, sizeof(home))) {
+		return false;
+	}
+	bool pictured = icon && size > 24 && size <= ICON_MAX &&
+		!memcmp(icon, "\x89PNG\r\n\x1a\n", 8);
+	if (pictured) {
+		snprintf(folder, sizeof(folder), "%s/icons/hicolor/128x128/apps", home);
+		snprintf(path, sizeof(path), "%s/%s.png", folder, entry);
+		pictured = make_folders(folder) && put_file(path, icon, size, err);
+	}
+	char *text = NULL;
+	size_t length = 0;
+	FILE *out = open_memstream(&text, &length);
+	if (!out) {
+		return false;
+	}
+	fputs("[Desktop Entry]\nType=Application\nName=", out);
+	bool named = false;
+	for (const char *c = name; *c; c++) {
+		/* (A backslash would be the start of something in this format.) */
+		unsigned char u = (unsigned char)*c;
+		if (u >= 0x20 && u != 0x7f && u != '\\') {
+			named = true;
+			fputc(u, out);
+		}
+	}
+	if (!named) {
+		fputs(bundle, out);
+	}
+	fprintf(out, "\nComment=On the Mac %s\nExec=", launcher->mac);
+	for (const char *const *word = launcher->words; *word; word++) {
+		fprintf(out, "\"%s\" ", *word);
+	}
+	fprintf(out, "\"%s\"\n", bundle);
+	if (pictured) {
+		fprintf(out, "Icon=%s\n", entry);
+	}
+	/* (Its windows say they are this, so a bar finds the icon.) */
+	fprintf(out, "StartupWMClass=%s\n" MARK "%s\n", bundle, launcher->mac);
+	bool good = fclose(out) == 0;
+	snprintf(folder, sizeof(folder), "%s/applications", home);
+	snprintf(path, sizeof(path), "%s/%s.desktop", folder, entry);
+	good = good && make_folders(folder) && put_file(path, text, length, err);
+	free(text);
+	return good;
+}
+
+/* Is it one of ours, and for this Mac? The name says so, and then the file. */
+static bool is_for(const char *path, const char *mac) {
+	FILE *file = fopen(path, "re");
+	char line[2048];
+	bool found = false;
+	while (file && !found && fgets(line, sizeof(line), file)) {
+		line[strcspn(line, "\n")] = '\0';
+		found = !strncmp(line, MARK, strlen(MARK)) && !strcmp(line + strlen(MARK), mac);
+	}
+	if (file) {
+		fclose(file);
+	}
+	return found;
+}
+
+int launcher_sweep(const char *mac, bool (*keep)(void *data, const char *bundle),
+		void *data) {
+	char home[700], folder[800], path[1100], start[64];
+	if (!data_home(home, sizeof(home))) {
+		return 0;
+	}
+	snprintf(folder, sizeof(folder), "%s/applications", home);
+	int length = snprintf(start, sizeof(start), PREFIX "%08x.", sum(mac)), gone = 0;
+	DIR *dir = opendir(folder);
+	struct dirent *file;
+	while (dir && (file = readdir(dir))) {
+		char *end = strrchr(file->d_name, '.');
+		if (strncmp(file->d_name, start, (size_t)length) || !end ||
+				strcmp(end, ".desktop") || end - file->d_name <= length) {
+			continue;
+		}
+		snprintf(path, sizeof(path), "%s/%s", folder, file->d_name);
+		*end = '\0';
+		if (!is_for(path, mac) || (keep && keep(data, file->d_name + length))) {
+			continue;
+		}
+		gone += unlink(path) == 0;
+		snprintf(path, sizeof(path), "%s/icons/hicolor/128x128/apps/%s.png", home,
+			file->d_name);
+		unlink(path);
+	}
+	if (dir) {
+		closedir(dir);
+	}
+	return gone;
+}

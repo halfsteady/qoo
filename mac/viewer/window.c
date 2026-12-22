@@ -576,7 +576,9 @@ static void window_open(struct window *window) {
 		if (window->parent && window->parent->toplevel) {
 			xdg_toplevel_set_parent(window->toplevel, window->parent->toplevel);
 		}
+		app_window_opens(instance->app, window);
 	}
+	instance->viewer->opened = true;
 	window->patience = wl_event_loop_add_timer(instance->viewer->loop, out_of_patience, window);
 	wl_event_source_timer_update(window->patience, PATIENCE_MS);
 	window->retry = wl_event_loop_add_timer(instance->viewer->loop, retry_due, window);
