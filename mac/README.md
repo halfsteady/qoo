@@ -264,9 +264,14 @@ The encoder takes even sides only. Squeezing a window of 621 points into 620
 pixels would blur all of its text, so a picture may have a column more on the
 right and a row more at the bottom. Its size in points then counts them too: 622
 pixels at scale 1 are 622 points. Where a picture is larger than the WINDOW of
-its geometry by less than two pixels, the viewer shows the part that is the
-window. What the spare ones hold is not seen, but in 4:2:0 they share their
-colour with their neighbours: a copy of those is best, and grey or black will do.
+its geometry by less than two of its own pixels, the viewer shows the part that is
+the window. Make the spare ones a copy of their neighbours: they are cut off, but
+4:2:0 shares colour between the two, and stretching mixes them a little.
+
+While a window is being resized, the host may go on with the pixels it had, each
+picture with the new geometry and the new size in points. A spare column then
+counts for one of the picture's own pixels: 604 pixels, 603 of them the window's,
+stretched to 740 points, are 740 × 604 / 603 points.
 
 - A picture carries the geometry and serial it was captured with, not newer
   ones that came while it was being encoded.
