@@ -50,9 +50,15 @@ static struct wl_buffer *copy(struct wl_shm *shm, const struct wire_pointer *poi
 	return buffer;
 }
 
-static int points(double pixels, double scale, int least) {
+static int points(int pixels, double scale) {
 	int whole = (int)lround(pixels / scale);
-	return whole > least ? whole : least;
+	return whole > 1 ? whole : 1;
+}
+
+/* (Rounded by itself it could be next to the picture.) */
+static int spot(int pixels, double scale, int size) {
+	int whole = (int)lround(pixels / scale);
+	return whole < size ? whole : size - 1;
 }
 
 static bool draw(struct instance *instance, const struct wire_pointer *pointer) {
@@ -69,10 +75,11 @@ static bool draw(struct instance *instance, const struct wire_pointer *pointer) 
 		}
 		return false;
 	}
-	drawing->hot_x = points(pointer->hot_x, pointer->scale, 0);
-	drawing->hot_y = points(pointer->hot_y, pointer->scale, 0);
-	wp_viewport_set_destination(drawing->view, points(pointer->width, pointer->scale, 1),
-		points(pointer->height, pointer->scale, 1));
+	int width = points(pointer->width, pointer->scale);
+	int height = points(pointer->height, pointer->scale);
+	drawing->hot_x = spot(pointer->hot_x, pointer->scale, width);
+	drawing->hot_y = spot(pointer->hot_y, pointer->scale, height);
+	wp_viewport_set_destination(drawing->view, width, height);
 	wl_surface_attach(drawing->surface, buffer, 0, 0);
 	wl_surface_damage_buffer(drawing->surface, 0, 0, pointer->width, pointer->height);
 	wl_surface_commit(drawing->surface);

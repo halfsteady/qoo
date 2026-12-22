@@ -249,6 +249,9 @@ def test_mac_draws_its_pointer(s):
     colour(s, "fine-left", x + 190, y + 100, BLUE)
     colour(s, "fine-right", x + 210, y + 100, RED)
     colour(s, "fine-outside", x + 225, y + 100, WHITE)
+    # Pointing with its last pixel: that is still in it when it is half the size.
+    mac.drawn_pointer(w.instance, Image.new("RGBA", (16, 16), (60, 160, 90, 255)), (15, 15), 2.0)
+    colour(s, "last", x + 200, y + 100, GREEN)
     # Another app has its own; and this one goes back to one with a name.
     s.click_window(1, other.here)
     wait_for(lambda: s.cursors()[1]["shape"] == "default", "an arrow")
