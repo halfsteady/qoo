@@ -325,7 +325,9 @@ held down besides the key or button itself: 1 shift, 2 control, 4 option,
 | `0x050` PONG | the same number |
 
 The first PONG comes after the list of apps that follows HELLO: it tells the
-viewer that the list is complete.
+viewer that the list is complete. The list may be empty. A host that lets
+somebody at the Mac choose what is shown asks them at the first SHOW, answers
+PINGs meanwhile, and names the app when it is chosen.
 
 Eight seconds without a PONG, or without a PING, and the other side is gone.
 

@@ -781,14 +781,35 @@ def test_mac_goodbyes(s):
 
 def test_mac_chosen_apps(s):
     """Only the apps somebody names are asked for, by name or by bundle id."""
-    mac = start(s, "notes", "com.example.Mail", "Nonesuch")
+    mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+    s.macs = [mac]
+    mac.app(1, "com.example.Notes", "Notes")
+    mac.app(2, "com.example.Browser", "Browser")
+    mac.app(10, "com.example.Fake", "com.example.Mail")  # (named like another's bundle id)
     mac.app(3, "com.example.Mail", "Mail", running=0)
-    wait_for(lambda: mac.said("open"), "Mail to be started")
+    mac.app(4, "com.example.Twin", "Twin")
+    mac.app(5, "org.example.Twin", "Twin", running=0)
+    mac.app(6, "net.example.Pair", "Pair", running=0)
+    mac.app(7, "com.example.Pair", "Pair")
+    connect(s, mac, "notes", "com.example.NOTES", "com.example.mail", "Twin",
+            "net.example.pair", "Nonesuch")
+    wait_for(lambda: "Nonesuch" in run.read(s.mac_log), "the word about Nonesuch")
+    text = run.read(s.mac_log)
+    assert text.count("no app called") == 1, text  # (two names for Notes are fine)
+    assert "several apps called Twin" in text and "Pair" not in text, text
+    assert "  com.example.Twin\n  org.example.Twin\n" in text, text
     opened(s, mac, 11, 1, title="Note", w=300, h=200)
     mail = opened(s, mac, 13, 3, title="Letters", w=300, h=200)
+    assert [m["id"] for m in mac.said("show")] == [1], mac.said("show")
+    assert [m["id"] for m in mac.said("open")] == [3, 6], mac.said("open")
+
+    # A Mac that sends more than it was asked for: that is not shown.
+    mac.shown.add(0)
     mac.window(12, 2, title="Private", w=300, h=200)
-    wait_for(lambda: "no app called Nonesuch" in run.read(s.mac_log), "the word about Nonesuch")
-    assert "called notes" not in run.read(s.mac_log), run.read(s.mac_log)
+    mac.change(mail, title="Letters!")
+    wait_for(lambda: s.windows()[mail.here]["title"] == "Letters!", "what comes after it")
+    assert len(s.windows()) == 2 and not mac.said("shown", 12), s.windows()
+    mac.shown.discard(0)
 
     # Somebody quits it: it stays that way, until it is started at the Mac.
     mac.gone(mail)
@@ -800,10 +821,13 @@ def test_mac_chosen_apps(s):
     mac.app_gone(3)
     wait_for(lambda: len(s.windows()) == 1, "Mail to go once more")
     mac.windows.pop(14)
-    mac.app(4, "com.example.Mail", "Mail", running=0)
-    wait_for(lambda: mac.said("show", 4), "the new Mail to be asked for")
-    assert [m["id"] for m in mac.said("open")] == [3], mac.said("open")
-    assert {m["id"] for m in mac.said("show")} == {1, 4}, mac.said("show")
+    mac.app(8, "com.example.Mail", "Mail", running=0)
+    wait_for(lambda: mac.said("show", 8), "the new Mail to be asked for")
+    # And the one that was not there is asked for when it is.
+    mac.app(9, "com.example.Nonesuch", "Nonesuch")
+    wait_for(lambda: mac.said("show", 9), "Nonesuch to be asked for")
+    assert [m["id"] for m in mac.said("open")] == [3, 6], mac.said("open")
+    assert [m["id"] for m in mac.said("show")] == [1, 8, 9], mac.said("show")
     assert [w["title"] for w in s.windows().values()] == ["Note"], s.windows()
 
 
@@ -833,6 +857,11 @@ def test_mac_app_list(s):
     code, out, err = told("Nonesuch")
     assert code == 1 and "no app called Nonesuch" in err and not out, (code, out, err)
     assert told("--list", "Notes")[0] == 2
+    mac.apps.clear()
+    mac.windows.clear()
+    for argv, code in ((("--list",), 0), (("Notes",), 1)):  # (somebody there is to choose)
+        got = told(*argv)
+        assert got[:2] == (code, "") and "names no apps" in got[2], (argv, got)
     assert not s.windows() and not mac.said("show"), mac.heard
 
 

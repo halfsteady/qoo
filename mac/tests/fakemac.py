@@ -226,6 +226,7 @@ class FakeMac:
 
     # -- the wire ------------------------------------------------------------
     def _asked_for(self, w):
+        """(A test may put a 0 into `shown`, for a Mac that sends too much.)"""
         return bool(self.shown & {0, w.app})
 
     def _tell(self, w):

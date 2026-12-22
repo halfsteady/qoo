@@ -253,6 +253,7 @@ static void draw_picture(struct window *window) {
 	window->picture_geometry = image->geometry;
 	window->picture_width = (double)image->points_width;
 	window->picture_height = (double)image->points_height;
+	window->picture_corner = image->corner;
 	window->showing = image->number;
 	window->showing_usec = image->decode_usec;
 	wl_surface_attach(window->picture, buffer->buffer, 0, 0);
@@ -260,8 +261,8 @@ static void draw_picture(struct window *window) {
 		whole(window->picture_width), whole(window->picture_height));
 	/* (A stretched pixel reaches as far as it is large.) */
 	set_solid(window, window->picture, whole(window->picture_width),
-		whole(window->picture_height), window->corner > 0 ?
-			(int)ceil(window->corner + window->picture_width / image->width) : 0);
+		whole(window->picture_height), image->corner > 0 ?
+			(int)ceil(image->corner + window->picture_width / image->width) : 0);
 	wl_surface_damage_buffer(window->picture, 0, 0, image->width, image->height);
 	window->frame = wl_surface_frame(window->picture);
 	wl_callback_add_listener(window->frame, &frame_listener, window);
@@ -275,7 +276,7 @@ static void draw_ground(struct window *window) {
 	bool fills = window->picture_width && !window->offset_x && !window->offset_y &&
 		window->box_width == whole(window->picture_width) &&
 		window->box_height == whole(window->picture_height);
-	bool clear = window->popup || (fills && window->corner > 0 && !window->fullscreen);
+	bool clear = window->popup || (fills && window->picture_corner > 0 && !window->fullscreen);
 	wl_surface_attach(window->surface, clear ? window->clear : window->plain, 0, 0);
 	wl_surface_damage_buffer(window->surface, 0, 0, 1, 1);
 	set_solid(window, window->surface, clear ? 0 : window->box_width, window->box_height, 0);
@@ -627,7 +628,6 @@ bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *a
 	window->min_height = (double)about->min_height;
 	window->max_width = (double)about->max_width;
 	window->max_height = (double)about->max_height;
-	window->corner = (double)about->corner;
 	video_set_corner(window->video, about->corner);
 	bool renamed = set_text(&window->title, about->title);
 	if (fresh) {

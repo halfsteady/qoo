@@ -29,7 +29,8 @@
 /* An app somebody named, by its name or its bundle id. */
 struct wanted {
 	const char *name;
-	bool found;
+	char *bundle; // of the app it is, once that is known
+	bool unclear; // there are several of that name
 };
 
 struct viewer {
@@ -105,7 +106,6 @@ struct window {
 	double x, y;                // from the parent, for a menu
 	double width, height;       // what the Mac says it is
 	double min_width, min_height, max_width, max_height;
-	double corner;
 
 	/* The surface qoo knows is a plain rectangle; the picture lies on it. */
 	struct wl_surface *surface, *picture;
@@ -131,7 +131,7 @@ struct window {
 	struct video_image *next;   // decoded, not on screen
 	struct wl_callback *frame;  // the picture in front of it is not yet shown
 	uint32_t showing, showing_usec, picture_serial, picture_geometry;
-	double picture_width, picture_height;
+	double picture_width, picture_height, picture_corner;
 	struct wl_event_source *patience; // for the first picture
 	struct wl_event_source *unseen;   // a picture nobody has seen for so long
 	bool resting;               // nobody sees it, and the Mac knows
@@ -146,10 +146,12 @@ struct window {
 struct app *app_by_id(struct viewer *viewer, uint32_t id);
 struct app *app_know(struct viewer *viewer, uint32_t id);
 void app_destroy(struct app *app); // (and all that run of it)
-/* Ask for its windows if somebody named it. */
-void app_choose(struct app *app);
-/* The host has named all its apps: print them, or say which are missing. */
+/* The host has named all its apps: print them, or ask for those we want. */
 void apps_listed(struct viewer *viewer);
+/* It names one more, or one again: ask for that if it is one we want. */
+void app_listed_late(struct app *app);
+/* False: the host sends windows of an app that nobody asked for. */
+bool app_asked_for(struct viewer *viewer, uint32_t id);
 struct instance *instance_by_id(struct viewer *viewer, uint32_t id);
 struct instance *instance_know(struct app *app, uint32_t id);
 bool instance_connect(struct instance *instance); // (does nothing if it is)

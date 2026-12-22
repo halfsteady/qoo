@@ -123,7 +123,9 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 		keep(&app->bundle, about.bundle);
 		keep(&app->name, about.name);
 		app->running = about.running;
-		app_choose(app);
+		if (viewer->listed) {
+			app_listed_late(app);
+		}
 		return true;
 	}
 	case WIRE_APP_GONE:
@@ -133,7 +135,8 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 		return id;
 	case WIRE_WINDOW: {
 		struct wire_window about;
-		return id && wire_get_window(body, &about) && window_told(viewer, id, &about);
+		return id && wire_get_window(body, &about) &&
+			(!app_asked_for(viewer, about.app) || window_told(viewer, id, &about));
 	}
 	case WIRE_WINDOW_GONE:
 		if ((window = window_by_id(viewer, id))) {
@@ -404,6 +407,9 @@ int main(int argc, char *argv[]) {
 	link_destroy(viewer.link);
 	viewer.link = NULL; // (windows that close have nobody to tell)
 	forget_all(&viewer);
+	for (int i = 0; i < viewer.wanted_count; i++) {
+		free(viewer.wanted[i].bundle);
+	}
 	free(viewer.wanted);
 	for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
 		wl_event_source_remove(sources[i]);
