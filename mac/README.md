@@ -255,10 +255,10 @@ Each side sends HELLO first and reads nothing else before the other's.
 | `0x025` NOTICE | window or 0 | `u8 what`, `str text` for people. 1: something opened that can only be used at the Mac. 2: too much is being shown for the Mac to keep up |
 | `0x026` RESULT | window | `u32 sequence`, `u8 result`: what became of a piece of input, see Input |
 | `0x110` SHOW | app | `u8 on`. Send this app's windows, or stop. id 0: every app. It holds while the app quits and starts again |
-| `0x111` OPEN | app | What a click on it in the Dock does: start it, or have it open a window if it has none. The host asks macOS not to bring it to the front; the app itself may do so all the same, and it decides whether it opens a window. Implies SHOW |
+| `0x111` OPEN | app | What a click on it in the Dock does: start it, or have it open a window if it has none. The host asks macOS not to bring it to the front; the app itself may do so all the same, and it decides whether it opens a window. Implies SHOW, and brings back windows that were closed here only (see CLOSE) or could not be shown |
 | `0x112` ICON | app | |
 | `0x120` SIZE | window | `u32 serial`, `f32 width, height`, `f32 scale`: please be this large. Newer ones replace older ones |
-| `0x121` CLOSE | window | press its close button. The window may stay, to ask something |
+| `0x121` CLOSE | window | press its close button. The window may stay, to ask something. A host that is only for looking leaves the window open at the Mac: it sends WINDOW_GONE, and the window again under a new number after the next SHOW 1 or OPEN for its app |
 | `0x122` SHOWN | window | `u32 number`, `u32` microseconds it took to decode. Every picture up to this number is done with, seen or not |
 | `0x123` DISMISS | window | put this menu or popover away |
 | `0x124` REDRAW | window | the last picture could not be used, see below |
