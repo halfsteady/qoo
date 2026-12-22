@@ -1,0 +1,183 @@
+private let actor = ActorID(cursor: 0, who: 0) // Current Linux viewer
+private let other = ActorID(cursor: 7, who: 1)
+private let point = Location(x: 23, y: 45, geometry: 1, held: 0)
+private let windows: [UInt32: UInt32] = [8: 1, 9: 1]
+
+private func fresh() -> InputOrder {
+    var input = InputOrder()
+    input.begin(actor, windows: windows)
+    input.receive(8, .focus(actor, true))
+    return input
+}
+
+private func key(_ n: UInt32, down: Bool = true, repeat again: Bool = false,
+                 text: String = "", code: UInt16 = 8, letter: UInt32 = 99) -> Viewer {
+    .key(actor, n, code, letter, down, again, 0, text)
+}
+
+private func button(_ n: UInt32, _ down: Bool) -> Viewer {
+    .button(actor, n, point, 0, down)
+}
+
+private func scroll(_ n: UInt32) -> Viewer {
+    .scroll(actor, n, point, 0, 1, true, false)
+}
+
+private func check(_ value: Bool, line: Int = #line) {
+    precondition(value, "order test failed at line \(line)")
+}
+
+// Check every outgoing packet, including its target and sequence number.
+// A barrier may answer a later message before another window drains.
+private func verify(_ input: InputOrder, _ expected: [(UInt32, UInt8)], line: Int = #line) throws {
+    var unseen = Set(1...UInt32(expected.count))
+    for (id, message) in input.results {
+        let packet = try message.packet(id: id)
+        var fields = Fields(packet.body)
+        let n = try fields.u32(), outcome = try fields.u8()
+        check(packet.kind == 0x26 && packet.body.count == 5 && unseen.remove(n) != nil, line: line)
+        check(expected[Int(n - 1)] == (packet.id, outcome), line: line)
+    }
+    check(unseen.isEmpty, line: line)
+}
+
+private func geometry() throws {
+    var input = fresh()
+    input.receive(8, .motion(actor, point))
+    input.receive(8, button(1, true))
+    input.drain()
+    input.receive(8, scroll(2))
+    input.receive(8, button(3, false))
+    input.receive(8, button(4, true))
+    input.receive(8, .motion(actor, point))
+    input.resize(8, to: 2)
+    input.drain()
+    check(input.poster.posts.map(\.event) == [.motion(point), .button(0, true), .button(0, false)])
+    try verify(input, [(8,0), (8,2), (8,0), (8,2)])
+}
+
+private func focusAndLeave() throws {
+    var input = fresh()
+    input.receive(8, button(1, true))
+    input.receive(8, key(2))
+    input.drain()
+    input.receive(8, key(3, text: "late", code: 1))
+    input.receive(8, .focus(actor, false))
+    check(input.poster.posts.map(\.event) == [.button(0, true), .key(8, true, false), .key(8, false, false)])
+    input.receive(9, .focus(actor, true))
+    input.receive(9, key(4))
+    input.receive(8, scroll(5))
+    input.receive(8, .leave(actor))
+    input.drain()
+    input.receive(8, key(6))
+    input.receive(9, .focus(other, false))
+    input.receive(9, key(7, down: false))
+    input.drain()
+    check(input.poster.posts.suffix(3).map(\.id) == [8, 9, 9])
+    check(input.poster.posts.suffix(3).map(\.event) == [.button(0, false), .key(8, true, false), .key(8, false, false)])
+    try verify(input, [(8,0), (8,0), (8,4), (9,0), (8,4), (8,1), (9,0)])
+}
+
+private func focusOutsideTurn() throws {
+    var input = fresh()
+    input.receive(8, key(1))
+    input.drain()
+    input.receive(8, key(2, repeat: true))
+    input.receive(10, .focus(actor, true))
+    input.receive(8, key(3, text: "stale"))
+    input.receive(10, key(4, text: "unapproved"))
+    input.receive(8, .focus(actor, true))
+    input.drain()
+    check(input.poster.posts.map(\.event) == [.key(8, true, false), .key(8, false, false)])
+    try verify(input, [(8,0), (8,4), (8,1), (10,3)])
+}
+
+private func typing() throws {
+    var input = fresh()
+    input.poster.layout[99] = 42
+    input.receive(8, key(1))
+    input.drain()
+    input.poster.layout[99] = 9
+    input.receive(8, key(2, repeat: true, letter: 100))
+    input.receive(8, key(3, down: false))
+    input.receive(8, key(4, text: "Z"))
+    input.receive(8, key(5, repeat: true, text: "z"))
+    input.receive(8, key(6, down: false))
+    input.receive(8, key(7, text: "é", code: .max, letter: 0))
+    input.receive(8, key(8, repeat: true, text: "é", code: .max, letter: 0))
+    input.drain()
+    input.stop()
+    check(input.poster.posts.map(\.event) == [.key(42, true, false), .key(42, true, true),
+          .key(42, false, false), .text("Z"), .text("z"), .text("é"), .text("é")])
+    try verify(input, Array(repeating: (8,0), count: 8))
+}
+
+private func refusals() throws {
+    var input = fresh()
+    input.poster.refuseNextPress = true
+    input.receive(8, key(1))
+    input.receive(8, key(2, down: false))
+    input.receive(8, key(3, repeat: true))
+    input.receive(8, .button(other, 4, point, 0, true))
+    input.receive(10, button(5, true))
+    input.receive(8, button(6, true))
+    input.receive(9, button(7, false))
+    input.drain()
+    input.stop()
+    check(input.poster.posts.map(\.id) == [8, 8])
+    check(input.poster.posts.map(\.event) == [.button(0, true), .button(0, false)])
+    try verify(input, [(8,3), (8,3), (8,3), (8,1), (10,3), (8,0), (9,3)])
+}
+
+private func barriers() throws {
+    for barrier in ["lock", "sleep", "disconnect", "untick", "handoff"] {
+        var input = fresh()
+        input.receive(8, key(1))
+        input.receive(8, button(2, true))
+        input.drain()
+        input.receive(8, key(3, repeat: true))
+        input.receive(8, button(4, false))
+        input.receive(9, scroll(5))
+        switch barrier {
+        case "untick": input.untick(8)
+        case "handoff": input.begin(other, windows: windows)
+        default: input.stop(disconnect: barrier == "disconnect")
+        }
+        input.drain()
+        input.stop()
+        input.begin(actor, windows: windows)
+        input.receive(8, .focus(actor, true))
+        input.receive(8, key(6, down: false))
+        input.drain()
+        check(input.poster.posts.prefix(4).map(\.event) == [.key(8, true, false), .button(0, true),
+              .button(0, false), .key(8, false, false)])
+        check(input.poster.posts.count == (barrier == "untick" ? 5 : 4))
+        if barrier == "untick" { check(input.poster.posts.last?.id == 9) }
+        try verify(input, [(8,0), (8,0), (8,4), (8,4), (9,barrier == "untick" ? 0 : 4),
+                           (8,barrier == "disconnect" ? 1 : 3)])
+    }
+}
+
+private func overflow() throws {
+    var input = fresh()
+    input.receive(8, button(1, true))
+    input.drain()
+    for n in 2...UInt32(InputOrder.limit + 1) { input.receive(8, scroll(n)) }
+    input.receive(8, button(UInt32(InputOrder.limit + 2), false))
+    input.drain()
+    check(input.poster.posts.map(\.event) == [.button(0, true), .button(0, false)])
+    try verify(input, [(8,0)] + Array(repeating: (8,4), count: InputOrder.limit + 1))
+}
+
+@main struct Checks {
+    static func main() throws {
+        try geometry()
+        try focusAndLeave()
+        try focusOutsideTurn()
+        try typing()
+        try refusals()
+        try barriers()
+        try overflow()
+        print("PASS input order, simulated posts and RESULT packets")
+    }
+}
