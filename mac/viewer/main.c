@@ -11,6 +11,7 @@
 
 #define PING_MS 1000
 #define PINGS_MISSED 8
+#define LOGIN_SECONDS 120 // for ssh, which may be asking for a password
 
 /* Forget what the host said about its apps, and let their windows go. */
 static void forget_all(struct viewer *viewer) {
@@ -90,9 +91,16 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 	}
 	switch (kind) {
 	case WIRE_BYE: {
-		wire_u8(&body);
-		quote("the Mac says goodbye: ", wire_str(&body));
-		return !body.bad;
+		uint8_t reason = wire_u8(&body);
+		struct wire_str text = wire_str(&body);
+		if (body.bad) {
+			return false;
+		}
+		quote("the Mac says goodbye: ", text);
+		viewer->status = reason != WIRE_BYE_DONE;
+		viewer->done = true;
+		link_deafen(viewer->link);
+		return true;
 	}
 	case WIRE_STATUS: {
 		struct wire_status status;
@@ -241,6 +249,10 @@ static int on_ping(void *data) {
 		}
 		wire_put_u64(link_begin(viewer->link, WIRE_V_PING, 0), ++viewer->pings);
 		link_send(viewer->link);
+	} else if (viewer->link && --viewer->patience <= 0) {
+		link_destroy(viewer->link);
+		on_closed(viewer, "nothing there speaks our language");
+		return 0;
 	}
 	wl_event_source_timer_update(ping_timer, PING_MS);
 	return 0;
@@ -334,10 +346,12 @@ int main(int argc, char *argv[]) {
 	wl_event_source_timer_update(ping_timer, PING_MS);
 
 	if (socket) {
+		viewer.patience = PINGS_MISSED;
 		viewer.link = link_to_socket(viewer.loop, socket, &handler, &viewer);
 	} else {
 		char *ssh[] = { "ssh", "-T", "-o", "ServerAliveInterval=5", "--",
 			argv[optind], "qoo-mac-host", "--stdio", NULL };
+		viewer.patience = LOGIN_SECONDS;
 		viewer.link = link_to_program(viewer.loop, ssh, &handler, &viewer);
 	}
 	if (!viewer.link) {
@@ -360,6 +374,7 @@ int main(int argc, char *argv[]) {
 		link_bye(viewer.link, WIRE_BYE_DONE, "");
 	}
 	link_destroy(viewer.link);
+	viewer.link = NULL; // (windows that close have nobody to tell)
 	forget_all(&viewer);
 	for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
 		wl_event_source_remove(sources[i]);

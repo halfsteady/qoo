@@ -108,8 +108,9 @@ static const struct wl_registry_listener registry_listener = {
 
 static int instance_readable(int fd, uint32_t mask, void *data) {
 	struct instance *instance = data;
-	if ((mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) ||
-			wl_display_dispatch(instance->display) < 0) {
+	/* (Room to write is for instance_tend; reading then would wait.) */
+	if ((mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) || (mask & WL_EVENT_READABLE &&
+			wl_display_dispatch(instance->display) < 0)) {
 		instance->failed = true;
 	}
 	return 0;
@@ -138,7 +139,7 @@ static void instance_disconnect(struct instance *instance) {
 	DROP(registry, wl_registry_destroy)
 	DROP(display, wl_display_disconnect)
 #undef DROP
-	instance->failed = false;
+	instance->failed = instance->behind = false;
 }
 
 bool instance_connect(struct instance *instance) {
@@ -174,9 +175,17 @@ void instance_tend(struct instance *instance) {
 		}
 		return;
 	}
-	if (wl_display_dispatch_pending(instance->display) < 0 ||
-			(wl_display_flush(instance->display) < 0 && errno != EAGAIN)) {
+	bool behind = false;
+	if (wl_display_dispatch_pending(instance->display) < 0) {
 		instance->failed = true;
+	} else if (wl_display_flush(instance->display) < 0) {
+		behind = errno == EAGAIN;
+		instance->failed = !behind;
+	}
+	if (behind != instance->behind) {
+		instance->behind = behind;
+		wl_event_source_fd_update(instance->source,
+			WL_EVENT_READABLE | (behind ? WL_EVENT_WRITABLE : 0));
 	}
 	if (instance->failed) {
 		fprintf(stderr, "qoo-mac: lost the compositor (%s)\n",
@@ -184,7 +193,6 @@ void instance_tend(struct instance *instance) {
 		instance->viewer->status = 1;
 		instance->viewer->done = true; // it has gone for all of them
 	} else if (wl_list_empty(&instance->windows)) {
-		wl_display_roundtrip(instance->display); // (so that all is said)
 		instance_disconnect(instance);
 	}
 }

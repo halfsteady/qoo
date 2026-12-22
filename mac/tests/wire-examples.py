@@ -86,6 +86,8 @@ good("host", "pong", 0x050, 0, value=("Q", 2 ** 40 + 5))
 
 good("viewer", "hello", 0x101, 0, **hello, width=("f", 1600), height=("f", 900), scale=("f", 2),
      codecs=("B", 1), codec=("B", 1))
+good("viewer", "hello", 0x101, 0, **hello, width=("f", 0), height=("f", 0), scale=("f", 1),
+     codecs=("B", 1), codec=("B", 1))
 good("viewer", "bye", 0x102, 0, reason=("B", 0), text=("str", ""))
 good("viewer", "show", 0x110, 0, on=("B", 1))
 good("viewer", "open", 0x111, 1)
@@ -119,6 +121,7 @@ bad("host", "window-id-0", message(0x20, 0, fields(**window())[0]))
 bad("host", "window-short", message(0x20, 11, fields(**window())[0][:-1]))
 bad("host", "window-instance-0", w(instance=("I", 0)))
 bad("host", "window-geometry-0", w(geometry=("I", 0)))
+bad("host", "window-own-parent", w(parent=("I", 11)))
 bad("host", "window-role", w(role=("B", 6)))
 bad("host", "window-width-0", w(width=("f", 0)))
 bad("host", "window-width-negative", w(width=("f", -5)))

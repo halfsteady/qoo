@@ -44,7 +44,7 @@ struct link {
 	uint8_t head[WIRE_HEAD];
 	size_t have; // of the message being read, head included
 	uint8_t *body;
-	bool closing, said_bye;
+	bool closing, said_bye, deaf;
 };
 
 static void over(struct link *link, const char *why) {
@@ -70,6 +70,11 @@ void link_bye(struct link *link, enum wire_bye reason, const char *text) {
 	wire_put_str(out, text);
 	wire_end(out);
 	write_out(link);
+}
+
+void link_deafen(struct link *link) {
+	link->deaf = true;
+	wl_event_source_fd_update(link->in_source, 0);
 }
 
 static void refuse(struct link *link, const char *why) {
@@ -132,11 +137,14 @@ static const char *received(struct link *link, const struct wire_head *head) {
 static int link_readable(int fd, uint32_t mask, void *data) {
 	struct link *link = data;
 	/* A few messages a turn, so that the windows get theirs too. */
-	for (int turn = 0; turn < 64; turn++) {
+	for (int turn = 0; turn < 64 && !link->deaf; turn++) {
 		struct wire_head head = {0};
-		uint8_t *to = link->head + link->have;
-		size_t want = WIRE_HEAD - link->have;
-		if (link->have >= WIRE_HEAD) {
+		uint8_t *to;
+		size_t want;
+		if (link->have < WIRE_HEAD) {
+			to = link->head + link->have;
+			want = WIRE_HEAD - link->have;
+		} else {
 			wire_read_head(link->head, &head); // (looked at before)
 			to = link->body + (link->have - WIRE_HEAD);
 			want = head.size - (link->have - WIRE_HEAD);
@@ -316,6 +324,17 @@ static struct link *link_create(struct wl_event_loop *loop, int in, int out,
 	link->in_source = wl_event_loop_add_fd(loop, in, WL_EVENT_READABLE,
 		link_readable, link);
 	link->out_source = wl_event_loop_add_fd(loop, out, 0, link_writable, link);
+	if (!link->in_source || !link->out_source) {
+		if (link->in_source) {
+			wl_event_source_remove(link->in_source);
+		}
+		if (link->out_source) {
+			wl_event_source_remove(link->out_source);
+		}
+		free(link);
+		free(body);
+		return NULL;
+	}
 	return link;
 }
 

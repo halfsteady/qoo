@@ -18,6 +18,9 @@ struct mac_key {
 };
 struct mac_key mac_key_for(struct xkb_state *state, xkb_keycode_t key,
 	enum command_key command);
+/* What of `enum wire_held` the key with this code holds. 0: it is no such key.
+ * (Caps Lock is a light that is on or off, not something held.) */
+uint8_t mac_modifier(uint16_t code);
 /* The modifiers alone, for the host to check its own idea of them with. */
 uint8_t mac_held(struct xkb_state *state, enum command_key command);
 

@@ -54,9 +54,10 @@ five letters each into two windows, the Mac's front window changed 14 times.
 
 What they learned, and we keep:
 
-- A window on a small Mac screen cannot grow past it. Put the windows on a
-  **virtual display** as large as the qoo screen. (Frostlight's "Stage".) On a
-  MacBook that also keeps them out from in front of qoo.
+- A window on a small Mac screen cannot grow past it. Frostlight puts its
+  windows on a **virtual display** as large as they need. On a MacBook that
+  should also keep them out from in front of qoo. macOS has no public way to
+  make one, so there has to be a way without it as well. To be tried.
 - Bound the queue **before** the encoder, by letting only a few pictures be on
   their way. Dropping encoded pictures breaks the ones after them.
 - Say which size a picture belongs to, or a click made on the old picture lands
@@ -66,7 +67,10 @@ What they learned, and we keep:
 - macOS ignores made-up clicks on its own permission questions. Those have to
   be answered at the Mac.
 
-## How it behaves
+## How it is to behave
+
+This is the aim, not a report. On a real Mac none of it has been seen yet; the
+table at the top says what works, and with what.
 
 **One connection per running app.** `qoo-mac` is one process, but it opens a
 Wayland connection for each running Mac app (each *instance*, so an app started
@@ -93,8 +97,8 @@ that Mac. So:
 5. Input nobody vouches for (`who` 0) is treated like an agent's.
 
 **The picture.** The qoo frame has no title bar of its own here: the Mac window
-brings one. The Mac's own three buttons work. The yellow one minimises the
-window in qoo; the green one makes it full screen in qoo, not on the Mac.
+brings one. Of the Mac's own three buttons the yellow one is to minimise the
+window in qoo, and the green one to make it full screen in qoo, not on the Mac.
 Dragging moves the window in qoo where the host is sure that the press was on
 a plain title bar. Everywhere else, qoo's own way of moving windows (Mod and
 drag) works as with any window.
@@ -114,9 +118,10 @@ that window has to be used at the Mac.
 is what the Mac app gets. ⌘ is a setting (`--command alt | super | ctrl`),
 because qoo's own shortcuts and ⌘ want the same key on many keyboards.
 
-**Hidden windows cost nothing.** `qoo-mac` tells the host when a picture has
-waited a second for its window to be on some screen, and when it is again. A desktop that only an
-agent is looking at counts as a screen.
+**Hidden windows cost next to nothing.** `qoo-mac` tells the host when a picture
+has waited a second for its window to be on some screen, and when it is again.
+In between no picture is made, sent or decoded; the window's capture and decoder
+may stay. A desktop that only an agent is looking at counts as a screen.
 
 **When something is wrong**, say it in words: Screen Recording not allowed,
 Accessibility not allowed, the Mac is locked, the Mac is asleep. The windows
@@ -180,8 +185,8 @@ Each side sends HELLO first and reads nothing else before the other's.
 | Kind | Body |
 |---|---|
 | `0x001` HELLO | `u32 magic` "QMAC", `u16 major` 1, `u16 minor` 0, `str` program and version |
-| `0x101` HELLO | the same, then `f32 width, height` of the qoo screen (0 = not known), `f32 scale` pixels per point, `u8 n`, `n × u8 codec` it can show (1 = H.264) |
-| `0x002`, `0x102` BYE | `u8 reason`, `str text`. 0 done, 1 wrong version, 2 bad message, 3 not allowed, 4 replaced by another viewer |
+| `0x101` HELLO | the same, then `f32 width, height` of the qoo screen (0, 0 = not known, as it is so far), `f32 scale` pixels per point, `u8 n`, `n × u8 codec` it can show (1 = H.264) |
+| `0x002`, `0x102` BYE | the last message; nothing after it is read. `u8 reason`, `str text`. 0 done, 1 wrong version, 2 bad message, 3 not allowed, 4 replaced by another viewer |
 | `0x003` STATUS | `u8 capture`, `u8 input` (1 = macOS allows it), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change |
 
 ### Apps and windows
@@ -222,6 +227,10 @@ window of the same instance, named before), `u8 role`, `u8 can` (1 resize,
 or not known), `str title`. Roles: 0 window, 1 dialog or sheet, 2 menu,
 3 popover, 4 tooltip, 5 floating panel.
 
+A window keeps its instance, its role and its parent for as long as it has its
+id; if the host learns better, it takes the window away and brings a new one. A
+parent that has gone counts as none.
+
 `geometry` is the host's own count of how the window's content lies: it goes up
 with every change of size or scale, whoever caused it. WINDOW, PICTURE and what
 the pointer does all carry it.
@@ -243,14 +252,16 @@ and 36 million in all.
 - REDRAW and LIVE 1 clear the count: what was on its way no longer counts, and a
   late SHOWN for it means nothing. The host sends the window as it is now, even
   if nothing in it moves. After REDRAW the viewer skips pictures until a key
-  picture comes, and does not ask twice.
+  picture comes, and does not ask twice. If that one is of no use either, it asks
+  again, but waits longer each time, up to 8 seconds.
+- A picture has to be of the size in pixels that it says it is.
 
 ### Input
 
 Every input message starts with `u32 cursor` and `u8 who`: which qoo cursor it
 is (0 = not known), and 0 not known, 1 a person, 2 an agent. `held` is what is
 held down besides the key or button itself: 1 shift, 2 control, 4 option,
-8 command, 16 caps lock.
+8 command, and 16 when the light of caps lock is on.
 
 | Kind | id | Rest of the body |
 |---|---|---|
@@ -312,6 +323,7 @@ Eight seconds without a PONG, or without a PING, and the other side is gone.
 - `tests/wire.txt` has an example of every message in hex, with what it means,
   and messages that have to be refused. `tests/wire-examples.py` writes it from
   the text above. Both sides test against the same file.
+- `viewer/wire-test.c` and `viewer/keys-test.c` test those two on their own.
 - `tests/fakemac.py` is a pretend Mac: it draws windows, speaks the wire, writes
   down what it is told and fails the test if the viewer breaks the agreement.
 - `tests/videotoolbox.txt` has pictures from a real Mac's encoder. The viewer's tests run against it in the usual

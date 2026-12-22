@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#define PIXELS_MAX 37000000 // what the wire allows, and what a coder pads it with
 #define WAITING 8 // the host sends two; more than this is not our host
 
 enum image_state { FREE, FILLING, READY, TAKEN };
@@ -145,6 +146,7 @@ static bool decoder_open(struct video *video) {
 	video->decoder->flags |= AV_CODEC_FLAG_LOW_DELAY;
 	video->decoder->thread_type = FF_THREAD_SLICE; // (by frame would add delay)
 	video->decoder->thread_count = 2;
+	video->decoder->max_pixels = PIXELS_MAX;
 	/* A damaged picture is asked for again, not made up. */
 	video->decoder->err_recognition = AV_EF_CRCCHECK | AV_EF_BITSTREAM |
 		AV_EF_BUFFER | AV_EF_EXPLODE;
@@ -199,7 +201,9 @@ static void *video_run(void *data) {
 				got = true;
 			}
 			if (got && (video->frame->decode_error_flags ||
-					(video->frame->flags & AV_FRAME_FLAG_CORRUPT))) {
+					(video->frame->flags & AV_FRAME_FLAG_CORRUPT) ||
+					video->frame->width != job.about.width ||
+					video->frame->height != job.about.height)) {
 				got = false;
 			}
 			if (!got) {

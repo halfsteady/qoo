@@ -29,6 +29,8 @@ struct link *link_to_program(struct wl_event_loop *loop, char *const argv[],
 /* Says why, as far as that goes without waiting. (link_destroy is still to
  * come.) A message that makes no sense is answered like this by itself. */
 void link_bye(struct link *link, enum wire_bye reason, const char *text);
+/* What comes from now on is not read. */
+void link_deafen(struct link *link);
 void link_destroy(struct link *link);
 
 /* Start a message, fill it in with wire_put_*, and send it. */

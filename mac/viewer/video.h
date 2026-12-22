@@ -31,6 +31,7 @@ struct video_packet {
 	size_t size;
 	uint32_t number, geometry, serial;
 	bool key;
+	int width, height; // that it has to have
 	float points_width, points_height;
 };
 

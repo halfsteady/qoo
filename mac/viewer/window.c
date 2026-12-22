@@ -17,6 +17,8 @@
 #include "xdg-shell-client.h"
 
 #define PATIENCE_MS 700 // for the first picture, before an empty window opens
+#define RETRY_MS 250    // before asking again for a picture; longer each time
+#define RETRY_MAX_MS 8000
 #define UNSEEN_MS 1000  // for a picture to be seen, before we take it nobody looks
 
 static void window_draw(struct window *window);
@@ -74,12 +76,32 @@ static void tell_live(struct window *window, bool on) {
 	}
 }
 
-/* Once: until the key picture comes there is nothing more to say. */
+/* Once: until the key picture comes there is nothing more to say. If that is
+ * of no use either, ask again, but not as fast as the Mac can answer. */
 static void ask_redraw(struct window *window) {
-	if (!window->redrawing) {
-		window->redrawing = true;
+	if (window->redrawing) {
+		return;
+	}
+	window->redrawing = true;
+	int before = window->failures++;
+	if (before == 0) {
+		tell(window, WIRE_V_REDRAW);
+		return;
+	}
+	int wait = before > 5 ? RETRY_MAX_MS : RETRY_MS << (before - 1);
+	wl_event_source_timer_update(window->retry, wait < RETRY_MAX_MS ? wait : RETRY_MAX_MS);
+	if (before == 3) {
+		fprintf(stderr, "qoo-mac: the pictures of \"%s\" cannot be shown; "
+			"trying again from time to time\n", window->title ? window->title : "");
+	}
+}
+
+static int retry_due(void *data) {
+	struct window *window = data;
+	if (window->redrawing) {
 		tell(window, WIRE_V_REDRAW);
 	}
+	return 0;
 }
 
 /* ---- size ------------------------------------------------------------------ */
@@ -252,6 +274,7 @@ static void window_draw(struct window *window) {
 void window_check_video(struct window *window) {
 	struct video_image *image = video_take(window->video);
 	if (image) {
+		window->failures = 0;
 		if (window->next) {
 			video_give_back(window->video, window->next);
 		}
@@ -271,6 +294,7 @@ void window_picture(struct window *window, const struct wire_picture *picture) {
 	if (picture->key) {
 		window->redrawing = false;
 		window->key_number = picture->number;
+		wl_event_source_timer_update(window->retry, 0);
 	} else if (window->redrawing) {
 		return; // it builds on one we do not have
 	}
@@ -278,6 +302,7 @@ void window_picture(struct window *window, const struct wire_picture *picture) {
 		.data = picture->data, .size = picture->size,
 		.number = picture->number, .geometry = picture->geometry,
 		.serial = picture->serial, .key = picture->key,
+		.width = picture->width, .height = picture->height,
 		.points_width = picture->points_width,
 		.points_height = picture->points_height,
 	};
@@ -500,16 +525,31 @@ static void window_open(struct window *window) {
 	}
 	window->patience = wl_event_loop_add_timer(instance->viewer->loop, out_of_patience, window);
 	wl_event_source_timer_update(window->patience, PATIENCE_MS);
+	window->retry = wl_event_loop_add_timer(instance->viewer->loop, retry_due, window);
 	window->unseen = wl_event_loop_add_timer(instance->viewer->loop, not_seen, window);
 }
 
+/* In whole points, and never a least that is more than the most: for that a
+ * compositor may throw us out. 0: no limit. */
+static void limits(double is, double least, double most, bool fixed, int *low,
+		int *high) {
+	*low = fixed ? whole(is) : (int)ceil(least);
+	*high = fixed ? whole(is) : (int)floor(most);
+	if (most > 0 && *high < *low) {
+		*high = *low;
+	}
+	if (most > 0 && *high < 1) {
+		*high = 1;
+	}
+}
+
 static void window_limits(struct window *window) {
-	xdg_toplevel_set_min_size(window->toplevel, (int)ceil(window->min_width),
-		(int)ceil(window->min_height));
 	bool fixed = !(window->can & WIRE_CAN_RESIZE);
-	xdg_toplevel_set_max_size(window->toplevel,
-		(int)(fixed ? window->width : window->max_width),
-		(int)(fixed ? window->height : window->max_height));
+	int low_x, low_y, high_x, high_y;
+	limits(window->width, window->min_width, window->max_width, fixed, &low_x, &high_x);
+	limits(window->height, window->min_height, window->max_height, fixed, &low_y, &high_y);
+	xdg_toplevel_set_min_size(window->toplevel, low_x, low_y);
+	xdg_toplevel_set_max_size(window->toplevel, high_x, high_y);
 }
 
 bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *about) {
@@ -519,13 +559,10 @@ bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *a
 	struct instance *instance = app ? instance_know(app, about->instance) : NULL;
 	if (!instance || instance->app != app ||
 			(window && window->instance != instance) ||
-			(parent && parent->instance != instance)) {
-		return false;
-	}
-	for (struct window *w = parent; w; w = w->parent) {
-		if (w == window) {
-			return false; // its own ancestor
-		}
+			(parent && parent->instance != instance) || about->parent == id ||
+			(window && (window->role != about->role ||
+				window->parent_id != about->parent))) {
+		return false; // (a parent that has gone is none, which is fine)
 	}
 	bool fresh = !window;
 	if (fresh) {
@@ -541,6 +578,7 @@ bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *a
 		window->id = id;
 		window->role = about->role;
 		window->parent = parent;
+		window->parent_id = about->parent;
 		wl_list_insert(&instance->windows, &window->link);
 	}
 	bool moved = !fresh && (window->x != (double)about->x ||
@@ -594,6 +632,7 @@ void window_destroy(struct window *window) {
 	if (window->patience) {
 		wl_event_source_remove(window->patience);
 	}
+	wl_event_source_remove(window->retry);
 	wl_event_source_remove(window->unseen);
 	if (window->frame) {
 		wl_callback_destroy(window->frame);

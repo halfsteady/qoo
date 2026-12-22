@@ -35,6 +35,7 @@ struct viewer {
 	struct wl_list instances; // struct instance
 	int wake_fd;       // some window has a picture
 	bool met;          // the host has said who it is
+	int patience;      // seconds left for it to do so
 	uint64_t pings, pongs;
 	uint32_t sequence; // of the last press, key or scroll
 	int status;        // what to exit with
@@ -72,6 +73,7 @@ struct instance {
 	struct input *input;
 	uint8_t shape;          // of the pointer, as the Mac app wants it
 	bool failed;            // the connection broke; end it when it is safe
+	bool behind;            // it does not take all we have to say
 };
 
 struct image_buffer {
@@ -86,7 +88,8 @@ struct window {
 	struct instance *instance;
 	struct wl_list link;
 	uint32_t id;
-	struct window *parent;
+	struct window *parent;      // NULL also when it has gone
+	uint32_t parent_id;         // as the Mac told it
 	uint8_t role, can;
 	char *title;
 	double x, y;                // from the parent, for a menu
@@ -124,6 +127,8 @@ struct window {
 	bool resting;               // nobody sees it, and the Mac knows
 	bool redrawing;             // the Mac was asked for a key picture
 	uint32_t key_number;        // of the last one that came
+	int failures;               // to get a picture, one after another
+	struct wl_event_source *retry;
 	uint8_t said;               // what we told people of it, once
 };
 

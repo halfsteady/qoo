@@ -6,6 +6,9 @@
 
 #include "wire.h"
 
+enum { LEFT_COMMAND = 0x37, LEFT_SHIFT = 0x38, LEFT_OPTION = 0x3a, LEFT_CONTROL = 0x3b,
+	RIGHT_COMMAND = 0x36, RIGHT_SHIFT = 0x3c, RIGHT_OPTION = 0x3d, RIGHT_CONTROL = 0x3e };
+
 /*
  * By meaning, not by place: someone with a French layout in qoo presses A to
  * type an A, wherever that key is, and has to get one. The host turns the
@@ -76,12 +79,9 @@ static const struct {
 	{ XKB_KEY_KP_Down, 0x7d }, { XKB_KEY_KP_Up, 0x7e },
 	{ XKB_KEY_KP_Delete, 0x75 }, { XKB_KEY_KP_Insert, 0x72 },
 
-	{ XKB_KEY_Shift_L, 0x38 }, { XKB_KEY_Shift_R, 0x3c },
+	{ XKB_KEY_Shift_L, LEFT_SHIFT }, { XKB_KEY_Shift_R, RIGHT_SHIFT },
 	{ XKB_KEY_Caps_Lock, 0x39 },
 };
-
-enum { LEFT_COMMAND = 0x37, LEFT_OPTION = 0x3a, LEFT_CONTROL = 0x3b,
-	RIGHT_COMMAND = 0x36, RIGHT_OPTION = 0x3d, RIGHT_CONTROL = 0x3e };
 
 bool command_key_from_name(const char *name, enum command_key *key) {
 	static const char *const names[] = { "alt", "super", "ctrl" };
@@ -157,6 +157,16 @@ static uint16_t modifier_code(xkb_keysym_t sym, enum command_key command) {
 	case WIRE_COMMAND: return right ? RIGHT_COMMAND : LEFT_COMMAND;
 	case WIRE_OPTION: return right ? RIGHT_OPTION : LEFT_OPTION;
 	default: return right ? RIGHT_CONTROL : LEFT_CONTROL;
+	}
+}
+
+uint8_t mac_modifier(uint16_t code) {
+	switch (code) {
+	case LEFT_SHIFT: case RIGHT_SHIFT: return WIRE_SHIFT;
+	case LEFT_CONTROL: case RIGHT_CONTROL: return WIRE_CONTROL;
+	case LEFT_OPTION: case RIGHT_OPTION: return WIRE_OPTION;
+	case LEFT_COMMAND: case RIGHT_COMMAND: return WIRE_COMMAND;
+	default: return 0;
 	}
 }
 

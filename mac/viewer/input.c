@@ -28,6 +28,7 @@ struct input {
 	uint32_t enter_serial, press_serial;
 	uint8_t buttons;     // bit for each held
 	uint32_t drag_serial, drag_sequence; // the last press: qoo's number, and ours
+	int drag_button;
 	struct {
 		double dx, dy;
 		bool any, finger, end;
@@ -138,14 +139,20 @@ static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t seria
 	input_shape(input);
 }
 
-static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
-		struct wl_surface *surface) {
-	struct input *input = data;
+/* The pointer has left, or its window or the pointer itself has gone. */
+static void let_go_pointer(struct input *input) {
 	input_drop_buttons(input);
 	if (begin(input, WIRE_V_LEAVE, input->over)) {
 		send(input);
 	}
 	input->over = NULL;
+	input->moved = false;
+	memset(&input->scroll, 0, sizeof(input->scroll));
+}
+
+static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
+		struct wl_surface *surface) {
+	let_go_pointer(data);
 }
 
 static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
@@ -176,6 +183,7 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
 	if (down) {
 		input->drag_serial = serial;
 		input->drag_sequence = input->instance->viewer->sequence;
+		input->drag_button = which;
 	}
 }
 
@@ -301,11 +309,22 @@ static void repeat_stop(struct input *input) {
 
 static int repeat_due(void *data) {
 	struct input *input = data;
-	if (input->repeating && input->focus) {
-		send_key(input, mac_key_for(input->state, input->repeating,
-			input->instance->viewer->command), true, true);
-		wl_event_source_timer_update(input->repeat, input->repeat_every);
+	int at = 0;
+	while (at < input->ndown && input->down[at].key != input->repeating) {
+		at++;
 	}
+	if (!input->repeating || !input->focus || at == input->ndown) {
+		repeat_stop(input);
+		return 0;
+	}
+	/* (Shift may have come since; but what was composed stays as it is.) */
+	struct mac_key means = input->down[at].sent;
+	if (means.code != WIRE_NO_KEY || means.letter) {
+		means = mac_key_for(input->state, input->repeating,
+			input->instance->viewer->command);
+	}
+	send_key(input, means, true, true);
+	wl_event_source_timer_update(input->repeat, input->repeat_every);
 	return 0;
 }
 
@@ -326,28 +345,15 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard,
 		xkb_keymap_unref(keymap);
 		return;
 	}
+	repeat_stop(input);
 	xkb_state_unref(input->state);
 	xkb_keymap_unref(input->keymap);
 	input->keymap = keymap;
 	input->state = state;
 }
 
-static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
-		struct wl_surface *surface, struct wl_array *keys) {
-	struct input *input = data;
-	struct window *window = surface ? window_by_surface(input->instance, surface) : NULL;
-	/* A menu takes no focus of its own: on a Mac the keys go to the app. */
-	window = window ? window_root(window) : NULL;
-	if (window != input->focus) {
-		send_focus(input, input->focus, false);
-		input->focus = window;
-		send_focus(input, window, true);
-	}
-}
-
-static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial,
-		struct wl_surface *surface) {
-	struct input *input = data;
+/* What is typed goes elsewhere, or the window or the keyboard has gone. */
+static void let_go_keyboard(struct input *input) {
 	repeat_stop(input);
 	input->ndown = 0;
 	send_focus(input, input->focus, false); // (which lets go of all keys)
@@ -359,6 +365,36 @@ static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t se
 	if (input->compose) {
 		xkb_compose_state_reset(input->compose);
 	}
+}
+
+static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+		struct wl_surface *surface, struct wl_array *keys) {
+	struct input *input = data;
+	struct window *window = surface ? window_by_surface(input->instance, surface) : NULL;
+	/* A menu takes no focus of its own: on a Mac the keys go to the app. */
+	window = window ? window_root(window) : NULL;
+	if (window != input->focus) {
+		let_go_keyboard(input);
+		input->focus = window;
+		send_focus(input, window, true);
+	}
+}
+
+static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+		struct wl_surface *surface) {
+	let_go_keyboard(data);
+}
+
+/* The modifiers, without the one that this key itself is; unless the other
+ * of the two Shift keys, say, is down as well. */
+static uint8_t held_besides(struct input *input, uint16_t code) {
+	uint8_t own = mac_modifier(code);
+	for (int i = 0; i < input->ndown; i++) {
+		if (mac_modifier(input->down[i].sent.code) & own) {
+			return held(input);
+		}
+	}
+	return held(input) & (uint8_t)~own;
 }
 
 static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial,
@@ -374,26 +410,32 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
 		at++;
 	}
 	struct mac_key means = {0};
+	bool repeats = xkb_keymap_key_repeats(input->keymap, code);
 	if (down) {
 		input->press_serial = serial;
+		if (at < input->ndown || at == DOWN_MAX) {
+			return; // it is down already, or nobody has that many fingers
+		}
+		if (repeats) {
+			repeat_stop(input);
+		}
 		means = composed(input, code, mac_key_for(input->state, code,
 			input->instance->viewer->command));
-		if (at == input->ndown && at < DOWN_MAX) {
-			input->down[input->ndown].key = code;
-			input->down[input->ndown++].sent = means;
-		}
+		means.held = held_besides(input, means.code);
+		input->down[input->ndown].key = code;
+		input->down[input->ndown++].sent = means;
 	} else if (at < input->ndown) {
 		/* Whatever it would mean by now, that is the one to let go of. */
 		means = input->down[at].sent;
-		means.held = held(input);
 		means.text[0] = '\0';
 		input->down[at] = input->down[--input->ndown];
+		means.held = held_besides(input, means.code);
 	} else {
 		return; // it went down somewhere else
 	}
 	send_key(input, means, down, false);
 	bool typed = means.code != WIRE_NO_KEY || means.letter || means.text[0];
-	if (down && typed && input->repeat_every > 0 && xkb_keymap_key_repeats(input->keymap, code)) {
+	if (down && typed && repeats && input->repeat_every > 0) {
 		input->repeating = code;
 		wl_event_source_timer_update(input->repeat, input->repeat_after);
 	} else if (!down && code == input->repeating) {
@@ -433,8 +475,34 @@ static const struct wl_keyboard_listener keyboard_listener = {
 
 /* ---- the seat ------------------------------------------------------------- */
 
+static void pointer_drop(struct input *input) {
+	if (input->shape) {
+		wp_cursor_shape_device_v1_destroy(input->shape);
+		input->shape = NULL;
+	}
+	if (input->pointer) {
+		let_go_pointer(input);
+		wl_pointer_release(input->pointer);
+		input->pointer = NULL;
+	}
+}
+
+static void keyboard_drop(struct input *input) {
+	if (input->keyboard) {
+		let_go_keyboard(input);
+		wl_keyboard_release(input->keyboard);
+		input->keyboard = NULL;
+	}
+}
+
 static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
 	struct input *input = data;
+	if (!(caps & WL_SEAT_CAPABILITY_POINTER)) {
+		pointer_drop(input);
+	}
+	if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD)) {
+		keyboard_drop(input);
+	}
 	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !input->pointer) {
 		input->pointer = wl_seat_get_pointer(seat);
 		wl_pointer_add_listener(input->pointer, &pointer_listener, input);
@@ -482,32 +550,23 @@ void input_destroy(struct input *input) {
 	if (!input) {
 		return;
 	}
+	pointer_drop(input);
+	keyboard_drop(input);
 	wl_event_source_remove(input->repeat);
 	xkb_compose_state_unref(input->compose);
 	xkb_compose_table_unref(input->compositions);
 	xkb_state_unref(input->state);
 	xkb_keymap_unref(input->keymap);
 	xkb_context_unref(input->xkb);
-	if (input->shape) {
-		wp_cursor_shape_device_v1_destroy(input->shape);
-	}
-	if (input->pointer) {
-		wl_pointer_release(input->pointer);
-	}
-	if (input->keyboard) {
-		wl_keyboard_release(input->keyboard);
-	}
 	free(input);
 }
 
 void input_forget(struct input *input, struct window *window) {
 	if (input && input->over == window) {
-		input->over = NULL;
-		input->buttons = 0;
+		let_go_pointer(input);
 	}
 	if (input && input->focus == window) {
-		input->focus = NULL;
-		repeat_stop(input);
+		let_go_keyboard(input);
 	}
 }
 
@@ -516,6 +575,7 @@ uint32_t input_press_serial(struct input *input) {
 }
 
 uint32_t input_drag_serial(struct input *input, uint32_t sequence) {
-	return input && sequence && input->buttons && input->drag_sequence == sequence ?
+	return input && sequence && input->drag_sequence == sequence &&
+			input->buttons & 1 << input->drag_button ?
 		input->drag_serial : 0;
 }
