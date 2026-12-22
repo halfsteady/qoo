@@ -10,10 +10,14 @@
 
 #include "qoo.h"
 
-/* Hide every wl_seat global from every client except the one it was made for. */
+/* Hide every wl_seat global from every client except the one it was made for,
+ * and nearly everything from those who are only to watch (audience.c). */
 static bool global_filter(const struct wl_client *client,
 		const struct wl_global *global, void *data) {
 	struct qoo_server *server = data;
+	if (!qoo_audience_lets(server, client, global)) {
+		return false;
+	}
 	if (wl_global_get_interface(global) != &wl_seat_interface) {
 		return true;
 	}
@@ -178,6 +182,9 @@ static void cseat_client_destroy(struct wl_listener *listener, void *data) {
 static void server_client_created(struct wl_listener *listener, void *data) {
 	struct qoo_server *server = wl_container_of(listener, server, client_created);
 	struct wl_client *client = data;
+	if (server->audience_coming) {
+		return; // it only watches: it has no seat, and hears of none
+	}
 
 	struct qoo_cseat *cs = calloc(1, sizeof(*cs));
 	cs->server = server;

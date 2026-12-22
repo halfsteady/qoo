@@ -286,6 +286,7 @@ struct qoo_server {
 	struct wlr_output **view_making;
 	struct wl_list audiences; // qoo_audience.link: other people's pictures
 	uint32_t next_audience_id;
+	bool audience_coming; // a client is being let in by an audience's own door
 	struct wl_list shadows; // qoo_shadow.link
 	bool views_syncing, views_again;
 	uint32_t view_arrange; // counts changes to what is where out of sight
@@ -1034,6 +1035,9 @@ void qoo_shot_forget(struct qoo_shot_job *job);
 /* audience.c: a desktop as somebody else sees it, who may not see it all */
 struct qoo_audience;
 void qoo_audience_init(struct qoo_server *server);
+void qoo_audience_finish(struct qoo_server *server);
+bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client,
+	const struct wl_global *global);
 void qoo_audience_touch(struct qoo_server *server);
 void qoo_audience_drawn(struct qoo_server *server, struct wlr_surface *surface);
 void qoo_audience_repaint(struct qoo_server *server);

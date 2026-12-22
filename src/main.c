@@ -201,6 +201,7 @@ int main(int argc, char *argv[]) {
 	wl_display_run(server.display);
 
 	qoo_agent_stop(&server);
+	qoo_audience_finish(&server);
 	qoo_ipc_finish(&server);
 	wl_display_destroy_clients(server.display);
 	/* The display is never torn down (see below), so remove its socket by

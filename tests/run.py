@@ -4190,6 +4190,71 @@ def test_an_audience_goes_its_own_way(s):
     s.alive()
 
 
+def test_an_audience_is_watched_live(s):
+    """Each audience has a door of its own: whoever comes in there finds one
+    screen, theirs, and nothing else of qoo, and is shown out at the end."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    a = s.spawn_window(1, "foot -T list -W 50x12 -e cat")["id"]
+    put(s, a, 100, 100)
+    b = s.spawn_window(1, "foot -T secret -W 50x12 -e cat")["id"]
+    put(s, b, 700, 300)
+    bea = s.cmd("audience", "new", "HEADLESS-1", 1, "Bea")["audience"]
+    kai = s.cmd("audience", "new", "HEADLESS-1", 1, "Kai")["audience"]
+    s.cmd("audience", bea["id"], "window", a, "shown")
+    s.cmd("audience", kai["id"], "window", b, "shown")
+    assert os.stat(bea["socket"]).st_mode & 0o777 == 0o600
+
+    def finds(display):
+        out = subprocess.run(["wayland-info"], env=dict(s.env, WAYLAND_DISPLAY=display),
+                             check=True, timeout=20, capture_output=True, text=True).stdout
+        return (sorted(re.findall(r"^interface: '(\w+)'", out, re.M)),
+                re.findall(r"^\s+name: ([\w-]+)\s*$", out, re.M))
+    everything, names = finds(s.env["WAYLAND_DISPLAY"])
+    assert "wl_seat" in everything and names == ["HEADLESS-1", "seat0"], names
+    for one in (bea, kai):
+        assert finds(one["socket"]) == ([
+            "ext_image_copy_capture_manager_v1", "ext_output_image_capture_source_manager_v1",
+            "wl_output", "wl_shm", "zwlr_screencopy_manager_v1"], ["desktop"])
+    app = subprocess.run(["foot", "-e", "true"], env=dict(s.env, WAYLAND_DISPLAY=bea["socket"]),
+                         timeout=20, capture_output=True, text=True)
+    assert app.returncode != 0 and len(s.windows()) == 2  # (it is no place for a program)
+
+    def watch(one, port):
+        proc = subprocess.Popen(
+            ["wayvnc", "-d", "-S", os.path.join(s.runtime, f"door-{port}"), "127.0.0.1", str(port)],
+            env=dict(s.env, WAYLAND_DISPLAY=one["socket"]), stdout=s.log, stderr=subprocess.STDOUT)
+        s.helpers.append(proc)
+        return proc, Vnc(port)
+    cursors = set(s.cursors())
+    bea_vnc, bea_sees = watch(bea, 5971)
+    kai_vnc, kai_sees = watch(kai, 5972)
+    list_at, secret_at = (300, 200), (900, 400)
+
+    def pixels(viewer):
+        pixel, pointers = viewer.frame()
+        assert not pointers, "a pointer came with it"
+        return pixel(*list_at), pixel(*secret_at)
+    dark = pixels(bea_sees)[0]
+    assert pixels(kai_sees)[1] == dark and pixels(bea_sees)[1] != dark and pixels(kai_sees)[0] != dark
+    assert set(s.cursors()) == cursors  # (nobody there has a cursor)
+    assert [x["watching"] for x in s.cmd("audiences")["audiences"]] == [1, 1]
+    s.cmd("audience", bea["id"], "window", b, "box")
+    wait_for(lambda: pixels(bea_sees)[1] == (51, 56, 69), "the box to be there")
+    s.cmd("audience", bea["id"], "window", a, "hidden")
+    wait_for(lambda: pixels(bea_sees)[0] != dark, "the list to go")
+    assert pixels(kai_sees)[1] == dark
+
+    s.cmd("audience", bea["id"], "end")
+    wait_for(lambda: bea_vnc.poll() is not None, "Bea's viewer to be shown out")
+    assert not os.path.exists(bea["socket"]) and kai_vnc.poll() is None
+    assert pixels(kai_sees)[1] == dark
+    s.cmd("desktop", 1, 2)
+    assert finds(s.env["WAYLAND_DISPLAY"])[1] == ["HEADLESS-1", "seat0"]
+    s.cmd("lock")
+    wait_for(lambda: pixels(kai_sees)[1] != dark, "it to go dark")
+    s.alive()
+
+
 def test_nobody_else_answers_the_question(s):
     """An app cannot rewrite, or close, the question whether to lend a cursor
     (nor another app's notification from another bus), and gets no more
@@ -5685,6 +5750,7 @@ TESTS = [
     test_a_picture_stops_with_its_share,
     test_an_audience_sees_what_it_is_shown,
     test_an_audience_goes_its_own_way,
+    test_an_audience_is_watched_live,
     test_nobody_else_answers_the_question,
     test_apps_cannot_stop_the_desktop,
     test_launcher_runs_commands,

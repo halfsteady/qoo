@@ -190,10 +190,16 @@ look from where they like, whatever the screen is showing.
     qooctl audiences ; qooctl audience 1 end
 
 What is hidden leaves no trace in either. The bar, menus, notifications and
-pointers are not in it at all. It is a picture and nothing more so far: nobody
-can sign in to it, click in it, or watch it from elsewhere. And it does not
-keep out a program that runs in the session, which can picture the screens
-for itself, so it is no protection from somebody who can start one there.
+pointers are not in it at all. To watch it live, start a VNC server at its own
+`"socket"`: it finds one screen there, and nothing else of qoo, and has to go
+when the audience ends.
+
+    WAYLAND_DISPLAY=/run/user/1000/qoo-wayland-0-audience-1 wayvnc -d 127.0.0.1 5910
+
+It is for looking and nothing more so far: qoo asks nobody who they are, and
+nobody can click there. And it does not keep out a program that runs in the
+session, which can picture the screens for itself, so it is no protection
+from somebody who can start one there.
 
 The lent cursor is on the desktop like any other, with its name on its tag.
 No mouse or keyboard is ever attached to a cursor made for a program.
