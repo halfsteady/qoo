@@ -35,8 +35,12 @@ enum PointerShape {
     case custom(UInt16, UInt16, UInt16, UInt16, Float, Data)
 }
 
+enum InputStatus: UInt8 {
+    case forbidden, allowed, viewOnly
+}
+
 enum Host {
-    case hello(String), bye(UInt8, String), status(Bool, Bool, UInt8, Bool)
+    case hello(String), bye(UInt8, String), status(Bool, InputStatus, UInt8, Bool)
     case app(String, String, Bool), icon(Data), appGone, window(WindowDescription), windowGone
     case picture(Picture), ask(UInt8, UInt32), pointer(PointerShape)
     case notice(UInt8, String), result(UInt32, UInt8), pong(UInt64)
@@ -59,7 +63,7 @@ enum Host {
             guard session <= 2 else { throw HostError.invalidMessage }
             kind = 3
             b.flag(capture)
-            b.flag(input)
+            b.byte(input.rawValue)
             b.byte(session)
             b.flag(front)
         case let .app(bundle, name, running):

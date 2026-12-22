@@ -1,14 +1,36 @@
 SWIFTC ?= swiftc
 TARGET ?= $(shell uname -m)-apple-macosx15.0
 PROBE = build/qoo-probe
-SOURCES = $(wildcard src/*.swift probe/*.swift)
+SHARED = $(wildcard src/*.swift)
+SOURCES = $(SHARED) $(wildcard probe/*.swift)
+LIVE = $(SHARED) $(wildcard live/*.swift)
+FLAGS = -target $(TARGET) -swift-version 6 -O -warnings-as-errors -module-cache-path build/cache
 
 .PHONY: all check check-video
 all: $(PROBE)
 
 $(PROBE): $(SOURCES) Makefile
 	mkdir -p build
-	$(SWIFTC) -target $(TARGET) -swift-version 6 -O -warnings-as-errors -module-cache-path build/cache $(SOURCES) -o $@
+	$(SWIFTC) $(FLAGS) $(SOURCES) -o $@
+
+.PHONY: host check-host check-live
+host: build/qoo-mac-host
+
+build/qoo-mac-host: $(LIVE) Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(LIVE) -o $@
+
+build/window-tests: $(filter-out live/main.swift,$(LIVE)) tests/WindowTests.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+check-host: host build/window-tests $(PROBE)
+	build/window-tests
+	python3 tests/check_live.py --synthetic
+
+# Supervised only. No other target may bring up the window picker.
+check-live: host
+	python3 tests/check_live.py
 
 check: $(PROBE)
 	$(PROBE) self-test

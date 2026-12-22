@@ -64,7 +64,7 @@ private final class DemoPipe {
         switch message {
         case .hello(_, _, _, _, _, let codecs):
             guard codecs.contains(1) else { try peer.send(.bye(3, "H.264 required")); return }
-            try peer.send(.status(true, false, 0, false))
+            try peer.send(.status(true, .viewOnly, 0, false))
             try peer.send(.app("com.halfsteady.qoo.fixture", "Qoo fixture", true), id: 1)
         case .ping(let token): try peer.send(.pong(token))
         case .show(let on) where id == 0 || id == 1: try show(on)

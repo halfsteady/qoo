@@ -131,7 +131,7 @@ func testWire() throws {
         try refused(hex("00000010012000000000000b" + bad))
     }
     try expect((try? Host.result(0, 0).packet(id: 11)) == nil)
-    try expect((try? Host.status(true, true, 3, false).packet()) == nil)
+    try expect((try? Host.status(true, .allowed, 3, false).packet()) == nil)
     try expect((try? Host.window(w).packet()) == nil)
     try expect((try? Host.hello(String(repeating: "x", count: 65536)).packet()) == nil)
     print("PASS QMAC interleaving, limits, invalid fields, UTF-8 and extensions")
