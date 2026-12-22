@@ -238,6 +238,14 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 			snprintf(id, sizeof(id), "%u", cursor->id);
 			setenv("QOO_CURSOR", id, 1);
 		}
+		struct qoo_grant *grant = cursor ?
+			qoo_grant_for_cursor(server, cursor->id) : NULL;
+		unsetenv("QOO_LOAN");
+		if (grant && grant->own_cursor) {
+			char mark[32];
+			qoo_grant_mark(server, grant, mark, sizeof(mark));
+			setenv("QOO_LOAN", mark, 1);
+		}
 		if (door) {
 			qoo_door_exec(door, cmd);
 		}
@@ -249,6 +257,7 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 	server->spawns[server->spawn_next].cursor_id = cursor ? cursor->id : 0;
 	server->spawns[server->spawn_next].time = qoo_now_msec();
 	server->spawns[server->spawn_next].used = false;
+	server->spawns[server->spawn_next].boxed = door && qoo_door_boxed(door);
 	server->spawns[server->spawn_next].orphan = false;
 	snprintf(server->spawns[server->spawn_next].what,
 		sizeof(server->spawns[0].what), "%s %s", names ? names : "", cmd);

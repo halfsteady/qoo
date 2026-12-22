@@ -224,7 +224,7 @@ int qoo_toplevel_focus_count(struct qoo_toplevel *toplevel) {
 	return count;
 }
 
-static struct qoo_toplevel *toplevel_from_node(struct wlr_scene_node *node) {
+struct qoo_toplevel *qoo_toplevel_from_node(struct wlr_scene_node *node) {
 	struct wlr_scene_tree *tree = node->parent;
 	while (tree != NULL && tree->node.data == NULL) {
 		tree = tree->node.parent;
@@ -294,7 +294,7 @@ static bool hit_test_windows(struct qoo_server *server,
 	if (!node) {
 		return false;
 	}
-	hit->toplevel = toplevel_from_node(node);
+	hit->toplevel = qoo_toplevel_from_node(node);
 	if (!hit->toplevel || qoo_toplevel_view(hit->toplevel) != view) {
 		hit->toplevel = NULL;
 		return false;
@@ -442,17 +442,23 @@ static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
 		return;
 	}
 	const char *text = qoo_toplevel_title(toplevel);
-	char pinned[256], whose[400];
+	char pinned[256], opened[400], whose[500];
 	if (toplevel->on_top || toplevel->sticky) {
 		snprintf(pinned, sizeof(pinned), "%s  ·  %s", text,
 			toplevel->on_top && toplevel->sticky ? "on top, every desktop" :
 			toplevel->on_top ? "on top" : "every desktop");
 		text = pinned;
 	}
-	if (toplevel->cseat->door) {
+	if (!qoo_let_none(&toplevel->let)) {
+		char to[80];
+		qoo_let_names(toplevel->server, &toplevel->let, to, sizeof(to));
+		snprintf(opened, sizeof(opened), "Open to %s  ·  %s", to, text);
+		text = opened;
+	}
+	if (toplevel->started_by[0]) {
 		/* (Before what it calls itself, where that cannot push it out.) */
 		snprintf(whose, sizeof(whose), "Started by %.40s  ·  %s",
-			qoo_door_label(toplevel->cseat->door), text);
+			toplevel->started_by, text);
 		text = whose;
 	}
 	bool active = qoo_toplevel_focus_count(toplevel) > 0;
@@ -1060,27 +1066,33 @@ static pid_t parent_pid(pid_t pid) {
 	return ppid;
 }
 
-static uint32_t environ_cursor_id(pid_t pid) {
+/* What a program was started with, or "". `key` ends in "=". */
+static const char *environ_of(pid_t pid, const char *key) {
 	char path[64];
 	snprintf(path, sizeof(path), "/proc/%d/environ", (int)pid);
 	FILE *f = fopen(path, "r");
 	if (!f) {
-		return 0;
+		return "";
 	}
 	static char buf[65536];
 	size_t n = fread(buf, 1, sizeof(buf) - 1, f);
 	fclose(f);
 	buf[n] = '\0';
-	const char *key = "QOO_CURSOR=";
 	for (size_t i = 0; i < n; i += strlen(buf + i) + 1) {
 		if (strncmp(buf + i, key, strlen(key)) == 0) {
-			return (uint32_t)atoi(buf + i + strlen(key));
+			return buf + i + strlen(key);
 		}
 	}
-	return 0;
+	return "";
 }
 
-struct qoo_cursor *qoo_cursor_for_pid(struct qoo_server *server, pid_t pid,
+static uint32_t environ_cursor_id(pid_t pid) {
+	return (uint32_t)atoi(environ_of(pid, "QOO_CURSOR="));
+}
+
+/* The cursor that is there and started this program, or is in the one that
+ * did (a terminal). */
+static struct qoo_cursor *cursor_behind(struct qoo_server *server, pid_t pid,
 		struct qoo_cseat *self) {
 	int depth = 0;
 	for (pid_t p = pid; p > 1 && depth < 32; p = parent_pid(p), depth++) {
@@ -1105,7 +1117,13 @@ struct qoo_cursor *qoo_cursor_for_pid(struct qoo_server *server, pid_t pid,
 			}
 		}
 	}
-	return qoo_cursor_by_id(server, environ_cursor_id(pid));
+	return NULL;
+}
+
+struct qoo_cursor *qoo_cursor_for_pid(struct qoo_server *server, pid_t pid,
+		struct qoo_cseat *self) {
+	struct qoo_cursor *cursor = cursor_behind(server, pid, self);
+	return cursor ? cursor : qoo_cursor_by_id(server, environ_cursor_id(pid));
 }
 
 /* Was it started by a cursor that is no longer there? */
@@ -1173,12 +1191,13 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 	if (!toplevel->cseat->had_window || !app_id || !app_id[0]) {
 		return NULL;
 	}
-	if (toplevel->cseat->door) {
-		return NULL; // (an agent's is not a person's for having the name of it)
+	if (toplevel->cseat->door && qoo_door_boxed(toplevel->cseat->door)) {
+		return NULL; // (nobody else's launch gets into its container)
 	}
 	int found = -1;
 	for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
 		if (server->spawns[i].used || !server->spawns[i].cursor_id ||
+				server->spawns[i].boxed || // (nor does that agent's get out)
 				!server->spawns[i].time || now - server->spawns[i].time > 5000 ||
 				(owner && server->spawns[i].cursor_id == owner->id) ||
 				(found >= 0 && server->spawns[found].time >= server->spawns[i].time)) {
@@ -1235,6 +1254,56 @@ struct qoo_cursor *qoo_cseat_owner_cursor(struct qoo_cseat *cs) {
 	return NULL;
 }
 
+/*
+ * Note whom a window was opened for: a loan, or a person. An agent may use it
+ * for that, so this goes by what is certain and not by what is likely: a
+ * launch says whose it is (`launch`: `cursor` is known from its token), the
+ * way in an agent's programs have is that agent's, and so is what was started
+ * with its loan's number. (Not a cursor's: the next one is given it again.)
+ * Going by an app's name is a guess, and what it gives can be taken back: such
+ * a window is opened to the agent, as a person would open it.
+ *
+ * In a person's app that has been opened to it an agent may open another
+ * window. That is no less the person's, and is opened to the agent as the
+ * first one was: it says so, and can be closed to it. A dialog needs none of
+ * this. It goes with its window.
+ */
+enum opened {
+	OPENED_THERE,    // by what has happened in the app, as far as is known
+	OPENED_LAUNCHED, // it carries the token of a launch by that cursor
+	OPENED_GUESS,    // it has the name of what that cursor has just launched
+};
+
+static void opened_for(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
+		enum opened how) {
+	struct qoo_server *server = toplevel->server;
+	struct qoo_cseat *cs = toplevel->cseat;
+	struct qoo_grant *grant = cursor ?
+		qoo_grant_for_cursor(server, cursor->id) : NULL;
+	grant = grant && grant->own_cursor ? grant : NULL;
+	bool boxed = cs->door && qoo_door_boxed(cs->door);
+	struct qoo_grant *from = cs->door || how != OPENED_THERE ? NULL :
+		qoo_grant_by_mark(server, environ_of(cs->pid, "QOO_LOAN="));
+	toplevel->loan = 0;
+	toplevel->let = (struct qoo_let){0};
+	if (how == OPENED_LAUNCHED && !boxed) {
+		toplevel->loan = grant ? grant->id : 0;
+	} else if (how == OPENED_GUESS && !boxed) {
+		toplevel->let.grants[0] = grant ? grant->id : 0;
+	} else if (cs->door) {
+		toplevel->loan = qoo_door_grant(cs->door);
+	} else if (from && (!cursor || from == grant)) {
+		toplevel->loan = from->id;
+	} else if (grant && !toplevel->xdg_toplevel->parent && (cs->keyboard_owner == cursor ||
+			cursor_behind(server, cs->pid, cs) == cursor)) {
+		toplevel->let.grants[0] = grant->id;
+	}
+	/* (A program that is an agent's says so, whoever asked it for this.) */
+	snprintf(toplevel->started_by, sizeof(toplevel->started_by), "%s",
+		cs->door ? qoo_door_label(cs->door) : toplevel->loan ?
+		qoo_grant_by_id(server, toplevel->loan)->label : "");
+}
+
 /* ---- xdg_toplevel events ----------------------------------------------- */
 
 static void toplevel_handle_map(struct wl_listener *listener, void *data) {
@@ -1252,11 +1321,16 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		qoo_cursor_by_id(server, toplevel->asked_by) : NULL;
 	if (!owner) {
 		owner = qoo_cseat_owner_cursor(toplevel->cseat);
+		opened_for(toplevel, owner, OPENED_THERE);
 		struct qoo_cursor *other = launched_elsewhere(toplevel, owner);
 		if (other) {
 			owner = other;
+			opened_for(toplevel, other, OPENED_GUESS);
 		}
+	} else {
+		opened_for(toplevel, owner, OPENED_LAUNCHED);
 	}
+	toplevel->asked = toplevel->asked_by != 0;
 	toplevel->cseat->had_window = true;
 	toplevel->asked_by = 0;
 	toplevel->mapped_at = qoo_now_msec();
@@ -1344,6 +1418,10 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor
 	struct qoo_output *at = NULL;
 	int on = qoo_cursor_desktop(cursor, &at);
 	bool fresh = qoo_now_msec() - toplevel->mapped_at < 3000;
+	if (fresh && !toplevel->asked) {
+		opened_for(toplevel, cursor, OPENED_LAUNCHED);
+	}
+	toplevel->asked = true; // (one launch opens one window, and this was it)
 	if (fresh && cursor->focus != toplevel && at && !wlr_box_empty(&at->box) &&
 			!toplevel->sticky && !toplevel->fullscreen) {
 		struct qoo_cursor *other;
@@ -1642,7 +1720,7 @@ static void popup_handle_commit(struct wl_listener *listener, void *data) {
 	}
 	/* Keep the popup on the screen its window is on. */
 	struct wlr_scene_tree *tree = popup->xdg_popup->base->data;
-	struct qoo_toplevel *toplevel = tree ? toplevel_from_node(&tree->node) : NULL;
+	struct qoo_toplevel *toplevel = tree ? qoo_toplevel_from_node(&tree->node) : NULL;
 	if (toplevel) {
 		int lx, ly;
 		wlr_scene_node_coords(&toplevel->surface_tree->node, &lx, &ly);

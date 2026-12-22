@@ -486,6 +486,7 @@ static void panel_render(struct qoo_panel *panel) {
 static void panel_idle_render(void *data) {
 	struct qoo_server *server = data;
 	server->panel_idle = NULL;
+	qoo_access_sweep(server); // (a window has moved, perhaps, to where it is not theirs)
 	qoo_foreign_sync(server); // third-party taskbars show the same things
 	qoo_overview_update(server);
 	struct qoo_output *output;
@@ -606,7 +607,9 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		SAY("Qooer %s%s", about->name, about == cursor ? " (you)" : "");
 		if (grant) {
 			SAY("\nLent to %s\nIt may %s%s", grant->label,
-				grant->view ? "look, not touch" : "click and type",
+				grant->view ? "look, not touch" : grant->all_windows ?
+				"click and type in every window" : "click and type in its own windows, "
+				"and those open to it",
 				grant->paused ? " (paused now)" : "");
 		}
 		if (at) {
@@ -665,6 +668,11 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 				first = false;
 			}
 		}
+		char names[200];
+		qoo_let_names(server, &output->desktop_let[d], names, sizeof(names));
+		if (names[0]) {
+			SAY("\nIts windows are open to %s", names);
+		}
 		SAY("\nRight-click to rename, colour or share it, or to %s",
 			output->planes[d].on ? "give it edges again" : "make it infinite");
 	} else if (cursor->hover_kind == PANEL_WINDOW) {
@@ -673,8 +681,13 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			return;
 		}
 		SAY("%.120s", qoo_toplevel_title(toplevel));
-		if (toplevel->cseat->door) { // (an app with a title bar of its own says it nowhere)
-			SAY("\nStarted by %.60s", qoo_door_label(toplevel->cseat->door));
+		if (toplevel->started_by[0]) { // (an app with a title bar of its own says it nowhere)
+			SAY("\nStarted by %.60s", toplevel->started_by);
+		}
+		char names[200];
+		qoo_let_names(server, &toplevel->let, names, sizeof(names));
+		if (names[0]) {
+			SAY("\nOpen to %s", names);
 		}
 		struct qoo_cursor *in;
 		bool first = true;
@@ -1044,7 +1057,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			return;
 		} else if (item->kind == PANEL_WINDOW && button == BTN_RIGHT) {
 			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
-			if (toplevel) {
+			if (toplevel && qoo_may_use(cursor, toplevel)) {
 				qoo_menu_window(cursor, toplevel);
 			}
 			return;
@@ -1081,7 +1094,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			qoo_desktop_go(panel->output, (int)item->id - 1, cursor, false);
 		} else if (item->kind == PANEL_WINDOW) {
 			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
-			if (!toplevel) {
+			if (!toplevel || !qoo_may_use(cursor, toplevel)) {
 				return;
 			}
 			if (button == BTN_MIDDLE) {

@@ -6,14 +6,13 @@
  * anybody else's cursor; the person at the desk can pause or end the share
  * from the panel.
  *
- * What a share does NOT limit: the cursor is on the desktop like anyone
- * else, so it can click and type in whatever is showing there. A share can
- * be kept to one screen (a fence): then its cursor cannot leave that screen,
- * and windows elsewhere are not its to see, click or type in. That keeps it
- * out of other people's windows, not out of the account: a terminal on its
- * own screen is still a terminal.
+ * It uses the windows that were opened for it, and others once a person has
+ * opened them to it: see access.c. It sees what is showing, as anyone would,
+ * unless it is kept to one screen (a fence), which its cursor then cannot
+ * leave, or off some desktops: what is elsewhere is not its to see either.
  *
- * The programs it starts are another matter: see door.c.
+ * That is about windows, not about the account. The programs it starts are
+ * another matter: see door.c.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,6 +40,23 @@ static bool same_secret(const char *a, const char *b) {
 		diff |= (unsigned char)(a[i] ^ b[i]);
 	}
 	return diff == 0;
+}
+
+void qoo_grant_mark(struct qoo_server *server, struct qoo_grant *grant, char *mark,
+		size_t size) {
+	snprintf(mark, size, "%08x-%u", qoo_epoch(server), grant->id);
+}
+
+struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark) {
+	struct qoo_grant *grant;
+	wl_list_for_each(grant, &server->grants, link) {
+		char its[32];
+		qoo_grant_mark(server, grant, its, sizeof(its));
+		if (!strcmp(its, mark)) {
+			return grant;
+		}
+	}
+	return NULL;
 }
 
 struct qoo_grant *qoo_grant_by_token(struct qoo_server *server,
@@ -103,6 +119,7 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 	grant->id = ++server->next_grant_id;
 	grant->revision = 1;
 	grant->view = view;
+	grant->all_windows = !grant->own_cursor || qoo_access_chosen(server);
 	grant->apart = qoo_apart_chosen(server);
 	qoo_apart_folder(server, grant);
 	grant->cursor = cursor->id;
@@ -121,6 +138,7 @@ void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant) {
 	wlr_log(WLR_INFO, "share %u (\"%s\") ended", grant->id, grant->label);
 	wl_list_remove(&grant->link);
 	qoo_door_over(server, grant->id);
+	qoo_access_forget(server, grant->id);
 	free(grant);
 	if (remove) {
 		uint32_t id = cursor->id;
@@ -246,6 +264,7 @@ void qoo_grant_cursor_gone(struct qoo_server *server, uint32_t cursor) {
 	if (grant) {
 		wl_list_remove(&grant->link);
 		qoo_door_over(server, grant->id);
+		qoo_access_forget(server, grant->id);
 		free(grant);
 	}
 }
@@ -266,6 +285,9 @@ void qoo_grant_write(struct qoo_server *server, FILE *out,
 	qoo_json_string(out, grant->label);
 	if (with_token) {
 		fprintf(out, ",\"token\":\"%s\"", grant->token);
+	}
+	if (!grant->view) {
+		fprintf(out, ",\"windows\":\"%s\"", grant->all_windows ? "all" : "own");
 	}
 	qoo_apart_write(server, out, grant);
 	fputc('}', out);
@@ -389,7 +411,7 @@ void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size) {
  * cursor's click does not count, and leaving it alone refuses.
  */
 bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
-		struct qoo_output *screen, enum qoo_apart apart) {
+		struct qoo_output *screen, enum qoo_apart apart, bool all_windows) {
 	struct qoo_ask *ask = &server->ask;
 	if (ask->state == QOO_ASK_PENDING || server->locked) {
 		return false;
@@ -416,9 +438,11 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
 			ask->label, where);
 	} else {
 		snprintf(body, sizeof(body), "\"%s\" wants a cursor of its own here. It will be "
-			"able to see this desktop, and click and type in its windows.%s%s\n"
+			"able to see this desktop, and click and type in %s.%s%s\n"
 			"Leave this alone to refuse.",
-			ask->label, where, apart != QOO_APART_OPEN ? "" :
+			ask->label, all_windows ? "every window on it" :
+			"the windows it opens (you can open others to it)", where,
+			apart == QOO_APART_BOX ? "" :
 			" Programs it starts run as you, with your files.");
 	}
 	uint32_t toast = qoo_notify_ask(server, view ? "Let an agent watch this desktop?" :
@@ -432,6 +456,7 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
 	ask->grant = 0;
 	ask->view = view;
 	ask->apart = apart;
+	ask->all_windows = all_windows;
 	ask->asker = server->ipc_current;
 	ask->collected = false;
 	return true;
@@ -469,6 +494,7 @@ void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow)
 			qoo_grant_create(server, NULL, ask->label, ask->view);
 		if (grant) {
 			grant->apart = ask->apart; // (as the question said)
+			grant->all_windows = ask->all_windows;
 		}
 		if (grant && screen) {
 			qoo_grant_set_fence(server, grant, screen);
@@ -623,6 +649,15 @@ static bool one_of(const char *word, const char *const *list) {
 	return false;
 }
 
+/* Somebody else's window: it may be looked at, and that is all. */
+static const char *check_window(struct qoo_server *server, struct qoo_cursor *self,
+		char *const *word) {
+	const char *window = strcmp(word[0], "shot") ? command_window(word) : NULL;
+	struct qoo_toplevel *toplevel = window ?
+		qoo_toplevel_by_id(server, (uint32_t)atoi(window)) : NULL;
+	return toplevel && !qoo_may_use(self, toplevel) ? QOO_NOT_ITS : NULL;
+}
+
 /* `word` is the command and what follows it, "" where there is no more. */
 static const char *check_words(struct qoo_server *server,
 		struct qoo_grant *grant, char *const *word) {
@@ -633,6 +668,9 @@ static const char *check_words(struct qoo_server *server,
 	}
 	if (self && !why) {
 		why = check_desktops(server, self, word);
+	}
+	if (self && !why) {
+		why = check_window(server, self, word);
 	}
 	if (why) {
 		return why;

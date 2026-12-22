@@ -189,14 +189,27 @@ static void layer_update_pointers(struct qoo_server *server) {
 	}
 }
 
+static uint64_t last_did(struct qoo_cursor *cursor) {
+	return cursor->key_seq > cursor->pointer_seq ? cursor->key_seq : cursor->pointer_seq;
+}
+
 /* Whose program is it? Nobody's, if whoever started it has gone: it is not
  * then taken for the doing of someone else. */
 static struct qoo_cursor *layer_owner(struct qoo_server *server,
 		struct qoo_cseat *cs) {
 	struct qoo_cursor *owner = cs->keyboard_owner ? cs->keyboard_owner :
 		qoo_cursor_for_pid(server, cs->pid, cs);
-	return owner || qoo_pid_orphan(server, cs->pid) ? owner :
-		qoo_cursor_most_recent(server);
+	if (owner || qoo_pid_orphan(server, cs->pid)) {
+		return owner;
+	}
+	/* (Nobody's in particular: a person's, then, and not an agent's.) */
+	struct qoo_cursor *cursor, *last = NULL;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (!qoo_cursor_roams(cursor) && (!last || last_did(cursor) > last_did(last))) {
+			last = cursor;
+		}
+	}
+	return last;
 }
 
 /* A surface that insists on a keyboard gets one cursor's: that of whoever

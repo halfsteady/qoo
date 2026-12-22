@@ -213,8 +213,29 @@ is, or it is not added), and `GET /api/federation/peers` of the one on
 this machine to find the others. An address is `https://`, or `http://`
 for this machine only.
 
-A lent cursor is a pair of hands at your desk: it can click and type in any
-window it can reach. To keep it out of yours, **keep it to a desktop**:
+**It uses its own windows, and yours when you say so.** A lent cursor clicks
+and types in the windows it has opened. The others it sees, as anyone at the
+desk would, but a click there does nothing, and it cannot close or move them.
+To let it use more, right-click:
+
+- a **window**'s title: *Agents that can use it*, every agent or the ones you
+  pick (`qooctl window-open 5 2 on` lets the agent with cursor 2 use window 5;
+  `all` in place of the 2, every agent);
+- a **desktop** in the bar: the same for whatever window is on it, now or
+  later (`qooctl desktop-use HEADLESS-1 2 all on`). A window taken off that
+  desktop is not theirs any more;
+- the agent's **pill**: *Use every window*, as before there was such a limit
+  (`qooctl share-windows 1 all`; `qooctl share new windows=all claude`; for
+  every loan from now on, Settings → Agents).
+
+Untick it and the agent is out of the window there and then, in the middle of a
+word if need be. What one agent was given ends with its loan. A window it opens
+in an app of yours is open to it in the same way, and one that you open in an
+app of its is yours. A window's title, or its button in the bar, says who it is
+open to and who started it. If you lend your own cursor (`qooctl share 1 ...`)
+none of this applies: whose click it is cannot be told.
+
+To keep it from even seeing what is yours, **keep it to a desktop**:
 right-click its pill in the panel and untick the desktops it should not
 use, or choose *Only this desktop* (`qooctl desktop-open HEADLESS-1 2 3 off`
 keeps cursor 3 off desktop 2). It is then told nothing about the windows on
@@ -235,31 +256,30 @@ running on a screen (`any` lets it go again), and the question that
 `share ask` puts on the desktop says which screen it is asking for. When
 the screen goes away, the shares kept to it end.
 
-**What it starts is kept apart from what is yours.** A program that a lent
-cursor starts, from its launcher, with a key or with `spawn`, runs in a
-container of that agent's own, made when it first needs one. In there are the
-apps of the `qoo-dev` image, a folder that is this loan's (`qooctl shares`
-says where it is; it is kept, and `qooctl share new folder=site claude` gives
-a loan one that you name and can give again), and a socket of its own to show windows with. Your files are not in there, nor
-the control socket, nor any network: with one it could reach whatever listens
-on this machine, a shared screen included. Its windows can take no pictures of
-the screen, type nothing for others and put nothing over the desktop. Their
-title bar says who started them (for an app that draws its own, point at its
-button in the panel), and what you have copied reaches one when you paste
-there with the keyboard, not by your clicking on it.
+**What it starts runs as you.** Its programs have your files and the network,
+like anything you start. They show their windows through a socket of that
+agent's own, which is how qoo knows whose they are: through it they can take no
+pictures of the screen, type nothing for others and put nothing over the
+desktop. What you have copied reaches one when you paste there with the
+keyboard, not by your clicking on it.
 
-So an agent gets an app of its own, and never a window of the Mousepad you
-have open. When the loan ends its windows stay for you to look at; when the
-last of them has closed, the container goes. It needs Docker and `./dev image`;
-where there is none, a lent cursor starts nothing at all. For an agent you
-trust with your account, untick *Keep programs it starts apart from yours* in
-Settings → Agents, or say so for one loan: `qooctl share new apart=off claude`.
-Its programs then run as you, as before. (In the demo they are only given the
-socket of their own, as all of the demo is in one container.)
+So the limit to its own windows stops an agent from getting into yours by
+accident. It is **not a wall** against one that means to: a program that runs as
+you can find its way to your other windows, and to anything else that you can.
+A terminal of yours that you open to an agent is the same: what it types there
+runs as you.
 
-What this does not do: keep it out of a terminal of **yours** that it can
-reach. What it types there runs as you, like anything typed there. That is
-what keeping it to a desktop or to a screen is for.
+For a wall, tick *Keep programs it starts in a container* in Settings → Agents,
+or say so for one loan: `qooctl share new apart=on claude`. What the agent
+starts then runs in a container of its own, made when it first needs one. In
+there are the apps of the `qoo-dev` image, a folder that is this loan's
+(`qooctl shares` says where it is; it is kept, and `qooctl share new apart=on
+folder=site claude` gives a loan one that you name and can give again), and the
+socket. Your files are not in there, nor the control socket, nor any network:
+with one it could reach whatever listens on this machine, a shared screen
+included. When the loan ends its windows stay for you to look at; when the last
+of them has closed, the container goes. It needs Docker and `./dev image`;
+where there is none, such an agent starts nothing at all.
 
 ## The desktop
 

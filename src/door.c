@@ -6,14 +6,16 @@
  * person whose desktop it is, can take pictures of every screen, and find the
  * control socket. So each share that starts something gets a door: a Wayland
  * socket of its own, where a client finds what an app needs to show a window
- * and nothing with which to look at, or act on, anything else. Its programs
- * are given that door and no other, and (QOO_APART_BOX) are run in a container
- * that holds the door, a folder of their own, and no network. The container
- * is what makes it hold; it is made by qoo-apart, a script beside qoo.
+ * and nothing with which to look at, or act on, anything else. It is also how
+ * their windows are known to be that agent's.
  *
- * QOO_APART_DOOR is the door without the container, for where qoo is itself in
- * one that holds nothing of value. It stops accidents. It is no wall: such a
- * program can still find its way to the other sockets.
+ * That door is all there is to it unless somebody chooses more: the programs
+ * run as the person, with their files and the network. It stops accidents. It
+ * is no wall: such a program can find its way to the other sockets.
+ *
+ * QOO_APART_BOX is one. The programs are run in a container that holds the
+ * door, a folder of their own, and no network. It is made by qoo-apart, a
+ * script beside qoo.
  *
  * When the share ends nobody else comes in. The windows that are open stay
  * for the people at the desk, still behind that door; when the last of them
@@ -74,6 +76,14 @@ bool qoo_door_lets(const struct wl_global *global) {
 /* The cursor whose program this is: NULL once it is lent no more. */
 struct qoo_cursor *qoo_door_cursor(struct qoo_door *door) {
 	return door->path ? qoo_cursor_by_id(door->server, door->cursor) : NULL;
+}
+
+bool qoo_door_boxed(struct qoo_door *door) {
+	return door->apart == QOO_APART_BOX;
+}
+
+uint32_t qoo_door_grant(struct qoo_door *door) {
+	return door->grant;
 }
 
 const char *qoo_door_label(struct qoo_door *door) {
@@ -214,7 +224,7 @@ enum qoo_apart qoo_apart_chosen(struct qoo_server *server) {
 		how = getenv("QOO_AGENT_APART");
 	}
 	return how && !strcmp(how, "off") ? QOO_APART_OPEN :
-		how && !strcmp(how, "door") ? QOO_APART_DOOR : QOO_APART_BOX;
+		how && !strcmp(how, "on") ? QOO_APART_BOX : QOO_APART_DOOR;
 }
 
 /* Why what a cursor starts cannot be kept as it should be: NULL if it can. It
@@ -337,6 +347,9 @@ struct qoo_door *qoo_door_for(struct qoo_server *server, struct qoo_cursor *curs
 void qoo_door_exec(struct qoo_door *door, const char *cmd) {
 	struct qoo_server *server = door->server;
 	if (door->apart == QOO_APART_DOOR) {
+		/* (qoo-app goes by the session's name.) */
+		const char *session = getenv("WAYLAND_DISPLAY");
+		setenv("QOO_SESSION", session ? session : "", 1);
 		setenv("WAYLAND_DISPLAY", door->path, 1);
 		unsetenv("QOO_SOCKET");
 		unsetenv("DISPLAY");

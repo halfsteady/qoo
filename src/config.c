@@ -271,7 +271,8 @@ static const char *setting_env(const char *key) {
  * families of them: a screen's desktops, how to lend, and so on.) */
 bool qoo_setting_known(const char *key) {
 	static const char *const families[] = {"agent.", "desktops.",
-		"desktop_colors.", "desktop_closed.", "desktop_infinite.", "installs"};
+		"desktop_colors.", "desktop_closed.", "desktop_infinite.", "desktop_use.",
+		"installs"};
 	for (size_t i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
 		if (!strncmp(key, families[i], strlen(families[i]))) {
 			return true;

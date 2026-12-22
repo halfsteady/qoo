@@ -74,6 +74,9 @@ bool qoo_toplevel_with(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor)
  * what their screen shows; a program on the desktop it is on. */
 bool qoo_toplevel_in_reach(struct qoo_toplevel *toplevel,
 		struct qoo_cursor *cursor) {
+	if (!qoo_may_use(cursor, toplevel)) {
+		return false;
+	}
 	if (qoo_cursor_roams(cursor) || cursor->away) {
 		return qoo_toplevel_with(toplevel, cursor);
 	}

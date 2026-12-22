@@ -225,9 +225,11 @@ void qoo_cursor_redraw(struct qoo_cursor *cursor) {
 
 /* Change which window this cursor types into, without restacking. */
 /* A cursor is kept to one screen, or a program's cursor off a desktop: the
- * windows there are not for it, not even one its own program has opened. */
+ * windows there are not for it, not even one its own program has opened. Nor
+ * is one that is somebody else's, unless it has been opened to it. */
 static bool kept_from(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
-	return (cursor->fence && toplevel->output != cursor->fence) ||
+	return !qoo_may_use(cursor, toplevel) ||
+		(cursor->fence && toplevel->output != cursor->fence) ||
 		(qoo_cursor_roams(cursor) && toplevel->output &&
 		!qoo_desktop_open_to(toplevel->output, toplevel->desktop, cursor));
 }
@@ -310,7 +312,7 @@ void qoo_cursor_set_focus(struct qoo_cursor *cursor,
 void qoo_cursor_set_layer_focus(struct qoo_cursor *cursor,
 		struct qoo_layer *layer) {
 	struct qoo_layer *old = cursor->layer_focus;
-	if (old == layer) {
+	if (old == layer || (layer && !qoo_may_use_layer(cursor, layer))) {
 		return;
 	}
 	cursor->layer_focus = layer;
@@ -336,7 +338,7 @@ struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
 	} else if (cursor->layer_focus) {
 		target = cursor->layer_focus->layer_surface->surface;
 		cs = cursor->layer_focus->cseat;
-	} else if (cursor->focus) {
+	} else if (cursor->focus && qoo_may_use(cursor, cursor->focus)) {
 		target = cursor->focus->xdg_toplevel->base->surface;
 		cs = cursor->focus->cseat;
 	}
@@ -548,6 +550,11 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 	if (cursor->fence && hit->toplevel && hit->toplevel->output != cursor->fence) {
 		memset(hit, 0, sizeof(*hit));
 	}
+	if ((hit->toplevel && !qoo_may_use(cursor, hit->toplevel)) ||
+			(hit->layer && !qoo_may_use_layer(cursor, hit->layer))) {
+		memset(hit, 0, sizeof(*hit));
+		hit->part = QOO_HIT_BARRED; // (it is in the way, all the same)
+	}
 	/* While a screen shows all its desktops, that is what people there have
 	 * under their pointers, in place of its windows. */
 	bool above = hit->part == QOO_HIT_LAUNCHER || hit->part == QOO_HIT_TOAST ||
@@ -557,6 +564,18 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 		memset(hit, 0, sizeof(*hit));
 		hit->part = QOO_HIT_OVERVIEW;
 	}
+}
+
+/* Is what is there not for this cursor to press? */
+bool qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
+	struct qoo_hit hit;
+	if (cursor->launcher) {
+		return false; // (a press anywhere only puts that away)
+	}
+	wlr_output_layout_closest_point(cursor->server->output_layout,
+		cursor->fence ? cursor->fence->wlr_output : NULL, lx, ly, &lx, &ly);
+	cursor_hit_test(cursor, lx, ly, &hit);
+	return hit.part == QOO_HIT_BARRED;
 }
 
 /* Work out what is under the cursor and deliver enter/motion to it. */
@@ -637,6 +656,8 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 			sy = hit.sy;
 		} else if (hit.part == QOO_HIT_BORDER) {
 			shape = qoo_shape_for_edges(hit.edges);
+		} else if (hit.part == QOO_HIT_BARRED) {
+			shape = QOO_SHAPE_NOT_ALLOWED;
 		} else if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner == cursor) {
 			/* (Over the shell or a title bar, the pointer belongs to no app.) */
 			qoo_launcher_motion(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y);
@@ -987,6 +1008,9 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	if (hit.part == QOO_HIT_MAP) {
 		qoo_plane_map_press(cursor, button);
 		return;
+	}
+	if (hit.part == QOO_HIT_BARRED) {
+		return; // not its window
 	}
 	uint32_t mods = wlr_keyboard_get_modifiers(qoo_cursor_keyboard(cursor));
 	if (button == BTN_MIDDLE && qoo_plane_movable(cursor) &&

@@ -91,9 +91,19 @@ Every command prints one line of JSON. Examples:
                                         acts as that cursor and nothing else)
     qooctl share ask claude             ...after asking whoever is at the desk
     qooctl share ask-view claude        ask to let it watch only: pictures, no input
-    qooctl share new apart=off claude   ...whose programs run as you, not in a container
-    qooctl share new folder=site claude  ...whose programs find that folder of an
-                                        earlier loan (else each has a new one)
+    qooctl share new windows=all claude ...which may use every window (own: only the
+                                        ones it opens, as Settings has it)
+    qooctl share-windows 1 all          the same for a share there is (or: own)
+    qooctl window-open 5 2 on           let the agent with cursor 2 use window 5
+                                        ("all": every agent; off: not any more)
+    qooctl desktop-use HEADLESS-1 2 all on
+                                        ...use whatever window is on desktop 2
+    qooctl share new apart=on claude    ...whose programs run in a container, without
+                                        your files or a network (off: as if you had
+                                        started them yourself)
+    qooctl share new apart=on folder=site claude
+                                        ...and find that folder of an earlier loan
+                                        there (else each has a new one)
     qooctl share new screen=HEADLESS-2 claude
                                         ...kept to one screen: it cannot leave it,
                                         or see or touch what is on the others
