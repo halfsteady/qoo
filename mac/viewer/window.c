@@ -19,6 +19,7 @@
 #define PATIENCE_MS 700 // for the first picture, before an empty window opens
 #define RETRY_MS 250    // before asking again for a picture; longer each time
 #define RETRY_MAX_MS 8000
+#define TITLE_MAX 1024
 #define UNSEEN_MS 1000  // for a picture to be seen, before we take it nobody looks
 
 static void window_draw(struct window *window);
@@ -28,12 +29,18 @@ struct window *window_by_id(struct viewer *viewer, uint32_t id) {
 	wl_list_for_each(instance, &viewer->instances, link) {
 		struct window *window;
 		wl_list_for_each(window, &instance->windows, link) {
-			if (window->id == id) {
+			if (id && window->id == id) {
 				return window;
 			}
 		}
 	}
 	return NULL;
+}
+
+/* The way to the Mac, for what is about this window. NULL: there is none, or
+ * the Mac has not named the window since there is. */
+static struct link *line(struct window *window) {
+	return window->id ? window->instance->viewer->link : NULL;
 }
 
 struct window *window_by_surface(struct instance *instance,
@@ -60,7 +67,7 @@ static bool is_popup(uint8_t role) {
 }
 
 static void tell(struct window *window, enum wire_kind kind) {
-	struct link *link = window->instance->viewer->link;
+	struct link *link = line(window);
 	if (link) {
 		link_begin(link, kind, window->id);
 		link_send(link);
@@ -68,7 +75,7 @@ static void tell(struct window *window, enum wire_kind kind) {
 }
 
 static void tell_live(struct window *window, bool on) {
-	struct link *link = window->instance->viewer->link;
+	struct link *link = line(window);
 	window->resting = !on;
 	if (link) {
 		wire_put_u8(link_begin(link, WIRE_V_LIVE, window->id), on);
@@ -111,7 +118,7 @@ static int whole(double v) {
 }
 
 static void ask_size(struct window *window, int width, int height) {
-	struct link *link = window->instance->viewer->link;
+	struct link *link = line(window);
 	/* (A larger window than there can be on the Mac has its picture in the
 	 * middle, like any that cannot be filled.) */
 	width = width < WIRE_SIDE_MAX ? width : WIRE_SIDE_MAX;
@@ -204,19 +211,25 @@ static int not_seen(void *data) {
 	return 0;
 }
 
+static void tell_shown(struct window *window, uint32_t number, uint32_t usec) {
+	struct link *link = line(window);
+	if (link && number) {
+		struct wire_out *out = link_begin(link, WIRE_V_SHOWN, window->id);
+		wire_put_u32(out, number);
+		wire_put_u32(out, usec);
+		link_send(link);
+	}
+}
+
 static void frame_shown(void *data, struct wl_callback *callback, uint32_t time) {
 	struct window *window = data;
 	wl_callback_destroy(callback);
 	window->frame = NULL;
 	wl_event_source_timer_update(window->unseen, 0);
-	struct link *link = window->instance->viewer->link;
 	if (window->resting) {
 		tell_live(window, true); // (which starts the counting anew)
-	} else if (link) {
-		struct wire_out *out = link_begin(link, WIRE_V_SHOWN, window->id);
-		wire_put_u32(out, window->showing);
-		wire_put_u32(out, window->showing_usec);
-		link_send(link);
+	} else {
+		tell_shown(window, window->showing, window->showing_usec);
 	}
 	if (window->next) {
 		window_draw(window);
@@ -338,6 +351,7 @@ static double seen(int pixels, double *points, double window) {
 }
 
 void window_picture(struct window *window, const struct wire_picture *picture) {
+	window->came = picture->number;
 	if (picture->key) {
 		window->redrawing = false;
 		window->key_number = picture->number;
@@ -409,7 +423,12 @@ static void toplevel_configure(void *data, struct xdg_toplevel *toplevel,
 }
 
 static void toplevel_close(void *data, struct xdg_toplevel *toplevel) {
-	tell(data, WIRE_V_CLOSE);
+	struct window *window = data;
+	if (window->id) {
+		tell(window, WIRE_V_CLOSE);
+	} else {
+		window_destroy(window); // (the Mac cannot be asked: it goes from here)
+	}
 }
 
 static void toplevel_bounds(void *data, struct xdg_toplevel *toplevel,
@@ -529,7 +548,7 @@ static bool set_text(char **to, struct wire_str from) {
 	if (*to && strlen(*to) == from.length && !memcmp(*to, from.text, from.length)) {
 		return false;
 	}
-	char *text = strndup(from.text, wire_str_fit(from, 1024));
+	char *text = strndup(from.text, wire_str_fit(from, TITLE_MAX));
 	if (!text) {
 		return false;
 	}
@@ -585,6 +604,99 @@ static void window_open(struct window *window) {
 	window->unseen = wl_event_loop_add_timer(instance->viewer->loop, not_seen, window);
 }
 
+/* ---- when the line breaks ------------------------------------------------------ */
+
+void window_title(struct window *window) {
+	const char *trouble = window->instance->viewer->trouble;
+	if (!trouble && !window->id) {
+		trouble = "the Mac cannot be reached";
+	}
+	if (window->toplevel) {
+		char text[TITLE_MAX + 100];
+		snprintf(text, sizeof(text), "%s%s%s%s", window->title ? window->title : "",
+			trouble ? " (" : "", trouble ? trouble : "", trouble ? ")" : "");
+		xdg_toplevel_set_title(window->toplevel, text);
+	}
+}
+
+void window_fade(struct window *window) {
+	uint32_t showing = window->showing;
+	if (window->next) {
+		if (!window->next->number) {
+			return; // it is grey by now, but nobody has looked
+		}
+		showing = window->next->number;
+		video_give_back(window->video, window->next);
+	}
+	window->next = video_fade(window->video, showing);
+	tell_shown(window, window->came, 0); // (no more will come of those)
+	window->showing = 0;
+	window->picture_geometry = 0; // there is nothing to point at
+	if (window->next && !window->frame) {
+		window_draw(window);
+	}
+}
+
+void window_lost(struct window *window) {
+	window->was = window->id ? window->id : window->was;
+	window->id = 0;
+	window_fade(window);
+	window_title(window);
+	window->redrawing = false;
+	window->failures = 0;
+	window->key_number = window->came = 0;
+	wl_event_source_timer_update(window->retry, 0);
+}
+
+int window_like(const struct window *window, uint32_t id, const struct wire_window *about) {
+	if (window->id || window->role != about->role) {
+		return 0;
+	}
+	size_t length = wire_str_fit(about->title, TITLE_MAX);
+	bool title = window->title && strlen(window->title) == length &&
+		!memcmp(window->title, about->title.text, length);
+	bool number = window->was == id; // (a hint: some hosts keep them)
+	bool size = window->width == (double)about->width &&
+		window->height == (double)about->height;
+	return title || number ? (title && length ? 4 : 0) + (number ? 2 : 0) + size : 0;
+}
+
+/* The same window as before, under the number it has now. */
+static struct window *window_found(struct instance *instance, uint32_t id,
+		const struct wire_window *about, struct window *parent) {
+	struct window *window, *found = NULL;
+	int most = 0;
+	wl_list_for_each(window, &instance->windows, link) {
+		int like = window_like(window, id, about);
+		if (like > most) {
+			most = like;
+			found = window;
+		}
+	}
+	if (found) { // (never a menu: those have gone)
+		found->id = id;
+		found->parent_id = about->parent;
+		found->parent = parent;
+		xdg_toplevel_set_parent(found->toplevel, parent ? parent->toplevel : NULL);
+	}
+	return found;
+}
+
+/* The Mac knows it again: what it has to know about it. */
+static void window_catch_up(struct window *window) {
+	window_title(window);
+	window->asked_width = window->asked_height = 0;
+	if (window->told_width) {
+		ask_size(window, window->told_width, window->told_height);
+	}
+	if (window->resting) {
+		tell_live(window, false);
+	}
+	input_found(window->instance->input, window);
+}
+
+/* ---- what there is ------------------------------------------------------------- */
+
 /* In whole points, and never a least that is more than the most: for that a
  * compositor may throw us out. 0: no limit. */
 static void limits(double is, double least, double most, bool fixed, int *low,
@@ -612,7 +724,11 @@ bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *a
 	struct app *app = app_by_id(viewer, about->app);
 	struct window *window = window_by_id(viewer, id);
 	struct window *parent = about->parent ? window_by_id(viewer, about->parent) : NULL;
-	struct instance *instance = app ? instance_know(app, about->instance) : NULL;
+	struct instance *instance = app ? instance_know(app, id, about) : NULL;
+	struct window *found = window || !instance || instance->app != app ||
+		(parent && parent->instance != instance) ? NULL :
+		window_found(instance, id, about, parent);
+	window = found ? found : window;
 	if (!instance || instance->app != app ||
 			(window && window->instance != instance) ||
 			(parent && parent->instance != instance) || about->parent == id ||
@@ -658,7 +774,7 @@ bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *a
 	if (window->toplevel) {
 		window_limits(window);
 		if (renamed) {
-			xdg_toplevel_set_title(window->toplevel, window->title);
+			window_title(window);
 		}
 	} else if (window->popup && moved &&
 			xdg_popup_get_version(window->popup) >= XDG_POPUP_REPOSITION_SINCE_VERSION) {
@@ -668,6 +784,9 @@ bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *a
 	}
 	if (fresh || window->mapped) {
 		wl_surface_commit(window->surface);
+	}
+	if (found) {
+		window_catch_up(found);
 	}
 	return true;
 }

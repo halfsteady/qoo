@@ -9,9 +9,6 @@
 
 #include "viewer.h"
 
-#define PING_MS 1000
-#define PINGS_MISSED 8
-#define LOGIN_SECONDS 120 // for ssh, which may be asking for a password
 #define LINGER_SECONDS 60 // without a window, before we take it that was all
 #define DOOR_TRIES 50     // for one that is just starting, or ending
 
@@ -49,11 +46,6 @@ static void quote(const char *before, struct wire_str text) {
 
 /* ---- what the host says ------------------------------------------------------ */
 
-static void send_ping(struct viewer *viewer) {
-	wire_put_u64(link_begin(viewer->link, WIRE_V_PING, 0), ++viewer->pings);
-	link_send(viewer->link);
-}
-
 static bool met(struct viewer *viewer, struct wire_in body) {
 	struct wire_hello hello;
 	if (!wire_get_hello(body, &hello)) {
@@ -66,8 +58,10 @@ static bool met(struct viewer *viewer, struct wire_in body) {
 		return false;
 	}
 	viewer->met = true;
-	quote("connected to ", hello.program);
-	send_ping(viewer); // (answered after the list of its apps)
+	if (!viewer->lost) {
+		quote("connected to ", hello.program);
+	}
+	reach_ping(viewer); // (answered after the list of its apps)
 	return true;
 }
 
@@ -89,7 +83,7 @@ static void say_status(const struct wire_status *status) {
 	}
 }
 
-static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
+bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 	struct viewer *viewer = data;
 	struct window *window;
 	struct app *app;
@@ -104,10 +98,16 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 		if (body.bad) {
 			return false;
 		}
-		quote(text.length ? "the Mac says goodbye: " : "the Mac says goodbye", text);
-		viewer->status = reason != WIRE_BYE_DONE;
-		viewer->done = true;
+		if (!viewer->lost) {
+			quote(text.length ? "the Mac says goodbye: " : "the Mac says goodbye", text);
+		}
 		link_deafen(viewer->link);
+		if (reason == WIRE_BYE_NOT_ALLOWED && viewer->known) {
+			viewer->parted = true; // (it is busy, or nothing is shared: that may change)
+		} else {
+			viewer->status = reason != WIRE_BYE_DONE;
+			viewer->done = true;
+		}
 		return true;
 	}
 	case WIRE_STATUS: {
@@ -115,12 +115,17 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 		if (!wire_get_status(body, &status)) {
 			return false;
 		}
-		say_status(&status);
+		if (!viewer->lost) {
+			say_status(&status);
+		}
+		apps_trouble(viewer, status.session == 0 ? NULL :
+			status.session == 1 ? "the Mac is locked" : "the Mac is asleep");
 		return true;
 	}
 	case WIRE_APP: {
 		struct wire_app about;
-		if (!id || !wire_get_app(body, &about) || !(app = app_know(viewer, id)) ||
+		if (!id || !wire_get_app(body, &about) ||
+				!(app = app_know(viewer, id, about.bundle)) ||
 				!keep(&app->bundle, about.bundle) || !keep(&app->name, about.name)) {
 			return false;
 		}
@@ -196,7 +201,7 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 	case WIRE_PONG:
 		viewer->pongs = wire_u64(&body);
 		if (!body.bad && !viewer->listed) {
-			viewer->listed = true;
+			reach_done(viewer);
 			orders_ready(viewer);
 		}
 		return !body.bad;
@@ -213,30 +218,6 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 	default:
 		return kind & WIRE_MAY_SKIP;
 	}
-}
-
-static void on_closed(void *data, const char *why) {
-	struct viewer *viewer = data;
-	fprintf(stderr, "qoo-mac: the connection to the Mac is over: %s\n", why);
-	viewer->link = NULL;
-	viewer->status = 1;
-	viewer->done = true;
-}
-
-static const struct link_handler handler = { .message = on_message, .closed = on_closed };
-
-static void say_hello(struct viewer *viewer) {
-	struct wire_out *out = link_begin(viewer->link, WIRE_V_HELLO, 0);
-	wire_put_u32(out, WIRE_MAGIC);
-	wire_put_u16(out, WIRE_MAJOR);
-	wire_put_u16(out, WIRE_MINOR);
-	wire_put_str(out, "qoo-mac " QOO_VERSION);
-	wire_put_f32(out, 0); // (the size of the screen: not known yet)
-	wire_put_f32(out, 0);
-	wire_put_f32(out, (float)viewer->scale);
-	wire_put_u8(out, 1);
-	wire_put_u8(out, WIRE_H264);
-	link_send(viewer->link);
 }
 
 /* ---- the program -------------------------------------------------------------- */
@@ -257,41 +238,11 @@ static int on_wake(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
-/* The apps somebody named have no window left, and have not had one for a
- * while: there is no reason to keep the Mac busy with us. */
-static void see_if_that_was_all(struct viewer *viewer) {
-	struct instance *instance;
-	bool windows = viewer->all || viewer->quiet || !viewer->listed ||
-		!wl_list_empty(&viewer->orders);
-	wl_list_for_each(instance, &viewer->instances, link) {
-		windows = windows || !wl_list_empty(&instance->windows);
-	}
-	viewer->idle = windows ? 0 : viewer->idle + 1;
-	/* (An app that is still starting gets twice as long.) */
-	if (viewer->idle > (viewer->opened ? 1 : 2) * viewer->linger) {
-		fprintf(stderr, "qoo-mac: no windows left; that was all\n");
-		viewer->done = true;
-	}
-}
+static struct wl_event_source *clock_timer;
 
-static struct wl_event_source *ping_timer;
-
-static int on_ping(void *data) {
-	struct viewer *viewer = data;
-	if (viewer->link && viewer->met) {
-		if (viewer->pings - viewer->pongs >= PINGS_MISSED) {
-			link_destroy(viewer->link);
-			on_closed(viewer, "the Mac does not answer");
-			return 0;
-		}
-		send_ping(viewer);
-		see_if_that_was_all(viewer);
-	} else if (viewer->link && --viewer->patience <= 0) {
-		link_destroy(viewer->link);
-		on_closed(viewer, "nothing there speaks our language");
-		return 0;
-	}
-	wl_event_source_timer_update(ping_timer, PING_MS);
+static int on_second(void *data) {
+	reach_second(data);
+	wl_event_source_timer_update(clock_timer, 1000);
 	return 0;
 }
 
@@ -323,24 +274,6 @@ static const char USAGE[] =
 	"  -h, --help\n"
 	"      --version\n";
 
-/* As one word for the shell on the Mac: ssh hands it all it is given as a line. */
-static char *shell_word(const char *text) {
-	char *word = malloc(4 * strlen(text) + 3), *end = word;
-	if (!word) {
-		return NULL;
-	}
-	*end++ = '\'';
-	for (; *text; text++) {
-		if (*text == '\'') {
-			end = stpcpy(end, "'\\''");
-		} else {
-			*end++ = *text;
-		}
-	}
-	strcpy(end, "'");
-	return word;
-}
-
 /* Where this program is, for a launcher to start. */
 static const char *ourselves(void) {
 	static char path[1024];
@@ -371,13 +304,11 @@ static struct door *door_or_status(struct viewer *viewer, const char *mac,
 
 int main(int argc, char *argv[]) {
 	struct viewer viewer = { .command = COMMAND_ALT, .scale = 1,
-		.linger = LINGER_SECONDS };
+		.linger = LINGER_SECONDS, .program = "qoo-mac-host" };
 	struct request request = { .kind = REQUEST_OPEN };
 	const char *words[12] = { ourselves() }; // to start us again
 	int nwords = 1;
 	bool no_launcher = false;
-	const char *socket = NULL;
-	const char *program = "qoo-mac-host";
 	enum { SOCKET = 256, VERSION, NO_LAUNCHER };
 	static const struct option options[] = {
 		{ "list", no_argument, NULL, 'l' },
@@ -411,7 +342,7 @@ int main(int argc, char *argv[]) {
 			}
 			break;
 		case 'p':
-			program = optarg;
+			viewer.program = optarg;
 			break;
 		case 's':
 			viewer.scale = strtod(optarg, &end);
@@ -421,7 +352,7 @@ int main(int argc, char *argv[]) {
 			}
 			break;
 		case SOCKET:
-			socket = optarg;
+			viewer.socket = optarg;
 			break;
 		case VERSION:
 			puts("qoo-mac " QOO_VERSION);
@@ -435,14 +366,14 @@ int main(int argc, char *argv[]) {
 		}
 	}
 	/* (A name that looks like an option would be one to ssh.) */
-	char *mac = socket || optind == argc ? NULL : argv[optind++];
+	viewer.mac = viewer.socket || optind == argc ? NULL : argv[optind++];
 	int names = argc - optind;
-	if ((!socket && (!mac || mac[0] == '-')) ||
+	if ((!viewer.socket && (!viewer.mac || viewer.mac[0] == '-')) ||
 			(names && (request.kind == REQUEST_LIST || no_launcher))) {
 		fputs(USAGE, stderr);
 		return 2;
 	}
-	const char *whose = socket ? socket : mac;
+	const char *whose = viewer.socket ? viewer.socket : viewer.mac;
 	if (no_launcher) {
 		int gone = launcher_sweep(whose, NULL, NULL);
 		printf("%d app%s of %s taken out of the launcher\n", gone,
@@ -470,9 +401,9 @@ int main(int argc, char *argv[]) {
 		viewer.command == COMMAND_SUPER ? "--command=super" :
 			viewer.command == COMMAND_CTRL ? "--command=ctrl" : NULL,
 		viewer.scale != 1.0 ? scale : NULL,
-		strcmp(program, "qoo-mac-host") ? "--program" : NULL,
-		strcmp(program, "qoo-mac-host") ? program : NULL,
-		socket ? "--socket" : NULL, whose,
+		strcmp(viewer.program, "qoo-mac-host") ? "--program" : NULL,
+		strcmp(viewer.program, "qoo-mac-host") ? viewer.program : NULL,
+		viewer.socket ? "--socket" : NULL, whose,
 	};
 	for (size_t i = 0; i < sizeof(option_words) / sizeof(option_words[0]); i++) {
 		if (option_words[i]) {
@@ -496,10 +427,10 @@ int main(int argc, char *argv[]) {
 			on_wake, &viewer),
 		wl_event_loop_add_signal(viewer.loop, SIGINT, on_signal, &viewer),
 		wl_event_loop_add_signal(viewer.loop, SIGTERM, on_signal, &viewer),
-		ping_timer = wl_event_loop_add_timer(viewer.loop, on_ping, &viewer),
+		clock_timer = wl_event_loop_add_timer(viewer.loop, on_second, &viewer),
 	};
 	signal(SIGPIPE, SIG_IGN);
-	wl_event_source_timer_update(ping_timer, PING_MS);
+	wl_event_source_timer_update(clock_timer, 1000);
 
 	/* Who only wants to know something need not be the one the next asks. */
 	int status = viewer.quiet ? door_hand_over(whose, &request) : -1;
@@ -514,32 +445,21 @@ int main(int argc, char *argv[]) {
 		order_take(&viewer, &request, NULL);
 	}
 
-	if (viewer.done) {
-		// (somebody else did it)
-	} else if (socket) {
-		viewer.patience = PINGS_MISSED;
-		viewer.link = link_to_socket(viewer.loop, socket, &handler, &viewer);
-	} else {
-		char *word = shell_word(program);
-		char *ssh[] = { "ssh", "-T", "-o", "ServerAliveInterval=5", "--",
-			mac, word, "--stdio", NULL };
-		viewer.patience = LOGIN_SECONDS;
-		viewer.link = word ? link_to_program(viewer.loop, ssh, &handler, &viewer) : NULL;
-		free(word);
-	}
-	if (viewer.link) {
-		say_hello(&viewer);
-	} else if (!viewer.done) {
+	if (!viewer.done && !reach(&viewer)) {
 		fprintf(stderr, "qoo-mac: cannot reach %s: %s\n", whose, strerror(errno));
 		viewer.status = 1;
 		viewer.done = true;
 	}
 	while (!viewer.done) {
+		reach_tend(&viewer);
 		struct instance *instance, *next;
 		wl_list_for_each_safe(instance, next, &viewer.instances, link) {
 			instance_tend(instance);
 		}
 		wl_event_loop_dispatch_idle(viewer.loop);
+		if (viewer.parted) {
+			continue;
+		}
 		if (viewer.done || wl_event_loop_dispatch(viewer.loop, -1) < 0) {
 			break;
 		}
@@ -559,6 +479,9 @@ int main(int argc, char *argv[]) {
 	free(viewer.wanted);
 	for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
 		wl_event_source_remove(sources[i]);
+	}
+	if (viewer.again) {
+		wl_event_source_remove(viewer.again);
 	}
 	wl_event_loop_destroy(viewer.loop);
 	close(viewer.wake_fd);

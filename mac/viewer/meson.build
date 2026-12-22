@@ -35,7 +35,7 @@ foreach name, xml : {
 endforeach
 
 executable('qoo-mac',
-  ['main.c', 'app.c', 'input.c', 'window.c', 'video.c', 'keys.c', 'link.c',
+  ['main.c', 'reach.c', 'app.c', 'input.c', 'window.c', 'video.c', 'keys.c', 'link.c',
     'wire.c', 'order.c', 'door.c', 'launcher.c', generated],
   dependencies: [
     dependency('wayland-client'),

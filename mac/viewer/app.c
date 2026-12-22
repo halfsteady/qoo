@@ -17,15 +17,22 @@
 struct app *app_by_id(struct viewer *viewer, uint32_t id) {
 	struct app *app;
 	wl_list_for_each(app, &viewer->apps, link) {
-		if (app->id == id) {
+		if (id && app->id == id) {
 			return app;
 		}
 	}
 	return NULL;
 }
 
-struct app *app_know(struct viewer *viewer, uint32_t id) {
-	struct app *app = app_by_id(viewer, id);
+struct app *app_know(struct viewer *viewer, uint32_t id, struct wire_str bundle) {
+	struct app *app = app_by_id(viewer, id), *other;
+	wl_list_for_each(other, &viewer->apps, link) {
+		if (!app && !other->id && strlen(other->bundle) == bundle.length &&
+				!memcmp(other->bundle, bundle.text, bundle.length)) {
+			app = other; // from before the line broke
+			app->id = id;
+		}
+	}
 	if (!app && (app = calloc(1, sizeof(*app)))) {
 		app->viewer = viewer;
 		app->id = id;
@@ -63,11 +70,11 @@ struct app *app_find(struct viewer *viewer, const char *name, bool *unclear) {
 	struct app *app, *found = NULL;
 	*unclear = false;
 	wl_list_for_each(app, &viewer->apps, link) {
-		if (same(app->bundle, name)) {
+		if (app->id && same(app->bundle, name)) {
 			*unclear = false;
 			return app;
 		}
-		if (same(app->name, name)) {
+		if (app->id && same(app->name, name)) {
 			*unclear = found;
 			found = found ? found : app;
 		}
@@ -109,7 +116,9 @@ void apps_print(struct viewer *viewer, FILE *to) {
 		return;
 	}
 	wl_list_for_each(app, &viewer->apps, link) {
-		apps[count++] = app;
+		if (app->id) {
+			apps[count++] = app;
+		}
 	}
 	qsort(apps, count, sizeof(*apps), by_name);
 	for (i = 0; i < count; i++) {
@@ -170,7 +179,7 @@ static int token_waits(void *data) {
 
 void app_ask_for(struct app *app, bool start, const char *token) {
 	struct link *link = app->viewer->link;
-	if (!link || (app->shown && !start)) {
+	if (!link || !app->id || (app->shown && !start)) {
 		return;
 	}
 	if (token && token[0]) {
@@ -194,18 +203,50 @@ void app_ask_for(struct app *app, bool start, const char *token) {
 struct instance *instance_by_id(struct viewer *viewer, uint32_t id) {
 	struct instance *instance;
 	wl_list_for_each(instance, &viewer->instances, link) {
-		if (instance->id == id) {
+		if (id && instance->id == id) {
 			return instance;
 		}
 	}
 	return NULL;
 }
 
-struct instance *instance_know(struct app *app, uint32_t id) {
-	struct instance *instance = instance_by_id(app->viewer, id);
+/* The one from before the line broke that has the window most like this. If
+ * none has, any will do: most apps run only once. */
+static struct instance *instance_found(struct app *app, uint32_t window,
+		const struct wire_window *about) {
+	struct instance *instance, *found = NULL;
+	int most = -1;
+	wl_list_for_each(instance, &app->viewer->instances, link) {
+		if (instance->app != app || instance->id) {
+			continue;
+		}
+		int like = 0;
+		struct window *one;
+		wl_list_for_each(one, &instance->windows, link) {
+			int this = 2 * window_like(one, window, about);
+			like = this > like ? this : like;
+		}
+		like += instance->was == about->instance;
+		if (like > most) {
+			most = like;
+			found = instance;
+		}
+	}
+	if (found) {
+		found->id = about->instance;
+	}
+	return found;
+}
+
+struct instance *instance_know(struct app *app, uint32_t window,
+		const struct wire_window *about) {
+	struct instance *instance = instance_by_id(app->viewer, about->instance);
+	if (!instance) {
+		instance = instance_found(app, window, about);
+	}
 	if (!instance && (instance = calloc(1, sizeof(*instance)))) {
 		instance->viewer = app->viewer;
-		instance->id = id;
+		instance->id = about->instance;
 		instance->app = app;
 		instance->shape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
 		wl_list_init(&instance->windows);
@@ -351,4 +392,85 @@ void instance_destroy(struct instance *instance) {
 	instance_disconnect(instance);
 	wl_list_remove(&instance->link);
 	free(instance);
+}
+
+/* ---- when the line breaks ---------------------------------------------------------- */
+
+/* All menus, or all windows that the host has not named again. */
+static void drop(struct instance *instance, bool menus) {
+	struct window *window, *next;
+	wl_list_for_each_safe(window, next, &instance->windows, link) {
+		if (menus ? window->popup != NULL : !window->id) {
+			window_destroy(window); // (and what hangs on it: so start again)
+			next = wl_container_of(instance->windows.next, next, link);
+		}
+	}
+}
+
+void apps_lost(struct viewer *viewer) {
+	struct app *app;
+	wl_list_for_each(app, &viewer->apps, link) {
+		app->id = 0;
+		app->shown = false;
+	}
+	struct instance *instance;
+	wl_list_for_each(instance, &viewer->instances, link) {
+		instance->was = instance->id ? instance->id : instance->was;
+		instance->id = 0;
+		input_lost(instance->input);
+		drop(instance, true);
+		struct window *window;
+		wl_list_for_each(window, &instance->windows, link) {
+			window_lost(window);
+		}
+	}
+}
+
+void apps_show_again(struct viewer *viewer) {
+	struct app *app;
+	if (viewer->all) {
+		wire_put_u8(link_begin(viewer->link, WIRE_V_SHOW, 0), 1);
+		link_send(viewer->link);
+		return;
+	}
+	wl_list_for_each(app, &viewer->apps, link) {
+		if (app->id) {
+			app_listed_late(app);
+		}
+	}
+}
+
+void apps_sweep(struct viewer *viewer, bool all) {
+	struct instance *instance, *next;
+	wl_list_for_each_safe(instance, next, &viewer->instances, link) {
+		if (all || instance->app->id) {
+			drop(instance, false);
+			if (!instance->id) {
+				instance_destroy(instance);
+			}
+		}
+	}
+	struct app *app, *next_app;
+	wl_list_for_each_safe(app, next_app, &viewer->apps, link) {
+		if (all && !app->id) {
+			app_destroy(app);
+		}
+	}
+}
+
+void apps_trouble(struct viewer *viewer, const char *trouble) {
+	if (trouble == viewer->trouble) {
+		return;
+	}
+	viewer->trouble = trouble;
+	struct instance *instance;
+	wl_list_for_each(instance, &viewer->instances, link) {
+		struct window *window;
+		wl_list_for_each(window, &instance->windows, link) {
+			window_title(window);
+			if (trouble) {
+				window_fade(window);
+			}
+		}
+	}
 }

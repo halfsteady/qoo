@@ -48,6 +48,10 @@ void video_set_corner(struct video *video, float corner);
  * back. An older one that was never taken is gone. */
 struct video_image *video_take(struct video *video);
 void video_give_back(struct video *video, struct video_image *image);
+/* The last picture once more, grey and pale: number `showing`, or a newer one
+ * if there is. What was handed in before counts no more, and the next has to be
+ * a key picture. NULL: there is none. Like one taken, but without numbers. */
+struct video_image *video_fade(struct video *video, uint32_t showing);
 /* The number of the last picture that could not be used, once; 0: none. */
 uint32_t video_broken(struct video *video);
 

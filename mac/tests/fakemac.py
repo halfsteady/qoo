@@ -155,12 +155,41 @@ class FakeMac:
         self.hello = None
         self.held_back = False   # True: take SHOWN, but send no pictures
         self.on = {}             # name -> what to do with a message of that name
-        self.server = socket.socket(socket.AF_UNIX)
-        self.server.bind(path)
-        self.server.listen()
-        threading.Thread(target=self._serve, daemon=True).start()
+        self.session = 0         # 1: locked, 2: asleep
+        self.refuse = None       # why nobody is let in
+        self.listen()
 
     # -- the tests' side ---------------------------------------------------
+    def listen(self):
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(self.path)
+        self.server.listen()
+        threading.Thread(target=self._serve, args=(self.server,), daemon=True).start()
+
+    def go_away(self):
+        """The line breaks, and there is nothing to connect to."""
+        self.server.shutdown(socket.SHUT_RDWR)
+        self.server.close()
+        os.unlink(self.path)
+        if self.conn:
+            self.conn.shutdown(socket.SHUT_RDWR)
+
+    def renumber(self, by=1000):
+        """As after a new start of the host: all has other numbers."""
+        with self.lock:
+            assert self.conn is None
+            self.apps = {id + by: about for id, about in self.apps.items()}
+            windows, self.windows = self.windows, {}
+            for id, w in windows.items():
+                w.id, w.app, w.instance = id + by, w.app + by, w.instance + 100 * by
+                w.parent = w.parent and w.parent + by
+                self.windows[w.id] = w
+
+    def status(self, session=None):
+        with self.lock:
+            self.session = self.session if session is None else session
+            self._send(STATUS, 0, bytes([1, self.input, self.session, 1]))
+
     def app(self, id, bundle, name, running=1):
         with self.lock:
             self.apps[id] = bundle, name, running
@@ -258,10 +287,10 @@ class FakeMac:
                 more = i < len(parts) - 1
                 self.conn.sendall(struct.pack("!IHHI", len(part), kind, more, id) + part)
 
-    def _serve(self):
+    def _serve(self, server):
         while True:
             try:
-                conn, _ = self.server.accept()
+                conn, _ = server.accept()
             except OSError:
                 return
             try:
@@ -293,7 +322,13 @@ class FakeMac:
             self.sequence = 0
             self.shown = set()
             self._send(HELLO, 0, struct.pack("!IHH", MAGIC, 1, 0) + string("fakemac"))
-            self._send(STATUS, 0, bytes([1, self.input, 0, 1]))
+            if self.refuse:
+                self._send(BYE, 0, b"\3" + string(self.refuse))
+                raise EOFError
+            self.status()
+            for w in self.windows.values():
+                w.live, w.changed = True, True
+                w.number = w.retired = w.waiting = w.serial = 0
             for id, about in list(self.apps.items()):
                 self.app(id, *about)
         while True:

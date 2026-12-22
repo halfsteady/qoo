@@ -2,6 +2,7 @@
  * qoo-mac shows the windows of Mac apps as ordinary Wayland windows.
  *
  *   main.c    the program: options, the Mac's messages, who gets them
+ *   reach.c   getting to the Mac, and to it again when the line breaks
  *   link.c    the connection; wire.c the bytes on it
  *   order.c   what people ask of it: show this app, list them all
  *   door.c    a later qoo-mac handing that over; launcher.c launcher entries
@@ -49,6 +50,9 @@ struct order {
 
 struct viewer {
 	struct wl_event_loop *loop;
+	const char *socket;  // where the Mac is: this, or
+	char *mac;           // what ssh calls it
+	const char *program; // and the host's name there
 	struct link *link; // NULL: not connected
 	enum command_key command;
 	double scale;      // pixels asked for, for each point
@@ -67,13 +71,23 @@ struct viewer {
 	int wake_fd;       // some window has a picture
 	bool met;          // the host has said who it is
 	int patience;      // seconds left for it to do so
+	bool known;        // the line has worked: if it breaks it is worth mending
+	bool parted;       // it has just broken
+	bool lost;         // and is being mended; meanwhile all windows are grey
+	int tries;         // to mend it, since it last held for a while
+	struct wl_event_source *again; // the next one
+	int back;          // seconds since it was; 0: every window has been found
+	const char *trouble; // what is wrong with the Mac, for the titles; or NULL
 	uint64_t pings, pongs;
 	uint32_t sequence; // of the last press, key or scroll
 	int status;        // what to exit with
 	bool done;
 };
 
-/* What the host says of an app, running or not. */
+/* What the host says of an app, running or not.
+ *
+ * An app, an instance or a window whose id is 0 is one from before the line
+ * broke, that the host has not named again: its numbers are new each time. */
 struct app {
 	struct viewer *viewer;
 	struct wl_list link;
@@ -91,7 +105,7 @@ struct app {
 struct instance {
 	struct viewer *viewer;
 	struct wl_list link;
-	uint32_t id;
+	uint32_t id, was; // (now, and before the line broke)
 	struct app *app;
 
 	struct wl_display *display; // NULL: no windows
@@ -123,7 +137,7 @@ struct image_buffer {
 struct window {
 	struct instance *instance;
 	struct wl_list link;
-	uint32_t id;
+	uint32_t id, was;
 	struct window *parent;      // NULL also when it has gone
 	uint32_t parent_id;         // as the Mac told it
 	uint8_t role, can;
@@ -156,6 +170,7 @@ struct window {
 	struct image_buffer buffers[VIDEO_IMAGES];
 	struct video_image *next;   // decoded, not on screen
 	struct wl_callback *frame;  // the picture in front of it is not yet shown
+	uint32_t came;              // the last one that did
 	uint32_t showing, showing_usec, picture_serial, picture_geometry;
 	double picture_width, picture_height, picture_corner;
 	struct wl_event_source *patience; // for the first picture
@@ -170,7 +185,7 @@ struct window {
 
 /* app.c */
 struct app *app_by_id(struct viewer *viewer, uint32_t id);
-struct app *app_know(struct viewer *viewer, uint32_t id);
+struct app *app_know(struct viewer *viewer, uint32_t id, struct wire_str bundle);
 void app_destroy(struct app *app); // (and all that run of it)
 /* Which app is meant by a name or a bundle id. NULL: none, or several. */
 struct app *app_find(struct viewer *viewer, const char *name, bool *unclear);
@@ -186,18 +201,46 @@ void app_listed_late(struct app *app);
 /* False: the host sends windows of an app that nobody asked for. */
 bool app_asked_for(struct viewer *viewer, uint32_t id);
 struct instance *instance_by_id(struct viewer *viewer, uint32_t id);
-struct instance *instance_know(struct app *app, uint32_t id);
+/* The one that this window is of, new or not. */
+struct instance *instance_know(struct app *app, uint32_t window,
+	const struct wire_window *about);
 bool instance_connect(struct instance *instance); // (does nothing if it is)
 void instance_destroy(struct instance *instance);
 /* Between turns of the loop: read what is waiting, send what is written, and
  * let go of connections nobody needs. */
 void instance_tend(struct instance *instance);
+/* The line has broken: what the host said counts no more, and its windows stay
+ * as they are, but grey. */
+void apps_lost(struct viewer *viewer);
+/* It is mended: ask for the same apps as before. */
+void apps_show_again(struct viewer *viewer);
+/* What has not been named again goes; with `all`, also of apps that the host
+ * does not name either. */
+void apps_sweep(struct viewer *viewer, bool all);
+/* Say in every title what is wrong with the Mac, or NULL: nothing. */
+void apps_trouble(struct viewer *viewer, const char *trouble);
+
+/* reach.c */
+extern const struct link_handler host_handler; // (its `message` is main.c's)
+bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body);
+/* Connect. False: errno says why not. */
+bool reach(struct viewer *viewer);
+/* The host has said it all: we are connected. */
+void reach_done(struct viewer *viewer);
+/* Somebody is waiting for the Mac: do not wait for the next try. */
+void reach_hurry(struct viewer *viewer);
+void reach_ping(struct viewer *viewer);
+void reach_second(struct viewer *viewer); // (to be called each)
+/* Between turns of the loop: see to a line that broke. */
+void reach_tend(struct viewer *viewer);
 
 /* order.c */
 /* Carried out as soon as the host has named its apps. Takes the request. */
 bool order_take(struct viewer *viewer, struct request *request, struct caller *caller);
 void orders_ready(struct viewer *viewer); // (now it has)
 void order_icon_came(struct viewer *viewer, struct app *app);
+/* The Mac cannot be reached: tell those who wait at the door. */
+void orders_refuse(struct viewer *viewer);
 void orders_forget(struct viewer *viewer);
 extern const struct door_handler order_door;
 
@@ -208,13 +251,20 @@ void put_words(FILE *to, const char *text, size_t length);
 /* window.c */
 struct window *window_by_id(struct viewer *viewer, uint32_t id);
 struct window *window_by_surface(struct instance *instance, struct wl_surface *surface);
-/* What the host says of a window, new or not. False: that cannot be. */
+/* What the host says of a window, new or not. False: that cannot be. (Or one
+ * from before the line broke: then that goes on.) */
 bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *about);
 void window_picture(struct window *window, const struct wire_picture *picture);
 /* `sequence`: of the press it comes from. */
 void window_ask(struct window *window, enum wire_ask what, uint32_t sequence);
 void window_result(struct window *window, enum wire_result result);
 void window_check_video(struct window *window);
+/* It has to do without the Mac: what it shows turns grey. */
+void window_fade(struct window *window);
+void window_lost(struct window *window); // (and is no longer known there)
+/* How much this window, from before the line broke, is like that one: 0 not. */
+int window_like(const struct window *window, uint32_t id, const struct wire_window *about);
+void window_title(struct window *window);
 void window_destroy(struct window *window);
 /* The window a menu, or a menu of a menu, belongs to. */
 struct window *window_root(struct window *window);
@@ -223,6 +273,9 @@ struct window *window_root(struct window *window);
 struct input *input_create(struct instance *instance);
 void input_destroy(struct input *input);
 void input_forget(struct input *input, struct window *window);
+/* The Mac no longer knows what is held down here. */
+void input_lost(struct input *input);
+void input_found(struct input *input, struct window *window); // (after that)
 void input_shape(struct input *input);
 /* The last press or key: what qoo wants to see before a menu may take the
  * clicks. 0: none. */

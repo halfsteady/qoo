@@ -2,8 +2,8 @@
 
 > **This is an alpha and cannot be used yet.** It is not part of qoo: nothing
 > outside this folder needs it, builds it or installs it. The half that runs on
-> the Mac is being written; the two have met with a test pattern, not yet with
-> a real window. The wire between them can still change from one day to the next.
+> the Mac is being written; so far the two have shown one real window, picked at
+> the Mac, only for looking. The wire can still change from one day to the next.
 
 | | |
 |---|---|
@@ -11,10 +11,11 @@
 | Pointer, keyboard, dragging a title bar, focus for each cursor | works, with a pretend Mac |
 | Choosing apps by name, listing them | works, with a pretend Mac |
 | Mac apps in the launcher here, with their icons; one connection for all of them | works, with a pretend Mac |
-| Pictures from a real Mac's encoder | four of them, shown right |
-| The host on the Mac (`host/`) | being written |
+| When the line breaks: windows turn grey, and go on where they were | works, with a pretend Mac |
+| A window of a real Mac, picked there, only for looking | works |
+| The host on the Mac (`host/`): choosing apps, all their windows, input | being written |
 | Two people, or a person and an agent, in two Mac apps of one login | an open question: see Turns |
-| Clipboard, reconnecting, pointers an app draws itself | not yet |
+| Clipboard, pointers an app draws itself | not yet |
 | Sound, the Mac's menu bar, files, dragging between apps | later |
 
 To build and test the Linux half: `./dev image`, then `./dev mac test`. This is
@@ -153,8 +154,24 @@ A window minimised in qoo is not minimised on the Mac: there it would give no
 pictures at all, as a first try on a real one showed.
 
 **When something is wrong**, say it in words: Screen Recording not allowed,
-Accessibility not allowed, the Mac is locked, the Mac is asleep. The windows
-are to stay and grey out while the connection is away. (So far they close.)
+Accessibility not allowed, the Mac is locked, the Mac is asleep.
+
+**When the line breaks, the windows stay.** They turn grey where they are, and
+their titles say that the Mac cannot be reached. `qoo-mac` tries again after one
+second, then after two, four and so on up to thirty, for as long as there is a
+grey window. When the Mac is back, each window goes on in its place, with its
+size and its focus. What was typed meanwhile is lost, not sent later. Closing a
+grey window closes it here only.
+
+After a new connection the host's numbers are new, so `qoo-mac` finds out which
+window is which: one of the same app and role, and of the same title or number.
+What the host has not named again after five seconds has been closed at the Mac,
+and goes. (A minute, if it does not name the app either: somebody there may be
+choosing.)
+
+The first connection is not tried again, and neither is one that ended for a
+reason that will not pass: see BYE. A locked or sleeping Mac greys the windows in
+the same way.
 
 ## The wire, version 1
 
@@ -187,7 +204,9 @@ Every message is a 12-byte head and a body:
   with BYE. Bytes left over at the end of a known body are ignored, so a later
   minor version can add fields there.
 - Kinds below `0x100` come from the host, the others from the viewer.
-- Ids are never 0, belong to one connection, and are not used twice in it.
+- Ids are never 0, belong to one connection, and are not used twice in it. If a
+  host can give a window the number it had in an earlier connection, it should:
+  that tells two windows of the same title apart.
   Counters (sequence, serial, geometry, number) start at 1 and only go up; 0
   means none. A connection ends before one of them would start again. After a
   new connection everything is new: nothing said before it
@@ -215,8 +234,8 @@ Each side sends HELLO first and reads nothing else before the other's.
 |---|---|
 | `0x001` HELLO | `u32 magic` "QMAC", `u16 major` 1, `u16 minor` 0, `str` program and version |
 | `0x101` HELLO | the same, then `f32 width, height` of the qoo screen (0, 0 = not known, as it is so far), `f32 scale` pixels per point, `u8 n`, `n × u8 codec` it can show (1 = H.264) |
-| `0x002`, `0x102` BYE | the last message; nothing after it is read. `u8 reason`, `str text`. 0 done, 1 wrong version, 2 bad message, 3 not allowed, 4 replaced by another viewer |
-| `0x003` STATUS | `u8 capture`, `u8 input` (0 = macOS does not allow it, 1 = it does, 2 = this host is only for looking), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change |
+| `0x002`, `0x102` BYE | the last message; nothing after it is read. `u8 reason`, `str text`. 0 done (somebody pressed Stop), 1 wrong version, 2 bad message, 3 not now: nothing is shared, or another viewer is connected, 4 replaced by another viewer. After 3, and after a stream that just ends, a viewer that was connected before tries again; after the others it does not |
+| `0x003` STATUS | `u8 capture`, `u8 input` (0 = macOS does not allow it, 1 = it does, 2 = this host is only for looking), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change. While `session` is not 0 the viewer shows the windows grey. When it is 0 again, the next picture of each live window is a key picture |
 
 ### Apps and windows
 

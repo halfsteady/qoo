@@ -52,7 +52,7 @@ static void say_unclear(struct viewer *viewer, const char *name, FILE *err) {
 		"bundle id:\n", name);
 	struct app *app;
 	wl_list_for_each(app, &viewer->apps, link) {
-		if (app->name && !strcasecmp(app->name, name)) {
+		if (app->id && app->name && !strcasecmp(app->name, name)) {
 			fputs("  ", err);
 			put_words(err, app->bundle, strlen(app->bundle));
 			fputc('\n', err);
@@ -126,7 +126,7 @@ static bool still_there(void *data, const char *bundle) {
 	struct viewer *viewer = data;
 	struct app *app;
 	wl_list_for_each(app, &viewer->apps, link) {
-		if (!strcmp(app->bundle, bundle)) {
+		if (app->id && !strcmp(app->bundle, bundle)) {
 			return true;
 		}
 	}
@@ -135,6 +135,9 @@ static bool still_there(void *data, const char *bundle) {
 
 static bool meant(struct order *order, struct app *app) {
 	bool unclear;
+	if (!app->id) {
+		return false; // (it was there before the line broke)
+	}
 	for (int i = 0; i < order->request.count; i++) {
 		if (app_find(order->viewer, order->request.names[i], &unclear) == app) {
 			return true;
@@ -259,8 +262,22 @@ bool order_take(struct viewer *viewer, struct request *request, struct caller *c
 	wl_list_insert(viewer->orders.prev, &order->link);
 	if (viewer->listed) {
 		carry_out(order);
+	} else {
+		reach_hurry(viewer);
 	}
 	return true;
+}
+
+void orders_refuse(struct viewer *viewer) {
+	struct order *order, *next;
+	wl_list_for_each_safe(order, next, &viewer->orders, link) {
+		struct answer answer;
+		if (order->caller && answer_begin(&answer)) {
+			fprintf(answer.err, "qoo-mac: %s cannot be reached now\n",
+				viewer->socket ? viewer->socket : viewer->mac);
+			order_done(order, &answer, 1);
+		}
+	}
 }
 
 static void on_asked(void *data, struct request *request, struct caller *caller) {
