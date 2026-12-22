@@ -2,20 +2,29 @@
 
 > **This is an alpha and cannot be used yet.** It is not part of qoo: nothing
 > outside this folder needs it, builds it or installs it. The half that runs on
-> the Mac is being written, and the two have never met. The wire between them
-> can still change from one day to the next.
+> the Mac is being written; the two have met with a test pattern, not yet with
+> a real window. The wire between them can still change from one day to the next.
 
 | | |
 |---|---|
 | Showing Mac windows in qoo: open, close, size, full screen, menus, dialogs | works, with a pretend Mac |
 | Pointer, keyboard, dragging a title bar, focus for each cursor | works, with a pretend Mac |
+| Choosing apps by name, listing them | works, with a pretend Mac |
 | Pictures from a real Mac's encoder | four of them, shown right |
 | The host on the Mac (`host/`) | being written |
 | Two people, or a person and an agent, in two Mac apps of one login | an open question: see Turns |
 | Clipboard, Mac apps in the launcher, reconnecting, pointers an app draws itself | not yet |
 | Sound, the Mac's menu bar, files, dragging between apps | later |
 
-To build and test the Linux half: `./dev image`, then `./dev mac test`.
+To build and test the Linux half: `./dev image`, then `./dev mac test`. This is
+how it is to be used, once there is a host:
+
+    qoo-mac --list MAC                     # which apps it has
+    qoo-mac MAC Notes "Google Chrome"      # their windows; starts them if need be
+    qoo-mac MAC                            # the windows of every app
+
+`MAC` is a name ssh knows. ssh has to find `qoo-mac-host` there, or be told
+where it is with `--program`.
 
 Each window of a Mac app becomes an ordinary window in qoo. The app keeps
 running on macOS. Its picture comes over as video, and what qoo's cursors do
@@ -189,7 +198,7 @@ Each side sends HELLO first and reads nothing else before the other's.
 | `0x001` HELLO | `u32 magic` "QMAC", `u16 major` 1, `u16 minor` 0, `str` program and version |
 | `0x101` HELLO | the same, then `f32 width, height` of the qoo screen (0, 0 = not known, as it is so far), `f32 scale` pixels per point, `u8 n`, `n × u8 codec` it can show (1 = H.264) |
 | `0x002`, `0x102` BYE | the last message; nothing after it is read. `u8 reason`, `str text`. 0 done, 1 wrong version, 2 bad message, 3 not allowed, 4 replaced by another viewer |
-| `0x003` STATUS | `u8 capture`, `u8 input` (1 = macOS allows it), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change |
+| `0x003` STATUS | `u8 capture`, `u8 input` (0 = macOS does not allow it, 1 = it does, 2 = this host is only for looking), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change |
 
 ### Apps and windows
 
@@ -205,7 +214,7 @@ Each side sends HELLO first and reads nothing else before the other's.
 | `0x024` POINTER | instance | `u8 shape`: a number from `wp_cursor_shape_v1`, 0 none, 255 a picture: `u16 w, h, hot x, hot y` in pixels, `f32 scale`, RGBA |
 | `0x025` NOTICE | window or 0 | `u8 what`, `str text` for people. 1: something opened that can only be used at the Mac. 2: too much is being shown for the Mac to keep up |
 | `0x026` RESULT | window | `u32 sequence`, `u8 result`: what became of a piece of input, see Input |
-| `0x110` SHOW | app | `u8 on`. Send this app's windows, or stop. id 0: every app |
+| `0x110` SHOW | app | `u8 on`. Send this app's windows, or stop. id 0: every app. It holds while the app quits and starts again |
 | `0x111` OPEN | app | Start it, or bring up a window. Implies SHOW |
 | `0x112` ICON | app | |
 | `0x120` SIZE | window | `u32 serial`, `f32 width, height`, `f32 scale`: please be this large. Newer ones replace older ones |
@@ -314,6 +323,11 @@ held down besides the key or button itself: 1 shift, 2 control, 4 option,
 |---|---|
 | `0x150` PING | `u64` any number, once a second |
 | `0x050` PONG | the same number |
+
+The first PONG comes after the list of apps that follows HELLO: it tells the
+viewer that the list is complete. The list may be empty. A host that lets
+somebody at the Mac choose what is shown asks them at the first SHOW, answers
+PINGs meanwhile, and names the app when it is chosen.
 
 Eight seconds without a PONG, or without a PING, and the other side is gone.
 

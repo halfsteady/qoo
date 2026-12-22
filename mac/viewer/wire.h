@@ -159,8 +159,10 @@ struct wire_hello {
 	uint16_t major, minor;
 	struct wire_str program;
 };
+enum wire_input { WIRE_INPUT_FORBIDDEN, WIRE_INPUT_ALLOWED, WIRE_INPUT_NEVER };
 struct wire_status {
-	bool capture, input;
+	bool capture;
+	uint8_t input;   // enum wire_input
 	uint8_t session; // 0 in use, 1 locked, 2 asleep
 	bool front;      // apps may be brought to the front
 };

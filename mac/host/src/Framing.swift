@@ -119,19 +119,22 @@ struct Framer {
             let previous = parts[key]?.count ?? 0
             guard previous + size <= Self.bodyLimit, pending + size <= 2 * Self.bodyLimit,
                   !more || size > 0 else { throw WireError.malformed }
+            // Consume the entire part before delivery. If a local callback
+            // throws, the unread bytes must still begin at a header.
+            let part = buffer.prefix(size)
+            buffer.removeFirst(size)
             if more || previous > 0 {
                 // Bound metadata as well as payload for many tiny fragments.
                 guard previous > 0 || parts.count < 4096 else { throw WireError.malformed }
-                parts[key, default: Data()].append(buffer.prefix(size))
+                parts[key, default: Data()].append(part)
                 pending += size
                 if !more, let body = parts.removeValue(forKey: key) {
                     pending -= body.count
                     guard try receive(Packet(kind: kind, id: id, body: body)) else { return }
                 }
             } else {
-                guard try receive(Packet(kind: kind, id: id, body: buffer.prefix(size))) else { return }
+                guard try receive(Packet(kind: kind, id: id, body: part)) else { return }
             }
-            buffer.removeFirst(size)
         }
     }
 

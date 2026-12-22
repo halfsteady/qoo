@@ -26,24 +26,24 @@ static void keep(char **to, struct wire_str from) {
 	*to = strndup(from.text, wire_str_fit(from, 255));
 }
 
-/* Words from the Mac for whoever reads this, and nothing that would do
- * something to their terminal. */
+void put_words(FILE *to, const char *text, size_t length) {
+	for (size_t i = 0; i < length; i++) {
+		unsigned char c = (unsigned char)text[i];
+		fputc(c < 0x20 || c == 0x7f ? ' ' : c, to);
+	}
+}
+
+/* What the Mac says, for whoever reads this. */
 static void quote(const char *before, struct wire_str text) {
 	fprintf(stderr, "qoo-mac: %s", before);
-	for (size_t i = 0; i < text.length; i++) {
-		unsigned char c = (unsigned char)text.text[i];
-		fputc(c < 0x20 || c == 0x7f ? ' ' : c, stderr);
-	}
+	put_words(stderr, text.text, text.length);
 	fputc('\n', stderr);
 }
 
 /* ---- what the host says ------------------------------------------------------ */
 
-static void send_id(struct viewer *viewer, enum wire_kind kind, uint32_t id, int on) {
-	struct wire_out *out = link_begin(viewer->link, kind, id);
-	if (on >= 0) {
-		wire_put_u8(out, (uint8_t)on);
-	}
+static void send_ping(struct viewer *viewer) {
+	wire_put_u64(link_begin(viewer->link, WIRE_V_PING, 0), ++viewer->pings);
 	link_send(viewer->link);
 }
 
@@ -60,9 +60,11 @@ static bool met(struct viewer *viewer, struct wire_in body) {
 	}
 	viewer->met = true;
 	quote("connected to ", hello.program);
-	if (viewer->all) {
-		send_id(viewer, WIRE_V_SHOW, 0, 1);
+	if (!viewer->wanted_count && !viewer->list) {
+		wire_put_u8(link_begin(viewer->link, WIRE_V_SHOW, 0), 1);
+		link_send(viewer->link);
 	}
+	send_ping(viewer); // (answered after the list of its apps)
 	return true;
 }
 
@@ -71,7 +73,10 @@ static void say_status(const struct wire_status *status) {
 		fprintf(stderr, "qoo-mac: the Mac does not let its host see windows: allow "
 			"it Screen Recording in System Settings, Privacy & Security\n");
 	}
-	if (!status->input) {
+	if (status->input == WIRE_INPUT_NEVER) {
+		fprintf(stderr, "qoo-mac: this is only for looking: the Mac's host does "
+			"not type or click\n");
+	} else if (status->input == WIRE_INPUT_FORBIDDEN) {
 		fprintf(stderr, "qoo-mac: the Mac does not let its host type and click: "
 			"allow it Accessibility in System Settings, Privacy & Security\n");
 	}
@@ -118,6 +123,9 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 		keep(&app->bundle, about.bundle);
 		keep(&app->name, about.name);
 		app->running = about.running;
+		if (viewer->listed) {
+			app_listed_late(app);
+		}
 		return true;
 	}
 	case WIRE_APP_GONE:
@@ -127,7 +135,8 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 		return id;
 	case WIRE_WINDOW: {
 		struct wire_window about;
-		return id && wire_get_window(body, &about) && window_told(viewer, id, &about);
+		return id && wire_get_window(body, &about) &&
+			(!app_asked_for(viewer, about.app) || window_told(viewer, id, &about));
 	}
 	case WIRE_WINDOW_GONE:
 		if ((window = window_by_id(viewer, id))) {
@@ -184,6 +193,10 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 	}
 	case WIRE_PONG:
 		viewer->pongs = wire_u64(&body);
+		if (!body.bad && !viewer->listed) {
+			viewer->listed = true;
+			apps_listed(viewer);
+		}
 		return !body.bad;
 	case WIRE_APP_ICON:
 	case WIRE_CLIP:
@@ -247,8 +260,7 @@ static int on_ping(void *data) {
 			on_closed(viewer, "the Mac does not answer");
 			return 0;
 		}
-		wire_put_u64(link_begin(viewer->link, WIRE_V_PING, 0), ++viewer->pings);
-		link_send(viewer->link);
+		send_ping(viewer);
 	} else if (viewer->link && --viewer->patience <= 0) {
 		link_destroy(viewer->link);
 		on_closed(viewer, "nothing there speaks our language");
@@ -265,26 +277,32 @@ static int on_signal(int number, void *data) {
 }
 
 static const char USAGE[] =
-	"usage: qoo-mac [options] MAC\n"
-	"       qoo-mac [options] --socket PATH\n"
+	"usage: qoo-mac [options] MAC [APP...]\n"
+	"       qoo-mac [options] --socket PATH [APP...]\n"
 	"\n"
 	"Shows the windows of a Mac's apps as windows here. MAC is anything ssh\n"
-	"knows: a name from ~/.ssh/config, or user@host.\n"
+	"knows: a name from ~/.ssh/config, or user@host. APP is the name of an app or\n"
+	"its bundle id, such as Notes or com.apple.Notes; it is started if it does not\n"
+	"run. Without one, the windows of every app are shown.\n"
 	"\n"
-	"  -a, --all            windows of every app (so far the only way)\n"
+	"  -l, --list           print the Mac's apps: name, bundle id, running or -\n"
 	"  -c, --command KEY    which key is Command: alt (default), super or ctrl\n"
 	"  -s, --scale N        pixels for each point, 0.5 to 4 (default 1)\n"
+	"  -p, --program PATH   the host on the Mac, as its shell would take it, if\n"
+	"                       ssh does not find qoo-mac-host there\n"
 	"      --socket PATH    a socket on this machine instead of ssh\n"
 	"  -h, --help\n"
 	"      --version\n";
 
 int main(int argc, char *argv[]) {
-	struct viewer viewer = { .command = COMMAND_ALT, .scale = 1, .all = true };
+	struct viewer viewer = { .command = COMMAND_ALT, .scale = 1 };
 	const char *socket = NULL;
+	char *program = "qoo-mac-host";
 	enum { SOCKET = 256, VERSION };
 	static const struct option options[] = {
-		{ "all", no_argument, NULL, 'a' },
+		{ "list", no_argument, NULL, 'l' },
 		{ "command", required_argument, NULL, 'c' },
+		{ "program", required_argument, NULL, 'p' },
 		{ "scale", required_argument, NULL, 's' },
 		{ "socket", required_argument, NULL, SOCKET },
 		{ "help", no_argument, NULL, 'h' },
@@ -292,17 +310,20 @@ int main(int argc, char *argv[]) {
 		{ 0 },
 	};
 	int option;
-	while ((option = getopt_long(argc, argv, "ac:s:h", options, NULL)) != -1) {
+	while ((option = getopt_long(argc, argv, "lc:p:s:h", options, NULL)) != -1) {
 		char *end;
 		switch (option) {
-		case 'a':
-			viewer.all = true;
+		case 'l':
+			viewer.list = true;
 			break;
 		case 'c':
 			if (!command_key_from_name(optarg, &viewer.command)) {
 				fprintf(stderr, "qoo-mac: --command is alt, super or ctrl\n");
 				return 2;
 			}
+			break;
+		case 'p':
+			program = optarg;
 			break;
 		case 's':
 			viewer.scale = strtod(optarg, &end);
@@ -326,9 +347,18 @@ int main(int argc, char *argv[]) {
 		}
 	}
 	/* (A name that looks like an option would be one to ssh.) */
-	if (socket ? optind != argc : optind != argc - 1 || argv[optind][0] == '-') {
+	char *mac = socket || optind == argc ? NULL : argv[optind++];
+	viewer.wanted_count = argc - optind;
+	if ((!socket && (!mac || mac[0] == '-')) || (viewer.list && viewer.wanted_count)) {
 		fputs(USAGE, stderr);
 		return 2;
+	}
+	viewer.wanted = calloc((size_t)viewer.wanted_count + 1, sizeof(*viewer.wanted));
+	if (!viewer.wanted) {
+		return 1;
+	}
+	for (int i = 0; i < viewer.wanted_count; i++) {
+		viewer.wanted[i].name = argv[optind + i];
 	}
 
 	wl_list_init(&viewer.apps);
@@ -350,13 +380,14 @@ int main(int argc, char *argv[]) {
 		viewer.link = link_to_socket(viewer.loop, socket, &handler, &viewer);
 	} else {
 		char *ssh[] = { "ssh", "-T", "-o", "ServerAliveInterval=5", "--",
-			argv[optind], "qoo-mac-host", "--stdio", NULL };
+			mac, program, "--stdio", NULL };
 		viewer.patience = LOGIN_SECONDS;
 		viewer.link = link_to_program(viewer.loop, ssh, &handler, &viewer);
 	}
 	if (!viewer.link) {
 		fprintf(stderr, "qoo-mac: cannot reach %s: %s\n",
-			socket ? socket : argv[optind], strerror(errno));
+			socket ? socket : mac, strerror(errno));
+		free(viewer.wanted);
 		return 1;
 	}
 	say_hello(&viewer);
@@ -376,6 +407,10 @@ int main(int argc, char *argv[]) {
 	link_destroy(viewer.link);
 	viewer.link = NULL; // (windows that close have nobody to tell)
 	forget_all(&viewer);
+	for (int i = 0; i < viewer.wanted_count; i++) {
+		free(viewer.wanted[i].bundle);
+	}
+	free(viewer.wanted);
 	for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
 		wl_event_source_remove(sources[i]);
 	}

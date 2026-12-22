@@ -163,6 +163,23 @@ func testWire() throws {
         throw ProbeError("Lost callback error")
     } catch HostError.callback(.malformed) {}
     try expect(!peer.ended && packets(replies).count == 3)
+    let ping = try Packet(kind: 0x150, id: 0, body: hex("0000000000000017")).framed()
+    func answer(_ id: UInt32, _ message: Viewer) throws {
+        guard case let .ping(token) = message else { throw ProbeError("Expected PING") }
+        try peer.send(.pong(token))
+    }
+    try peer.feed(ping, receive: answer)
+    try expect(!peer.ended && packets(replies).last == Host.pong(23).packet())
+    // Retry buffered input without reading more bytes from the transport.
+    do {
+        try peer.feed(live + ping) { _, _ in throw HostError.invalidMessage }
+        throw ProbeError("Lost local error")
+    } catch HostError.invalidMessage {}
+    try peer.feed(Data(), receive: answer)
+    try expect(!peer.ended && packets(replies).count == 5)
+    try expect(packets(replies).last == Host.pong(23).packet())
+    try peer.finish()
+    try expect(packets(replies).count == 5)
     print("PASS bounded window titles, skipped geometry and local error isolation")
 
     var credit = PictureCredit()
