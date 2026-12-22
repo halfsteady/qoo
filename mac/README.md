@@ -367,6 +367,47 @@ held down besides the key or button itself: 1 shift, 2 control, 4 option,
   cannot do that, 4 dropped while it waited. "Passed on" means given to macOS;
   what the app made of it nobody can promise.
 
+### The clipboard
+
+*(Agreed text first; neither side has written it yet.)*
+
+In qoo every cursor has a clipboard of its own. A Mac has one for everybody. So
+the host never mirrors it: it says whose copy something was, and puts on the
+Mac's what the cursor that pastes has on its own.
+
+| Kind | id | Body |
+|---|---|---|
+| `0x030`, `0x140` CLIP | instance | `u32 serial`, `u8 what`: 1 = plain text, 0 = nothing (more). From the host: this app has copied something. From the viewer: this is what would be pasted in this app now. It says that there is something, not what |
+| `0x031`, `0x141` CLIP_GET | instance | `u32 serial`: of the newest CLIP the other side has sent for it. Let me have it |
+| `0x032`, `0x142` CLIP_DATA | instance | `u32 serial`, `u8 result` (0 here it is, 1 no longer there, 2 too large), then UTF-8 to the end of the body |
+
+- It is off until somebody at the Mac switches it on. STATUS gets one more byte
+  at its end, `u8 clipboard`: 1 = on. A host that does not send it has none.
+  While it is off neither side sends any of the six.
+- Every CLIP has a new `serial`, counted for each direction. Every CLIP_GET gets
+  exactly one CLIP_DATA. One with an old serial gets result 1, not what is newer.
+- **Nothing travels until somebody pastes.** A password copied in qoo does not go
+  to the Mac because a Mac app has the focus.
+- At most 1 MiB of text. CLIP_DATA goes behind everything else that waits, in
+  parts of 64 KiB, so that a key never waits for it. It keeps its order towards
+  other CLIP messages.
+- **Copied on the Mac.** The host sends CLIP only for a change of the pasteboard
+  that came in the turn of an instance, from that app, after input from qoo. It
+  keeps the text then, as the pasteboard may be somebody else's a moment later.
+  What is marked as concealed or transient (`org.nspasteboard.ConcealedType`,
+  `…TransientType`: password managers do) is never announced.
+- **Pasted on the Mac.** When ⌘V is next for an instance with a CLIP from the
+  viewer, the host asks for it first and holds that key, and the turn, until it
+  is there, for at most a second. After that second the key is dropped (RESULT 4,
+  with a NOTICE): never is somebody else's text pasted. For the app's own Paste
+  menu the pasteboard gets a promise in the instance's turn, answered the same way.
+- After the turn the host puts back what was on the pasteboard, if it is still
+  what the host had put there. It can put back only what it could read.
+- What the host put on the pasteboard itself is not announced as a copy, nor does
+  the viewer send CLIP for what it has just taken from the same instance.
+- A new connection starts with nothing. The viewer sends CLIP again for an
+  instance that has the keys.
+
 ### Alive
 
 | Kind | Body |
@@ -383,9 +424,7 @@ Eight seconds without a PONG, or without a PING, and the other side is gone.
 
 ## Not in version 1
 
-- **The clipboard.** `0x030`–`0x032` and `0x140`–`0x142` are kept for it. It will
-  be off until switched on, plain text first, and only for copies that can be
-  put down to one instance and one cursor.
+- On the clipboard: pictures, styled text and files.
 - **Who is who.** A Wayland seat does not say which qoo cursor is behind it, so
   for now `cursor` and `who` are 0. qoo will get a small protocol to tell.
 - The Mac's menu bar (its shortcuts work), sound, files and dragging between
