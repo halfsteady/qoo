@@ -46,7 +46,8 @@ struct order {
 	struct viewer *viewer;
 	struct request request;
 	struct caller *caller; // NULL: the command line
-	int icons;             // still to come from the Mac
+	uint32_t *icons;       // of these apps, still to come from the Mac
+	int icon_count;
 	struct wl_event_source *patience; // for those
 };
 
@@ -241,9 +242,10 @@ void reach_tend(struct viewer *viewer);
 /* Carried out as soon as the host has named its apps. Takes the request. */
 bool order_take(struct viewer *viewer, struct request *request, struct caller *caller);
 void orders_ready(struct viewer *viewer); // (now it has)
-void order_icon_came(struct viewer *viewer, struct app *app);
 /* The Mac cannot be reached: tell those who wait at the door. */
 void orders_refuse(struct viewer *viewer);
+/* This app's icon is there, or will never be. */
+void orders_icon_settled(struct viewer *viewer, uint32_t app);
 void orders_forget(struct viewer *viewer);
 extern const struct door_handler order_door;
 

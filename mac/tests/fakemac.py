@@ -373,6 +373,8 @@ class FakeMac:
                 self.app(m["id"], *self.apps[m["id"]][:2])
             if name == "icon" and m["id"] in self.icons:
                 self._send(APP_ICON, m["id"], self.icons[m["id"]])
+            if name == "icon" and name in self.on:
+                self.on[name](m["id"])
             if name == "open" or (name == "show" and m["on"]):
                 self.shown.add(m["id"])
                 for other in self.windows.values():

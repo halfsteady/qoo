@@ -146,6 +146,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 	case WIRE_APP_GONE:
 		if ((app = app_by_id(viewer, id))) {
 			app_destroy(app);
+			orders_icon_settled(viewer, id);
 		}
 		return id;
 	case WIRE_WINDOW: {
@@ -216,7 +217,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 	case WIRE_APP_ICON:
 		if ((app = app_by_id(viewer, id))) {
 			app_icon(app, body);
-			order_icon_came(viewer, app);
+			orders_icon_settled(viewer, id);
 		}
 		return id;
 	case WIRE_CLIP:
