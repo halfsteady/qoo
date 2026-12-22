@@ -712,8 +712,10 @@ def test_mac_real_edges(s):
     x, y, width, height = content(s, w)
     assert (width, height) == (603, 505)
     with Image.open(s.screenshot("real-edges")) as shot:
+        rgb = shot.convert("RGB")
+
         def light(at_x, at_y):
-            return shot.convert("RGB").getpixel((x + at_x, y + at_y))
+            return rgb.getpixel((x + at_x, y + at_y))
         for at in range(100, 500, 2):  # (lines of one pixel, white and black)
             assert min(light(at, 55)) > 190 and max(light(at + 1, 55)) < 65, at
         for last, before in (((602, 250), (601, 250)), ((300, 504), (300, 503))):
