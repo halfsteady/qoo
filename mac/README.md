@@ -251,8 +251,12 @@ PICTURE: `u32 number`, `u32 geometry`, `u32 serial` of the last SIZE it follows
 (0 none), `u8 codec`, `u8 key` (1 = decodable by itself), `u16 width, height` in
 pixels, `f32 width, height` in points, `u64` capture time in the host's
 microseconds, then one whole H.264 access unit in Annex B, in any number of
-slices. BT.709, video range, 4:2:0, no reordering. At most 16384 pixels a side
-and 36 million in all.
+slices. 4:2:0, no reordering. At most 16384 pixels a side and 36 million in all.
+
+The colours are sRGB, turned into YCbCr with the matrix of BT.709 in video range.
+The viewer turns them back and applies no curve. So the host must not let the
+encoder convert to the transfer curve of BT.709 on the way: that makes a middle
+grey of 128 a darker 115. It marks the stream with the curve of sRGB instead.
 
 A picture may have fewer pixels than its points times the scale of SIZE, and has
 to where the encoder takes no more: the one Mac measured so far (macOS 27,
@@ -264,9 +268,10 @@ The encoder takes even sides only. Squeezing a window of 621 points into 620
 pixels would blur all of its text, so a picture may have a column more on the
 right and a row more at the bottom. Its size in points then counts them too: 622
 pixels at scale 1 are 622 points. Where a picture is larger than the WINDOW of
-its geometry by less than two pixels, the viewer shows the part that is the
-window. What the spare ones hold is not seen, but in 4:2:0 they share their
-colour with their neighbours: a copy of those is best, and grey or black will do.
+its geometry by less than two of its own pixels, the viewer shows the part that is
+the window. Make the spare ones a copy of their neighbours: they are cut off, but
+4:2:0 shares colour between the two, and where qoo stretches the picture, for a
+screen of another scale for instance, they mix a little.
 
 - A picture carries the geometry and serial it was captured with, not newer
   ones that came while it was being encoded.
