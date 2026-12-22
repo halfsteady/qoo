@@ -22,19 +22,24 @@ NAME=$2
 case "$NAME" in qoo-agent-*) ;; *) echo "usage: see $0" >&2; exit 1 ;; esac
 LOCK=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$NAME.lock
 
+# For so many seconds, and no more: what does not end when it is told to is
+# killed, or it would keep "end" waiting (it has the lock too).
+within() {
+	timeout -k 3 "$@"
+}
 fail() {
 	echo "qoo-apart: $2" >&2
-	timeout 10 qooctl notify 0 "$1" "$2" >/dev/null 2>&1 || true
+	within 10 qooctl notify 0 "$1" "$2" >/dev/null 2>&1 || true
 	exit 1
 }
 unstarted() {
 	fail "An agent's program did not start" "$1"
 }
 running() {
-	[ "$(timeout 10 docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]
+	[ "$(within 10 docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]
 }
 gone() {
-	left=$(timeout 10 docker ps -aq --filter "name=^$NAME\$" 2>/dev/null) && [ -z "$left" ]
+	left=$(within 10 docker ps -aq --filter "name=^$NAME\$" 2>/dev/null) && [ -z "$left" ]
 }
 # A path as a part of --mount, which are set apart by commas.
 part() {
@@ -43,16 +48,16 @@ part() {
 
 make() {
 	# What a qoo that was here before did not get to end.
-	timeout 10 docker ps -a --filter "label=qoo.session=$QOO_SOCKET" --format '{{.Names}}' 2>/dev/null |
+	within 10 docker ps -a --filter "label=qoo.session=$QOO_SOCKET" --format '{{.Names}}' 2>/dev/null |
 	while read -r old; do
 		case "$old" in "${NAME%-*}"-*) continue ;; esac
-		timeout 20 docker rm -f "$old" >/dev/null 2>&1 || true
+		within 20 docker rm -f "$old" >/dev/null 2>&1 || true
 		rm -f "${LOCK%/*}/$old.lock"
 	done
 	mkdir -p "$FOLDER"
 	chmod 700 "$FOLDER"
 	# (--mount, and not -v, which makes a folder of a door that has just gone.)
-	timeout 40 docker run -d --rm --init --pull never --name "$NAME" \
+	within 40 docker run -d --rm --init --pull never --name "$NAME" \
 		--label "qoo.session=$QOO_SOCKET" -u "$(id -u):$(id -g)" \
 		--network none --hostname agent --dns 127.0.0.1 --dns-search . \
 		--cap-drop ALL --security-opt no-new-privileges \
@@ -72,7 +77,7 @@ case "$1" in
 end)
 	(
 		n=0
-		until flock 9 && { timeout 20 docker rm -f "$NAME" >/dev/null 2>&1; gone; }; do
+		until flock 9 && { within 20 docker rm -f "$NAME" >/dev/null 2>&1; gone; }; do
 			n=$((n + 1))
 			[ $n -lt 10 ] || fail "An agent's programs may still be running" \
 				"Their container could not be ended: docker rm -f $NAME"
@@ -96,8 +101,9 @@ late() {
 	[ -S "$DOOR" ] || late
 	SAID=
 	running || SAID=$(make) || true
+	# (Another try is made for 15 seconds; the last may take a while itself.)
 	limit=$(($(date +%s) + 15))
-	until running && timeout 10 docker exec "$NAME" test -S /tmp/run/bus 2>/dev/null; do
+	until running && within 10 docker exec "$NAME" test -S /tmp/run/bus 2>/dev/null; do
 		[ -S "$DOOR" ] || late
 		[ "$(date +%s)" -lt $limit ] || unstarted "Its container could not be started. ${SAID:-}"
 		sleep 0.1
