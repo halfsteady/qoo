@@ -1,5 +1,19 @@
 import Foundation
 
+enum ScreenState {
+    case available, locked, unknown
+
+    init(_ dictionary: [String: Any]?) {
+        guard let dictionary else { self = .unknown; return }
+        if let flag = dictionary["CGSSessionScreenIsLocked"] {
+            guard let locked = flag as? Bool else { self = .unknown; return }
+            self = locked ? .locked : .available
+        } else {
+            self = .available
+        }
+    }
+}
+
 // One local choice per connection. All state changes, including encoder
 // completions, are serialized on the main queue.
 @MainActor final class WindowSession {
@@ -90,17 +104,20 @@ import Foundation
         try peer.send(.picture(picture), id: window)
     }
 
-    func end(_ reason: String = "") throws {
+    func end(_ reason: String = "", code: UInt8? = nil) throws {
         guard !peer.ended else { return }
         generation += 1
         pixels = nil
         configure?(nil)
         if window != 0 { try peer.send(.windowGone, id: window) }
-        try peer.send(.bye(reason.isEmpty ? 0 : 3, reason))
+        try peer.send(.bye(code ?? (reason.isEmpty ? 0 : 3), reason))
     }
 
-    func locked() throws {
-        guard !peer.ended else { return }
+    func restrictSharing(_ state: ScreenState) throws {
+        guard state != .available, !peer.ended else { return }
+        if state == .unknown {
+            return try end("Cannot determine the Mac screen lock state. Start sharing from the Mac login session.")
+        }
         // Lock changes session state, not the capture permission.
         try peer.send(.status(true, .viewOnly, 1, false))
         try end("Screen locked. Reconnect to choose a window again.")

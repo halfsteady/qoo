@@ -5,6 +5,7 @@ import os
 import select
 import struct
 import subprocess
+import sys
 import time
 
 
@@ -52,6 +53,18 @@ def messages(process, deadline):
         now = time.monotonic()
 
 
+def bye_message(body):
+    if len(body) < 3:
+        raise RuntimeError("Incomplete BYE header")
+    code, length = struct.unpack_from(">BH", body)
+    if length > len(body) - 3:
+        raise RuntimeError("Incomplete BYE text")
+    text = body[3:3 + length].decode("utf-8", errors="replace")
+    reason = {0: "done", 1: "wrong version", 2: "bad message",
+              3: "not allowed", 4: "replaced"}.get(code, "unknown")
+    return f"Host BYE {code} ({reason})" + (f" {text!r}" if text else "")
+
+
 def check(process, seconds):
     until = time.monotonic() + 120
     hello = struct.pack(">4sHHHfffBB", b"QMAC", 1, 0, 0, 0, 0, 1, 1, 1)
@@ -60,18 +73,28 @@ def check(process, seconds):
     window = started = previous = None
     count = keys = 0
     redraw = recovered = False
+    stopping = False
     for kind, target, body in messages(process, lambda: until):
         if kind == 2:
-            raise RuntimeError("Host ended sharing or picker was cancelled")
+            raise RuntimeError(bye_message(body))
+        if stopping:
+            continue
         if kind == 3:
             if body[:3] != bytes([1, 2, 0]):
+                if body[:3] == bytes([1, 2, 1]):
+                    stopping = True
+                    until = time.monotonic() + 1
+                    continue
                 raise RuntimeError("Expected an active view-only session")
         elif kind == 0x20 and window is None:
             window = target
             until = time.monotonic() + 10
             print("Window selected. Waiting for a keyframe.", flush=True)
         elif kind == 0x21:
-            raise RuntimeError("Window closed before the check finished")
+            # WINDOW_GONE may be followed by a diagnostic BYE in the same read.
+            stopping = True
+            until = time.monotonic() + 1
+            continue
         elif kind == 0x22:
             if target != window or len(body) <= 34:
                 raise RuntimeError("Unexpected picture")
@@ -95,6 +118,8 @@ def check(process, seconds):
         if started and not redraw and time.monotonic() - started >= 1:
             send(process, 0x124, window)
             redraw = True
+    if stopping:
+        raise RuntimeError("Sharing stopped without a BYE")
     if not count or not recovered:
         raise RuntimeError("Missing initial picture or keyframe after REDRAW")
     send(process, 0x102, body=b"\0\0\0")
@@ -110,8 +135,8 @@ def main():
     else:
         command = ["build/qoo-mac-host", "--stdio"]
         print("Choose one disposable window on this Mac. Leave it open for 20 seconds.", flush=True)
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL) as process:
+    # Keep stderr visible for macOS and host diagnostics. Only stdout is QMAC.
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
         try:
             check(process, 3 if args.synthetic else 20)
         finally:
@@ -124,4 +149,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (RuntimeError, OSError) as error:
+        sys.exit(f"Live check failed — {error}")

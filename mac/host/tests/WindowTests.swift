@@ -90,22 +90,45 @@ private final class Faults: PictureEncoder {
             try check(starts == 1 && session.ready && replies.packets.count == 6)
             try check(replies.packets[4] == Host.app("com.example.test", "Test", true).packet(id: 1))
             try check(replies.packets.last?.kind == 0x20)
-            try session.locked()
+            try session.restrictSharing(.locked)
             try check(!session.ready && session.peer.ended && session.pixels == nil)
             try check(replies.packets.suffix(3).map(\.kind) == [3, 0x21, 2])
             try check(replies.packets[6].body == Data([1, 2, 1, 0]))
         }
-        print("PASS empty list, deferred picker, immediate heartbeat, single selection and lock shutdown")
+        try check(ScreenState(nil) == .unknown)
+        try check(ScreenState([:]) == .available)
+        try check(ScreenState(["CGSSessionScreenIsLocked": "invalid"]) == .unknown)
+        try check(ScreenState(["CGSSessionScreenIsLocked": true]) == .locked)
+        try check(ScreenState(["CGSSessionScreenIsLocked": false]) == .available)
+        for active in [false, true] {
+            let replies = Replies()
+            let session = try WindowSession(output: replies.write)
+            try session.receive(id: 0, message: .hello(0, "test", 0, 0, 1, [1]))
+            if active {
+                try session.receive(id: 0, message: .show(true))
+                try session.select(bundle: "example", name: "test",
+                                   window: WindowInfo(points: CGSize(width: 640, height: 384), title: "test"))
+            }
+            try session.restrictSharing(ScreenState(nil))
+            try check(!session.ready && session.peer.ended && session.pixels == nil)
+            try check(replies.packets.last?.kind == 2)
+            var fields = Fields(replies.packets.last!.body)
+            try check(fields.u8() == 3 && fields.string().contains("lock state"))
+        }
+        print("PASS empty list, deferred picker, immediate heartbeat, single selection and lock/unknown shutdown")
     }
 
     @MainActor static func testFailures() async throws {
-        for mode in ["drop", "transient", "persistent"] {
+        for mode in ["drop", "transient", "persistent", "stalled"] {
             let replies = Replies()
             let session = try WindowSession(output: replies.write)
             var builds = 0
             let pump = FramePump(session, makeEncoder: { pixels in
                 builds += 1
                 if mode == "drop" { return try Faults([.dropped], pixels) }
+                if mode == "stalled" && builds == 1 {
+                    return try Faults(Array(repeating: .dropped, count: 150), pixels)
+                }
                 let fail = builds == 1 || (mode == "persistent" && builds == 2)
                 return try Faults(fail ? [.failed] : [], pixels)
             }, failed: { error in fatalError("Recovery failed: \(error)") })
@@ -127,13 +150,16 @@ private final class Faults: PictureEncoder {
                 try session.update(WindowInfo(points: larger, title: "test"))
                 try check(session.pixels == Pixels(width: 2000, height: 1200))
             } else {
+                if mode == "stalled" {
+                    for _ in 0..<450 where builds == 1 { try await Task.sleep(for: .milliseconds(10)) }
+                }
                 try await replies.waitForPicture(1, key: true, geometry: 1, serial: 0, pixels: full, points: points)
                 try check(builds == (mode == "drop" ? 1 : 2))
                 try check(!replies.packets.contains { $0.kind == 0x25 })
             }
             try session.end()
         }
-        print("PASS dropped frame, transient error, persistent error and full-size recovery on resize")
+        print("PASS single and sustained drops, transient and persistent errors, full-size recovery on resize")
     }
 
     @MainActor static func main() async throws {

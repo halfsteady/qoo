@@ -9,6 +9,7 @@ import AppKit
     private let makeEncoder: (Pixels) throws -> PictureEncoder
     private var encoder: PictureEncoder?
     private var retried = false
+    private var dropsSince: TimeInterval?
     private var latest: (CVPixelBuffer, UInt64)?
     private var pending = false
     private var encoding = false
@@ -31,6 +32,7 @@ import AppKit
         encoding = false
         encoder = nil
         retried = false
+        dropsSince = nil
         first = true
         latest = nil
         pending = false
@@ -94,7 +96,10 @@ import AppKit
         }
         do {
             guard let unit, !force || unit.key else {
-                if !dropped {
+                let now = ProcessInfo.processInfo.systemUptime
+                if dropped && dropsSince == nil { dropsSince = now }
+                if !dropped || now - (dropsSince ?? now) >= 3 {
+                    dropsSince = nil
                     guard !retried else { return try session.failedEncoding() }
                     retried = true
                     encoder = nil
@@ -111,6 +116,7 @@ import AppKit
                 return
             }
             try session.publish(unit, captured: captured, generation: token)
+            dropsSince = nil
             retried = false
             first = false
             sendIfReady()
@@ -146,6 +152,11 @@ import AppKit
         }
     }
 
+    func matches(_ window: SCWindow) -> Bool {
+        window.windowID == selected.windowID &&
+            window.owningApplication?.processID == selected.owningApplication?.processID
+    }
+
     // Look up only the local selection. Never follow a recycled id to a
     // different process or broaden the filter when a window disappears.
     func refresh() throws {
@@ -157,7 +168,7 @@ import AppKit
               row[kCGWindowOwnerPID as String] as? pid_t == app.processID,
               let bounds = row[kCGWindowBounds as String] as? NSDictionary,
               let rect = CGRect(dictionaryRepresentation: bounds) else {
-            try session.end()
+            try session.end("The window was closed on the Mac", code: 0)
             return
         }
         let title = row[kCGWindowName as String] as? String ?? selected.title ?? app.applicationName

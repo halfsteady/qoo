@@ -81,7 +81,10 @@ func diagnostic(_ text: String) {
             throw VideoError("Cannot configure stdout")
         }
         session = try WindowSession(output: output.write)
-        session.choose = { [weak self] in self?.picker.present() }
+        session.choose = { [weak self] in
+            guard let self, self.canShare() else { return }
+            self.picker.present()
+        }
         picker.cancelled = { [weak self] in self?.stop("Window sharing cancelled") }
         picker.selected = { [weak self] filter, window in self?.begin(filter, window) }
         let center = NSWorkspace.shared.notificationCenter
@@ -103,24 +106,31 @@ func diagnostic(_ text: String) {
     // Both the notification and session key are undocumented. Use them
     // only to stop sharing. No notification can start or resume a stream.
     @objc private nonisolated func locked(_ notification: Notification) {
-        Task { @MainActor in self.stopLocked() }
+        Task { @MainActor in self.stopSharing(.locked) }
     }
 
-    private func stopLocked() {
+    private func stopSharing(_ state: ScreenState) {
         guard !finished else { return }
-        output.discardOnLock()
-        try? session.locked()
+        if capture != nil { output.discardOnLock() }
+        try? session.restrictSharing(state)
         stop()
     }
 
-    private var screenLocked: Bool {
-        let state = CGSessionCopyCurrentDictionary() as? [String: Any]
-        return state?["CGSSessionScreenIsLocked"] as? Bool == true
+    private func canShare() -> Bool {
+        let state = ScreenState(CGSessionCopyCurrentDictionary() as? [String: Any])
+        guard state == .available else { stopSharing(state); return false }
+        return !finished
     }
 
     private func begin(_ filter: SCContentFilter, _ window: SCWindow) {
-        guard !finished, capture == nil, let app = window.owningApplication else { return }
-        if screenLocked { return stopLocked() }
+        guard !finished, canShare(), let app = window.owningApplication else { return }
+        if let capture {
+            if !capture.matches(window) {
+                output.discardOnLock()
+                stop("Selection changed. Reconnect to share a different window.")
+            }
+            return
+        }
         capture = WindowCapture(filter: filter, window: window, session: session) { [weak self] error in
             diagnostic("Window stream failed: \(error)")
             self?.stop("Window stream stopped")
@@ -148,7 +158,7 @@ func diagnostic(_ text: String) {
     private func tick() {
         output.check()
         guard !finished else { return }
-        if screenLocked { return stopLocked() }
+        if capture != nil && !canShare() { return }
         if session.peer.ended { return stop() }
         if ProcessInfo.processInfo.systemUptime - session.lastPing >= 8 {
             return stop("No viewer heartbeat")

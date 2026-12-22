@@ -32,13 +32,15 @@ view-only and has no Accessibility, input injection or clipboard code.
   them. It uses the viewer's scale hint and acknowledges SIZE with the
   actual point size. Remote input receives RESULT 3 (unsupported).
   Leave Accessibility off for this host.
-- A detected screen lock ends sharing. Reconnect and select the window
+- A detected screen lock or unavailable login session ends sharing.
+  Reconnect and select the window
   again to resume. The lock notification and session key are undocumented
   and may be missed. Stop sharing before locking or leaving the Mac.
 
 The host fits even pixel dimensions within 4096 per side and 34,560
 16×16 blocks, the low-latency H.264 limits measured on one Mac. Dropped
-frames retry at the same resolution. On an encoder error the host retries
+frames retry at the same resolution. Three seconds of consecutive drops
+count as an encoder error. On an encoder error the host retries
 once with a fresh encoder before reducing pixel dimensions. A resize
 or scale change restores the original budget. The host stops on repeated
 errors at or below 256 pixels on the long side. If a configuration update
@@ -62,7 +64,9 @@ static content, then resize it if desired. The checker reports point
 and pixel sizes, picture and keyframe counts, and whether REDRAW produced
 a keyframe. It inspects headers and the Annex B prefix, without decoding,
 printing titles or saving frames. Cancel the picker or close the selected
-window to stop early. This test is separate from Qoo Probe.
+window to stop early. The checker prints the host's BYE reason and lets
+macOS diagnostics through. Review diagnostic output before sharing it.
+This test is separate from Qoo Probe.
 
 ## Probe commands
 
