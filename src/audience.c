@@ -25,7 +25,10 @@
  * and the means to picture it. No seat, no other screen, no list of windows:
  * qoo does not let on that there is anything else. When the audience ends,
  * whoever came in there is shown out. No other audience ever gets its number
- * or its door, so what was meant for one cannot end up with the next.
+ * or its door, so what was meant for one cannot end up with the next. A strict
+ * one shows them out each time they are to see less, too: what they had been
+ * sent and not yet read is not worth much then. It goes on, with all that was
+ * said of it, behind another door.
  *
  * What it does not do: keep a program that runs in the session from looking
  * for itself. Any of those can picture the screens.
@@ -109,6 +112,7 @@ struct qoo_audience {
 	struct wl_listener frame, commit;
 
 	void *keeper; // the connection it ends with, if it was made to
+	bool strict;  // whoever watches is shown out when they are to see less
 	char *door; // the path of the socket
 	int door_fd;
 	struct wl_event_source *door_source;
@@ -605,8 +609,9 @@ static bool door_make(struct qoo_audience *audience) {
 	size_t stem = server->ipc_path ? strlen(server->ipc_path) : 0;
 	stem -= stem > 5 && !strcmp(server->ipc_path + stem - 5, ".sock") ? 5 : 0;
 	/* (The epoch is another one each time qoo is started.) */
-	int len = snprintf(addr.sun_path, sizeof(addr.sun_path), "%.*s-audience-%08x-%u",
-		(int)stem, stem ? server->ipc_path : "", qoo_epoch(server), audience->id);
+	int len = snprintf(addr.sun_path, sizeof(addr.sun_path),
+		"%.*s-audience-%08x-%u-%u", (int)stem, stem ? server->ipc_path : "",
+		qoo_epoch(server), audience->id, audience->revision);
 	if (!stem || len < 0 || (size_t)len >= sizeof(addr.sun_path)) {
 		return false;
 	}
@@ -627,6 +632,16 @@ static bool door_make(struct qoo_audience *audience) {
 	audience->door_source = wl_event_loop_add_fd(server->loop, fd, WL_EVENT_READABLE,
 		door_open, audience);
 	return true;
+}
+
+/* What they may see has changed since it was at that revision: make it so. */
+static bool settle(struct qoo_audience *audience, uint32_t revision) {
+	bool out = audience->strict && audience->revision != revision;
+	if (out) {
+		door_shut(audience);
+	}
+	bool ok = present(audience);
+	return (!out || door_make(audience)) && ok; // (never in before it is so)
 }
 
 /* ---- coming and going ----------------------------------------------------- */
@@ -739,7 +754,7 @@ void qoo_audience_renumber(struct qoo_output *output, int index, int by) {
 		if (by == 0 || (by < 0 && audience->desktop == index)) {
 			audience->output = NULL;
 			audience->revision++;
-			refresh(audience);
+			settle(audience, audience->revision - 1);
 		} else if (audience->desktop > index || (by > 0 && audience->desktop == index)) {
 			audience->desktop += by;
 		}
@@ -824,8 +839,9 @@ static void write_audience(struct qoo_audience *audience, FILE *out) {
 	}
 	fputs(",\"socket\":", out);
 	qoo_json_string(out, audience->door ? audience->door : "");
-	fprintf(out, ",\"bound\":%s,\"watching\":%d,\"width\":%d,\"height\":%d,"
-		"\"others\":\"%s\",\"windows\":{", audience->keeper ? "true" : "false",
+	fprintf(out, ",\"bound\":%s,\"strict\":%s,\"watching\":%d,\"width\":%d,"
+		"\"height\":%d,\"others\":\"%s\",\"windows\":{",
+		audience->keeper ? "true" : "false", audience->strict ? "true" : "false",
 		wl_list_length(&audience->watchers), audience->width, audience->height,
 		sight_names[audience->others]);
 	bool first = true;
@@ -908,8 +924,9 @@ const char *qoo_audience_sight(struct qoo_server *server, uint32_t id, uint32_t 
 void qoo_audience_turn(struct qoo_server *server, uint32_t id, uint32_t window) {
 	struct qoo_audience *audience = qoo_audience_by_id(server, id);
 	if (audience && qoo_toplevel_by_id(server, window)) {
+		uint32_t revision = audience->revision;
 		right_set(audience, window, (sight_of(audience, window) + 1) % 3);
-		present(audience);
+		settle(audience, revision);
 		tell_owner(server);
 	}
 }
@@ -921,7 +938,7 @@ void qoo_audience_close(struct qoo_server *server, uint32_t id) {
 	}
 }
 
-#define USAGE "usage: audience new|new-bound OUTPUT DESKTOP [NAME] | " \
+#define USAGE "usage: audience new|new-bound|new-strict OUTPUT DESKTOP [NAME] | " \
 	"audience ID end | " \
 	"audience ID window WINDOW|others hidden|box|shown | " \
 	"audience ID view home|fit|X Y ZOOM | audience ID see"
@@ -929,7 +946,8 @@ void qoo_audience_close(struct qoo_server *server, uint32_t id) {
 /* Why not, or NULL when it is done and answered. */
 const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *out) {
 	char *which = qoo_next_word(&rest);
-	if (!strcmp(which, "new") || !strcmp(which, "new-bound")) {
+	bool strict = !strcmp(which, "new-strict");
+	if (strict || !strcmp(which, "new") || !strcmp(which, "new-bound")) {
 		struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
 		int desktop = atoi(qoo_next_word(&rest)) - 1;
 		if (!output || wlr_box_empty(&output->box) || desktop < 0 ||
@@ -943,6 +961,7 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		}
 		if (which[3]) { // (it lasts as long as the connection that asked for it)
 			audience->keeper = server->ipc_current;
+			audience->strict = strict;
 		}
 		fputs("{\"ok\":true,\"audience\":", out);
 		write_audience(audience, out);
@@ -961,6 +980,7 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		audience_end(audience);
 	} else if (!strcmp(what, "window")) {
 		char *window = qoo_next_word(&rest), *how = qoo_next_word(&rest);
+		uint32_t revision = audience->revision;
 		int sight = 0;
 		while (sight_names[sight] && strcmp(sight_names[sight], how)) {
 			sight++;
@@ -977,7 +997,7 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 			return "no such window";
 		}
 		/* (At once: when this is answered, that is what there is to see.) */
-		bool ok = present(audience);
+		bool ok = settle(audience, revision);
 		tell_owner(server);
 		if (!ok) {
 			return "that is so from now on, but their picture could not be made yet";

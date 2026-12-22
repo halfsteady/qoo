@@ -4475,6 +4475,67 @@ def test_an_audience_is_told_what_it_sees(s):
     s.alive()
 
 
+def test_a_strict_audience_starts_afresh(s):
+    """When they are to see less, whoever watches a strict one is shown out at
+    once, and comes in again by another door, to what is left. What was taken
+    away in between stays away."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    a = s.spawn_window(1, "foot -T list -W 50x12 -e cat")["id"]
+    put(s, a, 100, 100)
+    b = s.spawn_window(1, "foot -T notes -W 50x12 -e cat")["id"]
+    put(s, b, 700, 300)
+    keeper = qooctl.Qoo(s.env["QOO_SOCKET"])
+    bea = keeper.cmd("audience", "new-strict", "HEADLESS-1", 1, "Bea")["audience"]
+    plain = s.cmd("audience", "new", "HEADLESS-1", 1, "Kai")["audience"]
+    assert bea["strict"] and bea["bound"] and not plain["strict"]
+
+    def now(who=bea["id"]):
+        return next(x for x in s.cmd("audiences")["audiences"] if x["id"] == who)
+    port = [5980]
+
+    def watch(one):
+        port[0] += 1
+        proc = subprocess.Popen(
+            ["wayvnc", "-d", "-S", os.path.join(s.runtime, f"door-{port[0]}"), "127.0.0.1", str(port[0])],
+            env=dict(s.env, WAYLAND_DISPLAY=one["socket"]), stdout=s.log, stderr=subprocess.STDOUT)
+        s.helpers.append(proc)
+        return proc, Vnc(port[0])
+    proc, viewer = watch(bea)
+    kai, _ = watch(plain)
+    background = viewer.frame()[0](300, 200)
+    # More to see: they stay, and see it.
+    for window in (a, b):
+        s.cmd("audience", bea["id"], "window", window, "shown")
+        s.cmd("audience", plain["id"], "window", window, "shown")
+    wait_for(lambda: viewer.frame()[0](300, 200) != background, "the list")
+    assert proc.poll() is None and now()["socket"] == bea["socket"]
+
+    # Less, by a command and from the menu (all of it, to nothing).
+    doors = [bea["socket"]]
+    for take in (lambda: s.cmd("audience", bea["id"], "window", a, "box"),
+                 lambda: (s.cmd("sheet", 1, "window", b), click_row(s, "seen-1"))):
+        take()
+        wait_for(lambda: proc.poll() is not None, "them to be shown out")
+        fresh = now()
+        assert not os.path.exists(doors[-1]) and fresh["socket"] not in doors and fresh["watching"] == 0
+        assert os.stat(fresh["socket"]).st_mode & 0o777 == 0o600
+        doors.append(fresh["socket"])
+        proc, viewer = watch(fresh)
+        assert viewer.frame()[0](300, 200) == (51, 56, 69)
+    s.cmd("sheet", 1, "close")
+    assert now()["windows"] == {str(a): "box", str(b): "hidden"}
+    assert viewer.frame()[0](900, 400) != (36, 36, 36)
+    assert kai.poll() is None and now(plain["id"])["socket"] == plain["socket"]
+    # The desktop goes: out, and what there is by the next door is dark.
+    s.cmd("desktop-remove", "HEADLESS-1", 1)
+    wait_for(lambda: proc.poll() is not None, "them to be shown out")
+    assert now()["output"] is None and now()["socket"] not in doors
+    keeper.sock.close()
+    del keeper
+    wait_for(lambda: [x["name"] for x in s.cmd("audiences")["audiences"]] == ["Kai"], "it to end")
+    s.alive()
+
+
 def test_an_audience_in_the_menus(s):
     """Right-click a window to choose what each of the others sees of it. The
     title says who is shown it, and a desktop's menu ends their view."""
@@ -6036,6 +6097,7 @@ TESTS = [
     test_an_audience_keeps_running,
     test_an_audience_is_told_what_it_sees,
     test_an_audience_in_the_menus,
+    test_a_strict_audience_starts_afresh,
     test_nobody_else_answers_the_question,
     test_apps_cannot_stop_the_desktop,
     test_launcher_runs_commands,
