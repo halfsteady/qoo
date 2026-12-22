@@ -1,0 +1,7 @@
+# Pictures from a real Mac's encoder (VideoToolbox, macOS 27, made for this test):
+# a white bar 32 pixels wide on black, at x = 32, 64, 64 and 32.
+# name, width, height, key picture or not, one access unit in base64
+first 320 192 1 AAAAASdkAB+sExQRBQZpqAgICDwgEIRgAAAAASjuPLAAAAABJbgAQACFf7VAa59V4CXQ1f7zS3VMbyOy0GfbPxXpFnaau+jY7Hzd2xDwjXReAABcPGuVIq+GLMSBgBwQAAUETL4LuOgUjfBA
+delta 320 192 0 AAAAASHgAgASVnWP/+kP45vDYDghn1LQ0dKvpfUlyy2oeinbajdz9rthx+eutO8UUZw7G6aR+bIEBQ4qwmEFgA==
+redraw 320 192 1 AAAAASdkAB+sExQRBQZpqAgICDwgEIRgAAAAASjuPLAAAAABJbgAIAAhX7VAa59V4CXQ1f7zWsiWlPxj+UDsAZn1iaup3dqcf7w4Qb4aveZEAAAuHjX8wHhEsrRDgBwQAAUETL4LuOgUjfBA
+resize 384 224 1 AAAAASdkAB+sExQRBgdpqAgICDwgEIRgAAAAASjuPLAAAAABJbgAQACFf7VAa59V4CXQ1f7zS3VMbyOy0GfbPxXpFnaau+jY7Hzd2xDwjXReAAADAAFHWBly5dyD3TkUAA8AABXjA+lQCf8fQ9qho1A=

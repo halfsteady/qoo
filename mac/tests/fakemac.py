@@ -1,0 +1,326 @@
+"""A pretend Mac for the tests of qoo-mac.
+
+It speaks the wire of ../README.md through a Unix socket. Its windows are
+drawings: the colour is the app's, and what is typed is written on them. All
+that it is told is kept in `heard`, in order, for a test to look at.
+"""
+import os
+import socket
+import struct
+import threading
+import time
+
+from PIL import Image, ImageDraw, ImageFont
+
+import h264
+
+HELLO, BYE, STATUS, APP, APP_GONE = 0x001, 0x002, 0x003, 0x010, 0x012
+WINDOW, WINDOW_GONE, PICTURE, ASK, POINTER = 0x020, 0x021, 0x022, 0x023, 0x024
+NOTICE, RESULT, PONG = 0x025, 0x026, 0x050
+PASSED_ON, NO_TURN, OLD_PICTURE, UNSUPPORTED, DROPPED = range(5)
+MOVE, MINIMIZE, FULLSCREEN, LEAVE_FULLSCREEN, ZOOM = 1, 2, 3, 4, 5
+PLAIN, DIALOG, MENU, POPOVER, TOOLTIP, PANEL = range(6)
+RESIZE, CLOSE, CAN_MINIMIZE = 1, 2, 4
+PART = 64 * 1024
+MAGIC = 0x514d4143
+
+_font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20)
+
+
+def string(text):
+    data = text.encode()
+    return struct.pack("!H", len(data)) + data
+
+
+class Reader:
+    """A body being read from the front."""
+
+    def __init__(self, data):
+        self.data, self.at = data, 0
+
+    def take(self, form):
+        values = struct.unpack_from("!" + form, self.data, self.at)
+        self.at += struct.calcsize("!" + form)
+        return values if len(values) > 1 else values[0]
+
+    def string(self):
+        size = self.take("H")
+        self.at += size
+        return self.data[self.at - size:self.at].decode()
+
+
+# What the viewer can say: the name, and the fields after "cursor" and "who".
+_PLACE = ("x", "f"), ("y", "f"), ("geometry", "I"), ("held", "B")
+_SEQUENCE = ("sequence", "I")
+_VIEWER = {
+    0x102: ("bye", False, [("reason", "B"), ("text", "str")]),
+    0x110: ("show", False, [("on", "B")]),
+    0x111: ("open", False, []),
+    0x112: ("icon", False, []),
+    0x120: ("size", False, [("serial", "I"), ("w", "f"), ("h", "f"), ("scale", "f")]),
+    0x121: ("close", False, []),
+    0x122: ("shown", False, [("number", "I"), ("usec", "I")]),
+    0x123: ("dismiss", False, []),
+    0x124: ("redraw", False, []),
+    0x125: ("live", False, [("on", "B")]),
+    0x130: ("focus", True, [("on", "B")]),
+    0x131: ("motion", True, _PLACE),
+    0x132: ("button", True, [_SEQUENCE, *_PLACE, ("button", "B"), ("down", "B")]),
+    0x133: ("scroll", True, [_SEQUENCE, *_PLACE, ("dx", "f"), ("dy", "f"), ("finger", "B"), ("end", "B")]),
+    0x134: ("key", True, [_SEQUENCE, ("key", "H"), ("letter", "I"), ("down", "B"), ("repeat", "B"), ("held", "B"), ("text", "str")]),
+    0x135: ("leave", True, []),
+    0x150: ("ping", False, [("value", "Q")]),
+}
+
+
+def parse(kind, id, body):
+    """One message of the viewer's as a dict; it has to fit to the byte."""
+    r = Reader(body)
+    name, whose, fields = _VIEWER[kind]
+    m = {"name": name, "id": id, "at": time.monotonic()}
+    if whose:
+        m["cursor"], m["who"] = r.take("IB")
+    for field, form in fields:
+        m[field] = r.string() if form == "str" else r.take(form)
+    assert r.at == len(body), f"{name} has {len(body) - r.at} bytes too many"
+    return m
+
+
+class Window:
+    def __init__(self, mac, id, app, title="", w=400, h=300, color=(250, 250, 250),
+                 role=PLAIN, parent=0, x=0, y=0, can=RESIZE | CLOSE | CAN_MINIMIZE,
+                 least=(0, 0), most=(0, 0), corner=0, instance=0):
+        self.mac, self.id, self.app, self.title = mac, id, app, title
+        self.w, self.h, self.color, self.role, self.parent = w, h, color, role, parent
+        self.x, self.y, self.can, self.least, self.most = x, y, can, least, most
+        self.corner = corner
+        self.instance = instance or app * 100
+        self.geometry = 1      # goes up with each change of size or scale
+        self.lies = None
+        self.live = True       # somebody sees it
+        self.retired = 0       # pictures up to this one no longer count
+        self.text = ""
+        self.serial = self.number = 0
+        self.scale = 1.0
+        self.waiting = 0       # pictures on their way
+        self.changed = True    # and one more is due
+        self.most_waiting = 0
+
+    def told(self):
+        lies = self.w, self.h, self.scale
+        self.geometry += self.lies not in (None, lies)
+        self.lies = lies
+        return struct.pack("!IIIIBB", self.app, self.instance, self.geometry, self.parent,
+                           self.role, self.can) + \
+            struct.pack("!9f", self.x, self.y, self.w, self.h, *self.least, *self.most,
+                        self.corner) + string(self.title)
+
+    def draw(self):
+        """(The top left corner is the app's colour, bright; a test can look.)"""
+        width, height = (max(16, int(v * self.scale + 0.5) // 2 * 2) for v in (self.w, self.h))
+        image = Image.new("RGB", (width, height), self.color)
+        if self.text:
+            ImageDraw.Draw(image).text((20, 60), self.text, font=_font, fill=(20, 20, 20))
+        return image
+
+
+class FakeMac:
+    def __init__(self, path):
+        self.path = path
+        self.windows, self.apps, self.heard = {}, {}, []
+        self.wrong = []          # what the viewer did against the agreement
+        self.sequence = 0
+        self.answer = PASSED_ON  # to input
+        self.lock = threading.RLock()
+        self.conn = None
+        self.hello = None
+        self.held_back = False   # True: take SHOWN, but send no pictures
+        self.on = {}             # name -> what to do with a message of that name
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(path)
+        self.server.listen()
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    # -- the tests' side ---------------------------------------------------
+    def app(self, id, bundle, name):
+        self.apps[id] = (bundle, name)
+        self._send(APP, id, string(bundle) + string(name) + b"\1")
+
+    def window(self, id, app, **about):
+        with self.lock:
+            w = self.windows[id] = Window(self, id, app, **about)
+            self._send(WINDOW, id, w.told())
+            self.draw(w)
+        return w
+
+    def change(self, w, /, **about):
+        with self.lock:
+            for key, value in about.items():
+                setattr(w, key, value)
+            self._send(WINDOW, w.id, w.told())
+            self.draw(w)
+
+    def gone(self, w):
+        with self.lock:
+            self.windows.pop(w.id, None)
+            self._send(WINDOW_GONE, w.id)
+
+    def ask(self, w, what, sequence=0):
+        self._send(ASK, w.id, struct.pack("!BI", what, sequence))
+
+    def pointer(self, instance, shape):
+        self._send(POINTER, instance, bytes([shape]))
+
+    def notice(self, text, id=0, what=1):
+        self._send(NOTICE, id, bytes([what]) + string(text))
+
+    def said(self, name, id=None, **like):
+        """All messages of one name (about one window, with these values)."""
+        return [m for m in list(self.heard) if m["name"] == name and
+                (id is None or m["id"] == id) and all(m.get(k) == v for k, v in like.items())]
+
+    def draw(self, w):
+        """Something in it changed: send that, or remember to."""
+        with self.lock:
+            w.changed = True
+            if self.conn is None or w.waiting >= 2 or self.held_back or \
+                    not w.live or w.id not in self.windows:
+                return
+            w.changed = False
+            image = w.draw()
+            self.picture(w, h264.picture(image, w.number + 1), image.size)
+
+    def picture(self, w, data, size, key=1):
+        with self.lock:
+            w.number += 1
+            w.waiting += 1
+            w.most_waiting = max(w.most_waiting, w.waiting)
+            self._send(PICTURE, w.id, struct.pack(
+                "!IIIBBHHffQ", w.number, w.geometry, w.serial, 1, key, *size, w.w, w.h,
+                time.monotonic_ns() // 1000) + data)
+
+    def _afresh(self, w):
+        """What is on its way no longer counts; the window goes out anew."""
+        w.retired, w.waiting = w.number, 0
+        self.draw(w)
+
+    def raw(self, data):
+        with self.lock:
+            self.conn.sendall(data)
+
+    def close(self):
+        self.server.close()
+        if self.conn:
+            self.conn.close()
+        os.unlink(self.path)
+
+    # -- the wire ------------------------------------------------------------
+    def _send(self, kind, id, body=b""):
+        with self.lock:
+            if self.conn is None:
+                return
+            parts = [body[i:i + PART] for i in range(0, len(body), PART)] or [b""]
+            for i, part in enumerate(parts):
+                more = i < len(parts) - 1
+                self.conn.sendall(struct.pack("!IHHI", len(part), kind, more, id) + part)
+
+    def _serve(self):
+        while True:
+            try:
+                conn, _ = self.server.accept()
+            except OSError:
+                return
+            try:
+                self._talk(conn)
+            except (OSError, EOFError):
+                pass
+            self.conn = None
+
+    def _talk(self, conn):
+        stream = conn.makefile("rb")
+
+        def message():
+            head = stream.read(12)
+            if len(head) < 12:
+                raise EOFError
+            size, kind, flags, id = struct.unpack("!IHHI", head)
+            body = stream.read(size)
+            assert not flags, "the viewer sent parts"
+            return kind, id, body
+
+        kind, _, body = message()
+        r = Reader(body)
+        assert kind == 0x101 and r.take("I") == MAGIC, "not a viewer"
+        self.hello = {"version": r.take("HH"), "program": r.string(), "screen": r.take("ff"),
+                      "scale": r.take("f"), "codecs": list(r.data[r.at + 1:])}
+        with self.lock:
+            self.conn = conn
+            self._send(HELLO, 0, struct.pack("!IHH", MAGIC, 1, 0) + string("fakemac"))
+            self._send(STATUS, 0, b"\1\1\0\1")
+            for id, (bundle, name) in self.apps.items():
+                self._send(APP, id, string(bundle) + string(name) + b"\1")
+        while True:
+            try:
+                m = parse(*message())
+                self._check(m)
+            except (AssertionError, KeyError, struct.error, UnicodeDecodeError) as e:
+                self.wrong.append(repr(e))
+                raise EOFError
+            self._hear(m)
+
+    def _check(self, m):
+        """The viewer keeps to the agreement too."""
+        name, w = m["name"], self.windows.get(m["id"])
+        if "sequence" in m:
+            assert m["sequence"] == self.sequence + 1, f"{m} after {self.sequence}"
+            self.sequence = m["sequence"]
+        if "geometry" in m and w:
+            assert 1 <= m["geometry"] <= w.geometry, f"{m}, but it is {w.geometry}"
+        if name == "key":
+            assert not (m["text"] and m["held"] & 14), f"text in a shortcut: {m}"
+            assert not m["text"] or m["down"], f"a release that types: {m}"
+        if name == "live" and w:
+            assert bool(m["on"]) != w.live, f"{m} twice"
+        if name == "shown" and w:
+            assert m["number"] <= w.number, f"{m}, but there were {w.number}"
+
+    def _hear(self, m):
+        name, w = m["name"], self.windows.get(m["id"])
+        if name == "ping":
+            return self._send(PONG, 0, struct.pack("!Q", m["value"]))
+        with self.lock:
+            self.heard.append(m)
+            if "sequence" in m:
+                old = m.get("geometry", w and w.geometry) != (w and w.geometry)
+                self._send(RESULT, m["id"], struct.pack(
+                    "!IB", m["sequence"], OLD_PICTURE if old and m.get("down", 1) else self.answer))
+            if name == "show" and m["on"]:
+                for other in self.windows.values():
+                    self._send(WINDOW, other.id, other.told())
+                    self.draw(other)
+            if name in self.on and w:
+                self.on[name](w, m)
+            elif w and name == "size":
+                w.serial, w.scale = m["serial"], m["scale"]
+                limit = lambda v, low, high: max(low, min(v, high or v))
+                w.w = limit(m["w"], w.least[0], w.most[0])
+                w.h = limit(m["h"], w.least[1], w.most[1])
+                self._send(WINDOW, w.id, w.told())
+                self.draw(w)
+            elif w and name == "key" and m["down"]:
+                w.text += m["text"]
+                self.draw(w)
+            elif w and name == "close":
+                self.gone(w)
+            elif w and name == "dismiss":
+                self.gone(w)
+            elif w and name == "redraw":
+                self._afresh(w)
+            elif w and name == "live":
+                w.live = bool(m["on"])
+                if w.live:
+                    self._afresh(w)
+            elif w and name == "shown":
+                w.waiting = w.number - max(m["number"], w.retired)
+                if w.changed:
+                    self.draw(w)

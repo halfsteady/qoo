@@ -1,0 +1,336 @@
+# Mac apps inside qoo (alpha)
+
+> **This is an alpha and cannot be used yet.** It is not part of qoo: nothing
+> outside this folder needs it, builds it or installs it. The half that runs on
+> the Mac is being written, and the two have never met. The wire between them
+> can still change from one day to the next.
+
+| | |
+|---|---|
+| Showing Mac windows in qoo: open, close, size, full screen, menus, dialogs | works, with a pretend Mac |
+| Pointer, keyboard, dragging a title bar, focus for each cursor | works, with a pretend Mac |
+| Pictures from a real Mac's encoder | four of them, shown right |
+| The host on the Mac (`host/`) | being written |
+| Two people, or a person and an agent, in two Mac apps of one login | an open question: see Turns |
+| Clipboard, Mac apps in the launcher, reconnecting, pointers an app draws itself | not yet |
+| Sound, the Mac's menu bar, files, dragging between apps | later |
+
+To build and test the Linux half: `./dev image`, then `./dev mac test`.
+
+Each window of a Mac app becomes an ordinary window in qoo. The app keeps
+running on macOS. Its picture comes over as video, and what qoo's cursors do
+in it goes back. Tiling, desktops, the overview, lending a window to an agent
+and all the rest then work on it without knowing that it is a Mac window.
+
+```text
+qoo (Linux)                                      macOS, someone's login
+┌──────────────────────────────┐                ┌─────────────────────────────┐
+│ window ◄─ connection, Safari │                │ mac host (an app)           │
+│ window ◄─ connection, Notes  │ ◄── pictures ──│  windows, capture, encoder  │
+│            └── qoo-mac ──────┼── one stream ──┼─►turns, input, clipboard    │
+└──────────────────────────────┘    keys ──►    └─────────────────────────────┘
+```
+
+- **`viewer/`** is `qoo-mac`, a Wayland client in C. It runs beside qoo and
+  needs nothing from it but standard protocols.
+- **`host/`** is the host, in Swift: a small signed app in the Mac's login
+  session, because macOS gives Screen Recording and Accessibility to an app.
+- **This file** is what the two agree on. Change it first, then the code.
+
+## Why our own
+
+Two open projects do much of this. We ran one, read both, and kept the ideas.
+
+| | [passover](https://github.com/lubabs770/passover) (MIT) | [Frostlight](https://github.com/bgub/frostlight) (MPL-2.0) |
+|---|---|---|
+| Size | 2,500 lines | 21,000 lines |
+| In qoo | tried: windows open, tile, go full screen, take keys | read only |
+| Shape | one Wayland client for every Mac window | one process, SSH stream and encoder for each window |
+| Missing for us | menus, clipboard, encryption, tests; looks for new windows once a second | windows sharing one stream; menus are drawn into the window's own picture, so they end at its edge |
+
+The reason that decides it: **qoo gives focus per Wayland client.** With one
+client for everything, all Mac apps are one app to qoo. When two cursors typed
+five letters each into two windows, the Mac's front window changed 14 times.
+
+What they learned, and we keep:
+
+- A window on a small Mac screen cannot grow past it. Frostlight puts its
+  windows on a **virtual display** as large as they need. On a MacBook that
+  should also keep them out from in front of qoo. macOS has no public way to
+  make one, so there has to be a way without it as well. To be tried.
+- Bound the queue **before** the encoder, by letting only a few pictures be on
+  their way. Dropping encoded pictures breaks the ones after them.
+- Say which size a picture belongs to, or a click made on the old picture lands
+  in the wrong place on the new one.
+- End every picture so that it can be decoded the moment it is there.
+- Let SSH do identity and encryption. No port, no token, no crypto of our own.
+- macOS ignores made-up clicks on its own permission questions. Those have to
+  be answered at the Mac.
+
+## How it is to behave
+
+This is the aim, not a report. On a real Mac none of it has been seen yet; the
+table at the top says what works, and with what.
+
+**One connection per running app.** `qoo-mac` is one process, but it opens a
+Wayland connection for each running Mac app (each *instance*, so an app started
+twice has two). qoo gives each its own seat, so a cursor in Notes and a cursor
+in Safari each have their own focus and pointer, as in any two Linux apps. Two
+cursors inside one app count as one user, which is also what macOS thinks.
+
+**Turns.** A Mac login has one keyboard focus, and someone may be sitting at
+that Mac. So:
+
+1. FOCUS says what someone here is typing in. It never brings an app to the
+   front by itself.
+2. The host uses ways that work in the background, for the apps and controls
+   where they have been shown to work.
+3. Bringing an app to the front is off until it is allowed at the Mac. When it
+   is, apps take turns: one gives way once nothing is held and it has been
+   quiet for a moment, a person goes before an agent, and an agent's turn ends
+   early for a person. Quiet alone is never a reason to take the focus from
+   somebody at the Mac.
+4. Just before input goes in, the host looks again whether it is the right
+   window and process. What had to wait is dropped, not delivered late, when
+   the focus moves on, the window goes, the Mac is locked or the connection
+   ends. Text meant for one window never lands in another.
+5. Input nobody vouches for (`who` 0) is treated like an agent's.
+
+**The picture.** The qoo frame has no title bar of its own here: the Mac window
+brings one. Of the Mac's own three buttons the yellow one is to minimise the
+window in qoo, and the green one to make it full screen in qoo, not on the Mac.
+Dragging moves the window in qoo where the host is sure that the press was on
+a plain title bar. Everywhere else, qoo's own way of moving windows (Mod and
+drag) works as with any window.
+
+**Size.** qoo decides. If the app cannot be that size, its picture is centred
+on a plain background, never stretched. The host tells the smallest and largest
+size it knows.
+
+**Menus, popovers, sheets and helper windows.** A window that belongs to
+another says so, and menus and popovers become Wayland popups that may reach
+past the window's edge. The host takes a window for somebody's child only if
+Accessibility or the window list says so, never because it is near or opened
+at the right time. One it is not sure of it does not show; it sends NOTICE, and
+that window has to be used at the Mac.
+
+**Keys** follow the keyboard layout in qoo: what you would type in a Linux app
+is what the Mac app gets. ⌘ is a setting (`--command alt | super | ctrl`),
+because qoo's own shortcuts and ⌘ want the same key on many keyboards.
+
+**Hidden windows cost next to nothing.** `qoo-mac` tells the host when a picture
+has waited a second for its window to be on some screen, and when it is again.
+In between no picture is made, sent or decoded; the window's capture and decoder
+may stay. A desktop that only an agent is looking at counts as a screen.
+A window minimised in qoo is not minimised on the Mac: there it would give no
+pictures at all, as a first try on a real one showed.
+
+**When something is wrong**, say it in words: Screen Recording not allowed,
+Accessibility not allowed, the Mac is locked, the Mac is asleep. The windows
+are to stay and grey out while the connection is away. (So far they close.)
+
+## The wire, version 1
+
+One reliable stream of bytes in each direction, such as
+`ssh -T MAC qoo-mac-host --stdio`, which joins its input and output to the host
+app through a Unix socket that only that user can open. In a virtual machine on
+the same Mac it can be a vsock. The wire does not care.
+
+Numbers are big-endian. `f32` is IEEE and always finite. `str` is a `u16`
+length and that many bytes of UTF-8. Sizes and places are in Mac points from
+the top left corner of the window; pixels are called pixels.
+
+### Messages
+
+Every message is a 12-byte head and a body:
+
+| Bytes | Field | |
+|---|---|---|
+| 0–3 | `u32 size` | of the body, at most 1 MiB |
+| 4–5 | `u16 kind` | below |
+| 6–7 | `u16 flags` | bit 0, MORE: the body goes on in the next message with this kind and id |
+| 8–11 | `u32 id` | the window, app or instance it is about, or 0 |
+
+- A long body (a picture, an icon) is sent in parts of at most 64 KiB. Messages
+  of another kind or id may come between the parts; a second message of the
+  same kind and id may not. The parts put together may be at most 32 MiB, and
+  all unfinished messages of a connection at most 64 MiB.
+- An unknown kind with the top bit (`0x8000`) set is skipped. Any other unknown
+  kind, a body that is too short, or a number out of range ends the connection
+  with BYE. Bytes left over at the end of a known body are ignored, so a later
+  minor version can add fields there.
+- Kinds below `0x100` come from the host, the others from the viewer.
+- Ids are never 0, belong to one connection, and are not used twice in it.
+  Counters (sequence, serial, geometry, number) start at 1 and only go up; 0
+  means none. A connection ends before one of them would start again. After a
+  new connection everything is new: nothing said before it
+  counts, and no input is taken for a window before the host has named it.
+
+- What cannot be ends the connection, with BYE 2: a string that is not UTF-8, a
+  counter or an id of 0 where one is needed, a value that is not in the lists
+  below. So does a number past these limits:
+
+| | from | to |
+|---|---|---|
+| width, height in points, and the limits of a window (where 0 = not known) | 1 | 32768 |
+| places | −65536 | 65536 |
+| scale of SIZE | 0.5 | 4 |
+| a side of a pointer's picture, in pixels; its scale | 1; 0.5 | 512; 8 |
+
+- These are no mistakes: a message about a window that has gone, a late SHOWN,
+  an old geometry, and a yes-or-no byte that is neither 0 nor 1 (it is a yes).
+
+### Start
+
+Each side sends HELLO first and reads nothing else before the other's.
+
+| Kind | Body |
+|---|---|
+| `0x001` HELLO | `u32 magic` "QMAC", `u16 major` 1, `u16 minor` 0, `str` program and version |
+| `0x101` HELLO | the same, then `f32 width, height` of the qoo screen (0, 0 = not known, as it is so far), `f32 scale` pixels per point, `u8 n`, `n × u8 codec` it can show (1 = H.264) |
+| `0x002`, `0x102` BYE | the last message; nothing after it is read. `u8 reason`, `str text`. 0 done, 1 wrong version, 2 bad message, 3 not allowed, 4 replaced by another viewer |
+| `0x003` STATUS | `u8 capture`, `u8 input` (1 = macOS allows it), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change |
+
+### Apps and windows
+
+| Kind | id | Body |
+|---|---|---|
+| `0x010` APP | app | `str bundle id`, `str name`, `u8 running`. All installed apps after HELLO, then changes |
+| `0x011` APP_ICON | app | PNG, only after ICON asks for it |
+| `0x012` APP_GONE | app | no longer installed |
+| `0x020` WINDOW | window | see below. Sent again, whole, when anything in it changes |
+| `0x021` WINDOW_GONE | window | |
+| `0x022` PICTURE | window | see below |
+| `0x023` ASK | window | `u8 what`, `u32 sequence` of the BUTTON it comes from, or 0. 1 move, 2 minimise, 3 full screen, 4 leave full screen, 5 zoom, 6 come to the front, 7 look here |
+| `0x024` POINTER | instance | `u8 shape`: a number from `wp_cursor_shape_v1`, 0 none, 255 a picture: `u16 w, h, hot x, hot y` in pixels, `f32 scale`, RGBA |
+| `0x025` NOTICE | window or 0 | `u8 what`, `str text` for people. 1: something opened that can only be used at the Mac. 2: too much is being shown for the Mac to keep up |
+| `0x026` RESULT | window | `u32 sequence`, `u8 result`: what became of a piece of input, see Input |
+| `0x110` SHOW | app | `u8 on`. Send this app's windows, or stop. id 0: every app |
+| `0x111` OPEN | app | Start it, or bring up a window. Implies SHOW |
+| `0x112` ICON | app | |
+| `0x120` SIZE | window | `u32 serial`, `f32 width, height`, `f32 scale`: please be this large. Newer ones replace older ones |
+| `0x121` CLOSE | window | press its close button. The window may stay, to ask something |
+| `0x122` SHOWN | window | `u32 number`, `u32` microseconds it took to decode. Every picture up to this number is done with, seen or not |
+| `0x123` DISMISS | window | put this menu or popover away |
+| `0x124` REDRAW | window | the last picture could not be used, see below |
+| `0x125` LIVE | window | `u8 on`. 0: nobody sees it, send nothing. 1: again. A window starts live |
+
+An app is an entry in the catalogue, one for each bundle. An instance is one
+running process of it; a relaunch is a new instance even if macOS gives it the
+old process number. A helper process that shows a window for an app (the Open
+dialog is one) counts as the instance it was opened for. The host alone knows
+which process and Mac window an id stands for.
+
+WINDOW: `u32 app`, `u32 instance`, `u32 geometry`, `u32 parent` (0 none; else a
+window of the same instance, named before), `u8 role`, `u8 can` (1 resize,
+2 close, 4 minimise), `f32 x, y` from the parent's corner, `f32 width, height`,
+`f32` least width, least height, most width, most height (0 = not known),
+`f32 corner` (radius of its round corners, 0 to half the shorter side; 0 = square
+or not known), `str title`. Roles: 0 window, 1 dialog or sheet, 2 menu,
+3 popover, 4 tooltip, 5 floating panel.
+
+A window keeps its instance, its role and its parent for as long as it has its
+id; if the host learns better, it takes the window away and brings a new one. A
+parent that has gone counts as none, but the window goes on naming it: a 0 there
+would be a change.
+
+`geometry` is the host's own count of how the window's content lies: it goes up
+with every change of size or scale, whoever caused it. WINDOW, PICTURE and what
+the pointer does all carry it.
+
+PICTURE: `u32 number`, `u32 geometry`, `u32 serial` of the last SIZE it follows
+(0 none), `u8 codec`, `u8 key` (1 = decodable by itself), `u16 width, height` in
+pixels, `f32 width, height` in points, `u64` capture time in the host's
+microseconds, then one whole H.264 access unit in Annex B, in any number of
+slices. BT.709, video range, 4:2:0, no reordering. At most 16384 pixels a side
+and 36 million in all.
+
+- A picture carries the geometry and serial it was captured with, not newer
+  ones that came while it was being encoded.
+- The first picture is a key picture with its parameter sets, and so is the
+  first after a change of size, after REDRAW and after LIVE 1.
+- At most two pictures of a window may be on their way (sent and not yet SHOWN).
+  Meanwhile the host keeps only the newest capture, and encodes that when there
+  is room. It may set a limit for all windows together, and says so with NOTICE.
+- REDRAW and LIVE 1 clear the count: what was on its way no longer counts, and a
+  late SHOWN for it means nothing. The host sends the window as it is now, even
+  if nothing in it moves. After REDRAW the viewer skips pictures until a key
+  picture comes, and does not ask twice. If that one is of no use either, it asks
+  again, but waits longer each time, up to 8 seconds.
+- A picture has to be of the size in pixels that it says it is.
+
+### Input
+
+Every input message starts with `u32 cursor` and `u8 who`: which qoo cursor it
+is (0 = not known), and 0 not known, 1 a person, 2 an agent. `held` is what is
+held down besides the key or button itself: 1 shift, 2 control, 4 option,
+8 command, and 16 when the light of caps lock is on.
+
+| Kind | id | Rest of the body |
+|---|---|---|
+| `0x130` FOCUS | window | `u8 on` |
+| `0x131` MOTION | window | `f32 x, y`, `u32 geometry`, `u8 held` |
+| `0x132` BUTTON | window | `u32 sequence`, `f32 x, y`, `u32 geometry`, `u8 held`, `u8 button` 0 left, 1 right, 2 middle, `u8 down` |
+| `0x133` SCROLL | window | `u32 sequence`, `f32 x, y`, `u32 geometry`, `u8 held`, `f32 dx, dy` in points, `u8 finger`, `u8 end` |
+| `0x134` KEY | window | `u32 sequence`, `u16 key`, `u32 letter`, `u8 down`, `u8 repeat`, `u8 held`, `str text` |
+| `0x135` LEAVE | window | the pointer is gone from it |
+
+- `geometry` is that of the picture that was on screen. A press or a scroll with
+  an old one is refused; a release always goes through.
+- FOCUS 0 lets go of keys, not of buttons: a drag goes on without the keyboard.
+  LEAVE lets go of buttons. The end of the connection lets go of everything.
+  Only what the host really pressed is let go of, and in the same window.
+- **KEY with text** types exactly that text, once for each `down`, repeats
+  included, whatever `key` and `held` say: an agent's capital Z comes with
+  text "Z" and no shift. The host sends no key of its own besides, and the
+  release types nothing. There is text only if control, option and command are
+  not held.
+- **KEY without text** is a shortcut, a modifier or a key such as Return.
+  `key` is the Mac virtual key on an American keyboard (`0xffff` none).
+  `letter` is the character the key stands for in qoo's layout (0 none): for a
+  shortcut the host looks up which key makes that letter in the Mac's own
+  layout, and uses `key` if none does. Without it, ⌘C on a Mac with a Dvorak
+  layout would be ⌘J. It is what the key says with nothing held, as one
+  Unicode character: a small c, also with shift.
+- The host keeps the key it chose when it went down for its repeats and its
+  release, whatever the layout is by then.
+- Dead keys and compose sequences are put together in qoo; only the finished
+  text comes over.
+- The host counts double clicks, as only it knows the Mac's setting.
+- Every message with a `sequence` gets exactly one RESULT, when it is decided:
+  0 passed on, 1 no turn for it, 2 the picture was old, 3 this app or control
+  cannot do that, 4 dropped while it waited. "Passed on" means given to macOS;
+  what the app made of it nobody can promise.
+
+### Alive
+
+| Kind | Body |
+|---|---|
+| `0x150` PING | `u64` any number, once a second |
+| `0x050` PONG | the same number |
+
+Eight seconds without a PONG, or without a PING, and the other side is gone.
+
+## Not in version 1
+
+- **The clipboard.** `0x030`–`0x032` and `0x140`–`0x142` are kept for it. It will
+  be off until switched on, plain text first, and only for copies that can be
+  put down to one instance and one cursor.
+- **Who is who.** A Wayland seat does not say which qoo cursor is behind it, so
+  for now `cursor` and `who` are 0. qoo will get a small protocol to tell.
+- The Mac's menu bar (its shortcuts work), sound, files and dragging between
+  apps, input methods, 4:4:4 colour. Each has room in the wire.
+
+## Testing
+
+- `tests/wire.txt` has an example of every message in hex, with what it means,
+  and messages that have to be refused. `tests/wire-examples.py` writes it from
+  the text above. Both sides test against the same file.
+- `viewer/wire-test.c` and `viewer/keys-test.c` test those two on their own.
+- `tests/fakemac.py` is a pretend Mac: it draws windows, speaks the wire, writes
+  down what it is told and fails the test if the viewer breaks the agreement.
+- `tests/videotoolbox.txt` has pictures from a real Mac's encoder. The viewer's tests run against it in the usual
+  headless qoo, with no Mac anywhere.
+- Both readers of the wire are fed broken and random messages.
+- The host has windows of its own to be tested on, and is never tested on
+  somebody's open work.
