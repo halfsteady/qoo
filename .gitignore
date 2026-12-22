@@ -3,4 +3,6 @@ build-asan/
 tests/out/
 __pycache__/
 dist/
+dist.new/
+dist.old/
 qoo-demo.png

@@ -5,6 +5,7 @@
  * cursor: that cursor's keys go to it, and nobody else can use it.
  */
 #include <strings.h>
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
@@ -12,6 +13,8 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -43,7 +46,7 @@ static const float faint_color[4] = {0.42f, 0.45f, 0.50f, 1.0f};
 static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 
 enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
-enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL };
+enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT };
 enum page {
 	PAGE_GENERAL, PAGE_LOOK, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
 	PAGE_AGENTS, PAGE_ABOUT, PAGE_COUNT,
@@ -63,7 +66,7 @@ enum action {
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
 	ACT_Q_SCREEN, ACT_Q_OPEN, ACT_Q_ONLY, ACT_Q_KEEP, ACT_Q_END, ACT_Q_ADD,
-	ACT_OPEN_SETTINGS, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER,
+	ACT_OPEN_SETTINGS, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER, ACT_QUIT,
 	ACT_SET_MOD, ACT_SET_LOCK, ACT_SET_FULLSCREEN, ACT_SET_KEY, ACT_SET_FLAG,
 	ACT_SET_TO, ACT_SET_BACKDROP, ACT_SET_PICTURE,
 	ACT_AGENT_SCREEN,
@@ -80,7 +83,7 @@ static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
 struct sheet_row {
 	enum row_kind kind;
 	char id[48];
-	char label[320];
+	char label[640];
 	char value[256];  // the text at the right, or what a field holds
 	char hint[72];    // shown in an empty field
 	char tail[16];    // a small button at the end of the row
@@ -109,6 +112,7 @@ struct qoo_sheet {
 	int cx, cy, cw, ch; // where the rows go, inside the sheet
 	int ax, ay;         // where a menu was asked for
 	bool placed;
+	uint64_t drawn; // stands for what the rows said when last made
 	struct wl_event_source *timer;
 	/* What it is about. */
 	char output[40];
@@ -170,6 +174,36 @@ static bool row_selectable(const struct sheet_row *row) {
 
 static bool is_lent(struct qoo_server *server, struct qoo_cursor *cursor) {
 	return qoo_grant_for_cursor(server, cursor->id) != NULL;
+}
+
+/* What a row of the window menu does, put as a command, is that something a
+ * lent cursor may do? The control socket's own rules decide, so that the
+ * menu is no way round them. (Anyone else may do all of it.) */
+static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
+		int action, uint32_t window, int b, const char *ref) {
+	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
+	if (!grant) {
+		return true;
+	}
+	char line[120];
+	switch (action) {
+	case ACT_WIN_MAX:
+	case ACT_WIN_TILE: snprintf(line, sizeof(line), "tile %u", window); break;
+	case ACT_WIN_FULL: snprintf(line, sizeof(line), "fullscreen %u", window); break;
+	case ACT_WIN_TOP: snprintf(line, sizeof(line), "pin %u top", window); break;
+	case ACT_WIN_STICKY: snprintf(line, sizeof(line), "pin %u desktops", window); break;
+	case ACT_WIN_MIN: snprintf(line, sizeof(line), "minimize %u", window); break;
+	case ACT_WIN_CLOSE: snprintf(line, sizeof(line), "close %u", window); break;
+	case ACT_WIN_SEND_DESK:
+		snprintf(line, sizeof(line), "send %u desktop %d", window, b + 1);
+		break;
+	case ACT_WIN_SEND_SCREEN:
+		snprintf(line, sizeof(line), "send %u screen %s", window, ref);
+		break;
+	default: return false;
+	}
+	const char *code;
+	return qoo_grant_check(server, grant->id, line, &code) == NULL;
 }
 
 /* A cursor nobody is holding, which can go without taking anything along. */
@@ -337,7 +371,8 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 	if (output && !toplevel->sticky && !toplevel->fullscreen) {
 		add_sep(sheet);
 		for (int d = 0; d < output->ndesktops; d++) {
-			if (d == toplevel->desktop || output->desktop_owner[d]) {
+			if (d == toplevel->desktop || output->desktop_owner[d] ||
+					!may_do(server, by, ACT_WIN_SEND_DESK, toplevel->id, d, "")) {
 				continue;
 			}
 			char id[48], label[96], name[40];
@@ -350,7 +385,8 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 		}
 		struct qoo_output *other;
 		wl_list_for_each(other, &server->outputs, link) {
-			if (other == output || by->fence) {
+			if (other == output || !may_do(server, by, ACT_WIN_SEND_SCREEN,
+					toplevel->id, 0, other->wlr_output->name)) {
 				continue;
 			}
 			char id[48], label[96];
@@ -366,7 +402,12 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 	row = add_item(sheet, "close", "Close", ACT_WIN_CLOSE);
 	row->danger = true;
 	for (int i = 0; i < sheet->nrows; i++) {
-		sheet->rows[i].a = toplevel->id;
+		row = &sheet->rows[i];
+		row->a = toplevel->id;
+		if (row->action != ACT_NONE &&
+				!may_do(server, by, row->action, row->a, row->b, row->ref)) {
+			row->disabled = true;
+		}
 	}
 	return true;
 }
@@ -467,14 +508,36 @@ static bool build_panel_menu(struct qoo_sheet *sheet, struct qoo_server *server)
 	return true;
 }
 
+static int open_windows(struct qoo_server *server) {
+	int count = 0;
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		count += toplevel->mapped;
+	}
+	return count;
+}
+
+static bool build_quit_menu(struct qoo_sheet *sheet, struct qoo_server *server) {
+	int windows = open_windows(server);
+	char line[160];
+	snprintf(sheet->title, sizeof(sheet->title), "Quit qoo?");
+	snprintf(line, sizeof(line), windows == 1 ? "One window is open. It closes, "
+		"for everyone here." : "%d windows are open. They close, for everyone here.",
+		windows);
+	add_text(sheet, line);
+	struct sheet_row *row = add_item(sheet, "quit", "Quit", ACT_QUIT);
+	row->danger = true;
+	add_item(sheet, "stay", "Stay", ACT_NONE);
+	return true;
+}
+
 /* ---- the settings page --------------------------------------------------- */
 
+/* (A setting with a variable of its own goes by that: what was in the
+ * environment when qoo started comes before what was chosen here.) */
 static const char *setting_or_env(struct qoo_server *server, const char *key,
 		const char *env) {
-	const char *value = qoo_setting_get(server, key);
-	if (!value && env) {
-		value = getenv(env);
-	}
+	const char *value = env ? getenv(env) : qoo_setting_get(server, key);
 	return value ? value : "";
 }
 
@@ -511,15 +574,29 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 		"when qoo starts wins over both.");
 }
 
-/* The pictures in the usual places, newest name last: up to max of them.
- * (Top level only; a folder of thousands is not read to the end.) */
-#define MAX_PICTURES 12
-static int find_pictures(char found[][256], int max) {
+/* The pictures in the usual places, newest first. (Top level only; a folder
+ * of thousands is not read to the end.) They are looked for when the page
+ * is opened, not every time it is brought up to date. */
+#define MAX_PICTURES 24
+struct picture {
+	char path[256];
+	time_t changed;
+};
+static struct picture pictures[MAX_PICTURES];
+static int npictures = -1;
+
+static int newer_picture(const void *a, const void *b) {
+	const struct picture *x = a, *y = b;
+	return x->changed != y->changed ? (x->changed < y->changed) -
+		(x->changed > y->changed) : strcmp(x->path, y->path);
+}
+
+static void find_pictures(void) {
 	const char *home = getenv("HOME");
 	const char *places[] = {"%s/Pictures/Wallpapers", "%s/Pictures",
 		"%s/.local/share/backgrounds", "/usr/share/backgrounds"};
-	int n = 0;
-	for (size_t p = 0; p < sizeof(places) / sizeof(places[0]) && n < max; p++) {
+	npictures = 0;
+	for (size_t p = 0; p < sizeof(places) / sizeof(places[0]); p++) {
 		char dir[200];
 		if (strchr(places[p], '%')) {
 			if (!home) {
@@ -529,23 +606,34 @@ static int find_pictures(char found[][256], int max) {
 		} else {
 			snprintf(dir, sizeof(dir), "%s", places[p]);
 		}
-		struct dirent **names = NULL;
-		int count = scandir(dir, &names, NULL, alphasort);
-		for (int i = 0; i < count; i++) {
-			const char *name = names[i]->d_name, *dot = strrchr(name, '.');
-			bool picture = dot && (!strcasecmp(dot, ".png") ||
-				!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg"));
-			char path[256];
-			if (picture && n < max && i < 400 && name[0] != '.' &&
-					snprintf(path, sizeof(path), "%s/%s", dir, name) < (int)sizeof(path) &&
-					qoo_wallpaper_can_read(path)) {
-				snprintf(found[n++], 256, "%s", path);
+		DIR *d = opendir(dir);
+		struct dirent *entry;
+		int room = MAX_PICTURES - npictures, n = 0;
+		struct picture found[400];
+		for (int seen = 0; d && seen < 5000 && n < 400 && (entry = readdir(d)); seen++) {
+			const char *name = entry->d_name, *dot = strrchr(name, '.');
+			struct stat about;
+			if (name[0] == '.' || !dot || (strcasecmp(dot, ".png") &&
+					strcasecmp(dot, ".jpg") && strcasecmp(dot, ".jpeg"))) {
+				continue;
 			}
-			free(names[i]);
+			if (snprintf(found[n].path, sizeof(found[n].path), "%s/%s", dir, name) <
+					(int)sizeof(found[n].path) && stat(found[n].path, &about) == 0 &&
+					S_ISREG(about.st_mode)) {
+				found[n++].changed = about.st_mtime;
+			}
 		}
-		free(names);
+		if (d) {
+			closedir(d);
+		}
+		qsort(found, (size_t)n, sizeof(found[0]), newer_picture);
+		for (int i = 0; i < n && room > 0; i++) {
+			if (qoo_wallpaper_can_read(found[i].path)) {
+				pictures[npictures++] = found[i];
+				room--;
+			}
+		}
 	}
-	return n;
 }
 
 static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
@@ -572,14 +660,16 @@ static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
 		add_text(sheet, "qoo could not read that file as a PNG or JPEG picture, "
 			"so the style above is showing.");
 	}
-	char found[MAX_PICTURES][256];
-	int n = find_pictures(found, MAX_PICTURES);
+	if (npictures < 0) {
+		find_pictures();
+	}
+	int n = npictures;
 	for (int i = 0; i < n; i++) {
-		const char *name = strrchr(found[i], '/');
+		const char *path = pictures[i].path, *name = strrchr(path, '/');
 		snprintf(id, sizeof(id), "picture-%d", i + 1);
-		row = add_item(sheet, id, name ? name + 1 : found[i], ACT_SET_PICTURE);
+		row = add_item(sheet, id, name ? name + 1 : path, ACT_SET_PICTURE);
 		row->b = i;
-		row->check = pictured && !strcmp(picture, found[i]);
+		row->check = pictured && !strcmp(picture, path);
 	}
 	add_text(sheet, n ? "Pictures in ~/Pictures, ~/Pictures/Wallpapers and "
 		"/usr/share/backgrounds are listed here. A picture is scaled to cover "
@@ -593,13 +683,21 @@ static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
 	bool twelve = !strcmp(hours, "12");
 	row = add_item(sheet, "clock", "Hours", ACT_SET_TO);
 	snprintf(row->ref, sizeof(row->ref), "clock");
-	snprintf(row->hint, sizeof(row->hint), "%s", twelve ? "" : "12");
+	snprintf(row->hint, sizeof(row->hint), "%s", twelve ? "24" : "12");
 	snprintf(row->value, sizeof(row->value), "%s", twelve ? "1 to 12, am and pm" :
 		"0 to 23");
 	row = add_item(sheet, "clock_date", "Show the date", ACT_SET_TO);
 	snprintf(row->ref, sizeof(row->ref), "clock_date");
 	row->check = strcmp(setting_or_env(server, "clock_date", "QOO_CLOCK_DATE"), "off") != 0;
-	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "");
+	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
+
+	add_header(sheet, "Movement");
+	row = add_item(sheet, "animations", "Animations", ACT_SET_TO);
+	snprintf(row->ref, sizeof(row->ref), "animations");
+	row->check = strcmp(setting_or_env(server, "animations", "QOO_ANIMATIONS"), "off") != 0;
+	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
+	add_text(sheet, "Desktops slide past, and windows grow, shrink and fade as "
+		"they open and close. Off, everything is simply where it goes.");
 
 	add_header(sheet, "Pointers");
 	static const int sizes[] = {24, 32, 48, 64};
@@ -662,11 +760,13 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 		row->b = output->ndesktops - 1;
 		row->disabled = output->ndesktops >= QOO_MAX_DESKTOPS;
 	}
-	char keys[320];
+	char keys[480];
 	snprintf(keys, sizeof(keys), "Every screen has its own row of desktops. "
 		"Right-click one in the bar for the same things. %s+Ctrl+Left and Right "
 		"switch, %s+Ctrl+1…9 go straight to one, and a window you are dragging "
-		"comes along.", mod_name(server), mod_name(server));
+		"comes along. %s+Ctrl+Up shows them all at once. On a touchpad, swipe "
+		"with three fingers: sideways to switch, up to see them all.",
+		mod_name(server), mod_name(server), mod_name(server));
 	add_text(sheet, keys);
 }
 
@@ -906,8 +1006,12 @@ static bool clean_url(char *to, size_t size, const char *from) {
 	if (host[0] == '[') {
 		len = strcspn(host, "]") + 1;
 	}
-	return !plain || (len == 9 && !strncmp(host, "localhost", 9)) ||
-		(len == 5 && !strncmp(host, "[::1]", 5)) || !strncmp(host, "127.", 4);
+	char name[64];
+	struct in_addr v4;
+	snprintf(name, sizeof(name), "%.*s", (int)len, host);
+	return !plain || !strcmp(name, "localhost") || !strcmp(name, "[::1]") ||
+		(len < sizeof(name) && inet_pton(AF_INET, name, &v4) == 1 &&
+			ntohl(v4.s_addr) >> 24 == 127); // (an address, not "127.example.com")
 }
 
 /* ---- asking a Controlplaine about itself --------------------------------- */
@@ -920,24 +1024,28 @@ static bool clean_url(char *to, size_t size, const char *from) {
  * answer in a file; nothing is sent but the request, and redirects are
  * not followed.
  */
+#define FETCH_MOST (1024 * 1024)
+
 static pid_t fetch_start(const char *url, const char *file) {
 	unlink(file);
 	pid_t pid = fork();
 	if (pid == 0) {
 		setsid();
-		sigset_t set;
-		sigemptyset(&set);
-		sigprocmask(SIG_SETMASK, &set, NULL);
-		signal(SIGCHLD, SIG_DFL);
-		signal(SIGPIPE, SIG_DFL);
+		qoo_child_signals();
 		int null = open("/dev/null", O_RDWR);
 		if (null >= 0) {
 			dup2(null, STDIN_FILENO);
 			dup2(null, STDOUT_FILENO);
 			dup2(null, STDERR_FILENO);
 		}
-		execlp("curl", "curl", "-fsS", "--max-time", "6", "--max-redirs", "0",
-			"--proto", "=http,https", "-o", file, url, (char *)NULL);
+		/* However much it is sent, it keeps no more than this: the file is in
+		 * memory. (-q: whatever is in the person's .curlrc is not for this;
+		 * -g: the address is one address, not a pattern.) */
+		struct rlimit most = {FETCH_MOST, FETCH_MOST};
+		setrlimit(RLIMIT_FSIZE, &most);
+		execlp("curl", "curl", "-q", "-g", "-fsS", "--max-time", "6",
+			"--max-filesize", "1048576", "--max-redirs", "0",
+			"--proto", "=http,https", "-o", file, "--", url, (char *)NULL);
 		_exit(127);
 	}
 	return pid;
@@ -1017,13 +1125,33 @@ static bool json_string(const char *from, const char *end, const char *key,
 	for (p++; p < end && *p != '"' && n + 1 < size; p++) {
 		if (*p == '\\' && p + 1 < end) {
 			p++; // (the character after a backslash, as it is)
+			unsigned code;
+			char hex[5] = {0};
+			if (*p == 'u' && end - p > 4) {
+				memcpy(hex, p + 1, 4);
+			}
+			if (hex[0] && strspn(hex, "0123456789abcdefABCDEF") == 4 &&
+					sscanf(hex, "%x", &code) == 1) {
+				p += 4;
+				char utf8[8];
+				int len = code >= 0x20 && code != '|' && (code & 0xf800) != 0xd800 ?
+					xkb_keysym_to_utf8(xkb_utf32_to_keysym(code), utf8, sizeof(utf8)) : 0;
+				if (len > 1 && n + (size_t)len <= size) {
+					memcpy(out + n, utf8, (size_t)len - 1);
+					n += (size_t)len - 1;
+				}
+				continue;
+			}
 		}
 		if ((unsigned char)*p >= 0x20 && *p != '|') {
 			out[n++] = *p;
 		}
 	}
 	out[n] = '\0';
-	return n > 0;
+	char whole[256];
+	qoo_text_copy(whole, sizeof(whole), out);
+	snprintf(out, size, "%s", whole);
+	return out[0] != '\0';
 }
 
 static void install_file(struct qoo_server *server, const char *what, char *path,
@@ -1071,7 +1199,8 @@ static void install_add_begin(struct qoo_server *server, const char *name,
 
 /* See whether the answers asked for have come, and act on them. */
 static void installs_poll(struct qoo_server *server) {
-	char file[512], buffer[16384];
+	char file[512];
+	static char buffer[FETCH_MOST + 1];
 	if (server->install_pending.active && (server->install_pending.pid <= 0 ||
 			kill(server->install_pending.pid, 0) != 0)) {
 		char cpi[72], name[48];
@@ -1230,6 +1359,9 @@ static void install_stop(struct qoo_server *server, struct qoo_install *install,
 void qoo_agent_stop(struct qoo_server *server) {
 	for (int i = 0; i < server->ninstalls; i++) {
 		install_stop(server, &server->installs[i], true);
+		char log[512]; // (numbered from 1 each time: not for the next to find)
+		install_log_path(server, &server->installs[i], log, sizeof(log));
+		unlink(log);
 	}
 	agent_handle_reap(server);
 }
@@ -1288,11 +1420,7 @@ static void install_start(struct qoo_server *server, struct qoo_install *install
 	}
 	if (pid == 0) {
 		setsid();
-		sigset_t set;
-		sigemptyset(&set);
-		sigprocmask(SIG_SETMASK, &set, NULL);
-		signal(SIGCHLD, SIG_DFL);
-		signal(SIGPIPE, SIG_DFL);
+		qoo_child_signals();
 		int out = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 		if (out < 0 || dup2(input[0], STDIN_FILENO) < 0 ||
 				dup2(out, STDOUT_FILENO) < 0 || dup2(out, STDERR_FILENO) < 0) {
@@ -1392,7 +1520,7 @@ static void build_agents(struct qoo_sheet *sheet, struct qoo_server *server) {
 	installs_poll(server);
 	add_text(sheet, "An agent is a program you lend a qooer to. It gets a "
 		"pointer of its own, so it works beside you and never takes yours, "
-		"and qoo asks you first with a notification: click it to allow. A "
+		"and qoo asks you first, with a question to press Allow on. A "
 		"loan to a Controlplaine task is to every terminal in that task.");
 	char program[600], line[320], id[48];
 	bool found = agent_program(server, program, sizeof(program));
@@ -1500,6 +1628,8 @@ static void build_agents(struct qoo_sheet *sheet, struct qoo_server *server) {
 				ACT_NONE);
 			row->disabled = true;
 		} else {
+			row = add_item(sheet, "find", "Look again", ACT_INSTALL_FIND);
+			snprintf(row->value, sizeof(row->value), "asks this machine's Controlplaine");
 			int offered = 0;
 			for (int f = 0; f < server->ninstall_found; f++) {
 				bool have = false;
@@ -1555,7 +1685,7 @@ static void build_agents(struct qoo_sheet *sheet, struct qoo_server *server) {
 static void build_about(struct qoo_sheet *sheet) {
 	add_header(sheet, "qoo " QOO_VERSION);
 	add_text(sheet, "A Wayland compositor where every cursor has its own focus.");
-	char line[320];
+	char line[600];
 	const char *p = qoo_changelog;
 	while (*p) {
 		const char *end = strchr(p, '\n');
@@ -1569,8 +1699,8 @@ static void build_about(struct qoo_sheet *sheet) {
 		if (!strncmp(line, "## ", 3)) {
 			add_header(sheet, line + 3);
 		} else if (!strncmp(line, "- ", 2)) {
-			char bullet[320];
-			snprintf(bullet, sizeof(bullet), "•  %.300s", line + 2);
+			char bullet[620];
+			snprintf(bullet, sizeof(bullet), "•  %s", line + 2);
 			add_text(sheet, bullet);
 		} else if (line[0] && line[0] != '#') {
 			add_text(sheet, line);
@@ -1610,8 +1740,15 @@ static bool sheet_rebuild(struct qoo_launcher *launcher) {
 		ok = build_window_menu(sheet, server, cursor);
 	} else if (sheet->menu == MENU_QOOER) {
 		ok = build_qooer_menu(sheet, server, cursor);
+	} else if (sheet->menu == MENU_QUIT) {
+		ok = build_quit_menu(sheet, server);
 	} else {
 		ok = build_panel_menu(sheet, server);
+	}
+	sheet->drawn = 0xcbf29ce484222325u;
+	const unsigned char *bytes = (const unsigned char *)sheet->rows;
+	for (size_t i = 0; i < (size_t)sheet->nrows * sizeof(sheet->rows[0]); i++) {
+		sheet->drawn = (sheet->drawn ^ bytes[i]) * 0x100000001b3u;
 	}
 	sheet->selected = -1;
 	sheet->hover = -1;
@@ -1629,8 +1766,7 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct wlr_box area;
-	qoo_output_usable_box(cursor->server, cursor->wlr_cursor->x,
-		cursor->wlr_cursor->y, &area);
+	qoo_output_usable_box(cursor->server, sheet->ax, sheet->ay, &area);
 	if (area.width <= 0) {
 		area.width = 1280;
 		area.height = 720;
@@ -1841,7 +1977,8 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		cairo_set_source_rgba(cr, 1, 1, 1, row->disabled ? 0.5 : 0.95);
 		cairo_fill(cr);
 		right = sx - 10;
-	} else if (row->value[0]) {
+	}
+	if (row->value[0]) {
 		int room = (int)(right - lx) / 2 + 40;
 		qoo_text_size(FONT_SMALL, row->value, room, &tw, NULL);
 		qoo_text_draw(cr, FONT_SMALL, row->value, right - tw, ty + 1, room,
@@ -1967,7 +2104,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	struct qoo_cursor *about = NULL;
 	if (action >= ACT_WIN_MAX && action <= ACT_WIN_SEND_SCREEN) {
 		window = qoo_toplevel_by_id(server, row.a);
-		if (!window || !window->mapped) {
+		/* (Asked again: things may have moved since the menu was made.) */
+		if (!window || !window->mapped ||
+				!may_do(server, cursor, action, row.a, row.b, row.ref)) {
 			action = ACT_NONE;
 		}
 	} else if (action >= ACT_Q_RENAME && action <= ACT_Q_END) {
@@ -2014,6 +2153,11 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_LOCK:
 		qoo_launcher_close(cursor);
 		qoo_lock(server);
+		return false;
+
+	case ACT_QUIT:
+		qoo_launcher_close(cursor);
+		wl_display_terminate(server->display);
 		return false;
 
 	case ACT_DESK_GO:
@@ -2118,14 +2262,14 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 		break;
 	case ACT_Q_ONLY:
-		if (output) {
-			qoo_desktop_keep_to(about, output, row.b);
-		}
-		break;
 	case ACT_Q_KEEP:
 		if (output) {
-			qoo_desktop_keep_to(about, output,
-				qoo_cursor_kept(about, output) ? -1 : row.b);
+			int to = action == ACT_Q_KEEP && qoo_cursor_kept(about, output) ? -1 : row.b;
+			/* "Only that desktop" means no other screen's either. */
+			if (qoo_desktop_keep_to(about, output, to) && to >= 0 && grant &&
+					grant->own_cursor) {
+				qoo_grant_set_fence(server, grant, output);
+			}
 		}
 		break;
 	case ACT_Q_END:
@@ -2143,9 +2287,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	case ACT_SET_LOCK: {
 		static const int steps[] = {0, 1, 5, 10, 30, 60};
-		const char *now = qoo_setting_get(server, "lock_after");
-		double minutes = atof(now ? now : getenv("QOO_LOCK_AFTER") ?
-			getenv("QOO_LOCK_AFTER") : "0");
+		double minutes = atof(setting_or_env(server, "lock_after", "QOO_LOCK_AFTER"));
 		int next = steps[0];
 		for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
 			if (steps[i] > minutes) {
@@ -2162,22 +2304,24 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			server->fullscreen_desktop ? "window" : "desktop");
 		break;
 	case ACT_SET_KEY:
-		qoo_setting_set(server, row.ref, row.value[0] ? row.value : NULL);
+		/* (An emptied box is a choice too, for "none" or "the usual one": it
+		 * is kept, or the config file's would be back next time.) */
+		qoo_setting_set(server, row.ref, row.value);
 		break;
 	case ACT_SET_TO:
 		/* (The row carries what a click turns the setting to.) */
-		qoo_setting_set(server, row.ref, row.hint[0] ? row.hint : NULL);
+		qoo_setting_set(server, row.ref, row.hint);
 		break;
 	case ACT_SET_BACKDROP:
 		qoo_setting_set(server, "backdrop", row.ref);
-		qoo_setting_set(server, "wallpaper", NULL);
+		qoo_setting_set(server, "wallpaper", "");
 		break;
 	case ACT_SET_PICTURE: {
-		char found[MAX_PICTURES][256];
-		int n = find_pictures(found, MAX_PICTURES);
-		const char *name = row.b >= 0 && row.b < n ? strrchr(found[row.b], '/') : NULL;
+		const char *path = row.b >= 0 && row.b < npictures ?
+			pictures[row.b].path : "";
+		const char *name = strrchr(path, '/');
 		if (name && !strcmp(name + 1, row.label)) { // (still the one the row named)
-			qoo_setting_set(server, "wallpaper", found[row.b]);
+			qoo_setting_set(server, "wallpaper", path);
 		}
 		break;
 	}
@@ -2202,8 +2346,12 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	}
 	case ACT_INSTALL_URL:
-		if (install && !install_running(server, install) &&
-				clean_url(text, sizeof(text), row.value)) {
+		if (install && !clean_url(text, sizeof(text), row.value)) {
+			snprintf(server->install_note, sizeof(server->install_note),
+				"Not changed: an address is https:// and a name, with nothing after "
+				"it (http:// only for this machine).");
+		} else if (install && !install_running(server, install) &&
+				strcmp(text, install->url)) {
 			snprintf(install->url, sizeof(install->url), "%.255s", text);
 			install->task[0] = '\0'; // (another server: another set of tasks,
 			install->cpi[0] = '\0';  //  and not asked who it is)
@@ -2281,6 +2429,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	}
 
+	if (cursor->launcher != launcher) {
+		return false; // (doing it put this away: its desktop went, say)
+	}
 	if (!keep) {
 		qoo_launcher_close(cursor);
 		return false;
@@ -2341,6 +2492,7 @@ static void sheet_step(struct qoo_launcher *launcher, int by) {
 static void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	sheet->page = (page % PAGE_COUNT + PAGE_COUNT) % PAGE_COUNT;
+	npictures = -1;
 	sheet->scroll = 0;
 	sheet->selected = -1;
 	sheet_rebuild(launcher);
@@ -2390,7 +2542,9 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		qoo_sheet_scroll(launcher, sym == XKB_KEY_Page_Down ? 6 : -6);
 		return true;
 	case XKB_KEY_Delete:
-		if (row && row->tail_action) {
+		/* (Not from a box being typed in, where it would be meant for the
+		 * text: "Remove" is a click there.) */
+		if (row && row->tail_action && !field) {
 			return sheet_run(launcher, row->tail_action, row);
 		}
 		return true;
@@ -2569,6 +2723,20 @@ void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
 	}
 }
 
+/* Where its cursor was when it was opened. */
+void qoo_sheet_opened_at(struct qoo_sheet *sheet, double *x, double *y) {
+	*x = sheet->ax;
+	*y = sheet->ay;
+}
+
+/* Clicked away from: what was being typed on the settings page is kept, as
+ * it is on going to another row. (Escape leaves it as it was.) */
+void qoo_sheet_leave(struct qoo_cursor *cursor) {
+	if (cursor->launcher && cursor->launcher->sheet) {
+		sheet_commit(cursor->launcher);
+	}
+}
+
 void qoo_sheet_free(struct qoo_sheet *sheet) {
 	if (sheet->timer) {
 		wl_event_source_remove(sheet->timer);
@@ -2584,10 +2752,17 @@ static int sheet_handle_timer(void *data) {
 	bool typing = sheet->selected >= 0 && sheet->selected < sheet->nrows &&
 		sheet->rows[sheet->selected].dirty;
 	if (!typing) {
-		int hover = sheet->hover;
+		int hover = sheet->hover, selected = sheet->selected, page_h = sheet->content_h;
+		uint64_t drawn = sheet->drawn;
 		sheet_rebuild(launcher);
 		sheet->hover = hover < sheet->nrows ? hover : -1;
-		qoo_sheet_render(launcher);
+		int width, height;
+		sheet_layout(launcher, &width, &height);
+		if (sheet->drawn != drawn || sheet->selected != selected ||
+				sheet->content_h != page_h || width != launcher->width ||
+				height != launcher->height) {
+			qoo_sheet_render(launcher);
+		}
 	}
 	return 0;
 }
@@ -2672,6 +2847,28 @@ void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_cursor *about) {
 	}
 }
 
+/* End the session: at once if nothing is open, else after asking. (Enter
+ * says yes: it is a second press, and a chosen one.) */
+void qoo_menu_quit(struct qoo_cursor *cursor) {
+	struct qoo_server *server = cursor->server;
+	if (is_lent(server, cursor)) {
+		return;
+	}
+	if (open_windows(server) == 0) {
+		wl_display_terminate(server->display);
+		return;
+	}
+	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
+	if (sheet) {
+		sheet->menu = MENU_QUIT;
+		if (!sheet_rebuild(sheet->launcher)) {
+			return;
+		}
+		sheet->selected = 1;
+		qoo_sheet_render(sheet->launcher);
+	}
+}
+
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output) {
 	if (is_lent(cursor->server, cursor)) {
 		return;
@@ -2705,17 +2902,6 @@ void qoo_settings_open(struct qoo_cursor *cursor, const char *page) {
 
 /* ---- for the control socket ---------------------------------------------- */
 
-static void write_string(FILE *out, const char *text) {
-	fputc('"', out);
-	for (const char *p = text; *p; p++) {
-		if (*p == '"' || *p == '\\') {
-			fputc('\\', out);
-		}
-		fputc((unsigned char)*p < 0x20 ? ' ' : *p, out);
-	}
-	fputc('"', out);
-}
-
 void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	static const char *const kinds[] = {"menu", "prompt", "settings"};
@@ -2725,7 +2911,7 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		"\"height\":%d,\"selected\":%d,\"title\":", launcher->cursor->id,
 		kinds[sheet->kind], launcher->x, launcher->y, launcher->width,
 		launcher->height, sheet->selected);
-	write_string(out, sheet->title);
+	qoo_json_string(out, sheet->title);
 	if (sheet->kind == SHEET_SETTINGS) {
 		fprintf(out, ",\"page\":\"%s\",\"pages\":[", page_ids[sheet->page]);
 		for (int p = 0; p < PAGE_COUNT; p++) {
@@ -2741,11 +2927,11 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		int y = sheet->cy + row->y - sheet->scroll;
 		bool visible = y >= sheet->cy && y + row->h <= sheet->cy + sheet->ch;
 		fprintf(out, "%s{\"kind\":\"%s\",\"id\":", i ? "," : "", rows[row->kind]);
-		write_string(out, row->id);
+		qoo_json_string(out, row->id);
 		fputs(",\"label\":", out);
-		write_string(out, row->label);
+		qoo_json_string(out, row->label);
 		fputs(",\"value\":", out);
-		write_string(out, row->value);
+		qoo_json_string(out, row->value);
 		fprintf(out, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"visible\":%s,"
 			"\"enabled\":%s", launcher->x + sheet->cx, launcher->y + y, sheet->cw,
 			row->h, visible ? "true" : "false", row->disabled ? "false" : "true");

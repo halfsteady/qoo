@@ -7,6 +7,7 @@
  * QOO_LOCK_PASSWORD replaces PAM, for demos and tests.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -25,12 +26,19 @@
 struct lock_view {
 	struct wl_list link;
 	struct qoo_output *output;
-	struct wlr_scene_buffer *node;
+	struct wlr_scene_buffer *cover; // the whole screen: drawn once
+	struct wlr_scene_buffer *node;  // what is on it: drawn for every key
+	int width, height;
+	double scale;
 };
+
+#define PANEL_W 640
+#define PANEL_H 380
+#define CHECK_LIMIT_MS 60000 // for a password check that never comes back
 
 struct qoo_lock {
 	struct qoo_server *server;
-	const char *fixed_password; // QOO_LOCK_PASSWORD, or NULL to use PAM
+	char *fixed_password; // QOO_LOCK_PASSWORD, or NULL to use PAM
 	char user[64];
 	bool have_user;
 
@@ -41,6 +49,10 @@ struct qoo_lock {
 	bool failed;
 	bool checking;
 	int check_fd;
+	pid_t check_pid;
+	uint32_t check_since;
+	bool caps;           // Caps Lock, on the keyboard last typed on
+	char drawn_clock[16]; // the time on the screen now
 	struct wl_event_source *check_source;
 
 	struct wl_event_source *tick;
@@ -48,6 +60,39 @@ struct qoo_lock {
 	uint64_t seen_seq;
 	uint32_t active_at;
 };
+
+/* What covers a screen. If there is no picture to be had, plain colour does:
+ * whatever happens, nothing behind it shows. */
+static void lock_draw_cover(struct lock_view *view, int w, int h) {
+	struct wlr_buffer *buffer;
+	cairo_t *cr = qoo_canvas_begin(w, h, &buffer);
+	if (!cr) {
+		return;
+	}
+	cairo_pattern_t *bg = cairo_pattern_create_linear(0, 0, 0, h);
+	cairo_pattern_add_color_stop_rgb(bg, 0, 0.055, 0.065, 0.095);
+	cairo_pattern_add_color_stop_rgb(bg, 1, 0.030, 0.035, 0.050);
+	cairo_set_source(cr, bg);
+	cairo_paint(cr);
+	cairo_pattern_destroy(bg);
+	cairo_pattern_t *glow = cairo_pattern_create_radial(w / 2.0, h * 0.42, 0,
+		w / 2.0, h * 0.42, h * 0.7);
+	cairo_pattern_add_color_stop_rgba(glow, 0, 0.22, 0.30, 0.55, 0.30);
+	cairo_pattern_add_color_stop_rgba(glow, 1, 0.22, 0.30, 0.55, 0);
+	cairo_set_source(cr, glow);
+	cairo_paint(cr);
+	cairo_pattern_destroy(glow);
+	qoo_canvas_end(cr);
+	qoo_scene_set_buffer(view->cover, buffer);
+	pixman_region32_t opaque;
+	pixman_region32_init_rect(&opaque, 0, 0, w, h);
+	wlr_scene_buffer_set_opaque_region(view->cover, &opaque);
+	pixman_region32_fini(&opaque);
+	wlr_buffer_drop(buffer);
+	view->width = w;
+	view->height = h;
+	view->scale = qoo_draw_scale();
+}
 
 static void lock_render(struct qoo_lock *lock) {
 	struct qoo_server *server = lock->server;
@@ -58,6 +103,8 @@ static void lock_render(struct qoo_lock *lock) {
 	strftime(clock, sizeof(clock), "%H:%M", &tm);
 	strftime(date, sizeof(date), "%A %-d %B", &tm);
 
+	snprintf(lock->drawn_clock, sizeof(lock->drawn_clock), "%s", clock);
+
 	struct lock_view *view;
 	wl_list_for_each(view, &lock->views, link) {
 		struct wlr_box box;
@@ -66,31 +113,23 @@ static void lock_render(struct qoo_lock *lock) {
 		if (box.width <= 0 || box.height <= 0) {
 			continue;
 		}
+		if (box.width != view->width || box.height != view->height ||
+				view->scale != qoo_draw_scale()) {
+			lock_draw_cover(view, box.width, box.height);
+		}
+		wlr_scene_node_set_position(&view->cover->node, box.x, box.y);
+		int w = PANEL_W, top = (box.height - PANEL_H) / 2;
 		struct wlr_buffer *buffer;
-		cairo_t *cr = qoo_canvas_begin(box.width, box.height, &buffer);
+		cairo_t *cr = qoo_canvas_begin(PANEL_W, PANEL_H, &buffer);
 		if (!cr) {
 			continue;
 		}
-		int w = box.width, h = box.height;
-		cairo_pattern_t *bg = cairo_pattern_create_linear(0, 0, 0, h);
-		cairo_pattern_add_color_stop_rgb(bg, 0, 0.055, 0.065, 0.095);
-		cairo_pattern_add_color_stop_rgb(bg, 1, 0.030, 0.035, 0.050);
-		cairo_set_source(cr, bg);
-		cairo_paint(cr);
-		cairo_pattern_destroy(bg);
-		cairo_pattern_t *glow = cairo_pattern_create_radial(w / 2.0, h * 0.42, 0,
-			w / 2.0, h * 0.42, h * 0.7);
-		cairo_pattern_add_color_stop_rgba(glow, 0, 0.22, 0.30, 0.55, 0.30);
-		cairo_pattern_add_color_stop_rgba(glow, 1, 0.22, 0.30, 0.55, 0);
-		cairo_set_source(cr, glow);
-		cairo_paint(cr);
-		cairo_pattern_destroy(glow);
 
 		const float white[4] = {0.96f, 0.97f, 0.99f, 1.0f};
 		const float dim[4] = {0.66f, 0.69f, 0.76f, 1.0f};
 		const float warn[4] = {0.98f, 0.62f, 0.52f, 1.0f};
 		int tw, th;
-		int y = h / 2 - 150;
+		int y = PANEL_H / 2 - 150;
 		qoo_text_size("Sans Bold 68", clock, 0, &tw, &th);
 		qoo_text_draw(cr, "Sans Bold 68", clock, (w - tw) / 2.0, y, 0, white);
 		y += th + 2;
@@ -130,19 +169,16 @@ static void lock_render(struct qoo_lock *lock) {
 		}
 		y += fh + 14;
 
-		const char *message = lock->message ? lock->message :
-			"Type your password, then press Enter";
+		const char *message = lock->message ? lock->message : lock->caps ?
+			"Caps Lock is on" : "Type your password, then press Enter";
 		qoo_text_size("Sans 10", message, 0, &tw, &th);
 		qoo_text_draw(cr, "Sans 10", message, (w - tw) / 2.0, y, 0,
-			lock->failed ? warn : dim);
+			lock->failed || (!lock->message && lock->caps) ? warn : dim);
 		qoo_canvas_end(cr);
 
-		wlr_scene_node_set_position(&view->node->node, box.x, box.y);
+		wlr_scene_node_set_position(&view->node->node,
+			box.x + (box.width - PANEL_W) / 2, box.y + top);
 		qoo_scene_set_buffer(view->node, buffer);
-		pixman_region32_t opaque;
-		pixman_region32_init_rect(&opaque, 0, 0, box.width, box.height);
-		wlr_scene_buffer_set_opaque_region(view->node, &opaque);
-		pixman_region32_fini(&opaque);
 		wlr_buffer_drop(buffer);
 	}
 }
@@ -163,6 +199,7 @@ void qoo_lock_layout(struct qoo_server *server) {
 		}
 		if (!found) {
 			wlr_scene_node_destroy(&view->node->node);
+			wlr_scene_node_destroy(&view->cover->node);
 			wl_list_remove(&view->link);
 			free(view);
 		}
@@ -176,6 +213,7 @@ void qoo_lock_layout(struct qoo_server *server) {
 		if (!found) {
 			view = calloc(1, sizeof(*view));
 			view->output = output;
+			view->cover = wlr_scene_buffer_create(server->layer_lock, NULL);
 			view->node = wlr_scene_buffer_create(server->layer_lock, NULL);
 			wl_list_insert(&lock->views, &view->link);
 		}
@@ -208,6 +246,13 @@ bool qoo_lock_available(struct qoo_server *server) {
 #endif
 }
 
+/* Is Caps Lock on, on the keyboard somebody was last typing on? */
+static bool cursor_caps(struct qoo_server *server) {
+	struct qoo_cursor *cursor = qoo_cursor_most_recent(server);
+	return cursor && (wlr_keyboard_get_modifiers(qoo_cursor_keyboard(cursor)) &
+		WLR_MODIFIER_CAPS);
+}
+
 bool qoo_lock(struct qoo_server *server) {
 	struct qoo_lock *lock = server->lock;
 	if (server->locked) {
@@ -228,10 +273,15 @@ bool qoo_lock(struct qoo_server *server) {
 		qoo_cursor_leave_cseat(cursor);
 	}
 	server->locked = true;
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		qoo_anim_output_gone(output); // (nothing goes on behind it)
+	}
 	qoo_arrange_changed(server, NULL);
 	lock->len = 0;
 	lock->message = NULL;
 	lock->failed = false;
+	lock->caps = cursor_caps(server);
 	qoo_lock_layout(server);
 	lock_resync(server);
 	wlr_log(WLR_INFO, "screen locked");
@@ -245,6 +295,7 @@ static void lock_unlock(struct qoo_lock *lock) {
 	struct lock_view *view, *tmp;
 	wl_list_for_each_safe(view, tmp, &lock->views, link) {
 		wlr_scene_node_destroy(&view->node->node);
+		wlr_scene_node_destroy(&view->cover->node);
 		wl_list_remove(&view->link);
 		free(view);
 	}
@@ -309,9 +360,21 @@ static int lock_check_done(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
+/* Stop waiting for a check: Escape was pressed, or it has taken too long. */
+static void lock_check_stop(struct qoo_lock *lock, const char *why) {
+	wl_event_source_remove(lock->check_source);
+	lock->check_source = NULL;
+	kill(lock->check_pid, SIGKILL); // (its end of the pipe is open: it lives)
+	close(lock->check_fd);
+	lock->check_fd = -1;
+	lock_result(lock, false);
+	lock->message = why;
+	lock_render(lock);
+}
+
 static bool lock_check_pam(struct qoo_lock *lock) {
 	int fds[2];
-	if (pipe(fds) < 0) {
+	if (pipe2(fds, O_CLOEXEC) < 0) {
 		return false;
 	}
 	pid_t pid = fork();
@@ -338,6 +401,8 @@ static bool lock_check_pam(struct qoo_lock *lock) {
 	}
 	close(fds[1]);
 	lock->check_fd = fds[0];
+	lock->check_pid = pid;
+	lock->check_since = qoo_now_msec();
 	lock->check_source = wl_event_loop_add_fd(lock->server->loop, fds[0],
 		WL_EVENT_READABLE, lock_check_done, lock);
 	return true;
@@ -374,11 +439,25 @@ static void lock_submit(struct qoo_lock *lock) {
 void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 		struct wlr_keyboard_key_event *event) {
 	struct qoo_lock *lock = cursor->server->lock;
-	if (!lock || lock->checking) {
+	if (!lock) {
 		return;
 	}
 	uint32_t code = event->keycode + 8;
 	xkb_keysym_t sym = xkb_state_key_get_one_sym(kb->xkb_state, code);
+	bool caps = wlr_keyboard_get_modifiers(kb) & WLR_MODIFIER_CAPS;
+	if (sym == XKB_KEY_Caps_Lock) {
+		caps = !caps; // (what it will be once this key has done its work)
+	}
+	bool caps_changed = caps != lock->caps;
+	lock->caps = caps;
+	if (lock->checking) {
+#ifdef HAVE_PAM
+		if (sym == XKB_KEY_Escape && lock->check_source) {
+			lock_check_stop(lock, NULL);
+		}
+#endif
+		return;
+	}
 	bool ctrl = wlr_keyboard_get_modifiers(kb) & WLR_MODIFIER_CTRL;
 	if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 		lock_submit(lock);
@@ -400,6 +479,9 @@ void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 		int n = xkb_state_key_get_utf8(kb->xkb_state, code, text, sizeof(text));
 		if (n <= 0 || n >= (int)sizeof(text) || (unsigned char)text[0] < 0x20 ||
 				text[0] == 0x7f || lock->len + n > LOCK_MAX_PASSWORD) {
+			if (caps_changed) {
+				lock_render(lock);
+			}
 			return;
 		}
 		memcpy(lock->password + lock->len, text, n);
@@ -423,7 +505,17 @@ static int lock_tick(void *data) {
 		lock->active_at = now;
 	}
 	if (server->locked) {
-		if (!lock->checking) {
+#ifdef HAVE_PAM
+		if (lock->check_source && now - lock->check_since > CHECK_LIMIT_MS) {
+			lock_check_stop(lock, "Checking that took too long. Try again");
+		}
+#endif
+		char clock[16];
+		time_t wall = time(NULL);
+		struct tm tm;
+		localtime_r(&wall, &tm);
+		strftime(clock, sizeof(clock), "%H:%M", &tm);
+		if (strcmp(clock, lock->drawn_clock)) {
 			lock_render(lock);
 		}
 	} else if (lock->after_ms > 0 && (int)(now - lock->active_at) >= lock->after_ms) {
@@ -458,7 +550,8 @@ void qoo_lock_init(struct qoo_server *server) {
 	lock->check_fd = -1;
 	wl_list_init(&lock->views);
 	const char *fixed = getenv("QOO_LOCK_PASSWORD");
-	lock->fixed_password = fixed && fixed[0] ? fixed : NULL;
+	lock->fixed_password = fixed && fixed[0] ? strdup(fixed) : NULL;
+	unsetenv("QOO_LOCK_PASSWORD"); // (no business of the programs qoo starts)
 	struct passwd *pw = getpwuid(getuid());
 	if (pw && pw->pw_name) {
 		snprintf(lock->user, sizeof(lock->user), "%s", pw->pw_name);

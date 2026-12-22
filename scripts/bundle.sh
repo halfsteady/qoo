@@ -3,7 +3,9 @@
 # library they need into ./dist, so qoo can run on a machine that has none of
 # the Wayland libraries installed (same Ubuntu release as the container).
 set -e
-D=/src/dist
+# Put together beside it and swapped in at the end: a qoo that is running from
+# ./dist keeps what it needs, and one that cannot be built leaves the old one.
+D=/src/dist.new
 rm -rf "$D"
 mkdir -p "$D/bin" "$D/lib" "$D/share/fonts" "$D/etc/fonts" "$D/share/libinput"
 
@@ -76,4 +78,8 @@ done
 
 cp /usr/share/icons/hicolor/48x48/apps/foot.png "$D/share/icons/hicolor/48x48/apps/"
 
-echo "bundle: $(ls "$D/lib" | wc -l) libraries, $(du -sh "$D" | cut -f1) in dist/"
+rm -rf /src/dist.old
+[ ! -e /src/dist ] || mv /src/dist /src/dist.old
+mv "$D" /src/dist
+rm -rf /src/dist.old
+echo "bundle: $(ls /src/dist/lib | wc -l) libraries, $(du -sh /src/dist | cut -f1) in dist/"

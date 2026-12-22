@@ -163,9 +163,10 @@ between and no button is left held if the program is stopped half way:
 
 A program acting for you (a bridge to an agent service, say) need not decide
 by itself that a cursor may be lent. `qooctl share ask NAME` puts the
-question on the desktop as a notification: a click from someone at the desk
-allows it, a right click or leaving it alone refuses, and a lent cursor's
-click does not count. The question lasts only as long as the program that
+question on the desktop as a notification with two buttons, *Allow* and
+*Refuse*; leaving it alone refuses as well. Only a person's click on *Allow*
+counts: not a lent cursor's, nor one in the first half second, which may have
+been meant for what was there before. The question lasts only as long as the program that
 asked is still connected. `qooctl share ask-view NAME` asks for less: to
 **watch only**. Such a share gets pictures and the list of windows, and
 qoo refuses it everything else. A program that sends `bind` on its
@@ -250,6 +251,35 @@ about your windows and what is on your screens, not about your files.
   before); a named desktop shows its name instead of its number, and the
   names are remembered for each screen. The same menu gives a desktop a
   **colour**, and lists **who can use it**.
+- **Point at a desktop** in the panel and, after a moment, it is shown in
+  small under the pointer, live, with its windows where they are; one that a
+  full-screen app covers is shown covered, and says so.
+- **All desktops at once**: `Mod+Ctrl+Up` or `Mod+W`, the button after the
+  last desktop in the panel, the Mission Control key of a Mac keyboard, or
+  three fingers up on a touchpad. Along the top is a live picture of each
+  desktop of that screen, and below them the windows of the one that is
+  showing, side by side. Left and Right, the wheel, or three fingers
+  sideways go from desktop to desktop; click a window (or choose it with Tab
+  and press Enter) to go to it, or a desktop to go to that. Drag a window
+  onto a desktop to put it there, or onto **+** for a new one; the cross on
+  a desktop takes it away; middle-click a window to close it. Escape, or a
+  click beside everything, goes back. It covers that screen for the people
+  at it. A lent cursor goes on working in the windows underneath, but its
+  pictures of that screen are refused (`away`) until it is closed, so that
+  it is not shown desktops it is kept off.
+
+  ![All desktops of a screen at once, and the windows of the first one side by side](docs/overview.png)
+
+  *Desktop 1 is showing, with its four windows. The second desktop was made
+  for an editor in full screen and has its name; the third is called Mail.*
+- **Swiping.** Three fingers sideways on a touchpad pull the next desktop in,
+  as far and as fast as the fingers go; let go early and it slides back.
+- **Movement.** Desktops slide past, windows grow and fade in and out, and a
+  minimized window goes down into its button. It is quick, and only for
+  show: a window is where it is going from the first moment, for clicks and
+  keys and for programs, and a program's picture waits until things have
+  come to rest. *Animations* in Settings → Appearance switches it off
+  (`animations = off`).
 - **A qooer is on one desktop.** Whoever turns the screen to another
   desktop goes there, with anyone holding a window or typing in one that
   goes too; everybody else stays on the desktop they were on, out of sight,
@@ -290,7 +320,7 @@ about your windows and what is on your screens, not about your files.
   that screen, and stays with it when screens are rearranged. Drag a window
   across, or press `Mod+Shift+Left/Right`, to move it to the next screen. If
   a screen is unplugged or switched off, its windows move to one that is
-  left. Screens need not be real: `qooctl output-add 1920x1080` makes a
+  left, and go back to where they were when it returns. Screens need not be real: `qooctl output-add 1920x1080` makes a
   **virtual screen** that exists only to be viewed from elsewhere.
 ![Two screens side by side, each showing a different one of its own desktops](docs/screens.png)
 
@@ -318,8 +348,9 @@ each panel lists only what is on the desktop its screen is showing.*
   Whatever a pointer rests on lights up and, after a moment, says what it
   is; resting on a qooer's pill rings that qooer's pointer on the screen.
 - **Launcher**, one per cursor, opening where that cursor is. Type to search
-  installed apps; Enter starts the top match; anything that matches no app
-  is run as a command. While it is open it takes that cursor's keys and
+  installed apps; Enter starts the top match. What is typed can also be a
+  command: *Run …* is then the last row, or the first when it is the name of
+  a program and not of an app. While it is open it takes that cursor's keys and
   nobody else's, and what it starts opens focused for that cursor only. Two
   people can each have theirs open at once.
 - **Windows** have minimize, maximize and close buttons. Drag a title bar to
@@ -334,7 +365,8 @@ each panel lists only what is on the desktop its screen is showing.*
 - **Full screen.** `Mod+Shift+F`, an app's own way of asking (F11 in a
   browser, a video's button), or `qooctl fullscreen 5`: the window takes its
   whole screen, with no frame and no panel. As on a Mac it gets **a desktop
-  of its own**, next to the one it was on and named after it, so the other
+  of its own**, next to the one it was on and called what the app is
+  called, so the other
   windows stay where they were, one desktop to the left; the desktop goes
   when the window leaves full screen or closes. Push a pointer against the
   top edge and the panel comes back for as long as the pointer stays on it.
@@ -398,7 +430,8 @@ the cursor that opened it.
 - *General*: the shortcut key, terminal, screenshot command, and when to
   lock.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
-  hours, with or without the date) and the size of the pointers.
+  hours, with or without the date), animations, and the size of the
+  pointers.
 - *Desktops*: every screen's desktops, to name, colour, add and remove.
 - *Windows*: whether a full-screen app gets a desktop of its own, and the
   keys for snapping and pinning.
@@ -425,6 +458,7 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
     backdrop = ocean             # dusk ocean forest ember plum slate mist night
     clock = 24                   # or 12
     clock_date = on              # or off: the time alone
+    animations = on              # or off: nothing slides, grows or fades
     panel = on                   # or off
     pointers = separate          # or shared: every mouse drives cursor 1
     cursor_size = 24             # how big pointers are drawn; 48 is double
@@ -443,7 +477,9 @@ Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
 
 `qoo -h` lists the environment variable behind each setting. The environment
 wins over what Settings kept, which wins over the config file, so
-`QOO_MOD=alt qoo` does what it says.
+`QOO_MOD=alt qoo` does what it says. A script that only means to propose
+something puts it in `QOO_DEFAULT_MOD` (or the same for any other setting),
+which counts where nobody has chosen; `./dev host` proposes Alt that way.
 
 ## Keys and mouse
 
@@ -459,6 +495,8 @@ A shortcut acts for the cursor whose keyboard pressed it.
 | `Mod+Ctrl+Left`, `Mod+Ctrl+Right` | the desktop before / after, on the screen my cursor is on |
 | `Mod+Ctrl+1` … `9` | go to that desktop |
 | the same with `Shift` | …and bring the window I am in |
+| `Mod+Ctrl+Up` or `Mod+W` | all desktops at once; again, `Mod+Ctrl+Down` or Escape to go back |
+| three fingers on a touchpad | sideways: the desktop before / after; up: all desktops; down: back |
 | `Mod+Shift+Left` / `Right` / `Up` / `Down` | send my window to the next screen that way |
 | `Mod+Up` or `Mod+F` | maximize / restore |
 | `Mod+Shift+F` | full screen, on a desktop of its own; again to go back |
@@ -475,7 +513,7 @@ A shortcut acts for the cursor whose keyboard pressed it.
 | `Mod+Shift+1` … `9` | send **the mouse I last used** to cursor N |
 | `Print` or `Mod+Shift+S` | screenshot into `~/Pictures` |
 | `Mod+L` | lock the screen |
-| `Mod+Shift+E` | quit qoo |
+| `Mod+Shift+E` | quit qoo (with windows open, it asks first) |
 | `Ctrl+Alt+F1` … | switch virtual terminal (real hardware; not while locked) |
 
 ## How it works
@@ -567,12 +605,13 @@ art: <https://blinry.org/multi-seat-wayland/>.
   input settings yet (tap-to-click, natural scrolling, pointer speed), no
   screen mirroring. A text box in Settings has no cursor keys or paste:
   type, Backspace, Enter.
-- **Desktops**: no overview of all of them at once, no dragging a window
-  onto a desktop in the panel, no reordering, and third-party bars cannot
-  show or switch them (they can list the windows on the desktop that is
-  showing). A window that left an unplugged screen does not go back by
-  itself when the screen returns. Desktops made for full-screen windows are
-  not remembered between runs.
+- **Desktops**: no dragging a window onto a desktop in the panel (in the view
+  of all desktops, yes), no reordering, and third-party bars cannot show or
+  switch them (they can list the windows on the desktop that is showing).
+  Desktops made for full-screen windows are not remembered between runs.
+- **Touchpad gestures** are qoo's own: apps are not told of swipes and
+  pinches. The swipes have been tried by command (`qooctl swipe`), not yet
+  on a real touchpad.
 - **A person's desktop needs a screen.** Two people at one monitor (or
   two viewers of one VNC share) see the same desktop; for a desktop of
   their own, the second person needs a second screen, real or virtual.
@@ -611,11 +650,14 @@ from an SSH session.
     src/shot.c       pictures of a screen for the control socket
     src/panel.c      the panel
     src/launcher.c   per-cursor launchers
+    src/sheet.c      right-click menus and the Settings page
     src/notify.c     notifications (the org.freedesktop.Notifications service)
     src/lock.c       the lock screen
     src/output.c     screens: modes, scale, position; virtual screens
     src/desktop.c    desktops, and which screen a window belongs to
     src/view.c       desktops kept going out of sight, for programs working there
+    src/overview.c   all desktops at once, previews of one, touchpad swipes
+    src/anim.c       animations, and the live copies of windows they move
     src/layer.c      layer-shell clients: third-party bars, wallpapers, launchers
     src/foreign.c    window list for taskbars, focus requests, idle inhibition
     src/config.c     the config file
@@ -623,6 +665,7 @@ from an SSH session.
     src/wallpaper.c  desktop background
     src/ipc.c        control socket
     src/draw.c       text, canvases
+    src/text.c       JSON strings, and numbers and names from outside
     tools/qooctl     control-socket client (also a Python module)
     tests/run.py     end-to-end tests; screenshots in tests/out/
     scripts/         demo, agent, bundle and real-hardware launchers

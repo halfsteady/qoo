@@ -108,8 +108,7 @@ void qoo_clip_drop(struct qoo_cursor *cursor) {
 /* A client asked to set the selection (the user copied something). */
 void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 		uint32_t serial) {
-	struct qoo_cursor *cursor = cs->keyboard_owner ?
-		cs->keyboard_owner : cs->pointer_owner;
+	struct qoo_cursor *cursor = qoo_cseat_user(cs);
 	if (!cursor) {
 		/* Nobody is using this client; keep the selection local to it. */
 		cs->offered_clip = NULL;

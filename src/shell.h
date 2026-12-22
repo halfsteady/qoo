@@ -20,6 +20,39 @@ int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
 int qoo_text_draw(cairo_t *cr, const char *font, const char *text, double x,
 	double y, int max_width, const float rgba[4]);
 
+/* anim.c: copies of what is in the scene, and pictures of qoo's own, put
+ * anywhere at any size and cut off at the edges of a box */
+struct qoo_piece {
+	struct wlr_scene_buffer *node;
+	struct wlr_fbox src;
+	int w, h;
+};
+void qoo_piece_set(struct qoo_piece *piece, struct wlr_scene_tree *parent,
+	struct wlr_buffer *buffer);
+void qoo_piece_place(struct qoo_piece *piece, double x, double y, double scale,
+	float alpha, const struct wlr_box *clip);
+void qoo_piece_drop(struct qoo_piece *piece);
+struct qoo_mirror *qoo_mirror_create(struct wlr_scene_tree *parent,
+	struct wlr_scene_node *of);
+void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
+	double sy, float alpha, const struct wlr_box *clip);
+void qoo_mirror_raise(struct qoo_mirror *mirror);
+void qoo_mirror_destroy(struct qoo_mirror *mirror);
+uint64_t qoo_mirror_sum(struct wlr_scene_node *node, uint64_t sum);
+void qoo_stage_backdrop(struct qoo_output *output, struct wlr_scene_tree *tree);
+void qoo_stage_backdrop_back(struct qoo_output *output);
+
+/* overview.c: a small live picture of a desktop */
+struct qoo_mini *qoo_mini_create(struct wlr_scene_tree *parent,
+	struct qoo_output *output, int desktop, int width);
+void qoo_mini_place(struct qoo_mini *mini, double x, double y, double alpha);
+void qoo_mini_refresh(struct qoo_mini *mini);
+void qoo_mini_destroy(struct qoo_mini *mini);
+
+/* wallpaper.c */
+void qoo_wallpaper_paint(cairo_t *cr, struct qoo_output *output, double x,
+	double y, int width, int height);
+
 /* apps.c: installed applications, from their .desktop files */
 enum qoo_app_builtin {
 	QOO_APP_NORMAL,
@@ -44,12 +77,16 @@ struct qoo_app {
 struct qoo_app_list {
 	struct qoo_app *apps;
 	int count;
+	char **seen; // the desktop files that have been read, by name
+	int nseen;
 };
 
 struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session);
 void qoo_apps_free(struct qoo_app_list *list);
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, int *out,
-	int max);
+	int max, int *best_score);
+bool qoo_program_exists(const char *name);
+const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id);
 const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id);
 cairo_surface_t *qoo_icon(const char *name);
 void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
@@ -61,6 +98,7 @@ void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
  * page; a cursor has one at a time, and its keys go there.
  */
 #define LAUNCHER_MAX_RESULTS 256
+#define LAUNCHER_RUN (-1) // the row that runs what was typed, as a command
 struct qoo_sheet;
 struct qoo_launcher {
 	struct qoo_cursor *cursor;
@@ -70,8 +108,9 @@ struct qoo_launcher {
 
 	char query[128];
 	struct qoo_app_list *apps;
-	int results[LAUNCHER_MAX_RESULTS];
+	int results[LAUNCHER_MAX_RESULTS]; // an app, or LAUNCHER_RUN
 	int nresults;
+	bool runnable; // what is typed names a program there is
 	int selected;
 	int scroll;
 
@@ -93,6 +132,8 @@ bool qoo_sheet_repeats(struct qoo_launcher *launcher, xkb_keysym_t sym);
 void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly);
 void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows);
 void qoo_sheet_free(struct qoo_sheet *sheet);
+void qoo_sheet_leave(struct qoo_cursor *cursor);
+void qoo_sheet_opened_at(struct qoo_sheet *sheet, double *x, double *y);
 void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out);
 
 #endif

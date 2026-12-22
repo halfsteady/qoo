@@ -17,6 +17,12 @@
 #   ./dev host stop    stop that
 set -e
 cd "$(dirname "$0")"
+# Run something and show the last line of what it says; all of it, and stop,
+# if it fails.
+quiet() {
+	out=$("$@" 2>&1) || { printf '%s\n' "$out"; exit 1; }
+	printf '%s\n' "$out" | tail -1
+}
 IMAGE=qoo-dev
 RUN="docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp/home -v $PWD:/src -w /src"
 
@@ -39,7 +45,7 @@ demo)
 	exec sh scripts/demo.sh "$@"
 	;;
 bundle)
-	./dev build | tail -1
+	quiet ./dev build
 	$RUN $IMAGE sh scripts/bundle.sh
 	;;
 hw)

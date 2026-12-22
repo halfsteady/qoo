@@ -7,6 +7,7 @@
  *   wallpaper = ~/Pictures/wall.png
  *   panel = on                   # or off
  *   pointers = separate          # or shared: every mouse drives cursor 1
+ *   animations = on              # or off
  *   lock_after = 10              # minutes without input; 0 = never
  *   fullscreen = desktop         # a full-screen window gets a desktop of its
  *                                # own (or window: it stays where it is)
@@ -38,6 +39,7 @@ static const struct {
 	{"backdrop", "QOO_BACKDROP"},
 	{"clock", "QOO_CLOCK"},
 	{"clock_date", "QOO_CLOCK_DATE"},
+	{"animations", "QOO_ANIMATIONS"},
 	{"panel", "QOO_PANEL"},
 	{"pointers", "QOO_POINTERS"},
 	{"desktops", "QOO_DESKTOPS"},
@@ -163,7 +165,7 @@ const char *qoo_setting_get(struct qoo_server *server, const char *key) {
 	return NULL;
 }
 
-static void setting_put(struct qoo_server *server, const char *key,
+static void setting_store(struct qoo_server *server, const char *key,
 		const char *value) {
 	for (int i = 0; i < server->nkv; i++) {
 		if (strcmp(server->kv[i].key, key)) {
@@ -191,8 +193,34 @@ static void setting_put(struct qoo_server *server, const char *key,
 	server->nkv++;
 }
 
+static void setting_put(struct qoo_server *server, const char *key,
+		const char *given) {
+	/* One line each: whatever would end it early becomes a space. */
+	char *value = given ? strdup(given) : NULL;
+	for (char *p = value; p && *p; p++) {
+		if ((unsigned char)*p < 0x20) {
+			*p = ' ';
+		}
+	}
+	setting_store(server, key, value);
+	free(value);
+}
+
 static int kv_compare(const void *a, const void *b) {
 	return strcmp(((const struct qoo_kv *)a)->key, ((const struct qoo_kv *)b)->key);
+}
+
+/* It holds until qoo closes, and no longer: say so, once. */
+static void settings_unsaved(struct qoo_server *server, const char *path) {
+	static bool said;
+	wlr_log(WLR_ERROR, "settings: cannot write %s", path);
+	if (!said && server->notify) {
+		said = true;
+		char body[600];
+		snprintf(body, sizeof(body), "qoo could not write %.500s, so it will be "
+			"forgotten when qoo closes.", path);
+		qoo_notify_show(server, NULL, "That setting was not kept", body);
+	}
 }
 
 static void settings_save(struct qoo_server *server) {
@@ -212,7 +240,7 @@ static void settings_save(struct qoo_server *server) {
 	snprintf(tmp, sizeof(tmp), "%s.new", path);
 	FILE *file = fopen(tmp, "w");
 	if (!file) {
-		wlr_log(WLR_ERROR, "settings: cannot write %s", tmp);
+		settings_unsaved(server, tmp);
 		return;
 	}
 	fputs("# Written by qoo (Settings). Your own settings go in ./config.\n", file);
@@ -220,8 +248,9 @@ static void settings_save(struct qoo_server *server) {
 	for (int i = 0; i < server->nkv; i++) {
 		fprintf(file, "%s = %s\n", server->kv[i].key, server->kv[i].value);
 	}
-	if (fclose(file) == 0) {
-		rename(tmp, path);
+	bool written = !ferror(file);
+	if (fclose(file) != 0 || !written || rename(tmp, path) != 0) {
+		settings_unsaved(server, path);
 	}
 }
 
@@ -232,6 +261,41 @@ static const char *setting_env(const char *key) {
 		}
 	}
 	return NULL;
+}
+
+/* Is there a setting of this name? (Besides those with a variable, there are
+ * families of them: a screen's desktops, how to lend, and so on.) */
+bool qoo_setting_known(const char *key) {
+	static const char *const families[] = {"agent.", "desktops.",
+		"desktop_colors.", "desktop_closed.", "installs"};
+	for (size_t i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
+		if (!strncmp(key, families[i], strlen(families[i]))) {
+			return true;
+		}
+	}
+	return setting_env(key) != NULL;
+}
+
+/* What a setting is where nobody has chosen: QOO_DEFAULT_MOD, for `mod`, and
+ * so on. (For scripts that start qoo: what is in QOO_MOD itself would come
+ * before what is chosen in Settings.) */
+static const char *setting_default(const char *key) {
+	char name[64] = "QOO_DEFAULT_";
+	size_t n = strlen(name);
+	for (const char *p = key; *p && n + 1 < sizeof(name); p++) {
+		name[n++] = (char)toupper((unsigned char)*p);
+	}
+	name[n] = '\0';
+	return getenv(name);
+}
+
+static void settings_fill(void) {
+	for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
+		const char *value = setting_default(settings[i].key);
+		if (value) {
+			setenv(settings[i].env, value, 0);
+		}
+	}
 }
 
 /* Change a setting now, and keep it. NULL forgets it. */
@@ -247,11 +311,13 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 			setenv(env, expanded, 1);
 		} else {
 			unsetenv(env);
+			settings_fill();
 		}
 		free(expanded);
 	}
 	if (!strcmp(key, "mod")) {
-		server->mod = value && !strcmp(value, "alt") ? WLR_MODIFIER_ALT :
+		const char *mod = getenv("QOO_MOD");
+		server->mod = mod && !strcmp(mod, "alt") ? WLR_MODIFIER_ALT :
 			WLR_MODIFIER_LOGO;
 	} else if (!strcmp(key, "terminal")) {
 		const char *terminal = getenv("QOO_TERMINAL");
@@ -267,10 +333,12 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 	} else if (!strcmp(key, "cursor_size")) {
 		/* qoo's own pointers change now; an app picks its size up when it
 		 * starts. */
-		if (!value) {
+		int size = value ? atoi(value) : 0;
+		if (size < 8 || size > 256) {
+			size = 24;
 			setenv("XCURSOR_SIZE", "24", 1);
 		}
-		qoo_pointer_set_size(value ? atoi(value) : 24);
+		qoo_pointer_set_size(size);
 		struct qoo_cursor *cursor;
 		wl_list_for_each(cursor, &server->cursors, link) {
 			qoo_cursor_redraw(cursor);
@@ -286,17 +354,10 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 void qoo_settings_describe(struct qoo_server *server, FILE *out) {
 	fputs("{\"ok\":true,\"settings\":{", out);
 	for (int i = 0; i < server->nkv; i++) {
-		fprintf(out, "%s\"", i ? "," : "");
-		for (const char *p = server->kv[i].key; *p; p++) {
-			if (*p == '"' || *p == '\\') fputc('\\', out);
-			fputc(*p, out);
-		}
-		fputs("\":\"", out);
-		for (const char *p = server->kv[i].value; *p; p++) {
-			if (*p == '"' || *p == '\\') fputc('\\', out);
-			fputc((unsigned char)*p < 0x20 ? ' ' : *p, out);
-		}
-		fputc('"', out);
+		fputs(i ? "," : "", out);
+		qoo_json_string(out, server->kv[i].key);
+		fputc(':', out);
+		qoo_json_string(out, server->kv[i].value);
 	}
 	fputs("}}", out);
 }
@@ -332,10 +393,7 @@ static void settings_load(struct qoo_server *server) {
 	wlr_log(WLR_INFO, "settings: read %s", path);
 }
 
-void qoo_config_load(struct qoo_server *server) {
-	wl_list_init(&server->output_rules);
-	wl_list_init(&server->autostart);
-	settings_load(server);
+static void config_read(struct qoo_server *server) {
 	char path[512];
 	const char *explicit_path = getenv("QOO_CONFIG");
 	const char *config_home = getenv("XDG_CONFIG_HOME");
@@ -365,4 +423,14 @@ void qoo_config_load(struct qoo_server *server) {
 	free(line);
 	fclose(file);
 	wlr_log(WLR_INFO, "config: read %s", path);
+}
+
+/* In the order they count: the environment, what was chosen in Settings, the
+ * config file, and what is left to the script that starts qoo. */
+void qoo_config_load(struct qoo_server *server) {
+	wl_list_init(&server->output_rules);
+	wl_list_init(&server->autostart);
+	settings_load(server);
+	config_read(server);
+	settings_fill();
 }

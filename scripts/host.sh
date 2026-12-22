@@ -31,14 +31,27 @@ stop() {
 	running || { rm -f "$PIDFILE"; return 1; }
 	WD=$(display)
 	if [ -n "$WD" ]; then
-		WAYLAND_DISPLAY=$WD XDG_RUNTIME_DIR=$RUNTIME sh scripts/qoo-share stop >/dev/null 2>&1 || true
+		WAYLAND_DISPLAY=$WD XDG_RUNTIME_DIR=$RUNTIME PATH=$D/bin:$PATH \
+			sh scripts/qoo-share stop >/dev/null 2>&1 || true
 		QOO_SOCKET=$RUNTIME/qoo-$WD.sock "$D/bin/qooctl" quit >/dev/null 2>&1 || true
 	fi
 	for i in $(seq 30); do
 		running || break
 		sleep 0.1
 	done
-	running && kill "$(cat "$PIDFILE")" 2>/dev/null || true
+	# It does not answer: tell it, and not only the script around it (they are
+	# a process group of their own).
+	if running; then
+		kill -TERM "-$(cat "$PIDFILE")" 2>/dev/null || true
+		for i in $(seq 30); do
+			running || break
+			sleep 0.1
+		done
+	fi
+	if running; then
+		echo "qoo (process $(cat "$PIDFILE")) does not stop" >&2
+		exit 1
+	fi
 	rm -f "$PIDFILE"
 }
 
@@ -47,11 +60,12 @@ if [ "${1:-}" = stop ]; then
 	exit 0
 fi
 
-./dev bundle | tail -1
+OUT=$(./dev bundle 2>&1) || { echo "$OUT"; exit 1; }
+echo "$OUT" | tail -1
 stop || true
 
 : > "$LOG"
-QOO_HEADLESS_SIZE="${QOO_HEADLESS_SIZE:-1600x900}" QOO_MOD="${QOO_MOD:-alt}" \
+QOO_HEADLESS_SIZE="${QOO_HEADLESS_SIZE:-1600x900}" QOO_DEFAULT_MOD=alt \
 	XDG_RUNTIME_DIR=$RUNTIME setsid sh scripts/hw.sh --headless >> "$LOG" 2>&1 < /dev/null &
 echo $! > "$PIDFILE"
 for i in $(seq 50); do
@@ -73,7 +87,8 @@ cat <<MSG
 
 This is qoo running on the machine itself: the launcher has the apps that
 are installed here, and they see your real files. Every browser tab or VNC
-viewer that connects gets its own cursor. Shortcuts use Alt.
+viewer that connects gets its own cursor. Shortcuts use Alt, unless Settings
+or QOO_MOD say otherwise.
 
   QOO_SOCKET=$RUNTIME/qoo-$WD.sock tools/qooctl cursors    inspect / drive it
   ./dev host stop                                          stop

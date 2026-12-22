@@ -20,7 +20,8 @@ fi
 SCREENS=${1:-1}
 case "$SCREENS" in [1-4]) ;; *) echo "usage: ./dev demo [1-4 screens | stop]"; exit 1 ;; esac
 
-./dev build | tail -1
+OUT=$(./dev build 2>&1) || { echo "$OUT"; exit 1; }
+echo "$OUT" | tail -1
 docker rm -f $NAME >/dev/null 2>&1 || true
 
 # Screen N is served on ports 5899+N (VNC) and 6079+N (browser).

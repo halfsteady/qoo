@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "shell.h"
@@ -75,11 +76,52 @@ static int new_window_action(const char *id, size_t len) {
 	return !strcmp(plain, "newwindow") ? 2 : !strcmp(plain, "newemptywindow") ? 1 : 0;
 }
 
-static bool list_has_name(struct qoo_app_list *list, const char *name) {
+/* Is it there already? Two different apps may well be called "Calculator",
+ * and both belong in the list. One app that is here twice (installed, and in
+ * the container as well), or that has the name of one of qoo's own entries,
+ * is listed once. */
+static bool list_has(struct qoo_app_list *list, const char *name, const char *exec) {
+	bool contained = !strncmp(exec, "qoo-app ", 8);
 	for (int i = 0; i < list->count; i++) {
-		if (!strcasecmp(list->apps[i].name, name)) {
+		struct qoo_app *app = &list->apps[i];
+		if (!strcasecmp(app->name, name) && (!app->id || contained ||
+				!strncmp(app->exec, "qoo-app ", 8) || !strcmp(app->exec, exec))) {
 			return true;
 		}
+	}
+	return false;
+}
+
+/* A desktop file in the person's own directory stands in for the one of the
+ * same name in the system's, also where all it says is "do not show this".
+ * True if this name has not come by before. */
+static bool list_first_sight(struct qoo_app_list *list, const char *id) {
+	for (int i = 0; i < list->nseen; i++) {
+		if (!strcmp(list->seen[i], id)) {
+			return false;
+		}
+	}
+	list->seen = realloc(list->seen, (list->nseen + 1) * sizeof(*list->seen));
+	list->seen[list->nseen++] = strdup(id);
+	return true;
+}
+
+/* Is there a program of this name (or at this path) to run? */
+bool qoo_program_exists(const char *name) {
+	if (strchr(name, '/')) {
+		return access(name, X_OK) == 0;
+	}
+	const char *dirs = getenv("PATH");
+	for (const char *p = dirs && dirs[0] ? dirs : "/usr/local/bin:/usr/bin:/bin"; *p;) {
+		size_t len = strcspn(p, ":");
+		char full[1024];
+		struct stat about;
+		if (len > 0 && snprintf(full, sizeof(full), "%.*s/%s", (int)len, p, name) <
+				(int)sizeof(full) && stat(full, &about) == 0 &&
+				S_ISREG(about.st_mode) && access(full, X_OK) == 0) {
+			return true;
+		}
+		p += len + (p[len] == ':');
 	}
 	return false;
 }
@@ -141,6 +183,8 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 		} else if ((!strcmp(key, "NoDisplay") || !strcmp(key, "Hidden")) &&
 				!strcmp(value, "true")) {
 			hidden = true;
+		} else if (!strcmp(key, "TryExec") && value[0] && !qoo_program_exists(value)) {
+			hidden = true; // what it starts is not installed
 		} else if (!strcmp(key, "OnlyShowIn")) {
 			hidden = true; // belongs to some other desktop environment
 		}
@@ -150,7 +194,7 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 	fclose(f);
 
 	if (is_app && !hidden && name && name[0] && exec && exec[0] &&
-			!list_has_name(list, name)) {
+			!list_has(list, name, exec)) {
 		struct qoo_app *app = list_add(list);
 		app->name = name;
 		app->detail = generic ? generic : comment;
@@ -195,6 +239,9 @@ static void load_dir(struct qoo_app_list *list, const char *data_dir) {
 	while ((entry = readdir(d))) {
 		size_t len = strlen(entry->d_name);
 		if (len < 9 || strcmp(entry->d_name + len - 8, ".desktop")) {
+			continue;
+		}
+		if (!list_first_sight(list, entry->d_name)) {
 			continue;
 		}
 		char path[2048];
@@ -279,6 +326,10 @@ void qoo_apps_free(struct qoo_app_list *list) {
 		free(app->wm_class);
 		free(app->new_window);
 	}
+	for (int i = 0; i < list->nseen; i++) {
+		free(list->seen[i]);
+	}
+	free(list->seen);
 	free(list->apps);
 	free(list);
 }
@@ -287,6 +338,17 @@ void qoo_apps_free(struct qoo_app_list *list) {
 
 static const char *find_nocase(const char *haystack, const char *needle) {
 	return haystack ? strcasestr(haystack, needle) : NULL;
+}
+
+/* Is it in there at the start of a word? ("top" is not in "desktop".) */
+static bool starts_a_word(const char *text, const char *query) {
+	for (const char *hit = find_nocase(text, query); hit;
+			hit = find_nocase(hit + 1, query)) {
+		if (hit == text || !isalnum((unsigned char)hit[-1])) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static bool is_subsequence(const char *text, const char *query) {
@@ -309,16 +371,19 @@ static int score_app(const struct qoo_app *app, const char *query) {
 	if (hit) {
 		return 60;
 	}
-	if (find_nocase(app->detail, query) || find_nocase(app->exec, query)) {
+	if (starts_a_word(app->detail, query) || starts_a_word(app->exec, query)) {
 		return 30;
 	}
-	return is_subsequence(app->name, query) ? 10 : 0;
+	/* (A letter or two are in nearly everything, in that order.) */
+	return strlen(query) >= 3 && is_subsequence(app->name, query) ? 10 : 0;
 }
 
-/* Fill out[] with indices of the apps matching query, best first. */
+/* Fill out[] with indices of the apps matching query, best first. *best_score
+ * says how good the first one is: 60 and up, the query is in its name. */
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, int *out,
-		int max) {
+		int max, int *best_score) {
 	int n = 0;
+	*best_score = 0;
 	for (int i = 0; i < list->count; i++) {
 		list->apps[i].score = query[0] ? score_app(&list->apps[i], query) : 1;
 	}
@@ -333,6 +398,9 @@ int qoo_apps_filter(struct qoo_app_list *list, const char *query, int *out,
 		}
 		if (best < 0) {
 			break;
+		}
+		if (n == 0) {
+			*best_score = list->apps[best].score;
 		}
 		out[n++] = best;
 		list->apps[best].score = -1;
@@ -349,8 +417,32 @@ struct icon_entry {
 static struct icon_entry *icon_cache;
 static int icon_count;
 
+#define ICON_CACHE_MOST 400
+#define ICON_FILE_MOST (4 * 1024 * 1024)
+#define ICON_SIDE_MOST 2048
+
+/* (Any app can name a file here, as its icon or its notification's, and it
+ * is read while everyone waits. So: an ordinary file, not a pipe that never
+ * says anything, and a picture of a size an icon could be.) */
 static cairo_surface_t *icon_read(const char *path) {
-	if (access(path, R_OK) != 0) {
+	struct stat about;
+	if (stat(path, &about) != 0 || !S_ISREG(about.st_mode) ||
+			about.st_size > ICON_FILE_MOST) {
+		return NULL;
+	}
+	unsigned char head[24];
+	FILE *file = fopen(path, "rbe");
+	if (!file) {
+		return NULL;
+	}
+	size_t n = fread(head, 1, sizeof(head), file);
+	fclose(file);
+	uint32_t w = n == sizeof(head) ? (uint32_t)head[16] << 24 | (uint32_t)head[17] << 16 |
+		(uint32_t)head[18] << 8 | head[19] : 0;
+	uint32_t h = n == sizeof(head) ? (uint32_t)head[20] << 24 | (uint32_t)head[21] << 16 |
+		(uint32_t)head[22] << 8 | head[23] : 0;
+	if (memcmp(head, "\x89PNG\r\n\x1a\n", n < 8 ? n : 8) || w == 0 || h == 0 ||
+			w > ICON_SIDE_MOST || h > ICON_SIDE_MOST) {
 		return NULL;
 	}
 	cairo_surface_t *surface = cairo_image_surface_create_from_png(path);
@@ -419,8 +511,11 @@ static bool icon_search_dir(const char *dir, void *data) {
 }
 
 static cairo_surface_t *icon_load(const char *name) {
-	if (name[0] == '/') {
-		return icon_read(name);
+	if (!strncmp(name, "file://", 7)) {
+		name += 7;
+	}
+	if (strchr(name, '/')) {
+		return name[0] == '/' ? icon_read(name) : NULL;
 	}
 	struct icon_search search = {.name = name};
 	each_data_dir(icon_search_dir, &search);
@@ -429,7 +524,7 @@ static cairo_surface_t *icon_load(const char *name) {
 
 /* An icon by name (as in a .desktop file) or by path. Only PNG icons are
  * supported; NULL means the caller should draw a lettered tile instead.
- * Results are cached for the life of the compositor. */
+ * Results are cached (use it at once: the oldest make room for new ones). */
 cairo_surface_t *qoo_icon(const char *name) {
 	if (!name || !name[0]) {
 		return NULL;
@@ -438,6 +533,13 @@ cairo_surface_t *qoo_icon(const char *name) {
 		if (!strcmp(icon_cache[i].name, name)) {
 			return icon_cache[i].surface;
 		}
+	}
+	if (icon_count == ICON_CACHE_MOST) {
+		free(icon_cache[0].name);
+		if (icon_cache[0].surface) {
+			cairo_surface_destroy(icon_cache[0].surface);
+		}
+		memmove(icon_cache, icon_cache + 1, --icon_count * sizeof(*icon_cache));
 	}
 	icon_cache = realloc(icon_cache, (icon_count + 1) * sizeof(*icon_cache));
 	icon_cache[icon_count].name = strdup(name);
@@ -450,11 +552,13 @@ cairo_surface_t *qoo_icon(const char *name) {
  * name of the app's .desktop file; some apps use their program name or
  * window class instead. The answer is remembered per app id.
  */
-const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id) {
-	struct known {
-		char *app_id;
-		char *icon;
-	};
+struct known {
+	char *app_id;
+	char *icon; // NULL: it has none
+	char *name; // NULL: not an app there is an entry for
+};
+
+static struct known *known_app(struct qoo_server *server, const char *app_id) {
 	static struct known *known;
 	static int nknown;
 	if (!app_id || !app_id[0]) {
@@ -462,15 +566,15 @@ const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id) {
 	}
 	for (int i = 0; i < nknown; i++) {
 		if (!strcmp(known[i].app_id, app_id)) {
-			return known[i].icon;
+			return &known[i];
 		}
 	}
-	const char *icon = NULL;
+	const char *icon = NULL, *name = NULL;
 	struct qoo_app_list *list = qoo_apps_load(server, true);
-	for (int pass = 0; pass < 3 && !icon; pass++) {
-		for (int i = 0; i < list->count && !icon; i++) {
+	for (int pass = 0; pass < 3 && !name; pass++) {
+		for (int i = 0; i < list->count && !name; i++) {
 			struct qoo_app *app = &list->apps[i];
-			if (!app->id || !app->icon) {
+			if (!app->id || !app->exec) {
 				continue;
 			}
 			const char *program = app->exec;
@@ -496,18 +600,51 @@ const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id) {
 				(!strncasecmp(program, app_id, len) &&
 					(program[len] == ' ' || program[len] == '\0'));
 			if (match) {
-				icon = app->icon;
+				icon = app->icon && app->icon[0] ? app->icon : NULL;
+				name = app->name;
 			}
 		}
 	}
-	if (!icon && qoo_icon(app_id)) {
+	if (!icon && !strchr(app_id, '/') && qoo_icon(app_id)) {
 		icon = app_id; // no launcher entry, but an icon of that name exists
+	}
+	if (nknown == ICON_CACHE_MOST) {
+		free(known[0].app_id);
+		free(known[0].icon);
+		free(known[0].name);
+		memmove(known, known + 1, --nknown * sizeof(*known));
 	}
 	known = realloc(known, (nknown + 1) * sizeof(*known));
 	known[nknown].app_id = strdup(app_id);
 	known[nknown].icon = icon ? strdup(icon) : NULL;
+	known[nknown].name = name && name[0] ? strdup(name) : NULL;
 	qoo_apps_free(list);
-	return known[nknown++].icon;
+	return &known[nknown++];
+}
+
+const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id) {
+	struct known *app = known_app(server, app_id);
+	return app ? app->icon : NULL;
+}
+
+/* What people call the app: "Firefox", for org.mozilla.firefox. NULL if it
+ * gives no clue. */
+const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id) {
+	static char made[64];
+	struct known *app = known_app(server, app_id);
+	if (!app) {
+		return NULL;
+	}
+	if (app->name) {
+		return app->name;
+	}
+	const char *last = strrchr(app_id, '.');
+	last = last && last[1] ? last + 1 : app_id;
+	qoo_text_copy(made, sizeof(made), last);
+	if (made[0] >= 'a' && made[0] <= 'z') {
+		made[0] = (char)(made[0] - 'a' + 'A');
+	}
+	return made;
 }
 
 /* Draw an icon scaled into a square, or a lettered tile if there is none. */

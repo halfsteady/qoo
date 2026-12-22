@@ -9,6 +9,9 @@
 
 #include "qoo.h"
 
+/* The furthest a screen may be put from the corner, either way. */
+#define OUTPUT_FAR 50000
+
 static void output_manager_publish(struct qoo_server *server);
 
 static void output_frame(struct wl_listener *listener, void *data) {
@@ -18,6 +21,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	if (!scene_output) {
 		return; // switched off
 	}
+	qoo_anim_tick(output->server);
 	wlr_scene_output_commit(scene_output, NULL);
 
 	struct timespec now;
@@ -45,9 +49,17 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 	wlr_output_commit_state(output->wlr_output, event->state);
 }
 
+static void output_unplace(struct qoo_output *output);
+
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, destroy);
 	struct qoo_server *server = output->server;
+	output->going = true; // (nothing starts to move on it from here)
+	qoo_anim_output_gone(output);
+	/* Out of the desktop first: while it is part of it, a window being
+	 * dragged could be put back on it, and what a window uncovers would
+	 * start being shown on it, just as it is taken apart. */
+	output_unplace(output);
 	qoo_desktop_output_gone(output); // its windows move to a screen that is left
 	struct qoo_device *device;
 	wl_list_for_each(device, &server->devices, link) {
@@ -64,6 +76,9 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	qoo_panel_output_destroy(output);
 	if (output->shown) {
 		wlr_buffer_unlock(output->shown);
+	}
+	if (output->wallpaper) {
+		wlr_scene_node_destroy(&output->wallpaper->node);
 	}
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->commit.link);
@@ -95,6 +110,7 @@ static void output_place(struct qoo_output *output, bool positioned, int x,
 /* Take a switched-off screen out of the desktop. */
 static void output_unplace(struct qoo_output *output) {
 	struct qoo_server *server = output->server;
+	qoo_anim_output_gone(output);
 	struct wlr_scene_output *scene_output =
 		wlr_scene_get_scene_output(server->scene, output->wlr_output);
 	if (scene_output) {
@@ -151,17 +167,28 @@ void qoo_output_setup_virtual(struct qoo_server *server) {
 }
 
 const char *qoo_output_add_virtual(struct qoo_server *server, int width,
-		int height, struct qoo_output **added) {
+		int height, const char *name, struct qoo_output **added) {
 	if (!server->headless) {
 		return "virtual screens are not available in this session";
 	}
 	if (width < 320 || height < 200 || width > 8192 || height > 8192) {
 		return "a virtual screen wants a size from 320x200 to 8192x8192";
 	}
+	/* (One that is called what an earlier one was is that one, come back: the
+	 * windows that were on it return to it.) */
+	if (name && (strlen(name) > 30 || strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+			"abcdefghijklmnopqrstuvwxyz0123456789-_") != strlen(name))) {
+		return "a screen's name is letters, digits and dashes, 30 at most";
+	}
+	if (name && qoo_output_by_name(server, name)) {
+		return "there is a screen of that name";
+	}
 	server->adding_virtual = true;
+	server->adding_name = name;
 	struct wlr_output *wlr_output =
 		wlr_headless_add_output(server->headless, width, height);
 	server->adding_virtual = false;
+	server->adding_name = NULL;
 	if (!wlr_output || !wlr_output->data) {
 		return "the virtual screen could not be created";
 	}
@@ -248,7 +275,8 @@ const char *qoo_output_configure(struct qoo_output *output,
 			int width = 0, height = 0;
 			double hz = 0;
 			if (sscanf(settings_word(&rest), "%dx%d@%lf", &width, &height, &hz) < 2 ||
-					width < 16 || height < 16 || width > 16384 || height > 16384) {
+					width < 16 || height < 16 || width > 16384 || height > 16384 ||
+					!(hz >= 0 && hz <= 1000)) {
 				error = "mode wants WIDTHxHEIGHT or WIDTHxHEIGHT@HZ";
 				break;
 			}
@@ -274,20 +302,24 @@ const char *qoo_output_configure(struct qoo_output *output,
 			}
 		} else if (!strcmp(word, "scale")) {
 			double scale = atof(settings_word(&rest));
-			if (scale < 0.5 || scale > 4) {
+			if (!(scale >= 0.5 && scale <= 4)) { // (nor "nan")
 				error = "scale wants a number from 0.5 to 4";
 				break;
 			}
 			/* Fractional scales are sent to apps in 120ths. */
 			wlr_output_state_set_scale(&state, (float)(round(scale * 120) / 120));
 		} else if (!strcmp(word, "pos") || !strcmp(word, "position")) {
-			char *xs = settings_word(&rest), *ys = settings_word(&rest);
-			if (!*xs || !*ys) {
-				error = "pos wants X Y";
+			double px, py;
+			/* (Farther out than that is where desktops out of sight are
+			 * drawn, see view.c.) */
+			if (!qoo_number(settings_word(&rest), &px) ||
+					!qoo_number(settings_word(&rest), &py) ||
+					fabs(px) > OUTPUT_FAR || fabs(py) > OUTPUT_FAR) {
+				error = "pos wants X Y, no more than 50000 either way";
 				break;
 			}
-			x = atoi(xs);
-			y = atoi(ys);
+			x = (int)px;
+			y = (int)py;
 			positioned = true;
 		} else if (!strcmp(word, "transform")) {
 			char *name = settings_word(&rest);
@@ -416,17 +448,39 @@ static void output_manager_apply(struct qoo_server *server,
 		struct wlr_output_configuration_v1 *config, bool test_only) {
 	bool ok = true;
 	struct wlr_output_configuration_head_v1 *head;
-	/* Everything is checked first, so a bad request changes nothing. */
+	/* Everything is checked first, so a bad request changes nothing. It must
+	 * leave a screen on, and none of them out of all reach. */
+	int left_on = 0;
+	struct qoo_output *each;
+	wl_list_for_each(each, &server->outputs, link) {
+		bool on = each->wlr_output->enabled;
+		wl_list_for_each(head, &config->heads, link) {
+			if (head->state.output == each->wlr_output) {
+				on = head->state.enabled;
+			}
+		}
+		left_on += on;
+	}
+	ok = left_on > 0;
 	wl_list_for_each(head, &config->heads, link) {
+		if (head->state.enabled && (abs(head->state.x) > OUTPUT_FAR ||
+				abs(head->state.y) > OUTPUT_FAR)) {
+			ok = false;
+		}
 		struct wlr_output_state state;
 		wlr_output_state_init(&state);
 		wlr_output_head_v1_state_apply(&head->state, &state);
 		ok = ok && wlr_output_test_state(head->state.output, &state);
 		wlr_output_state_finish(&state);
 	}
-	if (ok && !test_only) {
+	/* The ones that are to be on go first, so that windows on one that goes
+	 * off have somewhere to go. */
+	for (int pass = 0; ok && !test_only && pass < 2; pass++) {
 		wl_list_for_each(head, &config->heads, link) {
 			struct wlr_output *wlr_output = head->state.output;
+			if (head->state.enabled != (pass == 0)) {
+				continue;
+			}
 			struct qoo_output *output = wlr_output->data;
 			struct wlr_output_state state;
 			wlr_output_state_init(&state);
@@ -503,7 +557,13 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 		 * of sight are drawn on, so that a screen's name, by which its
 		 * settings are kept, would depend on what had gone on before.) */
 		char name[32];
-		snprintf(name, sizeof(name), "HEADLESS-%u", ++server->headless_count);
+		if (server->adding_name) {
+			snprintf(name, sizeof(name), "%s", server->adding_name);
+		} else {
+			do {
+				snprintf(name, sizeof(name), "HEADLESS-%u", ++server->headless_count);
+			} while (qoo_output_by_name(server, name));
+		}
 		wlr_output_set_name(wlr_output, name);
 	}
 	wlr_output_init_render(wlr_output, server->allocator, server->renderer);
@@ -548,12 +608,17 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 
 	output_place(output, false, 0, 0);
 	output_apply_rules(output);
+	qoo_desktop_output_added(output);
 }
 
 static void server_layout_change(struct wl_listener *listener, void *data) {
 	struct qoo_server *server = wl_container_of(listener, server, layout_change);
 	struct wlr_box box;
 	wlr_output_layout_get_box(server->output_layout, NULL, &box);
+	struct qoo_output *moved;
+	wl_list_for_each(moved, &server->outputs, link) {
+		qoo_anim_output_gone(moved); // (what is moving is for the screens as they were)
+	}
 	wlr_scene_node_set_position(&server->bg_rect->node, box.x, box.y);
 	wlr_scene_rect_set_size(server->bg_rect, box.width, box.height);
 	output_update_draw_scale(server);
@@ -625,6 +690,7 @@ void qoo_output_init(struct qoo_server *server) {
 	server->layer_shell_tree[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM] =
 		wlr_scene_tree_create(root);
 	server->layer_windows = wlr_scene_tree_create(root);
+	server->layer_stage = wlr_scene_tree_create(root);
 	server->layer_shell_tree[ZWLR_LAYER_SHELL_V1_LAYER_TOP] =
 		wlr_scene_tree_create(root);
 	server->layer_panel = wlr_scene_tree_create(root);

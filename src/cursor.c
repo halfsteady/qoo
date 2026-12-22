@@ -12,6 +12,7 @@
 #include <wlr/interfaces/wlr_keyboard.h>
 
 #include "qoo.h"
+#include "shell.h"
 
 static const float palette[][3] = {
 	{0.26f, 0.60f, 1.00f}, // blue
@@ -49,16 +50,19 @@ static void cursor_restyled(struct qoo_cursor *cursor) {
 }
 
 void qoo_cursor_set_name(struct qoo_cursor *cursor, const char *name) {
-	char clean[sizeof(cursor->name)];
+	char plain[256], clean[sizeof(cursor->name)];
 	size_t n = 0;
 	while (name && *name == ' ') {
 		name++;
 	}
-	for (; name && *name && n + 1 < sizeof(clean); name++) {
+	for (; name && *name && n + 1 < sizeof(plain); name++) {
 		if (*name != '|' && (unsigned char)*name >= 0x20) {
-			clean[n++] = *name;
+			plain[n++] = *name;
 		}
 	}
+	plain[n] = '\0';
+	qoo_text_copy(clean, sizeof(clean), plain); // (whole characters only)
+	n = strlen(clean);
 	while (n > 0 && clean[n - 1] == ' ') {
 		n--;
 	}
@@ -220,6 +224,14 @@ void qoo_cursor_redraw(struct qoo_cursor *cursor) {
 /* ---- keyboard focus ---------------------------------------------------- */
 
 /* Change which window this cursor types into, without restacking. */
+/* A cursor is kept to one screen, or a program's cursor off a desktop: the
+ * windows there are not for it, not even one its own program has opened. */
+static bool kept_from(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	return (cursor->fence && toplevel->output != cursor->fence) ||
+		(qoo_cursor_roams(cursor) && toplevel->output &&
+		!qoo_desktop_open_to(toplevel->output, toplevel->desktop, cursor));
+}
+
 void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel) {
 	struct qoo_server *server = cursor->server;
@@ -227,8 +239,8 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 	if (old == toplevel) {
 		return;
 	}
-	if (toplevel && cursor->fence && toplevel->output != cursor->fence) {
-		return; // not on the one screen this cursor is kept to
+	if (toplevel && kept_from(cursor, toplevel)) {
+		return;
 	}
 	cursor->focus = toplevel;
 	cursor->focus_gen++;
@@ -249,15 +261,17 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
  * comes to the front. */
 void qoo_cursor_set_focus(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel) {
-	if (toplevel && cursor->fence && toplevel->output != cursor->fence) {
+	if (toplevel && kept_from(cursor, toplevel)) {
 		return;
 	}
 	if (toplevel && qoo_cursor_roams(cursor)) {
 		/* A program's cursor goes to the desktop that window is on, by
 		 * itself: the screen is not turned for it. */
 		if (!qoo_toplevel_with(toplevel, cursor)) {
-			if (toplevel->output != qoo_cursor_output(cursor) &&
-					!qoo_toplevel_on_current(toplevel)) {
+			if (toplevel->output && toplevel->output != qoo_cursor_output(cursor) &&
+					(!qoo_toplevel_on_current(toplevel) ||
+					!qoo_desktop_open_to(toplevel->output,
+						toplevel->output->desktop, cursor))) {
 				return; // (put away on another screen: out of its reach)
 			}
 			if (toplevel->output == qoo_cursor_output(cursor)) {
@@ -273,6 +287,9 @@ void qoo_cursor_set_focus(struct qoo_cursor *cursor,
 		if (!qoo_toplevel_on_current(toplevel)) {
 			/* It is on a desktop that is put away: bring that desktop up. */
 			qoo_desktop_go(toplevel->output, toplevel->desktop, cursor, false);
+			if (!qoo_toplevel_on_current(toplevel)) {
+				return; // (kept off that desktop)
+			}
 		}
 		qoo_toplevel_set_minimized(toplevel, false);
 		qoo_toplevel_raise(toplevel);
@@ -495,10 +512,9 @@ static void cursor_process_resize(struct qoo_cursor *cursor) {
 		if (right < left + min_w) right = left + min_w;
 	}
 	struct wlr_box box = {left, top, right - left, bottom - top};
-	qoo_toplevel_set_frame_box(toplevel, &box);
+	qoo_toplevel_resize(toplevel, &box, cursor->resize_edges);
 }
 
-/* Work out what is under the cursor and deliver enter/motion to it. */
 /* What is under this cursor. A cursor kept to one screen does not touch a
  * window of another screen that hangs over onto its own. */
 static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
@@ -507,8 +523,18 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 	if (cursor->fence && hit->toplevel && hit->toplevel->output != cursor->fence) {
 		memset(hit, 0, sizeof(*hit));
 	}
+	/* While a screen shows all its desktops, that is what people there have
+	 * under their pointers, in place of its windows. */
+	bool above = hit->part == QOO_HIT_LAUNCHER || hit->part == QOO_HIT_TOAST ||
+		hit->part == QOO_HIT_PANEL || (hit->layer &&
+			hit->layer->layer_surface->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+	if (!above && qoo_overview_at(cursor)) {
+		memset(hit, 0, sizeof(*hit));
+		hit->part = QOO_HIT_OVERVIEW;
+	}
 }
 
+/* Work out what is under the cursor and deliver enter/motion to it. */
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	struct qoo_server *server = cursor->server;
 	bool live = qoo_cursor_live(cursor);
@@ -578,6 +604,8 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		} else if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner == cursor) {
 			/* (Over the shell or a title bar, the pointer belongs to no app.) */
 			qoo_launcher_motion(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y);
+		} else if (hit.part == QOO_HIT_OVERVIEW) {
+			qoo_overview_motion(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y);
 		}
 	}
 
@@ -642,6 +670,7 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 	}
 	cursor->grabbed = toplevel;
 	cursor->mode = mode;
+	toplevel->anchored = 0;
 	struct wlr_box box;
 	qoo_toplevel_frame_box(toplevel, &box);
 	if (mode == QOO_MODE_MOVE) {
@@ -687,6 +716,11 @@ void qoo_cursor_end_interactive(struct qoo_cursor *cursor) {
 	struct qoo_toplevel *dropped =
 		cursor->mode == QOO_MODE_MOVE ? cursor->grabbed : NULL;
 	enum qoo_tile snap = cursor->snap;
+	if (cursor->mode == QOO_MODE_MOVE) {
+		/* (The hand opens now. What is under it may be an app that takes a
+		 * while to say what it wants shown.) */
+		qoo_cursor_set_shape(cursor, QOO_SHAPE_ARROW);
+	}
 	cursor->mode = QOO_MODE_PASSTHROUGH;
 	cursor->grabbed = NULL;
 	cursor->snap = QOO_TILE_NONE;
@@ -741,6 +775,9 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	cursor->focus = NULL;
 	cursor->focus_gen++;
 	cursor->focus_seq = ++cursor->server->seq;
+	if (toplevel->mapped) {
+		qoo_toplevel_refresh_focus(toplevel); // (it is only somewhere else)
+	}
 	qoo_cseat_sync_keyboard(toplevel->cseat, -1);
 	if (next) {
 		/* Not raised: losing a window must not rearrange anyone's screen. */
@@ -795,6 +832,7 @@ static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
 	}
 	if (cursor->nforwarded < QOO_MAX_FORWARDED_BUTTONS) {
 		cursor->forwarded[cursor->nforwarded++] = button;
+		cs->pressed_at = qoo_now_msec();
 		wlr_seat_pointer_notify_button(cs->seat, time, button,
 			WL_POINTER_BUTTON_STATE_PRESSED);
 	}
@@ -838,6 +876,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		if (cursor->buttons_down == 0) {
 			qoo_cursor_end_interactive(cursor);
 			cursor_clear_grab(cursor);
+			qoo_overview_release(cursor);
 			qoo_cursor_update_pointer(cursor, time);
 		}
 		return;
@@ -869,14 +908,15 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		}
 		return; // someone else's launcher is theirs alone
 	}
-	if (cursor->launcher) {
-		qoo_launcher_close(cursor); // a click elsewhere dismisses mine
+	if (hit.part == QOO_HIT_TOAST) {
+		/* (Even with a launcher of its own open: the question whether to lend
+		 * a cursor comes up while Settings is, and the answer must count.) */
+		qoo_notify_click(cursor, hit.toast_id, button, lx, ly);
 		return;
 	}
-	if (hit.part == QOO_HIT_TOAST) {
-		if (!qoo_grant_ask_click(cursor, hit.toast_id, button)) {
-			qoo_notify_dismiss(server, hit.toast_id);
-		}
+	if (cursor->launcher) {
+		qoo_sheet_leave(cursor);
+		qoo_launcher_close(cursor); // a click elsewhere dismisses mine
 		return;
 	}
 	struct qoo_cseat *target = hit.part == QOO_HIT_SURFACE ?
@@ -884,6 +924,10 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	cursor_dismiss_popups(cursor, target, time, button);
 	if (hit.part == QOO_HIT_PANEL) {
 		qoo_panel_click(cursor, button, lx, ly);
+		return;
+	}
+	if (hit.part == QOO_HIT_OVERVIEW) {
+		qoo_overview_press(cursor, button, lx, ly);
 		return;
 	}
 
@@ -975,6 +1019,7 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		enum wl_pointer_axis_source source,
 		enum wl_pointer_axis_relative_direction direction) {
 	qoo_cursor_arrive(cursor);
+	cursor->pointer_seq = ++cursor->server->seq;
 	if (cursor->server->locked || !qoo_cursor_live(cursor)) {
 		return;
 	}
@@ -982,9 +1027,27 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		qoo_cursor_view(cursor), cursor->wlr_cursor->x, cursor->wlr_cursor->y);
 	if (owner) {
 		if (owner == cursor && orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
-			qoo_launcher_scroll(cursor, delta > 0 ? 1 : -1);
+			/* A wheel gives a click at a time (15), a touchpad a great many
+			 * small amounts, and 0 when the fingers lift. */
+			if (delta == 0 || (delta > 0) != (cursor->scrolled > 0)) {
+				cursor->scrolled = 0;
+			}
+			cursor->scrolled += delta;
+			int rows = (int)(fmax(-1000, fmin(1000, cursor->scrolled / 15)));
+			cursor->scrolled -= rows * 15.0;
+			if (rows != 0) {
+				qoo_launcher_scroll(cursor, rows);
+			}
 		}
 		return;
+	}
+	struct qoo_hit hit;
+	if (qoo_overview_at(cursor)) {
+		cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
+		if (hit.part == QOO_HIT_OVERVIEW) {
+			qoo_overview_scroll(cursor, delta);
+			return;
+		}
 	}
 	struct qoo_cseat *cs = cursor->pointer_cseat;
 	if (cs && cs->pointer_owner == cursor) {
@@ -1003,6 +1066,9 @@ void qoo_cursor_frame(struct qoo_cursor *cursor) {
 /* Absolute move, used by the control socket. */
 void qoo_cursor_warp(struct qoo_cursor *cursor, double lx, double ly,
 		uint32_t time) {
+	if (!isfinite(lx) || !isfinite(ly)) {
+		return;
+	}
 	cursor->pointer_seq = ++cursor->server->seq;
 	wlr_cursor_warp_closest(cursor->wlr_cursor, NULL, lx, ly);
 	qoo_cursor_arrive(cursor);
@@ -1061,6 +1127,26 @@ static void cursor_handle_frame(struct wl_listener *listener, void *data) {
 	qoo_cursor_frame(cursor);
 }
 
+static void cursor_handle_swipe_begin(struct wl_listener *listener, void *data) {
+	struct qoo_cursor *cursor = wl_container_of(listener, cursor, swipe_begin);
+	struct wlr_pointer_swipe_begin_event *event = data;
+	cursor_note_device(cursor, event->pointer);
+	qoo_cursor_arrive(cursor);
+	qoo_swipe_begin(cursor, event->fingers);
+}
+
+static void cursor_handle_swipe_update(struct wl_listener *listener, void *data) {
+	struct qoo_cursor *cursor = wl_container_of(listener, cursor, swipe_update);
+	struct wlr_pointer_swipe_update_event *event = data;
+	qoo_swipe_update(cursor, event->dx, event->dy);
+}
+
+static void cursor_handle_swipe_end(struct wl_listener *listener, void *data) {
+	struct qoo_cursor *cursor = wl_container_of(listener, cursor, swipe_end);
+	struct wlr_pointer_swipe_end_event *event = data;
+	qoo_swipe_end(cursor, event->cancelled);
+}
+
 /* ---- lifecycle --------------------------------------------------------- */
 
 struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
@@ -1078,7 +1164,7 @@ struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 	}
 	cursor->id = id;
 	if (name && name[0]) {
-		snprintf(cursor->name, sizeof(cursor->name), "%s", name);
+		qoo_text_copy(cursor->name, sizeof(cursor->name), name);
 	} else {
 		snprintf(cursor->name, sizeof(cursor->name), "%u", id);
 	}
@@ -1120,6 +1206,12 @@ struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 	wl_signal_add(&cursor->wlr_cursor->events.axis, &cursor->axis);
 	cursor->frame.notify = cursor_handle_frame;
 	wl_signal_add(&cursor->wlr_cursor->events.frame, &cursor->frame);
+	cursor->swipe_begin.notify = cursor_handle_swipe_begin;
+	wl_signal_add(&cursor->wlr_cursor->events.swipe_begin, &cursor->swipe_begin);
+	cursor->swipe_update.notify = cursor_handle_swipe_update;
+	wl_signal_add(&cursor->wlr_cursor->events.swipe_update, &cursor->swipe_update);
+	cursor->swipe_end.notify = cursor_handle_swipe_end;
+	wl_signal_add(&cursor->wlr_cursor->events.swipe_end, &cursor->swipe_end);
 
 	cursor->tag = wlr_scene_buffer_create(server->layer_overlay, NULL);
 	qoo_cursor_redraw(cursor);
@@ -1152,6 +1244,10 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	wlr_log(WLR_INFO, "cursor %u (%s) removed", cursor->id, cursor->name);
 
 	qoo_grant_cursor_gone(server, cursor->id);
+	qoo_layer_cursor_gone(server, cursor->id);
+	if (cursor->swipe.on) {
+		qoo_swipe_end(cursor, true);
+	}
 	qoo_launcher_close(cursor);
 	qoo_cursor_end_interactive(cursor);
 	cursor_clear_grab(cursor);
@@ -1165,6 +1261,26 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	if (focus) {
 		qoo_toplevel_refresh_focus(focus);
 		qoo_cseat_sync_keyboard(focus->cseat, -1);
+	}
+
+	/* The next cursor may be given this one's number: it is not to be given
+	 * its windows and programs as well. */
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		for (int i = 0; i < toplevel->nparked; i++) {
+			if (toplevel->parked[i] == cursor->id) {
+				toplevel->parked[i--] = toplevel->parked[--toplevel->nparked];
+			}
+		}
+		if (toplevel->asked_by == cursor->id) {
+			toplevel->asked_by = 0;
+		}
+	}
+	for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
+		if (server->spawns[i].cursor_id == cursor->id) {
+			server->spawns[i].cursor_id = 0;
+			server->spawns[i].orphan = true;
+		}
 	}
 
 	/* Devices left behind: mice fall back to the first remaining cursor,
@@ -1207,6 +1323,9 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	wl_list_remove(&cursor->button.link);
 	wl_list_remove(&cursor->axis.link);
 	wl_list_remove(&cursor->frame.link);
+	wl_list_remove(&cursor->swipe_begin.link);
+	wl_list_remove(&cursor->swipe_update.link);
+	wl_list_remove(&cursor->swipe_end.link);
 	qoo_panel_cursor_gone(cursor);
 	wlr_cursor_destroy(cursor->wlr_cursor);
 	wlr_scene_node_destroy(&cursor->tag->node);

@@ -44,8 +44,9 @@ struct qoo_shadow *qoo_view_of(struct qoo_output *output, int desktop) {
 }
 
 struct qoo_shadow *qoo_cursor_view(struct qoo_cursor *cursor) {
-	if (!cursor->away || !cursor->away_output || !qoo_cursor_roams(cursor)) {
-		return NULL;
+	if (!cursor->away || !cursor->away_output || !qoo_cursor_roams(cursor) ||
+			!qoo_desktop_open_to(cursor->away_output, cursor->away_desktop, cursor)) {
+		return NULL; // (or: nowhere it may be, and so it waits)
 	}
 	return qoo_view_of(cursor->away_output, cursor->away_desktop);
 }
@@ -142,7 +143,6 @@ static void shadow_wallpaper(struct qoo_shadow *shadow) {
 	wlr_scene_node_set_position(&shadow->wallpaper->node,
 		shadow->output->box.x + shadow->dx, shadow->output->box.y + shadow->dy);
 	qoo_scene_set_buffer(shadow->wallpaper, buffer);
-	wlr_buffer_drop(buffer);
 	shadow->wall_w = w;
 	shadow->wall_h = h;
 }
@@ -305,7 +305,8 @@ static void views_sync_once(struct qoo_server *server) {
 		if (!cursor->away || !output || !qoo_cursor_roams(cursor) ||
 				wlr_box_empty(&output->box) || cursor->away_desktop < 0 ||
 				cursor->away_desktop >= output->ndesktops ||
-				cursor->away_desktop == output->desktop) {
+				cursor->away_desktop == output->desktop ||
+				!qoo_desktop_open_to(output, cursor->away_desktop, cursor)) {
 			continue;
 		}
 		shadow = qoo_view_of(output, cursor->away_desktop);
@@ -346,6 +347,7 @@ static void views_sync_once(struct qoo_server *server) {
 		qoo_launcher_replace(cursor);
 	}
 	qoo_views_covered(server);
+	qoo_layer_sync_lent(server);
 	qoo_panel_update(server);
 }
 

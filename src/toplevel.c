@@ -68,6 +68,38 @@ bool qoo_toplevel_apply_view(struct qoo_toplevel *toplevel) {
 	return moved;
 }
 
+/* A part of the frame. It remembers its colour, for a copy that is drawn of
+ * it while it is hidden itself. */
+static void part_color(struct qoo_toplevel *toplevel, struct wlr_scene_rect *part,
+		const float *color) {
+	static const float none[4] = {0};
+	part->node.data = (void *)color;
+	wlr_scene_rect_set_color(part, toplevel->hidden ? none : color);
+}
+
+static void part_opacity(struct wlr_scene_buffer *buffer, int sx, int sy, void *data) {
+	wlr_scene_buffer_set_opacity(buffer, *(float *)data);
+}
+
+/* Not drawn for a moment, though everything else about it is as ever: a
+ * copy of it is on its way here. */
+void qoo_toplevel_hide(struct qoo_toplevel *toplevel, bool hidden) {
+	if (!toplevel->hidden && !hidden) {
+		return;
+	}
+	toplevel->hidden = hidden;
+	float opacity = hidden ? 0 : 1;
+	wlr_scene_node_for_each_buffer(&toplevel->tree->node, part_opacity, &opacity);
+	for (int i = 0; i < 4; i++) {
+		part_color(toplevel, toplevel->border[i], toplevel->border[i]->node.data);
+	}
+	part_color(toplevel, toplevel->titlebar, toplevel->titlebar->node.data);
+	struct wlr_scene_node *chip;
+	wl_list_for_each(chip, &toplevel->chips->children, link) {
+		part_color(toplevel, wlr_scene_rect_from_node(chip), chip->data);
+	}
+}
+
 /* Windows that changed places are stacked as the list has them again. */
 void qoo_toplevel_restack(struct qoo_server *server) {
 	struct qoo_toplevel *toplevel;
@@ -136,6 +168,7 @@ void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box) 
 
 void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 		const struct wlr_box *box) {
+	toplevel->anchored = 0;
 	wlr_scene_node_set_position(&toplevel->tree->node, box->x, box->y);
 	qoo_arrange_changed_of(toplevel);
 	int b = border_width(toplevel);
@@ -143,6 +176,29 @@ void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 	int height = box->height - titlebar_height(toplevel) - 2 * b;
 	wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
 		width > 1 ? width : 1, height > 1 ? height : 1);
+}
+
+/* Resized by hand from `edges`. How big it gets is for the app to say, when
+ * it gets round to it: it may have a smallest size, or go by whole rows of
+ * text. The sides that are not being pulled stay where they are, so a window
+ * pulled by its left or top edge moves only when its new size arrives (see
+ * toplevel_layout). */
+void qoo_toplevel_resize(struct qoo_toplevel *toplevel, const struct wlr_box *box,
+		uint32_t edges) {
+	int b = border_width(toplevel);
+	int width = box->width - 2 * b;
+	int height = box->height - titlebar_height(toplevel) - 2 * b;
+	const struct wlr_xdg_toplevel_state *app = &toplevel->xdg_toplevel->current;
+	if (app->max_width > 0 && width > app->max_width) width = app->max_width;
+	if (app->max_height > 0 && height > app->max_height) height = app->max_height;
+	if (width < app->min_width) width = app->min_width;
+	if (height < app->min_height) height = app->min_height;
+	toplevel->anchored = edges & (WLR_EDGE_LEFT | WLR_EDGE_TOP);
+	toplevel->anchor_right = box->x + box->width;
+	toplevel->anchor_bottom = box->y + box->height;
+	toplevel->anchor_serial = wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
+		width > 1 ? width : 1, height > 1 ? height : 1);
+	qoo_arrange_changed_of(toplevel);
 }
 
 /* Which window is under a point: its content, title bar, or resize border. */
@@ -253,7 +309,7 @@ static struct wlr_buffer *controls_buffer(void) {
 		return buffer;
 	}
 	if (buffer) {
-		wlr_buffer_drop(buffer);
+		wlr_buffer_unlock(buffer);
 	}
 	drawn_scale = qoo_draw_scale();
 	int cw = QOO_CONTROL_WIDTH, h = QOO_TITLEBAR;
@@ -279,7 +335,9 @@ static struct wlr_buffer *controls_buffer(void) {
 	cairo_line_to(cr, cx - half, cy + half);
 	cairo_stroke(cr);
 	qoo_canvas_end(cr);
-	return buffer; // kept for the life of the compositor
+	wlr_buffer_lock(buffer); // kept for the life of the compositor
+	wlr_buffer_drop(buffer);
+	return buffer;
 }
 
 static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
@@ -287,6 +345,10 @@ static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
 		(has_controls(toplevel) ? 3 * QOO_CONTROL_WIDTH : 0);
 	if (!toplevel->ssd || avail < 24) {
 		wlr_scene_buffer_set_buffer(toplevel->title, NULL);
+		if (toplevel->title_buffer) {
+			wlr_buffer_unlock(toplevel->title_buffer);
+			toplevel->title_buffer = NULL;
+		}
 		return;
 	}
 	const char *text = qoo_toplevel_title(toplevel);
@@ -307,8 +369,13 @@ static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
 		wlr_scene_node_set_position(&toplevel->title->node,
 			QOO_BORDER + 8 + chips_w,
 			QOO_BORDER + (QOO_TITLEBAR - height) / 2);
+		wlr_buffer_lock(buffer);
 		wlr_buffer_drop(buffer);
 	}
+	if (toplevel->title_buffer) {
+		wlr_buffer_unlock(toplevel->title_buffer);
+	}
+	toplevel->title_buffer = buffer;
 }
 
 /* The scale things are drawn at has changed: redraw this window's frame. */
@@ -328,6 +395,9 @@ void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel) {
 	wl_list_for_each_safe(node, tmp, &toplevel->chips->children, link) {
 		wlr_scene_node_destroy(node);
 	}
+	free(toplevel->chip_colors);
+	toplevel->chip_colors = calloc((size_t)wl_list_length(&server->cursors) + 1,
+		sizeof(*toplevel->chip_colors));
 	wl_list_for_each(cursor, &server->cursors, link) {
 		if (cursor->focus != toplevel) {
 			continue;
@@ -337,15 +407,19 @@ void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel) {
 		}
 		struct wlr_scene_rect *chip =
 			wlr_scene_rect_create(toplevel->chips, 10, 10, cursor->color);
+		memcpy(toplevel->chip_colors[count], cursor->color,
+			sizeof(*toplevel->chip_colors));
+		part_color(toplevel, chip, toplevel->chip_colors[count]);
 		wlr_scene_node_set_position(&chip->node, count * 14, 0);
 		count++;
 	}
 
-	const float *frame = latest ? latest->color : color_unfocused;
+	memcpy(toplevel->frame_color, latest ? latest->color : color_unfocused,
+		sizeof(toplevel->frame_color));
 	for (int i = 0; i < 4; i++) {
-		wlr_scene_rect_set_color(toplevel->border[i], frame);
+		part_color(toplevel, toplevel->border[i], toplevel->frame_color);
 	}
-	wlr_scene_rect_set_color(toplevel->titlebar,
+	part_color(toplevel, toplevel->titlebar,
 		count > 0 ? color_titlebar_active : color_titlebar);
 	toplevel_render_title(toplevel, count > 0 ? count * 14 + 2 : 0);
 
@@ -370,6 +444,17 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 		b != toplevel->border_w;
 	if (resized || h != toplevel->content_h) {
 		qoo_arrange_changed_of(toplevel);
+	}
+	if (toplevel->anchored) {
+		int x = toplevel->anchored & WLR_EDGE_LEFT ?
+			toplevel->anchor_right - outer_w : toplevel->tree->node.x;
+		int y = toplevel->anchored & WLR_EDGE_TOP ?
+			toplevel->anchor_bottom - outer_h : toplevel->tree->node.y;
+		wlr_scene_node_set_position(&toplevel->tree->node, x, y);
+		if ((int32_t)(xdg_surface->current.configure_serial -
+				toplevel->anchor_serial) >= 0) {
+			toplevel->anchored = 0; // (that was the last size asked for)
+		}
 	}
 
 	/* The scene helper already shifts the surface by its geometry offset
@@ -463,6 +548,7 @@ void qoo_toplevel_set_sticky(struct qoo_toplevel *toplevel, bool sticky) {
 		toplevel->desktop = toplevel->output->desktop;
 	}
 	qoo_toplevel_update_visibility(toplevel);
+	qoo_desktop_drop_strays(toplevel->server);
 	qoo_toplevel_refresh_focus(toplevel);
 }
 
@@ -578,6 +664,7 @@ void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile) {
 		return;
 	}
 	struct wlr_box box;
+	struct qoo_effect *effect = qoo_effect_reshape(toplevel);
 	if (tile == QOO_TILE_NONE) {
 		box = toplevel->saved;
 	} else {
@@ -585,6 +672,7 @@ void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile) {
 		qoo_toplevel_frame_box(toplevel, &frame);
 		toplevel_area(toplevel, &box);
 		if (box.width <= 0 || box.height <= 0) {
+			qoo_effect_drop(toplevel);
 			return;
 		}
 		if (toplevel->tile == QOO_TILE_NONE) {
@@ -605,6 +693,7 @@ void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile) {
 	toplevel->tile = tile;
 	toplevel_send_tile_state(toplevel);
 	qoo_toplevel_set_frame_box(toplevel, &box);
+	qoo_effect_reshape_to(effect, &box);
 }
 
 /*
@@ -739,17 +828,19 @@ void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen)
 	} else {
 		box = toplevel->unfull;
 	}
+	/* (It is seen to grow or shrink; the desktop it gets, or gives up, is not
+	 * seen to turn as well.) */
+	struct qoo_effect *effect = qoo_effect_reshape(toplevel);
+	server->keep_still++;
 	toplevel->fullscreen = fullscreen;
 	if (fullscreen && server->fullscreen_desktop && !toplevel->sticky) {
 		/* As on a Mac: it gets a desktop to itself, next to the one it was
 		 * on, and that desktop goes when it leaves full screen. */
 		struct qoo_output *output = toplevel->output;
 		bool showing = qoo_toplevel_on_current(toplevel);
-		int made = qoo_desktop_insert(output, toplevel->desktop + 1,
-			qoo_toplevel_title(toplevel), toplevel->id);
+		int made = qoo_desktop_insert(output, toplevel->desktop + 1, "",
+			toplevel->id);
 		if (made >= 0) {
-			toplevel->desktop = made;
-			toplevel->nparked = 0;
 			/* A program's cursor that is in it goes where it goes. */
 			struct qoo_cursor *in;
 			wl_list_for_each(in, &server->cursors, link) {
@@ -780,6 +871,8 @@ void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen)
 		qoo_toplevel_raise(toplevel);
 	}
 	qoo_covered_update(server);
+	server->keep_still--;
+	qoo_effect_reshape_to(effect, &box);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());
@@ -810,8 +903,15 @@ void qoo_toplevel_set_minimized(struct qoo_toplevel *toplevel, bool minimized) {
 	if (!toplevel->mapped || toplevel->minimized == minimized) {
 		return;
 	}
+	if (minimized) {
+		qoo_effect_tuck(toplevel, true);
+	}
 	toplevel->minimized = minimized;
 	qoo_toplevel_update_visibility(toplevel);
+	if (!minimized) {
+		qoo_toplevel_raise(toplevel);
+		qoo_effect_tuck(toplevel, false);
+	}
 	if (minimized) {
 		struct qoo_cursor *cursor;
 		wl_list_for_each(cursor, &server->cursors, link) {
@@ -891,6 +991,20 @@ struct qoo_cursor *qoo_cursor_for_pid(struct qoo_server *server, pid_t pid,
 		}
 	}
 	return qoo_cursor_by_id(server, environ_cursor_id(pid));
+}
+
+/* Was it started by a cursor that is no longer there? */
+bool qoo_pid_orphan(struct qoo_server *server, pid_t pid) {
+	int depth = 0;
+	for (pid_t p = pid; p > 1 && depth < 32; p = parent_pid(p), depth++) {
+		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
+			if (server->spawns[i].pid == p) {
+				return server->spawns[i].orphan;
+			}
+		}
+	}
+	uint32_t id = environ_cursor_id(pid);
+	return id && !qoo_cursor_by_id(server, id);
 }
 
 /* Is this word of a launch a name for the app whose windows call themselves
@@ -1084,6 +1198,9 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		qoo_toplevel_set_fullscreen(toplevel, true);
 	}
 	qoo_covered_update(server);
+	if (!toplevel->fullscreen) {
+		qoo_effect_open(toplevel);
+	}
 	wlr_log(WLR_INFO, "window %u mapped (pid %d) for cursor %u", toplevel->id,
 		(int)toplevel->cseat->pid, owner ? owner->id : 0);
 }
@@ -1132,6 +1249,7 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	qoo_arrange_changed_of(toplevel);
 	struct qoo_server *server = toplevel->server;
 
+	qoo_effect_close(toplevel);
 	toplevel->mapped = false;
 	toplevel->minimized = false;
 	toplevel->tile = QOO_TILE_NONE;
@@ -1202,6 +1320,10 @@ static void toplevel_handle_destroy(struct wl_listener *listener, void *data) {
 	}
 	toplevel_drop_decoration(toplevel);
 	qoo_foreign_unmap(toplevel);
+	qoo_effect_drop(toplevel);
+	if (toplevel->title_buffer) {
+		wlr_buffer_unlock(toplevel->title_buffer);
+	}
 	wl_list_remove(&toplevel->map.link);
 	wl_list_remove(&toplevel->unmap.link);
 	wl_list_remove(&toplevel->commit.link);
@@ -1214,6 +1336,7 @@ static void toplevel_handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&toplevel->set_title.link);
 	wl_list_remove(&toplevel->link);
 	wlr_scene_node_destroy(&toplevel->tree->node);
+	free(toplevel->chip_colors);
 	free(toplevel);
 }
 

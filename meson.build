@@ -20,6 +20,8 @@ pangocairo = dependency('pangocairo')
 libinput = dependency('libinput')
 libdrm = dependency('libdrm')
 pixman = dependency('pixman-1')
+png = dependency('libpng')
+threads = dependency('threads')
 m = meson.get_compiler('c').find_library('m')
 
 # Optional: the notification service needs sd-bus; unlocking with the login
@@ -74,13 +76,16 @@ executable('qoo',
   [
     'src/main.c',
     'src/output.c',
+    'src/overview.c',
     'src/cseat.c',
     'src/cursor.c',
     'src/input.c',
     'src/toplevel.c',
     'src/clipboard.c',
     'src/draw.c',
+    'src/text.c',
     'src/ipc.c',
+    'src/anim.c',
     'src/apps.c',
     'src/launcher.c',
     'src/panel.c',
@@ -99,7 +104,7 @@ executable('qoo',
     protocol_headers,
     changelog_h,
   ],
-  dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, m, sdbus, pam, jpeg],
+  dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, png, threads, m, sdbus, pam, jpeg],
   install: true,
 )
 

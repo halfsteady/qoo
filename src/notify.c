@@ -8,6 +8,7 @@
  * Without a session bus the service is simply absent; notifications sent
  * through the control socket still work.
  */
+#include <linux/input-event-codes.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef HAVE_SDBUS
@@ -22,6 +23,14 @@
 #define TOAST_MARGIN 12
 #define TOAST_VISIBLE 4       // per screen; the rest wait their turn
 #define TOAST_DEFAULT_MS 6000
+#define TOAST_MOST 60         // kept at once; past that the oldest waiting one goes
+
+/* A question has two buttons, and takes no click in its first moments where
+ * it is: it may have come up under a pointer that was about to press on
+ * something else. */
+#define QUESTION_LINES 14
+#define QUESTION_BUTTON_H 30
+#define QUESTION_SETTLE_MS 500
 
 struct toast {
 	struct wl_list link; // qoo_notify.toasts, oldest first
@@ -32,6 +41,8 @@ struct toast {
 	float color[4];
 	bool has_color;
 	bool default_action;
+	bool question; // qoo's own (qoo_notify_ask): with buttons to answer it
+	uint32_t there_since; // when it came to where it is
 	int timeout_ms; // 0: stays until dismissed
 	struct qoo_output *output;
 	struct wl_event_source *timer;
@@ -74,22 +85,33 @@ static void notify_layout(struct qoo_notify *notify);
 
 /* ---- drawing ----------------------------------------------------------- */
 
+/* Where a question's buttons are, from its corner: 0 to refuse, 1 to allow. */
+static struct wlr_box question_button(struct toast *toast, int which) {
+	const int pad = 12, gap = 8, width = (TOAST_WIDTH - 2 * pad - 4 - gap) / 2;
+	return (struct wlr_box){pad + 4 + which * (width + gap),
+		toast->box.height - pad - QUESTION_BUTTON_H, width, QUESTION_BUTTON_H};
+}
+
 static void toast_render(struct toast *toast) {
 	const int pad = 12, icon = 32;
 	int text_x = pad + 4 + icon + 10;
 	int text_w = TOAST_WIDTH - text_x - pad;
 	bool has_app = toast->app && toast->app[0];
 	bool has_body = toast->body && toast->body[0];
+	/* (A question is shown whole: nothing that is being agreed to may be
+	 * behind an ellipsis.) */
+	int lines = toast->question ? QUESTION_LINES : 4;
 	int tw, app_h = 0, summary_h = 0, body_h = 0;
 	if (has_app) {
 		qoo_text_size("Sans 8", toast->app, text_w, &tw, &app_h);
 	}
 	qoo_text_size("Sans Bold 10", toast->summary, text_w, &tw, &summary_h);
 	if (has_body) {
-		body_h = qoo_text_block(NULL, "Sans 9", toast->body, 0, 0, text_w, 4, NULL);
+		body_h = qoo_text_block(NULL, "Sans 9", toast->body, 0, 0, text_w, lines, NULL);
 	}
 	int text_h = app_h + (has_app ? 2 : 0) + summary_h + (has_body ? 3 + body_h : 0);
-	int height = (text_h > icon ? text_h : icon) + 2 * pad;
+	int height = (text_h > icon ? text_h : icon) + 2 * pad +
+		(toast->question ? QUESTION_BUTTON_H + pad : 0);
 
 	struct wlr_buffer *buffer;
 	cairo_t *cr = qoo_canvas_begin(TOAST_WIDTH, height, &buffer);
@@ -126,14 +148,30 @@ static void toast_render(struct toast *toast) {
 	qoo_text_draw(cr, "Sans Bold 10", toast->summary, text_x, y, text_w, white);
 	y += summary_h + 3;
 	if (has_body) {
-		qoo_text_block(cr, "Sans 9", toast->body, text_x, y, text_w, 4, soft);
+		qoo_text_block(cr, "Sans 9", toast->body, text_x, y, text_w, lines, soft);
+	}
+	toast->box.width = TOAST_WIDTH;
+	toast->box.height = height;
+	for (int i = 0; toast->question && i < 2; i++) {
+		struct wlr_box box = question_button(toast, i);
+		const char *label = i ? "Allow" : "Refuse";
+		int th;
+		qoo_rounded_rect(cr, box.x + 0.5, box.y + 0.5, box.width - 1,
+			box.height - 1, 7);
+		if (i) {
+			cairo_set_source_rgba(cr, 0.27, 0.49, 0.93, 1);
+		} else {
+			cairo_set_source_rgba(cr, 1, 1, 1, 0.09);
+		}
+		cairo_fill(cr);
+		qoo_text_size("Sans Bold 9", label, box.width, &tw, &th);
+		qoo_text_draw(cr, "Sans Bold 9", label, box.x + (box.width - tw) / 2,
+			box.y + (box.height - th) / 2, box.width, white);
 	}
 	qoo_canvas_end(cr);
 
 	qoo_scene_set_buffer(toast->node, buffer);
 	wlr_buffer_drop(buffer);
-	toast->box.width = TOAST_WIDTH;
-	toast->box.height = height;
 }
 
 /* The screen a toast belongs on, if that screen is still around. */
@@ -167,7 +205,12 @@ static void notify_layout(struct qoo_notify *notify) {
 			bool fits = area.width > 0 && shown < TOAST_VISIBLE &&
 				y + toast->box.height <= area.y + area.height;
 			if (fits) {
-				toast->box.x = area.x + area.width - TOAST_WIDTH - TOAST_MARGIN;
+				int x = area.x + area.width - TOAST_WIDTH - TOAST_MARGIN;
+				if (!toast->node->node.enabled || toast->box.x != x ||
+						toast->box.y != y) {
+					toast->there_since = qoo_now_msec();
+				}
+				toast->box.x = x;
 				toast->box.y = y;
 				wlr_scene_node_set_position(&toast->node->node, toast->box.x,
 					toast->box.y);
@@ -177,6 +220,9 @@ static void notify_layout(struct qoo_notify *notify) {
 					/* The clock starts when it can actually be read. */
 					wl_event_source_timer_update(toast->timer, toast->timeout_ms);
 				}
+			}
+			if (fits && !toast->shown && !toast->node->node.enabled) {
+				qoo_fade_in(output, toast->node);
 			}
 			toast->shown = toast->shown || fits;
 			wlr_scene_node_set_enabled(&toast->node->node, fits);
@@ -297,17 +343,49 @@ static char *plain_text(const char *in) {
 	return out;
 }
 
+/* What an app sent, up to a length anybody would read. */
+static char *clamped(const char *text, size_t most) {
+	size_t size = strnlen(text ? text : "", most) + 1;
+	char *copy = malloc(size);
+	qoo_text_copy(copy, size, text);
+	return copy;
+}
+
+/* An app that sends them by the hundred does not get to keep them all: past
+ * a limit the oldest that is still waiting to be seen makes room. */
+static void notify_make_room(struct qoo_notify *notify) {
+	if (wl_list_length(&notify->toasts) < TOAST_MOST) {
+		return;
+	}
+	struct toast *toast, *oldest = NULL;
+	wl_list_for_each(toast, &notify->toasts, link) {
+		if (!toast->question && (!oldest ||
+				(oldest->node->node.enabled && !toast->node->node.enabled))) {
+			oldest = toast;
+		}
+	}
+	if (oldest) {
+		toast_destroy(oldest, CLOSE_EXPIRED);
+	}
+}
+
 /*
- * Show a notification (or replace the one with id `replaces`). `cursor` is
- * the cursor it belongs to, if that is known. Returns its id.
+ * Show a notification (or replace the one with id `replaces`, if that came
+ * from the same bus: nobody rewrites another's, and least of all qoo's own
+ * questions). `cursor` is the cursor it belongs to, if that is known.
+ * Returns its id.
  */
 static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 		struct qoo_cursor *cursor, uint32_t replaces, const char *app,
 		const char *icon, const char *summary, const char *body, int timeout_ms,
-		bool default_action) {
+		bool default_action, bool question) {
 	struct qoo_server *server = notify->server;
-	struct toast *toast = replaces ? toast_by_id(notify, replaces) : NULL;
+	struct toast *toast = replaces && bus ? toast_by_id(notify, replaces) : NULL;
+	if (toast && toast->bus != bus) {
+		toast = NULL;
+	}
 	if (!toast) {
+		notify_make_room(notify);
 		toast = calloc(1, sizeof(*toast));
 		toast->notify = notify;
 		toast->id = ++notify->next_id;
@@ -317,7 +395,8 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 		toast->node = wlr_scene_buffer_create(server->layer_toasts, NULL);
 		wlr_scene_node_set_enabled(&toast->node->node, false);
 		toast->timer = wl_event_loop_add_timer(server->loop, toast_expire, toast);
-		wl_list_insert(notify->toasts.prev, &toast->link);
+		/* (A question does not wait behind whatever else is up.) */
+		wl_list_insert(question ? &notify->toasts : notify->toasts.prev, &toast->link);
 	} else {
 		free(toast->app);
 		free(toast->icon);
@@ -325,11 +404,16 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 		free(toast->body);
 		toast->shown = false; // restart its clock
 	}
-	toast->app = strdup(app ? app : "");
-	toast->icon = strdup(icon ? icon : "");
-	toast->summary = plain_text(summary && summary[0] ? summary : "Notification");
-	toast->body = plain_text(body ? body : "");
+	toast->app = clamped(app, 100);
+	toast->icon = clamped(icon, 1000);
+	char *full = clamped(summary && summary[0] ? summary : "Notification", 300);
+	toast->summary = question ? strdup(full) : plain_text(full);
+	free(full);
+	full = clamped(body, 2000);
+	toast->body = question ? strdup(full) : plain_text(full);
+	free(full);
 	toast->default_action = default_action;
+	toast->question = question;
 	toast->bus = bus;
 	toast->timeout_ms = timeout_ms < 0 ? TOAST_DEFAULT_MS : timeout_ms;
 	wl_event_source_timer_update(toast->timer, 0);
@@ -353,23 +437,49 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 uint32_t qoo_notify_ask(struct qoo_server *server, const char *summary,
 		const char *body, int timeout_ms) {
 	return server->notify ? notify_show(server->notify, NULL, NULL, 0, "", "",
-		summary, body, timeout_ms, false) : 0;
+		summary, body, timeout_ms, false, true) : 0;
 }
 
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 		const char *summary, const char *body) {
 	return server->notify ? notify_show(server->notify, NULL, cursor, 0, "", "",
-		summary, body, -1, false) : 0;
+		summary, body, -1, false, false) : 0;
 }
 
-/* A click on a notification: do what it stands for, and put it away. */
+/* Put a notification away. */
 void qoo_notify_dismiss(struct qoo_server *server, uint32_t id) {
 	struct qoo_notify *notify = server->notify;
+	struct toast *toast = notify ? toast_by_id(notify, id) : NULL;
+	if (toast) {
+		toast_destroy(toast, CLOSE_DISMISSED);
+	}
+}
+
+/* A click on a notification does what it stands for, and puts it away; with
+ * another button it only puts it away. */
+void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
+		double lx, double ly) {
+	struct qoo_notify *notify = cursor->server->notify;
 	struct toast *toast = notify ? toast_by_id(notify, id) : NULL;
 	if (!toast) {
 		return;
 	}
-	if (toast->default_action) {
+	if (toast->question) {
+		bool answered = button == BTN_RIGHT, allow = false;
+		for (int i = 0; button == BTN_LEFT && i < 2; i++) {
+			struct wlr_box box = question_button(toast, i);
+			if (wlr_box_contains_point(&box, lx - toast->box.x, ly - toast->box.y)) {
+				answered = true;
+				allow = i == 1;
+			}
+		}
+		/* (A lent cursor does not get to answer for the person.) */
+		if (!answered || qoo_grant_for_cursor(cursor->server, cursor->id) ||
+				qoo_now_msec() - toast->there_since < QUESTION_SETTLE_MS) {
+			return;
+		}
+		qoo_grant_ask_answer(cursor->server, id, allow);
+	} else if (button == BTN_LEFT && toast->default_action) {
 		notify_emit_action(toast->bus, id);
 	}
 	toast_destroy(toast, CLOSE_DISMISSED);
@@ -391,20 +501,6 @@ uint32_t qoo_notify_at(struct qoo_server *server, double lx, double ly) {
 	return 0;
 }
 
-static void json_text(FILE *out, const char *text) {
-	fputc('"', out);
-	for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
-		if (*p == '"' || *p == '\\') {
-			fprintf(out, "\\%c", *p);
-		} else if (*p < 0x20) {
-			fprintf(out, "\\u%04x", *p);
-		} else {
-			fputc(*p, out);
-		}
-	}
-	fputc('"', out);
-}
-
 void qoo_notify_describe(struct qoo_server *server, FILE *out) {
 	struct qoo_notify *notify = server->notify;
 	fprintf(out, "{\"ok\":true,\"service\":%s,\"buses\":%d,\"notifications\":[",
@@ -417,11 +513,11 @@ void qoo_notify_describe(struct qoo_server *server, FILE *out) {
 			if (!first) fputc(',', out);
 			first = false;
 			fprintf(out, "{\"id\":%u,\"app\":", toast->id);
-			json_text(out, toast->app);
+			qoo_json_string(out, toast->app);
 			fputs(",\"summary\":", out);
-			json_text(out, toast->summary);
+			qoo_json_string(out, toast->summary);
 			fputs(",\"body\":", out);
-			json_text(out, toast->body);
+			qoo_json_string(out, toast->body);
 			if (toast->cursor_id) {
 				fprintf(out, ",\"cursor\":%u", toast->cursor_id);
 			} else {
@@ -429,10 +525,18 @@ void qoo_notify_describe(struct qoo_server *server, FILE *out) {
 			}
 			struct qoo_output *output = toast_output(toast);
 			fputs(",\"output\":", out);
-			json_text(out, output ? output->wlr_output->name : "");
+			qoo_json_string(out, output ? output->wlr_output->name : "");
 			fprintf(out, ",\"visible\":%s,\"x\":%d,\"y\":%d,\"width\":%d,"
-				"\"height\":%d}", toast->node->node.enabled ? "true" : "false",
+				"\"height\":%d", toast->node->node.enabled ? "true" : "false",
 				toast->box.x, toast->box.y, toast->box.width, toast->box.height);
+			for (int i = 0; toast->question && i < 2; i++) {
+				struct wlr_box box = question_button(toast, i);
+				fprintf(out, "%s{\"id\":\"%s\",\"x\":%d,\"y\":%d,\"width\":%d,"
+					"\"height\":%d}%s", i ? "," : ",\"buttons\":[",
+					i ? "allow" : "refuse", toast->box.x + box.x,
+					toast->box.y + box.y, box.width, box.height, i ? "]" : "");
+			}
+			fputc('}', out);
 		}
 	}
 	fputs("]}", out);
@@ -528,7 +632,7 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 		sd_bus_creds_unref(creds);
 	}
 	uint32_t id = notify_show(notify, bus, cursor, replaces, app, icon, summary,
-		body, timeout, default_action);
+		body, timeout, default_action, false);
 	return sd_bus_reply_method_return(m, "u", id);
 }
 
@@ -542,7 +646,7 @@ static int method_close(sd_bus_message *m, void *data, sd_bus_error *e) {
 	}
 	r = sd_bus_reply_method_return(m, "");
 	struct toast *toast = toast_by_id(notify, id);
-	if (toast) {
+	if (toast && toast->bus == bus) {
 		toast_destroy(toast, CLOSE_REQUESTED);
 	}
 	return r;

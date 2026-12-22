@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <sys/stat.h>
 #ifdef HAVE_JPEG
 #include <jpeglib.h>
 #endif
@@ -213,6 +215,10 @@ static cairo_surface_t *read_jpeg(const char *path, int want) {
 /* Can qoo show this file as a background? (By what it starts with.) */
 bool qoo_wallpaper_can_read(const char *path) {
 	unsigned char start[8] = {0};
+	struct stat about;
+	if (stat(path, &about) != 0 || !S_ISREG(about.st_mode)) {
+		return false; // (a pipe would keep everyone waiting for its other end)
+	}
 	FILE *file = fopen(path, "rb");
 	if (!file) {
 		return false;
@@ -229,19 +235,22 @@ bool qoo_wallpaper_can_read(const char *path) {
 #endif
 }
 
-static bool paint_image(cairo_t *cr, const char *path, int w, int h) {
-	cairo_surface_t *image = NULL;
-	unsigned char start[2] = {0};
+static int read_start(const char *path) {
 	FILE *file = fopen(path, "rb");
+	int first = file ? fgetc(file) : EOF;
 	if (file) {
-		if (fread(start, 1, 2, file) != 2) {
-			start[0] = 0;
-		}
 		fclose(file);
 	}
-	if (start[0] == 0xff && start[1] == 0xd8) {
+	return first;
+}
+
+static bool paint_image(cairo_t *cr, const char *path, int w, int h) {
+	cairo_surface_t *image = NULL;
+	if (!qoo_wallpaper_can_read(path)) {
+		image = NULL;
+	} else if (read_start(path) == 0xff) {
 #ifdef HAVE_JPEG
-		image = read_jpeg(path, w > h ? w : h);
+		image = read_jpeg(path, (int)((w > h ? w : h) * qoo_draw_scale()));
 #endif
 	} else {
 		image = cairo_image_surface_create_from_png(path);
@@ -266,41 +275,127 @@ static bool paint_image(cairo_t *cr, const char *path, int w, int h) {
 	return true;
 }
 
-/* One screen's worth of background, for a desktop drawn out of sight. */
-struct wlr_buffer *qoo_wallpaper_draw(struct qoo_server *server, int width,
+/*
+ * One screen's worth of background, as it is to be shown. Reading a big
+ * picture takes a good part of a second, and everyone waits for it, so the
+ * last few are kept: a program going from desktop to desktop asks for the
+ * same one every time.
+ */
+#define KEPT_BACKGROUNDS 4
+static struct background {
+	struct wlr_buffer *buffer; // the picture, as it goes on the screen
+	cairo_surface_t *surface;  // the same one, to draw from
+	char *path; // "": one of the generated styles
+	struct timespec changed;
+	int style, width, height;
+	double scale;
+	uint64_t id, used;
+	bool failed; // the picture could not be read: a style in its place
+} backgrounds[KEPT_BACKGROUNDS];
+
+static struct background *background_for(struct qoo_server *server, int width,
 		int height) {
+	static uint64_t clock, made;
+	const char *path = getenv("QOO_WALLPAPER");
+	path = path ? path : "";
+	int style = qoo_backdrop_current(server);
+	double scale = qoo_draw_scale();
+	struct stat about = {0};
+	if (path[0]) {
+		stat(path, &about);
+	}
+	struct background *oldest = &backgrounds[0];
+	for (int i = 0; i < KEPT_BACKGROUNDS; i++) {
+		struct background *kept = &backgrounds[i];
+		if (kept->buffer && !strcmp(kept->path, path) && kept->width == width &&
+				kept->height == height && kept->scale == scale &&
+				((path[0] && !kept->failed) || kept->style == style) &&
+				kept->changed.tv_sec == about.st_mtim.tv_sec &&
+				kept->changed.tv_nsec == about.st_mtim.tv_nsec) {
+			kept->used = ++clock;
+			return kept;
+		}
+		if (kept->used < oldest->used) {
+			oldest = kept;
+		}
+	}
 	struct wlr_buffer *buffer;
 	cairo_t *cr = qoo_canvas_begin(width, height, &buffer);
 	if (!cr) {
 		return NULL;
 	}
-	const char *path = getenv("QOO_WALLPAPER");
-	if (!path || !path[0] || !paint_image(cr, path, width, height)) {
-		paint_generated(cr, width, height, &backdrops[qoo_backdrop_current(server)]);
-		dither(cairo_get_target(cr));
+	if (oldest->buffer) {
+		cairo_surface_destroy(oldest->surface);
+		wlr_buffer_unlock(oldest->buffer); // (a screen may be showing it still)
+		free(oldest->path);
+	}
+	/* (Kept by the lock: it lives as long as it is here or on a screen.) */
+	wlr_buffer_lock(buffer);
+	wlr_buffer_drop(buffer);
+	cairo_surface_t *surface = cairo_surface_reference(cairo_get_target(cr));
+	*oldest = (struct background){.buffer = buffer, .surface = surface,
+		.path = strdup(path), .changed = about.st_mtim, .style = style,
+		.width = width, .height = height, .scale = scale, .id = ++made, .used = ++clock};
+	if (!path[0] || !paint_image(cr, path, width, height)) {
+		oldest->failed = path[0] != '\0';
+		paint_generated(cr, width, height, &backdrops[style]);
+		dither(surface);
 	}
 	qoo_canvas_end(cr);
-	return buffer;
+	return oldest;
+}
+
+/* The background of a screen that size. It is not the caller's to drop: the
+ * same one is given to all who ask. */
+struct wlr_buffer *qoo_wallpaper_draw(struct qoo_server *server, int width,
+		int height) {
+	struct background *background = background_for(server, width, height);
+	if (background) {
+		picture_failed = background->failed;
+	}
+	return background ? background->buffer : NULL;
+}
+
+/* A small one of it, onto a drawing. */
+void qoo_wallpaper_paint(cairo_t *cr, struct qoo_output *output, double x,
+		double y, int width, int height) {
+	static cairo_surface_t *small, *of;
+	static int small_w, small_h;
+	static double small_scale;
+	struct background *background = background_for(output->server,
+		output->box.width, output->box.height);
+	if (!background) {
+		return;
+	}
+	double scale = qoo_draw_scale();
+	if (!small || of != background->surface || small_w != width ||
+			small_h != height || small_scale != scale) {
+		if (small) {
+			cairo_surface_destroy(small);
+			cairo_surface_destroy(of);
+		}
+		small = cairo_image_surface_create(CAIRO_FORMAT_RGB24,
+			(int)ceil(width * scale), (int)ceil(height * scale));
+		cairo_surface_set_device_scale(small, scale, scale);
+		cairo_t *to = cairo_create(small);
+		cairo_scale(to, (double)width / output->box.width,
+			(double)height / output->box.height);
+		cairo_set_source_surface(to, background->surface, 0, 0);
+		cairo_pattern_set_filter(cairo_get_source(to), CAIRO_FILTER_GOOD);
+		cairo_paint(to);
+		cairo_destroy(to);
+		of = cairo_surface_reference(background->surface);
+		small_w = width;
+		small_h = height;
+		small_scale = scale;
+	}
+	cairo_set_source_surface(cr, small, x, y);
+	cairo_paint(cr);
 }
 
 /* (Re)draw the background: every screen gets the whole picture. */
 void qoo_wallpaper_update(struct qoo_server *server) {
-	struct wlr_box box;
-	wlr_output_layout_get_box(server->output_layout, NULL, &box);
-	if (box.width <= 0 || box.height <= 0) {
-		return;
-	}
-	struct wlr_buffer *buffer;
-	cairo_t *cr = qoo_canvas_begin(box.width, box.height, &buffer);
-	if (!cr) {
-		return;
-	}
-	const char *path = getenv("QOO_WALLPAPER");
-	const struct backdrop *style = &backdrops[qoo_backdrop_current(server)];
-	bool generated = false;
-	picture_failed = false;
-	cairo_set_source_rgb(cr, 0.07, 0.09, 0.16); // between screens, if anywhere
-	cairo_paint(cr);
+	bool failed = false;
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		struct wlr_box screen;
@@ -309,31 +404,25 @@ void qoo_wallpaper_update(struct qoo_server *server) {
 		if (wlr_box_empty(&screen)) {
 			continue;
 		}
-		cairo_save(cr);
-		cairo_translate(cr, screen.x - box.x, screen.y - box.y);
-		cairo_rectangle(cr, 0, 0, screen.width, screen.height);
-		cairo_clip(cr);
-		if (!path || !path[0] || !paint_image(cr, path, screen.width, screen.height)) {
-			picture_failed = path && path[0];
-			paint_generated(cr, screen.width, screen.height, style);
-			generated = true;
+		struct background *background =
+			background_for(server, screen.width, screen.height);
+		if (!background) {
+			continue;
 		}
-		cairo_restore(cr);
+		failed = failed || background->failed;
+		if (!output->wallpaper) {
+			output->wallpaper = wlr_scene_buffer_create(server->layer_bg, NULL);
+		}
+		wlr_scene_node_set_position(&output->wallpaper->node, screen.x, screen.y);
+		if (output->wallpaper_id != background->id) {
+			output->wallpaper_id = background->id;
+			qoo_scene_set_buffer(output->wallpaper, background->buffer);
+			pixman_region32_t opaque;
+			pixman_region32_init_rect(&opaque, 0, 0, screen.width, screen.height);
+			wlr_scene_buffer_set_opaque_region(output->wallpaper, &opaque);
+			pixman_region32_fini(&opaque);
+		}
 	}
-	if (generated) {
-		dither(cairo_get_target(cr));
-	}
-	qoo_canvas_end(cr);
-
-	if (!server->wallpaper) {
-		server->wallpaper = wlr_scene_buffer_create(server->layer_bg, NULL);
-	}
-	wlr_scene_node_set_position(&server->wallpaper->node, box.x, box.y);
-	qoo_scene_set_buffer(server->wallpaper, buffer);
-	pixman_region32_t opaque;
-	pixman_region32_init_rect(&opaque, 0, 0, box.width, box.height);
-	wlr_scene_buffer_set_opaque_region(server->wallpaper, &opaque);
-	pixman_region32_fini(&opaque);
-	wlr_buffer_drop(buffer);
+	picture_failed = failed;
 	qoo_views_repaint(server);
 }

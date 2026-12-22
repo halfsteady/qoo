@@ -113,6 +113,17 @@ static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 		event->hotspot_x, event->hotspot_y);
 }
 
+/* Who is using this app, for things it says someone asked for: whoever is
+ * typing in it, or has just clicked in it. A pointer passing over it is no
+ * request. */
+struct qoo_cursor *qoo_cseat_user(struct qoo_cseat *cs) {
+	if (cs->keyboard_owner) {
+		return cs->keyboard_owner;
+	}
+	return cs->pointer_owner && cs->pressed_at &&
+		qoo_now_msec() - cs->pressed_at < 3000 ? cs->pointer_owner : NULL;
+}
+
 static void cseat_request_set_selection(struct wl_listener *listener, void *data) {
 	struct qoo_cseat *cs = wl_container_of(listener, cs, request_set_selection);
 	struct wlr_seat_request_set_selection_event *event = data;

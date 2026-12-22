@@ -38,6 +38,7 @@ static void usage(const char *argv0) {
 		"                            plum slate mist night\n"
 		"  QOO_CLOCK=12|24           the panel's clock (default 24)\n"
 		"  QOO_CLOCK_DATE=off        the time without the date\n"
+		"  QOO_ANIMATIONS=off        nothing slides, grows or fades\n"
 		"  QOO_PANEL=off             no panel\n"
 		"  QOO_POINTERS=shared       every mouse drives cursor 1 (default: one cursor per mouse)\n"
 		"  QOO_DESKTOPS=N            desktops on each screen, 1 to 9 (default 4)\n"
@@ -45,7 +46,7 @@ static void usage(const char *argv0) {
 		"  QOO_LOCK_AFTER=MINUTES    lock the screen after this long without input\n"
 		"  QOO_LOCK_PASSWORD=TEXT    unlock with this instead of the login password (demos)\n"
 		"  QOO_CONFIG=FILE           read this config file instead\n"
-		"  QOO_STARTUP=CMD           same as -s\n"
+		"  QOO_STARTUP=CMD           the same; with -s as well, both are run\n"
 		"  QOO_HEADLESS_SIZE=WxH     size of the headless output (default 1920x1080)\n",
 		argv0);
 }
@@ -85,6 +86,9 @@ int main(int argc, char *argv[]) {
 	server.shared_pointer = pointers && !strcmp(pointers, "shared");
 
 	server.display = wl_display_create();
+	/* An app that is busy for a moment is not cut off for being behind with
+	 * its events (the default leaves room for a second or so of mouse). */
+	wl_display_set_default_max_buffer_size(server.display, 1024 * 1024);
 	server.loop = wl_display_get_event_loop(server.display);
 	server.backend = wlr_backend_autocreate(server.loop, &server.session);
 	if (!server.backend) {
@@ -118,6 +122,7 @@ int main(int argc, char *argv[]) {
 	wlr_single_pixel_buffer_manager_v1_create(server.display);
 	wlr_fractional_scale_manager_v1_create(server.display, 1);
 
+	qoo_anim_init(&server);
 	qoo_output_init(&server);
 	wlr_xdg_output_manager_v1_create(server.display, server.output_layout);
 	/* Screen capture: screenshots (grim) and remote viewing (wayvnc). */
@@ -152,7 +157,7 @@ int main(int argc, char *argv[]) {
 			wlr_log(WLR_ERROR, "virtual_screens: expected WIDTHxHEIGHT, got \"%s\"", p);
 			break;
 		}
-		const char *error = qoo_output_add_virtual(&server, width, height, NULL);
+		const char *error = qoo_output_add_virtual(&server, width, height, NULL, NULL);
 		if (error) {
 			wlr_log(WLR_ERROR, "virtual_screens: %s", error);
 		}
@@ -179,11 +184,11 @@ int main(int argc, char *argv[]) {
 	wl_list_for_each(entry, &server.autostart, link) {
 		qoo_spawn(&server, first, entry->command);
 	}
-	if (!startup_cmd) {
-		startup_cmd = getenv("QOO_STARTUP");
-	}
-	if (startup_cmd && *startup_cmd) {
-		qoo_spawn(&server, first, startup_cmd);
+	const char *startups[] = {getenv("QOO_STARTUP"), startup_cmd};
+	for (int i = 0; i < 2; i++) {
+		if (startups[i] && startups[i][0]) {
+			qoo_spawn(&server, first, startups[i]);
+		}
 	}
 	unsetenv("QOO_STARTUP"); // (not for the programs qoo starts)
 

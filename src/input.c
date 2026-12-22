@@ -153,6 +153,7 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	}
 	if (old->last_pointer == device) {
 		old->last_pointer = NULL;
+		qoo_cursor_release_buttons(old);
 	}
 	if (old->last_keyboard == device) {
 		old->last_keyboard = NULL;
@@ -174,6 +175,21 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 pid_t qoo_spawn(struct qoo_server *server, struct qoo_cursor *cursor,
 		const char *cmd) {
 	return qoo_spawn_app(server, cursor, cmd, NULL);
+}
+
+/* For a program about to be started: signals do what they do anywhere. (qoo
+ * has some of them for itself, and one that was started in the background by
+ * a script was told to ignore Ctrl+C: a terminal in it would pass that on to
+ * everything run there.) */
+void qoo_child_signals(void) {
+	sigset_t none;
+	sigemptyset(&none);
+	sigprocmask(SIG_SETMASK, &none, NULL);
+	static const int usual[] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGPIPE, SIGCHLD,
+		SIGTSTP, SIGTTIN, SIGTTOU};
+	for (size_t i = 0; i < sizeof(usual) / sizeof(usual[0]); i++) {
+		signal(usual[i], SIG_DFL);
+	}
 }
 
 pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
@@ -206,11 +222,7 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 			unsetenv("XDG_ACTIVATION_TOKEN");
 			unsetenv("DESKTOP_STARTUP_ID");
 		}
-		sigset_t set;
-		sigemptyset(&set);
-		sigprocmask(SIG_SETMASK, &set, NULL);
-		signal(SIGCHLD, SIG_DFL);
-		signal(SIGPIPE, SIG_DFL);
+		qoo_child_signals();
 		if (cursor) {
 			char id[16];
 			snprintf(id, sizeof(id), "%u", cursor->id);
@@ -224,6 +236,7 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 	server->spawns[server->spawn_next].cursor_id = cursor ? cursor->id : 0;
 	server->spawns[server->spawn_next].time = qoo_now_msec();
 	server->spawns[server->spawn_next].used = false;
+	server->spawns[server->spawn_next].orphan = false;
 	snprintf(server->spawns[server->spawn_next].what,
 		sizeof(server->spawns[0].what), "%s %s", names ? names : "", cmd);
 	server->spawn_next = (server->spawn_next + 1) % QOO_SPAWN_TABLE;
@@ -298,6 +311,12 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		qoo_spawn(server, cursor, server->screenshot_cmd);
 		return true;
 	}
+	/* (The key with the windows on it, over the number row of a Mac.) */
+	if (relevant == 0 && nsyms > 0 && syms[0] == XKB_KEY_XF86LaunchA && cursor &&
+			!qoo_cursor_roams(cursor)) {
+		qoo_overview_toggle(cursor);
+		return true;
+	}
 	/* Mod+Ctrl is for desktops. */
 	bool desktop_keys = server->mod != WLR_MODIFIER_CTRL &&
 		relevant == (server->mod | WLR_MODIFIER_CTRL);
@@ -326,6 +345,16 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 				(sym == XKB_KEY_Right ? 1 : -1);
 		} else if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
 			target = sym - XKB_KEY_1;
+		} else if (sym == XKB_KEY_Up || sym == XKB_KEY_Down) {
+			/* Up: all the desktops of this screen. Down: back again. */
+			if (output && !(cursor && qoo_cursor_roams(cursor))) {
+				if (sym == XKB_KEY_Up) {
+					qoo_overview_toggle(cursor);
+				} else {
+					qoo_overview_close(output);
+				}
+			}
+			return true;
 		} else {
 			return false;
 		}
@@ -360,7 +389,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	if (shift) {
 		if (sym == XKB_KEY_e) {
 			if (!lent) {
-				wl_display_terminate(server->display);
+				qoo_menu_quit(cursor); // (asks first, if anything is open)
 			}
 			return true;
 		}
@@ -376,7 +405,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			return true;
 		}
 		if (sym == XKB_KEY_p) {
-			if (cursor->focus) {
+			if (cursor->focus && !(lent && qoo_cursor_restricted(cursor))) {
 				qoo_toplevel_set_sticky(cursor->focus, !cursor->focus->sticky);
 			}
 			return true;
@@ -388,7 +417,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			sym == XKB_KEY_Up ? WLR_DIRECTION_UP :
 			sym == XKB_KEY_Down ? WLR_DIRECTION_DOWN : 0;
 		if (direction) {
-			if (cursor->focus && !cursor->fence) {
+			if (cursor->focus && !(lent && qoo_cursor_restricted(cursor))) {
 				qoo_toplevel_send_direction(cursor->focus, direction);
 			}
 			return true;
@@ -401,6 +430,11 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		return true;
 	case XKB_KEY_comma:
 		qoo_settings_open(cursor, NULL);
+		return true;
+	case XKB_KEY_w:
+		if (!qoo_cursor_roams(cursor)) {
+			qoo_overview_toggle(cursor);
+		}
 		return true;
 	case XKB_KEY_q:
 		if (cursor->focus) {
@@ -523,6 +557,19 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		qoo_launcher_key(cursor, kb, event);
 		return;
 	}
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && qoo_overview_at(cursor)) {
+		/* All desktops are in view: the keys are for finding a way about. */
+		const xkb_keysym_t *syms;
+		int nsyms = xkb_state_key_get_syms(kb->xkb_state, event->keycode + 8, &syms);
+		if (nsyms > 0) {
+			qoo_overview_key(cursor, syms[0],
+				wlr_keyboard_get_modifiers(kb) & WLR_MODIFIER_SHIFT);
+		}
+		if (device->nswallowed < QOO_MAX_SWALLOWED_KEYS) {
+			device->swallowed[device->nswallowed++] = event->keycode;
+		}
+		return;
+	}
 	struct qoo_cseat *cs = qoo_cursor_typing_target(cursor, NULL);
 	if (!cs) {
 		return;
@@ -610,6 +657,12 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 	if (cursor) {
 		if (cursor->last_pointer == device) {
 			cursor->last_pointer = NULL;
+			/* (A viewer that leaves, or a mouse that is unplugged, with a
+			 * button down: nobody is left to let go of it.) */
+			qoo_cursor_release_buttons(cursor);
+			if (cursor->swipe.on) {
+				qoo_swipe_end(cursor, true);
+			}
 		}
 		if (cursor->last_keyboard == device) {
 			cursor->last_keyboard = NULL;
@@ -787,30 +840,125 @@ static bool synth_tap(struct wlr_keyboard *kb, xkb_keysym_t sym) {
 	return true;
 }
 
-/* Type text as this cursor. Returns false if some character has no key. */
-bool qoo_synth_type(struct qoo_cursor *cursor, const char *utf8) {
-	struct wlr_keyboard *kb = qoo_cursor_synth_keyboard(cursor);
-	bool ok = true;
-	const unsigned char *p = (const unsigned char *)utf8;
-	while (*p) {
-		uint32_t ch;
-		int len;
-		if (*p < 0x80) { ch = *p; len = 1; }
-		else if ((*p & 0xe0) == 0xc0) { ch = *p & 0x1f; len = 2; }
-		else if ((*p & 0xf0) == 0xe0) { ch = *p & 0x0f; len = 3; }
-		else { ch = *p & 0x07; len = 4; }
-		for (int i = 1; i < len; i++) {
-			if ((p[i] & 0xc0) != 0x80) {
-				return false;
-			}
-			ch = (ch << 6) | (p[i] & 0x3f);
+/* The next character of `*p`, which moves past it. -1: that is not text. */
+static int32_t next_char(const unsigned char **p) {
+	const unsigned char *s = *p;
+	int len = *s < 0x80 ? 1 : (*s & 0xe0) == 0xc0 ? 2 : (*s & 0xf0) == 0xe0 ? 3 :
+		(*s & 0xf8) == 0xf0 ? 4 : 0;
+	int32_t ch = len == 1 ? *s : *s & (0xff >> (len + 1));
+	for (int i = 1; i < len; i++) {
+		if ((s[i] & 0xc0) != 0x80) {
+			len = 0;
+			break;
 		}
-		p += len;
-		if (!synth_tap(kb, keysym_for_char(ch))) {
-			ok = false;
+		ch = (ch << 6) | (s[i] & 0x3f);
+	}
+	*p += len ? len : 1;
+	return len ? ch : -1;
+}
+
+/* The keys that print something, by their Linux codes: each can be made to
+ * type any one character. (Those, and not the unused codes a keyboard has
+ * room for: some apps go by which key it was as well as by what it types.) */
+static const uint8_t printing_keys[] = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+	16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 32, 33, 34, 35, 36,
+	37, 38, 39, 40, 41, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53};
+#define PRINTING_KEYS (int)sizeof(printing_keys)
+
+/* A keyboard with these characters on it, one to a key, and Enter, Tab,
+ * Escape, Backspace and the space bar where they always are. */
+static struct xkb_keymap *keymap_of(const xkb_keysym_t *syms, int count) {
+	char *text = NULL;
+	size_t size = 0;
+	FILE *out = open_memstream(&text, &size);
+	fputs("xkb_keymap {\nxkb_keycodes \"qoo\" { minimum = 8; maximum = 255;\n"
+		"<ESC> = 9; <BKSP> = 22; <TAB> = 23; <RTRN> = 36; <SPCE> = 65;\n", out);
+	for (int i = 0; i < count; i++) {
+		fprintf(out, "<Q%d> = %d;\n", i, printing_keys[i] + 8);
+	}
+	fputs("};\nxkb_types \"qoo\" { include \"complete\" };\n"
+		"xkb_compatibility \"qoo\" { include \"complete\" };\n"
+		"xkb_symbols \"qoo\" {\n"
+		"key <ESC> { [ Escape ] };\nkey <BKSP> { [ BackSpace ] };\n"
+		"key <TAB> { [ Tab ] };\nkey <RTRN> { [ Return ] };\n"
+		"key <SPCE> { [ space ] };\n", out);
+	for (int i = 0; i < count; i++) {
+		fprintf(out, "key <Q%d> { [ 0x%x ] };\n", i, syms[i]);
+	}
+	fputs("};\n};\n", out);
+	fclose(out);
+	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct xkb_keymap *keymap = context ? xkb_keymap_new_from_string(context, text,
+		XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
+	xkb_context_unref(context);
+	free(text);
+	return keymap;
+}
+
+/*
+ * Type text as this cursor: the next stretch of it, up to `max` characters.
+ * Returns how many bytes of it that was. What the keyboard has no key for
+ * (an accented letter, a dash, an emoji) is typed on a keyboard made for the
+ * purpose, which the app is told about and which is put away again after.
+ * *ok turns false if some of it is not text at all.
+ */
+size_t qoo_synth_type(struct qoo_cursor *cursor, const char *utf8, int max,
+		bool *ok) {
+	struct wlr_keyboard *kb = qoo_cursor_synth_keyboard(cursor);
+	const unsigned char *start = (const unsigned char *)utf8, *p = start;
+	xkb_keysym_t syms[PRINTING_KEYS]; // the different ones among them
+	int count = 0;
+	bool missing = false;
+	/* How far this stretch goes: as many different characters as there are
+	 * keys to put them on. */
+	const unsigned char *end = p;
+	for (int n = 0; *p && n < max; n++) {
+		int32_t ch = next_char(&p);
+		xkb_keysym_t sym = ch < 0 ? XKB_KEY_NoSymbol : keysym_for_char((uint32_t)ch);
+		bool known = sym == XKB_KEY_NoSymbol || sym == XKB_KEY_Return ||
+			sym == XKB_KEY_Tab || sym == XKB_KEY_Escape ||
+			sym == XKB_KEY_BackSpace || sym == XKB_KEY_space;
+		for (int i = 0; i < count && !known; i++) {
+			known = syms[i] == sym;
+		}
+		if (!known) {
+			if (count == PRINTING_KEYS) {
+				break;
+			}
+			xkb_keycode_t code;
+			int level;
+			missing = missing || !find_key(kb->keymap, sym, &code, &level);
+			syms[count++] = sym;
+		}
+		end = p;
+	}
+	/* (With a key held, say Ctrl, it stays the keyboard it is.) */
+	struct xkb_keymap *made = missing && kb->num_keycodes == 0 ?
+		keymap_of(syms, count) : NULL;
+	struct xkb_keymap *usual = made ? xkb_keymap_ref(kb->keymap) : NULL;
+	if (made) {
+		wlr_keyboard_set_keymap(kb, made);
+		xkb_keymap_unref(made);
+	}
+	for (p = start; p < end;) {
+		int32_t ch = next_char(&p);
+		if (ch < 0 || !synth_tap(kb, keysym_for_char((uint32_t)ch))) {
+			*ok = false;
 		}
 	}
-	return ok;
+	if (usual) {
+		wlr_keyboard_set_keymap(kb, usual);
+		xkb_keymap_unref(usual);
+	}
+	return (size_t)(end - start);
+}
+
+/* Let go of every key a program is holding down as this cursor. */
+void qoo_synth_release(struct qoo_cursor *cursor) {
+	struct wlr_keyboard *kb = cursor->synth;
+	for (size_t left = kb ? kb->num_keycodes : 0; left > 0; left--) {
+		synth_key(kb, kb->keycodes[kb->num_keycodes - 1] + 8, false);
+	}
 }
 
 /* Press a key combination such as "ctrl+shift+c", "Return" or "alt+Tab". */

@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -143,11 +144,17 @@ class Session:
             "WLR_HEADLESS_OUTPUTS": "1",
             "QOO_HEADLESS_SIZE": "1600x900",
             "QOO_MOD": "alt",
+            # (What moves has tests of its own; QOO_TEST_ANIMATIONS=on runs
+            # all the others with it too.)
+            "QOO_ANIMATIONS": os.environ.get("QOO_TEST_ANIMATIONS", "off"),
             "HOME": self.dir,
         })
         self.env.pop("WAYLAND_DISPLAY", None)
         self.env.pop("DBUS_SESSION_BUS_ADDRESS", None)
         self.env.update(env or {})
+        self.env = {k: v for k, v in self.env.items() if v is not None}
+        if self.env.get("XDG_DATA_DIRS") == "SYSTEM":
+            self.env["XDG_DATA_DIRS"] = os.path.join(self.dir, "system") + ":/usr/share"
         self.log = open(os.path.join(OUT, f"{name}.log"), "w")
         if dbus:
             # A session bus of its own, as a login session would have.
@@ -168,8 +175,10 @@ class Session:
                 f.write(config.replace("{dir}", self.dir))
             self.env["QOO_CONFIG"] = path
         binary = os.environ.get("QOO_BIN", os.path.join(ROOT, "build", "qoo"))
-        self.proc = subprocess.Popen([binary],
-                                     env=self.env, stdout=self.log, stderr=subprocess.STDOUT)
+        # (Told to ignore Ctrl+C, as a script's background job is: ./dev host.)
+        self.proc = subprocess.Popen(
+            [binary], env=self.env, stdout=self.log, stderr=subprocess.STDOUT,
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
         sock = os.path.join(self.runtime, "qoo-wayland-0.sock")
         wait_for(lambda: os.path.exists(sock) or self.proc.poll() is not None, "qoo to start")
         if self.proc.poll() is not None:
@@ -282,6 +291,15 @@ def expect_file(path, expected, timeout=5.0):
 
 
 # ---------------------------------------------------------------------------
+
+
+def answer(s, cursor, note, which="allow", conn=None):
+    """Press a button of a question qoo has put on the desktop. (It takes no
+    click in its first half second, which may have been meant for whatever
+    was there before.)"""
+    time.sleep(0.6)
+    b = {b["id"]: b for b in note["buttons"]}[which]
+    return (conn or s).cmd("click", cursor, b["x"] + b["width"] // 2, b["y"] + b["height"] // 2)
 
 
 def test_starts(s):
@@ -1764,7 +1782,7 @@ def test_appearance(s):
     assert sheet_row(s, "backdrop-mist")["on"]
     # Choosing a style puts the picture away.
     click_row(s, "backdrop-dusk")
-    assert "wallpaper" not in settings() and settings()["backdrop"] == "dusk"
+    assert settings()["wallpaper"] == "" and settings()["backdrop"] == "dusk"
     assert sheet_row(s, "wallpaper")["value"] == ""
     s.cmd("key", 1, "Escape")
     assert s.pixel("dusk-again", *spot) == dusk
@@ -1784,7 +1802,8 @@ def test_appearance(s):
     s.screenshot("twelve")
     click_row(s, "clock")
     click_row(s, "clock_date")
-    assert "clock" not in settings() and "clock_date" not in settings()
+    # (Kept as chosen, not forgotten: the config file may say otherwise.)
+    assert settings()["clock"] == "24" and settings()["clock_date"] == "on"
     wait_for(lambda: clock()["width"] == wide, "the clock as it was")
 
     # Pointers: bigger at once.
@@ -2511,7 +2530,7 @@ def test_desktops(s):
     assert (cursors[1]["desktop"], cursors[1]["here"]) == (2, True), cursors
     assert (cursors[two]["desktop"], cursors[two]["here"]) == (1, False), cursors
     assert desktops_of(s, "qooers") == [[two], [1], [], []]
-    assert s.pixel("second", *spot) != shown
+    wait_for(lambda: s.pixel("second", *spot) != shown, "the other desktop to show")
     tag = 1100 + 14 + 3, 550 + 26 + 7  # on its name tag, were it drawn
     assert not near(s.pixel("gone", *tag), (255, 148, 41))
     # It moves its mouse: it comes over to what the screen is showing.
@@ -2842,7 +2861,7 @@ def test_qooers_stay_on_their_desktop(s):
     question = lambda: [n for n in s.notifications() if n["summary"] == "Lend a cursor to an agent?"]
     note = wait_for(question, "the question")[0]
     assert "Only the desktop showing now" in note["body"], note
-    s.cmd("click", 1, note["x"] + 30, note["y"] + 20)
+    answer(s, 1, note)
     lent = s.cmd("share", "asked")["request"]["share"]["cursor"]
     assert desktops_of(s, "closed") == [[], [lent], [lent], [lent]]
 
@@ -3348,24 +3367,36 @@ def test_shared_cursor(s):
     note = wait_for(question, "the question")[0]
     assert "Controlplaine" in note["body"], note
     s.screenshot("asking")
-    agent.cmd("click", cid, note["x"] + 30, note["y"] + 20)  # a lent cursor cannot answer it
+    # A click that was already on its way when it came up is not an answer...
+    allow = {b["id"]: b for b in note["buttons"]}["allow"]
+    s.cmd("click", 1, allow["x"] + 20, allow["y"] + 10)
     assert s.cmd("share", "asked")["request"] == asked and question()
-    s.cmd("move", 1, note["x"] + 30, note["y"] + 20)
-    s.cmd("button", 1, "left")
-    answer = s.cmd("share", "asked")["request"]
-    assert answer["id"] == asked["id"] and answer["state"] == "allowed" and not question(), answer
-    assert answer["share"]["label"] == "Controlplaine" and len(answer["share"]["token"]) == 40
-    assert s.cursors()[answer["share"]["cursor"]]["name"] == "Controlplaine"
-    s.cmd("unshare", answer["share"]["id"])
+    # ...nor is a lent cursor's, nor one that is on neither button.
+    answer(s, cid, note, conn=agent)
+    s.cmd("click", 1, note["x"] + 30, note["y"] + 20)
+    assert s.cmd("share", "asked")["request"] == asked and question()
+    answer(s, 1, note)
+    said = s.cmd("share", "asked")["request"]
+    assert said["id"] == asked["id"] and said["state"] == "allowed" and not question(), said
+    assert said["share"]["label"] == "Controlplaine" and len(said["share"]["token"]) == 40
+    assert s.cursors()[said["share"]["cursor"]]["name"] == "Controlplaine"
+    s.cmd("unshare", said["share"]["id"])
     assert "share" not in s.cmd("share", "asked")["request"]
-    # A right click says no; so does letting it lapse.
+    # Refuse, or a right click, says no; so does letting it lapse. It counts
+    # with a launcher of one's own open, too: Settings is, when lending.
+    s.cmd("share", "ask", "Nobody")
+    s.cmd("sheet", 1, "settings", "agents")
+    answer(s, 1, wait_for(question, "a question to refuse")[0], "refuse")
+    assert s.cmd("share", "asked")["request"]["state"] == "denied" and not question()
+    s.cmd("key", 1, "Escape")
     again = s.cmd("share", "ask", "Someone")["request"]
-    assert again["id"] == asked["id"] + 1
+    assert again["id"] == asked["id"] + 2
     note = wait_for(question, "the second question")[0]
+    time.sleep(0.6)
     s.cmd("move", 1, note["x"] + 30, note["y"] + 20)
     s.cmd("button", 1, "right")
-    answer = s.cmd("share", "asked")["request"]
-    assert answer["state"] == "denied" and "share" not in answer and not question(), answer
+    said = s.cmd("share", "asked")["request"]
+    assert said["state"] == "denied" and "share" not in said and not question(), said
     assert len(s.cmd("shares")["shares"]) == 1
     # The question lasts no longer than the connection that asked it: a
     # bridge that has gone cannot be handed a cursor by a late click.
@@ -3379,8 +3410,7 @@ def test_shared_cursor(s):
     # ...nor keep one that was allowed before it heard so.
     bridge = qooctl.Qoo(sock)
     bridge.cmd("share", "ask", "Gone")
-    note = wait_for(question, "the fourth question")[0]
-    s.cmd("click", 1, note["x"] + 30, note["y"] + 20)
+    answer(s, 1, wait_for(question, "the fourth question")[0])
     assert len(s.cmd("shares")["shares"]) == 2
     bridge.sock.close()
     bridge.file.close()
@@ -3394,7 +3424,7 @@ def test_shared_cursor(s):
     note = wait_for(watching, "the question about watching")[0]
     assert note["id"] == asked["notification"] and "cannot click or type" in note["body"], note
     s.screenshot("asking-to-watch")
-    s.cmd("click", 1, note["x"] + 30, note["y"] + 20)
+    answer(s, 1, note)
     seen = s.cmd("share", "asked")["request"]["share"]
     assert seen["access"] == "view" and s.cursors()[seen["cursor"]]["shared"]["access"] == "view"
     watcher = qooctl.Qoo(sock)
@@ -3618,7 +3648,7 @@ def test_share_kept_to_one_screen(s):
                              if n["summary"] == "Lend a cursor to an agent?"], "the question")[0]
     assert f"Only screen {own}" in note["body"], note
     s.screenshot("asking-for-one-screen")
-    s.cmd("click", 1, note["x"] + 30, note["y"] + 20)
+    answer(s, 1, note)
     helper = s.cmd("share", "asked")["request"]["share"]
     assert helper["screen"] == own and s.cursors()[helper["cursor"]]["output"] == own
 
@@ -3703,6 +3733,973 @@ def test_pictures_at_scale(s):
 test_pictures_at_scale.config = "output * scale 2\n"
 
 
+# ---- robustness: what a program sends, or an app does, must not hurt anyone
+
+
+def test_control_socket_takes_anything(s):
+    """Nonsense, half a line, or not reading the answers: nothing anybody
+    sends on the control socket stops the desktop."""
+    # Numbers that are not numbers are refused, and nothing is done.
+    before = s.cursors()[1]
+    for line in ("move 1 nan nan", "move 1 inf 5", "move 1 1e300 -1e300", "move 1 5", "scroll 1 nan",
+                 "click 1 nan 4", "drag 1 5 5 nan inf", "scroll-at 1 5 5 x",
+                 "output HEADLESS-1 scale nan", "output HEADLESS-1 pos 2147483647 0",
+                 "output HEADLESS-1 mode 800x600@nan"):
+        assert s.q.raw(line)["ok"] is False, line
+    after = s.cursors()[1]
+    assert (after["x"], after["y"]) == (before["x"], before["y"]), (before, after)
+
+    # A name that is cut off is not cut in the middle of a letter, and what
+    # is not text at all does not break the answer.
+    s.q.file.write(b"cursor-name 1 a" + "\u00e9".encode() * 30 + b"\n")
+    s.q.file.flush()
+    assert json.loads(s.q.file.readline())["ok"]
+    assert s.cursors()[1]["name"] == "a" + "\u00e9" * 15
+    s.q.file.write(b"cursor-name 1 x\xff\xfey\n")
+    s.q.file.flush()
+    assert json.loads(s.q.file.readline())["ok"] and s.cursors()[1]["name"] == "xy"
+
+    # A program that asks for a lot and reads none of it waits by itself.
+    deaf = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    deaf.connect(s.env["QOO_SOCKET"])
+    deaf.sendall(b"shot screen HEADLESS-1\n" * 60)
+    slowest = 0
+    for _ in range(40):
+        began = time.time()
+        s.cmd("cursors")
+        slowest = max(slowest, time.time() - began)
+        time.sleep(0.01)
+    assert slowest < 0.1, f"the desktop stood still for {slowest:.2f} s"
+    # ...and when it does read, every answer is there, whole and in order.
+    answers = deaf.makefile("rb")
+    for _ in range(60):
+        reply = json.loads(answers.readline())
+        assert reply["ok"] and len(reply["png"]) > 1000
+    deaf.sendall(b"locked\n")
+    assert json.loads(answers.readline())["ok"]
+    deaf.sendall(b"shot screen HEADLESS-1\n" * 5)
+    answers.close()
+    deaf.close()  # (gone in the middle of a picture)
+
+    # One that says something and leaves at once is still heard.
+    brief = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    brief.connect(s.env["QOO_SOCKET"])
+    brief.sendall(b"cursor-name 1 heard\n")
+    brief.close()
+    wait_for(lambda: s.cursors()[1]["name"] == "heard", "the last words to be acted on")
+    # A line with no end is cut off, not kept.
+    endless = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    endless.connect(s.env["QOO_SOCKET"])
+    endless.settimeout(5)
+    try:
+        for _ in range(100):
+            endless.sendall(b"x" * 65536)
+        assert endless.recv(1) == b""
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    assert oct(os.stat(s.env["QOO_SOCKET"]).st_mode & 0o777) == "0o600"
+    # qooctl does not let the rest of an argument be a second command.
+    s.run(sys.executable, os.path.join(ROOT, "tools", "qooctl"), "cursor-name", "1", "Bob\nquit")
+    assert s.cursors()[1]["name"].startswith("Bob")
+    s.alive()
+
+
+def test_typing_text(s):
+    """Any text can be typed: a lot of it, and letters no keyboard here has."""
+    a = os.path.join(s.dir, "a.txt")
+    s.terminal(1, a)
+    time.sleep(0.5)
+    plain = "caf\u00e9 \u2014 \u201chi\u201d \u20ac5 \u4f60\u597d \U0001f600 A~z\n"
+    s.type(1, plain)
+    expect_file(a, plain)
+    # (More different ones than there are keys for, so in several goes.)
+    many = "".join(chr(c) for c in range(0x3b1, 0x3ca)) + "".join(chr(c) for c in range(0x430, 0x450)) + "\n"
+    s.type(1, many)
+    expect_file(a, plain + many)
+    long = ("abcdefghij" * 30 + "\n") * 40
+    s.type(1, long)
+    expect_file(a, plain + many + long)
+    s.type(1, "and on\n")
+    expect_file(a, plain + many + long + "and on\n")
+    # The desktop goes on meanwhile, and the text stops if its window goes.
+    two = s.new_cursor()
+    s.cmd("move", two, 1200, 700)
+    b = os.path.join(s.dir, "b.txt")
+    win = s.terminal(two, b)
+    time.sleep(0.5)
+    other = qooctl.Qoo(s.env["QOO_SOCKET"])
+    other.file.write(f"type {two} ".encode() + ("abcdefghij" * 30 + "\\n").encode() * 45 + b"\n")
+    other.file.flush()
+    time.sleep(0.1)
+    s.cmd("focus", two, "none")
+    reply = json.loads(other.file.readline())
+    assert reply["ok"] is False and reply["code"] == "stale_ref" and reply["dispatched"], reply
+    assert 0 < len(read(b)) < 301 * 45 and win["id"] in s.windows()
+    s.alive()
+
+
+def test_nothing_is_left_held(s):
+    """A program that goes, or is paused, with a key down or a button held
+    leaves neither behind."""
+    a = os.path.join(s.dir, "a.txt")
+    win = s.terminal(1, a)
+    time.sleep(0.5)
+    share = s.cmd("share", "new", "helper")["share"]
+    cid = share["cursor"]
+    s.cmd("focus", cid, win["id"])
+
+    def connect():
+        agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+        assert agent.raw("as " + share["token"])["ok"]
+        return agent
+    agent = connect()
+    assert agent.cmd("key", cid, "ctrl", "down")["ok"]
+    agent.file.close()
+    agent.sock.close()
+    time.sleep(0.2)
+    s.type(cid, "one\n")
+    expect_file(a, "one\n")
+    agent = connect()
+    assert agent.cmd("key", cid, "ctrl", "down")["ok"]
+    # Its launcher is in nobody's way either, once it is paused.
+    assert agent.cmd("launcher", cid, "open")["ok"]
+    s.cmd("share-pause", share["id"], "on")
+    assert s.cursors()[cid]["launcher"] is None or not s.cursors()[cid]["launcher"]
+    s.cmd("share-pause", share["id"], "off")
+    s.type(cid, "two\n")
+    expect_file(a, "one\ntwo\n")
+    s.alive()
+
+
+def test_a_share_cannot_get_round_its_limits(s):
+    """What a share is kept from it does not get by writing the command
+    another way, by looking at the screen, or through a menu."""
+    s.cmd("output-add", "1280x720")
+    share = s.cmd("share", "new", "screen=HEADLESS-2", "agent")["share"]
+    cid = share["cursor"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.raw("as " + share["token"])["ok"]
+    before = set(s.windows())
+    agent.cmd("spawn", cid, text="foot")
+    own = wait_for(lambda: set(s.windows()) - before, "its window").pop()
+    assert s.windows()[own]["output"] == "HEADLESS-2"
+    for line in (f"send {own} screen HEADLESS-1", f"send {own}\tx screen HEADLESS-1",
+                 f"send  {own}  screen  HEADLESS-1", f"send {own} screen\tHEADLESS-1",
+                 "shot screen HEADLESS-1", "shot  screen  HEADLESS-1", f"move {cid} 5 5",
+                 f"drag {cid} 1700 300 5 5", f"scroll-at {cid} 5 5 1"):
+        assert agent.raw(line)["ok"] is False, line
+    assert s.windows()[own]["output"] == "HEADLESS-2"
+    s.cmd("unshare", share["id"])
+
+    # Kept off the desktop that is showing: no window list, no picture and
+    # no bar of it, and its window titles are not in the list of desktops.
+    share = s.cmd("share", "new", "agent")["share"]
+    cid = share["cursor"]
+    s.cmd("move", cid, 1700, 300)
+    s.cmd("desktop-open", "HEADLESS-1", 1, cid, "off")
+    s.cmd("move", 1, 400, 300)
+    mine = s.spawn_window(1, "foot -T secret")
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.raw("as " + share["token"])["ok"]
+    assert mine["id"] not in [w["id"] for w in agent.cmd("windows")["windows"]]
+    assert agent.cmd("shot", "screen", "HEADLESS-1")["code"] == "denied"
+    assert not [i for i in agent.cmd("panel")["items"] if i["output"] == "HEADLESS-1"]
+    assert "secret" not in json.dumps([agent.cmd("panel"), agent.cmd("desktops"), agent.cmd("windows")])
+    s.cmd("unshare", share["id"])
+
+    # The menu of a window's title bar offers it only what the share allows,
+    # and goes by how things are when a row is pressed.
+    share = s.cmd("share", "new", "screen=HEADLESS-1", "agent")["share"]
+    cid = share["cursor"]
+    s.cmd("desktop-open", "HEADLESS-1", 2, cid, "off")
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.raw("as " + share["token"])["ok"]
+    bar = mine["x"] + 60, mine["y"] + 12
+    assert agent.cmd("click", cid, *bar, "right")["ok"]
+    rows = {r["id"]: r for r in s.cmd("launcher", cid)["launcher"]["rows"]}
+    assert "send-2" not in rows and "send-3" in rows and "screen-HEADLESS-2" not in rows, list(rows)
+    assert not rows["every-desktop"]["enabled"] and rows["close"]["enabled"]
+    s.cmd("send", mine["id"], "screen", "HEADLESS-2")
+    agent.cmd("click", cid, rows["close"]["x"] + 40, rows["close"]["y"] + 10)
+    time.sleep(0.4)
+    assert mine["id"] in s.windows()
+    s.cmd("unshare", share["id"])
+
+    # What a person has open when they lend their own cursor is not lent.
+    s.cmd("sheet", 1, "settings", "general")
+    share = s.cmd("share", 1, "agent")["share"]
+    assert not s.cursors()[1]["launcher"]
+    s.cmd("unshare", share["id"])
+    s.alive()
+
+
+def test_nobody_else_answers_the_question(s):
+    """An app cannot rewrite, or close, the question whether to lend a cursor
+    (nor another app's notification from another bus), and gets no more
+    room than there is."""
+    s.cmd("share", "ask", "helper")
+    note = wait_for(s.notifications, "the question")[0]
+    s.run("notify-send", "-r", str(note["id"]), "Update ready", "Click to install")
+    notes = {n["id"]: n for n in s.notifications()}
+    assert notes[note["id"]] == note and len(notes) == 2, notes
+    s.run("dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.Notifications",
+          "/org/freedesktop/Notifications", "org.freedesktop.Notifications.CloseNotification",
+          f"uint32:{note['id']}")
+    assert note in s.notifications()
+    # It says all there is to say, whatever the settings add to that.
+    assert note["height"] > 130 and note["buttons"][0]["y"] + note["buttons"][0]["height"] < note["y"] + note["height"]
+    for i in range(90):
+        s.cmd("notify", 0, text=f"n{i}\nbody")
+    notes = s.notifications()
+    assert len(notes) <= 60 and note in notes and notes[-1]["summary"] == "n89"
+    s.cmd("notify", 0, text="x" * 5000 + "\n" + "y" * 5000)
+    assert len(s.notifications()[-1]["summary"]) == 300
+    answer(s, 1, note, "refuse")
+    assert s.cmd("share", "asked")["request"]["state"] == "denied"
+    # A right click puts a notification away without doing what it is for.
+    for n in s.notifications():
+        s.cmd("dismiss", n["id"])
+    clicked = os.path.join(s.dir, "clicked")
+    s.cmd("spawn", 1, text=f"sh -c 'notify-send -A default=Open \"Click me\" > {clicked}; echo done >> {clicked}'")
+    n = wait_for(s.notifications, "the clickable notification")[0]
+    s.cmd("click", 1, n["x"] + 40, n["y"] + 20, "right")
+    wait_for(lambda: "done" in read(clicked), "it to be closed")
+    assert "default" not in read(clicked)
+    s.alive()
+
+
+test_nobody_else_answers_the_question.dbus = True
+
+
+def test_apps_cannot_stop_the_desktop(s):
+    """An app that names a pipe as its icon, or an app list with a hidden
+    entry, a missing program or two of the same name."""
+    pipe = os.path.join(s.dir, "pipe.png")
+    os.mkfifo(pipe)
+    s.q.sock.settimeout(10)
+    s.spawn_window(1, f"foot --app-id={pipe}")
+    s.cmd("panel")
+    s.cmd("set", "wallpaper", text=pipe)
+    assert s.cmd("settings")["settings"]["wallpaper"] == pipe
+    s.cmd("set", "wallpaper")
+    system, own = os.path.join(s.dir, "system"), os.path.join(s.dir, ".local", "share")
+
+    def app(where, name, **keys):
+        os.makedirs(os.path.join(where, "applications"), exist_ok=True)
+        with open(os.path.join(where, "applications", name), "w") as f:
+            f.write("[Desktop Entry]\nType=Application\n" + "".join(f"{k}={v}\n" for k, v in keys.items()))
+    app(own, "hidden.desktop", Name="Hidden here", Exec="true", Hidden="true")
+    app(own, "renamed.desktop", Name="My name for it", Exec="true")
+    app(system, "hidden.desktop", Name="Hidden here", Exec="true")
+    app(system, "renamed.desktop", Name="Its own name", Exec="true")
+    app(system, "one.desktop", Name="Calculator", Exec="one")
+    app(system, "two.desktop", Name="Calculator", Exec="two")
+    app(system, "gone.desktop", Name="Not installed", Exec="nope", TryExec="/nonexistent/nope")
+    found = s.cmd("launcher", 1, "open")["launcher"]["results"]
+    assert found.count("Calculator") == 2 and "My name for it" in found, found
+    assert not {"Hidden here", "Its own name", "Not installed"} & set(found), found
+    s.alive()
+
+
+test_apps_cannot_stop_the_desktop.env = {"XDG_DATA_DIRS": "SYSTEM"}
+
+
+def test_launcher_runs_commands(s):
+    """What is typed can always be run as a command, says so when it cannot,
+    and quitting asks first."""
+    launcher = lambda: s.cmd("launcher", 1)["launcher"]
+
+    def look_for(text):
+        s.cmd("key", 1, "ctrl+u")
+        s.type(1, text)
+        return launcher()
+    s.cmd("launcher", 1, "open")
+    assert launcher()["run_row"] == -1
+    # The name of a program, and no app's: that comes first.
+    found = look_for("top")
+    assert found["run_row"] == 0 and found["runs"] and "Lock screen" not in found["results"], found
+    # The name of an app: the app does. (There is no program of that name, and
+    # with an app to start there is no need to say so.)
+    found = look_for("settings")
+    assert found["results"][0] == "Settings" and found["run_row"] == -1, found
+    assert not found["runs"]
+    # No such program: Enter leaves it there to be put right.
+    found = look_for("firefxo --help")
+    assert found["results"] == [] and found["run_row"] == 0 and not found["runs"], found
+    s.cmd("key", 1, "Return")
+    assert launcher() and launcher()["query"] == "firefxo --help"
+    s.screenshot("no-such-program")
+    out = os.path.join(s.dir, "ran")
+    look_for(f"echo hello > {out}")
+    s.cmd("key", 1, "Return")
+    expect_file(out, "hello\n")
+    assert launcher() is None
+
+    # Moving about: the wheel does not leave Enter on a row out of sight.
+    s.cmd("launcher", 1, "open")
+    s.cmd("key", 1, "End")
+    last = launcher()["selected"]
+    assert last > 0
+    s.cmd("key", 1, "Home")
+    assert launcher()["selected"] == 0
+    s.cmd("key", 1, "Escape")
+
+    # Quitting with something open asks. Staying is as easy.
+    s.spawn_window(1, "foot")
+    s.cmd("launcher", 1, "open")
+    look_for("quit")
+    s.cmd("key", 1, "Return")
+    question = launcher()
+    assert question["title"] == "Quit qoo?" and "One window" in question["rows"][0]["label"], question
+    s.screenshot("quit")
+    s.cmd("key", 1, "Escape")
+    s.cmd("key", 1, "alt+shift+e")
+    assert launcher()["title"] == "Quit qoo?"
+    click_row(s, "stay")
+    assert launcher() is None
+    s.alive()
+    s.cmd("key", 1, "alt+shift+e")
+    s.cmd("key", 1, "Return")
+    assert s.proc.wait(timeout=5) == 0
+
+
+def test_settings_page_is_careful(s):
+    """Nothing done on the settings page loses what was typed, or a desktop,
+    or takes qoo down with it."""
+    settings = lambda: s.cmd("settings")["settings"]
+    # Remove the desktop I am looking at while I am kept off the one its
+    # windows go to: the page goes with it (and qoo does not).
+    s.cmd("desktop-open", "HEADLESS-1", 1, 1, "off")
+    s.cmd("desktop", 1, 2)
+    s.cmd("sheet", 1, "settings", "desktops")
+    click_row(s, "desk-HEADLESS-1-2", part="tail")
+    s.alive()
+    s.cmd("desktop-open", "HEADLESS-1", 1, 1, "on")
+    s.cmd("desktop", 1, 1)
+    s.cmd("launcher", 1, "close")
+    # Delete, in a box, is not "remove this desktop".
+    count = len(desktop_names(s))
+    s.cmd("sheet", 1, "settings", "desktops")
+    click_row(s, "desk-HEADLESS-1-2")
+    s.type(1, "Wrok")
+    s.cmd("key", 1, "Delete")
+    assert len(desktop_names(s)) == count
+    # A click somewhere else keeps what was typed; Escape does not.
+    s.cmd("click", 1, 5, 880)
+    assert desktop_names(s)[1] == "Wrok" and s.cmd("launcher", 1)["launcher"] is None
+    s.cmd("sheet", 1, "settings", "desktops")
+    click_row(s, "desk-HEADLESS-1-2")
+    s.type(1, "!")
+    s.cmd("key", 1, "Escape")
+    assert desktop_names(s)[1] == "Wrok"
+    # Plain http is for this machine, by address and not by likeness.
+    s.cmd("sheet", 1, "settings", "agents")
+    for url in ("http://127.example.com", "http://127.0.0.1.evil.example", "http://10.0.0.1"):
+        click_row(s, "new-server")
+        for _ in range(40):
+            s.cmd("key", 1, "BackSpace")
+        s.type(1, url + "\n")
+        click_row(s, "add-install")
+        assert "Not added" in sheet_row(s, "note")["label"], url
+    s.cmd("key", 1, "Escape")
+    # A setting is one line of the file, whatever is in it, and has a name.
+    s.cmd("set", "terminal", text="foot -T x\nmod = super")
+    with open(os.path.join(s.dir, ".config", "qoo", "settings")) as f:
+        lines = f.read().splitlines()
+    assert "terminal = foot -T x mod = super" in lines and not [l for l in lines if l.startswith("mod")], lines
+    assert s.q.cmd("set", "termnial", "kitty")["ok"] is False
+    # It stays where it was opened when the pointer goes to another screen.
+    s.cmd("output-add", "900x600")
+    s.cmd("move", 1, 400, 300)
+    s.cmd("sheet", 1, "settings", "general")
+    was = {k: sheet(s)[k] for k in ("x", "y", "width", "height")}
+    s.cmd("move", 1, 1700, 300)
+    time.sleep(1.8)
+    assert {k: sheet(s)[k] for k in was} == was
+    s.alive()
+
+
+def test_resize_keeps_the_other_sides(s):
+    """Pulled by its top left corner, a window's bottom right one stays put,
+    also when the app will not get as small as it is asked to."""
+    win = s.spawn_window(1, "foot")
+    time.sleep(0.4)
+    win = s.windows()[win["id"]]
+    right, bottom = win["x"] + win["width"], win["y"] + win["height"]
+    s.cmd("move", 1, win["x"] + 1, win["y"] + 1)
+    s.cmd("button", 1, "left", "down")
+    for step in range(12):
+        s.cmd("move", 1, win["x"] + 1 + step * 9, win["y"] + 1 + step * 7)
+        now = s.windows()[win["id"]]
+        assert (now["x"] + now["width"], now["y"] + now["height"]) == (right, bottom), (step, now)
+        time.sleep(0.02)
+    s.cmd("move", 1, right + 200, bottom + 200)
+    time.sleep(0.3)
+    s.cmd("button", 1, "left", "up")
+    time.sleep(0.3)
+    now = s.windows()[win["id"]]
+    assert (now["x"] + now["width"], now["y"] + now["height"]) == (right, bottom), now
+    assert now["width"] < win["width"] and now["height"] < win["height"]
+    s.alive()
+
+
+def test_pictures_of_a_turned_screen(s):
+    """On a screen that is turned, a picture is the way up it is seen."""
+    import base64, io
+    from PIL import Image
+    s.cmd("output", "HEADLESS-1", "transform", 90)
+    size = s.outputs()["HEADLESS-1"]
+    win = s.spawn_window(1, "foot")
+    time.sleep(0.5)
+    win = s.windows()[win["id"]]
+    path = s.screenshot("turned")
+    shot = s.cmd("shot", "screen", "HEADLESS-1")
+    part = s.cmd("shot", "window", win["id"])
+    with Image.open(path) as theirs, Image.open(io.BytesIO(base64.b64decode(shot["png"]))) as mine, \
+            Image.open(io.BytesIO(base64.b64decode(part["png"]))) as window:
+        theirs, mine, window = (i.convert("RGB") for i in (theirs, mine, window))
+        assert mine.size == (size["width"], size["height"]) == (900, 1600), (mine.size, size)
+        assert window.size == (win["width"], win["height"])
+        for spot in ((20, 12), (win["x"] + 30, win["y"] + 12), (450, 1500), (880, 20)):
+            assert mine.getpixel(spot) == theirs.getpixel(spot), spot
+        assert window.getpixel((30, 12)) == mine.getpixel((win["x"] + 30, win["y"] + 12))
+    s.alive()
+
+
+def overview(s, *words):
+    """How things stand with the view of all desktops (or change it)."""
+    return s.cmd("overview", *words)["screens"][0]
+
+
+def settled(s):
+    """Wait until nothing is moving any more."""
+    wait_for(lambda: not overview(s)["moving"], "everything to come to rest")
+
+
+def middle(box):
+    return box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
+
+
+def test_overview(s):
+    """All the desktops of a screen at once: a small picture of each, and the
+    windows of the one showing side by side. Keys, clicks and drags find the
+    way about; what is typed meanwhile reaches no app; and a program with a
+    lent cursor goes on working, but gets no picture of it."""
+    files = [os.path.join(s.dir, f"{n}.txt") for n in "abc"]
+    a, b, c = [s.terminal(1, f)["id"] for f in files]
+    s.cmd("send", c, "desktop", 3)
+    s.cmd("move", 1, 1500, 850)
+    s.cmd("key", 1, "ctrl+alt+Up")
+    view = overview(s)
+    assert view["open"] and view["desktop"] == 1 and len(view["desktops"]) == 4, view
+    # The windows of this desktop, none over another, all on the screen and
+    # none under the row of desktops.
+    boxes = {w["id"]: w for w in view["windows"]}
+    assert set(boxes) == {a, b}, view
+    low = view["desktops"][0]["y"] + view["desktops"][0]["height"]
+    one, two = boxes[a], boxes[b]
+    for box in (one, two):
+        assert 0 <= box["x"] and box["x"] + box["width"] <= 1600, box
+        assert low < box["y"] and box["y"] + box["height"] <= 900, box
+    assert one["x"] + one["width"] <= two["x"] or two["x"] + two["width"] <= one["x"] or \
+        one["y"] + one["height"] <= two["y"] or two["y"] + two["height"] <= one["y"], view
+    # The app the cursor was in gets none of the keys now.
+    s.type(1, "lost")
+    # The arrows go through the desktops.
+    s.cmd("key", 1, "Right")
+    s.cmd("key", 1, "Right")
+    view = overview(s)
+    assert view["open"] and view["desktop"] == 3 and [w["id"] for w in view["windows"]] == [c]
+    s.cmd("key", 1, "Home")
+    assert overview(s)["desktop"] == 1
+    # Click a window: that is the one, and the view closes.
+    s.cmd("click", 1, *middle({w["id"]: w for w in overview(s)["windows"]}[a]))
+    assert not overview(s)["open"] and s.cursors()[1]["focus"] == a
+    s.type(1, "kept\n")
+    expect_file(files[0], "kept\n")
+    assert read(files[1]) == ""
+
+    # Drag a window onto another desktop; and onto the plus, which makes one.
+    view = overview(s, 1, "on")
+    box = {w["id"]: w for w in view["windows"]}[a]
+    s.cmd("drag", 1, *middle(box), *middle(view["desktops"][1]))
+    assert s.windows()[a]["desktop"] == 2 and overview(s)["open"], s.windows()[a]
+    view = overview(s)
+    box = {w["id"]: w for w in view["windows"]}[b]
+    s.cmd("drag", 1, *middle(box), *middle(view["new"]))
+    view = overview(s)
+    assert len(view["desktops"]) == 5 and s.windows()[b]["desktop"] == 5, view
+    assert view["windows"] == []
+    # Dropped on nothing, it stays where it was.
+    s.cmd("key", 1, "2")
+    view = overview(s)
+    s.cmd("drag", 1, *middle(view["windows"][0]), 1590, 890)
+    assert s.windows()[a]["desktop"] == 2 and overview(s)["open"]
+    # The cross on the one pointed at takes a desktop away.
+    box = view["desktops"][3]
+    s.cmd("move", 1, *middle(box))
+    s.cmd("click", 1, box["x"] + 2, box["y"] + 2)
+    view = overview(s)
+    assert len(view["desktops"]) == 4 and s.windows()[b]["desktop"] == 4, view
+    # Click a desktop to go to it.
+    s.cmd("click", 1, *middle(view["desktops"][3]))
+    view = overview(s)
+    assert not view["open"] and view["desktop"] == 4
+
+    # A program at work on this screen: its clicks and keys go to the windows,
+    # as ever, but it does not get to see the other desktops.
+    share = s.cmd("share", "new", text="bot")["share"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.cmd("as", share["token"])["ok"]
+    lent = share["cursor"]
+    s.cmd("overview", 1, "on")
+    content = s.windows()[b]["content"]
+    assert agent.cmd("click", lent, content["x"] + 40, content["y"] + 40)["ok"]
+    assert agent.cmd("type", lent, text="working\n")["ok"]
+    expect_file(files[1], "working\n")
+    assert overview(s)["open"]
+    reply = agent.cmd("shot", "cursor", lent)
+    assert not reply["ok"] and reply["code"] == "away" and reply["dispatched"] is False, reply
+    for words in (("overview", 1, "off"), ("overview",), ("swipe", lent, "begin")):
+        reply = agent.cmd(*words)
+        assert not reply["ok"] and reply["code"] == "denied", reply
+    assert not s.q.cmd("overview", lent, "on")["ok"]
+    s.cmd("key", 1, "Escape")
+    assert not overview(s)["open"]
+    assert agent.cmd("shot", "cursor", lent)["ok"]
+
+    # The button in the panel opens and closes it. Locking the screen ends it.
+    x, y = panel_item(s, "overview")
+    s.cmd("click", 1, x, y)
+    assert overview(s)["open"]
+    s.cmd("click", 1, x, y)
+    assert not overview(s)["open"]
+    s.cmd("key", 1, "alt+w")
+    assert overview(s)["open"]
+    s.cmd("lock")
+    assert not overview(s)["open"]
+    s.alive()
+
+
+test_overview.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
+def test_overview_and_screens(s):
+    """The view of all desktops belongs to one screen, and goes with it."""
+    s.terminal(1, os.path.join(s.dir, "a.txt"))
+    s.cmd("overview", 1, "on")
+    first, second = s.cmd("overview")["screens"]
+    assert first["open"] and not second["open"]
+    s.cmd("output", "HEADLESS-1", "scale", 1.5)
+    s.cmd("overview", 1, "on")
+    s.cmd("swipe", 1, "begin")
+    s.cmd("swipe", 1, "by", 0, -30)
+    s.cmd("output-remove", "HEADLESS-1")
+    s.cmd("swipe", 1, "by", 0, -30)
+    s.cmd("swipe", 1, "end")
+    s.alive()
+    screens = s.cmd("overview")["screens"]
+    assert [x["output"] for x in screens] == ["HEADLESS-2"], screens
+    # With the preview of a desktop up, too.
+    s.cmd("output-add", "800x600")
+    x, y = panel_item(s, "desktop", 2)
+    s.cmd("move", 1, x, y)
+    wait_for(lambda: s.cmd("tips")["cursors"][0]["showing"], "the note about it")
+    s.cmd("output-remove", "HEADLESS-2")
+    time.sleep(0.3)
+    s.alive()
+
+
+test_overview_and_screens.env = {"WLR_HEADLESS_OUTPUTS": "2", "QOO_ANIMATIONS": "on"}
+
+
+def test_swiping(s):
+    """Three fingers on a touchpad: sideways to the next desktop, which
+    follows them; up for all desktops, down to close that again. Not far
+    enough, or nowhere to go, and it goes back."""
+    a = s.terminal(1, os.path.join(s.dir, "a.txt"))["id"]
+
+    def swipe(dx, dy, steps=6, fingers=3, end="end"):
+        s.cmd("swipe", 1, "begin", fingers)
+        for _ in range(steps):
+            s.cmd("swipe", 1, "by", dx / steps, dy / steps)
+        time.sleep(0.12)  # (held still: how far it is decides, not how fast)
+        s.cmd("swipe", 1, end)
+        settled(s)
+        return overview(s)
+
+    assert swipe(-250, 10)["desktop"] == 2
+    assert swipe(-60, 0)["desktop"] == 2
+    assert swipe(-250, 0, end="cancel")["desktop"] == 2
+    assert swipe(250, 0)["desktop"] == 1
+    assert swipe(300, 0)["desktop"] == 1  # (there is none before the first)
+    assert swipe(-300, 0, fingers=2)["desktop"] == 1
+    assert swipe(0, -30)["open"] is False
+    assert swipe(4, -150)["open"] is True
+    view = swipe(-250, 0)
+    assert view["open"] and view["desktop"] == 2 and view["at"] == 2, view
+    assert swipe(0, 30)["open"] is True
+    assert swipe(0, 150)["open"] is False
+    # In the middle of it the screen is between the two.
+    swipe(250, 0)
+    box = s.windows()[a]
+    spot = box["x"] + box["width"] - 60, box["y"] + box["height"] - 30
+    window, before = s.pixel("rest", *spot), s.pixel("beside", spot[0] - 200 - box["width"], spot[1])
+    assert window != before
+    s.cmd("swipe", 1, "begin")
+    s.cmd("swipe", 1, "by", -200, 0)  # (half-way: 800 to the left)
+    assert s.pixel("half", *spot) != window
+    assert s.windows()[a]["visible"]
+    s.cmd("swipe", 1, "cancel")
+    settled(s)
+    assert s.pixel("back", *spot) == window
+    s.alive()
+
+
+test_swiping.env = {"QOO_ANIMATIONS": "on"}
+
+
+def test_animations(s):
+    """What moves is a copy: the window itself is where it is going from the
+    start, for clicks and for programs, and a picture taken for a program is
+    never of something half-way. Settings can switch it all off."""
+    kept = os.path.join(s.dir, "a.txt")
+    a = s.terminal(1, kept)["id"]
+    # A picture asked for while the screen turns waits until it has turned.
+    settled(s)
+    from PIL import Image
+
+    def shot():
+        path = os.path.join(s.dir, "x.png")
+        s.cmd("shot", "screen", "HEADLESS-1", path)
+        with Image.open(path) as image:
+            return image.convert("RGB")
+    s.cmd("move", 1, 1500, 850)
+    still = shot()
+    box = s.windows()[a]
+    spots = [(box["x"] + 20 + 60 * i, box["y"] + 200) for i in range(9)]
+    s.cmd("desktop", 1, 2)
+    assert overview(s)["moving"]
+    away = shot()
+    s.cmd("desktop", 1, 1)
+    assert overview(s)["moving"]
+    back = shot()
+    assert not overview(s)["moving"]
+    assert [back.getpixel(p) for p in spots] == [still.getpixel(p) for p in spots]
+    assert all(away.getpixel(p) != still.getpixel(p) for p in spots)
+
+    # Maximized: it has its new size at once, and takes a click there.
+    s.cmd("tile", a, "max")
+    assert overview(s)["moving"]
+    wait_for(lambda: s.windows()[a]["width"] == 1600, "the window to fill the screen")
+    s.cmd("click", 1, 1500, 800)
+    s.type(1, "there\n")
+    expect_file(kept, "there\n")
+    # Minimized, brought back, full screen and closed, each before the last
+    # has come to rest.
+    for _ in range(3):
+        s.cmd("minimize", a)
+        s.cmd("focus", 1, a)
+        s.cmd("fullscreen", a, "on")
+        s.cmd("fullscreen", a, "off")
+    s.cmd("close", a)
+    s.cmd("desktop", 1, 2)
+    wait_for(lambda: a not in s.windows(), "the window to close")
+    settled(s)
+    # Everything is drawn again as it should be: nothing left over.
+    s.cmd("desktop", 1, 1)
+    b = s.terminal(1, os.path.join(s.dir, "b.txt"))
+    settled(s)
+    c = b["content"]
+    inside = s.pixel("opened", c["x"] + c["width"] - 30, c["y"] + c["height"] - 30)
+    assert near(inside, still.getpixel(spots[4])), inside
+
+    # Off.
+    s.cmd("set", "animations", "off")
+    s.cmd("desktop", 1, 2)
+    assert not overview(s)["moving"]
+    s.cmd("overview", 1, "on")
+    assert overview(s)["open"] and not overview(s)["moving"]
+    s.cmd("overview", 1, "off")
+    s.cmd("set", "animations", "on")
+    s.cmd("desktop", 1, 1)
+    assert overview(s)["moving"]
+    settled(s)
+    s.alive()
+
+
+test_animations.env = {"QOO_ANIMATIONS": "on"}
+test_animations.settings = ""
+
+
+def test_desktop_preview(s):
+    """Pointing at a desktop in the panel shows it in small, as it is; one
+    with a full-screen window goes by the name of its app."""
+    a = s.terminal(1, os.path.join(s.dir, "a.txt"))["id"]
+    b = s.terminal(1, os.path.join(s.dir, "b.txt"))["id"]
+    s.cmd("fullscreen", b, "on")
+    s.cmd("desktop", 1, 1)
+    assert s.cmd("desktops")["screens"][0]["names"][1] == "Foot"
+    s.cmd("move", 1, *panel_item(s, "desktop", 2))
+    tip = lambda: s.cmd("tips")["cursors"][0]
+    wait_for(lambda: tip()["showing"], "the note about it")
+    assert "Foot" in tip()["text"] and "full screen" in tip()["text"], tip()
+    # The window covers all of the small picture: two far corners are alike.
+    x = panel_item(s, "desktop", 2)[0]
+    left = max(6, min(x - 272 // 2, 1600 - 272 - 6)) + 8
+    colour = s.pixel("full", left + 200, 30 + 5 + 8 + 100)
+    assert near(s.pixel("full2", left + 20, 30 + 5 + 8 + 130), colour)
+    # The next one follows at once, without the wait; it has a window that
+    # covers only some of it.
+    s.cmd("move", 1, *panel_item(s, "desktop", 1))
+    time.sleep(0.2)
+    assert tip()["showing"] and "Desktop 1" in tip()["text"], tip()
+    s.alive()
+
+
+def test_a_screen_goes_with_things_on_it(s):
+    """A monitor is unplugged with a full-screen window on it, with one that
+    is maximized, with one being dragged: they move to the screen that is
+    left. When that monitor comes back, so do they, each to its desktop."""
+    s.helpers.append(subprocess.Popen(["swaybg", "-c", "#334455"], env=s.env,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    home = s.cmd("outputs")["outputs"][0]["name"]
+    for how in ("fullscreen", "max", "drag"):
+        s.cmd("output-add", "1280x720", "DOCK")
+        dock = s.outputs()["DOCK"]
+        wait_for(lambda: any(l["output"] == "DOCK" and l["mapped"] for l in s.layers()),
+                 "a background on the new screen")
+        s.cmd("move", 1, dock["x"] + 500, 300)
+        win = s.terminal(1, os.path.join(s.dir, how))["id"]
+        assert s.windows()[win]["output"] == "DOCK"
+        if how == "fullscreen":
+            s.cmd("fullscreen", win, "on")
+        elif how == "max":
+            s.cmd("tile", win, "max")
+        else:
+            box = s.windows()[win]
+            s.cmd("move", 1, box["x"] + 100, box["y"] + 10)
+            s.cmd("button", 1, "left", "down")
+            s.cmd("move", 1, box["x"] + 160, box["y"] + 60)
+        s.cmd("output-remove", "DOCK")
+        s.alive()
+        assert s.windows()[win]["output"] == home, s.windows()[win]
+        s.cmd("button", 1, "left", "up")
+        s.cmd("focus", 1, win)
+        assert s.windows()[win]["visible"]
+        s.type(1, "here\n")
+        expect_file(os.path.join(s.dir, how), "here\n")
+        s.cmd("close", win)
+        wait_for(lambda: win not in s.windows(), "it to close")
+
+    # Which screen, which desktop, and where on it.
+    s.cmd("output-add", "1280x720", "DOCK")
+    dock = s.outputs()["DOCK"]
+    s.cmd("move", 1, dock["x"] + 600, 400)
+    a = s.terminal(1, os.path.join(s.dir, "a"))["id"]
+    b = s.terminal(1, os.path.join(s.dir, "b"))["id"]
+    s.cmd("send", a, "desktop", 3)
+    s.cmd("desktop", 1, 2)
+    keys = ("x", "y", "width", "height", "desktop", "output")
+    before = {w: {k: s.windows()[w][k] for k in keys} for w in (a, b)}
+    s.cmd("output-remove", "DOCK")
+    assert {s.windows()[w]["output"] for w in (a, b)} == {home}
+    s.cmd("output-add", "1280x720", "DOCK")
+    after = {w: {k: s.windows()[w][k] for k in keys} for w in (a, b)}
+    assert after == before, (before, after)
+    assert desktops(s)["DOCK"][0] == 2, desktops(s)
+    s.alive()
+
+
+def test_a_window_an_agent_had_is_let_go(s):
+    """A screen goes, and with it the desktop out of sight where an agent was
+    typing. Its window moves away from it, and no longer has its colour."""
+    s.cmd("desktop", 1, 3)
+    own = s.terminal(1, os.path.join(s.dir, "own"))["id"]  # (in use when it is back)
+    s.cmd("tile", own, "right")
+    s.cmd("desktop", 1, 1)
+    s.cmd("output-add", "1280x720", "SIDE")
+    side = s.outputs()["SIDE"]
+    s.cmd("move", 1, side["x"] + 500, 300)
+    win = s.terminal(1, os.path.join(s.dir, "w"))["id"]
+    s.cmd("send", win, "desktop", 3)
+    share = s.cmd("share", "new", text="bot")["share"]
+    lent = share["cursor"]
+    s.cmd("focus", lent, "none")
+    s.cmd("move", lent, side["x"] + 300, 300)
+    s.cmd("desktop", lent, 3)
+    s.cmd("focus", lent, win)
+    assert s.cursors()[lent]["focus"] == win, s.cursors()[lent]
+    s.cmd("move", 1, 700, 850)
+    s.cmd("output-remove", "SIDE")
+    assert s.cursors()[lent]["focus"] != win
+    s.cmd("unshare", share["id"])
+    assert lent not in s.cursors()
+    home = s.windows()[win]
+    s.cmd("overview", 1, "on")  # (which draws it in small)
+    s.alive()
+    s.cmd("overview", 1, "off")
+    assert home["desktop"] == 3
+    s.cmd("desktop", 1, 3)
+    assert s.cursors()[1]["focus"] == own
+    box = s.windows()[win]
+    assert box["visible"]
+    wait_for(lambda: near(s.pixel("let-go", box["x"] + 1, box["y"] + 100),
+                          (69, 71, 82), 12), "a frame that is nobody's")
+
+
+def test_a_desktop_is_closed_while_an_agent_types_in_it(s):
+    """An agent on one screen has the keys of a window on another. When that
+    desktop is closed to it, they do not go there any more."""
+    out = os.path.join(s.dir, "far")
+    win = s.terminal(1, out)["id"]
+    s.cmd("output-add", "1280x720", "SIDE")
+    side = s.outputs()["SIDE"]
+    share = s.cmd("share", "new", text="bot")["share"]
+    lent = share["cursor"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.cmd("as", share["token"])["ok"]
+    assert agent.cmd("focus", lent, win)["ok"]
+    assert agent.cmd("move", lent, side["x"] + 300, 300)["ok"]
+    assert agent.cmd("type", lent, text="open\n")["ok"]
+    expect_file(out, "open\n")
+    where = s.cursors()[lent]
+    assert (where["output"], where["focus"]) == ("SIDE", win), where
+    home = s.windows()[win]
+    s.cmd("desktop-open", home["output"], home["desktop"], lent, "off")
+    assert s.cursors()[lent]["focus"] != win, s.cursors()[lent]
+    agent.cmd("type", lent, text="closed\n")
+    s.cmd("focus", 1, win)
+    s.type(1, "mine\n")
+    expect_file(out, "open\nmine\n")
+
+
+def test_a_screen_goes_from_under_a_pointer(s):
+    """Pointers rest on the panel of a screen that is unplugged: whatever they
+    were about to be told of there is gone. (Also where it lay over another
+    screen, so that the pointers stay where they are.)"""
+    s.helpers.append(subprocess.Popen(["swaybg", "-c", "#334455"], env=s.env,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    s.cmd("cursor-new", "two")
+    home = s.cmd("outputs")["outputs"][0]["name"]
+    for pause, over in ((0, False), (0.7, False), (0, True), (0.2, True), (0.7, True)):
+        s.cmd("output-add", "1280x720", "SIDE")
+        side = s.outputs()["SIDE"]
+        wait_for(lambda: any(l["output"] == "SIDE" and l["mapped"] for l in s.layers()),
+                 "a background on the new screen")
+        if over:
+            for name in ("SIDE", home):  # (placed by hand, they do not make room)
+                s.cmd("output", name, "pos", 0, 0)
+            side = s.outputs()["SIDE"]
+            assert (side["x"], s.outputs()[home]["x"]) == (0, 0), s.outputs()
+        for cursor in s.cursors():
+            s.cmd("move", cursor, side["x"] + 108, 16)
+        time.sleep(pause)
+        s.cmd("output-remove", "SIDE")
+        time.sleep(0.6)
+        x = s.outputs()[home]["x"]
+        for cursor in s.cursors():
+            s.cmd("move", cursor, x + 108 + cursor, 16)
+        s.alive()
+
+
+def test_the_only_screen_stays_on(s):
+    """A program that arranges screens cannot leave none of them on."""
+    ran = subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--off"], env=s.env,
+                         capture_output=True, text=True, timeout=10)
+    assert s.outputs()["HEADLESS-1"]["enabled"], ran
+    s.cmd("output-add", "1280x720")
+    subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--off"], env=s.env,
+                   check=True, timeout=10)
+    assert not s.outputs()["HEADLESS-1"]["enabled"]
+    subprocess.run(["wlr-randr", "--output", "HEADLESS-2", "--off"], env=s.env,
+                   capture_output=True, timeout=10)
+    assert s.outputs()["HEADLESS-2"]["enabled"]
+
+
+def test_an_agent_whose_desktop_goes(s):
+    """An agent is kept to one desktop, and that desktop is removed. It has
+    nowhere to be then: it is not let in anywhere else."""
+    secret = os.path.join(s.dir, "secret")
+    win = s.terminal(1, secret)
+    share = s.cmd("share", "new", text="bot")["share"]
+    lent = share["cursor"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.cmd("as", share["token"])["ok"]
+    assert agent.cmd("desktop", lent, 2)["ok"]
+    before = set(s.windows())
+    assert agent.cmd("spawn", lent, text="sh -c 'sleep 1; exec foot'")["ok"]
+    for n in (1, 3, 4):
+        s.cmd("desktop-open", "HEADLESS-1", n, lent, "off")
+    s.cmd("desktop-remove", "HEADLESS-1", 2)
+    # (What it started opens its window all the same, but not in its hands.)
+    wait_for(lambda: set(s.windows()) - before, "the agent's late window")
+    time.sleep(0.1)
+    assert not s.cursors()[lent]["focus"], s.cursors()[lent]
+    for words in (("shot", "cursor", lent), ("type", lent, "x"),
+                  ("click", lent, win["x"] + 60, win["y"] + 80)):
+        reply = agent.cmd(*words)
+        assert not reply["ok"] and reply["code"] in ("away", "denied"), (words, reply)
+    assert agent.cmd("windows")["windows"] == []
+    assert read(secret) == ""
+    # Many of them can be kept off a desktop, not just the first few.
+    kept = []
+    for i in range(12):
+        kept.append(s.cmd("share", "new", text=f"bot {i}")["share"]["cursor"])
+        s.cmd("desktop-open", "HEADLESS-1", 2, kept[-1], "off")
+    assert set(kept) <= set(s.cmd("desktops")["screens"][0]["closed"][1])
+
+
+def test_an_agents_programs_leave_the_keys_alone(s):
+    """A program that takes the keyboard (a launcher) and was started by an
+    agent out of sight gets that agent's keys, never the person's."""
+    kept = os.path.join(s.dir, "kept")
+    s.terminal(1, kept)
+    share = s.cmd("share", "new", text="bot")["share"]
+    lent = share["cursor"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.cmd("as", share["token"])["ok"]
+    assert agent.cmd("desktop", lent, 2)["ok"]
+    # (It comes back each time it is closed.)
+    again = "for i in $(seq 40); do fuzzel; sleep 0.05; done"
+    assert agent.cmd("spawn", lent, text=again)["ok"]
+    time.sleep(1)
+    s.type(1, "mine\n")
+    expect_file(kept, "mine\n")
+    s.cmd("unshare", share["id"])
+    time.sleep(0.5)
+    s.type(1, "still mine\n")
+    expect_file(kept, "mine\nstill mine\n")
+    s.alive()
+
+
+def test_programs_get_ordinary_signals(s):
+    """However qoo itself was started (a script starts it in the background,
+    which means: ignore Ctrl+C), what is started in it is not told to."""
+    said = os.path.join(s.dir, "said")
+    s.cmd("spawn", 1, text=f"grep -E 'Sig(Ign|Blk)' /proc/self/status > {said}.new; mv {said}.new {said}")
+    wait_for(lambda: read(said), "the answer")
+    assert [int(line.split()[1], 16) & 0x7fffffff for line in read(said).splitlines()] == [0, 0], read(said)
+
+
+def test_defaults_give_way_to_settings(s):
+    """What a start script proposes counts only where nothing was chosen."""
+    def moved():
+        s.cmd("key", 1, "ctrl+alt+2")
+        at = desktops(s)["HEADLESS-1"][0]
+        s.cmd("desktop", 1, 1)
+        return at == 2
+    assert moved()  # (Alt, as proposed)
+    s.cmd("set", "mod", "super")
+    assert not moved()
+    s.cmd("set", "mod", "alt")
+    assert moved()
+
+
+test_defaults_give_way_to_settings.env = {"QOO_DEFAULT_MOD": "alt", "QOO_MOD": None}
+test_defaults_give_way_to_settings.settings = ""
+
+
 TESTS = [
     test_starts,
     test_two_cursors_two_focuses,
@@ -3745,6 +4742,30 @@ TESTS = [
     test_pictures_at_scale,
     test_shared_cursor,
     test_share_kept_to_one_screen,
+    test_control_socket_takes_anything,
+    test_typing_text,
+    test_nothing_is_left_held,
+    test_a_share_cannot_get_round_its_limits,
+    test_nobody_else_answers_the_question,
+    test_apps_cannot_stop_the_desktop,
+    test_launcher_runs_commands,
+    test_settings_page_is_careful,
+    test_resize_keeps_the_other_sides,
+    test_pictures_of_a_turned_screen,
+    test_overview,
+    test_overview_and_screens,
+    test_swiping,
+    test_animations,
+    test_desktop_preview,
+    test_a_screen_goes_with_things_on_it,
+    test_a_window_an_agent_had_is_let_go,
+    test_a_screen_goes_from_under_a_pointer,
+    test_a_desktop_is_closed_while_an_agent_types_in_it,
+    test_the_only_screen_stays_on,
+    test_an_agent_whose_desktop_goes,
+    test_an_agents_programs_leave_the_keys_alone,
+    test_programs_get_ordinary_signals,
+    test_defaults_give_way_to_settings,
 ]
 
 

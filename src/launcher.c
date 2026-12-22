@@ -58,8 +58,16 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	double ty = LAUNCHER_PAD + (LAUNCHER_SEARCH - th) / 2.0;
 	double tx = 18;
 	if (launcher->query[0]) {
-		tx += qoo_text_draw(cr, "Sans 13", launcher->query, tx, ty, w - 40,
-			text_color);
+		/* (Longer than there is room for: the end of it, being typed, shows.) */
+		int room = w - 40;
+		qoo_text_size("Sans 13", launcher->query, 0, &tw, NULL);
+		int shift = tw > room ? tw - room : 0;
+		cairo_save(cr);
+		cairo_rectangle(cr, tx, LAUNCHER_PAD, room, LAUNCHER_SEARCH);
+		cairo_clip(cr);
+		qoo_text_draw(cr, "Sans 13", launcher->query, tx - shift, ty, 0, text_color);
+		cairo_restore(cr);
+		tx += tw - shift;
 	} else {
 		qoo_text_draw(cr, "Sans 13", "Search apps, or type a command", tx + 6,
 			ty, w - 40, dim_color);
@@ -74,23 +82,11 @@ static void launcher_render(struct qoo_launcher *launcher) {
 
 	/* Results. */
 	double y = LAUNCHER_PAD + LAUNCHER_SEARCH;
-	if (launcher->nresults == 0) {
-		char line[192];
-		snprintf(line, sizeof(line), "Run “%s”", launcher->query);
-		qoo_rounded_rect(cr, 8, y + 3, w - 16, LAUNCHER_ROW - 6, 8);
-		cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
-			cursor->color[2], 0.28);
-		cairo_fill(cr);
-		qoo_text_size("Sans 11", line, 0, &tw, &th);
-		qoo_text_draw(cr, "Sans 11", line, 20, y + (LAUNCHER_ROW - th) / 2.0,
-			w - 40, text_color);
-	}
 	for (int row = 0; row < rows && launcher->nresults > 0; row++) {
 		int index = launcher->scroll + row;
 		if (index >= launcher->nresults) {
 			break;
 		}
-		struct qoo_app *app = &launcher->apps->apps[launcher->results[index]];
 		double ry = y + row * LAUNCHER_ROW;
 		if (index == launcher->selected) {
 			qoo_rounded_rect(cr, 8, ry + 3, w - 16, LAUNCHER_ROW - 6, 8);
@@ -98,6 +94,20 @@ static void launcher_render(struct qoo_launcher *launcher) {
 				cursor->color[2], 0.28);
 			cairo_fill(cr);
 		}
+		if (launcher->results[index] == LAUNCHER_RUN) {
+			char line[192];
+			if (launcher->runnable) {
+				snprintf(line, sizeof(line), "Run “%s”", launcher->query);
+			} else {
+				snprintf(line, sizeof(line), "There is no program called “%.*s”",
+					(int)strcspn(launcher->query, " "), launcher->query);
+			}
+			qoo_text_size("Sans 11", line, 0, &tw, &th);
+			qoo_text_draw(cr, "Sans 11", line, 20, ry + (LAUNCHER_ROW - th) / 2.0,
+				w - 40, launcher->runnable ? text_color : dim_color);
+			continue;
+		}
+		struct qoo_app *app = &launcher->apps->apps[launcher->results[index]];
 		double icon_size = 28, ix = 18, iy = ry + (LAUNCHER_ROW - icon_size) / 2;
 		qoo_icon_draw(cr, app->icon, app->name, ix, iy, icon_size);
 		qoo_text_size("Sans 11", app->name, 0, &tw, &th);
@@ -117,9 +127,48 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	wlr_buffer_drop(buffer);
 }
 
+/* Would the shell find something to run in this? Where it is more than a
+ * program and its arguments, that is for the shell to say. */
+static bool command_runs(const char *command) {
+	static const char *const words[] = {"cd", "exec", "export", "eval", "set",
+		"if", "for", "while", "case", "until", "test", "echo", "true", ".", "!"};
+	command += strspn(command, " ");
+	size_t len = strcspn(command, " ");
+	char first[128];
+	if (len == 0 || len >= sizeof(first)) {
+		return len > 0;
+	}
+	memcpy(first, command, len);
+	first[len] = '\0';
+	if (strpbrk(first, "|&;<>()$`\"'\\*?[]{}~=#")) {
+		return true;
+	}
+	for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+		if (!strcmp(first, words[i])) {
+			return true;
+		}
+	}
+	return qoo_program_exists(first);
+}
+
+/* What matches, best first. What is typed can also be run as a command, if
+ * it is one: that row is the last, or the first where the text is a program's
+ * name and no app's ("top" is not meant to find "Lock screen: cover the
+ * desktop"). Where nothing matches at all, the row says so. */
 static void launcher_refilter(struct qoo_launcher *launcher) {
+	int score = 0;
 	launcher->nresults = qoo_apps_filter(launcher->apps, launcher->query,
-		launcher->results, LAUNCHER_MAX_RESULTS);
+		launcher->results, LAUNCHER_MAX_RESULTS - 1, &score);
+	launcher->runnable = launcher->query[strspn(launcher->query, " ")] &&
+		command_runs(launcher->query);
+	if (launcher->runnable || (launcher->nresults == 0 &&
+			launcher->query[strspn(launcher->query, " ")])) {
+		int at = launcher->runnable && score < 60 ? 0 : launcher->nresults;
+		memmove(launcher->results + at + 1, launcher->results + at,
+			(size_t)(launcher->nresults - at) * sizeof(launcher->results[0]));
+		launcher->results[at] = LAUNCHER_RUN;
+		launcher->nresults++;
+	}
 	launcher->selected = 0;
 	launcher->scroll = 0;
 }
@@ -162,24 +211,29 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	qoo_panel_update(cursor->server);
 }
 
-static void launcher_activate(struct qoo_launcher *launcher) {
+/* Do what is picked. False if it closed as a result. */
+static bool launcher_activate(struct qoo_launcher *launcher) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_server *server = cursor->server;
 	if (launcher->nresults == 0) {
-		if (launcher->query[0]) {
-			qoo_spawn(server, cursor, launcher->query);
+		return true;
+	} else if (launcher->results[launcher->selected] == LAUNCHER_RUN) {
+		if (!launcher->runnable) {
+			return true; // (the row says so: nothing would come of it)
 		}
+		qoo_spawn(server, cursor, launcher->query);
 	} else {
 		struct qoo_app *app = &launcher->apps->apps[launcher->results[launcher->selected]];
 		if (app->builtin == QOO_APP_QUIT) {
-			wl_display_terminate(server->display);
+			qoo_menu_quit(cursor); // (which asks, if there is anything to lose)
+			return false;
 		} else if (app->builtin == QOO_APP_SETTINGS) {
 			qoo_settings_open(cursor, NULL); // (which takes this one's place)
-			return;
+			return false;
 		} else if (app->builtin == QOO_APP_LOCK) {
 			qoo_launcher_close(cursor);
 			qoo_lock(server);
-			return;
+			return false;
 		} else if (app->terminal) {
 			char cmd[2048];
 			snprintf(cmd, sizeof(cmd), "%s -e %s", server->terminal_cmd, app->exec);
@@ -196,6 +250,7 @@ static void launcher_activate(struct qoo_launcher *launcher) {
 		}
 	}
 	qoo_launcher_close(cursor);
+	return false;
 }
 
 /* Apply one key. Returns false if the launcher closed as a result. */
@@ -211,8 +266,18 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		return false;
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
-		launcher_activate(launcher);
-		return false;
+		return launcher_activate(launcher);
+	case XKB_KEY_Page_Down:
+	case XKB_KEY_End:
+		launcher_select(launcher, sym == XKB_KEY_End || launcher->selected +
+			LAUNCHER_ROWS >= launcher->nresults ? launcher->nresults - 1 :
+			launcher->selected + LAUNCHER_ROWS);
+		break;
+	case XKB_KEY_Page_Up:
+	case XKB_KEY_Home:
+		launcher_select(launcher, sym == XKB_KEY_Home ||
+			launcher->selected < LAUNCHER_ROWS ? 0 : launcher->selected - LAUNCHER_ROWS);
+		break;
 	case XKB_KEY_Down:
 	case XKB_KEY_Tab:
 		launcher_select(launcher, launcher->selected + 1);
@@ -311,6 +376,9 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 		wl_event_loop_add_timer(server->loop, launcher_handle_repeat, launcher);
 	launcher->node = wlr_scene_buffer_create(server->layer_popups, NULL);
 	cursor->launcher = launcher;
+	if (!qoo_cursor_view(cursor)) {
+		qoo_fade_in(qoo_cursor_output(cursor), launcher->node);
+	}
 	/* While it is open this cursor's keys go to it, so its window must stop
 	 * expecting them. Other cursors are untouched. */
 	if (cursor->focus) {
@@ -338,8 +406,11 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 		int height) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct wlr_box area;
-	qoo_output_usable_box(cursor->server, cursor->wlr_cursor->x,
-		cursor->wlr_cursor->y, &area);
+	double at_x = cursor->wlr_cursor->x, at_y = cursor->wlr_cursor->y;
+	if (launcher->sheet) {
+		qoo_sheet_opened_at(launcher->sheet, &at_x, &at_y); // (it stays on that screen)
+	}
+	qoo_output_usable_box(cursor->server, at_x, at_y, &area);
 	if (area.width > 0) {
 		if (x + width > area.x + area.width - 8) x = area.x + area.width - 8 - width;
 		if (y + height > area.y + area.height - 8) y = area.y + area.height - 8 - height;
@@ -440,9 +511,6 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 	if (index >= 0) {
 		launcher->selected = index;
 		launcher_activate(launcher);
-	} else if (launcher->nresults == 0 &&
-			ly >= launcher->y + LAUNCHER_PAD + LAUNCHER_SEARCH) {
-		launcher_activate(launcher);
 	}
 }
 
@@ -458,6 +526,12 @@ void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 	if (scroll < 0) scroll = 0;
 	if (scroll != launcher->scroll) {
 		launcher->scroll = scroll;
+		/* (Enter is for a row that can be seen.) */
+		if (launcher->selected < scroll) {
+			launcher->selected = scroll;
+		} else if (launcher->selected >= scroll + LAUNCHER_ROWS) {
+			launcher->selected = scroll + LAUNCHER_ROWS - 1;
+		}
 		launcher_render(launcher);
 	}
 }
@@ -470,22 +544,24 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 		return;
 	}
 	fprintf(out, "{\"cursor\":%u,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,"
-		"\"row_height\":%d,\"first_row_y\":%d,\"selected\":%d,\"query\":\"",
+		"\"row_height\":%d,\"first_row_y\":%d,\"selected\":%d,\"query\":",
 		cursor->id, launcher->x, launcher->y, launcher->width, launcher->height,
 		LAUNCHER_ROW, launcher->y + LAUNCHER_PAD + LAUNCHER_SEARCH,
 		launcher->selected);
-	for (const char *p = launcher->query; *p; p++) {
-		if (*p == '"' || *p == '\\') fputc('\\', out);
-		fputc(*p, out);
-	}
-	fputs("\",\"results\":[", out);
-	for (int i = 0; i < launcher->nresults && i < 20; i++) {
-		fprintf(out, "%s\"", i ? "," : "");
-		for (const char *p = launcher->apps->apps[launcher->results[i]].name; *p; p++) {
-			if (*p == '"' || *p == '\\') fputc('\\', out);
-			fputc(*p, out);
+	qoo_json_string(out, launcher->query);
+	int run = -1;
+	bool first = true;
+	fputs(",\"results\":[", out);
+	for (int i = 0; i < launcher->nresults; i++) {
+		if (launcher->results[i] == LAUNCHER_RUN) {
+			run = i;
+		} else if (i <= 20) {
+			fputs(first ? "" : ",", out);
+			first = false;
+			qoo_json_string(out, launcher->apps->apps[launcher->results[i]].name);
 		}
-		fputc('"', out);
 	}
-	fputs("]}", out);
+	/* The row that runs the text as a command, counted from 0, if there is one. */
+	fprintf(out, "],\"run_row\":%d,\"runs\":%s}", run,
+		run >= 0 && launcher->runnable ? "true" : "false");
 }

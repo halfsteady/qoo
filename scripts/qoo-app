@@ -44,5 +44,8 @@ if ! running; then
 	qooctl notify-bus "$BUS_DIR/bus" >/dev/null 2>&1 || true
 fi
 
-# QOO_CURSOR tells qoo which cursor the new window belongs to.
-exec docker exec -e QOO_CURSOR="${QOO_CURSOR:-}" "$NAME" "$@"
+# QOO_CURSOR and the token tell qoo which cursor the new window belongs to.
+exec docker exec -e QOO_CURSOR="${QOO_CURSOR:-}" \
+	-e XDG_ACTIVATION_TOKEN="${XDG_ACTIVATION_TOKEN:-}" \
+	-e DESKTOP_STARTUP_ID="${DESKTOP_STARTUP_ID:-}" \
+	-e XCURSOR_SIZE="${XCURSOR_SIZE:-24}" "$NAME" "$@"

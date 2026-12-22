@@ -72,6 +72,7 @@ void qoo_layer_arrange(struct qoo_output *output) {
 		below_panel.height -= server->panel_height;
 	}
 	struct wlr_box usable = below_panel;
+	struct wlr_box unused; // (what one that is out of sight would leave)
 
 	static const int order[] = {
 		ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, ZWLR_LAYER_SHELL_V1_LAYER_TOP,
@@ -91,10 +92,19 @@ void qoo_layer_arrange(struct qoo_output *output) {
 				bool whole_screen =
 					order[i] == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY ||
 					order[i] == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
+				unused = usable;
 				wlr_scene_layer_surface_v1_configure(layer->scene,
-					whole_screen ? &full : &below_panel, &usable);
+					whole_screen ? &full : &below_panel,
+					layer->put_away ? &unused : &usable);
 			}
 		}
+	}
+	/* However much they ask for (a margin can be less than nothing), windows
+	 * stay below the panel and have some room. */
+	if (!wlr_box_intersection(&usable, &usable, &below_panel) ||
+			usable.width < below_panel.width / 4 ||
+			usable.height < below_panel.height / 4) {
+		usable = below_panel;
 	}
 	qoo_layer_covered(output);
 	if (!wlr_box_equal(&output->usable, &usable)) {
@@ -117,7 +127,7 @@ void qoo_layer_covered(struct qoo_output *output) {
 		bool hidden = output->covered &&
 			ls->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP;
 		wlr_scene_node_set_enabled(&layer->scene->tree->node,
-			layer->mapped && !hidden);
+			layer->mapped && !hidden && !layer->put_away);
 	}
 }
 
@@ -178,10 +188,20 @@ static void layer_update_pointers(struct qoo_server *server) {
 	}
 }
 
+/* Whose program is it? Nobody's, if whoever started it has gone: it is not
+ * then taken for the doing of someone else. */
+static struct qoo_cursor *layer_owner(struct qoo_server *server,
+		struct qoo_cseat *cs) {
+	struct qoo_cursor *owner = cs->keyboard_owner ? cs->keyboard_owner :
+		qoo_cursor_for_pid(server, cs->pid, cs);
+	return owner || qoo_pid_orphan(server, cs->pid) ? owner :
+		qoo_cursor_most_recent(server);
+}
+
 /* A surface that insists on a keyboard gets one cursor's: that of whoever
  * started the program. */
 static void layer_claim_keyboard(struct qoo_layer *layer) {
-	if (!layer->mapped || layer->layer_surface->current.keyboard_interactive !=
+	if (!layer->mapped || layer->put_away || layer->layer_surface->current.keyboard_interactive !=
 			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
 		return;
 	}
@@ -191,12 +211,45 @@ static void layer_claim_keyboard(struct qoo_layer *layer) {
 			return; // somebody is typing into it already
 		}
 	}
-	struct qoo_cursor *owner = qoo_cseat_owner_cursor(layer->cseat);
-	if (!owner) {
-		owner = qoo_cursor_most_recent(layer->server);
-	}
+	struct qoo_cursor *owner = layer_owner(layer->server, layer->cseat);
 	if (owner) {
 		qoo_cursor_set_layer_focus(owner, layer);
+	}
+}
+
+/* What a lent cursor's program shows on a screen is only there while that
+ * cursor is: it may be working on a desktop nobody is looking at. */
+void qoo_layer_sync_lent(struct qoo_server *server) {
+	struct qoo_layer *layer;
+	wl_list_for_each(layer, &server->layers, link) {
+		struct qoo_cursor *cursor = layer->lent_to ?
+			qoo_cursor_by_id(server, layer->lent_to) : NULL;
+		bool put_away = cursor && cursor->away &&
+			cursor->away_output == layer->output && qoo_cursor_roams(cursor);
+		if (put_away == layer->put_away) {
+			continue;
+		}
+		layer->put_away = put_away;
+		if (put_away) {
+			layer_drop_focus(layer);
+		}
+		qoo_layer_arrange(layer->output);
+		layer_claim_keyboard(layer);
+	}
+}
+
+/* That cursor is going. Something of it that nobody has seen does not turn
+ * up in front of someone else now. */
+void qoo_layer_cursor_gone(struct qoo_server *server, uint32_t id) {
+	struct qoo_layer *layer, *tmp;
+	wl_list_for_each_safe(layer, tmp, &server->layers, link) {
+		if (layer->lent_to != id) {
+			continue;
+		}
+		layer->lent_to = 0;
+		if (layer->put_away) {
+			wlr_layer_surface_v1_destroy(layer->layer_surface);
+		}
 	}
 }
 
@@ -302,12 +355,9 @@ static void server_new_layer_surface(struct wl_listener *listener, void *data) {
 	struct qoo_cseat *cs = qoo_cseat_for_client(server,
 		wl_resource_get_client(ls->resource));
 
+	struct qoo_cursor *owner = cs ? layer_owner(server, cs) : NULL;
 	if (!ls->output) {
 		/* No screen asked for: the one its cursor is on, else the first. */
-		struct qoo_cursor *owner = cs ? qoo_cseat_owner_cursor(cs) : NULL;
-		if (!owner) {
-			owner = qoo_cursor_most_recent(server);
-		}
 		if (owner) {
 			ls->output = wlr_output_layout_output_at(server->output_layout,
 				owner->wlr_cursor->x, owner->wlr_cursor->y);
@@ -333,6 +383,10 @@ static void server_new_layer_surface(struct wl_listener *listener, void *data) {
 		server->layer_shell_tree[ls->pending.layer], ls);
 	layer->scene->tree->node.data = layer;
 	ls->data = layer;
+	if (owner && qoo_cursor_roams(owner)) {
+		layer->lent_to = owner->id;
+		layer->put_away = owner->away && owner->away_output == layer->output;
+	}
 	wl_list_insert(&server->layers, &layer->link);
 
 	layer->map.notify = layer_handle_map;

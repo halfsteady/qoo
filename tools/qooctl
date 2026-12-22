@@ -39,7 +39,9 @@ Every command prints one line of JSON. Examples:
     qooctl output HDMI-A-1 mode 1920x1080@60 scale 1.5 pos 0 0
                                         change a screen: mode, scale, pos, transform
                                         (normal|90|180|270|flipped...), on, off
-    qooctl output-add 1920x1080         add a virtual screen (no monitor; view it remotely)
+    qooctl output-add 1920x1080 [NAME]  add a virtual screen (no monitor; view it remotely);
+                                        called what one was that has gone, it gets that
+                                        one's windows back
     qooctl output-remove HEADLESS-2     take a virtual screen away
     qooctl desktops                     each screen's desktops and the windows on them
     qooctl desktop 2 3                  show desktop 3 on the screen cursor 2 is at
@@ -47,6 +49,10 @@ Every command prints one line of JSON. Examples:
                                         the screen is not turned)
                                         (or: next | prev; add "take" to bring the
                                         window that cursor is in)
+    qooctl overview 1 on                show all desktops of the screen cursor 1 is at
+                                        (or: off | toggle; with no words: how it stands)
+    qooctl swipe 1 begin [3]            what fingers on a touchpad do: then
+                                        "swipe 1 by DX DY" ..., "swipe 1 end" (or cancel)
     qooctl send 5 desktop 2             put window 5 on desktop 2 of its screen
     qooctl desktop-add HEADLESS-1 [2] [Name]
                                         a new desktop on that screen (after desktop 2;
@@ -103,10 +109,23 @@ def socket_path():
     if path:
         return path
     runtime = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
-    found = sorted(glob.glob(os.path.join(runtime, "qoo-*.sock")))
+    found = [p for p in sorted(glob.glob(os.path.join(runtime, "qoo-*.sock"))) if answers(p)]
     if not found:
         sys.exit("qooctl: no qoo control socket found (is qoo running? set QOO_SOCKET)")
+    if len(found) > 1:
+        sys.exit("qooctl: more than one qoo is running; set QOO_SOCKET to one of:\n  " +
+                 "\n  ".join(found))
     return found[0]
+
+
+def answers(path):
+    """Is anyone there? (A qoo that was killed leaves its socket behind.)"""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        try:
+            probe.connect(path)
+            return True
+        except OSError:
+            return False
 
 
 def escape(text):
@@ -126,6 +145,9 @@ class Qoo:
             raise PermissionError("QOO_SHARE is not the secret of a share")
 
     def raw(self, line):
+        if "\n" in line or "\r" in line:
+            # (what follows would be a command of its own)
+            raise ValueError("a command is one line")
         self.file.write(line.encode() + b"\n")
         self.file.flush()
         reply = self.file.readline()
@@ -145,7 +167,16 @@ def main(argv):
         print(__doc__)
         return 0
     cmd, args = argv[1], argv[2:]
-    qoo = Qoo()
+    try:
+        qoo = Qoo()
+        reply = run(qoo, cmd, args)
+    except (OSError, ValueError) as error:
+        sys.exit(f"qooctl: {error}")
+    print(json.dumps(reply))
+    return 0 if reply.get("ok") else 1
+
+
+def run(qoo, cmd, args):
     # Commands whose tail is free text keep it verbatim (with \n, \t escapes).
     if cmd in ("type", "spawn") and len(args) >= 2:
         # Backslash escapes pass through as typed; real newlines and tabs
@@ -158,7 +189,7 @@ def main(argv):
             text += "\\n" + escape(" ".join(args[2:]))
         reply = qoo.raw(f"notify {args[0]} {text}")
     elif cmd == "cursor-new":
-        reply = qoo.raw("cursor-new " + " ".join(args))
+        reply = qoo.raw("cursor-new " + escape(" ".join(args)))
     elif cmd == "share" and args[:1] in (["ask"], ["ask-view"]):
         # The question is withdrawn when the one who asked goes away, so
         # stay until whoever is at the desk has answered (or 45 s pass).
@@ -167,9 +198,9 @@ def main(argv):
             time.sleep(0.3)
             reply = qoo.cmd("share", "asked")
     else:
-        reply = qoo.cmd(cmd, *args)
-    print(json.dumps(reply))
-    return 0 if reply.get("ok") else 1
+        # (A real newline in an argument, as in a name, is part of it.)
+        reply = qoo.cmd(cmd, *(a.replace("\n", "\\n").replace("\r", " ") for a in args))
+    return reply
 
 
 if __name__ == "__main__":

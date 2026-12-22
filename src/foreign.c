@@ -37,9 +37,12 @@ static void foreign_handle_activate(struct wl_listener *listener, void *data) {
 	struct wlr_foreign_toplevel_handle_v1_activated_event *event = data;
 	/* The seat is the bar's own: whoever is pointing at the bar asked. */
 	struct qoo_cseat *cs = cseat_for_seat(toplevel->server, event->seat);
-	struct qoo_cursor *cursor = cs && cs->pointer_owner ? cs->pointer_owner :
-		cs && cs->keyboard_owner ? cs->keyboard_owner :
-		qoo_cursor_most_recent(toplevel->server);
+	/* (Or whoever started it, for a command that does this and nothing else.
+	 * A program nobody is using does not get to move anyone's focus.) */
+	struct qoo_cursor *cursor = !cs ? NULL :
+		cs->pointer_owner ? cs->pointer_owner :
+		cs->keyboard_owner ? cs->keyboard_owner :
+		qoo_cursor_for_pid(toplevel->server, cs->pid, cs);
 	if (cursor && toplevel->mapped) {
 		qoo_cursor_set_focus(cursor, toplevel);
 	}
@@ -175,8 +178,7 @@ static void server_request_activate(struct wl_listener *listener, void *data) {
 	struct qoo_cseat *cs = launched_by ? NULL :
 		cseat_for_seat(server, event->token->seat);
 	struct qoo_cursor *cursor = launched_by ? qoo_cursor_by_id(server, launched_by) :
-		cs && cs->keyboard_owner ? cs->keyboard_owner :
-		cs ? cs->pointer_owner : NULL;
+		cs ? qoo_cseat_user(cs) : NULL;
 	if (!cursor) {
 		return;
 	}
@@ -197,10 +199,34 @@ static void server_request_activate(struct wl_listener *listener, void *data) {
 	}
 }
 
-/* Is something (a video, a presentation) asking for the screen to stay on? */
+/* Is something (a video, a presentation) asking for the screen to stay on?
+ * It counts while it can be seen, not from another desktop or from behind
+ * the scenes. */
 bool qoo_idle_inhibited(struct qoo_server *server) {
-	return server->idle_inhibit &&
-		!wl_list_empty(&server->idle_inhibit->inhibitors);
+	struct wlr_idle_inhibitor_v1 *inhibitor;
+	if (!server->idle_inhibit) {
+		return false;
+	}
+	wl_list_for_each(inhibitor, &server->idle_inhibit->inhibitors, link) {
+		struct wlr_surface *surface =
+			wlr_surface_get_root_surface(inhibitor->surface);
+		if (!surface || !surface->mapped) {
+			continue;
+		}
+		struct wlr_xdg_toplevel *xdg_toplevel =
+			wlr_xdg_toplevel_try_from_wlr_surface(surface);
+		if (!xdg_toplevel) {
+			return true; // (a bar, or a menu)
+		}
+		struct qoo_toplevel *toplevel;
+		wl_list_for_each(toplevel, &server->toplevels, link) {
+			if (toplevel->xdg_toplevel == xdg_toplevel &&
+					qoo_toplevel_showing(toplevel)) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 void qoo_foreign_init(struct qoo_server *server) {
