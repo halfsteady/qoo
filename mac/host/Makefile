@@ -39,6 +39,7 @@ check-relay: build/qoo-mac-host build/relay-tests $(PROBE)
 
 check-host: host build/window-tests check-relay
 	build/window-tests
+	python3 tests/check_timing.py
 	python3 tests/check_live.py --synthetic
 
 # Supervised only. No other target may bring up the window picker.

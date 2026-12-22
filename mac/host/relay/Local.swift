@@ -7,7 +7,11 @@ import Glibc
 
 struct LocalError: Error, CustomStringConvertible {
     let description: String
-    init(_ message: String) { description = message }
+    let viewerMessage: String?
+    init(_ message: String, viewerMessage: String? = nil) {
+        description = message
+        self.viewerMessage = viewerMessage
+    }
 }
 
 // Both programs use the login account's home even if SSH sets a different HOME.
@@ -36,6 +40,9 @@ struct Local {
             throw LocalError("Cannot create sharing folder")
         }
         let fd = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if !create && fd < 0 && errno == ENOENT {
+            throw LocalError("No local sharing session. Start qoo-mac-share on the Mac.")
+        }
         var info = stat()
         guard fd >= 0, fstat(fd, &info) == 0, info.st_uid == geteuid(),
               info.st_mode & 0o7777 == 0o700 else {
@@ -98,7 +105,15 @@ struct Local {
     func connectViewer() throws -> Int32 {
         let dir = try directory(create: false)
         defer { close(dir) }
-        guard try socketInfo() != nil else { throw LocalError("No local socket") }
+        guard try socketInfo() != nil else {
+            // The desktop keeps its exclusive lock after removing the name.
+            // Check only on a miss so a viewer cannot delay a valid accept.
+            if flock(dir, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK {
+                let message = "The Mac sharing session is busy. Only one viewer can connect."
+                throw LocalError(message, viewerMessage: message)
+            }
+            throw LocalError("No local sharing session")
+        }
         let fd = try stream()
         guard address(fd, bindSocket: false) == 0, sameUser(fd) else {
             close(fd)

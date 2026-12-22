@@ -18,8 +18,8 @@ func diagnostic(_ text: String) {
     private var progress = 0.0
     private var partial = false
 
-    func discardOnLock() {
-        // Never finish sending a partial picture after a lock. There is
+    func discardPictures() {
+        // Never finish sending a partial picture after consent ends. There is
         // no valid boundary for a STATUS in that case, so close the pipe.
         if partial { exit(1) }
         queue.removeAll()
@@ -123,7 +123,7 @@ func diagnostic(_ text: String) {
 
     private func stopSharing(_ state: ScreenState) {
         guard !finished else { return }
-        if capture != nil { output.discardOnLock() }
+        if capture != nil { output.discardPictures() }
         try? session.restrictSharing(state)
         stop()
     }
@@ -138,7 +138,7 @@ func diagnostic(_ text: String) {
         guard !finished, canShare(), let app = window.owningApplication else { return }
         if let capture {
             if !capture.matches(window) {
-                output.discardOnLock()
+                output.discardPictures()
                 stop("Selection changed. Reconnect to share a different window.")
             }
             return
@@ -183,6 +183,13 @@ func diagnostic(_ text: String) {
         catch { stop("Window update failed") }
     }
 
+    func interrupted() {
+        guard !finished else { return }
+        if capture != nil { output.discardPictures() }
+        try? session.end("Sharing was stopped on the Mac", code: 0)
+        stop()
+    }
+
     private func stop(_ error: String = "") {
         guard !finished else { return }
         finished = true
@@ -196,11 +203,17 @@ func diagnostic(_ text: String) {
     }
 }
 
-@MainActor func runDesktop(socket: Int32?) throws {
+@MainActor func runDesktop(socket: Int32?, interrupt: DispatchSourceSignal? = nil) throws {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     let server = Server(socket: socket)
     try server.start()
+    interrupt?.setEventHandler { @Sendable [weak server] in
+        // Keep the deadline off the main queue in case the picker or a
+        // blocked viewer prevents orderly shutdown.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { _exit(130) }
+        DispatchQueue.main.async { [weak server] in server?.interrupted() }
+    }
     withExtendedLifetime(server) { app.run() }
 }
 
@@ -212,7 +225,7 @@ case [], ["--local-stdio"]:
         if arguments.isEmpty {
             let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
             signal(SIGINT, SIG_IGN)
-            interrupt.setEventHandler { exit(130) }
+            interrupt.setEventHandler { @Sendable in exit(130) }
             interrupt.resume()
             defer { interrupt.cancel() }
             try Local().withViewer {
@@ -220,7 +233,7 @@ case [], ["--local-stdio"]:
                 diagnostic("Waiting for one viewer. Ctrl-C stops sharing.")
             } serve: { fd in
                 diagnostic("Viewer connected. Ctrl-C stops sharing.")
-                try runDesktop(socket: fd)
+                try runDesktop(socket: fd, interrupt: interrupt)
             }
         } else {
             guard isatty(STDIN_FILENO) == 0, isatty(STDOUT_FILENO) == 0 else {
