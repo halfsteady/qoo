@@ -1703,6 +1703,9 @@ static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size) 
 		size_t sent = length - client->unsent_len; // (it was all that was waiting)
 		client->unsent_from = from > sent ? from - sent : 0;
 		client->unsent_to = from + size > sent ? from + size - sent : 0;
+		if (client->unsent_to == 0) {
+			client->asked = false; // (all of it has gone: so may the words after it)
+		}
 	}
 	ipc_client_run(client);
 }
