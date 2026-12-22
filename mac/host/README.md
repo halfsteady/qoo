@@ -177,6 +177,52 @@ bar and changing grid. It counts H.264 slice NAL units per frame, first at
 the default and then with an 8192-byte limit if supported. Zero indicates
 no usable slice for that submission. Neither benchmark uses real windows.
 
+## One-button input experiment
+
+Qoo Input Probe is a separate local test app in `input/`. It has its own
+bundle identifier, `com.halfsteady.qoo.input-probe`. It neither replaces
+Qoo Probe nor adds input to the view-only host. No capture or network
+connection is involved.
+
+- `make check-input` in this directory compiles the app code and runs
+  simulated trials and pipe tests without opening windows or sending input.
+- `make input-app` creates `build/Qoo Input Probe.app`. It uses ad hoc
+  signing by default. Use the same reviewed build throughout a run.
+- For a supervised trial on a disposable desktop, allow **Qoo Input Probe**
+  under Privacy & Security → Accessibility. It needs no Screen Recording
+  or Input Monitoring permission. Use a main display with at least
+  836 × 480 points available. Keep the windows unobscured.
+- Open the app, click **Start** once in A and leave the mouse and keyboard
+  alone for about 15 seconds. B appears twice, first with AppKit fields,
+  then with SwiftUI fields. Each time it has two windows in one process.
+  Leave A in front. When the summary is selected, press ⌘C to copy it.
+  Remove the temporary permission when done.
+
+A sends only fixed test events and Accessibility requests to its own child.
+It checks that both window IDs still belong to the child and the intended
+point is inside the expected window. B reports whether a tagged event arrived,
+which control acted and where a test letter landed. No typed text or screen
+coordinates appear in the summary. Manual input observed in A or B,
+unexpected focus loss, a moved or missing target, or a timeout stops the run.
+Press Escape in A to interrupt. A stopped run may have a partial summary.
+The monitors are local to these windows and cannot detect all activity in
+other apps.
+
+Both variants use two otherwise identical AppKit buttons. `click` and
+`firstMouse` target buttons that refuse and accept first mouse respectively.
+`ID` repeats each with the two window-number hints. The report distinguishes
+the window, pointer location, hit test, first-mouse query, mouseDown handler
+and button action. An unseen mouse-up can mean the button's tracking loop
+consumed it. `press` is a separate AXPress test. `scroll` needs both a
+tagged wheel event and a change in the scroll view's offset.
+
+The first key tests a locally initialized responder without a manual click.
+The last pairs request AXFocused on the second field, then on the other
+window's field, with an independent tagged q after each request. A key targets
+the child process, so a successful AX readback alone does not establish which
+field received it. The summary reports the observed destination separately.
+These results apply to the fixtures only.
+
 ## Supervised desktop tests
 
 Use a disposable desktop. After source review, run `make app` in a clean

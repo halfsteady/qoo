@@ -53,7 +53,7 @@ check-video: $(PROBE) build/window-tests
 	$(PROBE) fixture-video | python3 probe/check_video.py
 	build/window-tests --edges | python3 tests/check_edges.py
 
-# Only this explicit target changes the application that receives privacy grants.
+# Only the explicit app target changes Qoo Probe.app.
 SIGN_IDENTITY ?= -
 APP = build/Qoo Probe.app
 .PHONY: app
@@ -72,3 +72,24 @@ EXAMPLES ?= ../tests/wire.txt
 .PHONY: check-examples
 check-examples: $(PROBE)
 	$(PROBE) check-examples "$(EXAMPLES)"
+
+# Keep the input experiment separate from both the original probe and host.
+INPUT_APP = build/Qoo Input Probe.app
+.PHONY: input-app check-input
+build/qoo-input-probe: $(wildcard input/*.swift) Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+build/input-tests: input/Protocol.swift tests/InputTests.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+check-input: build/input-tests build/qoo-input-probe
+	build/input-tests
+
+input-app: build/qoo-input-probe input/Info.plist
+	mkdir -p "$(INPUT_APP)/Contents/MacOS"
+	cp input/Info.plist "$(INPUT_APP)/Contents/Info.plist"
+	cp build/qoo-input-probe "$(INPUT_APP)/Contents/MacOS/QooInputProbe"
+	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(INPUT_APP)"
+	codesign --verify --strict "$(INPUT_APP)"
