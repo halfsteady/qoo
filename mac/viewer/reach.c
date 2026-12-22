@@ -121,7 +121,7 @@ void reach_tend(struct viewer *viewer) {
 	viewer->parted = false;
 	link_destroy(viewer->link); // (there is one if it said goodbye)
 	viewer->link = NULL;
-	viewer->met = viewer->listed = false;
+	viewer->met = viewer->listed = viewer->blind = false;
 	viewer->back = 0;
 	if (!viewer->lost) {
 		fprintf(stderr, "qoo-mac: trying to reach the Mac again; until then its "
@@ -156,7 +156,8 @@ void reach_ping(struct viewer *viewer) {
  * it, if somebody has closed all the grey ones.) */
 static void see_if_that_was_all(struct viewer *viewer) {
 	struct instance *instance;
-	bool windows = viewer->quiet || !wl_list_empty(&viewer->orders) ||
+	/* (Somebody may be on the way to System Settings to allow it.) */
+	bool windows = viewer->quiet || viewer->blind || !wl_list_empty(&viewer->orders) ||
 		(!viewer->lost && (viewer->all || !viewer->listed));
 	wl_list_for_each(instance, &viewer->instances, link) {
 		windows = windows || !wl_list_empty(&instance->windows);

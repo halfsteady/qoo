@@ -125,6 +125,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		if (!viewer->lost) {
 			say_status(&status);
 		}
+		viewer->blind = !status.capture;
 		apps_trouble(viewer, status.session == 0 ? NULL :
 			status.session == 1 ? "the Mac is locked" : "the Mac is asleep");
 		return true;

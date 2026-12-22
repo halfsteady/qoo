@@ -1326,6 +1326,23 @@ def test_mac_ends_by_itself(s):
     assert s.viewer.poll() is None
 
 
+def test_mac_is_not_allowed_yet(s):
+    """The host may not see windows: that is said, and waited for, although an
+    app without windows would be the end otherwise. macOS then wants the host
+    to be started anew: that is one more broken line."""
+    mac = mac_with_apps(s)
+    s.env["QOO_MAC_LINGER"] = "1"
+    mac.capture = 0
+    connect(s, mac, "Notes")
+    wait_for(lambda: "Screen Recording" in run.read(s.mac_log), "the word about it")
+    time.sleep(4)
+    assert s.viewer.poll() is None, run.read(s.mac_log)
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    mac.capture = 1
+    wait_for(lambda: mac.said("show", 1), "it to ask again", 6)
+    opened(s, mac, 11, 1, title="A", w=300, h=200)
+
+
 def test_mac_apps_in_the_launcher(s):
     """The Mac's apps can be put in the launcher here, with their icons. What
     the Mac calls them cannot make an entry do something else."""

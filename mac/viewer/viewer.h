@@ -80,6 +80,7 @@ struct viewer {
 	struct wl_event_source *again; // the next one
 	int back;          // seconds since it was; 0: every window has been found
 	const char *trouble; // what is wrong with the Mac, for the titles; or NULL
+	bool blind;        // macOS does not let the host see any window yet
 	uint64_t pings, pongs;
 	uint32_t sequence; // of the last press, key or scroll
 	int status;        // what to exit with

@@ -243,9 +243,9 @@ Each side sends HELLO first and reads nothing else before the other's.
 
 | Kind | id | Body |
 |---|---|---|
-| `0x010` APP | app | `str bundle id`, `str name`, `u8 running`. All installed apps after HELLO, then changes |
+| `0x010` APP | app | `str bundle id`, `str name`, `u8 running`. After HELLO every app that may be shown, running or not (where apps are chosen at the Mac: those that are), then changes |
 | `0x011` APP_ICON | app | PNG, only after ICON asks for it |
-| `0x012` APP_GONE | app | no longer installed |
+| `0x012` APP_GONE | app | no longer installed, or no longer allowed. The windows it has go with it |
 | `0x020` WINDOW | window | see below. Sent again, whole, when anything in it changes |
 | `0x021` WINDOW_GONE | window | |
 | `0x022` PICTURE | window | see below |

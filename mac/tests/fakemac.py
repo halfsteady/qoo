@@ -149,6 +149,7 @@ class FakeMac:
         self.wrong = []          # what the viewer did against the agreement
         self.sequence = 0
         self.answer = PASSED_ON  # to input
+        self.capture = 1         # 0: macOS does not let it see windows
         self.input = 1           # 0: macOS does not allow it, 2: only for looking
         self.lock = threading.RLock()
         self.conn = None
@@ -188,7 +189,7 @@ class FakeMac:
     def status(self, session=None):
         with self.lock:
             self.session = self.session if session is None else session
-            self._send(STATUS, 0, bytes([1, self.input, self.session, 1]))
+            self._send(STATUS, 0, bytes([self.capture, self.input, self.session, 1]))
 
     def app(self, id, bundle, name, running=1):
         with self.lock:
