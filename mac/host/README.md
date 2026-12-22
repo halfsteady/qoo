@@ -193,33 +193,43 @@ connection is involved.
   or Input Monitoring permission. Use a main display with at least
   836 × 480 points available. Keep the windows unobscured.
 - Open the app, click **Start** once in A and leave the mouse and keyboard
-  alone for about 15 seconds. B appears twice, first with AppKit fields,
-  then with SwiftUI fields. Each time it has two windows in one process.
-  Leave A in front. When the summary is selected, press ⌘C to copy it.
-  Remove the temporary permission when done.
+  alone for about a minute. After a three-second countdown, B opens and
+  closes two windows for each of 12 groups with AppKit fields and then
+  12 with SwiftUI fields. Leave focus changes to the probe. When A selects
+  the summary, press ⌘C to copy it. Remove the temporary permission when done.
 
 A sends only fixed test events and Accessibility requests to its own child.
 It checks that both window IDs still belong to the child and the intended
 point is inside the expected window. B reports whether a tagged event arrived,
 which control acted and where a test letter landed. No typed text or screen
-coordinates appear in the summary. Manual input observed in A or B,
-unexpected focus loss, a moved or missing target, or a timeout stops the run.
-Press Escape in A to interrupt. A stopped run may have a partial summary.
-The monitors are local to these windows and cannot detect all activity in
-other apps.
+coordinates appear in the summary. If B takes focus during a trial, the
+report lists the first key window and activation times relative to the
+start of dispatch. A closes B and waits up to two seconds to regain focus
+and resume editing. A stalled click reports partial observations after
+five seconds and the next group starts with a fresh B.
+
+After the countdown, manual clicks, drags, scrolling or keys observed in A
+or B stop the run. Moving the pointer alone is harmless. Press Escape in A
+to interrupt. Unexpected focus loss, a moved or missing target, failed
+recovery or a timeout outside a dispatched click stops the run. The
+monitors are local and cannot detect all activity in other apps.
 
 Both variants use two otherwise identical AppKit buttons. `click` and
 `firstMouse` target buttons that refuse and accept first mouse respectively.
-`ID` repeats each with the two window-number hints. The report distinguishes
-the window, pointer location, hit test, first-mouse query, mouseDown handler
-and button action. An unseen mouse-up can mean the button's tracking loop
-consumed it. `press` is a separate AXPress test. `scroll` needs both a
-tagged wheel event and a change in the scroll view's offset.
+The `ID` variants add two window-number hints to clicks and scrolling.
+The `Window` variants construct AppKit mouse events using B's window
+number and local point before posting the Core Graphics events to B.
+The report distinguishes the raw window number, pointer location, hit test,
+first-mouse query, mouseDown handler and button action. An unseen mouse-up
+can mean the button's tracking loop consumed it. `press` is a separate
+AXPress test. `scroll` needs both a tagged wheel event and a change in the
+scroll view's offset.
 
 The first key tests a locally initialized responder without a manual click.
 The last pairs request AXFocused on the second field, then on the other
-window's field, with an independent tagged q after each request. A key targets
-the child process, so a successful AX readback alone does not establish which
+window's field. Each request and its tagged q share one B. If the request
+takes focus, the probe skips that key because B must be in the background.
+A key targets the child process, so AX readback alone does not establish which
 field received it. The summary reports the observed destination separately.
 These results apply to the fixtures only.
 

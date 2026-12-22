@@ -11,22 +11,30 @@ private func rejected(_ action: () throws -> Void) throws {
 
 @main struct InputTests {
     static func main() async throws {
-        for _ in 0..<2 {
-            var flow = SequenceGuard()
+        try check(Trial.groups.flatMap { $0 } == Trial.allCases)
+        try check(Trial.groups.filter { $0.count > 1 } == [[.focusSecond, .keySecond], [.focusOther, .keyOther]])
+        try check(Trial.allCases.filter(\.windowEvent) == [.clickWindow, .firstMouseWindow])
+        try check(Trial.allCases.filter(\.withID) == [.clickID, .firstMouseID, .scrollID])
+        for steps in Trial.groups + Trial.groups {
+            var flow = SequenceGuard(steps)
             let initial = flow.tag
             try rejected { _ = try flow.dispatch(initial) }
             try flow.begin()
             try rejected { try flow.begin() }
-            for expected in Trial.allCases {
+            for expected in steps {
                 let tag = flow.tag
                 try rejected { _ = try flow.dispatch(tag - 1) }
                 try rejected { try flow.measure(tag) }
+                try check(!flow.inFlight)
                 try check(try flow.dispatch(tag) == expected)
+                try check(flow.inFlight)
                 try rejected { _ = try flow.dispatch(tag) }
                 try rejected { _ = try flow.complete(tag) }
                 try flow.measure(tag)
                 try rejected { _ = try flow.complete(tag + 1) }
+                try check(flow.inFlight)
                 try check(try flow.complete(tag) == expected)
+                try check(!flow.inFlight)
                 try rejected { _ = try flow.complete(tag) }
             }
             try check(flow.step == nil)
@@ -35,8 +43,18 @@ private func rejected(_ action: () throws -> Void) throws {
         }
         print("PASS two trial sequences, stale tags, repeated dispatch and premature results")
 
+        var focus = FocusEvidence(sent: 10)
+        try rejected { try focus.record(window: "main", activated: true, at: 9.9) }
+        try check(!focus.tookFocus && focus.summary.isEmpty)
+        try focus.record(window: "second", activated: false, at: 10.01)
+        try check(focus.tookFocus && focus.key == "second@10ms" && focus.active == nil)
+        try focus.record(window: nil, activated: true, at: 10.023)
+        try focus.record(window: "main", activated: true, at: 10.6)
+        try check(focus.summary.contains("key=second@10ms active=23ms"))
+        print("PASS activation and first key window timing")
+
         var click = Observation()
-        click.down = "[window=none,inside=false,hit=false]"
+        click.down = "[window=none,number=0,inside=false,hit=false]"
         for trial in Trial.allCases.filter(\.click) {
             var state = click
             try check(state.result(trial, axSucceeded: false) == "unconfirmed")
@@ -68,6 +86,7 @@ private func rejected(_ action: () throws -> Void) throws {
         try check(scroll.result(.scroll, axSucceeded: false) == "unconfirmed")
         scroll.offset = 72
         try check(scroll.result(.scroll, axSucceeded: false) == "confirmed")
+        try check(scroll.result(.scrollID, axSucceeded: false) == "confirmed")
         scroll.scroll = false
         try check(scroll.result(.scroll, axSucceeded: false) == "unconfirmed")
         print("PASS mouse delivery vs action, AX, misrouted keys and measured scrolling")
@@ -79,7 +98,9 @@ private func rejected(_ action: () throws -> Void) throws {
         receive(Reply.self, from: reader) { reply in
             switch reply {
             case .ready(11, 22): events.append("ready")
-            case .armed(42, _): events.append("armed")
+            case .armed(42, _, _): events.append("armed")
+            case .focus(42, "main", true, 10): events.append("focus")
+            case .tracking(42, _): events.append("tracking")
             case let .measured(42, observation) where observation.down == click.down: events.append("measured")
             case .stopped("focus"): events.append("stopped")
             case nil: events.append("closed")
@@ -89,13 +110,15 @@ private func rejected(_ action: () throws -> Void) throws {
         let ready = try JSONEncoder().encode(Reply.ready(11, 22))
         try writer.write(contentsOf: ready.prefix(3))
         try writer.write(contentsOf: ready.dropFirst(3) + Data([10]))
-        try send(Reply.armed(42, .zero), to: writer)
+        try send(Reply.armed(42, .zero, .zero), to: writer)
+        try send(Reply.focus(42, "main", true, 10), to: writer)
+        try send(Reply.tracking(42, click), to: writer)
         try send(Reply.measured(42, click), to: writer)
         try send(Reply.stopped("focus"), to: writer)
         try writer.write(contentsOf: Data("broken\n".utf8))
         try writer.close()
         for _ in 0..<100 where events.last != "closed" { try await Task.sleep(for: .milliseconds(10)) }
-        try check(events == ["ready", "armed", "measured", "stopped", "closed"])
+        try check(events == ["ready", "armed", "focus", "tracking", "measured", "stopped", "closed"])
         print("PASS ordered reports, interruption and malformed pipe shutdown")
     }
 }

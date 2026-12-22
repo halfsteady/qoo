@@ -12,15 +12,23 @@ enum Control: String, Codable {
 }
 
 enum Trial: String, CaseIterable, Codable {
-    case key, press, click, clickID, firstMouse, firstMouseID, scroll
+    case key, press, click, clickID, clickWindow, firstMouse, firstMouseID, firstMouseWindow, scroll, scrollID
     case focusSecond, keySecond, focusOther, keyOther
+
+    // Keep the focused field and following key in one process. Other
+    // trials get independent responders, activation and tracking loops.
+    static let groups: [[Trial]] = [
+        [.key], [.press], [.click], [.clickID], [.clickWindow],
+        [.firstMouse], [.firstMouseID], [.firstMouseWindow], [.scroll], [.scrollID],
+        [.focusSecond, .keySecond], [.focusOther, .keyOther]
+    ]
 
     var control: Control {
         switch self {
         case .key: return .first
-        case .press, .click, .clickID: return .normal
-        case .firstMouse, .firstMouseID: return .accepts
-        case .scroll: return .scroll
+        case .press, .click, .clickID, .clickWindow: return .normal
+        case .firstMouse, .firstMouseID, .firstMouseWindow: return .accepts
+        case .scroll, .scrollID: return .scroll
         case .focusSecond, .keySecond: return .second
         case .focusOther, .keyOther: return .other
         }
@@ -28,7 +36,8 @@ enum Trial: String, CaseIterable, Codable {
     var key: Bool { self == .key || self == .keySecond || self == .keyOther }
     var focus: Bool { self == .focusSecond || self == .focusOther }
     var click: Bool { control == .accepts || (control == .normal && self != .press) }
-    var withID: Bool { self == .clickID || self == .firstMouseID }
+    var withID: Bool { self == .clickID || self == .firstMouseID || self == .scrollID }
+    var windowEvent: Bool { self == .clickWindow || self == .firstMouseWindow }
 }
 
 enum Command: Codable {
@@ -37,7 +46,9 @@ enum Command: Codable {
 
 enum Reply: Codable {
     case ready(UInt32, UInt32)
-    case armed(Int64, CGPoint)
+    case armed(Int64, CGPoint, CGPoint)
+    case focus(Int64, String?, Bool, TimeInterval)
+    case tracking(Int64, Observation)
     case measured(Int64, Observation)
     case stopped(String)
 }
@@ -61,7 +72,7 @@ struct Observation: Codable {
             }
         } else if trial == .press {
             if axSucceeded && action == trial.control { return "confirmed" }
-        } else if trial == .scroll {
+        } else if trial.control == .scroll {
             if scroll && abs(offset) >= 1 { return "confirmed" }
         } else if down != nil && mouseDown == trial.control && action == trial.control {
             return "confirmed"
@@ -77,12 +88,34 @@ struct Observation: Codable {
         } else if trial.click {
             details += " down=\(down ?? "-") up=\(up ?? "-")"
             details += " askedFirst=\(firstMouseAsked) mouseDown=\(mouseDown?.rawValue ?? "-")"
-        } else if trial == .scroll {
+        } else if trial.control == .scroll {
             details += " wheel=\(scroll) delta=\(offset)"
         }
         if trial.click || trial == .press { details += " action=\(action?.rawValue ?? "-")" }
         if !ax.isEmpty { details += " " + ax }
         return "\(trial.rawValue) — \(verdict)  \(details)"
+    }
+}
+
+struct FocusEvidence {
+    let sent: TimeInterval
+    private(set) var key: String?
+    private(set) var active: Int?
+    var tookFocus: Bool { key != nil || active != nil }
+
+    init(sent: TimeInterval) { self.sent = sent }
+
+    mutating func record(window: String?, activated: Bool, at time: TimeInterval) throws {
+        guard time >= sent else { throw ProbeFailure.stopped("B gained focus before dispatch") }
+        let ms = Int(((time - sent) * 1000).rounded())
+        if let window, key == nil { key = "\(window)@\(ms)ms" }
+        if activated && active == nil { active = ms }
+    }
+
+    var summary: String {
+        guard tookFocus else { return "" }
+        let activation = active.map { "\($0)ms" } ?? "-"
+        return "  B took the focus, key=\(key ?? "-") active=\(activation)"
     }
 }
 
@@ -94,7 +127,10 @@ struct SequenceGuard {
     private var phase = Phase.waiting
     private(set) var index = 0
     private(set) var tag = Int64.random(in: 1...Int64(Int32.max))
-    var step: Trial? { index < Trial.allCases.count ? Trial.allCases[index] : nil }
+    let steps: [Trial]
+    init(_ steps: [Trial]) { self.steps = steps }
+    var step: Trial? { steps.indices.contains(index) ? steps[index] : nil }
+    var inFlight: Bool { phase == .dispatched || phase == .measuring }
 
     mutating func begin() throws {
         guard phase == .waiting else { throw ProbeFailure.stopped("Repeated ready") }

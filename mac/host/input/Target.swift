@@ -55,7 +55,6 @@ private struct SwiftField: View {
         let area = NSScreen.screens[0].visibleFrame
         for w in [other, main] {
             w.delegate = self
-            w.acceptsMouseMovedEvents = true
             w.setFrameOrigin(NSPoint(x: area.midX + 8, y: area.midY + (w === main ? -98 : -224)))
         }
         for (id, y) in [(Control.first, 246), (.second, 202), (.other, 26)] {
@@ -84,7 +83,12 @@ private struct SwiftField: View {
             button.setAccessibilityIdentifier(id.identifier)
             button.allowFirst = id == .accepts
             button.asked = { [weak self] in self?.seen.firstMouseAsked = true }
-            button.observed = { [weak self] in self?.seen.mouseDown = id }
+            button.observed = { [weak self] in
+                guard let self, self.trial?.click == true else { return }
+                self.seen.mouseDown = id
+                // The button may enter a tracking loop and never see up.
+                self.reply(.tracking(self.tag, self.seen))
+            }
             main.contentView?.addSubview(button)
             controls[id] = button
         }
@@ -127,8 +131,15 @@ private struct SwiftField: View {
         if !main.isVisible || !other.isVisible { stop("B window unavailable") }
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { if watching { stop("B became key") } }
-    func applicationDidBecomeActive(_ notification: Notification) { if watching { stop("B activated") } }
+    private func gainedFocus(key: String? = nil, active: Bool = false) {
+        guard watching else { return }
+        guard trial != nil else { stop("B gained focus outside a trial") }
+        reply(.focus(tag, key, active, ProcessInfo.processInfo.systemUptime))
+    }
+    func windowDidBecomeKey(_ notification: Notification) {
+        gainedFocus(key: notification.object as? NSWindow === main ? "main" : "second")
+    }
+    func applicationDidBecomeActive(_ notification: Notification) { gainedFocus(active: true) }
     func windowWillClose(_ notification: Notification) { stop("B closed") }
     func windowWillMove(_ notification: Notification) { if watching { stop("B moved") } }
 
@@ -146,9 +157,9 @@ private struct SwiftField: View {
     private var responders: String { responder(main) + "/" + responder(other) }
 
     private func handle(_ command: Command) {
-        checkFocus()
         switch command {
         case let .arm(step, token):
+            checkFocus()
             guard trial == nil, token > 0, let view = controls[step.control], let window = view.window
             else { stop("B could not arm") }
             trial = step
@@ -158,9 +169,14 @@ private struct SwiftField: View {
             origin = scroll.contentView.bounds.minY
             let center = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
             let location = window.convertPoint(toScreen: center)
-            reply(.armed(tag, CGPoint(x: location.x, y: NSScreen.screens[0].frame.maxY - location.y)))
+            let point = CGPoint(x: location.x, y: NSScreen.screens[0].frame.maxY - location.y)
+            reply(.armed(tag, point, center))
         case let .measure(token):
             guard trial != nil, token == tag else { stop("B measurement out of sequence") }
+            if NSApp.isActive || main.isKeyWindow || other.isKeyWindow {
+                let key = main.isKeyWindow ? "main" : (other.isKeyWindow ? "second" : nil)
+                gainedFocus(key: key, active: NSApp.isActive)
+            }
             seen.after = responders
             seen.offset = Double(scroll.contentView.bounds.minY - origin)
             reply(.measured(tag, seen))
@@ -174,7 +190,7 @@ private struct SwiftField: View {
         switch event.type {
         case .keyDown where trial.key: seen.key = true
         case .keyUp where trial.key: break
-        case .scrollWheel where trial == .scroll: seen.scroll = true
+        case .scrollWheel where trial.control == .scroll: seen.scroll = true
         case .leftMouseDown, .leftMouseUp:
             guard trial.click, let button = controls[trial.control],
                   let window = button.window, let root = window.contentView else { stop("Unexpected click") }
@@ -184,8 +200,9 @@ private struct SwiftField: View {
             let hit = own ? root.hitTest(root.superview?.convert(at, from: nil) ?? at) : nil
             let matches = hit === button || hit?.isDescendant(of: button) == true
             let destination = event.window == nil ? "none" : (own ? "target" : "different")
-            let line = "[window=\(destination),inside=\(inside),hit=\(matches)]"
+            let line = "[window=\(destination),number=\(event.windowNumber),inside=\(inside),hit=\(matches)]"
             if event.type == .leftMouseDown { seen.down = line } else { seen.up = line }
+            reply(.tracking(tag, seen))
         default: stop("Unexpected event in B")
         }
     }

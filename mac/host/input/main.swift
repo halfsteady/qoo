@@ -2,7 +2,7 @@ import AppKit
 
 let monitoredEvents: NSEvent.EventTypeMask = [
     .keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
-    .otherMouseDown, .otherMouseUp, .scrollWheel, .mouseMoved, .leftMouseDragged, .rightMouseDragged
+    .otherMouseDown, .otherMouseUp, .scrollWheel, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged
 ]
 
 @MainActor func testWindow(_ title: String, _ width: CGFloat, _ height: CGFloat) -> NSWindow {

@@ -35,7 +35,7 @@ import AppKit
         return (pid, target)
     }
 
-    func perform(_ trial: Trial, point: CGPoint, tag: Int64) throws -> (String, Bool) {
+    func perform(_ trial: Trial, point: CGPoint, local: CGPoint, tag: Int64) throws -> (String, Bool) {
         let (pid, target) = try verify(trial, at: point)
         if trial.focus || trial == .press {
             return try accessibility(trial, pid: pid, at: point)
@@ -49,17 +49,23 @@ import AppKit
             }
         } else if trial.click {
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-                let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                let event: CGEvent?
+                if trial.windowEvent {
+                    let down = type == .leftMouseDown
+                    let mouse = NSEvent.mouseEvent(with: down ? .leftMouseDown : .leftMouseUp,
+                        location: local, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: Int(target), context: nil, eventNumber: 1,
+                        clickCount: 1, pressure: down ? 1 : 0)
+                    event = mouse?.cgEvent?.copy()
+                    event?.location = point
+                } else {
+                    event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
                                     mouseButton: .left)
-                event?.setIntegerValueField(.mouseEventClickState, value: 1)
-                if trial.withID {
-                    event?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(target))
-                    event?.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
-                                                value: Int64(target))
                 }
+                event?.setIntegerValueField(.mouseEventClickState, value: 1)
                 events.append(event)
             }
-        } else if trial == .scroll {
+        } else if trial.control == .scroll {
             let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                                 wheel1: -72, wheel2: 0, wheel3: 0)
             event?.location = point
@@ -69,6 +75,11 @@ import AppKit
             throw ProbeFailure.stopped("Event preparation failed")
         }
         for event in events.compactMap({ $0 }) {
+            if trial.withID {
+                event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(target))
+                event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+                                           value: Int64(target))
+            }
             event.flags = []
             event.setIntegerValueField(.eventSourceUserData, value: tag)
             event.postToPid(pid)
@@ -122,13 +133,19 @@ import AppKit
     private var monitor: Any?
     private var running = false
     private var lines = [String]()
-    private var sequence = SequenceGuard()
+    private let groups = ["appkit", "swiftui"].flatMap { toolkit in Trial.groups.map { (toolkit, $0) } }
+    private var groupIndex = 0
+    private var generation = 0
+    private var sequence = SequenceGuard([])
+    private var focus: FocusEvidence?
+    private var partial: Observation?
+    private var lostA = false
+    private var recovering = false
     private var ax = ("", false)
 
     func run() {
         NSApp.delegate = self
         window.delegate = self
-        window.acceptsMouseMovedEvents = true
         let area = NSScreen.screens[0].visibleFrame
         window.setFrameOrigin(NSPoint(x: area.midX - 408, y: area.midY - 220))
         status.frame = NSRect(x: 16, y: 350, width: 363, height: 58)
@@ -157,7 +174,7 @@ import AppKit
         edit.submenu?.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         NSApp.mainMenu = menu
         status.stringValue = "Test only A and B on a disposable desktop. Click Start, then leave the keyboard and mouse alone until the summary appears."
-        summary.string = "Runs AppKit then SwiftUI. B receives test keys, mouse and scroll events, AXPress and AXFocused. A must keep focus. Click or press Escape to interrupt."
+        summary.string = "Runs AppKit then SwiftUI. B receives test keys, mouse and scroll events, AXPress and AXFocused. B will reopen for each group. Press Escape in A to interrupt."
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         NSApp.run()
@@ -177,9 +194,28 @@ import AppKit
         field.stringValue = ""
         window.makeFirstResponder(field)
         running = true
-        lines = ["Qoo Input Probe — AppKit and SwiftUI",
+        groupIndex = 0
+        generation += 1
+        sequence = SequenceGuard([])
+        recovering = false
+        ax = ("", false)
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        lines = ["Qoo Input Probe build \(build) — macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
                  "responder=main/second window, down/up=local observations, -=unseen"]
         summary.string = "Hands off until finished. Closing A ends the test."
+        countdown(3)
+    }
+
+    private func countdown(_ seconds: Int) {
+        guard checkFocus() else { return }
+        if seconds > 0 {
+            status.stringValue = "Let go now. Starting in \(seconds)…"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, generation] in
+                guard let self, self.generation == generation else { return }
+                self.countdown(seconds - 1)
+            }
+            return
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: monitoredEvents) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -188,20 +224,22 @@ import AppKit
             }
             return nil
         }
-        launch("appkit")
+        launch()
     }
 
-    private func launch(_ toolkit: String) {
+    private func launch() {
         guard checkFocus() else { return }
-        lines.append(toolkit == "appkit" ? "AppKit" : "SwiftUI")
+        guard groupIndex < groups.count else { finish(nil); return }
+        let (toolkit, steps) = groups[groupIndex]
+        if steps.first == .key { lines.append(toolkit == "appkit" ? "AppKit" : "SwiftUI") }
         status.stringValue = "Starting \(toolkit)…"
-        sequence = SequenceGuard()
+        sequence = SequenceGuard(steps)
         ax = ("", false)
         do {
             let next = try Child(toolkit: toolkit)
             child = next
             receive(Reply.self, from: next.output.fileHandleForReading) { [weak self, weak next] reply in
-                guard let self, let next, self.child === next, self.checkFocus() else { return }
+                guard let self, let next, self.child === next else { return }
                 guard let reply else { self.finish("B disconnected"); return }
                 do { try self.handle(reply, from: next) }
                 catch ProbeFailure.stopped(let reason) { self.finish(reason) }
@@ -222,14 +260,21 @@ import AppKit
     }
 
     private func arm(_ child: Child) throws {
+        guard checkFocus() else { return }
         guard let step = sequence.step else { throw ProbeFailure.stopped("Unexpected trial") }
         let tag = sequence.tag
         ax = ("", false)
-        status.stringValue = "Hands off — \(step.rawValue)  \(sequence.index + 1)/\(Trial.allCases.count)"
+        focus = nil
+        partial = nil
+        lostA = false
+        status.stringValue = "Hands off — \(step.rawValue)  group \(groupIndex + 1)/\(groups.count)"
         try send(Command.arm(step, tag), to: child.input.fileHandleForWriting)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak child, tag] in
             guard let self, let child, self.child === child, self.sequence.tag == tag else { return }
-            self.finish("B timed out")
+            guard step.click, self.sequence.inFlight else { self.finish("B timed out"); return }
+            let report = (self.partial ?? Observation()).line(step, ax: "", succeeded: false)
+            self.lines.append(report + "  timed out" + (self.focus?.summary ?? ""))
+            self.advance(child)
         }
     }
 
@@ -239,26 +284,73 @@ import AppKit
             try sequence.begin()
             child.windows = [main, other]
             try arm(child)
-        case let .armed(token, point):
+        case let .armed(token, point, local):
+            guard checkFocus() else { return }
             let step = try sequence.dispatch(token)
-            ax = try child.perform(step, point: point, tag: token)
+            focus = FocusEvidence(sent: ProcessInfo.processInfo.systemUptime)
+            ax = try child.perform(step, point: point, local: local, tag: token)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak child] in
-                guard let self, let child, self.child === child, self.sequence.tag == token, self.checkFocus() else { return }
+                guard let self, let child, self.child === child, self.sequence.tag == token else { return }
                 do {
                     try self.sequence.measure(token)
                     try send(Command.measure(token), to: child.input.fileHandleForWriting)
                 } catch { self.finish("B closed during the trial") }
             }
+        case let .focus(token, key, active, time) where sequence.inFlight && sequence.tag == token:
+            try focus?.record(window: key, activated: active, at: time)
+        case let .tracking(token, observation) where sequence.inFlight && sequence.tag == token:
+            partial = observation
         case let .measured(token, observation):
             let step = try sequence.complete(token)
-            lines.append(observation.line(step, ax: ax.0, succeeded: ax.1))
-            if sequence.step != nil { try arm(child); return }
-            self.child = nil
-            child.close()
-            if child.process.arguments?.last == "appkit" { launch("swiftui") }
-            else { finish(nil) }
+            lines.append(observation.line(step, ax: ax.0, succeeded: ax.1) + (focus?.summary ?? ""))
+            if let paired = sequence.step {
+                if focus?.tookFocus != true && !lostA { try arm(child); return }
+                lines.append("\(paired.rawValue) skipped — background focus changed")
+            }
+            advance(child)
         case .stopped(let reason): finish(reason)
         default: finish("Unexpected reply from B")
+        }
+    }
+
+    private func lostFocus() {
+        guard running, !recovering else { return }
+        guard sequence.inFlight else { finish("Unexpected loss of focus in A"); return }
+        lostA = true
+    }
+
+    private func advance(_ previous: Child) {
+        let pid = previous.process.processIdentifier
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let childInFront = previous.process.isRunning && front == pid
+        guard front == getpid() || childInFront,
+              !lostA || focus?.tookFocus == true || childInFront else {
+            finish("Unexpected loss of focus in A")
+            return
+        }
+        if childInFront && focus?.tookFocus != true { lines.append("B frontmost at end of trial") }
+        recovering = true
+        child = nil
+        if childInFront { NSApp.activate() }
+        previous.close()
+        recover(previous, deadline: .now() + 2)
+    }
+
+    private func recover(_ previous: Child, deadline: DispatchTime) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, generation] in
+            guard let self, self.running, self.generation == generation, self.recovering else { return }
+            if NSApp.isActive && !previous.process.isRunning {
+                if !self.window.isKeyWindow { self.window.makeKey() }
+                if self.field.currentEditor() == nil { self.window.makeFirstResponder(self.field) }
+                if self.window.isKeyWindow && self.field.currentEditor() != nil {
+                    self.recovering = false
+                    self.groupIndex += 1
+                    self.launch()
+                    return
+                }
+            }
+            if DispatchTime.now() >= deadline { self.finish("A did not recover within two seconds") }
+            else { self.recover(previous, deadline: deadline) }
         }
     }
 
@@ -272,7 +364,7 @@ import AppKit
             let step = sequence.step?.rawValue ?? "setup"
             if !ax.0.isEmpty { lines.append(ax.0) }
             lines.append("Stopped at \(step) — \(reason). Remaining trials skipped.")
-        } else { lines.append("Finished. A kept focus and stayed empty.") }
+        } else { lines.append("Finished. Focus changes are reported per trial.") }
         status.stringValue = "Summary selected. Press ⌘C to copy it."
         start.isEnabled = true
         summary.string = lines.joined(separator: "\n")
@@ -280,8 +372,8 @@ import AppKit
         summary.selectAll(nil)
     }
 
-    func windowDidResignKey(_ notification: Notification) { finish("A lost key status") }
-    func applicationDidResignActive(_ notification: Notification) { finish("A deactivated") }
+    func windowDidResignKey(_ notification: Notification) { lostFocus() }
+    func applicationDidResignActive(_ notification: Notification) { lostFocus() }
     func windowWillMove(_ notification: Notification) { finish("A moved") }
     func applicationWillTerminate(_ notification: Notification) { child?.close() }
     func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
