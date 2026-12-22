@@ -20,6 +20,8 @@ The tests exercise actual connections, including closure at the client, revocati
 
 Each line of input contains a point and replacement text. The simulated compositor checks the point against the device's own panned view and the editable row. An empty area, a box or a read-only row does nothing. A delayed edit must still belong to the live connection and current document version. **May use → Shown** ends the interactive stream, even when the note remains visible. The tests also hold edits across a reconnect and logout while a second device edits independently.
 
+**Pause** keeps the picture live. In the fixture the host pauses one device session. The server discards pending edits and ignores input received during the pause. Reopening the connection cannot resume input. Host resume starts a fresh input interval and grants no new permissions. The fixture can only judge when data reaches it. A native client and compositor also need to discard queued events and cancel held gestures across a pause.
+
 **Proposed native path.** The HTTP test format is local to the fixture. For remote interaction, use the existing viewer's bidirectional WebSocket. Keep the same public address and private worker pair per connection.
 
 1. Authenticate the person and device, check membership and resolve the requested space on the server. Bind the upgrade once to a fresh strict audience, its keeper and its private worker. Require explicit approval of input on this connection and at least one usable window. Confirm the compositor returned the requested mode before connecting. Leave input disabled if support is missing.
@@ -29,6 +31,8 @@ Each line of input contains a point and replacement text. The simulated composit
 Before enabling native input, test panning and zoom, simultaneous devices, focus loss, held buttons, menus, revocation during a gesture and worker cleanup with disposable local fixtures. Verify both clipboard directions stay off.
 
 ## What the Linux trial established
+
+The Linux team ran [the read-only check at 6648469](https://github.com/halfsteady/qoo/blob/66484690bff8e30a71c94b53a06a2461e1b260dc/collaboration/door/check_linux.py) three times against the plain [5ada997 build](https://github.com/halfsteady/qoo/tree/5ada997a7b12c70297a8e8067afa1faf8d3e77a7) without network access. All three runs passed strict withdrawal, continued access for the other viewer, explicit end and viewer disconnect. These runs predate the proposed input mode fields.
 
 The earlier supervisor passed the Linux team's two-device connection and shutdown tests with WayVNC 0.9.1 and the packaged websockify. In a separate slow-reader trial, hiding a window on a non-strict view left one complete earlier picture queued. Ending the view stopped the stream, though bytes already in the socket still arrived.
 
@@ -50,6 +54,8 @@ For the first remote pilot, use an established TLS reverse proxy with WebSocket 
 [LocalView](supervisor.py) is a separate Python prototype for the [Linux audience interface at 5ada997](https://github.com/halfsteady/qoo/blob/5ada997a7b12c70297a8e8067afa1faf8d3e77a7/src/audience.c). It starts no TCP listener and provides no sign-in. Use only inside a disposable headless Qoo test environment with made-up content.
 
 Each device owns a fresh control connection. It asks for `audience new-strict HEADLESS-1 1 fixture`, checks that the response describes an empty, strict, bound, hidden-by-default view with a private display socket, then waits for a successful reply for every explicitly included window. Only then does it start input-disabled WayVNC and a one-shot websockify worker. The worker accepts a single WebSocket connection on a private Unix socket. A reconnect requires a new instance.
+
+The supervisor accepts the older read-only reply with neither mode field. If either proposed field appears, it requires both `"input": false` and `"guest": null` before granting any windows or launching any workers. The local supervisor tests use simulated replies for this contract.
 
 **Withdrawal ends this device view.** When the host reduces visibility or removes the desktop, Qoo disconnects the capture client. WayVNC exits. The supervisor stops the proxy, closes the control connection that owns the audience and removes the private directory. A reduction ends the entire affected connection even when other windows are still allowed. It never replays the initial list of windows. A new view requires fresh approval. An older compositor without strict mode cannot open a route.
 

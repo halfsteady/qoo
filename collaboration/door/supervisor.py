@@ -69,6 +69,11 @@ class LocalView:
         info = response["audience"]
         self.id = info["id"]
         display = Path(info["socket"])
+        # Read-only builds predate both fields. Once either is advertised,
+        # require an explicit read-only mode and no attached guest.
+        if ("input" in info or "guest" in info) and (
+                info.get("input") is not False or "guest" not in info or info["guest"] is not None):
+            raise RuntimeError("Expected a read-only audience without a guest")
         if (type(self.id) is not int or self.id <= 0 or info.get("bound") is not True
                 or info.get("strict") is not True or not info["socket"]
                 or info.get("others") != "hidden" or info.get("windows") != {}

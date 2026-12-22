@@ -135,6 +135,50 @@ test('pending input belongs to one connection even across same-person reconnect 
   assert.match(await b.second, /Second/);
 });
 
+test('pause keeps pictures live and resume accepts only fresh edits', options, async t => {
+  let hold;
+  const waiting = new Promise(resolve => { hold = resolve; });
+  const door = await fixture(t, undefined, deliver => {
+    if (!hold) return deliver();
+    hold(deliver);
+    hold = null;
+  });
+  door.change('beaNote', 'use');
+  const guest = door.issue('bea', 'studio', 0, { input: true });
+  const live = await attach(door, guest);
+  const viewer = await connect(door, door.issue('bea'));
+  const split = edit(20, 'Straddled pause');
+  live.req.write(edit(20, 'Before pause') + split.slice(0, 10));
+  const late = await waiting;
+  assert.ok(door.pause(guest, true));
+  assert.equal(await attach(door, guest), null);
+  assert.ok(door.prepare(guest)());
+  assert.equal(await live.second, live.frames[0]);
+  assert.ok(door.pause(guest, false));
+  assert.equal(late(), false);
+  live.req.write(split.slice(10) + edit(20, 'After resume'));
+  assert.match(await viewer.second, /After resume/);
+});
+
+test('paused input is discarded and reconnect requires a host resume', options, async t => {
+  const door = await fixture(t);
+  door.change('beaNote', 'use');
+  const guest = door.issue('bea', 'studio', 0, { input: true });
+  const live = await attach(door, guest);
+  assert.ok(door.pause(guest, true));
+  live.req.end(edit(20, 'During pause'));
+  await live.closed;
+  assert.equal(await attach(door, guest), null);
+  assert.ok(door.pause(guest, false));
+  const next = await attach(door, guest);
+  assert.equal(next.frames[0], live.frames[0]);
+  assert.ok(door.pause(guest, true));
+  door.change('beaNote', 'shown');
+  await next.closed;
+  assert.ok(door.pause(guest, false));
+  assert.equal(await attach(door, guest), null);
+});
+
 test('worker shutdown retires a held edit without a policy change', options, async t => {
   let hold;
   const waiting = new Promise(resolve => { hold = resolve; });

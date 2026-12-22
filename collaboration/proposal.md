@@ -88,7 +88,9 @@ A guest starts with **Hidden** for private windows. **Box only** reveals presenc
 
 Bea can have both team and individual read access. Removing one preserves her pending view while the other applies. Removing her from the team retires her individual permissions in that space. Rejoining gives her only the current team defaults. The note owner can grant fresh access. The lab uses fixed participant IDs and has no account creation or recycling.
 
-The [connection exercise](door/README.md#one-connection-for-pictures-and-guest-input) models how losing May use ends a guest's interactive connection even when the picture stays the same. A separate read-only view can continue if its own permissions still apply.
+For native windows, the proposed `use` level corresponds to the model's `interact` action. It covers pointer, wheel and keyboard input within the window and its menus. The compositor reserves moving, resizing, raising and closing by the frame for separate permissions. An app can still offer its own commands, including Close, inside its menus.
+
+The [connection exercise](door/README.md#one-connection-for-pictures-and-guest-input) models how losing May use ends a guest's interactive connection even when the picture stays the same. A separate read-only view can continue if its own permissions still apply. Pausing keeps the picture live and discards pending edits.
 
 ## Where privacy is enforced
 

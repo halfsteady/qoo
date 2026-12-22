@@ -123,6 +123,25 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(b.closed.is_set())
         self.assertFalse(b.socket.exists())
 
+    async def test_explicit_read_only_mode(self):
+        self.overrides = {"input": False, "guest": None}
+        async with LocalView(self.control, [7]) as view:
+            self.assertEqual(await self.picture(view), b"picture 1")
+
+    async def test_reject_unexpected_input_or_guest_before_granting_windows(self):
+        for override in ({"input": True, "guest": None}, {"input": False}, {"guest": None},
+                         {"input": 0, "guest": None}, {"input": "false", "guest": None},
+                         {"input": False, "guest": {"cursor": 1, "share": 42}}):
+            with self.subTest(reply=override):
+                self.overrides = override
+                view = LocalView(self.control, [7])
+                with self.assertRaisesRegex(RuntimeError, "read-only audience"):
+                    async with view:
+                        self.fail("opened a view with an unexpected mode")
+                self.assertFalse(view._children)
+                self.assertEqual(self.commands[-1], ["audience new-strict HEADLESS-1 1 fixture"])
+                await asyncio.wait_for(self.ended[view.id].wait(), 3)
+
     async def test_control_and_worker_loss(self):
         for i in range(3):
             async with LocalView(self.control, [1]) as view:

@@ -46,9 +46,10 @@ async function start(onReady = (_audience, publish) => publish(), onEdit = deliv
 
   // A single synthetic gesture combines selecting a note and entering text.
   // Only the server's projection maps that point to an object. No target IDs.
-  function edit(stream, line) {
+  function edit(stream, turn, line) {
     const { device } = stream;
-    if (!stream.ready || streams.get(device) !== stream || stream.response.destroyed) return;
+    const active = () => turn && stream.turn === turn && streams.get(device) === stream && !stream.response.destroyed;
+    if (!active()) return;
     let event;
     try { event = JSON.parse(line); } catch { return; }
     if (!event || Object.keys(event).length !== 3) return;
@@ -60,8 +61,7 @@ async function start(onReady = (_audience, publish) => publish(), onEdit = deliv
     const ticket = queue(state, device.session, device.space, row.key, 'interact');
     if (!ticket) return;
     onEdit(() => {
-      if (streams.get(device) !== stream || stream.response.destroyed ||
-          !act(state, ticket, 'write', text)) return false;
+      if (!active() || !act(state, ticket, 'write', text)) return false;
       for (const peer of streams.values()) {
         if (peer.ready && projection(peer.device)?.some(item => item.key === row.key)) {
           prepare(peer.device)();
@@ -72,16 +72,21 @@ async function start(onReady = (_audience, publish) => publish(), onEdit = deliv
   }
 
   function receive(req, stream) {
-    let pending = '';
+    let pending = '', turn;
     req.setEncoding('utf8');
     req.on('error', () => end(stream));
     req.on('end', () => end(stream));
     req.on('data', chunk => {
+      // A line belongs to the input interval in which it began. A partial
+      // message spanning pause or readiness must never become a fresh edit.
+      const atArrival = stream.turn;
+      if (!pending) turn = atArrival;
       pending += chunk;
       let newline;
       while ((newline = pending.indexOf('\n')) >= 0) {
         if (newline > 4096) return end(stream);
-        edit(stream, pending.slice(0, newline));
+        edit(stream, turn, pending.slice(0, newline));
+        turn = atArrival;
         pending = pending.slice(newline + 1);
       }
       if (pending.length > 4096) end(stream);
@@ -94,7 +99,8 @@ async function start(onReady = (_audience, publish) => publish(), onEdit = deliv
     const input = req.method === 'POST';
     const rows = device && projection(device);
     if (!online || req.url !== '/view' || !rows || (!input && req.method !== 'GET') ||
-        (input && (!device.input || !rows.some(row => row.kind === 'note' && row.interact)))) {
+        (input && (!device.input || state.sessions.get(device.session).paused ||
+          !rows.some(row => row.kind === 'note' && row.interact)))) {
       res.writeHead(403).end();
       return;
     }
@@ -115,6 +121,7 @@ async function start(onReady = (_audience, publish) => publish(), onEdit = deliv
       onReady(stream.route.audience, () => {
         if (!current() || stream.ready) return false;
         stream.ready = true;
+        if (input && !state.sessions.get(device.session).paused) stream.turn = Symbol();
         res.setHeader('Content-Type', 'application/x-ndjson');
         return prepare(device)();
       });
@@ -160,6 +167,17 @@ async function start(onReady = (_audience, publish) => publish(), onEdit = deliv
     end(streams.get(device));
   }
 
+  // Only the host test driver can pause a device. Keep its picture live.
+  function pause(device, paused) {
+    if (!device.input || devices.get(device.cookie) !== device || typeof paused !== 'boolean') return false;
+    const session = state.sessions.get(device.session);
+    if (!!session.paused === paused) return true;
+    session.paused = paused;
+    const stream = streams.get(device);
+    if (stream?.input && stream.ready) stream.turn = paused ? null : Symbol();
+    return true;
+  }
+
   // A downgrade from usable to shown changes input even with identical pixels.
   function scope({ device, input }) {
     return JSON.stringify(projection(device)?.map(row => [row.key, input && row.interact]));
@@ -179,7 +197,7 @@ async function start(onReady = (_audience, publish) => publish(), onEdit = deliv
 
   return {
     url: 'http://127.0.0.1:' + server.address().port + '/view',
-    issue, logout, change, prepare, offline,
+    issue, logout, change, prepare, pause, offline,
     // A notification can itself arrive after a reconnect.
     ended: device => {
       const stream = streams.get(device);
