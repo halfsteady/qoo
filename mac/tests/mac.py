@@ -17,6 +17,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tests"))
 
+from PIL import Image
+
 import fakemac
 import h264
 import run
@@ -729,6 +731,54 @@ def test_mac_fewer_pixels(s):
     wait_for(lambda: not s.windows(), "it to go")
     desktop = s.pixel("gone", x + 1, y + 1)
     assert all(near(c, desktop, 20) for c in corners), f"{corners}, but behind them is {desktop}"
+
+
+def test_mac_even_pictures(s):
+    """A window with an odd side comes with a column or a row more, for the
+    encoder. That is not shown, and nothing is stretched or blurred for it."""
+    mac = start(s)
+    s.cmd("move", 1, 5, 5)
+    opened(s, mac, 11, 1, title="Under", w=1500, h=800, color=GREEN)
+    w = opened(s, mac, 12, 1, title="Odd", w=401, h=301, color=(90,) * 3)
+    w.spare = (250,) * 3  # (only brighter: neighbours share their colour)
+    for width, height, corner in (401, 301, 0), (400, 301, 0), (401, 300, 0), (401, 301, 20):
+        mac.change(w, w=width, h=height, corner=corner)
+        assert all(v % 2 == 0 for v in w.draw().size)
+        wait_for(lambda: content(s, w)[2:] == (width, height), "its new size")
+        x, y, *_ = content(s, w)
+        middle = width // 2 * 2 // 4 * 2  # (an even column)
+        for at, want in (((width - 1, height // 2), w.color), ((width // 2, height - 1), w.color),
+                         ((width - 1, height - 1), GREEN if corner else w.color),
+                         ((width, height // 2), None), ((middle, 50), (255,) * 3),
+                         ((middle + 1, 50), (0,) * 3)):
+            if want:
+                colour(s, f"even-{width}-{height}", x + at[0], y + at[1], want)
+            else:
+                got = s.pixel("even", x + at[0], y + at[1])
+                assert not near(got, w.spare, 60), f"the spare column is seen: {got}"
+    # The round corners are the window's, not those of the larger picture.
+    with Image.open(s.screenshot("even-corners")) as shot:
+        last = width - 1, height - 1  # (over the first one lies the pointer)
+        for one, other in (((0, height - 1), last), ((width - 1, 0), last)):
+            for i in range(24):
+                pair = [shot.convert("RGB").getpixel((x + abs(at - i), y + v))
+                        for at, v in (one, other)]
+                assert near(*pair, 8), (one, other, i, pair)
+    # At another scale too: 401 points are 601.5 pixels, and come as 602.
+    w.scale = 1.5
+    mac.change(w, w=401, h=301, corner=0)
+    assert w.draw().size == (602, 452) and content(s, w)[2:] == (401, 301)
+    x, y, *_ = content(s, w)
+    colour(s, "even-scale", x + 398, y + 150, w.color)
+    # Nonsense: all but nothing of the two pixels would be the window's.
+    thin = opened(s, mac, 13, 1, title="Thin", w=1, h=40)
+    thin.points = 32768, 40
+    seen = len(mac.said("shown", 13))
+    mac.picture(thin, h264.picture(Image.new("RGB", (2, 40), RED)), (2, 40))
+    wait_for(lambda: len(mac.said("shown", 13)) > seen, "even that to be shown")
+    mac.gone(thin)
+    wait_for(lambda: thin.here not in s.windows(), "it to go")
+    assert w.here in s.windows() and s.viewer.poll() is None, run.read(s.mac_log)
 
 
 def test_mac_round_corners(s):

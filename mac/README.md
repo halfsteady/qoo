@@ -260,6 +260,14 @@ H.264, low latency) stops at 4096 pixels a side and at 34560 blocks of 16 by 16,
 about 8.8 million pixels. The size in points stays what it is, and the viewer
 stretches the picture to it. Another size in pixels starts with a key picture.
 
+The encoder takes even sides only. Squeezing a window of 621 points into 620
+pixels would blur all of its text, so a picture may have a column more on the
+right and a row more at the bottom. Its size in points then counts them too: 622
+pixels at scale 1 are 622 points. Where a picture is larger than the WINDOW of
+its geometry by less than two pixels, the viewer shows the part that is the
+window. What the spare ones hold is not seen, but in 4:2:0 they share their
+colour with their neighbours: a copy of those is best, and grey or black will do.
+
 - A picture carries the geometry and serial it was captured with, not newer
   ones that came while it was being encoded.
 - The first picture is a key picture with its parameter sets, and so is the
