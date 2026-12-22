@@ -7,6 +7,7 @@ import AppKit
     let session: WindowSession
     let failed: (Error) -> Void
     private let makeEncoder: (Pixels) throws -> PictureEncoder
+    private var preparation = WindowPixels()
     private var encoder: PictureEncoder?
     private var retried = false
     private var dropsSince: TimeInterval?
@@ -31,6 +32,7 @@ import AppKit
         submittedAt = nil
         encoding = false
         encoder = nil
+        preparation = WindowPixels()
         retried = false
         dropsSince = nil
         first = true
@@ -38,8 +40,14 @@ import AppKit
         pending = false
     }
 
+    func invalidateFrame() {
+        latest = nil
+        pending = false
+        first = true
+    }
+
     func accept(_ buffer: CVPixelBuffer) {
-        guard let pixels = session.pixels, CVPixelBufferGetWidth(buffer) == pixels.width,
+        guard let pixels = session.layout?.source, CVPixelBufferGetWidth(buffer) == pixels.width,
               CVPixelBufferGetHeight(buffer) == pixels.height else { return }
         latest = (buffer, UInt64(ProcessInfo.processInfo.systemUptime * 1_000_000))
         pending = true
@@ -58,7 +66,7 @@ import AppKit
     }
 
     func sendIfReady() {
-        guard pending, !encoding, session.ready, let pixels = session.pixels,
+        guard pending, !encoding, session.ready, let layout = session.layout,
               let (frame, captured) = latest else { return }
         pending = false
         encoding = true
@@ -68,8 +76,9 @@ import AppKit
         let submission = pts
         submittedAt = ProcessInfo.processInfo.systemUptime
         do {
-            if encoder == nil { encoder = try makeEncoder(pixels) }
-            try encoder?.encode(frame, pts: CMTime(value: pts, timescale: 60), forceKey: force) { [self] result in
+            if encoder == nil { encoder = try makeEncoder(layout.coded) }
+            let prepared = try preparation.prepare(frame, layout: layout)
+            try encoder?.encode(prepared, pts: CMTime(value: pts, timescale: 60), forceKey: force) { [self] result in
                 let unit: AccessUnit?
                 let dropped: Bool
                 switch result {
@@ -134,6 +143,7 @@ import AppKit
     private var revision = 0
     private var configured = -1
     private var awaitingFrame = false
+    private var measureCorner = false
     private var lastContentSize: CGSize?
     private let failed: (Error) -> Void
 
@@ -145,6 +155,7 @@ import AppKit
         self.failed = failed
         pump = FramePump(session, failed: failed)
         super.init()
+        session.invalidateFrame = { [weak self] in self?.pump.invalidateFrame() }
         session.configure = { [weak self] _ in self?.reconfigure() }
         session.pictureDue = { [weak self] resend in
             if resend { self?.pump.resend() }
@@ -173,6 +184,7 @@ import AppKit
         }
         let title = row[kCGWindowName as String] as? String ?? selected.title ?? app.applicationName
         try session.update(WindowInfo(points: rect.size, title: title))
+        session.settleResize(now: ProcessInfo.processInfo.systemUptime)
     }
 
     func stop() {
@@ -189,7 +201,7 @@ import AppKit
         guard !changing else { return }
         changing = true
         Task { @MainActor [self] in
-            defer { changing = false }
+            var configuringBGRA = false
             do {
                 if restart, let old = stream {
                     stream = nil
@@ -197,7 +209,8 @@ import AppKit
                 }
                 while configured != revision && !session.peer.ended {
                     let next = revision
-                    if let pixels = session.pixels {
+                    configuringBGRA = session.useBGRA && session.layout != nil
+                    if let pixels = session.layout?.source {
                         let config = SCStreamConfiguration()
                         config.ignoreShadowsSingleWindow = true
                         config.showsCursor = false
@@ -208,22 +221,33 @@ import AppKit
                         config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
                         config.width = pixels.width
                         config.height = pixels.height
-                        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                        config.shouldBeOpaque = false
+                        config.pixelFormat = session.useBGRA ? kCVPixelFormatType_32BGRA
+                            : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                        awaitingFrame = true
+                        measureCorner = session.useBGRA
+                        let updating = stream != nil
                         if let stream {
-                            awaitingFrame = true
                             try await stream.updateConfiguration(config)
-                            // A still window may not emit another frame on a
-                            // configuration update. Restart only once per change.
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                                guard let self, next == self.revision, self.awaitingFrame,
-                                      !self.session.peer.ended, self.session.pixels != nil else { return }
-                                self.reconfigure(restart: true)
-                            }
                         } else {
                             let capture = SCStream(filter: filter, configuration: config, delegate: self)
                             stream = capture
                             try capture.addStreamOutput(self, type: .screen, sampleHandlerQueue: .main)
                             try await capture.startCapture()
+                        }
+                        // A still window may need a restart after an update.
+                        // If even a fresh stream cannot deliver an exact BGRA
+                        // frame, retain the original NV12 path for this session.
+                        if updating || session.useBGRA {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                                guard let self, next == self.revision, self.awaitingFrame,
+                                      !self.session.peer.ended, self.session.pixels != nil else { return }
+                                if updating { self.reconfigure(restart: true) }
+                                else {
+                                    do { try self.session.useVideoRange() }
+                                    catch { self.failed(error) }
+                                }
+                            }
                         }
                     } else if let old = stream {
                         stream = nil
@@ -231,13 +255,30 @@ import AppKit
                     }
                     configured = next
                 }
-            } catch { failed(error) }
+                changing = false
+            } catch {
+                changing = false
+                if configuringBGRA && !session.useBGRA && !session.peer.ended {
+                    // The delegate already switched to NV12 while the
+                    // configuration call was outstanding. Apply it now.
+                    reconfigure()
+                } else { streamFailed(error) }
+            }
         }
+    }
+
+    private func streamFailed(_ error: Error) {
+        guard !session.peer.ended else { return }
+        guard session.useBGRA, let issue = error as? SCStreamError, issue.code == .invalidParameter
+        else { failed(error); return }
+        stop()
+        do { try session.useVideoRange() }
+        catch { failed(error) }
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
         Task { @MainActor in
-            if self.stream === stream { self.failed(error) }
+            if self.stream === stream { self.streamFailed(error) }
         }
     }
 
@@ -252,9 +293,16 @@ import AppKit
             lastContentSize = rect.size
             do { try refresh() } catch { failed(error); return }
         }
-        guard let expected = session.pixels, CVPixelBufferGetWidth(frame) == expected.width,
-              CVPixelBufferGetHeight(frame) == expected.height else { return }
+        guard let expected = session.layout?.source, CVPixelBufferGetWidth(frame) == expected.width,
+              CVPixelBufferGetHeight(frame) == expected.height,
+              CVPixelBufferGetPixelFormatType(frame) == (session.useBGRA ? kCVPixelFormatType_32BGRA
+                  : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) else { return }
         awaitingFrame = false
+        if measureCorner, session.resizeDeadline == nil, let points = session.points {
+            measureCorner = false
+            do { try session.measuredCorner(WindowPixels.corner(frame, points: points)) }
+            catch { failed(error); return }
+        }
         pump.accept(frame)
     }
 }

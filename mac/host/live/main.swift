@@ -84,7 +84,7 @@ func diagnostic(_ text: String) {
         input = DispatchSource.makeReadSource(fileDescriptor: socket ?? STDIN_FILENO, queue: .main)
     }
 
-    func start() throws {
+    func start(compare: Bool, deferred: Bool) throws {
         let fd = socket ?? STDOUT_FILENO
         signal(SIGPIPE, SIG_IGN)
         let flags = fcntl(fd, F_GETFL)
@@ -92,6 +92,8 @@ func diagnostic(_ text: String) {
             throw VideoError("Cannot configure viewer output")
         }
         session = try WindowSession(output: output.write)
+        session.deferResize = deferred
+        if compare { ResizeComparison().attach(to: session, report: diagnostic) }
         session.choose = { [weak self] in
             guard let self, self.canShare() else { return }
             if self.socket != nil { diagnostic("Choose one window on this Mac, or cancel to disconnect.") }
@@ -108,7 +110,10 @@ func diagnostic(_ text: String) {
             object: nil, suspensionBehavior: .deliverImmediately)
         input.setEventHandler { [weak self] in self?.read() }
         input.resume()
-        clock.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
+        // Sample often enough to distinguish a moving window from 200 ms
+        // of quiet. Keep the same cadence for both halves of a comparison.
+        let interval = DispatchTimeInterval.milliseconds(compare || deferred ? 50 : 250)
+        clock.schedule(deadline: .now() + interval, repeating: interval)
         clock.setEventHandler { [weak self] in self?.tick() }
         clock.resume()
     }
@@ -207,7 +212,7 @@ func diagnostic(_ text: String) {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     let server = Server(socket: socket)
-    try server.start()
+    try server.start(compare: arguments == ["--compare-resize"], deferred: arguments == ["--defer-resize"])
     interrupt?.setEventHandler { @Sendable [weak server] in
         // Keep the deadline off the main queue in case the picker or a
         // blocked viewer prevents orderly shutdown.
@@ -219,10 +224,10 @@ func diagnostic(_ text: String) {
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments {
-case [], ["--local-stdio"]:
+case [], ["--local-stdio"], ["--compare-resize"], ["--defer-resize"]:
     guard #available(macOS 15.2, *) else { diagnostic("The window picker requires macOS 15.2"); exit(1) }
     do {
-        if arguments.isEmpty {
+        if arguments != ["--local-stdio"] {
             let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
             signal(SIGINT, SIG_IGN)
             interrupt.setEventHandler { @Sendable in exit(130) }
@@ -249,6 +254,6 @@ case ["--list"]:
     }
     RunLoop.main.run()
 default:
-    diagnostic("usage: qoo-mac-share [--list | --local-stdio]")
+    diagnostic("usage: qoo-mac-share [--list | --local-stdio | --compare-resize | --defer-resize]")
     exit(2)
 }

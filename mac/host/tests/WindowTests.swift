@@ -1,6 +1,6 @@
 import VideoToolbox
 
-private func check(_ value: Bool, line: Int = #line) throws {
+func check(_ value: Bool, line: Int = #line) throws {
     guard value else { throw VideoError("Window test failed at line \(line)") }
 }
 
@@ -18,7 +18,7 @@ private func synthetic(_ size: Pixels, luma: Int32) throws -> CVPixelBuffer {
     return output
 }
 
-@MainActor private final class Replies {
+@MainActor final class Replies {
     private var reader = Framer()
     private(set) var packets = [Packet]()
     var pictures: [Packet] { packets.filter { $0.kind == 0x22 } }
@@ -163,6 +163,11 @@ private final class Faults: PictureEncoder {
     }
 
     @MainActor static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--edges" {
+            try await testAppearance(writeVideo: true)
+            return
+        }
+        try await testAppearance(writeVideo: false)
         try testCatalogue()
         try await testFailures()
         for points in [CGSize(width: 5120, height: 2880), CGSize(width: 2960, height: 2976),

@@ -52,6 +52,20 @@ the desktop program. It allows two seconds for final messages after EOF.
   and session key are undocumented
   and may be missed. Stop sharing before locking or leaving the Mac.
 
+The host requests BGRA for the selected window. It estimates a common
+corner radius from the four alpha diagonals of the first complete frame
+after configuration. Square, opaque or inconsistent corners give zero.
+It uses the existing picker stream and takes no separate screenshot.
+
+At normal sizes it requests whole pixels rounded up, then copies the
+rightmost column or bottom row when H.264 needs even dimensions. The
+PICTURE size in points includes the spare edges so the viewer can crop
+them. WINDOW always reports the actual window size. If a fresh BGRA
+stream produces no matching frame for one second or the configuration
+is invalid, the host falls back to even NV12 capture for the session.
+At encoder limits, tiny dimensions and in this fallback, the viewer
+stretches the picture to the original window size.
+
 The host fits even pixel dimensions within 4096 per side and 34,560
 16×16 blocks, the low-latency H.264 limits measured on one Mac. Dropped
 frames retry at the same resolution. Three seconds of consecutive drops
@@ -69,7 +83,31 @@ simulated encoder failure and input refusal without inspecting the desktop.
 It includes `make -C mac/host check-relay`, which exercises temporary
 sockets, simultaneous reads and writes, one viewer per start, missing and
 stale sockets, stalled pipes and final messages with a synthetic stream.
-The real SSH and viewer path still needs a supervised end-to-end test.
+The earlier NV12 host has streamed a real window over SSH. The BGRA
+path, visible corners and behavior during a drag still need a live check.
+`make -C mac/host check-video` also decodes a synthetic 603×505 window
+with FFmpeg to check single-pixel lines and both spare edges.
+
+### Compare resizing in one session
+
+In step 1 use `mac/host/build/qoo-mac-share --compare-resize`. Choose
+a disposable window with text and an odd width if possible. Keep Terminal
+visible. When the first picture arrives, resize the window continuously
+for about five seconds and pause. Repeat the same drag when Terminal
+announces the second phase. Each phase lasts 12 seconds. Sharing continues
+after the comparison. Stop with Ctrl-C.
+
+Both phases check the Mac window every 50 ms and on content changes.
+The first reconfigures on every size change. The second sends the new
+window size immediately and keeps the previous capture and encoder
+dimensions during a drag. It switches to the final resolution once the
+size has been stable for 200 ms. Each new geometry starts with a key
+picture. Terminal reports how often a picture was published before the
+next change and the longest wait from an unanswered resize until the
+next current picture. These times exclude transport and display.
+
+Use `--defer-resize` for the second behavior alone. The default remains
+immediate reconfiguration with 250 ms polling and content change events.
 
 ### Supervised local streaming check
 

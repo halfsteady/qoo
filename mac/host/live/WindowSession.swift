@@ -21,6 +21,13 @@ enum ScreenState {
     var choose: (() -> Void)?
     var configure: ((Pixels?) -> Void)?
     var pictureDue: ((Bool) -> Void)?
+    var invalidateFrame: (() -> Void)?
+    var onPicture: (() -> Void)?
+    var onResize: (() -> Void)?
+    var deferResize = false
+    private(set) var resizeDeadline: TimeInterval?
+    private(set) var useBGRA = true
+    private(set) var corner: Float = 0
     private var wantsWindow = false
     private var info: WindowInfo?
     private var scale: CGFloat = 1
@@ -30,7 +37,9 @@ enum ScreenState {
     private var geometry: UInt32 = 0
     private var credit = PictureCredit()
     private(set) var lastPing = ProcessInfo.processInfo.systemUptime
-    private(set) var pixels: Pixels?
+    private(set) var layout: PictureLayout?
+    var pixels: Pixels? { layout?.coded }
+    var points: CGSize? { info?.points }
     private(set) var generation: UInt64 = 0
     var ready: Bool { pixels != nil && credit.available && !peer.ended }
     var needsKey: Bool { credit.needsKey }
@@ -63,25 +72,54 @@ enum ScreenState {
         guard let old = info, old != next else { return }
         guard next.valid else { return try end("Window outside supported size range") }
         info = next
-        if old.points != next.points { ceiling = 4096 }
-        if window != 0 { try refresh(changedSize: old.points != next.points) }
+        let resized = old.points != next.points
+        if resized {
+            ceiling = 4096
+            onResize?()
+        }
+        if window != 0 { try refresh(changedSize: resized, dragging: resized && deferResize) }
     }
 
-    private func refresh(changedSize: Bool) throws {
+    func measuredCorner(_ radius: Float) throws {
+        guard radius != corner, !peer.ended, window != 0 else { return }
+        corner = radius
+        try refresh(changedSize: false)
+    }
+
+    private func refresh(changedSize: Bool, dragging: Bool = false) throws {
         guard let info else { return }
         if changedSize {
             guard geometry < UInt32.max else { return try end("Geometry exhausted") }
             geometry += 1
         }
-        guard try peer.send(.window(info.description(geometry: geometry)), id: window)
+        guard try peer.send(.window(info.description(geometry: geometry, corner: corner)), id: window)
         else { return try end("Invalid window geometry") }
-        if changedSize { restart() }
+        if dragging, layout != nil {
+            // Keep the encoder and its outstanding credit. Retire the old
+            // capture so neither a late completion nor REDRAW can relabel it.
+            generation += 1
+            invalidateFrame?()
+            resizeDeadline = ProcessInfo.processInfo.systemUptime + 0.2
+        } else if changedSize { restart() }
+    }
+
+    func settleResize(now: TimeInterval) {
+        guard let resizeDeadline, now >= resizeDeadline, !peer.ended else { return }
+        restart()
+    }
+
+    func useVideoRange() throws {
+        guard useBGRA, !peer.ended else { return }
+        useBGRA = false
+        corner = 0
+        try refresh(changedSize: true)
     }
 
     private func restart() {
         guard let info else { return }
         generation += 1
-        pixels = credit.live ? Pixels.fit(info.points, scale: scale, ceiling: ceiling) : nil
+        resizeDeadline = nil
+        layout = credit.live ? PictureLayout(info.points, scale: scale, ceiling: ceiling, pad: useBGRA) : nil
         configure?(pixels)
     }
 
@@ -95,19 +133,23 @@ enum ScreenState {
     }
 
     func publish(_ unit: AccessUnit, captured: UInt64, generation token: UInt64) throws {
-        guard token == generation, ready, let info, let pixels else { return }
+        guard token == generation, ready, let info, let layout else { return }
+        let pixels = layout.coded
+        let covered = resizeDeadline == nil ? layout.points : layout.stretched(to: info.points)
         let number = try credit.issue(key: unit.key)
         let picture = Picture(number: number, geometry: geometry, serial: serial,
                               width: UInt16(pixels.width), height: UInt16(pixels.height),
-                              pointsWide: Float(info.points.width), pointsHigh: Float(info.points.height),
+                              pointsWide: Float(covered.width), pointsHigh: Float(covered.height),
                               captured: captured, key: unit.key, annexB: unit.annexB)
         try peer.send(.picture(picture), id: window)
+        onPicture?()
     }
 
     func end(_ reason: String = "", code: UInt8? = nil) throws {
         guard !peer.ended else { return }
         generation += 1
-        pixels = nil
+        resizeDeadline = nil
+        layout = nil
         configure?(nil)
         if window != 0 { try peer.send(.windowGone, id: window) }
         try peer.send(.bye(code ?? (reason.isEmpty ? 0 : 3), reason))

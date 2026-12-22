@@ -73,16 +73,16 @@ class PictureTiming:
     """Arrival times at the checker. A static window may have long gaps."""
 
     def __init__(self):
-        self.points = self.geometry = None
+        self.points = self.geometry = self.corner = None
         self.previous = self.longest = self.resize_gap = None
         self.resized = False
         self.pending = self.longest_wait = None
         self.changes = self.matches = 0
 
     def window(self, body, now):
-        if len(body) < 34:
+        if len(body) < 54:
             raise RuntimeError("Incomplete WINDOW")
-        self.geometry, width, height = struct.unpack_from(">8xI14xff", body)
+        self.geometry, width, height, self.corner = struct.unpack_from(">8xI14xff16xf", body)
         if self.points is not None and self.points != (width, height):
             self.changes += 1
             self.resized = True
@@ -161,7 +161,11 @@ def check(process, seconds):
                 if key != 1:
                     raise RuntimeError("Size change without a keyframe")
                 previous = size
-                print(f"Geometry {geometry}, {pw:g}×{ph:g} points, {w}×{h} pixels", flush=True)
+                actual = ""
+                if timing.geometry == geometry:
+                    width, height = timing.points
+                    actual = f"window {width:g}×{height:g} pt, corner {timing.corner:g} pt, "
+                print(f"Geometry {geometry}, {actual}picture {pw:g}×{ph:g} pt, {w}×{h} pixels", flush=True)
             if started is None:
                 started = time.monotonic()
                 until = started + seconds

@@ -25,7 +25,7 @@ build/qoo-mac-share: $(LIVE) Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(LIVE) -o $@
 
-build/window-tests: $(filter-out live/main.swift,$(LIVE)) tests/WindowTests.swift Makefile
+build/window-tests: $(filter-out live/main.swift,$(LIVE)) tests/WindowTests.swift tests/AppearanceTests.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 
@@ -49,8 +49,9 @@ check-live: host
 check: $(PROBE)
 	$(PROBE) self-test
 
-check-video: $(PROBE)
+check-video: $(PROBE) build/window-tests
 	$(PROBE) fixture-video | python3 probe/check_video.py
+	build/window-tests --edges | python3 tests/check_edges.py
 
 # Only this explicit target changes the application that receives privacy grants.
 SIGN_IDENTITY ?= -
