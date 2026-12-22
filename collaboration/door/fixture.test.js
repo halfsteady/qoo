@@ -1,10 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const fs = require('node:fs');
 const { start } = require('./fixture.js');
 
-async function fixture(t) {
-  const door = await start();
+async function fixture(t, onReady) {
+  const door = await start(onReady);
   t.after(() => door.close());
   return door;
 }
@@ -148,4 +149,63 @@ test('stopping a source removes it on reconnect, leaving unrelated homes open', 
   await a.closed;
   assert.equal(door.count(), 1);
   assert.doesNotMatch((await connect(door, jo)).frames[0], /Field day/);
+});
+
+test('each device has its own display and viewer sockets, removed on end', options, async t => {
+  const door = await fixture(t);
+  const laptop = door.issue('jo'), phone = door.issue('jo');
+  const a = await connect(door, laptop), b = await connect(door, phone);
+  const left = door.endpoints(laptop), right = door.endpoints(phone);
+  assert.notEqual(left.id, right.id);
+  const sockets = new Set([left.wayland, left.backend, right.wayland, right.backend]);
+  assert.equal(sockets.size, 4);
+  for (const socket of sockets) {
+    assert.ok(fs.statSync(socket).isSocket());
+    assert.ok(!a.frames[0].includes(socket) && !b.frames[0].includes(socket));
+  }
+  door.ended(laptop)();
+  await a.closed;
+  assert.ok(!fs.existsSync(left.wayland) && !fs.existsSync(left.backend));
+  assert.equal(door.prepare(phone)(), true);
+  assert.equal(await b.second, b.frames[0]);
+  await connect(door, laptop);
+  const fresh = door.endpoints(laptop);
+  assert.notEqual(fresh.id, left.id);
+  assert.ok(!sockets.has(fresh.wayland) && !sockets.has(fresh.backend));
+});
+
+test('withdrawing before the first frame cancels startup and any delayed ready', options, async t => {
+  let notify;
+  const allowed = new Promise(resolve => { notify = resolve; });
+  const door = await fixture(t, (audience, publish) => {
+    if (audience.id === 1) notify(publish);
+    else publish();
+  });
+  const device = door.issue('bea');
+  const pending = connect(door, device);
+  const publish = await allowed;
+  assert.throws(() => door.prepare(device), /No ready audience/);
+  door.change('access', false);
+  assert.equal(await pending, null);
+  assert.equal(door.count(), 0);
+  door.change('access', true);
+  const replacement = await connect(door, device);
+  assert.equal(publish(), false);
+  assert.equal(door.prepare(device)(), true);
+  assert.equal(await replacement.second, replacement.frames[0]);
+});
+
+test('a worker socket closing unexpectedly stops only that device', options, async t => {
+  const door = await fixture(t);
+  const jo = door.issue('jo'), bea = door.issue('bea');
+  const owner = await connect(door, jo), viewer = await connect(door, bea);
+  const old = door.endpoints(bea), late = door.prepare(bea);
+  door.loseWorker(bea);
+  await viewer.closed;
+  assert.equal(door.count(), 1);
+  assert.equal(late(), false);
+  assert.ok(!fs.existsSync(old.wayland) && !fs.existsSync(old.backend));
+  assert.equal(door.prepare(jo)(), true);
+  assert.equal(await owner.second, owner.frames[0]);
+  assert.equal(viewer.frames.length, 1);
 });

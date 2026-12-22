@@ -4,13 +4,15 @@
 
 ## What the small test does
 
-Run `node --test collaboration/door/fixture.test.js` at the repository root with Node.js 22 or later. Each case starts its own temporary HTTP listener on 127.0.0.1 and closes it at the end. There are no dependencies to install.
+Run `node --test collaboration/door/fixture.test.js` at the repository root with Node.js 22 or later on macOS or Linux. Each case starts its own temporary HTTP listener on 127.0.0.1 and closes it at the end. There are no dependencies to install.
 
 The driver creates disposable fixture sessions. Every client reads the same `/view` path with a different opaque cookie. Only the test driver can issue sessions, select spaces, change grants or simulate compositor notifications. The fake compositor renders small SVG title cards from [the lab's participant projection](../model.js). The driver can delay a picture, withdraw a permission, reopen a connection and try to deliver the old picture. No real screen, account, clipboard, certificate or VNC server is involved.
 
-The tests exercise actual connections, including closure at the client. They cover unknown sessions, attempted route selection, two devices, single-device logout, losing a named grant or group membership, source withdrawal, reconnect, delayed frames, delayed shutdown notifications and losing the compositor. The fixture compares visible object IDs and boxes when a setting changes. That shortcut works for the few static read-only objects here. A real compositor must also invalidate streams for replacements, sensitive fields, policy changes and source changes that leave IDs unchanged.
+Each device uses [two private Unix sockets](route.js) in a temporary directory. The first represents the compositor display. The second represents a dedicated viewer backend. Both carry the same synthetic records in this test. A request can receive its first picture only when both connections are present and the test compositor has signalled readiness. The browser sees neither path. Ending the route removes its sockets. The test removes the directory at shutdown.
 
-**Limits.** This is an in-process model behind a test-only HTTP endpoint. There is no public listener, sign-in screen, device persistence, expiry timer, TLS, WebSocket implementation, VNC encoder or production isolation. Do not deploy the fixture. It cannot measure time to blank a real client or prove a browser discarded earlier pixels.
+The tests exercise actual connections, including closure at the client, revocation before startup finishes and unexpected worker loss. They cover unknown sessions, attempted route selection, two devices, single-device logout, losing a named grant or group membership, source withdrawal, reconnect, delayed frames, delayed shutdown notifications and losing the compositor. The fixture compares visible object IDs and boxes when a setting changes. That shortcut works for the few static read-only objects here. A real compositor must also invalidate streams for replacements, sensitive fields, policy changes and source changes that leave IDs unchanged.
+
+**Limits.** This is an in-process model behind a test-only HTTP endpoint. There is no public listener, sign-in screen, device persistence, expiry timer, TLS, Wayland protocol, WebSocket implementation, VNC encoder or production isolation. Do not deploy the fixture. It cannot measure time to blank a real client or prove a browser discarded earlier pixels.
 
 ## Which gateway to reuse
 
@@ -22,6 +24,19 @@ The tests exercise actual connections, including closure at the client. They cov
 For the first remote pilot, use an established TLS reverse proxy with WebSocket upgrade support and a supervised private websockify worker per active view. A Qoo session broker selects the worker and tracks its lifetime. The browser never supplies a hostname, port, output name, participant ID or reusable URL secret. The worker has only one private VNC target. The public address remains constant. Production capacity and per-worker cost need measurement before scaling.
 
 **An output name cannot enforce isolation.** Upstream [WayVNC's output removal handler](https://github.com/any1/wayvnc/blob/master/src/main.c#L247-L275) can switch to the previous output. Verify the exact packaged version. Give its Wayland connection only the selected audience's output and permitted capture interfaces. Disable input, clipboard and output switching. Keep control sockets private. If isolation cannot be enforced, keep using the local picture experiment. Before a pilot, remove a test output while a clearly marked owner display remains live and verify that no client ever sees that display, even for one frame.
+
+## Local interface for the Linux experiment
+
+[The audience experiment at 6d20ca1](https://github.com/halfsteady/qoo/blob/6d20ca1b84dc2585dd2419ac163f4b055c96b99d/src/audience.c) draws a picture independently of the owner's camera. It currently exposes commands to the trusted control socket. The following streaming interface is a proposal.
+
+| Boundary | Contract |
+|---|---|
+| Broker to Qoo | Create one audience per active device connection. Receive its ID and a private Wayland socket path. Within one control connection, a never-reused ID can serve as the generation. On control loss, retire every audience and reject pending callbacks from that connection. |
+| Qoo to WayVNC | One dedicated Wayland socket exposes only the filtered output, shared memory and required capture interfaces. No seats, window lists, unrelated displays or general control. Signal readiness after a filtered buffer commits successfully. |
+| WayVNC to websockify | One supervised, input-disabled worker serves only that audience on a separate private Unix socket. Bind the target inside the broker. Upstream [WayVNC](https://github.com/any1/wayvnc/blob/master/src/main.c#L2442) offers `--unix-socket` and [websockify](https://github.com/novnc/websockify/blob/master/websockify/websocketproxy.py#L482-L483) offers `--unix-target`. Confirm support in the packaged versions before integration. |
+| Gateway to viewer | One authenticated origin. Start blank, open after readiness and clear on loss. A later connect always makes a new route. Never forward raw Qoo commands or file paths to the viewer. |
+
+On withdrawal, Qoo stops frame delivery and cuts capture clients directly. The supervisor also stops the proxy and worker. Test loss of each side independently, including an old ready signal arriving after a replacement has opened.
 
 ## What the broker and compositor need from each other
 

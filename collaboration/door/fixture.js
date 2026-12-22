@@ -1,6 +1,8 @@
 // Loopback exercise. No accounts, Wayland, VNC, real pictures or network targets.
 // The test driver owns the policy and pretend compositor. HTTP only reads /view.
 const http = require('node:http');
+const fs = require('node:fs');
+const { route } = require('./route.js');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 const { create, configure, project } = require('../model.js');
@@ -18,7 +20,8 @@ function picture(rows, pan) {
     pan + ' 0)">' + labels.join('') + '</g></svg>';
 }
 
-async function start() {
+async function start(onReady = (_audience, publish) => publish()) {
+  let nextID = 0;
   const state = create();
   const devices = new Map();
   const streams = new Map();
@@ -32,7 +35,9 @@ async function start() {
   function end(stream) {
     if (stream && streams.get(stream.device) === stream) {
       streams.delete(stream.device);
-      stream.response.destroy();
+      stream.route.stop();
+      if (stream.response.headersSent) stream.response.destroy();
+      else if (!stream.response.destroyed) stream.response.writeHead(403).end();
     }
   }
 
@@ -45,26 +50,44 @@ async function start() {
     }
     // One connection per fixture session. A second device gets its own session.
     end(streams.get(device));
-    const stream = { device, response: res };
+    const stream = { device, response: res, ready: false };
     streams.set(device, stream);
     res.on('close', () => end(stream));
     res.on('error', () => end(stream));
-    res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
-    prepare(device)();
+    const current = () => streams.get(device) === stream;
+    const lost = () => end(stream);
+    stream.route = route(directory, ++nextID, data => {
+      if (current() && stream.ready && !res.write(data)) lost();
+    }, lost, () => {
+      if (!current()) return;
+      // Stand-in for the compositor's first successful filtered frame.
+      onReady(stream.route.audience, () => {
+        if (!current() || stream.ready) return false;
+        stream.ready = true;
+        res.setHeader('Content-Type', 'application/x-ndjson');
+        return prepare(device)();
+      });
+    });
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  // Keep Unix paths short on macOS. mkdtemp gives this test a private directory.
+  const directory = fs.mkdtempSync('/tmp/qoo-views-');
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+  } catch (error) {
+    fs.rmdirSync(directory);
+    throw error;
+  }
 
   // A delayed renderer callback is bound to its original stream. No lookup by
   // output name, reuse on reconnect, or fallback if an audience disappears.
   function prepare(device) {
     const stream = streams.get(device);
-    if (!stream) throw new Error('No audience');
+    if (!stream?.ready) throw new Error('No ready audience');
     const data = JSON.stringify({ svg: picture(projection(device), device.pan) }) + '\n';
     return () => {
       if (streams.get(device) !== stream) return false;
-      if (!stream.response.write(data)) end(stream); // bound a stalled reader
-      return true;
+      return stream.route.send(data);
     };
   }
 
@@ -112,6 +135,11 @@ async function start() {
       const stream = streams.get(device);
       return () => end(stream);
     },
+    loseWorker: device => streams.get(device).route.loseWorker(),
+    endpoints(device) {
+      const { audience, backend } = streams.get(device).route;
+      return { ...audience, backend };
+    },
     count: () => streams.size,
     async close() {
       offline();
@@ -119,6 +147,7 @@ async function start() {
       server.close();
       server.closeAllConnections();
       await closed;
+      fs.rmdirSync(directory);
     }
   };
 }
