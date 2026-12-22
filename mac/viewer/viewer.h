@@ -82,6 +82,7 @@ struct viewer {
 	int back;          // seconds since it was; 0: every window has been found
 	const char *trouble; // what is wrong with the Mac, for the titles; or NULL
 	bool blind;        // macOS does not let the host see any window yet
+	struct wire_status said; // of this, people have been told
 	uint64_t pings, pongs;
 	uint32_t sequence; // of the last press, key or scroll
 	int status;        // what to exit with

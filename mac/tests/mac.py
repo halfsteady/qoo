@@ -1335,8 +1335,11 @@ def test_mac_is_not_allowed_yet(s):
     mac.capture = 0
     connect(s, mac, "Notes")
     wait_for(lambda: "Screen Recording" in run.read(s.mac_log), "the word about it")
+    for mac.session in (1, 0, 0):
+        mac.status()
     time.sleep(4)
     assert s.viewer.poll() is None, run.read(s.mac_log)
+    assert run.read(s.mac_log).count("Screen Recording") == 1, run.read(s.mac_log)
     mac.conn.shutdown(socket.SHUT_RDWR)
     mac.capture = 1
     wait_for(lambda: mac.said("show", 1), "it to ask again", 6)

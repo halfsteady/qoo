@@ -70,19 +70,24 @@ static bool met(struct viewer *viewer, struct wire_in body) {
 	return true;
 }
 
-static void say_status(const struct wire_status *status) {
-	if (!status->capture) {
+/* What is new in it. */
+static void say_status(struct viewer *viewer, const struct wire_status *status) {
+	struct wire_status before = viewer->said;
+	viewer->said = *status;
+	if (!status->capture && before.capture) {
 		say("the Mac does not let its host see windows: allow it Screen Recording "
 			"in System Settings, Privacy & Security");
 	}
-	if (status->input == WIRE_INPUT_NEVER) {
+	if (status->input == before.input) {
+		// (known)
+	} else if (status->input == WIRE_INPUT_NEVER) {
 		fprintf(stderr, "qoo-mac: this is only for looking: the Mac's host does "
 			"not type or click\n");
 	} else if (status->input == WIRE_INPUT_FORBIDDEN) {
 		say("the Mac does not let its host type and click: allow it Accessibility "
 			"in System Settings, Privacy & Security");
 	}
-	if (status->session) {
+	if (status->session && status->session != before.session) {
 		fprintf(stderr, "qoo-mac: the Mac is %s\n",
 			status->session == 1 ? "locked" : "asleep");
 	}
@@ -123,7 +128,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 			return false;
 		}
 		if (!viewer->lost) {
-			say_status(&status);
+			say_status(viewer, &status);
 		}
 		viewer->blind = !status.capture;
 		apps_trouble(viewer, status.session == 0 ? NULL :
@@ -315,7 +320,8 @@ static struct door *door_or_status(struct viewer *viewer, const char *mac,
 
 int main(int argc, char *argv[]) {
 	struct viewer viewer = { .command = COMMAND_ALT, .scale = 1,
-		.linger = LINGER_SECONDS, .program = "qoo-mac-host" };
+		.linger = LINGER_SECONDS, .program = "qoo-mac-host",
+		.said = { .capture = true, .input = WIRE_INPUT_ALLOWED } }; // (as it should be)
 	struct request request = { .kind = REQUEST_OPEN };
 	const char *words[12] = { ourselves() }; // to start us again
 	int nwords = 1;
