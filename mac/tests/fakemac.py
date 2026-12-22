@@ -102,6 +102,7 @@ class Window:
         self.text = ""
         self.serial = self.number = 0
         self.scale = 1.0
+        self.most_pixels = 16384  # a side of a picture; the encoder takes no more
         self.waiting = 0       # pictures on their way
         self.changed = True    # and one more is due
         self.most_waiting = 0
@@ -117,7 +118,8 @@ class Window:
 
     def draw(self):
         """(The top left corner is the app's colour, bright; a test can look.)"""
-        width, height = (max(16, int(v * self.scale + 0.5) // 2 * 2) for v in (self.w, self.h))
+        scale = min(self.scale, self.most_pixels / max(self.w, self.h))
+        width, height = (max(16, int(v * scale + 0.5) // 2 * 2) for v in (self.w, self.h))
         image = Image.new("RGB", (width, height), self.color)
         if self.text:
             ImageDraw.Draw(image).text((20, 60), self.text, font=_font, fill=(20, 20, 20))
