@@ -658,15 +658,21 @@ def test_mac_says_why_not(s):
     assert "\033" not in said and "\007" not in said, repr(said)
 
 
-def test_mac_real_pictures(s):
-    """Pictures as a real Mac's encoder makes them, with a bar that moves."""
-    mac = start(s)
+def recorded():
+    """What a real Mac's encoder made: name -> size, key picture or not, data."""
     pictures = {}
     with open(os.path.join(HERE, "videotoolbox.txt")) as f:
         for line in f:
             if not line.startswith("#"):
                 name, w, h, key, data = line.split()
                 pictures[name] = (int(w), int(h)), int(key), base64.b64decode(data)
+    return pictures
+
+
+def test_mac_real_pictures(s):
+    """Pictures as a real Mac's encoder makes them, with a bar that moves."""
+    mac = start(s)
+    pictures = recorded()
     mac.held_back = True
     w = mac.window(11, 1, title="Bar", w=320, h=192)
 
@@ -688,6 +694,54 @@ def test_mac_real_pictures(s):
     show("redraw", 64)
     show("resize", 32)
     assert not mac.said("redraw"), "a good picture was turned down"
+
+
+def test_mac_real_edges(s):
+    """A real Mac's picture of a window with odd sides and round corners: sharp
+    to the last column and row, and round where the window is."""
+    mac = start(s)
+    s.cmd("move", 1, 5, 5)
+    opened(s, mac, 11, 1, title="Under", w=1500, h=800, color=GREEN)
+    size, key, data = recorded()["edges"]
+    mac.held_back = True
+    w = mac.window(12, 1, title="Edges", w=603, h=505, corner=13)
+    w.points = size
+    mac.picture(w, data, size, key)
+    wait_for(lambda: mac.said("shown", 12), "it to be seen")
+    w.here = next(id for id, about in s.windows().items() if about["title"] == "Edges")
+    x, y, width, height = content(s, w)
+    assert (width, height) == (603, 505)
+    with Image.open(s.screenshot("real-edges")) as shot:
+        def light(at_x, at_y):
+            return shot.convert("RGB").getpixel((x + at_x, y + at_y))
+        for at in range(100, 500, 2):  # (lines of one pixel, white and black)
+            assert min(light(at, 55)) > 190 and max(light(at + 1, 55)) < 65, at
+        for last, before in (((602, 250), (601, 250)), ((300, 504), (300, 503))):
+            assert min(light(*last)) > 190 and max(light(*before)) < 65, last
+        for at in (601, 1), (1, 503), (601, 503):  # (over the first lies the pointer)
+            assert near(light(*at), GREEN, 40), (at, light(*at))
+
+
+def test_mac_real_colours(s):
+    """A real Mac's colours arrive as the app drew them, however they came."""
+    mac = start(s)
+    s.cmd("move", 1, 1200, 700)
+    mac.held_back = True
+    w = mac.window(11, 1, title="Colours", w=384, h=256)
+    for name, inside in ("colors", (384, 256)), ("padded", (383, 255)), ("nv12", (384, 256)):
+        size, key, data = recorded()[name]
+        mac.change(w, w=inside[0], h=inside[1])
+        w.points = size
+        mac.picture(w, data, size, key)
+        number = w.number
+        wait_for(lambda: mac.said("shown", 11, number=number), f"{name} to be seen")
+        w.here = next(iter(s.windows()))
+        x, y, *seen = content(s, w)
+        assert tuple(seen) == inside, (name, seen)
+        for i, want in enumerate(((255, 0, 0), (0, 255, 0), (0, 0, 255),
+                                  (255, 255, 0), (198, 134, 102), (128, 128, 128))):
+            got = s.pixel(f"real-{name}", x + 64 + i % 3 * 128, y + 64 + i // 3 * 128)
+            assert near(got, want, 5), (name, want, got)
 
 
 def test_mac_odd_sizes(s):
