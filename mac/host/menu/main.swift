@@ -49,7 +49,7 @@ import UniformTypeIdentifiers
 
     @objc private nonisolated func unavailable(_ note: Notification) {
         // Also stop a listener between viewers, when there is no Server.
-        Task { @MainActor in self.host.stop() }
+        Task { @MainActor in self.host.stopListener() }
     }
 
     private func rebuild() {
@@ -77,14 +77,24 @@ import UniformTypeIdentifiers
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.allowedContentTypes = [.applicationBundle]
         panel.allowsMultipleSelection = true
-        panel.message = "Add apps to the menu. Check each app separately to allow sharing."
+        panel.message = "Choose apps, then review which ones to allow."
         panel.prompt = "Add"
         NSApp.activate()
         guard panel.runModal() == .OK else { return }
-        var missed = false
-        for url in panel.urls {
-            guard let app = SharedApp.read(url) else { missed = true; continue }
-            if !library.choices.contains(where: { $0.app == app }) { library.add(app) }
+        let selected = panel.urls.compactMap(SharedApp.read)
+        let missed = selected.count != panel.urls.count
+        if !selected.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "Allow these apps?"
+            let names = selected.map { Sharing.label($0.name) }.joined(separator: ", ")
+            let when = host.sharingApps ? "now" : "when you start app sharing"
+            alert.informativeText = names + "\n\nViewers can see and open these apps and their windows " + when + ". This replaces any earlier choice for the same bundle."
+            alert.addButton(withTitle: "Allow These Apps")
+            alert.addButton(withTitle: "Add Without Allowing")
+            alert.addButton(withTitle: "Cancel")
+            let answer = alert.runModal()
+            guard answer == .alertFirstButtonReturn || answer == .alertSecondButtonReturn else { return }
+            for app in selected { library.add(app, enabled: answer == .alertFirstButtonReturn) }
         }
         rebuild()
         host.appsChanged()

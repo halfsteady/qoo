@@ -27,12 +27,13 @@ extension SharedApp {
 
     var url: URL { URL(fileURLWithPath: path) }
 
-    func matches(full: Bool = false) -> Bool {
+    func matches(full: Bool = false, checkExecutable: Bool = false) -> Bool {
         guard url.resolvingSymlinksInPath().path == path, Bundle(url: url)?.bundleIdentifier == bundle
         else { return false }
         var code: SecStaticCode?
         var rule: SecRequirement?
-        let flags = full ? SecCSFlags() : SecCSFlags(rawValue: kSecCSBasicValidateOnly)
+        let checks = checkExecutable ? kSecCSDoNotValidateResources : kSecCSBasicValidateOnly
+        let flags = full ? SecCSFlags() : SecCSFlags(rawValue: checks)
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
               SecRequirementCreateWithData(requirement as CFData, [], &rule) == errSecSuccess, let rule
         else { return false }
@@ -60,9 +61,9 @@ extension SharedApp {
         defaults.set(try? JSONEncoder().encode(choices), forKey: key)
     }
 
-    func add(_ app: SharedApp) {
+    func add(_ app: SharedApp, enabled: Bool = false) {
         choices.removeAll { $0.app.bundle.caseInsensitiveCompare(app.bundle) == .orderedSame }
-        choices.append(Choice(app: app, enabled: false))
+        choices.append(Choice(app: app, enabled: enabled))
         icons.removeAll()
         save()
     }
@@ -83,6 +84,10 @@ extension SharedApp {
         choices.compactMap { $0.enabled && $0.app.matches() ? $0.app : nil }
     }
 
+    func permits(_ app: SharedApp) -> Bool {
+        choices.contains { $0.enabled && $0.app == app } && app.matches()
+    }
+
     private func instances(_ app: SharedApp) -> [NSRunningApplication] {
         NSRunningApplication.runningApplications(withBundleIdentifier: app.bundle).filter { !$0.isTerminated }
     }
@@ -92,11 +97,18 @@ extension SharedApp {
     }
 
     func validateForOpen(_ app: SharedApp) async -> Bool {
-        await Task.detached(priority: .userInitiated) { app.matches(full: true) }.value
+        // Reopening a running copy can skip the bundle resource scan.
+        // If it quits during validation, refuse this OPEN instead of
+        // launching a new process on the strength of the lighter check.
+        let wasRunning = running(app)
+        let valid = await Task.detached(priority: .userInitiated) {
+            app.matches(full: !wasRunning, checkExecutable: true)
+        }.value
+        return valid && (!wasRunning || running(app))
     }
 
     func open(_ app: SharedApp, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
-        guard allowed.contains(app),
+        guard permits(app),
               instances(app).allSatisfy({ $0.bundleURL?.resolvingSymlinksInPath().path == app.path })
         else { completion(false); return }
         let config = NSWorkspace.OpenConfiguration()

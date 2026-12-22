@@ -11,6 +11,7 @@ struct SharedApp: Codable, Hashable, Sendable {
 
 @MainActor protocol AppAccess: AnyObject {
     var allowed: [SharedApp] { get }
+    func permits(_ app: SharedApp) -> Bool
     func running(_ app: SharedApp) -> Bool
     func icon(_ app: SharedApp) -> Data
     func validateForOpen(_ app: SharedApp) async -> Bool
@@ -87,7 +88,7 @@ struct SharedApp: Codable, Hashable, Sendable {
             let valid = await apps.validateForOpen(app)
             guard let self, !self.peer.ended, self.known[id] == app else { return }
             // Recheck local consent after the asynchronous signature check.
-            guard valid, self.shown.contains(id), apps.allowed.contains(app), self.available() else {
+            guard valid, self.shown.contains(id), apps.permits(app), self.available() else {
                 self.opened(id, ok: false)
                 return
             }
@@ -103,7 +104,7 @@ struct SharedApp: Codable, Hashable, Sendable {
     func receive(id: UInt32, message: Viewer) throws {
         switch message {
         case .hello(_, _, _, _, _, let codecs):
-            guard codecs.contains(1) else { return try end("H.264 required", code: 3) }
+            guard codecs.contains(1) else { return try end("H.264 required", code: 2) }
             greeted = true
             // App selection and launch only until multi-window capture is available.
             try peer.send(.status(false, .viewOnly, 0, false))
@@ -116,7 +117,7 @@ struct SharedApp: Codable, Hashable, Sendable {
             try refresh()
             for key in known.keys.sorted() { try show(key, on) }
         case .show, .open, .icon:
-            guard let app = known[id], apps.allowed.contains(app) else {
+            guard let app = known[id], apps.permits(app) else {
                 if case .icon = message { try peer.send(.icon(Data()), id: id) }
                 else { try notice("This application is not shared on the Mac") }
                 return
@@ -146,6 +147,6 @@ struct SharedApp: Codable, Hashable, Sendable {
 
     func restrictSharing(_ state: ScreenState) throws {
         if state == .locked && greeted { try peer.send(.status(false, .viewOnly, 1, false)) }
-        try end("The Mac session is unavailable. Restart sharing on the Mac.", code: 0)
+        try peer.send(.bye(3, "The Mac session is unavailable. Restart sharing on the Mac."))
     }
 }

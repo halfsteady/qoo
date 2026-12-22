@@ -121,6 +121,10 @@ import Foundation
         }
     }
 
+    func stopListener() {
+        if server == nil { stop() }
+    }
+
     func stop() {
         guard phase != .idle && phase != .stopping else { return }
         phase = .stopping

@@ -144,7 +144,7 @@ enum ScreenState {
     func receive(id: UInt32, message: Viewer) throws {
         switch message {
         case .hello(_, _, _, _, let requested, let codecs):
-            guard codecs.contains(1) else { return try end("H.264 required") }
+            guard codecs.contains(1) else { return try end("H.264 required", code: 2) }
             scale = CGFloat(requested)
             try peer.send(.status(true, .viewOnly, 0, false))
         case .ping(let token):
