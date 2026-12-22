@@ -436,11 +436,17 @@ static void tell_owner(struct qoo_server *server) {
 	}
 }
 
+static bool door_make(struct qoo_audience *audience);
+
 static int audience_look(void *data) {
 	struct qoo_audience *audience = data;
 	refresh(audience); // (if it is another picture now, a frame follows)
 	tell_owner(audience->server);
-	if (audience->behind) {
+	if (!audience->door) {
+		if (present(audience)) { // (shown out, and nothing to be let in to till now)
+			door_make(audience);
+		}
+	} else if (audience->behind) {
 		wlr_output_schedule_frame(audience->wlr_output);
 	}
 	wl_event_source_timer_update(audience->timer, LOOK_MS);
@@ -640,8 +646,9 @@ static bool settle(struct qoo_audience *audience, uint32_t revision) {
 	if (out) {
 		door_shut(audience);
 	}
-	bool ok = present(audience);
-	return (!out || door_make(audience)) && ok; // (never in before it is so)
+	/* (Never in before it is so: if it could not be made so, they wait at
+	 * no door until it can, see audience_look.) */
+	return present(audience) && (!out || door_make(audience));
 }
 
 /* ---- coming and going ----------------------------------------------------- */
