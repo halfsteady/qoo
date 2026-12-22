@@ -243,9 +243,10 @@ static void item_place(struct qoo_audience *audience, struct item *item) {
 		item->mirror && item->bar == 0 ? 0 : face);
 	if (item->mirror) {
 		struct wlr_box all = {0, 0, audience->width, audience->height};
+		/* (An app that draws its own title bar has none of ours: nowhere.) */
 		qoo_piece_place(&item->title, x + (item->border + 8) * zoom,
 			y + (item->border + (item->bar - item->title.h) / 2) * zoom, zoom,
-			1, &all);
+			item->bar > 0 ? 1 : 0, &all);
 		qoo_mirror_place(item->mirror, x + item->border * zoom,
 			y + (item->border + item->bar) * zoom, zoom, zoom, 1, &all);
 	}
@@ -289,7 +290,6 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 			qoo_draw_text(qoo_toplevel_title(toplevel), "Sans 10", name, NULL,
 				room, 0, 0));
 	}
-	wlr_scene_node_set_enabled(&item->title.node->node, item->bar > 0);
 	sum = qoo_mirror_sum(&toplevel->surface_tree->node, 0);
 	if (made || sum != item->sum) {
 		item->sum = sum;

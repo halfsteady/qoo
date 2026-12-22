@@ -4429,7 +4429,26 @@ def test_an_audience_is_told_what_it_sees(s):
                 if 0 <= x < 1600 and 0 <= y < 900:
                     assert image.getpixel((x, y)) not in (edge, face), (sight, zoom, w, x, y)
 
+    # An app with a title bar of its own gets none from qoo, here either.
+    c = s.spawn_window(1, "mousepad --disable-server")["id"]
+    time.sleep(1)
+    s.cmd("audience", bea["id"], "window", a, "hidden")
     s.cmd("audience", bea["id"], "view", "home")
+    s.cmd("move", 1, 700, 850)
+    blank = steady(s, bea["id"])[1]
+    s.cmd("audience", bea["id"], "window", c, "shown")
+    told, png = steady(s, bea["id"])
+    w, = told["windows"]
+    without, image = (shot_image({"ok": True, "png": p}).convert("RGB") for p in (blank, png))
+    for part in ((0, 0, 1600, w["y"]), (0, w["y"] + w["height"], 1600, 900), (0, 0, w["x"], 900)):
+        # (The app's own shadow falls there: that only makes it darker.)
+        lighter = [n - o for n, o in zip(image.crop(part).tobytes(), without.crop(part).tobytes())]
+        assert max(lighter) <= 3, ("something beside it", part, w, max(lighter))
+    s.cmd("audience", bea["id"], "window", c, "hidden")
+    s.cmd("close", c)
+    wait_for(lambda: c not in s.windows(), "it to close")
+    s.cmd("audience", bea["id"], "window", a, "shown")
+
     s.cmd("focus", 1, a)
     s.cmd("move", 1, 700, 850)
     before = steady(s, bea["id"])
