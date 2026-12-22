@@ -673,6 +673,9 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			return;
 		}
 		SAY("%.120s", qoo_toplevel_title(toplevel));
+		if (toplevel->cseat->door) { // (an app with a title bar of its own says it nowhere)
+			SAY("\nStarted by %.60s", qoo_door_label(toplevel->cseat->door));
+		}
 		struct qoo_cursor *in;
 		bool first = true;
 		wl_list_for_each(in, &server->cursors, link) {

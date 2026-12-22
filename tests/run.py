@@ -5,6 +5,7 @@ Each test starts a fresh headless compositor, drives cursors through the
 control socket exactly as an agent would, and checks what the applications
 actually received. Screenshots land in tests/out/.
 """
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
@@ -17,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import traceback
 
@@ -147,6 +149,8 @@ class Session:
             # (What moves has tests of its own; QOO_TEST_ANIMATIONS=on runs
             # all the others with it too.)
             "QOO_ANIMATIONS": os.environ.get("QOO_TEST_ANIMATIONS", "off"),
+            # (There is no making a container in the one these run in.)
+            "QOO_AGENT_APART": "door",
             "HOME": self.dir,
         })
         self.env.pop("WAYLAND_DISPLAY", None)
@@ -3172,7 +3176,7 @@ def test_pointer_images(s):
     assert shape() == "ew-resize"
     s.cmd("button", 1, "left", "up")
     wait_for(lambda: s.windows()[win["id"]]["width"] > win["width"] + 40, "the window to grow")
-    assert shape() == "default"
+    wait_for(lambda: shape() == "default", "the pointer's own shape again")  # (it grows in steps)
     s.cmd("move", 1, win["x"] + 200, win["y"] + 12)
     s.cmd("button", 1, "left", "down")
     s.cmd("move", 1, win["x"] + 230, win["y"] + 40)
@@ -3227,7 +3231,7 @@ def test_shared_cursor(s):
     assert len(secret) == 40 and s.cursors()[cid]["name"] == "claude"
     assert s.cursors()[cid]["shared"] == {"id": share["id"], "cursor": cid, "access": "act",
                                           "paused": False, "revision": 1, "screen": None,
-                                          "label": "claude"}
+                                          "label": "claude", "programs": "door"}
     assert "token" not in json.dumps(s.cmd("shares")) and "token" not in json.dumps(s.cmd("cursors"))
     assert s.q.cmd("share", cid, "again")["ok"] is False  # one share per cursor
 
@@ -3511,7 +3515,7 @@ def test_shared_cursor(s):
     assert agent.cmd("button", cid, "middle")["ok"]
     assert s.cmd("shares")["shares"] == [{"id": share["id"], "cursor": cid, "access": "act",
                                           "paused": False, "revision": 3, "screen": None,
-                                          "label": "claude"}]
+                                          "label": "claude", "programs": "door"}]
     assert agent.cmd("move", cid, 500, 400)["ok"] and agent.cmd("button", cid, "left")["ok"]
     assert agent.cmd("type", cid, text="again\n")["ok"]
     expect_file(a, "hello\nclicked\nagain\n")
@@ -3931,6 +3935,173 @@ def test_a_share_cannot_get_round_its_limits(s):
     share = s.cmd("share", 1, "agent")["share"]
     assert not s.cursors()[1]["launcher"]
     s.cmd("unshare", share["id"])
+    s.alive()
+
+
+def ask_as(s, share, *words):
+    """Ask something as a share, and do not read the answer yet."""
+    conn = socket.socket(socket.AF_UNIX)
+    conn.settimeout(20)
+    conn.connect(s.env["QOO_SOCKET"])
+    conn.sendall(f"as {share['token']}\n".encode())
+    assert json.loads(take(conn))["ok"]
+    conn.sendall("".join(w + "\n" for w in words).encode())
+    return conn
+
+
+def shot_of(share):
+    return f"shot cursor {share['cursor']}"
+
+
+def take(conn, size=None):
+    """So many bytes of what comes, or the rest of the line."""
+    got = b""
+    while (len(got) < size) if size is not None else not got.endswith(b"\n"):
+        part = conn.recv(min(65536, size - len(got)) if size is not None else 65536)
+        if not part:
+            break
+        got += part
+    return got
+
+
+def fill(s, share):
+    """How many answers to `me` a connection holds that nobody reads."""
+    conn, held = ask_as(s, share), 0
+
+    def waiting():
+        return struct.unpack("i", fcntl.ioctl(conn, termios.FIONREAD, b"\0" * 4))[0]
+    while True:
+        before = waiting()
+        conn.sendall(b"me\n")
+        try:
+            wait_for(lambda: waiting() > before, "one more", timeout=0.5)
+        except AssertionError:
+            conn.close()
+            return held
+        held += 1
+
+
+def test_a_picture_stops_with_its_share(s):
+    """A picture takes a while to make and a while to send. If the share is
+    stopped, or shut out of something, meanwhile, the program does not get it,
+    nor the rest of one it has begun to read; and it is told why."""
+    noise = "foot -W 300x90 -e sh -c 'head -c 60000 /dev/urandom | base64 -w 0; cat'"
+    s.spawn_window(1, noise)
+    time.sleep(0.5)
+
+    def unlock():
+        s.type(1, "open sesame\n")
+        assert s.cmd("locked")["locked"] is False
+
+    def change(what, share):
+        if what == "ended":
+            s.cmd("unshare", share["id"])
+        elif what in ("paused", "resumed"):
+            s.cmd("share-pause", share["id"], "on")
+            if what == "resumed":
+                s.cmd("share-pause", share["id"], "off")
+        elif what == "closed":
+            s.cmd("desktop-open", "HEADLESS-1", 1, share["cursor"], "off")
+        elif what == "kept":
+            s.cmd("share-screen", share["id"], "HEADLESS-1")
+        elif what in ("locked", "unlocked"):
+            s.cmd("lock")
+            if what == "unlocked":
+                unlock()
+
+    first = s.cmd("share", "new", "first")["share"]
+    conn = ask_as(s, first, shot_of(first))
+    line = take(conn)
+    reply, whole = json.loads(line), len(line)
+    assert reply["ok"] is True and shot_image(reply).size == (1600, 900)
+    assert whole > 1_000_000, whole  # (more than a connection holds)
+    conn.close()
+
+    for what in ("ended", "paused", "resumed", "closed", "kept", "locked", "unlocked"):
+        for read in (0, 1, whole // 2):  # (while it is made; begun; half read)
+            share = s.cmd("share", "new", what)["share"]
+            conn = ask_as(s, share, shot_of(share))
+            line = take(conn, read)
+            change(what, share)
+            line += take(conn)
+            reply = json.loads(line)
+            codes = [what if what in ("ended", "paused", "locked") else "stale_ref"]
+            # (It may have been stopped there and then, before that was over.)
+            codes += {"resumed": ["paused"], "unlocked": ["locked"]}.get(what, [])
+            assert reply["ok"] is False and reply["code"] in codes, (what, read, line[-300:])
+            assert reply["dispatched"] is False and reply["error"], line[-300:]
+            assert len(line) < read + whole / 2, (what, read, len(line))
+            # The connection goes on, and answers what is asked next.
+            conn.sendall((shot_of(share) + "\n").encode())
+            again = json.loads(take(conn))
+            assert again["ok"] is (what not in ("ended", "paused", "locked")), (what, str(again)[:200])
+            conn.close()
+            if what == "locked":
+                unlock()
+            if what != "ended":
+                s.cmd("unshare", share["id"])
+
+    # When the last of the picture has gone out, it has gone out.
+    share = s.cmd("share", "new", "late")["share"]
+    conn = ask_as(s, share, shot_of(share))
+    line = take(conn, whole - 2000)
+    time.sleep(0.3)
+    change("ended", share)
+    assert json.loads(line + take(conn))["ok"] is True
+    conn.close()
+
+    # Nothing of it had: the connection was full of answers nobody read. What
+    # is no picture cannot be cut short, and the connection ends instead.
+    for words, what in (("shot", "paused"), ("shot", None), ("windows", "paused"), ("windows", None)):
+        share = s.cmd("share", "new", "full")["share"]
+        held = fill(s, share)
+        assert held > 20, held
+        conn = ask_as(s, share, *["me"] * held, shot_of(share) if words == "shot" else words)
+        time.sleep(1)
+        change(what, share)
+        lines = conn.makefile("rb")
+        assert all(json.loads(lines.readline())["cursor"] for _ in range(held))
+        line = lines.readline()
+        if what is None:
+            assert json.loads(line)["ok"] is True
+        elif words == "shot":
+            reply = json.loads(line)
+            assert reply["code"] == "paused" and not reply.get("png"), line[-300:]
+        else:
+            assert line == b"", line
+        conn.close()
+        s.cmd("unshare", share["id"])
+
+    # A drag is not gone on with either after a pause, short as it may be.
+    share = s.cmd("share", "new", "drag")["share"]
+    conn = ask_as(s, share, f"drag {share['cursor']} 700 600 900 700")
+    time.sleep(0.05)
+    change("resumed", share)
+    reply = json.loads(take(conn))
+    assert reply["code"] == "stale_ref" and reply["dispatched"] is True, reply
+    conn.close()
+    s.alive()
+
+
+test_a_picture_stops_with_its_share.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_a_program_that_does_not_read_is_let_go(s):
+    """An answer nobody takes is not kept for ever, and one that is taken
+    slowly is not cut off."""
+    s.spawn_window(1, "foot -W 300x90 -e sh -c 'head -c 60000 /dev/urandom | base64 -w 0; cat'")
+    time.sleep(0.5)
+    share = s.cmd("share", "new", "sleeper")["share"]
+    sleeper, slow = ask_as(s, share, shot_of(share)), ask_as(s, share, shot_of(share))
+    line, began = b"", time.monotonic()
+    while time.monotonic() - began < 12:
+        line += take(slow, 80_000)
+        time.sleep(1)
+    assert json.loads(line + take(slow))["ok"] is True
+    got = take(sleeper)
+    assert got and not got.endswith(b"\n"), len(got)
+    # (Its share has not ended: it did not say that it should with it.)
+    assert [x["id"] for x in s.cmd("shares")["shares"]] == [share["id"]]
     s.alive()
 
 
@@ -5353,6 +5524,298 @@ def test_an_agents_programs_leave_the_keys_alone(s):
     s.alive()
 
 
+def lend(s, *words):
+    """A new cursor on loan: (the share, a connection that is it)."""
+    share = s.cmd("share", "new", *words)["share"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.raw("as " + share["token"])["ok"]
+    return share, agent
+
+
+def test_an_agents_programs_have_a_door_of_their_own(s):
+    """What a lent cursor starts can show windows, and that is all: it finds
+    no pictures, no keyboard to type with, no list of windows, no bar to put
+    over things and no control socket, and it is the agent's whatever it says."""
+    s.spawn_window(1, "foot -T private")
+    share, agent = lend(s, "claude")
+    cid, seen = share["cursor"], os.path.join(s.dir, "seen")
+    look = (f"sh -c 'wayland-info > {seen}.globals; grim {seen}.png 2> {seen}.grim; env > {seen}.env; "
+            f"wlr-randr > {seen}.randr 2>&1; wtype hello 2> {seen}.wtype; echo done > {seen}.done'")
+    assert agent.cmd("spawn", cid, text=look)["ok"]
+    wait_for(lambda: os.path.exists(seen + ".done"), "it to have looked")
+    found = set(re.findall(r"interface: '(\w+)'", read(seen + ".globals")))
+    assert {"wl_compositor", "xdg_wm_base", "wl_seat", "wl_shm", "wl_output"} <= found, found
+    assert not [g for g in found if re.search("capture|screencopy|virtual|toplevel|layer|"
+                                              "output_manager|transient|inhibit|lock", g)], found
+    assert not os.path.exists(seen + ".png") and read(seen + ".grim")
+    assert "QOO_SOCKET" not in read(seen + ".env") and "-agent-" in read(seen + ".env")
+    door = re.search("WAYLAND_DISPLAY=(.*)", read(seen + ".env")).group(1)
+    assert os.stat(door).st_mode & 0o777 == 0o600
+    # (Everybody else finds what they did before.)
+    assert "zwlr_screencopy_manager_v1" in s.run("wayland-info")
+    s.screenshot("others-can")
+
+    # It says it is the person's, and that nobody started it: it is the
+    # agent's all the same.
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text="setsid -f env -u XDG_ACTIVATION_TOKEN -u DESKTOP_STARTUP_ID QOO_CURSOR=1 foot -T notes")["ok"]
+    one = wait_for(lambda: set(s.windows()) - before, "its window").pop()
+    assert s.windows()[one]["started_by"] == "claude"
+    assert s.cursors()[cid]["focus"] == one and s.cursors()[1]["focus"] != one
+    assert "started_by" not in s.windows()[s.cursors()[1]["focus"]]
+    s.screenshot("title")
+
+    # The loan ends: what has no window ends with it, windows stay for the
+    # person, nobody else comes in, and with the last window all is over.
+    still = os.path.join(s.dir, "still")
+    assert agent.cmd("spawn", cid, text=f"foot -T second -e sh -c 'while :; do date +%N > {still}; sleep 0.1; done'")["ok"]
+    two = wait_for(lambda: set(s.windows()) - before - {one}, "the second window").pop()
+    s.cmd("unshare", share["id"])
+    assert not os.path.exists(door)
+    time.sleep(1)
+    assert {one, two} <= set(s.windows())
+    s.cmd("close", one)
+    wait_for(lambda: one not in s.windows(), "the first to close")
+    time.sleep(5.5)
+    assert two in s.windows()
+    s.cmd("close", two)
+    wait_for(lambda: two not in s.windows(), "the second to close")
+    s.alive()
+
+    # Its screenshot key does nothing; asked for, its programs are the
+    # person's as they used to be.
+    share, agent = lend(s, "apart=off", "old", "hand")
+    assert share["programs"] == "open" and share["label"] == "old hand"
+    assert agent.cmd("spawn", share["cursor"], text=f"sh -c 'env > {seen}.open; echo done >> {seen}.open'")["ok"]
+    wait_for(lambda: os.path.exists(seen + ".open") and "done" in read(seen + ".open"), "it to have looked")
+    assert "QOO_SOCKET=" in read(seen + ".open") and "WAYLAND_DISPLAY=wayland-0" in read(seen + ".open")
+    assert s.q.cmd("share", "new", "apart=maybe", "x")["ok"] is False
+    s.alive()
+
+
+def test_a_person_pastes_into_an_agents_program(s):
+    """What a person has copied does not reach an agent's program by their
+    clicking on its window, only by their pasting there."""
+    s.cmd("move", 1, 300, 200)
+    s.spawn_window(1, "foot -T mine")
+    subprocess.run(["wl-copy", "secret"], env=s.env, check=True, timeout=10)
+    typed, told = os.path.join(s.dir, "typed"), os.path.join(s.dir, "told")
+    s.cmd("key", 1, "ctrl+shift+v")
+    s.cmd("spawn", 1, text="wl-copy secret")
+    wait_for(lambda: s.run("wl-paste", "-n") == "secret", "it to be copied")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("move", cid, 1100, 500)
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text=f"env WAYLAND_DEBUG=client foot -T its -e sh -c 'cat > {typed}' 2> {told}")["ok"]
+    its = wait_for(lambda: set(s.windows()) - before, "its window").pop()
+    offers = lambda: len(re.findall(r"wl_data_device#\d+\.selection\(wl_data_offer", read(told)))
+    s.click_window(1, its)
+    wait_for(lambda: s.cursors()[1]["focus"] == its, "the person to be in it")
+    s.type(1, "hello ")
+    time.sleep(0.4)
+    assert offers() == 0, "it was told what the person had copied"
+    s.cmd("key", 1, "ctrl+shift+v")
+    wait_for(lambda: offers() == 1, "it to be offered")
+    s.type(1, "\n")
+    expect_file(typed, "hello secret\n")
+    s.alive()
+
+
+APART_TOOLS = os.path.join(tempfile.gettempdir(), f"qoo-tools-{os.getpid()}")
+
+
+def play_docker():
+    """Put a script in Docker's place, and qoo-apart beside it. It writes down
+    what is asked of it; its container takes a while to be made (as long as
+    the file "slow" says) and a while more to be ready; and what it is to run
+    in there it runs here, behind the door it was given. Returns a function:
+    the calls of a kind so far, each as a list of words."""
+    tools = APART_TOOLS
+    with open(os.path.join(tools, "docker"), "w") as f:
+        f.write(f"""#!/bin/sh
+said=$(for word; do printf '%s\\n' "$word"; done; echo ----)
+printf '%s\\n' "$said" >> {tools}/log
+case "$1" in
+inspect) [ -e {tools}/up ] && echo true ;;
+ps) case "$*" in *name=*) [ ! -e {tools}/up ] || echo it ;; esac ;;
+run)
+	sleep "$(cat {tools}/slow 2>/dev/null || echo 0)"
+	for word; do case "$word" in *,dst=/qoo/wayland) echo "$word" > {tools}/door ;; esac; done
+	touch {tools}/up
+	(sleep 0.6; touch {tools}/ready) >/dev/null 2>&1 & ;;
+exec)
+	while [ "$1" != sh ] && [ "$1" != test ]; do shift; done
+	[ "$1" = test ] && {{ [ -e {tools}/ready ]; exit; }}
+	[ -e {tools}/ready ] || {{ echo too early; exit 1; }}
+	WAYLAND_DISPLAY=$(sed 's/.*"src=\\([^"]*\\)".*/\\1/' {tools}/door) exec "$@" ;;
+rm)
+	[ ! -e {tools}/stuck ] || {{ rm {tools}/stuck; exit 1; }}
+	rm -f {tools}/up {tools}/ready ;;
+esac
+""")
+    with open(os.path.join(tools, "flock"), "w") as f:
+        f.write(f"""#!/bin/sh
+[ ! -e {tools}/no-lock ] || {{ rm {tools}/no-lock; exit 1; }}
+exec {shutil.which("flock")} "$@"
+""")
+    shutil.copy(os.path.join(ROOT, "scripts", "qoo-apart"), tools)
+    for name in ("docker", "flock"):
+        os.chmod(os.path.join(tools, name), 0o755)
+    log = os.path.join(tools, "log")
+
+    def calls(*kinds):
+        text = read(log) if os.path.exists(log) else ""
+        found = [c.splitlines() for c in text.split("----\n") if c]
+        return [c for c in found if c[0] in kinds and "test" not in c]
+    return calls
+
+
+def test_an_agents_container(s):
+    """What an agent's container is made with, and that nothing is started
+    where there is none to be had."""
+    apps = os.path.join(APART_TOOLS, "applications")
+    os.makedirs(apps)
+    for name, program in (("Inside", "qoo-app inside"), ("Outside", "foot")):
+        with open(os.path.join(apps, name + ".desktop"), "w") as f:
+            f.write(f"[Desktop Entry]\nType=Application\nName={name}\nExec={program}\n")
+    share, agent = lend(s, "apart=on", "Claude: the big task")
+    cid = share["cursor"]
+    assert share["programs"] == "apart"
+    folders = s.dir + "/.local/share/qoo/agents/"
+    assert share["files"].startswith(folders + "loans/Claude-the-big-task-2"), share
+    assert s.dir not in json.dumps(agent.cmd("me")), "it was told where the person's home is"
+
+    # No Docker: refused, and its keys and its launcher start nothing either.
+    before = set(s.windows())
+    said = agent.cmd("spawn", cid, text="foot")
+    assert (said["ok"], said["code"], said["dispatched"]) == (False, "denied", False), said
+    assert agent.cmd("key", cid, "alt+Return")["ok"]
+    time.sleep(0.7)
+    assert set(s.windows()) == before
+
+    calls = play_docker()
+    command = "qoo-app inside 'two words' \"$HOME\""
+    assert agent.cmd("spawn", cid, text=command)["ok"]
+    ran = wait_for(lambda: calls("exec"), "it to be run")[0]
+    assert ran[-3:] == ["sh", "-c", command.removeprefix("qoo-app ")], ran
+    made, = calls("run")
+    name = made[made.index("--name") + 1]
+    assert re.fullmatch(r"qoo-agent-[0-9a-f]{8}-%d" % share["id"], name) and ran[-4] == name
+    # It is given its door and its folder, and nothing else that is here.
+    door, folder = [made[i + 1] for i, word in enumerate(made) if word == "--mount"]
+    assert re.fullmatch(r'type=bind,"src=[^"]*/qoo-wayland-0-agent-[0-9a-f]{8}-\d+",dst=/qoo/wayland', door), door
+    assert folder == f'type=bind,"src={share["files"]}",dst=/home/agent' and "-v" not in made
+    assert os.stat(share["files"]).st_mode & 0o777 == 0o700
+    for words in ("--network none", "--dns-search .", "--cap-drop ALL", "--security-opt no-new-privileges", "--read-only"):
+        assert words in " ".join(made), words
+    given = [made[i + 1] for i, word in enumerate(made) if word == "-e"]
+    assert not [g for g in given + ran if g.startswith("QOO_")], given
+
+    # Its terminal is the one in there, and its launcher has what is there.
+    assert agent.cmd("key", cid, "alt+Return")["ok"]
+    wait_for(lambda: [c for c in calls("exec") if c[-1] == "foot"], "the terminal")
+    assert len(calls("run")) == 1
+    agent.cmd("launcher", cid, "open")
+    assert s.cmd("launcher", cid)["launcher"]["results"] == ["Inside", "Terminal"]
+    agent.cmd("launcher", cid, "close")
+    s.cmd("launcher", 1, "open")
+    assert "Outside" in s.cmd("launcher", 1)["launcher"]["results"]
+    s.cmd("launcher", 1, "close")
+    s.cmd("unshare", share["id"])
+    for w in [w for w in s.windows().values() if "started_by" in w]:
+        s.cmd("close", w["id"])
+    wait_for(lambda: ["rm", "-f", name] in calls("rm"), "it to be ended")
+
+    # A loan to the same name does not find what that one left, unless it is
+    # given a folder by the person, and nobody can ask for one.
+    again = lend(s, "Claude: the big task")[0]
+    assert again["files"].startswith(folders + "loans/") and again["files"] != share["files"]
+    assert lend(s, "folder=site", "x")[0]["files"] == folders + "site" == lend(s, "folder=site", "y")[0]["files"]
+    for words in (("new", "folder=../x"), ("new", "folder=loans"), ("new", "folder=a/b"), ("new", "folder="),
+                  ("ask", "folder=site")):
+        assert s.q.cmd("share", *words, "z")["ok"] is False, words
+
+    # Settings: on unless it is switched off there, for the next loan.
+    s.cmd("set", "agent.apart", "on")
+    s.cmd("sheet", 1, "settings", "agents")
+    for on, programs in ((True, "apart"), (False, "open"), (True, None)):
+        assert sheet_row(s, "agent.apart")["on"] == on
+        if programs:
+            assert lend(s, "one")[0]["programs"] == programs
+        click_row(s, "agent.apart")
+    s.alive()
+    shutil.rmtree(APART_TOOLS)
+
+
+def test_an_agents_container_is_ended_once(s):
+    """Making a container, starting things in it and ending it, all at once:
+    windows outlive the loan, a launch that comes late takes nothing with it,
+    and the last window takes the container with it, once."""
+    os.makedirs(APART_TOOLS)
+    calls = play_docker()
+    slow = os.path.join(APART_TOOLS, "slow")
+    with open(slow, "w") as f:
+        f.write("0.7")
+    titles = lambda: {w["title"]: w["id"] for w in s.windows().values()}
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    # Two at once: one container, and neither goes in before it is ready.
+    # (The first is one program that opens a window, and another after it.)
+    own = os.path.join(s.dir, "foot.sock")
+    for command in (f"foot --server={own} & until [ -S {own} ]; do sleep 0.1; done; "
+                    f"footclient -s {own} -T one; sleep 1; footclient -s {own} -T two", "foot -T other"):
+        assert agent.cmd("spawn", cid, text=command)["ok"]
+    wait_for(lambda: {"one", "other"} <= set(titles()), "both windows")
+    made, = calls("run")
+    name = made[made.index("--name") + 1]
+    lock = os.path.join(s.runtime, name + ".lock")
+
+    # A launch that has to wait, until the loan has ended.
+    with open(lock) as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert agent.cmd("spawn", cid, text="foot -T late")["ok"]
+        time.sleep(0.4)
+        s.cmd("unshare", share["id"])
+        time.sleep(0.2)
+    time.sleep(1)
+    assert set(titles()) == {"one", "other"} and not calls("rm") and len(calls("exec")) == 2
+    # From one window to the next there is none for a moment: that is no end.
+    s.cmd("close", titles()["other"])
+    s.cmd("close", titles()["one"])
+    wait_for(lambda: set(titles()) == {"two"}, "the next window")
+    time.sleep(5.2)
+    assert set(titles()) == {"two"} and not calls("rm")
+    s.cmd("close", titles()["two"])
+    wait_for(lambda: calls("rm"), "it to be ended")
+
+    # The loan ends while the container is still being made. (And the first
+    # try at a turn fails, and then the first at removing it: neither is left
+    # at that, and it is not removed out of turn, before it is there.)
+    with open(slow, "w") as f:
+        f.write("1.5")
+    share, agent = lend(s, "claude")
+    assert agent.cmd("spawn", share["cursor"], text="foot")["ok"]
+    wait_for(lambda: len(calls("run")) == 2, "it to be under way")
+    for fault in ("no-lock", "stuck"):
+        open(os.path.join(APART_TOOLS, fault), "w").close()
+    s.cmd("unshare", share["id"])
+    second = calls("run")[1]
+    ended = ["rm", "-f", second[second.index("--name") + 1]]
+    wait_for(lambda: len(calls("rm")) == 3, "that one to be ended")
+    time.sleep(0.5)
+    assert calls("rm") == [["rm", "-f", name], ended, ended]
+    assert not os.path.exists(os.path.join(APART_TOOLS, "up")) and len(calls("exec")) == 2
+    assert not [f for f in os.listdir(s.runtime) if "agent" in f], os.listdir(s.runtime)
+    s.alive()
+    shutil.rmtree(APART_TOOLS)
+
+
+test_an_agents_container.env = test_an_agents_container_is_ended_once.env = {
+    "PATH": APART_TOOLS + ":" + os.environ.get("PATH", "/usr/bin:/bin"), "XDG_DATA_DIRS": APART_TOOLS,
+    "QOO_AGENT_APART": None}
+
+
 def test_programs_get_ordinary_signals(s):
     """However qoo itself was started (a script starts it in the background,
     which means: ignore Ctrl+C), what is started in it is not told to."""
@@ -5426,6 +5889,8 @@ TESTS = [
     test_typing_text,
     test_nothing_is_left_held,
     test_a_share_cannot_get_round_its_limits,
+    test_a_picture_stops_with_its_share,
+    test_a_program_that_does_not_read_is_let_go,
     test_nobody_else_answers_the_question,
     test_apps_cannot_stop_the_desktop,
     test_launcher_runs_commands,
@@ -5458,6 +5923,10 @@ TESTS = [
     test_the_only_screen_stays_on,
     test_an_agent_whose_desktop_goes,
     test_an_agents_programs_leave_the_keys_alone,
+    test_an_agents_programs_have_a_door_of_their_own,
+    test_a_person_pastes_into_an_agents_program,
+    test_an_agents_container,
+    test_an_agents_container_is_ended_once,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
 ]

@@ -169,6 +169,13 @@ enum qoo_tile {
 };
 
 /* A cursor lent to a program outside (grant.c). */
+/* How what a lent cursor starts is kept from what is the person's (door.c). */
+enum qoo_apart {
+	QOO_APART_OPEN, // it is not: it runs as the person, like anything of theirs
+	QOO_APART_DOOR, // it is only given a door of its own
+	QOO_APART_BOX,  // ... and a container that holds nothing else
+};
+
 struct qoo_grant {
 	struct wl_list link;
 	uint32_t id;
@@ -178,7 +185,10 @@ struct qoo_grant {
 	bool own_cursor;  // the cursor was made for this share and ends with it
 	bool paused;
 	bool view;         // it may look, and nothing else
-	uint32_t revision; // goes up whenever it is paused or resumed
+	enum qoo_apart apart;
+	char folder[96];  // ... and where they find their files (door.c)
+	uint32_t revision; // goes up when it is paused or resumed, kept to a
+	                   // screen, or kept off a desktop
 };
 
 /* Someone at the desk is being asked whether to lend a cursor (grant.c). */
@@ -189,6 +199,7 @@ struct qoo_ask {
 	uint32_t toast; // the notification that asks
 	uint32_t grant; // the share that came of it
 	bool view;      // asking only to look
+	enum qoo_apart apart;
 	void *asker;    // the connection that asked, while it is still there
 	bool collected; // the asker has been told the answer was yes
 	char label[64];
@@ -360,8 +371,11 @@ struct qoo_server {
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 
 	bool locked; // the lock screen is up: no app gets input from anyone
+	uint32_t locks; // how often it has been
 	struct wl_list grants; // qoo_grant.link: cursors shared with programs
 	uint32_t next_grant_id;
+	struct wl_list doors;  // qoo_door.link: where their programs come in
+	struct qoo_door *door_coming; // set only while one does
 	uint32_t epoch;        // different every time qoo starts
 	uint32_t token_rev;    // the share revision that tokens being made carry
 	struct qoo_output *ipc_fence; // the one screen the running command may see
@@ -568,6 +582,7 @@ struct qoo_cursor {
 	/* This cursor's clipboard (see clipboard.c). */
 	struct wlr_data_source *clip;
 	struct wl_listener clip_destroy;
+	struct qoo_cseat *clip_from; // the app it was copied in
 };
 
 /* The private wl_seat of one client. */
@@ -580,6 +595,7 @@ struct qoo_cseat {
 	/* A transient seat is only a handle for grouping a remote viewer's
 	 * devices; it is not any app's seat and is not in server->cseats. */
 	bool transient;
+	struct qoo_door *door; // it came in by a share's own door, not the front
 
 	struct qoo_cursor *pointer_owner;
 	struct qoo_cursor *keyboard_owner;
@@ -989,6 +1005,7 @@ void qoo_grant_cursor_gone(struct qoo_server *server, uint32_t cursor);
 void qoo_grant_set_fence(struct qoo_server *server, struct qoo_grant *grant,
 	struct qoo_output *output);
 void qoo_grant_fence_sweep(struct qoo_server *server);
+void qoo_grant_narrowed(struct qoo_server *server, uint32_t cursor);
 void qoo_grant_output_gone(struct qoo_output *output);
 void qoo_grant_write(struct qoo_server *server, FILE *out,
 	struct qoo_grant *grant, bool with_token);
@@ -1006,11 +1023,28 @@ void qoo_frame_token(struct qoo_output *output, char *token, size_t size);
 bool qoo_frame_current(struct qoo_server *server, const char *token);
 void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size);
 bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
-	struct qoo_output *screen);
+	struct qoo_output *screen, enum qoo_apart apart);
 void qoo_grant_ask_gone(struct qoo_server *server, void *asker);
 void qoo_grant_ask_write(struct qoo_server *server, FILE *out);
 void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow);
 void qoo_grant_ask_closed(struct qoo_server *server, uint32_t toast);
+
+/* door.c: what a lent cursor starts */
+bool qoo_door_lets(const struct wl_global *global);
+struct qoo_cursor *qoo_door_cursor(struct qoo_door *door);
+const char *qoo_door_label(struct qoo_door *door);
+void qoo_door_left(struct qoo_door *door);
+void qoo_door_over(struct qoo_server *server, uint32_t grant);
+void qoo_door_finish(struct qoo_server *server);
+struct qoo_door *qoo_door_for(struct qoo_server *server, struct qoo_cursor *cursor,
+	bool *open);
+void qoo_door_exec(struct qoo_door *door, const char *cmd);
+const char *qoo_apart_name(enum qoo_apart apart);
+enum qoo_apart qoo_apart_chosen(struct qoo_server *server);
+const char *qoo_apart_trouble(struct qoo_server *server, struct qoo_cursor *cursor);
+bool qoo_folder_name(const char *name);
+void qoo_apart_folder(struct qoo_server *server, struct qoo_grant *grant);
+void qoo_apart_write(struct qoo_server *server, FILE *out, struct qoo_grant *grant);
 
 /* shot.c: pictures of a screen */
 struct qoo_shot_job;
@@ -1219,6 +1253,7 @@ struct qoo_cursor *qoo_cseat_user(struct qoo_cseat *cs);
 void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 	uint32_t serial);
 void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor);
+void qoo_clip_paste(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_clip_drop(struct qoo_cursor *cursor);
 
 /* ipc.c */

@@ -67,9 +67,7 @@ static struct qoo_clip_proxy *proxy_create(struct wlr_data_source *real) {
 	return proxy;
 }
 
-/* Make this client's selection mirror the given cursor's clipboard. */
-void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
-	struct wlr_data_source *real = cursor ? cursor->clip : NULL;
+static void clip_show(struct qoo_cseat *cs, struct wlr_data_source *real) {
 	if (cs->offered_clip == real && (real || !cs->seat->selection_source)) {
 		return;
 	}
@@ -81,6 +79,21 @@ void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 	} else {
 		wlr_seat_set_selection(cs->seat, NULL, serial);
 	}
+}
+
+/* Make this client's selection mirror the given cursor's clipboard. */
+void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	struct wlr_data_source *real = cursor ? cursor->clip : NULL;
+	if (real && cs->door && cursor != qoo_door_cursor(cs->door) &&
+			cursor->clip_from != cs) {
+		real = NULL; // (a person's, in an agent's program: see qoo_clip_paste)
+	}
+	clip_show(cs, real);
+}
+
+/* The person at this cursor is pasting what they copied into it. */
+void qoo_clip_paste(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	clip_show(cs, cursor->clip);
 }
 
 static void clip_handle_destroy(struct wl_listener *listener, void *data) {
@@ -121,6 +134,7 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 	qoo_clip_drop(cursor);
 	if (source) {
 		cursor->clip = source;
+		cursor->clip_from = cs;
 		cursor->clip_destroy.notify = clip_handle_destroy;
 		wl_signal_add(&source->events.destroy, &cursor->clip_destroy);
 	}

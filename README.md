@@ -138,8 +138,13 @@ because its window closed. Every refusal carries a `code`: `denied`,
 `paused`, `ended`, `locked`, `away` or `stale_ref`, and says whether
 anything had been done: `"dispatched": false` when it was refused at the
 outset, `true` for a drag that was stopped half way (look again before
-doing anything else). Pausing a share puts everything it saw before out of
-date as well.
+doing anything else). Pausing a share, keeping it to a screen, or closing a
+desktop to it puts everything it saw before out of date as well. A picture
+that is still being made or sent at that moment, or when the share ends or
+the screen is locked, stops there: the answer says `"ok": false` and why.
+Throw away what there is of a `png` in it: it was sent before that moment,
+and is not a whole picture. Another answer that is under way then ends with
+the connection, and so does one of which nothing is read for ten seconds.
 
 A lent cursor is **on a desktop of its own choosing**: the one it was lent
 on, until it goes to another with `desktop` (or by focusing a window that
@@ -230,9 +235,31 @@ running on a screen (`any` lets it go again), and the question that
 `share ask` puts on the desktop says which screen it is asking for. When
 the screen goes away, the shares kept to it end.
 
-What this still does not do: keep it out of your account. A terminal on its
-own screen is a terminal, and what it starts there runs as you. The fence is
-about your windows and what is on your screens, not about your files.
+**What it starts is kept apart from what is yours.** A program that a lent
+cursor starts, from its launcher, with a key or with `spawn`, runs in a
+container of that agent's own, made when it first needs one. In there are the
+apps of the `qoo-dev` image, a folder that is this loan's (`qooctl shares`
+says where it is; it is kept, and `qooctl share new folder=site claude` gives
+a loan one that you name and can give again), and a socket of its own to show windows with. Your files are not in there, nor
+the control socket, nor any network: with one it could reach whatever listens
+on this machine, a shared screen included. Its windows can take no pictures of
+the screen, type nothing for others and put nothing over the desktop. Their
+title bar says who started them (for an app that draws its own, point at its
+button in the panel), and what you have copied reaches one when you paste
+there with the keyboard, not by your clicking on it.
+
+So an agent gets an app of its own, and never a window of the Mousepad you
+have open. When the loan ends its windows stay for you to look at; when the
+last of them has closed, the container goes. It needs Docker and `./dev image`;
+where there is none, a lent cursor starts nothing at all. For an agent you
+trust with your account, untick *Keep programs it starts apart from yours* in
+Settings → Agents, or say so for one loan: `qooctl share new apart=off claude`.
+Its programs then run as you, as before. (In the demo they are only given the
+socket of their own, as all of the demo is in one container.)
+
+What this does not do: keep it out of a terminal of **yours** that it can
+reach. What it types there runs as you, like anything typed there. That is
+what keeping it to a desktop or to a screen is for.
 
 ## The desktop
 

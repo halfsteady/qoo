@@ -442,12 +442,18 @@ static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
 		return;
 	}
 	const char *text = qoo_toplevel_title(toplevel);
-	char pinned[256];
+	char pinned[256], whose[400];
 	if (toplevel->on_top || toplevel->sticky) {
 		snprintf(pinned, sizeof(pinned), "%s  ·  %s", text,
 			toplevel->on_top && toplevel->sticky ? "on top, every desktop" :
 			toplevel->on_top ? "on top" : "every desktop");
 		text = pinned;
+	}
+	if (toplevel->cseat->door) {
+		/* (Before what it calls itself, where that cannot push it out.) */
+		snprintf(whose, sizeof(whose), "Started by %.40s  ·  %s",
+			qoo_door_label(toplevel->cseat->door), text);
+		text = whose;
 	}
 	bool active = qoo_toplevel_focus_count(toplevel) > 0;
 	struct wlr_buffer *buffer = qoo_draw_text(text, "Sans 10",
@@ -1167,6 +1173,9 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 	if (!toplevel->cseat->had_window || !app_id || !app_id[0]) {
 		return NULL;
 	}
+	if (toplevel->cseat->door) {
+		return NULL; // (an agent's is not a person's for having the name of it)
+	}
 	int found = -1;
 	for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
 		if (server->spawns[i].used || !server->spawns[i].cursor_id ||
@@ -1211,6 +1220,9 @@ struct qoo_cursor *qoo_cseat_owner_cursor(struct qoo_cseat *cs) {
 	struct qoo_server *server = cs->server;
 	if (cs->keyboard_owner) {
 		return cs->keyboard_owner;
+	}
+	if (cs->door) {
+		return qoo_door_cursor(cs->door); // (whatever it says of itself)
 	}
 	struct qoo_cursor *cursor = qoo_cursor_for_pid(server, cs->pid, cs);
 	if (cursor) {
@@ -1388,6 +1400,9 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	}
 	qoo_covered_update(server);
 	qoo_panel_update(server);
+	if (toplevel->cseat->door) {
+		qoo_door_left(toplevel->cseat->door);
+	}
 }
 
 static void toplevel_handle_commit(struct wl_listener *listener, void *data) {

@@ -1040,6 +1040,7 @@ bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 			return false;
 		}
 		row[slot] = cursor->id;
+		qoo_grant_narrowed(output->server, cursor->id);
 	}
 	qoo_desktops_save(output);
 	refresh(output->server);
@@ -1078,6 +1079,9 @@ bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *output,
 		if (desktop >= 0 && d != desktop && slot >= 0) {
 			row[slot] = cursor->id;
 		}
+	}
+	if (desktop >= 0) {
+		qoo_grant_narrowed(output->server, cursor->id);
 	}
 	qoo_desktops_save(output);
 	refresh(output->server);

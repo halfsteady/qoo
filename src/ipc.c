@@ -31,9 +31,16 @@ struct ipc_client {
 	 * nothing more for it until it has. */
 	char *unsent;
 	size_t unsent_len, unsent_at;
-	/* A picture being made, and the reply it goes into. */
+	struct wl_event_source *unsent_timer;
+	/* It is a share's, and was let do what it asked last. How things stood
+	 * then: if that has changed since, it gets no more of the answer. */
+	bool asked;
+	uint32_t asked_revision, asked_locks;
+	/* A picture being made, and the reply it goes into. (And where it is in
+	 * `unsent`.) */
 	struct qoo_shot_job *shot;
 	char *shot_reply, *shot_path;
+	size_t unsent_from, unsent_to;
 	/* A picture asked for while things are on the move there: asked again
 	 * in a moment, when they have arrived. */
 	struct wl_event_source *again_timer;
@@ -66,6 +73,9 @@ struct ipc_client {
  * disconnected for it. Anything shorter than a stretch goes at once. */
 #define TYPE_STRETCH 128
 #define TYPE_STEP_MS 8
+
+/* A program that takes nothing of its answer for this long is let go. */
+#define UNSENT_MS 10000
 
 static void reply_error(FILE *out, const char *message) {
 	fputs("{\"ok\":false,\"error\":", out);
@@ -146,6 +156,10 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 	qoo_json_string(out, toplevel->xdg_toplevel->title);
 	fputs(",\"app_id\":", out);
 	qoo_json_string(out, toplevel->xdg_toplevel->app_id);
+	if (toplevel->cseat->door) {
+		fputs(",\"started_by\":", out);
+		qoo_json_string(out, qoo_door_label(toplevel->cseat->door));
+	}
 	fprintf(out, ",\"pid\":%d,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d",
 		(int)toplevel->cseat->pid, box.x, box.y, box.width, box.height);
 	fprintf(out, ",\"content\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}"
@@ -298,15 +312,39 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		char *which = qoo_next_word(&rest);
 		struct qoo_cursor *cursor = NULL;
 		bool view = !strcmp(which, "ask-view") || !strcmp(which, "new-view");
-		/* "screen=NAME" before the label keeps the share to that screen. */
+		/* "screen=NAME" before the label keeps the share to that screen, and
+		 * "apart=on|off" says whether what it starts is kept apart from what
+		 * is the person's (else that is as chosen in Settings), and
+		 * "folder=NAME" that those find that folder, from an earlier loan. */
 		struct qoo_output *screen = NULL;
+		enum qoo_apart apart = qoo_apart_chosen(server);
+		char folder[48] = "";
 		while (*rest == ' ') rest++;
-		if (strcmp(which, "asked") && !strncmp(rest, "screen=", 7)) {
-			char *name = qoo_next_word(&rest) + 7;
-			screen = qoo_output_by_name(server, name);
-			if (!screen || wlr_box_empty(&screen->box)) {
-				reply_error(out, "no such screen, or it is off (see outputs)");
+		while (strcmp(which, "asked") && (!strncmp(rest, "screen=", 7) ||
+				!strncmp(rest, "apart=", 6) || !strncmp(rest, "folder=", 7))) {
+			bool about_screen = rest[0] == 's', about_folder = rest[0] == 'f';
+			char *value = strchr(qoo_next_word(&rest), '=') + 1;
+			if (about_screen) {
+				screen = qoo_output_by_name(server, value);
+				if (!screen || wlr_box_empty(&screen->box)) {
+					reply_error(out, "no such screen, or it is off (see outputs)");
+					return;
+				}
+			} else if (about_folder) {
+				/* (Not for one who asks: the question does not say so.) */
+				if (!qoo_folder_name(value) || !strncmp(which, "ask", 3)) {
+					reply_error(out, "folder=NAME is one plain word, and for "
+						"share new only");
+					return;
+				}
+				snprintf(folder, sizeof(folder), "%s", value);
+			} else if (!strcmp(value, "off")) {
+				apart = QOO_APART_OPEN;
+			} else if (strcmp(value, "on")) {
+				reply_error(out, "apart is on or off");
 				return;
+			} else if (apart == QOO_APART_OPEN) {
+				apart = QOO_APART_BOX;
 			}
 			while (*rest == ' ') rest++;
 		}
@@ -316,7 +354,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			 * secret once it is allowed. (ask-view: to look only.) The
 			 * question lasts no longer than the connection that asked. */
 			unescape(rest);
-			if (!qoo_grant_ask(server, rest, view, screen)) {
+			if (!qoo_grant_ask(server, rest, view, screen, apart)) {
 				reply_error(out, server->locked ? "the screen is locked" :
 					"another request is already waiting for an answer");
 				return;
@@ -334,7 +372,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (strcmp(which, "new") && strcmp(which, "new-view")) {
 			cursor = qoo_cursor_by_id(server, (uint32_t)atoi(which));
 			if (!cursor) {
-				reply_error(out, "usage: share new|new-view|ask|ask-view|CURSOR [screen=NAME] [LABEL]");
+				reply_error(out, "usage: share new|new-view|ask|ask-view|CURSOR [screen=NAME] "
+					"[apart=on|off] [folder=NAME] [LABEL]");
 				return;
 			}
 			if (screen) {
@@ -348,6 +387,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (!grant) {
 			reply_error(out, "that cursor is already shared");
 			return;
+		}
+		grant->apart = apart;
+		if (folder[0]) {
+			snprintf(grant->folder, sizeof(grant->folder), "%s", folder);
 		}
 		if (screen) {
 			qoo_grant_set_fence(server, grant, screen);
@@ -468,7 +511,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		 * picture is ready; the frame it names is the one it shows. */
 		char frame[96];
 		qoo_frame_token_for(output, view, frame, sizeof(frame));
-		if (asprintf(&client->shot_reply, "{\"ok\":true,\"output\":\"%s\",\"x\":%d,"
+		if (asprintf(&client->shot_reply, "{\"output\":\"%s\",\"x\":%d,"
 				"\"y\":%d,\"width\":%d,\"height\":%d,\"scale\":%g,\"frame\":\"%s\"",
 				output->wlr_output->name, taken.x, taken.y, width, height,
 				taken.width > 0 ? (double)width / taken.width : 1.0, frame) < 0) {
@@ -664,6 +707,11 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
 		unescape(rest);
+		const char *trouble = qoo_apart_trouble(server, cursor);
+		if (trouble) {
+			reply_denied(out, trouble);
+			return;
+		}
 		pid_t pid = qoo_spawn(server, cursor, rest);
 		fprintf(out, "{\"ok\":%s,\"pid\":%d}", pid > 0 ? "true" : "false", (int)pid);
 	} else if (!strcmp(cmd, "attach")) {
@@ -1193,6 +1241,9 @@ static void ipc_client_close(struct ipc_client *client) {
 	free(client->shot_reply);
 	free(client->shot_path);
 	free(client->unsent);
+	if (client->unsent_timer) {
+		wl_event_source_remove(client->unsent_timer);
+	}
 	ipc_type_end(client);
 	free(client->again);
 	if (client->again_timer) {
@@ -1245,8 +1296,15 @@ static size_t ipc_write(struct ipc_client *client, const char *data, size_t size
 	return sent;
 }
 
+static int ipc_unsent_long(void *data) {
+	wlr_log(WLR_INFO, "a program on the control socket does not read its answer");
+	ipc_client_close(data);
+	return 0;
+}
+
 /* Answer a program. One that does not read is not waited for: the rest is
- * kept until it does. (There is one answer at a time to keep.) */
+ * kept until it does, or for a while. (There is one answer at a time to
+ * keep.) */
 static void ipc_send(struct ipc_client *client, const char *reply, size_t size) {
 	size_t sent = client->unsent ? 0 : ipc_write(client, reply, size);
 	if (sent == size) {
@@ -1265,6 +1323,11 @@ static void ipc_send(struct ipc_client *client, const char *reply, size_t size) 
 	client->unsent = keep;
 	client->unsent_len = left + size - sent;
 	client->unsent_at = 0;
+	if (!client->unsent_timer) {
+		client->unsent_timer = wl_event_loop_add_timer(client->server->loop,
+			ipc_unsent_long, client);
+	}
+	wl_event_source_timer_update(client->unsent_timer, UNSENT_MS);
 }
 
 static void ipc_run_line(struct ipc_client *client, char *line);
@@ -1284,6 +1347,7 @@ static int ipc_again(void *data) {
 
 static void ipc_run_line(struct ipc_client *client, char *line) {
 	client->server->ipc_current = client;
+	client->asked = false;
 	char *whole = strdup(line); // (it is taken apart below)
 	char *reply = NULL;
 	size_t size = 0;
@@ -1360,6 +1424,9 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 				why = "this cursor's keys no longer go where they did; look again";
 			}
 		}
+		client->asked = !why && cursor && !grant->paused && !server->locked;
+		client->asked_revision = server->token_rev;
+		client->asked_locks = server->locks;
 		if (why || !cursor) {
 			fputs("{\"ok\":false,\"error\":", out);
 			qoo_json_string(out, why ? why : "this share has ended");
@@ -1465,14 +1532,25 @@ static void ipc_client_answer(struct ipc_client *client, const char *reply) {
 	ipc_client_run(client);
 }
 
-/* What a lent cursor may do can change while it is at it. Why it has to
- * stop, or NULL to go on. */
-static const char *ipc_stopped(struct ipc_client *client, struct qoo_cursor *cursor) {
+/* What a share may see and do can change while something takes its time: a
+ * drag, a long text, a picture that is made, an answer that is read slowly.
+ * Why that has to stop, or NULL to go on. (Something that was changed and
+ * changed back has changed.) */
+static const char *ipc_withheld(struct ipc_client *client) {
 	struct qoo_server *server = client->server;
-	struct qoo_grant *grant = client->grant ?
-		qoo_grant_by_id(server, client->grant) : NULL;
-	return !cursor || (client->grant && !grant) ? "ended" :
-		grant && grant->paused ? "paused" : server->locked ? "locked" :
+	if (!client->asked) {
+		return NULL;
+	}
+	struct qoo_grant *grant = qoo_grant_by_id(server, client->grant);
+	return !grant ? "ended" : grant->paused ? "paused" : server->locked ? "locked" :
+		grant->revision != client->asked_revision ||
+		server->locks != client->asked_locks ? "stale_ref" : NULL;
+}
+
+/* The same for what a cursor is in the middle of doing. */
+static const char *ipc_stopped(struct ipc_client *client, struct qoo_cursor *cursor) {
+	const char *code = ipc_withheld(client);
+	return code ? code : !cursor ? "ended" : client->server->locked ? "locked" :
 		!qoo_cursor_live(cursor) ? "away" : NULL; // (its desktop was put away)
 }
 
@@ -1545,27 +1623,71 @@ static int ipc_type_step(void *data) {
 	return 0;
 }
 
+/* (After what has been said of it already, or with nothing before it.) */
+static void write_withheld(FILE *out, const char *code) {
+	fprintf(out, "\"ok\":false,\"error\":\"what this share may see changed while "
+		"the picture was on its way\",\"code\":\"%s\",\"dispatched\":false}\n", code);
+}
+
+/* The rest of an answer that has only been sent in part: not any more, if
+ * the share has changed. A picture ends there, and the answer says so. (If
+ * all of it has gone, so may the few words after it.) Any other answer has
+ * no such end: false, and that is the end of the connection. */
+static bool ipc_cut(struct ipc_client *client) {
+	const char *code = ipc_withheld(client);
+	if (!code || (client->unsent_to > 0 && client->unsent_at >= client->unsent_to)) {
+		return true;
+	}
+	char *end = NULL;
+	size_t size = 0;
+	FILE *out = client->unsent_to > 0 ? open_memstream(&end, &size) : NULL;
+	if (!out) {
+		return false;
+	}
+	if (client->unsent_at < client->unsent_from) {
+		fwrite(client->unsent + client->unsent_at, 1,
+			client->unsent_from - client->unsent_at, out);
+	}
+	fputs("\",", out);
+	write_withheld(out, code);
+	fclose(out);
+	free(client->unsent);
+	client->unsent = end;
+	client->unsent_len = size;
+	client->unsent_at = client->unsent_from = client->unsent_to = 0;
+	client->asked = false; // (what is left is not from the desktop)
+	return true;
+}
+
 /* The picture is ready. */
 static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size) {
 	struct ipc_client *client = data;
+	const char *code = ipc_withheld(client);
 	char *reply = NULL;
-	size_t length = 0;
+	size_t length = 0, from = 0;
 	FILE *out = open_memstream(&reply, &length);
-	if (!ok || !client->shot_reply) {
+	if (code) {
+		client->asked = false;
+		fputc('{', out);
+		write_withheld(out, code);
+	} else if (!ok || !client->shot_reply) {
 		reply_error(out, "could not take the picture");
+		fputc('\n', out);
 	} else {
+		/* (Whether it is ok comes last: that is known when it is all sent.) */
 		fputs(client->shot_reply, out);
 		if (client->shot_path) {
 			fputs(",\"path\":", out);
 			qoo_json_string(out, client->shot_path);
 		} else {
 			fputs(",\"png\":\"", out);
+			fflush(out);
+			from = length;
 			fwrite(base64, 1, size, out);
 			fputc('"', out);
 		}
-		fputc('}', out);
+		fputs(",\"ok\":true}\n", out);
 	}
-	fputc('\n', out);
 	fclose(out);
 	client->shot = NULL;
 	free(client->shot_reply);
@@ -1573,18 +1695,36 @@ static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size) 
 	client->shot_reply = client->shot_path = NULL;
 	ipc_send(client, reply, length);
 	free(reply);
+	if (client->unsent && from) {
+		size_t sent = length - client->unsent_len; // (it was all that was waiting)
+		client->unsent_from = from > sent ? from - sent : 0;
+		client->unsent_to = from + size > sent ? from + size - sent : 0;
+		if (client->unsent_to == 0) {
+			client->asked = false; // (all of it has gone: so may the words after it)
+		}
+	}
 	ipc_client_run(client);
 }
 
 static int ipc_client_event(int fd, uint32_t mask, void *data) {
 	struct ipc_client *client = data;
 	if (client->unsent && (mask & WL_EVENT_WRITABLE)) {
-		client->unsent_at += ipc_write(client, client->unsent + client->unsent_at,
+		if (!ipc_cut(client)) {
+			ipc_client_close(client);
+			return 0;
+		}
+		size_t sent = ipc_write(client, client->unsent + client->unsent_at,
 			client->unsent_len - client->unsent_at);
+		client->unsent_at += sent;
+		if (sent > 0) {
+			wl_event_source_timer_update(client->unsent_timer, UNSENT_MS);
+		}
 		if (client->unsent_at >= client->unsent_len) {
 			free(client->unsent);
 			client->unsent = NULL;
 			client->unsent_len = client->unsent_at = 0;
+			client->unsent_from = client->unsent_to = 0;
+			wl_event_source_timer_update(client->unsent_timer, 0);
 			if (!ipc_client_run(client)) {
 				return 0;
 			}

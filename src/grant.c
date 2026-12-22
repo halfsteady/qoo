@@ -12,6 +12,8 @@
  * and windows elsewhere are not its to see, click or type in. That keeps it
  * out of other people's windows, not out of the account: a terminal on its
  * own screen is still a terminal.
+ *
+ * The programs it starts are another matter: see door.c.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -101,6 +103,8 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 	grant->id = ++server->next_grant_id;
 	grant->revision = 1;
 	grant->view = view;
+	grant->apart = qoo_apart_chosen(server);
+	qoo_apart_folder(server, grant);
 	grant->cursor = cursor->id;
 	wl_list_insert(server->grants.prev, &grant->link);
 	wlr_log(WLR_INFO, "cursor %u shared with \"%s\" (share %u)", cursor->id,
@@ -116,6 +120,7 @@ void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant) {
 		wl_list_length(&server->cursors) > 1;
 	wlr_log(WLR_INFO, "share %u (\"%s\") ended", grant->id, grant->label);
 	wl_list_remove(&grant->link);
+	qoo_door_over(server, grant->id);
 	free(grant);
 	if (remove) {
 		uint32_t id = cursor->id;
@@ -142,6 +147,15 @@ void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 		qoo_synth_release(cursor);
 	}
 	qoo_panel_update(server);
+}
+
+/* A desktop has been closed to a cursor that is shared: what the share saw
+ * before may show it, and no longer counts. */
+void qoo_grant_narrowed(struct qoo_server *server, uint32_t cursor) {
+	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor);
+	if (grant) {
+		grant->revision++;
+	}
 }
 
 /* Keep a share to one screen, or with none let it go anywhere again. */
@@ -231,6 +245,7 @@ void qoo_grant_cursor_gone(struct qoo_server *server, uint32_t cursor) {
 	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor);
 	if (grant) {
 		wl_list_remove(&grant->link);
+		qoo_door_over(server, grant->id);
 		free(grant);
 	}
 }
@@ -252,6 +267,7 @@ void qoo_grant_write(struct qoo_server *server, FILE *out,
 	if (with_token) {
 		fprintf(out, ",\"token\":\"%s\"", grant->token);
 	}
+	qoo_apart_write(server, out, grant);
 	fputc('}', out);
 }
 
@@ -373,12 +389,12 @@ void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size) {
  * cursor's click does not count, and leaving it alone refuses.
  */
 bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
-		struct qoo_output *screen) {
+		struct qoo_output *screen, enum qoo_apart apart) {
 	struct qoo_ask *ask = &server->ask;
 	if (ask->state == QOO_ASK_PENDING || server->locked) {
 		return false;
 	}
-	char body[480], where[200] = "";
+	char body[600], where[200] = "";
 	qoo_text_copy(ask->label, sizeof(ask->label), label && *label ? label : "an agent");
 	snprintf(ask->screen, sizeof(ask->screen), "%s",
 		screen ? screen->wlr_output->name : "");
@@ -400,9 +416,10 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
 			ask->label, where);
 	} else {
 		snprintf(body, sizeof(body), "\"%s\" wants a cursor of its own here. It will be "
-			"able to see this desktop, and click and type in its windows.%s\n"
+			"able to see this desktop, and click and type in its windows.%s%s\n"
 			"Leave this alone to refuse.",
-			ask->label, where);
+			ask->label, where, apart != QOO_APART_OPEN ? "" :
+			" Programs it starts run as you, with your files.");
 	}
 	uint32_t toast = qoo_notify_ask(server, view ? "Let an agent watch this desktop?" :
 		"Lend a cursor to an agent?", body, 45000);
@@ -414,6 +431,7 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
 	ask->toast = toast;
 	ask->grant = 0;
 	ask->view = view;
+	ask->apart = apart;
 	ask->asker = server->ipc_current;
 	ask->collected = false;
 	return true;
@@ -449,6 +467,9 @@ void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow)
 			qoo_output_by_name(server, ask->screen) : NULL;
 		struct qoo_grant *grant = ask->screen[0] && !screen ? NULL :
 			qoo_grant_create(server, NULL, ask->label, ask->view);
+		if (grant) {
+			grant->apart = ask->apart; // (as the question said)
+		}
 		if (grant && screen) {
 			qoo_grant_set_fence(server, grant, screen);
 		}
