@@ -3,6 +3,22 @@ import AppKit
 
 extension WindowCapture: WindowStream {}
 
+struct WindowVisibility {
+    static func admit(onScreen: Bool, alpha: Double, size: CGSize) -> Bool {
+        onScreen && alpha > 0 && size.width > 1 && size.height > 1
+    }
+
+    static func title(_ title: String?, fallback: String) -> String {
+        guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return fallback }
+        return title
+    }
+
+    // Ignore transient system layers (menus, tooltips, status items).
+    static func warn(layer: Int) -> Bool {
+        layer == CGWindowLevelForKey(.floatingWindow) || layer == CGWindowLevelForKey(.modalPanelWindow)
+    }
+}
+
 @MainActor final class MacWindows: WindowSource {
     private let library: AppLibrary
     private var current = [UInt32: SCWindow]()
@@ -12,16 +28,38 @@ extension WindowCapture: WindowStream {}
 
     var authorized: Bool { CGPreflightScreenCaptureAccess() }
 
-    // Match the actual running process as well as the selected bundle on disk.
-    private func owner(_ app: SharedApp, id: UInt32, pid: pid_t) -> WindowOwner? {
-        guard let process = NSRunningApplication(processIdentifier: pid),
+    // Cache by launch, never by PID alone. Recheck the local choice each
+    // scan, and both the bundle and running code before every attachment.
+    private func owner(_ app: SharedApp, id: UInt32, pid: pid_t, attaching: Bool = false) -> WindowOwner? {
+        guard library.enabled(app), let process = NSRunningApplication(processIdentifier: pid),
               !process.isTerminated, process.bundleIdentifier == app.bundle,
-              process.bundleURL?.resolvingSymlinksInPath().path == app.path,
-              let launch = process.launchDate, app.matchesProcess(pid) else { return nil }
-        return WindowOwner(app: id, pid: pid, launched: launch)
+              let launch = process.launchDate else { return nil }
+        let who = WindowOwner(app: id, pid: pid, launched: launch)
+        if !attaching && owners[who] == app { return who }
+        guard process.bundleURL?.resolvingSymlinksInPath().path == app.path,
+              app.matches(), app.matchesProcess(pid) else { return nil }
+        return who
     }
 
-    func list(_ apps: [UInt32: SharedApp]) async throws -> (windows: [ListedWindow], omitted: Bool) {
+    // Only retain visibility for windows owned by verified processes.
+    private func visibleWindows(_ selected: [pid_t: WindowOwner]) throws -> [UInt32: pid_t] {
+        guard !selected.isEmpty else { return [:] }
+        guard let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+        else { throw VideoError("Cannot determine window visibility") }
+        var visible = [UInt32: pid_t]()
+        for row in rows {
+            guard let pid = row[kCGWindowOwnerPID as String] as? pid_t, selected[pid] != nil,
+                  let id = row[kCGWindowNumber as String] as? UInt32,
+                  let alpha = row[kCGWindowAlpha as String] as? Double,
+                  let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds),
+                  WindowVisibility.admit(onScreen: true, alpha: alpha, size: frame.size) else { continue }
+            visible[id] = pid
+        }
+        return visible
+    }
+
+    func list(_ apps: [UInt32: SharedApp]) async throws -> (windows: [ListedWindow], omitted: Set<UInt32>) {
         try Task.checkCancellation()
         guard authorized else { throw VideoError("Screen Recording unavailable") }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
@@ -31,26 +69,28 @@ extension WindowCapture: WindowStream {}
         var verified = [WindowOwner: SharedApp]()
         for app in content.applications {
             guard let (id, choice) = apps.first(where: { $0.value.bundle == app.bundleIdentifier }),
-                  library.permits(choice),
                   let who = owner(choice, id: id, pid: app.processID) else { continue }
             selected[app.processID] = who
             verified[who] = choice
         }
+        let visible = try visibleWindows(selected)
         var found = [UInt32: SCWindow]()
         var rows = [ListedWindow]()
-        var omitted = false
+        var omitted = Set<UInt32>()
         for window in content.windows {
             guard let app = window.owningApplication, let who = selected[app.processID],
                   let choice = verified[who], app.bundleIdentifier == choice.bundle else { continue }
-            // Leave panels and transient overlays without a known parent local.
+            let seen = window.isOnScreen && visible[window.windowID] == who.pid &&
+                window.frame.width > 1 && window.frame.height > 1
             guard window.windowLayer == 0 else {
-                if window.isOnScreen { omitted = true }
+                if seen && WindowVisibility.warn(layer: window.windowLayer) { omitted.insert(who.app) }
                 continue
             }
-            let info = WindowInfo(points: window.frame.size, title: window.title ?? choice.name)
+            let title = WindowVisibility.title(window.title, fallback: choice.name)
+            let info = WindowInfo(points: window.frame.size, title: title)
             guard info.valid else { continue }
             found[window.windowID] = window
-            rows.append(ListedWindow(number: window.windowID, owner: who, info: info))
+            rows.append(ListedWindow(number: window.windowID, owner: who, info: info, visible: seen))
         }
         // Optional read-only metadata for the selected processes. Keep app
         // messaging off the UI thread, and SCWindow objects on it.
@@ -65,9 +105,13 @@ extension WindowCapture: WindowStream {}
             try Task.checkCancellation()
             guard authorized else { throw VideoError("Screen Recording unavailable") }
             let frames = found.mapValues(\.frame)
-            if WindowEvidence.resolve(evidence, frames: frames, rows: &rows) { omitted = true }
+            for (pid, items) in Dictionary(grouping: evidence, by: \.pid) {
+                if let who = selected[pid], WindowEvidence.resolve(items, frames: frames, rows: &rows) {
+                    omitted.insert(who.app)
+                }
+            }
             verified = verified.filter { who, app in
-                library.permits(app) && owner(app, id: who.app, pid: who.pid) == who
+                owner(app, id: who.app, pid: who.pid) == who
             }
             rows.removeAll { verified[$0.owner] == nil }
         }
@@ -80,7 +124,7 @@ extension WindowCapture: WindowStream {}
                 failed: @escaping () -> Void) throws -> any WindowStream {
         guard authorized, let selected = current[window.number], let app = owners[window.owner],
               selected.owningApplication?.processID == window.owner.pid,
-              library.permits(app), owner(app, id: window.owner.app, pid: window.owner.pid) == window.owner
+              owner(app, id: window.owner.app, pid: window.owner.pid, attaching: true) == window.owner
         else { throw VideoError("Window owner changed") }
         let filter = SCContentFilter(desktopIndependentWindow: selected)
         return WindowCapture(filter: filter, window: selected, session: session) { _ in failed() }

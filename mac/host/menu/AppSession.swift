@@ -35,17 +35,22 @@ struct SharedApp: Codable, Hashable, Sendable {
     private var lastOpen = [UInt32: TimeInterval]()
 
     init(apps: any AppAccess, available: @escaping () -> Bool,
+         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          discard: @escaping (UInt32, Bool) -> Bool = { _, _ in false },
          output: @escaping (Data) throws -> Void) throws {
         self.apps = apps
         self.available = available
         let connection = try Connection(output: output)
         peer = connection
-        windows = apps.source.map { WindowSet(peer: connection, source: $0, available: available, discard: discard) }
+        windows = apps.source.map { WindowSet(peer: connection, source: $0, available: available, now: now, discard: discard) }
     }
 
     private func show(_ id: UInt32, _ on: Bool) throws {
-        guard let app = known[id], shown.contains(id) != on else { return }
+        guard let app = known[id] else { return }
+        if shown.contains(id) == on {
+            if on { windows?.retry(id) }
+            return
+        }
         if on { shown.insert(id) }
         else { shown.remove(id) }
         try windows?.set(id, app, shown: on)
