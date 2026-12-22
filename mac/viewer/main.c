@@ -106,7 +106,7 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 		if (body.bad) {
 			return false;
 		}
-		quote("the Mac says goodbye: ", text);
+		quote(text.length ? "the Mac says goodbye: " : "the Mac says goodbye", text);
 		viewer->status = reason != WIRE_BYE_DONE;
 		viewer->done = true;
 		link_deafen(viewer->link);
@@ -293,7 +293,8 @@ static const char USAGE[] =
 	"  -c, --command KEY    which key is Command: alt (default), super or ctrl\n"
 	"  -s, --scale N        pixels for each point, 0.5 to 4 (default 1)\n"
 	"  -p, --program PATH   where the host is on the Mac, if ssh does not find\n"
-	"                       qoo-mac-host there: from / or from your home folder\n"
+	"                       qoo-mac-host there: from /, or from your home folder\n"
+	"                       (a name without a / is looked for as a command)\n"
 	"      --socket PATH    a socket on this machine instead of ssh\n"
 	"  -h, --help\n"
 	"      --version\n";
