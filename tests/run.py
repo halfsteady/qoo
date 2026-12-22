@@ -4509,7 +4509,13 @@ def test_an_audience_in_the_menus(s):
     s.cmd("sheet", 1, "close")
     s.cmd("audience", kai, "window", a, "shown")
     assert by(a) == "Bea, Kai" and by(b) == ""
-    s.screenshot("title")
+    # The bar has an eye on it, also for apps with a title bar of their own.
+    def eye(window):
+        x, y = panel_item(s, "window", window)
+        item = next(i for i in s.cmd("panel")["items"] if i["kind"] == "window" and i["id"] == window)
+        return min(s.pixel("title", item["x"] + item["width"] - 16, y)) > 150
+    wait_for(lambda: eye(a), "the eye on it in the bar")
+    assert not eye(b)
     # Off to another desktop, they are not shown it, and it does not say so.
     s.cmd("send", a, "desktop", 3)
     wait_for(lambda: by(a) == "", "it to be out of their sight")

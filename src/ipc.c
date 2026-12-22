@@ -1705,6 +1705,7 @@ static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size) 
 		client->unsent_to = from + size > sent ? from + size - sent : 0;
 		if (client->unsent_to == 0) {
 			client->asked = false; // (all of it has gone: so may the words after it)
+			client->shot_audience = 0;
 		}
 	}
 	ipc_client_run(client);

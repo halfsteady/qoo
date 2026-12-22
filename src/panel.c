@@ -453,9 +453,25 @@ static void panel_render(struct qoo_panel *panel) {
 				cairo_paint_with_alpha(cr, 0.45);
 			}
 			cairo_restore(cr);
+			bool seen = toplevel->seen_by[0] && bw > 60;
 			if (bw > 60) {
-				qoo_text_draw(cr, PANEL_FONT, title, x + 30, ty, bw - 30 - 8,
+				qoo_text_draw(cr, PANEL_FONT, title, x + 30, ty,
+					bw - 30 - (seen ? 30 : 8),
 					toplevel->minimized ? color_dim : color_text);
+			}
+			if (seen) { // somebody else is shown it: an eye
+				double ex = x + bw - 16, ey = h / 2.0;
+				cairo_new_path(cr);
+				cairo_move_to(cr, ex - 8, ey);
+				cairo_curve_to(cr, ex - 4, ey - 6, ex + 4, ey - 6, ex + 8, ey);
+				cairo_curve_to(cr, ex + 4, ey + 6, ex - 4, ey + 6, ex - 8, ey);
+				cairo_close_path(cr);
+				cairo_set_source_rgba(cr, color_text[0], color_text[1],
+					color_text[2], 0.9);
+				cairo_set_line_width(cr, 1.4);
+				cairo_stroke(cr);
+				cairo_arc(cr, ex, ey, 2.4, 0, 2 * M_PI);
+				cairo_fill(cr);
 			}
 
 			/* One underline segment per cursor focused here. */
@@ -680,6 +696,9 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 				SAY("%s%s", first ? "\nIn it: " : ", ", in->name);
 				first = false;
 			}
+		}
+		if (toplevel->seen_by[0]) {
+			SAY("\nSeen by %s", toplevel->seen_by);
 		}
 	}
 #undef SAY

@@ -194,7 +194,8 @@ look from where they like, whatever the screen is showing.
 Once somebody looks at a desktop, the menu of each window on it (right-click its
 title) says what they see of it: nothing, a grey box, or all of it; a click
 goes on to the next. A window that is shown to somebody has *Seen by Bea* in
-its title. The desktop's own menu ends their view.
+its title and an eye on its button in the bar. The desktop's own menu ends
+their view.
 
 What is hidden leaves no trace in either. The bar, notifications and pointers
 are not in it at all, and the frames are plain, so that they do not say who

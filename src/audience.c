@@ -812,7 +812,8 @@ static void write_seen(struct qoo_audience *audience, FILE *out) {
 }
 
 static void write_audience(struct qoo_audience *audience, FILE *out) {
-	fprintf(out, "{\"id\":%u,\"name\":", audience->id);
+	fprintf(out, "{\"id\":%u,\"revision\":%u,\"name\":", audience->id,
+		audience->revision);
 	qoo_json_string(out, audience->name);
 	fputs(",\"output\":", out);
 	if (audience->output) {
