@@ -5,6 +5,7 @@ Each test starts a fresh headless compositor, drives cursors through the
 control socket exactly as an agent would, and checks what the applications
 actually received. Screenshots land in tests/out/.
 """
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
@@ -17,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import traceback
 
@@ -3933,6 +3935,49 @@ def test_a_share_cannot_get_round_its_limits(s):
     s.alive()
 
 
+def ask_as(s, share, *words):
+    """Ask something as a share, and do not read the answer yet."""
+    conn = socket.socket(socket.AF_UNIX)
+    conn.settimeout(20)
+    conn.connect(s.env["QOO_SOCKET"])
+    conn.sendall(f"as {share['token']}\n".encode())
+    assert json.loads(take(conn))["ok"]
+    conn.sendall("".join(w + "\n" for w in words).encode())
+    return conn
+
+
+def shot_of(share):
+    return f"shot cursor {share['cursor']}"
+
+
+def take(conn, size=None):
+    """So many bytes of what comes, or the rest of the line."""
+    got = b""
+    while (len(got) < size) if size is not None else not got.endswith(b"\n"):
+        part = conn.recv(min(65536, size - len(got)) if size is not None else 65536)
+        if not part:
+            break
+        got += part
+    return got
+
+
+def fill(s, share):
+    """How many answers to `me` a connection holds that nobody reads."""
+    conn, held = ask_as(s, share), 0
+
+    def waiting():
+        return struct.unpack("i", fcntl.ioctl(conn, termios.FIONREAD, b"\0" * 4))[0]
+    while True:
+        before = waiting()
+        conn.sendall(b"me\n")
+        try:
+            wait_for(lambda: waiting() > before, "one more", timeout=0.5)
+        except AssertionError:
+            conn.close()
+            return held
+        held += 1
+
+
 def test_a_picture_stops_with_its_share(s):
     """A picture takes a while to make and a while to send. If the share is
     stopped, or shut out of something, meanwhile, the program does not get it,
@@ -3941,58 +3986,118 @@ def test_a_picture_stops_with_its_share(s):
     s.spawn_window(1, noise)
     time.sleep(0.5)
 
-    def ask(share, words):
-        """Ask for a picture, and do not read the answer yet."""
-        conn = socket.socket(socket.AF_UNIX)
-        conn.settimeout(10)
-        conn.connect(s.env["QOO_SOCKET"])
-        lines = conn.makefile("rb")
-        conn.sendall(f"as {share['token']}\n".encode())
-        assert json.loads(lines.readline())["ok"]
-        conn.sendall((words + "\n").encode())
-        return conn, lines
+    def unlock():
+        s.type(1, "open sesame\n")
+        assert s.cmd("locked")["locked"] is False
 
-    whole = None
-    for what in ("nothing", "ended", "paused", "resumed", "closed", "kept", "locked"):
-        for wait in (0, 0.6):  # (while it is made; and when it is, unread but for a bit)
+    def change(what, share):
+        if what == "ended":
+            s.cmd("unshare", share["id"])
+        elif what in ("paused", "resumed"):
+            s.cmd("share-pause", share["id"], "on")
+            if what == "resumed":
+                s.cmd("share-pause", share["id"], "off")
+        elif what == "closed":
+            s.cmd("desktop-open", "HEADLESS-1", 1, share["cursor"], "off")
+        elif what == "kept":
+            s.cmd("share-screen", share["id"], "HEADLESS-1")
+        elif what in ("locked", "unlocked"):
+            s.cmd("lock")
+            if what == "unlocked":
+                unlock()
+
+    first = s.cmd("share", "new", "first")["share"]
+    conn = ask_as(s, first, shot_of(first))
+    line = take(conn)
+    reply, whole = json.loads(line), len(line)
+    assert reply["ok"] is True and shot_image(reply).size == (1600, 900)
+    assert whole > 1_000_000, whole  # (more than a connection holds)
+    conn.close()
+
+    for what in ("ended", "paused", "resumed", "closed", "kept", "locked", "unlocked"):
+        for read in (0, 1, whole // 2):  # (while it is made; begun; half read)
             share = s.cmd("share", "new", what)["share"]
-            cid = share["cursor"]
-            conn, lines = ask(share, f"shot cursor {cid}")
-            time.sleep(wait)
-            if what == "ended":
-                s.cmd("unshare", share["id"])
-            elif what in ("paused", "resumed"):
-                s.cmd("share-pause", share["id"], "on")
-                if what == "resumed":
-                    s.cmd("share-pause", share["id"], "off")
-            elif what == "closed":
-                s.cmd("desktop-open", "HEADLESS-1", 1, cid, "off")
-            elif what == "kept":
-                s.cmd("share-screen", share["id"], "HEADLESS-1")
-            elif what == "locked":
-                s.cmd("lock")
-            line = lines.readline()
+            conn = ask_as(s, share, shot_of(share))
+            line = take(conn, read)
+            change(what, share)
+            line += take(conn)
             reply = json.loads(line)
-            if what == "nothing":
-                assert reply["ok"] is True and shot_image(reply).size == (1600, 900)
-                whole = len(reply["png"])
-                assert whole > 1_000_000, whole  # (more than a connection holds)
-            else:
-                code = {"resumed": "stale_ref", "closed": "stale_ref",
-                        "kept": "stale_ref"}.get(what, what)
-                assert reply["ok"] is False and reply["code"] == code, (what, wait, line[-300:])
-                assert reply["dispatched"] is False and reply["error"], line[-300:]
-                assert len(reply.get("png", "")) < whole / 2, (what, wait, len(line))
+            code = what if what in ("ended", "paused", "locked") else "stale_ref"
+            assert reply["ok"] is False and reply["code"] == code, (what, read, line[-300:])
+            assert reply["dispatched"] is False and reply["error"], line[-300:]
+            assert len(line) < read + whole / 2, (what, read, len(line))
             # The connection goes on, and answers what is asked next.
-            conn.sendall(f"shot cursor {cid}\n".encode())
-            time.sleep(0.05)
-            again = json.loads(lines.readline())
-            assert again["ok"] is (what in ("nothing", "resumed", "closed", "kept")), (what, str(again)[:200])
+            conn.sendall((shot_of(share) + "\n").encode())
+            again = json.loads(take(conn))
+            assert again["ok"] is (what not in ("ended", "paused", "locked")), (what, str(again)[:200])
             conn.close()
             if what == "locked":
-                return s.alive()
+                unlock()
             if what != "ended":
                 s.cmd("unshare", share["id"])
+
+    # When the last of the picture has gone out, it has gone out.
+    share = s.cmd("share", "new", "late")["share"]
+    conn = ask_as(s, share, shot_of(share))
+    line = take(conn, whole - 2000)
+    time.sleep(0.3)
+    change("ended", share)
+    assert json.loads(line + take(conn))["ok"] is True
+    conn.close()
+
+    # Nothing of it had: the connection was full of answers nobody read. What
+    # is no picture cannot be cut short, and the connection ends instead.
+    for words, what in (("shot", "paused"), ("shot", None), ("windows", "paused"), ("windows", None)):
+        share = s.cmd("share", "new", "full")["share"]
+        held = fill(s, share)
+        assert held > 20, held
+        conn = ask_as(s, share, *["me"] * held, shot_of(share) if words == "shot" else words)
+        time.sleep(1)
+        change(what, share)
+        lines = conn.makefile("rb")
+        assert all(json.loads(lines.readline())["cursor"] for _ in range(held))
+        line = lines.readline()
+        if what is None:
+            assert json.loads(line)["ok"] is True
+        elif words == "shot":
+            reply = json.loads(line)
+            assert reply["code"] == "paused" and not reply.get("png"), line[-300:]
+        else:
+            assert line == b"", line
+        conn.close()
+        s.cmd("unshare", share["id"])
+
+    # A drag is not gone on with either after a pause, short as it may be.
+    share = s.cmd("share", "new", "drag")["share"]
+    conn = ask_as(s, share, f"drag {share['cursor']} 700 600 900 700")
+    time.sleep(0.05)
+    change("resumed", share)
+    reply = json.loads(take(conn))
+    assert reply["code"] == "stale_ref" and reply["dispatched"] is True, reply
+    conn.close()
+    s.alive()
+
+
+test_a_picture_stops_with_its_share.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_a_program_that_does_not_read_is_let_go(s):
+    """An answer nobody takes is not kept for ever, and one that is taken
+    slowly is not cut off."""
+    s.spawn_window(1, "foot -W 300x90 -e sh -c 'head -c 60000 /dev/urandom | base64 -w 0; cat'")
+    time.sleep(0.5)
+    share = s.cmd("share", "new", "sleeper")["share"]
+    sleeper, slow = ask_as(s, share, shot_of(share)), ask_as(s, share, shot_of(share))
+    line, began = b"", time.monotonic()
+    while time.monotonic() - began < 12:
+        line += take(slow, 80_000)
+        time.sleep(1)
+    assert json.loads(line + take(slow))["ok"] is True
+    got = take(sleeper)
+    assert got and not got.endswith(b"\n"), len(got)
+    # (Its share has not ended: it did not say that it should with it.)
+    assert [x["id"] for x in s.cmd("shares")["shares"]] == [share["id"]]
+    s.alive()
 
 
 def test_nobody_else_answers_the_question(s):
@@ -4809,6 +4914,7 @@ TESTS = [
     test_nothing_is_left_held,
     test_a_share_cannot_get_round_its_limits,
     test_a_picture_stops_with_its_share,
+    test_a_program_that_does_not_read_is_let_go,
     test_nobody_else_answers_the_question,
     test_apps_cannot_stop_the_desktop,
     test_launcher_runs_commands,
