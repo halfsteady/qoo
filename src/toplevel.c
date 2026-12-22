@@ -442,12 +442,14 @@ static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
 		return;
 	}
 	const char *text = qoo_toplevel_title(toplevel);
-	char pinned[256];
-	if (toplevel->on_top || toplevel->sticky) {
-		snprintf(pinned, sizeof(pinned), "%s  ·  %s", text,
+	char more[400];
+	if (toplevel->on_top || toplevel->sticky || toplevel->seen_by[0]) {
+		snprintf(more, sizeof(more), "%s%s%s%s%s%s", toplevel->seen_by[0] ?
+			"Seen by " : "", toplevel->seen_by, toplevel->seen_by[0] ? "  ·  " : "",
+			text, toplevel->on_top || toplevel->sticky ? "  ·  " : "",
 			toplevel->on_top && toplevel->sticky ? "on top, every desktop" :
-			toplevel->on_top ? "on top" : "every desktop");
-		text = pinned;
+			toplevel->on_top ? "on top" : toplevel->sticky ? "every desktop" : "");
+		text = more; // (who sees it comes first: a long title is cut off)
 	}
 	bool active = qoo_toplevel_focus_count(toplevel) > 0;
 	struct wlr_buffer *buffer = qoo_draw_text(text, "Sans 10",

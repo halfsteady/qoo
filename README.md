@@ -191,6 +191,11 @@ look from where they like, whatever the screen is showing.
     qooctl shot audience 1 bea.png            # what Bea sees
     qooctl audiences ; qooctl audience 1 end
 
+Once somebody looks at a desktop, the menu of each window on it (right-click its
+title) says what they see of it: nothing, a grey box, or all of it; a click
+goes on to the next. A window that is shown to somebody has *Seen by Bea* in
+its title. The desktop's own menu ends their view.
+
 What is hidden leaves no trace in either. The bar, notifications and pointers
 are not in it at all, and the frames are plain, so that they do not say who
 is in which window. The menus of a shown window go with it; a dialog is a

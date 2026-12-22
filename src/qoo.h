@@ -644,6 +644,7 @@ struct qoo_toplevel {
 	bool fullscreen;       // the whole screen, no frame, over the panel
 	bool on_top;           // pinned above the windows that are not
 	bool sticky;           // pinned to every desktop of its screen
+	char seen_by[96];      // the audiences that are shown it, by name
 	struct wlr_box unfull; // frame box from before it went full screen
 
 	/* The screen and desktop it lives on. It is on screen only while that
@@ -1041,6 +1042,11 @@ void qoo_audience_left(struct qoo_server *server, void *keeper);
 bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client,
 	const struct wl_global *global);
 void qoo_audience_touch(struct qoo_server *server);
+bool qoo_audience_next(struct qoo_output *output, int desktop, uint32_t *id,
+	const char **name);
+const char *qoo_audience_sight(struct qoo_server *server, uint32_t id, uint32_t window);
+void qoo_audience_turn(struct qoo_server *server, uint32_t id, uint32_t window);
+void qoo_audience_close(struct qoo_server *server, uint32_t id);
 void qoo_audience_drawn(struct qoo_server *server, struct wlr_surface *surface);
 void qoo_audience_repaint(struct qoo_server *server);
 void qoo_audience_renumber(struct qoo_output *output, int index, int by);

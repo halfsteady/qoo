@@ -65,6 +65,7 @@ enum action {
 	ACT_DESK_FIT,
 	ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
+	ACT_WIN_SEEN, ACT_SEEN_END,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
 	ACT_Q_SCREEN, ACT_Q_OPEN, ACT_Q_ONLY, ACT_Q_KEEP, ACT_Q_END, ACT_Q_ADD,
 	ACT_OPEN_SETTINGS, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER, ACT_QUIT,
@@ -275,6 +276,37 @@ static void kept_to(struct qoo_cursor *about, struct qoo_output *output,
 	}
 }
 
+/* The others who look at this desktop, for the menu of a window (what they
+ * see of it) or of the desktop itself. */
+static void add_seen_rows(struct qoo_sheet *sheet, struct qoo_output *output,
+		int desktop, uint32_t window) {
+	uint32_t audience = 0;
+	const char *name;
+	bool first = true;
+	while (output && qoo_audience_next(output, desktop, &audience, &name)) {
+		if (first) {
+			add_header(sheet, window ? "What others see of it" : "Others who look at it");
+			first = false;
+		}
+		char id[48], label[96];
+		snprintf(id, sizeof(id), "seen-%u", audience);
+		snprintf(label, sizeof(label), window ? "%s" : "End %s's view", name);
+		struct sheet_row *row = add_item(sheet, id, label,
+			window ? ACT_WIN_SEEN : ACT_SEEN_END);
+		row->b = (int)audience;
+		if (window) {
+			const char *sight =
+				qoo_audience_sight(output->server, audience, window);
+			snprintf(row->value, sizeof(row->value), "%s",
+				!strcmp(sight, "hidden") ? "Nothing" :
+				!strcmp(sight, "box") ? "A grey box" : "All of it");
+			row->stay = true;
+		} else {
+			row->danger = true;
+		}
+	}
+}
+
 static bool build_desktop_menu(struct qoo_sheet *sheet,
 		struct qoo_server *server) {
 	struct qoo_output *output = qoo_output_by_name(server, sheet->output);
@@ -333,13 +365,16 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 			row->disabled = about == by && d == output->desktop;
 		}
 	}
+	int seen = sheet->nrows;
+	add_seen_rows(sheet, output, d, 0);
+	int seen_end = sheet->nrows;
 	add_sep(sheet);
 	add_item(sheet, "share", "Share this screen with an agent…", ACT_OPEN_AGENTS);
 	row = add_item(sheet, "settings", "Desktop settings…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_DESKTOPS;
 	for (int i = 0; i < sheet->nrows; i++) {
 		snprintf(sheet->rows[i].ref, sizeof(sheet->rows[i].ref), "%s", sheet->output);
-		if (sheet->rows[i].action != ACT_OPEN_SETTINGS) {
+		if (sheet->rows[i].action != ACT_OPEN_SETTINGS && (i < seen || i >= seen_end)) {
 			sheet->rows[i].b = d;
 		}
 	}
@@ -405,6 +440,10 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 			row = add_item(sheet, id, label, ACT_WIN_SEND_SCREEN);
 			snprintf(row->ref, sizeof(row->ref), "%s", other->wlr_output->name);
 		}
+	}
+	if (!is_lent(server, by)) {
+		add_seen_rows(sheet, output, toplevel->sticky ? -1 : toplevel->desktop,
+			toplevel->id);
 	}
 	add_sep(sheet);
 	add_item(sheet, "minimize", "Minimize", ACT_WIN_MIN);
@@ -2133,7 +2172,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		NULL;
 	struct qoo_toplevel *window = NULL;
 	struct qoo_cursor *about = NULL;
-	if (action >= ACT_WIN_MAX && action <= ACT_WIN_SEND_SCREEN) {
+	if (action >= ACT_WIN_MAX && action <= ACT_WIN_SEEN) {
 		window = qoo_toplevel_by_id(server, row.a);
 		/* (Asked again: things may have moved since the menu was made.) */
 		if (!window || !window->mapped ||
@@ -2268,6 +2307,12 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		if (output) {
 			qoo_toplevel_send_to_output(window, output);
 		}
+		break;
+	case ACT_WIN_SEEN:
+		qoo_audience_turn(server, (uint32_t)row.b, window->id);
+		break;
+	case ACT_SEEN_END:
+		qoo_audience_close(server, (uint32_t)row.b);
 		break;
 
 	case ACT_Q_NAME_SET:

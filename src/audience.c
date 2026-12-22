@@ -410,9 +410,32 @@ static void audience_commit(struct wl_listener *listener, void *data) {
 		wlr_buffer_lock(event->state->buffer) : NULL;
 }
 
+/* Whoever sits at the screen can tell from a window's title who else is
+ * shown it. */
+static void tell_owner(struct qoo_server *server) {
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		char names[sizeof(toplevel->seen_by)] = "";
+		size_t n = 0;
+		struct qoo_audience *audience;
+		wl_list_for_each(audience, &server->audiences, link) {
+			if (n < sizeof(names) && sees(audience, toplevel) &&
+					sight_of(audience, toplevel->id) == SIGHT_SHOWN) {
+				n += (size_t)snprintf(names + n, sizeof(names) - n, "%s%s",
+					n > 0 ? ", " : "", audience->name[0] ? audience->name : "somebody");
+			}
+		}
+		if (strcmp(names, toplevel->seen_by)) {
+			memcpy(toplevel->seen_by, names, sizeof(names));
+			qoo_toplevel_refresh_focus(toplevel);
+		}
+	}
+}
+
 static int audience_look(void *data) {
 	struct qoo_audience *audience = data;
 	refresh(audience); // (if it is another picture now, a frame follows)
+	tell_owner(audience->server);
 	if (audience->behind) {
 		wlr_output_schedule_frame(audience->wlr_output);
 	}
@@ -641,6 +664,7 @@ static void audience_end(struct qoo_audience *audience) {
 	if (audience->shown) {
 		wlr_buffer_unlock(audience->shown);
 	}
+	tell_owner(audience->server);
 	wlr_log(WLR_INFO, "audience %u (\"%s\") ended", audience->id, audience->name);
 	free(audience->right);
 	free(audience->known);
@@ -855,6 +879,47 @@ static void right_set(struct qoo_audience *audience, uint32_t window,
 	audience->right[i] = (struct right){window, sight};
 }
 
+/* ---- the menus ------------------------------------------------------------- */
+
+/* Who looks at that desktop (or, by -1, at any of that screen): the one after
+ * `id`, or the first after 0. */
+bool qoo_audience_next(struct qoo_output *output, int desktop, uint32_t *id,
+		const char **name) {
+	struct qoo_audience *audience;
+	wl_list_for_each(audience, &output->server->audiences, link) {
+		if (audience->id > *id && audience->output == output &&
+				(desktop < 0 || audience->desktop == desktop)) {
+			*id = audience->id;
+			*name = audience->name[0] ? audience->name : "Somebody";
+			return true;
+		}
+	}
+	return false;
+}
+
+const char *qoo_audience_sight(struct qoo_server *server, uint32_t id, uint32_t window) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	return sight_names[audience ? sight_of(audience, window) : SIGHT_HIDDEN];
+}
+
+/* Hidden, a box, shown, and hidden again. (By way of the box: one click too
+ * many does not show anybody what is in it.) */
+void qoo_audience_turn(struct qoo_server *server, uint32_t id, uint32_t window) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	if (audience && qoo_toplevel_by_id(server, window)) {
+		right_set(audience, window, (sight_of(audience, window) + 1) % 3);
+		present(audience);
+		tell_owner(server);
+	}
+}
+
+void qoo_audience_close(struct qoo_server *server, uint32_t id) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	if (audience) {
+		audience_end(audience);
+	}
+}
+
 #define USAGE "usage: audience new|new-bound OUTPUT DESKTOP [NAME] | " \
 	"audience ID end | " \
 	"audience ID window WINDOW|others hidden|box|shown | " \
@@ -911,7 +976,9 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 			return "no such window";
 		}
 		/* (At once: when this is answered, that is what there is to see.) */
-		if (!present(audience)) {
+		bool ok = present(audience);
+		tell_owner(server);
+		if (!ok) {
 			return "that is so from now on, but their picture could not be made yet";
 		}
 	} else if (!strcmp(what, "view")) {

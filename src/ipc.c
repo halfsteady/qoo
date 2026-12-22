@@ -167,6 +167,10 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 		toplevel->minimized ? "true" : "false", qoo_tile_name(toplevel->tile),
 		toplevel->fullscreen ? "true" : "false",
 		toplevel->on_top ? "true" : "false", toplevel->sticky ? "true" : "false");
+	if (!toplevel->server->ipc_cursor) { // (not a lent cursor's business)
+		fputs(",\"seen_by\":", out);
+		qoo_json_string(out, toplevel->seen_by);
+	}
 	if (toplevel->output) {
 		fprintf(out, ",\"output\":\"%s\"", toplevel->output->wlr_output->name);
 	} else {

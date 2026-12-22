@@ -4456,6 +4456,61 @@ def test_an_audience_is_told_what_it_sees(s):
     s.alive()
 
 
+def test_an_audience_in_the_menus(s):
+    """Right-click a window to choose what each of the others sees of it. The
+    title says who is shown it, and a desktop's menu ends their view."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    a = s.spawn_window(1, "foot -T list -W 70x12 -e cat")["id"]
+    put(s, a, 100, 100)
+    b = s.spawn_window(1, "foot -T secret -W 50x12 -e cat")["id"]
+    put(s, b, 800, 300)
+
+    def rows(window):
+        s.cmd("sheet", 1, "window", window)
+        found = {r["id"]: r.get("value") for r in sheet(s)["rows"] if r["id"].startswith("seen-")}
+        s.cmd("sheet", 1, "close")
+        return found
+    assert rows(a) == {}  # (nobody else looks: nothing to choose)
+    bea = s.cmd("audience", "new", "HEADLESS-1", 1, "Bea")["audience"]["id"]
+    kai = s.cmd("audience", "new", "HEADLESS-1", 1, "Kai")["audience"]["id"]
+    s.cmd("audience", "new", "HEADLESS-1", 2, "Elsewhere")
+    assert rows(a) == {"seen-1": "Nothing", "seen-2": "Nothing"}
+
+    def seen(who):
+        return [w.get("title", "box") for w in s.cmd("audience", who, "see")["windows"]]
+    def by(window):
+        return s.windows()[window]["seen_by"]
+    right_click(s, 1, 400, 113)
+    for value, sees, said in (("A grey box", ["box"], ""), ("All of it", ["list"], "Bea"),
+                              ("Nothing", [], ""), ("A grey box", ["box"], ""), ("All of it", ["list"], "Bea")):
+        click_row(s, "seen-1")
+        wait_for(lambda: sheet_row(s, "seen-1")["value"] == value, value)
+        assert seen(bea) == sees and seen(kai) == [] and by(a) == said, (value, seen(bea), by(a))
+    s.screenshot("menu")
+    s.cmd("sheet", 1, "close")
+    s.cmd("audience", kai, "window", a, "shown")
+    assert by(a) == "Bea, Kai" and by(b) == ""
+    s.screenshot("title")
+    # Off to another desktop, they are not shown it, and it does not say so.
+    s.cmd("send", a, "desktop", 3)
+    wait_for(lambda: by(a) == "", "it to be out of their sight")
+    s.cmd("send", a, "desktop", 1)
+    wait_for(lambda: by(a) == "Bea, Kai", "it to be back")
+    # An agent is not told, and cannot choose.
+    share = s.cmd("share", "new", "agent")["share"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.raw("as " + share["token"])["ok"]
+    assert all("seen_by" not in w for w in agent.cmd("windows")["windows"])
+    s.cmd("sheet", share["cursor"], "window", a)
+    assert not [r for r in sheet(s, share["cursor"])["rows"] if r["id"].startswith("seen-")]
+    s.cmd("sheet", share["cursor"], "close")
+    s.cmd("sheet", 1, "desktop", "HEADLESS-1", 1)
+    click_row(s, "seen-1")
+    wait_for(lambda: [x["name"] for x in s.cmd("audiences")["audiences"]] == ["Kai", "Elsewhere"], "Bea's to end")
+    assert by(a) == "Kai"
+    s.alive()
+
+
 def test_nobody_else_answers_the_question(s):
     """An app cannot rewrite, or close, the question whether to lend a cursor
     (nor another app's notification from another bus), and gets no more
@@ -5955,6 +6010,7 @@ TESTS = [
     test_an_audience_is_watched_live,
     test_an_audience_keeps_running,
     test_an_audience_is_told_what_it_sees,
+    test_an_audience_in_the_menus,
     test_nobody_else_answers_the_question,
     test_apps_cannot_stop_the_desktop,
     test_launcher_runs_commands,
