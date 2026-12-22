@@ -52,6 +52,24 @@ the desktop program. It allows two seconds for final messages after EOF.
   and session key are undocumented
   and may be missed. Stop sharing before locking or leaving the Mac.
 
+The host requests BGRA for the selected window. It estimates a common
+corner radius from the four alpha diagonals of the first complete frame
+after configuration. Four opaque corners give zero. An ambiguous sample
+keeps the previous estimate. The host uses the existing picker stream
+and takes no separate screenshot. Both BGRA and fallback NV12 request
+sRGB, and the video uses sRGB transfer with BT.709 primaries and matrix
+in video range.
+
+At normal sizes it requests whole pixels rounded up, then copies the
+rightmost column or bottom row when H.264 needs even dimensions. The
+PICTURE size in points includes the spare edges so the viewer can crop
+them. WINDOW always reports the actual window size. If a fresh BGRA
+stream delivers a complete frame of the wrong size or format, or the
+configuration is invalid, the host falls back to even NV12 capture for
+the session. A silent stream can be minimized and keeps its format.
+At encoder limits, tiny dimensions and in this fallback, the viewer
+stretches the picture to the original window size.
+
 The host fits even pixel dimensions within 4096 per side and 34,560
 16×16 blocks, the low-latency H.264 limits measured on one Mac. Dropped
 frames retry at the same resolution. Three seconds of consecutive drops
@@ -69,7 +87,12 @@ simulated encoder failure and input refusal without inspecting the desktop.
 It includes `make -C mac/host check-relay`, which exercises temporary
 sockets, simultaneous reads and writes, one viewer per start, missing and
 stale sockets, stalled pipes and final messages with a synthetic stream.
-The real SSH and viewer path still needs a supervised end-to-end test.
+The earlier NV12 host has streamed a real window over SSH. The BGRA
+path, visible corners and behavior during a drag still need a live check.
+`make -C mac/host check-video` also decodes a synthetic 603×505 window
+with FFmpeg to check single-pixel lines and both spare edges. It checks
+six flat sRGB patches after encoding from even BGRA, padded BGRA and
+video-range NV12. These are generated samples, independent of the display.
 
 ### Supervised local streaming check
 

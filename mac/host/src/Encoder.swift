@@ -23,7 +23,8 @@ protocol PictureEncoder: AnyObject {
 final class Encoder: PictureEncoder {
     private let session: VTCompressionSession
 
-    init(width: Int, height: Int, lowLatency: Bool = true, maxSliceBytes: Int? = nil) throws {
+    init(width: Int, height: Int, lowLatency: Bool = true, maxSliceBytes: Int? = nil,
+         sRGB: Bool = false) throws {
         guard let w = Int32(exactly: width), let h = Int32(exactly: height),
               w > 0, h > 0, w.isMultiple(of: 2), h.isMultiple(of: 2) else {
             throw VideoError("NV12 dimensions must be positive even integers within Int32")
@@ -42,7 +43,10 @@ final class Encoder: PictureEncoder {
             kVTCompressionPropertyKey_AllowFrameReordering: false,
             kVTCompressionPropertyKey_AverageBitRate: 15_000_000,
             kVTCompressionPropertyKey_ColorPrimaries: kCVImageBufferColorPrimaries_ITU_R_709_2,
-            kVTCompressionPropertyKey_TransferFunction: kCVImageBufferTransferFunction_ITU_R_709_2,
+            // Preserve desktop sRGB levels through RGB -> 709 YCbCr.
+            // A 709 transfer here would darken midtones before encoding.
+            kVTCompressionPropertyKey_TransferFunction: sRGB ? kCVImageBufferTransferFunction_sRGB
+                : kCVImageBufferTransferFunction_ITU_R_709_2,
             kVTCompressionPropertyKey_YCbCrMatrix: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
             kVTCompressionPropertyKey_ExpectedFrameRate: 60
         ] as CFDictionary), "Configure H.264")
