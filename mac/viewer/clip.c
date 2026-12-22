@@ -36,6 +36,7 @@ struct fetch {
 	struct clip *clip;
 	struct wl_list link;
 	uint32_t serial;
+	int64_t until; // when what was typed for it is no reason any more
 	int fd;
 	struct wl_event_source *readable, *late;
 	uint8_t *data;
@@ -124,7 +125,9 @@ static void fetch_free(struct fetch *fetch) {
 
 static void fetch_done(struct fetch *fetch, enum wire_clip_result result) {
 	struct instance *instance = fetch->clip->instance;
-	if (result == WIRE_CLIP_HERE && !wire_is_text(fetch->data, fetch->size)) {
+	/* (The timer is late when we are.) */
+	if (result == WIRE_CLIP_HERE && (now_ms() >= fetch->until ||
+			!wire_is_text(fetch->data, fetch->size))) {
 		result = WIRE_CLIP_GONE;
 	}
 	answer(instance->viewer, instance->id, fetch->serial, result, fetch->data,
@@ -166,7 +169,7 @@ void clip_forbid(struct clip *clip) {
 	}
 }
 
-static bool fetch_begin(struct clip *clip, int64_t left) {
+static bool fetch_begin(struct clip *clip, int64_t until) {
 	int ends[2];
 	struct fetch *fetch = calloc(1, sizeof(*fetch));
 	uint8_t *data = malloc(TEXT_MAX + 1);
@@ -182,12 +185,14 @@ static bool fetch_begin(struct clip *clip, int64_t left) {
 	struct wl_event_loop *loop = clip->instance->viewer->loop;
 	fetch->clip = clip;
 	fetch->serial = clip->serial;
+	fetch->until = until;
 	fetch->fd = ends[0];
 	fetch->data = data;
 	fetch->readable = wl_event_loop_add_fd(loop, ends[0], WL_EVENT_READABLE,
 		fetch_readable, fetch);
 	fetch->late = wl_event_loop_add_timer(loop, fetch_late, fetch);
-	wl_event_source_timer_update(fetch->late, (int)left);
+	int64_t left = until - now_ms();
+	wl_event_source_timer_update(fetch->late, left > 1 ? (int)left : 1);
 	wl_list_insert(&clip->fetches, &fetch->link);
 	return true;
 }
@@ -195,13 +200,13 @@ static bool fetch_begin(struct clip *clip, int64_t left) {
 void clip_wanted(struct viewer *viewer, uint32_t id, uint32_t serial) {
 	struct instance *instance = instance_by_id(viewer, id);
 	struct clip *clip = instance ? instance->clip : NULL;
-	int64_t left = clip ? clip->paste_until - now_ms() : 0;
-	bool typed = clip && clip->paste == serial && left > 0;
+	bool typed = clip && clip->paste == serial && now_ms() < clip->paste_until;
 	if (typed) {
 		clip->paste = 0;
 	}
 	if (!typed || serial != clip->serial || !clip->selection || !clip->selection->text ||
-			wl_list_length(&clip->fetches) >= FETCHES_MAX || !fetch_begin(clip, left)) {
+			wl_list_length(&clip->fetches) >= FETCHES_MAX ||
+			!fetch_begin(clip, clip->paste_until)) {
 		answer(viewer, id, serial, WIRE_CLIP_GONE, NULL, 0);
 	}
 }
