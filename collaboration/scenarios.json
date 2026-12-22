@@ -1,0 +1,56 @@
+[
+  {
+    "case": "private note absent from viewer's workspace",
+    "session": "bea",
+    "settings": {},
+    "expected": [["list", "view"], ["mac", "view"]]
+  },
+  {
+    "case": "presence without a target handle",
+    "session": "bea",
+    "settings": {"note": "placeholder"},
+    "expected": [["list", "view"], ["mac", "view"], [null, "placeholder"]]
+  },
+  {
+    "case": "direct grant reveals note to one reader",
+    "session": "bea",
+    "settings": {"note": "placeholder", "read": true},
+    "expected": [["list", "view"], ["mac", "view"], ["note", "view"]]
+  },
+  {
+    "case": "editor can work without seeing the private note",
+    "session": "kai",
+    "settings": {"note": "placeholder", "read": true},
+    "expected": [["list", "interact"], ["mac", "view"], [null, "placeholder"]]
+  },
+  {
+    "case": "viewer can arrange without document input",
+    "session": "bea",
+    "settings": {"arrange": true},
+    "expected": [["list", "view", "move"], ["mac", "view", "move"]]
+  },
+  {
+    "case": "source withdrawal overrides the owner's view",
+    "session": "jo",
+    "settings": {"capture": false},
+    "expected": [["list", "interact", "move"], ["note", "interact", "move"]]
+  },
+  {
+    "case": "one task even when the team can read and move everything",
+    "session": "pip",
+    "settings": {"note": "members", "arrange": true},
+    "expected": [["list", "interact"]]
+  },
+  {
+    "case": "membership removal defeats the named exception",
+    "session": "bea",
+    "settings": {"access": false, "read": true},
+    "expected": null
+  },
+  {
+    "case": "ending the task removes the entire agent view",
+    "session": "pip",
+    "settings": {"agent": false},
+    "expected": null
+  }
+]

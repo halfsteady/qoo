@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Qoo · Sharing lab</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="wrap bar">
+  <h1><span class="logo">qoo</span><span>Sharing lab</span></h1>
+  <span class="status"><i></i>Offline simulation</span>
+  <button id="reset">↺ &nbsp; Reset</button>
+</div></header>
+<main class="wrap">
+  <section aria-label="Choose a perspective" class="choose">
+    <h2>Preview as</h2>
+    <div id="people" role="group" aria-label="Participant"></div>
+  </section>
+  <div class="layout">
+    <section class="surface" aria-label="Participant view">
+      <div class="spaces">
+        <div role="group" aria-label="Desktop">
+          <button id="studio">Shared studio</button><button id="home">My desk</button>
+        </div>
+        <div id="rights"></div>
+      </div>
+      <div id="canvas"></div>
+      <div id="caption" aria-live="polite"></div>
+    </section>
+    <aside>
+      <div class="section">
+        <div class="row"><h2>Jo’s controls</h2><span class="tag">Owner</span></div>
+        <p>Change the rules here while previewing someone else’s screen.</p>
+        <fieldset><legend>Speaker note</legend>
+          <div class="seg" role="group" aria-label="Note audience">
+            <button data-note="private">Hidden</button>
+            <button data-note="placeholder">Box only</button>
+            <button data-note="members">Readable</button>
+          </div>
+          <p id="notehint"></p>
+        </fieldset>
+        <div id="switches"></div>
+      </div>
+      <div class="section trial">
+        <h3>Try revoking an edit</h3>
+        <p>Queue Pip’s edit, turn off Pip’s access, then try to apply it.</p>
+        <div class="row"><button id="queue">Queue edit</button><button id="apply" disabled>Apply edit</button></div>
+        <div id="result" role="status"></div>
+      </div>
+    </aside>
+  </div>
+  <footer>Local sample data only. Everyone using this page can switch roles. Nothing connects to Qoo or a Mac. Reloading clears your changes.</footer>
+</main>
+<script src="model.js"></script>
+<script src="demo.js"></script>
+</body>
+</html>
