@@ -171,9 +171,10 @@ static void see_if_that_was_all(struct viewer *viewer) {
 }
 
 /* Those of an app that the host has named go first: that is all there is of
- * it. (On a locked Mac nothing is named, so that time does not count.) */
+ * it. (On a locked Mac, or without the permission to see windows, nothing is
+ * named, so that time does not count.) */
 static void see_what_is_missing(struct viewer *viewer) {
-	if (viewer->back && !viewer->trouble) {
+	if (viewer->back && !viewer->trouble && !viewer->blind) {
 		viewer->back++;
 		if (viewer->back > CHOSEN_SECONDS) {
 			apps_sweep(viewer, true);

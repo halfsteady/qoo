@@ -168,7 +168,7 @@ grey window closes it here only.
 After a new connection the host's numbers are new, so `qoo-mac` finds out which
 window is which: one of the same app and role, and of the same title or number.
 What the host has not named again after five seconds has been closed at the Mac,
-and goes. (A minute, if it does not name the app either: somebody there may be
+and goes. (Not while the Mac is locked or may not see windows yet.) (A minute, if it does not name the app either: somebody there may be
 choosing.)
 
 The first connection is not tried again, and neither is one that ended for a

@@ -84,8 +84,8 @@ static void show(char *text) {
 	fputs("notify 0 The Mac ", out);
 	put_escaped(out, about);
 	fputs("\\n", out);
-	fputc(toupper((unsigned char)text[0]), out);
-	put_escaped(out, text + 1);
+	text[0] = (char)toupper((unsigned char)text[0]);
+	put_escaped(out, text);
 	fputc('\n', out);
 	if (fclose(out) == 0) {
 		/* (It is heard even if we are gone by then; no need to wait.) */

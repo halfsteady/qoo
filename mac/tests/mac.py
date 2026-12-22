@@ -1343,7 +1343,20 @@ def test_mac_is_not_allowed_yet(s):
     mac.conn.shutdown(socket.SHUT_RDWR)
     mac.capture = 1
     wait_for(lambda: mac.said("show", 1), "it to ask again", 6)
-    opened(s, mac, 11, 1, title="A", w=300, h=200)
+    a = opened(s, mac, 11, 1, title="A", w=300, h=200, color=BLUE)
+    # It is taken away again. The window is not named then, but not gone either.
+    mac.capture = 0
+    mac.shown = set()
+    held, mac.windows = mac.windows, {}
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    wait_for(lambda: mac.viewers == 3, "it to be connected again", 6)
+    time.sleep(7)
+    assert titles(s) == ["A" + AWAY], titles(s)
+    mac.windows = held
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    mac.capture = 1
+    wait_for(lambda: titles(s) == ["A"], "it to be there again", 8)
+    colour(s, "again", *spot(s, a), BLUE)
 
 
 def test_mac_apps_in_the_launcher(s):
@@ -1466,6 +1479,11 @@ def test_mac_says_it_in_qoo(s):
     done = subprocess.run([BIN, "--socket", mac.path, "--notify", "Nonesuch"], env=s.env, timeout=5)
     wait_for(lambda: said(), "the word about Nonesuch")
     assert said()[0][1].startswith("The Mac has no app called Nonesuch") and done.returncode == 1, said()
+    clear()
+    assert subprocess.run([BIN, "--notify", "--socket", mac.path, "\\nowhere\nnow"], env=s.env,
+                          timeout=5).returncode == 1
+    wait_for(lambda: said(), "a word with odd letters")
+    assert "called \\nowhere\nnow," in said()[0][1], said()
     clear()
     for i in range(50):
         mac.notice(f"Complaint {i}")
