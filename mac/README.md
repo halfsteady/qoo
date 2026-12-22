@@ -122,6 +122,8 @@ because qoo's own shortcuts and ⌘ want the same key on many keyboards.
 has waited a second for its window to be on some screen, and when it is again.
 In between no picture is made, sent or decoded; the window's capture and decoder
 may stay. A desktop that only an agent is looking at counts as a screen.
+A window minimised in qoo is not minimised on the Mac: there it would give no
+pictures at all, as a first try on a real one showed.
 
 **When something is wrong**, say it in words: Screen Recording not allowed,
 Accessibility not allowed, the Mac is locked, the Mac is asleep. The windows
