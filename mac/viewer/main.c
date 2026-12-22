@@ -285,6 +285,8 @@ static const char USAGE[] =
 	"  -l, --list           print the Mac's apps: name, bundle id, running or -\n"
 	"  -c, --command KEY    which key is Command: alt (default), super or ctrl\n"
 	"  -s, --scale N        pixels for each point, 0.5 to 4 (default 1)\n"
+	"  -p, --program PATH   the host on the Mac, as its shell would take it, if\n"
+	"                       ssh does not find qoo-mac-host there\n"
 	"      --socket PATH    a socket on this machine instead of ssh\n"
 	"  -h, --help\n"
 	"      --version\n";
@@ -292,10 +294,12 @@ static const char USAGE[] =
 int main(int argc, char *argv[]) {
 	struct viewer viewer = { .command = COMMAND_ALT, .scale = 1 };
 	const char *socket = NULL;
+	char *program = "qoo-mac-host";
 	enum { SOCKET = 256, VERSION };
 	static const struct option options[] = {
 		{ "list", no_argument, NULL, 'l' },
 		{ "command", required_argument, NULL, 'c' },
+		{ "program", required_argument, NULL, 'p' },
 		{ "scale", required_argument, NULL, 's' },
 		{ "socket", required_argument, NULL, SOCKET },
 		{ "help", no_argument, NULL, 'h' },
@@ -303,7 +307,7 @@ int main(int argc, char *argv[]) {
 		{ 0 },
 	};
 	int option;
-	while ((option = getopt_long(argc, argv, "lc:s:h", options, NULL)) != -1) {
+	while ((option = getopt_long(argc, argv, "lc:p:s:h", options, NULL)) != -1) {
 		char *end;
 		switch (option) {
 		case 'l':
@@ -314,6 +318,9 @@ int main(int argc, char *argv[]) {
 				fprintf(stderr, "qoo-mac: --command is alt, super or ctrl\n");
 				return 2;
 			}
+			break;
+		case 'p':
+			program = optarg;
 			break;
 		case 's':
 			viewer.scale = strtod(optarg, &end);
@@ -370,7 +377,7 @@ int main(int argc, char *argv[]) {
 		viewer.link = link_to_socket(viewer.loop, socket, &handler, &viewer);
 	} else {
 		char *ssh[] = { "ssh", "-T", "-o", "ServerAliveInterval=5", "--",
-			mac, "qoo-mac-host", "--stdio", NULL };
+			mac, program, "--stdio", NULL };
 		viewer.patience = LOGIN_SECONDS;
 		viewer.link = link_to_program(viewer.loop, ssh, &handler, &viewer);
 	}

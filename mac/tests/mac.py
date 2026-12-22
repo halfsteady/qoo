@@ -845,6 +845,17 @@ def test_mac_options(s):
     assert told("--help")[0] == 0 and re.match(r"qoo-mac \d", told("--version")[1])
     assert told("--scale", "9", "mac")[0] == 2 and told("--command", "tab", "mac")[0] == 2
     assert told("-oProxyCommand=true")[0] == 2 and told("--", "-oProxyCommand=true")[0] == 2
+    # What it asks ssh for.
+    os.mkdir(os.path.join(s.runtime, "bin"))
+    ssh = os.path.join(s.runtime, "bin", "ssh")
+    with open(ssh, "w") as f:
+        f.write('#!/bin/sh\nfor word; do echo "[$word]"; done >&2\n')
+    os.chmod(ssh, 0o755)
+    s.env["PATH"] = os.path.dirname(ssh) + ":" + s.env.get("PATH", os.environ["PATH"])
+    for options, program in ((), "qoo-mac-host"), (("-p", "~/qoo/host"), "~/qoo/host"):
+        code, text = told(*options, "me@mac", "Notes")
+        assert code == 1 and f"[--]\n[me@mac]\n[{program}]\n[--stdio]\n" in text, text
+        assert "Notes]" not in text, text
     code, text = told("--socket", "/nowhere")
     assert code == 1 and "cannot reach /nowhere" in text, text
 

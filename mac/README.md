@@ -23,6 +23,9 @@ how it is to be used, once there is a host:
     qoo-mac MAC Notes "Google Chrome"      # their windows; starts them if need be
     qoo-mac MAC                            # the windows of every app
 
+`MAC` is a name ssh knows. ssh has to find `qoo-mac-host` there, or be told
+where it is with `--program`.
+
 Each window of a Mac app becomes an ordinary window in qoo. The app keeps
 running on macOS. Its picture comes over as video, and what qoo's cursors do
 in it goes back. Tiling, desktops, the overview, lending a window to an agent
