@@ -303,13 +303,15 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		bool view = !strcmp(which, "ask-view") || !strcmp(which, "new-view");
 		/* "screen=NAME" before the label keeps the share to that screen, and
 		 * "apart=on|off" says whether what it starts is kept apart from what
-		 * is the person's (else that is as chosen in Settings). */
+		 * is the person's (else that is as chosen in Settings), and
+		 * "folder=NAME" that those find that folder, from an earlier loan. */
 		struct qoo_output *screen = NULL;
 		enum qoo_apart apart = qoo_apart_chosen(server);
+		char folder[48] = "";
 		while (*rest == ' ') rest++;
 		while (strcmp(which, "asked") && (!strncmp(rest, "screen=", 7) ||
-				!strncmp(rest, "apart=", 6))) {
-			bool about_screen = rest[0] == 's';
+				!strncmp(rest, "apart=", 6) || !strncmp(rest, "folder=", 7))) {
+			bool about_screen = rest[0] == 's', about_folder = rest[0] == 'f';
 			char *value = strchr(qoo_next_word(&rest), '=') + 1;
 			if (about_screen) {
 				screen = qoo_output_by_name(server, value);
@@ -317,6 +319,14 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 					reply_error(out, "no such screen, or it is off (see outputs)");
 					return;
 				}
+			} else if (about_folder) {
+				/* (Not for one who asks: the question does not say so.) */
+				if (!qoo_folder_name(value) || !strncmp(which, "ask", 3)) {
+					reply_error(out, "folder=NAME is one plain word, and for "
+						"share new only");
+					return;
+				}
+				snprintf(folder, sizeof(folder), "%s", value);
 			} else if (!strcmp(value, "off")) {
 				apart = QOO_APART_OPEN;
 			} else if (strcmp(value, "on")) {
@@ -352,7 +362,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			cursor = qoo_cursor_by_id(server, (uint32_t)atoi(which));
 			if (!cursor) {
 				reply_error(out, "usage: share new|new-view|ask|ask-view|CURSOR [screen=NAME] "
-					"[apart=on|off] [LABEL]");
+					"[apart=on|off] [folder=NAME] [LABEL]");
 				return;
 			}
 			if (screen) {
@@ -368,6 +378,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		grant->apart = apart;
+		if (folder[0]) {
+			snprintf(grant->folder, sizeof(grant->folder), "%s", folder);
+		}
 		if (screen) {
 			qoo_grant_set_fence(server, grant, screen);
 		}

@@ -25,6 +25,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "qoo.h"
@@ -37,7 +38,7 @@ struct qoo_door {
 	struct wl_list link;
 	struct qoo_server *server;
 	uint32_t grant, cursor;
-	char label[64];
+	char label[64], folder[96];
 	enum qoo_apart apart;
 	char *path; // of the socket; NULL: nobody comes in any more
 	int fd;
@@ -49,13 +50,16 @@ struct qoo_door {
 
 /* What an app needs. All that is not named here it does not find: pictures of
  * the screens, pointers and keyboards of its own making, the list of windows,
- * bars and covers over everything, the screens' settings, keeping the screen
- * from locking, and whatever is added to qoo later. */
+ * bars and covers over everything, where the screens are and their settings,
+ * keeping the screen from locking, and whatever is added to qoo later. (The
+ * middle-click selection stays within an app, see cseat.c. A token from
+ * xdg_activation is good for the cursor it was given to, and what it brings
+ * forward is a window of the asker's own.) */
 bool qoo_door_lets(const struct wl_global *global) {
 	static const char *const needed[] = {"wl_compositor", "wl_subcompositor",
 		"wl_shm", "wl_output", "wl_data_device_manager", "xdg_wm_base",
 		"xdg_activation_v1", "zxdg_decoration_manager_v1",
-		"zxdg_output_manager_v1", "wp_viewporter", "wp_fractional_scale_manager_v1",
+		"wp_viewporter", "wp_fractional_scale_manager_v1",
 		"wp_single_pixel_buffer_manager_v1", "wp_cursor_shape_manager_v1",
 		"zwp_primary_selection_device_manager_v1", NULL};
 	const char *what = wl_global_get_interface(global)->name;
@@ -190,6 +194,7 @@ void qoo_door_over(struct qoo_server *server, uint32_t grant) {
 void qoo_door_finish(struct qoo_server *server) {
 	struct qoo_door *door, *tmp;
 	wl_list_for_each_safe(door, tmp, &server->doors, link) {
+		door->ending = true;
 		door_shut(door);
 		box_end(door);
 	}
@@ -224,26 +229,42 @@ const char *qoo_apart_trouble(struct qoo_server *server, struct qoo_cursor *curs
 		"Docker here to make one with" : NULL;
 }
 
-/* A folder that is this agent's from one loan to the next: by its label, and
- * by all of it, as two may look the same with the odd characters left out. */
-static void agent_folder(const char *label, char *path, size_t size) {
-	uint32_t sum = 2166136261u;
-	char plain[25];
+/* A name that can be given to an agent's folder: one plain word. */
+bool qoo_folder_name(const char *name) {
+	size_t len = strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+		"0123456789._-");
+	return len > 0 && !name[len] && len <= 40 && name[0] != '.' && strcmp(name, "loans");
+}
+
+/* Each loan has a folder of its own, called after whom it is to and when: what
+ * an agent calls itself says nothing about who it is, and is not enough to be
+ * given what another has left. (To go on with one: "share new folder=NAME".) */
+void qoo_apart_folder(struct qoo_server *server, struct qoo_grant *grant) {
+	char plain[25], when[20] = "";
 	size_t n = 0;
-	for (const unsigned char *p = (const unsigned char *)label; *p; p++) {
-		sum = (sum ^ *p) * 16777619u;
+	for (const char *p = grant->label; *p; p++) {
 		bool fine = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
 			(*p >= '0' && *p <= '9');
 		if (n + 1 < sizeof(plain) && (fine || (n && plain[n - 1] != '-'))) {
-			plain[n++] = fine ? (char)*p : '-';
+			plain[n++] = fine ? *p : '-';
 		}
 	}
+	n -= n && plain[n - 1] == '-';
 	plain[n] = '\0';
+	time_t now = time(NULL);
+	struct tm tm;
+	if (localtime_r(&now, &tm)) {
+		strftime(when, sizeof(when), "%Y%m%d-%H%M", &tm);
+	}
+	snprintf(grant->folder, sizeof(grant->folder), "loans/%s-%s-%08x-%u",
+		n ? plain : "agent", when, qoo_epoch(server), grant->id);
+}
+
+static void folder_path(const char *folder, char *path, size_t size) {
 	const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-	snprintf(path, size, "%s%s/qoo/agents/%s%s%08x",
-		data && data[0] == '/' ? data : home ? home : "/tmp",
-		data && data[0] == '/' ? "" : "/.local/share", plain,
-		n && plain[n - 1] != '-' ? "-" : "", sum);
+	bool own = data && data[0] == '/';
+	snprintf(path, size, "%s%s/qoo/agents/%s", own ? data : home ? home : "/tmp",
+		own ? "" : "/.local/share", folder);
 }
 
 /* (Where its folder is, is for the person to know, and not for the agent.) */
@@ -252,7 +273,7 @@ void qoo_apart_write(struct qoo_server *server, FILE *out, struct qoo_grant *gra
 		qoo_apart_name(grant->apart));
 	if (grant->apart == QOO_APART_BOX && !grant->view && !server->ipc_cursor) {
 		char path[1024];
-		agent_folder(grant->label, path, sizeof(path));
+		folder_path(grant->folder, path, sizeof(path));
 		fputs(",\"files\":", out);
 		qoo_json_string(out, path);
 	}
@@ -291,6 +312,7 @@ struct qoo_door *qoo_door_for(struct qoo_server *server, struct qoo_cursor *curs
 	door->apart = grant->apart;
 	door->fd = fd;
 	snprintf(door->label, sizeof(door->label), "%s", grant->label);
+	snprintf(door->folder, sizeof(door->folder), "%s", grant->folder);
 	unlink(addr.sun_path);
 	mode_t before = umask(0177); // (as for the control socket)
 	bool bound = bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0;
@@ -334,7 +356,7 @@ void qoo_door_exec(struct qoo_door *door, const char *cmd) {
 	}
 	char name[48], files[1024];
 	box_name(door, name, sizeof(name));
-	agent_folder(door->label, files, sizeof(files));
+	folder_path(door->folder, files, sizeof(files));
 	execlp("qoo-apart", "qoo-apart", "run", name, door->path, files, cmd, (char *)NULL);
 	_exit(127);
 }

@@ -104,6 +104,7 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 	grant->revision = 1;
 	grant->view = view;
 	grant->apart = qoo_apart_chosen(server);
+	qoo_apart_folder(server, grant);
 	grant->cursor = cursor->id;
 	wl_list_insert(server->grants.prev, &grant->link);
 	wlr_log(WLR_INFO, "cursor %u shared with \"%s\" (share %u)", cursor->id,

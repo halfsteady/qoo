@@ -9,11 +9,16 @@
 # and a folder of its own, and it has no network: one that had could reach
 # whatever listens on this machine, a shared screen included. (Nor is it told
 # this machine's name, or the names in its DNS settings.)
+#
+# When the loan ends the door goes, and nothing more is started; the container
+# stays while a window of it is open, and only "end" removes it. Making and
+# ending take turns, so that one that is still being made is ended too.
 set -e
 IMAGE=${QOO_APP_IMAGE:-qoo-dev}
 NAME=$2
 # Never anything but a container this script has made.
 case "$NAME" in qoo-agent-*) ;; *) echo "usage: see $0" >&2; exit 1 ;; esac
+LOCK=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$NAME.lock
 
 fail() {
 	echo "qoo-apart: $1" >&2
@@ -23,46 +28,74 @@ fail() {
 running() {
 	[ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]
 }
+# A path as a part of --mount, which are set apart by commas.
+part() {
+	printf '"%s=%s"' "$1" "$(printf %s "$2" | sed 's/"/""/g')"
+}
+
+make() {
+	# What a qoo that was here before did not get to end.
+	docker ps -a --filter "label=qoo.session=$QOO_SOCKET" --format '{{.Names}}' 2>/dev/null |
+	while read -r old; do
+		case "$old" in "${NAME%-*}"-*) continue ;; esac
+		docker rm -f "$old" >/dev/null 2>&1 || true
+		rm -f "${LOCK%/*}/$old.lock"
+	done
+	mkdir -p "$FOLDER"
+	chmod 700 "$FOLDER"
+	# (--mount, and not -v, which makes a folder of a door that has just gone.)
+	docker run -d --rm --init --pull never --name "$NAME" \
+		--label "qoo.session=$QOO_SOCKET" -u "$(id -u):$(id -g)" \
+		--network none --hostname agent --dns 127.0.0.1 --dns-search . \
+		--cap-drop ALL --security-opt no-new-privileges \
+		--read-only --tmpfs /tmp:mode=1777 --tmpfs /run:mode=1777 \
+		--shm-size 256m --pids-limit 1024 --memory "${QOO_AGENT_MEMORY:-4g}" \
+		--mount "type=bind,$(part src "$DOOR"),dst=/qoo/wayland" \
+		--mount "type=bind,$(part src "$FOLDER"),dst=/home/agent" -w /home/agent \
+		-e HOME=/home/agent -e WAYLAND_DISPLAY=/qoo/wayland \
+		-e XDG_RUNTIME_DIR=/tmp/run -e LANG=C.UTF-8 \
+		-e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/run/bus \
+		-e NO_AT_BRIDGE=1 -e TZ="${TZ:-}" \
+		"$IMAGE" sh -c 'mkdir -m 700 /tmp/run && exec dbus-daemon --session \
+			--nofork --address=unix:path=/tmp/run/bus' 2>&1 >/dev/null
+}
 
 case "$1" in
 end)
-	docker rm -f "$NAME" >/dev/null 2>&1 || true
+	(
+		flock -w 60 9 || true
+		docker rm -f "$NAME" >/dev/null 2>&1 || true
+		rm -f "$LOCK"
+	) 9>"$LOCK"
 	exit 0 ;;
 run) ;;
 *)	echo "usage: see $0" >&2; exit 1 ;;
 esac
 
 DOOR=$3 FOLDER=$4 COMMAND=$5
-if ! running; then
-	# What a qoo that was here before did not get to end.
-	docker ps -a --filter "label=qoo.session=$QOO_SOCKET" --format '{{.Names}}' 2>/dev/null |
-	while read -r old; do
-		case "$old" in "${NAME%-*}"-*) ;; *) docker rm -f "$old" >/dev/null 2>&1 || true ;; esac
-	done
-	mkdir -p "$FOLDER"
-	chmod 700 "$FOLDER"
-	SAID=$(docker run -d --rm --init --pull never --name "$NAME" \
-		--label "qoo.session=$QOO_SOCKET" -u "$(id -u):$(id -g)" \
-		--network none --hostname agent --dns 127.0.0.1 --dns-search . \
-		--cap-drop ALL --security-opt no-new-privileges \
-		--read-only --tmpfs /tmp:mode=1777 --tmpfs /run:mode=1777 \
-		--shm-size 256m --pids-limit 1024 --memory "${QOO_AGENT_MEMORY:-4g}" \
-		-v "$DOOR:/qoo/wayland" -v "$FOLDER:/home/agent" -w /home/agent \
-		-e HOME=/home/agent -e WAYLAND_DISPLAY=/qoo/wayland \
-		-e XDG_RUNTIME_DIR=/tmp/run -e LANG=C.UTF-8 \
-		-e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/run/bus \
-		-e NO_AT_BRIDGE=1 -e TZ="${TZ:-}" \
-		"$IMAGE" sh -c 'mkdir -m 700 /tmp/run && exec dbus-daemon --session \
-			--nofork --address=unix:path=/tmp/run/bus' 2>&1 >/dev/null) || true
+# The loan has ended before it came to this. (There may be windows of it still.)
+late() {
+	rm -f "$LOCK"
+	exit 3
+}
+(
+	flock -w 60 9 || fail "Its container takes too long to start."
+	[ -S "$DOOR" ] || late
+	SAID=
+	running || SAID=$(make) || true
 	n=0
 	until running && docker exec "$NAME" test -S /tmp/run/bus 2>/dev/null; do
+		[ -S "$DOOR" ] || late
 		n=$((n + 1))
 		[ $n -lt 50 ] || fail "Its container could not be started. ${SAID:-}"
 		sleep 0.1
 	done
-fi
-# (The loan may have ended while that was going on.)
-[ -S "$DOOR" ] || { docker rm -f "$NAME" >/dev/null 2>&1 || true; exit 0; }
+) 9>"$LOCK" || {
+	code=$?
+	[ $code != 3 ] || exit 0
+	exit $code
+}
+[ -S "$DOOR" ] || exit 0
 
 exec docker exec -e XDG_ACTIVATION_TOKEN="${XDG_ACTIVATION_TOKEN:-}" \
 	-e DESKTOP_STARTUP_ID="${DESKTOP_STARTUP_ID:-}" \

@@ -4864,8 +4864,7 @@ def test_an_agents_programs_have_a_door_of_their_own(s):
     found = set(re.findall(r"interface: '(\w+)'", read(seen + ".globals")))
     assert {"wl_compositor", "xdg_wm_base", "wl_seat", "wl_shm", "wl_output"} <= found, found
     assert not [g for g in found if re.search("capture|screencopy|virtual|toplevel|layer|"
-                                              "output_manager_v1$|transient|inhibit|lock", g)
-                and g != "zxdg_output_manager_v1"], found
+                                              "output_manager|transient|inhibit|lock", g)], found
     assert not os.path.exists(seen + ".png") and read(seen + ".grim")
     assert "QOO_SOCKET" not in read(seen + ".env") and "-agent-" in read(seen + ".env")
     door = re.search("WAYLAND_DISPLAY=(.*)", read(seen + ".env")).group(1)
@@ -4944,11 +4943,46 @@ def test_a_person_pastes_into_an_agents_program(s):
 APART_TOOLS = os.path.join(tempfile.gettempdir(), f"qoo-tools-{os.getpid()}")
 
 
+def play_docker():
+    """Put a script in Docker's place, and qoo-apart beside it. It writes down
+    what is asked of it; its container takes a while to be made (as long as
+    the file "slow" says) and a while more to be ready; and what it is to run
+    in there it runs here, behind the door it was given. Returns a function:
+    the calls of a kind so far, each as a list of words."""
+    tools = APART_TOOLS
+    with open(os.path.join(tools, "docker"), "w") as f:
+        f.write(f"""#!/bin/sh
+said=$(for word; do printf '%s\\n' "$word"; done; echo ----)
+printf '%s\\n' "$said" >> {tools}/log
+case "$1" in
+inspect) [ -e {tools}/up ] && echo true ;;
+run)
+	sleep "$(cat {tools}/slow 2>/dev/null || echo 0)"
+	for word; do case "$word" in *,dst=/qoo/wayland) echo "$word" > {tools}/door ;; esac; done
+	touch {tools}/up
+	(sleep 0.6; touch {tools}/ready) >/dev/null 2>&1 & ;;
+exec)
+	while [ "$1" != sh ] && [ "$1" != test ]; do shift; done
+	[ "$1" = test ] && {{ [ -e {tools}/ready ]; exit; }}
+	[ -e {tools}/ready ] || {{ echo too early; exit 1; }}
+	WAYLAND_DISPLAY=$(sed 's/.*"src=\\([^"]*\\)".*/\\1/' {tools}/door) exec "$@" ;;
+rm) rm -f {tools}/up {tools}/ready ;;
+esac
+""")
+    shutil.copy(os.path.join(ROOT, "scripts", "qoo-apart"), tools)
+    os.chmod(os.path.join(tools, "docker"), 0o755)
+    log = os.path.join(tools, "log")
+
+    def calls(*kinds):
+        text = read(log) if os.path.exists(log) else ""
+        found = [c.splitlines() for c in text.split("----\n") if c]
+        return [c for c in found if c[0] in kinds and "test" not in c]
+    return calls
+
+
 def test_an_agents_container(s):
     """What an agent's container is made with, and that nothing is started
-    where there is none to be had. (Docker is played by a script here, which
-    writes down what is asked of it.)"""
-    log, up = os.path.join(APART_TOOLS, "log"), os.path.join(APART_TOOLS, "up")
+    where there is none to be had."""
     apps = os.path.join(APART_TOOLS, "applications")
     os.makedirs(apps)
     for name, program in (("Inside", "qoo-app inside"), ("Outside", "foot")):
@@ -4957,7 +4991,8 @@ def test_an_agents_container(s):
     share, agent = lend(s, "apart=on", "Claude: the big task")
     cid = share["cursor"]
     assert share["programs"] == "apart"
-    assert share["files"].startswith(s.dir + "/.local/share/qoo/agents/Claude-the-big-task-"), share
+    folders = s.dir + "/.local/share/qoo/agents/"
+    assert share["files"].startswith(folders + "loans/Claude-the-big-task-2"), share
     assert s.dir not in json.dumps(agent.cmd("me")), "it was told where the person's home is"
 
     # No Docker: refused, and its keys and its launcher start nothing either.
@@ -4968,33 +5003,18 @@ def test_an_agents_container(s):
     time.sleep(0.7)
     assert set(s.windows()) == before
 
-    with open(os.path.join(APART_TOOLS, "docker"), "w") as f:
-        f.write(f"""#!/bin/sh
-for word; do printf '%s\\n' "$word"; done >> {log}
-echo ---- >> {log}
-case "$1" in
-inspect) [ -e {up} ] && echo true ;;
-run) touch {up} ;;
-rm) rm -f {up} ;;
-esac
-""")
-    shutil.copy(os.path.join(ROOT, "scripts", "qoo-apart"), APART_TOOLS)
-    os.chmod(os.path.join(APART_TOOLS, "docker"), 0o755)
-
-    def calls(what):
-        text = read(log) if os.path.exists(log) else ""
-        return [c.splitlines() for c in text.split("----\n") if c.startswith(what + "\n")]
+    calls = play_docker()
     command = "qoo-app inside 'two words' \"$HOME\""
     assert agent.cmd("spawn", cid, text=command)["ok"]
-    ran = wait_for(lambda: [c for c in calls("exec") if "sh" in c], "it to be run")[0]
+    ran = wait_for(lambda: calls("exec"), "it to be run")[0]
     assert ran[-3:] == ["sh", "-c", command.removeprefix("qoo-app ")], ran
     made, = calls("run")
     name = made[made.index("--name") + 1]
     assert re.fullmatch(r"qoo-agent-[0-9a-f]{8}-%d" % share["id"], name) and ran[-4] == name
     # It is given its door and its folder, and nothing else that is here.
-    door, folder = [made[i + 1] for i, word in enumerate(made) if word == "-v"]
-    assert re.fullmatch(r".*/qoo-wayland-0-agent-[0-9a-f]{8}-\d+:/qoo/wayland", door), door
-    assert folder == share["files"] + ":/home/agent"
+    door, folder = [made[i + 1] for i, word in enumerate(made) if word == "--mount"]
+    assert re.fullmatch(r'type=bind,"src=[^"]*/qoo-wayland-0-agent-[0-9a-f]{8}-\d+",dst=/qoo/wayland', door), door
+    assert folder == f'type=bind,"src={share["files"]}",dst=/home/agent' and "-v" not in made
     assert os.stat(share["files"]).st_mode & 0o777 == 0o700
     for words in ("--network none", "--dns-search .", "--cap-drop ALL", "--security-opt no-new-privileges", "--read-only"):
         assert words in " ".join(made), words
@@ -5012,7 +5032,18 @@ esac
     assert "Outside" in s.cmd("launcher", 1)["launcher"]["results"]
     s.cmd("launcher", 1, "close")
     s.cmd("unshare", share["id"])
+    for w in [w for w in s.windows().values() if "started_by" in w]:
+        s.cmd("close", w["id"])
     wait_for(lambda: ["rm", "-f", name] in calls("rm"), "it to be ended")
+
+    # A loan to the same name does not find what that one left, unless it is
+    # given a folder by the person, and nobody can ask for one.
+    again = lend(s, "Claude: the big task")[0]
+    assert again["files"].startswith(folders + "loans/") and again["files"] != share["files"]
+    assert lend(s, "folder=site", "x")[0]["files"] == folders + "site" == lend(s, "folder=site", "y")[0]["files"]
+    for words in (("new", "folder=../x"), ("new", "folder=loans"), ("new", "folder=a/b"), ("new", "folder="),
+                  ("ask", "folder=site")):
+        assert s.q.cmd("share", *words, "z")["ok"] is False, words
 
     # Settings: on unless it is switched off there, for the next loan.
     s.cmd("set", "agent.apart", "on")
@@ -5026,7 +5057,65 @@ esac
     shutil.rmtree(APART_TOOLS)
 
 
-test_an_agents_container.env = {
+def test_an_agents_container_is_ended_once(s):
+    """Making a container, starting things in it and ending it, all at once:
+    windows outlive the loan, a launch that comes late takes nothing with it,
+    and the last window takes the container with it, once."""
+    os.makedirs(APART_TOOLS)
+    calls = play_docker()
+    slow = os.path.join(APART_TOOLS, "slow")
+    with open(slow, "w") as f:
+        f.write("0.7")
+    titles = lambda: {w["title"]: w["id"] for w in s.windows().values()}
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    # Two at once: one container, and neither goes in before it is ready.
+    # (The first is one program that opens a window, and another after it.)
+    own = os.path.join(s.dir, "foot.sock")
+    for command in (f"foot --server={own} & until [ -S {own} ]; do sleep 0.1; done; "
+                    f"footclient -s {own} -T one; sleep 1; footclient -s {own} -T two", "foot -T other"):
+        assert agent.cmd("spawn", cid, text=command)["ok"]
+    wait_for(lambda: {"one", "other"} <= set(titles()), "both windows")
+    made, = calls("run")
+    name = made[made.index("--name") + 1]
+    lock = os.path.join(s.runtime, name + ".lock")
+
+    # A launch that has to wait, until the loan has ended.
+    with open(lock) as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert agent.cmd("spawn", cid, text="foot -T late")["ok"]
+        time.sleep(0.4)
+        s.cmd("unshare", share["id"])
+        time.sleep(0.2)
+    time.sleep(1)
+    assert set(titles()) == {"one", "other"} and not calls("rm") and len(calls("exec")) == 2
+    # From one window to the next there is none for a moment: that is no end.
+    s.cmd("close", titles()["other"])
+    s.cmd("close", titles()["one"])
+    wait_for(lambda: set(titles()) == {"two"}, "the next window")
+    time.sleep(5.2)
+    assert set(titles()) == {"two"} and not calls("rm")
+    s.cmd("close", titles()["two"])
+    wait_for(lambda: calls("rm"), "it to be ended")
+
+    # The loan ends while the container is still being made.
+    with open(slow, "w") as f:
+        f.write("1.5")
+    share, agent = lend(s, "claude")
+    assert agent.cmd("spawn", share["cursor"], text="foot")["ok"]
+    wait_for(lambda: len(calls("run")) == 2, "it to be under way")
+    s.cmd("unshare", share["id"])
+    second = calls("run")[1]
+    wait_for(lambda: len(calls("rm")) == 2, "that one to be ended")
+    time.sleep(0.5)
+    assert calls("rm") == [["rm", "-f", name], ["rm", "-f", second[second.index("--name") + 1]]]
+    assert not os.path.exists(os.path.join(APART_TOOLS, "up")) and len(calls("exec")) == 2
+    assert not [f for f in os.listdir(s.runtime) if "agent" in f], os.listdir(s.runtime)
+    s.alive()
+    shutil.rmtree(APART_TOOLS)
+
+
+test_an_agents_container.env = test_an_agents_container_is_ended_once.env = {
     "PATH": APART_TOOLS + ":" + os.environ.get("PATH", "/usr/bin:/bin"), "XDG_DATA_DIRS": APART_TOOLS,
     "QOO_AGENT_APART": None}
 
@@ -5127,6 +5216,7 @@ TESTS = [
     test_an_agents_programs_have_a_door_of_their_own,
     test_a_person_pastes_into_an_agents_program,
     test_an_agents_container,
+    test_an_agents_container_is_ended_once,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
 ]

@@ -169,6 +169,7 @@ struct qoo_grant {
 	bool paused;
 	bool view;         // it may look, and nothing else
 	enum qoo_apart apart;
+	char folder[96];  // ... and where they find their files (door.c)
 	uint32_t revision; // goes up when it is paused or resumed, kept to a
 	                   // screen, or kept off a desktop
 };
@@ -953,6 +954,8 @@ void qoo_door_exec(struct qoo_door *door, const char *cmd);
 const char *qoo_apart_name(enum qoo_apart apart);
 enum qoo_apart qoo_apart_chosen(struct qoo_server *server);
 const char *qoo_apart_trouble(struct qoo_server *server, struct qoo_cursor *cursor);
+bool qoo_folder_name(const char *name);
+void qoo_apart_folder(struct qoo_server *server, struct qoo_grant *grant);
 void qoo_apart_write(struct qoo_server *server, FILE *out, struct qoo_grant *grant);
 
 /* shot.c: pictures of a screen */

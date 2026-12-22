@@ -238,9 +238,9 @@ the screen goes away, the shares kept to it end.
 **What it starts is kept apart from what is yours.** A program that a lent
 cursor starts, from its launcher, with a key or with `spawn`, runs in a
 container of that agent's own, made when it first needs one. In there are the
-apps of the `qoo-dev` image, a folder that is the agent's (it finds it again
-the next time you lend to the same name; `qooctl shares` says where it is),
-and a socket of its own to show windows with. Your files are not in there, nor
+apps of the `qoo-dev` image, a folder that is this loan's (`qooctl shares`
+says where it is; it is kept, and `qooctl share new folder=site claude` gives
+a loan one that you name and can give again), and a socket of its own to show windows with. Your files are not in there, nor
 the control socket, nor any network: with one it could reach whatever listens
 on this machine, a shared screen included. Its windows can take no pictures of
 the screen, type nothing for others and put nothing over the desktop. Their
