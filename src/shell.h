@@ -79,9 +79,11 @@ struct qoo_app_list {
 	int count;
 	char **seen; // the desktop files that have been read, by name
 	int nseen;
+	bool contained; // only what runs from the container
 };
 
-struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session);
+struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
+	bool contained);
 void qoo_apps_free(struct qoo_app_list *list);
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, int *out,
 	int max, int *best_score);
@@ -111,6 +113,7 @@ struct qoo_launcher {
 	int results[LAUNCHER_MAX_RESULTS]; // an app, or LAUNCHER_RUN
 	int nresults;
 	bool runnable; // what is typed names a program there is
+	bool contained; // it runs in a container, with what is in that
 	int selected;
 	int scroll;
 

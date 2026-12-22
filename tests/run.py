@@ -149,6 +149,8 @@ class Session:
             # (What moves has tests of its own; QOO_TEST_ANIMATIONS=on runs
             # all the others with it too.)
             "QOO_ANIMATIONS": os.environ.get("QOO_TEST_ANIMATIONS", "off"),
+            # (There is no making a container in the one these run in.)
+            "QOO_AGENT_APART": "door",
             "HOME": self.dir,
         })
         self.env.pop("WAYLAND_DISPLAY", None)
@@ -3228,7 +3230,7 @@ def test_shared_cursor(s):
     assert len(secret) == 40 and s.cursors()[cid]["name"] == "claude"
     assert s.cursors()[cid]["shared"] == {"id": share["id"], "cursor": cid, "access": "act",
                                           "paused": False, "revision": 1, "screen": None,
-                                          "label": "claude"}
+                                          "label": "claude", "programs": "door"}
     assert "token" not in json.dumps(s.cmd("shares")) and "token" not in json.dumps(s.cmd("cursors"))
     assert s.q.cmd("share", cid, "again")["ok"] is False  # one share per cursor
 
@@ -3512,7 +3514,7 @@ def test_shared_cursor(s):
     assert agent.cmd("button", cid, "middle")["ok"]
     assert s.cmd("shares")["shares"] == [{"id": share["id"], "cursor": cid, "access": "act",
                                           "paused": False, "revision": 3, "screen": None,
-                                          "label": "claude"}]
+                                          "label": "claude", "programs": "door"}]
     assert agent.cmd("move", cid, 500, 400)["ok"] and agent.cmd("button", cid, "left")["ok"]
     assert agent.cmd("type", cid, text="again\n")["ok"]
     expect_file(a, "hello\nclicked\nagain\n")
@@ -4840,6 +4842,195 @@ def test_an_agents_programs_leave_the_keys_alone(s):
     s.alive()
 
 
+def lend(s, *words):
+    """A new cursor on loan: (the share, a connection that is it)."""
+    share = s.cmd("share", "new", *words)["share"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.raw("as " + share["token"])["ok"]
+    return share, agent
+
+
+def test_an_agents_programs_have_a_door_of_their_own(s):
+    """What a lent cursor starts can show windows, and that is all: it finds
+    no pictures, no keyboard to type with, no list of windows, no bar to put
+    over things and no control socket, and it is the agent's whatever it says."""
+    s.spawn_window(1, "foot -T private")
+    share, agent = lend(s, "claude")
+    cid, seen = share["cursor"], os.path.join(s.dir, "seen")
+    look = (f"sh -c 'wayland-info > {seen}.globals; grim {seen}.png 2> {seen}.grim; env > {seen}.env; "
+            f"wlr-randr > {seen}.randr 2>&1; wtype hello 2> {seen}.wtype; echo done > {seen}.done'")
+    assert agent.cmd("spawn", cid, text=look)["ok"]
+    wait_for(lambda: os.path.exists(seen + ".done"), "it to have looked")
+    found = set(re.findall(r"interface: '(\w+)'", read(seen + ".globals")))
+    assert {"wl_compositor", "xdg_wm_base", "wl_seat", "wl_shm", "wl_output"} <= found, found
+    assert not [g for g in found if re.search("capture|screencopy|virtual|toplevel|layer|"
+                                              "output_manager_v1$|transient|inhibit|lock", g)
+                and g != "zxdg_output_manager_v1"], found
+    assert not os.path.exists(seen + ".png") and read(seen + ".grim")
+    assert "QOO_SOCKET" not in read(seen + ".env") and "-agent-" in read(seen + ".env")
+    door = re.search("WAYLAND_DISPLAY=(.*)", read(seen + ".env")).group(1)
+    assert os.stat(door).st_mode & 0o777 == 0o600
+    # (Everybody else finds what they did before.)
+    assert "zwlr_screencopy_manager_v1" in s.run("wayland-info")
+    s.screenshot("others-can")
+
+    # It says it is the person's, and that nobody started it: it is the
+    # agent's all the same.
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text="setsid -f env -u XDG_ACTIVATION_TOKEN -u DESKTOP_STARTUP_ID QOO_CURSOR=1 foot -T notes")["ok"]
+    one = wait_for(lambda: set(s.windows()) - before, "its window").pop()
+    assert s.windows()[one]["started_by"] == "claude"
+    assert s.cursors()[cid]["focus"] == one and s.cursors()[1]["focus"] != one
+    assert "started_by" not in s.windows()[s.cursors()[1]["focus"]]
+    s.screenshot("title")
+
+    # The loan ends: what has no window ends with it, windows stay for the
+    # person, nobody else comes in, and with the last window all is over.
+    still = os.path.join(s.dir, "still")
+    assert agent.cmd("spawn", cid, text=f"foot -T second -e sh -c 'while :; do date +%N > {still}; sleep 0.1; done'")["ok"]
+    two = wait_for(lambda: set(s.windows()) - before - {one}, "the second window").pop()
+    s.cmd("unshare", share["id"])
+    assert not os.path.exists(door)
+    time.sleep(1)
+    assert {one, two} <= set(s.windows())
+    s.cmd("close", one)
+    wait_for(lambda: one not in s.windows(), "the first to close")
+    time.sleep(5.5)
+    assert two in s.windows()
+    s.cmd("close", two)
+    wait_for(lambda: two not in s.windows(), "the second to close")
+    s.alive()
+
+    # Its screenshot key does nothing; asked for, its programs are the
+    # person's as they used to be.
+    share, agent = lend(s, "apart=off", "old", "hand")
+    assert share["programs"] == "open" and share["label"] == "old hand"
+    assert agent.cmd("spawn", share["cursor"], text=f"sh -c 'env > {seen}.open; echo done >> {seen}.open'")["ok"]
+    wait_for(lambda: os.path.exists(seen + ".open") and "done" in read(seen + ".open"), "it to have looked")
+    assert "QOO_SOCKET=" in read(seen + ".open") and "WAYLAND_DISPLAY=wayland-0" in read(seen + ".open")
+    assert s.q.cmd("share", "new", "apart=maybe", "x")["ok"] is False
+    s.alive()
+
+
+def test_a_person_pastes_into_an_agents_program(s):
+    """What a person has copied does not reach an agent's program by their
+    clicking on its window, only by their pasting there."""
+    s.cmd("move", 1, 300, 200)
+    s.spawn_window(1, "foot -T mine")
+    subprocess.run(["wl-copy", "secret"], env=s.env, check=True, timeout=10)
+    typed, told = os.path.join(s.dir, "typed"), os.path.join(s.dir, "told")
+    s.cmd("key", 1, "ctrl+shift+v")
+    s.cmd("spawn", 1, text="wl-copy secret")
+    wait_for(lambda: s.run("wl-paste", "-n") == "secret", "it to be copied")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("move", cid, 1100, 500)
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text=f"env WAYLAND_DEBUG=client foot -T its -e sh -c 'cat > {typed}' 2> {told}")["ok"]
+    its = wait_for(lambda: set(s.windows()) - before, "its window").pop()
+    offers = lambda: len(re.findall(r"wl_data_device#\d+\.selection\(wl_data_offer", read(told)))
+    s.click_window(1, its)
+    wait_for(lambda: s.cursors()[1]["focus"] == its, "the person to be in it")
+    s.type(1, "hello ")
+    time.sleep(0.4)
+    assert offers() == 0, "it was told what the person had copied"
+    s.cmd("key", 1, "ctrl+shift+v")
+    wait_for(lambda: offers() == 1, "it to be offered")
+    s.type(1, "\n")
+    expect_file(typed, "hello secret\n")
+    s.alive()
+
+
+APART_TOOLS = os.path.join(tempfile.gettempdir(), f"qoo-tools-{os.getpid()}")
+
+
+def test_an_agents_container(s):
+    """What an agent's container is made with, and that nothing is started
+    where there is none to be had. (Docker is played by a script here, which
+    writes down what is asked of it.)"""
+    log, up = os.path.join(APART_TOOLS, "log"), os.path.join(APART_TOOLS, "up")
+    apps = os.path.join(APART_TOOLS, "applications")
+    os.makedirs(apps)
+    for name, program in (("Inside", "qoo-app inside"), ("Outside", "foot")):
+        with open(os.path.join(apps, name + ".desktop"), "w") as f:
+            f.write(f"[Desktop Entry]\nType=Application\nName={name}\nExec={program}\n")
+    share, agent = lend(s, "apart=on", "Claude: the big task")
+    cid = share["cursor"]
+    assert share["programs"] == "apart"
+    assert share["files"].startswith(s.dir + "/.local/share/qoo/agents/Claude-the-big-task-"), share
+    assert s.dir not in json.dumps(agent.cmd("me")), "it was told where the person's home is"
+
+    # No Docker: refused, and its keys and its launcher start nothing either.
+    before = set(s.windows())
+    said = agent.cmd("spawn", cid, text="foot")
+    assert (said["ok"], said["code"], said["dispatched"]) == (False, "denied", False), said
+    assert agent.cmd("key", cid, "alt+Return")["ok"]
+    time.sleep(0.7)
+    assert set(s.windows()) == before
+
+    with open(os.path.join(APART_TOOLS, "docker"), "w") as f:
+        f.write(f"""#!/bin/sh
+for word; do printf '%s\\n' "$word"; done >> {log}
+echo ---- >> {log}
+case "$1" in
+inspect) [ -e {up} ] && echo true ;;
+run) touch {up} ;;
+rm) rm -f {up} ;;
+esac
+""")
+    shutil.copy(os.path.join(ROOT, "scripts", "qoo-apart"), APART_TOOLS)
+    os.chmod(os.path.join(APART_TOOLS, "docker"), 0o755)
+
+    def calls(what):
+        text = read(log) if os.path.exists(log) else ""
+        return [c.splitlines() for c in text.split("----\n") if c.startswith(what + "\n")]
+    command = "qoo-app inside 'two words' \"$HOME\""
+    assert agent.cmd("spawn", cid, text=command)["ok"]
+    ran = wait_for(lambda: [c for c in calls("exec") if "sh" in c], "it to be run")[0]
+    assert ran[-3:] == ["sh", "-c", command.removeprefix("qoo-app ")], ran
+    made, = calls("run")
+    name = made[made.index("--name") + 1]
+    assert re.fullmatch(r"qoo-agent-[0-9a-f]{8}-%d" % share["id"], name) and ran[-4] == name
+    # It is given its door and its folder, and nothing else that is here.
+    door, folder = [made[i + 1] for i, word in enumerate(made) if word == "-v"]
+    assert re.fullmatch(r".*/qoo-wayland-0-agent-[0-9a-f]{8}-\d+:/qoo/wayland", door), door
+    assert folder == share["files"] + ":/home/agent"
+    assert os.stat(share["files"]).st_mode & 0o777 == 0o700
+    for words in ("--network none", "--dns-search .", "--cap-drop ALL", "--security-opt no-new-privileges", "--read-only"):
+        assert words in " ".join(made), words
+    given = [made[i + 1] for i, word in enumerate(made) if word == "-e"]
+    assert not [g for g in given + ran if g.startswith("QOO_")], given
+
+    # Its terminal is the one in there, and its launcher has what is there.
+    assert agent.cmd("key", cid, "alt+Return")["ok"]
+    wait_for(lambda: [c for c in calls("exec") if c[-1] == "foot"], "the terminal")
+    assert len(calls("run")) == 1
+    agent.cmd("launcher", cid, "open")
+    assert s.cmd("launcher", cid)["launcher"]["results"] == ["Inside", "Terminal"]
+    agent.cmd("launcher", cid, "close")
+    s.cmd("launcher", 1, "open")
+    assert "Outside" in s.cmd("launcher", 1)["launcher"]["results"]
+    s.cmd("launcher", 1, "close")
+    s.cmd("unshare", share["id"])
+    wait_for(lambda: ["rm", "-f", name] in calls("rm"), "it to be ended")
+
+    # Settings: on unless it is switched off there, for the next loan.
+    s.cmd("set", "agent.apart", "on")
+    s.cmd("sheet", 1, "settings", "agents")
+    for on, programs in ((True, "apart"), (False, "open"), (True, None)):
+        assert sheet_row(s, "agent.apart")["on"] == on
+        if programs:
+            assert lend(s, "one")[0]["programs"] == programs
+        click_row(s, "agent.apart")
+    s.alive()
+    shutil.rmtree(APART_TOOLS)
+
+
+test_an_agents_container.env = {
+    "PATH": APART_TOOLS + ":" + os.environ.get("PATH", "/usr/bin:/bin"), "XDG_DATA_DIRS": APART_TOOLS,
+    "QOO_AGENT_APART": None}
+
+
 def test_programs_get_ordinary_signals(s):
     """However qoo itself was started (a script starts it in the background,
     which means: ignore Ctrl+C), what is started in it is not told to."""
@@ -4933,6 +5124,9 @@ TESTS = [
     test_the_only_screen_stays_on,
     test_an_agent_whose_desktop_goes,
     test_an_agents_programs_leave_the_keys_alone,
+    test_an_agents_programs_have_a_door_of_their_own,
+    test_a_person_pastes_into_an_agents_program,
+    test_an_agents_container,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
 ]

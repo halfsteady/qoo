@@ -194,6 +194,7 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 	fclose(f);
 
 	if (is_app && !hidden && name && name[0] && exec && exec[0] &&
+			(!list->contained || !strncmp(exec, "qoo-app ", 8)) &&
 			!list_has(list, name, exec)) {
 		struct qoo_app *app = list_add(list);
 		app->name = name;
@@ -265,8 +266,10 @@ static int compare_names(const void *a, const void *b) {
 }
 
 /* The apps a launcher offers. One opened by a cursor that is lent to a
- * program (not "session") leaves out what ends or locks the session. */
-struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session) {
+ * program (not "session") leaves out what ends or locks the session, and
+ * where what it starts runs in a container ("contained"), what is not there. */
+struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
+		bool contained) {
 	struct qoo_app_list *list = calloc(1, sizeof(*list));
 
 	struct qoo_app *app = list_add(list);
@@ -280,6 +283,7 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session) {
 		(slash ? slash + 1 : program) : "utilities-terminal");
 	free(program);
 
+	list->contained = contained;
 	each_data_dir(load_dir_cb, list);
 
 	if (session && qoo_lock_available(server)) {
@@ -570,7 +574,7 @@ static struct known *known_app(struct qoo_server *server, const char *app_id) {
 		}
 	}
 	const char *icon = NULL, *name = NULL;
-	struct qoo_app_list *list = qoo_apps_load(server, true);
+	struct qoo_app_list *list = qoo_apps_load(server, true, false);
 	for (int pass = 0; pass < 3 && !name; pass++) {
 		for (int i = 0; i < list->count && !name; i++) {
 			struct qoo_app *app = &list->apps[i];

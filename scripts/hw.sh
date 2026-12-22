@@ -61,7 +61,11 @@ status=0
 WD=$(cat "$MARK" 2>/dev/null || true)
 rm -f "$MARK"
 if [ -n "$WD" ]; then
-	docker ps -aq --filter "name=^qoo-apps-$WD\$" --filter "name=^qoo-share-$WD-" 2>/dev/null |
+	{
+		docker ps -aq --filter "name=^qoo-apps-$WD\$" --filter "name=^qoo-share-$WD-"
+		# (Those of agents, by the control socket: see qoo-apart.)
+		docker ps -aq --filter "label=qoo.session=$XDG_RUNTIME_DIR/qoo-$WD.sock"
+	} 2>/dev/null |
 	while read -r id; do
 		docker rm -f "$id" >/dev/null 2>&1 || true
 	done

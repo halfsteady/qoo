@@ -13,6 +13,7 @@ cp /src/build/qoo "$D/bin/qoo"
 cp /src/tools/qooctl "$D/bin/qooctl"
 cp /src/scripts/qoo-app "$D/bin/qoo-app"
 cp /src/scripts/qoo-share "$D/bin/qoo-share"
+cp /src/scripts/qoo-apart "$D/bin/qoo-apart"
 for tool in foot grim; do
 	cp "$(command -v $tool)" "$D/bin/$tool"
 done

@@ -194,6 +194,16 @@ void qoo_child_signals(void) {
 
 pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 		const char *cmd, const char *names) {
+	/* (A program with a lent cursor is not the person: what it starts is
+	 * kept apart, or if that cannot be done, not started.) */
+	bool open;
+	struct qoo_door *door = qoo_door_for(server, cursor, &open);
+	const char *trouble = qoo_apart_trouble(server, cursor);
+	if (!open && (!door || trouble)) {
+		wlr_log(WLR_ERROR, "not started for cursor %u: %s", cursor->id,
+			trouble ? trouble : "no way to keep it apart");
+		return -1;
+	}
 	/* What it starts may not be a new program at all: many apps, asked to
 	 * start a second time, have the one already running open a window, and
 	 * that one may be someone else's. So the launch carries a token
@@ -227,6 +237,9 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 			char id[16];
 			snprintf(id, sizeof(id), "%u", cursor->id);
 			setenv("QOO_CURSOR", id, 1);
+		}
+		if (door) {
+			qoo_door_exec(door, cmd);
 		}
 		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
 		_exit(127);
@@ -308,7 +321,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	uint32_t relevant = mods &
 		(WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO | WLR_MODIFIER_CTRL);
 	if (relevant == 0 && nsyms > 0 && syms[0] == XKB_KEY_Print) {
-		qoo_spawn(server, cursor, server->screenshot_cmd);
+		if (!lent) { // (a program gets its pictures with "shot")
+			qoo_spawn(server, cursor, server->screenshot_cmd);
+		}
 		return true;
 	}
 	/* (The key with the windows on it, over the number row of a Mac.) */
@@ -394,7 +409,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			return true;
 		}
 		if (sym == XKB_KEY_s) {
-			qoo_spawn(server, cursor, server->screenshot_cmd);
+			if (!lent) {
+				qoo_spawn(server, cursor, server->screenshot_cmd);
+			}
 			return true;
 		}
 		if (sym == XKB_KEY_f) {
@@ -578,6 +595,18 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		/* Another cursor typed in this app last; take the app's keyboard. */
 		qoo_cseat_sync_keyboard(cs,
 			event->state == WL_KEYBOARD_KEY_STATE_PRESSED ? (int)event->keycode : -1);
+	}
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && cs->door) {
+		/* What a person has copied is not shown to an agent's program for
+		 * having been clicked on, but when they paste it there. */
+		const xkb_keysym_t *syms;
+		int nsyms = xkb_state_key_get_syms(kb->xkb_state, event->keycode + 8, &syms);
+		uint32_t mods = wlr_keyboard_get_modifiers(kb);
+		if (nsyms > 0 && (((syms[0] == XKB_KEY_v || syms[0] == XKB_KEY_V) &&
+				(mods & WLR_MODIFIER_CTRL)) || (syms[0] == XKB_KEY_Insert &&
+				(mods & WLR_MODIFIER_SHIFT)) || syms[0] == XKB_KEY_XF86Paste)) {
+			qoo_clip_paste(cs, cursor);
+		}
 	}
 	wlr_seat_set_keyboard(cs->seat, kb);
 	wlr_seat_keyboard_notify_key(cs->seat, event->time_msec, event->keycode,
@@ -1023,6 +1052,7 @@ void qoo_input_init(struct qoo_server *server) {
 	wl_list_init(&server->devices);
 	wl_list_init(&server->cursors);
 	wl_list_init(&server->grants);
+	wl_list_init(&server->doors);
 
 	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	struct xkb_rule_names rules = {

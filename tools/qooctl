@@ -79,6 +79,7 @@ Every command prints one line of JSON. Examples:
                                         acts as that cursor and nothing else)
     qooctl share ask claude             ...after asking whoever is at the desk
     qooctl share ask-view claude        ask to let it watch only: pictures, no input
+    qooctl share new apart=off claude   ...whose programs run as you, not in a container
     qooctl share new screen=HEADLESS-2 claude
                                         ...kept to one screen: it cannot leave it,
                                         or see or touch what is on the others

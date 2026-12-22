@@ -160,7 +160,7 @@ static void launcher_refilter(struct qoo_launcher *launcher) {
 	launcher->nresults = qoo_apps_filter(launcher->apps, launcher->query,
 		launcher->results, LAUNCHER_MAX_RESULTS - 1, &score);
 	launcher->runnable = launcher->query[strspn(launcher->query, " ")] &&
-		command_runs(launcher->query);
+		(launcher->contained || command_runs(launcher->query));
 	if (launcher->runnable || (launcher->nresults == 0 &&
 			launcher->query[strspn(launcher->query, " ")])) {
 		int at = launcher->runnable && score < 60 ? 0 : launcher->nresults;
@@ -434,7 +434,9 @@ void qoo_launcher_open(struct qoo_cursor *cursor) {
 	if (!launcher) {
 		return;
 	}
-	launcher->apps = qoo_apps_load(server, !qoo_grant_for_cursor(server, cursor->id));
+	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
+	launcher->contained = grant && grant->apart == QOO_APART_BOX;
+	launcher->apps = qoo_apps_load(server, !grant, launcher->contained);
 	launcher_refilter(launcher);
 
 	/* Open where the cursor is, kept fully on its screen. */

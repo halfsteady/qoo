@@ -146,6 +146,10 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 	qoo_json_string(out, toplevel->xdg_toplevel->title);
 	fputs(",\"app_id\":", out);
 	qoo_json_string(out, toplevel->xdg_toplevel->app_id);
+	if (toplevel->cseat->door) {
+		fputs(",\"started_by\":", out);
+		qoo_json_string(out, qoo_door_label(toplevel->cseat->door));
+	}
 	fprintf(out, ",\"pid\":%d,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d",
 		(int)toplevel->cseat->pid, box.x, box.y, box.width, box.height);
 	fprintf(out, ",\"content\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}",
@@ -297,15 +301,29 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		char *which = qoo_next_word(&rest);
 		struct qoo_cursor *cursor = NULL;
 		bool view = !strcmp(which, "ask-view") || !strcmp(which, "new-view");
-		/* "screen=NAME" before the label keeps the share to that screen. */
+		/* "screen=NAME" before the label keeps the share to that screen, and
+		 * "apart=on|off" says whether what it starts is kept apart from what
+		 * is the person's (else that is as chosen in Settings). */
 		struct qoo_output *screen = NULL;
+		enum qoo_apart apart = qoo_apart_chosen(server);
 		while (*rest == ' ') rest++;
-		if (strcmp(which, "asked") && !strncmp(rest, "screen=", 7)) {
-			char *name = qoo_next_word(&rest) + 7;
-			screen = qoo_output_by_name(server, name);
-			if (!screen || wlr_box_empty(&screen->box)) {
-				reply_error(out, "no such screen, or it is off (see outputs)");
+		while (strcmp(which, "asked") && (!strncmp(rest, "screen=", 7) ||
+				!strncmp(rest, "apart=", 6))) {
+			bool about_screen = rest[0] == 's';
+			char *value = strchr(qoo_next_word(&rest), '=') + 1;
+			if (about_screen) {
+				screen = qoo_output_by_name(server, value);
+				if (!screen || wlr_box_empty(&screen->box)) {
+					reply_error(out, "no such screen, or it is off (see outputs)");
+					return;
+				}
+			} else if (!strcmp(value, "off")) {
+				apart = QOO_APART_OPEN;
+			} else if (strcmp(value, "on")) {
+				reply_error(out, "apart is on or off");
 				return;
+			} else if (apart == QOO_APART_OPEN) {
+				apart = QOO_APART_BOX;
 			}
 			while (*rest == ' ') rest++;
 		}
@@ -315,7 +333,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			 * secret once it is allowed. (ask-view: to look only.) The
 			 * question lasts no longer than the connection that asked. */
 			unescape(rest);
-			if (!qoo_grant_ask(server, rest, view, screen)) {
+			if (!qoo_grant_ask(server, rest, view, screen, apart)) {
 				reply_error(out, server->locked ? "the screen is locked" :
 					"another request is already waiting for an answer");
 				return;
@@ -333,7 +351,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (strcmp(which, "new") && strcmp(which, "new-view")) {
 			cursor = qoo_cursor_by_id(server, (uint32_t)atoi(which));
 			if (!cursor) {
-				reply_error(out, "usage: share new|new-view|ask|ask-view|CURSOR [screen=NAME] [LABEL]");
+				reply_error(out, "usage: share new|new-view|ask|ask-view|CURSOR [screen=NAME] "
+					"[apart=on|off] [LABEL]");
 				return;
 			}
 			if (screen) {
@@ -348,6 +367,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			reply_error(out, "that cursor is already shared");
 			return;
 		}
+		grant->apart = apart;
 		if (screen) {
 			qoo_grant_set_fence(server, grant, screen);
 		}
@@ -654,6 +674,11 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
 		unescape(rest);
+		const char *trouble = qoo_apart_trouble(server, cursor);
+		if (trouble) {
+			reply_denied(out, trouble);
+			return;
+		}
 		pid_t pid = qoo_spawn(server, cursor, rest);
 		fprintf(out, "{\"ok\":%s,\"pid\":%d}", pid > 0 ? "true" : "false", (int)pid);
 	} else if (!strcmp(cmd, "attach")) {

@@ -1,0 +1,340 @@
+/*
+ * What a lent cursor starts is kept apart from what is the person's.
+ *
+ * A share limits what its program can do through qoo. The programs it starts
+ * are programs like any other, though: left to themselves they run as the
+ * person whose desktop it is, can take pictures of every screen, and find the
+ * control socket. So each share that starts something gets a door: a Wayland
+ * socket of its own, where a client finds what an app needs to show a window
+ * and nothing with which to look at, or act on, anything else. Its programs
+ * are given that door and no other, and (QOO_APART_BOX) are run in a container
+ * that holds the door, a folder of their own, and no network. The container
+ * is what makes it hold; it is made by qoo-apart, a script beside qoo.
+ *
+ * QOO_APART_DOOR is the door without the container, for where qoo is itself in
+ * one that holds nothing of value. It stops accidents. It is no wall: such a
+ * program can still find its way to the other sockets.
+ *
+ * When the share ends nobody else comes in. The windows that are open stay
+ * for the people at the desk, still behind that door; when the last of them
+ * has closed, everything the share started is ended.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include "qoo.h"
+#include "shell.h"
+
+/* Between one window and the next an app may have none for a moment. */
+#define OVER_MS 5000
+
+struct qoo_door {
+	struct wl_list link;
+	struct qoo_server *server;
+	uint32_t grant, cursor;
+	char label[64];
+	enum qoo_apart apart;
+	char *path; // of the socket; NULL: nobody comes in any more
+	int fd;
+	struct wl_event_source *source, *timer;
+	bool ending;
+};
+
+/* ---- who is behind it ----------------------------------------------------- */
+
+/* What an app needs. All that is not named here it does not find: pictures of
+ * the screens, pointers and keyboards of its own making, the list of windows,
+ * bars and covers over everything, the screens' settings, keeping the screen
+ * from locking, and whatever is added to qoo later. */
+bool qoo_door_lets(const struct wl_global *global) {
+	static const char *const needed[] = {"wl_compositor", "wl_subcompositor",
+		"wl_shm", "wl_output", "wl_data_device_manager", "xdg_wm_base",
+		"xdg_activation_v1", "zxdg_decoration_manager_v1",
+		"zxdg_output_manager_v1", "wp_viewporter", "wp_fractional_scale_manager_v1",
+		"wp_single_pixel_buffer_manager_v1", "wp_cursor_shape_manager_v1",
+		"zwp_primary_selection_device_manager_v1", NULL};
+	const char *what = wl_global_get_interface(global)->name;
+	for (int i = 0; needed[i]; i++) {
+		if (!strcmp(what, needed[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The cursor whose program this is: NULL once it is lent no more. */
+struct qoo_cursor *qoo_door_cursor(struct qoo_door *door) {
+	return door->path ? qoo_cursor_by_id(door->server, door->cursor) : NULL;
+}
+
+const char *qoo_door_label(struct qoo_door *door) {
+	return door->label;
+}
+
+static int door_open(int fd, uint32_t mask, void *data) {
+	struct qoo_door *door = data;
+	struct qoo_server *server = door->server;
+	int client = accept4(fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+	if (client < 0) {
+		return 0;
+	}
+	server->door_coming = door; // (cseat.c writes down where it came in)
+	if (!wl_client_create(server->display, client)) {
+		close(client);
+	}
+	server->door_coming = NULL;
+	return 0;
+}
+
+/* ---- the end of it --------------------------------------------------------- */
+
+static void door_shut(struct qoo_door *door) {
+	if (door->source) {
+		wl_event_source_remove(door->source);
+		door->source = NULL;
+	}
+	if (door->fd >= 0) {
+		close(door->fd);
+		door->fd = -1;
+	}
+	if (door->path) {
+		unlink(door->path);
+		free(door->path);
+		door->path = NULL;
+	}
+}
+
+static void box_name(struct qoo_door *door, char *name, size_t size) {
+	snprintf(name, size, "qoo-agent-%08x-%u", qoo_epoch(door->server), door->grant);
+}
+
+static void box_end(struct qoo_door *door) {
+	char name[48];
+	box_name(door, name, sizeof(name));
+	pid_t pid = door->apart == QOO_APART_BOX ? fork() : -1;
+	if (pid == 0) {
+		setsid();
+		qoo_child_signals();
+		execlp("qoo-apart", "qoo-apart", "end", name, (char *)NULL);
+		_exit(127);
+	}
+}
+
+static void door_free(struct qoo_door *door) {
+	struct qoo_server *server = door->server;
+	door->ending = true;
+	door_shut(door);
+	for (;;) {
+		struct qoo_cseat *cs, *found = NULL;
+		wl_list_for_each(cs, &server->cseats, link) {
+			if (cs->door == door) {
+				found = cs;
+				break;
+			}
+		}
+		if (!found) {
+			break;
+		}
+		wl_client_destroy(found->client);
+	}
+	box_end(door);
+	wl_event_source_remove(door->timer);
+	wl_list_remove(&door->link);
+	free(door);
+}
+
+static int door_look(void *data) {
+	struct qoo_door *door = data;
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &door->server->toplevels, link) {
+		if (toplevel->cseat->door == door) {
+			return 0; // (looked at again when that one closes)
+		}
+	}
+	door_free(door);
+	return 0;
+}
+
+/* A window of a program from behind it has closed, or the program has gone. */
+void qoo_door_left(struct qoo_door *door) {
+	if (!door->path && !door->ending) {
+		wl_event_source_timer_update(door->timer, OVER_MS);
+	}
+}
+
+static struct qoo_door *door_of(struct qoo_server *server, uint32_t grant) {
+	struct qoo_door *door;
+	wl_list_for_each(door, &server->doors, link) {
+		if (door->grant == grant && door->path) {
+			return door;
+		}
+	}
+	return NULL;
+}
+
+/* The share has ended. */
+void qoo_door_over(struct qoo_server *server, uint32_t grant) {
+	struct qoo_door *door = door_of(server, grant);
+	if (door) {
+		door_shut(door);
+		wl_event_source_timer_update(door->timer, 1);
+	}
+}
+
+/* qoo is closing. */
+void qoo_door_finish(struct qoo_server *server) {
+	struct qoo_door *door, *tmp;
+	wl_list_for_each_safe(door, tmp, &server->doors, link) {
+		door_shut(door);
+		box_end(door);
+	}
+}
+
+/* ---- starting something ---------------------------------------------------- */
+
+const char *qoo_apart_name(enum qoo_apart apart) {
+	return apart == QOO_APART_BOX ? "apart" : apart == QOO_APART_DOOR ? "door" : "open";
+}
+
+/* How the next share's programs are kept, as chosen in Settings or, where
+ * nothing has been, by whatever starts qoo. */
+enum qoo_apart qoo_apart_chosen(struct qoo_server *server) {
+	const char *how = qoo_setting_get(server, "agent.apart");
+	if (!how || !how[0]) {
+		how = getenv("QOO_AGENT_APART");
+	}
+	return how && !strcmp(how, "off") ? QOO_APART_OPEN :
+		how && !strcmp(how, "door") ? QOO_APART_DOOR : QOO_APART_BOX;
+}
+
+/* Why what a cursor starts cannot be kept as it should be: NULL if it can. It
+ * is then not started at all, rather than started without. */
+const char *qoo_apart_trouble(struct qoo_server *server, struct qoo_cursor *cursor) {
+	struct qoo_grant *grant = cursor ? qoo_grant_for_cursor(server, cursor->id) : NULL;
+	if (!grant || grant->apart != QOO_APART_BOX) {
+		return NULL;
+	}
+	return !qoo_program_exists("docker") || !qoo_program_exists("qoo-apart") ?
+		"what a lent cursor starts is kept in a container, and there is no "
+		"Docker here to make one with" : NULL;
+}
+
+/* A folder that is this agent's from one loan to the next: by its label, and
+ * by all of it, as two may look the same with the odd characters left out. */
+static void agent_folder(const char *label, char *path, size_t size) {
+	uint32_t sum = 2166136261u;
+	char plain[25];
+	size_t n = 0;
+	for (const unsigned char *p = (const unsigned char *)label; *p; p++) {
+		sum = (sum ^ *p) * 16777619u;
+		bool fine = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+			(*p >= '0' && *p <= '9');
+		if (n + 1 < sizeof(plain) && (fine || (n && plain[n - 1] != '-'))) {
+			plain[n++] = fine ? (char)*p : '-';
+		}
+	}
+	plain[n] = '\0';
+	const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+	snprintf(path, size, "%s%s/qoo/agents/%s%s%08x",
+		data && data[0] == '/' ? data : home ? home : "/tmp",
+		data && data[0] == '/' ? "" : "/.local/share", plain,
+		n && plain[n - 1] != '-' ? "-" : "", sum);
+}
+
+/* (Where its folder is, is for the person to know, and not for the agent.) */
+void qoo_apart_write(struct qoo_server *server, FILE *out, struct qoo_grant *grant) {
+	fprintf(out, ",\"programs\":\"%s\"", grant->view ? "none" :
+		qoo_apart_name(grant->apart));
+	if (grant->apart == QOO_APART_BOX && !grant->view && !server->ipc_cursor) {
+		char path[1024];
+		agent_folder(grant->label, path, sizeof(path));
+		fputs(",\"files\":", out);
+		qoo_json_string(out, path);
+	}
+}
+
+/* The door for what this cursor starts, made when it first starts something.
+ * *open: it needs none. */
+struct qoo_door *qoo_door_for(struct qoo_server *server, struct qoo_cursor *cursor,
+		bool *open) {
+	struct qoo_grant *grant = cursor ? qoo_grant_for_cursor(server, cursor->id) : NULL;
+	*open = !grant || grant->apart == QOO_APART_OPEN;
+	if (*open) {
+		return NULL;
+	}
+	struct qoo_door *door = door_of(server, grant->id);
+	if (door) {
+		return door;
+	}
+	struct sockaddr_un addr = {.sun_family = AF_UNIX};
+	size_t stem = server->ipc_path ? strlen(server->ipc_path) : 0;
+	stem -= stem > 5 && !strcmp(server->ipc_path + stem - 5, ".sock") ? 5 : 0;
+	int len = snprintf(addr.sun_path, sizeof(addr.sun_path), "%.*s-agent-%08x-%u",
+		(int)stem, stem ? server->ipc_path : "", qoo_epoch(server), grant->id);
+	int fd = !stem || len < 0 || (size_t)len >= sizeof(addr.sun_path) ? -1 :
+		socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	door = fd >= 0 ? calloc(1, sizeof(*door)) : NULL;
+	if (!door) {
+		if (fd >= 0) {
+			close(fd);
+		}
+		return NULL;
+	}
+	door->server = server;
+	door->grant = grant->id;
+	door->cursor = grant->cursor;
+	door->apart = grant->apart;
+	door->fd = fd;
+	snprintf(door->label, sizeof(door->label), "%s", grant->label);
+	unlink(addr.sun_path);
+	mode_t before = umask(0177); // (as for the control socket)
+	bool bound = bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0;
+	umask(before);
+	door->path = bound ? strdup(addr.sun_path) : NULL;
+	door->timer = wl_event_loop_add_timer(server->loop, door_look, door);
+	door->source = !door->path || !door->timer || listen(fd, 16) < 0 ? NULL :
+		wl_event_loop_add_fd(server->loop, fd, WL_EVENT_READABLE, door_open, door);
+	if (!door->source) {
+		door_shut(door);
+		if (door->timer) {
+			wl_event_source_remove(door->timer);
+		}
+		free(door);
+		return NULL;
+	}
+	wl_list_insert(&server->doors, &door->link);
+	return door;
+}
+
+/* In the new process: become the program, behind the door. */
+void qoo_door_exec(struct qoo_door *door, const char *cmd) {
+	struct qoo_server *server = door->server;
+	if (door->apart == QOO_APART_DOOR) {
+		setenv("WAYLAND_DISPLAY", door->path, 1);
+		unsetenv("QOO_SOCKET");
+		unsetenv("DISPLAY");
+		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
+		_exit(127);
+	}
+	/* The terminal chosen in Settings, and the apps that run from the
+	 * container of the person's, go by other names in there. */
+	size_t terminal = strlen(server->terminal_cmd);
+	char *inside = NULL;
+	if (!strncmp(cmd, "qoo-app ", 8)) {
+		cmd += 8;
+	} else if (!strncmp(cmd, server->terminal_cmd, terminal) &&
+			(cmd[terminal] == ' ' || !cmd[terminal]) &&
+			asprintf(&inside, "foot%s", cmd + terminal) >= 0) {
+		cmd = inside;
+	}
+	char name[48], files[1024];
+	box_name(door, name, sizeof(name));
+	agent_folder(door->label, files, sizeof(files));
+	execlp("qoo-apart", "qoo-apart", "run", name, door->path, files, cmd, (char *)NULL);
+	_exit(127);
+}

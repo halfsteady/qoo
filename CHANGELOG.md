@@ -10,6 +10,8 @@
 - A window whose screen is unplugged goes back to it, to its desktop and its place, when the screen returns.
 - The question whether to lend a cursor has buttons, Allow and Refuse, and only a person's click on Allow counts. Nothing else can answer or reword it.
 - Lent cursors: what one is kept off can no longer be reached by a picture, the panel, Tab, a pinned window or a screen added later, nor by going on typing there from another screen when the desktop is closed to it; a program an agent started never gets a person's keys; an agent whose only desktop is removed waits, and qoo says so.
+- What a lent cursor starts runs in a container of that agent's own, with a folder of its own and no network, and can show windows and nothing else. Before, it ran as you. *Keep programs it starts apart from yours* in Settings → Agents switches it off, or `share new apart=off` for one loan. It needs Docker; without, a lent cursor starts nothing.
+- What you have copied reaches an agent's program when you paste there, not when you click on it.
 - A picture on its way to a program when its share is ended, paused or shut out of something, or when the screen is locked, does not arrive any more. Before, that one still did. The same goes for any other long answer, and for a drag or a long text, also when the pause or the lock was a short one.
 - Nothing waits for a program any more: pictures are made in the background (the desktop stood still for 135 ms for each), a program that does not read its answers holds up nobody, and long texts are typed at a pace the app can follow (they used to end it). Accents, dashes and € are typed as they are.
 - Going to a desktop with a big background picture, the lock screen, and changing a screen's scale take a fraction of the time.

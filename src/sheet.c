@@ -1538,6 +1538,16 @@ static void build_agents(struct qoo_sheet *sheet, struct qoo_server *server) {
 	row->check = !strcmp(setting_or_env(server, "agent.desktop", NULL), "on");
 	snprintf(row->value, sizeof(row->value), "%s", row->check ?
 		"it stays on that one" : "it may use them all");
+	row = add_item(sheet, "agent.apart", "Keep programs it starts apart from yours",
+		ACT_SET_FLAG);
+	snprintf(row->ref, sizeof(row->ref), "agent.apart");
+	row->b = 1; // (on unless it says otherwise)
+	enum qoo_apart apart = qoo_apart_chosen(server);
+	row->check = apart != QOO_APART_OPEN;
+	snprintf(row->value, sizeof(row->value), "%s", apart == QOO_APART_OPEN ?
+		"they run as you, with your files" : apart == QOO_APART_BOX &&
+		!qoo_program_exists("docker") ? "needs Docker, which is not here" :
+		"in a container of its own");
 	row = add_item(sheet, "agent.screen", "Share", ACT_AGENT_SCREEN);
 	const char *screen = setting_or_env(server, "agent.screen", NULL);
 	snprintf(row->value, sizeof(row->value), "%s", screen[0] ? screen : "All screens");
@@ -2327,6 +2337,10 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	}
 	case ACT_SET_FLAG: {
 		const char *now = qoo_setting_get(server, row.ref);
+		if (row.b) {
+			qoo_setting_set(server, row.ref, now && !strcmp(now, "off") ? NULL : "off");
+			break;
+		}
 		qoo_setting_set(server, row.ref, now && !strcmp(now, "on") ? NULL : "on");
 		break;
 	}

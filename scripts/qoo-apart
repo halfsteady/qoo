@@ -1,0 +1,69 @@
+#!/bin/sh
+# Run what a lent cursor starts in a container of that agent's own.
+#
+#   qoo-apart run NAME DOOR FOLDER COMMAND    start COMMAND in it
+#   qoo-apart end NAME                        end it, and all that runs in it
+#
+# qoo calls this (src/door.c); it is not for calling by hand. The container is
+# made when the agent first starts something. It holds the agent's door to qoo
+# and a folder of its own, and it has no network: one that had could reach
+# whatever listens on this machine, a shared screen included. (Nor is it told
+# this machine's name, or the names in its DNS settings.)
+set -e
+IMAGE=${QOO_APP_IMAGE:-qoo-dev}
+NAME=$2
+# Never anything but a container this script has made.
+case "$NAME" in qoo-agent-*) ;; *) echo "usage: see $0" >&2; exit 1 ;; esac
+
+fail() {
+	echo "qoo-apart: $1" >&2
+	qooctl notify 0 "An agent's program did not start" "$1" >/dev/null 2>&1 || true
+	exit 1
+}
+running() {
+	[ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]
+}
+
+case "$1" in
+end)
+	docker rm -f "$NAME" >/dev/null 2>&1 || true
+	exit 0 ;;
+run) ;;
+*)	echo "usage: see $0" >&2; exit 1 ;;
+esac
+
+DOOR=$3 FOLDER=$4 COMMAND=$5
+if ! running; then
+	# What a qoo that was here before did not get to end.
+	docker ps -a --filter "label=qoo.session=$QOO_SOCKET" --format '{{.Names}}' 2>/dev/null |
+	while read -r old; do
+		case "$old" in "${NAME%-*}"-*) ;; *) docker rm -f "$old" >/dev/null 2>&1 || true ;; esac
+	done
+	mkdir -p "$FOLDER"
+	chmod 700 "$FOLDER"
+	SAID=$(docker run -d --rm --init --pull never --name "$NAME" \
+		--label "qoo.session=$QOO_SOCKET" -u "$(id -u):$(id -g)" \
+		--network none --hostname agent --dns 127.0.0.1 --dns-search . \
+		--cap-drop ALL --security-opt no-new-privileges \
+		--read-only --tmpfs /tmp:mode=1777 --tmpfs /run:mode=1777 \
+		--shm-size 256m --pids-limit 1024 --memory "${QOO_AGENT_MEMORY:-4g}" \
+		-v "$DOOR:/qoo/wayland" -v "$FOLDER:/home/agent" -w /home/agent \
+		-e HOME=/home/agent -e WAYLAND_DISPLAY=/qoo/wayland \
+		-e XDG_RUNTIME_DIR=/tmp/run -e LANG=C.UTF-8 \
+		-e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/run/bus \
+		-e NO_AT_BRIDGE=1 -e TZ="${TZ:-}" \
+		"$IMAGE" sh -c 'mkdir -m 700 /tmp/run && exec dbus-daemon --session \
+			--nofork --address=unix:path=/tmp/run/bus' 2>&1 >/dev/null) || true
+	n=0
+	until running && docker exec "$NAME" test -S /tmp/run/bus 2>/dev/null; do
+		n=$((n + 1))
+		[ $n -lt 50 ] || fail "Its container could not be started. ${SAID:-}"
+		sleep 0.1
+	done
+fi
+# (The loan may have ended while that was going on.)
+[ -S "$DOOR" ] || { docker rm -f "$NAME" >/dev/null 2>&1 || true; exit 0; }
+
+exec docker exec -e XDG_ACTIVATION_TOKEN="${XDG_ACTIVATION_TOKEN:-}" \
+	-e DESKTOP_STARTUP_ID="${DESKTOP_STARTUP_ID:-}" \
+	-e XCURSOR_SIZE="${XCURSOR_SIZE:-24}" "$NAME" sh -c "$COMMAND"
