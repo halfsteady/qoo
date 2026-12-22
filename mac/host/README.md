@@ -15,7 +15,7 @@ view-only and has no Accessibility, input injection or clipboard code.
 
 - `qoo-mac-host --stdio` expects the viewer on binary pipes. The viewer
   starts it over SSH by name, so it needs to be on the remote command's
-  PATH. Use the viewer's `--all` option. After the handshake, choose one
+  PATH. Start the viewer with `qoo-mac MAC`. After the handshake, choose one
   disposable window in the Mac's system sharing picker. Cancel to end
   the connection. Only the chosen window and its app are advertised,
   including when the viewer asks for all apps.

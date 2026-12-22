@@ -46,7 +46,34 @@ private func synthetic(_ size: Pixels, luma: Int32) throws -> CVPixelBuffer {
 }
 
 @main struct WindowTests {
+    // A viewer listing apps never sends SHOW. A viewer asking by name
+    // sends SHOW for the advertised app only after seeing APP.
+    @MainActor static func testCatalogue() throws {
+        let replies = Replies()
+        let session = try WindowSession(output: replies.write)
+        var starts = 0
+        session.configure = { if $0 != nil { starts += 1 } }
+        try session.receive(id: 0, message: .hello(0, "test", 0, 0, 1, [1]))
+        try session.select(bundle: "com.example.test", name: "Test",
+                           window: WindowInfo(points: CGSize(width: 640, height: 384), title: "Private"))
+        try session.receive(id: 0, message: .ping(1))
+        try check(replies.packets.map(\.kind) == [1, 3, 0x10, 0x50])
+        try check(replies.packets[1] == Host.status(true, false, 0, false).packet())
+        try check(replies.packets[2] == Host.app("com.example.test", "Test", true).packet(id: 1))
+        try check(replies.packets[3] == Host.pong(1).packet())
+        try session.receive(id: 2, message: .show(true))
+        try session.receive(id: 2, message: .open)
+        try check(starts == 0 && !session.ready && replies.packets.count == 4)
+        try session.receive(id: 1, message: .show(true))
+        try session.receive(id: 1, message: .show(true))
+        try check(starts == 1 && session.ready && replies.packets.count == 5)
+        try check(replies.packets.last?.kind == 0x20)
+        try session.end()
+        print("PASS catalogue order, no capture until matching SHOW and no duplicate stream")
+    }
+
     @MainActor static func main() async throws {
+        try testCatalogue()
         for points in [CGSize(width: 5120, height: 2880), CGSize(width: 2960, height: 2976),
                        CGSize(width: 1, height: 32768), CGSize(width: 32768, height: 32768)] {
             let p = Pixels.fit(points, scale: 2, ceiling: 4096)
