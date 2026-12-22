@@ -11,18 +11,33 @@ extension SharedApp {
               !id.isEmpty, id.utf8.count <= 255, id != Bundle.main.bundleIdentifier,
               bundle.object(forInfoDictionaryKey: "CFBundlePackageType") as? String == "APPL"
         else { return nil }
+        guard let requirement = signingRequirement(url) else { return nil }
+        let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
+            ?? url.deletingPathExtension().lastPathComponent
+        guard !name.isEmpty, name.utf8.count <= 1024 else { return nil }
+        let result = SharedApp(bundle: id, name: name, path: url.path, requirement: requirement)
+        return result.matches() ? result : nil
+    }
+
+    static func signingRequirement(_ url: URL) -> Data? {
         var code: SecStaticCode?
         var requirement: SecRequirement?
         var bytes: CFData?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
               SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess, let requirement,
               SecRequirementCopyData(requirement, [], &bytes) == errSecSuccess, let bytes else { return nil }
-        let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
-            ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
-            ?? url.deletingPathExtension().lastPathComponent
-        guard !name.isEmpty, name.utf8.count <= 1024 else { return nil }
-        let result = SharedApp(bundle: id, name: name, path: url.path, requirement: bytes as Data)
-        return result.matches() ? result : nil
+        return bytes as Data
+    }
+
+    func matchesProcess(_ pid: pid_t) -> Bool {
+        var guest: SecCode?
+        var rule: SecRequirement?
+        let attributes = [kSecGuestAttributePid as String: pid] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess, let guest,
+              SecRequirementCreateWithData(requirement as CFData, [], &rule) == errSecSuccess, let rule
+        else { return false }
+        return SecCodeCheckValidity(guest, [], rule) == errSecSuccess
     }
 
     var url: URL { URL(fileURLWithPath: path) }
@@ -47,6 +62,7 @@ extension SharedApp {
         var enabled: Bool
     }
 
+    var source: (any WindowSource)? { MacWindows(library: self) }
     private let defaults: UserDefaults
     private let key = "LocalAppChoices"
     private(set) var choices: [Choice]

@@ -11,6 +11,7 @@ struct SharedApp: Codable, Hashable, Sendable {
 
 @MainActor protocol AppAccess: AnyObject {
     var allowed: [SharedApp] { get }
+    var source: (any WindowSource)? { get }
     func permits(_ app: SharedApp) -> Bool
     func running(_ app: SharedApp) -> Bool
     func icon(_ app: SharedApp) -> Data
@@ -21,6 +22,7 @@ struct SharedApp: Codable, Hashable, Sendable {
 @MainActor final class AppSession: DesktopSession {
     let peer: Connection
     private let apps: any AppAccess
+    private let windows: WindowSet?
     private let available: () -> Bool
     private var greeted = false
     private(set) var lastPing = ProcessInfo.processInfo.systemUptime
@@ -31,21 +33,22 @@ struct SharedApp: Codable, Hashable, Sendable {
     private(set) var shown = Set<UInt32>()
     private var opening = Set<UInt32>()
     private var lastOpen = [UInt32: TimeInterval]()
-    // Window publication plugs in here. Revoke windows before APP_GONE.
-    var visibility: ((UInt32, SharedApp, Bool) throws -> Void)?
 
     init(apps: any AppAccess, available: @escaping () -> Bool,
+         discard: @escaping (UInt32, Bool) -> Bool = { _, _ in false },
          output: @escaping (Data) throws -> Void) throws {
         self.apps = apps
         self.available = available
-        peer = try Connection(output: output)
+        let connection = try Connection(output: output)
+        peer = connection
+        windows = apps.source.map { WindowSet(peer: connection, source: $0, available: available, discard: discard) }
     }
 
     private func show(_ id: UInt32, _ on: Bool) throws {
         guard let app = known[id], shown.contains(id) != on else { return }
         if on { shown.insert(id) }
         else { shown.remove(id) }
-        try visibility?(id, app, on)
+        try windows?.set(id, app, shown: on)
     }
 
     func refresh() throws {
@@ -85,7 +88,14 @@ struct SharedApp: Codable, Hashable, Sendable {
         lastOpen[id] = now
         opening.insert(id)
         Task { [weak self, apps] in
+            let progress = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, !self.peer.ended, self.opening.contains(id),
+                      self.shown.contains(id), self.available() else { return }
+                try? self.notice("Checking \(app.name) before opening it")
+            }
             let valid = await apps.validateForOpen(app)
+            progress.cancel()
             guard let self, !self.peer.ended, self.known[id] == app else { return }
             // Recheck local consent after the asynchronous signature check.
             guard valid, self.shown.contains(id), apps.permits(app), self.available() else {
@@ -103,11 +113,11 @@ struct SharedApp: Codable, Hashable, Sendable {
 
     func receive(id: UInt32, message: Viewer) throws {
         switch message {
-        case .hello(_, _, _, _, _, let codecs):
+        case .hello(_, _, _, _, let scale, let codecs):
             guard codecs.contains(1) else { return try end("H.264 required", code: 2) }
             greeted = true
-            // App selection and launch only until multi-window capture is available.
-            try peer.send(.status(false, .viewOnly, 0, false))
+            if let windows { try windows.begin(scale: CGFloat(scale)) }
+            else { try peer.send(.status(false, .viewOnly, 0, false)) }
             try refresh()
         case .ping(let token):
             lastPing = ProcessInfo.processInfo.systemUptime
@@ -135,18 +145,25 @@ struct SharedApp: Codable, Hashable, Sendable {
         case .button(_, let seq, _, _, _), .scroll(_, let seq, _, _, _, _, _),
              .key(_, let seq, _, _, _, _, _, _):
             try peer.send(.result(seq, 3), id: id)
-        default: break
+        default: try windows?.receive(id, message)
         }
     }
 
+    func tick() throws {
+        if greeted { try windows?.tick() }
+    }
+
+    func shutdown() { windows?.stop() }
+
     func end(_ reason: String, code: UInt8?) throws {
         guard !peer.ended else { return }
-        for id in shown.sorted() { try show(id, false) }
+        shutdown()
         try peer.send(.bye(code ?? (reason.isEmpty ? 0 : 3), reason))
     }
 
     func restrictSharing(_ state: ScreenState) throws {
-        if state == .locked && greeted { try peer.send(.status(false, .viewOnly, 1, false)) }
+        shutdown()
+        if greeted { try peer.send(.status(windows?.canCapture ?? false, .viewOnly, state == .locked ? 1 : 2, false)) }
         try peer.send(.bye(3, "The Mac session is unavailable. Restart sharing on the Mac."))
     }
 }

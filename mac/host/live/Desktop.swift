@@ -18,7 +18,21 @@ func diagnostic(_ text: String) {
         self.pending = pending
     }
 
-    private var queue = [Data]()
+    private struct Pending {
+        var bytes: Data
+        let picture: UInt32?
+        init(_ data: Data) {
+            bytes = data
+            // Each write is a complete framed message. Keep its identity
+            // even after a partial write has consumed the packet header.
+            picture = data.withUnsafeBytes { buffer -> UInt32? in
+                guard buffer.count >= 12, buffer.loadUnaligned(fromByteOffset: 4, as: UInt16.self).bigEndian == 0x22
+                else { return nil }
+                return buffer.loadUnaligned(fromByteOffset: 8, as: UInt32.self).bigEndian
+            }
+        }
+    }
+    private var queue = [Pending]()
     private var count = 0
     private var writer: DispatchSourceWrite?
     private var status: Int32?
@@ -33,11 +47,28 @@ func diagnostic(_ text: String) {
         count = 0
     }
 
+    // Return true only when this picture was already partly written.
+    // For a normal window close, complete it to preserve the framing.
+    @discardableResult
+    func discard(window: UInt32?, revoked: Bool) -> Bool {
+        let started = partial && queue.first?.picture != nil && (window == nil || queue.first?.picture == window)
+        if started && revoked {
+            abort()
+            return false
+        }
+        let first = partial ? 1 : 0
+        for i in queue.indices.reversed() where i >= first {
+            guard let id = queue[i].picture, window == nil || id == window else { continue }
+            count -= queue.remove(at: i).bytes.count
+        }
+        return started
+    }
+
     func write(_ data: Data) throws {
         guard !closed, status == nil, queue.count < 4096, count + data.count <= 68 * 1024 * 1024 else {
             throw VideoError("Viewer stalled")
         }
-        queue.append(data)
+        queue.append(Pending(data))
         count += data.count
         if writer == nil {
             progress = ProcessInfo.processInfo.systemUptime
@@ -52,14 +83,14 @@ func diagnostic(_ text: String) {
 
     private func flush() {
         while !queue.isEmpty {
-            let n = queue[0].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            let n = queue[0].bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
             if n < 0 && errno == EINTR { continue }
             if n < 0 && errno == EAGAIN { return }
             guard n > 0 else { return abort() }
             progress = ProcessInfo.processInfo.systemUptime
             count -= n
-            queue[0].removeFirst(n)
-            partial = !queue[0].isEmpty
+            queue[0].bytes.removeFirst(n)
+            partial = !queue[0].bytes.isEmpty
             if !partial { queue.removeFirst() }
         }
         writer?.cancel()
@@ -97,15 +128,22 @@ func diagnostic(_ text: String) {
     func end(_ reason: String, code: UInt8?) throws
     func restrictSharing(_ state: ScreenState) throws
     func refresh() throws
+    func tick() throws
+    func shutdown()
 }
 
 extension WindowSession: DesktopSession {
     func refresh() throws {}
+    func tick() throws {}
+    func shutdown() {}
 }
 
 @MainActor final class Server: NSObject {
     private let socket: Int32?
     private let output: Output
+    func discard(window: UInt32, revoked: Bool) -> Bool {
+        output.discard(window: window, revoked: revoked)
+    }
     private let picker = Picker()
     enum Event {
         case hello(String), choosing, sharing(String, UInt32), inactive
@@ -175,8 +213,9 @@ extension WindowSession: DesktopSession {
 
     private func stopSharing(_ state: ScreenState) {
         guard !finished else { return }
-        if capture != nil { output.discardPictures() }
         event?(.inactive)
+        if capture != nil { output.discardPictures() }
+        if makeSession != nil { output.discard(window: nil, revoked: true) }
         try? session.restrictSharing(state)
         stop()
     }
@@ -243,7 +282,10 @@ extension WindowSession: DesktopSession {
             nextRefresh = ProcessInfo.processInfo.systemUptime + 1
             appsChanged()
         }
-        do { try capture?.refresh() }
+        do {
+            try session.tick()
+            try capture?.refresh()
+        }
         catch { stop("Window update failed") }
     }
 
@@ -263,6 +305,7 @@ extension WindowSession: DesktopSession {
     func interrupted() {
         guard !finished else { return }
         if capture != nil { output.discardPictures() }
+        if makeSession != nil { output.discard(window: nil, revoked: true) }
         try? session.end("Sharing was stopped on the Mac", code: 0)
         stop()
     }
@@ -275,6 +318,7 @@ extension WindowSession: DesktopSession {
         picker.dismiss()
         if !session.peer.ended { try? session.end(error, code: nil) }
         session.peer.disconnect()
+        session.shutdown()
         capture?.stop()
         output.finish(error.isEmpty ? 0 : 1)
     }

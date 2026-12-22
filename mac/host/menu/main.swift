@@ -88,7 +88,7 @@ import UniformTypeIdentifiers
             alert.messageText = "Allow these apps?"
             let names = selected.map { Sharing.label($0.name) }.joined(separator: ", ")
             let when = host.sharingApps ? "now" : "when you start app sharing"
-            alert.informativeText = names + "\n\nViewers can see and open these apps and their windows " + when + ". This replaces any earlier choice for the same bundle."
+            alert.informativeText = names + "\n\nViewers can open these apps and see all their windows, including new ones, " + when + ". This replaces any earlier choice for the same bundle."
             alert.addButton(withTitle: "Allow These Apps")
             alert.addButton(withTitle: "Add Without Allowing")
             alert.addButton(withTitle: "Cancel")
@@ -130,9 +130,9 @@ import UniformTypeIdentifiers
 
     private func confirm(_ apps: [SharedApp]) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Let viewers list and open these apps?"
+        alert.messageText = "Share these apps and all their windows?"
         let names = apps.map { Sharing.label($0.name) }.joined(separator: ", ")
-        alert.informativeText = names + "\n\nAny viewer connected through this Mac account can see app names, icons and running status and ask to open these apps until you stop sharing. The host keeps waiting after a disconnect. This build does not share their windows or control them."
+        alert.informativeText = names + "\n\nViewers using this Mac account can list and open these apps. With Screen Recording access they can see all their windows, including ones opened later. Windows are view only. Sharing stays on after a viewer disconnects."
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
@@ -165,7 +165,7 @@ import UniformTypeIdentifiers
         account.title = "Local account · \(NSUserName())"
         viewer.isHidden = host.viewer == nil
         viewer.title = "Viewer reports · \(host.viewer ?? "")"
-        selection.title = host.sharingApps ? "App list and launch only" : (host.selection ?? "No window shared")
+        selection.title = host.sharingApps ? "Checked apps · View only" : (host.selection ?? "No window shared")
         selection.isHidden = idle
         error.isHidden = host.problem == nil
         error.title = host.problem ?? ""
