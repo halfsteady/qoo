@@ -7,6 +7,7 @@
  * it takes some of it away meanwhile, qoo is killed, and every window with it.
  * Here it is copied first.
  */
+#include <errno.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -35,10 +36,16 @@ static char *text_of(int fd, uint32_t size) {
 	}
 	char *text = calloc(1, (size_t)size + 1);
 	size_t have = 0;
-	ssize_t got = 1;
-	while (text && have < size && got > 0) {
-		got = pread(fd, text + have, size - have, (off_t)have);
-		have += got > 0 ? (size_t)got : 0;
+	while (text && have < size) {
+		ssize_t got = pread(fd, text + have, size - have, (off_t)have);
+		if (got > 0) {
+			have += (size_t)got;
+		} else if (got == 0) {
+			break; // (there is no more of it than that)
+		} else if (errno != EINTR) {
+			free(text); // (half a keymap is none)
+			return NULL;
+		}
 	}
 	return text;
 }

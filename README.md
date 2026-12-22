@@ -178,10 +178,11 @@ qoo refuses it everything else. A program that sends `bind` on its
 connection ties the share to it: if the program dies, the share ends and
 its cursor goes.
 
-**A desktop as somebody else sees it**: an *audience* is one more picture of a desktop, for somebody who may not see
-all of it. For them each window is `hidden` (it is, until you say otherwise),
-a `box` in its place that says nothing about what is in it, or `shown`. They
-look from where they like, whatever the screen is showing.
+**A desktop as somebody else sees it**: an *audience* is one more picture of a
+desktop, for somebody who may not see all of it. For them each window is
+`hidden` (it is, until you say otherwise), a `box` in its place that says
+nothing about what is in it, or `shown`. They look from where they like,
+whatever the screen is showing.
 
     qooctl audience new HEADLESS-1 1 Bea      # desktop 1, for Bea → {"audience": {"id": 1, …
     qooctl audience 1 window 5 shown          # window 5; `others` is every other window
@@ -200,7 +201,8 @@ and ends their view.
 What is hidden leaves no trace in either. The bar, notifications and pointers
 are not in it at all, and the frames are plain, so that they do not say who
 is in which window. The menus of a shown window go with it; a dialog is a
-window of its own, and hidden until you show it. When a command is answered,
+window of its own, and like any that opens later is what you chose for all the
+others: hidden, unless you said something else. When a command is answered,
 what it says is what there is to see. (A viewer on a slow line may still get
 the picture from just before; see `new-strict` below.)
 
@@ -225,19 +227,24 @@ though not what.
 **A guest who may do more than look.** Make the audience with `input=on`, and
 start the VNC server without `-d`:
 
-    qooctl audience new-strict input=on HEADLESS-1 1 Bea
-    qooctl audience 1 window 5 use            # or, from its menu: *Can use it*
+    qooctl audience new input=on HEADLESS-1 1 Bea   # → its "id" and "socket"
+    qooctl audience 1 window 5 use                  # or, from its menu: *Can use it*
+
+(`new-bound` and `new-strict` are for a program that stays connected: `qooctl`
+leaves once it has its answer, and such an audience ends with that.)
 
 There is then one more step for a window: Bea can *use* it, which is to click,
 scroll and type in it and in its menus. It is not to move, resize or close it by
 its frame, to bring it to the front, or to have it fill the screen, which the
 app cannot do by itself either until somebody else has done something in it. You
 say so of one window at a time; one that has just opened is never a guest's to
-use, and one that opens because of what they did is yours, and hidden from them.
+use, not even if it opened because of what they did. They see of it what you
+chose for all the other windows, and that is nothing unless you said otherwise.
 While somebody is connected they have a cursor with their name. Click its pill in
 the bar to pause it, which it stays if they go and come again, and right-click
 for *Show them out*. A window they may use has *Seen by Bea (may use it)* in its
-title.
+title, also while they are paused: that takes nothing from what they may do, and
+nothing they do is heard until it is over.
 
 They click on what is in their own picture, wherever the screen is looking and
 whatever lies on top there. The bar, the launcher, notifications, shortcuts, the
