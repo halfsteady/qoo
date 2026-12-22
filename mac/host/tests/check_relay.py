@@ -28,14 +28,18 @@ def expect(p, line):
     assert p.stdout.readline() == line, p.stderr.read()
 
 
-def refuse(folder):
+def refuse(folder, reason=b"Start qoo-mac-share"):
     with start("relay", folder) as p:
-        data, _ = p.communicate(timeout=5)
+        data, err = p.communicate(timeout=5)
+        if not folder.exists():
+            assert b"No local sharing session" in err
         assert p.returncode == 1
         for kind, prefix in [(1, b"QMAC"), (2, b"\x03")]:
             n, k, flags, target = struct.unpack_from(">IHHI", data)
             assert (k, flags, target) == (kind, 0, 0)
             assert data[12:12+n].startswith(prefix) and len(data) >= 12+n
+            if kind == 2:
+                assert reason in data[15:12+n]
             data = data[12+n:]
         assert not data
 
@@ -87,7 +91,7 @@ def paths(base):
         with start("relay", folder) as relay:
             expect(share, b"connected\n")
             assert not path.exists()
-            refuse(folder)
+            refuse(folder, b"Only one viewer")
             busy(folder)
             check_live.check(relay, 3)
             assert relay.wait(timeout=5) == 0, relay.stderr.read()
@@ -130,6 +134,10 @@ def duplex():
     # A desktop BYE must reach stdout even with stdin still open.
     with pair() as (p, conn):
         bye = struct.pack(">IHHIBH", 3, 2, 0, 0, 0, 0)
+        # Leave unread viewer data in the desktop socket before closing.
+        p.stdin.write(b"unread")
+        p.stdin.flush()
+        assert conn.recv(6, socket.MSG_PEEK) == b"unread"
         conn.sendall(bye)
         conn.close()
         assert p.wait(timeout=5) == 0 and p.stdout.read() == bye

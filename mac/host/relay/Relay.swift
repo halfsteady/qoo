@@ -18,6 +18,9 @@ private struct Buffer {
     mutating func fill(_ fd: Int32) throws -> Bool {
         let n = read(fd, &bytes, bytes.count)
         if n < 0 && (errno == EAGAIN || errno == EINTR) { return true }
+        // Linux may report a reset after the last BYE when the desktop
+        // closes with unread viewer input. Already-read bytes still drain.
+        if n < 0 && errno == ECONNRESET { return false }
         guard n >= 0 else { throw LocalError("Read failed") }
         offset = 0
         end = n
@@ -96,7 +99,8 @@ func runRelay(folder: String? = nil) throws {
     do {
         fd = try Local(folder: folder).connectViewer()
     } catch {
-        let reason = "Start qoo-mac-share in Terminal on the Mac, then reconnect."
+        let reason = (error as? LocalError)?.viewerMessage
+            ?? "Start qoo-mac-share in Terminal on the Mac, then reconnect."
         let output = FileHandle.standardOutput
         try output.write(contentsOf: Host.hello("qoo-mac/1").packet().framed())
         try output.write(contentsOf: Host.bye(3, reason).packet().framed())
