@@ -372,7 +372,8 @@ held down besides the key or button itself: 1 shift, 2 control, 4 option,
 
 ### The clipboard
 
-*(To be agreed first; neither side has written it yet.)*
+*(To be agreed. The viewer can paste on the Mac; the host has none of it yet, and
+nobody has written copying to qoo.)*
 
 In qoo every cursor has a clipboard of its own. A Mac has one, the pasteboard,
 for all its apps. The two are not kept the same. What a cursor has copied goes to
@@ -403,12 +404,17 @@ the focus.
 - Every CLIP has a new `serial`, counted for each direction. Every CLIP_GET gets
   exactly one CLIP_DATA. One with an old serial gets result 1, not what is newer.
 - At most 1 MiB of text. CLIP_DATA goes behind everything else that waits, in
-  parts of 64 KiB, so that a key never waits for it. It keeps its order towards
-  other CLIP messages.
+  parts of 64 KiB, so that a key never waits for it. So a newer CLIP can come
+  before the CLIP_DATA of an older one.
+- Neither side takes the other's word for it that somebody has asked. The viewer
+  sends text only in the two seconds after it has sent ⌘V to that instance, and
+  only for the newest CLIP; and it takes a CLIP only in the three seconds after ⌘C
+  or ⌘X. Everything else gets result 1, or is ignored.
 - A new connection starts with nothing. The viewer sends CLIP again for an
   instance that has the keys.
 
-**Pasting on the Mac.** This is ⌘V from qoo only, not the app's own Paste menu.
+**Pasting on the Mac.** This is ⌘V from qoo only, also with Shift and Option, not
+the app's own Paste menu.
 It pastes what the cursor has copied, or nothing: **never something else that
 happens to be on the Mac's pasteboard.**
 
@@ -418,6 +424,11 @@ happens to be on the Mac's pasteboard.**
 - If `instance, copy` name a CLIP this host has sent in this same connection, and
   the pasteboard has not changed since (`changeCount`), ⌘V goes in as it is. So
   between two Mac apps nothing is lost, and pictures and files work too.
+- Whoever types ⌘C and at once ⌘V means that copy, before anybody has been told of
+  it. So if ⌘C or ⌘X went in less than a second ago, in the same turn, and the
+  pasteboard has not changed since, the host waits for that first. And a CLIP it
+  has sent counts as what is to be pasted in that instance until the viewer sends
+  one.
 - Otherwise, with `what` 1, the host asks for the text. It holds ⌘V with all of its
   keys, and everything after it for that instance, until the text is there. The
   rest of the host goes on meanwhile. Then it puts the text on the pasteboard, and

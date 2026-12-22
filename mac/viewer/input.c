@@ -267,6 +267,9 @@ static void send_key(struct input *input, struct mac_key key, bool down, bool re
 	}
 	struct wire_out *out = begin(input, WIRE_V_KEY, input->focus);
 	if (out) {
+		if (down && key.held & WIRE_COMMAND) {
+			clip_asked(input->instance->clip, key.letter);
+		}
 		put_sequence(input, out);
 		wire_put_u16(out, key.code);
 		wire_put_u32(out, key.letter);
@@ -385,6 +388,7 @@ static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t se
 	if (window != input->focus) {
 		let_go_keyboard(input);
 		input->focus = window;
+		clip_tell(input->instance->clip);
 		send_focus(input, window, true);
 	}
 }
@@ -593,8 +597,13 @@ void input_lost(struct input *input) {
 
 void input_found(struct input *input, struct window *window) {
 	if (input->focus == window) {
+		clip_tell(input->instance->clip);
 		send_focus(input, window, true);
 	}
+}
+
+bool input_has_keys(struct input *input) {
+	return input && input->focus && input->focus->id;
 }
 
 void input_pause(struct input *input) {

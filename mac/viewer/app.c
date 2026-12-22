@@ -273,6 +273,7 @@ static void registry_global(void *data, struct wl_registry *registry,
 		{ &wl_subcompositor_interface, 1, (void **)&instance->subcompositor },
 		{ &wl_shm_interface, 1, (void **)&instance->shm },
 		{ &wl_seat_interface, 8, (void **)&instance->seat },
+		{ &wl_data_device_manager_interface, 3, (void **)&instance->clipboards },
 		{ &wp_viewporter_interface, 1, (void **)&instance->viewporter },
 		{ &wp_single_pixel_buffer_manager_v1_interface, 1, (void **)&instance->pixels },
 		{ &wp_cursor_shape_manager_v1_interface, 1, (void **)&instance->shapes },
@@ -311,6 +312,8 @@ static void instance_disconnect(struct instance *instance) {
 	wl_list_for_each_safe(window, next, &instance->windows, link) {
 		window_destroy(window);
 	}
+	clip_destroy(instance->clip);
+	instance->clip = NULL;
 	input_destroy(instance->input);
 	instance->input = NULL;
 	if (instance->source) {
@@ -318,6 +321,7 @@ static void instance_disconnect(struct instance *instance) {
 		instance->source = NULL;
 	}
 #define DROP(what, how) if (instance->what) { how(instance->what); instance->what = NULL; }
+	DROP(clipboards, wl_data_device_manager_destroy)
 	DROP(seat, wl_seat_release)
 	DROP(activation, xdg_activation_v1_destroy)
 	DROP(shapes, wp_cursor_shape_manager_v1_destroy)
@@ -354,6 +358,7 @@ bool instance_connect(struct instance *instance) {
 	}
 	xdg_wm_base_add_listener(instance->wm, &wm_listener, instance);
 	instance->input = input_create(instance);
+	instance->clip = clip_create(instance);
 	instance->source = wl_event_loop_add_fd(instance->viewer->loop,
 		wl_display_get_fd(instance->display), WL_EVENT_READABLE, instance_readable, instance);
 	return true;
@@ -418,6 +423,7 @@ void apps_lost(struct viewer *viewer) {
 		instance->was = instance->id ? instance->id : instance->was;
 		instance->id = 0;
 		input_lost(instance->input);
+		clip_lost(instance->clip);
 		drop(instance, true);
 		struct window *window;
 		wl_list_for_each(window, &instance->windows, link) {
@@ -471,6 +477,7 @@ void apps_trouble(struct viewer *viewer, const char *trouble) {
 	viewer->trouble = trouble;
 	wl_list_for_each(instance, &viewer->instances, link) {
 		if (!trouble) {
+			clip_tell(instance->clip);
 			input_resume(instance->input);
 		}
 		struct window *window;

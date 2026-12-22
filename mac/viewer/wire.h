@@ -63,6 +63,10 @@ enum wire_kind {
 	WIRE_V_CLIP_DATA = 0x142,
 	WIRE_V_PING = 0x150,
 };
+/* What there is to paste, and what became of asking for it. */
+enum wire_clip { WIRE_CLIP_NOTHING, WIRE_CLIP_TEXT, WIRE_CLIP_THERE, WIRE_CLIP_COUNT };
+enum wire_clip_result { WIRE_CLIP_HERE, WIRE_CLIP_GONE, WIRE_CLIP_TOO_LARGE };
+enum wire_clipboard { WIRE_CLIPBOARD_PASTE = 1, WIRE_CLIPBOARD_COPY = 2 };
 #define WIRE_MAY_SKIP 0x8000u // a kind with this bit is news to us, and optional
 
 enum wire_bye {
@@ -152,6 +156,7 @@ uint32_t wire_u32(struct wire_in *in);
 uint64_t wire_u64(struct wire_in *in);
 float wire_f32(struct wire_in *in); // (never infinite or not a number)
 struct wire_str wire_str(struct wire_in *in); // (always good UTF-8)
+bool wire_is_text(const uint8_t *data, size_t size); // (good UTF-8)
 /* How much of it fits in `most` bytes without cutting a letter in two. */
 size_t wire_str_fit(struct wire_str s, size_t most);
 
@@ -165,6 +170,7 @@ struct wire_status {
 	uint8_t input;   // enum wire_input
 	uint8_t session; // 0 in use, 1 locked, 2 asleep
 	bool front;      // apps may be brought to the front
+	uint8_t clipboard; // enum wire_clipboard: what is switched on
 };
 struct wire_app {
 	struct wire_str bundle, name;

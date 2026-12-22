@@ -18,6 +18,8 @@ import h264
 HELLO, BYE, STATUS, APP, APP_ICON, APP_GONE = 0x001, 0x002, 0x003, 0x010, 0x011, 0x012
 WINDOW, WINDOW_GONE, PICTURE, ASK, POINTER = 0x020, 0x021, 0x022, 0x023, 0x024
 NOTICE, RESULT, PONG = 0x025, 0x026, 0x050
+CLIP, CLIP_GET = 0x030, 0x031
+NOTHING, TEXT, THERE = range(3)  # what can be pasted
 PASSED_ON, NO_TURN, OLD_PICTURE, UNSUPPORTED, DROPPED = range(5)
 MOVE, MINIMIZE, FULLSCREEN, LEAVE_FULLSCREEN, ZOOM = 1, 2, 3, 4, 5
 PLAIN, DIALOG, MENU, POPOVER, TOOLTIP, PANEL = range(6)
@@ -49,6 +51,10 @@ class Reader:
         self.at += size
         return self.data[self.at - size:self.at].decode()
 
+    def rest(self):
+        start, self.at = self.at, len(self.data)
+        return self.data[start:].decode()
+
 
 # What the viewer can say: the name, and the fields after "cursor" and "who".
 _PLACE = ("x", "f"), ("y", "f"), ("geometry", "I"), ("held", "B")
@@ -70,6 +76,8 @@ _VIEWER = {
     0x133: ("scroll", True, [_SEQUENCE, *_PLACE, ("dx", "f"), ("dy", "f"), ("finger", "B"), ("end", "B")]),
     0x134: ("key", True, [_SEQUENCE, ("key", "H"), ("letter", "I"), ("down", "B"), ("repeat", "B"), ("held", "B"), ("text", "str")]),
     0x135: ("leave", True, []),
+    0x140: ("clip", False, [("serial", "I"), ("what", "B"), ("instance", "I"), ("copy", "I")]),
+    0x142: ("clip_data", False, [("serial", "I"), ("result", "B"), ("text", "rest")]),
     0x150: ("ping", False, [("value", "Q")]),
 }
 
@@ -82,7 +90,7 @@ def parse(kind, id, body):
     if whose:
         m["cursor"], m["who"] = r.take("IB")
     for field, form in fields:
-        m[field] = r.string() if form == "str" else r.take(form)
+        m[field] = r.string() if form == "str" else r.rest() if form == "rest" else r.take(form)
     assert r.at == len(body), f"{name} has {len(body) - r.at} bytes too many"
     return m
 
@@ -158,6 +166,12 @@ class FakeMac:
         self.on = {}             # name -> what to do with a message of that name
         self.session = 0         # 1: locked, 2: asleep
         self.refuse = None       # why nobody is let in
+        self.clipboard = None    # 1: pasting is switched on; None: it does not say
+        self.board = 0, ""       # the pasteboard: how many changes, and what is on it
+        self.clips = {}          # instance -> what the viewer says could be pasted
+        self.copies = {}         # serial -> its instance, and the count then
+        self.wanted = {}         # serial -> who waits for that text
+        self.pastes = []         # what came of each Command+V
         self.listen()
 
     # -- the tests' side ---------------------------------------------------
@@ -189,7 +203,33 @@ class FakeMac:
     def status(self, session=None):
         with self.lock:
             self.session = self.session if session is None else session
-            self._send(STATUS, 0, bytes([self.capture, self.input, self.session, 1]))
+            self._send(STATUS, 0, bytes([self.capture, self.input, self.session, 1]) +
+                       (b"" if self.clipboard is None else bytes([self.clipboard])))
+
+    def copy(self, w, text):
+        """An app copies something, and nobody but the Mac knows what."""
+        with self.lock:
+            self.board = self.board[0] + 1, text
+            serial = len(self.copies) + 1
+            self.copies[serial] = w.instance, self.board[0]
+            self._send(CLIP, w.instance, struct.pack("!IB", serial, THERE))
+
+    def want(self, instance, serial, w=None):
+        with self.lock:
+            self.wanted.setdefault(serial, []).append(w)
+            self._send(CLIP_GET, instance, struct.pack("!I", serial))
+
+    def _paste(self, w):
+        clip = self.clips.get(w.instance)
+        if not clip or clip["what"] == NOTHING:
+            self.pastes.append("nothing there")
+        elif self.copies.get(clip["copy"]) == (clip["instance"], self.board[0]):
+            self.pastes.append("as it is")
+            w.text += self.board[1]
+        elif clip["what"] == TEXT:
+            self.want(w.instance, clip["serial"], w)
+        else:
+            self.pastes.append("no longer there")
 
     def app(self, id, bundle, name, running=1):
         with self.lock:
@@ -302,14 +342,26 @@ class FakeMac:
 
     def _talk(self, conn):
         stream = conn.makefile("rb")
+        between = []
 
         def message():
+            if between:
+                return between.pop(0)
             head = stream.read(12)
             if len(head) < 12:
                 raise EOFError
             size, kind, flags, id = struct.unpack("!IHHI", head)
             body = stream.read(size)
-            assert not flags, "the viewer sent parts"
+            while flags:  # (nothing else may be this long)
+                assert kind == 0x142, "the viewer sent parts"
+                head = stream.read(12)
+                size, another, flags, whose = struct.unpack("!IHHI", head)
+                part = stream.read(size)
+                if (another, whose) == (kind, id):
+                    body += part
+                else:  # something urgent, in between
+                    between.append((another, whose, part))
+                    flags = 1
             return kind, id, body
 
         kind, _, body = message()
@@ -322,6 +374,7 @@ class FakeMac:
             self.viewers += 1
             self.sequence = 0
             self.shown = set()
+            self.clips, self.copies, self.wanted = {}, {}, {}
             self._send(HELLO, 0, struct.pack("!IHH", MAGIC, 1, 0) + string("fakemac"))
             if self.refuse:
                 self._send(BYE, 0, b"\3" + string(self.refuse))
@@ -354,6 +407,14 @@ class FakeMac:
             assert not m["text"] or m["down"], f"a release that types: {m}"
         if name in ("show", "open"):
             assert m["id"] in self.apps or (name == "show" and not m["id"]), f"{m}: no such app"
+        if name == "clip":
+            assert self.clipboard and self.clipboard & 1, f"{m}, but that is off"
+            assert m["serial"] == max([0, *(c["serial"] for c in self.clips.values())]) + 1, m
+            assert bool(m["copy"]) == bool(m["instance"]) and m["what"] < 3, m
+            assert m["what"] != THERE or m["copy"], m
+        if name == "clip_data":
+            assert self.wanted.get(m["serial"]), f"{m['serial']}: nobody asked, or it came twice"
+            assert not m["result"] or not m["text"], m
         if name == "live" and w:
             assert bool(m["on"]) != w.live, f"{m} twice"
         if name == "shown" and w:
@@ -382,6 +443,16 @@ class FakeMac:
                         self._tell(other)
             if name == "open" and name in self.on:
                 self.on[name](m["id"])
+            if name == "clip":
+                self.clips[m["id"]] = m
+            if name == "clip_data":
+                who = self.wanted[m["serial"]].pop()
+                self.pastes.append(m["text"] if not m["result"] else m["result"])
+                if who:
+                    who.text += m["text"]
+            if w and name == "key" and m["down"] and m["held"] & 8:
+                if m["letter"] == ord("v") and self.clipboard and self.clipboard & 1:
+                    self._paste(w)
             if name in self.on and w:
                 self.on[name](w, m)
             elif w and name == "size":
