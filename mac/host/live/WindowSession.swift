@@ -1,0 +1,141 @@
+import Foundation
+
+// One local choice per connection. All state changes, including encoder
+// completions, are serialized on the main queue.
+@MainActor final class WindowSession {
+    let peer: Connection
+    var choose: (() -> Void)?
+    var configure: ((Pixels?) -> Void)?
+    var pictureDue: ((Bool) -> Void)?
+    private var wantsWindow = false
+    private var info: WindowInfo?
+    private var scale: CGFloat = 1
+    private var ceiling = 4096
+    private var window: UInt32 = 0
+    private var serial: UInt32 = 0
+    private var geometry: UInt32 = 0
+    private var credit = PictureCredit()
+    private(set) var lastPing = ProcessInfo.processInfo.systemUptime
+    private(set) var pixels: Pixels?
+    private(set) var generation: UInt64 = 0
+    var ready: Bool { pixels != nil && credit.available && !peer.ended }
+    var needsKey: Bool { credit.needsKey }
+
+    init(output: @escaping (Data) throws -> Void) throws {
+        peer = try Connection(output: output)
+    }
+
+    func select(bundle: String, name: String, window: WindowInfo) throws {
+        guard info == nil, window.valid else { return try end("Cannot share this window") }
+        info = window
+        try peer.send(.status(true, false, 0, false))
+        try peer.send(.app(bundle, name, true), id: 1)
+        if wantsWindow { try show() }
+    }
+
+    private func show() throws {
+        guard window == 0, info != nil else { return }
+        window = 1
+        try refresh(changedSize: true)
+    }
+
+    func update(_ next: WindowInfo) throws {
+        guard let old = info, old != next else { return }
+        guard next.valid else { return try end("Window outside supported size range") }
+        info = next
+        if window != 0 { try refresh(changedSize: old.points != next.points) }
+    }
+
+    private func refresh(changedSize: Bool) throws {
+        guard let info else { return }
+        if changedSize {
+            guard geometry < UInt32.max else { return try end("Geometry exhausted") }
+            geometry += 1
+        }
+        guard try peer.send(.window(info.description(geometry: geometry)), id: window)
+        else { return try end("Invalid window geometry") }
+        if changedSize { restart() }
+    }
+
+    private func restart() {
+        guard let info else { return }
+        generation += 1
+        pixels = credit.live ? Pixels.fit(info.points, scale: scale, ceiling: ceiling) : nil
+        configure?(pixels)
+    }
+
+    func failedEncoding() throws {
+        guard let smaller = pixels?.smallerCeiling else {
+            return try end("H.264 encoding failed at the smallest size")
+        }
+        ceiling = smaller
+        try peer.send(.notice(2, "Retrying H.264 at fewer pixels"), id: window)
+        try refresh(changedSize: true)
+    }
+
+    func publish(_ unit: AccessUnit, captured: UInt64, generation token: UInt64) throws {
+        guard token == generation, ready, let info, let pixels else { return }
+        let number = try credit.issue(key: unit.key)
+        let picture = Picture(number: number, geometry: geometry, serial: serial,
+                              width: UInt16(pixels.width), height: UInt16(pixels.height),
+                              pointsWide: Float(info.points.width), pointsHigh: Float(info.points.height),
+                              captured: captured, key: unit.key, annexB: unit.annexB)
+        try peer.send(.picture(picture), id: window)
+    }
+
+    func end(_ reason: String = "") throws {
+        guard !peer.ended else { return }
+        generation += 1
+        pixels = nil
+        configure?(nil)
+        if window != 0 { try peer.send(.windowGone, id: window) }
+        try peer.send(.bye(reason.isEmpty ? 0 : 3, reason))
+    }
+
+    func receive(id: UInt32, message: Viewer) throws {
+        switch message {
+        case .hello(_, _, _, _, let requested, let codecs):
+            guard codecs.contains(1) else { return try end("H.264 required") }
+            scale = CGFloat(requested)
+            choose?()
+        case .ping(let token):
+            lastPing = ProcessInfo.processInfo.systemUptime
+            try peer.send(.pong(token))
+        case .show(let on) where id == 0 || id == 1:
+            guard on else { return try end() }
+            wantsWindow = true
+            try show()
+        case .open where id == 1:
+            wantsWindow = true
+            try show()
+        case .button(_, let seq, _, _, _), .scroll(_, let seq, _, _, _, _, _),
+             .key(_, let seq, _, _, _, _, _, _):
+            try peer.send(.result(seq, 3), id: id)
+        default:
+            guard id == window, window != 0 else { return }
+            switch message {
+            case .close: try end()
+            case .shown(let number, _):
+                credit.shown(number)
+                if ready { pictureDue?(false) }
+            case .live(let on):
+                credit.reset(live: on)
+                restart()
+            case .redraw:
+                credit.reset(live: credit.live)
+                generation += 1
+                if ready { pictureDue?(true) }
+            case .size(let next, _, _, let requested) where next > serial:
+                serial = next
+                let changed = scale != CGFloat(requested)
+                scale = CGFloat(requested)
+                if changed { try refresh(changedSize: true) }
+                else {
+                    generation += 1
+                    if credit.live { pictureDue?(true) }
+                }
+            default: break
+            }
+        }
+    }
+}

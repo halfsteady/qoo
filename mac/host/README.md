@@ -6,6 +6,45 @@ The local experiments in `probe/` use AppKit, SwiftUI, ScreenCaptureKit and
 VideoToolbox. No network server runs here. Build on macOS 15 or later
 with Swift 6 and a matching SDK.
 
+## Share one window (experimental)
+
+From the repository root, run `make -C mac/host host` to build
+`mac/host/build/qoo-mac-host`. This is a separate program from Qoo Probe.
+The live path requires macOS 15.2 or later and a graphical login. It is
+view-only and has no Accessibility, input injection or clipboard code.
+
+- `qoo-mac-host --stdio` expects the viewer on binary pipes. The viewer
+  starts it over SSH by name, so it needs to be on the remote command's
+  PATH. Use the viewer's `--all` option. After the handshake, choose one
+  disposable window in the Mac's system sharing picker. Cancel to end
+  the connection. Only the chosen window and its app are advertised,
+  including when the viewer asks for all apps.
+- `qoo-mac-host --list` is a separate local diagnostic. It prints app names,
+  bundle IDs, window IDs and titles as JSON when Screen Recording access
+  already exists. Titles can contain sensitive information. The viewer
+  cannot request this list or supply a window ID for capture.
+- Closing the viewer window ends sharing and leaves the original open.
+  The host follows the Mac window's size and title where macOS exposes
+  them. It uses the viewer's scale hint and acknowledges SIZE with the
+  actual point size. Remote input receives RESULT 3 (unsupported).
+  The viewer may suggest granting Accessibility because input is disabled.
+  Leave Accessibility off for this host.
+
+The host fits even pixel dimensions within 4096 per side and 34,560
+16×16 blocks, the low-latency H.264 limits measured on one Mac. After an
+encoder failure it retries with a smaller image while keeping point size
+unchanged. It stops if encoding fails at or below 256 pixels on the long
+side. The viewer may have two outstanding pictures. The host keeps the
+latest capture and can force a keyframe when content is static.
+
+`make -C mac/host check-host` uses synthetic buffers and VideoToolbox.
+It tests selection, title and size changes, credit, REDRAW, LIVE,
+simulated encoder failure and input refusal without inspecting the desktop.
+The picker, live stream, macOS permissions in an SSH session and real
+window metadata still need a supervised end-to-end test.
+
+## Probe commands
+
     cd mac/host
     make check
     build/qoo-probe preflight
