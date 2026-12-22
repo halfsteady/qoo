@@ -195,7 +195,7 @@ Each side sends HELLO first and reads nothing else before the other's.
 | `0x001` HELLO | `u32 magic` "QMAC", `u16 major` 1, `u16 minor` 0, `str` program and version |
 | `0x101` HELLO | the same, then `f32 width, height` of the qoo screen (0, 0 = not known, as it is so far), `f32 scale` pixels per point, `u8 n`, `n × u8 codec` it can show (1 = H.264) |
 | `0x002`, `0x102` BYE | the last message; nothing after it is read. `u8 reason`, `str text`. 0 done, 1 wrong version, 2 bad message, 3 not allowed, 4 replaced by another viewer |
-| `0x003` STATUS | `u8 capture`, `u8 input` (1 = macOS allows it), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change |
+| `0x003` STATUS | `u8 capture`, `u8 input` (0 = macOS does not allow it, 1 = it does, 2 = this host is only for looking), `u8 session` 0 in use, 1 locked, 2 asleep, `u8 front` (1 = apps may be brought to the front). Sent after HELLO and on each change |
 
 ### Apps and windows
 

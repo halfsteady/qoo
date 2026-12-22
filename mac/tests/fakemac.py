@@ -134,6 +134,7 @@ class FakeMac:
         self.wrong = []          # what the viewer did against the agreement
         self.sequence = 0
         self.answer = PASSED_ON  # to input
+        self.input = 1           # 0: macOS does not allow it, 2: only for looking
         self.lock = threading.RLock()
         self.conn = None
         self.hello = None
@@ -274,7 +275,7 @@ class FakeMac:
             self.conn = conn
             self.shown = set()
             self._send(HELLO, 0, struct.pack("!IHH", MAGIC, 1, 0) + string("fakemac"))
-            self._send(STATUS, 0, b"\1\1\0\1")
+            self._send(STATUS, 0, bytes([1, self.input, 0, 1]))
             for id, about in list(self.apps.items()):
                 self.app(id, *about)
         while True:

@@ -73,7 +73,10 @@ static void say_status(const struct wire_status *status) {
 		fprintf(stderr, "qoo-mac: the Mac does not let its host see windows: allow "
 			"it Screen Recording in System Settings, Privacy & Security\n");
 	}
-	if (!status->input) {
+	if (status->input == WIRE_INPUT_NEVER) {
+		fprintf(stderr, "qoo-mac: this is only for looking: the Mac's host does "
+			"not type or click\n");
+	} else if (status->input == WIRE_INPUT_FORBIDDEN) {
 		fprintf(stderr, "qoo-mac: the Mac does not let its host type and click: "
 			"allow it Accessibility in System Settings, Privacy & Security\n");
 	}

@@ -827,6 +827,9 @@ def test_mac_app_list(s):
         "Notes\tcom.example.Notes\trunning\n"
         "Odd ]0;x  one\tcom.example.Odd\trunning\n"), (code, out)
     assert not mac.said("show") and not mac.said("open"), mac.heard
+    for mac.input, word in ((0, "Accessibility"), (2, "only for looking"), (1, "")):
+        err = told("--list")[2]
+        assert word in err and ("Accessibility" in err) == (mac.input == 0), (mac.input, err)
     code, out, err = told("Nonesuch")
     assert code == 1 and "no app called Nonesuch" in err and not out, (code, out, err)
     assert told("--list", "Notes")[0] == 2
