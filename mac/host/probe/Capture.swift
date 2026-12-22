@@ -192,10 +192,11 @@ private final class Pattern: NSView {
         if pattern.stats[phase]?.complete == 1, let info = attachments.first {
             let rect = (info[.contentRect] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
             let size = rect.map { String(describing: $0.size) } ?? "unknown"
+            let origin = rect.map { String(describing: $0.origin) } ?? "unknown"
             let scale = (info[.scaleFactor] as? NSNumber)?.stringValue ?? "unknown"
             let fit = (info[.contentScale] as? NSNumber)?.stringValue ?? "unknown"
             reportLine("frame-px=\(CVPixelBufferGetWidth(frame))x\(CVPixelBufferGetHeight(frame)) " +
-                       "content-pt=\(size) scale=\(scale) content-scale=\(fit)")
+                       "content-pt=\(size) origin-pt=\(origin) scale=\(scale) content-scale=\(fit)")
         }
         let scan = Marker.read(frame) { low, high, mean, grid in
             self.pattern.stats[phase, default: Stats()].sample(low, high, mean, grid)

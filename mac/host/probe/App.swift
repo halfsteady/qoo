@@ -20,6 +20,10 @@ import AppKit
         item.submenu = NSMenu()
         item.submenu?.addItem(withTitle: "Quit Qoo Probe", action: #selector(NSApplication.terminate(_:)),
                               keyEquivalent: "q")
+        let edit = menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "")
+        edit.submenu = NSMenu(title: "Edit")
+        edit.submenu?.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.submenu?.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         app.mainMenu = menu
         window.title = "Qoo Probe"
         window.delegate = self
@@ -39,6 +43,7 @@ import AppKit
         let scroll = NSScrollView(frame: NSRect(x: 18, y: 18, width: 614, height: 256))
         scroll.hasVerticalScroller = true
         results.isEditable = false
+        results.isSelectable = true
         results.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         results.frame.size = scroll.contentSize
         results.autoresizingMask = .width
@@ -80,7 +85,7 @@ import AppKit
             switch sender.tag {
             case 0, 1:
                 log(sender.tag == 0 ? "AppKit input" : "SwiftUI input")
-                log("Click B’s empty field once. In A choose Key B, Click B, then AX press.")
+                log("Click B’s empty field once. In A choose Key B, Click B, Click B ID, then AX press.")
                 log("After each choice leave the mouse and keyboard alone until A says Ready.")
                 active = try showFixture(mode: "focus", kind: sender.tag == 0 ? "appkit" : "swiftui")
             case 2:

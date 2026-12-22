@@ -13,10 +13,17 @@ final class Connection {
         try send(.hello("qoo-mac/1"))
     }
 
-    func send(_ message: Host, id: UInt32 = 0) throws {
-        guard !ended else { return }
-        try output(message.packet(id: id).framed())
+    // A window outside the wire's range stays local. Do not send pictures
+    // for it until a representable WINDOW has been published.
+    @discardableResult
+    func send(_ message: Host, id: UInt32 = 0) throws -> Bool {
+        guard !ended else { return false }
+        let packet: Packet
+        do { packet = try message.packet(id: id) }
+        catch HostError.invalidGeometry { return false }
+        try output(packet.framed())
         if case .bye = message { ended = true }
+        return true
     }
 
     func feed(_ bytes: Data, receive: (UInt32, Viewer) throws -> Void) throws {
@@ -34,7 +41,8 @@ final class Connection {
                 default:
                     guard greeted else { throw WireError.malformed }
                 }
-                try receive(packet.id, message)
+                do { try receive(packet.id, message) }
+                catch let error as WireError { throw HostError.callback(error) }
                 return !ended
             }
         } catch let error as WireError {
@@ -70,7 +78,7 @@ struct PictureCredit {
     }
 
     mutating func issue(key: Bool) throws -> UInt32 {
-        guard available, key || !needsKey, last < UInt32.max else { throw WireError.malformed }
+        guard available, key || !needsKey, last < UInt32.max else { throw HostError.credit }
         last += 1
         needsKey = false
         return last

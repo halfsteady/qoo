@@ -5,6 +5,11 @@ enum WireError: Error, Equatable {
     var reason: UInt8 { self == .wrongVersion ? 1 : 2 }
 }
 
+// Only a decoder failure can be attributed to the remote peer.
+enum HostError: Error {
+    case invalidMessage, invalidGeometry, credit, callback(WireError)
+}
+
 struct Body {
     private(set) var data = Data()
 
@@ -14,11 +19,11 @@ struct Body {
     mutating func byte(_ value: UInt8) { data.append(value) }
     mutating func flag(_ value: Bool) { byte(value ? 1 : 0) }
     mutating func float(_ value: Float) throws {
-        guard value.isFinite else { throw WireError.malformed }
+        guard value.isFinite else { throw HostError.invalidMessage }
         put(value.bitPattern)
     }
     mutating func string(_ value: String) throws {
-        guard let n = UInt16(exactly: value.utf8.count) else { throw WireError.malformed }
+        guard let n = UInt16(exactly: value.utf8.count) else { throw HostError.invalidMessage }
         put(n)
         data.append(contentsOf: value.utf8)
     }
@@ -65,7 +70,7 @@ struct Packet: Equatable {
     let body: Data
 
     func framed() throws -> Data {
-        guard body.count <= Framer.bodyLimit else { throw WireError.malformed }
+        guard body.count <= Framer.bodyLimit else { throw HostError.invalidMessage }
         var result = Data()
         var rest = body
         repeat {
@@ -94,6 +99,11 @@ struct Framer {
 
     // Return false from receive to stop at BYE, even within one read.
     mutating func feed(_ input: Data, receive: (Packet) throws -> Bool) throws {
+        // removeFirst advances a Data slice. Rebase only after consuming
+        // packets, so a partial body can still grow without repeated copies.
+        defer {
+            if buffer.startIndex != 0 { buffer = Data(buffer) }
+        }
         buffer.append(input)
         while buffer.count >= 12 {
             var header = Fields(buffer.prefix(12))

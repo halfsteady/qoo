@@ -44,7 +44,7 @@ private final class DemoPipe {
             try peer.send(.windowGone, id: window)
             return
         }
-        guard window < UInt32.max else { throw WireError.malformed }
+        guard window < UInt32.max else { throw HostError.invalidMessage }
         window += 1
         credit = PictureCredit()
         moved = false
@@ -53,7 +53,10 @@ private final class DemoPipe {
                                      role: 0, capabilities: 2, x: 0, y: 0, width: 320, height: 192,
                                      minWidth: 320, minHeight: 192, maxWidth: 320, maxHeight: 192,
                                      corner: 0, title: "qoo test pattern")
-        try peer.send(.window(info), id: window)
+        guard try peer.send(.window(info), id: window) else {
+            shown = false
+            return
+        }
         try publish()
     }
 

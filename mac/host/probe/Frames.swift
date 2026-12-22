@@ -25,7 +25,6 @@ enum Marker {
         guard let plane = CVPixelBufferGetBaseAddressOfPlane(frame, 0) else { return .noPlane }
         let height = CVPixelBufferGetHeightOfPlane(frame, 0)
         let stride = CVPixelBufferGetBytesPerRowOfPlane(frame, 0)
-        let row = plane.advanced(by: (height / 2) * stride)
         let width = CVPixelBufferGetWidthOfPlane(frame, 0)
         // Coarse luma variation is diagnostic only. A change in this grid
         // cannot establish which draw was captured or measure latency.
@@ -43,7 +42,18 @@ enum Marker {
             }
             sample(low, high, total / (9 * 64), signature.finalize())
         }
-        return scan(UnsafeRawBufferPointer(start: row, count: width))
+        func scanRow(_ y: Int) -> Scan {
+            scan(UnsafeRawBufferPointer(start: plane.advanced(by: y * stride), count: width))
+        }
+        let middle = scanRow(height / 2)
+        if case .counter = middle { return middle }
+        // An unscaled window in a larger surface can lie entirely above
+        // the middle row. The fixture's strip is 80 points high.
+        for y in Swift.stride(from: 0, to: height, by: 16) where y != height / 2 {
+            let candidate = scanRow(y)
+            if case .counter = candidate { return candidate }
+        }
+        return middle
     }
 
     static func scan(_ row: UnsafeRawBufferPointer) -> Scan {
@@ -70,6 +80,30 @@ enum Marker {
 func now() -> Double { ProcessInfo.processInfo.systemUptime }
 
 typealias ProbeError = VideoError
+
+private func testOffCenterMarker() throws {
+    var frame: CVPixelBuffer?
+    try requireOK(CVPixelBufferCreate(nil, 1884, 1240,
+        kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nil, &frame), "Allocate padded frame")
+    guard let frame else { throw ProbeError("No padded frame") }
+    try requireOK(CVPixelBufferLockBaseAddress(frame, []), "Lock padded frame")
+    let plane = CVPixelBufferGetBaseAddressOfPlane(frame, 0)!
+    let stride = CVPixelBufferGetBytesPerRowOfPlane(frame, 0)
+    memset(plane, 16, stride * 1240)
+    for y in 0..<620 {
+        let line = plane.advanced(by: y * stride)
+        memset(line, 60, 942)
+        if (270..<350).contains(y) {
+            for x in 0..<754 {
+                let value: UInt8 = Marker.white(x * Marker.columns / 754, 217) ? 235 : 16
+                line.storeBytes(of: value, toByteOffset: x + 94, as: UInt8.self)
+            }
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(frame, [])
+    guard Marker.read(frame) == .counter(217) else { throw ProbeError("Top-left marker") }
+    print("PASS 942×620 window in the top-left quarter of 1884×1240")
+}
 
 func percentile(_ times: [Double], _ p: Double) -> String {
     guard !times.isEmpty else { return "-" }
@@ -124,6 +158,7 @@ func testFrames(encode: Bool) throws {
         print("synthetic NV12 \(width)x\(height) H.264 n=\(times.count) encode-ms " +
               "p50=\(percentile(times, 0.5)) p95=\(percentile(times, 0.95))")
     } else {
+        try testOffCenterMarker()
         // Exercise an offset 1x window in a larger output and a scaled strip
         // with uneven column widths. One corrupted data cell must be refused.
         for (start, span) in [(471, 942), (190, 1505), (0, 1884)] {

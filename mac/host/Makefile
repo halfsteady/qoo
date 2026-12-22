@@ -1,4 +1,5 @@
 SWIFTC ?= swiftc
+TARGET ?= $(shell uname -m)-apple-macosx15.0
 PROBE = build/qoo-probe
 SOURCES = $(wildcard src/*.swift probe/*.swift)
 
@@ -7,7 +8,7 @@ all: $(PROBE)
 
 $(PROBE): $(SOURCES) Makefile
 	mkdir -p build
-	$(SWIFTC) -swift-version 6 -O -warnings-as-errors -module-cache-path build/cache $(SOURCES) -o $@
+	$(SWIFTC) -target $(TARGET) -swift-version 6 -O -warnings-as-errors -module-cache-path build/cache $(SOURCES) -o $@
 
 check: $(PROBE)
 	$(PROBE) self-test

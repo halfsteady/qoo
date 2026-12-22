@@ -63,7 +63,7 @@ func testWire() throws {
     do {
         _ = try Host.window(selfParent).packet(id: 11)
         throw ProbeError("Window named itself as parent")
-    } catch WireError.malformed {}
+    } catch HostError.invalidMessage {}
     try expect(Host.result(41, 2).packet(id: 11).framed() == result)
     try expect(event(button) == .button(actor, 41, at, 0, true))
     try expect(event(key) == .key(actor, 43, 8, 99, true, false, 8, ""))
@@ -135,6 +135,35 @@ func testWire() throws {
     try expect((try? Host.window(w).packet()) == nil)
     try expect((try? Host.hello(String(repeating: "x", count: 65536)).packet()) == nil)
     print("PASS QMAC interleaving, limits, invalid fields, UTF-8 and extensions")
+
+    // A local title or a transient window size must not cost other windows
+    // their session. Include a multi-byte character at the truncation point.
+    var replies = Data()
+    let peer = try Connection { replies.append($0) }
+    let prefix = String(repeating: "a", count: 1023)
+    func description(width: Float, title: String) -> Host {
+        .window(WindowDescription(app: 1, instance: 7, geometry: 3, parent: 0,
+                                  role: 0, capabilities: 7, x: 0, y: 0, width: width, height: 320,
+                                  minWidth: 0, minHeight: 0, maxWidth: 0, maxHeight: 0,
+                                  corner: 0, title: title))
+    }
+    try peer.feed(hello + live) { _, message in
+        if case .hello = message {
+            try expect(!peer.send(description(width: 0.5, title: ""), id: 12))
+            let title = prefix + "é" + String(repeating: "x", count: 70_000)
+            try expect(peer.send(description(width: 500, title: title), id: 11))
+        } else {
+            try peer.send(.pong(42))
+        }
+    }
+    try expect(packets(replies).map(\.kind) == [1, 0x20, 0x50])
+    try expect(packets(replies)[1] == description(width: 500, title: prefix).packet(id: 11))
+    do {
+        try peer.feed(live) { _, _ in throw WireError.malformed }
+        throw ProbeError("Lost callback error")
+    } catch HostError.callback(.malformed) {}
+    try expect(!peer.ended && packets(replies).count == 3)
+    print("PASS bounded window titles, skipped geometry and local error isolation")
 
     var credit = PictureCredit()
     try expect((try? credit.issue(key: false)) == nil)

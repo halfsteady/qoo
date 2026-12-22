@@ -17,9 +17,12 @@ session, active display count, Screen Recording and Accessibility. It never
 requests permission. Run it from the same launcher you will use for the test.
 A sandbox or a background launcher can report different results from Terminal.
 
-`make check` tests marker decoding, blank frames, simulated input reports, latency summaries and
-H.264 packet conversion without a desktop. It also checks the five shared
-protocol examples, fragmented and interleaved reads, and invalid fields.
+`make check` tests marker decoding, blank frames, simulated input reports,
+latency summaries and H.264 packet conversion without a desktop. It also
+checks five shared protocol examples, fragmented and interleaved reads,
+invalid fields and isolation of local errors. The host limits window titles
+to 1024 UTF-8 bytes at a character boundary. Windows with unrepresentable
+geometry stay local until the host can describe them.
 
 `make check-examples` reads the viewer's `../tests/wire.txt`. It checks
 host packets byte for byte, decodes viewer packets and rejects malformed
@@ -62,7 +65,8 @@ Use a disposable desktop. After source review, run `make app` in a clean
 checkout of the reviewed commit. The build runs `codesign --verify --strict`
 to check bundle integrity. This cannot establish which source produced a
 prebuilt bundle. Open the newly built `build/Qoo Probe.app` from Finder.
-The app displays the test results.
+The app displays the test results. Click in the log and use **Edit → Select
+All** and **Edit → Copy** before closing the app to keep the text.
 It checks permissions without prompting and waits for a button click.
 It saves no pictures and never reads the clipboard.
 
@@ -85,21 +89,25 @@ the same valid local identity each time. See Apple's
 Choose **AppKit input** or **SwiftUI input** when the desktop is idle.
 Run one at a time. A and B are separate instances of this executable. The
 second variant uses a SwiftUI text field in an AppKit window. Both use the
-same AppKit button. B exits after 90 seconds. Close A to end the test.
+same AppKit button. B exits after five minutes. Close A to end the test.
 
 1. Click B's empty field once to set its insertion point.
 2. In A, click **Key B** and leave the keyboard and mouse alone for three
    seconds. The probe focuses A's field and waits two seconds before posting
-   one tagged q down/up pair to B's PID. Check that only B gained q. Start
-   with an empty B for the exact marker check.
-3. When A says **Ready**, repeat with **Click B**, then **AX press**.
+   one tagged q down/up pair to B's PID. Check that only B gained q.
+   Repeating the test should append another q.
+3. When A says **Ready**, repeat with **Click B**, **Click B ID**, then
+   **AX press**. Both click trials post only to the child PID. The second
+   also supplies B's verified window number in both mouse window fields.
    Leave both windows alone during each trial. Close A when finished.
 
-For **Key B** and **Click B**, confirmation requires the matching event
+For **Key B** and both clicks, confirmation requires the matching event
 tag in B and the expected field change or button action. **AX press**
-requires both a successful call and a button action. All three check that
-A kept focus. A local key or click during the trial, an untagged event in B
-or lost focus can make a trial inconclusive. No global input monitor runs.
+requires both a successful call and a button action. **Took the focus**
+means A lost focus and B became active or key after dispatch. Check
+`action` separately to see whether the control responded. **Went to A**
+means A received the tagged event. A manual key or click in the fixtures
+or unexplained focus loss can make a trial inconclusive. No global input monitor runs.
 An unconfirmed result means evidence was missing within the observation
 interval. These tests do not measure simultaneous human typing.
 
@@ -117,7 +125,8 @@ switch to another Space for several seconds and return. Check the actual
 `mini`, `active-space` and `visible` flags before accepting the phase label.
 
 The window draws a counter with complementary light and dark bars. Two
-outer guards locate the strip on the center row despite horizontal padding.
+outer guards locate the strip despite horizontal padding. If the middle
+row misses the strip, the probe checks every 16th row across the frame.
 The first visible phase must produce a fresh encode to continue. Only a
 complete frame containing a new counter drawn in the same phase contributes
 a latency sample. Times run from the start of AppKit drawing to delivery of

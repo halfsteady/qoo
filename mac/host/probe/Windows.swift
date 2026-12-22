@@ -83,11 +83,13 @@ import SwiftUI
 // Never log typed text or monitor input outside these two processes.
 private let tagBase: Int64 = 0x514f0000
 
-@MainActor private final class Target: NSObject, NSTextFieldDelegate {
+@MainActor private final class Target: NSObject, NSTextFieldDelegate, NSWindowDelegate, NSApplicationDelegate {
     let window = fixture("qoo B — target")
     private var value = ""
     private var monitor: Any?
     func show(swiftUI: Bool) {
+        NSApp.delegate = self
+        window.delegate = self
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { event in
             let tag = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
             if tag > tagBase && tag <= tagBase + 65535 {
@@ -103,8 +105,7 @@ private let tagBase: Int64 = 0x514f0000
         let field: NSView
         if swiftUI {
             let binding = Binding<String>(get: { [weak self] in self?.value ?? "" }, set: { [weak self] new in
-                self?.value = new
-                print("B changed marker=\(new == "q")")
+                self?.changed(new)
             })
             field = NSHostingView(rootView: TextField("B — test field", text: binding))
         } else {
@@ -119,12 +120,19 @@ private let tagBase: Int64 = 0x514f0000
         window.setFrameOrigin(NSPoint(x: origin.x + 225, y: origin.y))
         window.orderFrontRegardless()
         print("ready \(window.windowNumber)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 90) { exit(0) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 300) { exit(0) }
     }
+    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+    func windowDidBecomeKey(_ notification: Notification) { print("B key") }
+    func applicationDidBecomeActive(_ notification: Notification) { print("B active") }
     @objc func pressed() { print("B button=true") }
     func controlTextDidChange(_ notification: Notification) {
-        let field = notification.object as? NSTextField
-        print("B changed marker=\(field?.stringValue == "q")")
+        if let field = notification.object as? NSTextField { changed(field.stringValue) }
+    }
+    private func changed(_ new: String) {
+        guard new != value else { return }
+        print("B changed marker=\(new == value + "q")")
+        value = new
     }
 }
 
@@ -135,10 +143,19 @@ struct InputTrial {
     var tagged = false
     var action = false
     var disturbed = false
+    var lostFocus = false
+    var targetFocused = false
+    var wentToA = false
+
+    mutating func foregroundEvent(_ receivedTag: Int64) {
+        if sent && receivedTag == tag { wentToA = true }
+        else { disturbed = true }
+    }
 
     mutating func observe(_ line: String) {
         if line == "B untagged input" { disturbed = true }
-        if line == "B tag=\(tag)" { tagged = true }
+        if line == "B tag=\(tag)" && sent { tagged = true }
+        if sent && (line == "B key" || line == "B active") { targetFocused = true }
         if line == (name == "Key B" ? "B changed marker=true" : "B button=true") {
             if sent && (name == "AX press" || tagged) { action = true }
             else { disturbed = true }
@@ -146,8 +163,11 @@ struct InputTrial {
     }
 
     var result: String {
+        if wentToA { return "went to A" }
         if disturbed { return "inconclusive" }
         if !sent { return "cancelled" }
+        if lostFocus && targetFocused { return "took the focus" }
+        if lostFocus || targetFocused { return "inconclusive" }
         return action ? "confirmed" : "unconfirmed"
     }
 }
@@ -158,6 +178,13 @@ func testInputReports() throws {
     guard key.result == "unconfirmed" else { throw ProbeError("Tag alone confirmed a key") }
     key.observe("B changed marker=true")
     guard key.result == "confirmed" else { throw ProbeError("Missing key confirmation") }
+    var diverted = key
+    diverted.foregroundEvent(41)
+    guard diverted.result == "went to A" else { throw ProbeError("Missed wrong target") }
+    key.lostFocus = true
+    guard key.result == "inconclusive" else { throw ProbeError("Unexplained focus loss") }
+    key.observe("B key")
+    guard key.result == "took the focus" else { throw ProbeError("Missed focus transfer") }
     key.disturbed = true
     guard key.result == "inconclusive" else { throw ProbeError("Ignored disturbance") }
     for line in ["B untagged input", "B tag=40", "B tag=41"] {
@@ -188,6 +215,17 @@ func testInputReports() throws {
     private var controls = [NSButton]()
     private let hint = NSTextField(labelWithString: "Waiting for B…")
     private var monitor: Any?
+    private var closed = false
+
+    private func childClosed() {
+        guard !closed else { return }
+        target = 0
+        controls.forEach { $0.isEnabled = false }
+        hint.stringValue = "B closed. Close A and start again."
+        if trialState != nil { reportLine("Trial interrupted — B closed.") }
+        trialState = nil
+        reportLine(hint.stringValue)
+    }
 
     func show(kind: String) throws {
         child.executableURL = Bundle.main.executableURL
@@ -206,6 +244,7 @@ func testInputReports() throws {
                     let output = String(decoding: pending[..<end], as: UTF8.self)
                     pending.removeSubrange(...end)
                     DispatchQueue.main.async { [self] in
+                        guard !closed else { return }
                         if target == 0, output.hasPrefix("ready "),
                            let id = UInt32(output.dropFirst(6)) {
                             target = id
@@ -217,6 +256,7 @@ func testInputReports() throws {
                     }
                 }
             }
+            DispatchQueue.main.async { [self] in childClosed() }
         }
         let origin = window.frame.origin
         window.setFrameOrigin(NSPoint(x: origin.x - 225, y: origin.y))
@@ -227,15 +267,16 @@ func testInputReports() throws {
         hint.font = .boldSystemFont(ofSize: 16)
         hint.alignment = .center
         window.contentView?.addSubview(hint)
-        for (i, name) in ["Key B", "Click B", "AX press"].enumerated() {
+        for (i, name) in ["Key B", "Click B", "Click B ID", "AX press"].enumerated() {
             let button = NSButton(title: name, target: self, action: #selector(trial(_:)))
-            button.frame = NSRect(x: 15 + i * 130, y: 95, width: 125, height: 34)
+            button.frame = NSRect(x: 6 + i * 102, y: 95, width: 102, height: 34)
             button.isEnabled = false
             controls.append(button)
             window.contentView?.addSubview(button)
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
-            MainActor.assumeIsolated { self?.trialState?.disturbed = true }
+            let tag = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
+            MainActor.assumeIsolated { self?.trialState?.foregroundEvent(tag) }
             return event
         }
         window.delegate = self
@@ -244,6 +285,7 @@ func testInputReports() throws {
 
     func windowDidResignKey(_ notification: Notification) { lost = true }
     func windowWillClose(_ notification: Notification) {
+        closed = true
         if let monitor { NSEvent.removeMonitor(monitor) }
         trialState = nil
         target = 0
@@ -268,8 +310,10 @@ func testInputReports() throws {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
                     guard var trial = trialState else { return }
                     let editing = field.currentEditor() != nil
-                    if lost || !window.isKeyWindow || !editing || !child.isRunning { trial.disturbed = true }
+                    trial.lostFocus = lost || !window.isKeyWindow
+                    if (!editing && !trial.lostFocus) || !child.isRunning { trial.disturbed = true }
                     reportLine("\(test) result=\(trial.result) action=\(trial.action) " +
+                               "B focused=\(trial.targetFocused) " +
                                "A lost-key=\(lost) key=\(window.isKeyWindow) editing=\(editing)")
                     hint.stringValue = "\(test) — \(trial.result). Ready."
                     trialState = nil
@@ -284,7 +328,7 @@ func testInputReports() throws {
             let pid = child.processIdentifier
             let point = CGPoint(x: bounds.midX, y: bounds.maxY - 118)
             switch test {
-            case "Click B":
+            case "Click B", "Click B ID":
                 trialState?.sent = true
                 for type in [CGEventType.leftMouseDown, .leftMouseUp] {
                     let event = CGEvent(mouseEventSource: nil, mouseType: type,
@@ -292,6 +336,11 @@ func testInputReports() throws {
                     event?.flags = []
                     event?.setIntegerValueField(.eventSourceUserData, value: tag)
                     event?.setIntegerValueField(.mouseEventClickState, value: 1)
+                    if test == "Click B ID" {
+                        event?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(target))
+                        event?.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+                                                    value: Int64(target))
+                    }
                     event?.postToPid(pid)
                 }
             case "Key B":
