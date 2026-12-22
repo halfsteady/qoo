@@ -8,6 +8,9 @@ func diagnostic(_ text: String) {
 // Keep the picker, heartbeat and capture callbacks responsive if the viewer
 // stops reading. Queue complete writes in order, with a hard memory bound.
 @MainActor final class Output {
+    private let fd: Int32
+    init(fd: Int32) { self.fd = fd }
+
     private var queue = [Data]()
     private var count = 0
     private var writer: DispatchSourceWrite?
@@ -31,7 +34,7 @@ func diagnostic(_ text: String) {
         count += data.count
         if writer == nil {
             progress = ProcessInfo.processInfo.systemUptime
-            let source = DispatchSource.makeWriteSource(fileDescriptor: STDOUT_FILENO, queue: .main)
+            let source = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: .main)
             source.setEventHandler { [weak self] in self?.flush() }
             writer = source
             source.resume()
@@ -40,7 +43,7 @@ func diagnostic(_ text: String) {
 
     private func flush() {
         while !queue.isEmpty {
-            let n = queue[0].withUnsafeBytes { Darwin.write(STDOUT_FILENO, $0.baseAddress, $0.count) }
+            let n = queue[0].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
             if n < 0 && errno == EINTR { continue }
             if n < 0 && errno == EAGAIN { return }
             guard n > 0 else { exit(1) }
@@ -66,23 +69,32 @@ func diagnostic(_ text: String) {
 }
 
 @MainActor final class Server: NSObject {
-    private let output = Output()
+    private let socket: Int32?
+    private let output: Output
     private let picker = Picker()
-    private let input = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
+    private let input: DispatchSourceRead
     private let clock = DispatchSource.makeTimerSource(queue: .main)
     private var session: WindowSession!
     private var capture: WindowCapture?
     private var finished = false
 
+    init(socket: Int32?) {
+        self.socket = socket
+        output = Output(fd: socket ?? STDOUT_FILENO)
+        input = DispatchSource.makeReadSource(fileDescriptor: socket ?? STDIN_FILENO, queue: .main)
+    }
+
     func start() throws {
+        let fd = socket ?? STDOUT_FILENO
         signal(SIGPIPE, SIG_IGN)
-        let flags = fcntl(STDOUT_FILENO, F_GETFL)
-        guard flags >= 0, fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) == 0 else {
-            throw VideoError("Cannot configure stdout")
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            throw VideoError("Cannot configure viewer output")
         }
         session = try WindowSession(output: output.write)
         session.choose = { [weak self] in
             guard let self, self.canShare() else { return }
+            if self.socket != nil { diagnostic("Choose one window on this Mac, or cancel to disconnect.") }
             self.picker.present()
         }
         picker.cancelled = { [weak self] in self?.stop("Window sharing cancelled") }
@@ -138,13 +150,17 @@ func diagnostic(_ text: String) {
         do {
             try session.select(bundle: app.bundleIdentifier, name: app.applicationName,
                                window: WindowInfo(points: window.frame.size, title: window.title ?? app.applicationName))
+            if socket != nil && !session.peer.ended {
+                let name = app.applicationName.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+                diagnostic("Sharing \(String(name.prefix(80))) window \(window.windowID). Ctrl-C stops sharing.")
+            }
         } catch { stop("Cannot publish window") }
     }
 
     private func read() {
         guard !finished else { return }
         var bytes = [UInt8](repeating: 0, count: 65536)
-        let n = Darwin.read(STDIN_FILENO, &bytes, bytes.count)
+        let n = Darwin.read(socket ?? STDIN_FILENO, &bytes, bytes.count)
         if n < 0 && (errno == EINTR || errno == EAGAIN) { return }
         do {
             if n == 0 { try session.peer.finish() }
@@ -170,6 +186,7 @@ func diagnostic(_ text: String) {
     private func stop(_ error: String = "") {
         guard !finished else { return }
         finished = true
+        if !error.isEmpty { diagnostic(error) }
         input.cancel()
         SCContentSharingPicker.shared.remove(picker)
         SCContentSharingPicker.shared.isActive = false
@@ -179,19 +196,39 @@ func diagnostic(_ text: String) {
     }
 }
 
-let arguments = Array(CommandLine.arguments.dropFirst())
-switch arguments {
-case ["--stdio"]:
-    guard #available(macOS 15.2, *) else { diagnostic("The window picker requires macOS 15.2"); exit(1) }
-    guard isatty(STDIN_FILENO) == 0, isatty(STDOUT_FILENO) == 0 else {
-        diagnostic("Use binary pipes for --stdio")
-        exit(1)
-    }
+@MainActor func runDesktop(socket: Int32?) throws {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    let server = Server()
-    do { try server.start() } catch { diagnostic(String(describing: error)); exit(1) }
+    let server = Server(socket: socket)
+    try server.start()
     withExtendedLifetime(server) { app.run() }
+}
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+switch arguments {
+case [], ["--local-stdio"]:
+    guard #available(macOS 15.2, *) else { diagnostic("The window picker requires macOS 15.2"); exit(1) }
+    do {
+        if arguments.isEmpty {
+            let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+            signal(SIGINT, SIG_IGN)
+            interrupt.setEventHandler { exit(130) }
+            interrupt.resume()
+            defer { interrupt.cancel() }
+            try Local().withViewer {
+                atexit { diagnostic("Sharing ended.") }
+                diagnostic("Waiting for one viewer. Ctrl-C stops sharing.")
+            } serve: { fd in
+                diagnostic("Viewer connected. Ctrl-C stops sharing.")
+                try runDesktop(socket: fd)
+            }
+        } else {
+            guard isatty(STDIN_FILENO) == 0, isatty(STDOUT_FILENO) == 0 else {
+                throw LocalError("Use binary pipes for --local-stdio")
+            }
+            try runDesktop(socket: nil)
+        }
+    } catch { diagnostic(String(describing: error)); exit(1) }
 case ["--list"]:
     Task { @MainActor in
         do { try await listWindows(); exit(0) }
@@ -199,6 +236,6 @@ case ["--list"]:
     }
     RunLoop.main.run()
 default:
-    diagnostic("usage: qoo-mac-host --stdio | --list")
+    diagnostic("usage: qoo-mac-share [--list | --local-stdio]")
     exit(2)
 }

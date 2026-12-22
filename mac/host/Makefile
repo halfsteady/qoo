@@ -3,7 +3,8 @@ TARGET ?= $(shell uname -m)-apple-macosx15.0
 PROBE = build/qoo-probe
 SHARED = $(wildcard src/*.swift)
 SOURCES = $(SHARED) $(wildcard probe/*.swift)
-LIVE = $(SHARED) $(wildcard live/*.swift)
+LIVE = $(SHARED) $(wildcard live/*.swift) relay/Local.swift
+RELAY = src/Framing.swift src/Host.swift relay/Local.swift relay/Relay.swift
 FLAGS = -target $(TARGET) -swift-version 6 -O -warnings-as-errors -module-cache-path build/cache
 
 .PHONY: all check check-video
@@ -14,9 +15,13 @@ $(PROBE): $(SOURCES) Makefile
 	$(SWIFTC) $(FLAGS) $(SOURCES) -o $@
 
 .PHONY: host check-host check-live
-host: build/qoo-mac-host
+host: build/qoo-mac-host build/qoo-mac-share
 
-build/qoo-mac-host: $(LIVE) Makefile
+build/qoo-mac-host: $(RELAY) relay/main.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+build/qoo-mac-share: $(LIVE) Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(LIVE) -o $@
 
@@ -24,7 +29,15 @@ build/window-tests: $(filter-out live/main.swift,$(LIVE)) tests/WindowTests.swif
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 
-check-host: host build/window-tests $(PROBE)
+build/relay-tests: $(RELAY) tests/RelayTests.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+.PHONY: check-relay
+check-relay: build/qoo-mac-host build/relay-tests $(PROBE)
+	python3 tests/check_relay.py
+
+check-host: host build/window-tests check-relay
 	build/window-tests
 	python3 tests/check_live.py --synthetic
 

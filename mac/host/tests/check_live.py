@@ -128,12 +128,15 @@ def check(process, seconds):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--synthetic", action="store_true", help="only use the generated bar pattern")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--relay", action="store_true", help="connect to a waiting qoo-mac-share")
+    source.add_argument("--synthetic", action="store_true", help="only use the generated bar pattern")
     args = parser.parse_args()
     if args.synthetic:
         command = ["build/qoo-probe", "fixture-stdio"]
     else:
-        command = ["build/qoo-mac-host", "--stdio"]
+        command = (["build/qoo-mac-host", "--stdio"] if args.relay else
+                   ["build/qoo-mac-share", "--local-stdio"])
         print("Choose one disposable window on this Mac. Leave it open for 20 seconds.", flush=True)
     # Keep stderr visible for macOS and host diagnostics. Only stdout is QMAC.
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
