@@ -27,20 +27,24 @@ BIN = os.environ.get("QOO_MAC_BIN", os.path.join(run.ROOT, "build-mac", "qoo-mac
 BLUE, GREEN, RED, WHITE = (40, 70, 200), (60, 160, 90), (200, 60, 50), (250, 250, 250)
 
 
-def start(s, *options, show=True):
+def start(s, *options):
     """A pretend Mac with two apps, and qoo-mac connected to it."""
     mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
     s.macs = getattr(s, "macs", []) + [mac]
     mac.app(1, "com.example.Notes", "Notes")
     mac.app(2, "com.example.Browser", "Browser")
-    s.mac_log = os.path.join(run.OUT, f"{s.name}-qoo-mac.log")
-    with open(s.mac_log, "w") as log:
-        s.viewer = subprocess.Popen([BIN, *options, "--socket", mac.path], env=s.env,
-                                    stdout=log, stderr=subprocess.STDOUT)
-    s.helpers.append(s.viewer)
+    connect(s, mac, *options)
     wait_for(lambda: mac.said("show") or s.viewer.poll() is not None, "qoo-mac to connect")
     assert s.viewer.poll() is None, run.read(s.mac_log)
     return mac
+
+
+def connect(s, mac, *options):
+    s.mac_log = os.path.join(run.OUT, f"{s.name}-qoo-mac.log")
+    with open(s.mac_log, "w") as log:
+        s.viewer = subprocess.Popen([BIN, "--socket", mac.path, *options], env=s.env,
+                                    stdout=log, stderr=subprocess.STDOUT)
+    s.helpers.append(s.viewer)
 
 
 def opened(s, mac, id, app, **about):
@@ -740,6 +744,60 @@ def test_mac_goodbyes(s):
     done = subprocess.run([BIN, "--socket", path], env=s.env, capture_output=True, text=True,
                           timeout=15)
     assert done.returncode == 1 and "nothing there speaks our language" in done.stderr, done
+
+
+def test_mac_chosen_apps(s):
+    """Only the apps somebody names are asked for, by name or by bundle id."""
+    mac = start(s, "notes", "com.example.Mail", "Nonesuch")
+    mac.app(3, "com.example.Mail", "Mail", running=0)
+    wait_for(lambda: mac.said("open"), "Mail to be started")
+    opened(s, mac, 11, 1, title="Note", w=300, h=200)
+    mail = opened(s, mac, 13, 3, title="Letters", w=300, h=200)
+    mac.window(12, 2, title="Private", w=300, h=200)
+    wait_for(lambda: "no app called Nonesuch" in run.read(s.mac_log), "the word about Nonesuch")
+    assert "called notes" not in run.read(s.mac_log), run.read(s.mac_log)
+
+    # Somebody quits it: it stays that way, until it is started at the Mac.
+    mac.gone(mail)
+    mac.app(3, "com.example.Mail", "Mail", running=0)
+    wait_for(lambda: mail.here not in s.windows(), "Mail to go")
+    mac.app(3, "com.example.Mail", "Mail")
+    opened(s, mac, 14, 3, title="Letters again", w=300, h=200, instance=301)
+    # An update takes it away and brings it back. That is no reason to start it.
+    mac.app_gone(3)
+    wait_for(lambda: len(s.windows()) == 1, "Mail to go once more")
+    mac.windows.pop(14)
+    mac.app(4, "com.example.Mail", "Mail", running=0)
+    wait_for(lambda: mac.said("show", 4), "the new Mail to be asked for")
+    assert [m["id"] for m in mac.said("open")] == [3], mac.said("open")
+    assert {m["id"] for m in mac.said("show")} == {1, 4}, mac.said("show")
+    assert [w["title"] for w in s.windows().values()] == ["Note"], s.windows()
+
+
+def test_mac_app_list(s):
+    """--list prints the apps and shows nothing; a name the Mac does not have
+    is an end with a word about it."""
+    mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+    s.macs = [mac]
+    mac.app(1, "com.example.Notes", "Notes")
+    mac.app(2, "com.example.browser", "a browser", running=0)
+    mac.app(3, "com.example.Odd", "Odd\033]0;x\007\tone")
+    mac.window(11, 1, title="Note")
+
+    def told(*argv):
+        done = subprocess.run([BIN, "--socket", mac.path, *argv], env=s.env,
+                              capture_output=True, text=True, timeout=10)
+        return done.returncode, done.stdout, done.stderr
+    code, out, _ = told("--list")
+    assert code == 0 and out == (
+        "a browser\tcom.example.browser\t-\n"
+        "Notes\tcom.example.Notes\trunning\n"
+        "Odd ]0;x  one\tcom.example.Odd\trunning\n"), (code, out)
+    assert not mac.said("show") and not mac.said("open"), mac.heard
+    code, out, err = told("Nonesuch")
+    assert code == 1 and "no app called Nonesuch" in err and not out, (code, out, err)
+    assert told("--list", "Notes")[0] == 2
+    assert not s.windows() and not mac.said("show"), mac.heard
 
 
 def test_mac_options(s):

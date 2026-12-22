@@ -17,6 +17,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <wayland-client.h>
 #include <wayland-server-core.h>
 #include <xkbcommon/xkbcommon.h>
@@ -25,12 +26,21 @@
 #include "link.h"
 #include "video.h"
 
+/* An app somebody named, by its name or its bundle id. */
+struct wanted {
+	const char *name;
+	bool found;
+};
+
 struct viewer {
 	struct wl_event_loop *loop;
 	struct link *link; // NULL: not connected
 	enum command_key command;
 	double scale;      // pixels asked for, for each point
-	bool all;          // every app's windows, not only of those opened here
+	struct wanted *wanted;
+	int wanted_count;  // 0: every app
+	bool list;         // only say which apps there are
+	bool listed;       // the host has named them all
 	struct wl_list apps; // struct app
 	struct wl_list instances; // struct instance
 	int wake_fd;       // some window has a picture
@@ -49,6 +59,7 @@ struct app {
 	uint32_t id;
 	char *bundle, *name;
 	bool running;
+	bool shown; // its windows have been asked for
 };
 
 /* An app that runs, and its connection while it has windows. */
@@ -136,6 +147,10 @@ struct window {
 struct app *app_by_id(struct viewer *viewer, uint32_t id);
 struct app *app_know(struct viewer *viewer, uint32_t id);
 void app_destroy(struct app *app); // (and all that run of it)
+/* Ask for its windows if somebody named it. */
+void app_choose(struct app *app);
+/* The host has named all its apps: print them, or say which are missing. */
+void apps_listed(struct viewer *viewer);
 struct instance *instance_by_id(struct viewer *viewer, uint32_t id);
 struct instance *instance_know(struct app *app, uint32_t id);
 bool instance_connect(struct instance *instance); // (does nothing if it is)
@@ -143,6 +158,10 @@ void instance_destroy(struct instance *instance);
 /* Between turns of the loop: read what is waiting, send what is written, and
  * let go of connections nobody needs. */
 void instance_tend(struct instance *instance);
+
+/* main.c */
+/* Words from the Mac, without what would do something to a terminal. */
+void put_words(FILE *to, const char *text, size_t length);
 
 /* window.c */
 struct window *window_by_id(struct viewer *viewer, uint32_t id);

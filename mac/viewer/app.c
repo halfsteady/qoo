@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "cursor-shape-v1-client.h"
 #include "single-pixel-buffer-v1-client.h"
@@ -41,6 +42,83 @@ void app_destroy(struct app *app) {
 	free(app->bundle);
 	free(app->name);
 	free(app);
+}
+
+static struct wanted *wanted_as(struct app *app) {
+	struct viewer *viewer = app->viewer;
+	for (int i = 0; i < viewer->wanted_count; i++) {
+		struct wanted *wanted = &viewer->wanted[i];
+		if ((app->name && !strcasecmp(app->name, wanted->name)) ||
+				(app->bundle && !strcasecmp(app->bundle, wanted->name))) {
+			return wanted;
+		}
+	}
+	return NULL;
+}
+
+void app_choose(struct app *app) {
+	struct wanted *wanted;
+	if (app->shown || app->viewer->list || !(wanted = wanted_as(app))) {
+		return;
+	}
+	/* One that does not run is started, but only when we first hear of it: not
+	 * because it was updated, and never because somebody quit it. */
+	bool start = !app->running && !wanted->found;
+	wanted->found = app->shown = true;
+	struct wire_out *out = link_begin(app->viewer->link,
+		start ? WIRE_V_OPEN : WIRE_V_SHOW, app->id);
+	if (!start) {
+		wire_put_u8(out, 1);
+	}
+	link_send(app->viewer->link);
+}
+
+static int by_name(const void *a, const void *b) {
+	const struct app *one = *(struct app *const *)a, *other = *(struct app *const *)b;
+	int order = strcasecmp(one->name, other->name);
+	return order ? order : strcmp(one->bundle, other->bundle);
+}
+
+static void print_apps(struct viewer *viewer) {
+	size_t count = (size_t)wl_list_length(&viewer->apps), i = 0;
+	struct app **apps = calloc(count + 1, sizeof(*apps)), *app;
+	if (!apps) {
+		return;
+	}
+	wl_list_for_each(app, &viewer->apps, link) {
+		if (app->name && app->bundle) {
+			apps[i++] = app;
+		}
+	}
+	qsort(apps, count = i, sizeof(*apps), by_name);
+	for (i = 0; i < count; i++) {
+		put_words(stdout, apps[i]->name, strlen(apps[i]->name));
+		putchar('\t');
+		put_words(stdout, apps[i]->bundle, strlen(apps[i]->bundle));
+		puts(apps[i]->running ? "\trunning" : "\t-");
+	}
+	free(apps);
+}
+
+void apps_listed(struct viewer *viewer) {
+	int found = 0;
+	if (viewer->list) {
+		print_apps(viewer);
+		viewer->done = true;
+		return;
+	}
+	for (int i = 0; i < viewer->wanted_count; i++) {
+		if (viewer->wanted[i].found) {
+			found++;
+		} else {
+			fprintf(stderr, "qoo-mac: the Mac has no app called %s "
+				"(qoo-mac --list MAC says which it has)\n", viewer->wanted[i].name);
+		}
+	}
+	if (viewer->wanted_count && !found) {
+		viewer->status = 1;
+		viewer->done = true;
+	}
 }
 
 struct instance *instance_by_id(struct viewer *viewer, uint32_t id) {

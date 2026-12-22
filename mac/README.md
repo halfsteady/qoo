@@ -2,20 +2,26 @@
 
 > **This is an alpha and cannot be used yet.** It is not part of qoo: nothing
 > outside this folder needs it, builds it or installs it. The half that runs on
-> the Mac is being written, and the two have never met. The wire between them
-> can still change from one day to the next.
+> the Mac is being written; the two have met with a test pattern, not yet with
+> a real window. The wire between them can still change from one day to the next.
 
 | | |
 |---|---|
 | Showing Mac windows in qoo: open, close, size, full screen, menus, dialogs | works, with a pretend Mac |
 | Pointer, keyboard, dragging a title bar, focus for each cursor | works, with a pretend Mac |
+| Choosing apps by name, listing them | works, with a pretend Mac |
 | Pictures from a real Mac's encoder | four of them, shown right |
 | The host on the Mac (`host/`) | being written |
 | Two people, or a person and an agent, in two Mac apps of one login | an open question: see Turns |
 | Clipboard, Mac apps in the launcher, reconnecting, pointers an app draws itself | not yet |
 | Sound, the Mac's menu bar, files, dragging between apps | later |
 
-To build and test the Linux half: `./dev image`, then `./dev mac test`.
+To build and test the Linux half: `./dev image`, then `./dev mac test`. This is
+how it is to be used, once there is a host:
+
+    qoo-mac --list MAC                     # which apps it has
+    qoo-mac MAC Notes "Google Chrome"      # their windows; starts them if need be
+    qoo-mac MAC                            # the windows of every app
 
 Each window of a Mac app becomes an ordinary window in qoo. The app keeps
 running on macOS. Its picture comes over as video, and what qoo's cursors do
@@ -205,7 +211,7 @@ Each side sends HELLO first and reads nothing else before the other's.
 | `0x024` POINTER | instance | `u8 shape`: a number from `wp_cursor_shape_v1`, 0 none, 255 a picture: `u16 w, h, hot x, hot y` in pixels, `f32 scale`, RGBA |
 | `0x025` NOTICE | window or 0 | `u8 what`, `str text` for people. 1: something opened that can only be used at the Mac. 2: too much is being shown for the Mac to keep up |
 | `0x026` RESULT | window | `u32 sequence`, `u8 result`: what became of a piece of input, see Input |
-| `0x110` SHOW | app | `u8 on`. Send this app's windows, or stop. id 0: every app |
+| `0x110` SHOW | app | `u8 on`. Send this app's windows, or stop. id 0: every app. It holds while the app quits and starts again |
 | `0x111` OPEN | app | Start it, or bring up a window. Implies SHOW |
 | `0x112` ICON | app | |
 | `0x120` SIZE | window | `u32 serial`, `f32 width, height`, `f32 scale`: please be this large. Newer ones replace older ones |
@@ -314,6 +320,9 @@ held down besides the key or button itself: 1 shift, 2 control, 4 option,
 |---|---|
 | `0x150` PING | `u64` any number, once a second |
 | `0x050` PONG | the same number |
+
+The first PONG comes after the list of apps that follows HELLO: it tells the
+viewer that the list is complete.
 
 Eight seconds without a PONG, or without a PING, and the other side is gone.
 
