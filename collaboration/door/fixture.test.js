@@ -4,18 +4,19 @@ const http = require('node:http');
 const fs = require('node:fs');
 const { start } = require('./fixture.js');
 
-async function fixture(t, onReady) {
-  const door = await start(onReady);
+async function fixture(t, onReady, onEdit) {
+  const door = await start(onReady, onEdit);
   t.after(() => door.close());
   return door;
 }
 
 // These clients see only the same HTTP address and their own fixture cookie.
-function connect(door, device, suffix = '') {
+function connect(door, device, suffix = '', method = 'GET') {
   return new Promise((resolve, reject) => {
     const headers = device ? { Cookie: device.cookie } : {};
-    const req = http.get(door.url + suffix, { headers, agent: false }, response => {
+    const req = http.request(door.url + suffix, { headers, method, agent: false }, response => {
       if (response.statusCode === 403) {
+        if (!req.writableEnded) req.end();
         response.resume();
         resolve(null);
         return;
@@ -37,16 +38,118 @@ function connect(door, device, suffix = '') {
           const frame = JSON.parse(line);
           assert.deepEqual(Object.keys(frame), ['svg']);
           frames.push(frame.svg);
-          if (frames.length === 1) resolve({ frames, closed, second });
+          if (frames.length === 1) resolve({ frames, closed, second, req });
           if (frames.length === 2) secondFrame(frame.svg);
         }
       });
     });
     req.on('error', reject);
+    if (method === 'POST') req.flushHeaders();
+    else req.end();
   });
 }
 
 const options = { timeout: 5000 };
+
+const attach = (door, device) => connect(door, device, '', 'POST');
+const edit = (x, text) => JSON.stringify({ x, y: 100, text }) + '\n';
+
+test('one duplex connection needs both device opt-in and an editable note', options, async t => {
+  const door = await fixture(t);
+  const guest = door.issue('bea', 'studio', 64, { input: true });
+  const viewer = door.issue('bea');
+  for (const level of ['private', 'placeholder', 'members']) {
+    door.change('note', level);
+    assert.equal(await attach(door, guest), null);
+  }
+  door.change('beaNote', 'use');
+  const other = await connect(door, viewer);
+  assert.equal(await attach(door, viewer), null);
+  const live = await attach(door, guest);
+  const old = door.prepare(viewer);
+  const valid = edit(80, 'New <plan>');
+  live.req.write(edit(12, 'Outside pan') + edit(400, 'Outside view'));
+  live.req.write('{"x":80,"y":20,"text":"Wrong row"}\n{"x":80,"y":100,"text":"Wrong route","audience":1}\n');
+  live.req.write(valid.slice(0, 6));
+  live.req.write(valid.slice(6));
+  assert.match(await live.second, /New &lt;plan&gt;/);
+  assert.match(await other.second, /New &lt;plan&gt;/);
+  assert.equal(old(), false);
+  assert.equal(door.count(), 2);
+  live.req.end();
+  await live.closed;
+  assert.equal(door.count(), 1);
+});
+
+test('May use to Shown ends both directions even when the picture stays the same', options, async t => {
+  let hold;
+  const waiting = new Promise(resolve => { hold = resolve; });
+  const door = await fixture(t, undefined, hold);
+  const guest = door.issue('bea', 'studio', 0, { input: true });
+  door.change('beaNote', 'use');
+  const live = await attach(door, guest);
+  const viewer = await connect(door, door.issue('bea'));
+  const old = door.prepare(guest);
+  live.req.write(edit(20, 'Late edit'));
+  const deliver = await waiting;
+  door.change('beaNote', 'shown');
+  await live.closed;
+  assert.equal(door.count(), 1);
+  assert.equal(old(), false);
+  assert.equal(await attach(door, guest), null);
+  door.change('beaNote', 'use');
+  const fresh = await attach(door, guest);
+  assert.equal(deliver(), false);
+  assert.equal(fresh.frames[0], viewer.frames[0]);
+  door.change('access', false);
+  await Promise.all([fresh.closed, viewer.closed]);
+  door.change('access', true);
+  assert.equal(await attach(door, guest), null);
+  assert.doesNotMatch((await connect(door, guest)).frames[0], /Speaker notes/);
+});
+
+test('pending input belongs to one connection even across same-person reconnect and logout', options, async t => {
+  const held = [];
+  const pause = () => new Promise(resolve => held.push(resolve));
+  const door = await fixture(t, undefined, deliver => held.shift()(deliver));
+  door.change('beaNote', 'use');
+  const laptop = door.issue('bea', 'studio', 0, { input: true });
+  const phone = door.issue('bea', 'studio', 0, { input: true });
+  const a = await attach(door, laptop), b = await attach(door, phone);
+  async function pending(client, text) {
+    const wait = pause();
+    client.req.write(edit(30, text));
+    return wait;
+  }
+  const late = await pending(a, 'First');
+  const other = await pending(b, 'Second');
+  const next = await attach(door, laptop);
+  await a.closed;
+  assert.equal(late(), false);
+  const revoked = await pending(next, 'Third');
+  door.logout(laptop);
+  await next.closed;
+  assert.equal(revoked(), false);
+  assert.equal(other(), true);
+  assert.equal(other(), false);
+  assert.match(await b.second, /Second/);
+});
+
+test('worker shutdown retires a held edit without a policy change', options, async t => {
+  let hold;
+  const waiting = new Promise(resolve => { hold = resolve; });
+  const door = await fixture(t, undefined, hold);
+  door.change('beaNote', 'use');
+  const guest = door.issue('bea', 'studio', 0, { input: true });
+  const live = await attach(door, guest);
+  live.req.write(edit(20, 'Lost worker'));
+  const deliver = await waiting;
+  door.loseWorker(guest);
+  await live.closed;
+  assert.equal(door.count(), 0);
+  assert.equal(deliver(), false);
+  assert.equal((await attach(door, guest)).frames[0], live.frames[0]);
+});
 
 test('one loopback address, no default picture or client-selected target', options, async t => {
   const door = await fixture(t);

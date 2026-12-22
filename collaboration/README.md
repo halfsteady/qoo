@@ -9,13 +9,15 @@ Open [index.html](index.html) from a local checkout in a browser. No server, acc
 ## Try it in a minute
 
 1. As **Jo**, edit the yellow note. Switch to **Bea**. The note disappears and the shared checklist is read-only.
-2. Choose **Box only**. Bea sees an unnamed rectangle at the end even if Jo moves the note. Switch on **Also let Bea read the note**. Bea gets the text. **Kai** still sees the box.
+2. Choose **Box only** for the team. Bea sees an unnamed rectangle at the end even if Jo moves the note. Under **Extra access for Bea**, choose **Shown** to reveal the text, then **May use** to edit it. **Kai** still sees the box.
 3. As **Kai**, add a task. Return to **Bea** and see the change. Choose **My desk** to get a separate checklist. Each person has their own.
 4. Enable **Team can rearrange**. Bea can move a window earlier while the checklist stays read-only. Turn off **Mac shares this window** and the sample document disappears for everyone. Jo sees a message that sharing stopped.
 5. Choose **Pip**. The agent gets just the shared checklist. **Queue edit**, turn off **Pip can edit the list**, then **Apply edit**. The stale edit is refused. Re-enabling access before applying also leaves the old edit invalid.
 6. **Reset**, queue another edit, then change Jo’s private note. Applying the queued edit still works. Try changing the shared checklist instead and the pending edit is refused.
 
-**Try overlapping permissions.** Preview Bea, select **Readable** and turn on **Also let Bea read the note**. Turn that switch off again. Bea still sees the note through the team setting. Choose **Box only** to remove the remaining read permission. Jo’s controls explain each change. The [native window rules](proposal.md#how-native-window-loans-fit) describe how the same principle applies to agent loans.
+**Try overlapping permissions.** Preview Bea and choose **Shown** for the team and **May use** for Bea. Change Bea’s extra access to **None**. She can still read the note through the team setting. Choose **Box only** for the team to remove the remaining read permission. The [native window rules](proposal.md#how-native-window-loans-fit) describe how overlapping permissions apply to agent loans.
+
+**Try removing a guest.** Give Bea **May use**, then turn **Bea is on the team** off and back on. Her extra access stays at **None**. Jo must grant it again.
 
 ## Run the checks
 
@@ -26,7 +28,7 @@ node --test collaboration/model.test.js
 node collaboration/bundle.js > /tmp/qoo-sharing-lab.html
 ```
 
-The second command produces a single file that can be opened offline. The test suite checks all 192 combinations of the six switches and three note settings, plus identity, scope, source approval, revocation, expiry and queued work.
+The second command produces a single file that can be opened offline. The test suite checks 192 combinations of team visibility, Bea's membership and individual access, and the four remaining switches. It also checks identity, scope, source approval, revocation, expiry and queued work.
 
 [model.js](model.js) contains decisions, sample state and mutations. [demo.js](demo.js) draws the participant canvas from a filtered snapshot and renders owner controls independently. The tests use the same model. The demo has no production authorization boundary, shared database, transport, authentication, real agent or multi-device sync.
 
@@ -34,8 +36,8 @@ The second command produces a single file that can be opened offline. The test s
 
 [Compare three ways to sign in](sign-in.md), including what guests need and what happens when a device is lost.
 
-The [loopback experiment](door/README.md) exercises separate read-only pictures for two devices and withdrawal while a picture is pending. It runs independently of the offline page and uses only synthetic sessions.
+The [loopback experiment](door/README.md) exercises separate pictures for two devices and withdrawal while a picture or sample note edit is pending. It runs independently of the offline page and uses only synthetic sessions.
 
 ## Reusing the scenarios
 
-[scenarios.json](scenarios.json) describes nine examples for a future compositor test without requiring the JavaScript implementation. Each starts from the initial studio, applies the owner settings, then asks for one session's view. Compare the visible objects in order. Each row names the object and its strongest content right, optionally followed by the right to move it. A placeholder has a null target. A null result means the space itself is unavailable. The test runner checks these examples against the live model.
+[scenarios.json](scenarios.json) describes ten examples for a future compositor test without requiring the JavaScript implementation. Each starts from the initial studio, applies the owner settings, then asks for one session's view. Compare the visible objects in order. Each row names the object and its strongest content right, optionally followed by the right to move it. A placeholder has a null target. A null result means the space itself is unavailable. The test runner checks these examples against the live model.

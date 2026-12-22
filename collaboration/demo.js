@@ -3,9 +3,9 @@
   const $ = id => document.getElementById(id);
   const { create, configure, desktop, can, queue, project, act } = Workspace;
   let state = create(), person = 'jo', space = 'studio', pending = null;
-  const roles = { jo: 'Owner', bea: 'Viewer', kai: 'Editor', pip: 'Agent' };
+  const roles = { jo: 'Owner', bea: 'Guest', kai: 'Editor', pip: 'Agent' };
   const settings = {
-    read: 'Also let Bea read the note', access: 'Bea is on the team', edit: 'Kai can edit the list',
+    access: 'Bea is on the team', edit: 'Kai can edit the list',
     arrange: 'Team can rearrange', agent: 'Pip can edit the list',
     capture: 'Mac shares this window'
   };
@@ -49,6 +49,8 @@
   }
   const options = document.querySelectorAll('[data-note]');
   for (const button of options) button.onclick = () => change('note', button.dataset.note);
+  const extra = document.querySelectorAll('[data-bea]');
+  for (const button of extra) button.onclick = () => change('beaNote', button.dataset.bea);
   $('home').onclick = () => { space = 'home-' + person; draw(); };
   $('studio').onclick = () => { space = 'studio'; draw(); };
   $('reset').onclick = () => {
@@ -214,23 +216,28 @@
     $('caption').textContent = !rows ? 'No workspace content is included in this preview.' :
       !shared ? 'Only ' + name + ' can use this checklist. Switch back to Shared studio to collaborate.' :
       person === 'pip' ? 'Pip can update this list for one task. No other windows are visible.' :
-      name + (rows.some(r => r.interact) ? ' can change the shared checklist.' : ' can read the shared checklist.') +
+      name + (rows.some(r => r.kind === 'checklist' && r.interact) ? ' can change the shared checklist.' : ' can read the shared checklist.') +
       (arranger && rows.filter(r => r.key).length > 1 ? ' Use Earlier to reorder windows.' : arranger ? '' : ' Jo controls the layout.');
     if (rows && shared && person === 'jo' && !state.sources.get('mac').capture) {
       $('caption').textContent = 'Mac sharing stopped. The original window stays open.';
     }
-    const audience = state.objects.get('note').audience;
+    const { audience, readers, editors } = state.objects.get('note');
     for (const button of options) pressed(button, button.dataset.note === audience);
-    $('read').checked = state.objects.get('note').readers.has('bea');
     $('access').checked = state.groups.get('team').has('bea');
+    const level = editors.has('bea') ? 'use' : readers.has('bea') ? 'shown' : 'none';
+    for (const button of extra) {
+      pressed(button, button.dataset.bea === level);
+      button.disabled = !$('access').checked;
+    }
     // Explain the owner's switches here. Keep grant details out of the participant view.
     let hint;
     if (!desktop(state, 'bea', 'studio', 'enter')) {
-      hint = 'Bea is off the team and has no studio access.';
-      if ($('read').checked) hint += ' Her individual permission resumes if she rejoins.';
+      hint = 'Bea is off the team. Rejoining gives her only the team setting.';
+    } else if (can(state, 'bea', 'studio', 'note', 'interact')) {
+      hint = 'Bea can read and edit this note. Her checklist stays read-only.';
     } else if (can(state, 'bea', 'studio', 'note', 'view')) {
       if (audience === 'members') {
-        hint = $('read').checked
+        hint = readers.has('bea')
           ? 'Bea can read through the team and her individual permission. Remove both to hide the note from her.'
           : 'Bea can read through the team setting alone.';
       } else {

@@ -152,22 +152,38 @@ const Workspace = (() => {
   function configure(state, session, setting, value) {
     if (!desktop(state, session, 'studio', 'admin')) return false;
     const desk = state.spaces.get('studio');
-    function set(group, key) {
-      if (value) group.add(key);
+    function set(group, key, enabled = value) {
+      if (enabled) group.add(key);
       else group.delete(key);
     }
     if (setting === 'note') {
       if (!can(state, session, 'studio', 'note', 'share') ||
           !['private', 'placeholder', 'members'].includes(value)) return false;
       state.objects.get('note').audience = value;
+    } else if (setting === 'beaNote' || setting === 'read') {
+      // Keep the original boolean read setting for portable scenario files.
+      if (setting === 'read') {
+        if (typeof value !== 'boolean') return false;
+        value = value ? 'shown' : 'none';
+      }
+      if (!['none', 'shown', 'use'].includes(value) || !member(state, 'bea', desk) ||
+          !can(state, session, 'studio', 'note', 'share')) return false;
+      const note = state.objects.get('note');
+      set(note.readers, 'bea', value !== 'none');
+      set(note.editors, 'bea', value === 'use');
     } else {
       if (typeof value !== 'boolean') return false;
       switch (setting) {
-        case 'read':
-          if (!can(state, session, 'studio', 'note', 'share')) return false;
-          set(state.objects.get('note').readers, 'bea');
+        case 'access':
+          set(state.groups.get('team'), 'bea');
+          if (!value) {
+            for (const item of state.objects.values()) {
+              if (item.space !== 'studio') continue;
+              item.readers?.delete('bea');
+              item.editors.delete('bea');
+            }
+          }
           break;
-        case 'access': set(state.groups.get('team'), 'bea'); break;
         case 'arrange': set(desk.arrangers, 'group:team'); break;
         case 'edit': set(state.groups.get('editors'), 'kai'); break;
         case 'agent':

@@ -10,9 +10,23 @@ The driver creates disposable fixture sessions. Every client reads the same `/vi
 
 Each device uses [two private Unix sockets](route.js) in a temporary directory. The first represents the compositor display. The second represents a dedicated viewer backend. Both carry the same synthetic records in this test. A request can receive its first picture only when both connections are present and the test compositor has signalled readiness. The browser sees neither path. Ending the route removes its sockets. The test removes the directory at shutdown.
 
-The tests exercise actual connections, including closure at the client, revocation before startup finishes and unexpected worker loss. They cover unknown sessions, attempted route selection, two devices, single-device logout, losing a named grant or group membership, source withdrawal, reconnect, delayed frames, delayed shutdown notifications and losing the compositor. The fixture compares visible object IDs and boxes when a setting changes. That shortcut works for the few static read-only objects here. A real compositor must also invalidate streams for replacements, sensitive fields, policy changes and source changes that leave IDs unchanged.
+The tests exercise actual connections, including closure at the client, revocation before startup finishes and unexpected worker loss. They cover unknown sessions, attempted route selection, two devices, single-device logout, losing a named grant or group membership, source withdrawal, reconnect, delayed frames, delayed shutdown notifications and losing the compositor. The fixture compares object IDs, ordering, boxes and applicable interaction rights when a setting changes. A real compositor must also invalidate streams for replacements, sensitive fields, policy changes and source changes that leave IDs unchanged.
 
 **JavaScript fixture limits.** This is an in-process model behind a test-only HTTP endpoint. There is no public listener, sign-in screen, device persistence, expiry timer, TLS, Wayland protocol, WebSocket implementation, VNC encoder or production isolation. Do not deploy the fixture. It cannot measure time to blank a real client or prove a browser discarded earlier pixels.
+
+## One connection for pictures and guest input
+
+**What runs here.** The test driver can give a disposable device session permission to request input. The default GET stays read-only. With that device permission and **May use** on the sample note, a Node test client can open a streaming POST to the same `/view` address. The client reads pictures in the response and writes sample edits in the request. The server handles those edits in memory. Only the pictures traverse the mock Unix sockets. The Python supervisor remains read-only.
+
+Each line of input contains a point and replacement text. The simulated compositor checks the point against the device's own panned view and the editable row. An empty area, a box or a read-only row does nothing. A delayed edit must still belong to the live connection and current document version. **May use → Shown** ends the interactive stream, even when the note remains visible. The tests also hold edits across a reconnect and logout while a second device edits independently.
+
+**Proposed native path.** The HTTP test format is local to the fixture. For remote interaction, use the existing viewer's bidirectional WebSocket. Keep the same public address and private worker pair per connection.
+
+1. Authenticate the person and device, check membership and resolve the requested space on the server. Bind the upgrade once to a fresh strict audience, its keeper and its private worker. Require explicit approval of input on this connection and at least one usable window. Confirm the compositor returned the requested mode before connecting. Leave input disabled if support is missing.
+2. Wait for an authorized frame and an attached viewer. Create one guest cursor for that live connection. Keep the viewport, focus and held input there. The compositor maps pointer positions using the current view transform and checks the target on every delivery. Stop pending gestures when geometry or focus changes. Keep clipboard transfer, launchers and global shortcuts unavailable.
+3. On a reduction, session expiry, disconnect or worker loss, retire the audience, cancel pending input and close both directions. Reconnect with fresh rights and a fresh cursor. Drop old input even if the same guest reconnects immediately. A second device has its own lifetime.
+
+Before enabling native input, test panning and zoom, simultaneous devices, focus loss, held buttons, menus, revocation during a gesture and worker cleanup with disposable local fixtures. Verify both clipboard directions stay off.
 
 ## What the Linux trial established
 
@@ -33,7 +47,7 @@ For the first remote pilot, use an established TLS reverse proxy with WebSocket 
 
 ## Local process supervisor
 
-[LocalView](supervisor.py) is a separate Python prototype for the [Linux audience branch at db533b3](https://github.com/halfsteady/qoo/blob/db533b3cb2b0b00f47b7aa33c5afe9aff1b6c4b5/src/audience.c). It starts no TCP listener and provides no sign-in. Use only inside a disposable headless Qoo test environment with made-up content.
+[LocalView](supervisor.py) is a separate Python prototype for the [Linux audience interface at 5ada997](https://github.com/halfsteady/qoo/blob/5ada997a7b12c70297a8e8067afa1faf8d3e77a7/src/audience.c). It starts no TCP listener and provides no sign-in. Use only inside a disposable headless Qoo test environment with made-up content.
 
 Each device owns a fresh control connection. It asks for `audience new-strict HEADLESS-1 1 fixture`, checks that the response describes an empty, strict, bound, hidden-by-default view with a private display socket, then waits for a successful reply for every explicitly included window. Only then does it start input-disabled WayVNC and a one-shot websockify worker. The worker accepts a single WebSocket connection on a private Unix socket. A reconnect requires a new instance.
 

@@ -44,8 +44,14 @@
   {
     "case": "membership removal defeats the named exception",
     "session": "bea",
-    "settings": {"access": false, "read": true},
+    "settings": {"read": true, "access": false},
     "expected": null
+  },
+  {
+    "case": "individual May use leaves other windows read-only",
+    "session": "bea",
+    "settings": {"beaNote": "use"},
+    "expected": [["list", "view"], ["mac", "view"], ["note", "interact"]]
   },
   {
     "case": "ending the task removes the entire agent view",

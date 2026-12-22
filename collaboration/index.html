@@ -33,11 +33,17 @@
       <div class="section">
         <div class="row"><h2>Jo’s controls</h2><span class="tag">Owner</span></div>
         <p>Change the rules here while previewing someone else’s screen.</p>
-        <fieldset><legend>Speaker note</legend>
+        <fieldset><legend>Speaker note · Team</legend>
           <div class="seg" role="group" aria-label="Note audience">
             <button data-note="private">Hidden</button>
             <button data-note="placeholder">Box only</button>
-            <button data-note="members">Readable</button>
+            <button data-note="members">Shown</button>
+          </div>
+          <div class="tagline" id="bea-label">Extra access for Bea</div>
+          <div class="seg" role="group" aria-labelledby="bea-label">
+            <button data-bea="none">None</button>
+            <button data-bea="shown">Shown</button>
+            <button data-bea="use">May use</button>
           </div>
           <p id="notehint" role="status"></p>
         </fieldset>

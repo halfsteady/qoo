@@ -68,7 +68,7 @@ The [small model](model.js) implements a subset. Its studio owner sets member de
 
 ### How native window loans fit
 
-The [agent-windows preview at 2f68d0e](https://github.com/halfsteady/qoo/blob/2f68d0e1a1cd35f735c36d40a19afe2e3d8caeec/README.md#L216-L295) gives a trusted agent a cursor. On a desktop it can see, the agent can see other windows even when it cannot control them. The lab gives Pip a narrower task with just one visible checklist. Keep visibility, control and the environment for newly launched programs separate in every sharing prompt. Lending a personal cursor gives the borrower that cursor's full reach. By default, programs run with the user's file and network access.
+[Qoo main at 2f68d0e](https://github.com/halfsteady/qoo/blob/2f68d0e1a1cd35f735c36d40a19afe2e3d8caeec/README.md#L216-L295) gives a trusted agent a cursor. On a desktop it can see, the agent can see other windows even when it cannot control them. The lab gives Pip a narrower task with just one visible checklist. Keep visibility, control and the environment for newly launched programs separate in every sharing prompt. Lending a personal cursor gives the borrower that cursor's full reach. By default, programs run with the user's file and network access.
 
 Use these rules when connecting the collaboration model to the compositor. The offline lab has no native windows or input events.
 
@@ -82,7 +82,13 @@ Use these rules when connecting the collaboration model to the compositor. The o
 | The owner removes one grant | Show remaining access through the window, desktop or all-window setting. Use the effective cursor list from `window-open` (`usable_by`) for display. Never persist those cursor numbers as grants. |
 | The last grant ends during a gesture | Cancel the gesture. Send pointer leave before button release so the release cannot finish a click. Stop queued input. If `type` reports `busy` during an app menu, some text may already have arrived. Avoid automatic replay. |
 
-In the lab, Bea can have both team and individual read access. Removing one preserves her pending view while the other applies. Losing team membership suspends even the individual permission. If the same participant rejoins, that permission resumes and she must request a fresh view. The lab uses fixed participant IDs and has no account creation or recycling.
+### Guests and shared windows
+
+A guest starts with **Hidden** for private windows. **Box only** reveals presence. **Shown** permits reading. **May use** adds interaction for that particular window. Keep desktop defaults at Shown or lower so that newly arriving windows require an explicit decision before they accept input. In the lab, May use lets Bea edit one note. Moving it, sharing it and controlling the sample Mac window are separate decisions.
+
+Bea can have both team and individual read access. Removing one preserves her pending view while the other applies. Removing her from the team retires her individual permissions in that space. Rejoining gives her only the current team defaults. The note owner can grant fresh access. The lab uses fixed participant IDs and has no account creation or recycling.
+
+The [connection exercise](door/README.md#one-connection-for-pictures-and-guest-input) models how losing May use ends a guest's interactive connection even when the picture stays the same. A separate read-only view can continue if its own permissions still apply.
 
 ## Where privacy is enforced
 

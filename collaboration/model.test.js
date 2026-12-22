@@ -75,16 +75,42 @@ test('a pending view lasts until the last reading permission ends', () => {
   }
 });
 
-test('team removal suspends a named grant and rejoining requires a fresh view', () => {
+test('team removal retires individual rights and rejoining restores only team defaults', () => {
   const s = create();
-  configure(s, 'jo', 'read', true);
+  assert.ok(configure(s, 'jo', 'beaNote', 'use'));
   const frame = queue(s, 'bea', desk, 'note', 'view');
+  const input = queue(s, 'bea', desk, 'note', 'interact');
   assert.ok(frame);
+  assert.ok(input);
   configure(s, 'jo', 'access', false);
   assert.equal(project(s, 'bea', desk), null);
+  assert.equal(configure(s, 'jo', 'beaNote', 'use'), false);
   configure(s, 'jo', 'access', true);
+  assert.equal(can(s, 'bea', desk, 'note', 'discover'), false);
+  configure(s, 'jo', 'note', 'members');
   assert.equal(current(s, frame), false);
   assert.ok(queue(s, 'bea', desk, 'note', 'view'));
+  assert.equal(can(s, 'bea', desk, 'note', 'interact'), false);
+  configure(s, 'jo', 'beaNote', 'use');
+  assert.equal(act(s, input, 'write', 'Late edit'), false);
+});
+
+test('May use edits only this note and a downgrade cancels pending changes', () => {
+  const s = create();
+  const write = () => queue(s, 'bea', desk, 'note', 'interact');
+  assert.equal(configure(s, 'bea', 'beaNote', 'use'), false);
+  assert.equal(configure(s, 'jo', 'beaNote', 'invalid'), false);
+  assert.ok(configure(s, 'jo', 'beaNote', 'use'));
+  assert.ok(act(s, write(), 'write', 'Revised plan'));
+  assert.equal(project(s, 'jo', desk).at(-1).body, 'Revised plan');
+  for (const right of ['share', 'remove', 'move']) assert.equal(can(s, 'bea', desk, 'note', right), false);
+  const late = write();
+  assert.ok(late);
+  configure(s, 'jo', 'beaNote', 'shown');
+  assert.equal(write(), null);
+  assert.equal(project(s, 'bea', desk).at(-1).body, 'Revised plan');
+  configure(s, 'jo', 'beaNote', 'use');
+  assert.equal(act(s, late, 'write', 'Too late'), false);
 });
 
 test('edit, arrange, launch, remove, share and admin are independent', () => {
@@ -203,26 +229,31 @@ test('bad requests and replayed edits do nothing', () => {
   assert.equal(act(s, t, 'add', 'Ticket'), false);
 });
 
-test('all 192 switch combinations preserve the projection and agent limits', () => {
+test('all 192 reachable combinations preserve the projection and agent limits', () => {
   for (const audience of ['private', 'placeholder', 'members']) {
     for (let mask = 0; mask < 64; mask++) {
       const s = create();
+      const level = ['off', 'none', 'shown', 'use'][mask >> 4];
       configure(s, 'jo', 'note', audience);
-      ['access', 'edit', 'arrange', 'agent', 'capture', 'read'].forEach((k, i) =>
-        configure(s, 'jo', k, !!(mask & (1 << i))));
+      if (level === 'off') configure(s, 'jo', 'access', false);
+      else assert.ok(configure(s, 'jo', 'beaNote', level));
+      const flags = { edit: !!(mask & 1), arrange: !!(mask & 2), agent: !!(mask & 4), capture: !!(mask & 8) };
+      for (const [key, value] of Object.entries(flags)) configure(s, 'jo', key, value);
       for (const who of ['jo', 'kai', 'bea', 'pip']) {
         const rows = project(s, who, desk);
-        const active = who === 'pip' ? !!(mask & 8) : who !== 'bea' || !!(mask & 1);
+        const active = who === 'pip' ? flags.agent : who !== 'bea' || level !== 'off';
         assert.equal(!!rows, active);
         if (!rows) continue;
         assert.equal(rows.find(r => r.key === 'list').interact,
-          ['jo', 'pip'].includes(who) || (who === 'kai' && !!(mask & 2)));
-        assert.equal(rows.some(r => r.key === 'mac'), who !== 'pip' && !!(mask & 16));
+          ['jo', 'pip'].includes(who) || (who === 'kai' && flags.edit));
+        assert.equal(rows.some(r => r.key === 'mac'), who !== 'pip' && flags.capture);
         assert.ok(!rows.find(r => r.key === 'mac')?.interact);
         assert.equal(rows.some(r => r.key === 'note'), who !== 'pip' &&
-          (who === 'jo' || audience === 'members' || (who === 'bea' && !!(mask & 32))));
+          (who === 'jo' || audience === 'members' || (who === 'bea' && level !== 'none')));
+        assert.equal(!!rows.find(r => r.key === 'note')?.interact,
+          who === 'jo' || (who === 'bea' && level === 'use'));
         if (who === 'pip') assert.deepEqual(rows.map(r => r.key), ['list']);
-        assert.equal(rows.some(r => r.move), who === 'jo' || (who !== 'pip' && !!(mask & 4)));
+        assert.equal(rows.some(r => r.move), who === 'jo' || (who !== 'pip' && flags.arrange));
       }
     }
   }

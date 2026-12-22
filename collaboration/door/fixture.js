@@ -1,26 +1,29 @@
 // Loopback exercise. No accounts, Wayland, VNC, real pictures or network targets.
-// The test driver owns the policy and pretend compositor. HTTP only reads /view.
+// The driver owns policy. A duplex /view can edit only a synthetic note.
 const http = require('node:http');
 const fs = require('node:fs');
 const { route } = require('./route.js');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
-const { create, configure, project } = require('../model.js');
+const { create, configure, project, queue, act } = require('../model.js');
+
+const width = 400, height = 160, rowHeight = 40;
 
 // This fake compositor knows who's looking. It never gives the router a master
 // picture to redact. Only the permitted rows reach this tiny SVG renderer.
 function picture(rows, pan) {
   const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   const labels = rows.map((row, i) => {
-    const y = 20 + 40 * i;
+    const y = rowHeight * i + rowHeight / 2;
     if (row.kind === 'placeholder') return '<rect x="10" y="' + (y - 12) + '" width="100" height="16"/>';
-    return '<text x="10" y="' + y + '">' + escape(row.title) + '</text>';
+    const label = row.kind === 'note' ? row.title + ' · ' + row.body.slice(0, 24) : row.title;
+    return '<text x="10" y="' + y + '">' + escape(label) + '</text>';
   });
-  return '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160"><g transform="translate(' +
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '"><g transform="translate(' +
     pan + ' 0)">' + labels.join('') + '</g></svg>';
 }
 
-async function start(onReady = (_audience, publish) => publish()) {
+async function start(onReady = (_audience, publish) => publish(), onEdit = deliver => deliver()) {
   let nextID = 0;
   const state = create();
   const devices = new Map();
@@ -41,19 +44,67 @@ async function start(onReady = (_audience, publish) => publish()) {
     }
   }
 
+  // A single synthetic gesture combines selecting a note and entering text.
+  // Only the server's projection maps that point to an object. No target IDs.
+  function edit(stream, line) {
+    const { device } = stream;
+    if (!stream.ready || streams.get(device) !== stream || stream.response.destroyed) return;
+    let event;
+    try { event = JSON.parse(line); } catch { return; }
+    if (!event || Object.keys(event).length !== 3) return;
+    const { x, y, text } = event;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x >= width || y < 0 || y >= height ||
+        x - device.pan < 0 || x - device.pan >= width || typeof text !== 'string') return;
+    const row = projection(device)?.[Math.floor(y / rowHeight)];
+    if (row?.kind !== 'note' || !row.interact) return;
+    const ticket = queue(state, device.session, device.space, row.key, 'interact');
+    if (!ticket) return;
+    onEdit(() => {
+      if (streams.get(device) !== stream || stream.response.destroyed ||
+          !act(state, ticket, 'write', text)) return false;
+      for (const peer of streams.values()) {
+        if (peer.ready && projection(peer.device)?.some(item => item.key === row.key)) {
+          prepare(peer.device)();
+        }
+      }
+      return true;
+    });
+  }
+
+  function receive(req, stream) {
+    let pending = '';
+    req.setEncoding('utf8');
+    req.on('error', () => end(stream));
+    req.on('end', () => end(stream));
+    req.on('data', chunk => {
+      pending += chunk;
+      let newline;
+      while ((newline = pending.indexOf('\n')) >= 0) {
+        if (newline > 4096) return end(stream);
+        edit(stream, pending.slice(0, newline));
+        pending = pending.slice(newline + 1);
+      }
+      if (pending.length > 4096) end(stream);
+    });
+  }
+
   const server = http.createServer((req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const device = devices.get(req.headers.cookie);
-    if (!online || req.method !== 'GET' || req.url !== '/view' || !device || !projection(device)) {
+    const input = req.method === 'POST';
+    const rows = device && projection(device);
+    if (!online || req.url !== '/view' || !rows || (!input && req.method !== 'GET') ||
+        (input && (!device.input || !rows.some(row => row.kind === 'note' && row.interact)))) {
       res.writeHead(403).end();
       return;
     }
     // One connection per fixture session. A second device gets its own session.
     end(streams.get(device));
-    const stream = { device, response: res, ready: false };
+    const stream = { device, input, response: res, ready: false };
     streams.set(device, stream);
     res.on('close', () => end(stream));
     res.on('error', () => end(stream));
+    if (input) receive(req, stream);
     const current = () => streams.get(device) === stream;
     const lost = () => end(stream);
     stream.route = route(directory, ++nextID, data => {
@@ -84,19 +135,20 @@ async function start(onReady = (_audience, publish) => publish()) {
   function prepare(device) {
     const stream = streams.get(device);
     if (!stream?.ready) throw new Error('No ready audience');
-    const data = JSON.stringify({ svg: picture(projection(device), device.pan) }) + '\n';
+    const svg = picture(projection(device), device.pan);
+    const data = JSON.stringify({ svg }) + '\n';
     return () => {
-      if (streams.get(device) !== stream) return false;
+      if (streams.get(device) !== stream || picture(projection(device), device.pan) !== svg) return false;
       return stream.route.send(data);
     };
   }
 
   // The test driver is the only issuer. An HTTP caller cannot nominate a person,
   // space, audience or backend. Throwaway cookies never leave these tests.
-  function issue(person, space = 'studio', pan = 0) {
+  function issue(person, space = 'studio', pan = 0, { input = false } = {}) {
     if (state.people.get(person)?.kind !== 'human' || !Number.isFinite(pan)) throw new Error('Invalid device');
     const session = randomUUID();
-    const device = Object.freeze({ session, space, pan, cookie: 'fixture=' + session });
+    const device = Object.freeze({ session, space, pan, input: input === true, cookie: 'fixture=' + session });
     state.sessions.set(session, { person, active: true });
     devices.set(device.cookie, device);
     return device;
@@ -108,17 +160,15 @@ async function start(onReady = (_audience, publish) => publish()) {
     end(streams.get(device));
   }
 
-  // Stand-in for compositor-side invalidation. A read-only audience depends
-  // on the visible objects, their order and any permitted boxes. Ending one
-  // device must not end every stream sharing the same person or desktop.
-  function scope(device) {
-    return JSON.stringify(projection(device)?.map(row => row.key ?? null));
+  // A downgrade from usable to shown changes input even with identical pixels.
+  function scope({ device, input }) {
+    return JSON.stringify(projection(device)?.map(row => [row.key, input && row.interact]));
   }
   function change(setting, value) {
-    const before = Array.from(streams.values(), stream => [stream, scope(stream.device)]);
+    const before = Array.from(streams.values(), stream => [stream, scope(stream)]);
     if (!configure(state, 'jo', setting, value)) throw new Error('Unknown fixture setting');
     for (const [stream, previous] of before) {
-      if (scope(stream.device) !== previous) end(stream);
+      if (scope(stream) !== previous) end(stream);
     }
   }
 
