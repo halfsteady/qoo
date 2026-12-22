@@ -4360,6 +4360,102 @@ def test_an_audience_is_watched_live(s):
     s.alive()
 
 
+def test_an_audience_keeps_running(s):
+    """What is watched goes on by itself, with nobody asking qoo about it:
+    behind another window, on a desktop that is not showing, and when
+    somebody else who was watching has gone."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    blink = "while :; do printf \"\\033[41m\\033[2J\"; sleep 0.3; printf \"\\033[42m\\033[2J\"; sleep 0.3; done"
+    a = s.spawn_window(1, f"foot -T blink -W 50x12 -e sh -c '{blink}'")["id"]
+    put(s, a, 100, 100)
+    seen = []
+    for port in (5973, 5974):
+        one = s.cmd("audience", "new", "HEADLESS-1", 1, str(port))["audience"]
+        s.cmd("audience", one["id"], "window", a, "shown")
+        proc = subprocess.Popen(
+            ["wayvnc", "-d", "-S", os.path.join(s.runtime, f"door-{port}"), "127.0.0.1", str(port)],
+            env=dict(s.env, WAYLAND_DISPLAY=one["socket"]), stdout=s.log, stderr=subprocess.STDOUT)
+        s.helpers.append(proc)
+        seen.append((one["id"], Vnc(port)))
+
+    def blinks(viewer):
+        """Both of its colours are seen, and so on: it is not one old picture."""
+        colours = []
+        for _ in range(60):
+            red, green, _blue = viewer.frame()[0](300, 200)
+            colour = "red" if red > green else "green"
+            if not colours or colours[-1] != colour:
+                colours.append(colour)
+            if len(colours) == 4:
+                return True
+            time.sleep(0.05)
+        return False
+    assert all(blinks(viewer) for _, viewer in seen)
+    cover = s.spawn_window(1, "foot -T cover -e cat")["id"]
+    s.cmd("tile", cover, "full")
+    assert all(blinks(viewer) for _, viewer in seen), "it stopped behind a window"
+    s.cmd("desktop", 1, 2)
+    assert all(blinks(viewer) for _, viewer in seen), "it stopped with its desktop out of sight"
+    s.cmd("audience", seen[0][0], "end")
+    assert blinks(seen[1][1]), "it stopped when somebody else had gone"
+    s.alive()
+
+
+def test_an_audience_is_told_what_it_sees(s):
+    """What is said of a place is where it is in the picture, at any size;
+    who is in which window does not show; and the views somebody asked for go
+    when that program does."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    still = "sh -c 'printf \"\\033[?25l\"; cat'"  # (no caret: that is the app's to show)
+    a = s.spawn_window(1, f"foot -T list -W 50x12 -e {still}")["id"]
+    put(s, a, 101, 103)
+    b = s.spawn_window(1, "foot -T secret -W 41x11 -e cat")["id"]
+    put(s, b, 801, 407)
+    bea = s.cmd("audience", "new", "HEADLESS-1", 1, "Bea")["audience"]
+    face, edge = (51, 56, 69), (107, 115, 133)
+    for sight in ("box", "shown"):
+        s.cmd("audience", bea["id"], "window", a, sight)
+        for zoom in (1, 0.5, 0.37, 0.05, 1.3):
+            s.cmd("audience", bea["id"], "view", 500, 300, zoom)
+            told, png = seen_by(s, bea["id"])
+            w, = told["windows"]
+            image = shot_image({"ok": True, "png": png}).convert("RGB")
+            left, top = w["x"], w["y"]
+            right, bottom = left + w["width"] - 1, top + w["height"] - 1
+            for x, y in ((left, top), (right, top), (left, bottom), (right, bottom)):
+                if 0 <= x < 1600 and 0 <= y < 900:
+                    assert image.getpixel((x, y)) == edge, (sight, zoom, w, x, y, image.getpixel((x, y)))
+            for x, y in ((left - 1, top), (right + 1, top), (left, bottom + 1), (left, top - 1)):
+                if 0 <= x < 1600 and 0 <= y < 900:
+                    assert image.getpixel((x, y)) not in (edge, face), (sight, zoom, w, x, y)
+
+    s.cmd("audience", bea["id"], "view", "home")
+    s.cmd("focus", 1, a)
+    s.cmd("move", 1, 700, 850)
+    before = steady(s, bea["id"])
+    s.cmd("focus", 1, b)
+    assert s.cursors()[1]["focus"] == b
+    assert steady(s, bea["id"]) == before
+    two = s.new_cursor("guest")
+    s.cmd("focus", two, a)
+    s.cmd("move", two, 720, 850)
+    assert steady(s, bea["id"]) == before
+
+    keeper = qooctl.Qoo(s.env["QOO_SOCKET"])
+    kept = keeper.cmd("audience", "new-bound", "HEADLESS-1", 1, "Kai")["audience"]
+    assert kept["bound"] is True and bea["bound"] is False
+    assert len(s.cmd("audiences")["audiences"]) == 2 and os.path.exists(kept["socket"])
+    keeper.sock.close()
+    del keeper
+    wait_for(lambda: [x["id"] for x in s.cmd("audiences")["audiences"]] == [bea["id"]], "Kai's to go")
+    assert not os.path.exists(kept["socket"])
+    # No number, and no door, is ever somebody else's.
+    s.cmd("audience", bea["id"], "end")
+    third = s.cmd("audience", "new", "HEADLESS-1", 1, "Bea")["audience"]
+    assert third["id"] == 3 and third["socket"] not in (bea["socket"], kept["socket"])
+    s.alive()
+
+
 def test_nobody_else_answers_the_question(s):
     """An app cannot rewrite, or close, the question whether to lend a cursor
     (nor another app's notification from another bus), and gets no more
@@ -5857,6 +5953,8 @@ TESTS = [
     test_an_audience_sees_what_it_is_shown,
     test_an_audience_goes_its_own_way,
     test_an_audience_is_watched_live,
+    test_an_audience_keeps_running,
+    test_an_audience_is_told_what_it_sees,
     test_nobody_else_answers_the_question,
     test_apps_cannot_stop_the_desktop,
     test_launcher_runs_commands,

@@ -191,12 +191,20 @@ look from where they like, whatever the screen is showing.
     qooctl shot audience 1 bea.png            # what Bea sees
     qooctl audiences ; qooctl audience 1 end
 
-What is hidden leaves no trace in either. The bar, menus, notifications and
-pointers are not in it at all. To watch it live, start a VNC server at its own
-`"socket"`: it finds one screen there, and nothing else of qoo, and has to go
-when the audience ends.
+What is hidden leaves no trace in either. The bar, notifications and pointers
+are not in it at all, and the frames are plain, so that they do not say who
+is in which window. The menus of a shown window go with it; a dialog is a
+window of its own, and hidden until you show it. When a command is answered,
+what it says is what there is to see. (A viewer may still have the picture
+from just before: to be sure of that too, end the audience and make another.)
 
-    WAYLAND_DISPLAY=/run/user/1000/qoo-wayland-0-audience-1 wayvnc -d 127.0.0.1 5910
+To watch it live, start a VNC server at its own `"socket"`: it finds one
+screen there, and nothing else of qoo, and has to go when the audience ends.
+No number and no socket is used twice. With `new-bound` in place of `new` an
+audience ends with the connection that asked for it, so a program that looks
+after them leaves none behind.
+
+    WAYLAND_DISPLAY=/run/user/1000/qoo-wayland-0-audience-5f3a91c2-1 wayvnc -d 127.0.0.1 5910
 
 It is for looking and nothing more so far: qoo asks nobody who they are, and
 nobody can click there. And it does not keep out a program that runs in the

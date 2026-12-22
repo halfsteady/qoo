@@ -1037,6 +1037,7 @@ void qoo_shot_forget(struct qoo_shot_job *job);
 struct qoo_audience;
 void qoo_audience_init(struct qoo_server *server);
 void qoo_audience_finish(struct qoo_server *server);
+void qoo_audience_left(struct qoo_server *server, void *keeper);
 bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client,
 	const struct wl_global *global);
 void qoo_audience_touch(struct qoo_server *server);

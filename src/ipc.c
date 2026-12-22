@@ -1263,6 +1263,7 @@ static void ipc_client_close(struct ipc_client *client) {
 	if (grant && client->bound) {
 		qoo_grant_revoke(client->server, grant); // it asked for that: "bind"
 	}
+	qoo_audience_left(client->server, client);
 	wl_event_source_remove(client->source);
 	close(client->fd);
 	wl_list_remove(&client->link);
