@@ -40,6 +40,9 @@ private struct SwiftField: View {
     private var seen = Observation()
     private var origin: CGFloat = 0
     private var watching = false
+    private var starting = true
+    private var startupChanges = 0
+    private var yielded = false
 
     private func reply(_ message: Reply) {
         do { try send(message, to: .standardOutput) } catch { exit(1) }
@@ -119,7 +122,6 @@ private struct SwiftField: View {
             self?.handle(message)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
-            checkFocus()
             reply(.ready(UInt32(main.windowNumber), UInt32(other.windowNumber)))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { exit(1) }
@@ -133,6 +135,10 @@ private struct SwiftField: View {
 
     private func gainedFocus(key: String? = nil, active: Bool = false) {
         guard watching else { return }
+        if starting {
+            startupChanges += 1
+            return
+        }
         guard trial != nil else { stop("B gained focus outside a trial") }
         reply(.focus(tag, key, active, ProcessInfo.processInfo.systemUptime))
     }
@@ -158,7 +164,21 @@ private struct SwiftField: View {
 
     private func handle(_ command: Command) {
         switch command {
+        case .sampleStartup:
+            guard starting, main.isVisible, other.isVisible else { stop("B unavailable during setup") }
+            // Yield only to our own controller. A independently checks the
+            // foreground PID and both window owners before accepting.
+            if !yielded, NSApp.isActive, let parent = NSRunningApplication(processIdentifier: getppid()),
+               parent.executableURL == Bundle.main.executableURL,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
+                NSApp.yieldActivation(to: parent)
+                yielded = true
+            }
+            let key = main.isKeyWindow ? "main" : (other.isKeyWindow ? "second" : nil)
+            reply(.startup(FixtureFocus(active: NSApp.isActive, key: key,
+                                        changes: startupChanges, yielded: yielded)))
         case let .arm(step, token):
+            starting = false
             checkFocus()
             guard trial == nil, token > 0, let view = controls[step.control], let window = view.window
             else { stop("B could not arm") }

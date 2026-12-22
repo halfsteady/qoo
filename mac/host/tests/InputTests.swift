@@ -50,6 +50,41 @@ private func rejected(_ action: () throws -> Void) throws {
         }
         print("PASS two trial sequences, stale tags, repeated dispatch and premature results")
 
+        let quiet = FixtureFocus(active: false, key: nil, changes: 0, yielded: false)
+        let foreground = FixtureFocus(active: true, key: "main", changes: 2, yielded: true)
+        let returned = FixtureFocus(active: false, key: nil, changes: 2, yielded: true)
+        var startup = Startup()
+        func sample(_ t: Double, _ b: FixtureFocus, front: Startup.Front = .a,
+                    editing: Bool = true) throws -> Startup.Decision {
+            try startup.sample(front: front, active: front == .a, key: front == .a && editing,
+                               editing: editing, b: b, at: t)
+        }
+        // A resigns before B announces its windows, as can happen on launch.
+        startup.lostFocus()
+        try check(try sample(0, foreground, front: .unknown) == .wait)
+        try check(try sample(0.1, foreground, front: .b) == .activateA)
+        try check(try sample(0.2, foreground, front: .b) == .wait)
+        try check(try sample(0.3, returned, editing: false) == .restoreEditor)
+        try check(try sample(0.4, returned) == .wait)
+        try check(try sample(0.5, returned) == .wait)
+        try check(try sample(0.61, returned) == .ready)
+        try check(startup.losses == 1 && startup.detail.contains("yielded=true"))
+        startup = Startup()
+        try check(try sample(1, quiet) == .wait)
+        startup.lostFocus()
+        try check(try sample(1.25, quiet) == .wait)
+        try check(try sample(1.5, returned) == .wait)
+        try check(try sample(1.75, returned) == .ready)
+        try check(try sample(2, foreground) == .wait)
+        try rejected { _ = try sample(2.1, foreground, front: .other) }
+        var setup = SequenceGuard([.key], setupOnly: true)
+        try setup.begin()
+        let setupTag = setup.tag
+        try check(try setup.prepare(setupTag) == .key)
+        try rejected { _ = try setup.dispatch(setupTag) }
+        try check(!setup.inFlight)
+        print("PASS launch focus handoff, stable interval, unrelated app rejection and setup without dispatch")
+
         var lookups = 0
         let delayed = try await findControl { () -> String? in
             lookups += 1
@@ -117,6 +152,7 @@ private func rejected(_ action: () throws -> Void) throws {
         receive(Reply.self, from: reader) { reply in
             switch reply {
             case .ready(11, 22): events.append("ready")
+            case .startup(let state) where state.yielded && state.key == "main": events.append("startup")
             case .armed(42, _, _): events.append("armed")
             case .focus(42, "main", true, 10): events.append("focus")
             case .tracking(42, _): events.append("tracking")
@@ -129,6 +165,7 @@ private func rejected(_ action: () throws -> Void) throws {
         let ready = try JSONEncoder().encode(Reply.ready(11, 22))
         try writer.write(contentsOf: ready.prefix(3))
         try writer.write(contentsOf: ready.dropFirst(3) + Data([10]))
+        try send(Reply.startup(foreground), to: writer)
         try send(Reply.armed(42, .zero, .zero), to: writer)
         try send(Reply.focus(42, "main", true, 10), to: writer)
         try send(Reply.tracking(42, click), to: writer)
@@ -137,7 +174,7 @@ private func rejected(_ action: () throws -> Void) throws {
         try writer.write(contentsOf: Data("broken\n".utf8))
         try writer.close()
         for _ in 0..<100 where events.last != "closed" { try await Task.sleep(for: .milliseconds(10)) }
-        try check(events == ["ready", "armed", "focus", "tracking", "measured", "stopped", "closed"])
+        try check(events == ["ready", "startup", "armed", "focus", "tracking", "measured", "stopped", "closed"])
         print("PASS ordered reports, interruption and malformed pipe shutdown")
     }
 }

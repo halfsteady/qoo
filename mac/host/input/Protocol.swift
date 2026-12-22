@@ -41,16 +41,64 @@ enum Trial: String, CaseIterable, Codable {
 }
 
 enum Command: Codable {
-    case arm(Trial, Int64), measure(Int64)
+    case sampleStartup, arm(Trial, Int64), measure(Int64)
 }
 
 enum Reply: Codable {
     case ready(UInt32, UInt32)
+    case startup(FixtureFocus)
     case armed(Int64, CGPoint, CGPoint)
     case focus(Int64, String?, Bool, TimeInterval)
     case tracking(Int64, Observation)
     case measured(Int64, Observation)
     case stopped(String)
+}
+
+// Launch can temporarily give B focus before any input has been sent.
+// A samples both processes before allowing the first arm in each group.
+struct FixtureFocus: Codable {
+    let active: Bool
+    let key: String?
+    let changes: Int
+    let yielded: Bool
+}
+
+struct Startup {
+    enum Front: String { case a = "A", b = "B", unknown, other }
+    enum Decision { case wait, activateA, restoreEditor, ready }
+    private var firstStable: TimeInterval?
+    private var lastChange = 0
+    private var requested = false
+    private(set) var losses = 0
+    private(set) var detail = "waiting for B"
+
+    mutating func lostFocus() {
+        losses += 1
+        firstStable = nil
+    }
+
+    mutating func sample(front: Front, active: Bool, key: Bool, editing: Bool,
+                         b: FixtureFocus, at time: TimeInterval) throws -> Decision {
+        detail = "front=\(front.rawValue) A(active=\(active),key=\(key),editing=\(editing),losses=\(losses))"
+            + " B(active=\(b.active),key=\(b.key ?? "-"),changes=\(b.changes),yielded=\(b.yielded))"
+        guard front != .other else { throw ProbeFailure.stopped("Another app became frontmost during setup") }
+        if b.changes != lastChange {
+            firstStable = nil
+            lastChange = b.changes
+        }
+        guard front == .a, active, key, editing, !b.active, b.key == nil else {
+            firstStable = nil
+            if front == .b && b.yielded && !requested {
+                requested = true
+                return .activateA
+            }
+            if front == .a && active && (!key || !editing) { return .restoreEditor }
+            return .wait
+        }
+        if let firstStable, time - firstStable >= 0.2 { return .ready }
+        if firstStable == nil { firstStable = time }
+        return .wait
+    }
 }
 
 struct Observation: Codable {
@@ -144,7 +192,11 @@ struct SequenceGuard {
     private(set) var index = 0
     private(set) var tag = Int64.random(in: 1...Int64(Int32.max))
     let steps: [Trial]
-    init(_ steps: [Trial]) { self.steps = steps }
+    let setupOnly: Bool
+    init(_ steps: [Trial], setupOnly: Bool = false) {
+        self.steps = steps
+        self.setupOnly = setupOnly
+    }
     var step: Trial? { steps.indices.contains(index) ? steps[index] : nil }
     var inFlight: Bool { phase == .dispatched || phase == .measuring }
 
@@ -158,7 +210,7 @@ struct SequenceGuard {
         return step
     }
     mutating func dispatch(_ token: Int64) throws -> Trial {
-        guard phase == .preparing, tag == token, let step else { throw ProbeFailure.stopped("Unexpected dispatch") }
+        guard !setupOnly, phase == .preparing, tag == token, let step else { throw ProbeFailure.stopped("Unexpected dispatch") }
         phase = .dispatched
         return step
     }

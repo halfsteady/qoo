@@ -179,7 +179,7 @@ bar and changing grid. It counts H.264 slice NAL units per frame, first at
 the default and then with an 8192-byte limit if supported. Zero indicates
 no usable slice for that submission. Neither benchmark uses real windows.
 
-## One-button input experiment
+## Local input experiment
 
 Qoo Input Probe is a separate local test app in `input/`. It has its own
 bundle identifier, `com.halfsteady.qoo.input-probe`. It neither replaces
@@ -190,15 +190,28 @@ connection is involved.
   simulated trials and pipe tests without opening windows or sending input.
 - `make input-app` creates `build/Qoo Input Probe.app`. It uses ad hoc
   signing by default. Use the same reviewed build throughout a run.
-- For a supervised trial on a disposable desktop, allow **Qoo Input Probe**
-  under Privacy & Security → Accessibility. It needs no Screen Recording
-  or Input Monitoring permission. Use a main display with at least
-  836 × 480 points available. Keep the windows unobscured.
-- Open the app, click **Start** once in A and leave the mouse and keyboard
-  alone for about a minute. After a three-second countdown, B opens and
-  closes two windows for each of 12 groups with AppKit fields and then
-  12 with SwiftUI fields. Leave focus changes to the probe. When A selects
-  the summary, press ⌘C to copy it. Remove the temporary permission when done.
+- Use a disposable desktop with at least 836 × 480 points available on
+  the main display. Keep the windows unobscured. After clicking either
+  button, leave the mouse and keyboard alone until A selects the summary.
+  Press ⌘C to copy it.
+- **Check Setup** needs no permissions. Leave Accessibility off. After a
+  three-second countdown it opens the AppKit and SwiftUI fixtures once
+  each, checks readiness for the first key and closes them. It sends no
+  input and performs no Accessibility actions. Expect two “Ready for key”
+  lines and “Setup finished”. This checks startup only.
+- **Start** runs the full test in about a minute. It requires temporary
+  Accessibility access for **Qoo Input Probe**. It needs neither Screen
+  Recording nor Input Monitoring. After a three-second countdown, B opens
+  and closes two windows for each of 12 groups with AppKit fields and then
+  12 with SwiftUI fields. Remove the temporary permission when done.
+
+Both modes check focus at each launch. If B becomes active during startup,
+it can yield focus to A. A checks that both windows belong to its live
+child before accepting the handoff. Once B reports its windows, A waits
+up to three seconds for 200 ms of stable focus. A must be frontmost,
+active, key and editing an empty field. B must be inactive with neither
+window key. An unrelated foreground app stops setup. The summary reports
+startup focus separately from any focus change caused by a trial.
 
 A sends only fixed test events and Accessibility requests to its own child.
 It checks that both window IDs still belong to the child and the intended
