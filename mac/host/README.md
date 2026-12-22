@@ -329,8 +329,12 @@ desktop, permissions, connection or installed app.
 
 The fixture supplies one approved turn, a set of window IDs and the current
 geometry for each. The viewer currently sends zero for both cursor and who.
-These values establish no identity or authority. Focus and leave can cancel
-work while the receiver is busy. A lock or sleep invokes the same stop path.
+These values establish no identity or authority. Viewer focus and leave
+messages release held input in order, so a quick click or key pair already
+in the queue can finish in its original window.
+Consecutive motions for that window keep only the latest position.
+Actual target loss cancels queued work immediately. A lock or sleep invokes
+the same stop path.
 Unticking a window clears just that window. Disconnect ends the fixture.
 The simulated queue holds 64 events and ends the turn on overflow so a
 discarded release cannot leave a button held. This limit is provisional.

@@ -61,9 +61,9 @@ private func focusAndLeave() throws {
     input.receive(8, button(1, true))
     input.receive(8, key(2))
     input.drain()
-    input.receive(8, key(3, text: "late", code: 1))
+    input.receive(8, key(3, text: "last", code: 1))
     input.receive(8, .focus(actor, false))
-    check(input.poster.posts.map(\.event) == [.button(0, true), .key(8, true, false), .key(8, false, false)])
+    check(input.poster.posts.count == 2)
     input.receive(9, .focus(actor, true))
     input.receive(9, key(4))
     input.receive(8, scroll(5))
@@ -73,9 +73,11 @@ private func focusAndLeave() throws {
     input.receive(9, .focus(other, false))
     input.receive(9, key(7, down: false))
     input.drain()
-    check(input.poster.posts.suffix(3).map(\.id) == [8, 9, 9])
-    check(input.poster.posts.suffix(3).map(\.event) == [.button(0, false), .key(8, true, false), .key(8, false, false)])
-    try verify(input, [(8,0), (8,0), (8,4), (9,0), (8,4), (8,1), (9,0)])
+    check(input.poster.posts.map(\.id) == [8, 8, 8, 8, 9, 8, 8, 9])
+    check(input.poster.posts.map(\.event) == [.button(0, true), .key(8, true, false), .text("last"),
+          .key(8, false, false), .key(8, true, false), .scroll(point, 0, 1, true, false),
+          .button(0, false), .key(8, false, false)])
+    try verify(input, [(8,0), (8,0), (8,0), (9,0), (8,0), (8,1), (9,0)])
 }
 
 private func focusOutsideTurn() throws {
@@ -88,8 +90,44 @@ private func focusOutsideTurn() throws {
     input.receive(10, key(4, text: "unapproved"))
     input.receive(8, .focus(actor, true))
     input.drain()
-    check(input.poster.posts.map(\.event) == [.key(8, true, false), .key(8, false, false)])
-    try verify(input, [(8,0), (8,4), (8,1), (10,3)])
+    check(input.poster.posts.map(\.event) == [.key(8, true, false), .key(8, true, true), .key(8, false, false)])
+    try verify(input, [(8,0), (8,0), (8,1), (10,3)])
+}
+
+private func edgeClicksAndTyping() throws {
+    var input = fresh()
+    input.receive(8, button(1, true))
+    input.receive(8, button(2, false))
+    input.receive(8, .leave(actor))
+    input.receive(8, key(3))
+    input.receive(8, key(4, down: false))
+    input.receive(8, .focus(actor, false))
+    input.receive(8, key(5, text: "no focus"))
+    input.receive(9, .focus(actor, true))
+    input.receive(9, key(6, text: "next"))
+    input.drain()
+    check(input.poster.posts.map(\.event) == [.button(0, true), .button(0, false),
+          .key(8, true, false), .key(8, false, false), .text("next")])
+    check(input.poster.posts.map(\.id) == [8, 8, 8, 8, 9])
+    try verify(input, [(8,0), (8,0), (8,0), (8,0), (8,1), (9,0)])
+}
+
+private func motionBurst() throws {
+    var input = fresh()
+    for x in 0...500 {
+        input.receive(8, .motion(actor, Location(x: Float(x), y: 0, geometry: 1, held: 0)))
+    }
+    input.receive(9, .motion(actor, point))
+    input.receive(8, .motion(actor, point))
+    input.receive(8, button(1, true))
+    input.receive(8, .motion(actor, point))
+    input.receive(8, .leave(actor))
+    input.receive(8, .motion(actor, point))
+    input.drain()
+    check(input.poster.posts.map(\.id) == [8, 9, 8, 8, 8, 8, 8])
+    check(input.poster.posts.map(\.event) == [.motion(Location(x: 500, y: 0, geometry: 1, held: 0)),
+          .motion(point), .motion(point), .button(0, true), .motion(point), .button(0, false), .motion(point)])
+    try verify(input, [(8,0)])
 }
 
 private func typing() throws {
@@ -137,6 +175,8 @@ private func barriers() throws {
         input.drain()
         input.receive(8, key(3, repeat: true))
         input.receive(8, button(4, false))
+        input.receive(8, .focus(actor, false))
+        input.receive(8, .leave(actor))
         input.receive(9, scroll(5))
         switch barrier {
         case "untick": input.untick(8)
@@ -174,6 +214,8 @@ private func overflow() throws {
         try geometry()
         try focusAndLeave()
         try focusOutsideTurn()
+        try edgeClicksAndTyping()
+        try motionBurst()
         try typing()
         try refusals()
         try barriers()

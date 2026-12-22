@@ -35,10 +35,6 @@ struct InputOrder {
     private struct Work {
         let id: UInt32
         let message: Viewer
-        var keyboard: Bool {
-            if case .key = message { return true }
-            return false
-        }
     }
     private enum Press: Equatable {
         case key(UInt16), letter(UInt32) // use the letter only for a missing code
@@ -81,6 +77,7 @@ struct InputOrder {
         ended = ended || disconnect
     }
 
+    // Stop delivery immediately if the target disappears or loses approval.
     mutating func untick(_ id: UInt32) {
         cancel(id)
         geometry.removeValue(forKey: id)
@@ -96,22 +93,24 @@ struct InputOrder {
         }
     }
 
-    // A focus loss only ends typing. Leaving a window only ends pointing.
-    private mutating func cancel(_ id: UInt32? = nil, keyboard: Bool? = nil) {
-        func matches(_ window: UInt32, _ key: Bool) -> Bool {
-            (id == nil || id == window) && (keyboard == nil || keyboard == key)
-        }
+    // Revocation and turn changes bypass the FIFO, including queued releases.
+    private mutating func cancel(_ id: UInt32? = nil) {
         let waiting = pending
         pending.removeAll()
         for work in waiting {
-            if matches(work.id, work.keyboard) { finish(work, .dropped) }
+            if id == nil || id == work.id { finish(work, .dropped) }
             else { pending.append(work) }
         }
+        releaseHeld(id)
+    }
+
+    private mutating func releaseHeld(_ id: UInt32?, keyboard: Bool? = nil) {
         for i in held.indices.reversed() {
             let item = held[i]
+            guard id == nil || item.id == id else { continue }
             let key: Bool
-            if case .key = item.press { key = true } else { key = false }
-            if matches(item.id, key) { release(i) }
+            if case .button = item.press { key = false } else { key = true }
+            if keyboard == nil || keyboard == key { release(i) }
         }
     }
 
@@ -120,8 +119,8 @@ struct InputOrder {
         if let event = item.release { _ = poster.post(item.id, event) }
     }
 
-    // Focus, leave and revocation are barriers, even while the poster is busy.
-    // Sequenced input and motion go through the same FIFO.
+    // Focus selects the target for newly arriving keys. Release the old keys
+    // in wire order. Earlier work stays bound to its original approved window.
     mutating func receive(_ id: UInt32, _ message: Viewer) {
         let work = Work(id: id, message: message)
         let actor: ActorID
@@ -133,28 +132,30 @@ struct InputOrder {
         }
         guard actor == turn else { return finish(work, .noTurn) }
         if case .focus(_, let on) = message {
-            // Leaving the approved set still takes focus away from the old window.
             if let old = focus, on ? old != id : old == id {
-                cancel(old, keyboard: true)
                 focus = nil
+                enqueue(Work(id: old, message: .focus(actor, false)))
             }
             if on && geometry[id] != nil { focus = id }
             return
         }
         guard geometry[id] != nil else { return finish(work, .unsupported) }
-        switch message {
-        case .leave:
-            cancel(id, keyboard: false)
-        case .key where focus != id:
-            finish(work, .noTurn)
-        default:
-            guard pending.count < Self.limit else {
-                // Never strand a down by discarding only its matching up.
-                stop()
-                return finish(work, .dropped)
-            }
-            pending.append(work)
+        if case .key = message, focus != id { return finish(work, .noTurn) }
+        enqueue(work)
+    }
+
+    private mutating func enqueue(_ work: Work) {
+        if case .motion = work.message, let last = pending.last,
+           last.id == work.id, case .motion = last.message {
+            pending[pending.count - 1] = work
+            return
         }
+        guard pending.count < Self.limit else {
+            // Never strand a down by discarding only its matching up.
+            stop()
+            return finish(work, .dropped)
+        }
+        pending.append(work)
     }
 
     mutating func drain() {
@@ -169,6 +170,10 @@ struct InputOrder {
         let id = work.id
         guard let number = geometry[id] else { return .dropped }
         switch work.message {
+        case .focus(_, false):
+            releaseHeld(id, keyboard: true)
+        case .leave:
+            releaseHeld(id, keyboard: false)
         case .motion(_, let point):
             guard number == point.geometry else { return .stale }
             return poster.post(id, .motion(point)) ? .passed : .unsupported
@@ -187,7 +192,6 @@ struct InputOrder {
             guard i == nil, held.count < Self.limit, poster.post(id, .button(button, true)) else { return .unsupported }
             held.append(Held(id: id, press: press, release: .button(button, false)))
         case .key(_, _, let key, let letter, let down, let repeated, _, let text):
-            guard focus == id else { return .dropped }
             let press = key == UInt16.max ? Press.letter(letter) : Press.key(key)
             let i = held.firstIndex { $0.press == press && $0.id == id }
             if !down {
