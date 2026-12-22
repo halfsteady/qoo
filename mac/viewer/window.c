@@ -330,7 +330,7 @@ void window_check_video(struct window *window) {
  * how large those are. */
 static double seen(int pixels, double *points, double window) {
 	double more = (*points - window) * pixels / *points;
-	if (more <= 0 || more >= 2) {
+	if (more <= 0 || more >= 2 || pixels - more < 1) {
 		return pixels; // (a picture of another size, which has its reasons)
 	}
 	*points = window;

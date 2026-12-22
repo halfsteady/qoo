@@ -770,6 +770,15 @@ def test_mac_even_pictures(s):
     assert w.draw().size == (602, 452) and content(s, w)[2:] == (401, 301)
     x, y, *_ = content(s, w)
     colour(s, "even-scale", x + 398, y + 150, w.color)
+    # Nonsense: all but nothing of the two pixels would be the window's.
+    thin = opened(s, mac, 13, 1, title="Thin", w=1, h=40)
+    thin.points = 32768, 40
+    seen = len(mac.said("shown", 13))
+    mac.picture(thin, h264.picture(Image.new("RGB", (2, 40), RED)), (2, 40))
+    wait_for(lambda: len(mac.said("shown", 13)) > seen, "even that to be shown")
+    mac.gone(thin)
+    wait_for(lambda: thin.here not in s.windows(), "it to go")
+    assert w.here in s.windows() and s.viewer.poll() is None, run.read(s.mac_log)
 
 
 def test_mac_round_corners(s):
