@@ -3,6 +3,7 @@ import Foundation
 // This catalog has no connection to Launch Services, real apps or permissions.
 @MainActor final class FakeApps: AppAccess {
     var allowed = [SharedApp]()
+    var history = WindowHistory()
     var source: (any WindowSource)?
     var live = Set<SharedApp>()
     var opened = [SharedApp]()

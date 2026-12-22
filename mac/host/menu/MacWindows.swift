@@ -77,20 +77,25 @@ struct WindowVisibility {
         var found = [UInt32: SCWindow]()
         var rows = [ListedWindow]()
         var omitted = Set<UInt32>()
+        var excluded = [ListedWindow]()
         for window in content.windows {
             guard let app = window.owningApplication, let who = selected[app.processID],
                   let choice = verified[who], app.bundleIdentifier == choice.bundle else { continue }
             let seen = window.isOnScreen && visible[window.windowID] == who.pid &&
                 window.frame.width > 1 && window.frame.height > 1
-            guard window.windowLayer == 0 else {
+            let info = WindowInfo(points: window.frame.size, title: "")
+            var row = ListedWindow(number: window.windowID, owner: who, info: info, visible: seen,
+                                   layer: window.windowLayer, onScreen: window.isOnScreen)
+            guard window.windowLayer == 0, info.valid else {
                 if seen && WindowVisibility.warn(layer: window.windowLayer) { omitted.insert(who.app) }
+                row.excluded = window.windowLayer == 0 ? .invalid : .layer
+                excluded.append(row)
                 continue
             }
             let title = WindowVisibility.title(window.title, fallback: choice.name)
-            let info = WindowInfo(points: window.frame.size, title: title)
-            guard info.valid else { continue }
+            row.info = WindowInfo(points: window.frame.size, title: title)
             found[window.windowID] = window
-            rows.append(ListedWindow(number: window.windowID, owner: who, info: info, visible: seen))
+            rows.append(row)
         }
         // Optional read-only metadata for the selected processes. Keep app
         // messaging off the UI thread, and SCWindow objects on it.
@@ -104,20 +109,27 @@ struct WindowVisibility {
             }
             try Task.checkCancellation()
             guard authorized else { throw VideoError("Screen Recording unavailable") }
+            let before = rows
             let frames = found.mapValues(\.frame)
             for (pid, items) in Dictionary(grouping: evidence, by: \.pid) {
                 if let who = selected[pid], WindowEvidence.resolve(items, frames: frames, rows: &rows) {
                     omitted.insert(who.app)
                 }
             }
+            let resolved = Set(rows.map(\.number))
+            for var row in before where !resolved.contains(row.number) {
+                row.excluded = .ambiguous
+                excluded.append(row)
+            }
             verified = verified.filter { who, app in
                 owner(app, id: who.app, pid: who.pid) == who
             }
             rows.removeAll { verified[$0.owner] == nil }
+            excluded.removeAll { verified[$0.owner] == nil }
         }
         current = found
         owners = verified
-        return (rows, omitted)
+        return (rows + excluded, omitted)
     }
 
     func attach(_ window: ListedWindow, session: WindowSession,

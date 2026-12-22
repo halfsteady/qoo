@@ -11,6 +11,7 @@ struct SharedApp: Codable, Hashable, Sendable {
 
 @MainActor protocol AppAccess: AnyObject {
     var allowed: [SharedApp] { get }
+    var history: WindowHistory { get }
     var source: (any WindowSource)? { get }
     func permits(_ app: SharedApp) -> Bool
     func running(_ app: SharedApp) -> Bool
@@ -42,7 +43,8 @@ struct SharedApp: Codable, Hashable, Sendable {
         self.available = available
         let connection = try Connection(output: output)
         peer = connection
-        windows = apps.source.map { WindowSet(peer: connection, source: $0, available: available, now: now, discard: discard) }
+        windows = apps.source.map { WindowSet(peer: connection, source: $0, history: apps.history,
+                                              available: available, now: now, discard: discard) }
     }
 
     private func show(_ id: UInt32, _ on: Bool) throws {

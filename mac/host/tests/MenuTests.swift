@@ -34,6 +34,7 @@ import Foundation
         defer { try? FileManager.default.removeItem(at: folder) }
         let socket = folder.appendingPathComponent("s").path
         try await windowChecks()
+        try await historyChecks(folder: folder)
         try await appChecks(folder: folder.path)
         let local = try Local(folder: folder.path)
         let host = Sharing()

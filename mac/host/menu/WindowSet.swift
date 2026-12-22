@@ -13,6 +13,10 @@ struct ListedWindow {
     let owner: WindowOwner
     var info: WindowInfo
     var visible = true
+    var layer = 0
+    var onScreen: Bool?
+    enum Exclusion: String { case layer, ambiguous, invalid }
+    var excluded: Exclusion?
     var role: UInt8 = 0
     var parent: UInt32 = 0
 }
@@ -40,6 +44,7 @@ struct ListedWindow {
 
     private let peer: Connection
     private let source: any WindowSource
+    private let history: WindowHistory
     private let available: () -> Bool
     private let discard: (UInt32, Bool) -> Bool
     // Only one packet can be partly written on the shared connection.
@@ -64,10 +69,11 @@ struct ListedWindow {
     var canCapture: Bool { permission == true }
     private var scale: CGFloat = 1
 
-    init(peer: Connection, source: any WindowSource, available: @escaping () -> Bool,
+    init(peer: Connection, source: any WindowSource, history: WindowHistory, available: @escaping () -> Bool,
          now: @escaping () -> TimeInterval, discard: @escaping (UInt32, Bool) -> Bool) {
         self.peer = peer
         self.source = source
+        self.history = history
         self.available = available
         self.now = now
         self.discard = discard
@@ -178,18 +184,28 @@ struct ListedWindow {
         // Cancellation alone cannot make an unresponsive framework return.
         // Retire the token so a late callback cannot replace a newer scan.
         if listing != nil && now() - started >= grace {
+            history.timedOut(after: now() - started)
             invalidateScan()
             try scanFailed(since: started)
         } else if let since = failingSince, !expired, now() - since >= grace {
             try scanFailed(since: since)
         }
         guard listing == nil, !stopped, !peer.ended else { return }
+        guard history.reserve() else {
+            // Even a fresh connection may be waiting for two cancelled
+            // framework calls. Apply the same grace period while blocked.
+            try scanFailed(since: now())
+            return
+        }
         let token = revision
         started = now()
-        listing = Task { [weak self, source, apps] in
+        listing = Task { [weak self, source, apps, history, now, started] in
             let result: (windows: [ListedWindow], omitted: Set<UInt32>)?
-            do { result = try await source.list(apps) }
-            catch { result = nil }
+            do {
+                try Task.checkCancellation()
+                result = try await source.list(apps)
+            } catch { result = nil }
+            history.returned(after: now() - started, cancelled: Task.isCancelled)
             guard let self, token == self.revision else { return }
             self.listing = nil
             guard !self.stopped, !self.peer.ended, self.available() else { return }
@@ -231,8 +247,9 @@ struct ListedWindow {
     private func apply(_ rows: [ListedWindow], omitted: Set<UInt32>) throws {
         var missed = omitted
         let candidates = rows.filter {
-            apps[$0.owner.app] != nil && $0.info.valid && $0.number != 0 &&
-                ($0.visible || entries[$0.number]?.owner == $0.owner)
+            guard let app = apps[$0.owner.app], $0.excluded == nil,
+                  $0.info.valid, $0.number != 0 else { return false }
+            return $0.visible || history.seen($0, app: app)
         }
         let numbers = Set(candidates.map(\.number))
         let roots = Set(candidates.filter { $0.parent == 0 }.map(\.number))
@@ -288,6 +305,18 @@ struct ListedWindow {
             }
             entries[row.number] = Entry(id: id, owner: row.owner, route: route, session: session, stream: stream)
             try session.update(row.info)
+        }
+        guard !stopped, !peer.ended else { return }
+        history.record(rows, apps: apps) { row in
+            if let reason = row.excluded { return reason.rawValue }
+            guard row.number != 0, row.info.valid else { return "invalid" }
+            guard numbers.contains(row.number) else {
+                if row.info.points.width <= 1 || row.info.points.height <= 1 { return "tiny" }
+                return row.onScreen == true ? "transparent-or-unconfirmed" : "unseen"
+            }
+            guard let entry = entries[row.number] else { return row.parent == 0 ? "attach-failed" : "no-parent" }
+            if entry.session.ended { return "closed-or-failed" }
+            return row.visible ? "taken" : "kept"
         }
         for id in missed.sorted() {
             guard let app = apps[id], warned.insert(app).inserted else { continue }
