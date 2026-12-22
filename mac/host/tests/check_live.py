@@ -65,12 +65,63 @@ def bye_message(body):
     return f"Host BYE {code} ({reason})" + (f" {text!r}" if text else "")
 
 
+def duration(seconds):
+    return "n/a" if seconds is None else f"{seconds * 1000:.0f} ms"
+
+
+class PictureTiming:
+    """Arrival times at the checker. A static window may have long gaps."""
+
+    def __init__(self):
+        self.points = self.geometry = None
+        self.previous = self.longest = self.resize_gap = None
+        self.resized = False
+        self.pending = self.longest_wait = None
+        self.changes = self.matches = 0
+
+    def window(self, body, now):
+        if len(body) < 34:
+            raise RuntimeError("Incomplete WINDOW")
+        self.geometry, width, height = struct.unpack_from(">8xI14xff", body)
+        if self.points is not None and self.points != (width, height):
+            self.changes += 1
+            self.resized = True
+            if self.pending is None:
+                self.pending = now
+        self.points = width, height
+
+    def picture(self, geometry, now):
+        if self.previous is not None:
+            gap = now - self.previous
+            self.longest = max(self.longest or 0, gap)
+            if self.resized:
+                self.resize_gap = max(self.resize_gap or 0, gap)
+        self.resized = False
+        self.previous = now
+        # A picture for the old size can arrive after the resize. Keep
+        # waiting through successive changes until a current picture comes.
+        if self.pending is not None and geometry == self.geometry:
+            self.longest_wait = max(self.longest_wait or 0, now - self.pending)
+            self.matches += 1
+            self.pending = None
+
+    def report(self, now):
+        print(f"Longest picture gap {duration(self.longest)}, "
+              f"across a resize {duration(self.resize_gap)}.")
+        if self.changes:
+            print(f"{self.changes} size changes, {self.matches} answered before the next change. "
+                  f"Longest wait from resize to current picture {duration(self.longest_wait)}.")
+        if self.pending is not None:
+            print(f"Still waiting for a current picture after {duration(now - self.pending)}.")
+
+
 def check(process, seconds):
     until = time.monotonic() + 120
     hello = struct.pack(">4sHHHfffBB", b"QMAC", 1, 0, 0, 0, 0, 1, 1, 1)
     send(process, 0x101, body=hello)
     send(process, 0x110, body=b"\x01")
     window = started = previous = None
+    timing = PictureTiming()
     count = keys = 0
     redraw = recovered = False
     stopping = False
@@ -86,10 +137,13 @@ def check(process, seconds):
                     until = time.monotonic() + 1
                     continue
                 raise RuntimeError("Expected an active view-only session")
-        elif kind == 0x20 and window is None:
-            window = target
-            until = time.monotonic() + 10
-            print("Window selected. Waiting for a keyframe.", flush=True)
+        elif kind == 0x20:
+            if window is None:
+                window = target
+                until = time.monotonic() + 10
+                print("Window selected. Waiting for a keyframe.", flush=True)
+            if target == window:
+                timing.window(body, time.monotonic())
         elif kind == 0x21:
             # WINDOW_GONE may be followed by a diagnostic BYE in the same read.
             stopping = True
@@ -101,6 +155,7 @@ def check(process, seconds):
             number, geometry, _, codec, key, w, h, pw, ph, _ = struct.unpack_from(">IIIBBHHffQ", body)
             if codec != 1 or body[34:38] != b"\0\0\0\1":
                 raise RuntimeError("Expected Annex B H.264")
+            timing.picture(geometry, time.monotonic())
             size = (w, h)
             if size != previous:
                 if key != 1:
@@ -120,6 +175,7 @@ def check(process, seconds):
             redraw = True
     if stopping:
         raise RuntimeError("Sharing stopped without a BYE")
+    timing.report(time.monotonic())
     if not count or not recovered:
         raise RuntimeError("Missing initial picture or keyframe after REDRAW")
     send(process, 0x102, body=b"\0\0\0")

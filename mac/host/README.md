@@ -80,7 +80,14 @@ Keep the window open for 20 seconds after the first picture. Leave it
 still initially so REDRAW exercises
 static content, then resize it if desired. The checker reports point
 and pixel sizes, picture and keyframe counts, and whether REDRAW produced
-a keyframe. It inspects headers and the Annex B prefix, without decoding,
+a keyframe. It measures the longest interval between complete pictures
+overall and for intervals containing a WINDOW point-size change. A quiet
+window can be static before you resize it, so the checker also times the
+wait from the first change until a picture matches the latest geometry.
+Repeated changes while waiting count as one continuous wait. These are
+arrival times at the checker, including any pipe delays.
+
+It inspects headers and the Annex B prefix, without decoding,
 printing titles or saving frames. Cancel the picker or close the selected
 window to stop early. The checker prints the host's BYE reason and lets
 macOS diagnostics through. Review diagnostic output before sharing it.
