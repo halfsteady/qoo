@@ -89,6 +89,12 @@ static void parted(struct viewer *viewer, const char *why, bool again) {
 	if (again && viewer->known) {
 		viewer->parted = true;
 	} else {
+		if (viewer->socket || viewer->met) {
+			say_apart("the connection is over: %s", why);
+		} else {
+			say_apart("it cannot be reached. This, in a terminal, says why:\n"
+				"qoo-mac %s", viewer->mac);
+		}
 		viewer->status = 1;
 		viewer->done = true;
 	}

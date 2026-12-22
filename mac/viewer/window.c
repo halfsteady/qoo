@@ -513,7 +513,7 @@ void window_result(struct window *window, enum wire_result result) {
 	if (why && !(window->said & 1 << result)) {
 		window->said |= (uint8_t)(1 << result);
 		const char *name = window->instance->app->name;
-		fprintf(stderr, "qoo-mac: %s %s\n", name ? name : "an app", why);
+		say("%s %s", name ? name : "an app", why);
 	}
 }
 

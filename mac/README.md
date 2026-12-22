@@ -154,7 +154,9 @@ A window minimised in qoo is not minimised on the Mac: there it would give no
 pictures at all, as a first try on a real one showed.
 
 **When something is wrong**, say it in words: Screen Recording not allowed,
-Accessibility not allowed, the Mac is locked, the Mac is asleep.
+Accessibility not allowed, the Mac is locked, the Mac is asleep. What is started
+from a launcher has no terminal to say it in, so it says it in a notification in
+qoo (`--notify`, which launcher entries have).
 
 **When the line breaks, the windows stay.** They turn grey where they are, and
 their titles say that the Mac cannot be reached. `qoo-mac` tries again after one

@@ -38,7 +38,7 @@ static void order_done(struct order *order, struct answer *answer, int status) {
 		door_answer(order->caller, status, answer->out_text, answer->err_text);
 	} else {
 		fputs(answer->out_text, stdout);
-		fputs(answer->err_text, stderr);
+		say_lines(answer->err_text);
 		viewer->status = status;
 		viewer->done = viewer->done || order->request.kind != REQUEST_OPEN;
 	}
@@ -66,8 +66,8 @@ static struct app *find(struct order *order, const char *name, bool *unclear, FI
 	if (!app && *unclear) {
 		say_unclear(order->viewer, name, err);
 	} else if (!app) {
-		fprintf(err, "qoo-mac: the Mac has no app called %s "
-			"(qoo-mac --list MAC says which it has)\n", name);
+		fprintf(err, "qoo-mac: the Mac has no app called %s, or does not share it "
+			"(qoo-mac --list MAC says what it does)\n", name);
 	}
 	return app;
 }

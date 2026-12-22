@@ -6,6 +6,7 @@
  *   link.c    the connection; wire.c the bytes on it
  *   order.c   what people ask of it: show this app, list them all
  *   door.c    a later qoo-mac handing that over; launcher.c launcher entries
+ *   say.c     words for people, also when nobody reads a terminal
  *   app.c     the Mac's apps, and each one that runs: a Wayland connection
  *   input.c   what its pointer and keyboard do, told to the Mac
  *   window.c  one window: its frame of surfaces and its size
@@ -29,6 +30,7 @@
 #include "keys.h"
 #include "launcher.h"
 #include "link.h"
+#include "say.h"
 #include "video.h"
 
 /* An app somebody named, by its name or its bundle id. */

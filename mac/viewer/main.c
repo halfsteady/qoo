@@ -37,11 +37,16 @@ void put_words(FILE *to, const char *text, size_t length) {
 	}
 }
 
-/* What the Mac says, for whoever reads this. */
-static void quote(const char *before, struct wire_str text) {
-	fprintf(stderr, "qoo-mac: %s", before);
-	put_words(stderr, text.text, text.length);
-	fputc('\n', stderr);
+/* What the Mac says, fit to be shown to people. Good until the next call. */
+static const char *words(struct wire_str from) {
+	static char text[300];
+	size_t length = wire_str_fit(from, sizeof(text) - 1);
+	for (size_t i = 0; i < length; i++) {
+		unsigned char c = (unsigned char)from.text[i];
+		text[i] = c < 0x20 || c == 0x7f ? ' ' : from.text[i];
+	}
+	text[length] = '\0';
+	return text;
 }
 
 /* ---- what the host says ------------------------------------------------------ */
@@ -52,14 +57,14 @@ static bool met(struct viewer *viewer, struct wire_in body) {
 		return false;
 	}
 	if (hello.major != WIRE_MAJOR) {
-		fprintf(stderr, "qoo-mac: the Mac speaks version %u of the protocol, "
-			"this is version %u: update the older one\n", hello.major, WIRE_MAJOR);
+		say("the Mac speaks version %u of the protocol, this is version %u: "
+			"update the older one", hello.major, WIRE_MAJOR);
 		link_bye(viewer->link, WIRE_BYE_VERSION, "this is version 1");
 		return false;
 	}
 	viewer->met = true;
 	if (!viewer->lost) {
-		quote("connected to ", hello.program);
+		fprintf(stderr, "qoo-mac: connected to %s\n", words(hello.program));
 	}
 	reach_ping(viewer); // (answered after the list of its apps)
 	return true;
@@ -67,15 +72,15 @@ static bool met(struct viewer *viewer, struct wire_in body) {
 
 static void say_status(const struct wire_status *status) {
 	if (!status->capture) {
-		fprintf(stderr, "qoo-mac: the Mac does not let its host see windows: allow "
-			"it Screen Recording in System Settings, Privacy & Security\n");
+		say("the Mac does not let its host see windows: allow it Screen Recording "
+			"in System Settings, Privacy & Security");
 	}
 	if (status->input == WIRE_INPUT_NEVER) {
 		fprintf(stderr, "qoo-mac: this is only for looking: the Mac's host does "
 			"not type or click\n");
 	} else if (status->input == WIRE_INPUT_FORBIDDEN) {
-		fprintf(stderr, "qoo-mac: the Mac does not let its host type and click: "
-			"allow it Accessibility in System Settings, Privacy & Security\n");
+		say("the Mac does not let its host type and click: allow it Accessibility "
+			"in System Settings, Privacy & Security");
 	}
 	if (status->session) {
 		fprintf(stderr, "qoo-mac: the Mac is %s\n",
@@ -98,8 +103,10 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		if (body.bad) {
 			return false;
 		}
-		if (!viewer->lost) {
-			quote(text.length ? "the Mac says goodbye: " : "the Mac says goodbye", text);
+		if (!viewer->lost && text.length) {
+			say("the Mac says goodbye: %s", words(text));
+		} else if (!viewer->lost) {
+			fprintf(stderr, "qoo-mac: the Mac says goodbye\n");
 		}
 		link_deafen(viewer->link);
 		if (reason == WIRE_BYE_NOT_ALLOWED && viewer->known) {
@@ -185,7 +192,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		if (!wire_get_notice(body, &notice)) {
 			return false;
 		}
-		quote("from the Mac: ", notice.text);
+		say("from the Mac: %s", words(notice.text));
 		return true;
 	}
 	case WIRE_RESULT: {
@@ -271,6 +278,8 @@ static const char USAGE[] =
 	"                       qoo-mac-host there: from /, or from your home folder\n"
 	"                       (a name without a / is looked for as a command)\n"
 	"      --socket PATH    a socket on this machine instead of ssh\n"
+	"      --notify         say what goes wrong in a notification, too: for a\n"
+	"                       start without a terminal, as from the launcher\n"
 	"  -h, --help\n"
 	"      --version\n";
 
@@ -308,13 +317,14 @@ int main(int argc, char *argv[]) {
 	struct request request = { .kind = REQUEST_OPEN };
 	const char *words[12] = { ourselves() }; // to start us again
 	int nwords = 1;
-	bool no_launcher = false;
-	enum { SOCKET = 256, VERSION, NO_LAUNCHER };
+	bool no_launcher = false, notify = false;
+	enum { SOCKET = 256, VERSION, NO_LAUNCHER, NOTIFY };
 	static const struct option options[] = {
 		{ "list", no_argument, NULL, 'l' },
 		{ "launcher", no_argument, NULL, 'L' },
 		{ "no-launcher", no_argument, NULL, NO_LAUNCHER },
 		{ "command", required_argument, NULL, 'c' },
+		{ "notify", no_argument, NULL, NOTIFY },
 		{ "program", required_argument, NULL, 'p' },
 		{ "scale", required_argument, NULL, 's' },
 		{ "socket", required_argument, NULL, SOCKET },
@@ -334,6 +344,9 @@ int main(int argc, char *argv[]) {
 			break;
 		case NO_LAUNCHER:
 			no_launcher = true;
+			break;
+		case NOTIFY:
+			notify = true;
 			break;
 		case 'c':
 			if (!command_key_from_name(optarg, &viewer.command)) {
@@ -374,6 +387,9 @@ int main(int argc, char *argv[]) {
 		return 2;
 	}
 	const char *whose = viewer.socket ? viewer.socket : viewer.mac;
+	if (notify) {
+		say_with_notifications(whose);
+	}
 	if (no_launcher) {
 		int gone = launcher_sweep(whose, NULL, NULL);
 		printf("%d app%s of %s taken out of the launcher\n", gone,
@@ -398,6 +414,7 @@ int main(int argc, char *argv[]) {
 	char scale[32];
 	snprintf(scale, sizeof(scale), "--scale=%g", viewer.scale);
 	const char *option_words[] = {
+		"--notify", // (nobody would see what we say)
 		viewer.command == COMMAND_SUPER ? "--command=super" :
 			viewer.command == COMMAND_CTRL ? "--command=ctrl" : NULL,
 		viewer.scale != 1.0 ? scale : NULL,
@@ -446,7 +463,7 @@ int main(int argc, char *argv[]) {
 	}
 
 	if (!viewer.done && !reach(&viewer)) {
-		fprintf(stderr, "qoo-mac: cannot reach %s: %s\n", whose, strerror(errno));
+		say("cannot reach %s: %s", whose, strerror(errno));
 		viewer.status = 1;
 		viewer.done = true;
 	}

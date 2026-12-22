@@ -1357,7 +1357,7 @@ def test_mac_apps_in_the_launcher(s):
                             "com.example.Odd.desktop"], made
     notes = made["com.example.Notes.desktop"]
     assert notes["Name"] == "Notes" and notes["StartupWMClass"] == "com.example.Notes", notes
-    assert notes["Exec"] == f'"{BIN}" "--socket" "{mac.path}" "com.example.Notes"', notes
+    assert notes["Exec"] == f'"{BIN}" "--notify" "--socket" "{mac.path}" "com.example.Notes"', notes
     assert made["com.example.Odd.desktop"]["Name"] == "OddExec=touch oops Näme", made
     assert os.listdir(f"{home}/icons/hicolor/128x128/apps") == [notes["Icon"] + ".png"]
     assert "Icon" not in made["com.example.Browser.desktop"]
@@ -1388,6 +1388,44 @@ def test_mac_apps_in_the_launcher(s):
     item = next(i for i in s.cmd("panel")["items"] if i["kind"] == "window")
     wait_for(lambda: any(near(s.pixel("icon", item["x"] + dx, 17), (230, 40, 160), 30)
                          for dx in range(6, 26, 4)), "its icon in the bar")
+
+
+def test_mac_says_it_in_qoo(s):
+    """Started where nobody sees a terminal, what goes wrong is said in a
+    notification; and a Mac that never stops complaining is not heard for ever."""
+    there = lambda: s.cmd("notifications")["notifications"]
+    said = lambda: [(n["summary"], n["body"]) for n in there()]
+    clear = lambda: [s.cmd("dismiss", n["id"]) for n in there()]
+    s.env["PATH"] = os.path.join(s.runtime, "bin") + ":" + s.env.get("PATH", os.environ["PATH"])
+    os.mkdir(os.path.join(s.runtime, "bin"))
+    with open(os.path.join(s.runtime, "bin", "ssh"), "w") as f:
+        f.write("#!/bin/sh\nexit 255\n")
+    os.chmod(f.name, 0o755)
+    assert subprocess.run([BIN, "--notify", "me@mac", "Notes"], env=s.env, timeout=5).returncode == 1
+    wait_for(lambda: said() == [("The Mac me@mac", "It cannot be reached. This, in a terminal, "
+                                 "says why:\nqoo-mac me@mac")], f"the word: {said()}")
+    s.screenshot("word")
+    clear()
+    mac = mac_with_apps(s)
+    mac.input = 0
+    connect(s, mac, "--notify", "Notes")
+    opened(s, mac, 11, 1, title="A", w=300, h=200)
+    title = "The Mac " + mac.path
+    wait_for(lambda: len(said()) == 1 and "Accessibility" in said()[0][1], "a word about input")
+    clear()
+    mac.notice("Something \\n opened \u00e9\n" + "\u00fc" * 400)
+    wait_for(lambda: said(), "the Mac's word")
+    assert said()[0][0] == title and said()[0][1].startswith("From the Mac: Something \\n opened \u00e9 \u00fc"), said()
+    clear()
+    done = subprocess.run([BIN, "--socket", mac.path, "--notify", "Nonesuch"], env=s.env, timeout=5)
+    wait_for(lambda: said(), "the word about Nonesuch")
+    assert said()[0][1].startswith("The Mac has no app called Nonesuch") and done.returncode == 1, said()
+    clear()
+    for i in range(50):
+        mac.notice(f"Complaint {i}")
+    wait_for(lambda: "Complaint 49" in run.read(s.mac_log), "all to be read")
+    time.sleep(0.2)
+    assert 1 <= len(said()) <= 4, said()
 
 
 def test_mac_options(s):
