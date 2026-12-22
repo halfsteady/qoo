@@ -24,6 +24,8 @@ The code references here cover [main at 3bbe71a](https://github.com/halfsteady/q
 
 ## Identity and one entry point
 
+[Compare gateways and run the loopback exercise](door/README.md) for two devices, separate cameras, reconnect and live withdrawal.
+
 Use an internal Qooer ID for both humans and agents. Give each person a private home. Persist objects, placements and membership separately from cursors and the order of desktops on a screen.
 
 | Record | What survives |

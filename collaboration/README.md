@@ -28,6 +28,10 @@ The second command produces a single file that can be opened offline. The test s
 
 [model.js](model.js) contains decisions, sample state and mutations. [demo.js](demo.js) draws the participant canvas from a filtered snapshot and renders owner controls independently. The tests use the same model. The demo has no production authorization boundary, shared database, transport, authentication, real agent or multi-device sync.
 
+## One address for multiple devices
+
+The [loopback experiment](door/README.md) exercises separate read-only pictures for two devices and withdrawal while a picture is pending. It runs independently of the offline page and uses only synthetic sessions.
+
 ## Reusing the scenarios
 
 [scenarios.json](scenarios.json) describes nine examples for a future compositor test without requiring the JavaScript implementation. Each starts from the initial studio, applies the owner settings, then asks for one session's view. Compare the visible objects in order. Each row names the object and its strongest content right, optionally followed by the right to move it. A placeholder has a null target. A null result means the space itself is unavailable. The test runner checks these examples against the live model.
