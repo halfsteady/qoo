@@ -1,0 +1,161 @@
+import Foundation
+
+// This catalog has no connection to Launch Services, real apps or permissions.
+@MainActor private final class FakeApps: AppAccess {
+    var allowed = [SharedApp]()
+    var live = Set<SharedApp>()
+    var opened = [SharedApp]()
+    var asked = [SharedApp]()
+    var png = Data()
+    var hold = false
+    var validating = false
+    var valid = true
+
+    func running(_ app: SharedApp) -> Bool { live.contains(app) }
+    func icon(_ app: SharedApp) -> Data { asked.append(app); return png }
+    func validateForOpen(_ app: SharedApp) async -> Bool {
+        validating = true
+        while hold { try? await Task.sleep(for: .milliseconds(5)) }
+        validating = false
+        return valid
+    }
+    func open(_ app: SharedApp, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        opened.append(app)
+        completion(true)
+    }
+}
+
+extension MenuTests {
+    // Inspect a freshly built test bundle on disk, without launching it.
+    static func checkIdentity(_ url: URL) throws {
+        guard let app = SharedApp.read(url) else { throw VideoError("Bundle identity unavailable") }
+        try check(app.matches(full: true))
+        let copy = try JSONDecoder().decode(SharedApp.self, from: JSONEncoder().encode(app))
+        try check(copy == app && copy.matches())
+        let wrong = SharedApp(bundle: "org.fixture.unrelated", name: app.name, path: app.path,
+                              requirement: app.requirement)
+        try check(!wrong.matches())
+        let missing = SharedApp(bundle: app.bundle, name: app.name, path: app.path, requirement: Data())
+        try check(!missing.matches())
+        print("PASS signed app identity round trip, changed identifier and missing requirement")
+    }
+
+    static func appChecks(folder: String) async throws {
+        let one = SharedApp(bundle: "org.fixture.one", name: "One", path: "/fake/One.app", requirement: Data([1]))
+        let two = SharedApp(bundle: "org.fixture.two", name: "Two", path: "/fake/Two.app", requirement: Data([2]))
+        let suite = "org.fixture." + UUID().uuidString
+        guard let store = UserDefaults(suiteName: suite) else { throw VideoError("No test store") }
+        defer { store.removePersistentDomain(forName: suite) }
+        let library = AppLibrary(defaults: store)
+        try check(library.choices.isEmpty)
+        library.add(one)
+        try check(!library.choices[0].enabled)
+        library.toggle(0)
+        let restored = AppLibrary(defaults: store)
+        try check(restored.choices.count == 1 && restored.choices[0].enabled)
+        try check(restored.allowed.isEmpty) // A missing path never authorizes a launch.
+        restored.add(one)
+        try check(restored.choices.count == 1 && !restored.choices[0].enabled)
+        restored.forgetUnchecked()
+        try check(AppLibrary(defaults: store).choices.isEmpty)
+        print("PASS local choices start empty, persist, replace unchecked and reject missing apps")
+
+        let apps = FakeApps()
+        var packets = [Packet]()
+        var reader = Framer()
+        var visible = [UInt32]()
+        let session = try AppSession(apps: apps, available: { true }) { data in
+            try reader.feed(data) { packet in packets.append(packet); return true }
+        }
+        session.visibility = { id, _, on in
+            if on { visible.append(id) }
+            else {
+                visible.removeAll { $0 == id }
+                try session.peer.send(.windowGone, id: id + 100)
+            }
+        }
+        defer { session.visibility = nil }
+        apps.allowed = [one]
+        try session.refresh()
+        try check(packets.map(\.kind) == [1])
+        try session.receive(id: 0, message: .hello(0, "fake", 0, 0, 1, [1]))
+        try session.receive(id: 0, message: .ping(33))
+        try check(packets.map(\.kind) == [1, 3, 0x10, 0x50])
+        try check(packets[2] == Host.app(one.bundle, one.name, false).packet(id: 1))
+        try session.receive(id: 0, message: .show(true))
+        apps.allowed.append(two)
+        try session.refresh()
+        apps.live.insert(two)
+        try session.refresh()
+        try check(visible == [1, 2] && apps.opened.isEmpty)
+        try check(packets.last == Host.app(two.bundle, two.name, true).packet(id: 2))
+        try session.receive(id: 42, message: .open)
+        try session.receive(id: 42, message: .show(true))
+        try session.receive(id: 42, message: .icon)
+        try check(packets.suffix(3).map(\.kind) == [0x25, 0x25, 0x11])
+        try check(packets.last?.body.isEmpty == true && apps.asked.isEmpty && apps.opened.isEmpty)
+        apps.png = Data([1, 2, 3])
+        try session.receive(id: 1, message: .icon)
+        try check(packets.last?.body == apps.png && apps.asked == [one])
+        apps.png = Data(count: 1_048_577)
+        try session.receive(id: 2, message: .icon)
+        try check(packets.last?.body.isEmpty == true)
+        print("PASS APP before PONG, SHOW all across later apps, running updates, denied IDs and ICON limits")
+
+        try session.receive(id: 0, message: .show(false))
+        try check(visible.isEmpty)
+        try session.receive(id: 1, message: .open)
+        try await wait { apps.opened == [one] }
+        try check(visible == [1])
+        apps.hold = true
+        try session.receive(id: 2, message: .open)
+        try await wait { apps.validating }
+        apps.allowed = [one]
+        try session.refresh()
+        try check(packets.suffix(2).map(\.kind) == [0x21, 0x12] && packets.last?.id == 2)
+        apps.allowed.append(two)
+        try session.refresh()
+        try check(packets.last?.id == 3 && visible == [1])
+        apps.hold = false
+        try await wait { !apps.validating }
+        try session.receive(id: 2, message: .open)
+        try check(packets.last?.kind == 0x25 && apps.opened == [one])
+        apps.valid = false
+        let before = packets.count
+        try session.receive(id: 3, message: .open)
+        try await wait { packets.count > before }
+        try check(packets.last?.kind == 0x25 && apps.opened == [one])
+        try session.restrictSharing(.locked)
+        try check(session.peer.ended && visible.isEmpty)
+        try check(packets.last?.kind == 2 && packets.last?.body.first == 0)
+        try check(packets.contains(try Host.status(false, .viewOnly, 1, false).packet()))
+        print("PASS OPEN checked after validation, revocation order, stale IDs, failed signatures and lock")
+
+        let local = try Local(folder: folder)
+        let host = Sharing()
+        var state = ScreenState.available
+        host.screen = { state }
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        for _ in 0..<2 {
+            let file = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
+            try await wait { host.phase == .connected }
+            try file.close()
+            try await wait { host.phase == .waiting }
+            try check(host.sharingApps && host.viewer == nil)
+        }
+        let file = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
+        try await wait { host.phase == .connected }
+        state = .locked
+        try await wait { host.phase == .idle }
+        try file.close()
+        try check(!host.sharingApps)
+        state = .available
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        host.stop()
+        try await wait { host.phase == .idle }
+        try check(!host.sharingApps)
+        print("PASS relisten after two disconnects, lock ends sharing, explicit restart and Stop")
+    }
+}

@@ -90,19 +90,35 @@ func diagnostic(_ text: String) {
     }
 }
 
+@MainActor protocol DesktopSession: AnyObject {
+    var peer: Connection { get }
+    var lastPing: TimeInterval { get }
+    func receive(id: UInt32, message: Viewer) throws
+    func end(_ reason: String, code: UInt8?) throws
+    func restrictSharing(_ state: ScreenState) throws
+    func refresh() throws
+}
+
+extension WindowSession: DesktopSession {
+    func refresh() throws {}
+}
+
 @MainActor final class Server: NSObject {
     private let socket: Int32?
     private let output: Output
     private let picker = Picker()
     enum Event {
-        case hello(String), choosing, sharing(String, UInt32)
+        case hello(String), choosing, sharing(String, UInt32), inactive
     }
     var event: ((Event) -> Void)?
     var completed: (Int32) -> Void = { exit($0) }
     private let pending = DispatchGroup()
     private var input: DispatchSourceRead!
     private var clock: DispatchSourceTimer!
-    private var session: WindowSession!
+    private var session: (any DesktopSession)!
+    var makeSession: ((@escaping (Data) throws -> Void) throws -> any DesktopSession)?
+    var screen = { ScreenState(CGSessionCopyCurrentDictionary() as? [String: Any]) }
+    private var nextRefresh = 0.0
     private var capture: WindowCapture?
     private var finished = false
 
@@ -118,13 +134,14 @@ func diagnostic(_ text: String) {
         guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
             throw VideoError("Cannot configure viewer output")
         }
-        session = try WindowSession(output: output.write)
+        if let makeSession { session = try makeSession(output.write) }
+        else { session = try WindowSession(output: output.write) }
         input = DispatchSource.makeReadSource(fileDescriptor: socket ?? STDIN_FILENO, queue: .main)
         pending.enter()
         input.setCancelHandler { [pending] in pending.leave() }
         clock = DispatchSource.makeTimerSource(queue: .main)
         output.completed = { [weak self] code in self?.closed(code) }
-        session.choose = { [weak self] in
+        (session as? WindowSession)?.choose = { [weak self] in
             guard let self, self.canShare() else { return }
             if self.socket != nil { diagnostic("Choose one window on this Mac, or cancel to disconnect.") }
             self.event?(.choosing)
@@ -147,8 +164,7 @@ func diagnostic(_ text: String) {
     }
 
     @objc private func inactive(_ notification: Notification) {
-        if capture != nil { output.discardPictures() }
-        stop("Mac session became inactive")
+        stopSharing(.unknown)
     }
 
     // Both the notification and session key are undocumented. Use them
@@ -160,18 +176,19 @@ func diagnostic(_ text: String) {
     private func stopSharing(_ state: ScreenState) {
         guard !finished else { return }
         if capture != nil { output.discardPictures() }
+        event?(.inactive)
         try? session.restrictSharing(state)
         stop()
     }
 
     private func canShare() -> Bool {
-        let state = ScreenState(CGSessionCopyCurrentDictionary() as? [String: Any])
+        let state = screen()
         guard state == .available else { stopSharing(state); return false }
         return !finished
     }
 
     private func begin(_ filter: SCContentFilter, _ window: SCWindow) {
-        guard !finished, canShare(), let app = window.owningApplication else { return }
+        guard let session = session as? WindowSession, !finished, canShare(), let app = window.owningApplication else { return }
         if let capture {
             if !capture.matches(window) {
                 output.discardPictures()
@@ -198,6 +215,7 @@ func diagnostic(_ text: String) {
 
     private func read() {
         guard !finished else { return }
+        if makeSession != nil && !canShare() { return }
         var bytes = [UInt8](repeating: 0, count: 65536)
         let n = Darwin.read(socket ?? STDIN_FILENO, &bytes, bytes.count)
         if n < 0 && (errno == EINTR || errno == EAGAIN) { return }
@@ -216,13 +234,23 @@ func diagnostic(_ text: String) {
     private func tick() {
         output.check()
         guard !finished else { return }
-        if capture != nil && !canShare() { return }
+        if (capture != nil || makeSession != nil) && !canShare() { return }
         if session.peer.ended { return stop() }
         if ProcessInfo.processInfo.systemUptime - session.lastPing >= 8 {
             return stop("No viewer heartbeat")
         }
+        if makeSession != nil && ProcessInfo.processInfo.systemUptime >= nextRefresh {
+            nextRefresh = ProcessInfo.processInfo.systemUptime + 1
+            appsChanged()
+        }
         do { try capture?.refresh() }
         catch { stop("Window update failed") }
+    }
+
+    func appsChanged() {
+        guard !finished, makeSession != nil, canShare() else { return }
+        do { try session.refresh() }
+        catch { stop("Cannot update shared apps") }
     }
 
     // A reusable desktop host must also handle a blocked viewer on Stop.
@@ -245,7 +273,7 @@ func diagnostic(_ text: String) {
         if !error.isEmpty { diagnostic(error) }
         input.cancel()
         picker.dismiss()
-        if !session.peer.ended { try? session.end(error) }
+        if !session.peer.ended { try? session.end(error, code: nil) }
         session.peer.disconnect()
         capture?.stop()
         output.finish(error.isEmpty ? 0 : 1)

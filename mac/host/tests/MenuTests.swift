@@ -16,7 +16,13 @@ import Foundation
     }
 
     static func main() async {
-        do { try await run() }
+        do {
+            if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--check-identity" {
+                try checkIdentity(URL(fileURLWithPath: CommandLine.arguments[2]))
+            } else {
+                try await run()
+            }
+        }
         catch { diagnostic(String(describing: error)); exit(1) }
     }
 
@@ -27,6 +33,7 @@ import Foundation
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: folder) }
         let socket = folder.appendingPathComponent("s").path
+        try await appChecks(folder: folder.path)
         let local = try Local(folder: folder.path)
         let host = Sharing()
         try check(host.phase == .idle && !FileManager.default.fileExists(atPath: socket))
