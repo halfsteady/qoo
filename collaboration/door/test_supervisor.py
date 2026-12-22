@@ -26,7 +26,7 @@ if name == "wayvnc":
     source, target = os.environ["WAYLAND_DISPLAY"], args[4]
 else:
     assert "WAYLAND_DISPLAY" not in os.environ
-    assert len(args) == 3 and args[0] == "--run-once"
+    assert len(args) == 4 and args[0] == "--run-once" and args[3] == "--timeout=60"
     assert args[1].startswith("--unix-listen=") and args[2].startswith("--unix-target=")
     source, target = args[2].split("=", 1)[1], args[1].split("=", 1)[1]
 upstream = socket.socket(socket.AF_UNIX)
@@ -170,26 +170,47 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(p.returncode is not None for p in view._children))
         self.assertFalse(view.socket.exists())
 
+    def use_real_proxy(self):
+        self.assertIsNotNone(self.proxy)
+        binary = self.root / "websockify"
+        binary.unlink()
+        binary.symlink_to(self.proxy)
+
     @unittest.skipUnless(os.getenv("QOO_TEST_REAL_PROXY") == "1", "optional websockify test")
     async def test_websocket_proxy(self):
         from websockets.asyncio.client import unix_connect
         from check_linux import greeting
 
-        self.assertIsNotNone(self.proxy)
-        binary = self.root / "websockify"
-        binary.unlink()
-        binary.symlink_to(self.proxy)
-        async with LocalView(self.control, [7]) as view:
-            async with unix_connect(str(view.socket), proxy=None, open_timeout=4,
-                                    close_timeout=1) as viewer:
-                self.assertEqual(await asyncio.wait_for(viewer.recv(), 3), b"picture 1")
-                await view.close()
-                await asyncio.wait_for(viewer.wait_closed(), 3)
-        self.assertFalse(view.socket.exists())
+        self.use_real_proxy()
+        with patch("supervisor.ATTACH_SECONDS", 1):
+            await self.check_connected_proxy(unix_connect)
         async with LocalView(self.control, [8]) as second:
             _, writer = await asyncio.wait_for(greeting(second.socket, b"picture 2"), timeout=3)
             writer.close()
             await asyncio.wait_for(second.closed.wait(), 5)
+
+    async def check_connected_proxy(self, unix_connect):
+        async with LocalView(self.control, [7]) as view:
+            async with unix_connect(str(view.socket), proxy=None, open_timeout=4,
+                                    close_timeout=1) as viewer:
+                self.assertEqual(await asyncio.wait_for(viewer.recv(), 3), b"picture 1")
+                # A connected viewer survives the initial attachment deadline.
+                with self.assertRaises(asyncio.TimeoutError):
+                    await asyncio.wait_for(view.closed.wait(), timeout=1.5)
+                await view.close()
+                await asyncio.wait_for(viewer.wait_closed(), 3)
+        self.assertFalse(view.socket.exists())
+
+    @unittest.skipUnless(os.getenv("QOO_TEST_REAL_PROXY") == "1", "optional websockify test")
+    async def test_unattached_proxy_exits_independently(self):
+        self.use_real_proxy()
+        with patch("supervisor.ATTACH_SECONDS", 1):
+            async with LocalView(self.control, [7]) as view:
+                # Leave the proxy waiting without a viewer. No stop request.
+                proxy = view._children[1]
+                self.assertEqual(await asyncio.wait_for(proxy.wait(), timeout=6), 0)
+                await asyncio.wait_for(view.closed.wait(), 3)
+                self.assertFalse(view.socket.exists())
 
     async def test_fixture_ids(self):
         for bad in (-1, 0, True, "others", 2 ** 32):

@@ -8,6 +8,11 @@ import stat
 import tempfile
 
 
+# With --run-once the worker serves the connected viewer in its own process.
+# Bound the initial wait even if the supervisor disappears before attachment.
+ATTACH_SECONDS = 60
+
+
 class LocalView:
     """An async context owns one keeper, audience, WayVNC and websockify.
 
@@ -79,7 +84,8 @@ class LocalView:
         await self._launch(vnc, "wayvnc", "-d", "-S", self._root / "ctl", "-u", vnc,
                            display=display)
         await self._launch(self.socket, "websockify", "--run-once",
-                           f"--unix-listen={self.socket}", f"--unix-target={vnc}")
+                           f"--unix-listen={self.socket}", f"--unix-target={vnc}",
+                           f"--timeout={ATTACH_SECONDS}")
 
     async def _watch(self):
         # No more commands after startup. EOF, unexpected control traffic or

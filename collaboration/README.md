@@ -30,6 +30,8 @@ The second command produces a single file that can be opened offline. The test s
 
 ## One address for multiple devices
 
+[Compare three ways to sign in](sign-in.md), including what guests need and what happens when a device is lost.
+
 The [loopback experiment](door/README.md) exercises separate read-only pictures for two devices and withdrawal while a picture is pending. It runs independently of the offline page and uses only synthetic sessions.
 
 ## Reusing the scenarios

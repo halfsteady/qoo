@@ -14,6 +14,12 @@ The tests exercise actual connections, including closure at the client, revocati
 
 **JavaScript fixture limits.** This is an in-process model behind a test-only HTTP endpoint. There is no public listener, sign-in screen, device persistence, expiry timer, TLS, Wayland protocol, WebSocket implementation, VNC encoder or production isolation. Do not deploy the fixture. It cannot measure time to blank a real client or prove a browser discarded earlier pixels.
 
+## What the Linux trial established
+
+The Linux team reported eight concurrent passes of the supervisor check with [audience 2f4e768](https://github.com/halfsteady/qoo/tree/2f4e768), WayVNC 0.9.1 and the packaged websockify. This tested the two greetings and teardown. It did not measure a viewer that stopped reading in the middle of a picture.
+
+In that build a host menu can change a window's visibility outside the broker. A reduction increments the audience revision, but the stream remains open. Comparing revisions can detect a past change. For immediate withdrawal the compositor needs to retire the affected capture connection at the change itself. A fresh view must use the new permissions. Never replay the original window list after a withdrawal.
+
 ## Which gateway to reuse
 
 | Choice | Fit for Qoo | Work still needed |
@@ -31,11 +37,11 @@ For the first remote pilot, use an established TLS reverse proxy with WebSocket 
 
 Each device owns a fresh control connection. It asks for `audience new-bound HEADLESS-1 1 fixture`, checks that the response describes an empty, bound, hidden-by-default view with a private display socket, then waits for a successful reply for every explicitly included window. Only then does it start input-disabled WayVNC and a one-shot websockify worker. The worker accepts a single WebSocket connection on a private Unix socket. A reconnect requires a new instance.
 
-Closing the keeper ends the bound audience. Control loss or either worker exiting stops its partner and removes the private directory. Startup has a ten-second deadline and also accepts cancellation. On withdrawal call `close()` on every affected device and wait for it before opening any replacements. Changing a live window rule alone cannot retract a frame already held in a transport buffer. A removed desktop goes dark on the compositor side. The prototype has no subscription for that change. Unexpected termination of the supervisor itself can leave an unattached proxy behind. A deployment needs process-group supervision and an independent expiry limit.
+Closing the keeper ends the bound audience. Control loss or either worker exiting stops its partner and removes the private directory. Startup has a ten-second deadline and also accepts cancellation. On withdrawal call `close()` on every affected device and wait for it before opening any replacements. Changing a live window rule alone cannot retract a frame already held in a transport buffer. A removed desktop goes dark on the compositor side. The prototype has no subscription for that change. An unattached one-shot proxy has its own [60-second listener timeout](https://github.com/novnc/websockify/blob/master/websockify/websockifyserver.py#L744-L790). This provisional limit bounds how long it waits for a viewer even if the supervisor dies. Active sessions still need an independent expiry policy. A killed supervisor can leave its private temporary directory behind. A deployment should manage the whole process group and clean up stale runtime files.
 
 ### Checks
 
-Run the following from the collaboration branch root with Python 3.9 or later. The first command uses disposable stand-ins. The optional second command adds a real proxy test with a synthetic picture source. It needs websockify on PATH and the websockets package in the Python environment. The versions tested together on macOS were websockify 0.13.0 and websockets 15.0.1.
+Run the following from the collaboration branch root with Python 3.9 or later. The first command uses disposable stand-ins. The optional second command adds real proxy tests with a synthetic picture source and an unattended listener. It needs websockify on PATH and the websockets package in the Python environment. The versions tested together on macOS were websockify 0.13.0 and websockets 15.0.1.
 
 ```sh
 python3 -B collaboration/door/test_supervisor.py -v
