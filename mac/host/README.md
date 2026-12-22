@@ -13,12 +13,16 @@ From the repository root, run `make -C mac/host host` to build
 The live path requires macOS 15.2 or later and a graphical login. It is
 view-only and has no Accessibility, input injection or clipboard code.
 
-- `qoo-mac-host --stdio` expects the viewer on binary pipes. The viewer
-  starts it over SSH by name, so it needs to be on the remote command's
-  PATH. Start the viewer with `qoo-mac MAC`. After the handshake, choose one
-  disposable window in the Mac's system sharing picker. Cancel to end
-  the connection. Only the chosen window and its app are advertised,
-  including when the viewer asks for all apps.
+- `qoo-mac-host --stdio` expects the viewer on binary pipes. Start the
+  viewer with `qoo-mac MAC`. If SSH cannot find the binary in its PATH,
+  use `qoo-mac --program /absolute/path/to/qoo-mac-host MAC` with a trusted
+  remote path. Never grant Screen Recording access to sshd. This host
+  relies on the Mac user's choice in the system sharing picker.
+- The initial app list is empty. The viewer's `--list` and named-app
+  modes cannot choose a window on this host. Leave app names out.
+  The first SHOW opens the picker. Heartbeats continue while you choose
+  a disposable window. Cancel to disconnect. Only the selected window
+  and its app are advertised, even when the viewer asks for all apps.
 - `qoo-mac-host --list` is a separate local diagnostic. It prints app names,
   bundle IDs, window IDs and titles as JSON when Screen Recording access
   already exists. Titles can contain sensitive information. The viewer
@@ -27,21 +31,38 @@ view-only and has no Accessibility, input injection or clipboard code.
   The host follows the Mac window's size and title where macOS exposes
   them. It uses the viewer's scale hint and acknowledges SIZE with the
   actual point size. Remote input receives RESULT 3 (unsupported).
-  The viewer may suggest granting Accessibility because input is disabled.
   Leave Accessibility off for this host.
+- A detected screen lock ends sharing. Reconnect and select the window
+  again to resume. The lock notification and session key are undocumented
+  and may be missed. Stop sharing before locking or leaving the Mac.
 
 The host fits even pixel dimensions within 4096 per side and 34,560
-16×16 blocks, the low-latency H.264 limits measured on one Mac. After an
-encoder failure it retries with a smaller image while keeping point size
-unchanged. It stops if encoding fails at or below 256 pixels on the long
-side. The viewer may have two outstanding pictures. The host keeps the
+16×16 blocks, the low-latency H.264 limits measured on one Mac. Dropped
+frames retry at the same resolution. On an encoder error the host retries
+once with a fresh encoder before reducing pixel dimensions. A resize
+or scale change restores the original budget. The host stops on repeated
+errors at or below 256 pixels on the long side. If a configuration update
+produces no complete frame for one second, the host restarts that stream
+once. The viewer may have two outstanding pictures. The host keeps the
 latest capture and can force a keyframe when content is static.
 
-`make -C mac/host check-host` uses synthetic buffers and VideoToolbox.
+`make -C mac/host check-host` uses synthetic buffers, Python 3 and VideoToolbox.
 It tests selection, title and size changes, credit, REDRAW, LIVE,
 simulated encoder failure and input refusal without inspecting the desktop.
 The picker, live stream, macOS permissions in an SSH session and real
 window metadata still need a supervised end-to-end test.
+
+### Supervised local streaming check
+
+Run `make -C mac/host check-live` from the repository root on the Mac.
+Choose one disposable window within two minutes. The local checker starts
+the host over pipes without SSH. Keep the window open for 20 seconds
+after the first picture. Leave it still initially so REDRAW exercises
+static content, then resize it if desired. The checker reports point
+and pixel sizes, picture and keyframe counts, and whether REDRAW produced
+a keyframe. It inspects headers and the Annex B prefix, without decoding,
+printing titles or saving frames. Cancel the picker or close the selected
+window to stop early. This test is separate from Qoo Probe.
 
 ## Probe commands
 

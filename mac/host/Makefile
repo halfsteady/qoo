@@ -13,7 +13,7 @@ $(PROBE): $(SOURCES) Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(SOURCES) -o $@
 
-.PHONY: host check-host
+.PHONY: host check-host check-live
 host: build/qoo-mac-host
 
 build/qoo-mac-host: $(LIVE) Makefile
@@ -24,8 +24,13 @@ build/window-tests: $(filter-out live/main.swift,$(LIVE)) tests/WindowTests.swif
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 
-check-host: host build/window-tests
+check-host: host build/window-tests $(PROBE)
 	build/window-tests
+	python3 tests/check_live.py --synthetic
+
+# Supervised only. No other target may bring up the window picker.
+check-live: host
+	python3 tests/check_live.py
 
 check: $(PROBE)
 	$(PROBE) self-test

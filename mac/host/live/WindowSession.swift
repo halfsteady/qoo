@@ -26,15 +26,21 @@ import Foundation
     }
 
     func select(bundle: String, name: String, window: WindowInfo) throws {
-        guard info == nil, window.valid else { return try end("Cannot share this window") }
+        guard wantsWindow, info == nil, window.valid else { return try end("Cannot share this window") }
         info = window
-        try peer.send(.status(true, false, 0, false))
         try peer.send(.app(bundle, name, true), id: 1)
-        if wantsWindow { try show() }
+        try show()
     }
 
     private func show() throws {
-        guard window == 0, info != nil else { return }
+        guard window == 0 else { return }
+        if info == nil {
+            if !wantsWindow {
+                wantsWindow = true
+                choose?()
+            }
+            return
+        }
         window = 1
         try refresh(changedSize: true)
     }
@@ -43,6 +49,7 @@ import Foundation
         guard let old = info, old != next else { return }
         guard next.valid else { return try end("Window outside supported size range") }
         info = next
+        if old.points != next.points { ceiling = 4096 }
         if window != 0 { try refresh(changedSize: old.points != next.points) }
     }
 
@@ -92,21 +99,26 @@ import Foundation
         try peer.send(.bye(reason.isEmpty ? 0 : 3, reason))
     }
 
+    func locked() throws {
+        guard !peer.ended else { return }
+        // Lock changes session state, not the capture permission.
+        try peer.send(.status(true, .viewOnly, 1, false))
+        try end("Screen locked. Reconnect to choose a window again.")
+    }
+
     func receive(id: UInt32, message: Viewer) throws {
         switch message {
         case .hello(_, _, _, _, let requested, let codecs):
             guard codecs.contains(1) else { return try end("H.264 required") }
             scale = CGFloat(requested)
-            choose?()
+            try peer.send(.status(true, .viewOnly, 0, false))
         case .ping(let token):
             lastPing = ProcessInfo.processInfo.systemUptime
             try peer.send(.pong(token))
         case .show(let on) where id == 0 || id == 1:
             guard on else { return try end() }
-            wantsWindow = true
             try show()
         case .open where id == 1:
-            wantsWindow = true
             try show()
         case .button(_, let seq, _, _, _), .scroll(_, let seq, _, _, _, _, _),
              .key(_, let seq, _, _, _, _, _, _):
@@ -129,7 +141,10 @@ import Foundation
                 serial = next
                 let changed = scale != CGFloat(requested)
                 scale = CGFloat(requested)
-                if changed { try refresh(changedSize: true) }
+                if changed {
+                    ceiling = 4096
+                    try refresh(changedSize: true)
+                }
                 else {
                     generation += 1
                     if credit.live { pictureDue?(true) }

@@ -6,7 +6,9 @@ import AppKit
 @MainActor final class FramePump {
     let session: WindowSession
     let failed: (Error) -> Void
-    private var encoder: Encoder?
+    private let makeEncoder: (Pixels) throws -> PictureEncoder
+    private var encoder: PictureEncoder?
+    private var retried = false
     private var latest: (CVPixelBuffer, UInt64)?
     private var pending = false
     private var encoding = false
@@ -14,8 +16,12 @@ import AppKit
     private var pts: Int64 = 0
     private var submittedAt: TimeInterval?
 
-    init(_ session: WindowSession, failed: @escaping (Error) -> Void) {
+    init(_ session: WindowSession,
+         makeEncoder: @escaping (Pixels) throws -> PictureEncoder = {
+             try Encoder(width: $0.width, height: $0.height)
+         }, failed: @escaping (Error) -> Void) {
         self.session = session
+        self.makeEncoder = makeEncoder
         self.failed = failed
     }
 
@@ -24,6 +30,7 @@ import AppKit
         submittedAt = nil
         encoding = false
         encoder = nil
+        retried = false
         first = true
         latest = nil
         pending = false
@@ -42,10 +49,10 @@ import AppKit
         sendIfReady()
     }
 
-    func checkTimeout() throws {
+    func checkTimeout() {
         guard let submittedAt, ProcessInfo.processInfo.systemUptime - submittedAt >= 3 else { return }
-        reset()
-        try session.failedEncoding()
+        pts += 1 // ignore a late callback
+        completed(nil, token: session.generation, captured: 0, force: true)
     }
 
     func sendIfReady() {
@@ -59,18 +66,25 @@ import AppKit
         let submission = pts
         submittedAt = ProcessInfo.processInfo.systemUptime
         do {
-            if encoder == nil { encoder = try Encoder(width: pixels.width, height: pixels.height) }
-            try encoder?.submit(frame, pts: CMTime(value: pts, timescale: 60), forceKey: force) { [self] sample in
-                let unit = sample.flatMap { try? AccessUnit(sample: $0) }
+            if encoder == nil { encoder = try makeEncoder(pixels) }
+            try encoder?.encode(frame, pts: CMTime(value: pts, timescale: 60), forceKey: force) { [self] result in
+                let unit: AccessUnit?
+                let dropped: Bool
+                switch result {
+                case .picture(let sample): unit = try? AccessUnit(sample: sample); dropped = false
+                case .dropped: unit = nil; dropped = true
+                case .failed: unit = nil; dropped = false
+                }
                 DispatchQueue.main.async { [self] in
                     guard submission == pts else { return }
-                    completed(unit, token: token, captured: captured, force: force)
+                    completed(unit, token: token, captured: captured, force: force, dropped: dropped)
                 }
             }
         } catch { completed(nil, token: token, captured: captured, force: force) }
     }
 
-    private func completed(_ unit: AccessUnit?, token: UInt64, captured: UInt64, force: Bool) {
+    private func completed(_ unit: AccessUnit?, token: UInt64, captured: UInt64, force: Bool,
+                           dropped: Bool = false) {
         submittedAt = nil
         encoding = false
         guard token == session.generation else {
@@ -80,10 +94,24 @@ import AppKit
         }
         do {
             guard let unit, !force || unit.key else {
-                try session.failedEncoding()
+                if !dropped {
+                    guard !retried else { return try session.failedEncoding() }
+                    retried = true
+                    encoder = nil
+                    first = true
+                }
+                // A busy encoder may drop a good frame. Retry the newest
+                // capture even if the desktop has stopped changing.
+                pending = true
+                let retry = pts
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(33)) { [weak self] in
+                    guard let self, retry == self.pts else { return }
+                    self.sendIfReady()
+                }
                 return
             }
             try session.publish(unit, captured: captured, generation: token)
+            retried = false
             first = false
             sendIfReady()
         } catch { failed(error) }
@@ -99,6 +127,8 @@ import AppKit
     private var changing = false
     private var revision = 0
     private var configured = -1
+    private var awaitingFrame = false
+    private var lastContentSize: CGSize?
     private let failed: (Error) -> Void
 
     init(filter: SCContentFilter, window: SCWindow, session: WindowSession,
@@ -119,7 +149,7 @@ import AppKit
     // Look up only the local selection. Never follow a recycled id to a
     // different process or broaden the filter when a window disappears.
     func refresh() throws {
-        try pump.checkTimeout()
+        pump.checkTimeout()
         guard !session.peer.ended else { return }
         guard let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, selected.windowID)
                 as? [[String: Any]], let row = rows.first,
@@ -141,15 +171,20 @@ import AppKit
         old?.stopCapture { _ in }
     }
 
-    private func reconfigure() {
+    private func reconfigure(restart: Bool = false) {
         revision += 1
         pump.reset()
+        awaitingFrame = false
         guard !changing else { return }
         changing = true
-        Task { @MainActor in
+        Task { @MainActor [self] in
             defer { changing = false }
             do {
-                while configured != revision {
+                if restart, let old = stream {
+                    stream = nil
+                    try await old.stopCapture()
+                }
+                while configured != revision && !session.peer.ended {
                     let next = revision
                     if let pixels = session.pixels {
                         let config = SCStreamConfiguration()
@@ -164,7 +199,15 @@ import AppKit
                         config.height = pixels.height
                         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
                         if let stream {
+                            awaitingFrame = true
                             try await stream.updateConfiguration(config)
+                            // A still window may not emit another frame on a
+                            // configuration update. Restart only once per change.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                                guard let self, next == self.revision, self.awaitingFrame,
+                                      !self.session.peer.ended, self.session.pixels != nil else { return }
+                                self.reconfigure(restart: true)
+                            }
                         } else {
                             let capture = SCStream(filter: filter, configuration: config, delegate: self)
                             stream = capture
@@ -193,6 +236,14 @@ import AppKit
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]], let status = attachments.first?[.status] as? Int,
               SCFrameStatus(rawValue: status) == .complete, let frame = sample.imageBuffer else { return }
+        if let dictionary = attachments.first?[.contentRect] as? NSDictionary,
+           let rect = CGRect(dictionaryRepresentation: dictionary), rect.size != lastContentSize {
+            lastContentSize = rect.size
+            do { try refresh() } catch { failed(error); return }
+        }
+        guard let expected = session.pixels, CVPixelBufferGetWidth(frame) == expected.width,
+              CVPixelBufferGetHeight(frame) == expected.height else { return }
+        awaitingFrame = false
         pump.accept(frame)
     }
 }

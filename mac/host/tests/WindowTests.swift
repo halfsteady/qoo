@@ -45,35 +45,100 @@ private func synthetic(_ size: Pixels, luma: Int32) throws -> CVPixelBuffer {
     }
 }
 
+// Inject only the exceptional outcomes. Successful retries must encode a
+// real synthetic NV12 frame through the regular VideoToolbox path.
+private final class Faults: PictureEncoder {
+    var outcomes: [EncodeResult]
+    let encoder: Encoder
+    init(_ outcomes: [EncodeResult], _ pixels: Pixels) throws {
+        self.outcomes = outcomes
+        encoder = try Encoder(width: pixels.width, height: pixels.height)
+    }
+
+    func encode(_ frame: CVPixelBuffer, pts: CMTime, forceKey: Bool,
+                done: @escaping @Sendable (EncodeResult) -> Void) throws {
+        if !outcomes.isEmpty { done(outcomes.removeFirst()); return }
+        try encoder.encode(frame, pts: pts, forceKey: forceKey, done: done)
+    }
+}
+
 @main struct WindowTests {
-    // A viewer listing apps never sends SHOW. A viewer asking by name
-    // sends SHOW for the advertised app only after seeing APP.
     @MainActor static func testCatalogue() throws {
-        let replies = Replies()
-        let session = try WindowSession(output: replies.write)
-        var starts = 0
-        session.configure = { if $0 != nil { starts += 1 } }
-        try session.receive(id: 0, message: .hello(0, "test", 0, 0, 1, [1]))
-        try session.select(bundle: "com.example.test", name: "Test",
-                           window: WindowInfo(points: CGSize(width: 640, height: 384), title: "Private"))
-        try session.receive(id: 0, message: .ping(1))
-        try check(replies.packets.map(\.kind) == [1, 3, 0x10, 0x50])
-        try check(replies.packets[1] == Host.status(true, false, 0, false).packet())
-        try check(replies.packets[2] == Host.app("com.example.test", "Test", true).packet(id: 1))
-        try check(replies.packets[3] == Host.pong(1).packet())
-        try session.receive(id: 2, message: .show(true))
-        try session.receive(id: 2, message: .open)
-        try check(starts == 0 && !session.ready && replies.packets.count == 4)
-        try session.receive(id: 1, message: .show(true))
-        try session.receive(id: 1, message: .show(true))
-        try check(starts == 1 && session.ready && replies.packets.count == 5)
-        try check(replies.packets.last?.kind == 0x20)
-        try session.end()
-        print("PASS catalogue order, no capture until matching SHOW and no duplicate stream")
+        for request in [Viewer.show(true), .open] {
+            let replies = Replies()
+            let session = try WindowSession(output: replies.write)
+            var starts = 0, choices = 0
+            session.configure = { if $0 != nil { starts += 1 } }
+            session.choose = { choices += 1 }
+            try session.receive(id: 0, message: .hello(0, "test", 0, 0, 1, [1]))
+            try check(replies.packets.map(\.kind) == [1, 3])
+            try check(replies.packets[1].body == Data([1, 2, 0, 0]))
+            try session.receive(id: 0, message: .ping(1))
+            try check(replies.packets[2] == Host.pong(1).packet())
+            try session.receive(id: 2, message: .show(true))
+            try session.receive(id: 2, message: .open)
+            try check(choices == 0 && starts == 0 && !session.ready && replies.packets.count == 3)
+            let id: UInt32 = request == .open ? 1 : 0
+            try session.receive(id: id, message: request)
+            try session.receive(id: id, message: request)
+            try session.receive(id: 0, message: .ping(2))
+            try check(replies.packets[3] == Host.pong(2).packet())
+            try check(choices == 1 && starts == 0)
+            try session.select(bundle: "com.example.test", name: "Test",
+                               window: WindowInfo(points: CGSize(width: 640, height: 384), title: "Private"))
+            try session.receive(id: 1, message: .show(true))
+            try check(starts == 1 && session.ready && replies.packets.count == 6)
+            try check(replies.packets[4] == Host.app("com.example.test", "Test", true).packet(id: 1))
+            try check(replies.packets.last?.kind == 0x20)
+            try session.locked()
+            try check(!session.ready && session.peer.ended && session.pixels == nil)
+            try check(replies.packets.suffix(3).map(\.kind) == [3, 0x21, 2])
+            try check(replies.packets[6].body == Data([1, 2, 1, 0]))
+        }
+        print("PASS empty list, deferred picker, immediate heartbeat, single selection and lock shutdown")
+    }
+
+    @MainActor static func testFailures() async throws {
+        for mode in ["drop", "transient", "persistent"] {
+            let replies = Replies()
+            let session = try WindowSession(output: replies.write)
+            var builds = 0
+            let pump = FramePump(session, makeEncoder: { pixels in
+                builds += 1
+                if mode == "drop" { return try Faults([.dropped], pixels) }
+                let fail = builds == 1 || (mode == "persistent" && builds == 2)
+                return try Faults(fail ? [.failed] : [], pixels)
+            }, failed: { error in fatalError("Recovery failed: \(error)") })
+            session.configure = { _ in pump.reset() }
+            try session.receive(id: 0, message: .hello(0, "test", 0, 0, 1, [1]))
+            try session.receive(id: 0, message: .show(true))
+            let points = CGSize(width: 640, height: 384)
+            try session.select(bundle: "example", name: "test", window: WindowInfo(points: points, title: "test"))
+            let full = Pixels(width: 640, height: 384)
+            pump.accept(try synthetic(full, luma: 100))
+            if mode == "persistent" {
+                for _ in 0..<200 where session.pixels == full { try await Task.sleep(for: .milliseconds(10)) }
+                let small = Pixels(width: 480, height: 288)
+                try check(session.pixels == small && builds == 2)
+                try check(replies.packets.filter { $0.kind == 0x25 }.count == 1)
+                pump.accept(try synthetic(small, luma: 120))
+                try await replies.waitForPicture(1, key: true, geometry: 2, serial: 0, pixels: small, points: points)
+                let larger = CGSize(width: 2000, height: 1200)
+                try session.update(WindowInfo(points: larger, title: "test"))
+                try check(session.pixels == Pixels(width: 2000, height: 1200))
+            } else {
+                try await replies.waitForPicture(1, key: true, geometry: 1, serial: 0, pixels: full, points: points)
+                try check(builds == (mode == "drop" ? 1 : 2))
+                try check(!replies.packets.contains { $0.kind == 0x25 })
+            }
+            try session.end()
+        }
+        print("PASS dropped frame, transient error, persistent error and full-size recovery on resize")
     }
 
     @MainActor static func main() async throws {
         try testCatalogue()
+        try await testFailures()
         for points in [CGSize(width: 5120, height: 2880), CGSize(width: 2960, height: 2976),
                        CGSize(width: 1, height: 32768), CGSize(width: 32768, height: 32768)] {
             let p = Pixels.fit(points, scale: 2, ceiling: 4096)
@@ -92,11 +157,11 @@ private func synthetic(_ size: Pixels, luma: Int32) throws -> CVPixelBuffer {
         try session.receive(id: 0, message: .hello(0, "test", 0, 0, 1, [1]))
         try session.receive(id: 0, message: .show(true))
         try session.receive(id: 0, message: .ping(10))
-        try check(selected == 1 && replies.packets.map(\.kind) == [1, 0x50])
+        try check(selected == 1 && replies.packets.map(\.kind) == [1, 3, 0x50])
         var size = CGSize(width: 640, height: 384)
         try session.select(bundle: "com.example.test", name: "Test",
                            window: WindowInfo(points: size, title: "First"))
-        try check(replies.packets.suffix(3).map(\.kind) == [3, 0x10, 0x20])
+        try check(replies.packets.suffix(2).map(\.kind) == [0x10, 0x20])
         let initial = Pixels(width: 640, height: 384)
         try check(session.pixels == initial)
         pump.accept(try synthetic(initial, luma: 16))

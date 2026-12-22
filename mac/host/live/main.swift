@@ -13,6 +13,15 @@ func diagnostic(_ text: String) {
     private var writer: DispatchSourceWrite?
     private var status: Int32?
     private var progress = 0.0
+    private var partial = false
+
+    func discardOnLock() {
+        // Never finish sending a partial picture after a lock. There is
+        // no valid boundary for a STATUS in that case, so close the pipe.
+        if partial { exit(1) }
+        queue.removeAll()
+        count = 0
+    }
 
     func write(_ data: Data) throws {
         guard queue.count < 4096, count + data.count <= 68 * 1024 * 1024 else {
@@ -38,7 +47,8 @@ func diagnostic(_ text: String) {
             progress = ProcessInfo.processInfo.systemUptime
             count -= n
             queue[0].removeFirst(n)
-            if queue[0].isEmpty { queue.removeFirst() }
+            partial = !queue[0].isEmpty
+            if !partial { queue.removeFirst() }
         }
         writer?.cancel()
         writer = nil
@@ -78,6 +88,9 @@ func diagnostic(_ text: String) {
         for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
             center.addObserver(self, selector: #selector(inactive), name: name, object: nil)
         }
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(locked), name: Notification.Name("com.apple.screenIsLocked"),
+            object: nil, suspensionBehavior: .deliverImmediately)
         input.setEventHandler { [weak self] in self?.read() }
         input.resume()
         clock.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
@@ -87,8 +100,27 @@ func diagnostic(_ text: String) {
 
     @objc private func inactive(_ notification: Notification) { stop("Mac session became inactive") }
 
+    // Both the notification and session key are undocumented. Use them
+    // only to stop sharing. No notification can start or resume a stream.
+    @objc private nonisolated func locked(_ notification: Notification) {
+        Task { @MainActor in self.stopLocked() }
+    }
+
+    private func stopLocked() {
+        guard !finished else { return }
+        output.discardOnLock()
+        try? session.locked()
+        stop()
+    }
+
+    private var screenLocked: Bool {
+        let state = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return state?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
     private func begin(_ filter: SCContentFilter, _ window: SCWindow) {
         guard !finished, capture == nil, let app = window.owningApplication else { return }
+        if screenLocked { return stopLocked() }
         capture = WindowCapture(filter: filter, window: window, session: session) { [weak self] error in
             diagnostic("Window stream failed: \(error)")
             self?.stop("Window stream stopped")
@@ -116,6 +148,7 @@ func diagnostic(_ text: String) {
     private func tick() {
         output.check()
         guard !finished else { return }
+        if screenLocked { return stopLocked() }
         if session.peer.ended { return stop() }
         if ProcessInfo.processInfo.systemUptime - session.lastPing >= 8 {
             return stop("No viewer heartbeat")
@@ -130,8 +163,8 @@ func diagnostic(_ text: String) {
         input.cancel()
         SCContentSharingPicker.shared.remove(picker)
         SCContentSharingPicker.shared.isActive = false
-        if session.peer.ended { capture?.stop() }
-        else { try? session.end(error) }
+        if !session.peer.ended { try? session.end(error) }
+        capture?.stop()
         output.finish(error.isEmpty ? 0 : 1)
     }
 }

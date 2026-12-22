@@ -25,7 +25,7 @@ func checkExamples(path: String) throws {
                                   title: popup ? "" : "Größe – 1"))
     }
     let host: [(UInt32, Host)] = [
-        (0, .hello("example 1.0")), (0, .bye(1, "too old")), (0, .status(true, false, 1, true)),
+        (0, .hello("example 1.0")), (0, .bye(1, "too old")), (0, .status(true, .forbidden, 1, true)),
         (1, .app("com.example.Notes", "Notes", true)), (1, .icon(hex("89504e47"))), (2, .appGone),
         (11, window(false)), (12, window(true)), (11, .windowGone),
         (11, .picture(Picture(number: 2, geometry: 3, serial: 1, width: 1000, height: 640,

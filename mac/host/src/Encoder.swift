@@ -11,7 +11,16 @@ func requireOK(_ status: OSStatus, _ operation: String) throws {
 
 enum EncoderError: Error { case sliceLimitUnsupported }
 
-final class Encoder {
+enum EncodeResult {
+    case picture(CMSampleBuffer), dropped, failed
+}
+
+protocol PictureEncoder: AnyObject {
+    func encode(_ frame: CVPixelBuffer, pts: CMTime, forceKey: Bool,
+                done: @escaping @Sendable (EncodeResult) -> Void) throws
+}
+
+final class Encoder: PictureEncoder {
     private let session: VTCompressionSession
 
     init(width: Int, height: Int, lowLatency: Bool = true, maxSliceBytes: Int? = nil) throws {
@@ -50,13 +59,22 @@ final class Encoder {
 
     func submit(_ frame: CVPixelBuffer, pts: CMTime, forceKey: Bool = false,
                 done: @escaping @Sendable (CMSampleBuffer?) -> Void) throws {
+        try encode(frame, pts: pts, forceKey: forceKey) { result in
+            if case .picture(let sample) = result { done(sample) }
+            else { done(nil) }
+        }
+    }
+
+    func encode(_ frame: CVPixelBuffer, pts: CMTime, forceKey: Bool,
+                done: @escaping @Sendable (EncodeResult) -> Void) throws {
         let options = forceKey ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
         try requireOK(VTCompressionSessionEncodeFrame(
             session, imageBuffer: frame, presentationTimeStamp: pts, duration: .invalid,
             frameProperties: options, infoFlagsOut: nil
         ) { status, flags, output in
-            let ok = status == noErr && !flags.contains(.frameDropped) && (output?.totalSampleSize ?? 0) > 0
-            done(ok ? output : nil)
+            if flags.contains(.frameDropped) { done(.dropped) }
+            else if status == noErr, let output, output.totalSampleSize > 0 { done(.picture(output)) }
+            else { done(.failed) }
         }, "Encode frame")
     }
 

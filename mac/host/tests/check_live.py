@@ -1,0 +1,127 @@
+"""Supervised local QMAC check. Never write captured data or titles to disk."""
+
+import argparse
+import os
+import select
+import struct
+import subprocess
+import time
+
+
+def send(process, kind, target=0, body=b""):
+    process.stdin.write(struct.pack(">IHHI", len(body), kind, 0, target) + body)
+    process.stdin.flush()
+
+
+def messages(process, deadline):
+    pending = bytearray()
+    parts = {}
+    ping = 0
+    now = time.monotonic()
+    next_ping = last_pong = now
+    while now < deadline():
+        if now - last_pong >= 8:
+            raise RuntimeError("No heartbeat from host")
+        if now >= next_ping:
+            ping += 1
+            send(process, 0x150, body=struct.pack(">Q", ping))
+            next_ping = now + 1
+        if select.select([process.stdout], [], [], max(0, min(deadline(), next_ping) - now))[0]:
+            data = os.read(process.stdout.fileno(), 65536)
+            if not data:
+                raise RuntimeError("Host ended the session")
+            pending.extend(data)
+            while len(pending) >= 12:
+                size, kind, flags, target = struct.unpack_from(">IHHI", pending)
+                if size > 1024 * 1024:
+                    raise RuntimeError("Invalid QMAC part")
+                if len(pending) < 12 + size:
+                    break
+                key = kind, target
+                body = parts.setdefault(key, bytearray())
+                body.extend(pending[12:12 + size])
+                del pending[:12 + size]
+                if len(body) > 32 * 1024 * 1024:
+                    raise RuntimeError("Invalid QMAC message")
+                if flags & 1:
+                    continue
+                del parts[key]
+                if kind == 0x50:
+                    last_pong = time.monotonic()
+                yield kind, target, body
+        now = time.monotonic()
+
+
+def check(process, seconds):
+    until = time.monotonic() + 120
+    hello = struct.pack(">4sHHHfffBB", b"QMAC", 1, 0, 0, 0, 0, 1, 1, 1)
+    send(process, 0x101, body=hello)
+    send(process, 0x110, body=b"\x01")
+    window = started = previous = None
+    count = keys = 0
+    redraw = recovered = False
+    for kind, target, body in messages(process, lambda: until):
+        if kind == 2:
+            raise RuntimeError("Host ended sharing or picker was cancelled")
+        if kind == 3:
+            if body[:3] != bytes([1, 2, 0]):
+                raise RuntimeError("Expected an active view-only session")
+        elif kind == 0x20 and window is None:
+            window = target
+            until = time.monotonic() + 10
+            print("Window selected. Waiting for a keyframe.", flush=True)
+        elif kind == 0x21:
+            raise RuntimeError("Window closed before the check finished")
+        elif kind == 0x22:
+            if target != window or len(body) <= 34:
+                raise RuntimeError("Unexpected picture")
+            number, geometry, _, codec, key, w, h, pw, ph, _ = struct.unpack_from(">IIIBBHHffQ", body)
+            if codec != 1 or body[34:38] != b"\0\0\0\1":
+                raise RuntimeError("Expected Annex B H.264")
+            size = (w, h)
+            if size != previous:
+                if key != 1:
+                    raise RuntimeError("Size change without a keyframe")
+                previous = size
+                print(f"Geometry {geometry}, {pw:g}×{ph:g} points, {w}×{h} pixels", flush=True)
+            if started is None:
+                started = time.monotonic()
+                until = started + seconds
+            count += 1
+            keys += int(key == 1)
+            if redraw and key:
+                recovered = True
+            send(process, 0x122, target, struct.pack(">II", number, 0))
+        if started and not redraw and time.monotonic() - started >= 1:
+            send(process, 0x124, window)
+            redraw = True
+    if not count or not recovered:
+        raise RuntimeError("Missing initial picture or keyframe after REDRAW")
+    send(process, 0x102, body=b"\0\0\0")
+    print(f"PASS {seconds}s, {count} pictures, {keys} keyframes, REDRAW answered. No images saved.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--synthetic", action="store_true", help="only use the generated bar pattern")
+    args = parser.parse_args()
+    if args.synthetic:
+        command = ["build/qoo-probe", "fixture-stdio"]
+    else:
+        command = ["build/qoo-mac-host", "--stdio"]
+        print("Choose one disposable window on this Mac. Leave it open for 20 seconds.", flush=True)
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as process:
+        try:
+            check(process, 3 if args.synthetic else 20)
+        finally:
+            # Drain any last complete picture so the writer can exit.
+            try:
+                process.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+if __name__ == "__main__":
+    main()
