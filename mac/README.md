@@ -380,20 +380,26 @@ the Mac when it pastes there, and what it copies there comes to its clipboard.
 
 | Kind | id | Body |
 |---|---|---|
-| `0x030` CLIP | instance | `u32 serial`, `u8 what` (1 = plain text): this app has copied something, asked to from qoo |
-| `0x140` CLIP | instance | `u32 serial`, `u8 what` (1 = plain text, 0 = nothing), `u32 instance, u32 copy`: this is what would be pasted in this app now. The last two say which copy on the Mac it is, by its instance and the serial of its CLIP; 0, 0: it comes from elsewhere |
-| `0x031`, `0x141` CLIP_GET | instance | `u32 serial`, of a CLIP the other side has sent for it: let me have it |
+| `0x030` CLIP | instance | `u32 serial`, `u8 what`: this app has copied something, asked to from qoo. 1 = plain text, 2 = something that can be pasted only on the Mac |
+| `0x140` CLIP | instance | `u32 serial`, `u8 what`, `u32 instance, u32 copy`: this is what would be pasted in this app now. 0 = nothing, 1 = plain text, 2 = only what was copied on the Mac. The last two say which copy that was, by its instance and the serial of its CLIP; 0, 0: it comes from elsewhere |
+| `0x031`, `0x141` CLIP_GET | instance | `u32 serial`, of a CLIP with `what` 1 that the other side has sent for it: let me have it |
 | `0x032`, `0x142` CLIP_DATA | instance | `u32 serial`, `u8 result` (0 here it is, 1 no longer there, 2 too large), then UTF-8 to the end of the body |
 
-A CLIP says that there is something, not what. **Nothing travels until somebody
+A CLIP says that there is something, not what. **No text travels until somebody
 pastes**: a password copied in qoo does not go to the Mac because a Mac app has
 the focus.
 
-- Both ways are off until somebody at the Mac switches them on, each for itself.
+- Somebody at the Mac switches it on, each way for itself; at first both are off.
   STATUS gets one more byte at its end, `u8 clipboard`: bit 0, pasting from qoo;
-  bit 1, copying to qoo. A host that does not send it has neither. Without its bit
-  none of the messages for that way are sent, and ⌘C and ⌘V are keys like others,
-  with the Mac's own pasteboard.
+  bit 1, copying to qoo. A host that does not send it has neither.
+
+  | | ⌘V from qoo | CLIP from the host |
+  |---|---|---|
+  | neither | a key like others: the Mac's own pasteboard | none |
+  | pasting only | as below | `what` is always 2: that something was copied, and no text |
+  | copying only | a key like others | as below |
+  | both | as below | as below |
+
 - Every CLIP has a new `serial`, counted for each direction. Every CLIP_GET gets
   exactly one CLIP_DATA. One with an old serial gets result 1, not what is newer.
 - At most 1 MiB of text. CLIP_DATA goes behind everything else that waits, in
@@ -403,34 +409,46 @@ the focus.
   instance that has the keys.
 
 **Pasting on the Mac.** This is ⌘V from qoo only, not the app's own Paste menu.
+It pastes what the cursor has copied, or nothing: **never something else that
+happens to be on the Mac's pasteboard.**
 
-- If `instance, copy` name a copy that is still on the pasteboard, untouched since
-  (`changeCount`), ⌘V goes in as it is. So between two Mac apps nothing is lost of
-  what plain text has no room for.
-- Otherwise the host asks for the text, and holds ⌘V with all of its keys, and
-  everything after it for that instance, until it is there. The rest of the host
-  goes on meanwhile. Then it puts the text on the pasteboard, checks once more
-  whose turn it is, and lets the keys go in.
-- After one second, or when the window, the turn, the permission or the
-  connection has gone, nothing is pasted: RESULT 4 for what was held, and a NOTICE.
-- It replaces what was on the pasteboard, and that is not put back. The switch at
-  the Mac says so. (There is no way to put back everything that may be there.)
+- As the key goes down the host notes the serial, the instance, the window and
+  whose turn it is. It looks again whether they are still the same before it
+  changes the pasteboard, and once more before the keys go in.
+- If `instance, copy` name a CLIP this host has sent in this same connection, and
+  the pasteboard has not changed since (`changeCount`), ⌘V goes in as it is. So
+  between two Mac apps nothing is lost, and pictures and files work too.
+- Otherwise, with `what` 1, the host asks for the text. It holds ⌘V with all of its
+  keys, and everything after it for that instance, until the text is there. The
+  rest of the host goes on meanwhile. Then it puts the text on the pasteboard, and
+  lets the keys go in.
+- Nothing is pasted if there has been no CLIP, or it says there is nothing, or only
+  something on the Mac that is no longer there; if the text is too large, not
+  UTF-8 or gone; if a newer CLIP has come since; if it takes more than a second;
+  or if the window, the turn, the permission or the connection has gone. What was
+  held gets RESULT 4, and there is a NOTICE. Keys and buttons that went down before
+  are let go of as always.
+- The text replaces what was on the pasteboard, and that is not put back. The
+  switch at the Mac says so. (There is no way to put back everything that may be
+  there.)
 - Other programs can write to the pasteboard at any moment. The host checks its
   `changeCount` right before the keys go in and gives up if it is not its own. The
   time between that and the app reading it cannot be closed.
 
-**Copying on the Mac.** ⌘C or ⌘X from qoo is what asks for it. Nothing else is
-ever sent: not what somebody copies at the Mac, not what an app puts there by
-itself.
+**Copying on the Mac.** ⌘C or ⌘X from qoo is what asks for it. What somebody
+copies at the Mac is not told, nor what an app puts there by itself, as far as the
+host can see the difference.
 
 - The first change of the pasteboard within a second after that key went in, in
-  the same turn, is taken for its copy, and CLIP is sent. The host keeps the text,
-  as the pasteboard may be another's a moment later.
+  the same turn, is taken for its copy.
+- Copying to qoo is on: if it has plain text, the host keeps that, as the
+  pasteboard may be another's a moment later, and sends `what` 1.
+- `what` is 2, and the host does not read it, if copying to qoo is off, if there is
+  no plain text, or if it is marked as concealed or transient
+  (`org.nspasteboard.ConcealedType`, `…TransientType`: password managers do). Not
+  every program marks its secrets.
 - macOS does not say which program wrote it. If another one writes in just that
   second, its text can be taken for the copy. The switch at the Mac says so, too.
-- What is marked as concealed or transient (`org.nspasteboard.ConcealedType`,
-  `…TransientType`: password managers do) is not taken. That helps, but not every
-  program marks its secrets.
 - What the host itself has put there is not a copy.
 
 ### Alive
