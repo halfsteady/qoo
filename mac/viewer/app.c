@@ -9,7 +9,10 @@
 #include "single-pixel-buffer-v1-client.h"
 #include "viewer.h"
 #include "viewporter-client.h"
+#include "xdg-activation-v1-client.h"
 #include "xdg-shell-client.h"
+
+#define TOKEN_MS 1000 // for an app that runs to open the window it was asked for
 
 struct app *app_by_id(struct viewer *viewer, uint32_t id) {
 	struct app *app;
@@ -39,6 +42,11 @@ void app_destroy(struct app *app) {
 		}
 	}
 	wl_list_remove(&app->link);
+	if (app->token_timer) {
+		wl_event_source_remove(app->token_timer);
+	}
+	free(app->token);
+	free(app->icon);
 	free(app->bundle);
 	free(app->name);
 	free(app);
@@ -48,68 +56,44 @@ static bool same(const char *one, const char *other) {
 	return one && other && !strcasecmp(one, other);
 }
 
-/* `start` it if it does not run. */
-static void ask_for(struct app *app, bool start) {
-	struct link *link = app->viewer->link;
-	start = start && !app->running;
-	if (app->shown || !link) {
-		return;
-	}
-	app->shown = true;
-	struct wire_out *out = link_begin(link, start ? WIRE_V_OPEN : WIRE_V_SHOW, app->id);
-	if (!start) {
-		wire_put_u8(out, 1);
-	}
-	link_send(link);
-}
+/* ---- which apps ------------------------------------------------------------------ */
 
-/* Which app is meant. A bundle id means that one, whatever the names of others. */
-static struct app *find(struct viewer *viewer, struct wanted *wanted) {
+/* A bundle id means that one, whatever the names of others. */
+struct app *app_find(struct viewer *viewer, const char *name, bool *unclear) {
 	struct app *app, *found = NULL;
+	*unclear = false;
 	wl_list_for_each(app, &viewer->apps, link) {
-		if (same(app->bundle, wanted->name)) {
-			wanted->unclear = false;
+		if (same(app->bundle, name)) {
+			*unclear = false;
 			return app;
 		}
-		if (same(app->name, wanted->name)) {
-			wanted->unclear = found;
+		if (same(app->name, name)) {
+			*unclear = found;
 			found = found ? found : app;
 		}
 	}
-	return wanted->unclear ? NULL : found;
-}
-
-static void say_unclear(struct viewer *viewer, struct wanted *wanted) {
-	fprintf(stderr, "qoo-mac: the Mac has several apps called %s. Name one by its "
-		"bundle id:\n", wanted->name);
-	struct app *app;
-	wl_list_for_each(app, &viewer->apps, link) {
-		if (same(app->name, wanted->name)) {
-			fputs("  ", stderr);
-			put_words(stderr, app->bundle, strlen(app->bundle));
-			fputc('\n', stderr);
-		}
-	}
+	return *unclear ? NULL : found;
 }
 
 void app_listed_late(struct app *app) {
 	struct viewer *viewer = app->viewer;
 	for (int i = 0; i < viewer->wanted_count; i++) {
 		struct wanted *wanted = &viewer->wanted[i];
-		if (!wanted->bundle && !wanted->unclear && find(viewer, wanted) == app) {
+		if (!wanted->bundle && !wanted->unclear &&
+				app_find(viewer, wanted->name, &wanted->unclear) == app) {
 			wanted->bundle = strdup(app->bundle);
 		}
 		/* (Not started: it is long since somebody asked, and it may have been
 		 * quit, or updated.) */
 		if (same(app->bundle, wanted->bundle)) {
-			ask_for(app, false);
+			app_ask_for(app, false, NULL);
 		}
 	}
 }
 
 bool app_asked_for(struct viewer *viewer, uint32_t id) {
 	struct app *app = app_by_id(viewer, id);
-	return !viewer->list && (!viewer->wanted_count || !app || app->shown);
+	return !viewer->quiet && (viewer->all || !app || app->shown);
 }
 
 static int by_name(const void *a, const void *b) {
@@ -118,7 +102,7 @@ static int by_name(const void *a, const void *b) {
 	return order ? order : strcmp(one->bundle, other->bundle);
 }
 
-static void print_apps(struct viewer *viewer) {
+void apps_print(struct viewer *viewer, FILE *to) {
 	size_t count = 0, i;
 	struct app **apps = calloc((size_t)wl_list_length(&viewer->apps) + 1, sizeof(*apps)), *app;
 	if (!apps) {
@@ -129,44 +113,83 @@ static void print_apps(struct viewer *viewer) {
 	}
 	qsort(apps, count, sizeof(*apps), by_name);
 	for (i = 0; i < count; i++) {
-		put_words(stdout, apps[i]->name, strlen(apps[i]->name));
-		putchar('\t');
-		put_words(stdout, apps[i]->bundle, strlen(apps[i]->bundle));
-		puts(apps[i]->running ? "\trunning" : "\t-");
+		put_words(to, apps[i]->name, strlen(apps[i]->name));
+		fputc('\t', to);
+		put_words(to, apps[i]->bundle, strlen(apps[i]->bundle));
+		fputs(apps[i]->running ? "\trunning\n" : "\t-\n", to);
 	}
 	free(apps);
 }
 
-void apps_listed(struct viewer *viewer) {
-	if (wl_list_empty(&viewer->apps) && (viewer->list || viewer->wanted_count)) {
-		fprintf(stderr, "qoo-mac: the Mac names no apps. If somebody there chooses "
-			"what is shown, leave the names out\n");
-	}
-	if (viewer->list) {
-		print_apps(viewer);
-		viewer->done = true;
-		return;
-	}
-	int found = 0;
-	for (int i = 0; i < viewer->wanted_count; i++) {
-		struct wanted *wanted = &viewer->wanted[i];
-		struct app *app = find(viewer, wanted);
-		if (app) {
-			found++;
-			wanted->bundle = strdup(app->bundle);
-			ask_for(app, true);
-		} else if (wanted->unclear) {
-			say_unclear(viewer, wanted);
-		} else {
-			fprintf(stderr, "qoo-mac: the Mac has no app called %s "
-				"(qoo-mac --list MAC says which it has)\n", wanted->name);
-		}
-	}
-	if (viewer->wanted_count && !found) {
-		viewer->status = 1;
-		viewer->done = true;
+void app_icon(struct app *app, struct wire_in body) {
+	size_t size = (size_t)(body.end - body.at);
+	uint8_t *icon = size > 0 ? malloc(size) : NULL;
+	free(app->icon);
+	app->icon = icon;
+	app->icon_size = icon ? size : 0;
+	if (icon) {
+		memcpy(icon, body.at, size);
 	}
 }
+
+/* ---- whose window it is --------------------------------------------------------- */
+
+/* qoo gives a program it starts a token that says for which cursor. The window
+ * that comes of it says the token, and is that cursor's, although it is an app
+ * and a qoo-mac that somebody else started long ago. */
+static void token_used(struct app *app, struct window *window) {
+	struct instance *instance = window->instance;
+	if (instance->activation) {
+		xdg_activation_v1_activate(instance->activation, app->token, window->surface);
+	}
+	free(app->token);
+	app->token = NULL;
+	wl_event_source_timer_update(app->token_timer, 0);
+}
+
+void app_window_opens(struct app *app, struct window *window) {
+	if (app->token && window->toplevel) {
+		token_used(app, window);
+	}
+}
+
+/* No window opened, so what was meant is one that is there. */
+static int token_waits(void *data) {
+	struct app *app = data;
+	struct instance *instance;
+	wl_list_for_each(instance, &app->viewer->instances, link) {
+		struct window *window;
+		wl_list_for_each(window, &instance->windows, link) {
+			if (instance->app == app && window->toplevel && app->token) {
+				token_used(app, window);
+			}
+		}
+	}
+	return 0; // (or there is none yet, and it is still starting)
+}
+
+void app_ask_for(struct app *app, bool start, const char *token) {
+	struct link *link = app->viewer->link;
+	if (!link || (app->shown && !start)) {
+		return;
+	}
+	if (token && token[0]) {
+		if (!app->token_timer) {
+			app->token_timer = wl_event_loop_add_timer(app->viewer->loop, token_waits, app);
+		}
+		free(app->token);
+		app->token = strdup(token);
+		wl_event_source_timer_update(app->token_timer, TOKEN_MS);
+	}
+	app->shown = true;
+	struct wire_out *out = link_begin(link, start ? WIRE_V_OPEN : WIRE_V_SHOW, app->id);
+	if (!start) {
+		wire_put_u8(out, 1);
+	}
+	link_send(link);
+}
+
+/* ---- one that runs --------------------------------------------------------------- */
 
 struct instance *instance_by_id(struct viewer *viewer, uint32_t id) {
 	struct instance *instance;
@@ -213,6 +236,7 @@ static void registry_global(void *data, struct wl_registry *registry,
 		{ &wp_single_pixel_buffer_manager_v1_interface, 1, (void **)&instance->pixels },
 		{ &wp_cursor_shape_manager_v1_interface, 1, (void **)&instance->shapes },
 		{ &xdg_wm_base_interface, 3, (void **)&instance->wm },
+		{ &xdg_activation_v1_interface, 1, (void **)&instance->activation },
 	};
 	for (size_t i = 0; i < sizeof(wanted) / sizeof(wanted[0]); i++) {
 		if (!*wanted[i].to && !strcmp(interface, wanted[i].interface->name)) {
@@ -254,6 +278,7 @@ static void instance_disconnect(struct instance *instance) {
 	}
 #define DROP(what, how) if (instance->what) { how(instance->what); instance->what = NULL; }
 	DROP(seat, wl_seat_release)
+	DROP(activation, xdg_activation_v1_destroy)
 	DROP(shapes, wp_cursor_shape_manager_v1_destroy)
 	DROP(pixels, wp_single_pixel_buffer_manager_v1_destroy)
 	DROP(viewporter, wp_viewporter_destroy)

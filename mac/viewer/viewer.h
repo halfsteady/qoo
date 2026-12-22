@@ -3,6 +3,8 @@
  *
  *   main.c    the program: options, the Mac's messages, who gets them
  *   link.c    the connection; wire.c the bytes on it
+ *   order.c   what people ask of it: show this app, list them all
+ *   door.c    a later qoo-mac handing that over; launcher.c launcher entries
  *   app.c     the Mac's apps, and each one that runs: a Wayland connection
  *   input.c   what its pointer and keyboard do, told to the Mac
  *   window.c  one window: its frame of surfaces and its size
@@ -22,15 +24,28 @@
 #include <wayland-server-core.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "door.h"
 #include "keys.h"
+#include "launcher.h"
 #include "link.h"
 #include "video.h"
 
 /* An app somebody named, by its name or its bundle id. */
 struct wanted {
-	const char *name;
+	char *name;
 	char *bundle; // of the app it is, once that is known
 	bool unclear; // there are several of that name
+};
+
+/* Something asked for: with the command line, or by a later qoo-mac. */
+struct order {
+	struct wl_list link;
+	struct viewer *viewer;
+	struct request request;
+	struct caller *caller; // NULL: the command line
+	uint32_t *icons;       // of these apps, still to come from the Mac
+	int icon_count;
+	struct wl_event_source *patience; // for those
 };
 
 struct viewer {
@@ -38,10 +53,16 @@ struct viewer {
 	struct link *link; // NULL: not connected
 	enum command_key command;
 	double scale;      // pixels asked for, for each point
-	struct wanted *wanted;
-	int wanted_count;  // 0: every app
-	bool list;         // only say which apps there are
-	bool listed;       // the host has named them all
+	bool quiet;        // it shows no windows: it was only asked for a list
+	bool all;          // every app is shown
+	struct wanted *wanted; // or these
+	int wanted_count;
+	struct door *door;
+	struct wl_list orders; // struct order: those not yet carried out
+	struct launcher launcher; // how to start us again
+	bool listed;       // the host has named all its apps
+	int linger, idle;  // seconds without a window: how many are enough, so far
+	bool opened;       // there has been a window
 	struct wl_list apps; // struct app
 	struct wl_list instances; // struct instance
 	int wake_fd;       // some window has a picture
@@ -61,6 +82,10 @@ struct app {
 	char *bundle, *name;
 	bool running;
 	bool shown; // its windows have been asked for
+	uint8_t *icon; // PNG, as it came
+	size_t icon_size;
+	char *token; // whoever asked for it gets the next window
+	struct wl_event_source *token_timer;
 };
 
 /* An app that runs, and its connection while it has windows. */
@@ -80,6 +105,7 @@ struct instance {
 	struct wp_single_pixel_buffer_manager_v1 *pixels;
 	struct xdg_wm_base *wm;
 	struct wp_cursor_shape_manager_v1 *shapes;
+	struct xdg_activation_v1 *activation;
 	struct wl_seat *seat;
 	struct wl_list windows; // struct window
 	struct input *input;
@@ -147,8 +173,15 @@ struct window {
 struct app *app_by_id(struct viewer *viewer, uint32_t id);
 struct app *app_know(struct viewer *viewer, uint32_t id);
 void app_destroy(struct app *app); // (and all that run of it)
-/* The host has named all its apps: print them, or ask for those we want. */
-void apps_listed(struct viewer *viewer);
+/* Which app is meant by a name or a bundle id. NULL: none, or several. */
+struct app *app_find(struct viewer *viewer, const char *name, bool *unclear);
+/* Show it, and `start` it, or have it open a window. The window that comes of
+ * that is for whoever has this token (NULL: nobody in particular). */
+void app_ask_for(struct app *app, bool start, const char *token);
+void app_icon(struct app *app, struct wire_in body);
+/* A window of it opens: whoever asked for it is to have it. */
+void app_window_opens(struct app *app, struct window *window);
+void apps_print(struct viewer *viewer, FILE *to);
 /* It names one more, or one again: ask for that if it is one we want. */
 void app_listed_late(struct app *app);
 /* False: the host sends windows of an app that nobody asked for. */
@@ -160,6 +193,15 @@ void instance_destroy(struct instance *instance);
 /* Between turns of the loop: read what is waiting, send what is written, and
  * let go of connections nobody needs. */
 void instance_tend(struct instance *instance);
+
+/* order.c */
+/* Carried out as soon as the host has named its apps. Takes the request. */
+bool order_take(struct viewer *viewer, struct request *request, struct caller *caller);
+void orders_ready(struct viewer *viewer); // (now it has)
+/* This app's icon is there, or will never be. */
+void orders_icon_settled(struct viewer *viewer, uint32_t app);
+void orders_forget(struct viewer *viewer);
+extern const struct door_handler order_door;
 
 /* main.c */
 /* Words from the Mac, without what would do something to a terminal. */

@@ -12,6 +12,8 @@
 #define PING_MS 1000
 #define PINGS_MISSED 8
 #define LOGIN_SECONDS 120 // for ssh, which may be asking for a password
+#define LINGER_SECONDS 60 // without a window, before we take it that was all
+#define DOOR_TRIES 50     // for one that is just starting, or ending
 
 /* Forget what the host said about its apps, and let their windows go. */
 static void forget_all(struct viewer *viewer) {
@@ -65,10 +67,6 @@ static bool met(struct viewer *viewer, struct wire_in body) {
 	}
 	viewer->met = true;
 	quote("connected to ", hello.program);
-	if (!viewer->wanted_count && !viewer->list) {
-		wire_put_u8(link_begin(viewer->link, WIRE_V_SHOW, 0), 1);
-		link_send(viewer->link);
-	}
 	send_ping(viewer); // (answered after the list of its apps)
 	return true;
 }
@@ -135,6 +133,7 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 	case WIRE_APP_GONE:
 		if ((app = app_by_id(viewer, id))) {
 			app_destroy(app);
+			orders_icon_settled(viewer, id);
 		}
 		return id;
 	case WIRE_WINDOW: {
@@ -199,10 +198,15 @@ static bool on_message(void *data, uint16_t kind, uint32_t id, struct wire_in bo
 		viewer->pongs = wire_u64(&body);
 		if (!body.bad && !viewer->listed) {
 			viewer->listed = true;
-			apps_listed(viewer);
+			orders_ready(viewer);
 		}
 		return !body.bad;
 	case WIRE_APP_ICON:
+		if ((app = app_by_id(viewer, id))) {
+			app_icon(app, body);
+			orders_icon_settled(viewer, id);
+		}
+		return id;
 	case WIRE_CLIP:
 	case WIRE_CLIP_GET:
 	case WIRE_CLIP_DATA:
@@ -254,6 +258,23 @@ static int on_wake(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
+/* The apps somebody named have no window left, and have not had one for a
+ * while: there is no reason to keep the Mac busy with us. */
+static void see_if_that_was_all(struct viewer *viewer) {
+	struct instance *instance;
+	bool windows = viewer->all || viewer->quiet || !viewer->listed ||
+		!wl_list_empty(&viewer->orders);
+	wl_list_for_each(instance, &viewer->instances, link) {
+		windows = windows || !wl_list_empty(&instance->windows);
+	}
+	viewer->idle = windows ? 0 : viewer->idle + 1;
+	/* (An app that is still starting gets twice as long.) */
+	if (viewer->idle > (viewer->opened ? 1 : 2) * viewer->linger) {
+		fprintf(stderr, "qoo-mac: no windows left; that was all\n");
+		viewer->done = true;
+	}
+}
+
 static struct wl_event_source *ping_timer;
 
 static int on_ping(void *data) {
@@ -265,6 +286,7 @@ static int on_ping(void *data) {
 			return 0;
 		}
 		send_ping(viewer);
+		see_if_that_was_all(viewer);
 	} else if (viewer->link && --viewer->patience <= 0) {
 		link_destroy(viewer->link);
 		on_closed(viewer, "nothing there speaks our language");
@@ -287,9 +309,12 @@ static const char USAGE[] =
 	"Shows the windows of a Mac's apps as windows here. MAC is anything ssh\n"
 	"knows: a name from ~/.ssh/config, or user@host. APP is the name of an app or\n"
 	"its bundle id, such as Notes or com.apple.Notes; it is started if it does not\n"
-	"run. Without one, the windows of every app are shown.\n"
+	"run. Without one, the windows of every app are shown. If a qoo-mac for this\n"
+	"Mac is running already, that one shows them.\n"
 	"\n"
 	"  -l, --list           print the Mac's apps: name, bundle id, running or -\n"
+	"  -L, --launcher       put the Mac's apps, or those named, in the launcher\n"
+	"      --no-launcher    take them out again\n"
 	"  -c, --command KEY    which key is Command: alt (default), super or ctrl\n"
 	"  -s, --scale N        pixels for each point, 0.5 to 4 (default 1)\n"
 	"  -p, --program PATH   where the host is on the Mac, if ssh does not find\n"
@@ -317,13 +342,48 @@ static char *shell_word(const char *text) {
 	return word;
 }
 
+/* Where this program is, for a launcher to start. */
+static const char *ourselves(void) {
+	static char path[1024];
+	ssize_t length = readlink("/proc/self/exe", path, sizeof(path) - 1);
+	path[length > 0 ? length : 0] = '\0';
+	return length > 0 ? path : "qoo-mac";
+}
+
+/* The door of this Mac is ours, or whoever has it did what was asked and said
+ * what to exit with (`*status`). NULL and a negative status: neither, which is
+ * no reason not to go on. */
+static struct door *door_or_status(struct viewer *viewer, const char *mac,
+		const struct request *request, int *status) {
+	*status = -1;
+	for (int i = 0; i < DOOR_TRIES; i++) {
+		struct door *door = door_open(viewer->loop, mac, &order_door, viewer);
+		if (door || errno) {
+			return door;
+		}
+		*status = door_hand_over(mac, request);
+		if (*status >= 0) {
+			return NULL;
+		}
+		usleep(100000);
+	}
+	return NULL;
+}
+
 int main(int argc, char *argv[]) {
-	struct viewer viewer = { .command = COMMAND_ALT, .scale = 1 };
+	struct viewer viewer = { .command = COMMAND_ALT, .scale = 1,
+		.linger = LINGER_SECONDS };
+	struct request request = { .kind = REQUEST_OPEN };
+	const char *words[12] = { ourselves() }; // to start us again
+	int nwords = 1;
+	bool no_launcher = false;
 	const char *socket = NULL;
 	const char *program = "qoo-mac-host";
-	enum { SOCKET = 256, VERSION };
+	enum { SOCKET = 256, VERSION, NO_LAUNCHER };
 	static const struct option options[] = {
 		{ "list", no_argument, NULL, 'l' },
+		{ "launcher", no_argument, NULL, 'L' },
+		{ "no-launcher", no_argument, NULL, NO_LAUNCHER },
 		{ "command", required_argument, NULL, 'c' },
 		{ "program", required_argument, NULL, 'p' },
 		{ "scale", required_argument, NULL, 's' },
@@ -333,11 +393,17 @@ int main(int argc, char *argv[]) {
 		{ 0 },
 	};
 	int option;
-	while ((option = getopt_long(argc, argv, "lc:p:s:h", options, NULL)) != -1) {
+	while ((option = getopt_long(argc, argv, "lLc:p:s:h", options, NULL)) != -1) {
 		char *end;
 		switch (option) {
 		case 'l':
-			viewer.list = true;
+			request.kind = REQUEST_LIST;
+			break;
+		case 'L':
+			request.kind = REQUEST_LAUNCHER;
+			break;
+		case NO_LAUNCHER:
+			no_launcher = true;
 			break;
 		case 'c':
 			if (!command_key_from_name(optarg, &viewer.command)) {
@@ -371,20 +437,58 @@ int main(int argc, char *argv[]) {
 	}
 	/* (A name that looks like an option would be one to ssh.) */
 	char *mac = socket || optind == argc ? NULL : argv[optind++];
-	viewer.wanted_count = argc - optind;
-	if ((!socket && (!mac || mac[0] == '-')) || (viewer.list && viewer.wanted_count)) {
+	int names = argc - optind;
+	if ((!socket && (!mac || mac[0] == '-')) ||
+			(names && (request.kind == REQUEST_LIST || no_launcher))) {
 		fputs(USAGE, stderr);
 		return 2;
 	}
-	viewer.wanted = calloc((size_t)viewer.wanted_count + 1, sizeof(*viewer.wanted));
-	if (!viewer.wanted) {
+	const char *whose = socket ? socket : mac;
+	if (no_launcher) {
+		int gone = launcher_sweep(whose, NULL, NULL);
+		printf("%d app%s of %s taken out of the launcher\n", gone,
+			gone == 1 ? "" : "s", whose);
+		return 0;
+	}
+	for (int i = 0; i < names; i++) {
+		if (!request_add(&request, argv[optind + i])) {
+			fprintf(stderr, "qoo-mac: that is too many apps\n");
+			return 2;
+		}
+	}
+	/* (Ours alone: nothing that we start is to use it too.) */
+	const char *token = getenv("XDG_ACTIVATION_TOKEN");
+	request.token = strdup(token ? token : "");
+	unsetenv("XDG_ACTIVATION_TOKEN");
+	unsetenv("DESKTOP_STARTUP_ID");
+	const char *linger = getenv("QOO_MAC_LINGER"); // (for the tests)
+	if (linger && atoi(linger) > 0) {
+		viewer.linger = atoi(linger);
+	}
+	char scale[32];
+	snprintf(scale, sizeof(scale), "--scale=%g", viewer.scale);
+	const char *option_words[] = {
+		viewer.command == COMMAND_SUPER ? "--command=super" :
+			viewer.command == COMMAND_CTRL ? "--command=ctrl" : NULL,
+		viewer.scale != 1.0 ? scale : NULL,
+		strcmp(program, "qoo-mac-host") ? "--program" : NULL,
+		strcmp(program, "qoo-mac-host") ? program : NULL,
+		socket ? "--socket" : NULL, whose,
+	};
+	for (size_t i = 0; i < sizeof(option_words) / sizeof(option_words[0]); i++) {
+		if (option_words[i]) {
+			words[nwords++] = option_words[i];
+		}
+	}
+	viewer.launcher = (struct launcher){ .mac = whose, .words = words };
+	if (request.kind == REQUEST_LAUNCHER && !launcher_possible(&viewer.launcher, stderr)) {
+		request_free(&request);
 		return 1;
 	}
-	for (int i = 0; i < viewer.wanted_count; i++) {
-		viewer.wanted[i].name = argv[optind + i];
-	}
+	viewer.quiet = request.kind != REQUEST_OPEN;
 
 	wl_list_init(&viewer.apps);
+	wl_list_init(&viewer.orders);
 	wl_list_init(&viewer.instances);
 	viewer.loop = wl_event_loop_create();
 	viewer.wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -398,7 +502,22 @@ int main(int argc, char *argv[]) {
 	signal(SIGPIPE, SIG_IGN);
 	wl_event_source_timer_update(ping_timer, PING_MS);
 
-	if (socket) {
+	/* Who only wants to know something need not be the one the next asks. */
+	int status = viewer.quiet ? door_hand_over(whose, &request) : -1;
+	if (!viewer.quiet) {
+		viewer.door = door_or_status(&viewer, whose, &request, &status);
+	}
+	viewer.status = status >= 0 ? status : 0;
+	viewer.done = status >= 0;
+	if (viewer.done) {
+		request_free(&request);
+	} else {
+		order_take(&viewer, &request, NULL);
+	}
+
+	if (viewer.done) {
+		// (somebody else did it)
+	} else if (socket) {
 		viewer.patience = PINGS_MISSED;
 		viewer.link = link_to_socket(viewer.loop, socket, &handler, &viewer);
 	} else {
@@ -409,13 +528,13 @@ int main(int argc, char *argv[]) {
 		viewer.link = word ? link_to_program(viewer.loop, ssh, &handler, &viewer) : NULL;
 		free(word);
 	}
-	if (!viewer.link) {
-		fprintf(stderr, "qoo-mac: cannot reach %s: %s\n",
-			socket ? socket : mac, strerror(errno));
-		free(viewer.wanted);
-		return 1;
+	if (viewer.link) {
+		say_hello(&viewer);
+	} else if (!viewer.done) {
+		fprintf(stderr, "qoo-mac: cannot reach %s: %s\n", whose, strerror(errno));
+		viewer.status = 1;
+		viewer.done = true;
 	}
-	say_hello(&viewer);
 	while (!viewer.done) {
 		struct instance *instance, *next;
 		wl_list_for_each_safe(instance, next, &viewer.instances, link) {
@@ -431,8 +550,11 @@ int main(int argc, char *argv[]) {
 	}
 	link_destroy(viewer.link);
 	viewer.link = NULL; // (windows that close have nobody to tell)
+	door_close(viewer.door);
+	orders_forget(&viewer);
 	forget_all(&viewer);
 	for (int i = 0; i < viewer.wanted_count; i++) {
+		free(viewer.wanted[i].name);
 		free(viewer.wanted[i].bundle);
 	}
 	free(viewer.wanted);

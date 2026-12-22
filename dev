@@ -17,6 +17,7 @@
 #   ./dev host stop    stop that
 #   ./dev mac build    windows of Mac apps in qoo: ALPHA, see mac/README.md
 #   ./dev mac test     its tests, with a pretend Mac
+#   ./dev mac bundle   collect it and its libraries into ./dist-mac for this machine
 set -e
 cd "$(dirname "$0")"
 # Run something and show the last line of what it says; all of it, and stop,
@@ -64,13 +65,14 @@ mac)
 	$MAC sh -c 'test -d build-mac || meson setup build-mac mac/viewer >/dev/null; ninja -C build-mac'
 	case "${2:-}" in
 	build) ;;
+	bundle) $MAC sh mac/bundle.sh ;;
 	test)
 		shift 2
 		quiet ./dev build
 		$MAC sh -c 'build-mac/wire-test && build-mac/keys-test && python3 mac/tests/mac.py "$@"' sh "$@"
 		;;
 	*)
-		echo "usage: ./dev mac build | test [NAME...]"
+		echo "usage: ./dev mac build | bundle | test [NAME...]"
 		exit 1
 		;;
 	esac
@@ -88,7 +90,7 @@ shot)
 	echo "wrote ${2:-qoo-demo.png}"
 	;;
 *)
-	sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
 	exit 1
 	;;
 esac
