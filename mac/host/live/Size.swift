@@ -53,19 +53,27 @@ struct PictureLayout: Equatable {
     }
 }
 
+struct WindowRoute: Equatable {
+    let app, instance, parent: UInt32
+    let role: UInt8
+}
+
 struct WindowInfo: Equatable {
     let points: CGSize
     let title: String
+    var offset: CGPoint = .zero
 
     var valid: Bool {
         (1...32768).contains(points.width) && (1...32768).contains(points.height)
     }
 
-    func description(geometry: UInt32, corner: Float = 0) -> WindowDescription {
+    func description(geometry: UInt32, corner: Float = 0, route: WindowRoute? = nil) -> WindowDescription {
         let w = Float(points.width), h = Float(points.height)
         // View only. Closing detaches the viewer. The Mac controls the size.
-        return WindowDescription(app: 1, instance: 1, geometry: geometry, parent: 0,
-                                 role: 0, capabilities: 2, x: 0, y: 0, width: w, height: h,
+        return WindowDescription(app: route?.app ?? 1, instance: route?.instance ?? 1,
+                                 geometry: geometry, parent: route?.parent ?? 0,
+                                 role: route?.role ?? 0, capabilities: route == nil ? 2 : 0,
+                                 x: Float(offset.x), y: Float(offset.y), width: w, height: h,
                                  minWidth: w, minHeight: h, maxWidth: w, maxHeight: h,
                                  corner: min(corner, min(w, h) / 2), title: title)
     }

@@ -8,10 +8,12 @@ with Swift 6 and a matching SDK.
 
 ## Mac desktop host (experimental)
 
-Sharing requires macOS 15.2 or later and a graphical login. Choose
-between viewing one window and listing or opening checked apps. These
-modes are separate. Neither requires a general Screen Recording or
-Accessibility grant. The SSH relay stays separate.
+Sharing requires macOS 15.2 or later and a graphical login. Choose a
+single window in the system picker or share checked apps. The picker
+requires no general Screen Recording grant. App mode checks existing
+Screen Recording access before looking up windows. Without access it
+can still list and open apps. Both modes are view only. The SSH relay
+stays separate.
 
 From the repository root on the Mac, `make -C mac/host host` builds
 `qoo-mac-host` (relay) and `qoo-mac-share` (command-line picker).
@@ -20,34 +22,61 @@ From the repository root on the Mac, `make -C mac/host host` builds
 identifier is `com.halfsteady.qoo.mac-host`. The two desktop hosts share
 the same socket and lock. Starting a second host leaves the first alone.
 
-### List or open checked apps
+### Share checked apps
 
 1. In **Qoo Mac Host** choose **Qoo → Apps → Add Apps…**. The list starts
-   empty. Add signed applications and check the ones you want to make
-   available. The checkmarks persist locally. Sharing always starts off.
-2. Choose **Start App Sharing…** and review the names. Confirm only if
-   you want viewers using this Mac account to list and open those apps.
+   empty. Choose one or more signed applications. **Allow These Apps**
+   checks them together. **Add Without Allowing** leaves them unchecked.
+   The choices persist locally. Sharing always starts off.
+2. Choose **Start App Sharing…** and review the names. Viewers using this
+   Mac account can list and open the checked apps. With Screen Recording
+   access for **Qoo Mac Host** they can see **all windows of those apps**,
+   including windows opened later. Treat covered windows and windows on
+   other Spaces as shared. To limit access to one document use the picker.
    The menu bar indicates sharing even between viewers. The host accepts
    one viewer at a time and waits again after a disconnect.
-3. Use a viewer with app support. `qoo-mac --list MAC` lists allowed
-   names, bundle IDs and running status. `qoo-mac --launcher MAC` also
-   requests icons. `qoo-mac MAC "App Name"` requests a background open.
-   This build reports capture unavailable in app mode. It does not yet
-   stream those windows or send input. To see a window use the picker.
+3. With an app-aware viewer, \`qoo-mac --list MAC\` lists allowed names,
+   bundle IDs and running status. \`qoo-mac --launcher MAC\` also requests
+   icons. \`qoo-mac MAC "App Name"\` requests a background open.
+   \`qoo-mac MAC\` subscribes to windows of all checked apps.
 4. Uncheck an app to revoke access for the current and future viewers.
-   This does not quit an app that has already opened. **Stop Sharing**
-   ends the connection and the wait. After a detected lock, sleep or
-   session switch, start again locally. Stop before leaving the Mac.
+   This leaves the Mac app running. **Stop Sharing** ends the connection
+   and the wait. A detected lock, sleep or session switch stops sharing
+   and signals the viewer to keep its places for reconnect. Start again
+   locally. Stop before leaving the Mac.
+
+The host never requests Screen Recording or Accessibility in app mode.
+It tells the viewer when capture is unavailable. With capture access,
+it looks for windows of subscribed apps up to four times a second and
+checks the owning process against the chosen bundle path and signing
+requirement. A process relaunch gets a new instance. Each window has its
+own capture, size, stream of H.264 pictures and two-picture allowance.
+Pausing a window stops its capture. Closing one on the Mac leaves the
+others connected. Unchecking an app removes its queued pictures and
+windows before its app listing. If a revoked picture has already started
+to go out, the host disconnects to avoid sending the rest.
+
+Only normal-layer windows in the verified process are candidates.
+With existing Accessibility access the host also reads window roles and
+sheet relationships in those processes. It links a sheet only when
+Accessibility identifies its parent and both windows match unique
+bounds in that process. Ambiguous matches and unsupported overlays stay
+local. Without this evidence, ordinary windows are listed independently.
+Helper-process dialogs, menus and popovers are unsupported. The host
+does not send input or change any Mac window. Concurrent stream capacity
+and real app window classification still need a live check.
 
 The Mac stores each resolved bundle path and its signing requirement.
 Adding a different copy with the same bundle ID replaces the old entry
-and clears its checkmark. Re-add an app if its path or identity changes.
+using the new choice. Re-add an app if its path or identity changes.
 The viewer receives a fresh numeric ID for each listing on a connection.
 It cannot supply a path or launch arguments. SHOW only subscribes to
 apps, including those started later. OPEN also requests a launch. The
-host checks the code signature off the UI thread and checks the selection
-again before calling Launch Services. It requests no activation. The app
-itself can still take focus or decide whether to create a window.
+host checks the signature off the UI thread, including resources for a
+stopped app. After one second of checking it sends a progress notice.
+It verifies the selection again before calling Launch Services and
+requests no activation. The app itself can still take focus or decide
+whether to create a window.
 
 ### View one picked window
 
@@ -129,18 +158,20 @@ once with a fresh encoder before reducing pixel dimensions. A resize
 or scale change restores the original budget. The host stops on repeated
 errors at or below 256 pixels on the long side. If a configuration update
 produces no complete frame for one second, the host restarts that stream
-once. The viewer may have two outstanding pictures. The host keeps the
+once. The viewer may have two outstanding pictures per window. The host keeps the
 latest capture and can force a keyframe when content is static.
 
 `make -C mac/host check-menu` compiles the menu app and exercises the
 session lifecycle with temporary private sockets and synthetic messages.
 It covers a busy host, cancellation during start, wait and connect,
 disconnect, restarting from idle and discarding a partial picture. The
-app tests use a fake catalog for SHOW, OPEN, ICON, removal, reconnect and
-lock. They never open the menu, picker or a real app. To check the signed
+app tests use a fake catalog and synthetic windows for SHOW, OPEN, ICON,
+sheet relationships, process relaunch, permission changes, revocation
+during enumeration, pause, resize, stream failure, reconnect and lock.
+They never open the menu, picker or a real app. To check the signed
 bundle on disk after building both targets, run
 `build/menu-tests --check-identity "build/Qoo Mac Host.app"` in this
-directory. It reads the signature without starting the host.
+directory. It checks the bundle and the test process without starting the host.
 
 `make -C mac/host check-host` uses synthetic buffers, Python 3 and VideoToolbox.
 It tests selection, title and size changes, credit, REDRAW, LIVE,

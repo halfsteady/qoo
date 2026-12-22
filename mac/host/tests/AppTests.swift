@@ -1,8 +1,9 @@
 import Foundation
 
 // This catalog has no connection to Launch Services, real apps or permissions.
-@MainActor private final class FakeApps: AppAccess {
+@MainActor final class FakeApps: AppAccess {
     var allowed = [SharedApp]()
+    var source: (any WindowSource)?
     var live = Set<SharedApp>()
     var opened = [SharedApp]()
     var asked = [SharedApp]()
@@ -11,6 +12,7 @@ import Foundation
     var validating = false
     var valid = true
 
+    func permits(_ app: SharedApp) -> Bool { allowed.contains(app) }
     func running(_ app: SharedApp) -> Bool { live.contains(app) }
     func icon(_ app: SharedApp) -> Data { asked.append(app); return png }
     func validateForOpen(_ app: SharedApp) async -> Bool {
@@ -29,7 +31,17 @@ extension MenuTests {
     // Inspect a freshly built test bundle on disk, without launching it.
     static func checkIdentity(_ url: URL) throws {
         guard let app = SharedApp.read(url) else { throw VideoError("Bundle identity unavailable") }
+        guard let executable = Bundle.main.executableURL, let rule = SharedApp.signingRequirement(executable)
+        else { throw VideoError("Missing test executable identity") }
+        let fixture = SharedApp(bundle: "fixture", name: "fixture", path: executable.path, requirement: rule)
+        try check(fixture.matchesProcess(getpid()) && !app.matchesProcess(getpid()))
+        print("PASS running test process matches its own requirement and rejects another signed app")
+        let start = ContinuousClock.now
+        try check(app.matches(checkExecutable: true))
+        print("Executable and requirement check", start.duration(to: .now))
+        let all = ContinuousClock.now
         try check(app.matches(full: true))
+        print("Full check", all.duration(to: .now))
         let copy = try JSONDecoder().decode(SharedApp.self, from: JSONEncoder().encode(app))
         try check(copy == app && copy.matches())
         let wrong = SharedApp(bundle: "org.fixture.unrelated", name: app.name, path: app.path,
@@ -63,18 +75,9 @@ extension MenuTests {
         let apps = FakeApps()
         var packets = [Packet]()
         var reader = Framer()
-        var visible = [UInt32]()
         let session = try AppSession(apps: apps, available: { true }) { data in
             try reader.feed(data) { packet in packets.append(packet); return true }
         }
-        session.visibility = { id, _, on in
-            if on { visible.append(id) }
-            else {
-                visible.removeAll { $0 == id }
-                try session.peer.send(.windowGone, id: id + 100)
-            }
-        }
-        defer { session.visibility = nil }
         apps.allowed = [one]
         try session.refresh()
         try check(packets.map(\.kind) == [1])
@@ -87,7 +90,7 @@ extension MenuTests {
         try session.refresh()
         apps.live.insert(two)
         try session.refresh()
-        try check(visible == [1, 2] && apps.opened.isEmpty)
+        try check(session.shown == [1, 2] && apps.opened.isEmpty)
         try check(packets.last == Host.app(two.bundle, two.name, true).packet(id: 2))
         try session.receive(id: 42, message: .open)
         try session.receive(id: 42, message: .show(true))
@@ -103,19 +106,20 @@ extension MenuTests {
         print("PASS APP before PONG, SHOW all across later apps, running updates, denied IDs and ICON limits")
 
         try session.receive(id: 0, message: .show(false))
-        try check(visible.isEmpty)
+        try check(session.shown.isEmpty)
         try session.receive(id: 1, message: .open)
         try await wait { apps.opened == [one] }
-        try check(visible == [1])
+        try check(session.shown == [1])
         apps.hold = true
         try session.receive(id: 2, message: .open)
         try await wait { apps.validating }
+        try await wait { packets.last == (try? Host.notice(1, "Checking Two before opening it").packet()) }
         apps.allowed = [one]
         try session.refresh()
-        try check(packets.suffix(2).map(\.kind) == [0x21, 0x12] && packets.last?.id == 2)
+        try check(packets.last?.kind == 0x12 && packets.last?.id == 2)
         apps.allowed.append(two)
         try session.refresh()
-        try check(packets.last?.id == 3 && visible == [1])
+        try check(packets.last?.id == 3 && session.shown == [1])
         apps.hold = false
         try await wait { !apps.validating }
         try session.receive(id: 2, message: .open)
@@ -126,10 +130,10 @@ extension MenuTests {
         try await wait { packets.count > before }
         try check(packets.last?.kind == 0x25 && apps.opened == [one])
         try session.restrictSharing(.locked)
-        try check(session.peer.ended && visible.isEmpty)
-        try check(packets.last?.kind == 2 && packets.last?.body.first == 0)
+        try check(session.peer.ended && session.shown == [1, 3])
+        try check(packets.last?.kind == 2 && packets.last?.body.first == 3)
         try check(packets.contains(try Host.status(false, .viewOnly, 1, false).packet()))
-        print("PASS OPEN checked after validation, revocation order, stale IDs, failed signatures and lock")
+        print("PASS OPEN checked after validation, slow check notice, stale IDs, failed signatures and lock")
 
         let local = try Local(folder: folder)
         let host = Sharing()

@@ -166,7 +166,7 @@ import AppKit
     // different process or broaden the filter when a window disappears.
     func refresh() throws {
         pump.checkTimeout()
-        guard !session.peer.ended else { return }
+        guard !session.ended else { return }
         guard let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, selected.windowID)
                 as? [[String: Any]], let row = rows.first,
               let app = selected.owningApplication,
@@ -179,6 +179,8 @@ import AppKit
         let title = row[kCGWindowName as String] as? String ?? selected.title ?? app.applicationName
         try session.update(WindowInfo(points: rect.size, title: title))
     }
+
+    func checkTimeout() { pump.checkTimeout() }
 
     func stop() {
         pump.reset()
@@ -200,7 +202,7 @@ import AppKit
                     stream = nil
                     try await old.stopCapture()
                 }
-                while configured != revision && !session.peer.ended {
+                while configured != revision && !session.ended {
                     let next = revision
                     configuringBGRA = session.useBGRA && session.layout != nil
                     if let pixels = session.layout?.source {
@@ -210,7 +212,8 @@ import AppKit
                         config.scalesToFit = true
                         config.preservesAspectRatio = false
                         config.capturesAudio = false
-                        config.queueDepth = 5
+                        if session.managed { config.includeChildWindows = false }
+                        config.queueDepth = session.managed ? 3 : 5
                         config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
                         config.width = pixels.width
                         config.height = pixels.height
@@ -230,13 +233,21 @@ import AppKit
                             stream = capture
                             try capture.addStreamOutput(self, type: .screen, sampleHandlerQueue: .main)
                             try await capture.startCapture()
+                            if session.ended || stream !== capture {
+                                try? await capture.stopCapture()
+                                // A delegate failure can have requested a
+                                // fallback while startCapture was pending.
+                                changing = false
+                                if !session.ended && revision != next { reconfigure() }
+                                return
+                            }
                         }
                         // An update of a still window may need one restart.
                         // Silence on a new stream is normal while minimized.
                         if updating {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                                 guard let self, next == self.revision, self.awaitingFrame,
-                                      !self.session.peer.ended, self.session.pixels != nil else { return }
+                                      !self.session.ended, self.session.pixels != nil else { return }
                                 self.reconfigure(restart: true)
                             }
                         }
@@ -249,7 +260,7 @@ import AppKit
                 changing = false
             } catch {
                 changing = false
-                if configuringBGRA && !session.useBGRA && !session.peer.ended {
+                if configuringBGRA && !session.useBGRA && !session.ended {
                     // The delegate already switched to NV12 while the
                     // configuration call was outstanding. Apply it now.
                     reconfigure()
@@ -259,7 +270,7 @@ import AppKit
     }
 
     private func streamFailed(_ error: Error) {
-        guard !session.peer.ended else { return }
+        guard !session.ended else { return }
         guard session.useBGRA, let issue = error as? SCStreamError, issue.code == .invalidParameter
         else { failed(error); return }
         stop()
@@ -275,14 +286,16 @@ import AppKit
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer,
                 of type: SCStreamOutputType) {
-        guard self.stream === stream, type == .screen, sample.isValid,
+        guard self.stream === stream, !session.ended, type == .screen, sample.isValid,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]], let status = attachments.first?[.status] as? Int,
               SCFrameStatus(rawValue: status) == .complete, let frame = sample.imageBuffer else { return }
         if let dictionary = attachments.first?[.contentRect] as? NSDictionary,
            let rect = CGRect(dictionaryRepresentation: dictionary), rect.size != lastContentSize {
             lastContentSize = rect.size
-            do { try refresh() } catch { failed(error); return }
+            if !session.managed {
+                do { try refresh() } catch { failed(error); return }
+            }
         }
         guard let expected = session.layout?.source else { return }
         guard CVPixelBufferGetWidth(frame) == expected.width, CVPixelBufferGetHeight(frame) == expected.height,
