@@ -770,7 +770,7 @@ def test_mac_even_pictures(s):
     assert w.draw().size == (602, 452) and content(s, w)[2:] == (401, 301)
     x, y, *_ = content(s, w)
     colour(s, "even-scale", x + 398, y + 150, w.color)
-    # In a resize the pixels may stay as they were, a copied column with them.
+    # Stretched, with fewer pixels than points: a copied column leaves no trace.
     old = Image.new("RGB", (302, 202), (90,) * 3)
     old.paste(BLUE, (0, 0, 301, 201))
     old.paste(BLUE, (301, 0, 302, 202))
@@ -783,10 +783,10 @@ def test_mac_even_pictures(s):
             return old
         w.draw = draw
         mac.change(w, w=width, h=height)
-        wait_for(lambda: content(s, w)[2:] == (width, height), "the size of the moment")
+        wait_for(lambda: content(s, w)[2:] == (width, height), "the stretched size")
         x, y, *_ = content(s, w)
         for at, want in (286, RED), (300.5, BLUE), (270, BLUE):
-            colour(s, "even-drag", x + int(at * width / 301), y + height - 1, want)
+            colour(s, "even-stretched", x + int(at * width / 301), y + height - 1, want)
     del w.draw
     # Nonsense: all but nothing of the two pixels would be the window's.
     thin = opened(s, mac, 13, 1, title="Thin", w=1, h=40)
