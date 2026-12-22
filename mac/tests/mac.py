@@ -226,6 +226,54 @@ def test_mac_pointer(s):
     assert s.viewer.poll() is None
 
 
+def test_mac_draws_its_pointer(s):
+    """An app's own pointer is seen in its windows, and only there; an agent's
+    stays qoo's, so that people see whose it is."""
+    mac = start(s)
+    w = opened(s, mac, 11, 1, title="A", w=500, h=300, color=WHITE)
+    other = opened(s, mac, 21, 2, title="B", w=300, h=200, color=WHITE)
+    put(s, mac, w, 100, 100)
+    put(s, mac, other, 900, 100)
+    x, y, _, _ = content(s, w)
+    s.cmd("move", 1, x + 200, y + 100)
+    image = Image.new("RGBA", (40, 20), (200, 60, 50, 255))
+    image.paste((40, 70, 200, 255), (20, 0, 40, 20))
+    image.paste((0, 0, 0, 0), (0, 10, 40, 20))
+    mac.drawn_pointer(w.instance, image, (20, 5))
+    wait_for(lambda: s.cursors()[1]["shape"] == "app", "its own pointer")
+    colour(s, "left", x + 190, y + 100, RED)
+    colour(s, "right", x + 210, y + 100, BLUE)
+    colour(s, "seen-through", x + 190, y + 108, WHITE)
+    # Twice as fine, as on a Mac: the same size.
+    mac.drawn_pointer(w.instance, image.resize((80, 40), 0).transpose(Image.Transpose.FLIP_LEFT_RIGHT), (40, 10), 2.0)
+    colour(s, "fine-left", x + 190, y + 100, BLUE)
+    colour(s, "fine-right", x + 210, y + 100, RED)
+    colour(s, "fine-outside", x + 225, y + 100, WHITE)
+    # Another app has its own; and this one goes back to one with a name.
+    s.click_window(1, other.here)
+    wait_for(lambda: s.cursors()[1]["shape"] == "default", "an arrow")
+    s.cmd("move", 1, x + 200, y + 100)
+    wait_for(lambda: s.cursors()[1]["shape"] == "app", "its own pointer again")
+    mac.pointer(w.instance, 9)
+    wait_for(lambda: s.cursors()[1]["shape"] == "text", "one for text")
+    for size in (1, 512):
+        mac.drawn_pointer(w.instance, Image.new("RGBA", (size, size), (60, 160, 90, 255)), (0, 0), 1.0)
+        colour(s, f"size-{size}", x + 200, y + 100, GREEN)
+    agent = s.cmd("share", "new", "agent")["share"]["cursor"]
+    s.cmd("move", 1, 5, 890)
+    s.cmd("move", agent, x + 100, y + 200)
+    time.sleep(0.3)
+    assert s.cursors()[agent]["shape"] not in ("app", None), s.cursors()[agent]
+    # Its windows go, and with them the pointer; the next ones have none yet.
+    mac.gone(w)
+    wait_for(lambda: w.here not in s.windows(), "it to go")
+    w = opened(s, mac, 12, 1, title="C", w=500, h=300, color=WHITE)
+    x, y, _, _ = content(s, w)
+    s.cmd("focus", 1, w.here)
+    s.cmd("move", 1, x + 200, y + 100)
+    wait_for(lambda: s.cursors()[1]["shape"] == "default", "an arrow")
+
+
 def test_mac_title_bar_drag(s):
     """Dragging a Mac title bar moves the window here, and lets go there."""
     mac = start(s)

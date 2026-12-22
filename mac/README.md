@@ -251,7 +251,7 @@ Each side sends HELLO first and reads nothing else before the other's.
 | `0x021` WINDOW_GONE | window | |
 | `0x022` PICTURE | window | see below |
 | `0x023` ASK | window | `u8 what`, `u32 sequence` of the BUTTON it comes from, or 0. 1 move, 2 minimise, 3 full screen, 4 leave full screen, 5 zoom, 6 come to the front, 7 look here |
-| `0x024` POINTER | instance | `u8 shape`: a number from `wp_cursor_shape_v1`, 0 none, 255 a picture: `u16 w, h, hot x, hot y` in pixels, `f32 scale`, RGBA |
+| `0x024` POINTER | instance | `u8 shape`: a number from `wp_cursor_shape_v1`, 0 none, 255 a picture: `u16 w, h, hot x, hot y` in pixels (at most 512 each way, and the hot spot is in it), `f32 scale` in pixels for each point (0.5 to 8), then `w × h` times RGBA, the colours already multiplied by the alpha, as a Mac bitmap has them. What an agent points with is drawn by qoo all the same |
 | `0x025` NOTICE | window or 0 | `u8 what`, `str text` for people. 1: something opened that can only be used at the Mac. 2: too much is being shown for the Mac to keep up |
 | `0x026` RESULT | window | `u32 sequence`, `u8 result`: what became of a piece of input, see Input |
 | `0x110` SHOW | app | `u8 on`. Send this app's windows, or stop. id 0: every app. It holds while the app quits and starts again |

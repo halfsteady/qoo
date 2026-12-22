@@ -122,8 +122,10 @@ void input_shape(struct input *input) {
 		return;
 	}
 	uint8_t shape = input->instance->shape;
-	if (!shape) {
-		wl_pointer_set_cursor(input->pointer, input->enter_serial, NULL, 0, 0);
+	int hot_x = 0, hot_y = 0;
+	struct wl_surface *drawing = shape_drawing(input->instance, &hot_x, &hot_y);
+	if (!shape || drawing) {
+		wl_pointer_set_cursor(input->pointer, input->enter_serial, drawing, hot_x, hot_y);
 	} else if (input->shape) {
 		wp_cursor_shape_device_v1_set_shape(input->shape, input->enter_serial, shape);
 	}

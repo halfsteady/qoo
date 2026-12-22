@@ -196,8 +196,9 @@ struct wire_picture {
 	const uint8_t *data;
 	size_t size;
 };
+#define WIRE_POINTER_DRAWN 255
 struct wire_pointer {
-	uint8_t shape; // cursor-shape-v1's number, 0 none, 255 the picture below
+	uint8_t shape; // cursor-shape-v1's number, 0 none, or the picture below
 	uint16_t width, height, hot_x, hot_y;
 	float scale;
 	const uint8_t *rgba;

@@ -316,6 +316,7 @@ static void instance_disconnect(struct instance *instance) {
 	instance->clip = NULL;
 	input_destroy(instance->input);
 	instance->input = NULL;
+	shape_forget(instance);
 	if (instance->source) {
 		wl_event_source_remove(instance->source);
 		instance->source = NULL;

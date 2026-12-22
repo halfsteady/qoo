@@ -189,9 +189,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 			return false;
 		}
 		if ((instance = instance_by_id(viewer, id))) {
-			/* (Own pictures: later. 34 is the last shape there is.) */
-			instance->shape = pointer.shape <= 34 ? pointer.shape : 1;
-			input_shape(instance->input);
+			shape_told(instance, &pointer);
 		}
 		return true;
 	}

@@ -192,7 +192,7 @@ bool wire_get_picture(struct wire_in in, struct wire_picture *out) {
 
 bool wire_get_pointer(struct wire_in in, struct wire_pointer *out) {
 	*out = (struct wire_pointer){ .shape = wire_u8(&in), .scale = 1 };
-	if (out->shape != 255) {
+	if (out->shape != WIRE_POINTER_DRAWN) {
 		return !in.bad;
 	}
 	out->width = wire_u16(&in);

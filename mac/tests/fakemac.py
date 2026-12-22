@@ -266,6 +266,13 @@ class FakeMac:
     def pointer(self, instance, shape):
         self._send(POINTER, instance, bytes([shape]))
 
+    def drawn_pointer(self, instance, image, hot, scale=1.0):
+        """(The image is straight RGBA; the wire has it multiplied.)"""
+        data = bytearray(image.tobytes())
+        for i in range(0, len(data), 4):
+            data[i:i + 3] = bytes(c * data[i + 3] // 255 for c in data[i:i + 3])
+        self._send(POINTER, instance, struct.pack("!BHHHHf", 255, *image.size, *hot, scale) + data)
+
     def notice(self, text, id=0, what=1):
         self._send(NOTICE, id, bytes([what]) + string(text))
 

@@ -133,6 +133,7 @@ struct instance {
 	struct input *input;
 	struct clip *clip;      // NULL: there are none here
 	uint8_t shape;          // of the pointer, as the Mac app wants it
+	struct drawing *drawing; // its own, if it has had one
 	bool failed;            // the connection broke; end it when it is safe
 	bool behind;            // it does not take all we have to say
 };
@@ -300,6 +301,13 @@ uint32_t input_press_serial(struct input *input);
 uint32_t input_drag_serial(struct input *input, uint32_t sequence);
 /* qoo has taken over a drag: as far as the Mac goes, the button is up. */
 void input_drop_buttons(struct input *input);
+
+/* shape.c */
+void shape_told(struct instance *instance, const struct wire_pointer *pointer);
+/* The picture that is the pointer, and which point of it points. NULL: it is a
+ * shape with a name. */
+struct wl_surface *shape_drawing(struct instance *instance, int *hot_x, int *hot_y);
+void shape_forget(struct instance *instance);
 
 /* clip.c */
 struct clip *clip_create(struct instance *instance);
