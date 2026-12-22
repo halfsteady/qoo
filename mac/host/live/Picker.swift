@@ -21,7 +21,19 @@ import AppKit
     var selected: ((SCContentFilter, SCWindow) -> Void)?
     var cancelled: (() -> Void)?
 
+    private var presented = false
+
+    func dismiss() {
+        guard presented else { return }
+        presented = false
+        selected = nil
+        cancelled = nil
+        SCContentSharingPicker.shared.remove(self)
+        SCContentSharingPicker.shared.isActive = false
+    }
+
     func present() {
+        presented = true
         let picker = SCContentSharingPicker.shared
         var config = SCContentSharingPickerConfiguration()
         config.allowedPickerModes = [.singleWindow]

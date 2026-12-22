@@ -1,0 +1,263 @@
+import AppKit
+import ScreenCaptureKit
+
+func diagnostic(_ text: String) {
+    try? FileHandle.standardError.write(contentsOf: Data((text + "\n").utf8))
+}
+
+// Keep the picker, heartbeat and capture callbacks responsive if the viewer
+// stops reading. Queue complete writes in order, with a hard memory bound.
+@MainActor final class Output {
+    private let fd: Int32
+    private let pending: DispatchGroup
+    var completed: ((Int32) -> Void)?
+    private var closed = false
+
+    init(fd: Int32, pending: DispatchGroup) {
+        self.fd = fd
+        self.pending = pending
+    }
+
+    private var queue = [Data]()
+    private var count = 0
+    private var writer: DispatchSourceWrite?
+    private var status: Int32?
+    private var progress = 0.0
+    private var partial = false
+
+    func discardPictures() {
+        // Never finish sending a partial picture after consent ends. There is
+        // no valid boundary for a STATUS in that case, so close the pipe.
+        if partial { return abort() }
+        queue.removeAll()
+        count = 0
+    }
+
+    func write(_ data: Data) throws {
+        guard !closed, status == nil, queue.count < 4096, count + data.count <= 68 * 1024 * 1024 else {
+            throw VideoError("Viewer stalled")
+        }
+        queue.append(data)
+        count += data.count
+        if writer == nil {
+            progress = ProcessInfo.processInfo.systemUptime
+            let source = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: .main)
+            source.setEventHandler { [weak self] in self?.flush() }
+            pending.enter()
+            source.setCancelHandler { [pending] in pending.leave() }
+            writer = source
+            source.resume()
+        }
+    }
+
+    private func flush() {
+        while !queue.isEmpty {
+            let n = queue[0].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            if n < 0 && errno == EINTR { continue }
+            if n < 0 && errno == EAGAIN { return }
+            guard n > 0 else { return abort() }
+            progress = ProcessInfo.processInfo.systemUptime
+            count -= n
+            queue[0].removeFirst(n)
+            partial = !queue[0].isEmpty
+            if !partial { queue.removeFirst() }
+        }
+        writer?.cancel()
+        writer = nil
+        if let status { close(status) }
+    }
+
+    func check() {
+        if count > 0 && ProcessInfo.processInfo.systemUptime - progress >= 8 { abort() }
+    }
+
+    func finish(_ code: Int32) {
+        guard !closed else { return }
+        if count == 0 { return close(code) }
+        status = code
+    }
+
+    func abort() { close(1) }
+
+    private func close(_ code: Int32) {
+        guard !closed else { return }
+        closed = true
+        writer?.cancel()
+        writer = nil
+        queue.removeAll()
+        count = 0
+        completed?(code)
+    }
+}
+
+@MainActor final class Server: NSObject {
+    private let socket: Int32?
+    private let output: Output
+    private let picker = Picker()
+    enum Event {
+        case hello(String), choosing, sharing(String, UInt32)
+    }
+    var event: ((Event) -> Void)?
+    var completed: (Int32) -> Void = { exit($0) }
+    private let pending = DispatchGroup()
+    private var input: DispatchSourceRead!
+    private var clock: DispatchSourceTimer!
+    private var session: WindowSession!
+    private var capture: WindowCapture?
+    private var finished = false
+
+    init(socket: Int32?) {
+        self.socket = socket
+        output = Output(fd: socket ?? STDOUT_FILENO, pending: pending)
+    }
+
+    func start() throws {
+        let fd = socket ?? STDOUT_FILENO
+        signal(SIGPIPE, SIG_IGN)
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            throw VideoError("Cannot configure viewer output")
+        }
+        session = try WindowSession(output: output.write)
+        input = DispatchSource.makeReadSource(fileDescriptor: socket ?? STDIN_FILENO, queue: .main)
+        pending.enter()
+        input.setCancelHandler { [pending] in pending.leave() }
+        clock = DispatchSource.makeTimerSource(queue: .main)
+        output.completed = { [weak self] code in self?.closed(code) }
+        session.choose = { [weak self] in
+            guard let self, self.canShare() else { return }
+            if self.socket != nil { diagnostic("Choose one window on this Mac, or cancel to disconnect.") }
+            self.event?(.choosing)
+            self.picker.present()
+        }
+        picker.cancelled = { [weak self] in self?.stop("Window sharing cancelled") }
+        picker.selected = { [weak self] filter, window in self?.begin(filter, window) }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
+            center.addObserver(self, selector: #selector(inactive), name: name, object: nil)
+        }
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(locked), name: Notification.Name("com.apple.screenIsLocked"),
+            object: nil, suspensionBehavior: .deliverImmediately)
+        input.setEventHandler { [weak self] in self?.read() }
+        input.resume()
+        clock.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
+        clock.setEventHandler { [weak self] in self?.tick() }
+        clock.resume()
+    }
+
+    @objc private func inactive(_ notification: Notification) {
+        if capture != nil { output.discardPictures() }
+        stop("Mac session became inactive")
+    }
+
+    // Both the notification and session key are undocumented. Use them
+    // only to stop sharing. No notification can start or resume a stream.
+    @objc private nonisolated func locked(_ notification: Notification) {
+        Task { @MainActor in self.stopSharing(.locked) }
+    }
+
+    private func stopSharing(_ state: ScreenState) {
+        guard !finished else { return }
+        if capture != nil { output.discardPictures() }
+        try? session.restrictSharing(state)
+        stop()
+    }
+
+    private func canShare() -> Bool {
+        let state = ScreenState(CGSessionCopyCurrentDictionary() as? [String: Any])
+        guard state == .available else { stopSharing(state); return false }
+        return !finished
+    }
+
+    private func begin(_ filter: SCContentFilter, _ window: SCWindow) {
+        guard !finished, canShare(), let app = window.owningApplication else { return }
+        if let capture {
+            if !capture.matches(window) {
+                output.discardPictures()
+                stop("Selection changed. Reconnect to share a different window.")
+            }
+            return
+        }
+        capture = WindowCapture(filter: filter, window: window, session: session) { [weak self] error in
+            diagnostic("Window stream failed: \(error)")
+            self?.stop("Window stream stopped")
+        }
+        do {
+            try session.select(bundle: app.bundleIdentifier, name: app.applicationName,
+                               window: WindowInfo(points: window.frame.size, title: window.title ?? app.applicationName))
+            if socket != nil && !session.peer.ended {
+                event?(.sharing(app.applicationName, window.windowID))
+                if event == nil {
+                    let name = app.applicationName.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+                    diagnostic("Sharing \(String(name.prefix(80))) window \(window.windowID). Ctrl-C stops sharing.")
+                }
+            }
+        } catch { stop("Cannot publish window") }
+    }
+
+    private func read() {
+        guard !finished else { return }
+        var bytes = [UInt8](repeating: 0, count: 65536)
+        let n = Darwin.read(socket ?? STDIN_FILENO, &bytes, bytes.count)
+        if n < 0 && (errno == EINTR || errno == EAGAIN) { return }
+        do {
+            if n == 0 { try session.peer.finish() }
+            else if n > 0 {
+                try session.peer.feed(Data(bytes.prefix(n))) { id, message in
+                    if case .hello(_, let name, _, _, _, _) = message { event?(.hello(name)) }
+                    try session.receive(id: id, message: message)
+                }
+            } else { return stop("Viewer read failed") }
+            if session.peer.ended { stop() }
+        } catch { stop("Local session error") }
+    }
+
+    private func tick() {
+        output.check()
+        guard !finished else { return }
+        if capture != nil && !canShare() { return }
+        if session.peer.ended { return stop() }
+        if ProcessInfo.processInfo.systemUptime - session.lastPing >= 8 {
+            return stop("No viewer heartbeat")
+        }
+        do { try capture?.refresh() }
+        catch { stop("Window update failed") }
+    }
+
+    // A reusable desktop host must also handle a blocked viewer on Stop.
+    func cancel() {
+        if finished { return output.abort() }
+        interrupted()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.output.abort() }
+    }
+
+    func interrupted() {
+        guard !finished else { return }
+        if capture != nil { output.discardPictures() }
+        try? session.end("Sharing was stopped on the Mac", code: 0)
+        stop()
+    }
+
+    private func stop(_ error: String = "") {
+        guard !finished else { return }
+        finished = true
+        if !error.isEmpty { diagnostic(error) }
+        input.cancel()
+        picker.dismiss()
+        if !session.peer.ended { try? session.end(error) }
+        session.peer.disconnect()
+        capture?.stop()
+        output.finish(error.isEmpty ? 0 : 1)
+    }
+
+    private func closed(_ code: Int32) {
+        if !finished { stop("Viewer disconnected") }
+        clock.cancel()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
+        // The owner may close the descriptor as soon as we notify it. Wait
+        // for all read/write sources, including prior flushes, to let go.
+        pending.notify(queue: .main) { [completed] in completed(code) }
+    }
+}
