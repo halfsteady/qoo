@@ -34,28 +34,38 @@ async def greeting(socket, prefix=b"RFB 003."):
         raise
 
 
+async def stop_from_host(session, device, *command):
+    reader, writer = await greeting(device.socket)
+    try:
+        # A second control connection represents a change at the host.
+        session.cmd("audience", device.id, *command)
+        await asyncio.wait_for(device.closed.wait(), 5)
+        try:
+            await asyncio.wait_for(reader.read(), 5)
+        except ConnectionResetError:
+            pass  # worker exit can reset an established stream
+        assert not device.socket.exists()
+    finally:
+        writer.close()
+
+
 async def check(session):
     windows = [session.spawn_window(1, f"foot -T {name} -W 40x10 -e cat")["id"]
                for name in ("Checklist", "Notes")]
     cursors = set(session.cursors())
     control = session.env["QOO_SOCKET"]
-    async with LocalView(control, windows[:1]) as a, LocalView(control, windows[1:]) as b:
-        for device, title in ((a, "Checklist"), (b, "Notes")):
+    async with LocalView(control, windows) as a, LocalView(control, windows[1:]) as b:
+        for device, titles in ((a, ["Checklist", "Notes"]), (b, ["Notes"])):
             rows = session.cmd("audience", device.id, "see")["windows"]
-            assert [row["title"] for row in rows] == [title], rows
-        reader, writer = await greeting(a.socket)
-        try:
-            session.cmd("audience", a.id, "end")
-            await asyncio.wait_for(a.closed.wait(), 5)
-            try:
-                await asyncio.wait_for(reader.read(), 5)
-            except ConnectionResetError:
-                pass  # worker exit can reset an established stream
-            assert not a.socket.exists() and not b.closed.is_set()
-        finally:
-            writer.close()
-        # Connect only after the other audience has gone. This also exercises
-        # keeping a second one-shot proxy alive without an attached viewer.
+            assert sorted(row["title"] for row in rows) == titles, rows
+        # A reduction alone must retire the viewer. The supervisor must
+        # neither reapply its original grants nor need an explicit end.
+        await stop_from_host(session, a, "window", windows[0], "hidden")
+        assert not b.closed.is_set()
+        async with LocalView(control, []) as blank:
+            await stop_from_host(session, blank, "end")
+        assert not b.closed.is_set()
+        # The unaffected device can still attach after both shutdowns.
         _, writer = await greeting(b.socket)
         writer.close()
         await asyncio.wait_for(b.closed.wait(), 5)
@@ -65,7 +75,7 @@ async def check(session):
         await asyncio.sleep(0.02)
     assert session.cmd("audiences")["audiences"] == []
     assert set(session.cursors()) == cursors
-    print("PASS two bound views, WebSocket/RFB greetings, end and viewer disconnect")
+    print("PASS strict withdrawal, unaffected viewer, explicit end and viewer disconnect")
 
 
 if __name__ == "__main__":

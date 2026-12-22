@@ -16,9 +16,9 @@ The tests exercise actual connections, including closure at the client, revocati
 
 ## What the Linux trial established
 
-The Linux team reported eight concurrent passes of the supervisor check with [audience 2f4e768](https://github.com/halfsteady/qoo/tree/2f4e768), WayVNC 0.9.1 and the packaged websockify. This tested the two greetings and teardown. It did not measure a viewer that stopped reading in the middle of a picture.
+The earlier supervisor passed the Linux team's two-device connection and shutdown tests with WayVNC 0.9.1 and the packaged websockify. In a separate slow-reader trial, hiding a window on a non-strict view left one complete earlier picture queued. Ending the view stopped the stream, though bytes already in the socket still arrived.
 
-In that build a host menu can change a window's visibility outside the broker. A reduction increments the audience revision, but the stream remains open. Comparing revisions can detect a past change. For immediate withdrawal the compositor needs to retire the affected capture connection at the change itself. A fresh view must use the new permissions. Never replay the original window list after a withdrawal.
+[Strict audiences](https://github.com/halfsteady/qoo/blob/db533b3cb2b0b00f47b7aa33c5afe9aff1b6c4b5/tests/run.py#L4478-L4538) let the host retire the old capture connection immediately on a reduction, including a change made from the owner's window menu. This covers a change the broker did not initiate. Previously sent data remains outside the host's control.
 
 ## Which gateway to reuse
 
@@ -33,11 +33,15 @@ For the first remote pilot, use an established TLS reverse proxy with WebSocket 
 
 ## Local process supervisor
 
-[LocalView](supervisor.py) is a separate Python prototype for the [Linux audience branch at c4a94a5](https://github.com/halfsteady/qoo/blob/c4a94a595ed39c9c2648993cec8b3f0abcf66e75/src/audience.c). It starts no TCP listener and provides no sign-in. Use only inside a disposable headless Qoo test environment with made-up content.
+[LocalView](supervisor.py) is a separate Python prototype for the [Linux audience branch at db533b3](https://github.com/halfsteady/qoo/blob/db533b3cb2b0b00f47b7aa33c5afe9aff1b6c4b5/src/audience.c). It starts no TCP listener and provides no sign-in. Use only inside a disposable headless Qoo test environment with made-up content.
 
-Each device owns a fresh control connection. It asks for `audience new-bound HEADLESS-1 1 fixture`, checks that the response describes an empty, bound, hidden-by-default view with a private display socket, then waits for a successful reply for every explicitly included window. Only then does it start input-disabled WayVNC and a one-shot websockify worker. The worker accepts a single WebSocket connection on a private Unix socket. A reconnect requires a new instance.
+Each device owns a fresh control connection. It asks for `audience new-strict HEADLESS-1 1 fixture`, checks that the response describes an empty, strict, bound, hidden-by-default view with a private display socket, then waits for a successful reply for every explicitly included window. Only then does it start input-disabled WayVNC and a one-shot websockify worker. The worker accepts a single WebSocket connection on a private Unix socket. A reconnect requires a new instance.
 
-Closing the keeper ends the bound audience. Control loss or either worker exiting stops its partner and removes the private directory. Startup has a ten-second deadline and also accepts cancellation. On withdrawal call `close()` on every affected device and wait for it before opening any replacements. Changing a live window rule alone cannot retract a frame already held in a transport buffer. A removed desktop goes dark on the compositor side. The prototype has no subscription for that change. An unattached one-shot proxy has its own [60-second listener timeout](https://github.com/novnc/websockify/blob/master/websockify/websockifyserver.py#L744-L790). This provisional limit bounds how long it waits for a viewer even if the supervisor dies. Active sessions still need an independent expiry policy. A killed supervisor can leave its private temporary directory behind. A deployment should manage the whole process group and clean up stale runtime files.
+**Withdrawal ends this device view.** When the host reduces visibility or removes the desktop, Qoo disconnects the capture client. WayVNC exits. The supervisor stops the proxy, closes the control connection that owns the audience and removes the private directory. A reduction ends the entire affected connection even when other windows are still allowed. It never replays the initial list of windows. A new view requires fresh approval. An older compositor without strict mode cannot open a route.
+
+Closing the control connection or losing either worker also triggers teardown. A broker-initiated withdrawal must call `close()` on every affected device. Startup has a ten-second deadline and accepts cancellation.
+
+An unattached one-shot proxy has its own [60-second listener timeout](https://github.com/novnc/websockify/blob/master/websockify/websockifyserver.py#L744-L790). This provisional limit bounds how long it waits for a viewer even if the supervisor dies. Active sessions still need an independent expiry policy. A killed supervisor can leave its private temporary directory behind. A deployment should manage the whole process group and clean up stale runtime files.
 
 ### Checks
 
@@ -54,20 +58,20 @@ For the full Linux check, make both checkouts available inside the Qoo developme
 python3 -B collaboration/door/check_linux.py /path/to/built/audience
 ```
 
-[The Linux check](check_linux.py) creates its own disposable headless session using the upstream test helper. It checks two different window lists, both WebSocket upgrades and VNC greetings, continued service for the other device after one ends, shutdown on viewer disconnect and no added cursors. It sends no remote input and saves no images. The [compositor tests](https://github.com/halfsteady/qoo/blob/c4a94a595ed39c9c2648993cec8b3f0abcf66e75/tests/run.py#L4298-L4403) separately check actual pixels.
+[The Linux check](check_linux.py) creates its own disposable headless session using the upstream test helper. It checks the WebSocket upgrades and VNC greetings. The host withdraws one of two windows without explicitly ending the first view. The test checks that this closes the first connection while the second device can still attach. It also checks explicit end, viewer disconnect and no added cursors. It sends no remote input and saves no images. The [compositor tests](https://github.com/halfsteady/qoo/blob/c4a94a595ed39c9c2648993cec8b3f0abcf66e75/tests/run.py#L4298-L4403) separately check actual pixels.
 
 ### Streaming contract
 
 | Boundary | Contract |
 |---|---|
-| Broker to Qoo | Create one audience per active device connection. Receive its ID and a private Wayland socket path. Within one control connection, a never-reused ID can serve as the generation. On control loss, retire every audience and reject pending callbacks from that connection. |
+| Broker to Qoo | Create one audience per active device connection. Receive its ID and a private Wayland socket path. The display socket identifies the compositor epoch, audience ID and revision. A reduction retires that socket even if the audience ID stays the same. On control loss, retire every audience and reject pending callbacks from that connection. |
 | Qoo to WayVNC | One dedicated Wayland socket exposes only the filtered output, shared memory and required capture interfaces. No seats, window lists, unrelated displays or general control. Signal readiness after a filtered buffer commits successfully. |
 | WayVNC to websockify | One supervised, input-disabled worker serves only that audience on a separate private Unix socket. Bind the target inside the broker. Upstream [WayVNC](https://github.com/any1/wayvnc/blob/master/src/main.c#L2442) offers `--unix-socket` and [websockify](https://github.com/novnc/websockify/blob/master/websockify/websocketproxy.py#L482-L483) offers `--unix-target`. Confirm support in the packaged versions before integration. |
 | Gateway to viewer | One authenticated origin. Start blank, open after readiness and clear on loss. A later connect always makes a new route. Never forward raw Qoo commands or file paths to the viewer. |
 
 On withdrawal, Qoo stops frame delivery and cuts capture clients directly. The supervisor also stops the proxy and worker. Test loss of each side independently, including an old ready signal arriving after a replacement has opened.
 
-## What the broker and compositor need from each other
+## Proposed requirements for a remote pilot
 
 1. The broker maps a verified [issuer and subject](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability) to a persistent Qooer. Use a maintained login implementation with [authorization code and PKCE](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1), secure HTTP-only cookies and an exact origin allowlist. The broker checks current workspace membership on each open. It rejects an unavailable space without guessing a replacement.
 2. Over a private authenticated control connection the broker requests a read-only audience for that person, device session, space, viewport and expiry. Qoo validates the grant, creates the filtered scene and replies with a fresh audience ID, generation, policy revision, expiry and private capture endpoint. Wait for a ready signal after the first authorized frame. The endpoint must be bound to that generation. An output label is useful for diagnostics only.

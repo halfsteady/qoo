@@ -55,6 +55,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.directory.cleanup)
         self.control = self.root / "qoo.sock"
         self.commands = []
+        self.overrides = {}
         self.controls = {}
         self.ended = {}
         self.server = await asyncio.start_unix_server(self.handle, str(self.control))
@@ -71,7 +72,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.commands.append(commands)
         self.controls[i] = writer
         self.ended[i] = asyncio.Event()
-        display = self.root / f"qoo-audience-00000001-{i}"
+        display = self.root / f"qoo-audience-00000001-{i}-0"
 
         def marker(_, client):
             client.write(f"picture {i}".encode())
@@ -83,9 +84,10 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             while line := await reader.readline():
                 commands.append(line.decode().strip())
                 reply = {"ok": True}
-                if commands[-1] == "audience new-bound HEADLESS-1 1 fixture":
+                if commands[-1] == "audience new-strict HEADLESS-1 1 fixture":
                     reply["audience"] = {"id": i, "socket": str(display), "bound": True,
-                                         "others": "hidden", "windows": {}}
+                                         "strict": True, "revision": 0, "others": "hidden",
+                                         "windows": {}, **self.overrides}
                 elif commands[-1] == f"audience {i} see":
                     reply["there"] = True
                 elif commands[-1] == f"audience {i} window 99 shown":
@@ -116,7 +118,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             await a.close()
             self.assertFalse(a.socket.exists())
             self.assertEqual(await self.picture(b), b"picture 2")
-            self.assertEqual(self.commands[0], ["audience new-bound HEADLESS-1 1 fixture",
+            self.assertEqual(self.commands[0], ["audience new-strict HEADLESS-1 1 fixture",
                                                 "audience 1 window 7 shown", "audience 1 see"])
             self.assertFalse(b.closed.is_set())
         self.assertFalse(b.socket.exists())
@@ -131,6 +133,32 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(view.closed.wait(), timeout=4)
                 self.assertTrue(all(p.returncode is not None for p in view._children))
                 self.assertFalse(view.socket.exists())
+
+    async def test_no_fallback_to_a_weaker_or_unavailable_view(self):
+        for override in ({"strict": False}, {"strict": None}, {"bound": False}, {"socket": ""}):
+            with self.subTest(reply=override):
+                self.overrides = override
+                view = LocalView(self.control, [7])
+                with self.assertRaisesRegex(RuntimeError, "strict bound audience"):
+                    async with view:
+                        self.fail("opened without strict capture retirement")
+                self.assertFalse(view._children)
+                self.assertEqual(self.commands[-1], ["audience new-strict HEADLESS-1 1 fixture"])
+                await asyncio.wait_for(self.ended[view.id].wait(), 3)
+
+    async def test_capture_exit_does_not_reapply_original_permissions(self):
+        async with LocalView(self.control, [7, 8]) as view:
+            self.assertEqual(await self.picture(view), b"picture 1")
+            view._children[0].terminate()  # simulate WayVNC losing its output
+            await asyncio.wait_for(view.closed.wait(), 4)
+            await asyncio.wait_for(self.ended[view.id].wait(), 3)
+            self.assertFalse(view.socket.exists())
+            self.assertEqual(self.commands, [["audience new-strict HEADLESS-1 1 fixture",
+                                             "audience 1 window 7 shown", "audience 1 window 8 shown",
+                                             "audience 1 see"]])
+            with self.assertRaisesRegex(RuntimeError, "single-use"):
+                async with view:
+                    self.fail("reused a retired window list")
 
     async def test_refused_window(self):
         view = LocalView(self.control, [99])

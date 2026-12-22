@@ -16,7 +16,7 @@ ATTACH_SECONDS = 60
 class LocalView:
     """An async context owns one keeper, audience, WayVNC and websockify.
 
-    Use a new instance after any change of rights. No client chooses a target.
+    Never replay window grants after a withdrawal. No client chooses a target.
     This is a test harness for HEADLESS-1, desktop 1. No public entry point.
     """
 
@@ -65,15 +65,16 @@ class LocalView:
 
     async def _start(self):
         self._reader, self._keeper = await asyncio.open_unix_connection(str(self.control))
-        response = await self._ask("audience new-bound HEADLESS-1 1 fixture")
+        response = await self._ask("audience new-strict HEADLESS-1 1 fixture")
         info = response["audience"]
         self.id = info["id"]
         display = Path(info["socket"])
         if (type(self.id) is not int or self.id <= 0 or info.get("bound") is not True
+                or info.get("strict") is not True or not info["socket"]
                 or info.get("others") != "hidden" or info.get("windows") != {}
                 or display.parent != self.control.parent or display == self.control
                 or not display.is_socket() or stat.S_IMODE(display.stat().st_mode) != 0o600):
-            raise RuntimeError("Expected a new bound audience with a private display")
+            raise RuntimeError("Expected a strict bound audience with a private display")
         for window in self.windows:
             await self._ask(f"audience {self.id} window {window} shown")
         if (await self._ask(f"audience {self.id} see")).get("there") is not True:
@@ -90,6 +91,8 @@ class LocalView:
     async def _watch(self):
         # No more commands after startup. EOF, unexpected control traffic or
         # either child exiting ends this device, even without a viewer attached.
+        # A host-side withdrawal closes the capture connection. Never respawn
+        # the workers from this instance's original list of approved windows.
         waits = [asyncio.create_task(p.wait()) for p in self._children]
         waits.append(asyncio.create_task(self._reader.read(1)))
         try:
@@ -120,7 +123,7 @@ class LocalView:
         if self._startup and not self._startup.done():
             self._startup.cancel()
             await asyncio.gather(self._startup, return_exceptions=True)
-        # Closing the keeper retires the new-bound audience, even if creation
+        # Closing the keeper retires the strict audience, even if creation
         # succeeded but its reply never arrived. No unbound fallback.
         if self._keeper:
             self._keeper.close()
