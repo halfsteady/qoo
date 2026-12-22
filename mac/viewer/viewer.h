@@ -288,7 +288,8 @@ void input_shape(struct input *input);
 uint32_t input_press_serial(struct input *input);
 /* The same of the press the Mac knows by this number, if it is still down. */
 uint32_t input_drag_serial(struct input *input, uint32_t sequence);
-/* qoo has taken over a drag: as far as the Mac goes, the button is up. */
+/* qoo has taken over a drag, or there is nothing to point at any more: as far
+ * as the Mac goes, the button is up. */
 void input_drop_buttons(struct input *input);
 
 #endif
