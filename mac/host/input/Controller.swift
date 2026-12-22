@@ -35,11 +35,8 @@ import AppKit
         return (pid, target)
     }
 
-    func perform(_ trial: Trial, point: CGPoint, local: CGPoint, tag: Int64) throws -> (String, Bool) {
+    func post(_ trial: Trial, point: CGPoint, local: CGPoint, tag: Int64) throws -> String {
         let (pid, target) = try verify(trial, at: point)
-        if trial.focus || trial == .press {
-            return try accessibility(trial, pid: pid, at: point)
-        }
         var events = [CGEvent?]()
         if trial.key {
             for down in [true, false] {
@@ -56,8 +53,10 @@ import AppKit
                         location: local, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                         windowNumber: Int(target), context: nil, eventNumber: 1,
                         clickCount: 1, pressure: down ? 1 : 0)
-                    event = mouse?.cgEvent?.copy()
-                    event?.location = point
+                    // Prepare both events before posting either half of the click.
+                    guard let copy = mouse?.cgEvent?.copy() else { return "NSEvent gave no CGEvent" }
+                    copy.location = point
+                    event = copy
                 } else {
                     event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
                                     mouseButton: .left)
@@ -84,26 +83,35 @@ import AppKit
             event.setIntegerValueField(.eventSourceUserData, value: tag)
             event.postToPid(pid)
         }
-        return ("", false)
+        return ""
     }
 
-    private func accessibility(_ trial: Trial, pid: pid_t, at point: CGPoint) throws -> (String, Bool) {
+    private func attribute(_ hit: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(hit, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    func lookup(_ trial: Trial, at point: CGPoint) throws -> AXUIElement? {
+        let (pid, _) = try verify(trial, at: point)
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.5)
-        var hit: AXUIElement?
-        let lookup = AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit)
-        guard lookup == .success, let hit else { return ("hit=\(lookup.rawValue)", false) }
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        var element: AXUIElement?
+        let lookup = AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element)
+        guard lookup == .success, let hit = element else { return nil }
         var owner: pid_t = 0
         guard AXUIElementGetPid(hit, &owner) == .success, owner == pid, process.isRunning
         else { throw ProbeFailure.stopped("AX target changed") }
-        func attribute(_ name: String) -> CFTypeRef? {
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(hit, name as CFString, &value) == .success else { return nil }
-            return value
-        }
-        guard attribute(kAXIdentifierAttribute) as? String == trial.control.identifier,
-              attribute(kAXRoleAttribute) as? String == (trial.focus ? kAXTextFieldRole : kAXButtonRole)
-        else { return ("AX control not verified", false) }
+        AXUIElementSetMessagingTimeout(hit, 0.1)
+        guard attribute(hit, kAXIdentifierAttribute) as? String == trial.control.identifier,
+              attribute(hit, kAXRoleAttribute) as? String == (trial.focus ? kAXTextFieldRole : kAXButtonRole)
+        else { return nil }
+        return hit
+    }
+
+    func accessibility(_ trial: Trial, hit: AXUIElement, at point: CGPoint) throws -> (String, Bool) {
+        _ = try verify(trial, at: point)
+        AXUIElementSetMessagingTimeout(hit, 0.5)
         if trial == .press {
             let status = AXUIElementPerformAction(hit, kAXPressAction as CFString)
             return ("AXPress=\(status.rawValue)", status == .success)
@@ -111,12 +119,12 @@ import AppKit
         let focused = kAXFocusedAttribute as CFString
         var settable = DarwinBoolean(false)
         let query = AXUIElementIsAttributeSettable(hit, focused, &settable)
-        let before = attribute(kAXFocusedAttribute) as? Bool
+        let before = attribute(hit, kAXFocusedAttribute) as? Bool
         guard query == .success, settable.boolValue else {
             return ("AXFocused settable=false query=\(query.rawValue)", false)
         }
         let result = AXUIElementSetAttributeValue(hit, focused, kCFBooleanTrue)
-        let after = attribute(kAXFocusedAttribute) as? Bool
+        let after = attribute(hit, kAXFocusedAttribute) as? Bool
         let readback = [before, after].map { $0.map(String.init) ?? "?" }.joined(separator: "→")
         return ("AXFocused settable=true status=\(result.rawValue) readback=\(readback)",
                 result == .success && after == true)
@@ -278,6 +286,38 @@ import AppKit
         }
     }
 
+    private func prepareAccessibility(_ step: Trial, child: Child, point: CGPoint, token: Int64) async {
+        do {
+            let result = try await findControl { () throws -> AXUIElement? in
+                guard self.child === child, sequence.tag == token, checkFocus() else { throw CancellationError() }
+                return try child.lookup(step, at: point)
+            }
+            guard self.child === child, sequence.tag == token, checkFocus() else { return }
+            _ = try sequence.dispatch(token)
+            let prefix = "AX tries=\(result.tries) "
+            if let hit = result.hit {
+                focus = FocusEvidence(sent: ProcessInfo.processInfo.systemUptime)
+                let (detail, success) = try child.accessibility(step, hit: hit, at: point)
+                ax = (prefix + detail, success)
+            } else {
+                ax = (prefix + "AX control not verified, no action", false)
+            }
+            measure(child, token: token)
+        } catch is CancellationError { return }
+        catch ProbeFailure.stopped(let reason) { finish(reason) }
+        catch { finish("AX preparation failed") }
+    }
+
+    private func measure(_ child: Child, token: Int64) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak child] in
+            guard let self, let child, self.child === child, self.sequence.tag == token else { return }
+            do {
+                try self.sequence.measure(token)
+                try send(Command.measure(token), to: child.input.fileHandleForWriting)
+            } catch { self.finish("B closed during the trial") }
+        }
+    }
+
     private func handle(_ reply: Reply, from child: Child) throws {
         switch reply {
         case let .ready(main, other) where child.windows.isEmpty:
@@ -286,17 +326,23 @@ import AppKit
             try arm(child)
         case let .armed(token, point, local):
             guard checkFocus() else { return }
-            let step = try sequence.dispatch(token)
-            focus = FocusEvidence(sent: ProcessInfo.processInfo.systemUptime)
-            ax = try child.perform(step, point: point, local: local, tag: token)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak child] in
-                guard let self, let child, self.child === child, self.sequence.tag == token else { return }
-                do {
-                    try self.sequence.measure(token)
-                    try send(Command.measure(token), to: child.input.fileHandleForWriting)
-                } catch { self.finish("B closed during the trial") }
+            let step = try sequence.prepare(token)
+            if step.focus || step == .press {
+                Task { [weak self] in
+                    await self?.prepareAccessibility(step, child: child, point: point, token: token)
+                }
+            } else {
+                _ = try sequence.dispatch(token)
+                focus = FocusEvidence(sent: ProcessInfo.processInfo.systemUptime)
+                let issue = try child.post(step, point: point, local: local, tag: token)
+                if !issue.isEmpty {
+                    focus = nil
+                    ax = (issue, false)
+                }
+                measure(child, token: token)
             }
         case let .focus(token, key, active, time) where sequence.inFlight && sequence.tag == token:
+            guard focus != nil else { throw ProbeFailure.stopped("B gained focus without dispatch") }
             try focus?.record(window: key, activated: active, at: time)
         case let .tracking(token, observation) where sequence.inFlight && sequence.tag == token:
             partial = observation

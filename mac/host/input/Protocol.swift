@@ -121,9 +121,25 @@ struct FocusEvidence {
 
 enum ProbeFailure: Error { case stopped(String) }
 
+// Only the read-only hit test may repeat. Leave the main queue free between
+// attempts so focus changes and interruptions can still stop preparation.
+@MainActor func findControl<T>(_ lookup: () throws -> T?) async throws -> (hit: T?, tries: Int) {
+    let deadline = ContinuousClock.now + .seconds(1)
+    var tries = 0
+    while ContinuousClock.now < deadline {
+        tries += 1
+        let hit = try lookup()
+        guard ContinuousClock.now < deadline else { break }
+        if let hit { return (hit, tries) }
+        guard ContinuousClock.now + .milliseconds(100) < deadline else { break }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+    return (nil, tries)
+}
+
 // A delayed acknowledgment from the previous step must never arm input.
 struct SequenceGuard {
-    private enum Phase { case waiting, arming, dispatched, measuring, done }
+    private enum Phase { case waiting, arming, preparing, dispatched, measuring, done }
     private var phase = Phase.waiting
     private(set) var index = 0
     private(set) var tag = Int64.random(in: 1...Int64(Int32.max))
@@ -136,8 +152,13 @@ struct SequenceGuard {
         guard phase == .waiting else { throw ProbeFailure.stopped("Repeated ready") }
         phase = .arming
     }
-    mutating func dispatch(_ token: Int64) throws -> Trial {
+    mutating func prepare(_ token: Int64) throws -> Trial {
         guard phase == .arming, tag == token, let step else { throw ProbeFailure.stopped("Unexpected arm") }
+        phase = .preparing
+        return step
+    }
+    mutating func dispatch(_ token: Int64) throws -> Trial {
+        guard phase == .preparing, tag == token, let step else { throw ProbeFailure.stopped("Unexpected dispatch") }
         phase = .dispatched
         return step
     }

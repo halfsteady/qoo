@@ -87,8 +87,10 @@ simulated encoder failure and input refusal without inspecting the desktop.
 It includes `make -C mac/host check-relay`, which exercises temporary
 sockets, simultaneous reads and writes, one viewer per start, missing and
 stale sockets, stalled pipes and final messages with a synthetic stream.
-The earlier NV12 host has streamed a real window over SSH. The BGRA
-path, visible corners and behavior during a drag still need a live check.
+A live BGRA check over SSH showed sharp TextEdit text at 603×505 points
+and at sampled sizes during a resize to 841×696. All four initial corners
+were rounded without dark edges. Only the upper left corner was visible
+at the final size. This check did not measure smoothness or color accuracy.
 `make -C mac/host check-video` also decodes a synthetic 603×505 window
 with FFmpeg to check single-pixel lines and both spare edges. It checks
 six flat sRGB patches after encoding from even BGRA, padded BGRA and
@@ -219,11 +221,18 @@ Both variants use two otherwise identical AppKit buttons. `click` and
 The `ID` variants add two window-number hints to clicks and scrolling.
 The `Window` variants construct AppKit mouse events using B's window
 number and local point before posting the Core Graphics events to B.
+If either event cannot be constructed, the probe posts neither, reports
+the missing event and continues.
 The report distinguishes the raw window number, pointer location, hit test,
 first-mouse query, mouseDown handler and button action. An unseen mouse-up
 can mean the button's tracking loop consumed it. `press` is a separate
 AXPress test. `scroll` needs both a tagged wheel event and a change in the
 scroll view's offset.
+
+For AXPress and AXFocused the probe checks the control identifier and
+role. It retries this lookup at 100 ms intervals for up to one second
+and reports the attempt count. Only a verified control receives an
+action, once. The focus timer excludes lookup time.
 
 The first key tests a locally initialized responder without a manual click.
 The last pairs request AXFocused on the second field, then on the other

@@ -26,6 +26,13 @@ private func rejected(_ action: () throws -> Void) throws {
                 try rejected { _ = try flow.dispatch(tag - 1) }
                 try rejected { try flow.measure(tag) }
                 try check(!flow.inFlight)
+                try rejected { _ = try flow.dispatch(tag) }
+                try rejected { _ = try flow.prepare(tag - 1) }
+                try check(try flow.prepare(tag) == expected)
+                try check(!flow.inFlight)
+                try rejected { _ = try flow.prepare(tag) }
+                try rejected { try flow.measure(tag) }
+                try rejected { _ = try flow.dispatch(tag - 1) }
                 try check(try flow.dispatch(tag) == expected)
                 try check(flow.inFlight)
                 try rejected { _ = try flow.dispatch(tag) }
@@ -42,6 +49,18 @@ private func rejected(_ action: () throws -> Void) throws {
             try rejected { _ = try flow.dispatch(last) }
         }
         print("PASS two trial sequences, stale tags, repeated dispatch and premature results")
+
+        var lookups = 0
+        let delayed = try await findControl { () -> String? in
+            lookups += 1
+            return lookups == 3 ? "verified" : nil
+        }
+        try check(delayed.hit == "verified" && delayed.tries == 3 && lookups == 3)
+        let missing = try await findControl { nil as String? }
+        try check(missing.hit == nil && (1...10).contains(missing.tries))
+        let immediate = try await findControl { "ready" }
+        try check(immediate.tries == 1 && immediate.hit == "ready")
+        print("PASS delayed, absent and immediate control lookup")
 
         var focus = FocusEvidence(sent: 10)
         try rejected { try focus.record(window: "main", activated: true, at: 9.9) }
