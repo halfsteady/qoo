@@ -1,7 +1,8 @@
+import CoreGraphics
 import Foundation
 
-// One explicit start accepts at most one viewer. Nothing here remembers a
-// selection or starts sharing on launch, wake or disconnect.
+// App mode accepts one viewer at a time until a local Stop. A picker
+// selection belongs to just one connection.
 @MainActor final class Sharing {
     enum Phase: String {
         case idle = "Not sharing"
@@ -19,6 +20,9 @@ import Foundation
     private(set) var problem: String?
     var changed: (() -> Void)?
     private var server: Server?
+    private var apps: (any AppAccess)?
+    var sharingApps: Bool { apps != nil }
+    var screen = { ScreenState(CGSessionCopyCurrentDictionary() as? [String: Any]) }
     private var cancelWait: DispatchSemaphore?
 
     // Viewer HELLO is a program label supplied by the other end. Keep it
@@ -30,8 +34,25 @@ import Foundation
         return value.isEmpty ? "Unknown" : value
     }
 
-    func start(folder: String? = nil) {
+    func start(folder: String? = nil, apps: (any AppAccess)? = nil) {
         guard phase == .idle else { return }
+        self.apps = apps
+        listen(folder)
+    }
+
+    func appsChanged() {
+        if sharingApps { server?.appsChanged() }
+        changed?()
+    }
+
+    private func listen(_ folder: String?) {
+        if sharingApps && screen() != .available {
+            apps = nil
+            phase = .idle
+            problem = "Mac session unavailable"
+            changed?()
+            return
+        }
         let cancel = DispatchSemaphore(value: 0)
         cancelWait = cancel
         problem = nil
@@ -53,10 +74,10 @@ import Foundation
                     DispatchQueue.main.async { self.serve(fd, done: done) }
                     done.wait()
                 }
-                DispatchQueue.main.async { self.finish(nil) }
+                DispatchQueue.main.async { self.finish(nil, folder: folder) }
             } catch {
                 let message = String(describing: error)
-                DispatchQueue.main.async { self.finish(message) }
+                DispatchQueue.main.async { self.finish(message, folder: folder) }
             }
         }
     }
@@ -65,11 +86,21 @@ import Foundation
         guard phase == .waiting else { done.signal(); return }
         let next = Server(socket: fd)
         server = next
+        if let apps {
+            let check = screen
+            next.screen = check
+            next.makeSession = { writer in
+                try AppSession(apps: apps, available: { check() == .available }, output: writer)
+            }
+        }
         next.event = { [weak self] event in
             guard let self, self.phase != .stopping else { return }
             switch event {
             case .hello(let name): self.viewer = Self.label(name)
             case .choosing: self.phase = .choosing
+            case .inactive:
+                self.phase = .stopping
+                self.problem = "Mac session unavailable"
             case .sharing(let name, let id):
                 self.selection = "\(Self.label(name)) · window \(id)"
                 self.phase = .sharing
@@ -98,12 +129,17 @@ import Foundation
         changed?()
     }
 
-    private func finish(_ error: String?) {
+    private func finish(_ error: String?, folder: String?) {
         if let error, phase != .stopping { problem = error }
         viewer = nil
         selection = nil
         server = nil
         cancelWait = nil
+        if sharingApps && phase != .stopping && error == nil {
+            listen(folder)
+            return
+        }
+        apps = nil
         phase = .idle
         changed?()
     }

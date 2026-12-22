@@ -95,7 +95,7 @@ input-app: build/qoo-input-probe input/Info.plist
 	codesign --verify --strict "$(INPUT_APP)"
 
 # The menu-bar host and the command-line picker share a session implementation.
-MENU = $(filter-out live/main.swift,$(LIVE)) menu/Sharing.swift
+MENU = $(filter-out live/main.swift,$(LIVE)) $(filter-out menu/main.swift,$(wildcard menu/*.swift))
 HOST_APP = build/Qoo Mac Host.app
 .PHONY: host-app check-menu
 build/QooMacHost: $(MENU) menu/main.swift Makefile
@@ -109,7 +109,7 @@ host-app: build/QooMacHost menu/Info.plist
 	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(HOST_APP)"
 	codesign --verify --strict "$(HOST_APP)"
 
-build/menu-tests: $(MENU) tests/MenuTests.swift Makefile
+build/menu-tests: $(MENU) tests/MenuTests.swift tests/AppTests.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 

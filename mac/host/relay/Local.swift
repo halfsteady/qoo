@@ -41,7 +41,7 @@ struct Local {
         }
         let fd = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if !create && fd < 0 && errno == ENOENT {
-            throw LocalError("No local sharing session. Start qoo-mac-share on the Mac.")
+            throw LocalError("No local sharing session. Start qoo-mac-share or Qoo Mac Host on the Mac.")
         }
         var info = stat()
         guard fd >= 0, fstat(fd, &info) == 0, info.st_uid == geteuid(),
