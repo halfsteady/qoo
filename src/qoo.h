@@ -178,7 +178,8 @@ struct qoo_grant {
 	bool own_cursor;  // the cursor was made for this share and ends with it
 	bool paused;
 	bool view;         // it may look, and nothing else
-	uint32_t revision; // goes up whenever it is paused or resumed
+	uint32_t revision; // goes up when it is paused or resumed, kept to a
+	                   // screen, or kept off a desktop
 };
 
 /* Someone at the desk is being asked whether to lend a cursor (grant.c). */
@@ -989,6 +990,7 @@ void qoo_grant_cursor_gone(struct qoo_server *server, uint32_t cursor);
 void qoo_grant_set_fence(struct qoo_server *server, struct qoo_grant *grant,
 	struct qoo_output *output);
 void qoo_grant_fence_sweep(struct qoo_server *server);
+void qoo_grant_narrowed(struct qoo_server *server, uint32_t cursor);
 void qoo_grant_output_gone(struct qoo_output *output);
 void qoo_grant_write(struct qoo_server *server, FILE *out,
 	struct qoo_grant *grant, bool with_token);

@@ -3934,6 +3934,68 @@ def test_a_share_cannot_get_round_its_limits(s):
     s.alive()
 
 
+def test_a_picture_stops_with_its_share(s):
+    """A picture takes a while to make and a while to send. If the share is
+    stopped, or shut out of something, meanwhile, the program does not get it,
+    nor the rest of one it has begun to read; and it is told why."""
+    noise = "foot -W 300x90 -e sh -c 'head -c 60000 /dev/urandom | base64 -w 0; cat'"
+    s.spawn_window(1, noise)
+    time.sleep(0.5)
+
+    def ask(share, words):
+        """Ask for a picture, and do not read the answer yet."""
+        conn = socket.socket(socket.AF_UNIX)
+        conn.settimeout(10)
+        conn.connect(s.env["QOO_SOCKET"])
+        lines = conn.makefile("rb")
+        conn.sendall(f"as {share['token']}\n".encode())
+        assert json.loads(lines.readline())["ok"]
+        conn.sendall((words + "\n").encode())
+        return conn, lines
+
+    whole = None
+    for what in ("nothing", "ended", "paused", "resumed", "closed", "kept", "locked"):
+        for wait in (0, 0.6):  # (while it is made; and when it is, unread but for a bit)
+            share = s.cmd("share", "new", what)["share"]
+            cid = share["cursor"]
+            conn, lines = ask(share, f"shot cursor {cid}")
+            time.sleep(wait)
+            if what == "ended":
+                s.cmd("unshare", share["id"])
+            elif what in ("paused", "resumed"):
+                s.cmd("share-pause", share["id"], "on")
+                if what == "resumed":
+                    s.cmd("share-pause", share["id"], "off")
+            elif what == "closed":
+                s.cmd("desktop-open", "HEADLESS-1", 1, cid, "off")
+            elif what == "kept":
+                s.cmd("share-screen", share["id"], "HEADLESS-1")
+            elif what == "locked":
+                s.cmd("lock")
+            line = lines.readline()
+            reply = json.loads(line)
+            if what == "nothing":
+                assert reply["ok"] is True and shot_image(reply).size == (1600, 900)
+                whole = len(reply["png"])
+                assert whole > 1_000_000, whole  # (more than a connection holds)
+            else:
+                code = {"resumed": "stale_ref", "closed": "stale_ref",
+                        "kept": "stale_ref"}.get(what, what)
+                assert reply["ok"] is False and reply["code"] == code, (what, wait, line[-300:])
+                assert reply["dispatched"] is False and reply["error"], line[-300:]
+                assert len(reply.get("png", "")) < whole / 2, (what, wait, len(line))
+            # The connection goes on, and answers what is asked next.
+            conn.sendall(f"shot cursor {cid}\n".encode())
+            time.sleep(0.05)
+            again = json.loads(lines.readline())
+            assert again["ok"] is (what in ("nothing", "resumed", "closed", "kept")), (what, str(again)[:200])
+            conn.close()
+            if what == "locked":
+                return s.alive()
+            if what != "ended":
+                s.cmd("unshare", share["id"])
+
+
 def test_nobody_else_answers_the_question(s):
     """An app cannot rewrite, or close, the question whether to lend a cursor
     (nor another app's notification from another bus), and gets no more
@@ -5426,6 +5488,7 @@ TESTS = [
     test_typing_text,
     test_nothing_is_left_held,
     test_a_share_cannot_get_round_its_limits,
+    test_a_picture_stops_with_its_share,
     test_nobody_else_answers_the_question,
     test_apps_cannot_stop_the_desktop,
     test_launcher_runs_commands,

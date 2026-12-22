@@ -31,9 +31,13 @@ struct ipc_client {
 	 * nothing more for it until it has. */
 	char *unsent;
 	size_t unsent_len, unsent_at;
-	/* A picture being made, and the reply it goes into. */
+	/* A picture being made, and the reply it goes into. Its share as it was
+	 * when it asked: if that has changed since, it does not get the picture,
+	 * nor the rest of one. (Where in `unsent` the picture is.) */
 	struct qoo_shot_job *shot;
 	char *shot_reply, *shot_path;
+	uint32_t shot_revision;
+	size_t unsent_from, unsent_to;
 	/* A picture asked for while things are on the move there: asked again
 	 * in a moment, when they have arrived. */
 	struct wl_event_source *again_timer;
@@ -468,13 +472,14 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		 * picture is ready; the frame it names is the one it shows. */
 		char frame[96];
 		qoo_frame_token_for(output, view, frame, sizeof(frame));
-		if (asprintf(&client->shot_reply, "{\"ok\":true,\"output\":\"%s\",\"x\":%d,"
+		if (asprintf(&client->shot_reply, "{\"output\":\"%s\",\"x\":%d,"
 				"\"y\":%d,\"width\":%d,\"height\":%d,\"scale\":%g,\"frame\":\"%s\"",
 				output->wlr_output->name, taken.x, taken.y, width, height,
 				taken.width > 0 ? (double)width / taken.width : 1.0, frame) < 0) {
 			client->shot_reply = NULL;
 		}
 		client->shot_path = path ? strdup(path) : NULL;
+		client->shot_revision = server->token_rev;
 	} else if (!strcmp(cmd, "shape")) {
 		/* Show a pointer image until the cursor next moves (for looking). */
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
@@ -1545,27 +1550,73 @@ static int ipc_type_step(void *data) {
 	return 0;
 }
 
+/* A picture takes a while to make, and a large one a while to send. Why a
+ * share does not get it any more, or NULL if it does. */
+static const char *ipc_shot_withheld(struct ipc_client *client) {
+	struct qoo_grant *grant = qoo_grant_by_id(client->server, client->grant);
+	return !client->grant ? NULL : !grant ? "ended" :
+		grant->paused ? "paused" : client->server->locked ? "locked" :
+		grant->revision != client->shot_revision ? "stale_ref" : NULL;
+}
+
+/* (After what has been said of it already, or with nothing before it.) */
+static void write_withheld(FILE *out, const char *code) {
+	fprintf(out, "\"ok\":false,\"error\":\"what this share may see changed while "
+		"the picture was on its way\",\"code\":\"%s\",\"dispatched\":false}\n", code);
+}
+
+/* The rest of a picture that has only been sent in part: not any more, if
+ * the share has changed. The answer ends there, and says so. */
+static void ipc_shot_cut(struct ipc_client *client) {
+	const char *code = client->unsent_at < client->unsent_to ?
+		ipc_shot_withheld(client) : NULL;
+	char *end = NULL;
+	size_t size = 0;
+	FILE *out = code ? open_memstream(&end, &size) : NULL;
+	if (!out) {
+		return;
+	}
+	if (client->unsent_at < client->unsent_from) {
+		fwrite(client->unsent + client->unsent_at, 1,
+			client->unsent_from - client->unsent_at, out);
+	}
+	fputs("\",", out);
+	write_withheld(out, code);
+	fclose(out);
+	free(client->unsent);
+	client->unsent = end;
+	client->unsent_len = size;
+	client->unsent_at = client->unsent_from = client->unsent_to = 0;
+}
+
 /* The picture is ready. */
 static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size) {
 	struct ipc_client *client = data;
+	const char *code = ipc_shot_withheld(client);
 	char *reply = NULL;
-	size_t length = 0;
+	size_t length = 0, from = 0;
 	FILE *out = open_memstream(&reply, &length);
-	if (!ok || !client->shot_reply) {
+	if (code) {
+		fputc('{', out);
+		write_withheld(out, code);
+	} else if (!ok || !client->shot_reply) {
 		reply_error(out, "could not take the picture");
+		fputc('\n', out);
 	} else {
+		/* (Whether it is ok comes last: that is known when it is all sent.) */
 		fputs(client->shot_reply, out);
 		if (client->shot_path) {
 			fputs(",\"path\":", out);
 			qoo_json_string(out, client->shot_path);
 		} else {
 			fputs(",\"png\":\"", out);
+			fflush(out);
+			from = length;
 			fwrite(base64, 1, size, out);
 			fputc('"', out);
 		}
-		fputc('}', out);
+		fputs(",\"ok\":true}\n", out);
 	}
-	fputc('\n', out);
 	fclose(out);
 	client->shot = NULL;
 	free(client->shot_reply);
@@ -1573,18 +1624,25 @@ static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size) 
 	client->shot_reply = client->shot_path = NULL;
 	ipc_send(client, reply, length);
 	free(reply);
+	if (client->unsent && from) {
+		size_t sent = length - client->unsent_len; // (it was all that was waiting)
+		client->unsent_from = from > sent ? from - sent : 0;
+		client->unsent_to = from + size > sent ? from + size - sent : 0;
+	}
 	ipc_client_run(client);
 }
 
 static int ipc_client_event(int fd, uint32_t mask, void *data) {
 	struct ipc_client *client = data;
 	if (client->unsent && (mask & WL_EVENT_WRITABLE)) {
+		ipc_shot_cut(client);
 		client->unsent_at += ipc_write(client, client->unsent + client->unsent_at,
 			client->unsent_len - client->unsent_at);
 		if (client->unsent_at >= client->unsent_len) {
 			free(client->unsent);
 			client->unsent = NULL;
 			client->unsent_len = client->unsent_at = 0;
+			client->unsent_from = client->unsent_to = 0;
 			if (!ipc_client_run(client)) {
 				return 0;
 			}

@@ -144,6 +144,15 @@ void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 	qoo_panel_update(server);
 }
 
+/* A desktop has been closed to a cursor that is shared: what the share saw
+ * before may show it, and no longer counts. */
+void qoo_grant_narrowed(struct qoo_server *server, uint32_t cursor) {
+	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor);
+	if (grant) {
+		grant->revision++;
+	}
+}
+
 /* Keep a share to one screen, or with none let it go anywhere again. */
 void qoo_grant_set_fence(struct qoo_server *server, struct qoo_grant *grant,
 		struct qoo_output *output) {
