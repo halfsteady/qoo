@@ -8,20 +8,37 @@ with Swift 6 and a matching SDK.
 
 ## Share one window (experimental)
 
-From the repository root on the Mac, run `make -C mac/host host`. This
-builds two programs alongside Qoo Probe. Sharing requires macOS 15.2
-or later and a graphical login. It is view-only.
+Sharing requires macOS 15.2 or later and a graphical login. The desktop
+host shares one locally selected window per connection, view only. It
+uses the system picker without asking for a general Screen Recording or
+Accessibility grant. The SSH relay stays separate.
 
-1. In Terminal on the Mac, run `mac/host/build/qoo-mac-share`. Leave it
-   waiting for a viewer. Ctrl-C stops sharing at any time.
+From the repository root on the Mac, `make -C mac/host host` builds
+`qoo-mac-host` (relay) and `qoo-mac-share` (command-line picker).
+`make -C mac/host host-app` also builds a desktop alternative,
+`mac/host/build/Qoo Mac Host.app`, signed ad hoc by default. Its bundle
+identifier is `com.halfsteady.qoo.mac-host`. The two desktop hosts share
+the same socket and lock. Starting a second host leaves the first alone.
+
+1. Open **Qoo Mac Host** in the Mac login session. It starts idle.
+   In its **Qoo** menu bar item choose **Start Sharing…** to wait for
+   one viewer. **Stop Sharing** cancels a wait or ends a connection.
+   Alternatively run `mac/host/build/qoo-mac-share` in Terminal and
+   press Ctrl-C to stop.
 2. On the viewer machine, use `qoo-mac MAC` with an existing trusted SSH
    connection to the same account. If the relay is outside the SSH command
    path, use `qoo-mac --program /absolute/path/to/qoo-mac-host MAC`.
    The viewer starts `qoo-mac-host --stdio` over binary pipes. The relay
    has no picker or capture code. Leave Screen Recording off for sshd.
 3. Choose a window in the system picker on the Mac. Cancel if you weren't
-   expecting this connection. Terminal shows the app and window number.
-   Each start accepts one viewer. To share again, repeat from step 1.
+   expecting this connection. The menu shows the app and window number
+   while sharing. After a disconnect the menu returns to idle and forgets
+   the selection. Start again on the Mac for each new connection.
+
+The menu shows the verified local account and a program label supplied
+by the viewer. Anyone who can connect can choose that label. The relay
+provides no authenticated remote user or machine name. Only use the
+picker when you expect the connection.
 
 The programs meet at `~/.qoo-share/s`, a Unix socket in the account's
 home directory. Only the desktop program creates the folder. Both check
@@ -80,6 +97,12 @@ errors at or below 256 pixels on the long side. If a configuration update
 produces no complete frame for one second, the host restarts that stream
 once. The viewer may have two outstanding pictures. The host keeps the
 latest capture and can force a keyframe when content is static.
+
+`make -C mac/host check-menu` compiles the menu app and exercises the
+session lifecycle with temporary private sockets and synthetic messages.
+It covers a busy host, cancellation during start, wait and connect,
+disconnect, restarting from idle and discarding a partial picture. It
+does not open the menu or picker, send SHOW or inspect real windows.
 
 `make -C mac/host check-host` uses synthetic buffers, Python 3 and VideoToolbox.
 It tests selection, title and size changes, credit, REDRAW, LIVE,

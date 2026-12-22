@@ -128,7 +128,7 @@ struct Local {
     }
 
     // Hold the lock through the entire session, including after unlink.
-    func withViewer(waiting: () -> Void, serve: (Int32) throws -> Void) throws {
+    func withViewer(cancelled: (() -> Bool)? = nil, waiting: () -> Void, serve: (Int32) throws -> Void) throws {
         let dir = try directory(create: true)
         defer { close(dir) }
         guard flock(dir, LOCK_EX | LOCK_NB) == 0 else {
@@ -151,10 +151,27 @@ struct Local {
         defer { if listening { close(listener) } }
         guard address(listener, bindSocket: true) == 0, let info = try socketInfo(),
               listen(listener, 1) == 0 else { throw LocalError("Cannot listen for a viewer") }
+        // The menu can cancel while waiting. Keep the lock and all file
+        // descriptors on this thread, including during concurrent connects.
+        defer { if listening { try? remove(info) } }
+        if cancelled != nil {
+            let flags = fcntl(listener, F_GETFL)
+            guard flags >= 0, fcntl(listener, F_SETFL, flags | O_NONBLOCK) == 0 else {
+                throw LocalError("Cannot configure listener")
+            }
+        }
         waiting()
         while true {
+            if let cancelled {
+                if cancelled() { return }
+                var p = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+                let n = poll(&p, 1, 100)
+                if n == 0 || (n < 0 && errno == EINTR) { continue }
+                guard n > 0, p.revents & Int16(POLLIN) != 0 else { throw LocalError("Viewer wait failed") }
+                if cancelled() { return }
+            }
             let fd = accept(listener, nil, nil)
-            if fd < 0 && errno == EINTR { continue }
+            if fd < 0 && (errno == EINTR || (cancelled != nil && errno == EAGAIN)) { continue }
             guard fd >= 0 else { throw LocalError("Cannot accept viewer") }
             defer { close(fd) }
             guard sameUser(fd) else { continue }

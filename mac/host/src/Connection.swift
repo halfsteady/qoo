@@ -50,6 +50,9 @@ final class Connection {
         }
     }
 
+    // Even a failed final write must retire asynchronous video callbacks.
+    func disconnect() { ended = true }
+
     func finish() throws {
         guard !ended else { return }
         do { try reader.finish() }
