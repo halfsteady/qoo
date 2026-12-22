@@ -49,8 +49,8 @@ struct input {
 static struct wire_out *begin(struct input *input, enum wire_kind kind,
 		struct window *window) {
 	struct link *link = input->instance->viewer->link;
-	if (!link || !window || !window->id) {
-		return NULL; // (the Mac does not know it, or not yet again)
+	if (!link || !window || !window->id || input->instance->viewer->trouble) {
+		return NULL; // (the Mac does not know it, or not yet again; or is locked)
 	}
 	struct wire_out *out = link_begin(link, kind, window->id);
 	wire_put_u32(out, 0);
@@ -83,7 +83,8 @@ static void put_place(struct input *input, struct wire_out *out) {
 
 /* (In a window that has no picture yet there is nothing to point at.) */
 static bool seen(struct input *input) {
-	return input->over && input->over->picture_geometry;
+	return input->over && input->over->picture_geometry &&
+		!input->instance->viewer->trouble;
 }
 
 static void send_motion(struct input *input) {
@@ -139,15 +140,19 @@ static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t seria
 	input_shape(input);
 }
 
-/* The pointer has left, or its window or the pointer itself has gone. */
-static void let_go_pointer(struct input *input) {
+static void send_leave(struct input *input) {
 	input_drop_buttons(input);
 	if (begin(input, WIRE_V_LEAVE, input->over)) {
 		send(input);
 	}
-	input->over = NULL;
 	input->moved = false;
 	memset(&input->scroll, 0, sizeof(input->scroll));
+}
+
+/* The pointer has left, or its window or the pointer itself has gone. */
+static void let_go_pointer(struct input *input) {
+	send_leave(input);
+	input->over = NULL;
 }
 
 static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
@@ -352,18 +357,22 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard,
 	input->state = state;
 }
 
-/* What is typed goes elsewhere, or the window or the keyboard has gone. */
-static void let_go_keyboard(struct input *input) {
+static void let_go_keys(struct input *input) {
 	repeat_stop(input);
 	input->ndown = 0;
 	send_focus(input, input->focus, false); // (which lets go of all keys)
+	if (input->compose) {
+		xkb_compose_state_reset(input->compose);
+	}
+}
+
+/* What is typed goes elsewhere, or the window or the keyboard has gone. */
+static void let_go_keyboard(struct input *input) {
+	let_go_keys(input);
 	input->focus = NULL;
 	/* From here on nobody tells us what is held. */
 	if (input->state) {
 		xkb_state_update_mask(input->state, 0, 0, 0, 0, 0, 0);
-	}
-	if (input->compose) {
-		xkb_compose_state_reset(input->compose);
 	}
 }
 
@@ -402,8 +411,8 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
 	struct input *input = data;
 	xkb_keycode_t code = key + 8;
 	bool down = state == WL_KEYBOARD_KEY_STATE_PRESSED;
-	if (!input->state) {
-		return;
+	if (!input->state || input->instance->viewer->trouble) {
+		return; // (what goes down now is not known to be down later, either)
 	}
 	int at = 0;
 	while (at < input->ndown && input->down[at].key != code) {
@@ -585,6 +594,20 @@ void input_lost(struct input *input) {
 void input_found(struct input *input, struct window *window) {
 	if (input->focus == window) {
 		send_focus(input, window, true);
+	}
+}
+
+void input_pause(struct input *input) {
+	if (input) {
+		send_leave(input);
+		let_go_keys(input);
+	}
+}
+
+void input_resume(struct input *input) {
+	if (input) {
+		send_focus(input, input->focus, true);
+		input->moved = input->over; // (it goes there before the next press)
 	}
 }
 
