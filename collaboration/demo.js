@@ -67,7 +67,7 @@
   $('apply').onclick = () => {
     const ok = act(state, pending, 'toggle', 0);
     $('result').textContent = ok ? 'Applied. The first task changed.' :
-      'Blocked. The workspace changed after Pip queued the edit.';
+      'Blocked. The list or Pip’s access changed after the edit was queued.';
     pending = null;
     draw();
   };
@@ -216,6 +216,9 @@
       person === 'pip' ? 'Pip can update this list for one task. No other windows are visible.' :
       name + (rows.some(r => r.interact) ? ' can change the shared checklist.' : ' can read the shared checklist.') +
       (arranger && rows.filter(r => r.key).length > 1 ? ' Use Earlier to reorder windows.' : arranger ? '' : ' Jo controls the layout.');
+    if (rows && shared && person === 'jo' && !state.sources.get('mac').capture) {
+      $('caption').textContent = 'Mac sharing stopped. The original window stays open.';
+    }
     const audience = state.objects.get('note').audience;
     for (const button of options) pressed(button, button.dataset.note === audience);
     $('notehint').textContent = {

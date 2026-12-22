@@ -15,7 +15,7 @@ const Workspace = (() => {
       arrangers: new Set(), blocked: new Set(), order: ['list', 'mac', 'note']
     };
     const state = {
-      revision: 1, locked: false, people,
+      grants: new Map(), locked: false, people,
       sessions: new Map([...people.keys()].map(id => [id, { person: id, active: true }])),
       groups: new Map([['team', new Set(['bea', 'kai'])], ['editors', new Set(['kai'])]]),
       spaces: new Map([['studio', project]]),
@@ -109,7 +109,7 @@ const Workspace = (() => {
     const source = item.source && state.sources.get(item.source);
     if (item.kind === 'remote' && (!source?.capture || source.owner !== item.owner ||
         source.generation !== item.generation)) return false;
-    const view = own || item.audience === 'members' || !!item.readers?.has(actor);
+    const view = own || item.audience === 'members' || (!!item.readers && matches(state, item.readers, actor));
     if (action === 'discover') return view || item.audience === 'placeholder';
     if (!view) return false;
     switch (action) {
@@ -129,11 +129,12 @@ const Workspace = (() => {
   function project(state, session, space, now = Date.now()) {
     if (!desktop(state, session, space, 'enter', now)) return null;
     const result = [];
+    let boxes = 0;
     for (const key of state.spaces.get(space).order) {
       const allowed = action => can(state, session, space, key, action, now);
       if (!allowed('discover')) continue;
       if (!allowed('view')) {
-        result.push({ kind: 'placeholder' });
+        boxes++;
         continue;
       }
       const item = state.objects.get(key);
@@ -142,6 +143,7 @@ const Workspace = (() => {
       if (item.kind === 'note') row.body = item.body;
       result.push(row);
     }
+    for (let i = 0; i < boxes; i++) result.push({ kind: 'placeholder' });
     return result;
   }
 
@@ -182,26 +184,55 @@ const Workspace = (() => {
         default: return false;
       }
     }
-    state.revision++;
+    invalidate(state);
     return true;
   }
 
-  // These tickets stay with the trusted dispatcher. They carry no pixels or
-  // document data. The coarse revision invalidates pending work on any change.
+  // A move depends only on the order the person can see. Content edits
+  // depend on the version of one object. Neither depends on hidden activity.
+  function visibleOrder(state, session, space, now) {
+    return JSON.stringify(state.spaces.get(space).order.filter(key =>
+      can(state, session, space, key, 'view', now)));
+  }
+
+  function valid(state, grant, now) {
+    const { session, person, space, key, action, order } = grant;
+    return person === principal(state, session) && can(state, session, space, key, action, now) &&
+      (action !== 'move' || order === visibleOrder(state, session, space, now));
+  }
+
+  // Only the dispatcher holds these tokens. Retire a revoked grant even if
+  // the same right is later restored. One token per active scope in this lab.
+  function invalidate(state, now = Date.now()) {
+    for (const [id, grant] of state.grants) {
+      if (!valid(state, grant, now)) state.grants.delete(id);
+    }
+  }
+
   function queue(state, session, space, key, action, now = Date.now()) {
     if (!can(state, session, space, key, action, now)) return null;
-    return Object.freeze({ session, person: principal(state, session), space, key, action, revision: state.revision });
+    const person = principal(state, session);
+    const id = JSON.stringify([session, person, space, key, action]);
+    let grant = state.grants.get(id);
+    if (!grant || !valid(state, grant, now)) {
+      const order = action === 'move' ? visibleOrder(state, session, space, now) : null;
+      grant = Object.freeze({ id, session, person, space, key, action, order });
+      state.grants.set(id, grant);
+    }
+    const version = state.objects.get(key).version ?? 0;
+    return Object.freeze({ grant, version });
   }
 
   function current(state, ticket, now = Date.now()) {
-    return !!ticket && ticket.revision === state.revision &&
-      ticket.person === principal(state, ticket.session) &&
-      can(state, ticket.session, ticket.space, ticket.key, ticket.action, now);
+    const grant = ticket?.grant;
+    if (!grant || state.grants.get(grant.id) !== grant || !valid(state, grant, now)) return false;
+    return !['view', 'interact'].includes(grant.action) ||
+      ticket.version === (state.objects.get(grant.key).version ?? 0);
   }
 
   function act(state, ticket, op, arg) {
     if (!current(state, ticket)) return false;
-    const { key, action, space, session } = ticket;
+    const { key, action, space, session } = ticket.grant;
     const item = state.objects.get(key);
     if (op === 'earlier' && action === 'move') {
       const order = state.spaces.get(space).order;
@@ -221,7 +252,8 @@ const Workspace = (() => {
         item.items.push({ text: arg.trim(), done: false });
       } else return false;
     } else return false;
-    state.revision++;
+    if (action === 'move') invalidate(state);
+    else item.version = (item.version ?? 0) + 1;
     return true;
   }
 

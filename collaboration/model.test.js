@@ -213,3 +213,52 @@ for (const example of require('./scenarios.json')) {
     assert.deepEqual(actual, example.expected);
   });
 }
+
+test('group readers see the note unless blocked, without edit access', () => {
+  const s = create(), note = s.objects.get('note');
+  note.readers.add('group:team');
+  for (const who of ['kai', 'bea']) {
+    assert.ok(can(s, who, desk, 'note', 'view'));
+    assert.equal(can(s, who, desk, 'note', 'interact'), false);
+  }
+  note.blocked.add('bea');
+  assert.equal(can(s, 'bea', desk, 'note', 'discover'), false);
+  assert.equal(can(s, 'pip', desk, 'note', 'view'), false);
+});
+
+test('private changes preserve unrelated queued edits, conflicting edits expire', () => {
+  const s = create(), kai = edit(s, 'kai'), pip = edit(s, 'pip');
+  assert.ok(act(s, queue(s, 'jo', desk, 'note', 'interact'), 'write', 'Private update'));
+  configure(s, 'jo', 'read', true);
+  configure(s, 'jo', 'edit', true);
+  assert.ok(current(s, pip));
+  assert.ok(act(s, kai, 'toggle', 0));
+  assert.equal(act(s, pip, 'toggle', 0), false);
+});
+
+test('placeholder position and queued moves reveal no private reordering', () => {
+  const s = create();
+  configure(s, 'jo', 'note', 'placeholder');
+  configure(s, 'jo', 'arrange', true);
+  const before = project(s, 'bea', desk);
+  const move = who => queue(s, who, desk, 'mac', 'move');
+  const bea = move('bea'), kai = move('kai');
+  assert.ok(act(s, queue(s, 'jo', desk, 'note', 'move'), 'earlier'));
+  assert.deepEqual(project(s, 'bea', desk), before);
+  assert.ok(act(s, bea, 'earlier'));
+  assert.equal(current(s, kai), false);
+  assert.ok(act(s, queue(s, 'jo', desk, 'list', 'move'), 'earlier'));
+  assert.ok(act(s, queue(s, 'jo', desk, 'list', 'move'), 'earlier'));
+  assert.equal(current(s, bea), false);
+});
+
+test('a restarted source or task cannot revive an old ticket', () => {
+  const s = create(), pip = edit(s, 'pip'), frame = queue(s, 'bea', desk, 'mac', 'view');
+  configure(s, 'jo', 'agent', false);
+  configure(s, 'jo', 'agent', true);
+  assert.equal(current(s, pip), false);
+  assert.ok(current(s, frame));
+  configure(s, 'jo', 'capture', false);
+  configure(s, 'jo', 'capture', true);
+  assert.equal(current(s, frame), false);
+});

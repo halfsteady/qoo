@@ -9,10 +9,11 @@ Open [index.html](index.html) from a local checkout in a browser. No server, acc
 ## Try it in a minute
 
 1. As **Jo**, edit the yellow note. Switch to **Bea**. The note disappears and the shared checklist is read-only.
-2. Choose **Box only**. Bea sees an unnamed rectangle. Switch on **Also let Bea read the note**. Bea gets the text. **Kai** still sees the box.
+2. Choose **Box only**. Bea sees an unnamed rectangle at the end even if Jo moves the note. Switch on **Also let Bea read the note**. Bea gets the text. **Kai** still sees the box.
 3. As **Kai**, add a task. Return to **Bea** and see the change. Choose **My desk** to get a separate checklist. Each person has their own.
-4. Enable **Team can rearrange**. Bea can move a window earlier while the checklist stays read-only. Turn off **Mac shares this window** and the sample document disappears for everyone.
+4. Enable **Team can rearrange**. Bea can move a window earlier while the checklist stays read-only. Turn off **Mac shares this window** and the sample document disappears for everyone. Jo sees a message that sharing stopped.
 5. Choose **Pip**. The agent gets just the shared checklist. **Queue edit**, turn off **Pip can edit the list**, then **Apply edit**. The stale edit is refused. Re-enabling access before applying also leaves the old edit invalid.
+6. **Reset**, queue another edit, then change Jo’s private note. Applying the queued edit still works. Try changing the shared checklist instead and the pending edit is refused.
 
 ## Run the checks
 
