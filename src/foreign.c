@@ -169,15 +169,16 @@ static void server_request_activate(struct wl_listener *listener, void *data) {
 	struct wlr_xdg_activation_v1_request_activate_event *event = data;
 	struct wlr_xdg_toplevel *xdg_toplevel =
 		wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
-	uint32_t launched_by = (uint32_t)(uintptr_t)event->token->data;
-	if (!xdg_toplevel || (!event->token->seat && !launched_by)) {
+	uint32_t number = (uint32_t)(uintptr_t)event->token->data;
+	if (!xdg_toplevel || (!event->token->seat && !number)) {
 		return; // not a window, or not the result of anyone's input
 	}
 	/* Whose doing it is: the cursor that launched something (the token is
 	 * one qoo gave out with the launch), or the one using the app that asks. */
-	struct qoo_cseat *cs = launched_by ? NULL :
+	struct qoo_cseat *cs = number ? NULL :
 		cseat_for_seat(server, event->token->seat);
-	struct qoo_cursor *cursor = launched_by ? qoo_cursor_by_id(server, launched_by) :
+	struct qoo_launch *launch = qoo_launch_by_number(server, number);
+	struct qoo_cursor *cursor = launch ? qoo_cursor_by_id(server, launch->cursor_id) :
 		cs ? qoo_cseat_user(cs) : NULL;
 	if (!cursor) {
 		return;
@@ -191,9 +192,9 @@ static void server_request_activate(struct wl_listener *listener, void *data) {
 	wlr_log(WLR_DEBUG, "window %u asked for by cursor %u (%s)", toplevel->id,
 		cursor->id, toplevel->mapped ? "open" : "not open yet");
 	if (!toplevel->mapped) {
-		toplevel->asked_by = launched_by; // (it is that cursor's when it opens)
-	} else if (launched_by) {
-		qoo_toplevel_claim(toplevel, cursor);
+		toplevel->asked_by = number; // (it is that launch's when it opens)
+	} else if (launch) {
+		qoo_toplevel_claim(toplevel, launch);
 	} else {
 		qoo_cursor_set_focus(cursor, toplevel);
 	}

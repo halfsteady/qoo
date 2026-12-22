@@ -886,6 +886,15 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 			}
 			fputc(']', out);
 		}
+		/* The agents its windows are open to. (None of a share's business.) */
+		if (!server->ipc_cursor) {
+			fputs("],\"open_to\":[", out);
+			for (int d = 0; d < output->ndesktops; d++) {
+				fputs(d ? "," : "", out);
+				struct qoo_let nobody = {0}, *let = qoo_desktop_let_of(output, d);
+				qoo_let_write(server, out, let ? let : &nobody);
+			}
+		}
 		fputs("],\"qooers\":[", out);
 		for (int d = 0; d < output->ndesktops; d++) {
 			fprintf(out, "%s[", d ? "," : "");
@@ -987,6 +996,22 @@ void qoo_desktops_save(struct qoo_output *output) {
 	qoo_setting_set(output->server, key, any_color ? colors : NULL);
 	snprintf(key, sizeof(key), "desktop_closed.%s", output->wlr_output->name);
 	qoo_setting_set(output->server, key, any_closed ? closed : NULL);
+
+	/* The ones whose windows are open to every agent. (A particular one is
+	 * let in for as long as its loan lasts.) */
+	char use[QOO_MAX_DESKTOPS * 4 + 1] = "";
+	bool any_use = false;
+	first = true;
+	for (int d = 0; d < output->ndesktops; d++) {
+		if (!output->desktop_owner[d]) {
+			strcat(use, first ? "" : "|");
+			strcat(use, output->desktop_let[d].all ? "all" : "");
+			any_use = any_use || output->desktop_let[d].all;
+			first = false;
+		}
+	}
+	snprintf(key, sizeof(key), "desktop_use.%s", output->wlr_output->name);
+	qoo_setting_set(output->server, key, any_use ? use : NULL);
 
 	/* And which are infinite, unless that is the usual thing for all. */
 	char infinite[QOO_MAX_DESKTOPS * 4 + 1] = "";
@@ -1223,6 +1248,15 @@ void qoo_desktop_output_init(struct qoo_output *output) {
 		}
 		at = end ? end + 1 : NULL;
 	}
+	memset(output->desktop_let, 0, sizeof(output->desktop_let));
+	snprintf(key, sizeof(key), "desktop_use.%s", output->wlr_output->name);
+	saved = qoo_setting_get(server, key);
+	d = 0;
+	for (const char *at = saved; at && d < output->ndesktops; d++) {
+		output->desktop_let[d].all = !strncmp(at, "all", 3);
+		at = strchr(at, '|');
+		at = at ? at + 1 : NULL;
+	}
 	snprintf(key, sizeof(key), "desktop_infinite.%s", output->wlr_output->name);
 	saved = qoo_setting_get(server, key);
 	d = 0;
@@ -1280,6 +1314,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 		output->desktop_owner[d] = output->desktop_owner[d - 1];
 		output->desktop_color[d] = output->desktop_color[d - 1];
 		output->planes[d] = output->planes[d - 1];
+		output->desktop_let[d] = output->desktop_let[d - 1];
 		memcpy(output->desktop_barred[d], output->desktop_barred[d - 1],
 			sizeof(output->desktop_barred[0]));
 	}
@@ -1289,6 +1324,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	output->desktop_color[index] = 0;
 	output->planes[index] = (struct qoo_plane_state){
 		.on = !owner && qoo_plane_usual(), .zoom = 1};
+	output->desktop_let[index] = (struct qoo_let){0}; // (to nobody; see access.c)
 	/* Who may use it: one made for a full-screen window, whoever could use
 	 * the desktop that window came from; a plain new one, everyone who is
 	 * not being kept to particular desktops. */
@@ -1312,6 +1348,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	}
 	memcpy(output->desktop_barred[index], barred, sizeof(barred));
 	output->ndesktops++;
+	qoo_sheet_renumber(output, index, 1);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		if (cursor->away && cursor->away_output == output &&
@@ -1388,12 +1425,14 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 		}
 	}
 	qoo_views_renumber(output, index, -1);
+	qoo_sheet_renumber(output, index, -1);
 	for (int d = index; d + 1 < output->ndesktops; d++) {
 		memcpy(output->desktop_names[d], output->desktop_names[d + 1],
 			sizeof(output->desktop_names[0]));
 		output->desktop_owner[d] = output->desktop_owner[d + 1];
 		output->desktop_color[d] = output->desktop_color[d + 1];
 		output->planes[d] = output->planes[d + 1];
+		output->desktop_let[d] = output->desktop_let[d + 1];
 		memcpy(output->desktop_barred[d], output->desktop_barred[d + 1],
 			sizeof(output->desktop_barred[0]));
 	}
@@ -1402,6 +1441,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	output->desktop_owner[output->ndesktops] = 0;
 	output->desktop_color[output->ndesktops] = 0;
 	output->planes[output->ndesktops] = (struct qoo_plane_state){.zoom = 1};
+	output->desktop_let[output->ndesktops] = (struct qoo_let){0};
 	memset(output->desktop_barred[output->ndesktops], 0,
 		sizeof(output->desktop_barred[0]));
 	wl_list_for_each(toplevel, &server->toplevels, link) {

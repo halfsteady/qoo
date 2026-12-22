@@ -1599,7 +1599,7 @@ bool qoo_plane_set(struct qoo_output *output, int desktop, bool on) {
 		wl_list_for_each_safe(toplevel, tmp, &server->toplevels, link) {
 			if (toplevel->output == output && toplevel->desktop == desktop &&
 					toplevel->fullscreen) {
-				qoo_toplevel_set_fullscreen(toplevel, false);
+				qoo_toplevel_set_fullscreen(toplevel, false, false);
 			}
 		}
 		*state(output, desktop) = (struct qoo_plane_state){.on = true, .zoom = 1};

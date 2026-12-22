@@ -1,7 +1,8 @@
 /*
  * Client seats: every Wayland client gets a wl_seat global that only it can
  * see. This is what lets several cursors hold keyboard focus at once without
- * any app having to understand multiple seats.
+ * any app having to understand multiple seats. A program that a lent cursor
+ * started does not see everything else there is, either (door.c).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,7 +12,8 @@
 #include "qoo.h"
 
 /* Hide every wl_seat global from every client except the one it was made for,
- * and nearly everything from those who are only to watch (audience.c). */
+ * nearly everything from those who are only to watch (audience.c), and what is
+ * not for them from those who came in by a door of their own (door.c). */
 static bool global_filter(const struct wl_client *client,
 		const struct wl_global *global, void *data) {
 	struct qoo_server *server = data;
@@ -19,7 +21,13 @@ static bool global_filter(const struct wl_client *client,
 		return false;
 	}
 	if (wl_global_get_interface(global) != &wl_seat_interface) {
-		return true;
+		struct qoo_cseat *asking;
+		wl_list_for_each(asking, &server->cseats, link) {
+			if (asking->client == client) {
+				return !asking->door || qoo_door_lets(global);
+			}
+		}
+		return !server->door_coming; // (not one of them yet)
 	}
 	struct wlr_seat *seat = wl_global_get_user_data(global);
 	if (seat == NULL) {
@@ -117,10 +125,32 @@ static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 		event->hotspot_x, event->hotspot_y);
 }
 
-/* Who is using this app, for things it says someone asked for: whoever is
- * typing in it, or has just clicked in it. A pointer passing over it is no
- * request. */
+/* A cursor has pressed something in this app: what the app does next, such as
+ * opening a window, is likely its doing. */
+void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	cs->acted_by = cursor->serial;
+	cs->acted_at = qoo_now_msec();
+}
+
+/* Whose doing is it, if anybody has just done something there? */
+struct qoo_cursor *qoo_cseat_actor(struct qoo_cseat *cs) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &cs->server->cursors, link) {
+		if (cursor->serial == cs->acted_by) {
+			return qoo_now_msec() - cs->acted_at < 2000 ? cursor : NULL;
+		}
+	}
+	return NULL;
+}
+
+/* Who is using this app, for things it says someone asked for: whoever has
+ * just done something in it, or is typing in it. A pointer passing over it is
+ * no request. */
 struct qoo_cursor *qoo_cseat_user(struct qoo_cseat *cs) {
+	struct qoo_cursor *actor = qoo_cseat_actor(cs);
+	if (actor) {
+		return actor;
+	}
 	if (cs->keyboard_owner) {
 		return cs->keyboard_owner;
 	}
@@ -176,6 +206,9 @@ static void cseat_client_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&cs->request_start_drag.link);
 	wl_list_remove(&cs->link);
 	wlr_seat_destroy(cs->seat);
+	if (cs->door) {
+		qoo_door_left(cs->door);
+	}
 	free(cs);
 }
 
@@ -189,6 +222,7 @@ static void server_client_created(struct wl_listener *listener, void *data) {
 	struct qoo_cseat *cs = calloc(1, sizeof(*cs));
 	cs->server = server;
 	cs->client = client;
+	cs->door = server->door_coming;
 	wl_client_get_credentials(client, &cs->pid, NULL, NULL);
 
 	server->seat_for_client = client;

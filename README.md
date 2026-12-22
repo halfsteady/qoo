@@ -194,8 +194,9 @@ look from where they like, whatever the screen is showing.
 Once somebody looks at a desktop, the menu of each window on it (right-click its
 title) says what they see of it: nothing, a grey box, or all of it; a click
 goes on to the next. A window that is shown to somebody has *Seen by Bea* in
-its title and an eye on its button in the bar. The desktop's own menu ends
-their view.
+its title and an eye on its button in the bar. The desktop's own menu says what
+they see of all the windows you have not chosen for, also ones you open later,
+and ends their view.
 
 What is hidden leaves no trace in either. The bar, notifications and pointers
 are not in it at all, and the frames are plain, so that they do not say who
@@ -254,8 +255,40 @@ is, or it is not added), and `GET /api/federation/peers` of the one on
 this machine to find the others. An address is `https://`, or `http://`
 for this machine only.
 
-A lent cursor is a pair of hands at your desk: it can click and type in any
-window it can reach. To keep it out of yours, **keep it to a desktop**:
+**It uses its own windows, and yours when you say so.** A lent cursor clicks
+and types in the windows it has opened. The others it sees, as anyone at the
+desk would, but a click there does nothing, and it cannot close or move them.
+Notifications for you, and the bars and launchers of other programs, are not
+its to press either. A window of its that fills the screen does so on a desktop
+of its own, without turning yours to it. To let it use more, right-click:
+
+- a **window**'s title: *Agents that can use it*, every agent or the ones you
+  pick (`qooctl window-open 5 2 on` lets the agent with cursor 2 use window 5;
+  `all` in place of the 2, every agent);
+- a **desktop** in the bar: the same for whatever window is on it, now or
+  later (`qooctl desktop-use HEADLESS-1 2 all on`), for as long as it is there;
+- the agent's **pill**: *Use every window*, as before there was such a limit
+  (`qooctl share-windows 1 all`; `qooctl share new windows=all claude`; for
+  every loan from now on, Settings → Agents).
+
+Untick it and that right ends there and then, in the middle of a word if need
+be. The agent is out of the window once nothing else lets it in: a window can
+be open to it by itself, by its desktop and by *Use every window*, and the
+switch in the window's menu stays on, and says why, while one of the others
+does. What one agent was given ends with its loan. A desktop goes for the
+windows on it: send a window there, or remove the desktop it was on so that it
+ends up there, and it is open too.
+
+A window it opens in an app of yours is open to it in the same way, and can be
+closed to it. In an app that it started, what you open from inside one of its
+windows is its; start that app yourself, and the window you get is yours. When
+the two of you are in one app, a window that opens goes to whoever has just
+clicked there or pressed a key such as Enter or Ctrl+N. A window's title, or
+its button in the bar, says who it is open to and who started it. If you lend
+your own cursor (`qooctl share 1 ...`) none of this applies: whose click it is
+cannot be told.
+
+To keep it from even seeing what is yours, **keep it to a desktop**:
 right-click its pill in the panel and untick the desktops it should not
 use, or choose *Only this desktop* (`qooctl desktop-open HEADLESS-1 2 3 off`
 keeps cursor 3 off desktop 2). It is then told nothing about the windows on
@@ -276,9 +309,34 @@ running on a screen (`any` lets it go again), and the question that
 `share ask` puts on the desktop says which screen it is asking for. When
 the screen goes away, the shares kept to it end.
 
-What this still does not do: keep it out of your account. A terminal on its
-own screen is a terminal, and what it starts there runs as you. The fence is
-about your windows and what is on your screens, not about your files.
+**What it starts runs as you.** Its programs have your files and the network,
+like anything you start. They show their windows through a socket of that
+agent's own, which is how qoo knows whose they are: through it they can take no
+pictures of the screen, type nothing for others and put nothing over the
+desktop. What you have copied reaches one when you paste there with the
+keyboard, not by your clicking on it.
+
+So the limit to its own windows stops an agent from getting into yours by
+accident. It is **not a wall** against one that means to: a program that runs as
+you can find its way to your other windows, and to anything else that you can.
+A terminal of yours that you open to an agent is the same: what it types there
+runs as you.
+
+To shut in what it starts from then on, tick *Keep programs it starts in a
+container* in Settings → Agents, or say so for one loan: `qooctl share new
+apart=on claude`. That runs in a container of its own, made when it first needs
+one. In there are the apps of the `qoo-dev` image, a folder that is this loan's
+(`qooctl shares` says where it is; it is kept, and `qooctl share new apart=on
+folder=site claude` gives a loan one that you name and can give again), and the
+socket. Your files are not in there, nor the control socket, nor any network:
+with one it could reach whatever listens on this machine, a shared screen
+included. It needs Docker and `./dev image`; where there is none, such an agent
+starts nothing at all.
+
+Ending a loan takes the agent's cursor away at once, and stops nothing it has
+started. The windows it opened stay until you close them, and a program without
+a window may go on running; its files stay where they are. Only a container
+ends with all that is in it, soon after the last window from it has closed.
 
 ## The desktop
 

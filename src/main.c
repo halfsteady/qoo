@@ -195,6 +195,9 @@ int main(int argc, char *argv[]) {
 		}
 	}
 	unsetenv("QOO_STARTUP"); // (not for the programs qoo starts)
+	unsetenv("QOO_BY"); // (and these are about a qoo that this one may run in)
+	unsetenv("QOO_LOAN");
+	unsetenv("QOO_SESSION");
 
 	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
 		server.ipc_path ? server.ipc_path : "(none)");
@@ -202,6 +205,7 @@ int main(int argc, char *argv[]) {
 
 	qoo_agent_stop(&server);
 	qoo_audience_finish(&server);
+	qoo_door_finish(&server);
 	qoo_ipc_finish(&server);
 	wl_display_destroy_clients(server.display);
 	/* The display is never torn down (see below), so remove its socket by

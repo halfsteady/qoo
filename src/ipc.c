@@ -157,6 +157,19 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 	qoo_json_string(out, toplevel->xdg_toplevel->title);
 	fputs(",\"app_id\":", out);
 	qoo_json_string(out, toplevel->xdg_toplevel->app_id);
+	if (toplevel->started_by[0]) {
+		fputs(",\"started_by\":", out);
+		qoo_json_string(out, toplevel->started_by);
+	}
+	/* For an agent: may it use this one? For anyone else: which may, besides
+	 * the one that started it. */
+	if (toplevel->server->ipc_cursor) {
+		fprintf(out, ",\"usable\":%s", qoo_may_use(toplevel->server->ipc_cursor,
+			toplevel) ? "true" : "false");
+	} else if (!qoo_let_none(&toplevel->let)) {
+		fputs(",\"open_to\":", out);
+		qoo_let_write(toplevel->server, out, &toplevel->let);
+	}
 	fprintf(out, ",\"pid\":%d,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d",
 		(int)toplevel->cseat->pid, box.x, box.y, box.width, box.height);
 	fprintf(out, ",\"content\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}"
@@ -231,6 +244,31 @@ static struct qoo_cursor *arg_cursor(struct qoo_server *server, char **rest,
 	return cursor;
 }
 
+/* "all|CURSOR on|off": every agent (NULL), or the one that has that cursor. */
+static bool arg_agent(struct qoo_server *server, char **rest, struct qoo_grant **grant,
+		bool *on, FILE *out) {
+	char *who = qoo_next_word(rest), *how = qoo_next_word(rest);
+	*grant = strcmp(who, "all") ? qoo_grant_for_cursor(server, (uint32_t)atoi(who)) : NULL;
+	*on = !strcmp(how, "on");
+	const char *wrong = !*on && strcmp(how, "off") ? "say who (all, or a cursor), and "
+		"on or off" : strcmp(who, "all") && (!*grant || !(*grant)->own_cursor) ?
+		"that cursor is not lent to an agent" : NULL;
+	if (wrong) {
+		reply_error(out, wrong);
+	}
+	return !wrong;
+}
+
+/* A press is refused, rather than coming to nothing, on what is not this
+ * cursor's to use. */
+static bool barred(struct qoo_cursor *cursor, double x, double y, FILE *out) {
+	if (!qoo_cursor_barred(cursor, x, y)) {
+		return false;
+	}
+	reply_denied(out, QOO_NOT_ITS);
+	return true;
+}
+
 /* A place, or an amount: a plain number. */
 static bool arg_number(char **rest, double *value, FILE *out) {
 	if (qoo_number(qoo_next_word(rest), value)) {
@@ -247,6 +285,7 @@ static bool arg_optional(char **rest, double *value, FILE *out) {
 	return !**rest || arg_number(rest, value, out);
 }
 
+#define MENU_OPEN "a menu is open in another window of that app, and has its keys"
 #define UNTYPABLE "some of that is not text that can be typed"
 
 static int ipc_drag_step(void *data);
@@ -313,15 +352,49 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		char *which = qoo_next_word(&rest);
 		struct qoo_cursor *cursor = NULL;
 		bool view = !strcmp(which, "ask-view") || !strcmp(which, "new-view");
-		/* "screen=NAME" before the label keeps the share to that screen. */
+		/* "screen=NAME" before the label keeps the share to that screen, and
+		 * "apart=on|off" says whether what it starts is kept apart from what
+		 * is the person's, "windows=own|all" which windows it may use (both
+		 * else as chosen in Settings), and "folder=NAME" that what it starts
+		 * finds that folder, from an earlier loan. */
 		struct qoo_output *screen = NULL;
+		enum qoo_apart apart = qoo_apart_chosen(server);
+		char folder[48] = "", about = 0;
+		bool all_windows = qoo_access_chosen(server), said = false;
 		while (*rest == ' ') rest++;
-		if (strcmp(which, "asked") && !strncmp(rest, "screen=", 7)) {
-			char *name = qoo_next_word(&rest) + 7;
-			screen = qoo_output_by_name(server, name);
-			if (!screen || wlr_box_empty(&screen->box)) {
-				reply_error(out, "no such screen, or it is off (see outputs)");
+		while (strcmp(which, "asked") && (!strncmp(rest, "screen=", 7) ||
+				!strncmp(rest, "apart=", 6) || !strncmp(rest, "folder=", 7) ||
+				!strncmp(rest, "windows=", 8))) {
+			about = rest[0];
+			char *value = strchr(qoo_next_word(&rest), '=') + 1;
+			if (about == 's') {
+				screen = qoo_output_by_name(server, value);
+				if (!screen || wlr_box_empty(&screen->box)) {
+					reply_error(out, "no such screen, or it is off (see outputs)");
+					return;
+				}
+			} else if (about == 'w') {
+				if (strcmp(value, "own") && strcmp(value, "all")) {
+					reply_error(out, "windows is own or all");
+					return;
+				}
+				all_windows = !strcmp(value, "all");
+				said = true;
+			} else if (about == 'f') {
+				/* (Not for one who asks: the question does not say so.) */
+				if (!qoo_folder_name(value) || !strncmp(which, "ask", 3)) {
+					reply_error(out, "folder=NAME is one plain word, and for "
+						"share new only");
+					return;
+				}
+				snprintf(folder, sizeof(folder), "%s", value);
+			} else if (!strcmp(value, "off")) {
+				apart = QOO_APART_OPEN;
+			} else if (strcmp(value, "on")) {
+				reply_error(out, "apart is on or off");
 				return;
+			} else {
+				apart = QOO_APART_BOX;
 			}
 			while (*rest == ' ') rest++;
 		}
@@ -331,7 +404,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			 * secret once it is allowed. (ask-view: to look only.) The
 			 * question lasts no longer than the connection that asked. */
 			unescape(rest);
-			if (!qoo_grant_ask(server, rest, view, screen)) {
+			if (!qoo_grant_ask(server, rest, view, screen, apart, all_windows)) {
 				reply_error(out, server->locked ? "the screen is locked" :
 					"another request is already waiting for an answer");
 				return;
@@ -349,12 +422,15 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (strcmp(which, "new") && strcmp(which, "new-view")) {
 			cursor = qoo_cursor_by_id(server, (uint32_t)atoi(which));
 			if (!cursor) {
-				reply_error(out, "usage: share new|new-view|ask|ask-view|CURSOR [screen=NAME] [LABEL]");
+				reply_error(out, "usage: share new|new-view|ask|ask-view|CURSOR [screen=NAME] "
+					"[windows=own|all] [apart=on|off] [folder=NAME] [LABEL]");
 				return;
 			}
-			if (screen) {
-				/* (A cursor with a mouse of its own goes where the mouse goes.) */
-				reply_error(out, "only a cursor made for the share can be kept to a screen");
+			if (screen || (said && !all_windows)) {
+				/* (A cursor with a mouse of its own goes where the mouse goes,
+				 * and whose click it is cannot be told.) */
+				reply_error(out, "only a cursor made for the share can be kept to a "
+					"screen, or to its own windows");
 				return;
 			}
 		}
@@ -363,6 +439,11 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (!grant) {
 			reply_error(out, "that cursor is already shared");
 			return;
+		}
+		grant->apart = apart;
+		grant->all_windows = all_windows || !grant->own_cursor;
+		if (folder[0]) {
+			snprintf(grant->folder, sizeof(grant->folder), "%s", folder);
 		}
 		if (screen) {
 			qoo_grant_set_fence(server, grant, screen);
@@ -381,7 +462,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		fputs("]}", out);
 	} else if (!strcmp(cmd, "unshare") || !strcmp(cmd, "share-pause") ||
-			!strcmp(cmd, "share-screen")) {
+			!strcmp(cmd, "share-screen") || !strcmp(cmd, "share-windows")) {
 		struct qoo_grant *grant =
 			qoo_grant_by_id(server, (uint32_t)atoi(qoo_next_word(&rest)));
 		if (!grant) {
@@ -403,6 +484,16 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				return;
 			}
 			qoo_grant_set_fence(server, grant, screen);
+		} else if (!strcmp(cmd, "share-windows")) {
+			/* share-windows ID own|all: only the ones it opens and those that
+			 * are opened to it, or every one. */
+			char *which = qoo_next_word(&rest);
+			if ((strcmp(which, "own") && strcmp(which, "all")) || !grant->own_cursor) {
+				reply_error(out, grant->own_cursor ? "usage: share-windows ID own|all" :
+					"only a cursor made for the share can be kept to its own windows");
+				return;
+			}
+			qoo_grant_set_all_windows(server, grant, !strcmp(which, "all"));
 		} else {
 			qoo_grant_set_paused(server, grant, strcmp(qoo_next_word(&rest), "off"));
 		}
@@ -561,6 +652,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		char *action = qoo_next_word(&rest);
 		uint32_t button = !strcmp(which, "right") ? BTN_RIGHT :
 			!strcmp(which, "middle") ? BTN_MIDDLE : BTN_LEFT;
+		if (strcmp(action, "up") && barred(cursor, cursor->wlr_cursor->x,
+				cursor->wlr_cursor->y, out)) return;
 		if (!strcmp(action, "down") || !action[0] || !strcmp(action, "click")) {
 			qoo_cursor_button(cursor, now, button, WL_POINTER_BUTTON_STATE_PRESSED);
 			qoo_cursor_frame(cursor);
@@ -586,6 +679,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				!arg_number(&rest, &to_y, out))) return;
 		if (!strcmp(cmd, "scroll-at") && (!arg_optional(&rest, &amounts[0], out) ||
 				!arg_optional(&rest, &amounts[1], out))) return;
+		if (barred(cursor, x, y, out)) return;
 		qoo_cursor_warp(cursor, x, y, now);
 		if (!strcmp(cmd, "scroll-at")) {
 			for (int axis = 0; axis < 2; axis++) {
@@ -639,6 +733,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		/* scroll CURSOR DOWN [RIGHT]: wheel clicks, negative for up / left */
 		double amount, across;
 		if (!arg_optional(&rest, &amount, out) || !arg_optional(&rest, &across, out)) return;
+		if (barred(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, out)) return;
 		if (amount != 0 || across == 0) {
 			qoo_cursor_axis(cursor, now, WL_POINTER_AXIS_VERTICAL_SCROLL,
 				amount * 15, (int32_t)(amount * 120), WL_POINTER_AXIS_SOURCE_WHEEL,
@@ -666,6 +761,16 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
 		unescape(rest);
+		if (server->ipc_cursor && !cursor->launcher &&
+				!qoo_cursor_typing_target(cursor, NULL)) {
+			reply_denied(out, "this cursor is in no window, and its keys go nowhere: "
+				"focus one it may use, or open one");
+			return;
+		} else if (server->ipc_cursor && qoo_cursor_unheard(cursor)) {
+			fputs("{\"ok\":false,\"error\":\"" MENU_OPEN "\",\"code\":\"busy\","
+				"\"dispatched\":false}", out);
+			return;
+		}
 		bool ok = true;
 		size_t typed = qoo_synth_type(cursor, rest, TYPE_STRETCH, &ok);
 		struct ipc_client *client = server->ipc_current;
@@ -708,6 +813,11 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
 		unescape(rest);
+		const char *trouble = qoo_apart_trouble(server, cursor);
+		if (trouble) {
+			reply_denied(out, trouble);
+			return;
+		}
 		pid_t pid = qoo_spawn(server, cursor, rest);
 		fprintf(out, "{\"ok\":%s,\"pid\":%d}", pid > 0 ? "true" : "false", (int)pid);
 	} else if (!strcmp(cmd, "attach")) {
@@ -734,15 +844,44 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "window-open")) {
+		/* window-open WINDOW all|CURSOR on|off: may every agent, or the one
+		 * with that cursor, use this window? */
+		struct qoo_toplevel *toplevel =
+			qoo_toplevel_by_id(server, (uint32_t)atoi(qoo_next_word(&rest)));
+		struct qoo_grant *grant;
+		bool on;
+		if (!toplevel || !toplevel->mapped) {
+			reply_error(out, "no such window");
+		} else if (arg_agent(server, &rest, &grant, &on, out)) {
+			if (qoo_window_let(toplevel, grant, on)) {
+				/* Who can use it now, for whatever reason. */
+				fputs("{\"ok\":true,\"usable_by\":[", out);
+				struct qoo_grant *each;
+				bool first = true;
+				wl_list_for_each(each, &server->grants, link) {
+					if (each->own_cursor && !each->view &&
+							qoo_grant_may(each, toplevel) != QOO_MAY_NOT) {
+						fprintf(out, "%s%u", first ? "" : ",", each->cursor);
+						first = false;
+					}
+				}
+				fputs("]}", out);
+			} else {
+				reply_error(out, "it is open to as many as can be already");
+			}
+		}
 	} else if (!strcmp(cmd, "tips")) {
 		qoo_panel_tips(server, out);
 	} else if (!strcmp(cmd, "desktop-add") || !strcmp(cmd, "desktop-remove") ||
 			!strcmp(cmd, "desktop-name") || !strcmp(cmd, "desktop-color") ||
-			!strcmp(cmd, "desktop-open") || !strcmp(cmd, "desktop-infinite")) {
+			!strcmp(cmd, "desktop-open") || !strcmp(cmd, "desktop-use") ||
+			!strcmp(cmd, "desktop-infinite")) {
 		/* desktop-add OUTPUT [AFTER] [name]; desktop-remove OUTPUT N;
 		 * desktop-name OUTPUT N [name]; desktop-color OUTPUT N [#rrggbb|next];
 		 * desktop-open OUTPUT N CURSOR on|off (off: that cursor is kept
-		 * off it); desktop-infinite OUTPUT N|all on|off|toggle */
+		 * off it); desktop-use OUTPUT N all|CURSOR on|off (every agent, or
+		 * that one, may use the windows on it); desktop-infinite OUTPUT N|all on|off|toggle */
 		struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
 		if (!output) {
 			reply_error(out, "no such output");
@@ -822,6 +961,16 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				reply_error(out, left <= 1 ?
 					"a cursor keeps at least one desktop of a screen" :
 					"too many cursors are kept off that desktop already");
+				return;
+			}
+		} else if (!strcmp(cmd, "desktop-use")) {
+			struct qoo_grant *grant;
+			bool on;
+			if (!arg_agent(server, &rest, &grant, &on, out)) return;
+			if (!qoo_desktop_let(output, which, grant, on)) {
+				reply_error(out, output->desktop_owner[which] ? "that one is a "
+					"full-screen window's: open the window (window-open), or the "
+					"desktop it came from" : "it is open to as many as can be already");
 				return;
 			}
 		} else if (output->desktop_owner[which] ||
@@ -938,7 +1087,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		char *how = qoo_next_word(&rest);
 		qoo_toplevel_set_fullscreen(toplevel, !strcmp(how, "on") ? true :
-			!strcmp(how, "off") ? false : !toplevel->fullscreen);
+			!strcmp(how, "off") ? false : !toplevel->fullscreen,
+			server->ipc_cursor && qoo_cursor_roams(server->ipc_cursor));
 		fprintf(out, "{\"ok\":true,\"fullscreen\":%s}",
 			toplevel->fullscreen ? "true" : "false");
 	} else if (!strcmp(cmd, "minimize") || !strcmp(cmd, "tile")) {
@@ -1252,7 +1402,7 @@ static void ipc_client_close(struct ipc_client *client) {
 	struct qoo_cursor *lent = grant ?
 		qoo_cursor_by_id(client->server, grant->cursor) : NULL;
 	if (lent) {
-		qoo_cursor_release_buttons(lent);
+		qoo_cursor_drop_buttons(lent);
 		qoo_synth_release(lent);
 	}
 	if (client->drag_timer) {
@@ -1602,6 +1752,9 @@ static int ipc_type_step(void *data) {
 	if (!code && cursor->focus_gen != client->type_gen) {
 		code = "stale_ref";
 	}
+	if (!code && qoo_cursor_unheard(cursor)) {
+		code = "busy";
+	}
 	if (!code) {
 		const char *rest = client->type_text + client->type_at;
 		client->type_at += qoo_synth_type(cursor, rest, TYPE_STRETCH, &client->type_ok);
@@ -1615,7 +1768,8 @@ static int ipc_type_step(void *data) {
 	if (code) {
 		snprintf(reply, sizeof(reply), "{\"ok\":false,\"error\":\"the typing was "
 			"cut short%s\",\"code\":\"%s\",\"dispatched\":true}\n",
-			!strcmp(code, "stale_ref") ? ": the keys go somewhere else now" : "", code);
+			!strcmp(code, "stale_ref") ? ": the keys go somewhere else now" :
+			!strcmp(code, "busy") ? ": " MENU_OPEN : "", code);
 	} else {
 		snprintf(reply, sizeof(reply), "%s", client->type_ok ? "{\"ok\":true}\n" :
 			"{\"ok\":false,\"error\":\"" UNTYPABLE "\"}\n");

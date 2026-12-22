@@ -887,9 +887,14 @@ static void rights_prune(struct qoo_audience *audience) {
 	audience->nright = n;
 }
 
+/* (Of window 0: of every one that nothing else was said about.) */
 static void right_set(struct qoo_audience *audience, uint32_t window,
 		enum sight sight) {
 	audience->revision += sight < sight_of(audience, window);
+	if (!window) {
+		audience->others = sight;
+		return;
+	}
 	rights_prune(audience);
 	int i = 0;
 	while (i < audience->nright && audience->right[i].id != window) {
@@ -926,11 +931,12 @@ const char *qoo_audience_sight(struct qoo_server *server, uint32_t id, uint32_t 
 	return sight_names[audience ? sight_of(audience, window) : SIGHT_HIDDEN];
 }
 
-/* Hidden, a box, shown, and hidden again. (By way of the box: one click too
+/* Hidden, a box, shown, and hidden again: a window, or with 0 all those that
+ * nothing else was said about. (By way of the box: one click too
  * many does not show anybody what is in it.) */
 void qoo_audience_turn(struct qoo_server *server, uint32_t id, uint32_t window) {
 	struct qoo_audience *audience = qoo_audience_by_id(server, id);
-	if (audience && qoo_toplevel_by_id(server, window)) {
+	if (audience && (!window || qoo_toplevel_by_id(server, window))) {
 		uint32_t revision = audience->revision;
 		right_set(audience, window, (sight_of(audience, window) + 1) % 3);
 		settle(audience, revision);
@@ -996,8 +1002,7 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 			return USAGE;
 		}
 		if (!strcmp(window, "others")) {
-			audience->revision += (enum sight)sight < audience->others;
-			audience->others = sight;
+			right_set(audience, 0, sight);
 		} else if (qoo_toplevel_by_id(server, (uint32_t)atoi(window))) {
 			right_set(audience, (uint32_t)atoi(window), sight);
 		} else {

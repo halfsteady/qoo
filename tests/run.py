@@ -1136,7 +1136,7 @@ def test_desktop_menu(s):
     menu = sheet(s)
     assert menu["kind"] == "menu" and menu["title"] == "Desktop 2", menu
     assert [r["id"] for r in menu["rows"] if r["kind"] == "item"] == \
-        ["go", "rename", "colour", "infinite", "add", "remove", "share", "settings"], menu
+        ["go", "rename", "colour", "infinite", "add", "remove", "let-all", "share", "settings"], menu
     area = s.outputs()[out]["usable"]
     assert menu["y"] >= area["y"] and menu["x"] >= 0 and \
         menu["y"] + menu["height"] <= area["y"] + area["height"], menu
@@ -3008,10 +3008,46 @@ def test_picking_a_running_app_opens_another_window(s):
     windows = s.windows()
     assert (windows[again]["desktop"], windows[again]["focused_by"]) == (1, [1]), windows[again]
     assert windows[its]["focused_by"] == [cid]
+
+    # (That one is in my editor: it is open to the program because it started
+    # it, which can be taken back. Nothing else of mine is.)
+    usable = lambda: {w["id"] for w in agent.cmd("windows")["windows"] if w["usable"]}
+    assert windows[its]["open_to"] == [cid] and usable() == {its}
+    s.cmd("window-open", its, cid, "off")
+    assert usable() == set()
     s.alive()
 
 
 test_picking_a_running_app_opens_another_window.dbus = True
+
+
+def test_picking_an_app_an_agent_has_running(s):
+    """The other way about: an agent has the editor open, and I pick it. The
+    window is mine, where I am, though it comes from the agent's program."""
+    share, agent = lend(s, "helper")
+    cid = share["cursor"]
+    s.cmd("move", 1, 400, 300)
+    assert agent.cmd("desktop", cid, 2)["ok"] and agent.cmd("move", cid, 900, 500)["ok"]
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text="mousepad")["ok"]
+    its = wait_for(lambda: set(s.windows()) - before, "the agent's window").pop()
+    time.sleep(1)
+    before = set(s.windows())
+    s.cmd("launcher", 1, "open")
+    s.type(1, "mousepad\n")
+    mine = wait_for(lambda: set(s.windows()) - before, "my window").pop()
+    time.sleep(0.5)
+    windows = s.windows()
+    assert windows[its]["pid"] == windows[mine]["pid"]  # (the same program)
+    assert (windows[mine]["desktop"], windows[mine]["focused_by"]) == (1, [1]), windows[mine]
+    assert (windows[its]["desktop"], windows[its]["focused_by"]) == (2, [cid]), windows[its]
+    assert windows[mine]["started_by"] == "helper"  # (whose program it is, it says)
+    assert {w["id"] for w in agent.cmd("windows")["windows"] if w["usable"]} == {its}
+    assert agent.raw(f"focus {cid} {mine}")["code"] == "denied"
+    s.alive()
+
+
+test_picking_an_app_an_agent_has_running.dbus = True
 
 
 def test_screens_have_their_own_desktops(s):
@@ -3174,7 +3210,7 @@ def test_pointer_images(s):
     assert shape() == "ew-resize"
     s.cmd("button", 1, "left", "up")
     wait_for(lambda: s.windows()[win["id"]]["width"] > win["width"] + 40, "the window to grow")
-    assert shape() == "default"
+    wait_for(lambda: shape() == "default", "the pointer's own shape again")  # (it grows in steps)
     s.cmd("move", 1, win["x"] + 200, win["y"] + 12)
     s.cmd("button", 1, "left", "down")
     s.cmd("move", 1, win["x"] + 230, win["y"] + 40)
@@ -3229,7 +3265,7 @@ def test_shared_cursor(s):
     assert len(secret) == 40 and s.cursors()[cid]["name"] == "claude"
     assert s.cursors()[cid]["shared"] == {"id": share["id"], "cursor": cid, "access": "act",
                                           "paused": False, "revision": 1, "screen": None,
-                                          "label": "claude"}
+                                          "label": "claude", "windows": "own", "programs": "door"}
     assert "token" not in json.dumps(s.cmd("shares")) and "token" not in json.dumps(s.cmd("cursors"))
     assert s.q.cmd("share", cid, "again")["ok"] is False  # one share per cursor
 
@@ -3311,6 +3347,7 @@ def test_shared_cursor(s):
                      "type", cid, text="both\n")["ok"]
     # Its window closes under it; its keys fall to the other window, and a
     # guarded line meant for the first is not typed there.
+    s.cmd("window-open", other, cid, "on")
     assert agent.cmd("focus", cid, other)["ok"] and agent.cmd("focus", cid, win)["ok"]
     key = agent.cmd("me")["focus_ref"]
     agent.cmd("close", win)
@@ -3513,7 +3550,7 @@ def test_shared_cursor(s):
     assert agent.cmd("button", cid, "middle")["ok"]
     assert s.cmd("shares")["shares"] == [{"id": share["id"], "cursor": cid, "access": "act",
                                           "paused": False, "revision": 3, "screen": None,
-                                          "label": "claude"}]
+                                          "label": "claude", "windows": "own", "programs": "door"}]
     assert agent.cmd("move", cid, 500, 400)["ok"] and agent.cmd("button", cid, "left")["ok"]
     assert agent.cmd("type", cid, text="again\n")["ok"]
     expect_file(a, "hello\nclicked\nagain\n")
@@ -3613,7 +3650,7 @@ def test_share_kept_to_one_screen(s):
     s.cmd("send", win, "screen", "HEADLESS-1")
     assert s.windows()[win]["output"] == "HEADLESS-1"
     assert s.cursors()[cid]["focus"] is None and cid not in s.windows()[win]["focused_by"]
-    assert agent.cmd("type", cid, text="gone\n")["ok"]
+    assert refused(agent.cmd("type", cid, text="gone\n"))  # (it is in no window)
     assert refused(agent.cmd("focus", cid, win)) and agent.cmd("windows")["windows"] == []
     time.sleep(0.3)
     assert read(b) == "kept in\n"
@@ -3629,7 +3666,7 @@ def test_share_kept_to_one_screen(s):
     assert w["output"] == "HEADLESS-1" and w["x"] + w["width"] > 1700, w
     assert agent.cmd("click", cid, 1660, w["y"] + 120)["ok"]
     assert s.cursors()[cid]["focus"] is None and s.windows()[mine]["focused_by"] == [1]
-    assert agent.cmd("type", cid, text="not mine\n")["ok"]
+    assert refused(agent.cmd("type", cid, text="not mine\n"))
     time.sleep(0.3)
     assert read(a) == ""
 
@@ -3847,7 +3884,7 @@ def test_nothing_is_left_held(s):
     a = os.path.join(s.dir, "a.txt")
     win = s.terminal(1, a)
     time.sleep(0.5)
-    share = s.cmd("share", "new", "helper")["share"]
+    share = s.cmd("share", "new", "windows=all", "helper")["share"]
     cid = share["cursor"]
     s.cmd("focus", cid, win["id"])
 
@@ -3912,7 +3949,7 @@ def test_a_share_cannot_get_round_its_limits(s):
 
     # The menu of a window's title bar offers it only what the share allows,
     # and goes by how things are when a row is pressed.
-    share = s.cmd("share", "new", "screen=HEADLESS-1", "agent")["share"]
+    share = s.cmd("share", "new", "windows=all", "screen=HEADLESS-1", "agent")["share"]
     cid = share["cursor"]
     s.cmd("desktop-open", "HEADLESS-1", 2, cid, "off")
     agent = qooctl.Qoo(s.env["QOO_SOCKET"])
@@ -4023,8 +4060,10 @@ def test_a_picture_stops_with_its_share(s):
             change(what, share)
             line += take(conn)
             reply = json.loads(line)
-            code = what if what in ("ended", "paused", "locked") else "stale_ref"
-            assert reply["ok"] is False and reply["code"] == code, (what, read, line[-300:])
+            codes = [what if what in ("ended", "paused", "locked") else "stale_ref"]
+            # (It may have been stopped there and then, before that was over.)
+            codes += {"resumed": ["paused"], "unlocked": ["locked"]}.get(what, [])
+            assert reply["ok"] is False and reply["code"] in codes, (what, read, line[-300:])
             assert reply["dispatched"] is False and reply["error"], line[-300:]
             assert len(line) < read + whole / 2, (what, read, len(line))
             # The connection goes on, and answers what is asked next.
@@ -4069,7 +4108,7 @@ def test_a_picture_stops_with_its_share(s):
         s.cmd("unshare", share["id"])
 
     # A drag is not gone on with either after a pause, short as it may be.
-    share = s.cmd("share", "new", "drag")["share"]
+    share = s.cmd("share", "new", "windows=all", "drag")["share"]
     conn = ask_as(s, share, f"drag {share['cursor']} 700 600 900 700")
     time.sleep(0.05)
     change("resumed", share)
@@ -4590,6 +4629,22 @@ def test_an_audience_in_the_menus(s):
     s.cmd("sheet", share["cursor"], "window", a)
     assert not [r for r in sheet(s, share["cursor"])["rows"] if r["id"].startswith("seen-")]
     s.cmd("sheet", share["cursor"], "close")
+    # The desktop's menu: what they see of whatever nothing was said about.
+    s.cmd("sheet", 1, "desktop", "HEADLESS-1", 1)
+    assert sheet_row(s, "seen-rest-1")["value"] == "Nothing" and "Bea" in sheet_row(s, "seen-rest-1")["label"]
+    click_row(s, "seen-rest-1")
+    wait_for(lambda: seen(bea) == ["list", "box"], "the other to be a box")
+    click_row(s, "seen-rest-1")
+    wait_for(lambda: seen(bea) == ["list", "secret"], "it to be shown")
+    assert sheet_row(s, "seen-rest-1")["value"] == "All of it" and by(b) == "Bea"
+    s.screenshot("desktop-menu")
+    late = s.spawn_window(1, "foot -T late -W 20x5 -e cat")["id"]
+    wait_for(lambda: "late" in seen(bea), "a later one to be shown too")
+    s.cmd("close", late)
+    s.cmd("sheet", 1, "desktop", "HEADLESS-1", 1)
+    click_row(s, "seen-rest-1")
+    wait_for(lambda: seen(bea) == ["list"], "only what was chosen to be left")
+    assert seen(kai) == ["list"] and by(b) == ""
     s.cmd("sheet", 1, "desktop", "HEADLESS-1", 1)
     click_row(s, "seen-1")
     wait_for(lambda: [x["name"] for x in s.cmd("audiences")["audiences"]] == ["Kai", "Elsewhere"], "Bea's to end")
@@ -4912,7 +4967,7 @@ def test_overview(s):
 
     # A program at work on this screen: its clicks and keys go to the windows,
     # as ever, but it does not get to see the other desktops.
-    share = s.cmd("share", "new", text="bot")["share"]
+    share = s.cmd("share", "new", "windows=all", "bot")["share"]
     agent = qooctl.Qoo(s.env["QOO_SOCKET"])
     assert agent.cmd("as", share["token"])["ok"]
     lent = share["cursor"]
@@ -5624,7 +5679,7 @@ def test_infinite_desktop_and_a_lent_cursor(s):
     a = s.terminal(1, fa)["id"]
     s.cmd("desktop-infinite", "HEADLESS-1", "all", "on")
     look(s, 1, "zoom", 0.5)
-    share = s.cmd("share", "new", "helper")["share"]
+    share = s.cmd("share", "new", "windows=all", "helper")["share"]
     agent = qooctl.Qoo(s.env["QOO_SOCKET"])
     assert agent.cmd("as", share["token"])["ok"]
     lent = share["cursor"]
@@ -5866,7 +5921,7 @@ def test_a_window_an_agent_had_is_let_go(s):
     s.cmd("move", 1, side["x"] + 500, 300)
     win = s.terminal(1, os.path.join(s.dir, "w"))["id"]
     s.cmd("send", win, "desktop", 3)
-    share = s.cmd("share", "new", text="bot")["share"]
+    share = s.cmd("share", "new", "windows=all", "bot")["share"]
     lent = share["cursor"]
     s.cmd("focus", lent, "none")
     s.cmd("move", lent, side["x"] + 300, 300)
@@ -5898,7 +5953,7 @@ def test_a_desktop_is_closed_while_an_agent_types_in_it(s):
     win = s.terminal(1, out)["id"]
     s.cmd("output-add", "1280x720", "SIDE")
     side = s.outputs()["SIDE"]
-    share = s.cmd("share", "new", text="bot")["share"]
+    share = s.cmd("share", "new", "windows=all", "bot")["share"]
     lent = share["cursor"]
     agent = qooctl.Qoo(s.env["QOO_SOCKET"])
     assert agent.cmd("as", share["token"])["ok"]
@@ -6016,6 +6071,1113 @@ def test_an_agents_programs_leave_the_keys_alone(s):
     s.alive()
 
 
+def lend(s, *words):
+    """A new cursor on loan: (the share, a connection that is it)."""
+    share = s.cmd("share", "new", *words)["share"]
+    agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert agent.raw("as " + share["token"])["ok"]
+    return share, agent
+
+
+def test_an_agent_uses_only_its_own_windows(s):
+    """A lent cursor clicks, types and scrolls in the windows it opened. A
+    person's it sees, and nothing it tries on one does anything."""
+    text = os.path.join(s.dir, "mine")
+    mine = s.terminal(1, text)["id"]
+    s.cmd("move", 1, 1500, 850)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    assert share["windows"] == "own"
+    seen = {w["id"]: w for w in agent.cmd("windows")["windows"]}
+    assert seen[mine]["usable"] is False and "usable" not in s.windows()[mine]
+    before = s.windows()[mine]
+    c = before["content"]
+    x, y = c["x"] + 60, c["y"] + 60
+
+    def refused(*words, **more):
+        reply = agent.raw(" ".join(str(w) for w in words) + (" " + more["text"] if more else ""))
+        assert reply["ok"] is False and reply["code"] == "denied" and reply["dispatched"] is False, (words, reply)
+
+    for words in (("focus", cid, mine), ("close", mine), ("minimize", mine), ("tile", mine, "left"),
+                  ("fullscreen", mine), ("pin", mine, "top"), ("send", mine, "desktop", 2),
+                  ("click", cid, x, y), ("drag", cid, x, y, x + 50, y + 50), ("scroll-at", cid, x, y, 3)):
+        refused(*words)
+    agent.cmd("move", cid, x, y)
+    refused("button", cid, "left")
+    refused("scroll", cid, 3)
+    refused("type", cid, text="hello")
+    # (Its title bar is no different; and the bar's button for it does nothing.)
+    refused("click", cid, before["x"] + 60, before["y"] + 10)
+    at = panel_item(s, "window", mine)
+    for button in ("left", "middle", "right"):
+        agent.cmd("move", cid, *at)
+        agent.raw(f"button {cid} {button}")
+    # Nor does somebody at the desk put it in there without opening it.
+    assert s.q.raw(f"focus {cid} {mine}")["ok"] is False
+    # Its own keys and shortcuts: none of them take it there.
+    agent.raw(f"key {cid} alt+tab")
+    agent.raw(f"key {cid} alt+q")
+    time.sleep(0.4)
+    after = s.windows()[mine]
+    assert after == before, (before, after)
+    assert s.cursors()[cid]["focus"] != mine and s.cursors()[1]["focus"] == mine
+
+    # One of its own is as it always was; the two do not mix.
+    its_text = os.path.join(s.dir, "its")
+    known = set(s.windows())
+    assert agent.cmd("spawn", cid, text=f"foot -T its -e sh -c 'cat > {its_text}'")["ok"]
+    its = wait_for(lambda: set(s.windows()) - known, "its window").pop()
+    assert s.windows()[its]["started_by"] == "claude"
+    assert {w["id"]: w for w in agent.cmd("windows")["windows"]}[its]["usable"] is True
+    wait_for(lambda: s.cursors()[cid]["focus"] == its, "it to be in its window")
+    agent.cmd("type", cid, text="abc\n")
+    s.type(1, "xyz\n")
+    expect_file(its_text, "abc\n")
+    expect_file(text, "xyz\n")
+    agent.raw(f"key {cid} alt+tab")
+    time.sleep(0.3)
+    assert s.cursors()[cid]["focus"] == its
+    # Among several, Tab passes over what is not its; and when one closes, the
+    # next of its own has its keys.
+    s.spawn_window(1, "foot -T between")
+    assert agent.cmd("spawn", cid, text="foot -T its-too")["ok"]
+    too = wait_for(lambda: [w["id"] for w in s.windows().values() if w["title"] == "its-too"], "its second")[0]
+    wait_for(lambda: s.cursors()[cid]["focus"] == too, "it to be in its second")
+    for expected in (its, too, its, too):
+        agent.cmd("key", cid, "alt+tab")
+        assert s.cursors()[cid]["focus"] == expected
+    assert agent.cmd("close", too)["ok"]
+    wait_for(lambda: too not in s.windows(), "its second to close")
+    assert s.cursors()[cid]["focus"] == its
+    # A person may use the agent's.
+    s.click_window(1, its)
+    wait_for(lambda: s.cursors()[1]["focus"] == its, "the person to be in it")
+
+    # The question a person is asked says so.
+    assert agent.cmd("close", its)["ok"]
+    wait_for(lambda: its not in s.windows(), "it to close")
+    s.alive()
+
+
+def test_a_window_is_opened_to_an_agent(s):
+    """One window can be opened to one agent or to every one, and closed again:
+    what an agent is doing in it then stops at once."""
+    text = os.path.join(s.dir, "mine")
+    mine = s.terminal(1, text)["id"]
+    other = s.spawn_window(1, "foot -T other")["id"]
+    s.cmd("move", 1, 1500, 850)
+    one, agent = lend(s, "one")
+    two, second = lend(s, "two")
+    a, b = one["cursor"], two["cursor"]
+    usable = lambda who: {w["id"] for w in who.cmd("windows")["windows"] if w["usable"]}
+    assert usable(agent) == usable(second) == set()
+    s.cmd("window-open", mine, a, "on")
+    assert s.windows()[mine]["open_to"] == [a] and usable(agent) == {mine} and usable(second) == set()
+    assert "open_to" not in {w["id"]: w for w in agent.cmd("windows")["windows"]}[mine]
+    assert agent.cmd("focus", a, mine)["ok"]
+    assert second.raw(f"focus {b} {mine}")["code"] == "denied"
+    agent.cmd("type", a, text="abc\n")
+    expect_file(text, "abc\n")
+
+    # Taken back while it types: the rest goes nowhere.
+    s.cmd("window-open", mine, a, "off")
+    assert s.cursors()[a]["focus"] is None or s.cursors()[a]["focus"] != mine
+    assert agent.raw(f"type {a} more")["code"] == "denied"
+    s.type(1, "")
+    time.sleep(0.3)
+    assert read(text) == "abc\n" and "open_to" not in s.windows()[mine]
+
+    # Every agent, and whoever comes later.
+    s.cmd("window-open", mine, "all", "on")
+    assert s.windows()[mine]["open_to"] == "all"
+    assert usable(agent) == usable(second) == {mine}
+    three, third = lend(s, "three")
+    assert usable(third) == {mine}
+    s.cmd("window-open", mine, "all", "off")
+    assert usable(agent) == usable(second) == usable(third) == set()
+
+    # What one was given ends with its loan: the next has the same cursor
+    # number, and nothing else of it.
+    s.cmd("window-open", other, a, "on")
+    s.cmd("unshare", one["id"])
+    again, agent = lend(s, "one")
+    assert again["cursor"] == a and usable(agent) == set() and "open_to" not in s.windows()[other]
+
+    # Nobody does it for themselves, and only for agents.
+    assert agent.raw(f"window-open {mine} all on")["ok"] is False
+    assert agent.raw(f"share-windows {again['id']} all")["ok"] is False
+    assert agent.raw(f"desktop-use {screen_name(s)} 1 all on")["ok"] is False
+    assert usable(agent) == set()
+    for wrong in (f"window-open {mine} 1 on", f"window-open {mine} all perhaps", "window-open 999 all on"):
+        assert s.q.raw(wrong)["ok"] is False, wrong
+    s.alive()
+
+
+def screen_name(s):
+    return s.cmd("outputs")["outputs"][0]["name"]
+
+
+def test_a_desktop_is_opened_to_agents(s):
+    """Whatever window is on a desktop can be opened, to one agent or all. A
+    window that leaves it is not theirs any more."""
+    out = screen_name(s)
+    typed = os.path.join(s.dir, "typed")
+    mine = s.terminal(1, typed)["id"]
+    s.cmd("move", 1, 1500, 850)
+    share, agent = lend(s, "one")
+    _, second = lend(s, "two")
+    cid = share["cursor"]
+    usable = lambda who: {w["id"] for w in who.cmd("windows")["windows"] if w["usable"]}
+    let = lambda: next(d for d in s.cmd("desktops")["screens"] if d["output"] == out)["open_to"]
+    s.cmd("desktop-use", out, 1, cid, "on")
+    assert let()[:2] == [[cid], []] and usable(agent) == {mine} and usable(second) == set()
+    later = s.spawn_window(1, "foot -T later")["id"]
+    assert usable(agent) == {mine, later}
+    assert agent.cmd("focus", cid, mine)["ok"]
+
+    # One that is on every desktop is on none in particular. (And a key that
+    # comes right behind that does not get there.)
+    s.q.file.write(f"pin {mine} desktops\nkey {cid} x\nkey {cid} Return\n".encode())
+    s.q.file.flush()
+    assert all(json.loads(s.q.file.readline())["ok"] for _ in range(3))
+    wait_for(lambda: s.cursors()[cid]["focus"] != mine, "it to be let go")
+    s.cmd("focus", 1, mine)
+    s.type(1, "me\n")
+    expect_file(typed, "me\n")
+    s.cmd("move", 1, 1500, 850)
+    assert usable(agent) == {later}
+    s.cmd("pin", mine, "desktops")
+    assert usable(agent) == {mine, later}
+
+    # Moved to another desktop, by its owner, with the agent in it.
+    assert agent.cmd("focus", cid, mine)["ok"]
+    s.cmd("send", mine, "desktop", 2)
+    wait_for(lambda: s.cursors()[cid]["focus"] != mine, "it to be let go")
+    assert mine not in usable(agent)
+
+    # It stays with the desktop, whatever its number; and with a window that
+    # has gone full screen (which has a desktop to itself then).
+    s.cmd("desktop-add", out)
+    s.cmd("fullscreen", later)
+    wait_for(lambda: s.windows()[later]["fullscreen"], "it to be full screen")
+    assert later in usable(agent) and later not in usable(second)
+    s.cmd("fullscreen", later)
+    wait_for(lambda: not s.windows()[later]["fullscreen"], "it to be a window again")
+
+    # For every agent, kept for the next time; for one, not.
+    s.cmd("desktop-use", out, 1, "all", "on")
+    assert usable(second) >= {later} and let()[0] == "all"
+    assert s.cmd("settings")["settings"][f"desktop_use.{out}"].startswith("all")
+    s.cmd("desktop-use", out, 1, "all", "off")
+    assert usable(second) == set() and f"desktop_use.{out}" not in s.cmd("settings")["settings"]
+    s.alive()
+
+
+def test_an_agent_may_use_every_window(s):
+    """For a loan, or for all to come, as it used to be."""
+    mine = s.spawn_window(1, "foot -T mine")["id"]
+    s.cmd("move", 1, 1500, 850)
+    share, agent = lend(s, "windows=all", "old", "hand")
+    assert share["windows"] == "all" and share["label"] == "old hand"
+    assert agent.cmd("focus", share["cursor"], mine)["ok"]
+    s.cmd("share-windows", share["id"], "own")
+    assert s.cursors()[share["cursor"]]["focus"] != mine
+    assert agent.raw(f"focus {share['cursor']} {mine}")["code"] == "denied"
+    s.cmd("share-windows", share["id"], "all")
+    assert agent.cmd("focus", share["cursor"], mine)["ok"]
+    s.cmd("set", "agent.windows", "all")
+    assert lend(s, "new")[0]["windows"] == "all"
+    assert lend(s, "windows=own", "newer")[0]["windows"] == "own"
+    s.cmd("set", "agent.windows")
+    assert lend(s, "newest")[0]["windows"] == "own"
+    assert s.q.raw("share new windows=some x")["ok"] is False
+
+    # A person's own cursor, lent: whose click it is cannot be told.
+    lent = s.cmd("share", 1, "helper")["share"]
+    assert lent["windows"] == "all"
+    assert s.q.raw(f"share-windows {lent['id']} own")["ok"] is False
+    s.alive()
+
+
+def test_the_menus_open_windows_to_agents(s):
+    """A right click on a window, or on a desktop, says which agents can use
+    it, and changes that."""
+    out = screen_name(s)
+    mine = s.spawn_window(1, "foot -T mine")["id"]
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("cursor-name", cid, "Claude")
+    known = set(s.windows())
+    assert agent.cmd("spawn", cid, text="foot -T its")["ok"]
+    its = wait_for(lambda: set(s.windows()) - known, "its window").pop()
+    usable = lambda: {w["id"] for w in agent.cmd("windows")["windows"] if w["usable"]}
+    s.cmd("sheet", 1, "window", mine)
+    assert not sheet_row(s, f"let-{cid}")["on"] and not sheet_row(s, "let-all")["on"]
+    s.screenshot("window")
+    click_row(s, f"let-{cid}")
+    wait_for(lambda: usable() == {mine, its}, "it to be opened")
+    assert sheet_row(s, f"let-{cid}")["on"]
+    click_row(s, f"let-{cid}")
+    wait_for(lambda: usable() == {its}, "it to be closed")
+    click_row(s, "let-all")
+    wait_for(lambda: usable() == {mine, its}, "it to be open to all")
+    assert not sheet_row(s, f"let-{cid}")["enabled"]
+    click_row(s, "let-all")
+    wait_for(lambda: usable() == {its}, "it to be closed again")
+    s.cmd("sheet", 1, "window", its)
+    row = sheet_row(s, f"let-{cid}")
+    assert row["on"] and not row["enabled"] and "opened" in row["value"]
+    s.cmd("sheet", 1, "desktop", out, 1)
+    s.screenshot("desktop")
+    click_row(s, f"let-{cid}")
+    wait_for(lambda: usable() == {mine, its}, "the desktop to be opened")
+    # Open to it twice over: taking one away leaves the other, and it says so.
+    s.cmd("window-open", mine, cid, "on")
+    s.cmd("sheet", 1, "window", mine)
+    row = sheet_row(s, f"let-{cid}")
+    assert row["on"] and row["enabled"]
+    click_row(s, f"let-{cid}")
+    row = wait_for(lambda: (lambda r: r if r["value"] else None)(sheet_row(s, f"let-{cid}")), "the reason")
+    assert row["on"] and not row["enabled"] and "desktop" in row["value"], row
+    assert usable() == {mine, its}
+    s.cmd("sheet", 1, "desktop", out, 1)
+    click_row(s, f"let-{cid}")
+    wait_for(lambda: usable() == {its}, "the desktop to be closed")
+    s.cmd("sheet", 1, "qooer", cid)
+    click_row(s, f"windows-{cid}")
+    wait_for(lambda: usable() == {mine, its}, "every window to be its")
+    s.cmd("sheet", 1, "close")
+
+    # Its own menu, on its own window, has no such choice.
+    s.cmd("share-windows", share["id"], "own")
+    w = s.windows()[its]
+    agent.cmd("move", cid, w["x"] + 60, w["y"] + 10)
+    assert agent.cmd("button", cid, "right")["ok"]
+    rows = wait_for(lambda: (sheet(s, cid) or {}).get("rows"), "its menu")
+    assert not [r["id"] for r in rows if r["id"].startswith("let-")], rows
+    s.cmd("sheet", cid, "close")
+    s.cmd("sheet", 1, "settings", "agents")
+    s.screenshot("settings")
+    click_row(s, "agent.windows")
+    wait_for(lambda: s.cmd("settings")["settings"].get("agent.windows") == "all", "the setting")
+    click_row(s, "agent.windows")
+    click_row(s, "agent.apart")
+    wait_for(lambda: s.cmd("settings")["settings"].get("agent.apart") == "on", "the container")
+    click_row(s, "agent.apart")
+    s.alive()
+
+
+def test_an_agents_dialogs_are_its_own(s):
+    """What belongs to a window goes with it, and a guess from an app's name
+    gives an agent nothing."""
+    mine = s.spawn_window(1, "mousepad")["id"]
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("move", cid, 900, 500)
+    s.cmd("window-open", mine, cid, "on")
+    assert agent.cmd("focus", cid, mine)["ok"]
+    known = set(s.windows())
+    agent.cmd("key", cid, "ctrl+o")
+    dialog = wait_for(lambda: set(s.windows()) - known, "the dialog").pop()
+    usable = lambda: {w["id"] for w in agent.cmd("windows")["windows"] if w["usable"]}
+    assert dialog in usable()
+    s.cmd("window-open", mine, cid, "off")
+    assert usable() == set()
+    s.cmd("key", 1, "Escape")
+    s.alive()
+
+
+def test_an_agents_programs_have_a_door_of_their_own(s):
+    """What a lent cursor starts can show windows, and that is all: it finds
+    no pictures, no keyboard to type with, no list of windows, no bar to put
+    over things and no control socket, and it is the agent's whatever it says."""
+    s.spawn_window(1, "foot -T private")
+    share, agent = lend(s, "claude")
+    cid, seen = share["cursor"], os.path.join(s.dir, "seen")
+    look = (f"sh -c 'wayland-info > {seen}.globals; grim {seen}.png 2> {seen}.grim; env > {seen}.env; "
+            f"wlr-randr > {seen}.randr 2>&1; wtype hello 2> {seen}.wtype; echo done > {seen}.done'")
+    assert agent.cmd("spawn", cid, text=look)["ok"]
+    wait_for(lambda: os.path.exists(seen + ".done"), "it to have looked")
+    found = set(re.findall(r"interface: '(\w+)'", read(seen + ".globals")))
+    assert {"wl_compositor", "xdg_wm_base", "wl_seat", "wl_shm", "wl_output"} <= found, found
+    assert not [g for g in found if re.search("capture|screencopy|virtual|toplevel|layer|"
+                                              "output_manager|transient|inhibit|lock", g)], found
+    assert not os.path.exists(seen + ".png") and read(seen + ".grim")
+    assert "QOO_SOCKET" not in read(seen + ".env") and "-agent-" in read(seen + ".env")
+    door = re.search("WAYLAND_DISPLAY=(.*)", read(seen + ".env")).group(1)
+    assert os.stat(door).st_mode & 0o777 == 0o600
+    # (Everybody else finds what they did before.)
+    assert "zwlr_screencopy_manager_v1" in s.run("wayland-info")
+    s.screenshot("others-can")
+
+    # It says it is the person's, and that nobody started it: it is the
+    # agent's all the same.
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text="setsid -f env -u XDG_ACTIVATION_TOKEN -u DESKTOP_STARTUP_ID QOO_CURSOR=1 foot -T notes")["ok"]
+    one = wait_for(lambda: set(s.windows()) - before, "its window").pop()
+    assert s.windows()[one]["started_by"] == "claude"
+    assert s.cursors()[cid]["focus"] == one and s.cursors()[1]["focus"] != one
+    assert "started_by" not in s.windows()[s.cursors()[1]["focus"]]
+    s.screenshot("title")
+
+    # The loan ends: what has no window ends with it, windows stay for the
+    # person, nobody else comes in, and with the last window all is over.
+    still = os.path.join(s.dir, "still")
+    assert agent.cmd("spawn", cid, text=f"foot -T second -e sh -c 'while :; do date +%N > {still}; sleep 0.1; done'")["ok"]
+    two = wait_for(lambda: set(s.windows()) - before - {one}, "the second window").pop()
+    s.cmd("unshare", share["id"])
+    assert not os.path.exists(door)
+    time.sleep(1)
+    assert {one, two} <= set(s.windows())
+    s.cmd("close", one)
+    wait_for(lambda: one not in s.windows(), "the first to close")
+    time.sleep(5.5)
+    assert two in s.windows()
+    s.cmd("close", two)
+    wait_for(lambda: two not in s.windows(), "the second to close")
+    s.alive()
+
+    # Its screenshot key does nothing; asked for, its programs are the
+    # person's as they used to be.
+    share, agent = lend(s, "apart=off", "old", "hand")
+    assert share["programs"] == "open" and share["label"] == "old hand"
+    assert agent.cmd("spawn", share["cursor"], text=f"sh -c 'env > {seen}.open; echo done >> {seen}.open'")["ok"]
+    wait_for(lambda: os.path.exists(seen + ".open") and "done" in read(seen + ".open"), "it to have looked")
+    assert "QOO_SOCKET=" in read(seen + ".open") and "WAYLAND_DISPLAY=wayland-0" in read(seen + ".open")
+    assert s.q.cmd("share", "new", "apart=maybe", "x")["ok"] is False
+    s.alive()
+
+
+def test_a_person_pastes_into_an_agents_program(s):
+    """What a person has copied does not reach an agent's program by their
+    clicking on its window, only by their pasting there."""
+    s.cmd("move", 1, 300, 200)
+    s.spawn_window(1, "foot -T mine")
+    subprocess.run(["wl-copy", "secret"], env=s.env, check=True, timeout=10)
+    typed, told = os.path.join(s.dir, "typed"), os.path.join(s.dir, "told")
+    s.cmd("key", 1, "ctrl+shift+v")
+    s.cmd("spawn", 1, text="wl-copy secret")
+    wait_for(lambda: s.run("wl-paste", "-n") == "secret", "it to be copied")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("move", cid, 1100, 500)
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text=f"env WAYLAND_DEBUG=client foot -T its -e sh -c 'cat > {typed}' 2> {told}")["ok"]
+    its = wait_for(lambda: set(s.windows()) - before, "its window").pop()
+    offers = lambda: len(re.findall(r"wl_data_device#\d+\.selection\(wl_data_offer", read(told)))
+    s.click_window(1, its)
+    wait_for(lambda: s.cursors()[1]["focus"] == its, "the person to be in it")
+    s.type(1, "hello ")
+    time.sleep(0.4)
+    assert offers() == 0, "it was told what the person had copied"
+    s.cmd("key", 1, "ctrl+shift+v")
+    wait_for(lambda: offers() == 1, "it to be offered")
+    s.type(1, "\n")
+    expect_file(typed, "hello secret\n")
+    s.alive()
+
+
+APART_TOOLS = os.path.join(tempfile.gettempdir(), f"qoo-tools-{os.getpid()}")
+
+
+def play_docker():
+    """Put a script in Docker's place, and qoo-apart beside it. It writes down
+    what is asked of it; its container takes a while to be made (as long as
+    the file "slow" says) and a while more to be ready; and what it is to run
+    in there it runs here, behind the door it was given. Returns a function:
+    the calls of a kind so far, each as a list of words."""
+    tools = APART_TOOLS
+    with open(os.path.join(tools, "docker"), "w") as f:
+        f.write(f"""#!/bin/sh
+said=$(for word; do printf '%s\\n' "$word"; done; echo ----)
+printf '%s\\n' "$said" >> {tools}/log
+case "$1" in
+inspect) [ -e {tools}/up ] && echo true ;;
+ps) case "$*" in *name=*) [ ! -e {tools}/up ] || echo it ;; esac ;;
+run)
+	sleep "$(cat {tools}/slow 2>/dev/null || echo 0)"
+	for word; do case "$word" in *,dst=/qoo/wayland) echo "$word" > {tools}/door ;; esac; done
+	touch {tools}/up
+	(sleep 0.6; touch {tools}/ready) >/dev/null 2>&1 & ;;
+exec)
+	while [ "$1" != sh ] && [ "$1" != test ]; do shift; done
+	[ "$1" = test ] && {{ [ -e {tools}/ready ]; exit; }}
+	[ -e {tools}/ready ] || {{ echo too early; exit 1; }}
+	WAYLAND_DISPLAY=$(sed 's/.*"src=\\([^"]*\\)".*/\\1/' {tools}/door) exec "$@" ;;
+rm)
+	[ ! -e {tools}/stuck ] || {{ rm {tools}/stuck; exit 1; }}
+	rm -f {tools}/up {tools}/ready ;;
+esac
+""")
+    with open(os.path.join(tools, "flock"), "w") as f:
+        f.write(f"""#!/bin/sh
+[ ! -e {tools}/no-lock ] || {{ rm {tools}/no-lock; exit 1; }}
+exec {shutil.which("flock")} "$@"
+""")
+    shutil.copy(os.path.join(ROOT, "scripts", "qoo-apart"), tools)
+    for name in ("docker", "flock"):
+        os.chmod(os.path.join(tools, name), 0o755)
+    log = os.path.join(tools, "log")
+
+    def calls(*kinds):
+        text = read(log) if os.path.exists(log) else ""
+        found = [c.splitlines() for c in text.split("----\n") if c]
+        return [c for c in found if c[0] in kinds and "test" not in c]
+    return calls
+
+
+def test_an_agents_container(s):
+    """What an agent's container is made with, and that nothing is started
+    where there is none to be had."""
+    apps = os.path.join(APART_TOOLS, "applications")
+    os.makedirs(apps)
+    for name, program in (("Inside", "qoo-app inside"), ("Outside", "foot")):
+        with open(os.path.join(apps, name + ".desktop"), "w") as f:
+            f.write(f"[Desktop Entry]\nType=Application\nName={name}\nExec={program}\n")
+    share, agent = lend(s, "apart=on", "Claude: the big task")
+    cid = share["cursor"]
+    assert share["programs"] == "apart"
+    folders = s.dir + "/.local/share/qoo/agents/"
+    assert share["files"].startswith(folders + "loans/Claude-the-big-task-2"), share
+    assert s.dir not in json.dumps(agent.cmd("me")), "it was told where the person's home is"
+
+    # No Docker: refused, and its keys and its launcher start nothing either.
+    before = set(s.windows())
+    said = agent.cmd("spawn", cid, text="foot")
+    assert (said["ok"], said["code"], said["dispatched"]) == (False, "denied", False), said
+    assert agent.cmd("key", cid, "alt+Return")["ok"]
+    time.sleep(0.7)
+    assert set(s.windows()) == before
+
+    calls = play_docker()
+    command = "qoo-app inside 'two words' \"$HOME\""
+    assert agent.cmd("spawn", cid, text=command)["ok"]
+    ran = wait_for(lambda: calls("exec"), "it to be run")[0]
+    assert ran[-3:] == ["sh", "-c", command.removeprefix("qoo-app ")], ran
+    made, = calls("run")
+    name = made[made.index("--name") + 1]
+    assert re.fullmatch(r"qoo-agent-[0-9a-f]{8}-%d" % share["id"], name) and ran[-4] == name
+    # It is given its door and its folder, and nothing else that is here.
+    door, folder = [made[i + 1] for i, word in enumerate(made) if word == "--mount"]
+    assert re.fullmatch(r'type=bind,"src=[^"]*/qoo-wayland-0-agent-[0-9a-f]{8}-\d+",dst=/qoo/wayland', door), door
+    assert folder == f'type=bind,"src={share["files"]}",dst=/home/agent' and "-v" not in made
+    assert os.stat(share["files"]).st_mode & 0o777 == 0o700
+    for words in ("--network none", "--dns-search .", "--cap-drop ALL", "--security-opt no-new-privileges", "--read-only"):
+        assert words in " ".join(made), words
+    given = [made[i + 1] for i, word in enumerate(made) if word == "-e"]
+    assert not [g for g in given + ran if g.startswith("QOO_")], given
+
+    # Its terminal is the one in there, and its launcher has what is there.
+    assert agent.cmd("key", cid, "alt+Return")["ok"]
+    wait_for(lambda: [c for c in calls("exec") if c[-1] == "foot"], "the terminal")
+    assert len(calls("run")) == 1
+    agent.cmd("launcher", cid, "open")
+    assert s.cmd("launcher", cid)["launcher"]["results"] == ["Inside", "Terminal"]
+    agent.cmd("launcher", cid, "close")
+    s.cmd("launcher", 1, "open")
+    assert "Outside" in s.cmd("launcher", 1)["launcher"]["results"]
+    s.cmd("launcher", 1, "close")
+    s.cmd("unshare", share["id"])
+    for w in [w for w in s.windows().values() if "started_by" in w]:
+        s.cmd("close", w["id"])
+    wait_for(lambda: ["rm", "-f", name] in calls("rm"), "it to be ended")
+
+    # A loan to the same name does not find what that one left, unless it is
+    # given a folder by the person, and nobody can ask for one.
+    again = lend(s, "Claude: the big task")[0]
+    assert again["files"].startswith(folders + "loans/") and again["files"] != share["files"]
+    assert lend(s, "folder=site", "x")[0]["files"] == folders + "site" == lend(s, "folder=site", "y")[0]["files"]
+    for words in (("new", "folder=../x"), ("new", "folder=loans"), ("new", "folder=a/b"), ("new", "folder="),
+                  ("ask", "folder=site")):
+        assert s.q.cmd("share", *words, "z")["ok"] is False, words
+
+    # Settings: in one or not, for the next loan.
+    s.cmd("set", "agent.apart", "on")
+    s.cmd("sheet", 1, "settings", "agents")
+    for on, programs in ((True, "apart"), (False, "door"), (True, None)):
+        assert sheet_row(s, "agent.apart")["on"] == on
+        if programs:
+            assert lend(s, "one")[0]["programs"] == programs
+        click_row(s, "agent.apart")
+    s.alive()
+    shutil.rmtree(APART_TOOLS)
+
+
+def test_an_agents_container_is_ended_once(s):
+    """Making a container, starting things in it and ending it, all at once:
+    windows outlive the loan, a launch that comes late takes nothing with it,
+    and the last window takes the container with it, once."""
+    os.makedirs(APART_TOOLS)
+    calls = play_docker()
+    slow = os.path.join(APART_TOOLS, "slow")
+    with open(slow, "w") as f:
+        f.write("0.7")
+    titles = lambda: {w["title"]: w["id"] for w in s.windows().values()}
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    # Two at once: one container, and neither goes in before it is ready.
+    # (The first is one program that opens a window, and another after it.)
+    own = os.path.join(s.dir, "foot.sock")
+    for command in (f"foot --server={own} & until [ -S {own} ]; do sleep 0.1; done; "
+                    f"footclient -s {own} -T one; sleep 1; footclient -s {own} -T two", "foot -T other"):
+        assert agent.cmd("spawn", cid, text=command)["ok"]
+    wait_for(lambda: {"one", "other"} <= set(titles()), "both windows")
+    made, = calls("run")
+    name = made[made.index("--name") + 1]
+    lock = os.path.join(s.runtime, name + ".lock")
+
+    # A launch that has to wait, until the loan has ended.
+    with open(lock) as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert agent.cmd("spawn", cid, text="foot -T late")["ok"]
+        time.sleep(0.4)
+        s.cmd("unshare", share["id"])
+        time.sleep(0.2)
+    time.sleep(1)
+    assert set(titles()) == {"one", "other"} and not calls("rm") and len(calls("exec")) == 2
+    # From one window to the next there is none for a moment: that is no end.
+    s.cmd("close", titles()["other"])
+    s.cmd("close", titles()["one"])
+    wait_for(lambda: set(titles()) == {"two"}, "the next window")
+    time.sleep(5.2)
+    assert set(titles()) == {"two"} and not calls("rm")
+    s.cmd("close", titles()["two"])
+    wait_for(lambda: calls("rm"), "it to be ended")
+
+    # The loan ends while the container is still being made. (And the first
+    # try at a turn fails, and then the first at removing it: neither is left
+    # at that, and it is not removed out of turn, before it is there.)
+    with open(slow, "w") as f:
+        f.write("1.5")
+    share, agent = lend(s, "claude")
+    assert agent.cmd("spawn", share["cursor"], text="foot")["ok"]
+    wait_for(lambda: len(calls("run")) == 2, "it to be under way")
+    for fault in ("no-lock", "stuck"):
+        open(os.path.join(APART_TOOLS, fault), "w").close()
+    s.cmd("unshare", share["id"])
+    second = calls("run")[1]
+    ended = ["rm", "-f", second[second.index("--name") + 1]]
+    wait_for(lambda: len(calls("rm")) == 3, "that one to be ended")
+    time.sleep(0.5)
+    assert calls("rm") == [["rm", "-f", name], ended, ended]
+    assert not os.path.exists(os.path.join(APART_TOOLS, "up")) and len(calls("exec")) == 2
+    assert not [f for f in os.listdir(s.runtime) if "agent" in f], os.listdir(s.runtime)
+    s.alive()
+    shutil.rmtree(APART_TOOLS)
+
+
+test_an_agents_container.env = test_an_agents_container_is_ended_once.env = {
+    "PATH": APART_TOOLS + ":" + os.environ.get("PATH", "/usr/bin:/bin"), "XDG_DATA_DIRS": APART_TOOLS,
+    "QOO_AGENT_APART": "on"}
+
+
+class Told:
+    """A program that opens windows, menus and panels when it is told to
+    (tests/client.c), and says what it hears."""
+    program = None
+
+    def __init__(self, s, cursor, app_id="told", agent=None):
+        if not Told.program:
+            Told.program = os.path.join(tempfile.mkdtemp(prefix="qoo-client-"), "client")
+            shared = subprocess.run(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"],
+                                    capture_output=True, text=True, check=True).stdout.strip()
+            made = [os.path.join(ROOT, "tests", "client.c")]
+            for name, xml in (("shell", f"{shared}/stable/xdg-shell/xdg-shell.xml"),
+                              ("activation", f"{shared}/staging/xdg-activation/xdg-activation-v1.xml"),
+                              ("layer", f"{ROOT}/protocol/wlr-layer-shell-unstable-v1.xml")):
+                base = os.path.join(os.path.dirname(Told.program), name)
+                subprocess.run(["wayland-scanner", "client-header", xml, base + ".h"], check=True)
+                subprocess.run(["wayland-scanner", "private-code", xml, base + ".c"], check=True)
+                made.append(base + ".c")
+            subprocess.run(["cc", "-g", "-Wall", "-I", os.path.dirname(Told.program), "-o", Told.program,
+                            *made, "-lwayland-client"], check=True)
+        self.s = s
+        base = tempfile.mktemp(prefix="told-", dir=s.dir)
+        self.fifo, self.log = base + ".fifo", base + ".log"
+        (agent or s).cmd("spawn", cursor, text=f"{Told.program} {self.fifo} {self.log} {app_id}")
+        wait_for(lambda: "ready" in self.said(), "the program")
+
+    def said(self):
+        return read(self.log).splitlines()
+
+    def do(self, *words):
+        """Have it do something; what it says from then on is in heard()."""
+        self.at = len(self.said())
+        with open(self.fifo, "w") as f:
+            f.write(" ".join(str(w) for w in words) + "\n")
+        wait_for(lambda: f"did {words[0]}" in self.said()[self.at:], f"it to do {words}")
+        time.sleep(0.1)
+
+    def heard(self, *kinds):
+        return [line for line in self.said()[self.at:] if line.split()[0] in kinds]
+
+    def listen(self):
+        self.at = len(self.said())
+
+    def token(self):
+        self.do("env", "XDG_ACTIVATION_TOKEN")
+        return self.heard("env")[0].split()[2]
+
+    def new(self, title, *more):
+        """Open a window: its number."""
+        self.do("new", title, *more)
+        return titled(self.s, title)["id"]
+
+
+def titled(s, title):
+    return wait_for(lambda: next((w for w in s.windows().values() if w["title"] == title), None),
+                    f"the window {title}")
+
+
+def usable(agent):
+    return {w["id"] for w in agent.cmd("windows")["windows"] if w["usable"]}
+
+
+def test_an_agents_full_screen_turns_no_screen(s):
+    """An agent's window may fill a screen, on a desktop of its own: whoever
+    is looking at that screen goes on seeing what they saw, and typing in it."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1)
+    mine = app.new("mine")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    agent.cmd("move", cid, 1100, 500)
+    program = Told(s, cid, agent=agent)
+    its = program.new("its")
+    s.cmd("focus", 1, mine)
+
+    def undisturbed(what):
+        time.sleep(0.4)
+        w = s.windows()[its]
+        assert w["fullscreen"] and w["desktop"] == 2 and not w["visible"], (what, w)
+        assert desktops(s)[screen_name(s)][0] == 1 and s.cursors()[1]["focus"] == mine, what
+        app.listen()
+        program.listen()
+        s.type(1, "ab")
+        wait_for(lambda: len(app.heard("key")) == 4, "the keys")
+        assert not program.heard("key"), what
+        assert agent.cmd("fullscreen", its, "off")["ok"]
+        wait_for(lambda: s.windows()[its]["visible"], "it to be back")
+        s.cmd("focus", 1, mine)
+
+    assert agent.cmd("fullscreen", its, "on")["ok"]
+    undisturbed("asked for")
+    agent.cmd("focus", cid, its)
+    agent.cmd("key", cid, "alt+shift+f")
+    undisturbed("by its keys")
+    agent.cmd("focus", cid, "none")
+    program.do("full", "its")
+    undisturbed("by its program")
+
+    # What it is in the middle of there goes on.
+    agent.cmd("focus", cid, its)
+    agent.cmd("fullscreen", its, "on")
+    program.listen()
+    assert agent.cmd("type", cid, text="abc")["ok"]
+    wait_for(lambda: len(program.heard("key")) == 6, "its own keys")
+
+    # A person who has it fill the screen sees it do so.
+    s.cmd("fullscreen", its, "off")
+    s.cmd("fullscreen", its, "on")
+    wait_for(lambda: s.windows()[its]["visible"], "it to be shown")
+    s.cmd("fullscreen", its, "off")
+
+    # And so does whoever is in it, whoever asks: they go on typing in it.
+    for ask in (lambda: program.do("full", "its"), lambda: agent.cmd("fullscreen", its, "on")):
+        s.cmd("focus", 1, its)
+        ask()
+        wait_for(lambda: s.windows()[its]["fullscreen"] and s.windows()[its]["visible"], "it to be shown")
+        assert s.cursors()[1]["focus"] == its
+        s.cmd("fullscreen", its, "off")
+    s.alive()
+
+
+def test_keys_stay_out_of_another_windows_menu(s):
+    """While a menu is open an app sends it every key. An agent that is in
+    another window of that app does not type into it."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1)
+    open_to_it = app.new("a")
+    s.cmd("move", 1, 1000, 500)
+    mine = app.new("b")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("window-open", open_to_it, cid, "on")
+    agent.cmd("focus", cid, open_to_it)
+    s.click_window(1, mine)
+    s.type(1, "q")
+    app.do("menu", "menu", "b")
+    time.sleep(0.2)
+    app.listen()
+    reply = agent.raw(f"type {cid} xyz")
+    assert not reply["ok"] and reply["code"] == "busy" and not reply["dispatched"], reply
+    agent.raw(f"key {cid} Return")
+    agent.raw(f"key {cid} ctrl+a")
+    time.sleep(0.3)
+    assert not app.heard("key"), app.heard("key")
+    s.type(1, "q")  # (the person's own do go to it)
+    wait_for(lambda: len(app.heard("key")) == 2, "the person's key")
+
+    # The menu goes: the agent is heard again, where it is.
+    s.cmd("click", 1, 1500, 850)
+    wait_for(lambda: app.heard("done"), "the menu to go")
+    app.listen()
+    assert agent.cmd("type", cid, text="x")["ok"]
+    wait_for(lambda: app.heard("key") == ["key a down", "key a up"], "the agent's key")
+    s.alive()
+
+
+def test_an_agent_inherits_nothing_of_a_cursors(s):
+    """The number of a cursor that has gone is given to the next one. What
+    the first had started is no business of an agent that gets it."""
+    out = screen_name(s)
+    second = s.new_cursor("second")
+    late, slow, plain = [Told(s, second) for _ in range(3)]
+    token = late.token()
+    slow.new("slow")
+    slow.do("hide", "slow")
+    wait_for(lambda: len(s.windows()) == 0, "it to be out of sight")
+    slow.do("activate", "slow", slow.token())
+    s.cmd("cursor-remove", second)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    assert cid == second
+    agent.cmd("desktop", cid, 3)
+
+    windows = [late.new("late", "-", token), plain.new("plain")]
+    slow.do("show", "slow")
+    windows.append(titled(s, "slow")["id"])
+    time.sleep(0.2)
+    assert usable(agent) == set()
+    for each in windows:
+        w = s.windows()[each]
+        assert w["desktop"] == 1 and cid not in w["focused_by"] and "started_by" not in w, w
+        assert "open_to" not in w and agent.raw(f"focus {cid} {each}")["code"] == "denied"
+
+    # Nor is a panel of such a program's.
+    s.cmd("desktop-use", out, 1, "all", "off")
+    plain.do("panel", "bar", "top")
+    bar = wait_for(lambda: [each for each in s.layers() if each["mapped"]], "the panel")[0]
+    agent.cmd("desktop", cid, 1)
+    assert agent.raw(f"click {cid} {bar['x'] + 50} {bar['y'] + 50}")["code"] == "denied"
+    assert agent.raw(f"type {cid} x")["code"] == "denied" and not s.layers()[0]["typing"]
+    s.alive()
+
+
+def test_a_launch_is_good_for_a_window_it_opened(s):
+    """An app that is told of an agent's launch may open a window for it, which
+    the agent may use for as long as a person lets it. It gets nobody's else."""
+    s.cmd("move", 1, 300, 300)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    agent.cmd("desktop", cid, 3)
+    token = lambda: Told(s, cid, agent=agent).token()  # (each is a launch)
+    tokens = [token(), token(), token()]
+    app = Told(s, 1)
+    own = app.token()
+
+    # The first window of a person's program, and one that a person's launch
+    # asked for: neither was opened for the agent.
+    for title, *more in (("first",), ("asked-for", "-", own)):
+        window = app.new(title, *more)
+        app.do("activate", title, tokens.pop())
+        time.sleep(0.2)
+        w = s.windows()[window]
+        assert w["desktop"] == 1 and w["visible"] and usable(agent) == set(), w
+        assert s.cursors()[1]["focus"] == window and "open_to" not in w
+
+    # One that it opens for the agent.
+    window = app.new("for-it", "-", tokens.pop())
+    time.sleep(0.2)
+    w = s.windows()[window]
+    assert usable(agent) == {window} and w["open_to"] == [cid] and "started_by" not in w, w
+    reply = s.cmd("window-open", window, cid, "off")
+    assert reply["usable_by"] == [] and usable(agent) == set()
+
+    # One that was there before the launch is none that it opened; one that
+    # came after may be.
+    later = token()
+    earlier = app.new("earlier")
+    app.do("activate", "earlier", token())
+    time.sleep(0.2)
+    assert usable(agent) == set() and s.windows()[earlier]["desktop"] == 1
+    window = app.new("later")
+    app.do("activate", "later", later)
+    wait_for(lambda: usable(agent) == {window}, "it to be opened")
+    assert s.windows()[window]["desktop"] == 3 and s.windows()[window]["open_to"] == [cid]
+    s.alive()
+
+
+def test_an_apps_name_takes_no_window_from_a_person(s):
+    """The next window of an app that is running goes to who has just started
+    the app again: not to an agent that only says its name, nor while a person
+    is doing something there."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1, app_id="org.example.Editor")
+    first = app.new("first")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    agent.cmd("desktop", cid, 3)
+
+    def next_window(command, title, person):
+        app.do("next", "first", "key", title)
+        agent.cmd("spawn", cid, text=command)
+        s.cmd("focus", 1, first)
+        if person:
+            s.cmd("key", 1, "n")
+        else:
+            app.do("new", title)
+        window = titled(s, title)["id"]
+        time.sleep(0.2)
+        return window, s.windows()[window]
+
+    window, w = next_window("true editor", "nobodys", False)
+    assert usable(agent) == set() and w["desktop"] == 1, w
+    for i, command in enumerate(("true editor", ": editor", "sh -c 'exit 0' editor", "editor", "env A=b editor")):
+        window, w = next_window(command, f"mine{i}", True)
+        assert w["desktop"] == 1 and s.cursors()[1]["focus"] == window and "open_to" not in w, (command, w)
+        assert usable(agent) == set(), command
+    # With nobody there it is the likely one, and can be taken back.
+    time.sleep(2.2)
+    window, w = next_window("env A=b editor", "its", False)
+    assert usable(agent) == {window} and w["open_to"] == [cid], w
+    s.cmd("window-open", window, cid, "off")
+    assert usable(agent) == set()
+    s.alive()
+
+
+def test_a_new_window_is_for_who_asked_for_it(s):
+    """Of two in one app, the one who has just clicked gets the window that
+    comes of it, whoever typed last."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1)
+    shared = app.new("shared")
+    s.cmd("move", 1, 1000, 500)
+    mine = app.new("mine")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("window-open", shared, cid, "on")
+    agent.cmd("focus", cid, shared)
+    agent.cmd("type", cid, text="x")
+    app.do("next", "mine", "click", "opened")
+    s.click_window(1, mine)
+    agent.cmd("type", cid, text="x")
+    opened = titled(s, "opened")["id"]
+    time.sleep(0.2)
+    assert s.cursors()[1]["focus"] == opened and usable(agent) == {shared}, s.windows()[opened]
+
+    # And the agent, by a click of its own (with the person typing there).
+    time.sleep(2.1)
+    s.cmd("focus", 1, mine)
+    s.type(1, "x")
+    app.do("next", "shared", "click", "for-it")
+    c = s.windows()[shared]["content"]
+    assert agent.cmd("click", cid, c["x"] + 20, c["y"] + 20)["ok"]
+    window = titled(s, "for-it")["id"]
+    time.sleep(0.2)
+    assert usable(agent) == {shared, window} and s.windows()[window]["open_to"] == [cid]
+    assert s.cursors()[1]["focus"] == mine
+    s.alive()
+
+
+def test_a_full_screen_window_goes_with_its_desktop(s):
+    """A window on a desktop that is open to an agent fills the screen: the
+    agent may use it for as long as that desktop is open to it."""
+    out = screen_name(s)
+    app = Told(s, 1)
+    mine = app.new("mine")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("desktop-use", out, 1, cid, "on")
+    s.cmd("fullscreen", mine, "on")
+    assert s.windows()[mine]["desktop"] == 2 and usable(agent) == {mine}
+    assert s.cmd("desktops")["screens"][0]["open_to"][:3] == [[cid], [cid], []]
+    # (It is not to be opened by itself: the window is.)
+    assert not s.q.raw(f"desktop-use {out} 2 all on")["ok"]
+    agent.cmd("focus", cid, mine)
+    s.cmd("desktop-use", out, 1, cid, "off")
+    assert usable(agent) == set() and s.cursors()[cid]["focus"] is None
+    assert agent.raw(f"focus {cid} {mine}")["code"] == "denied"
+    app.listen()
+    assert agent.raw(f"type {cid} abc")["code"] == "denied"
+
+    # The menu of that desktop has the window's own rows.
+    s.cmd("sheet", 1, "desktop", out, 2)
+    assert not sheet_row(s, f"let-{cid}")["on"]
+    click_row(s, f"let-{cid}")
+    wait_for(lambda: usable(agent) == {mine}, "it to be open")
+    assert s.windows()[mine]["open_to"] == [cid]
+    time.sleep(0.2)
+    assert not app.heard("key")
+    s.alive()
+
+
+def test_an_agent_is_put_out_of_a_panel(s):
+    """Held to its own windows from now on, an agent that was typing in a
+    panel, or holding a button down on it, no longer is. What draws the
+    desktop is the desktop to it, and hears nothing."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1)
+    app.do("panel", "bar", "top")
+    bar = wait_for(lambda: [each for each in s.layers() if each["mapped"]], "the panel")[0]
+    share, agent = lend(s, "windows=all", "claude")
+    cid = share["cursor"]
+    x, y = bar["x"] + 50, bar["y"] + 50
+    assert agent.cmd("click", cid, x, y)["ok"]
+    wait_for(lambda: s.layers()[0]["typing"] == [cid], "it to be typing there")
+    app.listen()
+    agent.cmd("button", cid, "left", "down")
+    wait_for(lambda: app.heard("button"), "the press")
+    app.listen()
+    s.cmd("share-windows", share["id"], "own")
+    wait_for(lambda: s.layers()[0]["typing"] == [], "it to be out")
+    assert agent.raw(f"type {cid} abc")["code"] == "denied"
+    agent.raw(f"button {cid} left up")
+    assert agent.raw(f"click {cid} {x} {y}")["code"] == "denied"
+    time.sleep(0.3)
+    assert not app.heard("key", "enter") and app.heard("leave", "button")[:1] == ["leave bar"], app.heard("leave", "button")
+
+    app.do("panel", "icons", "background")
+    icons = wait_for(lambda: [each for each in s.layers() if each["namespace"] == "icons" and each["mapped"]],
+                     "the desktop")[0]
+    app.listen()
+    agent.cmd("click", cid, icons["x"] + 50, icons["y"] + 50)
+    assert agent.raw(f"type {cid} abc")["code"] == "denied"
+    time.sleep(0.3)
+    assert not app.heard("key", "enter", "button"), app.heard("key", "enter", "button")
+    s.cmd("click", 1, icons["x"] + 50, icons["y"] + 50)  # (a person's click is)
+    wait_for(lambda: "button icons up" in app.heard("button"), "the person's click")
+    s.alive()
+
+
+def test_an_agent_presses_no_notification_of_a_persons(s):
+    """What a notification does when it is pressed is done as the person. An
+    agent presses its own."""
+    pressed = os.path.join(s.dir, "pressed")
+
+    def note(who, by, word):
+        by.cmd("spawn", who, text=f"sh -c 'notify-send -A default=Open {word} > {pressed}.{word}'")
+        shown = wait_for(lambda: [n for n in s.notifications() if n["summary"] == word and n["visible"]], word)[0]
+        assert shown["cursor"] == who, shown
+        return shown["x"] + 50, shown["y"] + 20
+
+    # (One for a cursor that has gone, whose number the agent gets.)
+    second = s.new_cursor("second")
+    x, y = note(second, s, "left")
+    s.cmd("cursor-remove", second)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    assert cid == second and agent.raw(f"click {cid} {x} {y}")["code"] == "denied"
+    s.cmd("click", 1, x, y)
+    wait_for(lambda: read(pressed + ".left").strip() == "default", "it to be pressed")
+
+    x, y = note(1, s, "mine")
+    assert agent.raw(f"click {cid} {x} {y}")["code"] == "denied"
+    agent.cmd("move", cid, x, y)
+    assert agent.raw(f"button {cid} left")["code"] == "denied"
+    time.sleep(0.3)
+    assert len(s.notifications()) == 1 and not read(pressed + ".mine")
+    s.cmd("click", 1, x, y)
+    wait_for(lambda: read(pressed + ".mine").strip() == "default", "it to be pressed")
+    x, y = note(cid, agent, "its")
+    assert agent.cmd("click", cid, x, y)["ok"]
+    wait_for(lambda: read(pressed + ".its").strip() == "default", "its own to be pressed")
+    s.alive()
+
+
+test_an_agent_presses_no_notification_of_a_persons.dbus = True
+
+
+def test_what_is_taken_back_is_left_as_it_is(s):
+    """An agent is stopped halfway: a click it had begun is not finished, and
+    a window it was resizing is not left waiting for more."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1)
+    mine = app.new("mine")
+    s.cmd("move", 1, 1500, 850)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+
+    def press():
+        s.cmd("window-open", mine, cid, "on")
+        c = s.windows()[mine]["content"]
+        agent.cmd("move", cid, c["x"] + 30, c["y"] + 30)
+        agent.cmd("button", cid, "left", "down")
+        wait_for(lambda: "button mine down" in app.said(), "the press")
+        time.sleep(0.1)
+        app.listen()
+
+    def not_clicked(what):
+        wait_for(lambda: app.heard("leave"), "it to be out")
+        time.sleep(0.2)
+        assert app.heard("leave", "button")[0] == "leave mine", (what, app.heard("leave", "button"))
+        assert "button mine up" not in app.heard("button"), what
+
+    press()
+    s.cmd("window-open", mine, cid, "off")
+    not_clicked("the window")
+    press()
+    s.cmd("share-pause", share["id"], "on")
+    not_clicked("a pause")
+    s.cmd("share-pause", share["id"], "off")
+    press()
+    s.cmd("unshare", share["id"])
+    not_clicked("the end of the loan")
+
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("window-open", mine, cid, "on")
+    w = s.windows()[mine]
+    x, y = w["x"] + w["width"] - 1, w["y"] + w["height"] - 1
+    app.listen()
+    agent.cmd("move", cid, x, y)
+    agent.cmd("button", cid, "left", "down")
+    agent.cmd("move", cid, x + 60, y + 60)
+    wait_for(lambda: [line for line in app.heard("size") if line.endswith("resizing")], "the resizing")
+    s.cmd("window-open", mine, cid, "off")
+    wait_for(lambda: not app.heard("size")[-1].endswith("resizing"), "it to be over")
+    s.alive()
+
+
+def test_a_right_is_for_where_a_person_put_it(s):
+    """A window that is only on a desktop because its own screen has gone is
+    not open with it. And a menu stays about the desktop it was opened for."""
+    left, right = sorted(s.outputs(), key=lambda name: s.outputs()[name]["x"])
+    s.cmd("move", 1, 2400, 400)
+    app = Told(s, 1)
+    mine = app.new("mine")
+    assert s.windows()[mine]["output"] == right
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("desktop-use", left, 1, "all", "on")
+    s.cmd("output", right, "off")
+    wait_for(lambda: s.windows()[mine]["output"] == left, "it to move over")
+    assert usable(agent) == set()
+    s.cmd("output", right, "on")
+    wait_for(lambda: s.windows()[mine]["output"] == right, "it to go back")
+    assert usable(agent) == set()
+    s.cmd("send", mine, "screen", left)
+    assert usable(agent) == {mine}
+    # (Closing it to one does not close it to all, and the answer says so.)
+    assert s.cmd("window-open", mine, cid, "off")["usable_by"] == [cid]
+
+    # The menu for desktop 3; and then there is one more before it.
+    s.cmd("sheet", 1, "desktop", left, 3)
+    row = sheet_row(s, f"let-{cid}")
+    s.cmd("desktop-add", left, 1)
+    s.cmd("click", 1, row["x"] + 40, row["y"] + 5)
+    open_to = lambda: next(d["open_to"] for d in s.cmd("desktops")["screens"] if d["output"] == left)
+    wait_for(lambda: open_to()[3] == [cid], "that one to be open")
+    assert open_to() == ["all", [], [], [cid], []], open_to()
+    s.cmd("desktop-remove", left, 4)
+    time.sleep(0.2)
+    assert open_to() == ["all", [], [], []], open_to()
+    s.alive()
+
+
+test_a_right_is_for_where_a_person_put_it.env = {"WLR_HEADLESS_OUTPUTS": "2"}
+
+
 def test_programs_get_ordinary_signals(s):
     """However qoo itself was started (a script starts it in the background,
     which means: ignore Ctrl+C), what is started in it is not told to."""
@@ -6078,6 +7240,7 @@ TESTS = [
     test_a_program_works_out_of_sight,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
+    test_picking_an_app_an_agent_has_running,
     test_screens_have_their_own_desktops,
     test_virtual_screens,
     test_pointer_images,
@@ -6130,6 +7293,27 @@ TESTS = [
     test_the_only_screen_stays_on,
     test_an_agent_whose_desktop_goes,
     test_an_agents_programs_leave_the_keys_alone,
+    test_an_agent_uses_only_its_own_windows,
+    test_a_window_is_opened_to_an_agent,
+    test_a_desktop_is_opened_to_agents,
+    test_an_agent_may_use_every_window,
+    test_the_menus_open_windows_to_agents,
+    test_an_agents_dialogs_are_its_own,
+    test_an_agents_programs_have_a_door_of_their_own,
+    test_a_person_pastes_into_an_agents_program,
+    test_an_agents_container,
+    test_an_agents_container_is_ended_once,
+    test_an_agents_full_screen_turns_no_screen,
+    test_keys_stay_out_of_another_windows_menu,
+    test_an_agent_inherits_nothing_of_a_cursors,
+    test_a_launch_is_good_for_a_window_it_opened,
+    test_an_apps_name_takes_no_window_from_a_person,
+    test_a_new_window_is_for_who_asked_for_it,
+    test_a_full_screen_window_goes_with_its_desktop,
+    test_an_agent_is_put_out_of_a_panel,
+    test_an_agent_presses_no_notification_of_a_persons,
+    test_what_is_taken_back_is_left_as_it_is,
+    test_a_right_is_for_where_a_person_put_it,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
 ]

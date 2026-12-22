@@ -13,6 +13,8 @@ export QOO_VIRTUAL_SCREENS
 export PATH=/src/tools:$PATH
 # The container's user has no login password; the lock screen opens with this.
 export QOO_LOCK_PASSWORD="${QOO_LOCK_PASSWORD:-qoo}"
+# All of this is in a container already, and there is no making another in it.
+export QOO_AGENT_APART="${QOO_AGENT_APART:-door}"
 printf '[main]\nfont=DejaVu Sans Mono:size=11\n' > "$HOME/.config/foot/foot.ini"
 
 dbus-run-session -- /src/build/qoo -s 'foot' &

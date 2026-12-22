@@ -1144,7 +1144,7 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 	case OV_CROSS:
 		owner = qoo_toplevel_by_id(ov->server, output->desktop_owner[id]);
 		if (owner) {
-			qoo_toplevel_set_fullscreen(owner, false); // (its desktop goes by itself)
+			qoo_toplevel_set_fullscreen(owner, false, false); // (its desktop goes by itself)
 		} else {
 			qoo_desktop_remove(output, (int)id);
 		}

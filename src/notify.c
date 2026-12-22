@@ -485,6 +485,28 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 	toast_destroy(toast, CLOSE_DISMISSED);
 }
 
+/* A cursor goes: its number may be another's next, and these are not. */
+void qoo_notify_forget_cursor(struct qoo_server *server, uint32_t cursor) {
+	struct toast *toast;
+	if (!server->notify) {
+		return;
+	}
+	wl_list_for_each(toast, &server->notify->toasts, link) {
+		if (toast->cursor_id == cursor) {
+			toast->cursor_id = 0;
+		}
+	}
+}
+
+/* May this cursor press it? An agent that is held to its own windows may not,
+ * but for what is said to it: the rest is the person's, and so are the apps
+ * that would act on it. */
+bool qoo_notify_may(struct qoo_cursor *cursor, uint32_t id) {
+	struct qoo_notify *notify = cursor->server->notify;
+	struct toast *toast = notify ? toast_by_id(notify, id) : NULL;
+	return !qoo_held(cursor) || (toast && toast->cursor_id == cursor->id);
+}
+
 /* The id of the notification under a point, or 0. */
 uint32_t qoo_notify_at(struct qoo_server *server, double lx, double ly) {
 	struct qoo_notify *notify = server->notify;
