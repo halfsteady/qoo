@@ -408,6 +408,8 @@ def test_mac_dialogs(s):
     mac.gone(w)
     wait_for(lambda: w.here not in s.windows(), "the parent to go")
     assert d.here in s.windows()
+    mac.change(d, title="Saved")  # (it goes on naming the parent it had)
+    wait_for(lambda: s.windows()[d.here]["title"] == "Saved", "the dialog to live on")
     mac.gone(d)
     mac.gone(tip)
     wait_for(lambda: not s.windows(), "all to go")

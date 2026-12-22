@@ -19,6 +19,7 @@
 #define WIRE_PART (64u << 10)
 #define WIRE_WHOLE_MAX (32u << 20)
 #define WIRE_NO_KEY 0xffffu
+#define WIRE_SIDE_MAX 32768 // points
 
 enum wire_kind {
 	/* from the host */

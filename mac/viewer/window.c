@@ -112,6 +112,10 @@ static int whole(double v) {
 
 static void ask_size(struct window *window, int width, int height) {
 	struct link *link = window->instance->viewer->link;
+	/* (A larger window than there can be on the Mac has its picture in the
+	 * middle, like any that cannot be filled.) */
+	width = width < WIRE_SIDE_MAX ? width : WIRE_SIDE_MAX;
+	height = height < WIRE_SIDE_MAX ? height : WIRE_SIDE_MAX;
 	if (!link || (window->asked_width == width && window->asked_height == height)) {
 		return;
 	}

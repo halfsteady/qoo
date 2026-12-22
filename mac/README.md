@@ -229,7 +229,8 @@ or not known), `str title`. Roles: 0 window, 1 dialog or sheet, 2 menu,
 
 A window keeps its instance, its role and its parent for as long as it has its
 id; if the host learns better, it takes the window away and brings a new one. A
-parent that has gone counts as none.
+parent that has gone counts as none, but the window goes on naming it: a 0 there
+would be a change.
 
 `geometry` is the host's own count of how the window's content lies: it goes up
 with every change of size or scale, whoever caused it. WINDOW, PICTURE and what

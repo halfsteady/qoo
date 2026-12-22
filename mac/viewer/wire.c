@@ -131,7 +131,7 @@ bool wire_get_app(struct wire_in in, struct wire_app *out) {
 
 /* A length on a screen, or none. */
 static bool extent(float v) {
-	return v >= 0 && v <= 32768;
+	return v >= 0 && v <= WIRE_SIDE_MAX;
 }
 
 bool wire_get_window(struct wire_in in, struct wire_window *out) {
