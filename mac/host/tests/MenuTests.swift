@@ -1,6 +1,6 @@
 import Foundation
 
-// Only temporary sockets and synthetic protocol messages. Never send SHOW,
+// Only temporary sockets and synthetic protocol messages. Never send SHOW to a picker,
 // initialize NSApplication, inspect windows or request a privacy grant.
 @main @MainActor struct MenuTests {
     static func check(_ test: Bool, line: Int = #line) throws {
@@ -33,6 +33,7 @@ import Foundation
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: folder) }
         let socket = folder.appendingPathComponent("s").path
+        try await windowChecks()
         try await appChecks(folder: folder.path)
         let local = try Local(folder: folder.path)
         let host = Sharing()

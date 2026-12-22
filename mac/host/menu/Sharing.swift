@@ -89,8 +89,10 @@ import Foundation
         if let apps {
             let check = screen
             next.screen = check
-            next.makeSession = { writer in
-                try AppSession(apps: apps, available: { check() == .available }, output: writer)
+            next.makeSession = { [weak next] writer in
+                try AppSession(apps: apps, available: { check() == .available },
+                               discard: { [weak next] in next?.discard(window: $0, revoked: $1) ?? false },
+                               output: writer)
             }
         }
         next.event = { [weak self] event in
@@ -119,6 +121,10 @@ import Foundation
             problem = "Cannot start viewer session"
             done.signal()
         }
+    }
+
+    func stopListener() {
+        if server == nil { stop() }
     }
 
     func stop() {

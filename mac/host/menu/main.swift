@@ -49,7 +49,7 @@ import UniformTypeIdentifiers
 
     @objc private nonisolated func unavailable(_ note: Notification) {
         // Also stop a listener between viewers, when there is no Server.
-        Task { @MainActor in self.host.stop() }
+        Task { @MainActor in self.host.stopListener() }
     }
 
     private func rebuild() {
@@ -77,14 +77,24 @@ import UniformTypeIdentifiers
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.allowedContentTypes = [.applicationBundle]
         panel.allowsMultipleSelection = true
-        panel.message = "Add apps to the menu. Check each app separately to allow sharing."
+        panel.message = "Choose apps, then review which ones to allow."
         panel.prompt = "Add"
         NSApp.activate()
         guard panel.runModal() == .OK else { return }
-        var missed = false
-        for url in panel.urls {
-            guard let app = SharedApp.read(url) else { missed = true; continue }
-            if !library.choices.contains(where: { $0.app == app }) { library.add(app) }
+        let selected = panel.urls.compactMap(SharedApp.read)
+        let missed = selected.count != panel.urls.count
+        if !selected.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "Allow these apps?"
+            let names = selected.map { Sharing.label($0.name) }.joined(separator: ", ")
+            let when = host.sharingApps ? "now" : "when you start app sharing"
+            alert.informativeText = names + "\n\nViewers can open these apps and see all their windows, including new ones, " + when + ". This replaces any earlier choice for the same bundle."
+            alert.addButton(withTitle: "Allow These Apps")
+            alert.addButton(withTitle: "Add Without Allowing")
+            alert.addButton(withTitle: "Cancel")
+            let answer = alert.runModal()
+            guard answer == .alertFirstButtonReturn || answer == .alertSecondButtonReturn else { return }
+            for app in selected { library.add(app, enabled: answer == .alertFirstButtonReturn) }
         }
         rebuild()
         host.appsChanged()
@@ -120,9 +130,9 @@ import UniformTypeIdentifiers
 
     private func confirm(_ apps: [SharedApp]) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Let viewers list and open these apps?"
+        alert.messageText = "Share these apps and all their windows?"
         let names = apps.map { Sharing.label($0.name) }.joined(separator: ", ")
-        alert.informativeText = names + "\n\nAny viewer connected through this Mac account can see app names, icons and running status and ask to open these apps until you stop sharing. The host keeps waiting after a disconnect. This build does not share their windows or control them."
+        alert.informativeText = names + "\n\nViewers using this Mac account can list and open these apps. With Screen Recording access they can see all their windows, including ones opened later. Windows are view only. Sharing stays on after a viewer disconnects."
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
@@ -155,7 +165,7 @@ import UniformTypeIdentifiers
         account.title = "Local account · \(NSUserName())"
         viewer.isHidden = host.viewer == nil
         viewer.title = "Viewer reports · \(host.viewer ?? "")"
-        selection.title = host.sharingApps ? "App list and launch only" : (host.selection ?? "No window shared")
+        selection.title = host.sharingApps ? "Checked apps · View only" : (host.selection ?? "No window shared")
         selection.isHidden = idle
         error.isHidden = host.problem == nil
         error.title = host.problem ?? ""

@@ -14,10 +14,16 @@ enum ScreenState {
     }
 }
 
-// One local choice per connection. All state changes, including encoder
+// One picture and credit history per window. All state changes, including encoder
 // completions, are serialized on the main queue.
 @MainActor final class WindowSession {
     let peer: Connection
+    private let route: WindowRoute?
+    private var retired = false
+    var ended: Bool { retired || peer.ended }
+    var mayPublish: () -> Bool = { true }
+    var managed: Bool { route != nil }
+    var onEnd: (() -> Void)?
     var choose: (() -> Void)?
     var configure: ((Pixels?) -> Void)?
     var pictureDue: ((Bool) -> Void)?
@@ -36,11 +42,29 @@ enum ScreenState {
     var pixels: Pixels? { layout?.coded }
     var points: CGSize? { info?.points }
     private(set) var generation: UInt64 = 0
-    var ready: Bool { pixels != nil && credit.available && !peer.ended }
+    var ready: Bool { pixels != nil && credit.available && !ended }
     var needsKey: Bool { credit.needsKey }
 
     init(output: @escaping (Data) throws -> Void) throws {
+        route = nil
         peer = try Connection(output: output)
+    }
+
+    init(peer: Connection, id: UInt32, route: WindowRoute, scale: CGFloat) {
+        self.peer = peer
+        self.route = route
+        self.window = id
+        self.scale = scale
+    }
+
+    func retire() {
+        guard !retired else { return }
+        retired = true
+        generation += 1
+        layout = nil
+        configure = nil
+        pictureDue = nil
+        onEnd = nil
     }
 
     func select(bundle: String, name: String, window: WindowInfo) throws {
@@ -64,15 +88,16 @@ enum ScreenState {
     }
 
     func update(_ next: WindowInfo) throws {
-        guard let old = info, old != next else { return }
+        guard !ended, next != info else { return }
         guard next.valid else { return try end("Window outside supported size range") }
+        let resized = info?.points != next.points
         info = next
-        if old.points != next.points { ceiling = 4096 }
-        if window != 0 { try refresh(changedSize: old.points != next.points) }
+        if resized { ceiling = 4096 }
+        if window != 0 { try refresh(changedSize: resized) }
     }
 
     func measuredCorner(_ radius: Float?) throws {
-        guard let radius, radius != corner, !peer.ended, window != 0 else { return }
+        guard let radius, radius != corner, !ended, window != 0 else { return }
         corner = radius
         try refresh(changedSize: false)
     }
@@ -83,13 +108,13 @@ enum ScreenState {
             guard geometry < UInt32.max else { return try end("Geometry exhausted") }
             geometry += 1
         }
-        guard try peer.send(.window(info.description(geometry: geometry, corner: corner)), id: window)
+        guard try peer.send(.window(info.description(geometry: geometry, corner: corner, route: route)), id: window)
         else { return try end("Invalid window geometry") }
         if changedSize { restart() }
     }
 
     func useVideoRange() throws {
-        guard useBGRA, !peer.ended else { return }
+        guard useBGRA, !ended else { return }
         useBGRA = false
         corner = 0
         try refresh(changedSize: true)
@@ -112,7 +137,7 @@ enum ScreenState {
     }
 
     func publish(_ unit: AccessUnit, captured: UInt64, generation token: UInt64) throws {
-        guard token == generation, ready, let layout else { return }
+        guard token == generation, ready, let layout, mayPublish() else { return }
         let pixels = layout.coded
         let number = try credit.issue(key: unit.key)
         let picture = Picture(number: number, geometry: geometry, serial: serial,
@@ -123,7 +148,15 @@ enum ScreenState {
     }
 
     func end(_ reason: String = "", code: UInt8? = nil) throws {
-        guard !peer.ended else { return }
+        guard !ended else { return }
+        if managed {
+            let close = onEnd
+            retire()
+            close?()
+            try peer.send(.windowGone, id: window)
+            if code != 0 && !reason.isEmpty { try peer.send(.notice(2, reason)) }
+            return
+        }
         generation += 1
         layout = nil
         configure?(nil)
@@ -132,7 +165,7 @@ enum ScreenState {
     }
 
     func restrictSharing(_ state: ScreenState) throws {
-        guard state != .available, !peer.ended else { return }
+        guard state != .available, !ended else { return }
         if state == .unknown {
             return try end("Cannot determine the Mac screen lock state. Start sharing from the Mac login session.")
         }
@@ -142,9 +175,10 @@ enum ScreenState {
     }
 
     func receive(id: UInt32, message: Viewer) throws {
+        guard !ended else { return }
         switch message {
         case .hello(_, _, _, _, let requested, let codecs):
-            guard codecs.contains(1) else { return try end("H.264 required") }
+            guard codecs.contains(1) else { return try end("H.264 required", code: 2) }
             scale = CGFloat(requested)
             try peer.send(.status(true, .viewOnly, 0, false))
         case .ping(let token):
