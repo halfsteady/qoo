@@ -1114,12 +1114,38 @@ def test_mac_apps_in_the_launcher(s):
     assert len(os.listdir(f"{home}/applications")) == 4
     assert "1 no longer there" in told("-L")[1]
     assert len(os.listdir(f"{home}/applications")) == 3
+    # It names none: that may be for now only, so what is there stays.
+    apps, mac.apps = mac.apps, {}
+    code, out, err = told("-L")
+    assert code == 1 and not out and "names no apps" in err and "--no-launcher" in err, (code, out, err)
+    assert len(os.listdir(f"{home}/applications")) == 3
+    mac.apps = apps
+    # An app that goes while its icon is awaited does not keep the others waiting.
+    mac.on["icon"] = lambda app: app == 1 and mac.app_gone(2)
+    began, late = time.monotonic(), mac.icons.pop(2)
+    code, out, _ = told("-L")
+    assert code == 0 and out.startswith("1 app of") and time.monotonic() - began < 5, out
+    mac.on.clear()
+    mac.icons[2] = late
+    mac.app(2, "com.example.Browser", "Browser", running=0)
+    assert told("-L")[1].startswith("2 apps of")
     code, out, _ = told("--no-launcher")
     assert code == 0 and out.startswith("2 apps of") and os.listdir(f"{home}/applications") == ["mine.desktop"]
     assert not os.listdir(f"{home}/icons/hicolor/128x128/apps")
     code, _, err = told("-p", "a $(touch oops)", "-L")
     assert code == 1 and "cannot have" in err, err
     assert not mac.said("show") and not mac.said("open")
+    # The entries start the qoo-mac that is running, as that one was started: so
+    # it is that one which has to be possible in an entry.
+    odd = os.path.join(s.runtime, "a $(b)")
+    connect(s, mac, "-p", odd, "Notes")
+    wait_for(lambda: mac.said("open"), "it to connect")
+    code, _, err = told("-L")
+    assert code == 1 and "cannot have" in err and not os.listdir(
+        f"{home}/icons/hicolor/128x128/apps"), err
+    s.viewer.terminate()
+    assert s.viewer.wait(5) == 0
+    mac.heard.clear()
     # In qoo: picked from the launcher, it opens, with its icon in the bar.
     told("--launcher", XDG_DATA_HOME=s.env.get("XDG_DATA_HOME") or
          os.path.join(s.env["HOME"], ".local/share"))
