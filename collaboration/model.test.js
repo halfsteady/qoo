@@ -53,6 +53,40 @@ test('named read exception, team membership and explicit deny', () => {
   assert.equal(can(s, 'kai', desk, 'note', 'discover'), false);
 });
 
+test('a pending view lasts until the last reading permission ends', () => {
+  for (const individualFirst of [true, false]) {
+    const s = create();
+    configure(s, 'jo', 'note', 'members');
+    configure(s, 'jo', 'read', true);
+    const frame = queue(s, 'bea', desk, 'note', 'view');
+    assert.ok(frame);
+    const removeIndividual = () => configure(s, 'jo', 'read', false);
+    const removeTeamRead = () => configure(s, 'jo', 'note', 'placeholder');
+    const [first, last] = individualFirst ? [removeIndividual, removeTeamRead] : [removeTeamRead, removeIndividual];
+    assert.ok(first());
+    assert.ok(current(s, frame));
+    assert.equal(can(s, 'kai', desk, 'note', 'view'), individualFirst);
+    assert.ok(last());
+    assert.equal(current(s, frame), false);
+    assert.deepEqual(project(s, 'bea', desk).at(-1), { kind: 'placeholder' });
+    configure(s, 'jo', 'read', true);
+    assert.equal(current(s, frame), false);
+    assert.ok(queue(s, 'bea', desk, 'note', 'view'));
+  }
+});
+
+test('team removal suspends a named grant and rejoining requires a fresh view', () => {
+  const s = create();
+  configure(s, 'jo', 'read', true);
+  const frame = queue(s, 'bea', desk, 'note', 'view');
+  assert.ok(frame);
+  configure(s, 'jo', 'access', false);
+  assert.equal(project(s, 'bea', desk), null);
+  configure(s, 'jo', 'access', true);
+  assert.equal(current(s, frame), false);
+  assert.ok(queue(s, 'bea', desk, 'note', 'view'));
+});
+
 test('edit, arrange, launch, remove, share and admin are independent', () => {
   const s = create();
   assert.ok(act(s, edit(s, 'kai'), 'toggle', 0));

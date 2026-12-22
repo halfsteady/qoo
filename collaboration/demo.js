@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const { create, configure, desktop, queue, project, act } = Workspace;
+  const { create, configure, desktop, can, queue, project, act } = Workspace;
   let state = create(), person = 'jo', space = 'studio', pending = null;
   const roles = { jo: 'Owner', bea: 'Viewer', kai: 'Editor', pip: 'Agent' };
   const settings = {
@@ -221,16 +221,26 @@
     }
     const audience = state.objects.get('note').audience;
     for (const button of options) pressed(button, button.dataset.note === audience);
-    $('notehint').textContent = {
-      private: 'Only Jo sees the note. Others get no hint it exists.',
-      placeholder: 'Teammates see an unnamed box without the note or its title.',
-      members: 'Teammates can read the note. Pip remains limited to the checklist.'
-    }[audience];
     $('read').checked = state.objects.get('note').readers.has('bea');
-    if ($('read').checked && audience !== 'members') {
-      $('notehint').textContent = 'Bea can also read the note while on the team. The group setting applies to everyone else.';
-    }
     $('access').checked = state.groups.get('team').has('bea');
+    // Explain the owner's switches here. Keep grant details out of the participant view.
+    let hint;
+    if (!desktop(state, 'bea', 'studio', 'enter')) {
+      hint = 'Bea is off the team and has no studio access.';
+      if ($('read').checked) hint += ' Her individual permission resumes if she rejoins.';
+    } else if (can(state, 'bea', 'studio', 'note', 'view')) {
+      if (audience === 'members') {
+        hint = $('read').checked
+          ? 'Bea can read through the team and her individual permission. Remove both to hide the note from her.'
+          : 'Bea can read through the team setting alone.';
+      } else {
+        hint = 'Bea can read through her individual permission. ' +
+          (audience === 'placeholder' ? 'Kai sees only a box.' : 'The note is hidden from Kai.');
+      }
+    } else {
+      hint = audience === 'placeholder' ? 'Bea and Kai see only an unnamed box.' : 'Only Jo sees the note.';
+    }
+    if ($('notehint').textContent !== hint) $('notehint').textContent = hint;
     $('edit').checked = state.groups.get('editors').has('kai');
     $('arrange').checked = state.spaces.get('studio').arrangers.has('group:team');
     $('capture').checked = state.sources.get('mac').capture;

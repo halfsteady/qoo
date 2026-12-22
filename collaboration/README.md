@@ -15,6 +15,8 @@ Open [index.html](index.html) from a local checkout in a browser. No server, acc
 5. Choose **Pip**. The agent gets just the shared checklist. **Queue edit**, turn off **Pip can edit the list**, then **Apply edit**. The stale edit is refused. Re-enabling access before applying also leaves the old edit invalid.
 6. **Reset**, queue another edit, then change Jo’s private note. Applying the queued edit still works. Try changing the shared checklist instead and the pending edit is refused.
 
+**Try overlapping permissions.** Preview Bea, select **Readable** and turn on **Also let Bea read the note**. Turn that switch off again. Bea still sees the note through the team setting. Choose **Box only** to remove the remaining read permission. Jo’s controls explain each change. The [native window rules](proposal.md#how-native-window-loans-fit) describe how the same principle applies to agent loans.
+
 ## Run the checks
 
 From the repository root with a recent Node.js, run the following commands. No npm packages are required.

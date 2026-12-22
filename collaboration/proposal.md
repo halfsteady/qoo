@@ -26,7 +26,7 @@ The code references here cover [main at 3bbe71a](https://github.com/halfsteady/q
 
 [Compare gateways and run the loopback exercise](door/README.md) for two devices, separate cameras, reconnect and live withdrawal.
 
-Use an internal Qooer ID for both humans and agents. Give each person a private home. Persist objects, placements and membership separately from cursors and the order of desktops on a screen.
+Use an internal Qooer ID for both humans and agents. Never reassign a retired participant ID, even if the new participant has the same name. Give each person a private home. Persist objects, placements and membership separately from cursors and the order of desktops on a screen.
 
 | Record | What survives |
 |---|---|
@@ -65,6 +65,24 @@ Roles are editable bundles of actions. Make decisions against the actual partici
 5. Apply source limits last, also enforced at the source. A source withdrawal removes the imported surface and pending frames regardless of local roles. After a source relaunch require a new binding. If the source cannot enforce audiences, limit the pilot to the owner's own view.
 
 The [small model](model.js) implements a subset. Its studio owner sets member defaults, an individual note exception, group eligibility, checklist editing, layout and one task. The lab models capture approval locally. The wider schema, login, storage, real transfers and compositor checks remain proposals.
+
+### How native window loans fit
+
+The [agent-windows preview at 2f68d0e](https://github.com/halfsteady/qoo/blob/2f68d0e1a1cd35f735c36d40a19afe2e3d8caeec/README.md#L216-L295) gives a trusted agent a cursor. On a desktop it can see, the agent can see other windows even when it cannot control them. The lab gives Pip a narrower task with just one visible checklist. Keep visibility, control and the environment for newly launched programs separate in every sharing prompt. Lending a personal cursor gives the borrower that cursor's full reach. By default, programs run with the user's file and network access.
+
+Use these rules when connecting the collaboration model to the compositor. The offline lab has no native windows or input events.
+
+| Event | Expected result |
+|---|---|
+| A person's program opens a window for an agent | The person retains ownership. The agent gets revocable access. Keep the program owner and the participant who requested the window separate. |
+| Several participants use one app | Associate the new window with the participant whose click or command key such as Enter or Ctrl+N triggered it. Ordinary typing does not determine who requested a window. |
+| A window moves onto a shared desktop | A deliberate placement, including merging desktops, brings the window under the desktop grant. Full screen preserves that grant. Temporary relocation after unplugging a display adds no grant. |
+| An agent's window enters full screen | Keep each person's screen on their current desktop unless they are already working in that window. |
+| A cursor number returns to use | Give each loan, launch and cursor a fresh internal identity. Attach rights to the loan. A visible cursor number is only a label. Ending the loan retires those rights even if programs stay open. |
+| The owner removes one grant | Show remaining access through the window, desktop or all-window setting. Use the effective cursor list from `window-open` (`usable_by`) for display. Never persist those cursor numbers as grants. |
+| The last grant ends during a gesture | Cancel the gesture. Send pointer leave before button release so the release cannot finish a click. Stop queued input. If `type` reports `busy` during an app menu, some text may already have arrived. Avoid automatic replay. |
+
+In the lab, Bea can have both team and individual read access. Removing one preserves her pending view while the other applies. Losing team membership suspends even the individual permission. If the same participant rejoins, that permission resumes and she must request a fresh view. The lab uses fixed participant IDs and has no account creation or recycling.
 
 ## Where privacy is enforced
 
