@@ -1,0 +1,31 @@
+import Foundation
+
+// Test-only path injection. Production endpoints always use the account home.
+@main struct RelayTests {
+    static func main() {
+        let folder = CommandLine.arguments[2]
+        do {
+            if CommandLine.arguments[1] == "relay" {
+                try runRelay(folder: folder)
+                return
+            }
+            try Local(folder: folder).withViewer {
+                FileHandle.standardOutput.write(Data("waiting\n".utf8))
+            } serve: { fd in
+                FileHandle.standardOutput.write(Data("connected\n".utf8))
+                let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+                let child = Process()
+                child.executableURL = URL(fileURLWithPath: "build/qoo-probe")
+                child.arguments = ["fixture-stdio"]
+                child.standardInput = file
+                child.standardOutput = file
+                try child.run()
+                child.waitUntilExit()
+                guard child.terminationStatus == 0 else { throw LocalError("Fixture failed") }
+            }
+        } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(1)
+        }
+    }
+}

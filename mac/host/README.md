@@ -8,22 +8,37 @@ with Swift 6 and a matching SDK.
 
 ## Share one window (experimental)
 
-From the repository root, run `make -C mac/host host` to build
-`mac/host/build/qoo-mac-host`. This is a separate program from Qoo Probe.
-The live path requires macOS 15.2 or later and a graphical login. It is
-view-only and has no Accessibility, input injection or clipboard code.
+From the repository root on the Mac, run `make -C mac/host host`. This
+builds two programs alongside Qoo Probe. Sharing requires macOS 15.2
+or later and a graphical login. It is view-only.
 
-- `qoo-mac-host --stdio` expects the viewer on binary pipes. Start the
-  viewer with `qoo-mac MAC`. If SSH cannot find the binary in its PATH,
-  use `qoo-mac --program /absolute/path/to/qoo-mac-host MAC` with a trusted
-  remote path. Never grant Screen Recording access to sshd. This host
-  relies on the Mac user's choice in the system sharing picker.
+1. In Terminal on the Mac, run `mac/host/build/qoo-mac-share`. Leave it
+   waiting for a viewer. Ctrl-C stops sharing at any time.
+2. On the viewer machine, use `qoo-mac MAC` with an existing trusted SSH
+   connection to the same account. If the relay is outside the SSH command
+   path, use `qoo-mac --program /absolute/path/to/qoo-mac-host MAC`.
+   The viewer starts `qoo-mac-host --stdio` over binary pipes. The relay
+   has no picker or capture code. Leave Screen Recording off for sshd.
+3. Choose a window in the system picker on the Mac. Cancel if you weren't
+   expecting this connection. Terminal shows the app and window number.
+   Each start accepts one viewer. To share again, repeat from step 1.
+
+The programs meet at `~/.qoo-share/s`, a Unix socket in the account's
+home directory. Only the desktop program creates the folder. Both check
+its owner and mode (0700), reject symlinks at the folder or socket, and
+check the connected user's ID. This identifies the account only. Other
+processes running as that user can also connect. The desktop program
+locks the directory through the session and removes the socket name
+after accepting a viewer. After an interrupted wait the next start
+checks for a stale socket. The relay opens no TCP port and cannot start
+the desktop program. It allows two seconds for final messages after EOF.
+
 - The initial app list is empty. The viewer's `--list` and named-app
   modes cannot choose a window on this host. Leave app names out.
   The first SHOW opens the picker. Heartbeats continue while you choose
   a disposable window. Cancel to disconnect. Only the selected window
   and its app are advertised, even when the viewer asks for all apps.
-- `qoo-mac-host --list` is a separate local diagnostic. It prints app names,
+- `qoo-mac-share --list` is a separate local diagnostic. It prints app names,
   bundle IDs, window IDs and titles as JSON when Screen Recording access
   already exists. Titles can contain sensitive information. The viewer
   cannot request this list or supply a window ID for capture.
@@ -33,8 +48,8 @@ view-only and has no Accessibility, input injection or clipboard code.
   actual point size. Remote input receives RESULT 3 (unsupported).
   Leave Accessibility off for this host.
 - A detected screen lock or unavailable login session ends sharing.
-  Reconnect and select the window
-  again to resume. The lock notification and session key are undocumented
+  Reconnect and select the window again to resume. The lock notification
+  and session key are undocumented
   and may be missed. Stop sharing before locking or leaving the Mac.
 
 The host fits even pixel dimensions within 4096 per side and 34,560
@@ -51,15 +66,18 @@ latest capture and can force a keyframe when content is static.
 `make -C mac/host check-host` uses synthetic buffers, Python 3 and VideoToolbox.
 It tests selection, title and size changes, credit, REDRAW, LIVE,
 simulated encoder failure and input refusal without inspecting the desktop.
-The picker, live stream, macOS permissions in an SSH session and real
-window metadata still need a supervised end-to-end test.
+It includes `make -C mac/host check-relay`, which exercises temporary
+sockets, simultaneous reads and writes, one viewer per start, missing and
+stale sockets, stalled pipes and final messages with a synthetic stream.
+The real SSH and viewer path still needs a supervised end-to-end test.
 
 ### Supervised local streaming check
 
 Run `make -C mac/host check-live` from the repository root on the Mac.
 Choose one disposable window within two minutes. The local checker starts
-the host over pipes without SSH. Keep the window open for 20 seconds
-after the first picture. Leave it still initially so REDRAW exercises
+`qoo-mac-share --local-stdio` directly over pipes without SSH or a socket.
+Keep the window open for 20 seconds after the first picture. Leave it
+still initially so REDRAW exercises
 static content, then resize it if desired. The checker reports point
 and pixel sizes, picture and keyframe counts, and whether REDRAW produced
 a keyframe. It inspects headers and the Annex B prefix, without decoding,
@@ -67,6 +85,12 @@ printing titles or saving frames. Cancel the picker or close the selected
 window to stop early. The checker prints the host's BYE reason and lets
 macOS diagnostics through. Review diagnostic output before sharing it.
 This test is separate from Qoo Probe.
+
+To include the relay without SSH, build both programs and start
+`mac/host/build/qoo-mac-share` as in step 1. In a second Mac terminal,
+run `cd mac/host` from the same checkout and then
+`python3 tests/check_live.py --relay`. Follow the same picker and resize
+steps. This consumes the waiting session.
 
 ## Probe commands
 
