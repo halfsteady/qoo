@@ -319,6 +319,31 @@ bar and changing grid. It counts H.264 slice NAL units per frame, first at
 the default and then with an 8192-byte limit if supported. Zero indicates
 no usable slice for that submission. Neither benchmark uses real windows.
 
+## Headless input ordering test
+
+Run `make check-input-order` here to try the [input rules](../README.md#input)
+with a simulated event receiver. The test uses the viewer message types and
+checks the encoded RESULT for each sequence and window. Only this target
+builds `tests/order/`. The menu host stays view-only. The test needs no
+desktop, permissions, connection or installed app.
+
+The fixture supplies one approved turn, a set of window IDs and the current
+geometry for each. The viewer currently sends zero for both cursor and who.
+These values establish no identity or authority. Viewer focus and leave
+messages release held input in order, so a quick click or key pair already
+in the queue can finish in its original window.
+Consecutive motions for that window keep only the latest position.
+Actual target loss cancels queued work immediately. A lock or sleep invokes
+the same stop path.
+Unticking a window clears just that window. Disconnect ends the fixture.
+The simulated queue holds 64 events and ends the turn on overflow so a
+discarded release cannot leave a button held. This limit is provisional.
+
+This checks ordering and cancellation only. It assumes synthetic releases
+always succeed. Choosing turns, authenticating the sender, validating live
+process and window identities, handling OS notifications and delivering real
+events still need separate work and supervised testing.
+
 ## Local input experiment
 
 Qoo Input Probe is a separate local test app in `input/`. It has its own

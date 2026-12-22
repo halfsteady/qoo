@@ -116,3 +116,12 @@ build/menu-tests: $(MENU) tests/MenuTests.swift tests/AppTests.swift tests/Windo
 check-menu: build/menu-tests build/QooMacHost
 	plutil -lint menu/Info.plist
 	build/menu-tests
+
+# Headless only. Neither the menu host nor the supervised input probe links this.
+.PHONY: check-input-order
+check-input-order: build/input-order-tests
+	build/input-order-tests
+
+build/input-order-tests: src/Framing.swift src/Host.swift src/Viewer.swift tests/order/Order.swift tests/order/Checks.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
