@@ -1850,6 +1850,8 @@ static void ipc_send(struct ipc_client *client, const char *reply, size_t size) 
 static void ipc_run_line(struct ipc_client *client, char *line);
 static bool ipc_client_run(struct ipc_client *client);
 static const char *ipc_stopped(struct ipc_client *client, struct qoo_cursor *cursor);
+static void ipc_after_say(struct ipc_client *client, struct qoo_grant *grant,
+	struct qoo_cursor *cursor);
 
 /* It has done something, and that is a while ago: is anything different? */
 static int ipc_after_look(void *data) {
@@ -1863,12 +1865,21 @@ static int ipc_after_look(void *data) {
 		wl_event_source_timer_update(client->after_timer, wait);
 		return 0;
 	}
+	ipc_after_say(client, grant, known ? cursor : NULL);
+	ipc_client_run(client);
+	return 0;
+}
+
+/* The answer that was kept, and what is different (NULL: that is not for it to know). */
+static void ipc_after_say(struct ipc_client *client, struct qoo_grant *grant,
+		struct qoo_cursor *cursor) {
+	struct qoo_server *server = client->server;
 	char *reply = NULL;
 	size_t size = 0;
 	FILE *out = open_memstream(&reply, &size);
 	fwrite(client->after_reply, 1, strcspn(client->after_reply, "\n") - 1, out);
 	fputs(",\"after\":", out);
-	if (known) {
+	if (cursor) {
 		server->token_rev = grant->revision;
 		qoo_after_write(client->after, cursor, out);
 		server->token_rev = 0;
@@ -1880,8 +1891,6 @@ static int ipc_after_look(void *data) {
 	ipc_after_end(client);
 	ipc_send(client, reply, size);
 	free(reply);
-	ipc_client_run(client);
-	return 0;
 }
 
 /* That is its answer, now or, if it was done and there is more to be said, soon. */
@@ -1897,11 +1906,16 @@ static void ipc_reply(struct ipc_client *client, const char *reply, size_t size)
 		return;
 	}
 	client->after_reply = strdup(reply);
+	int wait = qoo_after_done(client->after, cursor);
+	if (wait <= 0) {
+		ipc_after_say(client, grant, cursor);
+		return;
+	}
 	if (!client->after_timer) {
 		client->after_timer = wl_event_loop_add_timer(client->server->loop,
 			ipc_after_look, client);
 	}
-	wl_event_source_timer_update(client->after_timer, qoo_after_done(client->after, cursor));
+	wl_event_source_timer_update(client->after_timer, wait);
 }
 
 /* "after MS COMMAND", for what does something: takes the first two words off, and
@@ -1926,6 +1940,19 @@ static int after_ms(char **line) {
 		}
 	}
 	return -2;
+}
+
+/* Is that done with the pointer, or with keys? */
+static bool is_input(const char *line) {
+	static const char *const with[] = {"click", "button", "drag", "scroll", "scroll-at",
+		"key", "type", NULL};
+	size_t len = strcspn(line, " ");
+	for (int i = 0; with[i]; i++) {
+		if (strlen(with[i]) == len && !strncmp(line, with[i], len)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static int ipc_again(void *data) {
@@ -2065,7 +2092,8 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 				grant->revision, client->bound ? "true" : "false");
 		} else {
 			uint32_t before = server->launches;
-			client->after = after >= 0 ? qoo_after_begin(cursor, after) : NULL;
+			client->after = after >= 0 ? qoo_after_begin(cursor, after,
+				is_input(line)) : NULL;
 			handle_command(server, line, out);
 			if (server->launches != before && !ipc_client_busy(client)) {
 				fseek(out, -1, SEEK_CUR); // (the bracket at its end)

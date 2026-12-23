@@ -5849,6 +5849,79 @@ def test_an_audience_in_the_menus(s):
     s.alive()
 
 
+def test_a_notification_waits_its_turn(s):
+    """One cursor has much to say. What the other said is still there when there is room."""
+    two = s.new_cursor("Jo")
+    for i in range(4):
+        s.cmd("notify", 1, text=f"first {i}")
+    mine = s.cmd("notify", two, text="Ready")["id"]
+    note = lambda: next((n for n in s.notifications() if n["id"] == mine), None)
+    assert not note()["visible"]
+    for i in range(65):
+        s.cmd("notify", 1, text=f"more {i}")
+    notes = s.notifications()
+    assert len(notes) <= 60 and notes[-1]["summary"] == "more 64" and note(), notes
+    s.cmd("dismiss", notes[0]["id"])
+    wait_for(lambda: note() and note()["visible"], "Jo's turn")
+
+
+def test_a_question_has_time_to_be_read(s):
+    """The time it spent out of sight is not taken from whoever answers."""
+    out = screen_name(s)
+    state = lambda: s.cmd("share", "asked")["request"]["state"]
+    s.cmd("output", out, "mode", "390x240")
+    s.cmd("share", "ask", "windows=own", "apart=off", "Claude")
+    question = lambda: next((n for n in s.notifications() if n.get("buttons")), None)
+    assert not question()["visible"]
+    time.sleep(1.3)
+    s.cmd("output", out, "mode", "390x600")
+    wait_for(lambda: question() and question()["visible"], "room for the question")
+    time.sleep(1.2)
+    assert state() == "pending", state()
+    wait_for(lambda: state() == "denied", "time to read it, but no answer", timeout=4)
+
+
+test_a_question_has_time_to_be_read.env = {"QOO_QUESTION_MS": "2000"}
+
+
+def test_a_notification_changes_one_picture(s):
+    """A notification comes, changes in place and goes. The other screen stays as it was."""
+    outs = s.outputs()
+    left, right = sorted(outs, key=lambda name: outs[name]["x"])
+    share, agent = lend(s, "helper")
+    cid = share["cursor"]
+    agent.cmd("move", cid, 400, 300)
+    shot = lambda name: agent.cmd("shot", "screen", name)["frame"]
+    before = shot(left)
+
+    def change(do):
+        s.cmd("move", 1, outs[right]["x"] + 300, 300)
+        frame = shot(right)
+        do()
+        assert agent.raw(f"guard frame={before} move {cid} 400 300")["ok"]
+        assert refused(agent.raw(f"guard frame={frame} move {cid} 1900 300"), "stale_ref")
+
+    change(lambda: s.run("notify-send", "-t", "0", "One"))
+    note = wait_for(s.notifications, "the notification")[0]
+    assert note["visible"] and note["output"] == right, note
+    change(lambda: s.run("notify-send", "-t", "0", "-r", str(note["id"]), "Two"))
+    assert [(n["id"], n["summary"]) for n in s.notifications()] == [(note["id"], "Two")]
+    change(lambda: s.cmd("dismiss", note["id"]))
+    assert not s.notifications()
+
+    for i in range(4):
+        s.cmd("notify", 1, text=f"visible {i}")
+    frame = shot(right)
+    waiting = s.cmd("notify", 1, text="waiting")["id"]
+    assert not s.notifications()[-1]["visible"]
+    s.cmd("dismiss", waiting)
+    assert agent.raw(f"guard frame={frame} move {cid} 1900 300")["ok"]
+
+
+test_a_notification_changes_one_picture.env = {"WLR_HEADLESS_OUTPUTS": "2"}
+test_a_notification_changes_one_picture.dbus = True
+
+
 def test_nobody_else_answers_the_question(s):
     """An app cannot rewrite, or close, the question whether to lend a cursor
     (nor another app's notification from another bus), and gets no more
@@ -9358,6 +9431,42 @@ def test_what_is_different_afterwards(s):
     # Something is started: that is in the answer as it always is.
     reply, took = then(None, 2000, "spawn", cid, "foot", "-T", "started", "cat")
     assert reply["launch"] and reply["pid"] and ids(reply["after"]["appeared"]) == [titled(s, "started")["id"]], reply
+    agent.cmd("focus", cid, letter)
+
+    # Something comes and goes, and then there is what it was for.
+    def in_turn():
+        for n in range(4):  # (each for less than it takes from one look to the next)
+            write("new", f"splash{n}")
+            time.sleep(0.02)
+            write("hide", f"splash{n}")
+            time.sleep(0.07)
+        time.sleep(0.3)
+        write("new", "at-last")
+    reply, took = then(in_turn, 2000, "key", cid, "g")
+    last = titled(s, "at-last")["id"]
+    assert ids(reply["after"]["appeared"]) == [last] and "gone" not in reply["after"], reply
+    # A command for where the keys are to go has done all it does: that is not waited for. Nor
+    # is a menu that opens. What is started from it is, though it closes at once.
+    reply, took = then(None, 2000, "focus", cid, letter)
+    assert reply["after"]["focus"] == letter and took < 0.5, (reply, took)
+    apps = next(i for i in agent.cmd("panel")["items"] if i["kind"] == "apps")
+    reply, took = then(None, 2000, "click", cid, apps["x"] + 10, apps["y"] + 10)
+    assert reply["after"]["keys_to"] == "launcher" and took < 0.5, (reply, took)
+    # (While a menu has them, it is not that window that it types in, whatever it is called.)
+    reply, took = then(lambda: write("call", "letter", "Draft_3"), 500, "key", cid, "Down")
+    assert reply["after"]["state"] == "unchanged" and took >= 0.5, (reply, took)
+    agent.cmd("type", cid, "foot -T picked -e cat")
+    reply, took = then(None, 2000, "key", cid, "Return")
+    assert ids(reply["after"]["appeared"]) == [titled(s, "picked")["id"]] and took < 1.5, (reply, took)
+    # They went elsewhere and are back: what they were called there is no good now.
+    agent.cmd("focus", cid, letter)
+    ref = agent.cmd("me")["focus_ref"]
+    there_and_back = lambda: (s.cmd("focus", cid, other), s.cmd("focus", cid, letter))
+    reply, took = then(there_and_back, 400, "key", cid, "h")
+    assert reply["after"]["state"] == "unchanged" and reply["after"]["focus_ref"] == agent.cmd("me")["focus_ref"] != ref, reply
+    # On another desktop there is that, and where it is.
+    reply, took = then(lambda: s.cmd("desktop", cid, 4), 2000, "key", cid, "i")
+    assert reply["after"] == {"state": "changed", "ms": reply["after"]["ms"], "output": screen_name(s), "desktop": 4}, reply
     agent.cmd("focus", cid, letter)
 
     # At once, or not at all: one look, and no waiting.
@@ -15902,6 +16011,8 @@ TESTS = [
     test_a_strict_guest_is_shown_out,
     test_a_guest_is_nobody_at_the_desk,
     test_a_guest_in_the_menus,
+    test_a_notification_waits_its_turn, test_a_question_has_time_to_be_read,
+    test_a_notification_changes_one_picture,
     test_nobody_else_answers_the_question,
     test_apps_cannot_stop_the_desktop,
     test_launcher_runs_commands,

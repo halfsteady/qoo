@@ -1512,7 +1512,7 @@ bool qoo_launched_awaits(struct qoo_server *server, uint32_t launch);
 void qoo_launched_window(struct qoo_toplevel *toplevel, uint32_t launch);
 /* after.c: what is different after something an agent did */
 struct qoo_after;
-struct qoo_after *qoo_after_begin(struct qoo_cursor *cursor, int ms);
+struct qoo_after *qoo_after_begin(struct qoo_cursor *cursor, int ms, bool input);
 int qoo_after_done(struct qoo_after *after, struct qoo_cursor *cursor);
 int qoo_after_look(struct qoo_after *after, struct qoo_cursor *cursor);
 void qoo_after_write(struct qoo_after *after, struct qoo_cursor *cursor, FILE *out);

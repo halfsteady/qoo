@@ -23,7 +23,7 @@
 #define TOAST_MARGIN 12
 #define TOAST_VISIBLE 4       // per screen; the rest wait their turn
 #define TOAST_DEFAULT_MS 6000
-#define TOAST_MOST 60         // kept at once; past that the oldest waiting one goes
+#define TOAST_MOST 60         // kept at once, across all screens
 
 /* A question has two buttons, and takes no click in its first moments where
  * it is: it may have come up under a pointer that was about to press on
@@ -38,6 +38,7 @@ struct toast {
 	uint32_t id;
 	char *app, *icon, *summary, *body;
 	uint32_t cursor_id;
+	uint32_t source; // cursor serial, as its number may be used again
 	float color[4];
 	bool has_color;
 	bool default_action;
@@ -47,6 +48,9 @@ struct toast {
 	uint32_t there_since; // when it came to where it is, as big as it is
 	struct wlr_box there;
 	int timeout_ms; // 0: stays until dismissed
+	int unread_ms, reading_ms; // remaining time out of sight and in sight
+	uint32_t since;
+	bool reading;
 	struct qoo_output *output;
 	struct wl_event_source *timer;
 	struct wlr_scene_buffer *node;
@@ -203,14 +207,55 @@ static struct qoo_output *toast_output(struct toast *toast) {
 	return last;
 }
 
+/* Give a question its whole reading time. Also give up after that much time
+ * out of sight in all, so one that never fits cannot hold up the next. */
+static void question_visible(struct toast *toast, bool visible) {
+	if (!toast->question || toast->timeout_ms <= 0 || visible == toast->reading) {
+		return;
+	}
+	uint32_t now = qoo_now_msec();
+	int *left = toast->reading ? &toast->reading_ms : &toast->unread_ms;
+	uint32_t used = now - toast->since;
+	if (used >= (uint32_t)*left) {
+		return; // the timer is due already
+	}
+	*left -= (int)used;
+	toast->reading = visible;
+	toast->since = now;
+	if (visible) {
+		toast->there_since = now;
+	}
+	wl_event_source_timer_update(toast->timer, visible ? toast->reading_ms : toast->unread_ms);
+}
+
+/* Count where it actually was, even if its cursor or screen has gone. */
+static void changed_at(struct toast *toast, const struct wlr_box *box) {
+	struct qoo_server *server = toast->notify->server;
+	struct qoo_output *output;
+	struct wlr_box part;
+	if (server->locked) {
+		return;
+	}
+	wl_list_for_each(output, &server->outputs, link) {
+		if (!output->going && wlr_box_intersection(&part, &output->box, box)) {
+			qoo_arrange_changed(server, output);
+		}
+	}
+}
+
 static void notify_layout(struct qoo_notify *notify) {
-	qoo_arrange_changed_screens(notify->server);
 	struct qoo_server *server = notify->server;
 	struct qoo_output *output;
+	struct toast *toast;
+	wl_list_for_each(toast, &notify->toasts, link) {
+		if (!toast_output(toast)) {
+			question_visible(toast, false);
+			wlr_scene_node_set_enabled(&toast->node->node, false);
+		}
+	}
 	wl_list_for_each(output, &server->outputs, link) {
 		struct wlr_box area = output->usable;
 		int y = area.y + TOAST_MARGIN, shown = 0;
-		struct toast *toast;
 		wl_list_for_each(toast, &notify->toasts, link) {
 			if (toast_output(toast) != output) {
 				continue;
@@ -218,17 +263,24 @@ static void notify_layout(struct qoo_notify *notify) {
 			if (toast->box.width != toast_width(toast)) {
 				toast_render(toast); // (it is on another screen, or that has another size)
 			}
+			bool was = toast->node->node.enabled;
 			bool fits = area.width > 0 && shown < TOAST_VISIBLE &&
+				(!toast->question || area.width >= toast->box.width + 2 * TOAST_MARGIN) &&
 				y + toast->box.height <= area.y + area.height;
 			if (fits) {
 				toast->box.x = area.x + area.width - toast->box.width - TOAST_MARGIN;
 				toast->box.y = y;
 				/* (Made narrower, a question has one answer where the other was: what
 				 * is on its way to that is no answer.) */
-				if (!toast->node->node.enabled ||
-						!wlr_box_equal(&toast->box, &toast->there)) {
+				if (!was || !wlr_box_equal(&toast->box, &toast->there)) {
+					if (was) {
+						changed_at(toast, &toast->there);
+					}
+					changed_at(toast, &toast->box);
 					toast->there_since = qoo_now_msec();
 					toast->there = toast->box;
+				} else if (!toast->shown) {
+					changed_at(toast, &toast->box); // replaced in place
 				}
 				wlr_scene_node_set_position(&toast->node->node, toast->box.x,
 					toast->box.y);
@@ -238,8 +290,11 @@ static void notify_layout(struct qoo_notify *notify) {
 					/* The clock starts when it can actually be read. */
 					wl_event_source_timer_update(toast->timer, toast->timeout_ms);
 				}
+			} else if (was) {
+				changed_at(toast, &toast->there);
 			}
-			if (fits && !toast->shown && !toast->node->node.enabled) {
+			question_visible(toast, fits && !server->locked);
+			if (fits && !toast->shown && !was) {
 				qoo_fade_in(output, toast->node);
 			}
 			toast->shown = toast->shown || fits;
@@ -293,6 +348,9 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	struct qoo_notify *notify = toast->notify;
 	struct notify_bus *bus = toast->bus;
 	uint32_t id = toast->id;
+	if (toast->node->node.enabled) {
+		changed_at(toast, &toast->there);
+	}
 	wl_list_remove(&toast->link);
 	wl_event_source_remove(toast->timer);
 	wlr_scene_node_destroy(&toast->node->node);
@@ -371,17 +429,24 @@ static char *clamped(const char *text, size_t most) {
 	return copy;
 }
 
-/* An app that sends them by the hundred does not get to keep them all: past
- * a limit the oldest that is still waiting to be seen makes room. */
-static void notify_make_room(struct qoo_notify *notify) {
+/* At the limit, a sender makes room in its own messages first, oldest
+ * waiting one first. For a new sender prefer one already seen. */
+static void notify_make_room(struct qoo_notify *notify, struct notify_bus *bus,
+		uint32_t source, const char *app) {
 	if (wl_list_length(&notify->toasts) < TOAST_MOST) {
 		return;
 	}
 	struct toast *toast, *oldest = NULL;
+	int best = -1;
 	wl_list_for_each(toast, &notify->toasts, link) {
-		if (!toast->question && (!oldest ||
-				(oldest->node->node.enabled && !toast->node->node.enabled))) {
+		if (toast->question) {
+			continue;
+		}
+		bool own = toast->source == source && toast->bus == bus && !strcmp(toast->app, app);
+		int score = own ? 2 + !toast->node->node.enabled : toast->shown;
+		if (score > best) {
 			oldest = toast;
+			best = score;
 		}
 	}
 	if (oldest) {
@@ -404,8 +469,10 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	if (toast && toast->bus != bus) {
 		toast = NULL;
 	}
+	char *name = clamped(app, 100);
+	uint32_t source = cursor ? cursor->serial : 0;
 	if (!toast) {
-		notify_make_room(notify);
+		notify_make_room(notify, bus, source, name);
 		toast = calloc(1, sizeof(*toast));
 		toast->notify = notify;
 		toast->id = ++notify->next_id;
@@ -424,7 +491,8 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 		free(toast->body);
 		toast->shown = false; // restart its clock
 	}
-	toast->app = clamped(app, 100);
+	toast->source = source;
+	toast->app = name;
 	toast->icon = clamped(icon, 1000);
 	char *full = clamped(summary && summary[0] ? summary : "Notification", 300);
 	toast->summary = question ? strdup(full) : plain_text(full);
@@ -436,9 +504,11 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	toast->question = question;
 	toast->bus = bus;
 	toast->timeout_ms = timeout_ms < 0 ? TOAST_DEFAULT_MS : timeout_ms;
-	/* (Whoever asks waits for the answer, and nobody else can ask meanwhile: so its
-	 * time runs from now, also where there is no room to show it.) */
-	wl_event_source_timer_update(toast->timer, question && timeout_ms > 0 ? timeout_ms : 0);
+	if (question) {
+		toast->since = qoo_now_msec();
+		toast->unread_ms = toast->reading_ms = toast->timeout_ms;
+	}
+	wl_event_source_timer_update(toast->timer, question ? toast->timeout_ms : 0);
 	toast->has_color = cursor != NULL;
 	toast->cursor_id = cursor ? cursor->id : 0;
 	if (cursor) {

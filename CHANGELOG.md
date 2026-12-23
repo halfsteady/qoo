@@ -14,6 +14,8 @@
 - Fixed: a dialog that a guest's window opens is not theirs to use, or to see, until that is said of it. It went with its window, as it does for people with a screen of their own; but a dialog to open a file shows a guest all the files there are.
 - Whoever watches an audience that is `new-strict` is disconnected by the lock screen, too.
 - An agent is not sent to look again for what it could not see: a picture of one screen stays good while somebody opens a launcher, moves a window or has a panel on another, or something changes on a desktop that is not showing; and a list while a row that is out of sight in it is called something else.
+- Notifications: an app that sends a great many pushes out its own first, and not what somebody else's app said and nobody has seen; the time to answer a question runs while it can be read; and a notification makes pictures of its own screen old, and no others.
+- `after MS COMMAND` waits for what stays, and not for something that came and went; answers at once when a menu has opened, or for a command that says where the keys go; and names the screen when the cursor is on another desktop.
 - The log of `./dev host` is in memory, and has all that the apps say: past 16 MB it is cut to its beginning and its end.
 - `./dev host` and `qoo-share` look first at every port that the new one takes, also those the running one does not have; and a virtual screen that `qoo-share` added goes with `qoo-share stop` though its viewer has ended by itself.
 - Notifications show the picture that an app sends with them (`notify-send -i` of today sends it another way than it used to), or else its own icon.

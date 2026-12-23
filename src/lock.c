@@ -223,6 +223,7 @@ void qoo_lock_layout(struct qoo_server *server) {
 
 /* The screens are covered or uncovered: make every app and cursor notice. */
 static void lock_resync(struct qoo_server *server) {
+	qoo_notify_relayout(server, false);
 	struct qoo_cseat *cs;
 	wl_list_for_each(cs, &server->cseats, link) {
 		qoo_cseat_sync_keyboard(cs, -1);

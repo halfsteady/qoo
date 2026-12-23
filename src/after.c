@@ -31,14 +31,17 @@ struct look {
 	int n;
 	int desktop;
 	struct qoo_output *output; // (only to compare)
-	uint32_t focus;
+	uint32_t focus, focus_gen;
+	uint32_t types; // the window that the keys go to: none while a menu has them
 	const char *keys_to; // a constant
+	bool failed; // there was no room for it
 };
 
 struct qoo_after {
 	uint64_t until, began;
-	struct look before, at_once, last;
-	bool stirred; // something is different from what it was at once
+	struct look before, last;
+	struct look from; // what is waited for is what is different from this
+	bool input; // it is done with the pointer or with keys
 };
 
 /* How long from one look to the next. */
@@ -71,8 +74,11 @@ static void look(struct qoo_cursor *cursor, struct look *look) {
 	look->desktop = qoo_cursor_desktop(cursor, &look->output);
 	look->focus = cursor->focus &&
 		qoo_level_told(cursor, cursor->focus) >= QOO_SEE ? cursor->focus->id : 0;
+	look->focus_gen = cursor->focus_gen;
+	look->types = strcmp(look->keys_to, "window") ? 0 : look->focus;
 	int most = wl_list_length(&cursor->server->toplevels);
 	look->windows = calloc((size_t)most + 1, sizeof(*look->windows));
+	look->failed = !look->windows;
 	wl_list_for_each(toplevel, &cursor->server->toplevels, link) {
 		enum qoo_level level = qoo_level_told(cursor, toplevel);
 		if (look->windows && toplevel->mapped && level > QOO_NOTHING) {
@@ -95,7 +101,7 @@ static struct seen *find(struct look *look, struct seen *as) {
 /* What a window is called counts for the one the keys go to, or went to: others
  * can have a clock in theirs. */
 static bool counts(struct look *a, struct look *b, struct seen *window) {
-	return window->id == a->focus || window->id == b->focus;
+	return window->id == a->types || window->id == b->types;
 }
 
 /* Is that all the same? */
@@ -119,42 +125,52 @@ static bool same(struct look *a, struct look *b) {
 
 /* It is about to do something, and wants to know what is different within `ms`
  * after that. */
-struct qoo_after *qoo_after_begin(struct qoo_cursor *cursor, int ms) {
+struct qoo_after *qoo_after_begin(struct qoo_cursor *cursor, int ms, bool input) {
 	struct qoo_after *after = calloc(1, sizeof(*after));
 	if (after) {
 		after->until = (uint64_t)ms;
+		after->input = input;
 		look(cursor, &after->before);
 	}
 	return after;
 }
 
-/* It is done: the time runs from here. Returns how long it is until the next look. */
+/* It is over when something is different and has stayed as it is from one look to the
+ * next (what came and went again is none of what is waited for), or when the time is. */
+static int time_left(struct qoo_after *after, bool still) {
+	uint64_t at = now_ms(), left = at < after->until ? after->until - at : 0;
+	if (!left || after->last.failed || (still && !same(&after->from, &after->last))) {
+		return 0;
+	}
+	return left < LOOK_MS ? (int)left : LOOK_MS;
+}
+
+/* It is done: the time runs from here. Returns how long it is until the next look, 0 if
+ * this was the last. */
 int qoo_after_done(struct qoo_after *after, struct qoo_cursor *cursor) {
 	after->began = now_ms();
 	after->until += after->began;
-	look(cursor, &after->at_once);
 	look(cursor, &after->last);
-	/* (That the keys go to what was clicked is no reason to stop there: it is what
-	 * comes of the click that is waited for. A window that has gone at once is.) */
-	struct look was = after->before;
-	was.focus = after->at_once.focus;
-	was.keys_to = after->at_once.keys_to;
-	after->stirred = !same(&was, &after->at_once);
-	return after->until - after->began < LOOK_MS ? (int)(after->until - after->began) + 1 : LOOK_MS;
+	/* (That the keys go to what was clicked, or back to a window from a menu that a
+	 * Return has closed, is no reason to stop there: it is what comes of it that is
+	 * waited for. A menu that has opened is, and a window that has gone; and so is
+	 * where the keys go after a command for that.) */
+	after->from = after->before; // (with the windows of that)
+	if (after->input && strcmp(after->last.keys_to, "launcher")) {
+		after->from.focus = after->last.focus;
+		after->from.keys_to = after->last.keys_to;
+	}
+	return time_left(after, false);
 }
 
-/* One more look. It is over when something is different and has stayed as it is from
- * one look to the next, or when the time is: 0. Else how long until the next one. */
+/* One more look. Returns how long it is until the next one, 0 if this was the last. */
 int qoo_after_look(struct qoo_after *after, struct qoo_cursor *cursor) {
 	struct look now = {0};
 	look(cursor, &now);
 	bool still = same(&after->last, &now);
 	free(after->last.windows);
 	after->last = now;
-	uint64_t at = now_ms(), left = at < after->until ? after->until - at : 0;
-	bool over = (after->stirred && still) || !left;
-	after->stirred = after->stirred || !still;
-	return over ? 0 : left < LOOK_MS ? (int)left + 1 : LOOK_MS;
+	return time_left(after, still);
 }
 
 static void write_seen(FILE *out, struct qoo_server *server, struct qoo_cursor *cursor,
@@ -178,12 +194,25 @@ static void write_seen(FILE *out, struct qoo_server *server, struct qoo_cursor *
 void qoo_after_write(struct qoo_after *after, struct qoo_cursor *cursor, FILE *out) {
 	struct qoo_server *server = cursor->server;
 	struct look *was = &after->before, *now = &after->last;
+	if (was->failed || now->failed) {
+		fputs("{\"state\":\"unknown\"}", out);
+		return;
+	}
 	bool different = !same(was, now);
 	fprintf(out, "{\"state\":\"%s\",\"ms\":%d", different ? "changed" : "unchanged",
 		(int)(now_ms() - after->began));
 	if (was->desktop != now->desktop || was->output != now->output) {
 		/* (All that is there is new then: that is for a look at it.) */
-		fprintf(out, ",\"desktop\":%d", now->desktop + 1);
+		struct qoo_output *output = NULL;
+		int desktop = qoo_cursor_desktop(cursor, &output);
+		fputs(",\"output\":", out);
+		if (output) {
+			qoo_json_string(out, output->wlr_output->name);
+		} else {
+			fputs("null", out);
+		}
+		fprintf(out, ",\"desktop\":%d}", desktop + 1);
+		return;
 	} else {
 		static const char *const words[] = {"appeared", "hidden", "gone", "titles"};
 		for (int what = 0; what < 4; what++) {
@@ -214,7 +243,9 @@ void qoo_after_write(struct qoo_after *after, struct qoo_cursor *cursor, FILE *o
 			}
 		}
 	}
-	if (was->focus != now->focus || was->keys_to != now->keys_to) {
+	/* (Also if they went elsewhere and are back: the old name for that is no good.) */
+	if (was->focus != now->focus || was->keys_to != now->keys_to ||
+			was->focus_gen != now->focus_gen) {
 		char token[96];
 		qoo_focus_token(cursor, token, sizeof(token));
 		fprintf(out, now->focus ? ",\"focus\":%u" : ",\"focus\":null", now->focus);
@@ -226,7 +257,6 @@ void qoo_after_write(struct qoo_after *after, struct qoo_cursor *cursor, FILE *o
 void qoo_after_free(struct qoo_after *after) {
 	if (after) {
 		free(after->before.windows);
-		free(after->at_once.windows);
 		free(after->last.windows);
 		free(after);
 	}

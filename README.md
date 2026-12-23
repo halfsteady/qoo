@@ -229,15 +229,22 @@ what is different when that has come to rest, or when so many milliseconds are o
 
 - `appeared`, `hidden` (put away, or on another desktop now) and `gone` are the windows
   on the desktop the cursor is on; `titles` is what the window it types in is called now;
-  `focus`, `keys_to` and `focus_ref` are as in `me`, where they are others than before;
-  and `desktop` is there alone if the cursor is on another one, where all is to be looked
-  at. What is the same is left out, and `"state": "unchanged"` is said if all of it is.
+  `focus`, `keys_to` and `focus_ref` are as in `me`, where they are others than before.
+  (A `focus_ref` can be there with nothing else: the keys went elsewhere, and are back,
+  and the one from before is of no use any more.) If the cursor is on another desktop
+  now, there are only its `output` and `desktop`: there all is to be looked at. What is
+  the same is left out, and `"state": "unchanged"` is said if all of it is.
+- A window that an app takes away and shows again is another one, as it is for
+  `launched`: it is among the `gone` and the `appeared`, by the same number.
 - It compares, and does not say why. Something can have appeared for another reason, and
   `unchanged` does not mean that a click came to nothing, or that nothing is about to:
   what changes inside a window is not part of it. So do not do it again because of this.
 - It is told of nothing here that `windows` and `me` would not tell it, and what it is
   not told of does not make the answer come sooner. `"state": "unknown"`: the share was
   paused or changed in the meantime, or the screen was locked.
+- It waits for something that stays: what came and went again in the meantime is not in
+  it. That a click takes the keys to the window it is in, or a Return in the launcher
+  gives them back, is told, and it goes on waiting for what comes of that.
 - With `after 0` there is one look, and no waiting. What was refused or cut short is
   answered at once, without an `after`.
 

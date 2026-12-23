@@ -1237,13 +1237,16 @@ bool qoo_panel_previews(struct qoo_output *output) {
 #define PREVIEW_W 256
 #define PREVIEW_MS 100
 
-/* What a note says, and what it hangs from, in one number (FNV-1a). */
-static uint64_t tip_sum(const char *text, struct panel_item *item) {
+/* What a note says, what it hangs from and what there is room for, in one number
+ * (FNV-1a). */
+static uint64_t tip_sum(const char *text, struct panel_item *item,
+		struct qoo_panel *panel, int pw, int ph) {
 	uint64_t sum = 0xcbf29ce484222325;
 	for (; *text; text++) {
 		sum = (sum ^ (unsigned char)*text) * 0x100000001b3;
 	}
-	int at[] = {item ? item->box.x : -1, item ? item->box.y : -1, item ? item->box.width : -1};
+	int at[] = {item ? item->box.x : -1, item ? item->box.y : -1, item ? item->box.width : -1,
+		panel ? panel->box.x : -1, panel ? panel->box.width : -1, pw, ph};
 	for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
 		sum = (sum ^ (uint32_t)at[i]) * 0x100000001b3;
 	}
@@ -1261,7 +1264,18 @@ static int tip_show(void *data) {
 		panel_find(panel, cursor->hover_kind, cursor->hover_id) : NULL;
 	char text[480];
 	tip_text(cursor, text, sizeof(text));
-	uint64_t said = tip_sum(text, item);
+	/* (Not for a program with a lent cursor, nor of a desktop that is closed
+	 * to whoever is asking.) */
+	bool preview = item && cursor->hover_kind == PANEL_DESKTOP &&
+		!qoo_cursor_program(cursor) && !wlr_box_empty(&output->box) &&
+		qoo_desktop_open_to(output, (int)cursor->hover_id - 1, cursor) &&
+		!(cursor->own && qoo_hides_any(cursor));
+	int pw = 0, ph = 0;
+	if (preview) {
+		pw = PREVIEW_W < output->box.width / 2 ? PREVIEW_W : output->box.width / 2;
+		ph = (int)round((double)pw * output->box.height / output->box.width);
+	}
+	uint64_t said = tip_sum(text, item, panel, pw, ph);
 	bool there = cursor->tip != NULL;
 	if (there && said == cursor->tip_said) {
 		if (cursor->tip_mini) {
@@ -1277,17 +1291,6 @@ static int tip_show(void *data) {
 	}
 	const float fg[4] = {0.93f, 0.94f, 0.96f, 1.0f};
 	const float bg[4] = {0.10f, 0.11f, 0.14f, 0.97f};
-	/* (Not for a program with a lent cursor, nor of a desktop that is closed
-	 * to whoever is asking.) */
-	bool preview = cursor->hover_kind == PANEL_DESKTOP &&
-		!qoo_cursor_program(cursor) && !wlr_box_empty(&output->box) &&
-		qoo_desktop_open_to(output, (int)cursor->hover_id - 1, cursor) &&
-		!(cursor->own && qoo_hides_any(cursor));
-	int pw = 0, ph = 0;
-	if (preview) {
-		pw = PREVIEW_W < output->box.width / 2 ? PREVIEW_W : output->box.width / 2;
-		ph = (int)round((double)pw * output->box.height / output->box.width);
-	}
 	struct wlr_buffer *buffer;
 	int w = 0, h = 0;
 	if (preview) {
