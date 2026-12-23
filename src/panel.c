@@ -70,6 +70,7 @@ struct qoo_panel {
 	struct wlr_box box;
 	struct panel_item items[PANEL_MAX_ITEMS];
 	int nitems;
+	bool again; // it is to be drawn again
 };
 
 /* The desktop a panel is the panel of. */
@@ -109,20 +110,28 @@ static void clock_text(struct qoo_server *server, char *buf, size_t size, bool b
 
 /* The windows on the desktop this screen is showing, in the order they
  * were opened, so buttons do not jump around. */
+static bool panel_has(struct qoo_panel *panel, struct qoo_toplevel *toplevel) {
+	struct qoo_output *at = panel->output;
+	bool on;
+	if (panel->own) { // (and what is not for them to see has no name)
+		at = NULL; // (the screen may have gone since it was drawn)
+		int desktop = qoo_cursor_desktop(panel->own, &at);
+		on = at && qoo_toplevel_with(toplevel, panel->own) &&
+			qoo_may(panel->own, toplevel, QOO_SEE) &&
+			qoo_desktop_open_to(at, desktop, panel->own);
+	} else {
+		on = panel->view ? qoo_toplevel_view(toplevel) == panel->view :
+			qoo_toplevel_on_current(toplevel);
+	}
+	return toplevel->mapped && on && (toplevel->output == at || !toplevel->output);
+}
+
 static int panel_windows(struct qoo_panel *panel, struct qoo_toplevel **out,
 		int max) {
 	int n = 0;
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &panel->server->toplevels, link) {
-		bool on = panel->view ? qoo_toplevel_view(toplevel) == panel->view :
-			qoo_toplevel_on_current(toplevel);
-		if (panel->own) { // (and what is not for them to see has no name)
-			on = qoo_toplevel_with(toplevel, panel->own) &&
-				qoo_may(panel->own, toplevel, QOO_SEE) && qoo_desktop_open_to(
-				panel->output, panel_desktop(panel), panel->own);
-		}
-		if (toplevel->mapped && n < max && on &&
-				(toplevel->output == panel->output || !toplevel->output)) {
+		if (n < max && panel_has(panel, toplevel)) {
 			out[n++] = toplevel;
 		}
 	}
@@ -791,40 +800,87 @@ static void panel_redraw(struct qoo_panel *panel) {
 	}
 }
 
+static void panel_again(struct qoo_panel *panel, bool all) {
+	if (panel && (all || panel->again)) {
+		panel->again = false;
+		panel_redraw(panel);
+	}
+}
+
 static void panel_idle_render(void *data) {
 	struct qoo_server *server = data;
+	bool all = server->panel_all, named = all || server->panel_named;
 	server->panel_idle = NULL;
-	qoo_access_sweep(server); // (a window has moved, perhaps, to where it is not theirs)
-	qoo_foreign_sync(server); // third-party taskbars show the same things
-	qoo_overview_update(server);
+	server->panel_all = server->panel_named = false;
+	if (all) {
+		qoo_access_sweep(server); // (a window has moved, perhaps, to where it is not theirs)
+	}
+	if (named) {
+		qoo_foreign_sync(server); // third-party taskbars show the same things
+		qoo_overview_update(server);
+	}
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
-		if (output->panel) {
-			panel_redraw(output->panel);
-		}
+		panel_again(output->panel, all);
 	}
 	struct qoo_shadow *shadow;
 	wl_list_for_each(shadow, &server->shadows, link) {
-		if (shadow->panel) {
-			panel_redraw(shadow->panel);
-		}
+		panel_again(shadow->panel, all);
 	}
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
-		if (cursor->panel) {
-			panel_render(cursor->panel);
+		panel_again(cursor->panel, all);
+		if (named) {
+			qoo_launcher_follow(cursor); // (a list that is open is of the same things)
 		}
-		qoo_launcher_follow(cursor); // (a list that is open is of the same things)
+	}
+}
+
+static void panel_soon(struct qoo_server *server) {
+	if (!server->panel_idle) {
+		server->panel_idle =
+			wl_event_loop_add_idle(server->loop, panel_idle_render, server);
 	}
 }
 
 /* Something the panel shows has changed; redraw it once things settle. */
 void qoo_panel_update(struct qoo_server *server) {
-	if (server->panel_idle) {
-		return;
+	server->panel_all = true;
+	panel_soon(server);
+}
+
+/* Only this one is to look different. */
+static void panel_touch(struct qoo_panel *panel) {
+	if (panel) {
+		panel->again = true;
+		panel_soon(panel->server);
 	}
-	server->panel_idle =
-		wl_event_loop_add_idle(server->loop, panel_idle_render, server);
+}
+
+/* A window is called something else. (Some programs do that all the time: the bars
+ * that do not have it stay as they are.) */
+void qoo_panel_named(struct qoo_toplevel *toplevel) {
+	struct qoo_server *server = toplevel->server;
+	server->panel_named = true;
+	panel_soon(server);
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->panel && panel_has(output->panel, toplevel)) {
+			panel_touch(output->panel);
+		}
+	}
+	struct qoo_shadow *shadow;
+	wl_list_for_each(shadow, &server->shadows, link) {
+		if (shadow->panel && panel_has(shadow->panel, toplevel)) {
+			panel_touch(shadow->panel);
+		}
+	}
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->panel && panel_has(cursor->panel, toplevel)) {
+			panel_touch(cursor->panel);
+		}
+	}
 }
 
 /* ... or now, for whoever goes by what is in it. */
@@ -1283,9 +1339,11 @@ static void halo_set(struct qoo_cursor *cursor, bool located) {
 	}
 }
 
-/* A ring for every qooer some other one is pointing at in the panel. */
-static void halos_update(struct qoo_server *server) {
+/* A ring for every qooer some other one is pointing at in the panel. Are they others
+ * than before? (The bars have a ring as well, at the desktop that one is on.) */
+static bool halos_update(struct qoo_server *server) {
 	struct qoo_cursor *target, *pointing;
+	bool others = false;
 	wl_list_for_each(target, &server->cursors, link) {
 		bool located = false;
 		wl_list_for_each(pointing, &server->cursors, link) {
@@ -1293,8 +1351,16 @@ static void halos_update(struct qoo_server *server) {
 				pointing->hover_kind == PANEL_CURSOR &&
 				pointing->hover_id == target->id);
 		}
+		others = others || located != target->located;
 		halo_set(target, located);
 	}
+	return others;
+}
+
+/* The one a pointer is on, by what was noted of that. */
+static struct qoo_panel *panel_under(struct qoo_cursor *cursor) {
+	return !cursor->hover_output ? NULL :
+		cursor->own ? cursor->panel : cursor->hover_output->panel;
 }
 
 /* A pointer has moved: what in the panel is it on now? */
@@ -1326,9 +1392,11 @@ void qoo_panel_hover(struct qoo_cursor *cursor) {
 			output == cursor->hover_output) {
 		return;
 	}
+	panel_touch(panel_under(cursor));
 	cursor->hover_kind = kind;
 	cursor->hover_id = id;
 	cursor->hover_output = output;
+	panel_touch(panel_under(cursor));
 	tip_hide(cursor);
 	if (kind == PANEL_CURSOR || kind == PANEL_DESKTOP || kind == PANEL_WINDOW ||
 			kind == PANEL_OVERVIEW || kind == PANEL_ZOOM) {
@@ -1341,8 +1409,9 @@ void qoo_panel_hover(struct qoo_cursor *cursor) {
 	} else if (cursor->tip_timer) {
 		wl_event_source_timer_update(cursor->tip_timer, 0);
 	}
-	halos_update(server);
-	qoo_panel_update(server);
+	if (halos_update(server)) {
+		qoo_panel_update(server);
+	}
 }
 
 void qoo_panel_cursor_gone(struct qoo_cursor *cursor) {

@@ -25,7 +25,7 @@
 struct qoo_shot_job {
 	/* What the thread works on. Nothing of the compositor's: it may not
 	 * touch that. */
-	uint32_t *pixels; // the whole screen, XRGB8888
+	uint32_t *pixels; // the part of the screen that is wanted, XRGB8888
 	/* Where in that the first pixel wanted is, and how far it is from one to
 	 * the next across and down. (The picture of a turned screen is turned;
 	 * what is handed out is the way up that people see it.) */
@@ -80,9 +80,10 @@ static bool encode(struct qoo_shot_job *job, struct bytes *bytes) {
 	}
 	png_set_write_fn(png, bytes, bytes_write, bytes_flush);
 	/* Windows are flat colour and text: the fast settings give nearly the
-	 * size of the slow ones, in a fraction of the time. */
-	png_set_compression_level(png, 2);
-	png_set_filter(png, 0, PNG_FILTER_SUB | PNG_FILTER_UP);
+	 * size of the slow ones, in a fraction of the time. (And to try two filters
+	 * for every line takes longer than it saves.) */
+	png_set_compression_level(png, 1);
+	png_set_filter(png, 0, PNG_FILTER_UP);
 	png_set_IHDR(png, info, (png_uint_32)job->width, (png_uint_32)job->height, 8,
 		PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
 		PNG_FILTER_TYPE_DEFAULT);
@@ -272,23 +273,24 @@ bool qoo_hides_any(struct qoo_cursor *cursor) {
 	return false;
 }
 
-/* Paint over that, in the picture as it was read. */
+/* Paint over that, in the picture as it was read: what there is of it in `want`
+ * (points of the screen, the first of which is at `origin`). */
 static void paint_over(struct qoo_shot_job *job, ptrdiff_t origin,
-		const struct wlr_box *box, double sx, double sy, int seen_w, int seen_h,
+		const struct wlr_box *box, double sx, double sy, const struct wlr_box *want,
 		const pixman_region32_t *hidden) {
 	int n = 0;
 	const pixman_box32_t *rects = pixman_region32_rectangles(hidden, &n);
 	for (int i = 0; i < n; i++) {
 		int x1 = (int)floor((rects[i].x1 - box->x) * sx), y1 = (int)floor((rects[i].y1 - box->y) * sy);
 		int x2 = (int)ceil((rects[i].x2 - box->x) * sx), y2 = (int)ceil((rects[i].y2 - box->y) * sy);
-		x1 = x1 < 0 ? 0 : x1;
-		y1 = y1 < 0 ? 0 : y1;
-		x2 = x2 > seen_w ? seen_w : x2;
-		y2 = y2 > seen_h ? seen_h : y2;
+		x1 = x1 < want->x ? want->x : x1;
+		y1 = y1 < want->y ? want->y : y1;
+		x2 = x2 > want->x + want->width ? want->x + want->width : x2;
+		y2 = y2 > want->y + want->height ? want->y + want->height : y2;
 		for (int y = y1; y < y2; y++) {
-			uint32_t *row = job->pixels + origin + y * job->down;
+			ptrdiff_t row = origin + y * job->down;
 			for (int x = x1; x < x2; x++) {
-				row[x * job->across] = 0xff333845; // (as a box is for a guest)
+				job->pixels[row + x * job->across] = 0xff333845; // (as a box is for a guest)
 			}
 		}
 	}
@@ -314,49 +316,51 @@ struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *o
 		return NULL;
 	}
 	struct qoo_shot_job *job = calloc(1, sizeof(*job));
+	/* The screen the way it is seen: W x H pixels, and what is wanted of them. (No
+	 * more than that is read: a window is a small part of a screen, as a rule.) */
+	enum wl_output_transform turned = on->transform, back = wlr_output_transform_invert(turned);
 	int full_w = (int)texture->width, full_h = (int)texture->height;
+	int seen_w = turned & 1 ? full_h : full_w, seen_h = turned & 1 ? full_w : full_h;
+	double sx = (double)seen_w / box->width, sy = (double)seen_h / box->height;
+	struct wlr_box from, want = {(int)((part.x - box->x) * sx), (int)((part.y - box->y) * sy),
+		(int)(part.width * sx), (int)(part.height * sy)};
+	wlr_box_transform(&from, &want, back, seen_w, seen_h);
+	bool ok = job && want.width > 0 && want.height > 0 &&
+		want.x + want.width <= seen_w && want.y + want.height <= seen_h;
 	if (job) {
 		job->finished = -1;
-		job->pixels = malloc((size_t)full_w * (size_t)full_h * 4);
+		job->pixels = ok ? malloc((size_t)from.width * (size_t)from.height * 4) : NULL;
 	}
-	bool ok = job && job->pixels &&
+	ok = ok && job->pixels &&
 		wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
 			.data = job->pixels,
 			.format = DRM_FORMAT_XRGB8888,
-			.stride = (uint32_t)full_w * 4,
+			.stride = (uint32_t)from.width * 4,
+			.src_box = from,
 		});
 	wlr_texture_destroy(texture);
 	if (ok) {
-		/* The screen the way it is seen: W x H pixels. Where three of them
-		 * are in the picture says where all of them are. */
-		enum wl_output_transform turned = on->transform;
-		int seen_w = turned & 1 ? full_h : full_w, seen_h = turned & 1 ? full_w : full_h;
+		/* Where three points of the screen are in what was read says where all of
+		 * them are. */
 		ptrdiff_t at[3];
 		for (int i = 0; i < 3; i++) {
 			struct wlr_box dot = {i == 1, i == 2, 1, 1};
-			wlr_box_transform(&dot, &dot, wlr_output_transform_invert(turned),
-				seen_w, seen_h);
-			at[i] = (ptrdiff_t)dot.y * full_w + dot.x;
+			wlr_box_transform(&dot, &dot, back, seen_w, seen_h);
+			at[i] = (ptrdiff_t)(dot.y - from.y) * from.width + dot.x - from.x;
 		}
 		job->across = at[1] - at[0];
 		job->down = at[2] - at[0];
-		double sx = (double)seen_w / box->width;
-		double sy = (double)seen_h / box->height;
 		if (hidden) {
-			paint_over(job, at[0], box, sx, sy, seen_w, seen_h, hidden);
+			paint_over(job, at[0], box, sx, sy, &want, hidden);
 		}
-		int x = (int)((part.x - box->x) * sx);
-		int y = (int)((part.y - box->y) * sy);
-		job->width = (int)(part.width * sx);
-		job->height = (int)(part.height * sy);
-		job->origin = at[0] + x * job->across + y * job->down;
+		job->width = want.width;
+		job->height = want.height;
+		job->origin = at[0] + want.x * job->across + want.y * job->down;
 		job->path = path ? strdup(path) : NULL;
 		job->done = done;
 		job->data = data;
 		job->finished = eventfd(0, EFD_CLOEXEC);
-		ok = job->width > 0 && job->height > 0 && x + job->width <= seen_w &&
-			y + job->height <= seen_h && job->finished >= 0 &&
-			(!path || job->path);
+		ok = job->finished >= 0 && (!path || job->path);
 		/* (First whoever waits for it: else it would never be put away.) */
 		job->source = ok ? wl_event_loop_add_fd(server->loop, job->finished,
 			WL_EVENT_READABLE, shot_finished, job) : NULL;

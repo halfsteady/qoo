@@ -1790,7 +1790,7 @@ static void toplevel_handle_set_title(struct wl_listener *listener, void *data) 
 	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, set_title);
 	int count = qoo_toplevel_focus_count(toplevel);
 	toplevel_render_title(toplevel, count > 0 ? count * 14 + 2 : 0);
-	qoo_panel_update(toplevel->server);
+	qoo_panel_named(toplevel);
 }
 
 static void toplevel_handle_set_parent(struct wl_listener *listener, void *data) {

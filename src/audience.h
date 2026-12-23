@@ -29,6 +29,7 @@ struct shown { // a picture as it is, or drawn finer
 };
 
 struct other { // somebody else's pointer, with their name
+	uint32_t id;
 	struct wlr_scene_buffer *image, *tag;
 	struct shown drawn, named;
 };

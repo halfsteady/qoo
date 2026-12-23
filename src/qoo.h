@@ -473,6 +473,8 @@ struct qoo_server {
 
 	int panel_height; // 0 when the panel is switched off
 	struct wl_event_source *panel_idle;
+	bool panel_all;   // (then: every bar, and what else says the same things)
+	bool panel_named; // (then: what a window is called, wherever that is said)
 	struct wl_event_source *order_idle; // the windows are to be put in order
 	struct wl_event_source *clock_timer;
 
@@ -1142,6 +1144,7 @@ bool qoo_wallpaper_can_read(const char *path);
 void qoo_panel_init(struct qoo_server *server);
 void qoo_panel_layout(struct qoo_server *server);
 void qoo_panel_update(struct qoo_server *server);
+void qoo_panel_named(struct qoo_toplevel *toplevel);
 void qoo_panel_output_destroy(struct qoo_output *output);
 void qoo_panel_covered(struct qoo_output *output);
 bool qoo_panel_button_box(struct qoo_toplevel *toplevel, struct wlr_box *box);

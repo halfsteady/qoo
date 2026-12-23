@@ -167,6 +167,7 @@ class Vnc:
                     self.seen[at:at + w * 4] = data[row * w * 4:(row + 1) * w * 4]
                 area += w * max(0, y + h - max(y, below))
                 any_came = True
+            self.updates = getattr(self, "updates", 0) + 1
             self.s.sendall(struct.pack("!BBHHHH", 3, 1, 0, 0, self.width, self.height))
         return area
 
@@ -6003,6 +6004,171 @@ def test_pictures_of_a_turned_screen(s):
             assert mine.getpixel(spot) == theirs.getpixel(spot), spot
         assert window.getpixel((30, 12)) == mine.getpixel((win["x"] + 30, win["y"] + 12))
     s.alive()
+
+
+def test_a_part_of_a_picture(s):
+    """A picture of one window is that part of the picture of the screen, whichever way the
+    screen is turned and however big things are on it; also with something in front of it
+    that is not for whoever asks."""
+    from PIL import ImageChops
+    out = "HEADLESS-1"
+    s.cmd("move", 1, 20, 880)
+    under, over = (s.terminal(1, os.path.join(s.dir, name))["id"] for name in ("under", "over"))
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    level(s, cid, "window", over, "box")
+    for turned in ("normal", 90, 180, 270, "flipped", "flipped-90"):
+        for scale in (1, 1.5):
+            s.cmd("output", out, "transform", turned)
+            s.cmd("output", out, "scale", scale)
+            # (One reaches out of the other to the right and below, and then to the left and above.)
+            low, high = (120, 180), (20, 80)
+            for window, (x, y) in ((over, low if scale == 1 else high), (under, high if scale == 1 else low)):
+                s.cmd("focus", 1, window)
+                put(s, window, x, y)
+            s.cmd("focus", 1, over)
+            time.sleep(0.4)
+            whole, part = agent.cmd("shot", "screen", out), agent.cmd("shot", "window", under)
+            all_of_it, piece = shot_image(whole), shot_image(part)
+            assert abs(whole["scale"] - scale) < 0.01 and piece.size == (part["width"], part["height"]), (turned, scale)
+            x, y = (int((part[k] - whole[k]) * whole["scale"]) for k in "xy")
+            same = all_of_it.crop((x, y, x + piece.width, y + piece.height))
+            assert not ImageChops.difference(piece, same).getbbox(), (turned, scale)
+            grey = sum(n for n, color in piece.getcolors(1 << 20) if color == (0x33, 0x38, 0x45))
+            assert 0.1 < grey / (piece.width * piece.height) < 0.95, (turned, scale, grey)
+    s.alive()
+
+
+def test_a_bar_that_is_drawn_again(s):
+    """When a window is called something else, or a pointer is on a button, the bars that
+    say so are drawn again, and no others: each is what it would be if all of them were."""
+    from PIL import ImageChops
+    out, bar = "HEADLESS-1", 36
+    calls = os.path.join(s.dir, "calls")
+
+    def named(cursor, by=None):
+        before = set(s.windows())
+        (by or s).cmd("spawn", cursor, text=f"foot -e sh -c 'while :; do read t < {calls}.{len(before)} && printf \"\\033]0;%s\\007\" \"$t\"; done'")
+        os.mkfifo(f"{calls}.{len(before)}")
+        w = wait_for(lambda: set(s.windows()) - before, "the window").pop()
+
+        def call(title):
+            with open(f"{calls}.{len(before)}", "w") as f:
+                f.write(title + "\n")
+            titled(s, title)
+        return w, call
+
+    s.cmd("move", 1, 800, 600)
+    here, call_here = named(1)
+    wide, phone = Own(s, "Ana", "1200x700"), Own(s, "Ben", "390x700")
+    for n, one in ((3, wide), (4, phone)):  # (each on a desktop of their own: nobody's pointer is in the way)
+        one.cmd("desktop", n)
+        one.cmd("move", 100, 500)
+    hers, call_hers = named(wide.cursor)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    agent.cmd("desktop", cid, 2)
+    there, call_there = named(cid, agent)
+    agent.cmd("move", cid, 700, 500)
+    time.sleep(0.5)
+
+    def bars():
+        """What the four of them look like, without the clock."""
+        time.sleep(0.25)
+        pictures = {"main": shot_image(s.cmd("shot", "screen", out)), "ana": wide.picture(), "ben": phone.picture(),
+                    "agent": shot_image(agent.cmd("shot", "cursor", cid))}
+        return {who: p.crop((0, 0, p.width - (150 if p.width > 500 else 60), bar)) for who, p in pictures.items()}
+
+    def differ(one, other):
+        return {who for who in one if ImageChops.difference(one[who], other[who]).getbbox()}
+
+    def after(what, *others):
+        """Those bars are others than before, and all are as if they had been drawn now."""
+        nonlocal was
+        now = bars()
+        assert differ(was, now) == set(others), (what, differ(was, now))
+        s.cmd("desktop-name", out, 4, text="Four")
+        s.cmd("desktop-name", out, 4)
+        assert not differ(now, bars()), (what, differ(now, bars()))
+        was = now
+
+    was = bars()
+    call_here("another name")
+    after("a name here", "main")
+    call_hers("what Ana calls it")
+    after("a name where Ana is", "ana")
+    call_there("a name of its own")
+    after("a name on the desktop of the agent", "agent")
+    button = lambda kind, number: next(i for i in s.cmd("panel")["items"] if (i["kind"], i["id"]) == (kind, number))
+    box = button("window", here)
+    s.cmd("move", 1, box["x"] + 20, box["y"] + 14)
+    after("on a button of the main one", "main")
+    wide.cmd("move", *wide.item("window", hers))
+    after("on one of their own", "ana")
+    wide.cmd("move", *wide.item("apps", 0))
+    after("on the next", "ana")
+    wide.cmd("move", 100, 500)
+    after("off it", "ana")
+    phone.cmd("move", *phone.item("apps", 0))
+    after("on a phone", "ben")
+    phone.cmd("move", 100, 500)
+    after("off it again", "ben")
+    # A pointer on somebody's name: a ring at the desktop they are on, in every bar.
+    box = button("cursor", cid)
+    s.cmd("move", 1, box["x"] + 20, box["y"] + 14)
+    after("on somebody's name", "main", "ana", "agent")
+    s.cmd("move", 1, 800, 600)
+    after("and off it", "main", "ana", "agent")
+    s.alive()
+
+
+def test_who_is_shown_a_pointer(s):
+    """Somebody who moves is seen by themselves and by those on the same desktop, without a hitch. For
+    whoever is on another one nothing is drawn; and where they were they are gone."""
+    ana = Own(s, "Ana", "800x500")
+    ana.cmd("move", 700, 400)
+    viewer = watched(s, ana)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+
+    def moves(who):
+        """How many pictures come of a second of that."""
+        viewer.follow()
+        before = viewer.updates
+
+        def move():
+            for n in range(40):
+                s.cmd("move", who, 200 + 5 * n, 200)
+                time.sleep(0.025)
+        mover = threading.Thread(target=move)
+        mover.start()
+        while mover.is_alive():
+            viewer.follow(quiet=0.1)
+        viewer.follow()
+        return viewer.updates - before
+    agent.cmd("desktop", cid, 2)
+    time.sleep(0.4)
+    viewer.follow()
+    alone = ana.picture()
+    assert moves(cid) <= 3, viewer.updates
+    agent.cmd("desktop", cid, 1)
+    came = moves(cid)
+    assert came > 15, came
+    came = moves(ana.cursor)
+    assert came > 15, f"{came} of their own"
+    ana.cmd("move", 700, 400)
+    assert differs_below(alone, ana.picture()), "their pointer is not there"
+    agent.cmd("desktop", cid, 2)
+    time.sleep(0.05)
+    assert not differs_below(alone, ana.picture()), "it is there still"
+    s.alive()
+
+
+def differs_below(one, other, bar=36):
+    """Are two pictures different, under the bar?"""
+    from PIL import ImageChops
+    under = lambda p: p.crop((0, bar * p.width // 800, p.width, p.height))
+    return ImageChops.difference(under(one), under(other)).getbbox()
 
 
 def overview(s, *words):
@@ -14918,7 +15084,8 @@ TESTS = [
     test_launcher_runs_commands,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,
-    test_pictures_of_a_turned_screen,
+    test_pictures_of_a_turned_screen, test_a_part_of_a_picture, test_a_bar_that_is_drawn_again,
+    test_who_is_shown_a_pointer,
     test_overview,
     test_overview_and_screens,
     test_swiping,

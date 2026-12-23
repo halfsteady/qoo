@@ -1000,6 +1000,7 @@ void qoo_own_people(struct qoo_audience *audience) {
 			audience->nother++;
 		}
 		struct other *other = &audience->other[n++];
+		other->id = cursor->id;
 		int shape = qoo_cursor_drawn(cursor);
 		double x, y, gone_x, gone_y;
 		qoo_cursor_glass(cursor, &x, &y);
@@ -1022,11 +1023,22 @@ void qoo_own_people(struct qoo_audience *audience) {
 		own->guest_x - own->hot[shape][0], own->guest_y - own->hot[shape][1]);
 }
 
-/* Somebody has moved: those on the same desktop see it. */
+/* Somebody has moved: those on the same desktop see it, and those on the one that
+ * they were on. (For everybody else nothing is to be drawn.) */
 void qoo_own_moved(struct qoo_cursor *cursor) {
+	struct qoo_output *at = NULL;
+	int desktop = cursor->shown ? qoo_cursor_desktop(cursor, &at) : -1;
 	struct qoo_audience *audience;
 	wl_list_for_each(audience, &cursor->server->audiences, link) {
-		if (audience->own && !audience->moved) {
+		if (!audience->own || audience->moved) {
+			continue;
+		}
+		bool there = audience->cursor == cursor ||
+			(at && at == audience->output && desktop == audience->desktop);
+		for (int i = 0; i < audience->nother && !there; i++) {
+			there = audience->other[i].id == cursor->id;
+		}
+		if (there) {
 			audience->moved = true;
 			wlr_output_schedule_frame(audience->wlr_output);
 		}
