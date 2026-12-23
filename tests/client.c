@@ -14,6 +14,7 @@
  *     menu NAME PARENT             open a menu that takes the keyboard
  *     panel NAME LAYER             a panel that can be typed in, on that layer
  *     hide NAME, show NAME         take a window away, and bring it back
+ *     call NAME TITLE              have another title from now on (_ is a space)
  *     full NAME                    ask to fill the screen
  *     dots NAME FROM N             draw N times without waiting, one dot more each
  *     sharp NAME, clear NAME       draw it twice as sharp, or see-through
@@ -612,6 +613,11 @@ static void obey(struct wl_display *display, char *line) {
 		zwlr_layer_surface_v1_set_anchor(it->layer, !strcmp(word[2], "top") ?
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP : ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
 		wl_surface_commit(it->wl);
+	} else if (!strcmp(word[0], "call")) {
+		for (char *at = word[2]; (at = strchr(at, '_')); ) {
+			*at = ' ';
+		}
+		xdg_toplevel_set_title(it->toplevel, word[2]);
 	} else if (!strcmp(word[0], "hide")) {
 		wl_surface_attach(it->wl, NULL, 0, 0);
 		wl_surface_commit(it->wl);

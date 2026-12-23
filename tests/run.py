@@ -6178,7 +6178,7 @@ def test_a_part_of_a_picture(s):
     share, agent = lend(s, "claude")
     cid = share["cursor"]
     level(s, cid, "window", over, "box")
-    for turned in ("normal", 90, 180, 270, "flipped", "flipped-90"):
+    for turned in ("normal", 90, 180, 270, "flipped", "flipped-90", "flipped-180", "flipped-270"):
         for scale in (1, 1.5):
             s.cmd("output", out, "transform", turned)
             s.cmd("output", out, "scale", scale)
@@ -6197,6 +6197,100 @@ def test_a_part_of_a_picture(s):
             assert not ImageChops.difference(piece, same).getbbox(), (turned, scale)
             grey = sum(n for n, color in piece.getcolors(1 << 20) if color == (0x33, 0x38, 0x45))
             assert 0.1 < grey / (piece.width * piece.height) < 0.95, (turned, scale, grey)
+    s.alive()
+
+
+def test_a_bar_under_a_pointer_that_rests(s):
+    """What a pointer is on, what the note about that says, and what a desktop is called
+    after the window that fills it, are as things are; also when nobody moves."""
+    from PIL import ImageChops
+    out = "HEADLESS-1"
+    s.cmd("move", 1, 700, 600)
+    nameless, app = Told(s, 1, "''"), Told(s, 1)
+    film, note = nameless.new("film"), app.new("note")
+    call = lambda window, title: (nameless if window == film else app).do(
+        "call", "film" if window == film else "note", title.replace(" ", "_"))
+    assert s.windows()[film]["app_id"] == ""
+    wide = Own(s, "Ana", "1200x700")
+    wide.cmd("move", 600, 600)
+    s.cmd("fullscreen", film)
+    s.cmd("desktop", 1, 1)
+    looks = {"main": lambda: shot_image(s.cmd("shot", "screen", out)), "ana": wide.picture}
+
+    def bars():
+        time.sleep(0.3)
+        return {who: look().crop((0, 0, 1000 if who == "main" else 900, 36)) for who, look in looks.items()}
+    differ = lambda one, other: {who for who in one if ImageChops.difference(one[who], other[who]).getbbox()}
+    # A desktop that a window without an app's name fills is called what that is called.
+    was = bars()
+    call(film, "a film with a name that is longer")
+    now = bars()
+    assert differ(was, now) == {"main", "ana"}, differ(was, now)
+    s.cmd("desktop-name", out, 1, text="One")
+    s.cmd("desktop-name", out, 1)
+    assert not differ(now, bars()), "they are not what they would be"
+
+    for who, cursor in (("main", 1), ("ana", wide.cursor)):
+        tip = lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == cursor)
+        items = lambda: s.cmd("panel", cursor)["items"] if who == "ana" else s.cmd("panel")["items"]
+        find = lambda kind, which: next(i for i in items() if (i["kind"], i["id"]) == (kind, which))
+        middle = lambda i: (i["x"] + i["width"] // 2, i["y"] + i["height"] // 2)
+        under = lambda: (time.sleep(0.6), looks[who]().crop((0, 36, 1200, 160)))[1]
+        away = lambda: s.cmd("move", cursor, 600, 600)
+        # The note about a window that is called something else by now.
+        for title in (f"for {who}", f"for {who}, and a good deal longer than it was before that"):
+            s.cmd("move", cursor, *middle(find("window", note)))
+            wait_for(lambda: tip()["showing"], "the note")
+            before = under()
+            call(note, title)
+            after = under()
+            assert title in tip()["text"] and tip()["showing"], tip()
+            assert ImageChops.difference(before, after).getbbox(), (who, title)
+            away()
+            time.sleep(0.5)
+            s.cmd("move", cursor, *middle(find("window", note)))
+            wait_for(lambda: tip()["showing"], "the note")
+            assert not ImageChops.difference(after, under()).getbbox(), (who, title)
+            away()
+        # Somebody comes, and is where another was: it is they who are pointed at.
+        x, y = middle(find("cursor", 1))
+        s.cmd("move", cursor, x, y)
+        wait_for(lambda: tip()["showing"] and tip()["on"] == {"kind": "cursor", "id": 1}, "the note about them")
+        new = s.new_cursor("Somebody new")
+        there = lambda: next(({"kind": i["kind"], "id": i["id"]} for i in items() if i["x"] <= x < i["x"] + i["width"]), None)
+        assert there() and there() != {"kind": "cursor", "id": 1}, (who, items())
+        wait_for(lambda: tip()["on"] == there() and tip()["showing"], f"it to be known in the picture of {who}")
+        s.cmd("cursor-remove", new)
+        wait_for(lambda: tip()["on"] == {"kind": "cursor", "id": 1} == there(), "them to be there again")
+        away()
+    s.alive()
+
+
+def test_a_bar_where_another_screen_was(s):
+    """A screen is switched off, and another is put where it was: the bar there is that of
+    the one that is on, to look at and to click in."""
+    from PIL import ImageChops
+    left, right = "HEADLESS-1", s.cmd("output-add", "1280x720")["name"]
+    s.cmd("desktop-name", left, 1, text="On the left")
+    s.cmd("desktop-name", right, 1, text="On the right")
+    for off, on in ((left, right), (right, left)):
+        s.cmd("output", off, "off")
+        s.cmd("output", on, "pos", 0, 0)
+        s.cmd("move", 1, 600, 500)
+        time.sleep(0.4)
+        picture = shot_image(s.cmd("shot", "screen", on)).crop((0, 0, 700, 36))
+        assert {i["output"] for i in s.cmd("panel")["items"]} == {on}
+        x, y = panel_item(s, "desktop", 2)
+        s.cmd("move", 1, x, y)
+        wait_for(lambda: s.cmd("tips")["cursors"][0]["on"] == {"kind": "desktop", "id": 2}, "it to be pointed at")
+        s.cmd("click", 1, x, y)
+        assert [d["current"] for d in s.cmd("desktops")["screens"] if d["output"] == on] == [2]
+        s.cmd("desktop", 1, 1)
+        s.cmd("move", 1, 600, 500)
+        time.sleep(0.4)
+        again = shot_image(s.cmd("shot", "screen", on)).crop((0, 0, 700, 36))
+        assert not ImageChops.difference(picture, again).getbbox()
+        s.cmd("output", off, "on", "pos", 1600, 0)
     s.alive()
 
 
@@ -15350,6 +15444,7 @@ TESTS = [
     test_resize_keeps_the_other_sides,
     test_a_click_is_for_what_was_there,
     test_pictures_of_a_turned_screen, test_a_part_of_a_picture, test_a_bar_that_is_drawn_again,
+    test_a_bar_under_a_pointer_that_rests, test_a_bar_where_another_screen_was,
     test_who_is_shown_a_pointer,
     test_overview,
     test_overview_and_screens,

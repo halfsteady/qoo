@@ -680,6 +680,7 @@ struct qoo_cursor {
 	struct qoo_output *hover_output;
 	struct wlr_scene_buffer *tip;
 	struct qoo_mini *tip_mini; // the desktop it is about, in small
+	uint64_t tip_said; // what it says and where, in short
 	uint32_t tip_gone; // when the last one went
 	struct wl_event_source *tip_timer;
 	/* Someone is pointing at its name in the panel: a ring shows where it is. */

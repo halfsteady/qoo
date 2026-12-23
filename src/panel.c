@@ -803,9 +803,13 @@ static void panel_redraw(struct qoo_panel *panel) {
 static void panel_again(struct qoo_panel *panel, bool all) {
 	if (panel && (all || panel->again)) {
 		panel->again = false;
-		panel_redraw(panel);
+		if (!wlr_box_empty(&panel->box)) { // (else its screen is off)
+			panel_redraw(panel);
+		}
 	}
 }
+
+static void tip_follow(struct qoo_cursor *cursor);
 
 static void panel_idle_render(void *data) {
 	struct qoo_server *server = data;
@@ -834,6 +838,14 @@ static void panel_idle_render(void *data) {
 			qoo_launcher_follow(cursor); // (a list that is open is of the same things)
 		}
 	}
+	/* (A pointer that rests is on something else, if that has moved; and what the
+	 * note about it says is not so any more.) */
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (named && (!cursor->guest || cursor->own)) {
+			qoo_panel_hover(cursor);
+			tip_follow(cursor);
+		}
+	}
 }
 
 static void panel_soon(struct qoo_server *server) {
@@ -858,12 +870,21 @@ static void panel_touch(struct qoo_panel *panel) {
 }
 
 /* A window is called something else. (Some programs do that all the time: the bars
- * that do not have it stay as they are.) */
+ * that do not have it stay as they are. But a desktop that it fills can go by its
+ * name, and that is in others too.) */
 void qoo_panel_named(struct qoo_toplevel *toplevel) {
 	struct qoo_server *server = toplevel->server;
 	server->panel_named = true;
 	panel_soon(server);
 	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		for (int d = 0; d < output->ndesktops; d++) {
+			if (output->desktop_owner[d] == toplevel->id) {
+				server->panel_all = true;
+				return;
+			}
+		}
+	}
 	wl_list_for_each(output, &server->outputs, link) {
 		if (output->panel && panel_has(output->panel, toplevel)) {
 			panel_touch(output->panel);
@@ -885,7 +906,7 @@ void qoo_panel_named(struct qoo_toplevel *toplevel) {
 
 /* ... or now, for whoever goes by what is in it. */
 void qoo_panel_flush(struct qoo_server *server) {
-	if (server->panel_idle) {
+	for (int i = 0; server->panel_idle && i < 4; i++) { // (what a pointer is on follows)
 		wl_event_source_remove(server->panel_idle);
 		panel_idle_render(server);
 	}
@@ -913,6 +934,11 @@ void qoo_panel_layout(struct qoo_server *server) {
 		struct wlr_box box;
 		wlr_output_layout_get_box(server->output_layout, output->wlr_output, &box);
 		if (box.width <= 0 || box.height <= 0) {
+			if (output->panel) { // (it is off: another can be where it was)
+				output->panel->box = (struct wlr_box){0};
+				output->panel->nitems = 0;
+				qoo_panel_covered(output);
+			}
 			continue;
 		}
 		if (!output->panel) {
@@ -921,10 +947,10 @@ void qoo_panel_layout(struct qoo_server *server) {
 			panel->output = output;
 			panel->node = wlr_scene_buffer_create(server->layer_panel, NULL);
 			output->panel = panel;
-			qoo_panel_covered(output);
 		}
 		output->panel->box =
 			(struct wlr_box){box.x, box.y, box.width, server->panel_height};
+		qoo_panel_covered(output);
 		wlr_scene_node_set_position(&output->panel->node->node, box.x, box.y);
 	}
 	qoo_panel_update(server);
@@ -933,7 +959,8 @@ void qoo_panel_layout(struct qoo_server *server) {
 /* The panel steps aside for a full-screen window. */
 void qoo_panel_covered(struct qoo_output *output) {
 	if (output->panel) {
-		wlr_scene_node_set_enabled(&output->panel->node->node, !output->covered);
+		wlr_scene_node_set_enabled(&output->panel->node->node, !output->covered &&
+			!wlr_box_empty(&output->panel->box));
 	}
 }
 
@@ -1210,23 +1237,41 @@ bool qoo_panel_previews(struct qoo_output *output) {
 #define PREVIEW_W 256
 #define PREVIEW_MS 100
 
+/* What a note says, and what it hangs from, in one number (FNV-1a). */
+static uint64_t tip_sum(const char *text, struct panel_item *item) {
+	uint64_t sum = 0xcbf29ce484222325;
+	for (; *text; text++) {
+		sum = (sum ^ (unsigned char)*text) * 0x100000001b3;
+	}
+	int at[] = {item ? item->box.x : -1, item ? item->box.y : -1, item ? item->box.width : -1};
+	for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+		sum = (sum ^ (uint32_t)at[i]) * 0x100000001b3;
+	}
+	return sum;
+}
+
 /* The pointer has rested on something: say what it is, under the panel. A
  * desktop is shown as well, as it is now: small, and live. */
 static int tip_show(void *data) {
 	struct qoo_cursor *cursor = data;
 	struct qoo_server *server = cursor->server;
 	struct qoo_output *output = cursor->hover_output;
-	if (cursor->tip_mini && output && (int)cursor->hover_id <= output->ndesktops) {
-		qoo_mini_refresh(cursor->tip_mini);
-		wl_event_source_timer_update(cursor->tip_timer, PREVIEW_MS);
-		return 0;
-	}
 	struct qoo_panel *panel = hover_panel(cursor);
 	struct panel_item *item = output ?
 		panel_find(panel, cursor->hover_kind, cursor->hover_id) : NULL;
 	char text[480];
 	tip_text(cursor, text, sizeof(text));
+	uint64_t said = tip_sum(text, item);
+	bool there = cursor->tip != NULL;
+	if (there && said == cursor->tip_said) {
+		if (cursor->tip_mini) {
+			qoo_mini_refresh(cursor->tip_mini);
+			wl_event_source_timer_update(cursor->tip_timer, PREVIEW_MS);
+		}
+		return 0;
+	}
 	tip_hide(cursor);
+	cursor->tip_said = said;
 	if (!item || !text[0] || cursor->launcher) {
 		return 0;
 	}
@@ -1282,7 +1327,7 @@ static int tip_show(void *data) {
 		cursor->tip_mini = qoo_mini_create(on, output, (int)cursor->hover_id - 1, pw);
 		qoo_mini_place(cursor->tip_mini, x + 8, y + 8, 1);
 		wl_event_source_timer_update(cursor->tip_timer, PREVIEW_MS);
-	} else if (!cursor->glass) {
+	} else if (!cursor->glass && !there) {
 		qoo_fade_in(output, cursor->tip);
 	}
 	/* (Its own name tag would lie across the note.) */
@@ -1290,6 +1335,13 @@ static int tip_show(void *data) {
 		wlr_scene_node_set_enabled(&cursor->tag->node, false);
 	}
 	return 0;
+}
+
+/* Something in the panel is not what it was: does the note still say what is so? */
+static void tip_follow(struct qoo_cursor *cursor) {
+	if (cursor->tip) {
+		tip_show(cursor);
+	}
 }
 
 /* The ring around a qooer somebody is pointing at in the panel. */

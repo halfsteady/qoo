@@ -13,6 +13,9 @@
 - Fixed: an agent that is kept to one screen, or off a desktop, sees no part of a window from there that hangs over the edge: it is grey in its pictures. It could not be clicked or read about, but was in the picture.
 - Fixed: a dialog that a guest's window opens is not theirs to use, or to see, until that is said of it. It went with its window, as it does for people with a screen of their own; but a dialog to open a file shows a guest all the files there are.
 - Whoever watches an audience that is `new-strict` is disconnected by the lock screen, too.
+- Fixed: the note under the bar goes on saying what is so: when a window is called something else, and when somebody comes or goes and the bar moves under a pointer that rests. It used to be about what was there before, until somebody moved.
+- Fixed: a desktop that is filled by a window of no known app is called after that window in every bar at once, also when the name changes.
+- Fixed: a screen that is switched off has no bar any more. With another screen put where it was, the old bar lay there and took the clicks.
 - Fixed: `./dev host` ends no session of yours for a port that another program has, also when the viewer of that session has stopped; and what is left of that viewer is not taken for another program.
 - Fixed: a page that is closed takes only what it holds itself. A tab closed with Ctrl+W took the window, and whatever was being dragged, out of somebody's hand at their other device.
 - Fixed: `qoo-door` does not wait for a qoo that hangs. Who comes in waits 15 seconds in all (`--slow`), and not for every step; when the picture stops they hear of it at once; and what they do is not kept to be done much later.

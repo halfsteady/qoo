@@ -469,8 +469,9 @@ and buttons that were held when they left are let go.
 
 You can have your screen open on a laptop and on a phone. The first one you look at
 decides how big it is, and the other shows that as large as it can. Put that one away,
-or go to another tab there, and it is the other one's turn. If only the picture stops,
-the page fetches it again by itself.
+or go to another tab there, and it is the other one's turn. If only the picture stops
+while you look at it, because the program that sends it has ended, the page fetches it
+again by itself; if that happens twice in a row, or while you are away, it asks you first.
 
 **Signing in** is by Tailscale: `./dev host`, and `qoo-share --door --tailnet`,
 ask it whose machine a connection comes from. Nobody types a password, and
