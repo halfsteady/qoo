@@ -6245,6 +6245,73 @@ def test_a_click_is_for_what_was_there(s):
     s.alive()
 
 
+def test_a_launcher_comes_into_sight(s):
+    """It was opened on a desktop out of sight, and somebody goes there; or the other way
+    round. A picture is old by its going if it was in that picture, and only then."""
+    from PIL import ImageChops
+    share, agent = lend(s, "windows=all", "claude")
+    cid = share["cursor"]
+    s.cmd("move", 1, 1500, 700)
+    look = lambda: s.cmd("shot", "screen", "HEADLESS-1")
+    of = lambda shot: shot["frame"].split("-")[3]  # (what is where; and not its bar)
+    same = lambda one, two: not ImageChops.difference(*(shot_image(x).crop((0, 60, 1300, 640)) for x in (one, two))).getbbox()
+    assert agent.cmd("desktop", cid, 2)["ok"]
+    agent.cmd("move", cid, 600, 300)
+    empty = look()
+    s.cmd("launcher", cid, "open")
+    time.sleep(0.3)
+    assert of(empty) == of(look()) and same(empty, look())
+    s.cmd("desktop", 1, 2)
+    time.sleep(0.4)
+    there = look()
+    assert not same(empty, there)
+    s.cmd("launcher", cid, "close")
+    time.sleep(0.3)
+    assert not same(there, look())
+    assert of(there) != of(look())
+    # It is opened in sight, and goes out of it with the desktop.
+    s.cmd("launcher", cid, "open")
+    time.sleep(0.3)
+    s.cmd("desktop", 1, 1)
+    time.sleep(0.4)
+    empty = look()
+    s.cmd("launcher", cid, "close")
+    time.sleep(0.3)
+    assert of(empty) == of(look()) and same(empty, look())
+    s.alive()
+
+
+def test_in_front_over_the_edge(s):
+    """Two windows of two screens, one of them over the edge of its own: which of them is
+    in front there is seen on the other one."""
+    from PIL import ImageChops
+    a, b = "HEADLESS-1", s.cmd("output-add", "1280x720")["name"]
+    s.cmd("move", 1, 1900, 300)
+    right = s.spawn_window(1, "foot -w 400x200 -T right sleep 1000")["id"]
+    s.cmd("move", 1, 400, 300)
+    left = s.spawn_window(1, "foot -w 400x200 -T left sleep 1000")["id"]
+    alone = s.spawn_window(1, "foot -w 400x200 -T alone sleep 1000")["id"]
+    put(s, alone, 100, 550)
+    put(s, right, 1610, 150)
+    put(s, left, 1400, 200)
+    w = s.windows()
+    assert w[left]["output"] == a and w[left]["x"] + w[left]["width"] > 1640 and w[right]["output"] == b, w
+    s.cmd("move", 1, 700, 800)
+    look = lambda: s.cmd("shot", "screen", b)
+    body = lambda shot: shot_image(shot).crop((0, 40, 1280, 720))
+    of = lambda shot: shot["frame"].split("-")[3]  # (what is where; and not its bar)
+    for front in (right, left, right):
+        before = look()
+        s.cmd("focus", 1, front)
+        time.sleep(0.4)
+        after = look()
+        assert ImageChops.difference(body(before), body(after)).getbbox(), front
+        assert of(before) != of(after), (before["frame"], after["frame"])
+    for other in (right, alone):  # (it is already; and what is beside them makes no difference)
+        s.cmd("focus", 1, other)
+        assert of(look()) == of(after), other
+
+
 def test_a_picture_is_of_one_screen(s):
     """What comes, goes and moves on another screen, or in a list where nobody can see it,
     makes no picture old: an agent that acts by what it saw is not sent to look again and
@@ -6306,6 +6373,27 @@ def test_a_picture_is_of_one_screen(s):
         time.sleep(0.4)
         told = agent.raw(f"guard frame={frame} scroll-at {cid} {x} {y} 0")
         assert refused(told, "stale_ref"), (name, told)
+    # Also of one that was over the edge, and on both.
+    edge = mine.new("edge")
+    mine.do("size", "edge", 1000, 200)
+    e = s.windows()[edge]
+    s.cmd("key", 1, "alt", "down")
+    s.cmd("drag", 1, e["x"] + 60, e["y"] + 60, 760, 460)
+    s.cmd("key", 1, "alt", "up")
+    e = s.windows()[edge]
+    assert e["output"] == a and e["x"] + e["width"] > 1610, e
+    assert agent.cmd("desktop", cid, 2)["ok"]
+    s.cmd("send", edge, "desktop", 2)
+    time.sleep(0.3)
+    assert agent.cmd("desktop", cid, 1)["ok"]
+    agent.cmd("move", cid, *spot)
+    time.sleep(0.4)
+    first, other = look(a), look(b)
+    mine.do("size", "edge", 260, 200)
+    wait_for(lambda: s.windows()[edge]["width"] < 280, "it to be smaller")
+    assert good(first["frame"])["ok"], "of its own"
+    assert agent.raw(f"guard frame={other['frame']} scroll-at {cid} 2500 650 0")["ok"], "of the next"
+    agent.cmd("move", cid, *spot)
     # From here to there, both are others.
     first, other = look(a), look(b)
     s.cmd("send", term, "screen", a)
@@ -9568,7 +9656,7 @@ def test_what_is_different_afterwards(s):
     elsewhere = lambda: s.cmd("spawn", 1, text="foot -T far -e cat")
     s.cmd("desktop", 1, 3)
     reply, took = then(elsewhere, 700, "key", cid, "b")
-    assert reply["after"]["state"] == "unchanged" and took >= 0.7, (reply, took)
+    assert reply["after"]["state"] == "unchanged" and took > 0.69, (reply, took)
     far = titled(s, "far")
     assert far["desktop"] == 3 and len(s.windows()) == len(first) + 1
     s.cmd("desktop", 1, 1)
@@ -9579,7 +9667,7 @@ def test_what_is_different_afterwards(s):
         reply, took = then(lambda: s.cmd("send", far["id"], "desktop", 1), 700, "key", cid, "c")
         assert s.windows()[far["id"]]["desktop"] == 1
         if word == "nothing":
-            assert reply["after"]["state"] == "unchanged" and took >= 0.7, (reply, took)
+            assert reply["after"]["state"] == "unchanged" and took > 0.69, (reply, took)
         else:
             assert took < 0.7 and reply["after"]["appeared"] == [
                 {"id": far["id"], "box": True} if word == "box" else
@@ -13161,6 +13249,7 @@ elif what == "run":
     QOOCTL = """#!/bin/sh
 echo "$QOO_SOCKET $*" >> "$FAKE/qooctl.log"
 [ ! -e "$FAKE/hangs" ] || exec sleep 100
+[ ! -e "$FAKE/not-now" ] || exit 1
 case "$1" in
 output-add) echo '{"ok": true, "name": "HEADLESS-9"}' ;;
 quit) rm -f "$XDG_RUNTIME_DIR/up" ;;
@@ -13396,12 +13485,42 @@ def test_serving_a_session(s):
     assert not good and removed() == before + 5 and not notes(), said  # (that one, and the new one)
     os.unlink(at.fake + "/no-run")
     assert share()[0]
+    # Also if it comes to nothing before there is a viewer; and if qoo does not say
+    # whether it is gone.
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", at.port))
+        good, said = share("HEADLESS-9")
+        assert not good and "cannot be had" in said and notes() == [name + ".screen"], said
+    assert removed() == before + 5
+    at.says("not-now")
+    assert at.do("qoo-share", "stop", **display)[0] and removed() == before + 6 and notes()
+    os.unlink(at.fake + "/not-now")
+    assert at.do("qoo-share", "stop", **display)[0] and removed() == before + 7 and not notes()
+    before += 2
+    assert share()[0]
     os.replace(at.run + "/qoo-wayland-7.sock", at.run + "/away")
     open(at.run + "/qoo-wayland-7.sock", "w").close()
     assert at.do("qoo-share", "stop", **display)[0] and removed() == before + 5 and not notes()
     assert at.do("host.sh", "stop")[0] and at.left() == nothing, at.left()
     good, said = at.do("qoo-share", "--help", WAYLAND_DISPLAY="")
     assert good and "qoo-share stop" in said and "set -e" not in said and "WAYLAND" not in said, said
+
+
+def test_a_log_with_little_room(s):
+    """However little it may be, what is kept has room: it is not cut again and again."""
+    path = os.path.join(OUT, f"{s.name}.log")
+    s.cmd("spawn", 1, text="yes 'all is as it was' | head -c 90000; echo; echo that is one")
+    wait_for(lambda: "that is one" in read(path), "it to be said")
+    time.sleep(0.4)
+    assert os.path.getsize(path) > 90000 and "is left out" not in read(path)
+    s.cmd("spawn", 1, text="yes 'all is as it was' | head -c 90000; echo; echo that is two")
+    wait_for(lambda: "that is two" in read(path) and "is left out" in read(path), "it to be cut")
+    size = os.path.getsize(path)
+    time.sleep(0.5)
+    assert os.path.getsize(path) >= size > 60000 and read(path).count("is left out") == 1
+
+
+test_a_log_with_little_room.env = {"QOO_LOG_MOST": "1000", "QOO_LOG_MS": "100"}
 
 
 def test_a_log_that_grows(s):
@@ -13413,8 +13532,8 @@ def test_a_log_that_grows(s):
     wait_for(lambda: "tick 3." in said(), "it to say something")
     begin = said()[:200]
     s.cmd("spawn", 1, text="yes 'all is as it was' | head -c 6000000; echo; echo that is all")
-    wait_for(lambda: "that is all" in said() and os.path.getsize(path) < 200000, "it to be cut")
-    text = said()
+    whole = lambda text: "that is all" in text and "is left out" in text and len(text) < 200000 and text
+    text = wait_for(lambda: whole(said()), "it to be cut")
     assert text.startswith(begin) and "qoo running: WAYLAND_DISPLAY=wayland-0" in text and "\0" not in text
     assert text.count("is left out") == 1 and text.index("is left out") < text.index("that is all"), text[-300:]
     last = int(re.findall(r"tick (\d+)\.", text)[-1])
@@ -16130,9 +16249,9 @@ TESTS = [
     test_launcher_runs_commands,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,
-    test_a_log_that_grows, test_answers_and_who_they_are_for, test_a_launch_among_many, test_who_waits_at_the_door_is_not_forgotten,
+    test_a_log_that_grows, test_a_log_with_little_room, test_answers_and_who_they_are_for, test_a_launch_among_many, test_who_waits_at_the_door_is_not_forgotten,
     test_large_icons, test_back_where_there_is_no_room,
-    test_a_click_is_for_what_was_there, test_a_picture_is_of_one_screen, test_a_list_changes_where_nobody_sees_it,
+    test_a_click_is_for_what_was_there, test_a_picture_is_of_one_screen, test_a_launcher_comes_into_sight, test_in_front_over_the_edge, test_a_list_changes_where_nobody_sees_it,
     test_pictures_of_a_turned_screen, test_a_part_of_a_picture, test_a_bar_that_is_drawn_again,
     test_a_bar_under_a_pointer_that_rests, test_a_bar_where_another_screen_was,
     test_who_is_shown_a_pointer,

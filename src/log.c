@@ -6,7 +6,9 @@
  * about every picture it draws would have all of that in a week. So if whoever keeps
  * the log says how large it may be, in QOO_LOG_MOST, it is cut to its beginning, which
  * says what runs, and its end. The logs of the adapters that qoo starts always are.
+ * What is written just while that is done may be lost: they are a help, and no record.
  */
+#include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +26,29 @@ static int look_ms(void) {
 	return wait ? atoi(wait) : 15000;
 }
 
+static bool all_read(int file, char *to, size_t size, off_t at) {
+	while (size > 0) {
+		ssize_t n = pread(file, to, size, at);
+		if (n <= 0 && (n == 0 || errno != EINTR)) {
+			return false;
+		} else if (n > 0) {
+			to += n, at += n, size -= (size_t)n;
+		}
+	}
+	return true;
+}
+
+static void all_written(int file, const char *from, size_t size) {
+	while (size > 0) {
+		ssize_t n = write(file, from, size);
+		if (n < 0 && errno != EINTR) {
+			return; // (there is no room for that much? Then there is some now)
+		} else if (n > 0) {
+			from += n, size -= (size_t)n;
+		}
+	}
+}
+
 /* Cut that file, if it has grown larger than that. Everybody who writes to it must do
  * so at its end, wherever that is (O_APPEND). */
 void qoo_log_cut(const char *path, size_t most) {
@@ -33,21 +58,18 @@ void qoo_log_cut(const char *path, size_t most) {
 	if (file < 0) {
 		return;
 	}
-	char *kept = malloc(2 * KEPT + sizeof(between));
-	if (kept && fstat(file, &about) == 0 && S_ISREG(about.st_mode) &&
-			(size_t)about.st_size > most && about.st_size > 2 * KEPT) {
-		ssize_t first = pread(file, kept, KEPT, 0);
-		first = first < 0 ? 0 : first;
-		memcpy(kept + first, between, sizeof(between) - 1);
-		size_t size = (size_t)first + sizeof(between) - 1;
-		ssize_t last = pread(file, kept + size, KEPT, about.st_size - KEPT);
-		size += last < 0 ? 0 : (size_t)last;
-		if (ftruncate(file, 0) == 0) {
-			ssize_t n = write(file, kept, size);
-			(void)n; // (there is no room for that much? Then there is some now)
+	char *end = malloc(sizeof(between) - 1 + KEPT);
+	if (end && fstat(file, &about) == 0 && S_ISREG(about.st_mode) &&
+			(size_t)about.st_size > most && about.st_size > 4 * KEPT) {
+		size_t size = sizeof(between) - 1;
+		memcpy(end, between, size);
+		/* (Its beginning stays where it is: whoever reads it now finds that.) */
+		if (all_read(file, end + size, KEPT, about.st_size - KEPT) &&
+				ftruncate(file, KEPT) == 0) {
+			all_written(file, end, size + KEPT);
 		}
 	}
-	free(kept);
+	free(end);
 	close(file);
 }
 

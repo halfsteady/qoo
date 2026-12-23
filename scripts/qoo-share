@@ -35,25 +35,30 @@ SOCKET=${QOO_SOCKET:-$RUNTIME/qoo-$WAYLAND_DISPLAY.sock}
 # which qoo it was a screen of: the container can have ended by itself. (Its label says
 # it as well, for one from before that was so.)
 this_qoo() {
-	stat -c %i.%Y "$SOCKET" 2>/dev/null || true
+	stat -c %i.%y "$SOCKET" 2>/dev/null | tr -d ' ' || true
 }
 added_for() {
 	if [ -f "$RUNTIME/$PREFIX-$1.screen" ]; then
 		read -r one of <"$RUNTIME/$PREFIX-$1.screen" || true
-		[ "$of" != "$(this_qoo)" ] || echo "$one"
+		[ -z "$of" ] || [ "$of" != "$(this_qoo)" ] || echo "$one"
 	else
 		docker inspect -f '{{index .Config.Labels "qoo.screen"}}' "$PREFIX-$1" 2>/dev/null || true
 	fi
 }
 
 # End the one at that port. A virtual screen that was added for it goes with it,
-# unless it is to be kept ($2). (What was on it moves to one that is left.)
+# unless it is to be kept ($2). (What was on it moves to one that is left.) It is
+# written down for as long as it is there, or qoo does not say that it is not.
 end() {
 	added=$(added_for "$1")
 	docker rm -f "$PREFIX-$1" >/dev/null 2>&1 || true
-	rm -f "$RUNTIME/$PREFIX-$1.screen"
-	[ -z "$added" ] || [ "$added" = "${2:-}" ] ||
+	if [ -n "$added" ]; then
+		[ "$added" != "${2:-}" ] || return 0
 		qooctl output-remove "$added" >/dev/null 2>&1 || true
+		left=$(qooctl outputs 2>/dev/null) || return 0
+		case $left in *"\"$added\""*) return 0 ;; esac
+	fi
+	rm -f "$RUNTIME/$PREFIX-$1.screen"
 }
 
 if [ "${1:-}" = stop ]; then
@@ -195,14 +200,17 @@ if [ -n "$OLD" ] || gate_runs || [ -f "$RUNTIME/$PREFIX-$PORT.screen" ]; then
 	# (A virtual screen that is shared again stays, and goes with this one.)
 	KEPT=$(added_for "$PORT")
 	[ "$KEPT" = "$SCREEN" ] || KEPT=
+	[ -z "$KEPT" ] || echo "$KEPT $(this_qoo)" >"$RUNTIME/$PREFIX-$PORT.screen"
 	end "$PORT" "$SCREEN"
 	rm -rf "$OLD_GATE"
 	WRONG=$(ports 5 $VNC_AT $WEB_AT) || fail "$WRONG"
 fi
 if [ -z "$SCREEN" ]; then
+	QOO=$(this_qoo)
 	SCREEN=$(qooctl output-add "$SIZE" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p')
 	[ -n "$SCREEN" ] || fail "could not add a virtual screen"
 	ADDED=$SCREEN
+	echo "$ADDED $QOO" >"$RUNTIME/$PREFIX-$PORT.screen"
 	echo "added virtual screen $SCREEN ($SIZE)"
 fi
 VNC="-p 127.0.0.1:$PORT:5900"
@@ -270,7 +278,6 @@ print(json.load(sys.stdin)["Self"].get("DNSName", "").rstrip("."))' 2>/dev/null 
 		--security-opt no-new-privileges
 fi
 
-[ -z "$ADDED$KEPT" ] || echo "${ADDED:-$KEPT} $(this_qoo)" >"$RUNTIME/$PREFIX-$PORT.screen"
 NAME=$PREFIX-$PORT
 # shellcheck disable=SC2086
 docker run -d --rm --init --log-driver json-file --log-opt max-size=5m --name "$NAME" -u "$(id -u):$(id -g)" $PORTS "$@" \

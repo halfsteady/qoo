@@ -353,6 +353,7 @@ struct qoo_shadow {
 	struct qoo_output *output; // the screen whose desktop it is
 	int desktop;
 	int slot;
+	uint32_t serial;  // its own (one that comes later has another)
 	uint32_t arrange; // which of those changes was the last one here
 	uint32_t bar;     // ... and in its bar
 	int dx, dy; // from where things would be on the screen to where they are drawn

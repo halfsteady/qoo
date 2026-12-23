@@ -42,21 +42,32 @@ static void popup_counts(struct qoo_launcher *launcher, bool there) {
 	if (there && launcher->height > 0) {
 		now = (struct wlr_box){launcher->x, launcher->y, launcher->width, launcher->height};
 	}
-	if (wlr_box_equal(&now, &launcher->drawn)) {
+	struct qoo_cursor *cursor = launcher->cursor;
+	struct qoo_shadow *view = cursor->glass ? NULL : qoo_cursor_view(cursor);
+	uint32_t in = view ? view->serial : 0;
+	if (wlr_box_equal(&now, &launcher->drawn) && in == launcher->drawn_in) {
 		return;
 	}
+	struct wlr_box was = launcher->drawn;
+	uint32_t was_in = launcher->drawn_in;
 	launcher->drawn = now;
-	struct qoo_cursor *cursor = launcher->cursor;
-	struct qoo_shadow *view = qoo_cursor_view(cursor);
+	launcher->drawn_in = in;
 	if (cursor->glass) {
 		return;
-	} else if (view) {
-		qoo_view_changed(view);
-		now = (struct wlr_box){0};
 	}
-	qoo_arrange_changed_at(cursor->server, &launcher->on_screens);
-	qoo_arrange_changed_at(cursor->server, &now);
-	launcher->on_screens = now;
+	/* (The desktop it was on may be on a screen by now, or not be drawn at all.) */
+	wl_list_for_each(view, &cursor->server->shadows, link) {
+		if ((view->serial == was_in && !wlr_box_empty(&was)) ||
+				(view->serial == in && !wlr_box_empty(&now))) {
+			qoo_view_changed(view);
+		}
+	}
+	if (!was_in) {
+		qoo_arrange_changed_at(cursor->server, &was);
+	}
+	if (!in) {
+		qoo_arrange_changed_at(cursor->server, &now);
+	}
 }
 
 static uint64_t mix(uint64_t sum, const void *of, size_t size) {
@@ -477,6 +488,7 @@ static void launcher_place_node(struct qoo_launcher *launcher) {
 void qoo_launcher_replace(struct qoo_cursor *cursor) {
 	if (cursor->launcher) {
 		launcher_place_node(cursor->launcher);
+		popup_counts(cursor->launcher, true);
 	}
 }
 

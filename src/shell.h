@@ -129,7 +129,7 @@ struct qoo_launcher {
 
 	uint64_t does; // stands for what a click in it does,
 	struct wlr_box drawn; // where it is, as far as pictures of it are concerned,
-	struct wlr_box on_screens; // and where on the screens (nowhere, out of sight)
+	uint32_t drawn_in;    // and on which desktop out of sight (0: on the screens)
 
 	struct wl_event_source *repeat_timer;
 	uint32_t repeat_keycode;

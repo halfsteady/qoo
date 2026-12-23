@@ -765,12 +765,35 @@ int qoo_toplevels_in_order(struct qoo_server *server, struct qoo_toplevel **orde
 	return in_order(server, NULL, old, order);
 }
 
+/* Is that not all on this screen? */
+static bool beyond(const struct wlr_box *where, struct qoo_output *output) {
+	struct wlr_box part;
+	return !wlr_box_intersection(&part, where, &output->box) || !wlr_box_equal(&part, where);
+}
+
+/* Are both drawn on the screens, and in the same place, where one of them is over the
+ * edge of its own? Then where is that? */
+static bool hangs_over(struct qoo_toplevel *one, struct qoo_toplevel *two,
+		struct wlr_box *where) {
+	struct wlr_scene_tree *on = one->server->layer_windows;
+	struct wlr_box a, b;
+	if (!one->tree->node.enabled || !two->tree->node.enabled || !one->output || !two->output ||
+			one->tree->node.parent != on || two->tree->node.parent != on) {
+		return false;
+	}
+	qoo_toplevel_frame_box(one, &a);
+	qoo_toplevel_frame_box(two, &b);
+	return wlr_box_intersection(where, &a, &b) &&
+		(beyond(where, one->output) || beyond(where, two->output));
+}
+
 /* Only where that is another order than before is a picture out of date by it. False:
  * it was in order. (The list is made anew: not while somebody goes through it.) */
 static bool order_put(struct qoo_server *server, struct qoo_toplevel *first) {
 	int count = wl_list_length(&server->toplevels);
 	struct qoo_toplevel *old[count + 1], *order[count + 1];
 	int n = in_order(server, first, old, order);
+	struct wlr_box over;
 	if (!memcmp(order, old, (size_t)n * sizeof(*order))) {
 		return false;
 	}
@@ -796,6 +819,15 @@ static bool order_put(struct qoo_server *server, struct qoo_toplevel *first) {
 		}
 		if (moved) {
 			qoo_arrange_changed_of(order[i]);
+		}
+	}
+	/* (And where one hangs over the edge of its screen, onto one of the next.) */
+	for (int i = 0; i < n; i++) {
+		for (int k = i + 1; k < n; k++) {
+			if (hangs_over(order[i], order[k], &over) &&
+					place_in(order[i], old, n) > place_in(order[k], old, n)) {
+				qoo_arrange_changed_at(server, &over);
+			}
 		}
 	}
 	qoo_audience_touch(server); // (there may be others beside one in their picture)
@@ -1755,6 +1787,7 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	toplevel->planar = false;
 	qoo_foreign_unmap(toplevel);
 	wlr_scene_node_set_enabled(&toplevel->tree->node, false);
+	toplevel->counted = (struct wlr_box){0};
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_cursor_forget_toplevel(cursor, toplevel);

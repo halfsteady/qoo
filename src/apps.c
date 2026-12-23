@@ -442,8 +442,13 @@ static cairo_surface_t *icon_kept(cairo_surface_t *surface) {
 	cairo_set_source_surface(cr, surface, 0, 0);
 	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
 	cairo_paint(cr);
+	bool good = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
 	cairo_destroy(cr);
 	cairo_surface_destroy(surface);
+	if (!good) {
+		cairo_surface_destroy(kept);
+		return NULL;
+	}
 	return kept;
 }
 

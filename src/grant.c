@@ -445,8 +445,10 @@ void qoo_arrange_changed_by_window(struct qoo_toplevel *toplevel) {
 			qoo_plane_touch(output);
 		}
 	}
-	toplevel->counted = qoo_toplevel_on_plane(toplevel) || !toplevel->tree->node.enabled ?
-		(struct wlr_box){0} : now;
+	/* (On an infinite desktop, or one out of sight, it is on none but its own.) */
+	struct wlr_scene_node *node = &toplevel->tree->node;
+	toplevel->counted = node->enabled && node->parent == toplevel->server->layer_windows ?
+		now : (struct wlr_box){0};
 	qoo_audience_touch(toplevel->server);
 }
 
