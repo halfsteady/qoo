@@ -18,6 +18,10 @@
     <symbol id="monitor" viewBox="0 0 24 24">
       <rect x="2" y="3.5" width="20" height="14" rx="2"/><path d="M12 18v3m-4 0h8"/>
     </symbol>
+    <symbol id="shield" viewBox="0 0 24 24">
+      <path d="M12 2 3.5 5.5V11c0 5.4 4.6 9.3 8.5 11 3.9-1.7 8.5-5.6 8.5-11V5.5Z"/>
+      <path d="m8.5 11.5 2.5 2.5 4.5-5"/>
+    </symbol>
     <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9.2 9.2 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z"/></symbol>
     <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
   </svg>
@@ -49,7 +53,8 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
           </button>
         </form>
-        <button id="main" hidden><svg aria-hidden="true"><use href="#monitor"/></svg>Join the main screen</button>
+        <button id="main" hidden></button>
+        <p id="admin-note" hidden>The main screen. What you do there is done as admin.</p>
         <noscript>Enable JavaScript to open a screen.</noscript>
       </section>
       <section class="presence" aria-labelledby="here">

@@ -136,7 +136,14 @@ function entry(next, title, intro, main = false) {
   $('identity').hidden = next !== 'in';
   if (next !== 'in') $('identity').replaceChildren();
   $('join').hidden = $('theme').hidden = $('roster').hidden = !admitted;
+  if (main && ($('main').hidden || mode !== next)) {
+    $('main').classList.toggle('admin', !manual);
+    $('main').replaceChildren(icon(manual ? 'monitor' : 'shield'), manual ? 'Join the main screen' : 'Open the admin screen');
+    if (manual) $('main').removeAttribute('aria-describedby');
+    else $('main').setAttribute('aria-describedby', 'admin-note');
+  }
   $('main').hidden = !main;
+  $('admin-note').hidden = !main || manual;
   if ($('title').textContent !== title) $('title').textContent = title;
   if ($('intro').textContent !== intro) $('intro').textContent = intro;
   // A new tab may already find a pending request. Its age is unknown.
@@ -158,6 +165,11 @@ function entry(next, title, intro, main = false) {
   mode = next;
 }
 
+function offersMain(data) {
+  if (data.signin === true) return data.main === true && data.you?.owner === true;
+  return data.main !== false;
+}
+
 function present(data) {
   const signed = data.signin === true;
   if (!signed && data.signin !== undefined && data.signin !== false) throw Error();
@@ -174,11 +186,14 @@ function present(data) {
       'Keep this page open. Your request went to the main screen. This page will update automatically when you’re let in.');
     return entry('new', 'Request access', 'You are signed in as ' + you.login + '.');
   }
-  const main = signed ? data.main === true && you.admin === true : data.main !== false;
-  const intro = 'Apps run on the host. Others may see what you open. Moving, editing or closing a window affects everyone who shares it. In your view, you can switch desktops and zoom independently.';
-  entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your view',
-    intro + (main ? ' Join the main screen to share the same view.' : ''), main);
-  if (signed) $('identity').replaceChildren(pointer(you.color), label('bdi', you.name));
+  const main = offersMain(data);
+  let intro = 'Apps run on the host. Others may see what you open. Moving, editing or closing a window affects everyone who shares it. In your view, you can switch desktops and zoom independently.';
+  if (main) intro += signed ? ' Only the owner can open the admin screen.' : ' Join the main screen to share the same view.';
+  entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your view', intro, main);
+  if (signed) {
+    $('identity').replaceChildren(pointer(you.color), label('bdi', you.name));
+    if (you.admin === true && you.owner !== true) $('identity').append(label('span', 'admin', 'badge'));
+  }
   showPeople(data.people.filter(p => typeof p?.name === 'string'));
 }
 
@@ -635,10 +650,10 @@ function heldInput(mount) {
 function allowed(choice, data) {
   if (choice.login !== null) {
     if (data.signin !== true || data.you?.state !== 'in' || data.you.login !== choice.login) return false;
-    return choice.screen === 'own' || (data.main === true && data.you.admin === true);
+    return choice.screen === 'own' || offersMain(data);
   }
   return (data.signin === undefined || data.signin === false) &&
-    (choice.screen === 'own' || data.main !== false);
+    (choice.screen === 'own' || offersMain(data));
 }
 
 function cancelCheck(session) {
@@ -752,7 +767,7 @@ function stop({ keepFullscreen = false } = {}) {
   $('typing').replaceWith($('typing').cloneNode(false));
   if (!keepFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (!session) return;
-  session.restartCheck?.abort();
+  session.openCheck?.abort();
   cancelCheck(session);
   clearTimeout(session.deadline);
   session.stopWatching?.();
@@ -794,7 +809,8 @@ function interrupted(session, data, reason, needsAccess = false) {
   stop();
   $('lost-title').textContent = 'Connection interrupted';
   $('reason').textContent = reason || 'We couldn’t confirm the connection to your screen.';
-  $('retry').textContent = previous.screen === 'own' ? 'Resume my view' : 'Resume main screen';
+  $('retry').textContent = previous.screen === 'own' ? 'Resume my view' :
+    previous.login === null ? 'Resume main screen' : 'Resume admin screen';
   $('retry').disabled = false;
   $('retry').hidden = needsAccess || (!data && previous.screen === 'main');
   show('lost');
@@ -810,9 +826,9 @@ function lost(session, reason, code) {
     leave();
     return;
   }
-  // 1012 is the gateway's explicit signal that the screen survived the
-  // picture sender. A short-lived replacement must not start a retry loop.
-  if (code === 1012 && session.live && !session.paused && !document.hidden &&
+  // 1012 means the screen survived the picture sender. Only personal
+  // screens can restart automatically, and never in a rapid retry loop.
+  if (code === 1012 && session.own && session.live && !session.paused && !document.hidden &&
       performance.now() - session.connectedAt >= 3000) {
     stop({ keepFullscreen: true });
     return openScreen(previous, true);
@@ -830,6 +846,23 @@ function lost(session, reason, code) {
   $('retry').focus();
 }
 
+function showScreenLabel(session) {
+  const admin = !session.own && previous.login !== null;
+  $('controls').classList.toggle('admin', admin);
+  if (!admin) {
+    $('state').textContent = session.own ? 'My view · shared windows' : 'Main, shared';
+    $('shared').textContent = 'Main, shared';
+    return;
+  }
+  for (const node of [$('state'), $('shared')]) {
+    const shield = icon('shield');
+    shield.classList.add('screen-shield');
+    const text = label('span', 'Admin');
+    text.append(label('span', ' · main screen', 'screen-detail'));
+    node.replaceChildren(shield, text);
+  }
+}
+
 async function openScreen(choice, restarting = false, checkedAccess) {
   if (active) return;
   notice('');
@@ -841,6 +874,7 @@ async function openScreen(choice, restarting = false, checkedAccess) {
   if (replacement) cover(true);
   fitScreen();
   $('state').textContent = 'Connecting…';
+  $('controls').classList.remove('admin');
   $('state').classList.toggle('shared', !session.own);
   $('shared').hidden = session.own;
   controls(true);
@@ -849,9 +883,9 @@ async function openScreen(choice, restarting = false, checkedAccess) {
   $('display').append(mount);
   session.deadline = setTimeout(() => lost(session, 'The screen took too long to open.'), 20000);
   try {
-    if (restarting) {
-      session.restartCheck = new AbortController();
-      checkedAccess = await access(session.restartCheck.signal);
+    if (restarting || (!session.own && !checkedAccess)) {
+      session.openCheck = new AbortController();
+      checkedAccess = await access(session.openCheck.signal);
       if (active !== session) return;
       if (!allowed(choice, checkedAccess)) return resetAccess();
     }
@@ -901,7 +935,7 @@ async function openScreen(choice, restarting = false, checkedAccess) {
         if (choice.name) save('lastConnectedName', choice.name);
         watchSize(session, mount, openingSize);
       }
-      $('state').textContent = session.own ? 'My view · shared windows' : 'Main, shared';
+      showScreenLabel(session);
       $('state').classList.add('live');
       if (document.hidden) return hideScreen(session);
       if (replacement) return wake(session, checkedAccess);

@@ -92,6 +92,9 @@ async function run(page, phone) {
   };
   await visit();
   await visible('#main'); // Older gateways omit the flag.
+  assert.equal(await page.innerText('#main'), 'Join the main screen');
+  assert.equal(await page.getAttribute('#main use', 'href'), '#monitor');
+  assert(await page.isHidden('#admin-note'));
   assert.match(await page.innerText('#intro'), /Apps run on the host.*Others may see.*closing a window affects everyone.*zoom independently.*Join the main screen/);
   assert.equal(await page.innerText('#join button'), 'Open my view');
   assert.match(await page.innerText('#note'), /same screen with the same permissions/);
@@ -469,6 +472,7 @@ async function run(page, phone) {
   assert(await page.isHidden('#feedback'));
   await page.mouse.move(1, 1);
   await visible('#shared');
+  assert.equal(await page.innerText('#shared'), 'Main, shared');
   await page.tap('#quick');
   assert(await paste());
   assert(await page.isHidden('#feedback'), 'No clipboard advice on the shared screen');
@@ -497,8 +501,51 @@ async function run(page, phone) {
   await page.tap('#cancel');
   await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
+  await visible('#main');
+  await page.tap('#main');
+  await visible('#state.live');
+  await sockets.at(-1).close({ code: 1012 });
+  await visible('#retry:enabled');
+  assert.equal(await page.innerText('#retry'), 'Resume main screen');
+  await adminPhone(page, base);
   assert.deepEqual(failures, []);
   console.log('PASS layouts, presence, returning names, name descriptions, keyboard focus, approval announcements, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, away, connection replacement, stream restart, drag release, resize, display density, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, first-use tips, late events, controls and cleanup');
+}
+
+async function adminPhone(page, base) {
+  const you = { login: 'alex@example.com', name: 'Alex', color: '#2eb79c', state: 'in', owner: true, admin: true };
+  const people = [{ name: 'Sam', color: '#ffb878', desktop: 'Studio', admin: true },
+    { name: 'Jo', color: '#72d8ff', desktop: 'Main' }];
+  await page.route('**/api/here', route => route.fulfill({ json: { ok: true, signin: true, main: true, you, people } }));
+  const preview = async name => {
+    if (process.env.QOO_PREVIEW) await page.screenshot({
+      path: path.join(process.env.QOO_PREVIEW, 'qoo-admin-' + name + '.png'), scale: 'css', fullPage: true
+    });
+  };
+  await page.setViewportSize({ width: 1050, height: 800 });
+  await page.goto(base);
+  await page.locator('#admin-note').waitFor();
+  await preview('chooser');
+  await page.tap('#main');
+  await page.locator('#state.live').waitFor();
+  assert.equal(await page.innerText('#state'), 'Admin · main screen');
+  await page.mouse.move(1, 1);
+  await page.locator('#shared').waitFor();
+  assert.equal(await page.innerText('#shared'), 'Admin · main screen');
+  await page.setViewportSize({ width: 320, height: 420 });
+  assert.equal(await page.innerText('#shared'), 'Admin');
+  await page.tap('#quick');
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 420 });
+    assert.equal(await page.innerText('#state'), 'Admin');
+    assert(await page.evaluate(() => {
+      const label = document.getElementById('state');
+      const bar = document.getElementById('bar').getBoundingClientRect();
+      return getComputedStyle(label).color === 'rgb(245, 196, 97)' && label.offsetWidth > 40 &&
+        bar.left >= 0 && bar.right <= innerWidth && bar.height < 70;
+    }));
+  }
+  await preview('phone');
 }
 
 async function displayDensity(browser, base, serve) {
@@ -609,7 +656,7 @@ async function keyboardViewport(page, frames) {
 }
 
 async function signIn(page, base, remembered) {
-  const alex = { login: 'alex@example.com', name: 'Alex', color: '#2eb79c', admin: false, state: 'new' };
+  const alex = { login: 'alex@example.com', name: 'Alex', color: '#2eb79c', admin: false, owner: false, state: 'new' };
   const here = { ok: true, signin: true, main: false, you: null, people: [] };
   const sockets = [];
   let offline = true, refuse = false;
@@ -699,19 +746,52 @@ async function signIn(page, base, remembered) {
   assert.equal(sockets.length, 2, 'Admission requires a click to open a screen');
   alex.name = 'Alex';
   alex.admin = true;
+  await poll();
+  await visible('#identity .badge:text-is("admin")');
+  assert(await page.isHidden('#main'));
+  assert(await page.isHidden('#admin-note'));
+  assert.doesNotMatch(await page.innerText('#intro'), /admin screen/);
+  // A stale or older admin-only offer is insufficient without ownership.
+  here.main = true;
+  alex.name = 'Other admin';
+  await poll();
+  await visible('#identity bdi:text-is("Other admin")');
+  assert(await page.isHidden('#main'));
+  alex.name = 'Alex';
+  alex.owner = true;
+  here.main = false;
+  await poll();
+  await visible('#identity bdi:text-is("Alex")');
+  assert(await page.isHidden('#main'));
   here.main = true;
   await poll();
   await visible('#main');
+  assert.equal(await page.innerText('#main'), 'Open the admin screen');
+  assert.equal(await page.getAttribute('#main use', 'href'), '#shield');
+  assert.equal(await page.getAttribute('#main', 'aria-describedby'), 'admin-note');
+  assert.equal(await page.innerText('#admin-note'), 'The main screen. What you do there is done as admin.');
+  assert.match(await page.innerText('#intro'), /Only the owner can open the admin screen/);
   await fits('in');
+  // The offer can change between a chooser poll and clicking the button.
+  alex.owner = false;
+  await page.click('#main');
+  await visible('#identity .badge');
+  assert(await page.isHidden('#main'));
+  assert.equal(sockets.length, 2);
+  alex.owner = true;
+  await poll();
+  await visible('#main');
   await page.click('#main');
   await visible('#state.live');
   assert.equal(sockets[2].url(), 'wss://qoo.invalid/ws?screen=main');
-  alex.admin = false;
+  assert.equal(await page.innerText('#state'), 'Admin');
+  alex.owner = false;
   here.main = false;
-  await sockets[2].close({ code: 1008, reason: 'The main screen is for admins.' });
+  const reason = 'The main screen is only for whoever this machine belongs to.';
+  await sockets[2].close({ code: 1008, reason });
   await visible('#identity');
   assert(await page.isHidden('#main'));
-  assert.equal(await page.innerText('#notice'), 'The main screen is for admins.');
+  assert.equal(await page.innerText('#notice'), reason);
   await page.click('#join button');
   await visible('#state.live');
   assert.equal(sockets[3].url(), 'wss://qoo.invalid/ws?screen=own&width=390&height=750&scale=1');
@@ -758,7 +838,7 @@ async function signIn(page, base, remembered) {
 }
 
 async function phoneBack(page, base) {
-  const you = { login: 'alex@example.com', name: 'Alex', state: 'in', admin: true };
+  const you = { login: 'alex@example.com', name: 'Alex', state: 'in', admin: true, owner: true };
   const here = { ok: true, signin: true, you, main: true, people: [] };
   const sockets = [], probes = [], other = [];
   let block, requests = 0, offline = false;
@@ -878,8 +958,7 @@ async function phoneBack(page, base) {
   await hidden('#cover');
   assert.equal(other.length, beforeMain, 'Main never sends away or size');
   await seen(true);
-  you.admin = false;
-  here.main = false;
+  you.owner = false;
   await seen(false);
   await visible('#identity');
   assert(await page.isHidden('#main'));
@@ -958,7 +1037,7 @@ async function phoneBack(page, base) {
   you.name = 'Sam';
   await sockets.at(-1).close({ code: 1012 });
   await visible('#identity');
-  assert.equal(await page.innerText('#identity'), 'Sam');
+  assert.equal(await page.innerText('#identity bdi'), 'Sam');
   assert.equal(sockets.length, 11, 'A fresh access check prevents reopening for a different login');
 
   await open('#join button');
@@ -989,7 +1068,7 @@ async function phoneBack(page, base) {
   await page.clock.fastForward(4600);
   await visible('#retry');
   assert.equal(sockets.length, 14, 'A silent replacement needs a manual retry');
-  you.admin = here.main = true;
+  you.owner = here.main = true;
   await page.click('#back');
   await open('#main');
   await seen(true);
@@ -1001,6 +1080,24 @@ async function phoneBack(page, base) {
   await page.click('#back');
   await visible('#main');
   assert.equal(sockets.length, 15);
+  await open('#main');
+  await page.clock.fastForward(3100);
+  await sockets.at(-1).close({ code: 1012 });
+  await visible('#retry:enabled');
+  assert.equal(await page.innerText('#retry'), 'Resume admin screen');
+  assert.equal(sockets.length, 16, 'No automatic admin screen restart');
+  const adminProbe = await open('#retry');
+  await visible('#cover');
+  await sockets.at(-1).send(JSON.stringify({ to: 'here', id: adminProbe, ok: true, screen: 'main' }));
+  await hidden('#cover');
+  assert.equal(await page.innerText('#state'), 'Admin');
+  await sockets.at(-1).close({ code: 1013 });
+  await visible('#retry:enabled');
+  you.owner = false;
+  await page.click('#retry');
+  await visible('#identity .badge');
+  assert(await page.isHidden('#main'));
+  assert.equal(sockets.length, 17, 'Ownership must still hold when resuming');
 }
 
 (async () => {
