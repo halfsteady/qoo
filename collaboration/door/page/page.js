@@ -308,7 +308,7 @@ function windowTip(width) {
   if (width < 640) {
     tip('Tap Apps or the grid to open an app. Tap the window count or icon to pick a window. Tap Fit when it appears.', 'seenWindowsTip');
   } else {
-    tip('Choose a desktop in the top bar. Right-click someone’s name there to go to their desktop.', 'seenDesktopTip');
+    tip('Choose a desktop in the top bar, or click someone’s name there to go to theirs.', 'seenDesktopTip');
   }
 }
 

@@ -539,7 +539,7 @@ async function displayDensity(browser, base, serve) {
   await page.waitForTimeout(2500);
   assert.deepEqual(frames, ['size 390x750@3', 'size 440x750@2.625', 'size 440x750@1']);
   await page.setViewportSize({ width: 1024, height: 750 });
-  await page.locator('#feedback').filter({ hasText: 'Right-click' }).waitFor();
+  await page.locator('#feedback').filter({ hasText: 'or click someone’s name there to go to theirs' }).waitFor();
   if (await page.isVisible('#handle')) await page.click('#handle');
   assert.equal(await page.innerText('#leave'), 'Leave screen');
   assert.match(await page.getAttribute('#leave', 'title'), /Shared apps stay open/);
