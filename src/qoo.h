@@ -1383,6 +1383,7 @@ void qoo_own_spot(struct qoo_cursor *cursor, double *x, double *y);
 struct qoo_toplevel *qoo_own_after(struct qoo_cursor *cursor, struct qoo_toplevel *gone,
 	bool *lost);
 void qoo_own_lost(struct qoo_cursor *cursor);
+void qoo_own_meant(struct qoo_cursor *cursor);
 bool qoo_own_in_view(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_forget(struct qoo_output *output, int desktop);
 void qoo_own_pan(struct qoo_cursor *cursor, double dx, double dy);
@@ -1563,6 +1564,7 @@ void qoo_toplevel_redraw(struct qoo_toplevel *toplevel);
 void qoo_toplevel_raise(struct qoo_toplevel *toplevel);
 bool qoo_toplevel_belongs(struct qoo_toplevel *toplevel, struct qoo_toplevel *to);
 bool qoo_toplevel_over(struct qoo_toplevel *toplevel);
+void qoo_toplevels_ask_first(struct qoo_toplevel **order, int n, bool anywhere);
 struct qoo_toplevel *qoo_toplevel_parent(struct qoo_toplevel *toplevel);
 void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
 void qoo_toplevel_resize(struct qoo_toplevel *toplevel, const struct wlr_box *box,

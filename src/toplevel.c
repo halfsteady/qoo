@@ -625,13 +625,9 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 /* The window it is a dialog of, or NULL. */
 struct qoo_toplevel *qoo_toplevel_parent(struct qoo_toplevel *toplevel) {
 	struct wlr_xdg_toplevel *parent = toplevel->xdg_toplevel->parent;
-	struct qoo_toplevel *each;
-	wl_list_for_each(each, &toplevel->server->toplevels, link) {
-		if (parent && each->xdg_toplevel == parent) {
-			return each;
-		}
-	}
-	return NULL;
+	struct wlr_scene_tree *tree = parent ? parent->base->data : NULL;
+	struct qoo_toplevel *above = tree ? tree->node.data : NULL;
+	return above && above->kind == QOO_NODE_TOPLEVEL ? above : NULL;
 }
 
 /* Is it a dialog of that one, or of one that is? */
@@ -643,11 +639,16 @@ bool qoo_toplevel_belongs(struct qoo_toplevel *toplevel, struct qoo_toplevel *to
 	return each != NULL;
 }
 
+/* The desktop it is drawn on: one that is on all of them, on the one that shows. */
+static int drawn_on(struct qoo_toplevel *toplevel) {
+	return toplevel->sticky && toplevel->output ? toplevel->output->desktop :
+		toplevel->desktop;
+}
+
 /* Can one of the two be in front of the other? */
 static bool together(struct qoo_toplevel *one, struct qoo_toplevel *two) {
 	return one->mapped && two->mapped && !one->minimized && !two->minimized &&
-		one->output == two->output &&
-		(one->desktop == two->desktop || one->sticky || two->sticky);
+		one->output == two->output && drawn_on(one) == drawn_on(two);
 }
 
 /* Is it above the windows that are not pinned on top: is it pinned itself, or a
@@ -675,13 +676,33 @@ static int family(struct qoo_toplevel *toplevel, struct qoo_toplevel *first,
 	return n;
 }
 
-static bool among(struct qoo_toplevel *toplevel, struct qoo_toplevel **all, int n) {
+static int place_in(struct qoo_toplevel *toplevel, struct qoo_toplevel **all, int n) {
 	for (int i = 0; i < n; i++) {
 		if (all[i] == toplevel) {
-			return true;
+			return i;
 		}
 	}
-	return false;
+	return -1;
+}
+
+/* Put every dialog before the window it belongs to: what an app asks is not to be
+ * lost behind the window that waits for the answer. (The front one is the first.)
+ * `anywhere`: they are all in one picture; else it is by where they are drawn. */
+void qoo_toplevels_ask_first(struct qoo_toplevel **order, int n, bool anywhere) {
+	bool again = true;
+	for (int depth = 0; again && depth <= n; depth++) {
+		again = false;
+		for (int i = 1; i < n; i++) {
+			struct qoo_toplevel *it = order[i], *parent = qoo_toplevel_parent(it);
+			int at = parent && (anywhere || together(it, parent)) ?
+				place_in(parent, order, i) : -1;
+			if (at >= 0) {
+				memmove(order + at + 1, order + at, (size_t)(i - at) * sizeof(*order));
+				order[at] = it;
+				again = true; // (it may have dialogs of its own)
+			}
+		}
+	}
 }
 
 /* Draw it where it is in that order. (The same as before is no work.) */
@@ -696,69 +717,74 @@ static void stack(struct qoo_toplevel **order, int i) {
 	wlr_scene_node_raise_to_top(node);
 }
 
-/* Put a window in front, and its dialogs before it: what an app asks is not to be
- * lost behind the window that waits for the answer. The ones that are pinned on top
- * stay above the ones that are not. */
-void qoo_toplevel_raise(struct qoo_toplevel *toplevel) {
-	struct qoo_server *server = toplevel->server;
-	if (!toplevel->mapped) {
-		return;
-	}
-	int count = wl_list_length(&server->toplevels), n = 0, all = 0, rest = 0;
-	struct qoo_toplevel *each, *group[count + 1], *others[count + 1], *order[count + 1];
-	n = family(toplevel, toplevel, group, 0);
+/* Every window where it belongs: `first` (may be NULL) in front, with its dialogs;
+ * above it the ones that are pinned on top, with theirs; and the others as they were.
+ * Only where that is another order than before is a picture out of date by it. */
+static void order_put(struct qoo_server *server, struct qoo_toplevel *first) {
+	int count = wl_list_length(&server->toplevels), n = 0, all = 0;
+	struct qoo_toplevel *each, *old[count + 1], *raised[count + 1], *group[count + 1],
+		*order[count + 1];
 	wl_list_for_each(each, &server->toplevels, link) {
-		if (!among(each, group, n)) {
-			others[rest++] = each;
-		}
+		old[all++] = each;
 	}
-	int next = 0;
-	bool mended = false; // (one of the others was among the wrong ones)
-	for (int over = 1; over >= 0; over--) {
-		for (int i = n - 1; i >= 0; i--) {
-			if (qoo_toplevel_over(group[i]) == over) {
-				order[all++] = group[i];
-			}
-		}
-		for (int i = 0; i < rest; i++) {
-			if (qoo_toplevel_over(others[i]) == over) {
-				order[all++] = others[i];
-				mended = mended || others[i] != others[next];
-				next++;
-			}
-		}
-	}
-	/* Has it changed, of what can be seen beside any of them? */
-	bool moved = false;
-	int k = 0;
-	wl_list_for_each(each, &server->toplevels, link) {
-		bool beside = false;
-		for (int i = 0; i < n; i++) {
-			beside = beside || each == group[i] || together(each, group[i]);
-		}
-		if (!beside) {
-			continue;
-		}
-		for (bool found = false; !found; k++) {
-			for (int i = 0; i < n && !found; i++) {
-				found = order[k] == group[i] || together(order[k], group[i]);
-			}
-			moved = moved || (found && order[k] != each);
-		}
+	int ngroup = first ? family(first, first, group, 0) : 0;
+	for (int i = ngroup - 1; i >= 0; i--) {
+		raised[n++] = group[i];
 	}
 	for (int i = 0; i < all; i++) {
-		wl_list_remove(&order[i]->link);
-		wl_list_insert(server->toplevels.prev, &order[i]->link);
-		if (mended || among(order[i], group, n)) {
-			stack(order, i);
+		if (place_in(old[i], group, ngroup) < 0) {
+			raised[n++] = old[i];
 		}
 	}
-	if (mended) {
-		qoo_arrange_changed_screens(server);
-	} else if (moved) {
-		qoo_arrange_changed_of(toplevel); // (else they were there already)
+	bool over[count + 1];
+	for (int i = 0; i < n; i++) {
+		over[i] = qoo_toplevel_over(raised[i]);
 	}
-	qoo_covered_update(server);
+	n = 0;
+	for (int above = 1; above >= 0; above--) {
+		for (int i = 0; i < all; i++) {
+			if (over[i] == above) {
+				order[n++] = raised[i];
+			}
+		}
+	}
+	qoo_toplevels_ask_first(order, n, false);
+	if (!memcmp(order, old, (size_t)n * sizeof(*order))) {
+		return;
+	}
+	for (int i = 0; i < n; i++) {
+		wl_list_remove(&order[i]->link);
+		wl_list_insert(server->toplevels.prev, &order[i]->link);
+		stack(order, i);
+	}
+	for (int i = 0; i < n; i++) {
+		bool known = !qoo_toplevel_visible(order[i]); // (or not to be seen)
+		for (int k = 0; k < i && !known; k++) {
+			known = together(order[k], order[i]);
+		}
+		bool moved = false;
+		for (int k = i, at = 0; k < n && !known; k++) {
+			if (k == i || together(order[k], order[i])) {
+				while (old[at] != order[i] && !together(old[at], order[i])) {
+					at++;
+				}
+				moved = moved || old[at] != order[k];
+				at++;
+			}
+		}
+		if (moved) {
+			qoo_arrange_changed_of(order[i]);
+		}
+	}
+	qoo_audience_touch(server); // (there may be others beside one in their picture)
+}
+
+/* Put a window in front, and its dialogs before it. */
+void qoo_toplevel_raise(struct qoo_toplevel *toplevel) {
+	if (toplevel->mapped) {
+		order_put(toplevel->server, toplevel);
+		qoo_covered_update(toplevel->server);
+	}
 }
 
 /* Keep a window above the ones that are not pinned, or stop. */
@@ -1008,6 +1034,7 @@ void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel) {
  * stays as big as the screen either way.
  */
 void qoo_covered_update(struct qoo_server *server) {
+	order_put(server, NULL); // (one may have come back to those it belongs with)
 	qoo_desktop_sweep(server);
 	qoo_views_covered(server);
 	struct qoo_output *output;

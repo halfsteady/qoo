@@ -89,14 +89,6 @@ bool qoo_access_none(const struct qoo_access *access) {
 
 /* ---- what follows from it ------------------------------------------------- */
 
-/* The window that a dialog belongs to. */
-static struct qoo_toplevel *parent_of(struct qoo_toplevel *toplevel) {
-	struct wlr_xdg_toplevel *parent = toplevel->xdg_toplevel->parent;
-	struct wlr_scene_tree *tree = parent ? parent->base->data : NULL;
-	struct qoo_toplevel *above = tree ? tree->node.data : NULL;
-	return above && above->kind == QOO_NODE_TOPLEVEL ? above : NULL;
-}
-
 /* What was said of a desktop. One that was made for a full-screen window goes
  * with the desktop that window came from, the nearest ordinary one before it:
  * NULL if there is none. */
@@ -310,7 +302,7 @@ enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *topleve
 	enum qoo_level level = QOO_UNSAID, all = QOO_UNSAID;
 	int depth = 0;
 	for (struct qoo_toplevel *at = toplevel; at && depth < 16;
-			at = parent_of(at), depth++) {
+			at = qoo_toplevel_parent(at), depth++) {
 		level = qoo_access_said(&at->access, who->id);
 		*why = QOO_WHY_WINDOW;
 		if (!level && at->opened_by == who->id) {

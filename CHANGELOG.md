@@ -11,11 +11,11 @@
 - A screen of somebody's own can be as sharp as the display it is on (`qooctl audience 1 size 390x750@3`, or `scale=3` at `qoo-door`): two or three points of the picture for each one, each way. On a phone the text of a whole desktop can be read then. `qoo-door --points` says how large a picture may get by it, and if there is not the memory for one it is less sharp instead of refused, until the page says again how big it is and there is. Nothing changes on anybody else's screen.
 - On a sharp screen of somebody's own, and with *Fit*, the titles and buttons of windows, names and pointers are drawn as sharp as the screen is, and no longer made larger.
 - Fixed: with a graphics card at work (`WLR_RENDERER=gles2`), the names of others were missing on a screen of somebody's own.
-- Fixed: the dialog of an app no longer disappears behind its own window when that is clicked. It stays on top with a window that is pinned on top; and one that is on another desktop is left where it is there.
+- Fixed: the dialog of an app no longer disappears behind its own window when that is clicked. It stays on top with a window that is pinned on top; one that is on another desktop is left where it is there; and one that comes back to its window is before that again.
 - Fixed: a window that opens for nobody in particular is not put over one that is pinned on top.
 - Fixed: a window that is carried from an infinite desktop to a screen with edges has its title where it can be reached.
 - Fixed: when the screen gets narrower while a question is there, *Allow* could come to be where *Refuse* was, under a click that was on its way. Such a click is no answer now.
-- Fixed: a window that is carried in the overview by somebody who leaves, or by a program that ends, stays where it was, and others can carry it. One that is sent to another screen meanwhile stays on that.
+- Fixed: a window that is carried in the overview by somebody who leaves, or by a program that ends, stays where it was, and others can carry it. One that is sent to another screen or desktop meanwhile stays there.
 - Fixed: something dragged out of a window is not dropped where it happens to be when somebody goes to another desktop by the keys. Another button does nothing meanwhile.
 - Fixed: something dragged from one window of an app to another is no longer dropped on the way, over the desktop or somebody else's window between them.
 - Fixed, in the overview: a window goes to the desktop where whoever carries it lets go, whatever somebody else points at meanwhile. Enter is only for a window that is on the desktop shown. It no longer closes after a minute because somebody has a screen of their own.

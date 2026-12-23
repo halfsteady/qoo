@@ -304,11 +304,17 @@ static void refresh(struct qoo_audience *audience) {
 	bool again = false; // the order from here on is another one
 	int count = wl_list_length(&server->toplevels), at = 0;
 	struct qoo_toplevel *each, *order[count + 1];
-	wl_list_for_each_reverse(each, &server->toplevels, link) {
+	wl_list_for_each(each, &server->toplevels, link) {
 		if (!sees(audience, each) || (audience->near.id && pinned(audience, each))) {
 			continue; // (what is on the glass would lie over what they look at)
 		}
 		order[at++] = each;
+	}
+	qoo_toplevels_ask_first(order, at, true);
+	for (int i = 0; i < at / 2; i++) { // (from here on, the one at the back is first)
+		each = order[i];
+		order[i] = order[at - 1 - i];
+		order[at - 1 - i] = each;
 	}
 	if (audience->near.id) {
 		struct qoo_toplevel *over[count + 1]; // (and that lies over all the rest)

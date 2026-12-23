@@ -3191,6 +3191,10 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		if (!window || !window->mapped || !qoo_may_use(cursor, window)) {
 			action = ACT_NONE;
 		}
+	} else if (sheet->kind != SHEET_SETTINGS && ((action >= ACT_DESK_GO &&
+			action <= ACT_DESK_FIT) || action == ACT_LIST_DESKTOP) &&
+			row.ref[0] && !screen_of(server, row.ref)) {
+		action = ACT_NONE; // (that screen has been turned off)
 	} else if (!admin && action != ACT_DESK_GO && action != ACT_OPEN_SETTINGS &&
 			action != ACT_LIST_DESKTOP && action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_NONE) {
 		action = ACT_NONE; // (the rest is about how qoo is set up)

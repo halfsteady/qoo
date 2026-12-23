@@ -536,11 +536,12 @@ struct qoo_toplevel *qoo_own_after(struct qoo_cursor *cursor, struct qoo_topleve
 	if (!parent && gone->id == near->id) {
 		parent = qoo_toplevel_by_id(cursor->server, near->parent);
 	}
-	if (can_be_near(audience, parent)) {
+	if (can_be_near(audience, parent) && qoo_toplevel_with(parent, cursor)) {
 		return parent;
 	}
 	struct qoo_toplevel *still = qoo_toplevel_by_id(cursor->server, near->id);
-	*lost = still == gone || !can_be_near(audience, still);
+	*lost = still == gone || !can_be_near(audience, still) ||
+		!qoo_toplevel_with(still, cursor);
 	return *lost ? NULL : still;
 }
 
@@ -589,6 +590,14 @@ void qoo_own_pressed(struct qoo_cursor *cursor, bool down) {
 	near->still += near->held && near->still == 0;
 	if (near->timer) {
 		wl_event_source_timer_update(near->timer, near->held ? STILL_MS + 1 : 1);
+	}
+}
+
+/* They have asked for the window that they are in already. */
+void qoo_own_meant(struct qoo_cursor *cursor) {
+	struct qoo_audience *audience = own_of(cursor);
+	if (audience && audience->near.id && audience->near.then == NONE) {
+		qoo_own_focused(cursor);
 	}
 }
 

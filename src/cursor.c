@@ -349,6 +349,9 @@ static void cursor_take(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel
 		qoo_toplevel_set_minimized(toplevel, false);
 		qoo_toplevel_raise(toplevel);
 	}
+	if (toplevel && cursor->focus == toplevel) {
+		qoo_own_meant(cursor);
+	}
 	qoo_cursor_set_focus_quiet(cursor, toplevel);
 }
 
@@ -635,8 +638,10 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 	qoo_arrange_changed_by(cursor);
 	/* Carried onto another screen, it is that screen's window from then on. */
 	if (!cursor->own) {
+		struct qoo_output *from = cursor->grabbed->output;
 		qoo_toplevel_follow(cursor->grabbed, cursor->wlr_cursor->x,
 			cursor->wlr_cursor->y);
+		cursor->grab_above = cursor->grab_above && cursor->grabbed->output == from;
 	}
 	cursor_update_snap(cursor);
 }
