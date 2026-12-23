@@ -441,7 +441,8 @@ function heldInput(mount) {
   mount.addEventListener('keyup', event => keys.delete(event.code), true);
   for (const type of ['mousedown', 'mousemove', 'mouseup']) {
     mount.addEventListener(type, event => {
-      drag = event.buttons ? { clientX: event.clientX, clientY: event.clientY } : null;
+      if (event.buttons) drag = { clientX: event.clientX, clientY: event.clientY };
+      else if (type === 'mouseup') drag = null;
     }, true);
   }
   for (const type of ['gesturestart', 'gesturemove', 'gestureend']) {
@@ -454,7 +455,13 @@ function heldInput(mount) {
     const canvas = mount.querySelector('canvas');
     for (const key of keys.values()) canvas?.dispatchEvent(new KeyboardEvent('keyup', key));
     keys.clear();
-    if (drag) canvas?.dispatchEvent(new MouseEvent('mouseup', { ...drag, buttons: 0 }));
+    if (drag) {
+      // The canvas releases the remote button and consumes the event.
+      // noVNC's page-wide capture layer also needs its own mouseup.
+      const up = { ...drag, buttons: 0 };
+      canvas?.dispatchEvent(new MouseEvent('mouseup', up));
+      window.dispatchEvent(new MouseEvent('mouseup', up));
+    }
     drag = null;
   };
 }
@@ -544,6 +551,7 @@ function wake(session) {
 function stop() {
   const session = active;
   active = null;
+  session?.release();
   clearTimeout(hideTimer);
   $('cover').hidden = true;
   $('display').inert = false;

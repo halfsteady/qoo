@@ -12,6 +12,16 @@ export default class RFB extends EventTarget {
     window.view = this;
     const canvas = document.createElement('canvas');
     target.append(canvas);
+    // Like noVNC, keep a page-wide capture layer until window sees mouseup.
+    // The canvas consumes its own mouseup without releasing that layer.
+    canvas.addEventListener('mouseup', event => event.stopPropagation());
+    canvas.addEventListener('mousedown', () => {
+      const layer = document.createElement('div');
+      layer.id = 'capture';
+      layer.style.cssText = 'position:fixed; inset:0; z-index:10000';
+      document.body.append(layer);
+      window.addEventListener('mouseup', () => layer.remove(), { once: true });
+    });
     socket.addEventListener('message', event => {
       if (typeof event.data === 'string') throw Error('Text reached RFB');
       this.dispatchEvent(new Event('connect'));
@@ -483,16 +493,21 @@ async function phoneBack(page, base) {
   };
   await page.goto(base);
   const first = await open('#join button');
+  const drag = async () => {
+    await page.dispatchEvent('canvas', 'mousedown', { buttons: 1, clientX: 18, clientY: 12 });
+    await visible('#capture');
+  };
   await page.evaluate(() => {
     const canvas = document.querySelector('canvas');
     window.released = [];
     canvas.onkeyup = event => released.push(event.code);
     canvas.onmouseup = event => released.push(event.buttons);
     canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', code: 'ShiftLeft' }));
-    canvas.dispatchEvent(new MouseEvent('mousedown', { buttons: 1 }));
   });
+  await drag();
   await seen(true);
   await visible('#cover');
+  assert.equal(await page.locator('#capture').count(), 0);
   assert.deepEqual(await page.evaluate(() => released), ['ShiftLeft', 0]);
   assert(await page.evaluate(() => view.viewOnly && document.getElementById('display').inert));
   await seen(false);
@@ -517,6 +532,11 @@ async function phoneBack(page, base) {
   await page.fill('#outgoing', 'discard this draft');
   await seen(true);
   assert.equal(await page.inputValue('#outgoing'), '');
+  await seen(false);
+  await answer(probes.at(-1));
+  await hidden('#cover');
+  await drag();
+  await seen(true);
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
@@ -563,11 +583,18 @@ async function phoneBack(page, base) {
   assert(await page.isHidden('#retry'));
   assert.equal(sockets.length, 5);
   await open('#join button');
+  await drag();
+  await sockets.at(-1).close({ code: 1011, reason: 'Lost during drag.' });
+  await visible('#retry');
+  assert.equal(await page.locator('#capture').count(), 0);
+  await page.click('#back');
+  await visible('#identity');
+  await open('#join button');
   you.state = 'out';
   await sockets.at(-1).close({ code: 1000, reason: 'Your screen was closed at the main screen.' });
   await visible('text=Access denied');
   assert(await page.isHidden('#retry'));
-  assert.equal(sockets.length, 6);
+  assert.equal(sockets.length, 7);
 }
 
 (async () => {
