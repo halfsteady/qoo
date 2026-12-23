@@ -128,7 +128,7 @@ function entry(next, title, intro, main = false) {
   if (manual && mode !== 'manual') field.value = read('name') || '';
   if (!manual) field.value = '';
   field.disabled = !manual;
-  $('manual').hidden = $('note').hidden = !manual;
+  $('manual').hidden = !manual;
   $('identity').hidden = next !== 'in';
   if (next !== 'in') $('identity').replaceChildren();
   $('join').hidden = $('theme').hidden = $('roster').hidden = !admitted;
@@ -162,9 +162,9 @@ function present(data) {
     return entry('new', 'Request access', 'You are signed in as ' + you.login + '.');
   }
   const main = signed ? data.main === true && you.admin === true : data.main !== false;
+  const intro = 'You share windows. On your own screen, you can switch desktops and zoom without changing anyone else’s view.';
   entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your screen',
-    main ? 'Open your own view or join everyone on the main screen.'
-      : signed ? 'Open your own view of the workspace.' : 'Choose a name to open your own view of the workspace.', main);
+    intro + (main ? ' Join the main screen to point at exactly what’s there.' : ''), main);
   if (signed) $('identity').replaceChildren(pointer(you.color), label('bdi', you.name));
   showPeople(data.people.filter(p => typeof p?.name === 'string'));
 }
@@ -279,12 +279,33 @@ $('full').onclick = async () => {
   collapseLater();
 };
 
-let feedbackTimer;
-function feedback(message) {
+let feedbackTimer, showingTip = false;
+function feedback(message, tip = false) {
   clearTimeout(feedbackTimer);
+  showingTip = tip;
   $('feedback').textContent = message;
   $('feedback').hidden = !message;
   if (message) feedbackTimer = setTimeout(() => feedback(''), 5000);
+}
+
+// Only remember which instructions appeared. Blocked storage still gives
+// each tip once during this page's lifetime. Errors always take precedence.
+const seenTips = new Set();
+function tip(message, once) {
+  if (!$('feedback').hidden && !showingTip) return;
+  if (once) {
+    if (seenTips.has(once) || read(once)) return;
+    seenTips.add(once);
+    save(once, '1');
+  }
+  feedback(message, true);
+}
+
+function narrowTip(width) {
+  // Match PANEL_NARROW in src/panel.c. Fit depends on the selected window.
+  if (width > 0 && width < 640 && document.activeElement !== $('typing')) {
+    tip('Tap the grid to open an app, or the window count or icon to pick one. Tap Fit when it appears.', 'seenWindowsTip');
+  }
 }
 
 // Each opening has a fresh token. A slow reply can unlock its button but
@@ -420,6 +441,7 @@ function touchKeyboard(session) {
   input.onfocus = () => {
     reset();
     $('keys').hidden = false;
+    tip('Tap a text field in the app, then Type. Your words go straight into the app.', 'seenTypeTip');
   };
   let committed;
   input.onblur = () => {
@@ -428,7 +450,15 @@ function touchKeyboard(session) {
     input.value = '';
     $('keys').hidden = true;
   };
-  input.onpaste = input.ondrop = event => event.preventDefault();
+  input.ondrop = event => event.preventDefault();
+  function rejectPaste(event) {
+    event.preventDefault();
+    if (session.own && ready()) tip('Use Clipboard to send text, then paste in the app.');
+  }
+  input.onpaste = rejectPaste;
+  input.onbeforeinput = event => {
+    if (event.inputType === 'insertFromPaste') rejectPaste(event);
+  };
   input.addEventListener('compositionend', event => {
     if (!ready()) return;
     text(event.data);
@@ -439,7 +469,8 @@ function touchKeyboard(session) {
   });
   input.oninput = event => {
     if (event.isComposing || !ready()) return;
-    if (event.inputType === 'insertText' && event.data !== committed) text(event.data);
+    if (event.inputType === 'insertFromPaste') rejectPaste(event);
+    else if (event.inputType === 'insertText' && event.data !== committed) text(event.data);
     else if (event.inputType === 'insertLineBreak') {
       if (session.own && !ctrl) text('\n');
       else key(keysyms.Enter, 'Enter');
@@ -500,6 +531,7 @@ function watchSize(session, mount, openingSize) {
     timer = setTimeout(() => {
       if (active !== session || session.paused || session.socket.readyState !== WebSocket.OPEN) return;
       const { width, height, wire } = screenSize(mount);
+      narrowTip(width);
       if (!width || !height || wire === last) return;
       session.socket.send('size ' + wire);
       last = wire;
@@ -798,6 +830,7 @@ async function openScreen(choice) {
       askHere(session);
       if (document.hidden) return suspend(session);
       rfb.focus();
+      if (session.own) narrowTip(mount.clientWidth);
       collapseLater();
     });
     rfb.addEventListener('credentialsrequired', () => lost(session, 'This screen requires credentials.'));

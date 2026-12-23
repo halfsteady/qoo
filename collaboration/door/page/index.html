@@ -38,17 +38,17 @@
           <div id="identity" hidden></div>
           <div id="manual" hidden>
             <label for="name">Your name</label>
-            <input id="name" placeholder="Enter your name" dir="auto" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="name-error name-warning name-return">
+            <input id="name" placeholder="Enter your name" dir="auto" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="name-error name-warning name-return note">
             <p id="name-error" role="status" hidden></p>
             <p id="name-warning" role="status" hidden>Someone here already uses this name. Choose another to open a separate screen.</p>
             <p id="name-return" role="status" hidden>This browser has used this name before. Open the screen to continue.</p>
+            <p id="note">Choose a name only you use here. The same name opens the same screen with the same permissions.</p>
           </div>
           <button class="primary">Open my screen
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
           </button>
         </form>
         <button id="main" hidden><svg aria-hidden="true"><use href="#monitor"/></svg>Join the main screen</button>
-        <p class="note" id="note" hidden>No sign-in yet. Reusing a name restores its screen and permissions.</p>
         <noscript>Enable JavaScript to open a screen.</noscript>
       </section>
       <section class="presence" aria-labelledby="here">

@@ -4,6 +4,8 @@ Serve `index.html` at the gateway root with `page.css` and `page.js` beside it. 
 
 The page refreshes `GET /api/here` every five seconds while the chooser is visible. Each row in `people` can display a name, six-digit hex pointer colour, admin and agent badges, and an optional desktop. A failed refresh clears the list. Only a successful reply can reveal the name form. The appearance preference uses local storage when available.
 
+The page shows a window tip on personal screens narrower than 640 CSS pixels and a typing tip the first time **Type** gets focus. Taps pass through the tips. Errors take priority. Two local flags remember which tips appeared, without recording an account or the text you entered. If storage is blocked, the page remembers until you reload.
+
 Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. The page handles text replies before noVNC receives the binary data. A refusal or a 20-second connection timeout removes the viewer. Reconnection requires a click.
 
 ## With Tailscale sign-in
@@ -54,7 +56,7 @@ The main screen always scales locally. Its viewers send no size requests.
 
 The toolbar identifies the current view as **My screen** or **Main, shared**. The shared label stays visible when the toolbar collapses. Everyone watching the main screen can see what you do there.
 
-On a personal screen, focus a field in the remote app and choose **Type** in the bottom controls. The field sends each committed edit as one `type` message, up to 2,000 Unicode code points. Enter and Backspace travel in the same order as the text. The field clears after each edit and ignores paste and drop. Select the remote screen again to return to ordinary noVNC keyboard input.
+On a personal screen, focus a field in the remote app and choose **Type** in the bottom controls. The field sends each committed edit as one `type` message, up to 2,000 Unicode code points. Enter and Backspace travel in the same order as the text. The field clears after each edit and ignores drops. Trying to paste shows a reminder to use **Clipboard** and keeps the typing field focused. Select the remote screen again to return to ordinary noVNC keyboard input.
 
 While **Type** has focus, tap **Esc**, **Tab** or an arrow to send that key. Tap **Ctrl** and then a single key, for example **C**. Ctrl lights up until you use it, tap it again, leave the field or hide the page. A multi-character input method commit cancels Ctrl and keeps the text together.
 

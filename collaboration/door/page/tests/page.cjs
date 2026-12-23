@@ -85,6 +85,13 @@ async function run(page, phone) {
   const click = selector => page.locator(selector).click();
   await visit();
   await visible('#main'); // Older gateways omit the flag.
+  assert.match(await page.innerText('#intro'), /You share windows.*Join the main screen/);
+  assert.match(await page.innerText('#note'), /same screen with the same permissions/);
+  assert.match(await page.getAttribute('#name', 'aria-describedby'), /\bnote\b/);
+  assert(await page.evaluate(() => {
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    return box('#name').bottom <= box('#note').top && box('#note').bottom <= box('#join button').top;
+  }));
   assert.equal(await page.locator('#people li').count(), 3);
   assert.deepEqual(await page.locator('.badge').allTextContents(), ['admin', 'agent']);
   for (const [width, height] of [[1280, 800], [740, 640], [390, 844], [320, 660]]) {
@@ -110,6 +117,7 @@ async function run(page, phone) {
   await page.evaluate(() => localStorage.setItem('qoo.name', 'Zoë Park'));
   await visit();
   await visible('#name-warning');
+  await visible('#note');
   assert(await page.isHidden('#name-return'));
   assert.equal(await page.locator('#people img,#people svg[onload]').count(), 0);
   assert.equal(await page.locator('.who').first().innerText(), people[0].name);
@@ -157,6 +165,7 @@ async function run(page, phone) {
   assert.equal(await page.evaluate(() => localStorage.getItem('qoo.lastConnectedName')), null);
   sockets[1].send(Buffer.from('ready'));
   await visible('#state.live');
+  assert.match(await page.innerText('#feedback'), /Tap the grid/);
   await visible('#touch');
   await visible('#clipboard');
   assert(await page.evaluate(() => view.scaleViewport && !view.resizeSession && view.socket.protocol === 'binary'));
@@ -274,6 +283,15 @@ async function run(page, phone) {
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('scale'), '3');
   assert.equal(await page.innerText('#state'), 'My screen');
+  assert.match(await page.innerText('#feedback'), /Tap the grid.*Fit/);
+  const checkTip = () => page.evaluate(() => {
+    const tip = document.querySelector('#feedback').getBoundingClientRect();
+    const top = document.querySelector('#keys').hidden ? '#bar' : '#keys';
+    const below = document.elementFromPoint(tip.left + tip.width / 2, tip.top + tip.height / 2);
+    return tip.height > 0 && tip.bottom <= document.querySelector(top).getBoundingClientRect().top &&
+      document.getElementById('display').contains(below);
+  });
+  assert(await checkTip());
   assert(await page.isHidden('#shared'));
   await visible('#touch');
   await page.setViewportSize({ width: 320, height: 660 });
@@ -284,8 +302,19 @@ async function run(page, phone) {
   await visible('#quick');
   await page.tap('#quick');
   assert(await page.evaluate(() => document.activeElement.id === 'typing'));
+  assert.match(await page.innerText('#feedback'), /Tap a text field in the app, then Type/);
+  assert(await checkTip());
   await keyboardViewport(page, frames);
   const beforeTyping = frames.length;
+  const paste = () => page.evaluate(() => {
+    const field = document.querySelector('#typing');
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'discard this sample');
+    const accepted = field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }));
+    return !accepted && document.activeElement === field && !document.body.innerText.includes('discard this sample');
+  });
+  assert(await paste());
+  assert.equal(await page.innerText('#feedback'), 'Use Clipboard to send text, then paste in the app.');
   await page.keyboard.insertText('Hi! é ß € 中文 🙂');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter');
@@ -304,6 +333,7 @@ async function run(page, phone) {
   assert.deepEqual(await page.evaluate(() => view.keys), []);
   await page.tap('#typing');
   await visible('#keys');
+  assert.match(await page.innerText('#feedback'), /Use Clipboard/, 'The first-focus tip only appears once');
   const control = down => [0xffe3, 'ControlLeft', down];
   const tapKey = async selector => {
     await page.tap(selector);
@@ -367,6 +397,9 @@ async function run(page, phone) {
   assert.equal(await page.inputValue('#outgoing'), '');
   await reply({ to: 'type', ok: false, error: 'nothing they do counts now' });
   await visible('text=nothing they do counts now');
+  await page.tap('#typing');
+  assert(await paste());
+  assert.equal(await page.innerText('#feedback'), 'nothing they do counts now');
   assert.deepEqual(frames.slice(beforeTyping).map(([, data]) => data), [
     'type Hi! é ß € 中文 🙂', 'type \b', 'type \n', 'type ' + joined, 'type é', 'copy', 'clip one\n二', 'copy', 'copy']);
   main = true;
@@ -376,9 +409,12 @@ async function run(page, phone) {
   await visible('#state.live');
   assert(await page.isHidden('#clipboard'));
   assert.equal(await page.innerText('#state'), 'Main, shared');
+  assert(await page.isHidden('#feedback'));
   await page.mouse.move(1, 1);
   await visible('#shared');
   await page.tap('#quick');
+  assert(await paste());
+  assert(await page.isHidden('#feedback'), 'No clipboard advice on the shared screen');
   await tapKey('#ctrl');
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 420 });
@@ -405,7 +441,7 @@ async function run(page, phone) {
   await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, drag release, resize, display density, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, drag release, resize, display density, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, first-use tips, late events, controls and cleanup');
 }
 
 async function displayDensity(browser, base, serve) {
@@ -594,6 +630,7 @@ async function signIn(page, base, remembered) {
   await page.click('#join button');
   await visible('#state.live');
   assert.equal(sockets[3].url(), 'wss://qoo.invalid/ws?screen=own&width=390&height=750&scale=1');
+  assert(await page.isHidden('#feedback'), 'The narrow screen tip stays dismissed after a reload');
   alex.state = 'out';
   await sockets[3].close({ code: 1008, reason: 'Closed <b>now</b>' });
   await visible('text=Access denied');
@@ -621,7 +658,7 @@ async function signIn(page, base, remembered) {
   assert.equal(await page.innerText('#identity'), '');
   assert.equal(page.url(), base + '/');
   assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), {
-    'qoo.name': remembered, 'qoo.lastConnectedName': remembered, 'qoo.theme': 'dark'
+    'qoo.name': remembered, 'qoo.lastConnectedName': remembered, 'qoo.theme': 'dark', 'qoo.seenWindowsTip': '1'
   });
 }
 
