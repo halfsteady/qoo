@@ -30,7 +30,8 @@
           </svg>qoo</div>
           <button class="icon" id="theme" aria-label="Switch theme" hidden><svg aria-hidden="true"><use href="#moon"/></svg></button>
         </header>
-        <h1 id="title" aria-live="polite">Checking access…</h1>
+        <h1 id="title" tabindex="-1" aria-live="polite">Checking access…</h1>
+        <div id="access-status" role="status" aria-atomic="true"></div>
         <p id="intro"></p>
         <p id="notice" role="alert" dir="auto" hidden></p>
         <button id="ask" class="primary" hidden>Ask to come in</button>
@@ -38,7 +39,7 @@
           <div id="identity" hidden></div>
           <div id="manual" hidden>
             <label for="name">Your name</label>
-            <input id="name" placeholder="Enter your name" dir="auto" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="name-error name-warning name-return note">
+            <input id="name" placeholder="Enter your name" dir="auto" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="note">
             <p id="name-error" role="status" hidden></p>
             <p id="name-warning" role="status" hidden>Someone here already uses this name. Choose another to open a separate screen.</p>
             <p id="name-return" role="status" hidden>This browser has used this name before. Open the screen to continue.</p>

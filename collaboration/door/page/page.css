@@ -95,16 +95,19 @@ button svg, .place svg {
 .icon { width: 42px; min-height: 42px; padding: 0; color: var(--mute); border-radius: 50% }
 .primary { color: white; background: var(--accent); border-color: transparent; margin: 20px 0 12px }
 .primary:hover { background: #1941b9 }
-.primary:disabled { background: var(--hover); color: var(--mute); cursor: default; transform: none }
+.primary:disabled, .primary[aria-disabled=true] { background: var(--hover); color: var(--mute); cursor: default; transform: none }
 #intro, #notice, #identity { overflow-wrap: anywhere }
 #notice { color: var(--error); margin-top: 12px }
 #identity { display: flex; align-items: center; gap: 10px; font-weight: 620 }
 #identity svg { width: 24px; height: 24px; flex: none; filter: drop-shadow(0 0 1px #627696) }
 #ask { margin-bottom: 0 }
+#access-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 :focus-visible { outline: 3px solid #74a0ff; outline-offset: 3px }
+:root[data-theme=light] #lobby :focus-visible { outline-color: #254ec9 }
 form { margin-top: 28px }
 label { display: block; font-size: 14px; font-weight: 620; margin-bottom: 7px }
-input::placeholder { color: var(--mute); opacity: .84 }
+input::placeholder { color: var(--mute); opacity: 1 }
+#name:not([aria-invalid=true]) { border-color: #77859b }
 input[aria-invalid=true] { border-color: var(--error) }
 #name-error, #name-warning, #name-return { margin-top: 6px; font-size: 13px }
 #name-error { color: var(--error) }
