@@ -363,4 +363,7 @@ void qoo_drag_start(struct qoo_cseat *cs, struct wlr_seat_request_start_drag_eve
 	wl_signal_add(&event->drag->events.destroy, &cs->drag_end);
 	wlr_seat_start_pointer_drag(cs->seat, event->drag, event->serial);
 	icon_begin(cs, event->drag->icon);
+	/* The motion that led the app to start dragging may have reached
+	 * the bar already. No more motion is needed to make a choice. */
+	if (qoo_drag_in_hand(cs->pointer_owner)) qoo_panel_hover(cs->pointer_owner);
 }

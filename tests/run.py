@@ -8607,6 +8607,61 @@ def test_drag_on_a_screen_of_ones_own(s):
     s.alive()
 
 
+def test_drag_starts_over_the_bar(s):
+    """The app starts its drag after the pointer has already reached the button."""
+    src, a, dst, b = drag_pair(s)
+    s.cmd("send", b, "desktop", 2)
+    s.cmd("move", 1, *inside(s, a, 80, 80))
+    s.cmd("button", 1, "left", "down")
+    wait_for(lambda: src.heard("button"), "the initiating press")
+    s.cmd("move", 1, *panel_item(s, "desktop", 2))
+    src.do("carry-now", "from")
+    wait_for(lambda: s.cursors()[1]["desktop"] == 2, "a drag starting over a button", 2)
+    drop_carried(s, src, dst, inside(s, b, 80, 80))
+    s.alive()
+
+
+def test_drag_over_a_covered_button(s):
+    src, a, dst, b = drag_pair(s)
+    cover = Told(s, 1, "overlay")
+    cover.do("panel", "bar", "overlay")
+    start_carry(s, src, "from", inside(s, a, 80, 80))
+    x, y = panel_item(s, "desktop", 2)
+    s.cmd("move", 1, x, y)
+    cover.do("cover-bar", "bar")
+    layer = next(w for w in s.layers() if w["namespace"] == "bar")
+    assert layer["x"] <= x < layer["x"] + layer["width"] and layer["y"] <= y
+    time.sleep(0.6)
+    assert s.cursors()[1]["desktop"] == 1
+    drop_carried(s, src, dst, inside(s, b, 80, 80))
+    s.alive()
+
+
+def test_drag_scrolling_a_list(s):
+    """Scrolling away from a desktop and back gives it a fresh half second."""
+    s.cmd("move", 1, 400, 350)
+    src = Told(s, 1)
+    src.new("from")
+    s.cmd("move", 1, 1550, 850)
+    alex = Own(s, "Alex", "390x240")
+    start_carry(s, src, "from", alex.spot("from", 80, 80), alex.cursor)
+    alex.cmd("move", *alex.item("desktops", 1))
+    row = sheet_row(s, "desktop-2", alex.cursor)
+    alex.cmd("move", row["x"] + 20, row["y"] + row["height"] // 2)
+    time.sleep(0.23)
+    alex.cmd("scroll", 1)
+    assert sheet_row(s, "desktop-2", alex.cursor)["y"] != row["y"]
+    began = time.monotonic()
+    alex.cmd("scroll", -1)
+    assert sheet_row(s, "desktop-2", alex.cursor)["y"] == row["y"]
+    wait_for(lambda: alex.desktop() == 2, "the row to be chosen", 2)
+    assert time.monotonic() - began >= 0.40
+    alex.cmd("key", "Escape")
+    alex.cmd("button", "left", "up")
+    wait_for(lambda: src.heard("cancelled"), "the original drag to end")
+    s.alive()
+
+
 def test_drag_released_on_the_bar(s):
     src, a, dst, b = drag_pair(s)
     for escape in (False, True):
@@ -19231,6 +19286,7 @@ TESTS = [
     test_drag_icon_on_a_background_desktop,
     test_drag_over_window_buttons, test_drag_through_the_desktop_bar, test_drag_by_desktop_keys,
     test_drag_on_a_screen_of_ones_own, test_drag_released_on_the_bar,
+    test_drag_starts_over_the_bar, test_drag_over_a_covered_button, test_drag_scrolling_a_list,
     test_drag_to_another_app, test_drag_on_other_screens, test_a_drop_and_what_opens, test_a_drop_and_either_app_gone,
     test_two_drags_when_the_screen_turns,
     test_drag_text_between_editors, test_two_drags_at_once, test_drag_loses_its_source,

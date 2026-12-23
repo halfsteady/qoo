@@ -1593,12 +1593,21 @@ static void drag_hover(struct qoo_cursor *cursor, struct qoo_output *output,
 		if (d->kind) dwell_clear(cursor);
 		return;
 	}
+	/* The ordinary tooltip may have started before the drag did. */
+	if (cursor->hover_kind >= 0 && !d->kind && cursor->tip_timer) {
+		wl_event_source_timer_update(cursor->tip_timer, 0);
+		tip_hide(cursor);
+	}
+	/* A notification or layer surface can cover the choice while we wait. */
+	struct qoo_hit hit = {0};
+	if (list || output) qoo_cursor_hit_there(cursor, x, y, &hit);
+	if (hit.part != QOO_HIT_PANEL) output = NULL;
 	if (list && !output) {
 		/* Leave room to cross the gap between the button and its list. */
 		if (y >= list->y && (x < list->x || x >= list->x + list->width ||
 				y >= list->y + list->height)) {
 			qoo_launcher_close(cursor);
-		} else if (cursor->own || qoo_launcher_at(server, NULL, x, y) == cursor) {
+		} else if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner == cursor) {
 			uint32_t window = 0;
 			int desktop = -1;
 			output = qoo_sheet_drag_at(list, x, y, &window, &desktop);

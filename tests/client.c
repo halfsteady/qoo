@@ -797,6 +797,11 @@ static void obey(struct wl_display *display, char *line) {
 		it->width = atoi(word[2]);
 		it->height = atoi(word[3]);
 		draw(it);
+	} else if (!strcmp(word[0], "cover-bar") && it->layer) {
+		zwlr_layer_surface_v1_set_exclusive_zone(it->layer, -1);
+		zwlr_layer_surface_v1_set_anchor(it->layer,
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "edge") && it->layer) {
 		zwlr_layer_surface_v1_set_anchor(it->layer, !strcmp(word[2], "top") ?
 			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP : ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
@@ -851,6 +856,8 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "no-icon") && it->wl) {
 		wl_surface_destroy(it->wl);
 		it->wl = NULL;
+	} else if (!strcmp(word[0], "carry-now") && clipboards) {
+		carry(it, last_serial);
 	} else if (!strcmp(word[0], "carry") && clipboards) {
 		it->carried = true;
 	} else if (!strcmp(word[0], "awake") && idle) { // (as a film does)

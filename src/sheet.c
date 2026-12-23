@@ -4615,6 +4615,16 @@ void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
 		sheet->scroll = scroll;
 		sheet_keep_in_sight(sheet);
 		qoo_sheet_render(launcher);
+		/* The pointer has stayed put but it can be on another row. */
+		if (launcher->drag_list) {
+			double x, y;
+			qoo_cursor_glass(launcher->cursor, &x, &y);
+			if (x >= launcher->x && x < launcher->x + launcher->width &&
+					y >= launcher->y && y < launcher->y + launcher->height) {
+				qoo_sheet_motion(launcher, x, y);
+				qoo_panel_hover(launcher->cursor);
+			}
+		}
 	}
 }
 
