@@ -11005,6 +11005,80 @@ def test_windows_on_a_screen_of_ones_own(s):
     s.alive()
 
 
+def test_why_a_click_does_nothing(s):
+    """Who presses what is not theirs is told so there, for a moment, and where what they
+    type goes. A program is told in its answer, and nobody else is told a title."""
+    def titled(name, x, then):
+        s.cmd("spawn", 1, text=f"foot -T {name} -w 420x320 sh -c '{then}'")
+        its = wait_for(lambda: next((w["id"] for w in s.windows().values() if w["title"] == name), None), name)
+        put(s, its, x, 100)
+        return its
+    a = titled("letter", 100, "sleep 1000")
+    b = titled("notes", 700, "read line; printf \"\\\\033]2;sums\\\\a\"; sleep 1000")
+    alex = Own(s, "Alex", "1600x900")
+    wire = Wire(alex.told["socket"])
+    wire.mouse()
+
+    def click(x, y):
+        wire.move(x, y)
+        wire.button(1)
+        wire.button(0)
+        assert wire.sync(), wire.errors
+    tip = lambda who=None: next(t for t in s.cmd("tips")["cursors"] if t["id"] == (who or alex.cursor))
+    focus = lambda: s.cursors()[alex.cursor]["focus"]
+    click(*alex.spot("notes", 100, 100))
+    wait_for(lambda: focus() == b, "them to be in it")
+    assert not tip()["showing"]
+    level(s, "Alex", "window", a, "see")
+    x, y = alex.spot("letter", 100, 100)
+    plain = alex.pixel(x + 140, y + 24)
+    click(x, y)
+    told = wait_for(lambda: tip()["showing"] and tip()["text"], "them to be told")
+    began = time.monotonic()
+    assert told == "You can only look at this window\nAn admin can let you use it\n" \
+        "What you type goes to “notes”" and focus() == b, told
+    assert alex.pixel(x + 140, y + 24) != plain and not tip(1)["showing"]
+    # It stays while they move about there, and says what is so now.
+    wire.move(x + 30, y + 30)
+    alex.cmd("key", "Return")
+    wait_for(lambda: "“sums”" in tip()["text"] and tip()["showing"], "the new name")
+    wait_for(lambda: not tip()["showing"], "it to go by itself", timeout=8)
+    assert 2.5 < time.monotonic() - began < 6 and not tip()["text"]
+    assert alex.pixel(x + 140, y + 24) == plain
+    # A box; near the corner of the screen it is all on it still; and allowed, it goes.
+    put(s, a, 1150, 540)
+    level(s, "Alex", "window", a, "box")
+    click(1590, 890)
+    click(1540, 860)
+    assert wait_for(lambda: tip()["showing"] and tip()["text"], "them to be told").startswith(
+        "This window is not open to you\n")
+    level(s, "Alex", "window", a, "use")
+    wait_for(lambda: not tip()["text"], "it to be so no more")
+    click(1540, 860)
+    wait_for(lambda: focus() == a and not tip()["showing"], "them to be in it")
+    # The buttons of the bar as well; at once, and not only after a while.
+    level(s, "Alex", "window", a, "see")
+    click(*alex.item("window", a))
+    assert tip()["showing"] and "only look" in tip()["text"] and focus() != a
+    level(s, "Alex", "window", a, "default")
+    level(s, "Alex", "level", "see")
+    level(s, "Alex", "opens", "off")
+    click(*alex.item("apps"))
+    assert tip()["showing"] and tip()["text"].startswith("You cannot open apps here")
+    assert not s.cmd("launcher", alex.cursor)["launcher"]
+    # Somebody who leaves in the middle of it.
+    click(*alex.spot("sums", 100, 100))
+    assert tip()["showing"]
+    s.cmd("lock")
+    told = s.q.cmd("shot", "audience", alex.id)
+    assert refused(told, "locked") and "locked" in told["error"], told
+    s.cmd("audience", alex.id, "end")
+    s.alive()
+
+
+test_why_a_click_does_nothing.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
 def test_an_infinite_desktop_on_ones_own_screen(s):
     """Everybody looks at it from where they like: one goes far off and another
     stays near, and what is on it is in the same place for both."""
@@ -16655,7 +16729,7 @@ TESTS = [
     test_the_screen_goes_with_a_pin_on_it, test_a_pin_on_an_infinite_screen_of_ones_own, test_desktops_go_while_somebody_is_away_or_moving,
     test_what_is_carried_in_the_overview_is_closed, test_an_infinite_desktop_when_ones_screen_turns,
     test_text_at_the_end_of_a_pipe, test_text_that_keeps_coming, test_many_pastes_in_progress,
-    test_what_somebody_may_on_their_own_screen,
+    test_what_somebody_may_on_their_own_screen, test_why_a_click_does_nothing,
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,

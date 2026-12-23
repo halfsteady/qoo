@@ -2289,8 +2289,9 @@ static void ipc_client_answer(struct ipc_client *client, const char *reply) {
 static const char *ipc_withheld(struct ipc_client *client) {
 	struct qoo_server *server = client->server;
 	if (client->shot_audience) { // (for somebody else, and theirs has changed)
-		return server->locks == client->asked_locks && qoo_audience_current(server,
-			client->shot_audience, client->asked_revision) ? NULL : SHARE_OLD;
+		return server->locked ? "locked" : server->locks == client->asked_locks &&
+			qoo_audience_current(server, client->shot_audience, client->asked_revision) ?
+			NULL : SHARE_OLD;
 	}
 	if (!client->asked) {
 		return NULL;
@@ -2406,8 +2407,9 @@ static int ipc_type_step(void *data) {
 /* (After what has been said of it already, or with nothing before it.) */
 static void write_withheld(FILE *out, const char *code) {
 	char words[60];
-	fprintf(out, "\"ok\":false,\"error\":\"what may be seen there changed while "
-		"the picture was on its way\",%s,\"dispatched\":false}\n",
+	fprintf(out, "\"ok\":false,\"error\":\"%s\",%s,\"dispatched\":false}\n",
+		!strcmp(code, "locked") ? "not while the screen is locked" :
+		"what may be seen there changed while the picture was on its way",
 		stopped_words(code, words, sizeof(words)));
 }
 

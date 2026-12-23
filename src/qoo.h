@@ -383,6 +383,7 @@ struct qoo_shadow {
 
 struct qoo_hit {
 	struct qoo_toplevel *toplevel;
+	struct qoo_toplevel *barred; // what is there, if that is not its to use
 	enum qoo_hit_part part;
 	struct wlr_surface *surface;
 	struct wlr_scene_node *node;
@@ -705,6 +706,10 @@ struct qoo_cursor {
 	struct qoo_mini *tip_mini; // the desktop it is about, in small
 	uint64_t tip_said; // what it says and where, in short
 	uint32_t tip_gone; // when the last one went
+	/* The window that they pressed and may not use, where, and until when they
+	 * are told so there. (0: none.) */
+	uint32_t refused, refused_till;
+	double refused_x, refused_y;
 	struct wl_event_source *tip_timer;
 	/* Someone is pointing at its name in the panel: a ring shows where it is. */
 	bool located;
@@ -1195,6 +1200,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 	double ly);
 void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE *out);
 void qoo_panel_hover(struct qoo_cursor *cursor);
+void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_panel_cursor_gone(struct qoo_cursor *cursor);
 void qoo_panel_tips(struct qoo_server *server, FILE *out);
 #define QOO_HALO_SIZE 92 // the ring that shows where a qooer is

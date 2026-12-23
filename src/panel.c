@@ -1009,6 +1009,7 @@ static bool names_hidden(struct qoo_cursor *cursor, enum panel_item_kind kind,
 
 /* What there is to say about the thing a cursor is pointing at. */
 static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
+	struct qoo_toplevel *refused = qoo_toplevel_by_id(cursor->server, cursor->refused);
 	struct qoo_server *server = cursor->server;
 	struct qoo_output *output = cursor->hover_output;
 	size_t n = 0;
@@ -1017,7 +1018,19 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		if (n + 1 < size) n += (size_t)snprintf(text + n, size - n, __VA_ARGS__); \
 		if (n >= size) n = size - 1; \
 	} while (0)
-	if (cursor->hover_kind == PANEL_OVERVIEW) {
+	if (refused) {
+		if (!refused->mapped || qoo_may_use(cursor, refused)) {
+			return;
+		}
+		SAY("%s\nAn admin can let you use it", qoo_may(cursor, refused, QOO_SEE) ?
+			"You can only look at this window" : "This window is not open to you");
+		/* (On their own screen: on another, somebody else may read it.) */
+		if (cursor->focus && cursor->glass) {
+			SAY("\nWhat you type goes to “%.60s”", qoo_toplevel_title(cursor->focus));
+		}
+	} else if (cursor->hover_kind == PANEL_APPS && cursor->own && !qoo_may_open(cursor)) {
+		SAY("You cannot open apps here\nAn admin can let you");
+	} else if (cursor->hover_kind == PANEL_OVERVIEW) {
 		SAY("All desktops\n%s+Ctrl+Up, or three fingers up on a touchpad",
 			server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");
 	} else if (cursor->hover_kind == PANEL_ZOOM) {
@@ -1033,20 +1046,22 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		struct qoo_grant *grant = qoo_grant_for_cursor(server, about->id);
 		struct qoo_output *at = NULL;
 		int on = qoo_cursor_desktop(about, &at);
-		static const char *const may[] = {"", "see nothing", "see boxes, and not what is "
-			"in them", "look", "click and type in every window", "do everything"};
-		const char *does = about->who->admin ? "do everything, and say who may do what" :
+		static const char *const may[] = {"", "see no windows",
+			"see grey boxes in place of windows", "look at windows",
+			"click and type in windows", "control windows"};
+		const char *does = about->who->admin ? "control windows and set permissions" :
 			about->who->level < QOO_USE && about->who->opens ?
-			"look, and use what they open" : may[about->who->level < about->who->most ?
+			"open apps and work in them" : may[about->who->level < about->who->most ?
 			about->who->level : about->who->most];
 		char where[40] = "";
 		if (at) {
 			qoo_desktop_words(at, on, cursor, where, sizeof(where), false);
 		}
-		SAY("Qooer %s%s", about->name, about == cursor ? " (you)" : "");
+		SAY("%s%s", about->name, about == cursor ? " (you)" : "");
 		if (about->own) {
-			SAY("\nOn a screen of their own%s\nThey may %s", grant && grant->paused ?
-				" (paused now)" : "", does);
+			SAY("\n%s%s", about == cursor ? "Your screen" : "On their own screen",
+				grant && grant->paused ? " (paused now)" : "");
+			SAY("\nBy default, %s can %s", about == cursor ? "you" : "they", does);
 		} else if (grant && grant->guest) {
 			SAY("\nA guest, who sees this desktop from elsewhere\nThey may click "
 				"and type in the windows you let them use%s",
@@ -1120,6 +1135,8 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		if (qoo_cursor_admin(cursor)) {
 			SAY("\nRight-click to rename or colour it, to say who may use it, or to %s",
 				output->planes[d].on ? "give it edges again" : "make it infinite");
+		} else if (cursor->own && d != qoo_cursor_desktop(cursor, NULL)) {
+			SAY("\nClick to go there, on your screen only");
 		}
 	} else if (cursor->hover_kind == PANEL_WINDOW) {
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, cursor->hover_id);
@@ -1127,6 +1144,13 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			return;
 		}
 		SAY("%.120s", qoo_toplevel_title(toplevel));
+		if (cursor->own) {
+			if (!qoo_may_use(cursor, toplevel)) {
+				SAY("\nYou can only look at it. An admin can let you use it");
+			} else {
+				SAY("\nRight-click for window options");
+			}
+		}
 		if (toplevel->started_by[0]) { // (an app with a title bar of its own says it nowhere)
 			SAY("\nStarted by %.60s", toplevel->started_by);
 		}
@@ -1236,6 +1260,7 @@ bool qoo_panel_previews(struct qoo_output *output) {
 
 #define PREVIEW_W 256
 #define PREVIEW_MS 100
+#define REFUSED_MS 4000
 
 /* What a note says, what it hangs from and what there is room for, in one number
  * (FNV-1a). */
@@ -1257,10 +1282,15 @@ static uint64_t tip_sum(const char *text, struct panel_item *item,
  * desktop is shown as well, as it is now: small, and live. */
 static int tip_show(void *data) {
 	struct qoo_cursor *cursor = data;
+	if (cursor->refused && (int32_t)(qoo_now_msec() - cursor->refused_till) >= 0) {
+		cursor->refused = 0;
+		tip_hide(cursor);
+		return 0;
+	}
 	struct qoo_server *server = cursor->server;
 	struct qoo_output *output = cursor->hover_output;
 	struct qoo_panel *panel = hover_panel(cursor);
-	struct panel_item *item = output ?
+	struct panel_item *item = output && !cursor->refused ?
 		panel_find(panel, cursor->hover_kind, cursor->hover_id) : NULL;
 	char text[480];
 	tip_text(cursor, text, sizeof(text));
@@ -1286,7 +1316,7 @@ static int tip_show(void *data) {
 	}
 	tip_hide(cursor);
 	cursor->tip_said = said;
-	if (!item || !text[0] || cursor->launcher) {
+	if ((!item && !cursor->refused) || !text[0] || cursor->launcher) {
 		return 0;
 	}
 	const float fg[4] = {0.93f, 0.94f, 0.96f, 1.0f};
@@ -1317,10 +1347,22 @@ static int tip_show(void *data) {
 		}
 		qoo_buffer_size(buffer, &w, &h);
 	}
-	int x = item->box.x + item->box.width / 2 - w / 2;
-	int right = panel->box.x + panel->box.width - 6, y = panel->box.y + server->panel_height + 5;
+	struct wlr_box area;
+	int x, y;
+	if (item) {
+		area = panel->box;
+		x = item->box.x + item->box.width / 2 - w / 2;
+		y = area.y + server->panel_height + 5;
+	} else { // (under the pointer, or over it)
+		qoo_cursor_glass_area(cursor, cursor->refused_x, cursor->refused_y, &area);
+		x = (int)cursor->refused_x + 14;
+		y = (int)cursor->refused_y + 20;
+		y = y + h > area.y + area.height - 6 ? (int)cursor->refused_y - h - 10 : y;
+		y = y < area.y + 6 ? area.y + 6 : y;
+	}
+	int right = area.x + area.width - 6;
 	x = x + w > right ? right - w : x;
-	x = x < panel->box.x + 6 ? panel->box.x + 6 : x;
+	x = x < area.x + 6 ? area.x + 6 : x;
 	struct wlr_scene_tree *on = cursor->glass ? cursor->glass : server->layer_toasts;
 	cursor->tip = wlr_scene_buffer_create(on, NULL);
 	wlr_scene_node_set_position(&cursor->tip->node, x, y);
@@ -1330,7 +1372,7 @@ static int tip_show(void *data) {
 		cursor->tip_mini = qoo_mini_create(on, output, (int)cursor->hover_id - 1, pw);
 		qoo_mini_place(cursor->tip_mini, x + 8, y + 8, 1);
 		wl_event_source_timer_update(cursor->tip_timer, PREVIEW_MS);
-	} else if (!cursor->glass && !there) {
+	} else if (item && !cursor->glass && !there) {
 		qoo_fade_in(output, cursor->tip);
 	}
 	/* (Its own name tag would lie across the note.) */
@@ -1338,6 +1380,25 @@ static int tip_show(void *data) {
 		wlr_scene_node_set_enabled(&cursor->tag->node, false);
 	}
 	return 0;
+}
+
+/* They pressed something that they may only look at. Without a word they would wonder;
+ * and type, into the window that they were in before. */
+void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	if (!toplevel || qoo_cursor_program(cursor)) {
+		return;
+	}
+	if (!cursor->tip_timer) {
+		cursor->tip_timer = wl_event_loop_add_timer(cursor->server->loop, tip_show, cursor);
+	}
+	if (!cursor->tip_timer || wl_event_source_timer_update(cursor->tip_timer, REFUSED_MS) < 0) {
+		return; // (it would stay)
+	}
+	cursor->refused = toplevel->id;
+	cursor->refused_till = qoo_now_msec() + REFUSED_MS;
+	qoo_cursor_glass(cursor, &cursor->refused_x, &cursor->refused_y);
+	tip_hide(cursor);
+	tip_show(cursor);
 }
 
 /* Something in the panel is not what it was: does the note still say what is so? */
@@ -1452,8 +1513,9 @@ void qoo_panel_hover(struct qoo_cursor *cursor) {
 	cursor->hover_id = id;
 	cursor->hover_output = output;
 	panel_touch(panel_under(cursor));
+	cursor->refused = 0;
 	tip_hide(cursor);
-	if (kind == PANEL_CURSOR || kind == PANEL_DESKTOP || kind == PANEL_WINDOW ||
+	if (kind == PANEL_APPS || kind == PANEL_CURSOR || kind == PANEL_DESKTOP || kind == PANEL_WINDOW ||
 			kind == PANEL_OVERVIEW || kind == PANEL_ZOOM) {
 		if (!cursor->tip_timer) {
 			cursor->tip_timer = wl_event_loop_add_timer(server->loop, tip_show, cursor);
@@ -1470,6 +1532,7 @@ void qoo_panel_hover(struct qoo_cursor *cursor) {
 }
 
 void qoo_panel_cursor_gone(struct qoo_cursor *cursor) {
+	cursor->refused = 0;
 	tip_hide(cursor);
 	cursor->hover_kind = -1; // (whoever it was pointing at loses the ring)
 	cursor->hover_output = NULL;
@@ -1609,7 +1672,11 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			continue;
 		}
 		if (item->kind == PANEL_APPS && button == BTN_LEFT) {
-			qoo_launcher_toggle(cursor);
+			if (cursor->own && !qoo_may_open(cursor)) {
+				tip_show(cursor); // (why not, and at once)
+			} else {
+				qoo_launcher_toggle(cursor);
+			}
 		} else if (item->kind == PANEL_WINDOWS || (item->kind == PANEL_DESKTOPS &&
 				button != BTN_RIGHT)) {
 			qoo_menu_list(cursor, panel->output, item->kind == PANEL_WINDOWS, item->box.x,
@@ -1632,6 +1699,8 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
 			if (toplevel && qoo_may_use(cursor, toplevel)) {
 				qoo_menu_window(cursor, toplevel);
+			} else if (toplevel) {
+				tip_show(cursor);
 			}
 			return;
 		} else if (item->kind == PANEL_NEAR) {
@@ -1672,6 +1741,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 		} else if (item->kind == PANEL_WINDOW) {
 			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
 			if (!toplevel || !qoo_may_use(cursor, toplevel)) {
+				tip_show(cursor);
 				return;
 			}
 			bool own = qoo_may(cursor, toplevel, QOO_ALL);

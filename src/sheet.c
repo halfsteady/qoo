@@ -701,6 +701,9 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 			ACT_WIN_NEAR)->b = back; // (what it does is what it says)
 		add_sep(sheet);
 	}
+	if (by && by->own) { // (the rest is no matter of their own screen)
+		add_header(sheet, "For everyone who sees it");
+	}
 	if (!toplevel->fullscreen && (!plane || toplevel->tile == QOO_TILE_MAXIMIZED)) {
 		add_item(sheet, "maximize", toplevel->tile == QOO_TILE_MAXIMIZED ?
 			"Restore" : "Maximize", ACT_WIN_MAX);
@@ -984,7 +987,8 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->danger = true;
 	}
 	add_sep(sheet);
-	row = add_item(sheet, "settings", "All qooers…", ACT_OPEN_SETTINGS);
+	row = add_item(sheet, "settings", admin ? "All qooers…" : "Who is here…",
+		ACT_OPEN_SETTINGS);
 	row->b = PAGE_QOOERS;
 	return true;
 }
@@ -1417,7 +1421,7 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 		add_loans(sheet, server);
 	}
 	if (!admin) {
-		add_text(sheet, "What each may do is for an admin to say.");
+		add_text(sheet, "Ask an admin if you need access to a desktop or window.");
 		return;
 	}
 	static const char *const entry_words[] = {"Ask me first", "Let them in", NULL};
@@ -2545,6 +2549,10 @@ static bool page_for(struct qoo_cursor *cursor, int page) {
 	return qoo_cursor_admin(cursor) || page == PAGE_QOOERS || page == PAGE_ABOUT;
 }
 
+static const char *page_label(struct qoo_cursor *cursor, int page) {
+	return page == PAGE_QOOERS && !qoo_cursor_admin(cursor) ? "Who is here" : page_names[page];
+}
+
 static bool sheet_rebuild(struct qoo_launcher *launcher) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct qoo_cursor *cursor = launcher->cursor;
@@ -3115,7 +3123,7 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 		qoo_text_draw(cr, FONT_TITLE, sheet->title, 20, (46 - th) / 2.0 + 2,
 			SIDEBAR_W - 20, text_color);
 		qoo_text_draw(cr, FONT_TITLE, sheet->page == PAGE_QOOERS && sheet->lend ?
-			"Lend to an agent" : page_names[sheet->page], sheet->narrow ? 100 :
+			"Lend to an agent" : page_label(cursor, sheet->page), sheet->narrow ? 100 :
 			sheet->cx + 12, (46 - th) / 2.0 + 2, w - 220, text_color);
 		/* (Either can be pressed. Where there is little room, there may well be
 		 * no key for it.) */
@@ -3145,8 +3153,9 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 				cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], 0.28);
 				cairo_fill(cr);
 			}
-			qoo_text_size(FONT, page_names[p], 0, &tw, &th);
-			qoo_text_draw(cr, FONT, page_names[p], box.x + 12,
+			const char *label = page_label(cursor, p);
+			qoo_text_size(FONT, label, 0, &tw, &th);
+			qoo_text_draw(cr, FONT, label, box.x + 12,
 				box.y + (box.height - th) / 2.0, box.width - 16,
 				p == sheet->page ? text_color : dim_color);
 		}

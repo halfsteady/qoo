@@ -1340,7 +1340,8 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		return;
 	}
 	if (hit.part == QOO_HIT_BARRED) {
-		return; // not its window
+		qoo_panel_refused(cursor, hit.barred);
+		return;
 	}
 	uint32_t mods = wlr_keyboard_get_modifiers(qoo_cursor_keyboard(cursor));
 	if (button == BTN_MIDDLE && qoo_plane_movable(cursor) &&

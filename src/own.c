@@ -904,6 +904,7 @@ void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
 				wlr_scene_buffer_from_node(node)) : NULL;
 			if (surface) {
 				hit->part = QOO_HIT_BARRED;
+				hit->barred = toplevel;
 				if (use) {
 					hit->part = QOO_HIT_SURFACE;
 					hit->toplevel = toplevel;
@@ -918,6 +919,7 @@ void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
 		struct wlr_box spot = qoo_audience_spot_of(audience, item);
 		if (wlr_box_contains_point(&spot, px, py)) {
 			hit->part = QOO_HIT_BARRED;
+			hit->barred = toplevel;
 			if (use) {
 				qoo_audience_spot_for(server, audience->id, toplevel, px, py, &x, &y);
 				qoo_frame_hit(toplevel, x, y, hit);
@@ -1076,9 +1078,11 @@ static void sides(struct qoo_audience *audience, bool on) {
 
 /* Why there is nothing to see. */
 static void notice(struct qoo_audience *audience) {
-	static const char *const says[] = {"", "Locked. Type the password and press Enter.",
-		"No desktop is open to you now. An admin can open one for you: it will be here "
-		"then, by itself."};
+	static const char *const says[] = {"",
+		"Locked. An admin can unlock it. If you know the password of the computer that "
+		"this runs on (not of yours), type it and press Enter.",
+		"No desktop is open to you now. Ask an admin to open one: it will be here then, "
+		"by itself."};
 	const float white[4] = {0.92f, 0.93f, 0.95f, 1};
 	int now = audience->server->locked ? 1 : qoo_own_waits(audience) ? 2 : 0;
 	if (now && now != audience->noticed) {
