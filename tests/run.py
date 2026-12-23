@@ -9842,13 +9842,34 @@ def test_somebody_who_signs_in(s):
     # However many ask, there is room for the next, and nobody else is forgotten
     # for them; a question goes with whoever is.
     before = {p["id"]: p for p in s.cmd("people")["people"] if p["known"]}
-    many = [signed(f"ts:{n}", f"n{n}@example.com", "A name that is as long as it can b 2")["name"] for n in range(100, 140)]
+    many = [signed(f"ts:{n}", f"n{n}@example.com", "A name that is as long as it can b 2") for n in range(100, 140)]
     after = {p["id"]: p for p in s.cmd("people")["people"] if p["known"]}
-    assert len(set(many)) > 20 and len(after) == 32 and before.items() <= after.items(), (many, after)
+    assert len({p["name"] for p in many}) > 20 and len(after) == 32 and before.items() <= after.items(), (many, after)
+    came = {p["account"]: p["id"] for p in many}
+    assert all(came[p["account"]] == n for n, p in after.items() if n not in before), (came, after)
     for p in after.values():
         if p["id"] not in before:
             assert s.cmd("person", p["id"], "forget")["ok"]
     assert not questions(), questions()
+    # Two of one name that is cut short, wherever that falls (after a word, in
+    # the middle of a letter): two people all the same, and the first stays who it was.
+    for n, name in enumerate(("A" * 38 + " Bee", "A" * 37 + "  Bee", "é" * 19 + " x", "é" * 20, "ab " * 13 + "c", "A" * 35 + " 2 b")):
+        one, two = (signed(f"ts:{300 + 2 * n + k}", f"c{n}{k}@example.com", name) for k in (0, 1))
+        assert one["id"] != two["id"] and one["name"] != two["name"], (one, two)
+        assert person_of(one["id"])["account"] == one["account"] and one["name"] == one["name"].strip(), one
+        assert s.cmd("person", one["id"], "forget")["ok"] and s.cmd("person", two["id"], "forget")["ok"]
+    # What they could do is said as it is; and another login of theirs at once.
+    for level, can, cannot in (("nothing", "no windows", "your files"), ("box", "grey boxes", "your files"),
+                               ("see", "look at every window, and do nothing else", "your files"),
+                               ("use", "click and type in every window and open apps", "do nothing"),
+                               ("all", "control every window and open apps", "do nothing")):
+        s.cmd("set", "people.level", level)
+        who = signed("ts:320", "lou@example.com", "Lou")
+        body = questions()[0]["body"]
+        assert "By default, Lou can " in body and can in body and cannot not in body, body
+        assert signed("ts:320", "lou@new.example", "Lou")["login"] == "lou@new.example"
+        assert len(questions()) == 1 and "lou@new.example" in questions()[0]["body"], questions()
+        assert s.cmd("person", who["id"], "forget")["ok"] and not questions()
     # In Settings: the one who wants to come in, and what is done with others.
     kim = signed("ts:9", "kim@example.com", "Kim")
     s.cmd("sheet", 1, "settings", "qooers")
@@ -9868,8 +9889,11 @@ def test_somebody_who_signs_in(s):
     assert not screen(alex["id"])["ok"]
     # The last admin here is not shown out; one who is not here can be.
     s.cmd("person", person(s, 1), "admin", "off")
-    no = s.q.cmd("person", owner["id"], "enter", "off")
-    assert not no["ok"] and "one admin" in no["error"] and person_of(owner["id"])["audience"], no
+    for what in ("enter", "admin"):
+        no = s.q.cmd("person", owner["id"], what, "off")
+        assert not no["ok"] and "one admin" in no["error"], no
+        who = person_of(owner["id"])
+        assert (who["entry"], who["admin"], bool(who["audience"])) == ("in", True, True), who
     s.cmd("person", person(s, 1), "admin", "on")
     s.cmd("person", owner["id"], "enter", "off")
     who = person_of(owner["id"])
@@ -9884,6 +9908,8 @@ def test_somebody_who_signs_in(s):
     for wrong in ("", "ts:1", "ts|1 a@b c", "ts:1 a|b c", "ts=1 a@b x", "ts:1 a=b x", "x" * 40 + " a@b y",
                   "ts:1 " + "x" * 64 + " y", "ts:1 é@example.com z"):
         assert not s.q.raw("person signed " + wrong)["ok"], wrong
+    for wrong in ("x" * 64, "é@example.com"):
+        assert "login cannot be used here" in s.q.cmd("person", "signed", "ts:1", wrong, "y")["error"]
     share, agent = lend(s, "windows=all", "claude")
     assert not agent.cmd("person", "signed", "owner", "ts:66", "eve@example.com", "Eve")["ok"]
     assert not agent.cmd("person", kim["id"], "enter", "on")["ok"]

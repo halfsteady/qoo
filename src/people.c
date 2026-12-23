@@ -39,7 +39,8 @@ struct qoo_person *qoo_person_by_name(struct qoo_server *server, const char *nam
 }
 
 /* A name as it can be shown and kept: one line, and none of the signs that the
- * settings are written with. */
+ * settings are written with. (What comes out of it stays as it is, if it is put in
+ * again: whoever looks for a name finds the one that was kept.) */
 void qoo_person_clean(char *to, size_t size, const char *from) {
 	char plain[128];
 	qoo_text_copy(plain, sizeof(plain), from);
@@ -60,8 +61,12 @@ void qoo_person_clean(char *to, size_t size, const char *from) {
 			plain[n++] = *p;
 		}
 	}
-	plain[n - (n > 0 && plain[n - 1] == ' ')] = '\0';
+	plain[n] = '\0';
 	qoo_text_copy(to, size, plain); // (which cuts no letter in two)
+	n = strlen(to);
+	if (n > 0 && to[n - 1] == ' ') { // (it may be cut short after a word)
+		to[n - 1] = '\0';
+	}
 }
 
 /* What those who come may do, as chosen in Settings: agents, or people. */
