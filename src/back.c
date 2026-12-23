@@ -21,10 +21,22 @@ static void grow(struct wlr_box *all, const struct wlr_box *b) {
 /* `from` up to `to` are on one desktop; `lit` (or -1) is the one that is pointed at. */
 void qoo_back_picture(cairo_t *cr, const struct qoo_back *items, int from, int to, int lit,
 		double x, double y, double width, double height) {
-	/* The screen as it is; an infinite desktop as far as there was something on it. */
-	struct wlr_box all = {0, 0, items[from].screen.width, items[from].screen.height};
+	/* The screen as it is. An infinite desktop only as far as there was something on it,
+	 * which may be a long way from where it began; and no closer than on a screen. */
+	const struct wlr_box *screen = &items[from].screen;
+	struct wlr_box all = items[from].plane ? items[from].box : *screen;
 	for (int i = from; i < to; i++) {
 		grow(&all, &items[i].box);
+	}
+	struct wlr_box middle = {all.x + (all.width - screen->width) / 2,
+		all.y + (all.height - screen->height) / 2, screen->width, screen->height};
+	if (all.width < middle.width) {
+		all.x = middle.x;
+		all.width = middle.width;
+	}
+	if (all.height < middle.height) {
+		all.y = middle.y;
+		all.height = middle.height;
 	}
 	double scale = fmin((width - 2 * INSET) / all.width, (height - 2 * INSET) / all.height);
 	double left = x + (width - all.width * scale) / 2 - all.x * scale;
