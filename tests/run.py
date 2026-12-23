@@ -16196,7 +16196,7 @@ def test_who_has_gone_from_the_main_screen(s):
         web = types.SimpleNamespace(closed=True, close=lambda *_: asyncio.sleep(0))
         if held:
             await door.qoo.turn.acquire()
-        there = asyncio.ensure_future(door.main(web, None, {"id": 7, "admin": True}))
+        there = asyncio.ensure_future(door.main(web, None, {"id": 7, "owner": True}))
         await asyncio.sleep(0.2)
         if held:  # (they go while others have their turn)
             there.cancel()
