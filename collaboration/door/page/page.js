@@ -525,17 +525,18 @@ function screenSize(mount) {
 
 function watchSize(session, mount, openingSize) {
   let last = openingSize.wire, query, scale, timer;
+  function sendSize() {
+    if (active !== session || session.paused || session.socket.readyState !== WebSocket.OPEN) return;
+    const { width, height, wire } = screenSize(mount);
+    narrowTip(width);
+    if (!width || !height || wire === last) return;
+    session.socket.send('size ' + wire);
+    last = wire;
+  }
   function schedule() {
     if (active !== session) return;
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (active !== session || session.paused || session.socket.readyState !== WebSocket.OPEN) return;
-      const { width, height, wire } = screenSize(mount);
-      narrowTip(width);
-      if (!width || !height || wire === last) return;
-      session.socket.send('size ' + wire);
-      last = wire;
-    }, 300);
+    timer = setTimeout(sendSize, 300);
   }
   function checkDensity() {
     if (active !== session || session.paused || scale === density()) return;
@@ -551,7 +552,14 @@ function watchSize(session, mount, openingSize) {
   // Chromium can change the ratio without delivering a media query event.
   // Check only the ratio here, with no layout read or network traffic at rest.
   const fallback = setInterval(checkDensity, 2000);
-  session.remeasure = schedule;
+  // A hidden viewer drops out of the size queue. Only rejoin after both
+  // wake checks succeed, even when the viewport is exactly as it was.
+  session.away = () => {
+    if (last === null || session.socket.readyState !== WebSocket.OPEN) return;
+    session.socket.send('away');
+    last = null;
+  };
+  session.remeasure = sendSize;
   session.stopWatching = () => {
     clearInterval(fallback);
     clearTimeout(timer);
@@ -613,6 +621,13 @@ function cancelCheck(session) {
   session.check = null;
 }
 
+function cover(visible) {
+  $('display').inert = visible;
+  $('controls').hidden = visible;
+  $('cover').hidden = !visible;
+  if (visible) $('cancel').focus();
+}
+
 function suspend(session) {
   cancelCheck(session);
   session.id = null;
@@ -623,10 +638,12 @@ function suspend(session) {
   $('typing').blur();
   session.release();
   session.rfb.viewOnly = true;
-  $('display').inert = true;
-  $('controls').hidden = true;
-  $('cover').hidden = false;
-  $('cancel').focus();
+  cover(true);
+}
+
+function hideScreen(session) {
+  suspend(session);
+  session.away?.();
 }
 
 function askHere(session) {
@@ -638,6 +655,7 @@ function hereReply(session, reply) {
   if (!session.id || reply.id !== session.id || reply.ok !== true || reply.screen !== previous.screen) return;
   if (session.own && (typeof reply.visit !== 'string' || !reply.visit)) return;
   session.id = null;
+  if (session.own && typeof reply.key === 'string') previous.key = reply.key;
   if (session.check) {
     session.check.answer = reply;
     verify(session);
@@ -656,11 +674,10 @@ function verify(session) {
   if (session.own) previous.visit = check.answer.visit;
   cancelCheck(session);
   session.paused = false;
+  fitScreen();
   session.remeasure?.();
   session.rfb.viewOnly = false;
-  $('display').inert = false;
-  $('controls').hidden = false;
-  $('cover').hidden = true;
+  cover(false);
   controls(true);
   session.rfb.focus();
   collapseLater();
@@ -680,7 +697,7 @@ function wake(session) {
   });
 }
 
-function stop() {
+function stop({ keepFullscreen = false } = {}) {
   const session = active;
   active = null;
   session?.release();
@@ -688,9 +705,7 @@ function stop() {
   $('screen').style.removeProperty('--view-height');
   $('screen').style.removeProperty('--view-top');
   clearTimeout(hideTimer);
-  $('cover').hidden = true;
-  $('display').inert = false;
-  $('controls').hidden = false;
+  cover(false);
   clearTransfer();
   feedback('');
   $('clipboard').hidden = true;
@@ -700,8 +715,9 @@ function stop() {
   $('touch').hidden = true;
   $('typing').value = '';
   $('typing').replaceWith($('typing').cloneNode(false));
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (!keepFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (!session) return;
+  session.restartCheck?.abort();
   cancelCheck(session);
   clearTimeout(session.deadline);
   session.stopWatching?.();
@@ -749,12 +765,19 @@ function interrupted(session, data, reason, needsAccess = false) {
 function lost(session, reason, code) {
   if (active !== session) return;
   const message = reason || 'The connection to qoo was lost.';
-  if (code === 1008 || (!session.live && (mode === 'in' || previous.resuming))) {
+  if (code === 1008 || (!session.live && !session.restarting && (mode === 'in' || previous.resuming))) {
     notice(message);
     leave();
     return;
   }
-  if (session.live) {
+  // 1012 is the gateway's explicit signal that the screen survived the
+  // picture sender. A short-lived replacement must not start a retry loop.
+  if (code === 1012 && session.live && !session.paused && !document.hidden &&
+      performance.now() - session.connectedAt >= 3000) {
+    stop({ keepFullscreen: true });
+    return openScreen(previous, true);
+  }
+  if (session.live || session.restarting) {
     const accessNow = session.check?.data;
     return interrupted(session, accessNow, message, !accessNow);
   }
@@ -767,13 +790,14 @@ function lost(session, reason, code) {
   $('retry').focus();
 }
 
-async function openScreen(choice) {
+async function openScreen(choice, restarting = false) {
   if (active) return;
   notice('');
   previous = choice;
   choice.login = login;
-  const session = active = { live: false, own: choice.screen === 'own' };
+  const session = active = { live: false, own: choice.screen === 'own', restarting };
   show('screen');
+  if (restarting) cover(true);
   fitScreen();
   $('state').textContent = 'Connecting…';
   $('state').classList.remove('live');
@@ -785,6 +809,12 @@ async function openScreen(choice) {
   $('display').append(mount);
   session.deadline = setTimeout(() => lost(session, 'The screen took too long to open.'), 20000);
   try {
+    if (restarting) {
+      session.restartCheck = new AbortController();
+      const data = await access(session.restartCheck.signal);
+      if (active !== session) return;
+      if (!allowed(choice, data)) return resetAccess();
+    }
     const { default: RFB } = await import('/novnc/core/rfb.js');
     if (active !== session) return;
     const url = socketURL(choice.screen);
@@ -793,6 +823,7 @@ async function openScreen(choice) {
       openingSize = screenSize(mount);
       if (choice.name) url.searchParams.set('name', choice.name);
       for (const key of ['width', 'height', 'scale']) url.searchParams.set(key, openingSize[key]);
+      if (choice.key) url.searchParams.set('again', choice.key);
     }
     // Keep the raw socket's close reason. noVNC's disconnect event reports
     // only whether shutdown was clean.
@@ -817,6 +848,9 @@ async function openScreen(choice) {
       if (active !== session || session.live) return;
       clearTimeout(session.deadline);
       session.live = true;
+      session.connectedAt = performance.now();
+      session.restarting = false;
+      delete choice.key; // The new line gets its own key in the next here reply.
       touchKeyboard(session);
       if (choice.screen === 'own') {
         $('clipboard').hidden = false;
@@ -828,7 +862,8 @@ async function openScreen(choice) {
       $('state').textContent = session.own ? 'My screen' : 'Main, shared';
       $('state').classList.add('live');
       askHere(session);
-      if (document.hidden) return suspend(session);
+      if (document.hidden) return hideScreen(session);
+      cover(false);
       rfb.focus();
       if (session.own) narrowTip(mount.clientWidth);
       collapseLater();
@@ -885,7 +920,8 @@ window.addEventListener('pagehide', () => {
     asking.socket.close();
     asking = null;
   }
-  if (active?.live) return suspend(active);
+  if (active?.live) return hideScreen(active);
+  if (active?.restarting) return interrupted(active);
   if (active) lost(active, 'The screen closed when you left this page.');
   stopPolling();
   if (mode !== 'manual' && !$('lobby').hidden) {
@@ -896,8 +932,9 @@ window.addEventListener('pagehide', () => {
   }
 });
 function visibility() {
+  if (active?.restarting && document.hidden) return interrupted(active);
   if (active?.live) {
-    if (document.hidden) suspend(active);
+    if (document.hidden) hideScreen(active);
     else wake(active);
   } else if (!$('lost').hidden) {
     checkResume(false);

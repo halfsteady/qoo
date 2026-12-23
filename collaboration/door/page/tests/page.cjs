@@ -441,7 +441,7 @@ async function run(page, phone) {
   await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, drag release, resize, display density, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, first-use tips, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, away, connection replacement, stream restart, drag release, resize, display density, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, first-use tips, late events, controls and cleanup');
 }
 
 async function displayDensity(browser, base, serve) {
@@ -688,8 +688,10 @@ async function phoneBack(page, base) {
       document.dispatchEvent(new Event('visibilitychange'));
     }, hidden);
   };
-  const answer = (id, visit = 'first', screen = 'own') =>
-    sockets.at(-1).send(JSON.stringify({ to: 'here', ok: true, id, visit, screen }));
+  const answer = (id, visit = 'first', key = 'line-one') =>
+    sockets.at(-1).send(JSON.stringify({ to: 'here', ok: true, id, visit, key, screen: 'own' }));
+  const again = () => new URL(sockets.at(-1).url()).searchParams.get('again');
+  const size = 'size 390x750@1';
   const open = async selector => {
     const count = probes.length;
     await page.click(selector);
@@ -712,7 +714,9 @@ async function phoneBack(page, base) {
   });
   await drag();
   await seen(true);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
   await visible('#cover');
+  assert.deepEqual(other, ['away'], 'Both hide events together yield size control once');
   assert.equal(await page.locator('#capture').count(), 0);
   assert.deepEqual(await page.evaluate(() => released), ['ShiftLeft', 0]);
   assert(await page.evaluate(() => view.viewOnly && document.getElementById('display').inert));
@@ -729,9 +733,11 @@ async function phoneBack(page, base) {
   await answer(second);
   await answer(third);
   await visible('#cover');
+  assert.deepEqual(other, ['away'], 'No size before both checks succeed');
   unblock();
   block = null;
   await hidden('#cover');
+  assert.deepEqual(other, ['away', size], 'Rejoin even at the same size');
   assert.equal(sockets.length, 1, 'Quiet screen stays connected');
   assert(await page.evaluate(() => !view.viewOnly && !document.getElementById('display').inert));
   await page.click('#clipboard');
@@ -748,7 +754,7 @@ async function phoneBack(page, base) {
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
   });
   await visible('#cover');
-  await answer(third);
+  await answer(third, 'first', 'stale-line');
   const count = requests;
   await page.clock.fastForward(4600);
   await visible('#retry');
@@ -756,9 +762,10 @@ async function phoneBack(page, base) {
   assert.equal(sockets.length, 1);
   assert.equal(requests, count);
   const resumed = await open('#retry');
+  assert.equal(again(), 'line-one');
   await answer(resumed, 'replacement');
   await visible('text=Select a window to type.');
-  assert.deepEqual(other, []);
+  assert.deepEqual(other, ['away', size, 'away', size, 'away']);
   await seen(true);
   you.login = 'second@example.com';
   you.name = 'Jo';
@@ -767,6 +774,12 @@ async function phoneBack(page, base) {
   assert.equal(await page.innerText('#identity'), 'Jo');
   assert(await page.isHidden('#retry'));
   await open('#main');
+  const beforeMain = other.length;
+  await seen(true);
+  await seen(false);
+  await sockets.at(-1).send(JSON.stringify({ to: 'here', id: probes.at(-1), ok: true, screen: 'main' }));
+  await hidden('#cover');
+  assert.equal(other.length, beforeMain, 'Main never sends away or size');
   await seen(true);
   you.admin = false;
   here.main = false;
@@ -774,6 +787,7 @@ async function phoneBack(page, base) {
   await visible('#identity');
   assert(await page.isHidden('#main'));
   await open('#join button');
+  assert.equal(again(), null, 'No key crosses an account change');
   await seen(true);
   await seen(false);
   await visible('#cover');
@@ -801,6 +815,71 @@ async function phoneBack(page, base) {
   await visible('text=Access denied');
   assert(await page.isHidden('#retry'));
   assert.equal(sockets.length, 7);
+
+  // A stable stream whose picture sender stopped can recover once. Keep
+  // the cover up during the access check and require a click on rapid loss.
+  you.state = 'in';
+  await seen(false);
+  const stable = await open('#join button');
+  await answer(stable, 'stable', 'line-two');
+  const full = await page.evaluate(() => document.fullscreenEnabled);
+  if (full) {
+    await page.click('#full');
+    await page.waitForFunction(() => document.fullscreenElement?.id === 'screen');
+  }
+  await page.clock.fastForward(3100);
+  block = new Promise(resolve => { unblock = resolve; });
+  await sockets.at(-1).close({ code: 1012, reason: 'The picture has stopped.' });
+  await visible('#cover');
+  assert(await page.isHidden('#controls'));
+  assert.equal(sockets.length, 8);
+  unblock();
+  block = null;
+  await visible('#state.live');
+  assert(await page.isHidden('#cover'));
+  assert.equal(sockets.length, 9);
+  assert.equal(again(), 'line-two');
+  if (full) assert.equal(await page.evaluate(() => document.fullscreenElement?.id), 'screen');
+  assert.notEqual(probes.at(-1), stable);
+  await answer(probes.at(-1), 'stable', 'line-three');
+  await sockets.at(-1).close({ code: 1012, reason: 'The picture has stopped.' });
+  await visible('#retry');
+  await page.clock.fastForward(6000);
+  assert.equal(sockets.length, 9, 'No retry loop on a short-lived replacement');
+  await open('#retry');
+  assert.equal(again(), 'line-three');
+  assert.equal(page.url(), base + '/');
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])), /line-|stale-line/);
+  await answer(probes.at(-1), 'stable', 'line-four');
+  await page.click('#leave');
+  await open('#join button');
+  assert.equal(again(), null, 'Leave discards the key');
+  await page.clock.fastForward(3100);
+  you.login = 'another@example.com';
+  you.name = 'Sam';
+  await sockets.at(-1).close({ code: 1012 });
+  await visible('#identity');
+  assert.equal(await page.innerText('#identity'), 'Sam');
+  assert.equal(sockets.length, 11, 'A fresh access check prevents reopening for a different login');
+
+  await open('#join button');
+  await page.clock.fastForward(3100);
+  block = new Promise(resolve => { unblock = resolve; });
+  await sockets.at(-1).close({ code: 1012 });
+  await visible('#cover');
+  await page.click('#cancel');
+  unblock();
+  block = null;
+  await visible('#identity');
+  assert.equal(sockets.length, 12, 'Leave cancels the pending restart');
+  await open('#join button');
+  await page.clock.fastForward(3100);
+  await seen(true);
+  await sockets.at(-1).close({ code: 1012 });
+  await visible('#lost');
+  await seen(false);
+  await visible('#retry');
+  assert.equal(sockets.length, 13, 'A hidden tab never takes back the screen automatically');
 }
 
 (async () => {

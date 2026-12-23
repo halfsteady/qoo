@@ -6,7 +6,7 @@ The page refreshes `GET /api/here` every five seconds while the chooser is visib
 
 The page shows a window tip on personal screens narrower than 640 CSS pixels and a typing tip the first time **Type** gets focus. Taps pass through the tips. Errors take priority. Two local flags remember which tips appeared, without recording an account or the text you entered. If storage is blocked, the page remembers until you reload.
 
-Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. The page handles text replies before noVNC receives the binary data. A refusal or a 20-second connection timeout removes the viewer. Reconnection requires a click.
+Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. The page handles text replies before noVNC receives the binary data. A refusal or a 20-second connection timeout removes the viewer.
 
 ## With Tailscale sign-in
 
@@ -20,7 +20,7 @@ When the gateway replies with `"signin": true`, it supplies the identity for thi
 | `in` | Their name, pointer colour, the participant list and **Open my screen**. Admins also see **Join the main screen** when the gateway offers it. |
 | `out` | Access denied, with no screen controls |
 
-Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. Opening a personal screen sends only `screen=own`, `width`, `height` and `scale`. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
+Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. The first connection to a personal screen sends only `screen=own`, `width`, `height` and `scale`. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
 
 ## Without sign-in
 
@@ -40,6 +40,10 @@ The page asks the existing connection for a fresh numbered `here` reply and chec
 
 If the connection is uncertain, a new connection requires a click and another access check. A different login, sign-in mode or loss of access takes you back to the chooser. The main screen also requires continued permission to join it. Personal screens have a `visit` value kept only in memory. If that value changes after a resume, select a window before typing. The page never replays earlier text or clipboard operations.
 
+For a personal screen the gateway also returns a connection key in its `here` reply. This page keeps the key in memory and sends it as `again` on its next WebSocket request for that screen. The gateway can then retire the previous connection immediately. Each new connection gets a fresh key. Leaving the screen discards it.
+
+Close code 1012 means the screen survived a stopped picture stream. If the viewer was live for at least three seconds and is still visible and active, Qoo checks access and reopens the stream automatically. **Leave** cancels recovery. A quick repeat failure or a loss while hidden requires a click to resume.
+
 ## Screen size
 
 On phones the page asks the browser to resize the layout when the keyboard opens. If only the visible area shrinks, the picture and controls follow that area's height and vertical offset together. Pinch zoom leaves the screen size alone. The viewer always measures the container holding the picture.
@@ -48,7 +52,7 @@ For a personal screen, the page sends `window.devicePixelRatio` separately from 
 
 After noVNC connects, a change in size or display density sends a message such as `size 390x750@3` on the same socket after 300 ms of quiet. Use the matching gateway with support for the `@scale` suffix. The first viewer’s window sets the screen resolution. Other browsers scale the picture to fit their windows. The gateway remembers each viewer’s latest requested size.
 
-For example, if you open a screen on a laptop and then join it on a phone, rotating the phone leaves the laptop’s layout alone. When the laptop disconnects, the gateway applies the phone’s latest size. With more viewers, the next one in connection order sets the resolution.
+For example, if you open a screen on a phone and then join it on a laptop, the phone sets the size. Hiding the phone page sends `away` and lets the laptop set the size. Once the phone passes the wake checks it sends its size again, even if unchanged, and goes behind the laptop in the queue.
 
 The main screen always scales locally. Its viewers send no size requests.
 
