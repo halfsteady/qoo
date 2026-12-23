@@ -195,9 +195,11 @@ enum qoo_level {
  * for some by name (0: nobody in that place). */
 struct qoo_access {
 	enum qoo_level everyone;
+	bool limited; // remembered restrictions can only lower what is allowed now
 	struct {
 		uint32_t who;
 		enum qoo_level level, inherited; // what applies here and to dialogs
+		bool limited;
 	} of[QOO_MAX_ACCESS];
 };
 
@@ -836,6 +838,7 @@ struct qoo_cseat {
 
 	struct qoo_cursor *pointer_owner;
 	struct qoo_cursor *keyboard_owner;
+	uint32_t reopen_launch; // other windows of the same launch
 	bool had_window; // it has opened one before: an app that is running
 	uint64_t notice_client; // a notification can outlast the connection
 	uint32_t pressed_at; // when a button was last pressed in it
@@ -1063,6 +1066,8 @@ void qoo_reopen_ask(struct qoo_cursor *cursor);
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, bool several);
 void qoo_reopen_terminal(struct qoo_cursor *cursor);
 #define QOO_REOPEN_MS 30000 // that long an app may take to come (as its token may)
+void qoo_reopen_access_changed(struct qoo_toplevel *w);
+void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *launch);
 void qoo_reopen_gone(struct qoo_toplevel *w);
 bool qoo_reopen_guessed(struct qoo_server *server, struct qoo_launch *launch);
 bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *cursor,
@@ -1381,6 +1386,9 @@ void qoo_kept_renumber(struct qoo_output *output, int index, int by);
 void qoo_kept_save(struct qoo_server *server);
 void qoo_kept_load(struct qoo_server *server);
 void qoo_access_renamed(struct qoo_server *server, const char *was, const char *name);
+void qoo_access_keep_limits(struct qoo_access *access);
+void qoo_access_limit(struct qoo_access *access, uint32_t who, enum qoo_level level);
+void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits);
 bool qoo_access_none(const struct qoo_access *access);
 struct qoo_access *qoo_desktop_access(struct qoo_output *output, int desktop);
 enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,

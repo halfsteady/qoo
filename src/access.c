@@ -48,12 +48,15 @@ int qoo_level_by_name(const char *name) {
 
 /* ---- what was said -------------------------------------------------------- */
 
-static enum qoo_level said(const struct qoo_access *access, uint32_t who, bool parent) {
+static enum qoo_level said(const struct qoo_access *access, uint32_t who, bool parent,
+		bool *limited) {
 	if (!who) {
 		return access->everyone;
 	}
 	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
 		if (access->of[i].who == who) {
+			if (limited) *limited = access->of[i].limited &&
+				(parent || access->of[i].level == access->of[i].inherited);
 			return parent ? access->of[i].inherited : access->of[i].level;
 		}
 	}
@@ -61,14 +64,15 @@ static enum qoo_level said(const struct qoo_access *access, uint32_t who, bool p
 }
 
 enum qoo_level qoo_access_said(const struct qoo_access *access, uint32_t who) {
-	return said(access, who, false);
+	return said(access, who, false, NULL);
 }
 
 /* Of everybody, with no `who`. False: there are too many already. */
 static bool say(struct qoo_access *access, uint32_t who, enum qoo_level level,
-		enum qoo_level inherited) {
+		enum qoo_level inherited, bool limited) {
 	if (!who) {
 		access->everyone = level;
+		access->limited = limited;
 		return true;
 	}
 	int slot = -1;
@@ -82,12 +86,28 @@ static bool say(struct qoo_access *access, uint32_t who, enum qoo_level level,
 		access->of[slot].who = who;
 		access->of[slot].level = level;
 		access->of[slot].inherited = inherited;
+		access->of[slot].limited = limited;
 	}
 	return level == QOO_UNSAID || slot >= 0;
 }
 
 bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level level) {
-	return say(access, who, level, level);
+	return say(access, who, level, level, false);
+}
+
+void qoo_access_limit(struct qoo_access *access, uint32_t who, enum qoo_level level) {
+	enum qoo_level was = qoo_access_said(access, who);
+	if (!was || level < was) say(access, who, level, level, true);
+}
+
+/* A late activation can change who opened it. Remove what came from
+ * the first cursor, without lifting a limit from an earlier match. */
+void qoo_access_keep_limits(struct qoo_access *access) {
+	if (!access->limited) access->everyone = QOO_UNSAID;
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		if (!access->of[i].limited) access->of[i].who = 0;
+		else access->of[i].level = access->of[i].inherited;
+	}
 }
 
 bool qoo_access_none(const struct qoo_access *access) {
@@ -311,20 +331,34 @@ enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *topleve
 	enum qoo_why spare;
 	why = why ? why : &spare;
 	enum qoo_level level = QOO_UNSAID, all = QOO_UNSAID, most = QOO_ALL;
+	enum qoo_level ceiling = QOO_ALL;
 	int depth = 0;
 	for (struct qoo_toplevel *at = toplevel; at && depth < 16;
 			at = qoo_toplevel_parent(at), depth++) {
-		level = said(&at->access, who->id, at != toplevel);
+		bool limited = false;
+		level = said(&at->access, who->id, at != toplevel, &limited);
+		if (limited && level) {
+			if (level < most) most = level;
+			level = QOO_UNSAID;
+		}
 		*why = QOO_WHY_WINDOW;
 		if (!level && at->opened_by == who->id) {
 			level = QOO_ALL;
 			*why = QOO_WHY_OPENED;
 		}
 		if (level && (at == toplevel || !who->outside)) {
+			if (level > most) {
+				*why = QOO_WHY_WINDOW;
+				level = most;
+			}
 			return at_most(who, level);
 		}
 		most = level && level < most ? level : most; // (what its window is not, it is not)
-		all = all ? all : for_all(who, at->access.everyone);
+		if (!all) {
+			enum qoo_level everyone = for_all(who, at->access.everyone);
+			if (!at->access.limited) all = everyone;
+			else if (everyone && everyone < ceiling) ceiling = everyone;
+		}
 	}
 	/* (One that is on every desktop is not on any of them; and one that is
 	 * here because its screen has gone was not put here by anybody.) */
@@ -332,11 +366,39 @@ enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *topleve
 	*why = QOO_WHY_WINDOW_ALL;
 	level = all ? at_most(who, all) :
 		qoo_level_on(who, loose ? NULL : toplevel->output, toplevel->desktop, why);
+	if (level > ceiling) {
+		*why = QOO_WHY_WINDOW_ALL;
+		level = ceiling;
+	}
 	if (level > most) {
 		*why = QOO_WHY_WINDOW;
 		level = most;
 	}
 	return level;
+}
+
+/* Only ordinary windows, with no parent. A personal exception above
+ * the rule for everybody would be a grant, even on an open desktop. */
+void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits) {
+	if (qoo_access_none(&w->access)) return;
+	struct qoo_output *out = w->sticky || w->home.screen[0] ? NULL : w->output;
+	struct qoo_access *desk = qoo_desktop_access(out, w->desktop);
+	enum qoo_level usual = desk && desk->everyone ? desk->everyone :
+		qoo_level_chosen(w->server, false);
+	enum qoo_level all = w->access.everyone;
+	if (all && all < usual) qoo_access_limit(limits, 0, all);
+	struct qoo_person *who;
+	wl_list_for_each(who, &w->server->people, link) {
+		bool opened = w->opened_by == who->id;
+		enum qoo_level base = opened ? at_most(who, QOO_ALL) :
+			qoo_level_on(who, out, w->desktop, NULL);
+		enum qoo_level group = opened ? QOO_UNSAID : for_all(who, all);
+		enum qoo_level level = said(&w->access, who->id, true, NULL);
+		if (group && group < base && !level) qoo_access_limit(limits, 0, group);
+		if (level && level < base && (!group || level < group)) {
+			qoo_access_limit(limits, who->id, level);
+		}
+	}
 }
 
 bool qoo_may(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
@@ -480,22 +542,25 @@ void qoo_access_after(struct qoo_server *server) {
 }
 
 static bool window_say(struct qoo_toplevel *toplevel, uint32_t who,
-		enum qoo_level level, enum qoo_level inherited) {
+		enum qoo_level level, enum qoo_level inherited, bool limited) {
 	qoo_access_before(toplevel->server);
-	bool done = say(&toplevel->access, who, level, inherited);
+	bool done = say(&toplevel->access, who, level, inherited, limited);
+	if (done && level == inherited) qoo_reopen_access_changed(toplevel);
 	qoo_access_after(toplevel->server);
 	qoo_toplevel_refresh_focus(toplevel); // (its title says so)
 	return done;
 }
 
 bool qoo_window_say(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level) {
-	return window_say(toplevel, who, level, level);
+	return window_say(toplevel, who, level, level, false);
 }
 
 /* The question was about just this one. Leave even an earlier restriction
  * on its dialogs in force, also for those that have yet to open. */
 bool qoo_window_allow_one(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level) {
-	return who && window_say(toplevel, who, level, said(&toplevel->access, who, true));
+	bool limited = false;
+	enum qoo_level inherited = said(&toplevel->access, who, true, &limited);
+	return who && window_say(toplevel, who, level, inherited, limited);
 }
 
 /* Somebody has gone for good: their places are free for others. */

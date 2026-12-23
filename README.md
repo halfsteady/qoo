@@ -964,6 +964,7 @@ first move the pointer. Until you decide, the first row in **Apps** brings
 the same card back; its × forgets it. Only an admin sees what others had
 open, and it is still theirs when an admin opens it. What comes back inside
 each app is up to that app.
+Window limits come back with the app. They can only reduce access, and an admin can undo them in **Qooers**.
 
 In *Settings → General* you can choose *Ask*, *In Apps* (it is there, and
 nobody is asked) or *Off*. Every few seconds, if anything changed, qoo saves

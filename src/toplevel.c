@@ -1483,10 +1483,14 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
 			if (server->spawns[i].pid == p) {
 				struct qoo_launch *l = &server->spawns[i];
-				if (depth <= 1 && !toplevel->cseat->had_window &&
-						(!l->used || qoo_reopen_guessed(server, l)) &&
-						now - l->time <= QOO_REOPEN_MS) {
-					*direct = ++matches == 1 ? l : NULL;
+				if (depth <= 1 && !toplevel->cseat->had_window && now - l->time <= QOO_REOPEN_MS) {
+					if (!l->used || qoo_reopen_guessed(server, l)) {
+						*direct = ++matches == 1 ? l : NULL;
+					} else if (!depth) {
+						/* A second connection from the same program gets
+						 * its limits, without claiming another place. */
+						toplevel->cseat->reopen_launch = l->number;
+					}
 				}
 				server->spawns[i].used = true;
 			}
@@ -1617,7 +1621,8 @@ static void opened_for(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
 		qoo_grant_by_mark(server, environ_of(cs->pid, "QOO_LOAN="));
 	toplevel->loan = 0;
 	toplevel->opened_by = 0;
-	toplevel->access = (struct qoo_access){0};
+	if (toplevel->mapped) qoo_access_keep_limits(&toplevel->access);
+	else toplevel->access = (struct qoo_access){0};
 	if (boxed || (how == OPENED_THERE && cs->door)) {
 		toplevel->loan = qoo_door_grant(cs->door);
 	} else if (from && (from == grant || (!cursor && how == OPENED_THERE))) {
@@ -1691,10 +1696,6 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	bool by_name = false;
 	toplevel->reopen_id[0] = '\0';
 	toplevel->reopened = 0;
-	toplevel->mapped = true;
-	wl_list_remove(&toplevel->link);
-	wl_list_insert(&server->toplevels, &toplevel->link);
-	toplevel_layout(toplevel);
 
 	/* Whose it is: the cursor that asked for it, if it said so (it may have
 	 * asked an app that someone else is running); or the app's own. */
@@ -1720,6 +1721,12 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	}
 	toplevel->cseat->had_window = true;
 	uint32_t came_of = owner && launch ? launch->number : 0;
+	struct qoo_launch *start = came_of ? launch : direct;
+	qoo_reopen_limits(toplevel, start);
+	toplevel->mapped = true;
+	wl_list_remove(&toplevel->link);
+	wl_list_insert(&server->toplevels, &toplevel->link);
+	toplevel_layout(toplevel);
 	toplevel->asked_by = 0;
 	toplevel->mapped_at = qoo_now_msec();
 	toplevel->opening = ++server->openings;
@@ -1798,7 +1805,6 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	qoo_toplevel_restack(server); // (it is drawn where it was made, or was last)
 	qoo_toplevel_raise(toplevel);
 
-	struct qoo_launch *start = came_of ? launch : direct;
 	bool placed = qoo_reopen_mapped(toplevel, owner, start, by_name);
 	qoo_toplevel_refresh_focus(toplevel);
 	if (owner && !(start && start->orphan && placed)) focus_opened(owner, toplevel, placed);
@@ -1839,6 +1845,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		(int32_t)(toplevel->launches - launch->number) >= 0; // (it had been started)
 	if (fresh) {
 		opened_for(toplevel, cursor, OPENED_LAUNCHED);
+		qoo_reopen_limits(toplevel, launch);
 		launch->used = true; // (one launch opens one window, and this was it)
 		toplevel->asked = true;
 	}

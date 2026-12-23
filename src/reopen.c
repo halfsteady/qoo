@@ -15,9 +15,12 @@
 #include "shell.h"
 
 #define TERMINAL "qoo.terminal"
-enum { LIMIT = QOO_SPAWN_TABLE, LINE = 320, ABOVE = 1, STICKY = 2, PLANE = 4, DESK_POS = 8 };
+enum { LIMIT = QOO_SPAWN_TABLE, LINE = 320, FIELD = 54,
+	RECORD = LINE + FIELD * (QOO_MAX_ACCESS + 1) };
+enum { ABOVE = 1, STICKY = 2, PLANE = 4, DESK_POS = 8 };
 
 struct place {
+	struct qoo_access limits;
 	char person[44], screen[64], id[128];
 	int desk, x, y, width, height, tile, flags;
 	int tile_x, tile_y; // the screenful filled by a tile on an infinite desktop
@@ -54,7 +57,7 @@ struct qoo_reopen {
 	int count;
 	struct gone gone[LIMIT]; // the latest at ngone - 1, and round again
 	unsigned ngone;
-	char last[LIMIT * LINE + 1];
+	char last[LIMIT * RECORD + 1];
 	bool disabled, quiet; // (quiet: it is in Apps, and nobody is asked)
 };
 
@@ -151,9 +154,10 @@ static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *
 			!number(&line, '|', &p->flags)) return false;
 	if ((p->flags & DESK_POS) && p->tile != QOO_TILE_NONE &&
 			(!number(&line, ' ', &p->tile_x) || !number(&line, '|', &p->tile_y))) return false;
-	if (!word(line, sizeof(p->id))) return false;
+	char *app = strsep(&line, "|");
+	if (!word(app, sizeof(p->id))) return false;
 	p->desk--; // numbered from one in the file
-	strcpy(p->id, line);
+	strcpy(p->id, app);
 	strcpy(p->screen, screen);
 	strcpy(p->person, key);
 	if (!valid(p)) return false;
@@ -162,6 +166,23 @@ static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *
 	if (key[0] != 'c') {
 		o->who = id;
 		*known = id != 0;
+	}
+	/* The suffix is optional. Ignore individual mistakes, and never
+	 * transfer a name's restriction to a signed-in namesake. */
+	while (*known && line) {
+		char *to = strsep(&line, "|");
+		int level = qoo_level_by_name(strsep(&to, ":"));
+		if (!to || level <= QOO_UNSAID || level >= QOO_ALL) continue;
+		uint32_t whom = 0;
+		if (strcmp(to, "*")) {
+			if (!resolve(server, to, &whom)) continue;
+			if (!whom && to[0] == 'c') {
+				unsigned long seat = strtoul(to + 2, NULL, 10);
+				if (seat < 1000) whom = qoo_person_at(server, seat)->id;
+			}
+			if (!whom) continue;
+		}
+		qoo_access_limit(&p->limits, whom, level);
 	}
 	return true;
 }
@@ -181,8 +202,8 @@ static bool load(struct qoo_reopen *r) {
 	if (!read_file(r->path, r->last, sizeof(r->last))) return false;
 	char *at = r->last;
 	while (*at) {
-		char *end = strchr(at, '\n'), line[LINE];
-		if (!end || end - at >= LINE || r->count == LIMIT) return false;
+		char *end = strchr(at, '\n'), line[RECORD];
+		if (!end || end - at >= RECORD || r->count == LIMIT) return false;
 		memcpy(line, at, end - at);
 		line[end - at] = '\0';
 		struct offer *o = &r->offers[r->count];
@@ -405,6 +426,7 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 		p->tile_x = w->tile_x - out->box.x + (int)view->x;
 		p->tile_y = w->tile_y - out->box.y + (int)view->y;
 	}
+	qoo_window_limits(w, &p->limits);
 	identify(p->person, who);
 	strcpy(p->id, w->reopen_id);
 	strcpy(p->screen, out->wlr_output->name);
@@ -425,8 +447,8 @@ static void add(struct place *places, int *n, const struct place *p) {
 
 /* Keep unanswered offers alongside what is open now. A person need not
  * be connected, or have a cursor, for their apps to be remembered. */
-static void remember(struct qoo_reopen *r) {
-	if (r->disabled || r->server->locked) return;
+static bool remember(struct qoo_reopen *r) {
+	if (r->disabled || r->server->locked) return false;
 	struct place places[LIMIT];
 	int n = 0;
 	struct qoo_toplevel *w;
@@ -460,16 +482,46 @@ static void remember(struct qoo_reopen *r) {
 		if ((p->flags & DESK_POS) && p->tile != QOO_TILE_NONE) {
 			snprintf(tile, sizeof(tile), "|%d %d", p->tile_x, p->tile_y);
 		}
-		int len = snprintf(text + used, LINE, "%s|%s|%d|%d %d %d %d %d %d%s|%s\n",
+		int len = snprintf(text + used, LINE, "%s|%s|%d|%d %d %d %d %d %d%s|%s",
 			p->person, p->screen, p->desk + 1, p->x, p->y, p->width, p->height,
 			p->tile, p->flags, tile, p->id);
-		if (len < 0 || len >= LINE) return;
+		if (len < 0 || len >= LINE) return false;
 		used += len;
+		for (int j = -1; j < QOO_MAX_ACCESS; j++) {
+			char key[44] = "*";
+			enum qoo_level level = p->limits.everyone;
+			if (j >= 0) {
+				if (!p->limits.of[j].who) continue;
+				struct qoo_person *who = qoo_person_by_id(r->server, p->limits.of[j].who);
+				if (!who || (!who->stays && !who->seat) || who->agent || who->outside) continue;
+				identify(key, who);
+				level = p->limits.of[j].level;
+			}
+			if (!level) continue;
+			len = snprintf(text + used, FIELD, "|%s:%s", qoo_level_name(level), key);
+			if (len < 0 || len >= FIELD) return false;
+			used += len;
+		}
+		text[used++] = '\n';
+		text[used] = '\0';
 	}
 	if (strcmp(text, r->last)) {
 		if (save_file(r->path, r->tmp, text)) strcpy(r->last, text);
-		else wlr_log(WLR_ERROR, "Could not save the apps to reopen");
+		else {
+			wlr_log(WLR_ERROR, "Could not save the apps to reopen");
+			return false;
+		}
 	}
+	return true;
+}
+
+/* Commit a change with the place, before publishing it or replying to
+ * the caller. If the write failed, leave no older, more open offer. */
+void qoo_reopen_access_changed(struct qoo_toplevel *w) {
+	struct qoo_reopen *r = w->server->reopen;
+	if (!r || !w->reopen_id[0] || r->disabled || remember(r)) return;
+	if (save_file(r->path, r->tmp, "")) r->last[0] = '\0';
+	else wlr_log(WLR_ERROR, "Could not remove the old offers to reopen");
 }
 
 static bool available(struct qoo_output *out, int d, struct qoo_person *who) {
@@ -695,6 +747,37 @@ static bool waiting(struct qoo_reopen *r, const struct offer *o) {
 	return l && qoo_now_msec() - l->time <= QOO_REOPEN_MS;
 }
 
+static struct offer *by_hand(struct qoo_reopen *r, struct qoo_launch *l) {
+	struct qoo_person *starter = qoo_person_by_id(r->server, l->reopen_person);
+	if (!starter || !l->reopen_id[0]) return NULL;
+	for (int i = 0; i < r->count; i++) {
+		struct offer *o = &r->offers[i];
+		if (!waiting(r, o) && mine(o, starter) && !strcmp(o->place.id, l->reopen_id)) return o;
+	}
+	return NULL;
+}
+
+/* Before the window enters any list. One launch can open several
+ * windows in the same client. Only the first takes the saved place. */
+void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *l) {
+	struct qoo_reopen *r = w->server->reopen;
+	if (!r || r->disabled || w->loan || w->cseat->door || w->started_by[0]) return;
+	if (l) w->cseat->reopen_launch = l->number;
+	else l = qoo_launch_by_number(w->server, w->cseat->reopen_launch);
+	if (!l || l->boxed || qoo_now_msec() - l->time > QOO_REOPEN_MS) return;
+	struct offer *o = for_launch(r, l);
+	if (!o) o = by_hand(r, l);
+	if (!o) return;
+	struct qoo_access *limits = &o->place.limits;
+	if (limits->everyone) qoo_access_limit(&w->access, 0, limits->everyone);
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		uint32_t id = limits->of[i].who;
+		if (id && qoo_person_by_id(w->server, id)) {
+			qoo_access_limit(&w->access, id, limits->of[i].level);
+		}
+	}
+}
+
 bool qoo_reopen_guessed(struct qoo_server *server, struct qoo_launch *l) {
 	if (!server->reopen || !l->reopen_id[0] || l->boxed ||
 			qoo_now_msec() - l->time > QOO_REOPEN_MS) return false;
@@ -734,7 +817,7 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 		if (placed) {
 			/* ordinary() ruled out a loan. Discard any access attributed
 			 * to a fallback cursor before the exact launch was known. */
-			if (l->orphan) w->access = (struct qoo_access){0};
+			if (l->orphan) qoo_access_keep_limits(&w->access);
 			struct qoo_person *who = whose(w->server, o);
 			w->opened_by = person(who) ? who->id : starter->id;
 			w->reopened = l->number;
@@ -742,12 +825,10 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 	} else {
 		/* One manual launch from Apps settles one of their offers.
 		 * An extra window with the same app_id settles nothing. */
-		for (int i = 0; i < r->count; i++) {
-			struct offer *item = &r->offers[i];
-			if (!waiting(r, item) && mine(item, starter) && !strcmp(item->place.id, l->reopen_id)) {
-				item->place.id[0] = '\0';
-				break;
-			}
+		struct offer *item = by_hand(r, l);
+		if (item) {
+			item->launch = l->number;
+			item->place.id[0] = '\0';
 		}
 	}
 	strcpy(w->reopen_id, l->reopen_id);

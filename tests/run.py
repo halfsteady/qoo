@@ -140,7 +140,7 @@ class Vnc:
             return r, g, b
         return pixel, pointers
 
-    def follow(self, quiet=0.4, below=0):
+    def follow(self, quiet=0.4, below=0, check=None):
         """Go on with the picture there was, as a viewer does that stays: only what
         is sent anew is put into it. Returns how many points that were, from the
         row `below` on, when nothing more has come for a while. (The picture is in
@@ -169,6 +169,8 @@ class Vnc:
                 area += w * max(0, y + h - max(y, below))
                 self.rectangles.append((x, y, w, h))
                 any_came = True
+            if check:
+                check(self.seen)
             self.updates = getattr(self, "updates", 0) + 1
             self.s.sendall(struct.pack("!BBHHHH", 3, 1, 0, 0, self.width, self.height))
         return area
@@ -4845,11 +4847,13 @@ def test_reopen_after_leaving(s):
         alex = Own(q, "Alex")
         w = home.launch(q, "scribble", alex.cursor)
         q.cmd("send", w, "desktop", 2)
+        q.cmd("person", "everyone", "window", w, "nothing")
     with home.session("again") as q:
         alex = Own(q, "Alex")
         app = delayed_scribble(home, q, alex.cursor)
         q.cmd("audience", alex.id, "end")
         wid = app.new("afterwards")
+        assert q.windows()[wid]["access"]["everyone"] == "nothing"
         w = q.windows()[wid]
         assert not w["focused_by"] and q.cursors()[1]["desktop"] == 1
         assert (w["opened_by"], w["desktop"]) == (alex.who, 2), w
@@ -4930,6 +4934,179 @@ def test_reopen_two_owners(s):
             home.offer(q, 1, Own(q, name).cursor)
 
 
+def test_reopen_window_limit(s):
+    """Only one of two alike windows was hidden. Its limit can still be undone in Qooers."""
+    home = Reopening(s)
+    with home.session("first", crash=True) as q:
+        first = home.launch(q, "scribble")
+        second = home.launch(q, "scribble")
+        q.cmd("send", second, "desktop", 2)
+        robin = q.cmd("person", "new", text="Robin")["person"]["id"]
+        alex = q.cmd("person", "new", text="Alex")["person"]["id"]
+        q.cmd("person", alex, "level", "box")
+        q.cmd("person", alex, "window", second, "use")
+        assert read(home.state) and "Robin" not in read(home.state)
+        q.cmd("person", robin, "window", first, "nothing")
+    saved = read(home.state)
+    assert saved.count("|nothing:n:Robin") == 1 and "Alex" not in saved, saved
+    with home.session("again", crash=True) as q:
+        robin = Own(q, "Robin")
+        home.offer(q, 2)
+        home.back(q)
+        wait_for(lambda: {w["desktop"] for w in q.windows().values()} == {1, 2}, "both places")
+        windows = {w["desktop"]: w for w in q.windows().values()}
+        assert windows[1]["access"]["people"] == {str(robin.who): "nothing"}, windows
+        assert "access" not in windows[2] and not robin.see()["windows"], windows
+        row = f"win-{windows[1]['id']}"
+        rows = qooers(q, robin.who)
+        assert rows[row]["label"] == "Nothing" and f"win-{windows[2]['id']}" not in rows, rows
+        click_row(q, row)
+        click_row(q, "pick-undo")
+        wait_for(lambda: any(w.get("title") == "SCRIBBLE_MARKER" for w in robin.see()["windows"]),
+                 "Robin to see it again")
+        assert all("access" not in w for w in q.windows().values()), q.windows()
+    assert read(home.state) and "Robin" not in read(home.state), read(home.state)
+    with home.session("last") as q:
+        home.offer(q, 2)
+        home.back(q)
+        wait_for(lambda: len(q.windows()) == 2, "both windows")
+        assert all("access" not in w for w in q.windows().values()), q.windows()
+
+
+def test_reopen_window_limit_save_failed(s):
+    """If the next save fails, an older, less restricted offer cannot come back."""
+    home = Reopening(s)
+    with home.session("first", crash=True) as q:
+        w = home.launch(q, "scribble")
+        q.cmd("person", "everyone", "window", w, "see")
+        assert "|see:*" in read(home.state)
+        with open(home.state + ".new", "x"):
+            q.cmd("person", "everyone", "window", w, "nothing")
+            assert not os.path.exists(home.state)
+    with home.session("again") as q:
+        home.offer(q, 0)
+
+
+def test_reopen_window_limit_account(s):
+    """An account keeps its limit with a different login. Names cannot cross accounts."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        robin = q.cmd("person", "signed", "ts:8", "robin@example.com", "Robin")["person"]["id"]
+        q.cmd("person", robin, "enter", "on")
+        q.cmd("person", robin, "level", "all")
+        alex = q.cmd("person", "new", text="Alex")["person"]["id"]
+        q.cmd("person", robin, "window", w, "box")
+        q.cmd("person", alex, "window", w, "nothing")
+    saved = read(home.state)
+    assert "|box:a:ts:8" in saved and "Robin" not in saved and "|nothing:n:Alex" in saved, saved
+    with home.session("again") as q:
+        robin = q.cmd("person", "signed", "ts:8", "new@example.com", "Robin")["person"]["id"]
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")
+        assert w["access"]["people"] == {str(robin): "box", str(person(q, "Alex")): "nothing"}, w
+    with home.session("others") as q:
+        for account, name in (("ts:9", "Robin"), ("ts:10", "Alex")):
+            q.cmd("person", person(q, name), "forget")
+            other = q.cmd("person", "signed", account, name.lower() + "@example.com", name)["person"]
+            assert other["name"] == name, other
+            q.cmd("person", other["id"], "enter", "on")
+            q.cmd("person", other["id"], "level", "all")
+        home.offer(q, 1)
+        home.back(q)
+        assert "access" not in titled(q, "SCRIBBLE_MARKER"), q.windows()
+
+
+def test_reopen_window_limit_damaged(s):
+    """Bad limits and grants do not cost a good window or its other limits."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        robin = q.cmd("person", "new", text="Robin")["person"]["id"]
+        alex = q.cmd("person", "new", text="Alex")["person"]["id"]
+        q.cmd("person", alex, "level", "use")
+        q.cmd("person", "everyone", "window", w, "see")
+        q.cmd("person", robin, "window", w, "nothing")
+    saved = read(home.state)
+    assert "|see:*" in saved and "|nothing:n:Robin" in saved, saved
+    with open(home.state, "w") as f:
+        f.write(saved.replace("|see:*", "|bad:n:Alex|all:n:Alex|use:n:Alex|see:*"))
+    with home.session("again") as q:
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")
+        assert w["access"]["everyone"] == "see", w
+        assert w["access"]["people"][str(person(q, "Robin"))] == "nothing", w
+        alex = Own(q, "Alex")
+        seen, = alex.see()["windows"]
+        assert seen["title"] == "SCRIBBLE_MARKER" and "use" not in seen, seen
+        q.cmd("person", alex.who, "level", "nothing")
+        assert not alex.see()["windows"]
+
+
+def test_reopen_window_limit_changed(s):
+    """A limit saved last time cannot give them more than they have now."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        robin = q.cmd("person", "new", text="Robin")["person"]["id"]
+        q.cmd("person", robin, "window", w, "see")
+    assert "|see:n:Robin" in read(home.state), read(home.state)
+    with home.session("again") as q:
+        robin = Own(q, "Robin")
+        q.cmd("person", robin.who, "level", "nothing")
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")
+        assert not robin.see()["windows"], w
+        q.cmd("person", robin.who, "level", "all")
+        seen, = robin.see()["windows"]
+        assert seen["title"] == "SCRIBBLE_MARKER" and "use" not in seen, seen
+        q.cmd("person", robin.who, "level", "nothing")
+        assert not robin.see()["windows"], w
+
+
+def test_reopen_window_limit_first_frame(s):
+    """A viewer is already watching when the first window and its sibling appear."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        robin = q.cmd("person", "new", text="Robin")["person"]["id"]
+        q.cmd("person", robin, "window", w, "nothing")
+    with home.session("again") as q:
+        robin = Own(q, "Robin")
+        app = delayed_scribble(home, q, 1, app_id="scribble")
+        viewer = watched(q, robin)
+
+        def hidden():
+            assert not robin.see()["windows"]
+            assert not any(i["kind"] == "window" for i in robin.cmd("panel")["items"])
+
+        def no_blue(pixels):
+            assert b"\x99\x66\x33" not in pixels, "the program's blue surface reached Robin"
+
+        try:
+            no_blue(viewer.seen)
+            for name in ("secret", "sibling"):
+                with open(app.fifo, "w") as f:
+                    f.write(f"new {name}\n")
+
+                def appeared():
+                    hidden()
+                    return next((w for w in q.windows().values() if w["title"] == name), None)
+                w = wait_for(appeared, name)
+                viewer.follow(check=no_blue)
+                hidden()
+                assert w["access"]["people"] == {str(robin.who): "nothing"}, w
+            q.cmd("person", robin.who, "window", w["id"], "default")
+            wait_for(lambda: robin.see()["windows"], "the sibling to be visible")
+            viewer.follow()
+            assert b"\x99\x66\x33" in viewer.seen
+        finally:
+            viewer.close()
+
+
 def test_reopen_extra_window(s):
     """Picking just one of two windows should leave the other place available."""
     home = Reopening(s)
@@ -4954,17 +5131,21 @@ def test_reopen_token_over_guess(s):
         w = home.launch(q, "scribble")
         put(q, w, 220, 170)
         q.cmd("send", w, "desktop", 2)
+        q.cmd("person", "everyone", "window", w, "box")
     with home.session("again") as q:
         running = Told(q, 1, "scribble")
         running.new("existing")
         requested = delayed_scribble(home, q, 1)
         guess = running.new("other")
         assert q.windows()[guess]["desktop"] == 2
+        assert q.windows()[guess]["access"]["everyone"] == "box"
         actual = requested.new("actual", "-", requested.token())
         assert q.windows()[actual]["desktop"] == 2, q.windows()[actual]
         assert place(q, actual) == (220, 170)
         assert q.windows()[guess]["desktop"] == 2
-    assert read(home.state).count("|scribble\n") == 1, read(home.state)
+        for window in (guess, actual):
+            assert q.windows()[window]["access"]["everyone"] == "box"
+    assert read(home.state).count("|scribble|box:*\n") == 1, read(home.state)
 
 
 def test_reopen_after_forgetting(s):
@@ -5050,11 +5231,14 @@ def test_reopen_by_hand(s):
     with home.session("first") as q:
         home.launch(q, "scribble")
         home.launch(q, "scribble")
-        home.launch(q, "notebook")
+        w = home.launch(q, "notebook")
+        q.cmd("person", "everyone", "window", w, "see")
     with home.session("second") as q:
         for left, name in ((3, "scribble"), (2, "notebook"), (1, "scribble")):
             home.offer(q, left)
-            home.launch(q, name)
+            w = home.launch(q, name)
+            if name == "notebook":
+                assert q.windows()[w]["access"]["everyone"] == "see"
         home.offer(q, 0)
         assert len(q.windows()) == 3
 
@@ -22184,6 +22368,9 @@ TESTS = [
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
     test_reopen_interrupted_launch, test_reopen_after_leaving, test_reopen_two_answers, test_reopen_two_owners,
+    test_reopen_window_limit, test_reopen_window_limit_account, test_reopen_window_limit_damaged,
+    test_reopen_window_limit_changed, test_reopen_window_limit_first_frame,
+    test_reopen_window_limit_save_failed,
     test_reopen_extra_window, test_reopen_token_over_guess, test_reopen_after_forgetting,
     test_reopen_shown_out, test_reopen_desktop_closed, test_reopen_no_focus_after_leaving,
     test_reopen_closed_to_starter, test_reopen_admin_leaves, test_last_ordinary_desktop,
