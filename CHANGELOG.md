@@ -19,6 +19,7 @@
 - On a sharp screen of somebody's own, and with *Fit*, the titles and buttons of windows, names and pointers are drawn as sharp as the screen is, and no longer made larger.
 - Fixed: with a graphics card at work (`WLR_RENDERER=gles2`), the names of others were missing on a screen of somebody's own.
 - Fixed: the dialog of an app no longer disappears behind its own window when that is clicked. It stays on top with a window that is pinned on top; one that is on another desktop is left where it is there; and one that comes back to its window is before that again.
+- Fixed: turning a phone could end its picture. The library that wayvnc sends it with (neatvnc 0.9.1, as Ubuntu 26.04 has it) reads past the end of a picture that got smaller while a slow viewer still waited for the one before. The image has 0.9.6 now, which does not.
 - Fixed: whoever changes desktop, or loses the window they were in, is given the one in front to type in. It could be the one behind it, where a window that is pinned on top came together with a dialog of its own.
 - Fixed: a window that comes back, or that an app opens late, is drawn in front when it is the one in front. One that turns out to be a dialog of another later on is put before it then, also when what is between the two is on another desktop.
 - Fixed: a window that is carried about the overview goes where it is let go of, also when desktops are taken away meanwhile. And what a menu says of a desktop is not done any more once the screen it is on has been turned off.

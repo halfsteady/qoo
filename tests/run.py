@@ -13357,6 +13357,30 @@ def watched(s, one):
     return viewer
 
 
+def test_a_phone_is_turned_while_it_waits(s):
+    """A screen gets smaller while a viewer has not yet taken what was drawn on it before:
+    it goes on, and what they see in the end is what there is. (wayvnc ends by that with
+    the neatvnc that Ubuntu has: docker/Dockerfile.)"""
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1)
+    app.new("one")
+    alex = Own(s, "Alex", "390x500@2")
+    viewer = watched(s, alex)
+    [server] = [one for one in s.helpers if "wayvnc" in one.args[0]][-1:]
+    for n, size in enumerate(("330x260@2", "390x500@2", "500x240@2", "320x500@2", "320x240", "390x500@2", "320x240")):
+        now = alex.now()
+        alex.cmd("move", now["width"] - 20 - n, now["height"] - 20)
+        app.do("spot", "one", 0, 0, 300, 200, "%06x" % (0x123456 * (n + 1) & 0xffffff))
+        time.sleep(0.3)
+        s.cmd("audience", alex.id, "size", size)
+        time.sleep(0.5)
+        viewer.follow(quiet=0.5)
+        assert server.poll() is None, (size, server.returncode)
+        now = alex.now()
+        assert (viewer.width, viewer.height) == (now["width"] * now["dense"], now["height"] * now["dense"]), size
+    s.alive()
+
+
 def test_two_viewers_miss_nothing(s):
     """Only what is new goes to a viewer. Two of them at one screen, one of which comes
     later and is slow, have the same picture in the end as somebody who asks for all
@@ -13413,8 +13437,7 @@ def test_two_viewers_miss_nothing(s):
     for size in ("330x260@2", "660x520", "500x400@2", "501x401", "390x500@2"):
         w, h, dense = (int(n) for n in re.fullmatch(r"(\d+)x(\d+)@?(\d?)", size + ("" if "@" in size else "@1")).groups())
         now = alex.now()
-        # (Both at once, and only that: wayvnc 0.9.1 ends when a picture gets smaller
-        # while it has more for a viewer than that one has asked for yet.)
+        # (Both in one go: what is under the pointer is on neither side of the change.)
         s.q.sock.sendall(f"move {alex.cursor} {now['width'] - 20} {now['height'] - 20}\n"
                          f"audience {alex.id} size {size}\n".encode())
         assert all(json.loads(s.q.file.readline())["ok"] for _ in range(2)), size
@@ -14287,7 +14310,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_in_front_where_it_is_drawn,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_the_door_when_qoo_does_not_answer, test_a_screen_that_does_not_get_its_size,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door,
