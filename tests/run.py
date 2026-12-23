@@ -8551,6 +8551,13 @@ def test_drag_through_the_desktop_bar(s):
     s.alive()
 
 
+def click_after_drag(s, app, w, name):
+    app.listen()
+    s.cmd("click", 1, *inside(s, w, 80, 80))
+    wait_for(lambda: app.heard("button") == [f"button {name} down", f"button {name} up"],
+             f"an ordinary click on {name}")
+
+
 def test_drag_by_desktop_keys(s):
     """Leave a negotiated target. The same grab and offer can reach a different one."""
     src, a, old, b = drag_pair(s)
@@ -8565,8 +8572,11 @@ def test_drag_by_desktop_keys(s):
     assert s.cursors()[1]["desktop"] == 2 and s.windows()[a]["desktop"] == 1
     drop_carried(s, src, dst, inside(s, c, 80, 80))
     assert not old.heard("dropped", "received")
-    # The source client stays alive but unmaps its window on the other desktop.
+    click_after_drag(s, dst, c, "there")
     s.cmd("desktop", 1, 1)
+    click_after_drag(s, old, b, "to")
+    click_after_drag(s, src, a, "from")
+    # The source client stays alive but unmaps its window on the other desktop.
     start_carry(s, src, "from", inside(s, a, 80, 80))
     s.cmd("key", 1, "ctrl+alt+2")
     s.cmd("move", 1, *panel_item(s, "desktop", 1))
@@ -8710,12 +8720,6 @@ def test_a_drop_and_either_app_gone(s):
         os.kill(s.windows()[w]["pid"], signal.SIGKILL)
         wait_for(lambda: w not in s.windows(), "it to be gone")
 
-    def clicks(app, w, name):
-        app.listen()
-        s.cmd("click", 1, *inside(s, w, 80, 80))
-        wait_for(lambda: app.heard("button") == [f"button {name} down", f"button {name} up"],
-                 f"an ordinary click on {name}")
-
     def again(app, name, x):
         s.cmd("move", 1, x, 300)
         app = Told(s, 1, app)
@@ -8734,7 +8738,7 @@ def test_a_drop_and_either_app_gone(s):
     s.cmd("button", 1, "left", "up")
     drag_picture(s, (800, 800), showing=False)
     wait_for(lambda: src.heard("cancelled"), "nothing to drop it on")
-    clicks(src, a, "from")
+    click_after_drag(s, src, a, "from")
 
     dst, b = again("second", "to", 1200)
     dst.do("drops", "to", "keep")
@@ -8744,7 +8748,7 @@ def test_a_drop_and_either_app_gone(s):
     assert not src.heard("cancelled", "finished")
     end(b)
     wait_for(lambda: src.heard("cancelled"), "it to be told that nobody took it")
-    clicks(src, a, "from")
+    click_after_drag(s, src, a, "from")
 
     dst, b = again("third", "to", 1200)
     dst.do("drops", "to", "keep")
@@ -8755,14 +8759,14 @@ def test_a_drop_and_either_app_gone(s):
     assert not src.heard("cancelled")
     wait_for(lambda: src.heard("cancelled"), "it to be given up")
     dst.do("finish", "to")  # late, and no matter
-    clicks(dst, b, "to")
+    click_after_drag(s, dst, b, "to")
 
     drag_over(s, src, a, dst, b)
     s.cmd("button", 1, "left", "up")
     wait_for(lambda: src.heard("performed") and dst.heard("dropped"), "the drop")
     end(a)
     dst.do("finish", "to")
-    clicks(dst, b, "to")
+    click_after_drag(s, dst, b, "to")
     s.alive()
 
 

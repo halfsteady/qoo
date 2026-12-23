@@ -1588,7 +1588,7 @@ static void drag_hover(struct qoo_cursor *cursor, struct qoo_output *output,
 	struct qoo_dwell *d = &cursor->dwell;
 	struct qoo_launcher *list = cursor->launcher;
 	bool row = false;
-	if (!qoo_drag_in_hand(cursor) || cursor->mode != QOO_MODE_PASSTHROUGH ||
+	if (cursor->mode != QOO_MODE_PASSTHROUGH ||
 			qoo_overview_at(cursor) || (list && !list->drag_list)) {
 		if (d->kind) dwell_clear(cursor);
 		return;
@@ -1696,7 +1696,9 @@ static void panel_point(struct qoo_cursor *cursor, bool expired) {
 		}
 	}
 	struct qoo_output *output = kind >= 0 ? panel->output : NULL;
-	drag_hover(cursor, output, kind, id, lx, ly, expired);
+	bool dragging = qoo_drag_in_hand(cursor);
+	if (dragging) drag_hover(cursor, output, kind, id, lx, ly, expired);
+	else if (cursor->dwell.kind) dwell_clear(cursor);
 	if (expired) return;
 	if (kind == cursor->hover_kind && id == cursor->hover_id &&
 			output == cursor->hover_output) {
@@ -1709,7 +1711,7 @@ static void panel_point(struct qoo_cursor *cursor, bool expired) {
 	panel_touch(panel_under(cursor));
 	cursor->refused = 0;
 	tip_hide(cursor);
-	if (!qoo_drag_in_hand(cursor) && (kind == PANEL_APPS || kind == PANEL_CURSOR ||
+	if (!dragging && (kind == PANEL_APPS || kind == PANEL_CURSOR ||
 			kind == PANEL_DESKTOP || kind == PANEL_WINDOW || kind == PANEL_OVERVIEW ||
 			kind == PANEL_ZOOM || kind == PANEL_CLOCK)) {
 		if (!cursor->tip_timer) {
