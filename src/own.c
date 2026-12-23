@@ -308,6 +308,7 @@ void qoo_own_renumber(struct qoo_audience *audience, struct qoo_output *output,
 		if (by == 0 || (by < 0 && audience->desktop == index)) {
 			audience->desktop = -1; // (it is where their cursor is put, next)
 			audience->output = by == 0 ? NULL : output;
+			changed(audience); // (with the last screen there is none to go to)
 		} else {
 			audience->desktop += by > 0 ? audience->desktop >= index :
 				-(audience->desktop > index);

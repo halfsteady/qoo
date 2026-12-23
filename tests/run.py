@@ -9470,6 +9470,37 @@ def test_a_pin_on_an_infinite_screen_of_ones_own(s):
     s.alive()
 
 
+def test_the_screen_goes_with_a_pin_on_it(s):
+    """The screen whose desktop somebody has on their own goes, and comes back, while
+    their pointer is on what is on all its desktops."""
+    s.cmd("move", 1, 500, 350)
+    pin = red_terminal(s, 1)
+    s.cmd("pin", pin, "desktops", "on")
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    alex = Own(s, "Alex")
+    x, y = alex.spot("foot", 60, 12)
+    for held in (False, True):
+        alex.cmd("move", x, y)
+        if held:
+            alex.cmd("button", "left", "down")
+        at = s.cursors()[alex.cursor]["output"]
+        s.cmd("output-remove", at)
+        for dx in (0, 5, 40):
+            alex.cmd("move", x + dx, y)
+        assert alex.see()["ok"] and s.cursors()[alex.cursor]["output"] != at
+        if held:
+            alex.cmd("button", "left", "up")
+        s.cmd("output-add", "1600x900")
+        s.cmd("desktop-infinite", s.cursors()[alex.cursor]["output"], 1, "on")
+        alex.cmd("desktop", 1)
+        x, y = 300, 300
+        assert alex.see()["ok"] and alex.picture()
+    s.alive()
+
+
+test_the_screen_goes_with_a_pin_on_it.env = {"WLR_HEADLESS_OUTPUTS": "2"}
+
+
 def test_desktops_go_while_somebody_is_away_or_moving(s):
     """Desktops get other numbers when one goes, or comes in between: who comes
     back is where they were, and who moves about one goes on doing so."""
@@ -11299,7 +11330,7 @@ TESTS = [
     test_windows_on_a_screen_of_ones_own,
     test_an_infinite_desktop_on_ones_own_screen,
     test_no_key_goes_out_of_sight, test_an_infinite_desktop_becomes_ordinary_in_use,
-    test_a_pin_on_an_infinite_screen_of_ones_own, test_desktops_go_while_somebody_is_away_or_moving,
+    test_the_screen_goes_with_a_pin_on_it, test_a_pin_on_an_infinite_screen_of_ones_own, test_desktops_go_while_somebody_is_away_or_moving,
     test_what_is_carried_in_the_overview_is_closed, test_an_infinite_desktop_when_ones_screen_turns,
     test_what_somebody_may_on_their_own_screen,
     test_no_room_for_one_more_screen,
