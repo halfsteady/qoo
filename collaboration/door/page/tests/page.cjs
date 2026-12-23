@@ -1,0 +1,160 @@
+// Optional offline browser check. No listener, live gateway, desktop or accounts.
+const { chromium } = require('playwright-core');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const mock = `
+export default class RFB extends EventTarget {
+  constructor(target, socket) {
+    super();
+    this.socket = socket;
+    this.target = target;
+    window.view = this;
+    const canvas = document.createElement('canvas');
+    target.append(canvas);
+    socket.addEventListener('message', () => this.dispatchEvent(new Event('connect')));
+    socket.onclose = () => this.dispatchEvent(new Event('disconnect'));
+  }
+  focus() {}
+  disconnect() { this.socket.close(); }
+}`;
+
+async function run(page) {
+  const base = 'https://qoo.invalid';
+  const failures = [];
+  const sockets = [];
+  let people = [
+    { name: 'Jo', color: '#72d8ff', admin: true, desktop: 'Main' },
+    { name: 'Bea', color: '#ffb878', desktop: 'Studio' },
+    { name: 'Pip', color: '#83edd0', agent: true, desktop: 'Studio' }
+  ];
+  page.setDefaultTimeout(4000);
+  page.on('pageerror', err => failures.push(err.message));
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin === base) {
+      if (['/', '/page.js', '/page.css'].includes(url.pathname)) {
+        return route.fulfill({ path: path.join(__dirname, '..', url.pathname === '/' ? 'index.html' : url.pathname) });
+      }
+      if (url.pathname === '/api/here') {
+        if (people === null) return route.fulfill({ status: 503 });
+        return route.fulfill({ json: { ok: true, people, desktops: ['Main', 'Studio'] } });
+      }
+      if (url.pathname === '/novnc/core/rfb.js') {
+        return route.fulfill({ contentType: 'text/javascript', body: mock });
+      }
+    }
+    failures.push(url.href);
+    return route.abort();
+  });
+  await page.routeWebSocket('**/*', ws => {
+    sockets.push(ws);
+    if (sockets.length === 1) ws.close({ code: 1008, reason: 'Too many screens <b>now</b>' });
+    else ws.send('ready');
+  });
+  const visit = async () => {
+    await page.goto(base);
+    await page.waitForFunction(() => !document.querySelector('#list-status').textContent.startsWith('Checking'));
+  };
+  const visible = selector => page.locator(selector).waitFor();
+  const click = selector => page.locator(selector).click();
+  await visit();
+  assert.equal(await page.locator('#people li').count(), 3);
+  assert.deepEqual(await page.locator('.badge').allTextContents(), ['admin', 'agent']);
+  for (const [width, height] of [[1280, 800], [740, 640], [390, 844], [320, 660]]) {
+    await page.setViewportSize({ width, height });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (process.env.QOO_PREVIEW) {
+      const height = await page.evaluate(() => document.documentElement.scrollHeight);
+      await page.setViewportSize({ width, height });
+      await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-' + width + '.png') });
+    }
+  }
+  await click('#theme');
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'dark');
+  if (process.env.QOO_PREVIEW) {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-dark.png') });
+  }
+  people = [{ name: '<svg onload=alert(1)>', color: 'invalid', desktop: '<img src=no>' },
+    { name: 'x'.repeat(40), color: '#345abc', agent: true, desktop: 'Y'.repeat(80) },
+    { name: 'Kai', desktop: null }];
+  await page.setViewportSize({ width: 320, height: 660 });
+  await visit();
+  assert.equal(await page.locator('#people img,#people svg[onload]').count(), 0);
+  assert.equal(await page.locator('.who').first().innerText(), people[0].name);
+  assert(await page.evaluate(() => document.querySelector('#people').scrollWidth <= document.querySelector('#people').clientWidth));
+  for (const value of ['   ', 'a'.repeat(41)]) {
+    await page.fill('#name', value);
+    await click('#join button');
+    await visible('#name-error');
+    assert.equal(sockets.length, 0);
+  }
+  const name = 'Zoë + / & 🐚';
+  await page.fill('#name', '  ' + name + ' ');
+  await click('#join button');
+  await visible('#lost');
+  assert.equal(await page.innerText('#reason'), 'Too many screens <b>now</b>');
+  assert.equal(await page.locator('#reason b,canvas').count(), 0);
+  const url = new URL(sockets[0].url());
+  assert.equal(url.origin + url.pathname, 'wss://qoo.invalid/ws');
+  assert.deepEqual(Object.fromEntries(url.searchParams), { screen: 'own', name, width: '320', height: '660' });
+  await click('#retry');
+  await visible('#state.live');
+  assert(await page.evaluate(() => view.scaleViewport && !view.resizeSession && view.socket.protocol === 'binary'));
+  await page.evaluate(() => { window.old = view; });
+  await sockets[1].close({ code: 1000 });
+  await visible('#lost');
+  assert.equal(await page.locator('canvas').count(), 0);
+  assert.equal(sockets.length, 2);
+  await click('#back');
+  await click('#main');
+  await visible('#state.live');
+  assert.equal(sockets[2].url(), 'wss://qoo.invalid/ws?screen=main');
+  await page.evaluate(() => {
+    old.target.append(document.createElement('canvas'));
+    old.dispatchEvent(new Event('disconnect'));
+  });
+  assert.equal(await page.locator('canvas').count(), 1);
+  await page.mouse.move(1, 1);
+  await visible('#handle');
+  await click('#handle');
+  if (await page.evaluate(() => document.fullscreenEnabled)) {
+    await click('#full');
+    await page.waitForFunction(() => document.fullscreenElement?.id === 'screen');
+    await click('#full');
+    await page.waitForFunction(() => !document.fullscreenElement);
+  }
+  await click('#leave');
+  await visible('#lobby');
+  assert.equal(await page.locator('canvas').count(), 0);
+  people = [];
+  await visit();
+  assert.match(await page.innerText('#list-status'), /Nobody/);
+  assert.equal(await page.inputValue('#name'), name);
+  people = null;
+  await visit();
+  assert.match(await page.innerText('#list-status'), /unavailable/);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new Error('Blocked storage'); } });
+  });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await visit();
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'dark');
+  await page.fill('#name', '🐚'.repeat(40));
+  await click('#join button');
+  await visible('#state.live');
+  assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), '🐚'.repeat(40));
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  await visible('#lost');
+  assert.equal(await page.locator('canvas').count(), 0);
+  assert.deepEqual(failures, []);
+  console.log('PASS layouts, presence, names, refusal, reconnect, late events, controls and cleanup');
+}
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true,
+    args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
+  try { await run(await browser.newPage({ colorScheme: 'light' })); }
+  finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
