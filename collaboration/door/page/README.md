@@ -4,7 +4,7 @@ Serve `index.html` at the gateway root with `page.css` and `page.js` beside it. 
 
 The page refreshes `GET /api/here` every five seconds while the chooser is visible. Each row in `people` can display a name, six-digit hex pointer colour, admin and agent badges, and an optional desktop. A failed refresh clears the list. Only a successful reply can reveal the name form. The appearance preference uses local storage when available.
 
-Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. Binary data stays with noVNC. There is no browser clipboard integration. A refusal or a 20-second connection timeout removes the viewer. Reconnection requires a click.
+Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. The page handles text replies before noVNC receives the binary data. A refusal or a 20-second connection timeout removes the viewer. Reconnection requires a click.
 
 ## With Tailscale sign-in
 
@@ -38,11 +38,13 @@ For example, if you open a screen on a laptop and then join it on a phone, rotat
 
 The main screen always scales locally. Its viewers send no size requests.
 
-## Touch typing trial
+## Typing and clipboard
 
-On a touch device, tap a text field in the remote app, then tap **Type** in the bottom controls. The small field opens the device keyboard. It forwards committed text, Backspace and Enter through [noVNC’s sendKey method](https://novnc.com/noVNC/docs/API.html). It clears after each edit and ignores paste and drop. Tap the remote screen to return focus to the canvas. Hardware typing with the canvas focused keeps the normal noVNC behavior.
+On a personal screen, focus a field in the remote app and choose **Type** in the bottom controls. The field sends each committed edit as one `type` message, up to 2,000 Unicode code points. Enter and Backspace travel in the same order as the text. The field clears after each edit and ignores paste and drop. Select the remote screen again to return to ordinary noVNC keyboard input.
 
-The field supplies explicit Shift presses for Latin capitals A–Z and shifted punctuation on a US layout. Other layouts, Caps Lock, suggestions and input methods may behave differently. The browser check verifies the events sent to a simulated viewer. To check the actual result, use a disposable editor on a phone, type `Hi!`, then a lowercase letter and a digit. Check for missing or duplicate characters and make sure Shift has been released.
+**Clipboard** is available only on personal screens. Paste up to 262,144 code points into the panel and choose **Send to screen** (`clip`). Then paste in the remote app. To go the other way, copy in the app, choose **Get from screen** (`copy`) and copy the selected result by hand. The page never reads or writes the device clipboard automatically. Closing the panel clears both fields and discards any pending result. Only one read can be pending, even across panel openings.
+
+On the main screen, **Type** is available on touch devices and uses [noVNC’s sendKey method](https://novnc.com/noVNC/docs/API.html) with explicit Shift presses for capitals and punctuation on a US layout. Other layouts, suggestions and input methods may behave differently.
 
 ## Optional browser check
 

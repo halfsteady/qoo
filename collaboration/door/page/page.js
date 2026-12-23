@@ -156,7 +156,7 @@ function present(data) {
       'Open this page from a device signed in to Tailscale.');
     if (you.state === 'out') return entry('out', 'Access denied', 'You don’t have access to this workspace.');
     if (you.state === 'asked') return entry('asked', 'Waiting for approval',
-      'Your request went to the main screen. This page will update automatically when you’re let in. You can ask again after a minute.');
+      'Keep this page open. Your request went to the main screen. This page will update automatically when you’re let in.');
     return entry('new', 'Request access', 'You are signed in as ' + you.login + '.');
   }
   const main = signed ? data.main === true && you.admin === true : data.main !== false;
@@ -230,10 +230,16 @@ function show(id) {
 }
 
 function controls(expanded) {
+  $('quick').hidden = expanded || $('touch').hidden;
   $('handle').hidden = expanded;
   $('handle').setAttribute('aria-expanded', String(expanded));
   $('bar').hidden = !expanded;
 }
+$('quick').onclick = () => {
+  controls(true);
+  $('typing').focus();
+  collapseLater();
+};
 
 function collapseLater() {
   clearTimeout(hideTimer);
@@ -266,15 +272,90 @@ $('full').onclick = async () => {
   collapseLater();
 };
 
-// A phone keyboard commits text to an editable element. Only this explicit
-// field translates text to keysyms. The canvas keeps noVNC's keyboard path.
+let feedbackTimer;
+function feedback(message) {
+  clearTimeout(feedbackTimer);
+  $('feedback').textContent = message;
+  $('feedback').hidden = !message;
+  if (message) feedbackTimer = setTimeout(() => feedback(''), 5000);
+}
+
+// Each opening has a fresh token. A slow reply can unlock its button but
+// must never put an earlier clipboard into a newly opened panel.
+let panel = null;
+function clearTransfer() {
+  panel = null;
+  $('transfer').close();
+  $('outgoing').value = $('incoming').value = '';
+  $('incoming').hidden = true;
+  $('sent').textContent = $('received').textContent = '';
+}
+$('clipboard').onclick = () => {
+  if (!active?.own || !active.live) return;
+  panel = {};
+  $('get').disabled = !!active.copy;
+  $('send').disabled = !!active.clip;
+  $('transfer').showModal();
+};
+$('done').onclick = clearTransfer;
+$('transfer').oncancel = clearTransfer;
+
+function transfer(command) {
+  if (!panel || !active?.own || !active.live || active[command]) return;
+  const send = command === 'clip';
+  if (send && [...$('outgoing').value].length > 256 * 1024) {
+    $('sent').textContent = 'Send up to 262,144 characters at once.';
+    return;
+  }
+  active[command] = panel;
+  $(send ? 'send' : 'get').disabled = true;
+  $(send ? 'sent' : 'received').textContent = send ? 'Sending…' : 'Getting text…';
+  if (!send) {
+    $('incoming').hidden = true;
+    $('incoming').value = '';
+  }
+  active.socket.send(send ? 'clip ' + $('outgoing').value : 'copy');
+}
+$('send').onclick = () => transfer('clip');
+$('get').onclick = () => transfer('copy');
+
+function textReply(session, reply) {
+  const error = typeof reply.error === 'string' ? reply.error : 'The screen could not process the text.';
+  if (reply.to === 'type') {
+    if (reply.ok !== true) feedback(error);
+    return;
+  }
+  if (!['copy', 'clip'].includes(reply.to) || !session[reply.to]) return;
+  const send = reply.to === 'clip';
+  const target = session[reply.to];
+  session[reply.to] = null;
+  $(send ? 'send' : 'get').disabled = false;
+  if (target !== panel) return;
+  if (reply.ok !== true) $(send ? 'sent' : 'received').textContent = error;
+  else if (send) $('sent').textContent = 'Sent. Paste in the app on your screen.';
+  else if (typeof reply.text === 'string' && reply.text) {
+    $('received').textContent = 'Copy the selected text to this device.';
+    $('incoming').hidden = false;
+    $('incoming').value = reply.text;
+    $('incoming').focus();
+    $('incoming').select();
+  } else $('received').textContent = 'The screen clipboard is empty.';
+}
+
+// The dedicated field sends committed text on personal screens. The canvas
+// keeps noVNC’s keyboard path and the main screen only accepts keys.
 function touchKeyboard(session) {
-  if (!navigator.maxTouchPoints) return;
+  if (!session.own && !navigator.maxTouchPoints) return;
   const input = $('typing');
   const { rfb } = session;
   const ready = () => active === session && session.live && document.activeElement === input;
   function text(value) {
-    if (!ready()) return;
+    if (!ready() || !value) return;
+    if (session.own) {
+      if ([...value].length > 2000) return feedback('Type up to 2,000 characters at once.');
+      session.socket.send('type ' + value);
+      return;
+    }
     for (const char of value.normalize('NFC')) {
       const n = char.codePointAt(0);
       if (n < 32 || n === 127) continue;
@@ -295,17 +376,28 @@ function touchKeyboard(session) {
     input.setSelectionRange(input.value.length, input.value.length);
   };
   input.onfocus = reset;
-  input.onblur = () => { input.value = ''; };
+  let committed;
+  input.onblur = () => { committed = null; input.value = ''; };
   input.onpaste = input.ondrop = event => event.preventDefault();
   input.addEventListener('compositionend', event => {
-    if (event.data) text(event.data);
+    if (!ready()) return;
+    text(event.data);
+    // Some keyboards follow compositionend with an insert for the same text.
+    committed = event.data;
+    setTimeout(() => { committed = null; }, 0);
     reset();
   });
   input.oninput = event => {
     if (event.isComposing || !ready()) return;
-    if (event.inputType === 'insertText' && event.data) text(event.data);
-    else if (event.inputType === 'insertLineBreak') rfb.sendKey(0xff0d, 'Enter');
-    else if (event.inputType === 'deleteContentBackward') rfb.sendKey(0xff08, 'Backspace');
+    if (event.inputType === 'insertText' && event.data !== committed) text(event.data);
+    else if (event.inputType === 'insertLineBreak') {
+      if (session.own) text('\n');
+      else rfb.sendKey(0xff0d, 'Enter');
+    } else if (event.inputType === 'deleteContentBackward') {
+      if (session.own) text('\b');
+      else rfb.sendKey(0xff08, 'Backspace');
+    }
+    committed = null;
     reset();
   };
   $('touch').hidden = false;
@@ -336,6 +428,9 @@ function stop() {
   const session = active;
   active = null;
   clearTimeout(hideTimer);
+  clearTransfer();
+  feedback('');
+  $('clipboard').hidden = true;
   $('display').replaceChildren();
   $('touch').hidden = true;
   $('typing').value = '';
@@ -367,7 +462,7 @@ async function openScreen(choice) {
   if (active) return;
   notice('');
   previous = choice;
-  const session = active = { live: false };
+  const session = active = { live: false, own: choice.screen === 'own' };
   show('screen');
   $('state').textContent = 'Connecting…';
   $('state').classList.remove('live');
@@ -390,6 +485,15 @@ async function openScreen(choice) {
     // Keep the raw socket's close reason. noVNC's disconnect event reports
     // only whether shutdown was clean.
     const socket = session.socket = new WebSocket(url.href, 'binary');
+    // noVNC expects only binary frames. Claim gateway replies before it attaches.
+    socket.addEventListener('message', event => {
+      if (typeof event.data !== 'string') return;
+      event.stopImmediatePropagation();
+      if (session !== active || !session.live) return;
+      let reply;
+      try { reply = JSON.parse(event.data); } catch { return; }
+      if (reply && session.own) textReply(session, reply);
+    });
     socket.addEventListener('close', event => lost(session, event.reason));
     const rfb = session.rfb = new RFB(mount, socket);
     rfb.scaleViewport = true;
@@ -401,6 +505,7 @@ async function openScreen(choice) {
       session.live = true;
       touchKeyboard(session);
       if (choice.screen === 'own') {
+        $('clipboard').hidden = false;
         // A saved form value can also be a refused attempt. Only remember a
         // return hint after this viewer actually connected.
         if (choice.name) save('lastConnectedName', choice.name);

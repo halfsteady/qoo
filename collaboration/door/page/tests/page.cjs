@@ -12,7 +12,10 @@ export default class RFB extends EventTarget {
     window.view = this;
     const canvas = document.createElement('canvas');
     target.append(canvas);
-    socket.addEventListener('message', () => this.dispatchEvent(new Event('connect')));
+    socket.addEventListener('message', event => {
+      if (typeof event.data === 'string') throw Error('Text reached RFB');
+      this.dispatchEvent(new Event('connect'));
+    });
     socket.onclose = () => this.dispatchEvent(new Event('disconnect'));
   }
   focus() {}
@@ -56,7 +59,7 @@ async function run(page, phone) {
     const index = sockets.length - 1;
     ws.onMessage(data => frames.push([index, data]));
     if (sockets.length === 1) ws.close({ code: 1008, reason: 'Too many screens <b>now</b>' });
-    else if (sockets.length !== 2) ws.send('ready');
+    else if (sockets.length !== 2) ws.send(Buffer.from('ready'));
   };
   for (const client of [page, phone]) {
     await client.route('**/*', serve);
@@ -140,9 +143,10 @@ async function run(page, phone) {
   await page.waitForTimeout(450);
   assert.deepEqual(frames, []);
   assert.equal(await page.evaluate(() => localStorage.getItem('qoo.lastConnectedName')), null);
-  sockets[1].send('ready');
+  sockets[1].send(Buffer.from('ready'));
   await visible('#state.live');
-  assert(await page.isHidden('#touch'));
+  await visible('#touch');
+  await visible('#clipboard');
   assert(await page.evaluate(() => view.scaleViewport && !view.resizeSession && view.socket.protocol === 'binary'));
   await page.waitForTimeout(450);
   assert.deepEqual(frames, [[1, 'size 400x680']]);
@@ -243,6 +247,69 @@ async function run(page, phone) {
   if (process.env.QOO_PREVIEW) {
     await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-touch.png') });
   }
+  await visible('#quick');
+  await page.tap('#quick');
+  assert(await page.evaluate(() => document.activeElement.id === 'typing'));
+  await page.keyboard.insertText('Hi! é ß € 中文 🙂');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  const joined = 'e\u0301🧑‍💻';
+  await page.evaluate(value => {
+    const field = document.querySelector('#typing');
+    const input = (inputType, data, isComposing) =>
+      field.dispatchEvent(new InputEvent('input', { inputType, data, isComposing }));
+    input('insertFromPaste', 'ignore');
+    input('insertCompositionText', 'e', true);
+    field.dispatchEvent(new CompositionEvent('compositionend', { data: value }));
+    input('insertText', value);
+    field.blur();
+  }, joined);
+  assert.equal(await page.inputValue('#typing'), '');
+  assert.deepEqual(await page.evaluate(() => view.keys), []);
+  const reply = data => sockets[3].send(JSON.stringify(data));
+  await page.tap('#clipboard');
+  await visible('#transfer');
+  await page.tap('#get');
+  assert(await page.isDisabled('#get'));
+  await page.fill('#outgoing', 'one\n二');
+  await page.tap('#send');
+  await visible('text=Sending…');
+  await reply({ to: 'clip', ok: true });
+  await visible('text=/Sent. Paste/');
+  assert(await page.isDisabled('#get'));
+  await reply({ to: 'copy', ok: true, text: '<b>two</b>🍵' });
+  await visible('#incoming');
+  assert(await page.evaluate(() => {
+    const field = document.querySelector('#incoming');
+    return field.value === '<b>two</b>🍵' && field.readOnly && !field.selectionStart && field.selectionEnd === field.value.length;
+  }));
+  if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-clipboard.png') });
+  await page.tap('#get');
+  await page.tap('#done');
+  await page.tap('#clipboard');
+  assert(await page.isDisabled('#get'));
+  await reply({ to: 'copy', ok: true, text: 'late text' });
+  await visible('#get:enabled');
+  for (const id of ['#outgoing', '#incoming']) assert.equal(await page.inputValue(id), '');
+  await page.tap('#get');
+  await reply({ to: 'copy', ok: false, error: 'what was copied is not there any more' });
+  await visible('text=what was copied is not there any more');
+  await page.fill('#outgoing', '🙂'.repeat(262145));
+  await page.tap('#send');
+  await visible('text=/Send up to/');
+  await page.keyboard.press('Escape');
+  await page.locator('#transfer').waitFor({ state: 'hidden' });
+  assert.equal(await page.inputValue('#outgoing'), '');
+  await reply({ to: 'type', ok: false, error: 'nothing they do counts now' });
+  await visible('text=nothing they do counts now');
+  assert.deepEqual(frames.slice(2).map(([, data]) => data), ['size 320x660',
+    'type Hi! é ß € 中文 🙂', 'type \b', 'type \n', 'type ' + joined, 'copy', 'clip one\n二', 'copy', 'copy']);
+  main = true;
+  await click('#leave');
+  await visible('#main');
+  await click('#main');
+  await visible('#state.live');
+  assert(await page.isHidden('#clipboard'));
   await page.tap('#typing');
   await page.keyboard.insertText('Hi!');
   await page.keyboard.press('Backspace');
@@ -252,22 +319,11 @@ async function run(page, phone) {
     shift(true), [72], shift(false), [105], shift(true), [33], shift(false),
     [0xff08, 'Backspace'], [0xff0d, 'Enter']
   ]);
-  await page.evaluate(() => {
-    const field = document.querySelector('#typing');
-    field.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', data: 'ignore' }));
-    field.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', data: 'e', isComposing: true }));
-    field.dispatchEvent(new CompositionEvent('compositionend', { data: 'é' }));
-    field.blur();
-  });
-  assert.deepEqual(await page.evaluate(() => view.keys.slice(9)), [[233]]);
-  assert.equal(await page.inputValue('#typing'), '');
-  await page.waitForTimeout(450);
-  assert.deepEqual(frames.slice(2), [[3, 'size 320x660']]);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
   await visible('#lost');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, resize, touch typing, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, resize, Unicode, clipboard, touch typing, late events, controls and cleanup');
 }
 
 async function signIn(page, base, remembered) {
@@ -282,7 +338,7 @@ async function signIn(page, base, remembered) {
       if (refuse) return ws.close({ code: 1008, reason: 'Request refused.' });
       alex.state = 'asked';
       ws.close({ code: 1000 });
-    } else ws.send('ready');
+    } else ws.send(Buffer.from('ready'));
   });
   const poll = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   const visible = selector => page.locator(selector).waitFor();
