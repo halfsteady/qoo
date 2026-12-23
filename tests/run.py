@@ -7382,6 +7382,63 @@ def test_desktop_preview(s):
     s.alive()
 
 
+def test_the_size_of_a_desktop_preview(s):
+    """The pointer stays over the same desktop. Only the picture changes."""
+    out = "HEADLESS-1"
+    s.cmd("output", out, "mode", "1600x700")
+    s.cmd("move", 1, 1100, 460)
+    app = Told(s, 1)
+    letter = app.new("letter")
+    film = app.new("film")
+    s.cmd("fullscreen", film, "on")
+    s.cmd("desktop", 1, 1)
+    # A distinct colour all the way to the edges, including after a resize.
+    app.do("spot", "film", 0, 0, 1600, 900, "ff00aa")
+    alex = Own(s, "Alex", "1600x900")
+    at = alex.item("desktop", 2)
+    alex.cmd("move", *at)
+    tip = lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == alex.cursor)
+    over = {"kind": "desktop", "id": 2}
+    wait_for(lambda: tip()["on"] == over and tip()["showing"], "the desktop note")
+    words = tip()["text"]
+    assert "full screen" in words, words
+    # The card has 8 points of padding on either side and 5 above it.
+    left = max(6, min(at[0] - 136, 1600 - 272 - 6)) + 8
+    top = s.cmd("panel", alex.cursor)["height"] + 5 + 8
+
+    def matches(height):
+        note = tip()
+        if not note["showing"] or note["on"] != over or note["text"] != words:
+            return False
+        image = alex.picture()
+        def pink(x, y):
+            xy = ((left + x) * alex.dense, (top + y) * alex.dense)
+            return near(image.getpixel(xy), (255, 0, 170), 12)
+        across = [x for x in range(-4, 260) if pink(x, 50)]
+        down = [y for y in range(-4, 148) if pink(120, y)]
+        if not height:
+            return not across and not down
+        # Allow one blended pixel on each edge of the scaled surface.
+        def spans(points, size):
+            return points and abs(points[0]) <= 1 and abs(points[-1] - (size - 1)) <= 1 and \
+                len(points) == points[-1] - points[0] + 1
+        return spans(across, 256) and spans(down, height)
+
+    wait_for(lambda: matches(112), "a 256 by 112 preview")
+    # The bar, name, window count and words for desktop 2 stay the same.
+    # A restriction on desktop 1 suppresses previews on this viewer alone.
+    level(s, "Alex", "window", letter, "box")
+    wait_for(lambda: matches(0), "only the words, with no picture")
+    level(s, "Alex", "window", letter, "default")
+    wait_for(lambda: matches(112), "the picture to return under the same pointer")
+    # Grow the desktop, leaving the viewer and bar at their original size.
+    # An old 112-point clip would cut off the bottom 32 points.
+    s.cmd("output", out, "mode", "1600x900")
+    wait_for(lambda: matches(144), "a 256 by 144 preview under the same button")
+    assert alex.item("desktop", 2) == at
+    s.alive()
+
+
 def infinite(s, desktop=1, output="HEADLESS-1"):
     """What is in view of an infinite desktop, or None if it is not one."""
     return desktops_of(s, "infinite", output)[desktop - 1]
@@ -16930,7 +16987,7 @@ TESTS = [
     test_a_window_halfway_across, test_a_window_opens_again_in_ones_hand,
     test_swiping,
     test_animations,
-    test_desktop_preview,
+    test_desktop_preview, test_the_size_of_a_desktop_preview,
     test_infinite_desktop,
     test_infinite_desktop_zoom,
     test_infinite_desktop_menus,
