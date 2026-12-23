@@ -4192,6 +4192,50 @@ def test_reopen_two_of_one_and_terminals(s):
         assert q.cursors()[1]["desktop"] == 1
 
 
+def test_reopen_windows_of_one_program(s):
+    """Many apps are one program however often they are started, and it does not say which
+    start a window came of. Two people have three windows of it, and get them back."""
+    home = Reopening(s)
+    own = os.path.join(s.dir, "one.sock")
+    program = os.path.join(s.dir, "scribble")
+    with open(program, "w") as f:
+        f.write(f"""#!/bin/sh
+(flock 9; [ -S {own} ] || {{ foot --server={own} 9>&- & until [ -S {own} ]; do sleep 0.05; done; }}) 9>{own}.lock
+unset XDG_ACTIVATION_TOKEN DESKTOP_STARTUP_ID
+exec footclient -s {own} -a scribble sleep 60
+""")
+    os.chmod(program, 0o755)
+    with open(os.path.join(home.apps, "scribble.desktop"), "w") as f:
+        f.write(f"[Desktop Entry]\nType=Application\nName=scribble\nExec={program}\n")
+
+    def places(q, alex):
+        return sorted((w["opened_by"] == alex.who, w["desktop"], w["x"], w["y"]) for w in q.windows().values())
+
+    with home.session("first") as q:
+        alex = Own(q, "Alex A")
+        for cursor, desktop, x, y in ((1, 1, 150, 120), (alex.cursor, 2, 320, 180), (1, 3, 420, 140)):
+            w = home.launch(q, "scribble", cursor)
+            put(q, w, x, y)
+            q.cmd("send", w, "desktop", desktop)
+        windows = q.windows().values()
+        assert len({w["pid"] for w in windows}) == 1, windows
+        assert sorted(w["opened_by"] == alex.who for w in windows) == [False, False, True], windows
+        was = places(q, alex)
+    assert len(read(home.state).splitlines()) == 3, read(home.state)
+    if os.path.exists(own):
+        os.unlink(own)
+    with home.session("second") as q:
+        alex = Own(q, "Alex A")
+        home.offer(q, 2)
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: len(q.windows()) == 2, "two of them")
+        home.offer(q, 1, alex.cursor)
+        alex.cmd("key", "Return")
+        wait_for(lambda: len(q.windows()) == 3, "all three")
+        time.sleep(0.5)
+        assert places(q, alex) == was, (was, places(q, alex))
+
+
 def test_reopen_after_a_crash(s):
     """Write only changes, a few seconds apart. A crash leaves an offer one can decline."""
     home = Reopening(s)
@@ -19818,6 +19862,7 @@ TESTS = [
     test_reopen_people, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
+    test_reopen_windows_of_one_program,
     test_picking_an_app_an_agent_has_running,
     test_screens_have_their_own_desktops,
     test_virtual_screens,

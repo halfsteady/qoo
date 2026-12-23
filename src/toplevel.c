@@ -1442,6 +1442,28 @@ bool qoo_app_has_window(struct qoo_server *server, const char *id, const char *w
 	return false;
 }
 
+/* Is it this app that was started? (By its program's name, or its desktop file's.) */
+static bool launch_names(const struct qoo_launch *launch, const char *app_id) {
+	for (const char *word = launch->what; *word;) {
+		size_t len = strcspn(word, " \t");
+		const char *name = word;
+		for (size_t k = 0; k < len; k++) {
+			if (word[k] == '/') {
+				name = word + k + 1; // (the program, not the way to it)
+			}
+		}
+		size_t name_len = len - (size_t)(name - word);
+		if (name_len > 8 && !strncmp(name + name_len - 8, ".desktop", 8)) {
+			name_len -= 8;
+		}
+		if (names_app(name, name_len, app_id)) {
+			return true;
+		}
+		word += len + strspn(word + len, " \t");
+	}
+	return false;
+}
+
 /*
  * An app that is already running opens a window. Usually that is the doing
  * of whoever is using it. But many apps are one program however often they
@@ -1508,29 +1530,30 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 				(found >= 0 && server->spawns[found].time >= server->spawns[i].time)) {
 			continue;
 		}
-		for (const char *word = server->spawns[i].what; *word;) {
-			size_t len = strcspn(word, " \t");
-			const char *name = word;
-			for (size_t k = 0; k < len; k++) {
-				if (word[k] == '/') {
-					name = word + k + 1; // (the program, not the way to it)
-				}
-			}
-			size_t name_len = len - (size_t)(name - word);
-			if (name_len > 8 && !strncmp(name + name_len - 8, ".desktop", 8)) {
-				name_len -= 8;
-			}
-			if (names_app(name, name_len, app_id)) {
-				found = i;
-				break;
-			}
-			word += len + strspn(word + len, " \t");
+		if (launch_names(&server->spawns[i], app_id)) {
+			found = i;
 		}
 	}
 	if (found < 0) {
+		/* Their own, then. If they have started it again, which one it came of is
+		 * of use only for what to open again; of two, the one that waits longest. */
+		struct qoo_launch *mine = NULL;
+		for (int i = 0; i < QOO_SPAWN_TABLE && owner && !toplevel->xdg_toplevel->parent; i++) {
+			struct qoo_launch *l = &server->spawns[i];
+			if (!l->used && l->reopen_id[0] && l->cursor_id == owner->id &&
+					l->reopen_person == owner->who->id && now - l->time <= QOO_REOPEN_MS &&
+					(!mine || (int32_t)(l->number - mine->number) < 0) && launch_names(l, app_id)) {
+				mine = l;
+			}
+		}
+		if (mine) {
+			mine->used = true;
+			*direct = mine;
+		}
 		return NULL;
 	}
 	server->spawns[found].used = true;
+	*direct = &server->spawns[found];
 	return qoo_cursor_by_id(server, server->spawns[found].cursor_id);
 }
 
@@ -1784,8 +1807,10 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 	struct qoo_server *server = toplevel->server;
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, launch->cursor_id);
 	/* An app can present its token after mapping. Its launch has
-	 * already placed the window, possibly on another desktop. */
-	if (!cursor || toplevel->reopened == launch->number) {
+	 * already placed the window, possibly on another desktop. (Or that of another
+	 * window of the same app, when two are opened again: it does not matter which.) */
+	if (!cursor || toplevel->reopened == launch->number || (toplevel->reopened &&
+			launch->reopen_id[0] && !strcmp(launch->reopen_id, toplevel->reopen_id))) {
 		return;
 	}
 	struct qoo_output *at = NULL;

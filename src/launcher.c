@@ -582,7 +582,7 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 			qoo_lock(server);
 			return false;
 		} else {
-			qoo_reopen_start(cursor, app);
+			qoo_reopen_start(cursor, app, false);
 		}
 	}
 	qoo_launcher_close(cursor);
