@@ -4887,6 +4887,49 @@ def test_reopen_two_answers(s):
         home.offer(q, 0)
 
 
+def test_reopen_two_owners(s):
+    """Two people bring back the same app on different desktops. If one leaves
+    with both launches pending, the late window still belongs to that person."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        for name, desk in (("Alex", 2), ("Robin", 3)):
+            visitor = Own(q, name)
+            window = home.launch(q, "scribble", visitor.cursor)
+            q.cmd("send", window, "desktop", desk)
+    with home.session("together") as q:
+        robin, alex = Own(q, "Robin"), Own(q, "Alex")
+        for visitor in (robin, alex):
+            home.offer(q, 1, visitor.cursor)
+            visitor.cmd("key", "Return")
+            assert home.card(q, visitor.cursor)
+        q.q.sock.sendall(f"key {robin.cursor} Return\nkey {alex.cursor} Return\n".encode())
+        assert all(json.loads(q.q.file.readline())["ok"] for _ in range(2))
+        wait_for(lambda: len(q.windows()) >= 2, "both windows")
+        settled(q)
+        windows = list(q.windows().values())
+        assert len(windows) == 2 and {(w["opened_by"], w["desktop"]) for w in windows} == {
+            (robin.who, 3), (alex.who, 2)}, windows
+        assert not sheet(q, robin.cursor) and not sheet(q, alex.cursor)
+        home.offer(q, 0)
+    with home.session("leaving") as q:
+        alex, robin = Own(q, "Alex"), Own(q, "Robin")
+        first = delayed_scribble(home, q, alex.cursor)
+        second = delayed_scribble(home, q, robin.cursor)
+        q.cmd("audience", alex.id, "end")
+        home.offer(q, 0)
+        there = second.new("Robin's")
+        late = first.new("Alex's")
+        windows = q.windows()
+        assert (windows[there]["opened_by"], windows[there]["desktop"]) == (robin.who, 3), windows
+        assert (windows[late]["opened_by"], windows[late]["desktop"]) == (alex.who, 2), windows
+        assert not windows[late]["focused_by"] and alex.cursor not in q.cursors()
+        home.offer(q, 0)
+    with home.session("last") as q:
+        home.offer(q, 2)
+        for name in ("Alex", "Robin"):
+            home.offer(q, 1, Own(q, name).cursor)
+
+
 def test_reopen_extra_window(s):
     """Picking just one of two windows should leave the other place available."""
     home = Reopening(s)
@@ -22140,7 +22183,7 @@ TESTS = [
     test_reopen_people, test_reopen_asks, test_reopen_card_follows, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
-    test_reopen_interrupted_launch, test_reopen_after_leaving, test_reopen_two_answers,
+    test_reopen_interrupted_launch, test_reopen_after_leaving, test_reopen_two_answers, test_reopen_two_owners,
     test_reopen_extra_window, test_reopen_token_over_guess, test_reopen_after_forgetting,
     test_reopen_shown_out, test_reopen_desktop_closed, test_reopen_no_focus_after_leaving,
     test_reopen_closed_to_starter, test_reopen_admin_leaves, test_last_ordinary_desktop,
