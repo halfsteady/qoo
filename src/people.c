@@ -126,6 +126,7 @@ void qoo_person_gone(struct qoo_person *who) {
 		qoo_access_forget(who->server, who->id);
 		wl_list_remove(&who->link);
 		free(who->had);
+		free(who->history);
 		free(who);
 	}
 }

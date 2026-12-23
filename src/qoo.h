@@ -236,6 +236,7 @@ struct qoo_person {
 	struct qoo_keep keep[QOO_MAX_KEEPS]; // where they are kept to, and nowhere
 	int nkeeps;                          // else (0: they are not being kept)
 	struct qoo_had *had; // what they may do, before something was said (access.c)
+	struct qoo_history *history; // recent notifications, only while known here
 	char was_on[32];     // the screen whose desktop their own screen was at
 	int was_at;          // last, and which one that was: where they come back to
 };
@@ -1788,6 +1789,8 @@ bool qoo_toplevel_visible(struct qoo_toplevel *toplevel);
 const char *qoo_toplevel_title(struct qoo_toplevel *toplevel);
 struct qoo_toplevel *qoo_toplevel_by_id(struct qoo_server *server, uint32_t id);
 int qoo_toplevel_focus_count(struct qoo_toplevel *toplevel);
+bool qoo_notice_origin(struct qoo_server *server, pid_t pid,
+	struct qoo_toplevel **window);
 /* The cursor a process belongs to: the one that launched it (or one of its
  * ancestors), or the one typing in the terminal it was started from. */
 bool qoo_pid_orphan(struct qoo_server *server, pid_t pid);

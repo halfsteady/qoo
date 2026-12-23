@@ -546,8 +546,9 @@ is the memory for it. By hand: `qooctl audience 1 size 390x750@3`.
 A page that is reloaded, or a laptop that was shut for a moment, finds its
 screen as it was. Who comes back later starts on the desktop they were on, and
 the windows they had are still there: windows belong to the desktops. On the
-own screens there is no view of all desktops at once, no map and no
-notifications yet.
+own screens there is no overview of all desktops, map or live notification
+banner. Tap the clock or choose *Notifications* in the desktop list to
+catch up.
 
 *Clipboard* at the bottom takes text from the device you are at to your clipboard in
 qoo, and the other way, each time you say so. Nothing is passed on by itself.
@@ -856,6 +857,15 @@ each panel lists only what is on the desktop its screen is showing.*
   from a program belongs to the cursor that started it. Click one to put it
   away (and to tell the app, if it asked to hear about clicks). From a
   script: `qooctl notify 2 'Build finished' 'All tests passed'`.
+  Click the clock or choose *Notifications* in the desktop list on a narrow
+  bar. Each person has up to 20 recent messages in memory. You can still
+  click a live message if you may use its app. *Clear* clears your history
+  alone and leaves live notifications up.
+  A window's messages are for those present who could see it then and may
+  still see it and its original desktop. Closing the window hides them.
+  Messages addressed to a cursor alone stay with that person. Agents have
+  only their own. Qoo skips questions, ambiguous senders and messages that
+  arrive while locked. Earlier messages are checked again after unlock.
 - **Lock screen**: `Mod+L`, *Lock screen* in the launcher, `qooctl lock`, or
   automatically after `lock_after` minutes without input. It covers every
   screen and stops every cursor: no app hears a key or a click from anyone
@@ -1092,9 +1102,8 @@ art: <https://blinry.org/multi-seat-wayland/>.
   inside one app; across apps they need the same bridge the clipboard has.
 - **Xwayland** (X11-only apps), touch, tablets, input methods.
 - **Third-party screen lockers** (swaylock and others use a separate
-  protocol); the built-in lock is the only one. Notifications have no
-  history, and of an app's action buttons only the default action (a click)
-  is offered.
+  protocol). Only the built-in lock is supported. Of an app's notification
+  actions only the default action (a click) is offered.
 - **Settings**: the keyboard layout, pointer theme, and the panel being on
   or off are still read at startup only, from the config file. A picture
   background is a PNG or JPEG (no WebP or SVG), one for every screen and

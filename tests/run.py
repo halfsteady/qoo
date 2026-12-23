@@ -2478,6 +2478,107 @@ test_notifications.dbus = True
 test_layer_shell_clients.dbus = True  # (waybar wants a session bus)
 
 
+def test_recent_notifications(s):
+    """What each could see then and still may, also at 320 pixels."""
+    alex = Own(s, "Alex", "320x600")
+    share, watcher = lend(s, "windows=all", "watcher", how="new-view")
+    s.cmd("move", 1, 400, 300)
+
+    def recent(cursor=1):
+        if cursor == 1:
+            s.cmd("click", 1, *panel_item(s, "clock"))
+        else:
+            alex.cmd("click", *alex.item("desktops", alex.desktop()))
+            click_row(s, "notices", cursor)
+        page = sheet(s, cursor)
+        assert page["title"] == "Notifications", page
+        if cursor != 1:
+            assert 0 <= page["x"] <= 320 - page["width"], page
+        return [r["label"] for r in page["rows"] if r["id"].startswith("notice-")]
+
+    def masked():
+        page = sheet(s)
+        x, y, w, h = (page[k] for k in ("x", "y", "width", "height"))
+        image = shot_image(watcher.cmd("shot", "cursor", share["cursor"])).convert("RGB")
+        assert len(image.crop((x + 4, y + 4, x + w - 4, y + h - 4)).getcolors(2) or []) == 1
+        return x, y, w, h
+
+    assert not recent()
+    empty = masked()
+    s.cmd("sheet", 1, "close")
+    for i in range(22):
+        s.cmd("dismiss", s.cmd("notify", 1, text=f"Build {i}")["id"])
+    expected = [f"Build {i}" for i in range(21, 1, -1)]
+    assert recent() == expected and masked() == empty
+    assert not sheet_row(s, "notice-1")["enabled"]
+    s.cmd("sheet", 1, "close")
+    s.cmd("unshare", share["id"])
+    assert not recent(alex.cursor)
+    alex.cmd("sheet", "close")
+    mine = s.cmd("notify", alex.cursor, text="For Alex\nOn the phone")["id"]
+    alex.cmd("desktop", 2)
+    assert recent(alex.cursor) == ["For Alex\nOn the phone"]
+    click_row(s, "clear", alex.cursor)
+    assert any(n["id"] == mine for n in s.notifications())
+    s.cmd("dismiss", mine)
+    assert not recent(alex.cursor)
+    alex.cmd("sheet", "close")
+    assert recent() == expected
+    s.cmd("lock")
+    assert not sheet(s)
+    s.cmd("dismiss", s.cmd("notify", 1, text="While locked")["id"])
+    s.type(1, "open sesame\n")
+    assert recent() == expected
+    click_row(s, "clear")
+    assert not recent()
+    s.alive()
+
+
+test_recent_notifications.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_recent_from_apps(s):
+    """Replacing a message retires its old action. A later grant adds no earlier text."""
+    alex = Own(s, "Alex", "320x600")
+    s.cmd("move", 1, 400, 300)
+    window = s.spawn_window(1, "foot")["id"]
+    time.sleep(0.5)
+    s.cmd("person", alex.who, "window", window, "nothing")
+    s.type(1, "notify-send -t 0 Hidden\n")
+    note = wait_for(s.notifications, "the first notification")[0]
+    s.cmd("dismiss", note["id"])
+    s.cmd("person", alex.who, "window", window, "see")
+    s.type(1, "notify-send -t 0 Shared\n")
+    note = wait_for(s.notifications, "the second notification")[0]
+    alex.cmd("click", *alex.item("desktops", 1))
+    click_row(s, "notices", alex.cursor)
+    row = sheet_row(s, "notice-1", alex.cursor)
+    assert "Shared" in row["label"] and not row["enabled"], row
+    assert "Hidden" not in json.dumps(sheet(s, alex.cursor))
+    s.cmd("person", alex.who, "window", window, "nothing")
+    wait_for(lambda: not sheet(s, alex.cursor), "history to close")
+    s.cmd("click", 1, *panel_item(s, "clock"))
+    assert "Shared" in sheet_row(s, "notice-1")["label"]
+    s.cmd("spawn", 1, text=f"notify-send -r {note['id']} -t 600 Brief")
+    wait_for(lambda: not sheet(s), "the replacement to retire the old action")
+    wait_for(lambda: not s.notifications(), "the replacement to expire", timeout=5)
+    s.cmd("click", 1, *panel_item(s, "clock"))
+    assert "Shared" not in json.dumps(sheet(s))
+    row = sheet_row(s, "notice-1")
+    assert "Brief" in row["label"] and not row["enabled"], row
+    s.cmd("sheet", 1, "close")
+    clicked = os.path.join(s.dir, "clicked.txt")
+    s.cmd("spawn", 1, text=f"sh -c 'notify-send -A default=Open Open > {clicked}'")
+    wait_for(s.notifications, "the clickable notification")
+    s.cmd("click", 1, *panel_item(s, "clock"))
+    click_row(s, "notice-1")
+    expect_file(clicked, "default\n")
+    s.alive()
+
+
+test_recent_from_apps.dbus = True
+
+
 def test_lock_screen(s):
     """Locked means locked for every cursor: no app hears a key or a click
     until the password is typed."""
@@ -15549,7 +15650,8 @@ def test_a_bar_with_little_room(s):
     told = inside(sheet(s, alex.cursor))
     assert [(r["id"], r["label"], r["value"]) for r in told["rows"] if r["id"]] == [
         ("desktop-1", "Main", "6 windows"), ("desktop-2", "Workshop", "empty"),
-        ("desktop-3", "Mail", "empty"), ("this", "This desktop and people…", "")], told
+        ("desktop-3", "Mail", "empty"), ("this", "This desktop and people…", ""),
+        ("notices", "Notifications…", "")], told
     assert "Payroll" not in json.dumps(told) and told["selected"] == 0
     s.cmd("key", alex.cursor, "Down")
     s.cmd("key", alex.cursor, "Return")
@@ -17757,6 +17859,8 @@ TESTS = [
     test_remote_viewers_use_the_shell,
     test_layer_shell_clients,
     test_notifications,
+    test_recent_notifications,
+    test_recent_from_apps,
     test_lock_screen,
     test_display_settings,
     test_config_file,

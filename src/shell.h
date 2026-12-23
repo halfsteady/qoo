@@ -160,7 +160,18 @@ void qoo_popup_changed(struct qoo_launcher *launcher);
 void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	int height);
 
+/* notify.c */
+#define TOAST_WIDTH 360
+#define QOO_RECENT 20
+int qoo_notice_versions(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]);
+const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version, bool *live);
+void qoo_notice_press(struct qoo_cursor *by, uint64_t version);
+void qoo_notices_clear(struct qoo_cursor *by, uint64_t through);
+void qoo_notices_renumber(struct qoo_output *output, int index, int by);
+
 /* sheet.c */
+void qoo_menu_notices(struct qoo_cursor *cursor, int x, int y);
+void qoo_notices_changed(struct qoo_server *server);
 void qoo_sheet_render(struct qoo_launcher *launcher);
 uint64_t qoo_sheet_does(const struct qoo_sheet *sheet);
 bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,

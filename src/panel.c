@@ -1054,6 +1054,8 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		}
 	} else if (cursor->hover_kind == PANEL_APPS && cursor->own && !qoo_may_open(cursor)) {
 		SAY("You cannot open apps here\nAn admin can let you");
+	} else if (cursor->hover_kind == PANEL_CLOCK) {
+		SAY("Recent notifications");
 	} else if (cursor->hover_kind == PANEL_OVERVIEW) {
 		SAY("All desktops\n%s+Ctrl+Up, or three fingers up on a touchpad",
 			server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");
@@ -1549,7 +1551,7 @@ void qoo_panel_hover(struct qoo_cursor *cursor) {
 	cursor->refused = 0;
 	tip_hide(cursor);
 	if (kind == PANEL_APPS || kind == PANEL_CURSOR || kind == PANEL_DESKTOP || kind == PANEL_WINDOW ||
-			kind == PANEL_OVERVIEW || kind == PANEL_ZOOM) {
+			kind == PANEL_OVERVIEW || kind == PANEL_ZOOM || kind == PANEL_CLOCK) {
 		if (!cursor->tip_timer) {
 			cursor->tip_timer = wl_event_loop_add_timer(server->loop, tip_show, cursor);
 		}
@@ -1712,6 +1714,9 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			} else {
 				qoo_launcher_toggle(cursor);
 			}
+		} else if (item->kind == PANEL_CLOCK && button == BTN_LEFT) {
+			qoo_menu_notices(cursor, item->box.x, item->box.y + item->box.height + 4);
+			return;
 		} else if (item->kind == PANEL_WINDOWS || (item->kind == PANEL_DESKTOPS &&
 				button != BTN_RIGHT)) {
 			qoo_menu_list(cursor, panel->output, item->kind == PANEL_WINDOWS, item->box.x,

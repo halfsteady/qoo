@@ -59,7 +59,7 @@ static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 
 enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
 enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT,
-	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM };
+	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM, MENU_NOTICES };
 enum page {
 	PAGE_GENERAL, PAGE_LOOK, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
 	PAGE_ABOUT, PAGE_COUNT,
@@ -78,6 +78,7 @@ enum action {
 	ACT_DESK_REMOVE, ACT_DESK_COLOR, ACT_DESK_INFINITE, ACT_DESK_ALL_INFINITE,
 	ACT_DESK_FIT, ACT_DESK_LEVEL,
 	ACT_ZOOM_IN, ACT_ZOOM_OUT, ACT_ZOOM_RESET, ACT_ZOOM_ALL,
+	ACT_NOTICES, ACT_NOTICE, ACT_CLEAR_NOTICES,
 	ACT_WIN_NEAR, ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
@@ -110,6 +111,7 @@ struct sheet_row {
 	char tail[16];    // a small button at the end of the row
 	int tail_action;
 	int action;
+	uint64_t notice; // the version that was here when the list opened
 	uint32_t a;       // the window or cursor it is about
 	int b;            // a desktop, a tile, a page
 	char ref[40];     // a screen's name, or a setting's
@@ -162,6 +164,7 @@ struct qoo_sheet {
 	struct qoo_terms terms;
 	int here;       // which row of a list is the one they are at
 	uint64_t drawn; // stands for what the rows said when last made
+	uint64_t through; // Clear stops here
 	struct wl_event_source *timer;
 	/* What it is about. */
 	char output[40];
@@ -520,6 +523,35 @@ static bool build_zoom(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	return true;
 }
 
+/* A snapshot. A new message does not slide a different action under a finger. */
+static bool build_notices(struct qoo_sheet *sheet, struct qoo_cursor *by) {
+	uint64_t versions[QOO_RECENT];
+	int count = qoo_notice_versions(by, versions);
+	snprintf(sheet->title, sizeof(sheet->title), "Notifications");
+	if (!count) {
+		add_text(sheet, "No recent notifications");
+		return true;
+	}
+	sheet->through = versions[0];
+	add_item(sheet, "clear", "Clear", ACT_CLEAR_NOTICES);
+	for (int i = 0; i < count; i++) {
+		char id[32];
+		snprintf(id, sizeof(id), "notice-%d", i + 1);
+		add_sep(sheet);
+		struct sheet_row *row = add_item(sheet, id, "", ACT_NOTICE);
+		row->notice = versions[i];
+		bool live;
+		qoo_notice_read(by, row->notice, &live);
+		row->disabled = !live;
+	}
+	return true;
+}
+
+static const char *notice_label(struct qoo_sheet *sheet, struct sheet_row *row) {
+	const char *text = qoo_notice_read(sheet->launcher->cursor, row->notice, NULL);
+	return text ? text : "";
+}
+
 static bool build_desktop_menu(struct qoo_sheet *sheet,
 		struct qoo_server *server, struct qoo_cursor *by) {
 	struct qoo_output *output = screen_of(server, sheet->output);
@@ -626,6 +658,7 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 			"This desktop and people…", ACT_LIST_DESKTOP);
 		row->b = sheet->rows[here].b;
 	}
+	add_item(sheet, "notices", "Notifications…", ACT_NOTICES);
 	if (qoo_cursor_admin(by) && !is_lent(server, by)) {
 		row = add_item(sheet, "add", "New desktop", ACT_DESK_ADD);
 		row->b = output->ndesktops - 1;
@@ -678,6 +711,7 @@ static void terms_renumber(struct qoo_terms *terms, struct qoo_output *output,
 /* A desktop of this screen has come, or gone: menus that are open go on being
  * about the one they were opened for. */
 void qoo_sheet_renumber(struct qoo_output *output, int index, int by) {
+	qoo_notices_renumber(output, index, by);
 	struct qoo_cursor *cursor;
 	for (int i = 0; i < output->server->ninstalls; i++) {
 		terms_renumber(&output->server->installs[i].terms, output, index, by);
@@ -2771,6 +2805,8 @@ static bool sheet_rebuild(struct qoo_launcher *launcher) {
 		case PAGE_LOOK: build_look(sheet, server); break;
 		default: build_general(sheet, server); break;
 		}
+	} else if (sheet->menu == MENU_NOTICES) {
+		ok = build_notices(sheet, cursor);
 	} else if (sheet->menu == MENU_ZOOM) {
 		ok = build_zoom(sheet, cursor);
 	} else if (sheet->menu == MENU_DESKTOP) {
@@ -2877,6 +2913,13 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];
 		row->y = y;
+		if (row->notice) {
+			row->h = qoo_text_block(NULL, FONT, notice_label(sheet, row), 0, 0,
+				sheet->cw - 24, 2416, NULL) + 18;
+			if (row->h < ITEM_TALL) row->h = ITEM_TALL;
+			y += row->h;
+			continue;
+		}
 		if (row->action == ACT_LEND_GO) {
 			row->h = 48;
 			y += row->h;
@@ -2931,6 +2974,11 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 	sheet->content_h = y;
 	if (sheet->kind != SHEET_SETTINGS) {
 		int room = area.height - 16 - sheet->cy - PAD;
+		/* The size of the patch covered in another cursor's picture
+		 * must say nothing about how many messages there are. */
+		if (sheet->menu == MENU_NOTICES) {
+			y = 360;
+		}
 		sheet->ch = y < room ? y : room;
 		h = sheet->cy + sheet->ch + PAD;
 	}
@@ -3169,6 +3217,11 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		cairo_set_source_rgba(cr, owner[0], owner[1], owner[2],
 			selected ? 0.28 : 0.13);
 		cairo_fill(cr);
+	}
+	if (row->notice) {
+		qoo_text_block(cr, FONT, notice_label(sheet, row), x + 12, y + 9,
+			w - 24, 2416, row->disabled ? dim_color : text_color);
+		return;
 	}
 	const float *color = row->disabled ? faint_color : row->danger ? danger_color :
 		text_color;
@@ -3516,6 +3569,21 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_server *server = cursor->server;
 	struct sheet_row row = *from; // (the rows are about to be made again)
+	if (action == ACT_NOTICES) {
+		qoo_menu_notices(cursor, sheet->ax, sheet->ay);
+		return false;
+	}
+	if (action == ACT_NOTICE || action == ACT_CLEAR_NOTICES) {
+		uint64_t through = sheet->through;
+		bool valid = !row.disabled && qoo_sheet_shows(sheet, cursor);
+		qoo_launcher_close(cursor);
+		if (valid && action == ACT_NOTICE) {
+			qoo_notice_press(cursor, row.notice);
+		} else if (valid) {
+			qoo_notices_clear(cursor, through);
+		}
+		return false;
+	}
 	if ((action == ACT_Q_LEVEL && !row.nchoices) || action == ACT_PERMISSION ||
 			action == ACT_PERMISSION_BACK) {
 		return permissions_run(launcher, &row);
@@ -4505,6 +4573,18 @@ void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
 /* Is what it says for `reader` to know? (Not of a window they do not see, or of a
  * desktop that is closed to them, be it the menu of that or a list it is in.) */
 bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
+	if (sheet->kind == SHEET_MENU && sheet->menu == MENU_NOTICES) {
+		if (!reader || reader != sheet->launcher->cursor || reader->server->locked) {
+			return false;
+		}
+		for (int i = 0; i < sheet->nrows; i++) {
+			uint64_t version = sheet->rows[i].notice;
+			if (version && !qoo_notice_read(reader, version, NULL)) {
+				return false;
+			}
+		}
+		return true;
+	}
 	if (sheet->kind == SHEET_MENU && sheet->menu == MENU_ZOOM) {
 		return zoom_here(sheet, reader);
 	}
@@ -4537,6 +4617,44 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 	return true;
 }
 
+/* A replacement or loss of access invalidates the snapshot. Expiry
+ * leaves the text where it was but takes away the click. */
+static void notices_follow(struct qoo_launcher *launcher) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	struct qoo_cursor *by = launcher->cursor;
+	bool changed = false;
+	for (int i = 0; i < sheet->nrows; i++) {
+		struct sheet_row *row = &sheet->rows[i];
+		if (!row->notice) {
+			continue;
+		}
+		bool live;
+		if (!qoo_notice_read(by, row->notice, &live)) {
+			qoo_launcher_close(by);
+			return;
+		}
+		if (live == row->disabled) {
+			row->disabled = !live;
+			if (!live && sheet->selected == i) sheet->selected = -1;
+			if (!live && sheet->hover == i) sheet->hover = -1;
+			changed = true;
+		}
+	}
+	if (changed) {
+		qoo_sheet_render(launcher);
+	}
+}
+
+void qoo_notices_changed(struct qoo_server *server) {
+	struct qoo_cursor *by;
+	wl_list_for_each(by, &server->cursors, link) {
+		struct qoo_sheet *sheet = by->launcher ? by->launcher->sheet : NULL;
+		if (sheet && sheet->kind == SHEET_MENU && sheet->menu == MENU_NOTICES) {
+			notices_follow(by->launcher);
+		}
+	}
+}
+
 /* Things have changed while it is open. A list goes on being of what there is, and
  * a menu closes when what it is about has gone. (It is not made again: nothing is
  * to move under a hand that is about to click on "Close".) */
@@ -4544,6 +4662,9 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	bool there = true;
 	if (sheet->kind != SHEET_MENU) {
+		return;
+	} else if (sheet->menu == MENU_NOTICES) {
+		notices_follow(launcher);
 		return;
 	} else if (sheet->menu == MENU_WINDOW) {
 		struct qoo_toplevel *window = qoo_toplevel_by_id(launcher->cursor->server, sheet->window);
@@ -4689,6 +4810,26 @@ void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	}
 }
 
+void qoo_menu_notices(struct qoo_cursor *cursor, int x, int y) {
+	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
+	if (sheet) {
+		sheet->menu = MENU_NOTICES;
+		sheet->ax = x;
+		sheet->ay = y;
+		if (!cursor->glass && !qoo_cursor_view(cursor)) {
+			/* Live notifications have priority in drawing and hit testing. */
+			struct wlr_box area = sheet->launcher->area;
+			int right = area.x + area.width - TOAST_WIDTH - 24 - MENU_WIDTH;
+			if (right >= area.x + 8) {
+				if (x > right) sheet->ax = right;
+			} else {
+				sheet->ay = area.y + area.height - 1;
+			}
+		}
+		sheet_finish(cursor, sheet);
+	}
+}
+
 void qoo_menu_zoom(struct qoo_cursor *cursor, struct qoo_output *output, int x, int y) {
 	if (!cursor->own || !output) {
 		return;
@@ -4824,6 +4965,12 @@ static void settings_open(struct qoo_cursor *cursor, const char *page,
 
 void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 	struct qoo_sheet *sheet = launcher->sheet;
+	if (sheet->menu == MENU_NOTICES && !qoo_sheet_shows(sheet,
+			launcher->cursor->server->ipc_cursor ? launcher->cursor->server->ipc_cursor :
+			launcher->cursor)) {
+		fputs("null", out);
+		return;
+	}
 	static const char *const kinds[] = {"menu", "prompt", "settings"};
 	static const char *const rows[] = {"header", "text", "separator", "item",
 		"field", "snap", "choice"};
@@ -4854,7 +5001,7 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		fprintf(out, "%s{\"kind\":\"%s\",\"id\":", i ? "," : "", rows[row->kind]);
 		qoo_json_string(out, row->id);
 		fputs(",\"label\":", out);
-		qoo_json_string(out, row->label);
+		qoo_json_string(out, row->notice ? notice_label(sheet, row) : row->label);
 		fputs(",\"value\":", out);
 		if (row->levels == LEVELS_OWN && !row->nchoices) {
 			char value[sizeof(row->hint) + sizeof(row->value) + 8];

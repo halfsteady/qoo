@@ -1366,6 +1366,40 @@ struct qoo_cursor *qoo_cursor_for_pid(struct qoo_server *server, pid_t pid,
 	return cursor ? cursor : qoo_cursor_by_mark(server, environ_of(pid, "QOO_BY="));
 }
 
+/* D-Bus gives us a process, not a window. A command in a terminal
+ * belongs with the terminal. Stop at the first client or launch and
+ * decline to guess between windows, or after one disappeared. */
+bool qoo_notice_origin(struct qoo_server *server, pid_t pid,
+		struct qoo_toplevel **window) {
+	*window = NULL;
+	for (int depth = 0; pid > 1 && depth < 32; pid = parent_pid(pid), depth++) {
+		struct qoo_toplevel *w;
+		wl_list_for_each(w, &server->toplevels, link) {
+			if (w->cseat && w->cseat->pid == pid) {
+				if (*window || !w->mapped) {
+					return false;
+				}
+				*window = w;
+			}
+		}
+		if (*window) {
+			return true;
+		}
+		struct qoo_cseat *cs;
+		wl_list_for_each(cs, &server->cseats, link) {
+			if (cs->pid == pid) {
+				return false;
+			}
+		}
+		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
+			if (server->spawns[i].pid == pid) {
+				return !server->spawns[i].orphan && !server->spawns[i].used;
+			}
+		}
+	}
+	return false;
+}
+
 /* Was it started by a cursor that is no longer there? */
 bool qoo_pid_orphan(struct qoo_server *server, pid_t pid) {
 	int depth = 0;
