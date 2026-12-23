@@ -156,6 +156,8 @@ struct qoo_sheet {
 	bool lend;          // the page of qooers is at lending a cursor to an agent,
 	uint32_t install;   // at which install,
 	char task[96];      // to which of its tasks,
+	uint32_t lend_screen, screen_choices[CHOICES]; // keep a choice through redraws
+	bool task_gone;
 	bool drafted;       // and on these terms, which are not yet anything else's
 	struct qoo_terms terms;
 	int here;       // which row of a list is the one they are at
@@ -2058,7 +2060,7 @@ static void terms_here(struct qoo_sheet *sheet, struct qoo_terms *terms,
 	while (at && on > 0 && at->desktop_owner[on]) {
 		on--; // (one for a full-screen window goes with the one that came from)
 	}
-	terms->desktop = at ? on : -1;
+	terms->desktop = at && on >= 0 ? on : -2;
 	snprintf(terms->screen, sizeof(terms->screen), "%s", at ? at->wlr_output->name : "");
 }
 
@@ -2337,22 +2339,78 @@ static void add_loans(struct qoo_sheet *sheet, struct qoo_server *server) {
 	}
 }
 
+static void remember_screen(struct qoo_sheet *sheet) {
+	struct qoo_output *out = screen_of(sheet->launcher->cursor->server, sheet->terms.screen);
+	sheet->lend_screen = out ? out->serial : 0;
+}
+
+static const char *container_missing(void) {
+	return !qoo_program_exists("docker") ? "Docker is unavailable" :
+		!qoo_program_exists("qoo-apart") ? "qoo-apart is unavailable" : NULL;
+}
+
+/* A desktop that went away stays unchosen until they choose again. Never
+ * turn it back into the current one, or a missing screen into Any. */
+static const char *lend_problem(struct qoo_sheet *sheet) {
+	struct qoo_terms *t = &sheet->terms;
+	struct qoo_output *out = screen_of(sheet->launcher->cursor->server, t->screen);
+	if (t->screen[0] && (!out || out->going || out->serial != sheet->lend_screen)) {
+		return "That screen is gone. Choose a screen or desktop again.";
+	}
+	if (t->desktop != -1 && (!out || t->desktop < 0 || t->desktop >= out->ndesktops ||
+			out->desktop_owner[t->desktop])) {
+		return "That desktop is gone. Choose a desktop again.";
+	}
+	if (!t->view && t->apart == QOO_APART_BOX) {
+		return container_missing() ? "Docker or qoo-apart is unavailable. Choose how programs run." : NULL;
+	}
+	return NULL;
+}
+
+/* Only new programs start this way. An app the agent can already use
+ * can open its own files, including when new programs run in a container. */
+static bool lend_summary(struct qoo_sheet *sheet, bool picked, char *text, size_t size) {
+	const char *problem = lend_problem(sheet);
+	if (problem || !picked) {
+		snprintf(text, size, "%s", problem ? problem : sheet->task_gone ?
+			"That task is gone. Choose another task above." : sheet->task[0] ?
+			"The selected task is not listed. Check the connection above." :
+			"Choose a task above. Every terminal in that task will share the loan.");
+		return false;
+	}
+	struct qoo_terms *t = &sheet->terms;
+	char where[160];
+	if (t->desktop >= 0) {
+		struct qoo_output *out = screen_of(sheet->launcher->cursor->server, t->screen);
+		char name[80];
+		qoo_desktop_words(out, t->desktop, NULL, name, sizeof(name), true);
+		snprintf(where, sizeof(where), "on %s on %s only", name, t->screen);
+	} else {
+		snprintf(where, sizeof(where), "on all desktops on %s",
+			t->screen[0] ? t->screen : "all screens");
+	}
+	static const char *const may[] = {"only look at windows",
+		"see windows and use its own apps", "click and type in windows",
+		"use, move, resize and close windows"};
+	const char *apps = t->view ? "" : t->apart == QOO_APART_BOX ?
+		" Programs it starts through qoo run in a container with the loan’s folder,"
+		" without your home folder or external network access. Existing apps keep their access." :
+		" Programs it starts through qoo run as you, with your file and network access.";
+	snprintf(text, size, "Every terminal in %s can %s %s. Window and desktop rules apply.%s",
+		sheet->task, may[terms_may(t)], where, apps);
+	return true;
+}
+
 /* What this one is lent with. */
 static void add_lend_options(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
 	struct qoo_terms *terms = &sheet->terms;
-	static const char *const says[] = {"It looks at what is there, and does nothing.",
-		"It opens apps and works in those. Yours it can only look at.",
-		"It clicks and types in every window, and opens apps of its own.",
-		"It clicks and types in every window, moves, resizes and closes them, and "
-		"opens apps of its own."};
 	struct sheet_row *row = add_choice(sheet, "lend-may", "It may", ACT_LEND_MAY,
 		may_words);
 	row->pick = terms_may(terms);
 	snprintf(row->value, sizeof(row->value), "%s", row->pick == 0 ? "look, not touch" :
 		row->pick == 1 ? "yours only to look at" : row->pick == 2 ? "click and type anywhere" :
 		"manage windows and open apps");
-	const char *told = says[row->pick];
 	bool acts = row->pick > 0;
 
 	/* (The one it was chosen for; or that it would be, where whoever lends is.) */
@@ -2368,17 +2426,20 @@ static void add_lend_options(struct qoo_sheet *sheet, struct qoo_server *server,
 	qoo_text_copy(here, sizeof(here), called);
 	const char *const where[] = {"All of them", here, NULL};
 	row = add_choice(sheet, "lend-desktop", "Desktops", ACT_LEND_DESKTOP, where);
-	row->pick = terms->desktop >= 0;
-	snprintf(row->value, sizeof(row->value), "%s", row->pick ?
-		"it stays on that one, whatever you look at" : "it goes where its work is");
+	row->pick = terms->desktop < -1 || (terms->desktop >= 0 &&
+		(!output || output->serial != sheet->lend_screen)) ? -1 : terms->desktop >= 0;
+	snprintf(row->value, sizeof(row->value), "%s", row->pick < 0 ? "choose again" :
+		row->pick ? "it stays on that one, whatever you look at" : "it goes where its work is");
 
-	if (wl_list_length(&server->outputs) > 1 && terms->desktop < 0) {
+	if ((wl_list_length(&server->outputs) > 1 || terms->screen[0]) && terms->desktop == -1) {
 		const char *names[CHOICES + 1] = {"Any"};
-		int n = 1, pick = 0;
-		const char *kept = terms->screen;
+		int n = 1, pick = terms->screen[0] ? -1 : 0;
+		memset(sheet->screen_choices, 0, sizeof(sheet->screen_choices));
 		wl_list_for_each_reverse(output, &server->outputs, link) {
-			if (n < CHOICES) {
-				pick = !strcmp(kept, output->wlr_output->name) ? n : pick;
+			if (n < CHOICES && !output->going && !wlr_box_empty(&output->box) &&
+					strlen(output->wlr_output->name) < sizeof(terms->screen)) {
+				sheet->screen_choices[n] = output->serial;
+				pick = sheet->lend_screen == output->serial ? n : pick;
 				names[n++] = output->wlr_output->name;
 			}
 		}
@@ -2387,17 +2448,17 @@ static void add_lend_options(struct qoo_sheet *sheet, struct qoo_server *server,
 	}
 	if (acts) {
 		static const char *const run[] = {"As you", "In a container", NULL};
-		bool docker = qoo_program_exists("docker");
+		const char *missing = container_missing();
 		row = add_choice(sheet, "lend-apart", "Its programs run", ACT_LEND_APART, run);
 		row->pick = terms->apart == QOO_APART_BOX;
-		row->not = docker ? 0 : 2;
-		snprintf(row->value, sizeof(row->value), "%s", row->pick ?
-			"without your files or a network" : docker ? "uses your files and network" :
-			"uses your files and network  ·  no Docker here");
-		snprintf(row->never, sizeof(row->never), "that needs Docker, which is not here");
+		row->not = missing ? 2 : 0;
+		snprintf(row->value, sizeof(row->value), "%s", missing ? missing :
+			row->pick ? "the loan’s folder, no external network" : "your file and network access");
+		if (missing) {
+			snprintf(row->never, sizeof(row->never), "%s", missing);
+		}
 	}
 	add_field(sheet, "lend-name", "Name in Controlplaine", terms->name, "Qoo", ACT_LEND_NAME);
-	add_text(sheet, told);
 }
 
 /* Lending, a step at a time: where to, then which task and with what. */
@@ -2408,10 +2469,11 @@ static void build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 	if (!sheet->drafted) {
 		sheet->drafted = true;
 		terms_usual(server, &sheet->terms);
-		sheet->terms.desktop = usually_here(server) || sheet->output[0] ? -2 : -1;
-	}
-	if (sheet->terms.desktop < -1) { // (or the one that was chosen has gone)
-		terms_here(sheet, &sheet->terms, by);
+		if (usually_here(server) || sheet->output[0]) {
+			terms_here(sheet, &sheet->terms, by);
+		}
+		remember_screen(sheet);
+		sheet->task_gone = false;
 	}
 	char program[600], line[480], id[48];
 	bool found = agent_program(server, program, sizeof(program));
@@ -2452,17 +2514,21 @@ static void build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 				row->button = true;
 				row->disabled = !found;
 			}
-		} else {
-			add_text(sheet, "A loan to a task is to every terminal in that task.");
+		} else if (!picked && sheet->task[0]) {
+			sheet->task_gone = true;
+			sheet->task[0] = '\0';
 		}
 		add_header(sheet, "Permissions");
 		add_lend_options(sheet, server, by);
 		bool saved = terms_are_usual(server, &sheet->terms);
 		row = add_item(sheet, "lend-keep", saved ? "Saved as the usual permissions" :
 			"Save as the usual permissions", ACT_LEND_KEEP);
-		row->disabled = saved;
+		row->disabled = saved || lend_problem(sheet);
 		snprintf(row->value, sizeof(row->value), "%s", saved ? "" :
 			"now it is only for this loan");
+		char summary[640];
+		bool ready = lend_summary(sheet, picked, summary, sizeof(summary));
+		row_add(sheet, ROW_TEXT, "lend-summary", summary);
 		if (picked) {
 			snprintf(line, sizeof(line), "Lend to %s", sheet->task);
 		} else {
@@ -2471,7 +2537,7 @@ static void build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 		row = add_item(sheet, "lend-go", line, ACT_LEND_GO);
 		row->a = to->id;
 		row->button = true;
-		row->disabled = !picked;
+		row->disabled = !ready;
 		return;
 	}
 
@@ -2788,6 +2854,11 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];
 		row->y = y;
+		if (row->action == ACT_LEND_GO) {
+			row->h = 48;
+			y += row->h;
+			continue;
+		}
 		switch (row->kind) {
 		case ROW_HEADER:
 			row->h = i == 0 ? 28 : 40;
@@ -3759,11 +3830,13 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		lend_leave(server, sheet);
 		sheet->lend = sheet->install != 0;
 		sheet->install = 0;
+		sheet->task_gone = false;
 		sheet->task[0] = '\0';
 		sheet->scroll = 0;
 		sheet->selected = -1;
 		break;
 	case ACT_LEND_TASK:
+		sheet->task_gone = false;
 		snprintf(sheet->task, sizeof(sheet->task), "%.95s", row.label);
 		break;
 	/* (All of this is for this loan. The adapter is told some of it when it is
@@ -3785,17 +3858,34 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			terms->desktop = -1;
 			snprintf(terms->screen, sizeof(terms->screen), "%s", usual.screen);
 		}
+		remember_screen(sheet);
 		if (strcmp(was.desktop < 0 ? was.screen : "",
 				terms->desktop < 0 ? terms->screen : "")) {
 			lend_afresh(server, sheet);
 		}
 		break;
 	}
-	case ACT_LEND_SCREEN:
-		snprintf(terms->screen, sizeof(terms->screen), "%s",
-			row.cell > 0 ? row.choice[row.cell] : "");
+	case ACT_LEND_SCREEN: {
+		/* A label in a cell may be shortened. Keep the actual screen. */
+		const char *name = "";
+		if (row.cell > 0) {
+			struct qoo_output *out;
+			wl_list_for_each(out, &server->outputs, link) {
+				if (out->serial == sheet->screen_choices[row.cell] &&
+						!out->going && !wlr_box_empty(&out->box)) {
+					name = out->wlr_output->name;
+					break;
+				}
+			}
+			if (!name[0]) {
+				break;
+			}
+		}
+		snprintf(terms->screen, sizeof(terms->screen), "%s", name);
+		remember_screen(sheet);
 		lend_afresh(server, sheet);
 		break;
+	}
 	case ACT_LEND_APART:
 		terms->apart = row.cell == 1 ? QOO_APART_BOX : QOO_APART_DOOR;
 		break;
@@ -3809,7 +3899,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	}
 	case ACT_LEND_KEEP:
-		terms_keep(server, terms);
+		if (!lend_problem(sheet)) {
+			terms_keep(server, terms);
+		}
 		break;
 	case ACT_Q_ADD:
 		qoo_cursor_create(server, NULL, NULL, true);
@@ -3899,6 +3991,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			if (sheet->install != install->id) {
 				lend_leave(server, sheet);
 				/* (What it was last lent to is offered, and not more than that.) */
+				sheet->task_gone = false;
 				snprintf(sheet->task, sizeof(sheet->task), "%s", install->task);
 				sheet->scroll = 0;
 				sheet->selected = -1;
@@ -3908,6 +4001,16 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 		break;
 	case ACT_LEND_GO: {
+		/* Revalidate at the actual press. If what they saw has changed,
+		 * rebuild and let them read it before they press again. */
+		char summary[640];
+		if (!install || install->id != sheet->install || !sheet->task[0] ||
+				!lend_summary(sheet, true, summary, sizeof(summary)) ||
+				sheet->nrows < 2 ||
+				strcmp(sheet->rows[sheet->nrows - 2].id, "lend-summary") ||
+				strcmp(sheet->rows[sheet->nrows - 2].label, summary)) {
+			break;
+		}
 		/* Its number in the list the adapter printed, to that same adapter,
 		 * which knows exactly which task that was: the one on the button. */
 		char tasks[AGENT_TASKS][96];
@@ -4009,6 +4112,12 @@ static void sheet_show(struct qoo_launcher *launcher, int index) {
 		return;
 	}
 	struct sheet_row *row = &sheet->rows[index];
+	if (row->action == ACT_LEND_GO && index > 0) {
+		int top = sheet->rows[index - 1].y;
+		if (row->y + row->h - top <= sheet->ch && sheet->scroll > top) {
+			sheet->scroll = top;
+		}
+	}
 	if (row->y < sheet->scroll) {
 		sheet->scroll = row->y;
 	} else if (row->y + row->h > sheet->scroll + sheet->ch) {

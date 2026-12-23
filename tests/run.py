@@ -1942,9 +1942,15 @@ echo eof > {said}.end
     wait_for(lambda: tasks() == ["demo/main", "other/side"], "the tasks the install has")
     assert sheet_row(s, "lend-may")["pick"] == "Own apps" and sheet_row(s, "lend-desktop")["pick"] == "All of them"
     assert not sheet_row(s, "lend-go")["enabled"]
+    assert "Every terminal" in sheet_row(s, "lend-summary")["label"]
     click_row(s, "task-2")
     s.screenshot("lend")
     assert sheet_row(s, "task-2")["on"] and sheet_row(s, "lend-go")["label"] == "Lend to other/side"
+    rows = sheet(s)["rows"]
+    assert [r["id"] for r in rows[-2:]] == ["lend-summary", "lend-go"]
+    words = rows[-2]["label"]
+    assert "Every terminal in other/side" in words and "use its own apps" in words, words
+    assert "all desktops on all screens" in words and "run as you" in words, words
     assert not os.path.exists(said)  # (nothing is lent by choosing)
     # To look only: another adapter, started for that. The choice of a task
     # stands. All this is for this loan, and only kept if that is asked for.
@@ -1952,8 +1958,11 @@ echo eof > {said}.end
     pick(s, "lend-may", "Look")
     wait_for(lambda: tasks() == ["demo/main", "other/side"], "the tasks again")
     assert sheet_row(s, "task-2")["on"] and sheet_row(s, "lend-may")["pick"] == "Look"
+    words = sheet_row(s, "lend-summary")["label"]
+    assert "only look" in words and "Programs" not in words, words
     pick(s, "lend-may", "All")
     wait_for(lambda: tasks() == ["demo/main", "other/side"], "the tasks once more")
+    assert "resize and close windows" in sheet_row(s, "lend-summary")["label"]
     assert settings() == before
     click_row(s, "lend-keep")
     assert settings()["agent.control"] == "on" and settings()["agent.windows"] == "all"
@@ -1970,6 +1979,7 @@ echo eof > {said}.end
     click_row(s, "lend-2")
     wait_for(tasks, "the tasks once more")
     click_row(s, "task-2")
+    assert "all desktops on HEADLESS-1" in sheet_row(s, "lend-summary")["label"]
     assert not os.path.exists(said)
     click_row(s, "lend-go")
     expect_file(said + ".number", "2\n")  # (told on its input, not started again)
@@ -9564,13 +9574,19 @@ def test_an_agents_container(s):
     s.cmd("set", "agent.apart", "on")
     adapter = os.path.join(APART_TOOLS, "adapter")
     with open(adapter, "w") as f:
-        f.write("#!/bin/sh\nread line\n")
+        f.write("#!/bin/sh\nprintf 'Choose a task on x\\n  1  demo/main\\nTask number (Enter to cancel) '\nread line\n")
     os.chmod(adapter, 0o755)
     s.cmd("set", "agent.command", text=adapter)
     s.cmd("sheet", 1, "settings", "agents")
     click_row(s, "lend-1")
+    click_row(s, "task-1")
     for now, programs, then in (("In a container", "apart", "As you"), ("As you", "door", "In a container")):
         assert sheet_row(s, "lend-apart")["pick"] == now
+        words = sheet_row(s, "lend-summary")["label"]
+        if programs == "apart":
+            assert "loan’s folder" in words and "external network" in words and "run as you" not in words
+        else:
+            assert "run as you" in words and "loan’s folder" not in words
         assert lend(s, "one")[0]["programs"] == programs
         pick(s, "lend-apart", then)
         assert lend(s, "one")[0]["programs"] == programs  # (that was for one loan)
@@ -15281,6 +15297,19 @@ def test_two_lend_at_once(s):
     pick(s, "lend-desktop", "All of them")
     pick(s, "lend-desktop", "Design")
     assert sheet_row(s, "lend-desktop")["pick"] == "Design"
+    click_row(s, "task-1")
+    assert "on Design on " + screen_name(s) + " only" in sheet_row(s, "lend-summary")["label"]
+    go = row_in_view(s, "lend-go")
+    assert go["enabled"] and sheet_row(s, "lend-summary")["visible"]
+    s.cmd("desktop-remove", screen_name(s), 3)
+    # Even before the periodic rebuild, the old button cannot lend more widely.
+    s.cmd("click", 1, go["x"] + 15, go["y"] + 15)
+    wait_for(lambda: not sheet_row(s, "lend-go")["enabled"], "the choice to go away")
+    assert "desktop is gone" in sheet_row(s, "lend-summary")["label"]
+    assert not sheet_row(s, "lend-keep")["enabled"]
+    pick(s, "lend-desktop", "All of them")
+    wait_for(lambda: sheet_row(s, "lend-go")["enabled"], "the tasks once more")
+    assert "all desktops" in sheet_row(s, "lend-summary")["label"]
     s.cmd("sheet", 1, "close")
     s.alive()
 
