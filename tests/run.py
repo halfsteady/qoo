@@ -7625,10 +7625,10 @@ def test_a_picture_from_a_moment_ago(s):
     s.cmd("desktop-remove", out, 2)
     at = button("desktop", 2)
     frame = look()
-    s.cmd("desktop-remove", out, 2)
-    s.cmd("desktop-add", out, 2, text="Work")
+    told = at_once(s, share, f"desktop-remove {out} 2", f"desktop-add {out} 2 Work",
+                   f"guard frame={frame} click {cid} {at}")
+    assert stale(told, "bar"), told
     assert button("desktop", 2) == at
-    assert stale(agent.raw(f"guard frame={frame} click {cid} {at}"), "bar")
     # A window that is put away goes to another desktop, and its button to another bar.
     app = Told(s, 1)
     w = app.new("away")
