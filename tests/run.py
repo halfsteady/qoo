@@ -9541,6 +9541,30 @@ def test_kept_to_a_desktop_whatever_comes(s):
     s.alive()
 
 
+def test_kept_by_settings_that_are_damaged(s):
+    """What cannot be read of where somebody is being kept to lets them onto no
+    more than what can: they wait, and are let go of like anybody else."""
+    kept = {p["name"]: p["kept"] for p in s.cmd("people")["people"]}
+    nowhere = {"?": []}
+    assert kept == {"1": None, "Alex": nowhere, "Kim": {"HEADLESS-1": [2]}, "Robin": nowhere, "Sam": nowhere,
+                    "Jo": None}, kept
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    assert alex.now()["waiting"] and not kim.now()["waiting"] and kim.now()["desktop"] == 2
+    s.cmd("desktop-add", "HEADLESS-1")  # (it is written anew, and is the same when read again)
+    assert "n:Alex=?:0" in s.cmd("settings")["settings"]["kept"].split("|")
+    s.cmd("sheet", 1, "person", alex.who)
+    click_row(s, "all")
+    assert not alex.now()["waiting"] and s.cmd("desktop", alex.cursor, 3)["ok"]
+    assert "Alex" not in s.cmd("settings")["settings"]["kept"]
+    s.alive()
+
+
+test_kept_by_settings_that_are_damaged.settings = (
+    "kept=n:Alex=HEADLESS-1|n:Kim=HEADLESS-1:1x+2+99+-3|c:2x=HEADLESS-1:1|n:Robin=|n:Sam|n:Nobody=X:1|=|\n"
+    "person.1=Alex|all|#102030\nperson.2=Kim|all|#102030\nperson.3=Robin|all|#102030\n"
+    "person.4=Sam|all|#102030\nperson.5=Jo|all|#102030\n")
+
+
 def test_an_agent_that_is_off_a_desktop(s):
     """One that is off a desktop for good is not let onto a new one, also if it was
     being kept to another when that came. And it can be off all but the one on the
@@ -10169,7 +10193,7 @@ TESTS = [
     test_permissions_on_a_small_screen,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
-    test_an_agent_that_is_off_a_desktop, test_whoever_is_known_is_not_forgotten_for_another,
+    test_kept_by_settings_that_are_damaged, test_an_agent_that_is_off_a_desktop, test_whoever_is_known_is_not_forgotten_for_another,
     test_onto_a_desktop_of_another_screen,
     test_what_somebody_is_called,
     test_two_lend_at_once,

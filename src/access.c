@@ -184,7 +184,7 @@ void qoo_kept_renumber(struct qoo_output *output, int index, int by) {
 		if (keep) {
 			uint32_t before = keep->on & ((1u << at) - 1);
 			keep->on = before | (by > 0 ? (keep->on & ~before) << 1 :
-				keep->on >> (at + 1) << at);
+				keep->on >> at >> 1 << at);
 		}
 	}
 	qoo_kept_save(output->server);
@@ -230,19 +230,27 @@ void qoo_kept_save(struct qoo_server *server) {
 	free(text);
 }
 
+/* All of it, or -1. */
+static int number(const char *text) {
+	size_t n = strspn(text, "0123456789");
+	return n > 0 && n < 4 && !text[n] ? atoi(text) : -1;
+}
+
+/* (What cannot be read there, in a file that was damaged or written by hand, lets
+ * nobody onto anything: they were being kept, and are, until it is said that they
+ * are no longer.) */
 void qoo_kept_load(struct qoo_server *server) {
 	const char *saved = qoo_setting_get(server, "kept");
 	char *copy = saved ? strdup(saved) : NULL, *rest = copy, *said;
 	while ((said = strsep(&rest, "|"))) {
 		char *screens = strchr(said, '='), *one;
-		if (!screens) {
-			continue;
+		if (screens) {
+			*screens++ = '\0';
 		}
-		*screens++ = '\0';
-		unsigned long seat = !strncmp(said, "c:", 2) ? strtoul(said + 2, NULL, 10) : 0;
+		int seat = !strncmp(said, "c:", 2) ? number(said + 2) : 0;
 		struct qoo_person *who = !strncmp(said, "n:", 2) ?
 			qoo_person_by_name(server, said + 2) :
-			seat > 0 && seat < 1000 ? qoo_person_at(server, (uint32_t)seat) : NULL;
+			seat > 0 ? qoo_person_at(server, (uint32_t)seat) : NULL;
 		while (who && (one = strsep(&screens, ","))) {
 			char *desktops = strrchr(one, ':');
 			if (!desktops || desktops == one || who->nkeeps >= QOO_MAX_KEEPS) {
@@ -253,9 +261,12 @@ void qoo_kept_load(struct qoo_server *server) {
 			*keep = (struct qoo_keep){0};
 			snprintf(keep->screen, sizeof(keep->screen), "%s", one);
 			for (char *n; (n = strsep(&desktops, "+"));) {
-				int d = atoi(n);
+				int d = number(n);
 				keep->on |= d > 0 && d <= QOO_MAX_DESKTOPS ? 1u << (d - 1) : 0;
 			}
+		}
+		if (who && !who->nkeeps) {
+			who->keep[who->nkeeps++] = (struct qoo_keep){.screen = "?"}; // (no screen's name)
 		}
 	}
 	free(copy);
