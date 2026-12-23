@@ -389,7 +389,8 @@ wayvnc and noVNC:
     qoo-door --listen 192.0.2.7:6100  # `qoo-door --help` has the rest
 
 On a phone or a tablet, *Type* at the bottom opens its keyboard for the window you
-are in. (Letters, digits and signs of an American keyboard; others do not arrive.)
+are in, and what you write arrives as it is, in any alphabet. (On the main screen:
+only letters, digits and signs of an American keyboard.)
 The bar has two lists there: tap the name of the desktop for all of them, and the
 name of the window for all windows on it, the ones opened last first. *More* beside
 one, or **…** for the one you are in, is its menu, with *Close* and *Maximize*. What
@@ -399,8 +400,14 @@ A page that is reloaded, or a laptop that was shut for a moment, finds its
 screen as it was. Who comes back later starts on the desktop they were on, and
 the windows they had are still there: windows belong to the desktops. On the
 own screens there is no view of all desktops at once, no map and no
-notifications yet, and what is copied in the browser's machine is not to be
-pasted there.
+notifications yet.
+
+*Clipboard* at the bottom takes text from the device you are at to your clipboard in
+qoo, and the other way, each time you say so. Nothing is passed on by itself.
+Whoever comes back to the page, to another tab or with a phone from their pocket,
+goes on where they were: the page asks first whether the line still holds and
+whether they may still come in. Until it knows, nothing is typed or clicked. Keys
+and buttons that were held when they left are let go.
 
 **Signing in** is by Tailscale: `./dev host`, and `qoo-share --door --tailnet`,
 ask it whose machine a connection comes from. Nobody types a password, and
@@ -933,8 +940,8 @@ art: <https://blinry.org/multi-seat-wayland/>.
   screen of their own. Desktops that are only seen on those, or only used by a
   lent cursor, have the panel but not notifications or other apps' bars, and a
   window dragged there cannot be dropped onto another desktop.
-- **On a phone or a tablet**, capitals and signs that need Shift arrive without
-  it when they are typed on the screen's keyboard.
+- **On the main screen, from a phone or a tablet**, only what an American keyboard
+  has can be typed. A screen of one's own takes everything.
 - **Icons**: PNG only, so apps that ship only an SVG icon get a lettered tile.
 - **GPU rendering on this machine**: `./dev hw` renders in software because
   the host has no graphics drivers installed. Fine for a demo at 1080p.

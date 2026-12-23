@@ -9,6 +9,7 @@
 - **On a phone** every window and desktop can be reached from the bar: there is a list of each, and a menu for the window you are in. Names used to run into the clock there, and there was no room for any window. On a wider screen, windows that have no button are in a list as well.
 - *Apps* is as wide as there is room for, and stays open with what was typed when a phone is turned or its keyboard comes up; so do menus, Settings and a name that is being typed.
 - A menu that is closed is gone at once from an infinite desktop that is seen from further away, also when its app draws nothing after that.
+- **The page for a screen of one's own** has *Clipboard*, to take text there and back, and *Type* sends what is written as it is, in any alphabet. Whoever comes back to it goes on where they were, or is told within five seconds that the line is gone and can resume with one click. A key that was held when they left no longer stays down.
 - A page can ask `qoo-door` whether its line is still alive (`here`), and hears at once, and whether this is the screen it had before. For a phone that was in a pocket.
 - Screens of one's own and infinite desktops:
   - When the window somebody types in is closed, their keys go on to another one only if they can see it. On an infinite desktop it could be one that was screens away.
