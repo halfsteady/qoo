@@ -116,6 +116,8 @@ input[aria-invalid=true] { border-color: var(--error) }
 .roster { padding: 22px clamp(28px, 4vw, 44px) 32px }
 h2 { gap: 10px; letter-spacing: -.03em; font-size: 22px; margin-bottom: 12px }
 #count { background: #ffffff18; color: #d8e6ff; font-size: 14px; padding: 1px 9px; border-radius: 12px }
+#desktop-help { color: #c2d4f6; font-size: 14px; margin-bottom: 6px }
+#roster:not(:has(.place svg)) #desktop-help { display: none }
 #list-status { color: #bccff1; padding: 10px 0 }
 ul { list-style: none; padding: 0; max-height: 252px; overflow: auto }
 li { min-height: 60px; gap: 10px; padding: 11px 0; font-size: 15px; font-weight: 570 }
@@ -171,11 +173,20 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
   #state.shared { padding: 0 4px; gap: 5px; font-size: 12px }
 }
 @media (max-width: 370px) {
-  #touch { gap: 4px; padding: 0 6px }
-  #controls #bar { gap: 2px }
-  #bar #leave, #bar #clipboard { padding: 0 7px }
+  #touch { gap: 4px; padding: 0 4px }
+  #controls #bar { gap: 2px; padding-inline: 3px }
+  #bar #leave, #bar #clipboard { padding: 0 5px }
 }
-#bar { width: max-content; margin: auto; padding: 5px; gap: 6px; white-space: nowrap }
+#bar {
+  width: max-content;
+  max-width: calc(100vw - 12px);
+  flex-wrap: wrap;
+  justify-content: center;
+  margin: auto;
+  padding: 5px;
+  gap: 6px;
+  white-space: nowrap;
+}
 #state { font-size: 13px; padding: 0 10px; gap: 8px }
 #state::before { content: ""; height: 8px; width: 8px; border-radius: 50%; background: #ffbf60 }
 #state.live::before { background: #68efbf }

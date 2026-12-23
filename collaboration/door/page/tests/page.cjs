@@ -93,6 +93,7 @@ async function run(page, phone) {
     return box('#name').bottom <= box('#note').top && box('#note').bottom <= box('#join button').top;
   }));
   assert.equal(await page.locator('#people li').count(), 3);
+  await visible('#desktop-help');
   assert.deepEqual(await page.locator('.badge').allTextContents(), ['admin', 'agent']);
   for (const [width, height] of [[1280, 800], [740, 640], [390, 844], [320, 660]]) {
     await page.setViewportSize({ width, height });
@@ -128,12 +129,19 @@ async function run(page, phone) {
   await visible('#name-warning');
   assert.equal(sockets.length, 0);
   const roster = people;
+  people = [{ name: 'Bea', desktop: null }];
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('#desktop-help').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('.who').innerText(), 'Bea');
   people = [];
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await page.locator('#name-warning').waitFor({ state: 'hidden' });
+  await visible('#list-status');
+  assert(await page.isHidden('#desktop-help'));
+  assert(await page.isHidden('#name-warning'));
   people = roster;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await visible('#name-warning');
+  await visible('#desktop-help');
   await page.fill('#name', 'Zoë Parks');
   assert(await page.isHidden('#name-warning'));
   for (const value of ['   ', 'a'.repeat(40), '🐚'.repeat(10), 'x\u200by',
@@ -165,7 +173,7 @@ async function run(page, phone) {
   assert.equal(await page.evaluate(() => localStorage.getItem('qoo.lastConnectedName')), null);
   sockets[1].send(Buffer.from('ready'));
   await visible('#state.live');
-  assert.match(await page.innerText('#feedback'), /Tap the grid/);
+  assert.match(await page.innerText('#feedback'), /Tap Apps or the grid/);
   await visible('#touch');
   await visible('#clipboard');
   assert(await page.evaluate(() => view.scaleViewport && !view.resizeSession && view.socket.protocol === 'binary'));
@@ -283,7 +291,7 @@ async function run(page, phone) {
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('scale'), '3');
   assert.equal(await page.innerText('#state'), 'My screen');
-  assert.match(await page.innerText('#feedback'), /Tap the grid.*Fit/);
+  assert.match(await page.innerText('#feedback'), /Tap Apps or the grid.*Fit/);
   const checkTip = () => page.evaluate(() => {
     const tip = document.querySelector('#feedback').getBoundingClientRect();
     const top = document.querySelector('#keys').hidden ? '#bar' : '#keys';
@@ -295,10 +303,29 @@ async function run(page, phone) {
   assert(await page.isHidden('#shared'));
   await visible('#touch');
   await page.setViewportSize({ width: 320, height: 660 });
-  assert(await page.evaluate(() => document.querySelector('#bar').getBoundingClientRect().width <= innerWidth));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const checkBar = singleRow => page.evaluate(singleRow => {
+    const bar = document.querySelector('#bar').getBoundingClientRect();
+    const controls = [...document.querySelectorAll('#bar > :not([hidden])')];
+    return bar.width > 0 && bar.left >= 6 && bar.right <= innerWidth - 6 && bar.top >= 0 && bar.bottom <= innerHeight &&
+      controls.every(el => {
+        const box = el.getBoundingClientRect();
+        const target = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return box.left >= bar.left && box.right <= bar.right && el.scrollWidth <= el.clientWidth &&
+          el.contains(target) && (el.id === 'state' || box.height >= 42) &&
+          (!singleRow || Math.abs(box.top + box.bottom - bar.top - bar.bottom) < 1);
+      });
+  }, singleRow);
+  assert(await checkBar(true), 'The 320px toolbar fits on one row');
   if (process.env.QOO_PREVIEW) {
-    await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-touch.png') });
+    await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-touch.png'), scale: 'css' });
   }
+  const larger = await page.addStyleTag({ content: '#bar button { font-size: 22px }' });
+  assert(await checkBar(false), 'Larger labels can wrap onto another row without clipping');
+  if (process.env.QOO_PREVIEW) {
+    await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-large.png'), scale: 'css' });
+  }
+  await larger.evaluate(el => el.remove());
   await visible('#quick');
   await page.tap('#quick');
   assert(await page.evaluate(() => document.activeElement.id === 'typing'));
