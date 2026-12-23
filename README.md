@@ -513,7 +513,8 @@ name in the bar goes to the desktop that they are on. It is a view of their own 
 not a private one: what they do in a window is there for everybody who may see that
 window. Or they choose
 *Join the main screen* and have a cursor on that one, beside whoever is there.
-(With a sign-in only whoever the machine belongs to can do that.)
+(With a sign-in only whoever the machine belongs to can do that, and it says *Open the
+admin screen*.)
 
 `./dev host` serves it. By hand, from inside a session on a machine that has
 wayvnc and noVNC:
@@ -563,6 +564,7 @@ decides how big it is, and the other shows that as large as it can. Put that one
 or go to another tab there, and it is the other one's turn. If only the picture stops
 while you look at it, because the program that sends it has ended, the page fetches it
 again by itself; if that happens twice in a row, or while you are away, it asks you first.
+(The main screen it opens again only when you say so.)
 
 **Signing in** is by Tailscale: `./dev host`, and `qoo-share --door --tailnet`,
 ask it whose machine a connection comes from. Nobody types a password, and
