@@ -1,0 +1,195 @@
+// Real noVNC, simulated RFB server and gateway. No listener or live screen.
+const { chromium } = require('playwright-core');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const base = 'https://qoo.invalid';
+const novnc = process.env.NOVNC || '/usr/share/novnc';
+
+// RFB 3.8 with a single 800x600 display and no extensions. After the
+// handshake, record every key, pointer and clipboard message on this line.
+function screen(ws, input, probes) {
+  const hello = Buffer.from('RFB 003.008\n');
+  const init = Buffer.from([3, 32, 2, 88, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255,
+    16, 8, 0, 0, 0, 0, 0, 0, 0, 3, 81, 111, 111]);
+  const replies = [Buffer.from([1, 1]), Buffer.alloc(4), init];
+  ws.onMessage(data => {
+    if (typeof data === 'string') {
+      if (data.startsWith('here ')) probes.push(data.slice(5));
+      else if (data !== 'away' && !data.startsWith('size ')) input.push(data);
+    } else if (replies.length) {
+      ws.send(replies.shift());
+    } else {
+      // A WebSocket frame can hold several RFB messages.
+      while (data.length) {
+        const type = data[0];
+        const length = type === 2 ? 4 + 4 * data.readUInt16BE(2) :
+          type === 6 ? 8 + data.readUInt32BE(4) : { 0: 20, 3: 10, 4: 8, 5: 6 }[type];
+        assert(length && length <= data.length, 'Unexpected client message ' + type);
+        if (type >= 4) input.push([...data.subarray(0, length)]);
+        data = data.subarray(length);
+      }
+    }
+  });
+  ws.send(hello);
+}
+
+async function run(page) {
+  const input = [], probes = [], lines = [], errors = [];
+  let delay;
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.clipboardCalls = [];
+    const record = method => () => { clipboardCalls.push(method); return Promise.resolve(); };
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      read: record('read'), readText: record('readText'), write: record('write'), writeText: record('writeText')
+    } });
+    document.execCommand = command => { clipboardCalls.push(command); return false; };
+  });
+  await page.route('**/*', async route => {
+    const { origin, pathname } = new URL(route.request().url());
+    assert.equal(origin, base);
+    if (pathname === '/api/here') {
+      if (delay) await delay;
+      return route.fulfill({ json: { ok: true, people: [], main: true } });
+    }
+    if (/^\/novnc\/(core|vendor)\/[\w./-]+\.js$/.test(pathname)) {
+      return route.fulfill({ path: path.join(novnc, pathname.slice(7)), contentType: 'text/javascript' });
+    }
+    assert(['/', '/page.css', '/page.js'].includes(pathname));
+    return route.fulfill({ path: path.join(__dirname, '..', pathname === '/' ? 'index.html' : pathname) });
+  });
+  await page.routeWebSocket('**/*', ws => {
+    lines.push(ws);
+    screen(ws, input, probes);
+  });
+  const visible = selector => page.locator(selector).waitFor();
+  const seen = hidden => page.evaluate(hidden => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  const reply = message => lines.at(-1).send(JSON.stringify(message));
+  const answer = (id = probes.at(-1)) => reply({ to: 'here', ok: true, id, screen: 'own', visit: 'first', key: 'test' });
+  const wake = async () => {
+    const before = probes.length;
+    await seen(false);
+    await visible('#cover');
+    assert.equal(probes.length, before + 1);
+  };
+  const attempt = async blocked => {
+    const start = input.length;
+    await page.mouse.click(80, 90);
+    await page.keyboard.press('a');
+    // Include a late commit and toolbar clicks even when hidden by the cover.
+    await page.evaluate(() => {
+      const field = document.getElementById('typing');
+      field.focus();
+      field.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'q' }));
+      if (!document.getElementById('cover').hidden) {
+        document.getElementById('clipboard').click();
+        document.getElementById('get').click();
+      }
+    });
+    await page.waitForTimeout(60); // Flush noVNC's throttled mouse events.
+    const sent = input.slice(start);
+    if (blocked) return assert.deepEqual(sent, [], 'Input while checking the screen');
+    assert(sent.some(m => m[0] === 5 && m[1] === 1), 'Missing pointer down');
+    assert(sent.some(m => m[0] === 5 && m[1] === 0), 'Missing pointer up');
+    assert(sent.some(m => m[0] === 4 && m[1] === 1), 'Missing key down');
+    assert(sent.some(m => m[0] === 4 && m[1] === 0), 'Missing key up');
+    assert(sent.includes('type q'));
+  };
+  await page.goto(base);
+  await page.evaluate(() => {
+    // noVNC checks for own properties or an immediate prototype. Playwright
+    // puts some WebSocket members further up the prototype chain.
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args);
+        for (const key of ['send', 'close', 'binaryType', 'onerror', 'onmessage', 'onopen', 'protocol', 'readyState']) {
+          if (Object.hasOwn(this, key)) continue;
+          Object.defineProperty(this, key, {
+            enumerable: true, get: () => super[key], set: value => { super[key] = value; }
+          });
+        }
+      }
+    };
+  });
+  await page.fill('#name', 'Alex');
+  await page.click('#join button');
+  await visible('#state.live');
+  await answer();
+  // Even an unsolicited ServerCutText must leave the device clipboard alone.
+  lines.at(-1).send(Buffer.from([3, 0, 0, 0, 0, 0, 0, 1, 65]));
+  await attempt(false);
+
+  // Transfers require a deliberate request. Leave one reply in flight.
+  await page.click('#clipboard');
+  await page.fill('#outgoing', 'sample');
+  await page.click('#send');
+  await reply({ to: 'clip', ok: true });
+  await visible('#send:enabled');
+  await page.click('#get');
+  await seen(true);
+  await reply({ to: 'copy', ok: true, text: 'late' });
+  await attempt(true);
+
+  // Socket first, then access.
+  let release;
+  delay = new Promise(resolve => { release = resolve; });
+  await wake();
+  await answer();
+  await attempt(true);
+  release();
+  delay = null;
+  await visible('#controls');
+  await attempt(false);
+  await page.click('#clipboard');
+  for (const field of ['#outgoing', '#incoming']) assert.equal(await page.inputValue(field), '');
+  await page.fill('#outgoing', 'unsent draft');
+
+  // Access first, then socket.
+  await seen(true);
+  const access = page.waitForResponse(base + '/api/here');
+  await wake();
+  await (await access).finished();
+  await attempt(true);
+  await answer();
+  await visible('#controls');
+  await attempt(false);
+
+  // Lose the line mid-check. A delayed answer must not unlock its successor.
+  await seen(true);
+  await wake();
+  const stale = probes.at(-1);
+  await attempt(true);
+  await lines.at(-1).close({ code: 1013, reason: 'Try again in a moment.' });
+  await visible('#retry:enabled');
+  await page.click('#retry');
+  await page.locator('#state.live').waitFor({ state: 'attached' });
+  assert.equal(lines.length, 2);
+  assert.notEqual(probes.at(-1), stale);
+  await answer(stale);
+  await attempt(true);
+  await answer();
+  await visible('#controls');
+  await attempt(false);
+  await page.click('#clipboard');
+  for (const field of ['#outgoing', '#incoming']) assert.equal(await page.inputValue(field), '');
+  assert.deepEqual(input.filter(m => typeof m === 'string'),
+    ['type q', 'clip sample', 'copy', 'type q', 'type q', 'type q'], 'No deferred or repeated transfers');
+  assert.equal(input.filter(m => m[0] === 4 && m[1] === 1).length, 4);
+  assert.equal(input.filter(m => m[0] === 5 && m[1] === 1).length, 4);
+  assert(!input.some(m => m[0] === 6), 'Unexpected RFB clipboard write');
+  assert.deepEqual(await page.evaluate(() => clipboardCalls), []);
+  assert.deepEqual(errors, []);
+  console.log('PASS real noVNC key, pointer and text traffic, both wake orders, replacement and manual clipboard only');
+}
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true,
+    args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
+  try { await run(await browser.newPage({ viewport: { width: 800, height: 600 } })); }
+  finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
