@@ -254,6 +254,8 @@ async function run(page, phone) {
   await click('#join button');
   await visible('#state.live');
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
+  assert.equal(await page.innerText('#state'), 'My screen');
+  assert(await page.isHidden('#shared'));
   await visible('#touch');
   await page.setViewportSize({ width: 320, height: 660 });
   assert(await page.evaluate(() => document.querySelector('#bar').getBoundingClientRect().width <= innerWidth));
@@ -279,9 +281,38 @@ async function run(page, phone) {
   }, joined);
   assert.equal(await page.inputValue('#typing'), '');
   assert.deepEqual(await page.evaluate(() => view.keys), []);
+  await page.tap('#typing');
+  await visible('#keys');
+  const control = down => [0xffe3, 'ControlLeft', down];
+  const tapKey = async selector => {
+    await page.tap(selector);
+    assert(await page.evaluate(() => document.activeElement.id === 'typing'));
+  };
+  await tapKey('#ctrl');
+  assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'true');
+  assert.deepEqual(await page.evaluate(() => view.keys), []);
+  await page.keyboard.insertText('c');
+  assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'false');
+  await page.keyboard.insertText('é');
+  await tapKey('#ctrl');
+  await tapKey('#ctrl');
+  await tapKey('[data-key=Escape]');
+  await tapKey('[data-key=Tab]');
+  await tapKey('#ctrl');
+  for (const direction of ['Left', 'Up', 'Right', 'Down']) await tapKey('[data-key=Arrow' + direction + ']');
+  await tapKey('#ctrl');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await page.evaluate(() => view.keys), [
+    control(true), [99, undefined], control(false), [0xff1b, 'Escape'], [0xff09, 'Tab'],
+    control(true), [0xff51, 'ArrowLeft'], control(false), [0xff52, 'ArrowUp'],
+    [0xff53, 'ArrowRight'], [0xff54, 'ArrowDown'], control(true), [0xff0d, 'Enter'], control(false)
+  ]);
+  await tapKey('#ctrl');
   const reply = data => sockets[3].send(JSON.stringify(data));
   await page.tap('#clipboard');
   await visible('#transfer');
+  assert(await page.isHidden('#keys'));
+  assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'false');
   await page.tap('#get');
   assert(await page.isDisabled('#get'));
   await page.fill('#outgoing', 'one\n二');
@@ -316,14 +347,27 @@ async function run(page, phone) {
   await reply({ to: 'type', ok: false, error: 'nothing they do counts now' });
   await visible('text=nothing they do counts now');
   assert.deepEqual(frames.slice(2).map(([, data]) => data), ['size 320x660',
-    'type Hi! é ß € 中文 🙂', 'type \b', 'type \n', 'type ' + joined, 'copy', 'clip one\n二', 'copy', 'copy']);
+    'type Hi! é ß € 中文 🙂', 'type \b', 'type \n', 'type ' + joined, 'type é', 'copy', 'clip one\n二', 'copy', 'copy']);
   main = true;
   await click('#leave');
   await visible('#main');
   await click('#main');
   await visible('#state.live');
   assert(await page.isHidden('#clipboard'));
-  await page.tap('#typing');
+  assert.equal(await page.innerText('#state'), 'Main, shared');
+  await page.mouse.move(1, 1);
+  await visible('#shared');
+  await page.tap('#quick');
+  await tapKey('#ctrl');
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 420 });
+    assert(await page.evaluate(() => ['keys', 'bar', 'state'].every(id => {
+      const box = document.getElementById(id).getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+    }) && getComputedStyle(document.getElementById('state')).fontSize !== '0px'));
+    if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-keys-' + width + '.png') });
+  }
+  await tapKey('#ctrl');
   await page.keyboard.insertText('Hi!');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter');
@@ -332,13 +376,15 @@ async function run(page, phone) {
     shift(true), [72], shift(false), [105], shift(true), [33], shift(false),
     [0xff08, 'Backspace'], [0xff0d, 'Enter']
   ]);
+  await tapKey('#ctrl');
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'false');
   await visible('#cover');
   await page.tap('#cancel');
   await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, resize, Unicode, clipboard, touch typing, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, drag release, resize, Unicode, clipboard, touch typing, extra keys, shared labels, late events, controls and cleanup');
 }
 
 async function signIn(page, base, remembered) {

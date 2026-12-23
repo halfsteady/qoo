@@ -48,7 +48,11 @@ The main screen always scales locally. Its viewers send no size requests.
 
 ## Typing and clipboard
 
+The toolbar identifies the current view as **My screen** or **Main, shared**. The shared label stays visible when the toolbar collapses. Everyone watching the main screen can see what you do there.
+
 On a personal screen, focus a field in the remote app and choose **Type** in the bottom controls. The field sends each committed edit as one `type` message, up to 2,000 Unicode code points. Enter and Backspace travel in the same order as the text. The field clears after each edit and ignores paste and drop. Select the remote screen again to return to ordinary noVNC keyboard input.
+
+While **Type** has focus, tap **Esc**, **Tab** or an arrow to send that key. Tap **Ctrl** and then a single key, for example **C**. Ctrl lights up until you use it, tap it again, leave the field or hide the page. A multi-character input method commit cancels Ctrl and keeps the text together.
 
 **Clipboard** is available only on personal screens. Paste up to 262,144 code points into the panel and choose **Send to screen** (`clip`). Then paste in the remote app. To go the other way, copy in the app, choose **Get from screen** (`copy`) and copy the selected result by hand. The page never reads or writes the device clipboard automatically. Closing the panel clears both fields and discards any pending result. Only one read can be pending, even across panel openings.
 

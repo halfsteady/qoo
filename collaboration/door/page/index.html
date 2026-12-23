@@ -91,10 +91,20 @@
     <div id="controls">
       <p id="feedback" role="status" hidden></p>
       <div id="compact">
+        <span id="shared" hidden>Main, shared</span>
         <button id="quick" hidden>Type</button>
         <button id="handle" aria-label="Show screen controls" aria-expanded="false" aria-controls="bar" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
         </button>
+      </div>
+      <div id="keys" role="group" aria-label="Extra keys" hidden>
+        <button data-key="Escape">Esc</button>
+        <button data-key="Tab">Tab</button>
+        <button id="ctrl" aria-pressed="false" aria-label="Ctrl for the next key">Ctrl</button>
+        <button data-key="ArrowLeft" aria-label="Left arrow">←</button>
+        <button data-key="ArrowUp" aria-label="Up arrow">↑</button>
+        <button data-key="ArrowDown" aria-label="Down arrow">↓</button>
+        <button data-key="ArrowRight" aria-label="Right arrow">→</button>
       </div>
       <div id="bar">
         <span id="state" role="status">Connecting…</span>

@@ -349,6 +349,23 @@ function textReply(session, reply) {
   } else $('received').textContent = 'The screen clipboard is empty.';
 }
 
+// A phone keyboard can shrink the visible area without resizing the layout.
+function positionKeys() {
+  const viewport = window.visualViewport;
+  const offset = viewport && !$('keys').hidden && viewport.scale === 1
+    ? window.innerHeight - viewport.height - viewport.offsetTop : 0;
+  $('controls').style.setProperty('--keyboard', (Math.max(0, offset) + 8) + 'px');
+}
+window.visualViewport?.addEventListener('resize', positionKeys);
+window.visualViewport?.addEventListener('scroll', positionKeys);
+
+const keysyms = {
+  Escape: 0xff1b, Tab: 0xff09, ArrowLeft: 0xff51, ArrowUp: 0xff52,
+  ArrowRight: 0xff53, ArrowDown: 0xff54, Enter: 0xff0d, Backspace: 0xff08
+};
+// Prevent the buttons taking focus from the editable field on a tap.
+$('keys').onpointerdown = $('keys').onmousedown = event => event.preventDefault();
+
 // The dedicated field sends committed text on personal screens. The canvas
 // keeps noVNC’s keyboard path and the main screen only accepts keys.
 function touchKeyboard(session) {
@@ -356,8 +373,36 @@ function touchKeyboard(session) {
   const input = $('typing');
   const { rfb } = session;
   const ready = () => active === session && session.live && !session.paused && document.activeElement === input;
+  let ctrl = false;
+  function arm(on) {
+    ctrl = on;
+    $('ctrl').setAttribute('aria-pressed', String(on));
+  }
+  // Ctrl stays local until the next key, then travels as a complete chord.
+  function key(symbol, code) {
+    if (!ready()) return;
+    if (!ctrl) return rfb.sendKey(symbol, code);
+    arm(false);
+    rfb.sendKey(0xffe3, 'ControlLeft', true);
+    try { rfb.sendKey(symbol, code); }
+    finally { rfb.sendKey(0xffe3, 'ControlLeft', false); }
+  }
+  $('keys').onclick = event => {
+    if (!ready()) return;
+    if (event.target === $('ctrl')) return arm(!ctrl);
+    const code = event.target.dataset.key;
+    if (code) key(keysyms[code], code);
+  };
   function text(value) {
     if (!ready() || !value) return;
+    if (ctrl) {
+      // Never split a multi-character IME commit or joined emoji into keys.
+      if ([...value].length === 1) {
+        const n = /^[A-Z]$/.test(value) ? value.toLowerCase().codePointAt(0) : value.codePointAt(0);
+        return key(n <= 255 ? n : 0x01000000 + n);
+      }
+      arm(false);
+    }
     if (session.own) {
       if ([...value].length > 2000) return feedback('Type up to 2,000 characters at once.');
       session.socket.send('type ' + value);
@@ -382,9 +427,19 @@ function touchKeyboard(session) {
     input.value = ready() ? ' ' : '';
     input.setSelectionRange(input.value.length, input.value.length);
   };
-  input.onfocus = reset;
+  input.onfocus = () => {
+    reset();
+    $('keys').hidden = false;
+    positionKeys();
+  };
   let committed;
-  input.onblur = () => { committed = null; input.value = ''; };
+  input.onblur = () => {
+    arm(false);
+    committed = null;
+    input.value = '';
+    $('keys').hidden = true;
+    positionKeys();
+  };
   input.onpaste = input.ondrop = event => event.preventDefault();
   input.addEventListener('compositionend', event => {
     if (!ready()) return;
@@ -398,11 +453,11 @@ function touchKeyboard(session) {
     if (event.isComposing || !ready()) return;
     if (event.inputType === 'insertText' && event.data !== committed) text(event.data);
     else if (event.inputType === 'insertLineBreak') {
-      if (session.own) text('\n');
-      else rfb.sendKey(0xff0d, 'Enter');
+      if (session.own && !ctrl) text('\n');
+      else key(keysyms.Enter, 'Enter');
     } else if (event.inputType === 'deleteContentBackward') {
-      if (session.own) text('\b');
-      else rfb.sendKey(0xff08, 'Backspace');
+      if (session.own && !ctrl) text('\b');
+      else key(keysyms.Backspace, 'Backspace');
     }
     committed = null;
     reset();
@@ -560,6 +615,8 @@ function stop() {
   feedback('');
   $('clipboard').hidden = true;
   $('display').replaceChildren();
+  $('typing').blur();
+  $('keys').onclick = null;
   $('touch').hidden = true;
   $('typing').value = '';
   $('typing').replaceWith($('typing').cloneNode(false));
@@ -640,6 +697,8 @@ async function openScreen(choice) {
   show('screen');
   $('state').textContent = 'Connecting…';
   $('state').classList.remove('live');
+  $('state').classList.toggle('shared', !session.own);
+  $('shared').hidden = session.own;
   controls(true);
   const mount = document.createElement('div');
   session.release = heldInput(mount);
@@ -688,7 +747,7 @@ async function openScreen(choice) {
         if (choice.name) save('lastConnectedName', choice.name);
         watchSize(session, mount, openingSize);
       }
-      $('state').textContent = 'Connected';
+      $('state').textContent = session.own ? 'My screen' : 'Main, shared';
       $('state').classList.add('live');
       askHere(session);
       if (document.hidden) return suspend(session);
