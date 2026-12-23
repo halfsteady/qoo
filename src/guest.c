@@ -214,16 +214,13 @@ static void handle_frame(struct wl_listener *listener, void *data) {
 
 /* ---- coming and going ------------------------------------------------------ */
 
-/* Is somebody else at that screen, while whoever this is of has nothing in their
- * hand? (The same person, at another device or in another tab.) */
-static bool only_looked(struct qoo_device *device) {
-	size_t held = device->kind == QOO_DEVICE_POINTER ?
-		wlr_pointer_from_input_device(device->wlr_device)->button_count :
-		device->keyboard->num_keycodes;
+/* Is that screen looked at from somewhere else as well? (By the same person, at
+ * another device or in another tab.) */
+static bool another_looks(struct qoo_device *device) {
 	struct qoo_device *other;
 	wl_list_for_each(other, &device->server->devices, link) {
 		if (other->guest == device->guest && other->guest_by != device->guest_by) {
-			return held == 0;
+			return true;
 		}
 	}
 	return false;
@@ -231,18 +228,28 @@ static bool only_looked(struct qoo_device *device) {
 
 /* It is about to go. wlroots will let go of what is held down on it, one by
  * one, which to an app is a click, or a key let go of: before that, they have
- * nothing in their hands. */
+ * nothing in their hands. (What they hold at another device they go on holding: a tab
+ * that is closed with Ctrl+W goes with those two keys down.) */
 static void handle_going(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, guest_going);
 	wl_list_remove(&device->guest_going.link);
 	wl_list_init(&device->guest_going.link);
-	if (device->cursor && only_looked(device)) {
-		if (device->cursor->last_pointer == device) {
-			device->cursor->last_pointer = NULL; // (what is held is held by the other)
+	struct qoo_cursor *cursor = device->cursor;
+	if (!cursor) {
+		return;
+	}
+	device->guest_in = cursor->focus ? cursor->focus->id : 0;
+	if (!another_looks(device)) {
+		qoo_guest_let_go(cursor);
+	} else if (device->kind == QOO_DEVICE_POINTER) {
+		if (wlr_pointer_from_input_device(device->wlr_device)->button_count > 0) {
+			qoo_cursor_drop_buttons(cursor);
+		} else if (cursor->last_pointer == device) {
+			cursor->last_pointer = NULL; // (what is held is held by the other)
 		}
-	} else if (device->cursor) {
-		device->guest_in = device->cursor->focus ? device->cursor->focus->id : 0;
-		qoo_guest_let_go(device->cursor);
+	} else if (device->keyboard->num_keycodes > 0) {
+		qoo_launcher_let_go(cursor);
+		qoo_cursor_set_focus_quiet(cursor, NULL);
 	}
 }
 

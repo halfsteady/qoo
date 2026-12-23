@@ -10680,6 +10680,86 @@ def test_who_does_not_wait_at_the_door(s):
     s.alive()
 
 
+def test_the_door_when_qoo_does_not_answer(s):
+    """qoo hangs, and what sends the picture ends: whoever looked is told so, and not that
+    all is well; and they do not take up a place. Nor does who comes back to a screen that
+    is to have another size, for longer than anybody waits."""
+    door, port = the_door(s, "--stay", "30", "--most", "1", "--slow", "2")
+    come = lambda size="600x400": Browser(port, "screen=own&name=Alex&width=%s&height=%s" % tuple(size.split("x")))
+    alex = come()
+    alex.viewer()
+    os.kill(s.proc.pid, signal.SIGSTOP)
+    try:
+        began = time.monotonic()
+        for one in started_by(door):
+            os.kill(one, signal.SIGKILL)
+        assert "stopped" in alex.reason() and alex.code == 1012, (alex.why, alex.code)
+        assert time.monotonic() - began < 5
+        for _ in range(3):  # (there is room for one)
+            again = come()
+            began = time.monotonic()
+            assert "too long" in again.reason() and time.monotonic() - began < 4, again.why
+    finally:
+        os.kill(s.proc.pid, signal.SIGCONT)
+    come().viewer()
+    s.alive()
+
+
+def test_a_screen_that_does_not_get_its_size(s):
+    """Somebody comes back from another device, and qoo answers all but how big it is to
+    be. They are told that it takes too long, and the next one is let in."""
+    path = os.path.join(s.dir, "between.sock")
+    held, free = threading.Event(), threading.Event()
+    listening = socket.socket(socket.AF_UNIX)
+    listening.bind(path)
+    listening.listen()
+
+    def between(browser):
+        qoo = socket.socket(socket.AF_UNIX)
+        qoo.connect(s.env["QOO_SOCKET"])
+
+        def back():
+            with contextlib.suppress(OSError):
+                while data := qoo.recv(65536):
+                    browser.sendall(data)
+        threading.Thread(target=back, daemon=True).start()
+        with contextlib.suppress(OSError):
+            for line in browser.makefile("rb"):
+                if held.is_set() and re.match(rb"audience \d+ size ", line):
+                    free.wait(20)
+                qoo.sendall(line)
+        qoo.close()
+
+    def all_of_them():
+        with contextlib.suppress(OSError):
+            while True:
+                threading.Thread(target=between, args=(listening.accept()[0],), daemon=True).start()
+    threading.Thread(target=all_of_them, daemon=True).start()
+    s.env["QOO_SOCKET"], real = path, s.env["QOO_SOCKET"]
+    try:
+        door, port = the_door(s, "--stay", "30", "--most", "1", "--slow", "2")
+    finally:
+        s.env["QOO_SOCKET"] = real
+    come = lambda size: Browser(port, "screen=own&name=Alex&width=%d&height=%d" % size)
+    first = come((600, 400))
+    first.viewer()
+    first.close()
+    wait_for(lambda: not started_by(door), "it to be put away")
+    held.set()
+    second = come((390, 750))
+    began = time.monotonic()
+    assert "too long" in second.reason() and 1 < time.monotonic() - began < 4, second.why
+    assert not started_by(door)
+    held.clear()
+    free.set()
+    third = come((700, 500))
+    third.viewer()
+    wait_for(lambda: [(x["width"], x["height"]) for x in s.cmd("audiences")["audiences"]] == [(700, 500)],
+             "it to be as big as the last of them")
+    listening.close()
+    s.alive()
+
+
 def test_a_viewer_that_hangs(s):
     """The program that sends somebody their screen does not go on. What they say to the
     door itself is heard, however much is waiting; and it does not outlive them."""
@@ -10721,17 +10801,13 @@ def test_a_viewer_that_hangs(s):
     # What waits is counted by what it takes, also with nothing in it; and is in order.
     async def many():
         said = script("qoo-door", "scripts").Said()
-        for n in range(300):
-            await said.put(2, b"%03d" % n, 10000)
-        await said.put(1, b"words", 10000)
-        await said.put(2, b"more", 10000)
+        assert all([said.put(2, b"%03d" % n, 10000) for n in range(300)])
+        assert said.put(1, b"words", 10000) and said.put(2, b"more", 10000)
         assert len(said.all) == 3
         assert await said.get() == (2, b"".join(b"%03d" % n for n in range(300)))
         assert [await said.get(), await said.get()] == [(1, b"words"), (2, b"more")] and said.size == 0
-        with contextlib.suppress(asyncio.TimeoutError):
-            for n in range(1000):
-                await asyncio.wait_for(said.put(1, b"", 10000), 0.2)
-        assert len(said.all) < 100, len(said.all)
+        assert sum(said.put(1, b"", 10000) for n in range(1000)) == len(said.all) < 100, len(said.all)
+        assert not said.put(2, bytes(20000), 10000) and said.size <= 10000
     asyncio.run(many())
     # Nor does it outlive the door.
     [slow] = started_by(door)
@@ -10788,6 +10864,27 @@ def test_one_of_two_tabs_is_closed(s):
     wait_for(lambda: len(started_by(door)) == 1, "the first to be gone")
     second.type("m both\n")
     expect_file(os.path.join(s.dir, "typed"), "from both\n")
+    # It is closed with Ctrl+W, and goes with both of those down: what they drag in the
+    # other goes on, and so do they in that window. The app does not hear that they are
+    # let go of (which presses a button, if it is the space bar).
+    first = come()
+    s.cmd("focus", alex, titled(s, "one")["id"])
+    w = place("one")
+    x, y = round(w["x"] + w["width"] / 2), round(w["y"] + w["height"] / 2)
+    app.listen()
+    second.pointer(x, y, 1)
+    wait_for(lambda: app.heard("button"), "it to hear the button")
+    for sym in (0xFFE3, ord("w")):
+        first.s.sendall(struct.pack("!BBxxI", 4, 1, sym))
+    time.sleep(0.3)
+    first.close()
+    wait_for(lambda: len(started_by(door)) == 1, "the first to be gone")
+    time.sleep(0.2)
+    assert len(app.heard("button")) == 1 and not app.heard("leave"), app.said()[app.at:]
+    assert app.heard("key") == ["key one down"] * 2, app.heard("key")
+    assert s.cursors()[alex]["focus"] == titled(s, "one")["id"], "they are not in it any more"
+    second.pointer(x + 10, y + 10, 0)
+    wait_for(lambda: len(app.heard("button")) == 2, "it to hear that it is let go of")
     # What the one that goes does hold comes to nothing, and is no click.
     first = come()
     s.cmd("focus", alex, titled(s, "one")["id"])
@@ -11143,6 +11240,16 @@ gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.
     assert here(alex)["main"] is False
     s.cmd("person", names["Alexx"]["id"], "admin", "on")
     assert here(alex)["main"] is True
+    there = main(alex)
+    there.viewer()
+    os.kill(s.proc.pid, signal.SIGSTOP)
+    try:
+        time.sleep(3.5)  # (whether they are one still is being asked)
+        os.kill(max(started_by(inside)), signal.SIGKILL)
+        began = time.monotonic()
+        assert "stopped" in there.reason() and there.code == 1012 and time.monotonic() - began < 5, there.why
+    finally:
+        os.kill(s.proc.pid, signal.SIGCONT)
     there = main(alex)
     there.viewer()
     s.cmd("person", names["Alexx"]["id"], "admin", "off")
@@ -14145,6 +14252,7 @@ TESTS = [
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
     test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
+         test_the_door_when_qoo_does_not_answer, test_a_screen_that_does_not_get_its_size,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,

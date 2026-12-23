@@ -250,6 +250,7 @@ struct qoo_mirror {
 	double scale;   // so many points there are where it is shown to one of what is copied
 	struct mirror_item *items;
 	int n, room;
+	bool partial;   // something is not in it, for want of memory
 };
 
 /* How often an app has drawn that; or which of qoo's own pictures it is. */
@@ -312,6 +313,7 @@ static void mirror_add(struct qoo_mirror *mirror, struct wlr_scene_node *node,
 			wlr_scene_buffer_create(mirror->tree, fine ? fine : from->buffer);
 		if (!copy) {
 			wlr_buffer_unlock(fine);
+			mirror->partial = true;
 			return;
 		}
 		item.fine = fine;
@@ -578,7 +580,7 @@ struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree
 			shape = mirror_sum(node, shape, false);
 		}
 	}
-	if (was && was->shape == shape) {
+	if (was && was->shape == shape && !was->partial) {
 		int at = 0;
 		was->scale = scale;
 		mirror_follow(was, of, &at);

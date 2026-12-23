@@ -83,7 +83,8 @@ static struct qoo_buffer *buffer_create(int width, int height) {
 	}
 	int pw = (int)ceil(width * draw_scale), ph = (int)ceil(height * draw_scale);
 	static uint32_t numbers;
-	buffer->number = ++numbers;
+	numbers += numbers == UINT32_MAX ? 2 : 1; // (0 is that of no picture)
+	buffer->number = numbers;
 	buffer->width = width;
 	buffer->height = height;
 	buffer->surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw, ph);
