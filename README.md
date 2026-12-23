@@ -912,8 +912,8 @@ that clicked. To use a third-party bar instead of the built-in panel:
 **Settings** is in the launcher (and on `Mod+,`): a page drawn by qoo, for
 the cursor that opened it.
 
-- *General*: the shortcut key, terminal, screenshot command, and when to
-  lock.
+- *General* has the shortcut key, terminal, screenshot command, when to
+  lock, and **Offer to open again what was open**.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
@@ -933,6 +933,18 @@ the cursor that opened it.
 What you choose takes effect at once and is kept in `~/.config/qoo/settings`
 (or `$QOO_SETTINGS`), a file qoo writes. `qooctl set terminal kitty` does the
 same from a script, and `qooctl settings` lists what has been set.
+
+After a restart, the first row in **Apps** offers to open your apps again
+on their desktops, in their old places where they fit. Choose the row to
+open them or its × to forget the offer. You can also open them one at a
+time. An admin can reopen the main screen’s apps too. What comes back
+inside each app is up to that app.
+
+This is on by default. Every few seconds, if anything changed, qoo saves
+the person, desktop, position and app ID in `settings.reopen` beside the
+settings file. Only apps picked from the launcher by their desktop entry
+are saved. Commands, file names, window titles and the apps of agents
+and guests are left out. Turning the setting off clears the list.
 
 Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
 

@@ -1188,6 +1188,10 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	} else {
 		snprintf(row->value, sizeof(row->value), "Never");
 	}
+	row = add_item(sheet, "reopen", "Offer to open again what was open", ACT_SET_TO);
+	snprintf(row->ref, sizeof(row->ref), "reopen");
+	row->check = strcmp(setting_or_env(server, "reopen", NULL), "off") != 0;
+	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
 	row = add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
 	add_text(sheet, "Type in a box and press Enter. What you choose here is kept "

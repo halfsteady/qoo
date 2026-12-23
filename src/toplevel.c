@@ -1449,15 +1449,21 @@ bool qoo_app_has_window(struct qoo_server *server, const char *id, const char *w
  * nothing has come of that launch yet, the window is that cursor's.
  */
 static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
-		struct qoo_cursor *owner) {
+		struct qoo_cursor *owner, struct qoo_launch **direct) {
 	struct qoo_server *server = toplevel->server;
 	const char *app_id = toplevel->xdg_toplevel->app_id;
 	uint32_t now = qoo_now_msec();
 	/* A launch whose own program opened this is spent. */
 	int depth = 0;
+	int matches = 0;
 	for (pid_t p = toplevel->cseat->pid; p > 1 && depth < 32; p = parent_pid(p), depth++) {
 		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
 			if (server->spawns[i].pid == p) {
+				struct qoo_launch *l = &server->spawns[i];
+				if (depth <= 1 && !toplevel->cseat->had_window && !l->used &&
+						now - l->time <= 10000) {
+					*direct = ++matches == 1 ? l : NULL;
+				}
 				server->spawns[i].used = true;
 			}
 		}
@@ -1622,6 +1628,8 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, map);
 	struct qoo_server *server = toplevel->server;
 
+	struct qoo_launch *direct = NULL;
+	toplevel->reopen_id[0] = '\0';
 	toplevel->mapped = true;
 	wl_list_remove(&toplevel->link);
 	wl_list_insert(&server->toplevels, &toplevel->link);
@@ -1640,7 +1648,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	if (!owner) {
 		owner = qoo_cseat_owner_cursor(toplevel->cseat);
 		opened_for(toplevel, owner, OPENED_THERE);
-		struct qoo_cursor *other = launched_elsewhere(toplevel, owner);
+		struct qoo_cursor *other = launched_elsewhere(toplevel, owner, &direct);
 		if (other) {
 			owner = other;
 			opened_for(toplevel, other, OPENED_GUESS);
@@ -1729,11 +1737,12 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	qoo_toplevel_restack(server); // (it is drawn where it was made, or was last)
 	qoo_toplevel_raise(toplevel);
 
+	bool placed = qoo_reopen_mapped(toplevel, owner, came_of ? launch : direct);
 	qoo_toplevel_refresh_focus(toplevel);
-	if (owner) {
+	if (owner && (!placed || qoo_toplevel_in_reach(toplevel, owner))) {
 		qoo_cursor_set_focus(owner, toplevel);
 	}
-	if (toplevel->xdg_toplevel->requested.fullscreen && !users_doing(toplevel)) {
+	if (!placed && toplevel->xdg_toplevel->requested.fullscreen && !users_doing(toplevel)) {
 		qoo_toplevel_set_fullscreen(toplevel, true, owner ? qoo_cursor_roams(owner) :
 			agents_doing(toplevel));
 	}
@@ -1802,7 +1811,10 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		qoo_toplevel_update_visibility(toplevel);
 		qoo_toplevel_refresh_focus(toplevel);
 	}
-	qoo_cursor_set_focus(cursor, toplevel);
+	if (!fresh || !qoo_reopen_mapped(toplevel, cursor, launch) ||
+			qoo_toplevel_in_reach(toplevel, cursor)) {
+		qoo_cursor_set_focus(cursor, toplevel);
+	}
 	qoo_panel_update(server);
 	if (fresh) {
 		qoo_launched_window(toplevel, launch->number);

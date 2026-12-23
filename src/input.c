@@ -296,6 +296,7 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 			qoo_launched_awaits(server, server->spawns[server->spawn_next].number); i++) {
 		server->spawn_next = (server->spawn_next + 1) % QOO_SPAWN_TABLE;
 	}
+	server->spawns[server->spawn_next].reopen_id[0] = '\0';
 	server->spawns[server->spawn_next].number = number;
 	server->spawns[server->spawn_next].pid = pid;
 	server->spawns[server->spawn_next].cursor_id = cursor ? cursor->id : 0;

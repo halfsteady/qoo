@@ -110,6 +110,7 @@ void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 #define LAUNCHER_MAX_RESULTS 256
 #define LAUNCHER_RUN (-1) // the row that runs what was typed, as a command
 #define LAUNCHER_WINDOW (-2)
+#define LAUNCHER_REOPEN (-3)
 #define LAUNCHER_WINDOWS 5
 struct qoo_found { // a window that is open, among what was searched for
 	uint32_t id, opening;
@@ -134,7 +135,8 @@ struct qoo_launcher {
 	struct qoo_found found[LAUNCHER_WINDOWS];
 	int nfound, first_window;
 	bool find_only; // they may open no apps where they are
-	int results[LAUNCHER_MAX_RESULTS]; // app indices, LAUNCHER_WINDOW or LAUNCHER_RUN
+	int results[LAUNCHER_MAX_RESULTS]; // app indices, or one of the special rows above
+	int reopen; // number of apps offered in the first row, if any
 	int nresults;
 	bool runnable; // what is typed names a program there is
 	bool contained; // it runs in a container, with what is in that

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Open again what was open.** After a restart, Apps offers to reopen the apps you picked there, on their desktops. Choose the × to pass, or turn the offer off in Settings → General.
+
 - **Everybody with a screen of their own.** One address (`./dev host`, or `qoo-door`): whoever opens it in a browser says what they are called, and has the same desktops and windows as everybody on a screen that is theirs. They go to another desktop, and look about an infinite one, without turning anybody else's. Or they join the main screen. Reload the page and it is as it was. On a phone there is a field to type in.
 - **Signing in, through Tailscale.** `./dev host`, and `qoo-share --door --tailnet`, know whose machine somebody comes from. You are an admin at once; anybody else is asked about on the main screen before they see anything, and can be shown out again in Settings → Qooers. What you say of somebody goes with their account. The main screen is for admins, and its VNC port only for this machine. `QOO_HOST_SIGNIN=off` and `--no-signin` do without.
 - `./dev host` looks first whether Docker and Tailscale are there and the ports are free, and leaves the session that runs alone if not. It used to end that one, with all that was open in it, and then find out. `QOO_HOST_SIGNIN` takes *yes* and *1* for *on*, and refuses what it does not know. `qoo-share` that comes to nothing takes away all that it began.

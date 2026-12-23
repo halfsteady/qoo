@@ -146,7 +146,7 @@ static void config_line(struct qoo_server *server, const char *path, int number,
  * that qoo rewrites whole. On start they come before the config file and
  * after the environment.
  */
-static void settings_path(char *path, size_t size) {
+void qoo_settings_path(char *path, size_t size) {
 	const char *explicit_path = getenv("QOO_SETTINGS");
 	const char *config_home = getenv("XDG_CONFIG_HOME");
 	const char *home = getenv("HOME");
@@ -229,7 +229,7 @@ static void settings_unsaved(struct qoo_server *server, const char *path) {
 
 static void settings_save(struct qoo_server *server) {
 	char path[512], tmp[540], dir[512];
-	settings_path(path, sizeof(path));
+	qoo_settings_path(path, sizeof(path));
 	if (!path[0]) {
 		return;
 	}
@@ -270,6 +270,9 @@ static const char *setting_env(const char *key) {
 /* Is there a setting of this name? (Besides those with a variable, there are
  * families of them: a screen's desktops, how to lend, and so on.) */
 bool qoo_setting_known(const char *key) {
+	if (!strcmp(key, "reopen")) {
+		return true;
+	}
 	static const char *const families[] = {"agent.", "desktops.",
 		"desktop_colors.", "desktop_closed.", "desktop_infinite.", "desktop_use.",
 		"desktop_access.", "people.", "person.", "installs", "kept"};
@@ -353,6 +356,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		}
 	} else if (!strcmp(key, "lock_after")) {
 		qoo_lock_set_after(server, value ? atof(value) : 0);
+	} else if (!strcmp(key, "reopen")) {
+		qoo_reopen_changed(server);
 	} else if (!strcmp(key, "fullscreen")) {
 		server->fullscreen_desktop = !value || strcmp(value, "window");
 	}
@@ -371,7 +376,7 @@ void qoo_settings_describe(struct qoo_server *server, FILE *out) {
 
 static void settings_load(struct qoo_server *server) {
 	char path[512];
-	settings_path(path, sizeof(path));
+	qoo_settings_path(path, sizeof(path));
 	FILE *file = path[0] ? fopen(path, "r") : NULL;
 	if (!file) {
 		return;

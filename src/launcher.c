@@ -109,7 +109,7 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 	} else {
 		for (int i = 0; i < visible_rows(launcher); i++) {
 			int at = launcher->scroll + i;
-			int row = at < launcher->nresults ? launcher->results[at] : LAUNCHER_WINDOW - 1;
+			int row = at < launcher->nresults ? launcher->results[at] : LAUNCHER_REOPEN - 1;
 			does = mix(does, &row, sizeof(row));
 			if (row == LAUNCHER_WINDOW) {
 				const struct qoo_found *f = &launcher->found[at - launcher->first_window];
@@ -118,6 +118,8 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 				does = mix(does, &f->gone, sizeof(f->gone));
 			} else if (row == LAUNCHER_RUN) {
 				does = mix(does, launcher->query, strlen(launcher->query));
+			} else if (row == LAUNCHER_REOPEN) {
+				does = mix(does, &launcher->reopen, sizeof(launcher->reopen));
 			}
 		}
 	}
@@ -225,10 +227,29 @@ static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w
 	return true;
 }
 
+static void reopen_label(int count, char *label, size_t size) {
+	snprintf(label, size, "Open again what was open (%d app%s)", count, count == 1 ? "" : "s");
+}
+
 /* The windows in the list as they are now: called something else, or on another desktop.
  * Each stays in its row, so that nothing else gets under a click or an Enter that is on
  * its way; and one that has gone leaves it empty. Has anything changed? */
 static bool found_follow(struct qoo_launcher *launcher) {
+	/* Somebody may already have opened the apps from another cursor. The
+	 * offer is only ever there with an empty search, when no windows are listed. */
+	if (launcher->reopen) {
+		int count = qoo_reopen_count(launcher->cursor);
+		if (count == launcher->reopen) return false;
+		launcher->reopen = count;
+		if (!count) {
+			int *rows = launcher->results;
+			launcher->nresults--;
+			memmove(rows, rows + 1, (size_t)launcher->nresults * sizeof(*rows));
+			if (launcher->selected) launcher->selected--;
+			if (launcher->scroll) launcher->scroll--;
+		}
+		return true;
+	}
 	bool changed = false;
 	for (int i = 0; i < launcher->nfound; i++) {
 		struct qoo_found *f = &launcher->found[i], now;
@@ -348,6 +369,20 @@ static void launcher_render(struct qoo_launcher *launcher) {
 				cursor->color[2], 0.28);
 			cairo_fill(cr);
 		}
+		if (launcher->results[index] == LAUNCHER_REOPEN) {
+			char line[64];
+			reopen_label(launcher->reopen, line, sizeof(line));
+			th = qoo_text_block(NULL, "Sans 11", line, 0, 0, w - 72, 2, NULL);
+			qoo_text_block(cr, "Sans 11", line, 20, ry + (LAUNCHER_ROW - th) / 2.0,
+				w - 72, 2, text_color);
+			qoo_rounded_rect(cr, w - 43, ry + 8, 28, 28, 14);
+			cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
+			cairo_fill(cr);
+			qoo_text_size("Sans 14", "×", 0, &tw, &th);
+			qoo_text_draw(cr, "Sans 14", "×", w - 29 - tw / 2.0,
+				ry + (LAUNCHER_ROW - th) / 2.0, 0, text_color);
+			continue;
+		}
 		if (launcher->results[index] == LAUNCHER_WINDOW) {
 			const struct qoo_found *f = &launcher->found[index - launcher->first_window];
 			if (f->gone) {
@@ -457,7 +492,13 @@ static void launcher_refilter(struct qoo_launcher *launcher) {
 		launcher->first_window = at + (run_first ? 1 : 0);
 	}
 	launcher->nresults = apps + n;
-	if (launcher->runnable || (typed && !launcher->find_only && !launcher->nresults)) {
+	launcher->reopen = !launcher->query[0] && !launcher->find_only ?
+		qoo_reopen_count(launcher->cursor) : 0;
+	if (launcher->reopen) {
+		memmove(rows + 1, rows, (size_t)launcher->nresults * sizeof(*rows));
+		rows[0] = LAUNCHER_REOPEN;
+		launcher->nresults++;
+	} else if (launcher->runnable || (typed && !launcher->find_only && !launcher->nresults)) {
 		int run = run_first ? 0 : launcher->nresults;
 		memmove(rows + run + 1, rows + run, (size_t)(launcher->nresults - run) * sizeof(*rows));
 		rows[run] = LAUNCHER_RUN;
@@ -523,6 +564,12 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 	}
 	if (!launcher->nresults || launcher->find_only || !qoo_may_open(cursor)) {
 		return true;
+	} else if (launcher->results[launcher->selected] == LAUNCHER_REOPEN) {
+		if (found_follow(launcher)) {
+			launcher_render(launcher);
+			return true;
+		}
+		qoo_reopen_answer(cursor, true);
 	} else if (launcher->results[launcher->selected] == LAUNCHER_RUN) {
 		if (!launcher->runnable) {
 			return true; // (the row says so: nothing would come of it)
@@ -540,19 +587,8 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 			qoo_launcher_close(cursor);
 			qoo_lock(server);
 			return false;
-		} else if (app->terminal) {
-			char cmd[2048];
-			snprintf(cmd, sizeof(cmd), "%s -e %s", server->terminal_cmd, app->exec);
-			qoo_spawn(server, cursor, cmd);
 		} else {
-			char names[160];
-			snprintf(names, sizeof(names), "%s %s", app->id ? app->id : "",
-				app->wm_class ? app->wm_class : "");
-			/* From an app that is already running, a window of one's own:
-			 * left to itself it might add a tab to someone else's. */
-			bool another = app->new_window && !app->terminal &&
-				qoo_app_has_window(server, app->id, app->wm_class);
-			qoo_spawn_app(server, cursor, another ? app->new_window : app->exec, names);
+			qoo_reopen_start(cursor, app);
 		}
 	}
 	qoo_launcher_close(cursor);
@@ -573,6 +609,11 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
 		return launcher_activate(launcher);
+	case XKB_KEY_Delete:
+		if (launcher->reopen && launcher->selected == 0) {
+			qoo_reopen_answer(launcher->cursor, false);
+		}
+		break;
 	case XKB_KEY_Page_Down:
 	case XKB_KEY_End:
 		launcher_select(launcher, sym == XKB_KEY_End || launcher->selected +
@@ -909,7 +950,12 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 	int index = launcher_row_at(launcher, ly);
 	if (index >= 0) {
 		launcher->selected = index;
-		launcher_activate(launcher);
+		if (index == 0 && launcher->reopen && lx >= launcher->x + launcher->width - 50) {
+			qoo_reopen_answer(owner, false);
+			launcher_render(launcher);
+		} else {
+			launcher_activate(launcher);
+		}
 	}
 }
 
@@ -978,7 +1024,13 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 		} else if (apps++ < 21) {
 			fputs(first ? "" : ",", out);
 			first = false;
-			qoo_json_string(out, launcher->apps->apps[launcher->results[i]].name);
+			if (launcher->results[i] == LAUNCHER_REOPEN) {
+				char line[64];
+				reopen_label(launcher->reopen, line, sizeof(line));
+				qoo_json_string(out, line);
+			} else {
+				qoo_json_string(out, launcher->apps->apps[launcher->results[i]].name);
+			}
 		}
 	}
 	/* The row that runs the text as a command, counted from 0, if there is one. */

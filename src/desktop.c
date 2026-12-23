@@ -94,7 +94,7 @@ static void sweep_release(struct qoo_server *server) {
 /* The ordinary desktops have numbers of their own, from 0, that do not
  * change when a full-screen window gets one or gives it up. One of those
  * counts as the ordinary one before it. */
-static int ordinary_number(struct qoo_output *output, int desktop) {
+int qoo_ordinary_number(struct qoo_output *output, int desktop) {
 	int n = -1;
 	for (int d = 0; d <= desktop && d < output->ndesktops; d++) {
 		n += output->desktop_owner[d] == 0;
@@ -103,7 +103,7 @@ static int ordinary_number(struct qoo_output *output, int desktop) {
 }
 
 /* And back: the last one, if there are not so many. */
-static int ordinary_desktop(struct qoo_output *output, int number) {
+int qoo_ordinary_desktop(struct qoo_output *output, int number) {
 	int last = 0;
 	for (int d = 0; d < output->ndesktops; d++) {
 		if (!output->desktop_owner[d]) {
@@ -786,7 +786,7 @@ static void remember_home(struct qoo_toplevel *toplevel) {
 	int x = output->box.x, y = output->box.y;
 	snprintf(toplevel->home.screen, sizeof(toplevel->home.screen), "%s",
 		output->wlr_output->name);
-	toplevel->home.desktop = ordinary_number(output, toplevel->desktop);
+	toplevel->home.desktop = qoo_ordinary_number(output, toplevel->desktop);
 	toplevel->home.x = toplevel->tree->node.x - x;
 	toplevel->home.y = toplevel->tree->node.y - y;
 	toplevel->home.saved = moved_box(toplevel->saved, -x, -y);
@@ -815,7 +815,7 @@ static void go_home(struct qoo_toplevel *toplevel, struct qoo_output *output) {
 	toplevel->tile_y = y + toplevel->home.tile_y;
 	toplevel->output = output;
 	toplevel->desktop = toplevel->sticky ? output->desktop :
-		ordinary_desktop(output, toplevel->home.desktop);
+		qoo_ordinary_desktop(output, toplevel->home.desktop);
 	toplevel->home.screen[0] = '\0';
 	toplevel->nparked = 0;
 	struct qoo_cursor *cursor;
@@ -846,7 +846,7 @@ void qoo_desktop_output_gone(struct qoo_output *output) {
 		}
 		snprintf(server->gone[slot].screen, sizeof(server->gone[slot].screen), "%s",
 			output->wlr_output->name);
-		server->gone[slot].desktop = ordinary_number(output, output->desktop);
+		server->gone[slot].desktop = qoo_ordinary_number(output, output->desktop);
 	}
 	struct qoo_output *target = any_other_output(output);
 	struct qoo_toplevel *toplevel;
@@ -855,7 +855,7 @@ void qoo_desktop_output_gone(struct qoo_output *output) {
 			continue;
 		}
 		bool showing = toplevel->desktop == output->desktop;
-		int number = ordinary_number(output, toplevel->desktop);
+		int number = qoo_ordinary_number(output, toplevel->desktop);
 		remember_home(toplevel);
 		toplevel->output = target;
 		toplevel->nparked = 0;
@@ -875,7 +875,7 @@ void qoo_desktop_output_gone(struct qoo_output *output) {
 		if (showing) {
 			toplevel->desktop = target->desktop;
 		} else {
-			toplevel->desktop = ordinary_desktop(target, number);
+			toplevel->desktop = qoo_ordinary_desktop(target, number);
 			struct qoo_cursor *cursor;
 			wl_list_for_each(cursor, &server->cursors, link) {
 				qoo_cursor_forget_toplevel(cursor, toplevel);
@@ -961,7 +961,7 @@ void qoo_desktop_layout_changed(struct qoo_server *server) {
 			toplevel->output = output;
 			/* (Still on desktops of their own, if they were.) */
 			toplevel->desktop = toplevel->home.screen[0] && !toplevel->sticky ?
-				ordinary_desktop(output, toplevel->home.desktop) : output->desktop;
+				qoo_ordinary_desktop(output, toplevel->home.desktop) : output->desktop;
 			qoo_toplevel_update_visibility(toplevel);
 		}
 	}
@@ -1444,7 +1444,7 @@ void qoo_desktop_output_init(struct qoo_output *output) {
 	output->desktop = 0;
 	for (int i = 0; i < QOO_GONE_SCREENS; i++) {
 		if (!strcmp(server->gone[i].screen, output->wlr_output->name)) {
-			output->desktop = ordinary_desktop(output, server->gone[i].desktop);
+			output->desktop = qoo_ordinary_desktop(output, server->gone[i].desktop);
 		}
 	}
 	memset(output->desktop_color, 0, sizeof(output->desktop_color));

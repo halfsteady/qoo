@@ -399,6 +399,7 @@ struct qoo_hit {
 };
 
 struct qoo_server {
+	struct qoo_reopen *reopen;
 	struct wl_display *display;
 	struct wl_event_loop *loop;
 	struct wlr_backend *backend;
@@ -578,6 +579,8 @@ struct qoo_server {
 		bool boxed;     // it went into an agent's container
 		bool orphan; // (the cursor that started it has gone)
 		char what[192]; // the command, and the app's names if it was one
+		char reopen_id[128]; // only for a desktop entry picked from Apps
+		uint32_t reopen_person;
 	} spawns[QOO_SPAWN_TABLE];
 	int spawn_next;
 	uint32_t launches;
@@ -867,6 +870,7 @@ struct qoo_toplevel {
 	char started_by[64];
 	uint32_t opened_by;       // the person or agent whose own it is, by that
 	struct qoo_access access; // and what was said of it
+	char reopen_id[128];
 
 	struct wlr_box counted; // where it was when a picture of that was last made old
 
@@ -1020,6 +1024,19 @@ bool qoo_setting_known(const char *key);
 void qoo_setting_set(struct qoo_server *server, const char *key,
 	const char *value);
 void qoo_settings_describe(struct qoo_server *server, FILE *out);
+
+void qoo_settings_path(char *path, size_t size);
+
+/* reopen.c */
+struct qoo_app;
+void qoo_reopen_init(struct qoo_server *server);
+void qoo_reopen_finish(struct qoo_server *server);
+void qoo_reopen_changed(struct qoo_server *server);
+int qoo_reopen_count(struct qoo_cursor *cursor);
+void qoo_reopen_answer(struct qoo_cursor *cursor, bool open);
+uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app);
+bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *cursor,
+	struct qoo_launch *launch);
 
 /* lock.c: the lock screen */
 void qoo_lock_init(struct qoo_server *server);
@@ -1766,6 +1783,8 @@ enum qoo_tile qoo_tile_step(enum qoo_tile tile, int dx, int dy);
 void qoo_desktop_sweep(struct qoo_server *server);
 void qoo_desktop_drop_strays(struct qoo_server *server);
 void qoo_desktop_output_added(struct qoo_output *output);
+int qoo_ordinary_number(struct qoo_output *output, int desktop);
+int qoo_ordinary_desktop(struct qoo_output *output, int number);
 bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 	struct qoo_cursor *cursor);
 bool qoo_desktop_set_open(struct qoo_output *output, int desktop,

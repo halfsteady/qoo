@@ -4010,6 +4010,281 @@ def test_a_running_app_opens_a_window_for_whoever_asked(s):
 test_a_running_app_opens_a_window_for_whoever_asked.dbus = True
 
 
+class Reopening:
+    """A home that outlasts a session, with a few desktop entries of its own."""
+
+    def __init__(self, s):
+        self.name = s.name
+        home = os.path.join(s.dir, "home")
+        data = os.path.join(home, ".local", "share")
+        self.apps = os.path.join(data, "applications")
+        os.makedirs(self.apps)
+        settings = os.path.join(home, "settings")
+        self.state = settings + ".reopen"
+        self.env = {"HOME": home, "QOO_SETTINGS": settings, "XDG_DATA_HOME": data,
+                    "XDG_DATA_DIRS": os.path.join(home, "empty"), "QOO_CONFIG": None,
+                    "QOO_STARTUP": None}
+        for name in ("scribble", "notebook", "colours"):
+            self.entry(name, name.upper() + "_MARKER")
+
+    def entry(self, name, title, app_id=None):
+        with open(os.path.join(self.apps, name + ".desktop"), "w") as f:
+            f.write(f"[Desktop Entry]\nType=Application\nName={name}\n"
+                    f"Exec=foot -a {app_id or name} -T {title} sleep 60\n")
+
+    @contextlib.contextmanager
+    def session(self, name, crash=False, **options):
+        q = Session(f"{self.name}-{name}", env={**self.env, **options})
+        try:
+            q.cmd("move", 1, 400, 300)
+            yield q
+            q.alive()
+            if crash:
+                q.proc.kill()
+                q.proc.wait(timeout=5)
+        finally:
+            q.close()
+
+    @staticmethod
+    def launch(q, name, cursor=1):
+        before = set(q.windows())
+        q.cmd("launcher", cursor, "open")
+        q.type(cursor, name)
+        results = sheet(q, cursor)["results"]
+        assert results[0] == name and not any(r.startswith("Open again") for r in results), results
+        q.cmd("key", cursor, "Return")
+        w = wait_for(lambda: set(q.windows()) - before, f"picking {name}").pop()
+        settled(q)
+        return w
+
+    @staticmethod
+    def offer(q, count, cursor=1):
+        menu = q.cmd("launcher", cursor, "open")["launcher"]
+        offers = [r for r in menu["results"] if r.startswith("Open again")]
+        if count:
+            label = f"Open again what was open ({count} app{'s' if count != 1 else ''})"
+            assert offers == [label] and menu["results"][0] == label and menu["selected"] == 0, menu
+        else:
+            assert not offers, menu
+            q.cmd("launcher", cursor, "close")
+        return menu
+
+
+def test_reopen_apps(s):
+    """Only launcher entries survive. Ask for them as they are today, where they were."""
+    home = Reopening(s)
+    home.entry("scribble", "FIRST", app_id="another-id")
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        q.cmd("tile", w, "left")
+        q.cmd("send", w, "desktop", 2)
+        other = home.launch(q, "notebook")
+        put(q, other, 185, 125)
+        q.cmd("pin", other, "top", "on")
+        q.spawn_window(1, "foot -a outsider -T SPAWN_MARKER sleep 60")
+        q.cmd("launcher", 1, "open")
+        q.type(1, "foot -a command -T RUN_MARKER sleep 60")
+        q.cmd("key", 1, "Return")
+        titled(q, "RUN_MARKER")
+        share, agent = lend(q, "helper")
+        cid = share["cursor"]
+        assert agent.cmd("launcher", cid, "open")["ok"]
+        assert agent.cmd("type", cid, text="colours")["ok"]
+        assert agent.cmd("key", cid, "Return")["ok"]
+        titled(q, "COLOURS_MARKER")
+    raw = read(home.state)
+    assert os.stat(home.state).st_mode & 0o777 == 0o600
+    assert sorted(line.split("|")[-1] for line in raw.splitlines()) == ["notebook", "scribble"], raw
+    assert all(x not in raw for x in ("MARKER", "another-id", "sleep", "foot", "outsider", "command", "colours")), raw
+
+    # An interrupted write may have left a partial temporary file.
+    with open(home.state + ".new", "w") as f:
+        f.write(raw[:20])
+    home.entry("scribble", "TODAY")
+    with home.session("second", QOO_HEADLESS_SIZE="1400x850") as q:
+        assert not q.windows() and not q.notifications() and not sheet(q)
+        home.offer(q, 2)
+        q.cmd("key", 1, "Return")
+        w = titled(q, "TODAY")["id"]
+        other = titled(q, "NOTEBOOK_MARKER")["id"]
+        # A hidden terminal draws its new size when the desktop comes into view.
+        assert q.cursors()[1]["desktop"] == 1 and q.windows()[w]["desktop"] == 2
+        q.cmd("desktop", 1, 2)
+        wait_for(lambda: q.windows()[w]["width"] == 700, "half of the new screen")
+        windows = q.windows()
+        assert set(windows) == {w, other}, windows
+        assert (windows[w]["desktop"], windows[w]["tile"]) == (2, "left"), windows
+        b = windows[other]
+        assert (b["x"], b["y"], b["on_top"]) == (185, 125, True), b
+        home.offer(q, 0)
+
+
+def test_reopen_by_hand(s):
+    """One row per offer, one count per app. Opening each app oneself takes it off the list."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "scribble")
+        home.launch(q, "scribble")
+        home.launch(q, "notebook")
+    with home.session("second") as q:
+        home.offer(q, 2)
+        home.launch(q, "scribble")
+        home.offer(q, 1)
+        home.launch(q, "notebook")
+        home.offer(q, 0)
+        assert len(q.windows()) == 2
+
+
+def test_reopen_after_a_crash(s):
+    """Write only changes, a few seconds apart. A crash leaves an offer one can decline."""
+    home = Reopening(s)
+    with home.session("first", crash=True) as q:
+        w = home.launch(q, "scribble")
+        first = wait_for(lambda: read(home.state), "a periodic save")
+        stamp = os.stat(home.state).st_mtime_ns
+        time.sleep(4.5)
+        assert os.stat(home.state).st_mtime_ns == stamp
+        put(q, w, 150, 130)
+        put(q, w, 250, 150)
+        assert read(home.state) == first
+        wait_for(lambda: read(home.state) != first, "the new place to be saved")
+    with home.session("second") as q:
+        assert not q.windows()
+        menu = home.offer(q, 1)
+        q.cmd("click", 1, menu["x"] + menu["width"] - 28, menu["first_row_y"] + menu["row_height"] // 2)
+        assert not q.windows()
+        home.offer(q, 0)
+    assert not os.path.exists(home.state)
+    with home.session("third") as q:
+        home.offer(q, 0)
+
+
+def test_reopen_people(s):
+    """A person can come back with another cursor and another screen. Admins also get the main screen."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "scribble")
+        alex = Own(q, "Alex A")
+        alex.cmd("desktop", 2)
+        w = home.launch(q, "notebook", alex.cursor)
+        home.launch(q, "scribble", alex.cursor)
+        assert q.windows()[w]["opened_by"] == alex.who and q.windows()[w]["desktop"] == 2
+        q.cmd("audience", alex.id, "end")
+        assert w in q.windows()
+    with home.session("second") as q:
+        robin = Own(q, "Robin")
+        home.offer(q, 0, robin.cursor)
+        share, agent = lend(q, "helper")
+        cid = share["cursor"]
+        offered = agent.cmd("launcher", cid, "open")["launcher"]["results"]
+        assert not any(row.startswith("Open again") for row in offered), offered
+        assert agent.cmd("launcher", cid, "close")["ok"]
+        guest = Guest(q)
+        assert guest.cursor and q.cmd("launcher", guest.cursor, "open")["launcher"] is None
+        q.cmd("person", robin.who, "admin", "on")
+        home.offer(q, 1)
+        home.offer(q, 1, robin.cursor)
+        robin.cmd("key", "Return")
+        titled(q, "SCRIBBLE_MARKER")
+        home.offer(q, 0)
+        alex = Own(q, "Alex A", "640x480")
+        alex.cmd("desktop", 1)
+        level(q, alex.cursor, "desktop", screen_name(q), 2, "nothing")
+        home.offer(q, 0, alex.cursor)
+        level(q, alex.cursor, "desktop", screen_name(q), 2, "default")
+        home.offer(q, 2, alex.cursor)
+        alex.cmd("key", "Return")
+        wait_for(lambda: len(q.windows()) == 3, "the same app for each person and another for Alex")
+        theirs = [w for w in q.windows().values() if w["opened_by"] == alex.who]
+        assert sorted((w["title"], w["desktop"]) for w in theirs) == [
+            ("NOTEBOOK_MARKER", 2), ("SCRIBBLE_MARKER", 2)], theirs
+
+
+def test_reopen_signed_in(s):
+    """The offer survives another person's session and follows the account when the login changes."""
+    home = Reopening(s)
+
+    def sign_in(q, login):
+        who = q.cmd("person", "signed", "owner", "ts:7", login, "Sam")["person"]
+        return q.cmd("audience", "new", f"person={who['id']}", "screen=390x750")["audience"]["cursor"]
+
+    with home.session("first") as q:
+        cursor = sign_in(q, "sam@example.com")
+        home.launch(q, "scribble", cursor)
+    saved = read(home.state)
+    assert "a:ts:7|" in saved and "example.com" not in saved and "Sam" not in saved, saved
+    with home.session("another") as q:
+        home.offer(q, 0)
+        home.launch(q, "colours", Own(q, "Robin").cursor)
+    with home.session("again") as q:
+        cursor = sign_in(q, "new@example.com")
+        home.offer(q, 1, cursor)
+        q.cmd("key", cursor, "Delete")
+        home.offer(q, 0, cursor)
+        assert not q.windows()
+        robin = Own(q, "Robin")
+        home.offer(q, 1, robin.cursor)
+        robin.cmd("key", "Return")
+        titled(q, "COLOURS_MARKER")
+
+
+def test_reopen_setting_and_lock(s):
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "scribble")
+    with home.session("second", QOO_LOCK_PASSWORD="open sesame") as q:
+        home.offer(q, 1)
+        q.cmd("lock")
+        assert q.cmd("locked")["locked"]
+        assert not sheet(q) and not q.cmd("launcher", 1, "open")["launcher"]
+        q.cmd("key", 1, "Return")
+        assert not q.windows() and not q.notifications()
+        q.type(1, "open sesame\n")
+        assert not q.cmd("locked")["locked"]
+        home.offer(q, 1)
+        q.cmd("key", 1, "Escape")
+        q.cmd("sheet", 1, "settings", "general")
+        row = sheet_row(q, "reopen")
+        assert row["label"] == "Offer to open again what was open" and row["on"], row
+        click_row(q, "reopen")
+        assert not sheet_row(q, "reopen")["on"]
+        q.cmd("sheet", 1, "close")
+        home.offer(q, 0)
+        home.launch(q, "notebook")
+    assert not os.path.exists(home.state)
+    with home.session("off") as q:
+        assert q.cmd("settings")["settings"]["reopen"] == "off"
+        home.offer(q, 0)
+        q.cmd("set", "reopen", "on")
+        home.launch(q, "colours")
+    with home.session("on") as q:
+        home.offer(q, 1)
+
+
+def test_reopen_damaged(s):
+    """Reject the whole file, even when the first line on its own would do."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "scribble")
+    good = read(home.state)
+    assert good.endswith("\n")
+    for name, data, mode in (("truncated", good[:-1], 0o600),
+                             ("extra", good + "bad\n", 0o600),
+                             ("duplicate", good + good, 0o600),
+                             ("foreign", good.replace("c:1|", "n:Unknown|"), 0o600),
+                             ("invalid", good.replace("scribble", "../scribble"), 0o600),
+                             ("large", good + "x" * 1000000, 0o600),
+                             ("permissions", good, 0o644)):
+        with open(home.state, "w") as f:
+            f.write(data)
+        os.chmod(home.state, mode)
+        with home.session(name) as q:
+            home.offer(q, 0)
+            assert not q.windows() and not q.notifications()
+            lines = [line for line in read(q.log.name).splitlines() if "reopen.c:" in line and "ERROR" in line]
+            assert len(lines) == 1, lines
+
+
 def test_picking_a_running_app_opens_another_window(s):
     """Picked from a launcher, an app that is already running opens a window
     for whoever picked it, where they are. Left to itself it might add a tab
@@ -19389,6 +19664,8 @@ TESTS = [
     test_a_program_works_out_of_sight, test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
+    test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
+    test_reopen_people, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_picking_an_app_an_agent_has_running,
     test_screens_have_their_own_desktops,
     test_virtual_screens,

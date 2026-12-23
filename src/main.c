@@ -202,10 +202,12 @@ int main(int argc, char *argv[]) {
 	unsetenv("QOO_BY"); // (and these are about a qoo that this one may run in)
 	unsetenv("QOO_LOAN");
 	unsetenv("QOO_SESSION");
+	qoo_reopen_init(&server);
 
 	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
 		server.ipc_path ? server.ipc_path : "(none)");
 	wl_display_run(server.display);
+	qoo_reopen_finish(&server);
 
 	qoo_agent_stop(&server);
 	qoo_audience_finish(&server);
