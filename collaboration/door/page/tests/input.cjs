@@ -9,6 +9,7 @@ const novnc = process.env.NOVNC || '/usr/share/novnc';
 // RFB 3.8 with a single 800x600 display and no extensions. After the
 // handshake, record every key, pointer and clipboard message on this line.
 function screen(ws, input, probes) {
+  const main = new URL(ws.url()).searchParams.get('screen') === 'main';
   const hello = Buffer.from('RFB 003.008\n');
   const init = Buffer.from([3, 32, 2, 88, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255,
     16, 8, 0, 0, 0, 0, 0, 0, 0, 3, 81, 111, 111]);
@@ -16,7 +17,7 @@ function screen(ws, input, probes) {
   ws.onMessage(data => {
     if (typeof data === 'string') {
       if (data.startsWith('here ')) probes.push(data.slice(5));
-      else if (data !== 'away' && !data.startsWith('size ')) input.push(data);
+      else if (main || (data !== 'away' && !data.startsWith('size '))) input.push(data);
     } else if (replies.length) {
       ws.send(replies.shift());
     } else {
@@ -34,8 +35,13 @@ function screen(ws, input, probes) {
   ws.send(hello);
 }
 
-async function run(page) {
+async function run(page, main) {
   const input = [], probes = [], lines = [], errors = [];
+  const here = { ok: true, people: [], main: true };
+  if (main) {
+    here.signin = true;
+    here.you = { login: 'alex@example.com', name: 'Alex', state: 'in', admin: true, owner: true };
+  }
   let delay;
   page.setDefaultTimeout(5000);
   page.on('pageerror', error => errors.push(error.message));
@@ -52,7 +58,7 @@ async function run(page) {
     assert.equal(origin, base);
     if (pathname === '/api/here') {
       if (delay) await delay;
-      return route.fulfill({ json: { ok: true, people: [], main: true } });
+      return route.fulfill({ json: here });
     }
     if (/^\/novnc\/(core|vendor)\/[\w./-]+\.js$/.test(pathname)) {
       return route.fulfill({ path: path.join(novnc, pathname.slice(7)), contentType: 'text/javascript' });
@@ -61,6 +67,7 @@ async function run(page) {
     return route.fulfill({ path: path.join(__dirname, '..', pathname === '/' ? 'index.html' : pathname) });
   });
   await page.routeWebSocket('**/*', ws => {
+    assert.equal(new URL(ws.url()).searchParams.get('screen'), main ? 'main' : 'own');
     lines.push(ws);
     screen(ws, input, probes);
   });
@@ -70,7 +77,8 @@ async function run(page) {
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
   const reply = message => lines.at(-1).send(JSON.stringify(message));
-  const answer = (id = probes.at(-1)) => reply({ to: 'here', ok: true, id, screen: 'own', visit: 'first', key: 'test' });
+  const answer = (id = probes.at(-1)) => reply({ to: 'here', ok: true, id,
+    ...(main ? { screen: 'main' } : { screen: 'own', visit: 'first', key: 'test' }) });
   const wake = async () => {
     const before = probes.length;
     await seen(false);
@@ -116,8 +124,8 @@ async function run(page) {
       }
     };
   });
-  await page.fill('#name', 'Alex');
-  await page.click('#join button');
+  if (!main) await page.fill('#name', 'Alex');
+  await page.click(main ? '#main' : '#join button');
   await visible('#state.live');
   await answer();
   // Even an unsolicited ServerCutText must leave the device clipboard alone.
@@ -130,6 +138,10 @@ async function run(page) {
   await page.click('#send');
   await reply({ to: 'clip', ok: true });
   await visible('#send:enabled');
+  await page.click('#get');
+  await reply({ to: 'copy', ok: true, text: 'résumé 🍵' });
+  await visible('#incoming');
+  assert.equal(await page.inputValue('#incoming'), 'résumé 🍵');
   await page.click('#get');
   await seen(true);
   await reply({ to: 'copy', ok: true, text: 'late' });
@@ -178,18 +190,24 @@ async function run(page) {
   await page.click('#clipboard');
   for (const field of ['#outgoing', '#incoming']) assert.equal(await page.inputValue(field), '');
   assert.deepEqual(input.filter(m => typeof m === 'string'),
-    ['type q', 'clip sample', 'copy', 'type q', 'type q', 'type q'], 'No deferred or repeated transfers');
+    ['type q', 'clip sample', 'copy', 'copy', 'type q', 'type q', 'type q'], 'No deferred or repeated transfers');
   assert.equal(input.filter(m => m[0] === 4 && m[1] === 1).length, 4);
   assert.equal(input.filter(m => m[0] === 5 && m[1] === 1).length, 4);
   assert(!input.some(m => m[0] === 6), 'Unexpected RFB clipboard write');
   assert.deepEqual(await page.evaluate(() => clipboardCalls), []);
   assert.deepEqual(errors, []);
-  console.log('PASS real noVNC key, pointer and text traffic, both wake orders, replacement and manual clipboard only');
+  console.log('PASS', main ? 'admin' : 'personal', 'real noVNC key, pointer and text traffic, both wake orders, replacement and manual clipboard only');
 }
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true,
     args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
-  try { await run(await browser.newPage({ viewport: { width: 800, height: 600 } })); }
+  try {
+    for (const main of [false, true]) {
+      const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+      await run(page, main);
+      await page.close();
+    }
+  }
   finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -31,18 +31,14 @@ screen of somebody's own:
                       --points then; also ...&scale=3, when they come in.)
     away              nobody looks at this page now (it is in a pocket, or behind
                       another). It says its size again when somebody does.
+
+And for any screen:
+
     type TEXT         type that where they are, whatever letters it has
     clip TEXT         put that on their clipboard
     copy              what is on it? (these three are answered, in JSON:
                       {"to": "copy", "ok": true, "text": "..."}, or an "error";
                       a copy may take a while, and nothing waits for it)
-
-Of several pages at one screen the first decides how big it is, and the others show
-that as large as they can. When it goes, or is away, it is the next one's turn; and
-if it comes back it is behind those who stayed.
-
-And for any screen:
-
     here [N]          is this line still alive? It is answered at once, whatever
                       else is going on: {"to": "here", "id": "N", "ok": true,
                       "screen": "main"}; or "own", and then "visit": "..." as well,
@@ -51,6 +47,10 @@ And for any screen:
                       comes in again with that (&again=KEY) while its old line is
                       not known to be dead, it takes the place of that. (N: up to 32 letters and digits, to tell the answer
                       from one to an earlier question.)
+
+Of several pages at one screen of somebody's own the first decides how big it is, and
+the others show that as large as they can. When it goes, or is away, it is the next
+one's turn; and if it comes back it is behind those who stayed.
 
 A line that ends with 1012 is not the end of it: what sends the picture has
 stopped, and the page can come in again at once.
@@ -75,6 +75,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import struct
 import sys
 import tempfile
@@ -767,12 +768,19 @@ class Door:
         """A VNC server for this one browser, until either of them goes."""
         self.count += 1
         at = os.path.join(self.folder, str(self.count))
-        # -R: how big a screen is is not for a viewer to say to it.
-        server = await asyncio.create_subprocess_exec(
-            self.options.wayvnc, "-R", "-f", "60", "-S", at + ".ctl", *words, "-u", at,
-            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.folder, "LANG": "C.UTF-8",
-                 "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "WAYLAND_DISPLAY": display},
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
+        whose, name = f"audience={screen.id}" if screen else "", "qoo-viewer-" + os.urandom(12).hex()
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.folder, "LANG": "C.UTF-8",
+               "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "WAYLAND_DISPLAY": display}
+        # At the main screen there are others, with cursors of their own: qoo knows
+        # which is this one's by the name of the line that its server has to qoo.
+        with contextlib.nullcontext() if screen else self.line(env, name) as line:
+            if line:
+                whose, env["WAYLAND_SOCKET"] = "viewer=" + name, str(line.fileno())
+            # -R: how big a screen is is not for a viewer to say to it.
+            server = await asyncio.create_subprocess_exec(
+                self.options.wayvnc, "-R", "-f", "60", "-S", at + ".ctl", *words, "-u", at, env=env,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                pass_fds=[line.fileno()] if line else [])
         tasks, writer = [], None
         try:
             ended = asyncio.ensure_future(server.wait())
@@ -793,7 +801,7 @@ class Door:
             if web.asked:  # (who takes nothing of what is sent does not hold it up either)
                 await self.soon(web, self.is_here(web, web.asked))
             tasks += [asyncio.ensure_future(one) for one in (
-                self.do(web, said, writer, screen), self.to_browser(web, reader, screen))]
+                self.do(web, said, writer, screen, whose), self.to_browser(web, reader, screen))]
             # (It may be there, and send nothing: that is no picture either.)
             done, _ = await asyncio.wait(tasks, timeout=max(0, until - time.monotonic()),
                                          return_when=asyncio.FIRST_COMPLETED)
@@ -812,6 +820,19 @@ class Door:
             ending.add_done_callback(self.ending.discard)
             await asyncio.shield(ending)
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    @staticmethod
+    def line(env, name):
+        """A line to qoo for a program that is started, from an end with that name."""
+        line = socket.socket(socket.AF_UNIX)
+        try:
+            line.setblocking(False)  # (if qoo hangs, this is not to)
+            line.bind("\0" + name)
+            line.connect(os.path.join(env["XDG_RUNTIME_DIR"], env["WAYLAND_DISPLAY"]))
+        except OSError:
+            line.close()
+            raise Refused("The screen could not be shown.") from None
+        return line
 
     async def put_away(self, server, writer, paths):
         """A VNC server that nobody looks at any more, whatever it is at."""
@@ -849,9 +870,9 @@ class Door:
         told = {"id": asked[1].decode()} if asked[1] else {}
         await web.send(Web.TEXT, json.dumps({"to": "here", "ok": True, **told, **web.at}).encode())
 
-    async def do(self, web, said, writer, screen):
+    async def do(self, web, said, writer, screen, whose):
         """All of that, in the order it came."""
-        copying = None
+        copying, turn = None, screen.words if screen else asyncio.Lock()
         try:
             while True:
                 kind, data = await said.get()
@@ -862,12 +883,12 @@ class Door:
                     except (asyncio.TimeoutError, OSError):
                         return  # (it hangs, or has ended: they come in again, and get another)
                     continue
-                elif not screen:
-                    continue
                 # What is not for the VNC server is in words.
                 what, _, words = data.decode("utf-8", "replace").partition(" ")
                 size = words[:60].split("x")
-                if what == "size" and len(size) == 2:  # their window is another one now
+                if what in ("size", "away") and not screen:
+                    continue  # (the main one is as big as it is)
+                elif what == "size" and len(size) == 2:  # their window is another one now
                     height, _, scale = size[1].partition("@")
                     screen.wishes[web] = self.size(size[0], height, scale)
                     await asyncio.shield(self.fit(screen))
@@ -876,11 +897,11 @@ class Door:
                     if screen.wishes:
                         await asyncio.shield(self.fit(screen))
                 elif what in ("type", "clip"):
-                    async with screen.words:
-                        await self.tell(web, what, self.text(screen, what, words))
+                    async with turn:
+                        await self.tell(web, what, self.text(whose, what, words))
                 elif what == "copy" and (not copying or copying.done()):
                     # (An app may be slow over it. Their mouse is not to wait for that.)
-                    copying = asyncio.ensure_future(self.tell(web, what, self.text(screen, what, "")))
+                    copying = asyncio.ensure_future(self.tell(web, what, self.text(whose, what, "")))
         finally:
             if copying:
                 copying.cancel()
@@ -889,15 +910,16 @@ class Door:
     async def tell(self, web, what, doing):
         await web.send(Web.TEXT, json.dumps({"to": what, **await doing}).encode())
 
-    async def text(self, screen, what, words):
+    async def text(self, whose, what, words):
         """Text of theirs, whole, and not as keys of some keyboard: typed where they
         are, or put on their clipboard; or what is on that. Of their own cursor's
-        only, which is that of the screen they have. (Nothing they send says whose.)"""
+        only: that of the screen they have, or theirs at the main one. (Nothing they
+        send says whose.)"""
         words = re.sub(r"\r\n?", "\n", words)
         words = re.sub(r"[\x00-\x07\x0b-\x1f\x7f]" if what == "type" else r"[\x00-\x08\x0b-\x1f\x7f]", "", words)
         if len(words) > (TYPE_MOST if what == "type" else CLIP_MOST):
             return {"ok": False, "error": "That is too much text."}
-        whose, piece, told = f"audience={screen.id}", 2000, {"ok": True}
+        piece, told = 2000, {"ok": True}
         async with self.qoo.another() as qoo:
             if what == "type" and words:
                 told = await qoo.cmd("type", whose, self.escaped(words))

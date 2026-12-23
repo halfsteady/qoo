@@ -359,7 +359,7 @@ $('outgoing').oninput = () => {
   if (!active?.clip) $('sent').textContent = '';
 };
 $('quick-clipboard').onclick = $('clipboard').onclick = () => {
-  if (!active?.own || !active.live || active.paused) return;
+  if (!active?.live || active.paused) return;
   panel = {};
   $('get').disabled = !!active.copy;
   updateSend();
@@ -369,7 +369,7 @@ $('done').onclick = clearTransfer;
 $('transfer').oncancel = clearTransfer;
 
 function transfer(command) {
-  if (!panel || !active?.own || !active.live || active.paused || active[command]) return;
+  if (!panel || !active?.live || active.paused || active[command]) return;
   const send = command === 'clip';
   if (send && !$('outgoing').value) return;
   if (send && [...$('outgoing').value].length > 256 * 1024) {
@@ -402,7 +402,7 @@ function textReply(session, reply) {
   else $('get').disabled = false;
   if (target !== panel) return;
   if (reply.ok !== true) $(send ? 'sent' : 'received').textContent = error;
-  else if (send) $('sent').textContent = 'Sent. Paste in the app on your screen.';
+  else if (send) $('sent').textContent = 'Sent. Paste in the remote app.';
   else if (typeof reply.text === 'string' && reply.text) {
     $('received').textContent = 'Copy the selected text to this device.';
     $('incoming').hidden = false;
@@ -419,10 +419,9 @@ const keysyms = {
 // Prevent the buttons taking focus from the editable field on a tap.
 $('keys').onpointerdown = $('keys').onmousedown = event => event.preventDefault();
 
-// The dedicated field sends committed text on personal screens. The canvas
-// keeps noVNC’s keyboard path and the main screen only accepts keys.
-function touchKeyboard(session) {
-  if (!session.own && !navigator.maxTouchPoints) return;
+// Type sends committed text on every screen. The canvas and shortcuts
+// keep noVNC's keyboard path.
+function typingControls(session) {
   const input = $('typing');
   const { rfb } = session;
   const ready = () => active === session && session.live && !session.paused && document.activeElement === input;
@@ -456,24 +455,8 @@ function touchKeyboard(session) {
       }
       arm(false);
     }
-    if (session.own) {
-      if ([...value].length > 2000) return feedback('Type up to 2,000 characters at once.');
-      session.socket.send('type ' + value);
-      return;
-    }
-    for (const char of value.normalize('NFC')) {
-      const n = char.codePointAt(0);
-      if (n < 32 || n === 127) continue;
-      // Explicit Shift for the US layout used in the demo. A symbol by
-      // itself can arrive as the corresponding unshifted physical key.
-      const shifted = /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(char);
-      if (shifted) rfb.sendKey(0xffe1, 'ShiftLeft', true);
-      try {
-        rfb.sendKey(n <= 255 ? n : 0x01000000 + n);
-      } finally {
-        if (shifted) rfb.sendKey(0xffe1, 'ShiftLeft', false);
-      }
-    }
+    if ([...value].length > 2000) return feedback('Type up to 2,000 characters at once.');
+    session.socket.send('type ' + value);
   }
   // A space gives the native keyboard something to delete on Backspace.
   const reset = () => {
@@ -483,7 +466,7 @@ function touchKeyboard(session) {
   input.onfocus = () => {
     reset();
     $('keys').hidden = false;
-    tip('Tap a text field in the app, then Type. Your words go straight into the app.', 'seenTypeTip');
+    tip('Select a text field in the remote app, then choose Type. Your words go straight into the app.', 'seenTypeTip');
   };
   let committed;
   input.onblur = () => {
@@ -495,7 +478,7 @@ function touchKeyboard(session) {
   input.ondrop = event => event.preventDefault();
   function rejectPaste(event) {
     event.preventDefault();
-    if (session.own && ready()) tip('Use Clipboard to send text, then paste in the app.');
+    if (ready()) tip('Use Clipboard to send text, then paste in the remote app.');
   }
   input.onpaste = rejectPaste;
   input.onbeforeinput = event => {
@@ -514,10 +497,10 @@ function touchKeyboard(session) {
     if (event.inputType === 'insertFromPaste') rejectPaste(event);
     else if (event.inputType === 'insertText' && event.data !== committed) text(event.data);
     else if (event.inputType === 'insertLineBreak') {
-      if (session.own && !ctrl) text('\n');
+      if (!ctrl) text('\n');
       else key(keysyms.Enter, 'Enter');
     } else if (event.inputType === 'deleteContentBackward') {
-      if (session.own && !ctrl) text('\b');
+      if (!ctrl) text('\b');
       else key(keysyms.Backspace, 'Backspace');
     }
     committed = null;
@@ -910,7 +893,7 @@ async function openScreen(choice, restarting = false, checkedAccess) {
       let reply;
       try { reply = JSON.parse(event.data); } catch { return; }
       if (reply?.to === 'here') hereReply(session, reply);
-      else if (reply && session.own && !session.paused) textReply(session, reply);
+      else if (reply && !session.paused) textReply(session, reply);
       else if (session.paused && ['copy', 'clip'].includes(reply?.to)) session[reply.to] = null;
     });
     socket.addEventListener('close', event => lost(session, event.reason, event.code));
@@ -927,9 +910,9 @@ async function openScreen(choice, restarting = false, checkedAccess) {
       session.connectedAt = performance.now();
       session.restarting = false;
       delete choice.key; // The new line gets its own key in the next here reply.
-      touchKeyboard(session);
+      typingControls(session);
+      $('clipboard').hidden = false;
       if (choice.screen === 'own') {
-        $('clipboard').hidden = false;
         // A saved form value can also be a refused attempt. Only remember a
         // return hint after this viewer actually connected.
         if (choice.name) save('lastConnectedName', choice.name);

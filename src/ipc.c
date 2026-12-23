@@ -353,11 +353,19 @@ static struct qoo_cursor *their_cursor(struct qoo_server *server, uint32_t id,
 	return *why ? NULL : cursor;
 }
 
-/* The same as arg_cursor; or "audience=ID" for one of those (`theirs`, or 0). */
+/* The same as arg_cursor; or "audience=ID" for one of those (`theirs`, or 0), or
+ * "viewer=NAME" for whoever looks at the main screen by the program that has connected
+ * from a socket of that name. */
 static struct qoo_cursor *arg_typist(struct qoo_server *server, char **rest,
 		uint32_t *theirs, FILE *out) {
 	*theirs = 0;
-	if (strncmp(*rest, "audience=", 9) || server->ipc_cursor) {
+	if (!strncmp(*rest, "viewer=", 7) && !server->ipc_cursor) {
+		struct qoo_cursor *cursor = qoo_viewer_cursor(server, qoo_next_word(rest) + 7);
+		if (!cursor) {
+			reply_error(out, "that viewer is not here, or not yet");
+		}
+		return cursor;
+	} else if (strncmp(*rest, "audience=", 9) || server->ipc_cursor) {
 		return arg_cursor(server, rest, out);
 	}
 	const char *why;
@@ -1149,10 +1157,12 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "type")) {
 		uint32_t theirs;
+		bool looks = !strncmp(rest, "viewer=", 7); // (who may unlock the screen by it, too)
 		struct qoo_cursor *cursor = arg_typist(server, &rest, &theirs, out);
 		if (!cursor) return;
 		unescape(rest);
-		if (theirs && !cursor->launcher && !qoo_cursor_typing_target(cursor, NULL)) {
+		if ((theirs || (looks && !server->locked)) && !cursor->launcher &&
+				!qoo_cursor_typing_target(cursor, NULL)) {
 			reply_error(out, "they are in no window to type in");
 			return;
 		} else if (server->ipc_cursor && !cursor->launcher &&

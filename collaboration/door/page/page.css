@@ -153,7 +153,7 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 #bar, #compact, #keys { pointer-events: auto }
 #screen.keyboard #controls { bottom: 8px }
 #bar, #compact, #feedback, #keys { background: #0e1933f5; border: 1px solid #ffffff38; border-radius: 16px; box-shadow: 0 3px 16px #0003; color: white }
-#compact { display: flex; align-items: center; width: max-content; margin: auto }
+#compact { display: flex; align-items: center }
 #shared, #state.shared { color: #ffd191; font-weight: 650; font-size: 13px; white-space: nowrap }
 #shared { padding: 0 6px 0 14px }
 #controls.admin :is(#state, #shared) { display: flex; align-items: center; gap: 6px; color: #f5c461 }
@@ -192,12 +192,14 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
   #controls #bar { gap: 2px; padding-inline: 3px }
   #bar #leave, #bar #clipboard { padding: 0 5px }
 }
-#bar {
+#bar, #compact {
   width: max-content;
   max-width: calc(100vw - 12px);
   flex-wrap: wrap;
   justify-content: center;
   margin: auto;
+}
+#bar {
   padding: 5px;
   gap: 6px;
   white-space: nowrap;
@@ -211,6 +213,23 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 #leave, #clipboard, #quick, #quick-clipboard { width: auto; min-height: 42px; padding: 0 12px }
 #handle { width: 48px; min-height: 36px; padding: 3px; opacity: .8 }
 #handle:hover, #handle:focus-visible { opacity: 1 }
+/* Leave the screen name and both text controls visible on narrow phones.
+   The keyboard icon replaces the Type placeholder while editing. */
+@media (max-width: 440px) {
+  #bar:has(.shared) { padding-inline: 3px; gap: 2px }
+  #bar:has(.shared) #touch { width: 50px; padding: 0 4px; gap: 0; justify-content: center }
+  #bar:has(.shared) #touch:not(:focus-within) svg { display: none }
+  #bar:has(.shared) #typing:focus { width: 14px }
+  #bar:has(.shared) :is(#leave, #clipboard), #compact button:not(#handle) { padding: 0 6px }
+  #shared { padding: 0 4px 0 10px }
+  #state.shared { white-space: normal; min-width: min-content; max-width: 78px }
+  #state.shared::before { flex: none }
+}
+@media (max-width: 360px) {
+  #bar:has(.shared) :is(#leave, #clipboard) { padding: 0 3px; font-size: 13px }
+  #controls #state.live.shared { gap: 3px; padding: 0 2px; max-width: 68px }
+  #shared { font-size: 12px }
+}
 @media (max-width: 730px) {
   .card { width: min(460px, 100%); grid-template-columns: 1fr }
   .entry, .message { padding: 24px clamp(20px, 6vw, 32px) 28px }
