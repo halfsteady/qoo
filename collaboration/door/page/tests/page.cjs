@@ -12,7 +12,10 @@ export default class RFB extends EventTarget {
     window.view = this;
     const canvas = document.createElement('canvas');
     target.append(canvas);
-    socket.addEventListener('message', () => this.dispatchEvent(new Event('connect')));
+    socket.addEventListener('message', event => {
+      if (typeof event.data === 'string') throw Error('Text reached RFB');
+      this.dispatchEvent(new Event('connect'));
+    });
     socket.onclose = () => this.dispatchEvent(new Event('disconnect'));
   }
   focus() {}
@@ -54,9 +57,11 @@ async function run(page, phone) {
   const connect = ws => {
     sockets.push(ws);
     const index = sockets.length - 1;
-    ws.onMessage(data => frames.push([index, data]));
-    if (sockets.length === 1) ws.close({ code: 1008, reason: 'Too many screens <b>now</b>' });
-    else if (sockets.length !== 2) ws.send('ready');
+    ws.onMessage(data => {
+      if (!data.startsWith('here ')) frames.push([index, data]);
+    });
+    if (sockets.length === 1) ws.close({ code: 1013, reason: 'Too many screens <b>now</b>' });
+    else if (sockets.length !== 2) ws.send(Buffer.from('ready'));
   };
   for (const client of [page, phone]) {
     await client.route('**/*', serve);
@@ -140,9 +145,10 @@ async function run(page, phone) {
   await page.waitForTimeout(450);
   assert.deepEqual(frames, []);
   assert.equal(await page.evaluate(() => localStorage.getItem('qoo.lastConnectedName')), null);
-  sockets[1].send('ready');
+  sockets[1].send(Buffer.from('ready'));
   await visible('#state.live');
-  assert(await page.isHidden('#touch'));
+  await visible('#touch');
+  await visible('#clipboard');
   assert(await page.evaluate(() => view.scaleViewport && !view.resizeSession && view.socket.protocol === 'binary'));
   await page.waitForTimeout(450);
   assert.deepEqual(frames, [[1, 'size 400x680']]);
@@ -218,6 +224,7 @@ async function run(page, phone) {
   await visit();
   assert.match(await page.innerText('#list-status'), /unavailable/);
   await signIn(page, base, name);
+  await phoneBack(page, base);
   await page.close();
   page = phone;
   page.setDefaultTimeout(4000);
@@ -243,6 +250,69 @@ async function run(page, phone) {
   if (process.env.QOO_PREVIEW) {
     await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-touch.png') });
   }
+  await visible('#quick');
+  await page.tap('#quick');
+  assert(await page.evaluate(() => document.activeElement.id === 'typing'));
+  await page.keyboard.insertText('Hi! é ß € 中文 🙂');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  const joined = 'e\u0301🧑‍💻';
+  await page.evaluate(value => {
+    const field = document.querySelector('#typing');
+    const input = (inputType, data, isComposing) =>
+      field.dispatchEvent(new InputEvent('input', { inputType, data, isComposing }));
+    input('insertFromPaste', 'ignore');
+    input('insertCompositionText', 'e', true);
+    field.dispatchEvent(new CompositionEvent('compositionend', { data: value }));
+    input('insertText', value);
+    field.blur();
+  }, joined);
+  assert.equal(await page.inputValue('#typing'), '');
+  assert.deepEqual(await page.evaluate(() => view.keys), []);
+  const reply = data => sockets[3].send(JSON.stringify(data));
+  await page.tap('#clipboard');
+  await visible('#transfer');
+  await page.tap('#get');
+  assert(await page.isDisabled('#get'));
+  await page.fill('#outgoing', 'one\n二');
+  await page.tap('#send');
+  await visible('text=Sending…');
+  await reply({ to: 'clip', ok: true });
+  await visible('text=/Sent. Paste/');
+  assert(await page.isDisabled('#get'));
+  await reply({ to: 'copy', ok: true, text: '<b>two</b>🍵' });
+  await visible('#incoming');
+  assert(await page.evaluate(() => {
+    const field = document.querySelector('#incoming');
+    return field.value === '<b>two</b>🍵' && field.readOnly && !field.selectionStart && field.selectionEnd === field.value.length;
+  }));
+  if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-clipboard.png') });
+  await page.tap('#get');
+  await page.tap('#done');
+  await page.tap('#clipboard');
+  assert(await page.isDisabled('#get'));
+  await reply({ to: 'copy', ok: true, text: 'late text' });
+  await visible('#get:enabled');
+  for (const id of ['#outgoing', '#incoming']) assert.equal(await page.inputValue(id), '');
+  await page.tap('#get');
+  await reply({ to: 'copy', ok: false, error: 'what was copied is not there any more' });
+  await visible('text=what was copied is not there any more');
+  await page.fill('#outgoing', '🙂'.repeat(262145));
+  await page.tap('#send');
+  await visible('text=/Send up to/');
+  await page.keyboard.press('Escape');
+  await page.locator('#transfer').waitFor({ state: 'hidden' });
+  assert.equal(await page.inputValue('#outgoing'), '');
+  await reply({ to: 'type', ok: false, error: 'nothing they do counts now' });
+  await visible('text=nothing they do counts now');
+  assert.deepEqual(frames.slice(2).map(([, data]) => data), ['size 320x660',
+    'type Hi! é ß € 中文 🙂', 'type \b', 'type \n', 'type ' + joined, 'copy', 'clip one\n二', 'copy', 'copy']);
+  main = true;
+  await click('#leave');
+  await visible('#main');
+  await click('#main');
+  await visible('#state.live');
+  assert(await page.isHidden('#clipboard'));
   await page.tap('#typing');
   await page.keyboard.insertText('Hi!');
   await page.keyboard.press('Backspace');
@@ -252,22 +322,13 @@ async function run(page, phone) {
     shift(true), [72], shift(false), [105], shift(true), [33], shift(false),
     [0xff08, 'Backspace'], [0xff0d, 'Enter']
   ]);
-  await page.evaluate(() => {
-    const field = document.querySelector('#typing');
-    field.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', data: 'ignore' }));
-    field.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', data: 'e', isComposing: true }));
-    field.dispatchEvent(new CompositionEvent('compositionend', { data: 'é' }));
-    field.blur();
-  });
-  assert.deepEqual(await page.evaluate(() => view.keys.slice(9)), [[233]]);
-  assert.equal(await page.inputValue('#typing'), '');
-  await page.waitForTimeout(450);
-  assert.deepEqual(frames.slice(2), [[3, 'size 320x660']]);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
-  await visible('#lost');
+  await visible('#cover');
+  await page.tap('#cancel');
+  await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, resize, touch typing, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, resize, Unicode, clipboard, touch typing, late events, controls and cleanup');
 }
 
 async function signIn(page, base, remembered) {
@@ -282,7 +343,7 @@ async function signIn(page, base, remembered) {
       if (refuse) return ws.close({ code: 1008, reason: 'Request refused.' });
       alex.state = 'asked';
       ws.close({ code: 1000 });
-    } else ws.send('ready');
+    } else ws.send(Buffer.from('ready'));
   });
   const poll = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   const visible = selector => page.locator(selector).waitFor();
@@ -383,6 +444,130 @@ async function signIn(page, base, remembered) {
   assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), {
     'qoo.name': remembered, 'qoo.lastConnectedName': remembered, 'qoo.theme': 'dark'
   });
+}
+
+async function phoneBack(page, base) {
+  const you = { login: 'alex@example.com', name: 'Alex', state: 'in', admin: true };
+  const here = { ok: true, signin: true, you, main: true, people: [] };
+  const sockets = [], probes = [], other = [];
+  let block, requests = 0;
+  await page.route('**/api/here', async route => {
+    requests++;
+    if (block) await block;
+    await route.fulfill({ json: here });
+  });
+  await page.routeWebSocket('**/*', ws => {
+    sockets.push(ws);
+    ws.onMessage(data => {
+      if (/^here [a-zA-Z0-9]{1,32}$/.test(data)) probes.push(data.slice(5));
+      else other.push(data);
+    });
+    ws.send(Buffer.from('ready'));
+  });
+  const visible = selector => page.locator(selector).waitFor();
+  const hidden = selector => page.locator(selector).waitFor({ state: 'hidden' });
+  const seen = async hidden => {
+    await page.evaluate(hidden => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  };
+  const answer = (id, visit = 'first', screen = 'own') =>
+    sockets.at(-1).send(JSON.stringify({ to: 'here', ok: true, id, visit, screen }));
+  const open = async selector => {
+    const count = probes.length;
+    await page.click(selector);
+    await visible('#state.live');
+    assert.equal(probes.length, count + 1);
+    return probes.at(-1);
+  };
+  await page.goto(base);
+  const first = await open('#join button');
+  await page.evaluate(() => {
+    const canvas = document.querySelector('canvas');
+    window.released = [];
+    canvas.onkeyup = event => released.push(event.code);
+    canvas.onmouseup = event => released.push(event.buttons);
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', code: 'ShiftLeft' }));
+    canvas.dispatchEvent(new MouseEvent('mousedown', { buttons: 1 }));
+  });
+  await seen(true);
+  await visible('#cover');
+  assert.deepEqual(await page.evaluate(() => released), ['ShiftLeft', 0]);
+  assert(await page.evaluate(() => view.viewOnly && document.getElementById('display').inert));
+  await seen(false);
+  const second = probes.at(-1);
+  await answer(first);
+  await visible('#cover');
+  await seen(true);
+  let unblock;
+  block = new Promise(resolve => { unblock = resolve; });
+  await seen(false);
+  const third = probes.at(-1);
+  assert.equal(new Set([first, second, third]).size, 3);
+  await answer(second);
+  await answer(third);
+  await visible('#cover');
+  unblock();
+  block = null;
+  await hidden('#cover');
+  assert.equal(sockets.length, 1, 'Quiet screen stays connected');
+  assert(await page.evaluate(() => !view.viewOnly && !document.getElementById('display').inert));
+  await page.click('#clipboard');
+  await page.fill('#outgoing', 'discard this draft');
+  await seen(true);
+  assert.equal(await page.inputValue('#outgoing'), '');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  await visible('#cover');
+  await answer(third);
+  const count = requests;
+  await page.clock.fastForward(4600);
+  await visible('#retry');
+  assert.equal(await page.innerText('#retry'), 'Resume my screen');
+  assert.equal(sockets.length, 1);
+  assert.equal(requests, count);
+  const resumed = await open('#retry');
+  await answer(resumed, 'replacement');
+  await visible('text=Select a window to type.');
+  assert.deepEqual(other, []);
+  await seen(true);
+  you.login = 'second@example.com';
+  you.name = 'Jo';
+  await seen(false);
+  await visible('#identity');
+  assert.equal(await page.innerText('#identity'), 'Jo');
+  assert(await page.isHidden('#retry'));
+  await open('#main');
+  await seen(true);
+  you.admin = false;
+  here.main = false;
+  await seen(false);
+  await visible('#identity');
+  assert(await page.isHidden('#main'));
+  await open('#join button');
+  await seen(true);
+  await seen(false);
+  await visible('#cover');
+  await page.click('#cancel');
+  await visible('#identity');
+  await page.clock.fastForward(6000);
+  assert.equal(sockets.length, 4);
+  assert(await page.isHidden('#retry'));
+  await open('#join button');
+  await sockets.at(-1).close({ code: 1008, reason: 'No longer available.' });
+  await visible('#identity');
+  assert.equal(await page.innerText('#notice'), 'No longer available.');
+  assert(await page.isHidden('#retry'));
+  assert.equal(sockets.length, 5);
+  await open('#join button');
+  you.state = 'out';
+  await sockets.at(-1).close({ code: 1000, reason: 'Your screen was closed at the main screen.' });
+  await visible('text=Access denied');
+  assert(await page.isHidden('#retry'));
+  assert.equal(sockets.length, 6);
 }
 
 (async () => {
