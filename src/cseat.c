@@ -154,6 +154,7 @@ void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 	cs->user = in ? !qoo_may(cursor, in, QOO_ALL) : cs->guests;
 }
 
+/* Whose doing is it, if anybody has just done something there? */
 struct qoo_cursor *qoo_cseat_actor(struct qoo_cseat *cs) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &cs->server->cursors, link) {

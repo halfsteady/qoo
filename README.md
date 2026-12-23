@@ -922,6 +922,7 @@ from an SSH session.
     src/wallpaper.c  desktop background
     src/ipc.c        control socket
     src/draw.c       text, canvases
+    src/buffers.c    memory for the pictures of screens
     src/text.c       JSON strings, and numbers and names from outside
     tools/qooctl     control-socket client (also a Python module)
     tests/run.py     end-to-end tests; screenshots in tests/out/
