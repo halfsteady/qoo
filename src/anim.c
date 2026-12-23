@@ -755,6 +755,7 @@ void qoo_effect_open(struct qoo_toplevel *toplevel) {
 
 /* It is about to go. */
 void qoo_effect_close(struct qoo_toplevel *toplevel) {
+	qoo_overview_unmap(toplevel);
 	struct qoo_effect *effect = !toplevel->minimized ?
 		effect_new(toplevel, EFFECT_CLOSE) : NULL;
 	if (effect) {
@@ -1044,6 +1045,12 @@ void qoo_slide_return(struct qoo_output *output) {
 
 /* A screen is going, or is not what it was: nothing is moving on it. */
 void qoo_anim_output_gone(struct qoo_output *output) {
+	/* The held view or slide is dropped below. Its end event may come later. */
+	if (output->swiping) {
+		output->swiping->swipe.on = false;
+		output->swiping->swipe.output = NULL;
+		output->swiping = NULL;
+	}
 	qoo_panel_tips_drop(output);
 	qoo_overview_drop(output);
 	qoo_plane_settle(output);

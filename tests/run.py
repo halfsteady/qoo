@@ -6676,6 +6676,7 @@ def test_overview(s):
     s.cmd("key", 1, "Home")
     assert overview(s)["desktop"] == 1
     # Click a window: that is the one, and the view closes.
+    settled(s)
     s.cmd("click", 1, *middle({w["id"]: w for w in overview(s)["windows"]}[a]))
     assert not overview(s)["open"] and s.cursors()[1]["focus"] == a
     s.type(1, "kept\n")
@@ -6684,6 +6685,7 @@ def test_overview(s):
 
     # Drag a window onto another desktop; and onto the plus, which makes one.
     view = overview(s, 1, "on")
+    settled(s)
     box = {w["id"]: w for w in view["windows"]}[a]
     s.cmd("drag", 1, *middle(box), *middle(view["desktops"][1]))
     assert s.windows()[a]["desktop"] == 2 and overview(s)["open"], s.windows()[a]
@@ -6696,6 +6698,7 @@ def test_overview(s):
     # Dropped on nothing, it stays where it was.
     s.cmd("key", 1, "2")
     view = overview(s)
+    settled(s)
     s.cmd("drag", 1, *middle(view["windows"][0]), 1590, 890)
     assert s.windows()[a]["desktop"] == 2 and overview(s)["open"]
     # The cross on the one pointed at takes a desktop away.
@@ -7031,15 +7034,17 @@ def test_overview_and_screens(s):
     first, second = s.cmd("overview")["screens"]
     assert first["open"] and not second["open"]
     s.cmd("output", "HEADLESS-1", "scale", 1.5)
+    s.cmd("move", 1, 400, 300)
     s.cmd("overview", 1, "on")
     s.cmd("swipe", 1, "begin")
-    s.cmd("swipe", 1, "by", 0, -30)
+    s.cmd("swipe", 1, "by", -200, 0)
     s.cmd("output-remove", "HEADLESS-1")
-    s.cmd("swipe", 1, "by", 0, -30)
+    s.cmd("swipe", 1, "by", -10, 0)
     s.cmd("swipe", 1, "end")
     s.alive()
     screens = s.cmd("overview")["screens"]
     assert [x["output"] for x in screens] == ["HEADLESS-2"], screens
+    assert screens[0]["desktop"] == 1 and not screens[0]["open"], screens
     # With the preview of a desktop up, too.
     s.cmd("output-add", "800x600")
     x, y = panel_item(s, "desktop", 2)
@@ -7051,6 +7056,86 @@ def test_overview_and_screens(s):
 
 
 test_overview_and_screens.env = {"WLR_HEADLESS_OUTPUTS": "2", "QOO_ANIMATIONS": "on"}
+
+
+def test_who_is_swiping_and_where(s):
+    """One pair of hands on a screen. Crossing its edge lets go, even if
+    the fingers do not move again before they are lifted."""
+    two = s.new_cursor("Robin")
+    for who in (1, two):
+        s.cmd("move", who, 400, 300)
+    overview(s, 1, "on")
+    settled(s)
+
+    def hold(who):
+        s.cmd("swipe", who, "begin")
+        s.cmd("swipe", who, "by", -200, 0)
+        assert overview(s)["at"] == 1.5
+
+    hold(1)
+    s.cmd("swipe", two, "begin")
+    s.cmd("swipe", two, "by", -300, 0)
+    s.cmd("swipe", two, "end")
+    assert overview(s)["desktop"] == 1 and overview(s)["at"] == 1.5
+    for back in (False, True):
+        s.cmd("move", 1, 1900, 300)
+        if back:
+            s.cmd("move", 1, 400, 300)
+        s.cmd("swipe", 1, "end")
+        settled(s)
+        assert all(v["desktop"] == v["at"] == 1 for v in s.cmd("overview")["screens"])
+        if not back:
+            s.cmd("move", 1, 400, 300)
+            hold(1)
+    hold(two)
+    s.cmd("cursor-remove", two)
+    settled(s)
+    assert overview(s)["at"] == 1
+    hold(1)
+    s.cmd("output", "HEADLESS-1", "transform", 90)
+    s.cmd("swipe", 1, "end")
+    assert all(v["desktop"] == 1 for v in s.cmd("overview")["screens"])
+
+
+test_who_is_swiping_and_where.env = test_overview_and_screens.env
+
+
+def test_overview_scroll_by_two(s):
+    """Half a turn each leaves the desktop where it was."""
+    two = s.new_cursor("Robin")
+    for who in (1, two):
+        s.cmd("move", who, 400, 300)
+    overview(s, 1, "on")
+    settled(s)
+    for who in (1, two, 1):
+        for _ in range(4):
+            s.cmd("scroll", who, 0.5)
+        if who == two:
+            assert overview(s)["desktop"] == 1
+    assert overview(s)["desktop"] == 2
+
+
+def test_a_window_halfway_across(s):
+    """Press where the card will be when it comes back."""
+    s.terminal(1, os.path.join(s.dir, "a.txt"))
+    two = s.new_cursor("Robin")
+    overview(s, 1, "on")
+    settled(s)
+    w = overview(s)["windows"][0]
+    s.cmd("swipe", 1, "begin")
+    s.cmd("swipe", 1, "by", -200, 0)
+    assert overview(s)["at"] == 1.5
+    x, y = w["x"] + 3 * w["width"] // 4, middle(w)[1]
+    s.cmd("click", two, x, y)
+    assert overview(s)["open"]
+    s.cmd("swipe", 1, "cancel")
+    settled(s)
+    s.cmd("click", two, x, y)
+    assert not overview(s)["open"]
+
+
+test_a_window_halfway_across.env = {"QOO_ANIMATIONS": "on"}
+
 
 
 def test_swiping(s):
@@ -11136,7 +11221,8 @@ def test_desktops_go_while_somebody_is_away_or_moving(s):
 def test_what_is_carried_in_the_overview_is_closed(s):
     """It is over the place for a new desktop: no desktop is made for it."""
     a = s.spawn_window(1, "foot -T gone sleep 1000")["id"]
-    s.spawn_window(1, "foot -T stays sleep 1000")
+    b = s.spawn_window(1, "foot -T stays sleep 1000")["id"]
+    two = s.new_cursor("Robin")
     before = desktop_names(s)
     s.cmd("overview", 1, "on")
     settled(s)
@@ -11149,10 +11235,32 @@ def test_what_is_carried_in_the_overview_is_closed(s):
     s.cmd("move", 1, *middle(plus))
     s.cmd("close", a)
     wait_for(lambda: a not in s.windows(), "it to go")
-    time.sleep(0.2)
+    wait_for(lambda: [w["id"] for w in overview(s)["windows"]] == [b], "just one left")
+    s.cmd("click", two, *middle(overview(s)["windows"][0]))
+    assert not overview(s)["open"]
     s.cmd("button", 1, "left", "up")
     assert desktop_names(s) == before, desktop_names(s)
     s.alive()
+
+
+def test_a_window_opens_again_in_ones_hand(s):
+    """The same window number, another opening. It stays on its desktop."""
+    app = Told(s, 1)
+    a = app.new("again")
+    before = desktop_names(s)
+    overview(s, 1, "on")
+    settled(s)
+    view = overview(s)
+    s.cmd("move", 1, *middle(view["windows"][0]))
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, *middle(view["new"]))
+    app.do("hide", "again")
+    wait_for(lambda: a not in s.windows(), "the window to go")
+    app.do("show", "again")
+    assert titled(s, "again")["id"] == a
+    s.cmd("button", 1, "left", "up")
+    assert desktop_names(s) == before and s.windows()[a]["desktop"] == 1
+
 
 
 def test_an_infinite_desktop_when_ones_screen_turns(s):
@@ -16030,6 +16138,8 @@ TESTS = [
     test_who_is_shown_a_pointer,
     test_overview,
     test_overview_and_screens,
+    test_who_is_swiping_and_where, test_overview_scroll_by_two,
+    test_a_window_halfway_across, test_a_window_opens_again_in_ones_hand,
     test_swiping,
     test_animations,
     test_desktop_preview,

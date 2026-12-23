@@ -598,6 +598,7 @@ struct qoo_output {
 	bool going;               // it is being taken away: nothing starts on it
 	struct qoo_slide *slide;  // it is turning from one desktop to another
 	struct qoo_overview *overview; // all its desktops are being looked at
+	struct qoo_cursor *swiping;
 	struct wl_listener frame;
 	struct wl_listener commit;
 	struct wl_listener request_state;
@@ -629,6 +630,7 @@ struct qoo_cursor {
 	struct wl_listener pinch_end;
 	struct {
 		bool on;
+		struct qoo_output *output;
 		char way, was; // 'x' or 'y'; overview 'o'pen or 'c'losed to begin with
 		double dx, dy, vx, vy;
 		uint32_t time;
@@ -641,6 +643,8 @@ struct qoo_cursor {
 	struct qoo_layer *layer_focus;
 	uint64_t focus_seq, key_seq, pointer_seq;
 	double scrolled; // over its launcher, short of a whole row so far
+	struct qoo_overview *scroll_overview;
+	double overview_scroll;
 	uint32_t focus_gen; // counts changes to where this cursor's keys go
 	uint32_t menu_gen;  // and to what a click in its launcher or menu does
 	uint32_t unheard;   // ... and those an app did not get, for a menu in another window
@@ -1128,6 +1132,7 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 	double ly);
 void qoo_overview_release(struct qoo_cursor *cursor);
 void qoo_overview_let_go(struct qoo_cursor *cursor);
+void qoo_overview_unmap(struct qoo_toplevel *toplevel);
 void qoo_overview_renumber(struct qoo_output *output, int index, int by);
 void qoo_overview_scroll(struct qoo_cursor *cursor, double delta);
 void qoo_overview_key(struct qoo_cursor *cursor, xkb_keysym_t sym, bool shift);

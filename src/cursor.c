@@ -800,6 +800,9 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	bool live = qoo_cursor_live(cursor);
 	struct qoo_shadow *view = live ? qoo_cursor_view(cursor) : NULL;
 	qoo_cursor_keep_on(cursor, view ? view->output : cursor->fence);
+	if (cursor->swipe.on && cursor->swipe.output != qoo_cursor_output(cursor)) {
+		qoo_swipe_end(cursor, true);
+	}
 	if ((view != NULL) != cursor->in_view) {
 		/* Onto a desktop that is out of sight, or back from one: its pointer
 		 * is drawn where it is. */
