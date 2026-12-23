@@ -1794,14 +1794,13 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	toplevel->counted = (struct wlr_box){0};
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
-		if (cursor->clip_window == toplevel->id) {
+		if (cursor->clip_window && cursor->clip_from == toplevel->cseat) {
+			/* (It may have been copied in this one of its windows.) */
 			cursor->clip_grant = cursor->clip_window = 0;
 		}
 		qoo_cursor_forget_toplevel(cursor, toplevel);
 	}
-	if (toplevel->cseat->copy_window == toplevel->id) {
-		toplevel->cseat->copy_grant = 0;
-	}
+	toplevel->cseat->copy_grant = 0;
 	wl_list_remove(&toplevel->link);
 	wl_list_init(&toplevel->link);
 	wl_list_for_each(cursor, &server->cursors, link) {

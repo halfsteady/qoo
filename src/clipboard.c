@@ -172,19 +172,17 @@ bool qoo_clip_allowed(struct qoo_cursor *cursor, struct qoo_grant *grant) {
 		!cursor->who->stays && !cursor->who->seat;
 }
 
+/* May it use that window, and all others of the same app? (In which of them something
+ * was copied, the app does not say.) */
 static bool clip_window(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
-	if (!window || !window->mapped || !window->output || !window->cseat ||
-			(cursor->fence && cursor->fence != window->output) ||
-			!qoo_desktop_open_to(window->output, window->desktop, cursor) ||
-			!qoo_may_use(cursor, window)) {
+	if (!window || !window->mapped || !window->cseat) {
 		return false;
 	}
 	struct qoo_cseat *cs = window->cseat;
 	struct qoo_toplevel *other;
 	wl_list_for_each(other, &cs->server->toplevels, link) {
-		/* (Which of its windows an app copied in, it does not say.) */
-		if (other != window && other->cseat == cs && other->mapped &&
-				!qoo_may_use(cursor, other)) {
+		if (other->cseat == cs && other->mapped &&
+				(!other->output || qoo_level_told(cursor, other) < QOO_USE)) {
 			return false;
 		}
 	}
@@ -210,8 +208,8 @@ bool qoo_clip_readable(struct qoo_cursor *cursor, struct qoo_grant *grant) {
 	return clip_window(cursor, window) && window->cseat == cursor->clip_from;
 }
 
-/* Attribute an app offer only while the same loan still drives its one
- * window. In particular, a recent actor alone can be out of date. */
+/* What an app offers came of this loan only if that is what drives the app now, in the
+ * window where it last did something. (Who last did is not enough: it can be long ago.) */
 static void clip_origin(struct qoo_cursor *cursor, struct qoo_cseat *cs) {
 	struct qoo_grant *grant = qoo_lent(cursor);
 	struct qoo_toplevel *in = cursor->focus;

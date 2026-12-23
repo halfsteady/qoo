@@ -12357,6 +12357,19 @@ def test_what_an_agent_copied(s):
     assert s.cmd("clip", cid)["text"] == clip()["text"] == "uncertain"
     level(s, cid, "window", c, "see")
     assert s.cmd("clip", cid)["text"] == "uncertain" and clip() == missing
+    # Open to it, but on a desktop that is not.
+    level(s, cid, "window", c, "use")
+    assert clip()["text"] == "uncertain"
+    s.cmd("send", c, "desktop", 2)
+    assert clip()["text"] == "uncertain"
+    s.cmd("desktop-open", screen_name(s), 2, cid, "off")
+    assert clip() == missing
+    s.cmd("desktop-open", screen_name(s), 2, cid, "on")
+    assert clip()["text"] == "uncertain"
+    # One that is gone may have been it.
+    second.do("hide", "third")
+    wait_for(lambda: c not in s.windows(), "it to go")
+    assert s.cmd("clip", cid)["text"] == "uncertain" and clip() == missing
     s.alive()
 
 
