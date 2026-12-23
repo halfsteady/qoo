@@ -17,10 +17,12 @@ When the gateway replies with `"signin": true`, it supplies the identity for thi
 | `you: null` | A prompt to use a device signed in to Tailscale |
 | `new` | Their login and **Ask to come in** |
 | `asked` | A waiting message that updates automatically and **Ask again** after a minute |
-| `in` | Their name, pointer colour, the participant list and **Open my view**. Admins also see **Join the main screen** when the gateway offers it. |
+| `in` | Their name, pointer colour, the participant list and **Open my view**. Only the machine owner sees **Open the admin screen** when the gateway offers it. |
 | `out` | Access denied, with no screen controls |
 
 Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. The first connection to a personal screen sends only `screen=own`, `width`, `height` and `scale`. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
+
+The admin screen is the main screen of the host. Actions there run as admin. A signed-in visitor needs both `you.owner === true` and `main === true` to see the shield button. Other admins keep their admin badge. The page checks the same login, admission and ownership again before opening or resuming the main screen, and when the viewer wakes up. The gateway enforces the owner rule.
 
 ## Without sign-in
 
@@ -28,7 +30,7 @@ Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes,
 
 When the name appears in the participant list, the page warns that it is in use. If it matches the last personal screen successfully connected in this browser, the page shows a quiet reminder instead. Refused attempts and visits to the main screen leave that record alone. Both messages are advisory. Shared browsers, names and stale lists cannot establish who is connected.
 
-**Join the main screen** uses only `screen=main`. It appears when a successful presence reply allows it. Older gateways omit `main` and keep the option available. A reply with `"main": false` hides the option.
+**Join the main screen** uses only `screen=main`. It appears when a successful presence reply allows it. Older gateways omit `main` and keep the option available. A reply with `"main": false` hides the option. The page checks availability again before connecting. Without sign-in, anyone with access to the chooser can join an available main screen.
 
 Names are unverified and appear in the own-screen request URL. People who open the same name can share a screen. Use only with trusted participants. The gateway controls admission and must validate requests independently of the form.
 
@@ -42,7 +44,7 @@ If the connection is uncertain, a new connection requires a click and another ac
 
 For a personal screen the gateway also returns a connection key in its `here` reply. This page keeps the key in memory and sends it as `again` on its next WebSocket request for that screen. The gateway can then retire the previous connection immediately. Each new connection gets a fresh key. Leaving the screen discards it.
 
-Close code 1012 means the screen survived a stopped picture stream. If the viewer was live for at least three seconds and is still visible and active, Qoo checks access and reopens the stream automatically. **Leave screen** cancels recovery. A quick repeat failure or a loss while hidden requires a click to resume.
+Close code 1012 means the screen survived a stopped picture stream. If a personal viewer was live for at least three seconds and is still visible and active, Qoo checks access and reopens the stream automatically. **Leave screen** cancels recovery. A quick repeat failure or a loss while hidden requires a click to resume. The main screen always requires a click on **Resume admin screen** with sign-in or **Resume main screen** without it.
 
 After either kind of replacement the page keeps the picture covered and the viewer read-only until the new connection answers its own numbered `here` check. A silent replacement times out after 4.5 seconds. If the gateway lacks this check, return to the lobby and open a fresh view.
 
@@ -60,7 +62,7 @@ The main screen always scales locally. Its viewers send no size requests.
 
 ## Typing and clipboard
 
-The toolbar identifies the current view as **My view · shared windows** or **Main, shared**. On small screens the personal label shrinks to a status dot. The main screen label stays visible when the toolbar collapses. Everyone watching the main screen can see what you do there. **Full screen in this browser** only changes your browser.
+The toolbar identifies a personal screen as **My view · shared windows**. On small screens this shrinks to a status dot. The signed-in owner sees a gold shield and **Admin · main screen**, shortened to **Admin** on phones. Without sign-in the main screen says **Main, shared**. Both main screen labels stay visible when the toolbar collapses. Everyone watching the main screen can see what you do there. **Full screen in this browser** only changes your browser.
 
 On a personal screen, focus a field in the remote app and choose **Type** in the bottom controls. The field sends each committed edit as one `type` message, up to 2,000 Unicode code points. Enter and Backspace travel in the same order as the text. The field clears after each edit and ignores drops. Trying to paste shows a reminder to use **Clipboard** and keeps the typing field focused. Select the remote screen again to return to ordinary noVNC keyboard input.
 
