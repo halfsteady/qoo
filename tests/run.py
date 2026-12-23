@@ -11691,7 +11691,8 @@ def test_titles_are_as_sharp_as_the_screen(s):
     s.cmd("move", 1, 700, 450)
     names = os.path.join(s.dir, "names")
     os.mkfifo(names)
-    a = s.spawn_window(1, f"foot -T Notes -w 340x260 sh -c 'while read n < {names}; do printf \"\\033]2;%s\\007\" \"$n\"; done'")["id"]
+    # (Whoever reads may open it again before whoever wrote has closed it, and find nothing.)
+    a = s.spawn_window(1, f"foot -T Notes -w 340x260 sh -c 'while [ -p {names} ]; do read n < {names} && printf \"\\033]2;%s\\007\" \"$n\"; done'")["id"]
 
     def call(name):
         with open(names, "w") as f:
