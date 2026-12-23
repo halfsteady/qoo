@@ -504,21 +504,30 @@ void qoo_pointer_set_size(int size) {
 	zoom = (size < 8 ? 24 : size > 256 ? 256 : size) / 24.0;
 }
 
+struct shape {
+	enum qoo_shape shape;
+	float color[4];
+	double zoom;
+};
+
+static int drawn_hot[2]; // of the one that was drawn last
+
+static void shape_draw(cairo_t *cr, const void *with) {
+	const struct shape *shape = with;
+	cairo_scale(cr, shape->zoom, shape->zoom);
+	draw(cr, shape->shape, shape->color, &drawn_hot[0], &drawn_hot[1]);
+}
+
 /* One shape in one colour, at the drawing scale. The hot spot comes back in
  * layout units. */
 struct wlr_buffer *qoo_draw_shape(enum qoo_shape shape, const float color[4],
 		int *hot_x, int *hot_y) {
-	struct wlr_buffer *buffer;
+	struct shape with = {.shape = shape, .zoom = zoom};
+	memcpy(with.color, color, sizeof(with.color));
 	int size = (int)ceil(CANVAS * zoom);
-	cairo_t *cr = qoo_canvas_begin(size, size, &buffer);
-	if (!cr) {
-		return NULL;
-	}
-	cairo_scale(cr, zoom, zoom);
-	draw(cr, shape, color, hot_x, hot_y);
-	*hot_x = (int)round(*hot_x * zoom);
-	*hot_y = (int)round(*hot_y * zoom);
-	qoo_canvas_end(cr);
+	struct wlr_buffer *buffer = qoo_draw_with(size, size, shape_draw, &with, sizeof(with));
+	*hot_x = (int)round(drawn_hot[0] * zoom);
+	*hot_y = (int)round(drawn_hot[1] * zoom);
 	return buffer;
 }
 

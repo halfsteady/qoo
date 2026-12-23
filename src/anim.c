@@ -240,12 +240,14 @@ struct mirror_item {
 	float color[4];
 	bool turned;
 	struct wlr_buffer *buffer; // what was copied, only to be compared
+	struct wlr_buffer *fine; // what is shown for it: held on to, or NULL (the same)
 	uint32_t seq; // and as of which commit
 };
 
 struct qoo_mirror {
 	struct wlr_scene_tree *tree;
 	uint64_t shape; // of what is copied, by which it can be kept
+	double scale;   // so many points there are where it is shown to one of what is copied
 	struct mirror_item *items;
 	int n, room;
 };
@@ -254,6 +256,15 @@ struct qoo_mirror {
 static uint32_t commit_of(struct wlr_scene_buffer *buffer) {
 	struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(buffer);
 	return surface ? surface->surface->current.seq : 0;
+}
+
+/* Which part of a picture is shown: of the finer one there may be of it. */
+static struct wlr_fbox part_of(struct wlr_scene_buffer *from, struct wlr_buffer *fine) {
+	struct wlr_fbox part = !wlr_fbox_empty(&from->src_box) ? from->src_box :
+		(struct wlr_fbox){0, 0, from->buffer->width, from->buffer->height};
+	double x = fine ? (double)fine->width / from->buffer->width : 1,
+		y = fine ? (double)fine->height / from->buffer->height : 1;
+	return (struct wlr_fbox){part.x * x, part.y * y, part.width * x, part.height * y};
 }
 
 /* `gone`: something in it that has just been switched off, and is wanted all
@@ -295,13 +306,15 @@ static void mirror_add(struct qoo_mirror *mirror, struct wlr_scene_node *node,
 			side ? from->buffer->height : from->buffer->width;
 		item.h = from->dst_height > 0 ? from->dst_height :
 			side ? from->buffer->width : from->buffer->height;
-		item.src = !wlr_fbox_empty(&from->src_box) ? from->src_box :
-			(struct wlr_fbox){0, 0, from->buffer->width, from->buffer->height};
+		struct wlr_buffer *fine = qoo_buffer_fine(from->buffer, mirror->scale);
+		item.src = part_of(from, fine);
 		struct wlr_scene_buffer *copy =
-			wlr_scene_buffer_create(mirror->tree, from->buffer);
+			wlr_scene_buffer_create(mirror->tree, fine ? fine : from->buffer);
 		if (!copy) {
+			wlr_buffer_unlock(fine);
 			return;
 		}
+		item.fine = fine;
 		wlr_scene_buffer_set_transform(copy, from->transform);
 		item.node = &copy->node;
 		item.buffer = from->buffer;
@@ -318,8 +331,9 @@ static void mirror_add(struct qoo_mirror *mirror, struct wlr_scene_node *node,
 /* A copy of a node and what is in it, as it is now. Nothing shows until it
  * is placed. */
 static struct qoo_mirror *mirror_create(struct wlr_scene_tree *parent,
-		struct wlr_scene_node *of, struct wlr_scene_node *gone) {
+		struct wlr_scene_node *of, struct wlr_scene_node *gone, double scale) {
 	struct qoo_mirror *mirror = calloc(1, sizeof(*mirror));
+	mirror->scale = scale;
 	mirror->tree = wlr_scene_tree_create(parent);
 	mirror_add(mirror, of, 0, 0, gone);
 	/* (Borders go on top: made smaller, they are a line that what is beside
@@ -335,12 +349,15 @@ static struct qoo_mirror *mirror_create(struct wlr_scene_tree *parent,
 
 struct qoo_mirror *qoo_mirror_create(struct wlr_scene_tree *parent,
 		struct wlr_scene_node *of) {
-	return mirror_create(parent, of, NULL);
+	return mirror_create(parent, of, NULL, 1);
 }
 
 void qoo_mirror_destroy(struct qoo_mirror *mirror) {
 	if (mirror) {
 		wlr_scene_node_destroy(&mirror->tree->node);
+		for (int i = 0; i < mirror->n; i++) {
+			wlr_buffer_unlock(mirror->items[i].fine);
+		}
 		free(mirror->items);
 		free(mirror);
 	}
@@ -522,7 +539,21 @@ static void mirror_follow(struct qoo_mirror *mirror, struct wlr_scene_node *node
 	}
 	struct mirror_item *item = &mirror->items[(*at)++];
 	uint32_t seq = commit_of(from);
-	if (item->buffer == from->buffer && item->seq == seq) {
+	struct wlr_buffer *fine = qoo_buffer_fine(from->buffer, mirror->scale);
+	if (item->buffer == from->buffer && item->seq == seq && item->fine == fine) {
+		wlr_buffer_unlock(fine);
+		return;
+	}
+	if (fine || item->fine) { // (one of qoo's own: small, and all of it is new)
+		struct wlr_scene_buffer *copy = wlr_scene_buffer_from_node(item->node);
+		item->src = part_of(from, fine);
+		wlr_scene_buffer_set_buffer(copy, NULL);
+		wlr_scene_buffer_set_source_box(copy, &item->src); // (until it is placed)
+		wlr_scene_buffer_set_buffer(copy, fine ? fine : from->buffer);
+		wlr_buffer_unlock(item->fine);
+		item->fine = fine;
+		item->buffer = from->buffer;
+		item->seq = seq;
 		return;
 	}
 	struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(from);
@@ -536,9 +567,10 @@ static void mirror_follow(struct qoo_mirror *mirror, struct wlr_scene_node *node
 	item->seq = seq;
 }
 
-/* A copy of what is in a tree, up to date: the one there was, if it can be. */
+/* A copy of what is in a tree, up to date: the one there was, if it can be. It is to
+ * be placed after this, and there are so many points for one of what it is of. */
 struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree *parent,
-		struct wlr_scene_node *of) {
+		struct wlr_scene_node *of, double scale) {
 	uint64_t shape = 0xcbf29ce484222325u;
 	struct wlr_scene_node *node;
 	wl_list_for_each(node, &wlr_scene_tree_from_node(of)->children, link) {
@@ -548,11 +580,12 @@ struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree
 	}
 	if (was && was->shape == shape) {
 		int at = 0;
+		was->scale = scale;
 		mirror_follow(was, of, &at);
 		return was;
 	}
 	/* (In this order: whoever asks sees by its address that it is another one.) */
-	struct qoo_mirror *mirror = qoo_mirror_create(parent, of);
+	struct qoo_mirror *mirror = mirror_create(parent, of, NULL, scale);
 	mirror->shape = shape;
 	qoo_mirror_destroy(was);
 	return mirror;
@@ -695,7 +728,7 @@ static struct qoo_effect *effect_new(struct qoo_toplevel *toplevel,
 	qoo_toplevel_frame_box(toplevel, &effect->frame);
 	effect->from = effect->to = effect->frame;
 	effect->mirror = mirror_create(effect->server->layer_stage,
-		&toplevel->tree->node, kind == EFFECT_CLOSE ? &toplevel->surface_tree->node : NULL);
+		&toplevel->tree->node, kind == EFFECT_CLOSE ? &toplevel->surface_tree->node : NULL, 1);
 	wl_list_insert(&effect->server->effects, &effect->link);
 	return effect;
 }

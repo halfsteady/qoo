@@ -408,24 +408,10 @@ bool qoo_hit_test(struct qoo_server *server, struct qoo_shadow *view,
 
 /* ---- frame ------------------------------------------------------------- */
 
-/* The minimize / maximize / close glyphs; one image shared by all windows. */
-static struct wlr_buffer *controls_buffer(bool plane) {
-	static struct wlr_buffer *buffers[2];
-	static double drawn_scale[2];
-	struct wlr_buffer *buffer = buffers[plane];
-	if (buffer && drawn_scale[plane] == qoo_draw_scale()) {
-		return buffer;
-	}
-	if (buffer) {
-		wlr_buffer_unlock(buffer);
-	}
-	buffers[plane] = NULL;
-	drawn_scale[plane] = qoo_draw_scale();
+/* The minimize / maximize / close glyphs. */
+static void controls_draw(cairo_t *cr, const void *with) {
+	bool plane = *(const bool *)with;
 	int cw = QOO_CONTROL_WIDTH, h = QOO_TITLEBAR;
-	cairo_t *cr = qoo_canvas_begin(3 * cw, h, &buffer);
-	if (!cr) {
-		return NULL;
-	}
 	cairo_set_source_rgba(cr, 0.86, 0.87, 0.90, 1.0);
 	cairo_set_line_width(cr, 1.4);
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
@@ -446,11 +432,26 @@ static struct wlr_buffer *controls_buffer(bool plane) {
 	cairo_move_to(cr, cx + half, cy - half);
 	cairo_line_to(cr, cx - half, cy + half);
 	cairo_stroke(cr);
-	qoo_canvas_end(cr);
-	wlr_buffer_lock(buffer); // kept for the life of the compositor
-	wlr_buffer_drop(buffer);
-	buffers[plane] = buffer;
-	return buffer;
+}
+
+/* One image shared by all windows. */
+static struct wlr_buffer *controls_buffer(bool plane) {
+	static struct wlr_buffer *buffers[2];
+	static double drawn_scale[2];
+	if (buffers[plane] && drawn_scale[plane] == qoo_draw_scale()) {
+		return buffers[plane];
+	}
+	if (buffers[plane]) {
+		wlr_buffer_unlock(buffers[plane]);
+	}
+	drawn_scale[plane] = qoo_draw_scale();
+	buffers[plane] = qoo_draw_with(3 * QOO_CONTROL_WIDTH, QOO_TITLEBAR, controls_draw,
+		&plane, sizeof(plane));
+	if (buffers[plane]) {
+		wlr_buffer_lock(buffers[plane]); // kept for the life of the compositor
+		wlr_buffer_drop(buffers[plane]);
+	}
+	return buffers[plane];
 }
 
 static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {

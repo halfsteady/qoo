@@ -23,9 +23,14 @@ struct item { // what there is of one window in the picture
 	struct qoo_mirror *mirror; // what is in it
 };
 
+struct shown { // a picture as it is, or drawn finer
+	struct wlr_buffer *image; // (only to tell whether it is another)
+	struct wlr_buffer *fine;  // held on to
+};
+
 struct other { // somebody else's pointer, with their name
 	struct wlr_scene_buffer *image, *tag;
-	struct wlr_buffer *drawn, *named;
+	struct shown drawn, named;
 };
 
 struct own_view {
@@ -85,7 +90,7 @@ struct qoo_audience {
 	struct wlr_scene_buffer *wallpaper;
 	struct wlr_scene_tree *windows;
 	struct wlr_scene_buffer *pointer; // their own, if they have one
-	struct wlr_buffer *pointer_image; // (only to tell whether it is another)
+	struct shown pointer_shown;
 	struct item *item; // from the back to the front
 	int nitem;
 	struct wlr_buffer *shown;

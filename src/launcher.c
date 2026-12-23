@@ -427,8 +427,7 @@ void qoo_launcher_replace(struct qoo_cursor *cursor) {
 
 /* The name under somebody's pointer is faint where it would lie over this. */
 void qoo_launcher_fade(struct qoo_launcher *launcher, struct wlr_scene_buffer *tag) {
-	int w = 0, h = 0;
-	qoo_buffer_size(tag->buffer, &w, &h);
+	int w = tag->dst_width, h = tag->dst_height;
 	const struct wlr_scene_node *node = launcher ? &launcher->node->node : NULL;
 	bool over = node && tag->node.x < node->x + launcher->width &&
 		tag->node.x + w > node->x && tag->node.y < node->y + launcher->height &&

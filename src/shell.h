@@ -8,6 +8,10 @@
 
 /* draw.c */
 cairo_t *qoo_canvas_begin(int width, int height, struct wlr_buffer **buffer);
+#define QOO_FINEST 4 // points to one, each way, at most
+struct wlr_buffer *qoo_draw_with(int width, int height,
+	void (*draw)(cairo_t *cr, const void *with), const void *with, size_t size);
+struct wlr_buffer *qoo_buffer_fine(struct wlr_buffer *buffer, double scale);
 cairo_t *qoo_canvas_begin_at(double scale, int width, int height,
 	struct wlr_buffer **buffer);
 void qoo_canvas_end(cairo_t *cr);
@@ -37,7 +41,7 @@ void qoo_piece_drop(struct qoo_piece *piece);
 struct qoo_mirror *qoo_mirror_create(struct wlr_scene_tree *parent,
 	struct wlr_scene_node *of);
 struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree *parent,
-	struct wlr_scene_node *of);
+	struct wlr_scene_node *of, double scale);
 void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 	double sy, float alpha, const struct wlr_box *clip);
 void qoo_mirror_raise(struct qoo_mirror *mirror);

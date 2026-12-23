@@ -937,14 +937,25 @@ void qoo_own_snap(struct qoo_cursor *cursor, const struct wlr_box *area) {
 
 /* ---- what is drawn --------------------------------------------------------- */
 
-static void show(struct wlr_scene_buffer *node, struct wlr_buffer **was,
-		struct wlr_buffer *image, double x, double y) {
-	if (image && image != *was) {
-		qoo_scene_set_buffer(node, image);
-		*was = image;
+static void show(struct qoo_audience *audience, struct wlr_scene_buffer *node,
+		struct shown *was, struct wlr_buffer *image, double x, double y) {
+	struct wlr_buffer *fine = qoo_buffer_fine(image, audience->dense);
+	if (image && (image != was->image || fine != was->fine)) {
+		qoo_scene_set_buffer(node, fine ? fine : image);
+		wlr_buffer_unlock(was->fine);
+		*was = (struct shown){image, fine};
+	} else {
+		wlr_buffer_unlock(fine);
 	}
 	wlr_scene_node_set_enabled(&node->node, image != NULL);
 	wlr_scene_node_set_position(&node->node, (int)round(x), (int)round(y));
+}
+
+static void other_drop(struct other *other) {
+	wlr_scene_node_destroy(&other->image->node);
+	wlr_scene_node_destroy(&other->tag->node);
+	wlr_buffer_unlock(other->drawn.fine);
+	wlr_buffer_unlock(other->named.fine);
 }
 
 /* Is there no desktop that is open to them? Then they wait until there is. */
@@ -988,18 +999,16 @@ void qoo_own_people(struct qoo_audience *audience) {
 		y += (int)gone_y - at->box.y;
 		x = audience->mx + (x - audience->x) * audience->zoom;
 		y = audience->my + (y - audience->y) * audience->zoom;
-		show(other->image, &other->drawn, cursor->images[shape],
+		show(audience, other->image, &other->drawn, cursor->images[shape],
 			x - cursor->hot[shape][0], y - cursor->hot[shape][1]);
-		show(other->tag, &other->named, cursor->tag->buffer, x + 14, y + 26);
+		show(audience, other->tag, &other->named, cursor->label, x + 14, y + 26);
 		qoo_launcher_fade(own->launcher, other->tag);
 	}
 	while (audience->nother > n) {
-		struct other *other = &audience->other[--audience->nother];
-		wlr_scene_node_destroy(&other->image->node);
-		wlr_scene_node_destroy(&other->tag->node);
+		other_drop(&audience->other[--audience->nother]);
 	}
 	int shape = own->shape < 0 ? QOO_SHAPE_ARROW : own->shape;
-	show(audience->pointer, &audience->pointer_image, own->images[shape],
+	show(audience, audience->pointer, &audience->pointer_shown, own->images[shape],
 		own->guest_x - own->hot[shape][0], own->guest_y - own->hot[shape][1]);
 }
 
@@ -1158,11 +1167,16 @@ void qoo_own_end(struct qoo_audience *audience) {
 		wl_event_source_remove(audience->near.timer);
 	}
 	audience->near = (struct near){0};
+	while (audience->nother > 0) {
+		other_drop(&audience->other[--audience->nother]);
+	}
+	wlr_buffer_unlock(audience->pointer_shown.fine);
+	audience->pointer_shown = (struct shown){0};
 	free(audience->other);
 	free(audience->view);
 	audience->other = NULL;
 	audience->view = NULL;
-	audience->nother = audience->nview = 0;
+	audience->nview = 0;
 	audience->people = NULL;
 	audience->over = NULL; // (all of it goes with the picture)
 	audience->snap = NULL;

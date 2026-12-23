@@ -263,8 +263,11 @@ void qoo_cursor_redraw(struct qoo_cursor *cursor) {
 		cursor->color, 0, 6, 1);
 	qoo_scene_set_buffer(cursor->tag, label);
 	if (label) {
+		wlr_buffer_lock(label);
 		wlr_buffer_drop(label);
 	}
+	wlr_buffer_unlock(cursor->label);
+	cursor->label = label;
 }
 
 /* ---- keyboard focus ---------------------------------------------------- */
@@ -1781,6 +1784,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	qoo_panel_cursor_gone(cursor);
 	wlr_cursor_destroy(cursor->wlr_cursor);
 	wlr_scene_node_destroy(&cursor->tag->node);
+	wlr_buffer_unlock(cursor->label);
 	if (cursor->sprite) {
 		wlr_scene_node_destroy(&cursor->sprite->node);
 	}

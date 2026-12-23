@@ -264,7 +264,8 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 	}
 	if (audience->own) { // (all of it, just as it is)
 		item->border = item->bar = 0;
-		item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->tree->node);
+		item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->tree->node,
+			audience->dense * aim(audience, item->pinned).zoom);
 		return made;
 	}
 	uint64_t sum = title_sum(toplevel);
@@ -275,7 +276,7 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 			qoo_draw_text(qoo_toplevel_title(toplevel), "Sans 10", name, NULL,
 				room, 0, 0));
 	}
-	item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->surface_tree->node);
+	item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->surface_tree->node, 1);
 	return made;
 }
 
@@ -1229,9 +1230,9 @@ void qoo_audience_pointer(struct qoo_cursor *cursor) {
 	if (!audience || !audience->pointer) {
 		return;
 	}
-	if (image && image != audience->pointer_image) {
+	if (image && image != audience->pointer_shown.image) {
 		qoo_scene_set_buffer(audience->pointer, image);
-		audience->pointer_image = image;
+		audience->pointer_shown.image = image;
 	}
 	wlr_scene_node_set_enabled(&audience->pointer->node, image != NULL);
 	wlr_scene_node_set_position(&audience->pointer->node,
@@ -1245,7 +1246,7 @@ void qoo_audience_pointer_gone(struct qoo_server *server, uint32_t id) {
 	if (audience && audience->pointer) {
 		wlr_scene_buffer_set_buffer(audience->pointer, NULL);
 		wlr_scene_node_set_enabled(&audience->pointer->node, false);
-		audience->pointer_image = NULL;
+		audience->pointer_shown.image = NULL;
 	}
 }
 

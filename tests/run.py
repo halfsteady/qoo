@@ -9971,6 +9971,75 @@ def test_no_room_for_one_more_screen(s):
 test_no_room_for_one_more_screen.env = {"QOO_PICTURE_MEMORY": "66"}
 
 
+def steepest(picture, box):
+    """The most that two points side by side in there differ by: in a picture that has
+    been made larger, it takes several to get from one colour to the other."""
+    x, y, w, h = [int(n) for n in box]
+    grey = picture.convert("L")
+    return max(abs(grey.getpixel((i, j)) - grey.getpixel((i + 1, j)))
+               for j in range(y, y + h) for i in range(x, x + w - 1))
+
+
+def test_titles_are_as_sharp_as_the_screen(s):
+    """On a sharp screen of somebody's own, what qoo draws at a window and what follows
+    a pointer has as many points as that screen. Everywhere else it is as it was."""
+    s.cmd("move", 1, 700, 450)
+    names = os.path.join(s.dir, "names")
+    os.mkfifo(names)
+    a = s.spawn_window(1, f"foot -T Notes -w 340x260 sh -c 'while read n < {names}; do printf \"\\033]2;%s\\007\" \"$n\"; done'")["id"]
+
+    def call(name):
+        with open(names, "w") as f:
+            f.write(name + "\n")
+        wait_for(lambda: s.windows()[a]["title"] == name, "its title to change")
+    kim = s.cmd("cursor-new", "Kim")["cursor"]["id"]
+    w = s.windows()[a]
+    s.cmd("move", 1, 1580, 880)
+    s.cmd("move", kim, w["x"] + 60, w["y"] + 80)
+    alex = Own(s, "Alex", "390x750")
+    s.cmd("focus", alex.cursor, a)
+    alex.cmd("view", "near", a)
+    alex.cmd("move", 200, 700)
+    time.sleep(0.8)
+    x, y, w, h = in_picture(alex, "Notes")
+    zoom = w / s.windows()[a]["width"]
+    assert w > 350 and zoom > 1, (x, y, w, h)
+    px, py = x + 60 * zoom, y + 80 * zoom
+    parts = {"title": (x + 8, y + 6, 90, 24 * zoom), "buttons": (x + w - 100 * zoom, y + 6, 90 * zoom, 22 * zoom),
+             "name": (px + 18, py + 29, 26, 10), "pointer": (px - 1, py - 1, 14, 18), "own": (194, 690, 16, 24)}
+
+    def sharp(dense):
+        s.cmd("audience", alex.id, "size", f"390x750@{dense}")
+        time.sleep(0.8)
+        seen = alex.picture()
+        assert seen.size == (390 * dense, 750 * dense)
+        return seen, {n: steepest(seen, [v * dense for v in box]) for n, box in parts.items()}
+    from PIL import Image, ImageChops
+
+    def main():
+        with Image.open(s.screenshot("titles")) as image:
+            return image.convert("RGB").crop((0, 34, *image.size))  # (without the clock)
+    before = main()
+    plain, once = sharp(1)
+    assert min(once.values()) > 60, once
+    for dense in (3, 2):
+        _, fine = sharp(dense)
+        assert all(fine[n] > once[n] * 0.7 for n in parts), (dense, once, fine)
+    s.cmd("audience", alex.id, "size", "390x750@3")
+    # It follows what the title is, and is not there twice.
+    call("WWWWWWWW")
+    time.sleep(0.5)
+    seen = alex.picture()
+    box = [v * 3 for v in parts["title"]]
+    assert steepest(seen, box) > once["title"] * 0.7
+    call("Notes")
+    again, _ = sharp(1)
+    assert again.tobytes() == plain.tobytes()
+    differs = ImageChops.difference(main(), before).getbbox()
+    assert not differs, differs
+    s.alive()
+
+
 def test_as_sharp_as_there_is_memory_for(s):
     """Somebody whose screen is sharp comes in all the same when there is not the
     memory for a picture like that: it is as sharp as there is."""
@@ -13433,7 +13502,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

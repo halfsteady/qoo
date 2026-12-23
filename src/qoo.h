@@ -683,6 +683,7 @@ struct qoo_cursor {
 	int hot[QOO_SHAPE_COUNT][2];
 	int shape;                        // the one showing; -1: an app's own image
 	struct wlr_scene_buffer *tag;     // little name tag that follows the arrow
+	struct wlr_buffer *label;         // (held on to, so that it can be copied)
 
 	struct qoo_device *last_pointer;  // most recently used devices
 	struct qoo_device *last_keyboard;
