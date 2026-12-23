@@ -1215,7 +1215,7 @@ struct qoo_person *qoo_person_by_account(struct qoo_server *server,
 	const char *account);
 struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 	const char **why);
-void qoo_person_enter(struct qoo_person *who, enum qoo_entry entry);
+bool qoo_person_enter(struct qoo_person *who, enum qoo_entry entry);
 bool qoo_signin_open(struct qoo_server *server);
 void qoo_signin_answer(struct qoo_server *server, uint32_t toast, bool allow);
 void qoo_signin_save(struct qoo_person *who, char *text, size_t size);

@@ -9677,6 +9677,8 @@ def test_somebody_who_signs_in(s):
     # The same login, by another provider: somebody else, and it is said so.
     twin = signed("ts:88", "alex@example.com", "Sam 2")
     assert (twin["name"], twin["entry"]) == ("Sam 2 2", "asked") and "NOT the one" in questions()[0]["body"], twin
+    s.q.cmd("person", twin["id"], "admin", "on")
+    assert not person_of(twin["id"])["admin"]  # (not before they are let in)
     # Put away with the other button, it is no answer. Nor is one by somebody who
     # is no admin.
     note = questions()[0]
@@ -9719,6 +9721,16 @@ def test_somebody_who_signs_in(s):
     who = person_of(alex["id"])
     assert (who["entry"], who["admin"], who["audience"]) == ("out", False, None), who
     assert not screen(alex["id"])["ok"]
+    # The last admin here is not shown out; one who is not here can be.
+    s.cmd("person", person(s, 1), "admin", "off")
+    no = s.q.cmd("person", owner["id"], "enter", "off")
+    assert not no["ok"] and "one admin" in no["error"] and person_of(owner["id"])["audience"], no
+    s.cmd("person", person(s, 1), "admin", "on")
+    s.cmd("person", owner["id"], "enter", "off")
+    who = person_of(owner["id"])
+    assert (who["entry"], who["admin"], who["audience"]) == ("out", False, None), who
+    # (But whose machine it is, is in again as soon as they come.)
+    assert signed("owner", "ts:7", "me@example.com", "Sam")["admin"]
     # With this, somebody new comes in at once.
     s.cmd("sheet", 1, "settings", "qooers")
     pick(s, "new-entry", "Let them in")

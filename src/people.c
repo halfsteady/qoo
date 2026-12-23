@@ -314,7 +314,7 @@ void qoo_person_lent(struct qoo_person *who, enum qoo_level level, bool view) {
 	who->opens = !view && level == QOO_SEE; // (its own windows, and no others)
 }
 
-/* Make somebody an admin, or not one. There is always one left: false, when
+/* Make somebody an admin, or not one. There is always one left here: false, when
  * this is the last. */
 bool qoo_person_admin(struct qoo_person *who, bool admin) {
 	int others = 0;
@@ -322,11 +322,11 @@ bool qoo_person_admin(struct qoo_person *who, bool admin) {
 	wl_list_for_each(other, &who->server->people, link) {
 		others += other != who && other->admin && qoo_person_cursor(other);
 	}
-	if (!admin && who->admin && others == 0) {
+	if (!admin && who->admin && others == 0 && qoo_person_cursor(who)) {
 		return false;
 	}
 	qoo_access_before(who->server);
-	who->admin = admin && !who->agent;
+	who->admin = admin && !who->agent && who->entry == QOO_ENTRY_IN;
 	qoo_access_after(who->server);
 	if (who->account[0]) { // (of anybody else it is not certain, the next time)
 		qoo_people_save(who->server);
@@ -497,6 +497,7 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 			return USAGE;
 		} else if (!qoo_person_admin(who, !strcmp(how, "on"))) {
 			return who->agent ? "an agent is never an admin" :
+				who->entry != QOO_ENTRY_IN ? "they have not been let in" :
 				"there has to be one admin here";
 		}
 	} else if (who && !strcmp(what, "enter")) {
@@ -506,7 +507,9 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		} else if (!who->account[0]) {
 			return "that is for somebody who signs in";
 		}
-		qoo_person_enter(who, !strcmp(how, "on") ? QOO_ENTRY_IN : QOO_ENTRY_OUT);
+		if (!qoo_person_enter(who, !strcmp(how, "on") ? QOO_ENTRY_IN : QOO_ENTRY_OUT)) {
+			return "there has to be one admin here";
+		}
 	} else if (who && !strcmp(what, "opens")) {
 		char *how = qoo_next_word(&rest);
 		if (strcmp(how, "on") && strcmp(how, "off")) {

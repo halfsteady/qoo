@@ -149,23 +149,25 @@ static void ask(struct qoo_person *who) {
 	who->asked_at = now;
 }
 
-/* They may come in, or are asked about, or may not: then they are shown out. */
-void qoo_person_enter(struct qoo_person *who, enum qoo_entry entry) {
+/* They may come in, or are asked about, or may not: then they are shown out.
+ * (Not the last admin here: false.) */
+bool qoo_person_enter(struct qoo_person *who, enum qoo_entry entry) {
 	struct qoo_server *server = who->server;
 	uint32_t asked = who->asked;
+	if (entry != QOO_ENTRY_IN && who->admin && !qoo_person_admin(who, false)) {
+		return false;
+	}
 	who->entry = entry;
 	who->asked = 0;
 	if (asked) {
 		qoo_notify_dismiss(server, asked);
 	}
 	if (entry != QOO_ENTRY_IN) {
-		if (who->admin) {
-			qoo_person_admin(who, false);
-		}
 		qoo_audience_close(server, qoo_audience_of(who));
 	}
 	qoo_people_save(server);
 	qoo_panel_update(server);
+	return true;
 }
 
 /* Somebody at the main screen has answered. */
