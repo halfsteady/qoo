@@ -12039,6 +12039,47 @@ def test_a_sharp_screen_of_ones_own(s):
     s.alive()
 
 
+def test_a_thin_frame_is_beside_what_is_in_it(s):
+    """In a window that is shown small, the frame is a line all the same, all the way
+    round; and the first letter of every line is not behind it."""
+    s.cmd("move", 1, 800, 450)
+    s.spawn_window(1, "foot -T text -o cursor.blink=no -o colors.background=000000 -o colors.foreground=ffffff -W 80x24 "
+                      "sh -c 'stty -echo; for i in $(seq 23); do echo █; done; sleep 100'")
+    s.cmd("move", 1, 1500, 880)
+    alex = Own(s, "Alex", "390x750@3")
+    alex.cmd("move", 195, 700)
+    for zoom in (None, 0.31, 0.29, 0.24, 0.23, 0.21, 0.19, 0.17):
+        if zoom:
+            s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+            alex.cmd("view", "zoom", zoom)
+            alex.cmd("view", "to", next(iter(s.windows())))
+        time.sleep(0.3)
+        seen = alex.see()
+        w = seen["windows"][0]
+        picture = alex.picture().convert("RGB")
+        l, t, r, b = (3 * v for v in (w["x"], w["y"], w["x"] + w["width"], w["y"] + w["height"]))
+        at = lambda x, y: picture.getpixel((round(x), round(y)))
+        x, y = (l + r) / 2, t + (b - t) * 0.45
+        # Along the middle: the frame, which is one point of theirs, and beside it
+        # all of the first column.
+        row = [at(l - 6 + n, y) for n in range(40)]
+        first = next(n for n, p in enumerate(row) if max(p) - min(p) > 60)
+        frame = row[first + 1]
+        same = lambda p: all(abs(a - b) < 50 for a, b in zip(p, frame))
+        assert [same(p) for p in row[first:first + 4]] == [True] * 3 + [False], (zoom, row)
+        wide = sum(min(p) for p in row[first + 3:]) / 255
+        cell = s.windows()[w["id"]]["width"] / 80 * seen["zoom"] * 3
+        assert abs(wide - cell) < 1.6, (zoom, wide, cell, row)
+        # All the way round, with its corners.
+        across = [l - 6 + first + 1, next(r + 6 - n for n in range(15) if same(at(r + 6 - n, y))) - 1]
+        down = [next(t - 6 + n for n in range(15) if same(at(x, t - 6 + n))) + 1,
+                next(b + 6 - n for n in range(15) if same(at(x, b + 6 - n))) - 1]
+        for x in across:
+            for y in down:
+                assert same(at(x, y)), (zoom, across, down, x, y, at(x, y), frame)
+    s.alive()
+
+
 def test_a_screen_of_ones_own_by_the_door(s):
     """With a viewer, a mouse and a keyboard; stopped, locked and shown out."""
     typed = os.path.join(s.dir, "typed")
@@ -12251,7 +12292,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_sharp_screen_of_ones_own, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

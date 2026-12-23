@@ -346,6 +346,31 @@ void qoo_mirror_destroy(struct qoo_mirror *mirror) {
 	}
 }
 
+/* A line that is thinner than one unit stays a line, but not at the cost of
+ * what is beside it: the first letter of every line in a window that is shown
+ * small was behind its frame. It goes outside, unless the edge is there. */
+static void line_place(struct wlr_box *box, const struct mirror_item *item, double x0,
+		double x1, double sx, const struct wlr_box *clip) {
+	bool left = item->x == 0 && (!clip || (int)round(x0) > clip->x);
+	if (box->width < 1) {
+		box->width = 1;
+		box->x -= left;
+	}
+	if (item->h <= 4 && item->w > item->h) {
+		/* (One from side to side has the corners. As thick as it is, so are
+		 * those at the sides: are they outside?) */
+		if (left && (int)round(x0 + item->h * sx) == box->x) {
+			box->x--;
+			box->width++;
+		}
+		box->width += (int)round(x1 - item->h * sx) == (int)round(x1);
+	}
+	if (box->height < 1) {
+		box->height = 1;
+		box->y -= item->y == 0 && (!clip || box->y > clip->y);
+	}
+}
+
 /* Put it with its corner at (x, y), so many times as big, as solid as
  * `alpha`, and only as far as the edges of `clip`. */
 void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
@@ -362,8 +387,7 @@ void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 		struct wlr_box box = {(int)round(x0), (int)round(y0), 0, 0};
 		box.width = (int)round(x1) - box.x;
 		box.height = (int)round(y1) - box.y;
-		if (box.width < 1) box.width = 1; // (a border stays a line)
-		if (box.height < 1) box.height = 1;
+		line_place(&box, item, x0, x1, sx, clip);
 		bool seen = alpha > 0.004f &&
 			(!clip || wlr_box_intersection(&box, &box, clip));
 		wlr_scene_node_set_enabled(item->node, seen);
