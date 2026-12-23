@@ -1899,6 +1899,9 @@ void qoo_plane_describe(struct qoo_cursor *cursor, FILE *out) {
 		fputs("null", out);
 	}
 	struct qoo_plane *plane = output && desktop == output->desktop ? output->plane : NULL;
+	if (cursor->own) {
+		fprintf(out, ",\"near\":%u", qoo_own_near(cursor));
+	}
 	fprintf(out, ",\"moving\":%s,\"map\":", plane && plane->glide ? "true" : "false");
 	if (plane && plane->map) {
 		static const char *const names[MAP_PARTS] = {"", "area", "out", "reset", "in",
@@ -1916,7 +1919,8 @@ void qoo_plane_describe(struct qoo_cursor *cursor, FILE *out) {
 	fputc('}', out);
 }
 
-/* view CURSOR [pan DX DY | zoom in|out|N [X Y] | fit | reset | to WINDOW]:
+/* view CURSOR [pan DX DY | zoom in|out|N [X Y] | fit | reset | to WINDOW |
+ * near [WINDOW] | back]:
  * the view of the infinite desktop that cursor is on. Why not, or NULL. */
 const char *qoo_plane_command(struct qoo_cursor *cursor, char *rest) {
 	char *what = qoo_next_word(&rest);
@@ -1924,6 +1928,17 @@ const char *qoo_plane_command(struct qoo_cursor *cursor, char *rest) {
 	struct qoo_output *output = NULL;
 	desktop = qoo_cursor_desktop(cursor, &output);
 	if (!what[0]) {
+		return NULL;
+	} else if (cursor->own && (!strcmp(what, "near") || !strcmp(what, "back"))) {
+		/* (This is for any desktop: a window as wide as their screen.) */
+		char *which = qoo_next_word(&rest);
+		struct qoo_toplevel *toplevel = what[0] == 'b' ? NULL : !which[0] ? cursor->focus :
+			qoo_toplevel_by_id(cursor->server, (uint32_t)atoi(which));
+		if (what[0] == 'n' && !qoo_own_near_can(cursor, toplevel)) {
+			return which[0] ? "there is no such window for them there" :
+				"they are in no window: say which";
+		}
+		qoo_own_near_set(cursor, toplevel);
 		return NULL;
 	} else if (!qoo_plane_on(output, desktop)) {
 		return "that cursor is not on an infinite desktop";

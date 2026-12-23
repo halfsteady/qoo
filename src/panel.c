@@ -49,6 +49,7 @@ enum panel_item_kind {
 	PANEL_DESKTOPS, // the one showing, and the list of them
 	PANEL_WINDOWS,  // the list of the windows
 	PANEL_MENU,     // the menu of the window they are in: id
+	PANEL_NEAR,     // that window as wide as their screen, and back: id
 };
 
 struct panel_item {
@@ -375,6 +376,10 @@ static void panel_render(struct qoo_panel *panel) {
 	}
 	int need = n == 0 ? 0 : PANEL_LIST_W + (narrow && in && qoo_may_use(panel->own, in) ?
 		PANEL_MENU_W + PANEL_GAP : 0);
+	/* (On a small screen that is where the clock would be: a phone has one.) */
+	uint32_t near = panel->own ? qoo_own_near(panel->own) : 0;
+	const char *fit = !narrow || !panel->own ? NULL : near ? "Back" :
+		in && qoo_own_near_can(panel->own, in) ? "Fit" : NULL;
 	bool plane = !panel->view && qoo_plane_on(panel->output, panel_desktop(panel));
 	bool all_at_once = !panel->own && !narrow; // (the button of the overview)
 	int after = (plane ? PANEL_ZOOM_W : 0) + (all_at_once ? 24 + 8 : narrow ? 4 : 8);
@@ -384,12 +389,18 @@ static void panel_render(struct qoo_panel *panel) {
 	qoo_text_size(PANEL_FONT, clock, 0, &clock_w, NULL);
 	int name_w = PANEL_NAME_W;
 	bool listed = narrow, timed = true;
+	if (fit) {
+		snprintf(clock, sizeof(clock), "%s", fit);
+		qoo_text_size(PANEL_FONT, near ? fit : "Back", 0, &clock_w, NULL); // (as wide, both)
+		clock_w += 16;
+		edge = 6;
+	}
 	if (narrow) {
 		char label[160];
 		int room = w - x - after - need - 2 * edge - clock_w - 2;
 		int full = desktop_button(panel, panel_desktop(panel), name_w, label, sizeof(label), &tw) + 16;
 		int least = full - (tw < name_w ? tw : name_w) + PANEL_NAME_LEAST;
-		if (room < full && room < least) {
+		if (room < full && room < least && !fit) {
 			timed = false; // (a phone has a clock of its own)
 			room += clock_w + edge;
 		}
@@ -537,7 +548,22 @@ zoom:
 			clock_w = tw;
 		}
 	}
-	if (timed) {
+	if (fit) {
+		right -= clock_w;
+		qoo_rounded_rect(cr, right, by, clock_w, PANEL_BUTTON_H, 7);
+		bool hot = panel_hot(panel, PANEL_NEAR, near ? near : in->id);
+		if (near) {
+			const float *color = panel->own->color;
+			cairo_set_source_rgba(cr, color[0], color[1], color[2], hot ? 0.44 : 0.34);
+		} else {
+			cairo_set_source_rgba(cr, 1, 1, 1, hot ? 0.18 : 0.10);
+		}
+		cairo_fill(cr);
+		qoo_text_size(PANEL_FONT, fit, 0, &tw, NULL);
+		qoo_text_draw(cr, PANEL_FONT, fit, right + (clock_w - tw) / 2.0, ty, 0, color_text);
+		panel_add_item(panel, PANEL_NEAR, near ? near : in->id, right, 0, clock_w, h);
+		right -= PANEL_GAP;
+	} else if (timed) {
 		right -= clock_w;
 		qoo_text_draw(cr, PANEL_FONT, clock, right, ty, 0, color_text);
 		panel_add_item(panel, PANEL_CLOCK, 0, right, 0, clock_w, h);
@@ -1281,7 +1307,7 @@ void qoo_panel_cursor_gone(struct qoo_cursor *cursor) {
  * a ring is round it. */
 void qoo_panel_tips(struct qoo_server *server, FILE *out) {
 	static const char *kinds[] = {"apps", "window", "cursor", "clock", "desktop",
-		"overview", "zoom", "desktops", "windows", "menu"};
+		"overview", "zoom", "desktops", "windows", "menu", "near"};
 	fputs("{\"ok\":true,\"cursors\":[", out);
 	struct qoo_cursor *cursor;
 	bool first = true;
@@ -1427,6 +1453,10 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 				qoo_menu_window(cursor, toplevel);
 			}
 			return;
+		} else if (item->kind == PANEL_NEAR) {
+			qoo_own_near_set(cursor, qoo_own_near(cursor) ? NULL :
+				qoo_toplevel_by_id(server, item->id));
+			return;
 		} else if (item->kind == PANEL_CURSOR) {
 			/* A cursor lent to a program: click its pill to stop it and to
 			 * let it carry on, middle-click to end the loan. (Not something
@@ -1492,7 +1522,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
  * somebody has. */
 void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE *out) {
 	static const char *kinds[] = {"apps", "window", "cursor", "clock", "desktop",
-		"overview", "zoom", "desktops", "windows", "menu"};
+		"overview", "zoom", "desktops", "windows", "menu", "near"};
 	if (own) {
 		struct qoo_panel *panel = own->panel;
 		fprintf(out, "{\"ok\":true,\"height\":%d,\"items\":[", server->panel_height);

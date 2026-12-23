@@ -1484,7 +1484,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	} else if (!strcmp(cmd, "view")) {
 		/* view CURSOR [pan DX DY | zoom in|out|N [X Y] | fit | reset |
 		 * to WINDOW]: of the infinite desktop that cursor is on; and how it
-		 * stands */
+		 * stands. (near [WINDOW] | back: on a screen of their own, any.) */
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
 		const char *why = qoo_plane_command(cursor, rest);

@@ -35,6 +35,20 @@ struct own_view {
 	bool fitted; // for all there was to be in it, and not moved since
 };
 
+/* A window they have brought up to themselves (own.c): as wide as their screen,
+ * for as long as they are in it. Only they see it like that; and where they
+ * looked from before is kept beside it, to go back to. */
+struct near {
+	uint32_t id;     // 0: none
+	uint32_t parent; // where to go on when it is closed, or 0
+	double top;      // how far down in it the picture begins, if it is higher
+	double at;       // and where in it they pressed last: that stays in sight
+	bool pressed;    // since it was put in its place
+	uint32_t still;  // until then it stays where it is, whatever happens
+	double x, y, zoom; // where that is
+	struct wl_event_source *timer;
+};
+
 struct watcher { // a program that came in by their door
 	struct wl_list link;
 	struct qoo_audience *audience;
@@ -101,6 +115,7 @@ struct qoo_audience {
 	int nother;
 	struct own_view *view;         // where they looked at an infinite one from
 	int nview;
+	struct near near;
 	bool moved;
 };
 

@@ -77,7 +77,7 @@ enum action {
 	ACT_DESK_GO, ACT_DESK_RENAME, ACT_DESK_NAME_SET, ACT_DESK_ADD,
 	ACT_DESK_REMOVE, ACT_DESK_COLOR, ACT_DESK_INFINITE, ACT_DESK_ALL_INFINITE,
 	ACT_DESK_FIT, ACT_DESK_LEVEL,
-	ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
+	ACT_WIN_NEAR, ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
 	ACT_Q_SCREEN, ACT_Q_LEVEL, ACT_Q_OPENS, ACT_Q_ADMIN, ACT_Q_DESK, ACT_Q_ONLY,
@@ -240,6 +240,8 @@ static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 	struct qoo_grant *grant = qoo_lent(cursor);
 	if (action == ACT_WIN_LEVEL) {
 		return !grant && qoo_cursor_admin(cursor);
+	} else if (action == ACT_WIN_NEAR) { // (it is only how they look at it)
+		return qoo_own_near_can(cursor, qoo_toplevel_by_id(server, window));
 	} else if (!grant) {
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, window);
 		struct qoo_output *to = action == ACT_WIN_SEND_SCREEN ?
@@ -661,6 +663,12 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 	int on = by && toplevel->sticky ? qoo_cursor_desktop(by, &at) : 0;
 	bool plane = qoo_toplevel_on_plane(toplevel) || (!toplevel->fullscreen && at &&
 		qoo_plane_on(at, on)); // (one on every desktop is on that too)
+	if (by && by->own && (qoo_own_near(by) == toplevel->id ||
+			qoo_own_near_can(by, toplevel))) {
+		add_item(sheet, "near", qoo_own_near(by) == toplevel->id ?
+			"Back to the view before" : "Fit to my screen", ACT_WIN_NEAR);
+		add_sep(sheet);
+	}
 	if (!toplevel->fullscreen && (!plane || toplevel->tile == QOO_TILE_MAXIMIZED)) {
 		add_item(sheet, "maximize", toplevel->tile == QOO_TILE_MAXIMIZED ?
 			"Restore" : "Maximize", ACT_WIN_MAX);
@@ -3139,7 +3147,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	struct qoo_person *who = NULL;
 	struct qoo_cursor *about = NULL;
 	bool admin = qoo_cursor_admin(cursor);
-	if (action >= ACT_WIN_MAX && action <= ACT_WIN_SEND_SCREEN) {
+	if (action >= ACT_WIN_NEAR && action <= ACT_WIN_SEND_SCREEN) {
 		window = qoo_toplevel_by_id(server, row.window);
 		/* (Asked again: things may have moved since the menu was made.) */
 		if (!window || !window->mapped ||
@@ -3295,6 +3303,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 		break;
 
+	case ACT_WIN_NEAR:
+		qoo_own_near_set(cursor, qoo_own_near(cursor) == window->id ? NULL : window);
+		break;
 	case ACT_WIN_MAX:
 		qoo_toplevel_toggle_maximize(window);
 		break;

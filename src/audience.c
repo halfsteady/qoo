@@ -303,8 +303,8 @@ static void refresh(struct qoo_audience *audience) {
 	bool again = false; // the order from here on is another one
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
-		if (!sees(audience, toplevel)) {
-			continue;
+		if (!sees(audience, toplevel) || (audience->near.id && pinned(audience, toplevel))) {
+			continue; // (what is on the glass would lie over what they look at)
 		}
 		struct item *item = &audience->item[audience->nitem++];
 		enum qoo_level sight = look_of(audience, toplevel);

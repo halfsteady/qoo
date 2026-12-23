@@ -396,6 +396,12 @@ name of the window for all windows on it, the ones opened last first. *More* bes
 one, or **…** for the one you are in, is its menu, with *Close* and *Maximize*. What
 is open, like *Apps* or a name you are typing, stays open when the phone is turned.
 
+*Fit*, where the clock would be, makes the window you are in as wide as the phone,
+and *Back* returns to where you were. The window itself stays as it is, and nobody
+else sees any of it. Go to another window and that one is fitted. Of one that is
+higher than the screen then, press near the top or the bottom of what you see to get
+to the rest. On a wider screen of your own it is in the window's menu.
+
 A phone has two or three points where its browser counts one. If the page says so
 (`scale=3` as it comes in, `size 390x750@3` later), the picture is made as sharp as
 that, as long as it stays below six million points (`qoo-door --points`) and there

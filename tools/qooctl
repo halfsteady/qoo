@@ -75,6 +75,8 @@ Every command prints one line of JSON. Examples:
     qooctl view 1 zoom 0.5              how big things are (or: in | out; then X Y, the
                                         point that stays put); also: fit | reset
     qooctl view 1 to 5                  bring window 5 into view
+    qooctl view 3 near 5                window 5 as wide as the screen of their own that
+                                        qooer 3 has, only there; then: back
     qooctl pinch 1 begin                two fingers on a touchpad: then
                                         "pinch 1 by 0.8" ..., "pinch 1 end"
     qooctl tips                         what each pointer is on in the bar, and what

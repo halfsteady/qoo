@@ -12080,6 +12080,282 @@ def test_a_thin_frame_is_beside_what_is_in_it(s):
     s.alive()
 
 
+def in_picture(one, title):
+    """Where that window is in somebody's picture, in points of theirs."""
+    w = next(w for w in one.see()["windows"] if w.get("title") == title)
+    return w["x"], w["y"], w["width"], w["height"]
+
+def test_a_window_as_wide_as_a_phone(s):
+    """A desktop on a phone is small. One window can be brought up to its width: only
+    the picture of whoever wants that is another. And back it is as it was."""
+    from PIL import Image, ImageChops
+    typed = os.path.join(s.dir, "typed")
+    s.cmd("move", 1, 800, 450)
+    a = s.spawn_window(1, f"foot -T letter -o cursor.blink=no -w 700x420 sh -c 'stty -echo; cat > {typed}'")["id"]
+    s.cmd("move", 1, 1300, 700)
+    b = s.spawn_window(1, "foot -T other -o cursor.blink=no -w 500x300 sh -c 'stty -echo; cat > /dev/null'")["id"]
+    s.cmd("move", 1, 1580, 880)
+    alex, robin = Own(s, "Alex", "390x750"), Own(s, "Robin", "1000x700")
+    near = lambda: s.cmd("view", alex.cursor)["near"]
+    kinds = lambda one: [i["kind"] for i in s.cmd("panel", one.cursor)["items"]]
+    assert "clock" in kinds(alex) and "near" not in kinds(alex) and near() == 0
+    alex.cmd("move", *alex.spot("letter", 300, 200))
+    alex.cmd("click", *alex.spot("letter", 300, 200))
+    wait_for(lambda: "near" in kinds(alex) and "clock" not in kinds(alex), "the button")
+    time.sleep(0.5)
+    before, zoom, main = alex.see(), robin.see()["zoom"], Image.open(s.screenshot("before")).convert("RGB")
+    frames = {n: (w["x"], w["y"], w["width"], w["height"]) for n, w in s.windows().items()}
+    assert in_picture(alex, "letter")[2] < 200
+    alex.cmd("click", *alex.item("near", a))
+    assert near() == a
+    x, y, w, h = in_picture(alex, "letter")
+    assert abs(x) <= 1 and abs(w - 390) <= 2 and y > 34 and y + h < 750, (x, y, w, h)
+    assert abs((y - 34) - (750 - y - h)) <= 2, (y, h)
+    assert "near" in kinds(alex)
+    # What they point at is what is there; and nothing of it is seen by others.
+    alex.cmd("move", *alex.spot("letter", 100, 100))
+    alex.cmd("click", *alex.spot("letter", 100, 100))
+    s.cmd("type", alex.cursor, text="from a phone\n")
+    expect_file(typed, "from a phone\n")
+    assert frames == {n: (w["x"], w["y"], w["width"], w["height"]) for n, w in s.windows().items()}
+    assert robin.see()["zoom"] == zoom and s.cmd("view", robin.cursor)["near"] == 0
+    alex.cmd("move", *alex.item("near", a))
+    # They are where they point, for the others too.
+    alex.cmd("move", *alex.spot("letter", 350, 200))
+    time.sleep(0.5)
+    w = next(w for w in robin.see()["windows"] if w["title"] == "letter")
+    z = robin.see()["zoom"]
+
+    x, y = round(w["x"] + 350 * z), round(w["y"] + 200 * z)
+    lit = lambda x, y: max(high for _, high in robin.picture().crop((x - 10, y - 10, x + 10, y + 10)).getextrema())
+    assert lit(x, y) > 120 and lit(x - 120, y) < 60, (lit(x, y), lit(x - 120, y))
+    # And back, just as it was.
+    alex.cmd("click", *alex.item("near", a))
+    assert near() == 0 and alex.see()["windows"] == before["windows"] and alex.see()["zoom"] == before["zoom"]
+    alex.cmd("move", *alex.spot("letter", 300, 200))
+    s.cmd("focus", alex.cursor, a)
+    time.sleep(0.5)
+    off = ImageChops.difference(main, Image.open(s.screenshot("after")).convert("RGB")).crop((0, 40, 1600, 860)).getbbox()
+    assert not off, off
+    # From the menu of a window too, on a screen of any size; and that is the one
+    # they are in then.
+    robin.cmd("move", *robin.spot("letter", 100, 12))
+    s.cmd("focus", robin.cursor, a)
+    s.cmd("sheet", robin.cursor, "window", b)
+    click_row(s, "near", robin.cursor)
+    assert s.cmd("view", robin.cursor)["near"] == b == s.cursors()[robin.cursor]["focus"], (s.cmd("view", robin.cursor), s.cursors()[robin.cursor], a, b)
+    x, y, w, h = in_picture(robin, "other")
+    assert w > 900 and h <= 667 and x >= -1 and y >= 33, (x, y, w, h)
+    s.cmd("sheet", robin.cursor, "window", b)
+    assert next(r for r in sheet(s, robin.cursor)["rows"] if r["id"] == "near")["label"].startswith("Back")
+    click_row(s, "near", robin.cursor)
+    assert s.cmd("view", robin.cursor)["near"] == 0
+    # Where the desktop ends, it is darker beside it; that goes with it.
+    x, y = s.windows()[b]["x"], s.windows()[b]["y"]
+    s.cmd("drag", 1, x + 60, y + 12, 1360, y + 12)
+    s.cmd("move", 1, 40, 880)
+    robin.cmd("view", "near", b)
+    x, y, w, h = in_picture(robin, "other")
+    end = round(x + (1600 - s.windows()[b]["x"]) * robin.see()["zoom"])
+    assert 500 < end < 990, end
+    s.cmd("audience", robin.id, "size", "1000x900")
+    robin.cmd("move", 10, 890)
+    time.sleep(0.3)
+    light = [sum(robin.picture().getpixel((end + dx, 60))) for dx in (-12, 12)]
+    assert light[1] < light[0] * 0.75, light
+    # (For one that is at the main screen there is no such thing.)
+    s.cmd("sheet", 1, "window", b)
+    assert "near" not in [r["id"] for r in sheet(s, 1)["rows"]]
+    assert not s.q.cmd("view", 1, "near", b)["ok"]
+    s.alive()
+
+def test_what_is_near_goes_with_them(s):
+    """The picture is of the window they are in, also when that is another one; it
+    does not move under their finger; and it is as before when there is none."""
+    s.cmd("move", 1, 500, 300)
+    a = s.spawn_window(1, "foot -T one -w 600x300 sh -c 'sleep 1000'")["id"]
+    s.cmd("move", 1, 500, 650)
+    b = s.spawn_window(1, "foot -T two -w 600x300 sh -c 'sleep 1000'")["id"]
+    s.cmd("move", 1, 1580, 880)
+    alex = Own(s, "Alex", "390x750")
+    near = lambda: s.cmd("view", alex.cursor)["near"]
+    whole = alex.see()["zoom"]
+    wide = lambda title: abs(in_picture(alex, title)[2] - 390) <= 2 and abs(in_picture(alex, title)[0]) <= 1
+    s.cmd("focus", alex.cursor, a)
+    alex.cmd("view", "near")
+    assert near() == a and wide("one")
+    # Another one, that is in sight there, is tapped twice: both are at that place.
+    x, y, w, h = in_picture(alex, "two")
+    at = (195, round(y + h / 2))
+    assert 34 < at[1] < 750, (x, y, w, h)
+    was = in_picture(alex, "two")
+    alex.cmd("click", *at)
+    assert s.cursors()[alex.cursor]["focus"] == b and in_picture(alex, "two") == was
+    time.sleep(0.15)
+    assert in_picture(alex, "two") == was
+    alex.cmd("click", *at)
+    assert in_picture(alex, "two") == was
+    wait_for(lambda: near() == b, "it to be that one")
+    assert wide("two") and in_picture(alex, "two") != was
+    # From the list, which is no place in the picture, and by the keys.
+    s.cmd("focus", alex.cursor, a)
+    wait_for(lambda: near() == a and wide("one"), "it to be the first")
+    # Held: whatever happens, it stays, until they let go and a little longer.
+    alex.cmd("move", *alex.spot("one", 200, 100))
+    alex.cmd("button", "left", "down")
+    was = in_picture(alex, "one")
+    s.cmd("focus", alex.cursor, b)
+    time.sleep(0.5)
+    assert near() == a and in_picture(alex, "one") == was
+    alex.cmd("button", "left", "up")
+    wait_for(lambda: near() == b, "it to be the other")
+    # One that comes from it, and goes: they are back at that.
+    app = Told(s, alex.cursor)
+    app.new("main")
+    main = next(n for n, w in s.windows().items() if w["title"] == "main")
+    s.cmd("focus", alex.cursor, main)
+    wait_for(lambda: near() == main, "the new one")
+    app.new("asks", "main")
+    asks = next(n for n, w in s.windows().items() if w["title"] == "asks")
+    s.cmd("focus", alex.cursor, asks)
+    wait_for(lambda: near() == asks and in_picture(alex, "asks")[2] > 350, "the one that asks")
+    app.do("hide", "asks")
+    wait_for(lambda: near() == main and in_picture(alex, "main")[2] > 350, "the one it came from")
+    # Closed, put away, on another desktop, not theirs to use, locked: it is over.
+    os.kill(s.windows()[main]["pid"], signal.SIGTERM)
+    wait_for(lambda: main not in s.windows(), "it to go")
+    alex.see()
+    assert near() == 0 and abs(alex.see()["zoom"] - whole) < 0.001, alex.see()
+    for what, back in ((("minimize", b), ("focus", 1, b)), (("send", b, "desktop", 2), ("send", b, "desktop", 1)),
+                       (("person", alex.who, "window", b, "see"), ("person", alex.who, "window", b, "default")),
+                       (("desktop", alex.cursor, 3), ("desktop", alex.cursor, 1))):
+        s.cmd("focus", alex.cursor, b)
+        alex.cmd("view", "near", b)
+        assert near() == b, what
+        s.cmd(*what)
+        alex.see()
+        assert near() == 0, what
+        s.cmd(*back)
+        assert near() == 0 and abs(alex.see()["zoom"] - whole) < 0.001, what
+    s.alive()
+
+def test_what_does_not_fit_beside_a_keyboard(s):
+    """Of a window that is higher than the screen when it is as wide, there is the
+    end; or the place they pressed, which stays in sight when a keyboard comes up.
+    Pressed near an edge, there is more that way."""
+    s.cmd("move", 1, 800, 450)
+    a = s.spawn_window(1, "foot -T tall -w 500x780 sh -c 'sleep 1000'")["id"]
+    s.cmd("move", 1, 1580, 880)
+    alex = Own(s, "Alex", "750x390")
+    s.cmd("focus", alex.cursor, a)
+    alex.cmd("move", 10, 380)
+    alex.cmd("view", "near")
+    x, y, w, h = in_picture(alex, "tall")
+    assert abs(w - 750) <= 2 and abs(y + h - 390) <= 2 and y < -300, (x, y, w, h)
+    # They point at something near the end of it: that is the end all the same.
+    alex.cmd("view", "back")
+    alex.cmd("move", *alex.spot("tall", 200, 700))
+    alex.cmd("view", "near")
+    assert in_picture(alex, "tall") == (x, y, w, h)
+    # In the middle of what there is: nothing moves.
+    alex.cmd("click", 300, 210)
+    time.sleep(0.6)
+    assert in_picture(alex, "tall") == (x, y, w, h)
+    # At the top of it: that is in the middle then. And on, to the beginning.
+    alex.cmd("click", 300, 60)
+    assert in_picture(alex, "tall") == (x, y, w, h)
+    time.sleep(0.6)
+    was, y = y, in_picture(alex, "tall")[1]
+    assert abs(y - was - (34 + 178 - 60)) <= 2, (was, y)
+    for _ in range(6):
+        alex.cmd("click", 300, 60)
+        time.sleep(0.5)
+    assert abs(in_picture(alex, "tall")[1] - 34) <= 1, in_picture(alex, "tall")
+    # Pressed far down in that, and there is half of the room.
+    alex.cmd("click", 300, 270)
+    time.sleep(0.6)
+    y = in_picture(alex, "tall")[1]
+    s.cmd("audience", alex.id, "size", "750x240")
+    now = in_picture(alex, "tall")
+    assert 34 < now[1] + (270 - y) < 240 and now[1] <= y, (y, now)
+    s.cmd("audience", alex.id, "size", "750x390")
+    # Turned, all of it is there, or as wide.
+    s.cmd("audience", alex.id, "size", "390x750")
+    x, y, w, h = in_picture(alex, "tall")
+    assert abs(w - 390) <= 2 and y >= 33 and y + h <= 751, (x, y, w, h)
+    alex.cmd("view", "back")
+    s.cmd("audience", alex.id, "size", "750x390")
+    assert abs(alex.see()["zoom"] - 356 / 866) < 0.005, alex.see()["zoom"]
+    # One of which there is not much too much is there as a whole.
+    b = s.spawn_window(1, "foot -T low -w 600x330 sh -c 'sleep 1000'")["id"]
+    alex.cmd("view", "near", b)
+    x, y, w, h = in_picture(alex, "low")
+    assert y >= 33 and y + h <= 391 and h > 350 and abs(x - (750 - x - w)) <= 2, (x, y, w, h)
+    s.alive()
+
+def test_near_on_an_infinite_desktop(s):
+    """Where they looked from is where they are again; unless they move about: then
+    that is where they go on from. What is on the glass is not in the way."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("move", 1, 500, 350)
+    a = s.spawn_window(1, "foot -T one -w 600x300 sh -c 'sleep 1000'")["id"]
+    s.cmd("move", 1, 1200, 650)
+    b = s.spawn_window(1, "foot -T two -w 300x200 sh -c 'sleep 1000'")["id"]
+    s.cmd("move", 1, 1580, 880)
+    alex = Own(s, "Alex", "390x750")
+    near = lambda: s.cmd("view", alex.cursor)["near"]
+    alex.cmd("view", "zoom", 0.4)
+    alex.cmd("view", "pan", 60, 45)
+    s.cmd("focus", alex.cursor, a)
+    before, view = alex.see(), s.cmd("view", alex.cursor)["view"]
+    alex.cmd("view", "near")
+    assert near() == a and abs(in_picture(alex, "one")[2] - 390) <= 2
+    s.cmd("audience", alex.id, "size", "390x500")
+    assert near() == a and abs(in_picture(alex, "one")[2] - 390) <= 2
+    s.cmd("audience", alex.id, "size", "390x750")
+    alex.cmd("view", "back")
+    assert s.cmd("view", alex.cursor)["view"] == view and alex.see()["windows"] == before["windows"]
+    # Fitted, that is fitted again when their screen turns meanwhile; and one they
+    # go to in the meantime is in sight.
+    alex.cmd("view", "fit")
+    alex.cmd("view", "near", a)
+    s.cmd("audience", alex.id, "size", "390x500")
+    s.cmd("audience", alex.id, "size", "600x400")
+    alex.cmd("view", "back")
+    for title in ("one", "two"):
+        x, y, w, h = in_picture(alex, title)
+        assert x >= 0 and y >= 34 and x + w <= 600 and y + h <= 400, (title, x, y, w, h)
+    s.cmd("audience", alex.id, "size", "390x750")
+    alex.cmd("view", "near", a)
+    alex.cmd("view", "back")
+    alex.cmd("view", "zoom", 1)
+    alex.cmd("view", "to", a)
+    assert in_picture(alex, "two")[0] > 390
+    alex.cmd("view", "near", a)
+    s.cmd("focus", alex.cursor, b)
+    wait_for(lambda: near() == b, "it to be the other")
+    alex.cmd("view", "back")
+    x, y, w, h = in_picture(alex, "two")
+    assert alex.see()["zoom"] == 1 and x >= 0 and y >= 34 and x + w <= 390 and y + h <= 750, (x, y, w, h)
+    # Pinned: there, and gone while they are near another one.
+    s.cmd("pin", b, "desktops")
+    assert len(alex.see()["windows"]) == 2
+    alex.cmd("view", "near", a)
+    assert [w["title"] for w in alex.see()["windows"]] == ["one"]
+    assert not s.q.cmd("view", alex.cursor, "near", b)["ok"]
+    zoom = alex.see()["zoom"]
+    alex.cmd("view", "pan", 30, 20)
+    assert near() == 0 and alex.see()["zoom"] == zoom and len(alex.see()["windows"]) == 2
+    # A window that is opened meanwhile is the one; and in sight when they go back.
+    alex.cmd("view", "zoom", 0.5)
+    alex.cmd("view", "near", a)
+    c = s.spawn_window(alex.cursor, "foot -T three -w 300x500 sh -c 'sleep 1000'")["id"]
+    wait_for(lambda: near() == c and in_picture(alex, "three")[2] > 350, "it to be the new one")
+    alex.cmd("view", "back")
+    x, y, w, h = in_picture(alex, "three")
+    assert alex.see()["zoom"] == 0.5 and x >= 0 and y >= 34 and x + w <= 390 and y + h <= 750, (x, y, w, h)
+    s.alive()
+
 def test_a_screen_of_ones_own_by_the_door(s):
     """With a viewer, a mouse and a keyboard; stopped, locked and shown out."""
     typed = os.path.join(s.dir, "typed")
@@ -12292,7 +12568,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

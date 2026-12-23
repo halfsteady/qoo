@@ -558,6 +558,9 @@ static void obey(struct wl_display *display, char *line) {
 		part_show(it);
 	} else if (!strcmp(word[0], "gone") && it->sub) {
 		part_drop(it);
+	} else if (!strcmp(word[0], "hide")) { // (there is no such window any more)
+		wl_surface_attach(it->wl, NULL, 0, 0);
+		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "sharp") || !strcmp(word[0], "clear")) {
 		paint(it, word[0][0] == 's' ? 2 : 1, 0, word[0][0] == 'c');
 	} else if (!strcmp(word[0], "full")) {

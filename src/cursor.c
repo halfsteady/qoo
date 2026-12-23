@@ -293,6 +293,7 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 	cursor->focus = toplevel;
 	cursor->focus_gen++;
 	cursor->focus_seq = ++server->seq;
+	qoo_own_focused(cursor);
 	if (old) {
 		qoo_toplevel_refresh_focus(old);
 		qoo_cseat_drop_keys(old->cseat, cursor);
@@ -1174,6 +1175,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 			qoo_cursor_end_interactive(cursor);
 			cursor_clear_grab(cursor);
 			qoo_overview_release(cursor);
+			qoo_own_pressed(cursor, false);
 			qoo_cursor_update_pointer(cursor, time);
 		}
 		return;
@@ -1185,6 +1187,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	}
 	if (cursor->buttons_down++ == 0) {
 		qoo_cursor_glass(cursor, &cursor->press_x, &cursor->press_y);
+		qoo_own_pressed(cursor, true);
 	}
 	if (cursor->mode != QOO_MODE_PASSTHROUGH) {
 		return;
