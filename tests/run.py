@@ -4160,6 +4160,43 @@ def test_names_in_somebody_elses_picture(s):
     s.alive()
 
 
+def test_only_the_desktops_in_the_list_count(s):
+    """The list stays readable if both cursors are kept off the absent desktop."""
+    out = screen_name(s)
+    s.cmd("move", 1, 300, 300)
+    s.cmd("output", out, "mode", "500x640")
+    s.cmd("desktop-name", out, 2, "Payroll")
+    share, agent = lend(s, "windows=all", "reader")
+    c = share["cursor"]
+    s.cmd("desktop-open", out, 2, c, "off")
+    s.cmd("desktop-open", out, 2, 1, "off")
+    s.cmd("click", 1, *panel_item(s, "desktops", 1))
+    grey = (51, 56, 69)
+
+    def covered(row):
+        picture = agent.cmd("shot", "cursor", c)
+        return shot_pixel(picture, row["x"] + 15, row["y"] + 10) == grey
+
+    assert "Payroll" not in json.dumps(sheet(s))
+    assert not covered(sheet_row(s, "desktop-1"))
+    s.cmd("desktop-open", out, 2, 1, "on")
+    assert covered(sheet_row(s, "desktop-2"))
+    s.cmd("desktop-open", out, 2, c, "on")
+    assert not covered(sheet_row(s, "desktop-2"))
+    s.cmd("sheet", 1, "close")
+
+    # The menu can hang where the pointer is, for a different output.
+    s.cmd("output-add", "800x600", "SIDE")
+    s.cmd("desktop-name", "SIDE", 2, "Elsewhere")
+    limited, fenced = lend(s, "windows=all", f"screen={out}", "limited")
+    s.cmd("move", 1, 120, 180)
+    s.cmd("sheet", 1, "desktop", "SIDE", 2)
+    go = sheet_row(s, "go")
+    assert not covered(go)
+    shot = fenced.cmd("shot", "cursor", limited["cursor"])
+    assert shot_pixel(shot, go["x"] + 15, go["y"] + 10) == grey
+
+
 def test_a_press_on_somebody_elses_launcher(s):
     """Nothing happens where somebody else has a launcher or a menu open. Whoever clicks
     there is told so, and is where they were."""
@@ -17284,6 +17321,7 @@ TESTS = [
     test_typing_text, test_typed_for_where_it_began, test_a_press_on_somebody_elses_launcher,
     test_a_search_in_somebody_elses_picture,
     test_names_in_somebody_elses_picture,
+    test_only_the_desktops_in_the_list_count,
     test_nothing_is_left_held,
     test_a_share_cannot_get_round_its_limits,
     test_a_picture_stops_with_its_share,

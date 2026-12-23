@@ -1721,6 +1721,8 @@ bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 	struct qoo_cursor *cursor, bool open);
 bool qoo_cursor_kept(struct qoo_cursor *cursor, struct qoo_output *output);
 bool qoo_desktop_named_to(struct qoo_output *output, int desktop, struct qoo_cursor *cursor);
+bool qoo_desktop_count_for(struct qoo_output *output, int desktop,
+	struct qoo_cursor *by, struct qoo_cursor *reader);
 bool qoo_cursor_restricted(struct qoo_cursor *cursor);
 bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);

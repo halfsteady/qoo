@@ -160,9 +160,31 @@ bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 /* May it know what that desktop is called? (One that a window has to itself is called
  * after that.) */
 bool qoo_desktop_named_to(struct qoo_output *output, int desktop, struct qoo_cursor *cursor) {
+	if (!output || desktop < 0 || desktop >= output->ndesktops ||
+			(cursor && cursor->fence && output != cursor->fence)) {
+		return false;
+	}
 	struct qoo_toplevel *owner = output->desktop_owner[desktop] ?
 		qoo_toplevel_by_id(output->server, output->desktop_owner[desktop]) : NULL;
-	return qoo_desktop_open_to(output, desktop, cursor) && (!owner || qoo_sees(cursor, owner));
+	return qoo_desktop_open_to(output, desktop, cursor) &&
+		(!output->desktop_owner[desktop] || (owner && qoo_sees(cursor, owner)));
+}
+
+/* A list or a tip includes the opener's count. Only the windows of that
+ * desktop in that count matter, and a box counts as one. */
+bool qoo_desktop_count_for(struct qoo_output *output, int desktop,
+		struct qoo_cursor *by, struct qoo_cursor *reader) {
+	if (!qoo_desktop_named_to(output, desktop, reader)) {
+		return false;
+	}
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &output->server->toplevels, link) {
+		if (w->mapped && w->output == output && w->desktop == desktop &&
+				qoo_may(by, w, QOO_BOX) && !qoo_may(reader, w, QOO_BOX)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 /* Is it kept off any desktop of this screen? */

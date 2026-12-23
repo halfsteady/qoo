@@ -4149,13 +4149,17 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 	if (sheet->kind == SHEET_MENU && sheet->launcher->cursor != reader &&
 			(sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_DESKTOP)) {
 		struct qoo_output *output = screen_of(reader->server, sheet->output);
-		bool list = sheet->menu == MENU_DESKTOPS;
-		for (int d = 0; output && d < output->ndesktops; d++) {
-			if ((list || d == sheet->desktop) && !qoo_desktop_named_to(output, d, reader)) {
+		if (sheet->menu == MENU_DESKTOP) {
+			return qoo_desktop_named_to(output, sheet->desktop, reader);
+		}
+		for (int i = 0; i < sheet->nrows; i++) {
+			const struct sheet_row *row = &sheet->rows[i];
+			if (row->action == ACT_DESK_GO && !qoo_desktop_count_for(output, row->b,
+					sheet->launcher->cursor, reader)) {
 				return false;
 			}
 		}
-		return !list || !qoo_hides_any(reader); // (it says how many windows there are)
+		return output != NULL;
 	}
 	bool list = sheet->kind == SHEET_MENU && sheet->menu == MENU_WINDOWS;
 	if (!list && (sheet->kind != SHEET_MENU || sheet->menu != MENU_WINDOW)) {

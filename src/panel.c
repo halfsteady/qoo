@@ -117,7 +117,7 @@ static bool panel_has(struct qoo_panel *panel, struct qoo_toplevel *toplevel) {
 		at = NULL; // (the screen may have gone since it was drawn)
 		int desktop = qoo_cursor_desktop(panel->own, &at);
 		on = at && qoo_toplevel_with(toplevel, panel->own) &&
-			qoo_may(panel->own, toplevel, QOO_SEE) &&
+			qoo_sees(panel->own, toplevel) &&
 			qoo_desktop_open_to(at, desktop, panel->own);
 	} else {
 		on = panel->view ? qoo_toplevel_view(toplevel) == panel->view :
@@ -156,7 +156,7 @@ int qoo_panel_list(struct qoo_cursor *cursor, struct qoo_output *output,
 	struct qoo_toplevel *windows[QOO_LISTED_MAX];
 	int n = panel && panel->output ? panel_windows(panel, windows, QOO_LISTED_MAX) : 0, found = 0;
 	while (n-- > 0 && found < max) {
-		if (qoo_may(cursor, windows[n], QOO_SEE)) {
+		if (qoo_sees(cursor, windows[n])) {
 			out[found++] = windows[n];
 		}
 	}
@@ -1256,8 +1256,13 @@ void qoo_panel_not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 	}
 	struct qoo_cursor *other;
 	wl_list_for_each(other, &cursor->server->cursors, link) {
-		if (view || !other->tip || other->glass || other->hover_output != output ||
-				!names_hidden(cursor, output, other->hover_kind, other->hover_id)) {
+		if (view || !other->tip || other->glass || other->hover_output != output) {
+			continue;
+		}
+		bool hidden_tip = other->hover_kind == PANEL_DESKTOP ?
+			!qoo_desktop_count_for(output, (int)other->hover_id - 1, other, cursor) :
+			names_hidden(cursor, output, other->hover_kind, other->hover_id);
+		if (!hidden_tip) {
 			continue;
 		}
 		int width = other->tip->dst_width, height = other->tip->dst_height;
