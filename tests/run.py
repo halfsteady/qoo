@@ -9312,6 +9312,80 @@ def test_pictures_that_were_thrown_away(s):
     s.alive()
 
 
+def test_permissions_on_a_small_screen(s):
+    """An admin has the page of all qooers open on a phone: every choice is on it
+    and can be clicked, and all of it can be reached with the arrow keys."""
+    robin = s.cmd("person", "new", text="Robin")["person"]["id"]
+    alex = Own(s, "Alex", "390x750")
+    s.cmd("person", alex.who, "admin", "on")
+    level = lambda: next(p["level"] for p in s.cmd("people")["people"] if p["id"] == robin)
+    s.cmd("sheet", alex.cursor, "settings", "qooers")
+    page = sheet(s, alex.cursor)
+    assert 0 <= page["x"] and page["x"] + page["width"] <= 390 and page["y"] + page["height"] <= 750, page
+    for name in ("Nothing", "Box", "Look", "Own apps", "Use", "All"):
+        row = row_in_view(s, f"person-{robin}", alex.cursor)
+        cell = next(c for c in row["cells"] if c["name"] == {"Look": "see", "Own apps": "own"}.get(name, name.lower()))
+        assert page["x"] <= cell["x"] and cell["x"] + cell["width"] <= page["x"] + page["width"], (name, cell)
+        alex.cmd("click", cell["x"] + cell["width"] // 2, cell["y"] + cell["height"] // 2)
+        assert level() == {"Look": "see", "Own apps": "see"}.get(name, name.lower()), name
+    # "More…", with the keys: down to them, and past the last of the choices.
+    alex.cmd("move", 5, 745)
+    s.cmd("sheet", alex.cursor, "settings", "qooers")
+    ids = [r["id"] for r in sheet(s, alex.cursor)["rows"]]
+    for _ in range(40):
+        if sheet(s, alex.cursor)["selected"] == ids.index(f"person-{robin}"):
+            break
+        s.cmd("key", alex.cursor, "Down")
+    for _ in range(7):
+        s.cmd("key", alex.cursor, "Right")
+    assert sheet_row(s, f"person-{robin}", alex.cursor)["tail"]["at"], sheet_row(s, f"person-{robin}", alex.cursor)
+    s.cmd("key", alex.cursor, "Return")
+    menu = wait_for(lambda: (lambda m: m if m and m["title"] == "Robin" else None)(sheet(s, alex.cursor)), "their menu")
+    assert menu["x"] >= 0 and menu["x"] + menu["width"] <= 390 and menu["y"] + menu["height"] <= 750, menu
+    assert level() == "all"
+    s.alive()
+
+
+def test_kept_to_a_desktop_and_let_go(s):
+    """What was said of somebody on one desktop is so again after they were kept
+    to another for a while, and also if qoo was started anew meanwhile."""
+    out = screen_name(s)
+    alex = Own(s, "Alex")
+    rows = lambda: [sheet_row(s, f"desk-{n}")["pick"] for n in (1, 2, 3, 4)]
+    s.cmd("person", alex.who, "desktop", out, 2, "see")
+    s.cmd("person", alex.who, "desktop", out, 3, "nothing")
+    s.cmd("sheet", 1, "person", alex.who)
+    assert rows() == ["all", "see", "nothing", "all"]
+    click_row(s, "only")
+    assert rows() == ["all", "nothing", "nothing", "nothing"]
+    kept = s.cmd("settings")["settings"][f"desktop_access.{out}"]
+    assert kept.split("|")[1].endswith("nothing<see"), kept
+    click_row(s, "all")
+    assert rows()[1] == "see" and rows()[3] == "all", rows()
+    s.alive()
+
+
+def test_a_window_on_every_infinite_desktop(s):
+    """It is on every desktop, and so on an infinite one: there its menu has no
+    full screen, sides or pinning, and it can be taken off the others again."""
+    a = s.spawn_window(1, "foot -T here")["id"]
+    out = screen_name(s)
+    s.cmd("sheet", 1, "window", a)
+    plain = {r["id"] for r in sheet(s)["rows"]}
+    s.cmd("sheet", 1, "close")
+    s.cmd("pin", a, "desktops")
+    s.cmd("desktop-infinite", out, 1, "on")
+    s.cmd("sheet", 1, "window", a)
+    there = {r["id"] for r in sheet(s)["rows"]}
+    assert "every-desktop" in there and "every-desktop" not in plain
+    assert plain - there >= {"maximize", "fullscreen", "snap", "on-top"}, (plain, there)
+    click_row(s, "every-desktop")
+    s.cmd("sheet", 1, "window", a)
+    now = {r["id"] for r in sheet(s)["rows"]}
+    assert not now & {"every-desktop", "maximize", "fullscreen", "snap", "on-top"} and "send-2" in now, now
+    s.alive()
+
+
 def test_each_gets_their_own_answer(s):
     """scripts/qoo-door has one line to qoo for everybody. Somebody goes while
     theirs is being answered: the next one does not get that answer. And one who
@@ -9663,6 +9737,9 @@ TESTS = [
     test_what_somebody_may_on_their_own_screen,
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
+    test_permissions_on_a_small_screen,
+    test_kept_to_a_desktop_and_let_go,
+    test_a_window_on_every_infinite_desktop,
     test_each_gets_their_own_answer,
     test_waiting_for_a_desktop,
     test_what_is_closed_is_not_told,
