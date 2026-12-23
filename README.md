@@ -298,7 +298,7 @@ are not in it at all, and the frames are plain, so that they do not say who
 is in which window. The menus of a shown window go with it; a dialog is a
 window of its own, and like any that opens later is what you chose for all the
 others: hidden, unless you said something else. (No more than its window is,
-though.) When a command is answered,
+though, unless you say it of the dialog itself.) When a command is answered,
 what it says is what there is to see. (A viewer on a slow line may still get
 the picture from just before; see `new-strict` below.)
 
