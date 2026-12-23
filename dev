@@ -1,6 +1,6 @@
 #!/bin/sh
-# Developer entry point. Everything runs inside the qoo-dev container, so the
-# host needs nothing but Docker.
+# Developer entry point. Everything but `hw` and `host` runs inside the qoo-dev
+# container, so for that this machine needs nothing but Docker.
 #
 #   ./dev image        build the container image
 #   ./dev build        compile qoo into ./build

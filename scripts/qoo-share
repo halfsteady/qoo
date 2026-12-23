@@ -11,6 +11,7 @@
 #   qoo-share --door ...         in a browser, ask who they are: they have a
 #                                screen of their own, or join this one (qoo-door)
 #   qoo-share --no-signin ...    with --door and --tailnet: take their word for it
+#   qoo-share --check ...        say what is in the way of that, and do nothing
 #   qoo-share stop               stop sharing everything
 #
 # A virtual screen is how one person works on this machine's monitor while
@@ -21,27 +22,36 @@
 # With --door as well, Tailscale says who somebody is: you are an admin, anybody
 # else is asked about first, and the VNC port stays with this machine.
 set -e
+case "${1:-}" in
+-h|--help) sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+esac
 [ -n "$WAYLAND_DISPLAY" ] || { echo "qoo-share: run this inside a qoo session" >&2; exit 1; }
 RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 IMAGE=${QOO_APP_IMAGE:-qoo-dev}
 PREFIX=qoo-share-$WAYLAND_DISPLAY
+SOCKET=${QOO_SOCKET:-$RUNTIME/qoo-$WAYLAND_DISPLAY.sock}
+
+# End one, by its container. A virtual screen that was added to be shared goes
+# with it, unless it is to be kept ($2). (What was on it moves to one that is left.)
+end() {
+	added=$(docker inspect -f '{{index .Config.Labels "qoo.screen"}}' "$1" 2>/dev/null || true)
+	docker rm -f "$1" >/dev/null 2>&1 || true
+	[ -z "$added" ] || [ "$added" = "${2:-}" ] ||
+		qooctl output-remove "$added" >/dev/null 2>&1 || true
+}
 
 if [ "${1:-}" = stop ]; then
 	docker ps -aq --filter "name=^$PREFIX-" | while read -r id; do
-		# A virtual screen that was added to be shared goes with it. (What was
-		# on it moves to a screen that is left.)
-		added=$(docker inspect -f '{{index .Config.Labels "qoo.screen"}}' "$id" 2>/dev/null || true)
-		docker rm -f "$id" >/dev/null 2>&1 || true
-		[ -z "$added" ] || qooctl output-remove "$added" >/dev/null 2>&1 || true
+		end "$id"
 	done
 	# (What says who comes ends when its file does.)
-	rm -f "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY"-*/on
+	rm -rf "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY"-*
 	docker network rm "$PREFIX-net" >/dev/null 2>&1 || true
 	echo "no screens are shared now"
 	exit 0
 fi
 
-SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR= SIGNIN=1
+SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR= SIGNIN=1 CHECK=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--new) SIZE=${2:?--new wants WIDTHxHEIGHT}; shift ;;
@@ -49,7 +59,7 @@ while [ $# -gt 0 ]; do
 	--tailnet) TAILNET=1 ;;
 	--door) DOOR=1 ;;
 	--no-signin) SIGNIN= ;;
-	-h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	--check) CHECK=1 ;;
 	-*) echo "qoo-share: unknown option $1" >&2; exit 1 ;;
 	*) SCREEN=$1 ;;
 	esac
@@ -72,21 +82,67 @@ print(next(p for p in range(5900, 5990) if free(p) and free(p + 180)))')
 fi
 WEB=$((PORT + 180))
 
-# What was begun and came to nothing is taken away again, however it ended.
-ADDED= GATE= NAME= READY=
-undo() {
-	[ -z "$READY" ] || return 0
-	[ -z "$GATE" ] || rm -f "$GATE/on"
-	[ -z "$NAME" ] || docker rm -f "$NAME" >/dev/null 2>&1 || true
-	[ -z "$ADDED" ] || qooctl output-remove "$ADDED" >/dev/null 2>&1 || true
-}
-trap undo EXIT
-trap 'exit 1' HUP INT TERM
 fail() {
 	echo "qoo-share: $1" >&2
 	exit 1
 }
 
+# What it takes, before anything is begun, or ended that is there now.
+docker info >/dev/null 2>&1 || fail "Docker does not answer: is it running, and may you use it?"
+TS=
+if [ -n "$TAILNET" ]; then
+	TS=$(tailscale ip -4 2>/dev/null | head -1 || true)
+	[ -n "$TS" ] || fail "Tailscale has no address here: is it running, and signed in? (tailscale status)"
+fi
+[ -z "$SIGNIN" ] || [ -S "${QOO_TAILSCALED:-/var/run/tailscale/tailscaled.sock}" ] ||
+	fail "Tailscale does not run here in a way that it can be asked who somebody is"
+# (One of this session at that port makes room for the new one.)
+OLD=$(docker ps -aq --filter "name=^$PREFIX-$PORT\$")
+ports() {
+	python3 -c '
+import socket, sys, time
+until = time.time() + float(sys.argv[1])
+for at in sys.argv[2:]:
+    host, port = at.rsplit(":", 1)
+    while True:
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind((host, int(port)))
+                break
+            except OSError as error:
+                if time.time() > until:
+                    sys.exit(f"port {port} of {host} cannot be had: {error.strerror}")
+        time.sleep(0.1)' "$1" "127.0.0.1:$PORT" "127.0.0.1:$WEB" \
+		${TS:+"$TS:$WEB"} $([ -z "$TS" ] || [ -n "$SIGNIN" ] || echo "$TS:$PORT") 2>&1
+}
+[ -n "$OLD" ] || WRONG=$(ports 0.5) || fail "$WRONG (another program has it? --port takes others)"
+[ -z "$CHECK" ] || exit 0
+
+# What was begun and came to nothing is taken away again, however it ended.
+ADDED= KEPT= GATE= GATE_PID= NET= NAME= READY=
+undo() {
+	[ -z "$READY" ] || return 0
+	[ -z "$NAME" ] || docker rm -f "$NAME" >/dev/null 2>&1 || true
+	if [ -n "$GATE_PID" ]; then
+		kill "$GATE_PID" 2>/dev/null || true
+		wait "$GATE_PID" 2>/dev/null || true
+	fi
+	[ -z "$GATE" ] || rm -rf "$GATE"
+	[ -z "$NET" ] || docker network rm "$NET" >/dev/null 2>&1 || true
+	[ -z "$ADDED" ] || qooctl output-remove "$ADDED" >/dev/null 2>&1 || true
+}
+trap undo EXIT
+trap 'exit 1' HUP INT TERM
+
+if [ -n "$OLD" ]; then
+	# (A virtual screen that is shared again stays, and goes with this one.)
+	KEPT=$(docker inspect -f '{{index .Config.Labels "qoo.screen"}}' "$OLD" 2>/dev/null || true)
+	[ "$KEPT" = "$SCREEN" ] || KEPT=
+	end "$OLD" "$SCREEN"
+	rm -rf "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT"
+	WRONG=$(ports 5) || fail "$WRONG"
+fi
 if [ -z "$SCREEN" ]; then
 	SCREEN=$(qooctl output-add "$SIZE" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p')
 	[ -n "$SCREEN" ] || fail "could not add a virtual screen"
@@ -97,8 +153,6 @@ VNC="-p 127.0.0.1:$PORT:5900"
 PORTS="$VNC -p 127.0.0.1:$WEB:6080"
 HOST=localhost
 if [ -n "$TAILNET" ]; then
-	TS=$(tailscale ip -4 2>/dev/null | head -1 || true)
-	[ -n "$TS" ] || fail "--tailnet, but Tailscale has no address here"
 	PORTS="$PORTS -p $TS:$PORT:5900 -p $TS:$WEB:6080"
 	HOST=$TS
 fi
@@ -136,17 +190,20 @@ print(json.load(sys.stdin)["Self"].get("DNSName", "").rstrip("."))' 2>/dev/null 
 		: >"$GATE/on"
 		setsid python3 -B "$SELF/qoo-gate" --listen "$TS:$WEB" --listen "127.0.0.1:$WEB" \
 			--door "$GATE/door" --while "$GATE/on" \
-			--while "${QOO_SOCKET:-$RUNTIME/qoo-$WAYLAND_DISPLAY.sock}" \
+			--while "$SOCKET" ${QOO_TAILSCALED:+--tailscaled "$QOO_TAILSCALED"} \
 			>"$GATE/log" 2>&1 </dev/null &
+		GATE_PID=$!
 		for i in $(seq 80); do
 			[ "$(grep -c http: "$GATE/log")" = 2 ] && break
-			kill -0 $! 2>/dev/null || i=80
-			[ "$i" != 80 ] || fail "nobody can be let in: $(tail -1 "$GATE/log") (--no-signin does without)"
+			kill -0 "$GATE_PID" 2>/dev/null || i=80
+			[ "$i" != 80 ] || fail "nobody can be let in: $(tail -1 "$GATE/log")"
 			sleep 0.1
 		done
-		docker network inspect "$PREFIX-net" >/dev/null 2>&1 ||
+		if ! docker network inspect "$PREFIX-net" >/dev/null 2>&1; then
+			NET=$PREFIX-net
 			docker network create -o com.docker.network.bridge.enable_icc=false \
-				"$PREFIX-net" >/dev/null || fail "could not make a network for it"
+				"$NET" >/dev/null || fail "could not make a network for it"
+		fi
 		PORTS="$VNC --network $PREFIX-net -v $GATE:$GATE"
 	fi
 	SERVE='wayvnc -S /tmp/wayvnc.ctl -o "$SCREEN" -f 60 -t 0.0.0.0 5900 &
@@ -155,16 +212,15 @@ print(json.load(sys.stdin)["Self"].get("DNSName", "").rstrip("."))' 2>/dev/null 
 	set -- -v "$RUNTIME:$RUNTIME:ro" -v "$SELF/qoo-door:/door/qoo-door:ro" \
 		-v "$(readlink -f "$PAGE"):/door/page:ro" -e NAMES="$NAMES" -e LISTEN="$LISTEN" \
 		-e WAYLAND_DISPLAY="$WAYLAND_DISPLAY" -e XDG_RUNTIME_DIR="$RUNTIME" \
-		-e QOO_SOCKET="${QOO_SOCKET:-$RUNTIME/qoo-$WAYLAND_DISPLAY.sock}" \
+		-e QOO_SOCKET="$SOCKET" \
 		--read-only --tmpfs /tmp:mode=1777 --cap-drop ALL \
 		--security-opt no-new-privileges
 fi
 
 NAME=$PREFIX-$PORT
-docker rm -f "$NAME" >/dev/null 2>&1 || true
 # shellcheck disable=SC2086
 docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" $PORTS "$@" \
-	-e HOME=/tmp -e SCREEN="$SCREEN" --label qoo.screen="$ADDED" \
+	-e HOME=/tmp -e SCREEN="$SCREEN" --label qoo.screen="${ADDED:-$KEPT}" \
 	"$IMAGE" sh -c "$SERVE" >/dev/null ||
 	fail "could not start the viewer's container"
 # It is there when both of them listen, 5900 and what the browser comes to.

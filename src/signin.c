@@ -8,6 +8,8 @@
  * accounts can have the same one.
  *
  * Somebody new is asked about first, unless Settings say that they may come in. */
+#include <ctype.h>
+
 #include "qoo.h"
 
 #define ASK_MS 120000    // how long the question stays up
@@ -124,12 +126,21 @@ static void ask(struct qoo_person *who) {
 	/* (Somebody else can have the same login, from another provider.) */
 	struct qoo_person *other;
 	const char *same = "";
+	size_t name = strlen(who->name);
+	while (name > 0 && (isdigit((unsigned char)who->name[name - 1]) || who->name[name - 1] == ' ')) {
+		name--; // (the number that was put after a name somebody had already)
+	}
 	wl_list_for_each(other, &server->people, link) {
 		if (other != who && other->account[0] && !strcmp(other->login, who->login)) {
 			same = "This is NOT the one who is known here by that: it is another account.\n";
+			break;
+		} else if (other != who && !other->account[0] && other->stays && name > 0 &&
+				!strncmp(other->name, who->name, name) && !other->name[name]) {
+			same = "Somebody was here before who only said that this is their name. What "
+				"they may do is not what this one may do.\n";
 		}
 	}
-	char summary[96], body[480];
+	char summary[96], body[560];
 	enum qoo_level level = who->level;
 	snprintf(summary, sizeof(summary), "Let %s in?", who->name);
 	/* (By default: a desktop or a window can say otherwise.) */
@@ -205,7 +216,8 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 		name_for(server, login, rest, name, sizeof(name));
 		who = qoo_person_by_name(server, name) ? NULL : qoo_person_known(server, name);
 		if (!who || who->account[0]) { // (nobody becomes somebody who is known)
-			*why = "Too many people are known here: one has to be forgotten first.";
+			*why = "Too many people are known here. At the main screen, in Settings, under "
+				"Qooers, one who is not here can be forgotten.";
 			return NULL;
 		}
 		snprintf(who->account, sizeof(who->account), "%s", account);

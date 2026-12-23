@@ -183,6 +183,7 @@ class Way:
     def __init__(self, gate, host, port):
         self.gate, self.host, self.port = gate, host, port
         self.server = self.interface = None
+        self.lost = False
 
     async def open(self):
         interface = brought_by(self.host)
@@ -198,8 +199,13 @@ class Way:
             if not self.server or self.interface != brought_by(self.host):
                 self.close()
                 await self.open()
-        except OSError:
-            pass  # (it has none just now, or the port is taken: the next time)
+                print(f"qoo-gate: http://{self.host}:{self.port}/ is there again", flush=True)
+            self.lost = False
+        except OSError as error:  # (it has none just now, or the port is taken: the next time)
+            if not self.lost:
+                print(f"qoo-gate: nobody can come by {self.host}:{self.port} now: {error} (if it has "
+                      "another address from now on, it has to be shared again)", flush=True)
+            self.lost = True
 
     def close(self):
         if self.server:

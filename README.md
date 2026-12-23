@@ -12,7 +12,9 @@ the cursor focused on them.*
 
 ## Try it
 
-Everything builds and runs in a container; the machine needs only Docker.
+Everything is built in a container, and the demo runs in one: for that the machine
+needs only Docker. (`./dev host` and `./dev hw`, below, run qoo on the machine
+itself. To let others in, `./dev host` also needs Python and Tailscale there.)
 
     ./dev image        # once: build the container image
     ./dev test         # end-to-end tests, headless
@@ -79,8 +81,11 @@ their own**, or, as an admin, joins the main one (see 5 below). It listens on
 the machine's Tailscale address, and Tailscale says who somebody is: you come
 in as an admin, and anybody else is asked about on the main screen first.
 Whoever you let in may do everything until you say otherwise, which includes a
-terminal as you. `./dev host stop` ends it. (`QOO_HOST_SIGNIN=off ./dev host`
-does without a sign-in: then anyone on your tailnet has all of that.)
+terminal as you. `./dev host stop` ends it. Typed again, `./dev host` starts a new
+one, and what was open in the old one closes; if something is in the way of that,
+it says so and leaves the old one running. (`QOO_HOST_SIGNIN=off ./dev host` does
+without a sign-in: then anyone on your tailnet has all of that, by the VNC port
+too. With one, that port is for this machine only.)
 
 Only one monitor, and you want a second screen, or someone else wants to
 work beside you? From a terminal inside qoo:
@@ -406,9 +411,14 @@ nobody can say they are somebody else.
   answered they wait, and see nothing. *Settings → Qooers* has the same, to
   answer later, and *May come in* in somebody's menu shows them out again. There
   you also choose that somebody new comes in at once.
+- **The first evening** goes like this. They open the address, press *Ask to come in*,
+  and wait. You get the question on the main screen for two minutes; after that, or
+  if the screen is locked, it is in *Settings → Qooers*. You answer, and they open
+  their screen. (They can ask again after a minute.)
 - What you say of somebody goes with their Tailscale account, whatever they are
   called and whichever device they come from. Two devices of one person share one
-  screen.
+  screen. Somebody who was here before by name only is somebody else, as far as
+  that goes: what was said of that name is not said of the account.
 - The main screen is for admins.
 - A machine with a tag, or one that Tailscale does not know, is nobody's, and is
   not let in. Nor is a browser on this machine itself: any program here could
@@ -420,11 +430,16 @@ an invitation that is used once. They open `http://<this-machine>.<tailnet>.ts.n
 and ask to come in. Sharing is about the whole machine, so look at your access rules
 first: port 6082 is all they need. To end it, end the sharing there, and *Keep out* here.
 
+**Going back to an older qoo**, put back the settings from before as well
+(`~/.config/qoo/settings`; keep a copy when you update). One that knows nothing of
+signing in takes everybody in that file for a name that anybody can use, also those
+you have not let in.
+
 It is as good as Tailscale's word: whoever is at an unlocked laptop of yours is
 you. And an agent that runs on this machine as you is not kept out by any of it.
 
 **Without that, a name is what somebody says it is** (`qoo-door` by itself,
-`qoo-share --no-signin`): what you say about "Alex" goes for whoever calls
+`qoo-share --door --tailnet --no-signin`): what you say about "Alex" goes for whoever calls
 themselves that, and two who say the same name share one screen, which is as big
 as the window of the first of them. (A name has up to 39 letters, fewer if they
 are not plain ones.) And whoever can open the main screen has the run of the

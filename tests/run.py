@@ -10545,6 +10545,15 @@ def test_somebody_who_signs_in(s):
     assert (twin["name"], twin["entry"]) == ("Sam 2 2", "asked") and "NOT the one" in questions()[0]["body"], twin
     s.q.cmd("person", twin["id"], "admin", "on")
     assert not person_of(twin["id"])["admin"]  # (not before they are let in)
+    # Somebody was here by that name, who only said so: it is not taken for the same.
+    kim = s.cmd("person", "new", text="Kim")["person"]["id"]
+    s.cmd("person", kim, "level", "see")
+    for account, name, known in (("ts:90", "Kim", True), ("ts:91", "Kimberley", False)):
+        new = signed(account, f"{name}@example.org".lower(), name)
+        body = next(n["body"] for n in questions() if n["summary"] == f"Let {new['name']} in?")
+        assert ("only said that this is their name" in body) == known, body
+        assert "control every window" in body and person_of(kim)["level"] == "see", body
+        s.cmd("person", new["id"], "enter", "off")
     # Put away with the other button, it is no answer. Nor is one by somebody who
     # is no admin.
     note = questions()[0]
@@ -10638,8 +10647,203 @@ def test_somebody_who_signs_in(s):
     s.alive()
 
 
+class Serving:
+    """scripts/host.sh and qoo-share as they are, on a machine whose Docker,
+    Tailscale and qoo are only said to be there."""
+
+    DOCKER = """#!/usr/bin/env python3
+import os, sys
+fake, (what, *words) = os.environ["FAKE"], sys.argv[1:]
+box = lambda name: os.path.join(fake, "containers", name)
+net = lambda name: os.path.join(fake, "nets", name)
+is_there = lambda name: os.path.exists(os.path.join(fake, name))
+if what == "info":
+    sys.exit(is_there("no-docker"))
+elif what == "ps":
+    asked = next(w for w in words if w.startswith("name=^"))[6:]
+    print(*[n for n in os.listdir(box("")) if (n == asked[:-1] if asked[-1] == "$" else n.startswith(asked))], sep="\\n")
+elif what == "inspect":
+    print("true" if "Running" in words[1] else open(box(words[2])).read())
+elif what == "exec":
+    sys.exit(not os.path.exists(box(words[0])))
+elif what == "rm":
+    os.path.exists(box(words[1])) and os.unlink(box(words[1]))
+elif what == "network":
+    if words[0] == "create":
+        open(net(words[-1]), "w").close()
+    elif not os.path.exists(net(words[-1])):
+        sys.exit(1)
+    elif words[0] == "rm":
+        os.unlink(net(words[-1]))
+elif what == "run":
+    if is_there("no-run"):
+        sys.exit("docker: there is no room")
+    open(os.path.join(fake, "run"), "w").write(" ".join(words))
+    label = next(w for w in words if w.startswith("qoo.screen="))
+    open(box(words[words.index("--name") + 1]), "w").write(label[11:])
+"""
+    QOOCTL = """#!/bin/sh
+echo "$QOO_SOCKET $*" >> "$FAKE/qooctl.log"
+case "$1" in
+output-add) echo '{"ok": true, "name": "HEADLESS-9"}' ;;
+quit) rm -f "$XDG_RUNTIME_DIR/up" ;;
+esac
+"""
+    HW = """echo started >> "$FAKE/hw.log"
+sleep "$(cat "$FAKE/slow" 2>/dev/null || echo 0)"
+: > "$XDG_RUNTIME_DIR/up"; : > "$XDG_RUNTIME_DIR/qoo-wayland-7.sock"
+echo "qoo running: WAYLAND_DISPLAY=wayland-7 (here)"
+while [ -e "$XDG_RUNTIME_DIR/up" ]; do sleep 0.05; done
+rm -f "$XDG_RUNTIME_DIR/qoo-wayland-7.sock"
+"""
+
+    def __init__(self, s):
+        self.top = tempfile.mkdtemp(prefix="serving-", dir=s.dir)
+        self.fake, self.run, tools = (os.path.join(self.top, n) for n in ("fake", "run", "tools"))
+        for d in ("fake/containers", "fake/nets", "run", "tools", "scripts", "dist/bin", "collaboration/door/page"):
+            os.makedirs(os.path.join(self.top, d))
+        for name in ("host.sh", "qoo-share", "qoo-gate", "qoo-door"):
+            shutil.copy(os.path.join(ROOT, "scripts", name), os.path.join(self.top, "scripts", name))
+        for path, text in ((tools + "/docker", self.DOCKER),
+                           (tools + "/tailscale", '#!/bin/sh\ncase "$1" in ip) cat "$FAKE/address" ;; *) echo "{}" ;; esac\n'),
+                           (tools + "/hostname", "#!/bin/sh\necho here\n"),
+                           (self.top + "/dist/bin/qooctl", self.QOOCTL), (self.top + "/scripts/hw.sh", self.HW),
+                           (self.top + "/dev", "#!/bin/sh\necho bundled\n"),
+                           (self.top + "/collaboration/door/page/index.html", "")):
+            with open(path, "w") as f:
+                f.write(text)
+            os.chmod(path, 0o755)
+        self.says("address", "127.0.0.2")
+        self.asked = socket.socket(socket.AF_UNIX)  # (Tailscale's own)
+        self.asked.bind(self.run + "/ts")
+        self.port = next(p for p in range(24000, 25000, 7) if all(self.free(p + n) for n in (0, 180)))
+        self.env = {**os.environ, "FAKE": self.fake, "XDG_RUNTIME_DIR": self.run, "QOO_TAILSCALED": self.run + "/ts",
+                    "PATH": f"{tools}:{os.environ['PATH']}", "QOO_HOST_PORT": str(self.port), "QOO_SOCKET": "/another/one"}
+
+    @staticmethod
+    def free(port):
+        with socket.socket() as one:
+            try:
+                one.bind(("0.0.0.0", port))
+                return True
+            except OSError:
+                return False
+
+    def says(self, name, text=""):
+        with open(os.path.join(self.fake, name), "w") as f:
+            f.write(text)
+
+    def told(self, name):
+        try:
+            with open(os.path.join(self.fake, name)) as f:
+                return f.read()
+        except FileNotFoundError:
+            return ""
+
+    def do(self, script, *words, **env):
+        done = subprocess.run(["sh", os.path.join(self.top, "scripts", script), *words], env={**self.env, **env},
+                              capture_output=True, text=True, timeout=40, stdin=subprocess.DEVNULL)
+        return done.returncode == 0, done.stdout + done.stderr
+
+    def left(self):
+        """What there is of it: containers, networks, gates and programs."""
+        running = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/cmdline") as f:
+                    line = f.read().replace("\0", " ")
+            except OSError:
+                continue
+            if "scripts/qoo-gate" in line or "scripts/hw.sh" in line:
+                running.append("qoo-gate" if "scripts/qoo-gate" in line else "hw.sh")
+        return (sorted(os.listdir(self.fake + "/containers")), sorted(os.listdir(self.fake + "/nets")),
+                [n for n in os.listdir(self.run) if n.startswith("qoo-gate")], sorted(running))
+
+
+def test_serving_a_session(s):
+    """./dev host and qoo-share: whatever is missing is said while what runs goes on
+    running, sign-in is off only for one who says so, and what came to nothing
+    leaves nothing behind."""
+    at = Serving(s)
+    pid = lambda: open(at.run + "/qoo-host.pid").read().strip()
+    name, net, gate = f"qoo-share-wayland-7-{at.port}", "qoo-share-wayland-7-net", f"qoo-gate-wayland-7-{at.port}"
+    there = ([name], [net], [gate], ["hw.sh", "qoo-gate"])
+    nothing = ([], [], [], [])
+    at.do("host.sh", "stop")
+    # Nothing of what it takes: it is said, and nothing is begun.
+    at.says("no-docker")
+    good, said = at.do("host.sh")
+    assert not good and "Docker does not answer" in said and "Nothing was started" in said and not at.told("hw.log"), said
+    os.unlink(at.fake + "/no-docker")
+    for word in ("offf", "nope", "signin"):
+        good, said = at.do("host.sh", QOO_HOST_SIGNIN=word)
+        assert not good and word in said and not at.told("hw.log"), said
+    # However one says yes, people sign in; also when it is started from inside
+    # another qoo, whose socket is none of its business.
+    good, said = at.do("host.sh", QOO_HOST_SIGNIN="yes")
+    assert good and "NO SIGN-IN" not in said and "You are an admin" in said and at.left() == there, (said, at.left())
+    ran = at.told("run")
+    assert f"-p 127.0.0.1:{at.port}:5900" in ran and "127.0.0.2:" not in ran and f"--network {net}" in ran, ran
+    assert f"QOO_SOCKET={at.run}/qoo-wayland-7.sock" in ran and "/another/one" not in ran + at.told("qooctl.log"), ran
+    # What is missing for a new one leaves the one there is alone.
+    first = pid()
+    for what, undo, word in (
+            (lambda: at.says("address"), lambda: at.says("address", "127.0.0.2"), "Tailscale has no address"),
+            (lambda: os.rename(at.run + "/ts", at.run + "/away"), lambda: os.rename(at.run + "/away", at.run + "/ts"),
+             "Tailscale does not run"),
+            (lambda: at.says("no-docker"), lambda: os.unlink(at.fake + "/no-docker"), "Docker")):
+        what()
+        good, said = at.do("host.sh")
+        assert not good and word in said and "goes on as it was" in said, said
+        assert pid() == first and at.left() == there, at.left()
+        undo()
+    # Started again, it is another one, at the same ports.
+    good, said = at.do("host.sh")
+    assert good and pid() != first and at.left() == there, (said, at.left())
+    assert at.do("host.sh", "stop")[0]
+    wait_for(lambda: at.left() == nothing, "all of it to end")
+    # Without a sign-in, that is what it says.
+    good, said = at.do("host.sh", QOO_HOST_SIGNIN="off")
+    assert good and "NO SIGN-IN" in said and f"-p 127.0.0.2:{at.port}:5900" in at.told("run"), said
+    at.do("host.sh", "stop")
+    # A port that somebody has.
+    for n in (0, 180):
+        with socket.create_server(("127.0.0.1", at.port + n)):
+            good, said = at.do("host.sh")
+        assert not good and f"port {at.port + n} of 127.0.0.1 cannot be had" in said and at.left() == nothing, (said, at.left())
+    # It takes too long: then it does not come after all, with nobody to stop it.
+    at.says("slow", "1.5")
+    good, said = at.do("host.sh", QOO_HOST_WAIT="3")
+    assert not good and "failed to start" in said and at.left() == nothing, (said, at.left())
+    time.sleep(1.6)
+    assert at.left() == nothing and not os.path.exists(at.run + "/up"), at.left()
+    at.says("slow", "0")
+    # The viewer does not start: qoo runs, how to go on is said, the rest is gone.
+    at.says("no-run")
+    good, said = at.do("host.sh")
+    assert not good and "nobody can come to it" in said and at.left() == ([], [], [], ["hw.sh"]), (said, at.left())
+    os.unlink(at.fake + "/no-run")
+    # A screen that is made to be shared, and shared again as it is, and otherwise.
+    display = {"WAYLAND_DISPLAY": "wayland-7", "QOO_SOCKET": "", "PATH": f"{at.top}/dist/bin:{at.env['PATH']}"}
+    share = lambda *words: at.do("qoo-share", "--port", str(at.port), *words, **display)
+    removed = lambda: at.told("qooctl.log").count("output-remove HEADLESS-9")
+    before = removed()
+    good, said = share("--door", "--tailnet")
+    assert good and "added virtual screen HEADLESS-9" in said and at.left() == there, (said, at.left())
+    good, said = share("--door", "--tailnet", "HEADLESS-9")
+    assert good and removed() == before and at.left() == there, (said, at.left())
+    good, said = share("--door", "--tailnet", "HEADLESS-1")
+    assert good and removed() == before + 1 and at.left() == there, (said, at.left())
+    good, said = share("HEADLESS-1")
+    assert good and removed() == before + 1 and at.left() == ([name], [net], [], ["hw.sh"]), (said, at.left())
+    assert at.do("qoo-share", "stop", **display)[0] and at.left() == ([], [], [], ["hw.sh"]), at.left()
+    assert at.do("host.sh", "stop")[0] and at.left() == nothing, at.left()
+    good, said = at.do("qoo-share", "--help", WAYLAND_DISPLAY="")
+    assert good and "qoo-share stop" in said and "set -e" not in said and "WAYLAND" not in said, said
+
+
 def test_who_signed_in_is_known_again(s):
-    """After a restart they are who they were, by their login. A line that was
+    """After a restart they are who they were, by their account. A line that was
     damaged makes nobody an admin."""
     people = {p["name"]: p for p in s.cmd("people")["people"]}
     assert [(n, people[n]["admin"], people[n]["entry"], people[n]["login"], people[n]["opens"]) for n in
@@ -11702,7 +11906,7 @@ TESTS = [
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
     test_only_what_is_new_is_sent, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
-    test_somebody_who_signs_in, test_who_signed_in_is_known_again,
+    test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
     test_kept_by_settings_that_are_damaged, test_an_agent_that_is_off_a_desktop, test_whoever_is_known_is_not_forgotten_for_another,
