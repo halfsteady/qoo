@@ -356,11 +356,17 @@ struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *o
 		job->finished = eventfd(0, EFD_CLOEXEC);
 		ok = job->width > 0 && job->height > 0 && x + job->width <= seen_w &&
 			y + job->height <= seen_h && job->finished >= 0 &&
-			(!path || job->path) &&
-			pthread_create(&job->thread, NULL, shot_work, job) == 0;
+			(!path || job->path);
+		/* (First whoever waits for it: else it would never be put away.) */
+		job->source = ok ? wl_event_loop_add_fd(server->loop, job->finished,
+			WL_EVENT_READABLE, shot_finished, job) : NULL;
+		ok = job->source && pthread_create(&job->thread, NULL, shot_work, job) == 0;
 	}
 	if (!ok) {
 		if (job) {
+			if (job->source) {
+				wl_event_source_remove(job->source);
+			}
 			if (job->finished >= 0) {
 				close(job->finished);
 			}
@@ -370,8 +376,6 @@ struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *o
 		}
 		return NULL;
 	}
-	job->source = wl_event_loop_add_fd(server->loop, job->finished,
-		WL_EVENT_READABLE, shot_finished, job);
 	*taken = part;
 	*width = job->width;
 	*height = job->height;

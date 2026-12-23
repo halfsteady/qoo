@@ -4562,6 +4562,30 @@ def test_an_audience_keeps_running(s):
     s.alive()
 
 
+def test_a_number_is_of_one_window_only(s):
+    """Those who watch have numbers of their own for the windows. One that is closed is
+    forgotten, the others keep theirs, and no later one is taken for it."""
+    s.cmd("move", 1, 500, 400)
+    opened = lambda name: s.spawn_window(1, f"foot -T {name} -W 20x5 -e cat")["id"]
+    made = s.cmd("audience", "new", "HEADLESS-1", 1, "Bea")["audience"]["id"]
+    s.cmd("audience", made, "window", "others", "shown")
+    numbers = lambda: {w["title"]: w["id"] for w in s.cmd("audience", made, "see")["windows"]}
+    ids = {name: opened(name) for name in ("one", "two", "three")}
+    before = wait_for(lambda: len(numbers()) == 3 and numbers(), "all of them to be seen")
+    given = set(before.values())
+    assert len(given) == 3
+    for n in range(4):
+        s.cmd("close", ids["one"] if n == 0 else ids[f"new{n - 1}"])
+        ids[f"new{n}"] = opened(f"new{n}")
+        now = wait_for(lambda: len(numbers()) == 3 and f"new{n}" in numbers() and numbers(), "the new one to be seen")
+        assert now[f"new{n}"] not in given and all(now[name] == before[name] for name in ("two", "three")), (before, now)
+        given.add(now[f"new{n}"])
+        s.cmd("minimize", ids["two"])  # (that is not the end of it)
+        assert "focus CURSOR" in s.q.raw(f"minimize {ids['two']} off")["error"]
+        s.cmd("focus", 1, ids["two"])
+    s.alive()
+
+
 def test_an_audience_is_told_what_it_sees(s):
     """What is said of a place is where it is in the picture, at any size;
     who is in which window does not show; and the views somebody asked for go
@@ -14255,7 +14279,7 @@ TESTS = [
     test_an_audience_goes_its_own_way,
     test_an_audience_is_watched_live,
     test_an_audience_keeps_running,
-    test_an_audience_is_told_what_it_sees,
+    test_a_number_is_of_one_window_only, test_an_audience_is_told_what_it_sees,
     test_an_audience_in_the_menus,
     test_a_strict_audience_starts_afresh,
     test_a_program_at_the_door_says_anything,

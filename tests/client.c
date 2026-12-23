@@ -123,6 +123,12 @@ static struct surface *surface_new(const char *name, int width, int height) {
 	return surface;
 }
 
+/* (Nobody looks at it any more: another is drawn each time.) */
+static void buffer_release(void *data, struct wl_buffer *buffer) {
+	wl_buffer_destroy(buffer);
+}
+static const struct wl_buffer_listener buffer_listener = {buffer_release};
+
 /* `scale` times as sharp: then its right half has another colour. With so many
  * `dots`, the last of which is said to be new. `clear`: it can be seen through. */
 static void paint(struct surface *surface, int scale, int dots, bool clear) {
@@ -149,6 +155,7 @@ static void paint(struct surface *surface, int scale, int dots, bool clear) {
 	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
 	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride,
 		clear ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
+	wl_buffer_add_listener(buffer, &buffer_listener, NULL);
 	wl_shm_pool_destroy(pool);
 	close(fd);
 	wl_surface_attach(surface->wl, buffer, 0, 0);

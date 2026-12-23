@@ -1813,6 +1813,7 @@ static void toplevel_handle_destroy(struct wl_listener *listener, void *data) {
 			cursor->focus_gen++;
 		}
 	}
+	qoo_audiences_forget(toplevel->server, toplevel->id);
 	toplevel_drop_decoration(toplevel);
 	qoo_foreign_unmap(toplevel);
 	qoo_effect_drop(toplevel);

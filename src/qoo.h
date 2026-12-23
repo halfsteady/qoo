@@ -1327,6 +1327,7 @@ void qoo_audience_left(struct qoo_server *server, void *keeper);
 bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client,
 	const struct wl_global *global);
 void qoo_audience_touch(struct qoo_server *server);
+void qoo_audiences_forget(struct qoo_server *server, uint32_t window);
 bool qoo_audience_next(struct qoo_output *output, int desktop, uint32_t *id,
 	const char **name);
 struct qoo_person *qoo_audience_person(struct qoo_server *server, uint32_t id);

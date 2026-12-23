@@ -75,8 +75,11 @@ struct qoo_audience {
 	int dense; // so many points of the picture to one of those, each way
 
 	uint32_t revision; // goes up when they are to see less than before
+	/* What the windows are called that they have seen: by numbers of their own, which
+	 * say nothing of how many others there are. (None is used again.) */
 	struct { uint32_t id, handle; } *known;
 	int nknown;
+	uint32_t handles;
 
 	/* Where it is looked at from: the place in the middle (which is at mx, my
 	 * of the picture), and how big. */

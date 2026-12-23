@@ -122,8 +122,20 @@ static uint32_t handle_of(struct qoo_audience *audience, uint32_t window) {
 		(size_t)(audience->nknown + 1) * sizeof(*audience->known));
 	int n = audience->nknown++;
 	audience->known[n].id = window;
-	audience->known[n].handle = (uint32_t)n + 1;
-	return (uint32_t)n + 1;
+	return audience->known[n].handle = ++audience->handles;
+}
+
+/* That window is no more, and nobody will ask for it. */
+void qoo_audiences_forget(struct qoo_server *server, uint32_t window) {
+	struct qoo_audience *audience;
+	wl_list_for_each(audience, &server->audiences, link) {
+		for (int i = 0; i < audience->nknown; i++) {
+			if (audience->known[i].id == window) {
+				audience->known[i] = audience->known[--audience->nknown];
+				break;
+			}
+		}
+	}
 }
 
 /* ---- the picture ---------------------------------------------------------- */
@@ -685,6 +697,9 @@ static bool door_make(struct qoo_audience *audience) {
 	bool bound = bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0;
 	umask(before);
 	if (!bound || listen(fd, 8) < 0) {
+		if (bound) {
+			unlink(addr.sun_path);
+		}
 		close(fd);
 		return false;
 	}
