@@ -127,6 +127,7 @@ struct qoo_launcher {
 	int rows; // of apps, that there is room for
 	struct wlr_box area; // what it was fitted into
 	struct qoo_sheet *sheet;
+	bool drag_list; // opened by resting a drag on the bar
 
 	char query[128];
 	struct qoo_app_list *apps;
@@ -184,6 +185,8 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	const char *text);
 void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly);
 bool qoo_sheet_repeats(struct qoo_launcher *launcher, xkb_keysym_t sym);
+struct qoo_output *qoo_sheet_drag_at(struct qoo_launcher *launcher, double lx, double ly,
+	uint32_t *window, int *desktop);
 void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly);
 void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows);
 void qoo_sheet_free(struct qoo_sheet *sheet);

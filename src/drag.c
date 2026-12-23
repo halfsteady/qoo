@@ -225,6 +225,26 @@ bool qoo_drag_motion(struct qoo_cursor *by, struct qoo_cseat *to,
 	return true;
 }
 
+/* A person's own pointer, including on their own screen. A remote
+ * control of one desktop or a loan to a program stays as it was. */
+bool qoo_drag_in_hand(struct qoo_cursor *by) {
+	struct qoo_cseat *cs = by ? by->pointer_cseat : NULL;
+	return cs && cs->pointer_owner == by && cs->seat->drag && cs->drag_window &&
+		!by->server->locked && !qoo_lent(by) && (!by->guest || by->own) &&
+		qoo_cursor_live(by) && (!by->own || qoo_guest_heard(by)) &&
+		usable(by, cs->drag_window);
+}
+
+/* The pointer leaves the old target, including one in the source app.
+ * Keep its original grab and press. On the new desktop the usual pointer
+ * update finds what is under it, even on a newly made shadow. */
+bool qoo_drag_turn(struct qoo_cursor *by) {
+	if (!qoo_drag_in_hand(by)) return false;
+	qoo_panel_drag_end(by);
+	qoo_drag_motion(by, NULL, NULL, 0, 0, qoo_now_msec());
+	return true;
+}
+
 void qoo_drag_release(struct qoo_cursor *by, struct qoo_hit *hit, uint32_t time, uint32_t button) {
 	struct qoo_cseat *from = by->pointer_cseat;
 	struct qoo_drop *d = from->outgoing;

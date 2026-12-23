@@ -538,6 +538,7 @@ static void cursor_clear_grab(struct qoo_cursor *cursor) {
 void qoo_cursor_drag_ended(struct qoo_cursor *cursor) {
 	/* A drag starts with one forwarded press. Later presses never went
 	 * to the app. Leave buttons_down to the physical releases. */
+	qoo_panel_drag_end(cursor);
 	cursor->nforwarded = 0;
 	cursor_clear_grab(cursor);
 }

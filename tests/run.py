@@ -8125,12 +8125,9 @@ def drag_pair(s):
     return src, a, dst, b
 
 
-def drag_over(s, src, a, dst, b, expect=True, cursor=1, at=None):
-    """Wait for the source to start, and when appropriate for COPY negotiation."""
-    at = at or (lambda w: inside(s, w, 80, 80))
-    wa, wb = s.windows()[a], s.windows()[b]
-    src.do("carry", wa["title"])
-    x, y = at(a)
+def start_carry(s, src, title, at, cursor=1):
+    src.do("carry", title)
+    x, y = at
     s.cmd("move", cursor, x, y)
     s.cmd("button", cursor, "left", "down")
     wait_for(lambda: src.heard("button"), "the initiating press")
@@ -8139,7 +8136,14 @@ def drag_over(s, src, a, dst, b, expect=True, cursor=1, at=None):
         if src.heard("over"):
             break
         time.sleep(0.05)
-    assert src.heard("over") == ["over " + wa["title"]], src.said()
+    assert src.heard("over") == ["over " + title], src.said()
+
+
+def drag_over(s, src, a, dst, b, expect=True, cursor=1, at=None):
+    """Wait for the source to start, and when appropriate for COPY negotiation."""
+    at = at or (lambda w: inside(s, w, 80, 80))
+    wa, wb = s.windows()[a], s.windows()[b]
+    start_carry(s, src, wa["title"], at(a), cursor)
     dst.listen()
     s.cmd("move", cursor, *at(b))
     wait_for(lambda: src.heard("out"), "leaving the origin")
@@ -8312,8 +8316,15 @@ def test_drag_icon_in_a_private_view(s):
     alex.cmd("move", 400, 300)
     wait_for(lambda: near(alex.pixel(460, 305), ICON, 3), "the icon at Alex's pointer")
     assert not near(alex.pixel(468, 305), ICON, 3)
-    alex.cmd("desktop", 2)
-    wait_for(lambda: app.heard("cancelled"), "leaving the desktop")
+    alex.cmd("move", *alex.item("desktop", 2))
+    wait_for(lambda: alex.desktop() == 2, "the desktop on the private screen to turn")
+    assert s.cmd("desktops")["screens"][0]["current"] == 1
+    alex.cmd("move", 400, 300)
+    wait_for(lambda: near(alex.pixel(460, 305), ICON, 3), "the icon to follow to desktop two")
+    assert alex.desktop() == 2 and not app.heard("cancelled", "dropped")
+    alex.cmd("key", "Escape")
+    alex.cmd("button", "left", "up")
+    wait_for(lambda: app.heard("cancelled"), "Escape on the second desktop")
     assert not has_icon(alex.picture())
     alex.cmd("desktop", 1)
     assert not has_icon(alex.picture())
@@ -8459,6 +8470,167 @@ def test_drag_on_other_screens(s):
     s.alive()
 
 
+def drop_carried(s, src, dst, at, cursor=1):
+    s.cmd("move", cursor, *at)
+    wait_for(lambda: dst.heard("ready-copy"), "the new target to accept COPY")
+    assert not src.heard("cancelled", "performed")
+    s.cmd("button", cursor, "left", "up")
+    wait_for(lambda: src.heard("finished"), "the original drag to finish")
+    assert dst.heard("received") == ["received carried"]
+    assert not dst.heard("button")
+
+
+def test_drag_over_window_buttons(s):
+    """The sender covers the receiver. A pass over a button is not a choice."""
+    src, a, dst, b = drag_pair(s)
+    for w in (b, a):
+        s.cmd("tile", w, "max")
+        wait_for(lambda: s.windows()[w]["width"] == 1600, "the window to fill the screen")
+    s.cmd("focus", 1, a)
+    start_carry(s, src, "from", inside(s, a, 100, 100))
+    x, y = panel_item(s, "window", b)
+    bar = s.cmd("panel")["height"]
+    colour = bytes.fromhex(s.cursors()[1]["color"][1:])
+
+    def marked():
+        shot = s.cmd("shot", "screen", "HEADLESS-1")
+        return near(shot_pixel(shot, x - 15, bar - 2), tuple(colour), 3)
+
+    s.cmd("move", 1, x, y)
+    time.sleep(0.08)
+    assert marked()
+    s.cmd("move", 1, 800, 400)
+    time.sleep(0.55)
+    assert not marked()
+    assert s.cursors()[1]["focus"] == a and not dst.heard("over")
+    # Rights are checked again while waiting. The bar stays in the same place.
+    s.cmd("move", 1, x, y)
+    level(s, 1, "window", b, "see")
+    time.sleep(0.65)
+    assert s.cursors()[1]["focus"] == a
+    s.cmd("move", 1, *panel_item(s, "window", a))
+    level(s, 1, "window", b, "all")
+    time.sleep(0.65)
+    assert not s.windows()[a]["minimized"]
+    began = time.monotonic()
+    s.cmd("move", 1, *panel_item(s, "window", b))
+    wait_for(lambda: s.cursors()[1]["focus"] == b, "the covered window to come forward")
+    assert time.monotonic() - began >= 0.40
+    assert not dst.heard("over", "button", "dropped")
+    drop_carried(s, src, dst, (800, 400))
+    s.alive()
+
+
+def test_drag_through_the_desktop_bar(s):
+    src, a, dst, b = drag_pair(s)
+    s.cmd("send", b, "desktop", 2)
+    share, agent = lend(s, "windows=all", "watcher")
+    cid = share["cursor"]
+    assert agent.cmd("desktop", cid, 2)["ok"]
+    s.cmd("move", cid, 1550, 850)
+    s.cmd("focus", cid, "none")
+    level(s, cid, "window", a, "box")
+    level(s, 1, "desktop", "HEADLESS-1", 3, "nothing")
+    src.do("icon", "from", "f11bc5")
+    start_carry(s, src, "from", inside(s, a, 80, 80))
+    here = lambda: s.cmd("desktops")["screens"][0]["current"]
+    s.cmd("move", 1, *panel_item(s, "desktop", 2))
+    time.sleep(0.15)
+    s.cmd("move", 1, *panel_item(s, "desktop", 3))
+    time.sleep(0.65)
+    assert here() == 1
+    s.cmd("move", 1, *panel_item(s, "desktop", 2))
+    wait_for(lambda: here() == 2, "the second desktop to come up")
+    assert s.windows()[a]["desktop"] == 1 and not s.windows()[a]["visible"]
+    s.cmd("move", 1, 700, 600)
+    drag_picture(s, (700, 600))
+    shot = agent.cmd("shot", "cursor", cid)
+    assert near(shot_pixel(shot, 760, 605), (0x33, 0x38, 0x45), 3)
+    drop_carried(s, src, dst, inside(s, b, 80, 80))
+    drag_picture(s, inside(s, b, 80, 80), showing=False)
+    s.alive()
+
+
+def test_drag_by_desktop_keys(s):
+    """Leave a negotiated target. The same grab and offer can reach a different one."""
+    src, a, old, b = drag_pair(s)
+    s.cmd("move", 1, 650, 650)
+    dst = Told(s, 1)
+    c = dst.new("there")
+    dst.do("drops", "there", "read")
+    s.cmd("send", c, "desktop", 2)
+    drag_over(s, src, a, old, b)
+    s.cmd("key", 1, "ctrl+alt+Right")
+    wait_for(lambda: old.heard("out"), "leaving the old target")
+    assert s.cursors()[1]["desktop"] == 2 and s.windows()[a]["desktop"] == 1
+    drop_carried(s, src, dst, inside(s, c, 80, 80))
+    assert not old.heard("dropped", "received")
+    # The source client stays alive but unmaps its window on the other desktop.
+    s.cmd("desktop", 1, 1)
+    start_carry(s, src, "from", inside(s, a, 80, 80))
+    s.cmd("key", 1, "ctrl+alt+2")
+    s.cmd("move", 1, *panel_item(s, "desktop", 1))
+    src.do("hide", "from")
+    wait_for(lambda: src.heard("cancelled"), "unmapping the hidden origin to cancel")
+    s.cmd("button", 1, "left", "up")
+    time.sleep(0.6)
+    assert s.cursors()[1]["desktop"] == 2
+    s.alive()
+
+
+def test_drag_on_a_screen_of_ones_own(s):
+    src, a, dst, b = drag_pair(s)
+    s.cmd("minimize", b)
+    s.cmd("send", b, "desktop", 2)
+    assert s.windows()[a]["desktop"] == 1 and s.windows()[b]["minimized"]
+    s.cmd("move", 1, 1500, 850)
+    s.cmd("focus", 1, "none")
+    alex = Own(s, "Alex", "390x750")
+    src.do("icon", "from", "f11bc5")
+    start_carry(s, src, "from", alex.spot("from", 80, 80), alex.cursor)
+
+    def choose(button, number, name):
+        alex.cmd("move", *alex.item(button, number))
+        row = sheet_row(s, name, alex.cursor)
+        alex.cmd("move", row["x"] + 20, row["y"] + row["height"] // 2)
+        wait_for(lambda: not sheet(s, alex.cursor), f"choosing {name} by resting on it")
+
+    choose("desktops", 1, "desktop-2")
+    assert alex.desktop() == 2 and s.cmd("desktops")["screens"][0]["current"] == 1
+    alex.cmd("move", 150, 450)
+    wait_for(lambda: near(alex.pixel(210, 455), ICON, 3), "the icon on Alex's new desktop")
+    assert not has_icon(shot_image(s.cmd("shot", "screen", "HEADLESS-1")))
+    choose("windows", 0, f"window-{b}")
+    assert not s.windows()[b]["minimized"] and s.cursors()[alex.cursor]["focus"] == b
+    drop_carried(s, src, dst, alex.spot("to", 80, 80), alex.cursor)
+    assert not has_icon(alex.picture())
+    s.alive()
+
+
+def test_drag_released_on_the_bar(s):
+    src, a, dst, b = drag_pair(s)
+    for escape in (False, True):
+        start_carry(s, src, "from", inside(s, a, 80, 80))
+        s.cmd("move", 1, *panel_item(s, "desktop", 2))
+        if escape:
+            s.cmd("key", 1, "Escape")
+        s.cmd("button", 1, "left", "up")
+        wait_for(lambda: src.heard("cancelled"), "the drag to end over the bar")
+        time.sleep(0.6)
+        assert s.cursors()[1]["desktop"] == 1 and not src.heard("performed")
+        assert not dst.heard("dropped", "received")
+    s.cmd("move", 1, 1500, 850)
+    s.cmd("focus", 1, "none")
+    two = s.new_cursor("Robin")
+    start_carry(s, src, "from", inside(s, a, 80, 80), two)
+    s.cmd("move", two, *panel_item(s, "desktop", 2))
+    s.cmd("cursor-remove", two)
+    wait_for(lambda: src.heard("cancelled"), "the carrier to go")
+    time.sleep(0.6)
+    assert s.cmd("desktops")["screens"][0]["current"] == 1
+    s.alive()
+
+
 def test_a_drop_and_what_opens(s):
     """Somebody else was the last to click in the app it is dropped on. The window it
     opens for that is of whoever dropped it there."""
@@ -8576,7 +8748,7 @@ def test_drag_text_between_editors(s):
     s.alive()
 
 
-def test_two_drags_at_once(s):
+def two_drag_pairs(s):
     src, a, dst, b = drag_pair(s)
     two = s.new_cursor("Alex")
     s.cmd("move", two, 300, 650)
@@ -8586,6 +8758,64 @@ def test_two_drags_at_once(s):
     last = Told(s, two)
     d = last.new("last")
     last.do("drops", "last", "read")
+    return (src, a, dst, b), (other, c, last, d), two
+
+
+def test_two_drags_when_the_screen_turns(s):
+    """Only the person who turns the screen takes their drag along."""
+    first, second, two = two_drag_pairs(s)
+    src, _, old, b = first
+    other, _, last, d = second
+    s.cmd("move", two, 1550, 850)
+    s.cmd("move", 1, 700, 600)
+    new = Told(s, 1)
+    w = new.new("there")
+    s.cmd("tile", w, "bottom-right")
+    wait_for(lambda: s.windows()[w]["width"] == 800, "the new target to fill the corner")
+    new.do("drops", "there", "read")
+    s.cmd("send", w, "desktop", 2)
+    for closed in (False, True):
+        # When kept off the next desktop Alex still has a pointer for its bar.
+        if closed:
+            level(s, two, "desktop", "HEADLESS-1", 2, "nothing")
+        src.do("icon", "from", "f11bc5")
+        other.do("icon", "also", "1defb1")
+        drag_over(s, *first)
+        drag_over(s, *second, cursor=two)
+        mine, pos = inside(s, b, 80, 80), inside(s, d, 80, 80)
+        drag_picture(s, pos, SECOND_ICON)
+        new.listen()
+        s.cmd("key", 1, "ctrl+alt+2")
+        wait_for(lambda: other.heard("cancelled") and old.heard("out") and last.heard("out"),
+                 "both targets to be left and only Alex's drag cancelled")
+        assert not src.heard("cancelled", "performed") and not other.heard("performed")
+        assert not old.heard("dropped", "received") and not last.heard("dropped", "received")
+        here = s.cursors()
+        assert here[1]["desktop"] == 2 and here[two]["desktop"] == 1 and not here[two]["here"]
+        target = s.windows()[w]["content"]
+        assert target["x"] <= pos[0] < target["x"] + target["width"]
+        assert target["y"] <= pos[1] < target["y"] + target["height"]
+        drag_picture(s, pos, SECOND_ICON, showing=False)
+        # An ordinary cursor can join the new desktop by moving, with the
+        # button still down. The release must not drop into the window there.
+        s.cmd("move", two, *pos)
+        assert s.cursors()[two]["here"] == (not closed)
+        s.cmd("button", two, "left", "up")
+        s.cmd("move", two, 50, 850)
+        if not closed:
+            s.cmd("focus", two, "none")
+        assert not new.heard("over", "dropped", "received", "button"), new.said()
+        drag_picture(s, mine)
+        drop_carried(s, src, new, pos)
+        assert new.heard("over") == ["over there"]
+        s.cmd("desktop", 1, 1)
+    s.alive()
+
+
+def test_two_drags_at_once(s):
+    first_pair, second_pair, two = two_drag_pairs(s)
+    src, a, dst, b = first_pair
+    other, c, last, d = second_pair
     src.do("icon", "from", "f11bc5")
     other.do("icon", "also", "1defb1")
     first, second = inside(s, b, 80, 80), inside(s, d, 80, 80)
@@ -8699,9 +8929,8 @@ def test_drag_needs_both_apps(s):
 
 
 def test_a_drag_that_is_broken_off(s):
-    """Something is in somebody's hand, over a window that would take it. They go to
-    another desktop by the keys: it was not let go of there. And another button
-    meanwhile does nothing at all."""
+    """Changing desktops leaves the target. Escape ends the original drag.
+    Another button meanwhile does nothing at all."""
     s.cmd("move", 1, 300, 300)
     app = Told(s, 1)
     app.new("one")
@@ -8727,9 +8956,12 @@ def test_a_drag_that_is_broken_off(s):
     carry()
     alex.cmd("move", *alex.spot("two", 100, 100))
     wait_for(lambda: app.heard("over")[-1] == "over two", "it to be over the other")
-    alex.cmd("desktop", 2)
-    wait_for(lambda: app.heard("cancelled"), f"it to be over: {app.said()}")
-    assert not app.heard("dropped"), app.said()
+    alex.cmd("key", "alt+ctrl+2")
+    wait_for(lambda: "out two" in app.heard("out"), "leaving the second window")
+    assert alex.desktop() == 2 and not app.heard("cancelled", "dropped"), app.said()
+    alex.cmd("key", "Escape")
+    alex.cmd("button", "left", "up")
+    wait_for(lambda: app.heard("cancelled"), "Escape to end the drag")
     alex.cmd("desktop", 1)
     # Another button, over the desktop and somebody else's window.
     carry()
@@ -18997,7 +19229,10 @@ TESTS = [
     test_drag_icon_on_a_scaled_plane,
     test_drag_icon_in_a_private_view, test_drag_icon_for_a_guest, test_drag_icon_cursor_removed,
     test_drag_icon_on_a_background_desktop,
+    test_drag_over_window_buttons, test_drag_through_the_desktop_bar, test_drag_by_desktop_keys,
+    test_drag_on_a_screen_of_ones_own, test_drag_released_on_the_bar,
     test_drag_to_another_app, test_drag_on_other_screens, test_a_drop_and_what_opens, test_a_drop_and_either_app_gone,
+    test_two_drags_when_the_screen_turns,
     test_drag_text_between_editors, test_two_drags_at_once, test_drag_loses_its_source,
     test_drag_and_lock, test_drag_needs_both_apps,
     test_move_a_keyboard_between_cursors,

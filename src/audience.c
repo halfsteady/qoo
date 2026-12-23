@@ -293,23 +293,32 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 	return made;
 }
 
-/* A box or an absent window never lends its contents to a pointer.
- * Recheck the current permission as well as the last picture, since
- * people can move between two refreshes of the windows. */
+/* A person can carry something off the desktop they took it from.
+ * Their right to see it still goes by its source. For everyone else,
+ * require the source in the picture too, as before. */
 void qoo_audience_icon(struct qoo_audience *audience, struct qoo_cursor *by,
 		struct qoo_mirror **copy, double x, double y) {
 	struct qoo_cseat *cs = by ? by->pointer_cseat : NULL;
 	struct qoo_toplevel *w = cs ? cs->drag_window : NULL;
-	if (cs && cs->pointer_owner == by && cs->drag_icon && cs->drag_icon->node.enabled &&
-			!audience->server->locked && !audience->paused && w && sees(audience, w) &&
-			look_of(audience, w) == QOO_SEE) {
-		for (int i = 0; i < audience->nitem; i++) {
-			struct item *item = &audience->item[i];
-			if (item->id != w->id || item->sight != QOO_SEE) continue;
-			*copy = qoo_mirror_keep(*copy, audience->icons, &cs->drag_icon->node, 1);
-			qoo_mirror_place(*copy, x, y, 1, 1, 1, NULL);
-			return;
+	bool allowed = false;
+	if (w && w->mapped && !qoo_own_waits(audience) && look_of(audience, w) == QOO_SEE) {
+		if (audience->own && by == audience->cursor) {
+			allowed = qoo_sees(by, w);
+		} else if (sees(audience, w)) {
+			for (int i = 0; i < audience->nitem; i++) {
+				struct item *item = &audience->item[i];
+				if (item->id == w->id && item->sight == QOO_SEE) {
+					allowed = true;
+					break;
+				}
+			}
 		}
+	}
+	if (allowed && cs->pointer_owner == by && cs->drag_icon && cs->drag_icon->node.enabled &&
+			!audience->server->locked && !audience->paused) {
+		*copy = qoo_mirror_keep(*copy, audience->icons, &cs->drag_icon->node, 1);
+		qoo_mirror_place(*copy, x, y, 1, 1, 1, NULL);
+		return;
 	}
 	qoo_mirror_destroy(*copy);
 	*copy = NULL;

@@ -1082,6 +1082,10 @@ that, in the compositor:
   it and you may use both windows. An app can ask for the data as soon
   as you drag over it. Escape cancels the drag. A window in use by
   somebody else and an agent's program do not take part in these drops.
+  To reach a covered window, hold the drag over its button in the bar
+  for half a second. This also works for desktop numbers and for the
+  lists on a narrow bar. You can switch desktops with the usual keys
+  while dragging. Move into the destination window before letting go.
   If the app provides a drag icon, it follows your pointer. Anyone who
   can't see the source window's contents can't see the icon's contents either.
 - **Menus and popups** opened by one cursor don't swallow anyone else's input.

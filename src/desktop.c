@@ -403,10 +403,18 @@ static void desktop_switch(struct qoo_output *output, int desktop,
 		if (cursor->away || cursor == by || qoo_cursor_output(cursor) != output) {
 			continue;
 		}
+		/* Another person turned this screen. End a local app drag before
+		 * anything new can be under it, even if the pointer stays visible
+		 * to use the bar. Independent views keep their own desktop. */
+		bool roams = qoo_cursor_roams(cursor);
+		struct qoo_cseat *cs = cursor->pointer_cseat;
+		if (!roams && cs && cs->pointer_owner == cursor && cs->seat->drag) {
+			qoo_cursor_leave_cseat(cursor);
+		}
 		struct qoo_toplevel *with = cursor->grabbed ? cursor->grabbed : cursor->focus;
 		/* (A program's cursor is never taken along: it goes on where it is,
 		 * out of sight, and changes desktop when it says so.) */
-		bool along = !qoo_cursor_roams(cursor) &&
+		bool along = !roams &&
 			((cursor->grabbed && cursor->grabbed->output == output) ||
 			(with && with->output == output && with->desktop == desktop &&
 				!with->sticky) ||
@@ -547,7 +555,9 @@ static void cursor_go(struct qoo_cursor *cursor, struct qoo_output *output,
 		cursor->focus : NULL;
 	qoo_launcher_close(cursor);
 	qoo_cursor_end_interactive(cursor);
-	qoo_cursor_release_buttons(cursor);
+	if (take || visit || !qoo_drag_turn(cursor)) {
+		qoo_cursor_release_buttons(cursor);
+	}
 	if (with) {
 		/* Its window comes along; anyone else typing in it is left without. */
 		with->desktop = desktop;
@@ -616,6 +626,7 @@ void qoo_desktop_go(struct qoo_output *output, int desktop,
 		by->focus->desktop = desktop; // (it is shown again in a moment)
 		by->focus->home.screen[0] = '\0';
 	}
+	if (!take) qoo_drag_turn(by);
 	desktop_switch(output, desktop, by);
 	qoo_desktop_drop_strays(output->server);
 }

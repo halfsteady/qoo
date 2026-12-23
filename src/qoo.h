@@ -628,6 +628,14 @@ struct qoo_output {
 	struct wl_listener destroy;
 };
 
+/* While a person holds an app drag over the bar or one of its lists. */
+struct qoo_dwell {
+	struct wl_event_source *timer;
+	uint32_t screen, id, since;
+	int kind;
+	bool row, pending;
+};
+
 /* One independent pointer + keyboard focus. */
 struct qoo_cursor {
 	struct wl_list link;
@@ -706,6 +714,7 @@ struct qoo_cursor {
 	int hover_kind;
 	uint32_t hover_id;
 	struct qoo_output *hover_output;
+	struct qoo_dwell dwell;
 	struct wlr_scene_buffer *tip;
 	struct qoo_mini *tip_mini; // the desktop it is about, in small
 	uint64_t tip_said; // what it says and where, in short
@@ -1242,6 +1251,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 	double ly);
 void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE *out);
 void qoo_panel_hover(struct qoo_cursor *cursor);
+void qoo_panel_drag_end(struct qoo_cursor *cursor);
 void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_panel_cursor_gone(struct qoo_cursor *cursor);
 void qoo_panel_tips(struct qoo_server *server, FILE *out);
@@ -1830,6 +1840,8 @@ void qoo_foreign_output_destroy(struct qoo_server *server,
 bool qoo_idle_inhibited(struct qoo_server *server);
 
 /* drag.c */
+bool qoo_drag_in_hand(struct qoo_cursor *by);
+bool qoo_drag_turn(struct qoo_cursor *by);
 void qoo_drag_start(struct qoo_cseat *cs, struct wlr_seat_request_start_drag_event *event);
 void qoo_drag_icon_move(struct qoo_cursor *by);
 bool qoo_drag_motion(struct qoo_cursor *by, struct qoo_cseat *to,

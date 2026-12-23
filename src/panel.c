@@ -797,6 +797,19 @@ done:
 			}
 		}
 	}
+	/* A short line in the carrier's colour while the choice is pending. */
+	wl_list_for_each(cursor, &server->cursors, link) {
+		struct qoo_dwell *d = &cursor->dwell;
+		if (!d->pending || d->row || panel->view || d->screen != panel->output->serial ||
+				(cursor->own ? cursor : NULL) != panel->own) continue;
+		for (int i = 0; i < panel->nitems; i++) {
+			struct panel_item *item = &panel->items[i];
+			if ((int)item->kind != d->kind || item->id != d->id) continue;
+			cairo_set_source_rgb(cr, cursor->color[0], cursor->color[1], cursor->color[2]);
+			cairo_rectangle(cr, item->box.x - panel->box.x + 3, h - 3, item->box.width - 6, 3);
+			cairo_fill(cr);
+		}
+	}
 	qoo_canvas_end(cr);
 	qoo_scene_set_buffer(panel->node, buffer);
 	wlr_buffer_drop(buffer);
@@ -940,10 +953,17 @@ void qoo_panel_flush(struct qoo_server *server) {
 	}
 }
 
+static void dwell_clear(struct qoo_cursor *cursor);
+
 /* What a button of the bars of this screen says is what it was, perhaps, and not
  * what it does: the desktops have other numbers. */
 void qoo_bars_changed(struct qoo_output *output) {
 	output->bar++;
+	/* A number may now name another desktop. Start its wait afresh. */
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &output->server->cursors, link) {
+		if (cursor->dwell.screen == output->serial) dwell_clear(cursor);
+	}
 	struct qoo_shadow *view;
 	wl_list_for_each(view, &output->server->shadows, link) {
 		if (view->output == output) {
@@ -1249,6 +1269,7 @@ void qoo_panel_tips_drop(struct qoo_output *output) {
 void qoo_panel_output_destroy(struct qoo_output *output) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &output->server->cursors, link) {
+		if (cursor->dwell.screen == output->serial) dwell_clear(cursor);
 		if (cursor->hover_output == output) {
 			tip_hide(cursor);
 			cursor->hover_output = NULL;
@@ -1535,8 +1556,114 @@ static struct qoo_panel *panel_under(struct qoo_cursor *cursor) {
 		cursor->own ? cursor->panel : cursor->hover_output->panel;
 }
 
-/* A pointer has moved: what in the panel is it on now? */
+/* Remember a choice, never a pointer into a bar or list being rebuilt.
+ * Even on expiry look again at the current layout and permissions. */
+#define DWELL_MS 500
+static void panel_point(struct qoo_cursor *cursor, bool expired);
+
+static int dwell_done(void *data) {
+	struct qoo_cursor *cursor = data;
+	qoo_panel_flush(cursor->server);
+	if (cursor->dwell.pending) panel_point(cursor, true);
+	return 0;
+}
+
+static void dwell_clear(struct qoo_cursor *cursor) {
+	struct qoo_dwell *d = &cursor->dwell;
+	if (d->pending) {
+		wl_event_source_timer_update(d->timer, 0);
+		panel_touch(panel_under(cursor));
+	}
+	*d = (struct qoo_dwell){.timer = d->timer};
+}
+
+void qoo_panel_drag_end(struct qoo_cursor *cursor) {
+	dwell_clear(cursor);
+	if (cursor->launcher && cursor->launcher->drag_list) qoo_launcher_close(cursor);
+}
+
+static void drag_hover(struct qoo_cursor *cursor, struct qoo_output *output,
+		int kind, uint32_t id, double x, double y, bool expired) {
+	struct qoo_server *server = cursor->server;
+	struct qoo_dwell *d = &cursor->dwell;
+	struct qoo_launcher *list = cursor->launcher;
+	bool row = false;
+	if (!qoo_drag_in_hand(cursor) || cursor->mode != QOO_MODE_PASSTHROUGH ||
+			qoo_overview_at(cursor) || (list && !list->drag_list)) {
+		if (d->kind) dwell_clear(cursor);
+		return;
+	}
+	if (list && !output) {
+		/* Leave room to cross the gap between the button and its list. */
+		if (y >= list->y && (x < list->x || x >= list->x + list->width ||
+				y >= list->y + list->height)) {
+			qoo_launcher_close(cursor);
+		} else if (cursor->own || qoo_launcher_at(server, NULL, x, y) == cursor) {
+			uint32_t window = 0;
+			int desktop = -1;
+			output = qoo_sheet_drag_at(list, x, y, &window, &desktop);
+			row = true;
+			kind = window ? PANEL_WINDOW : PANEL_DESKTOP;
+			id = window ? window : (uint32_t)(desktop + 1);
+		}
+	}
+	struct qoo_toplevel *w = NULL;
+	if (output && kind == PANEL_WINDOW) {
+		w = qoo_toplevel_by_id(server, id);
+		if (!w || !w->mapped || w->output != output || !qoo_toplevel_with(w, cursor) ||
+				qoo_cursor_kept_from(cursor, w)) output = NULL;
+	} else if (output && kind == PANEL_DESKTOP) {
+		int to = (int)id - 1;
+		if (to < 0 || to >= output->ndesktops || !qoo_desktop_open_to(output, to, cursor) ||
+				(!row && to == qoo_cursor_desktop(cursor, NULL))) output = NULL;
+	} else if (kind != PANEL_WINDOWS && kind != PANEL_DESKTOPS) {
+		output = NULL;
+	}
+	if (!output) {
+		dwell_clear(cursor);
+		return;
+	}
+	uint32_t now = qoo_now_msec();
+	if (d->screen != output->serial || d->kind != kind || d->id != id || d->row != row) {
+		dwell_clear(cursor);
+		if (!d->timer) d->timer = wl_event_loop_add_timer(server->loop, dwell_done, cursor);
+		if (!d->timer) return;
+		*d = (struct qoo_dwell){.timer = d->timer, .screen = output->serial,
+			.kind = kind, .id = id, .row = row, .since = now, .pending = true};
+		wl_event_source_timer_update(d->timer, DWELL_MS);
+		panel_touch(cursor->own ? cursor->panel : output->panel);
+		return;
+	}
+	if (!expired || !d->pending) return;
+	uint32_t elapsed = now - d->since;
+	if (elapsed < DWELL_MS) {
+		wl_event_source_timer_update(d->timer, (int)(DWELL_MS - elapsed));
+		return;
+	}
+	d->pending = false; // once, even if bringing it forward redraws the bar
+	struct qoo_panel *panel = cursor->own ? cursor->panel : output->panel;
+	panel_touch(panel);
+	if (cursor->launcher) qoo_launcher_close(cursor);
+	if (kind == PANEL_WINDOW) {
+		qoo_cursor_set_focus(cursor, w); // restore and raise, never minimize
+	} else if (kind == PANEL_DESKTOP) {
+		qoo_desktop_go(output, (int)id - 1, cursor, false);
+	} else {
+		struct panel_item *item = panel_find(panel, kind, id);
+		if (!item) return;
+		qoo_menu_list(cursor, output, kind == PANEL_WINDOWS, item->box.x,
+			item->box.y + item->box.height + 4);
+		if (cursor->launcher) cursor->launcher->drag_list = true;
+	}
+	qoo_cursor_update_pointer(cursor, now);
+}
+
 void qoo_panel_hover(struct qoo_cursor *cursor) {
+	panel_point(cursor, false);
+}
+
+/* A pointer has moved: what in the panel is it on now? */
+static void panel_point(struct qoo_cursor *cursor, bool expired) {
 	struct qoo_server *server = cursor->server;
 	double lx, ly;
 	qoo_cursor_glass(cursor, &lx, &ly);
@@ -1560,6 +1687,8 @@ void qoo_panel_hover(struct qoo_cursor *cursor) {
 		}
 	}
 	struct qoo_output *output = kind >= 0 ? panel->output : NULL;
+	drag_hover(cursor, output, kind, id, lx, ly, expired);
+	if (expired) return;
 	if (kind == cursor->hover_kind && id == cursor->hover_id &&
 			output == cursor->hover_output) {
 		return;
@@ -1571,8 +1700,9 @@ void qoo_panel_hover(struct qoo_cursor *cursor) {
 	panel_touch(panel_under(cursor));
 	cursor->refused = 0;
 	tip_hide(cursor);
-	if (kind == PANEL_APPS || kind == PANEL_CURSOR || kind == PANEL_DESKTOP || kind == PANEL_WINDOW ||
-			kind == PANEL_OVERVIEW || kind == PANEL_ZOOM || kind == PANEL_CLOCK) {
+	if (!qoo_drag_in_hand(cursor) && (kind == PANEL_APPS || kind == PANEL_CURSOR ||
+			kind == PANEL_DESKTOP || kind == PANEL_WINDOW || kind == PANEL_OVERVIEW ||
+			kind == PANEL_ZOOM || kind == PANEL_CLOCK)) {
 		if (!cursor->tip_timer) {
 			cursor->tip_timer = wl_event_loop_add_timer(server->loop, tip_show, cursor);
 		}
@@ -1590,6 +1720,10 @@ void qoo_panel_hover(struct qoo_cursor *cursor) {
 }
 
 void qoo_panel_cursor_gone(struct qoo_cursor *cursor) {
+	if (cursor->dwell.timer) {
+		wl_event_source_remove(cursor->dwell.timer);
+		cursor->dwell = (struct qoo_dwell){0};
+	}
 	cursor->refused = 0;
 	tip_hide(cursor);
 	cursor->hover_kind = -1; // (whoever it was pointing at loses the ring)

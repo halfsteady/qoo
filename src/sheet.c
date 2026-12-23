@@ -4523,6 +4523,27 @@ void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 	}
 }
 
+/* Only the two ordinary choices in lists opened by the drag. In particular
+ * a tail, "New desktop" and the other menu commands are never picked. */
+struct qoo_output *qoo_sheet_drag_at(struct qoo_launcher *launcher, double lx, double ly,
+		uint32_t *window, int *desktop) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	if (!sheet || !launcher->drag_list || sheet->kind != SHEET_MENU) return NULL;
+	double x = lx - launcher->x, y = ly - launcher->y;
+	int at = sheet_row_at(launcher, x, y);
+	if (at < 0) return NULL;
+	struct sheet_row *row = &sheet->rows[at];
+	if (!row_selectable(row) || tail_at(sheet, row, x, y)) return NULL;
+	if (sheet->menu == MENU_WINDOWS && row->action == ACT_LIST_WINDOW) {
+		*window = row->window;
+	} else if (sheet->menu == MENU_DESKTOPS && row->action == ACT_DESK_GO) {
+		*desktop = row->b;
+	} else {
+		return NULL;
+	}
+	return hangs_from(sheet, launcher->cursor->server, launcher->cursor);
+}
+
 void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	double x = lx - launcher->x, y = ly - launcher->y;
