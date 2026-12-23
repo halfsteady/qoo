@@ -11975,7 +11975,8 @@ def test_large_icons(s):
     for n in range(1, 25):
         note(n)
         wait_for(lambda: seen(n), f"number {n}")
-    assert rss() - before < 60, (before, rss())  # (or else it is 16 MB for each)
+    if "asan" not in read(f"/proc/{s.proc.pid}/maps"):  # (that build keeps what was freed, to see who uses it)
+        assert rss() - before < 60, (before, rss())  # (or else it is 16 MB for each)
     s.alive()
 
 
