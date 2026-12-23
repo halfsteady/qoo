@@ -17243,6 +17243,75 @@ def test_words_by_the_door(s):
     s.alive()
 
 
+def test_words_at_the_main_screen(s):
+    """At the main screen as well they type any letter there is, and copy and paste: each
+    with the cursor that is theirs there, whatever others at that screen do."""
+    door = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"), "--listen",
+                             "127.0.0.1:0", "--stay", "1"], env=s.env, text=True, stdout=subprocess.PIPE, stderr=s.log)
+    s.helpers.append(door)
+    port = int(door.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
+
+    def tell(who, text):
+        who.send(1, text.encode())
+        while True:
+            kind, data = who.message()
+            if kind == 1:
+                return json.loads(data)
+
+    one, two = Browser(port, "screen=main"), Browser(port, "screen=main")
+    first, second = one.viewer(), two.viewer()
+    cursors = lambda: {c["id"]: (round(c["x"]), round(c["y"])) for c in s.cursors().values()}
+    # Whoever is there first has the cursor there is, and the next one another: also if
+    # they have not moved anything yet. (Its server may still be at it when it says it is.)
+    wait_for(lambda: "not yet" not in tell(one, "copy")["error"], "the first to be there")
+    assert list(cursors()) == [1]
+    told = tell(one, "type hello")
+    assert told["to"] == "type" and not told["ok"] and "window" in told["error"], told
+    wait_for(lambda: tell(two, "clip of the other")["ok"], "the other to be there")
+    assert len(cursors()) == 2
+    other = max(cursors())
+    first.pointer(300, 300)
+    second.pointer(900, 500)
+    wait_for(lambda: cursors() == {1: (300, 300), other: (900, 500)}, "each to move their own")
+    typed, theirs = os.path.join(s.dir, "typed.txt"), os.path.join(s.dir, "theirs.txt")
+    s.terminal(1, typed)
+    s.terminal(other, theirs)
+    words = "é ß € 中文 🙂 \\n |x|"
+    assert tell(one, "type " + words + "\n") == {"to": "type", "ok": True}
+    assert tell(two, "type abX\bc\r\n")["ok"]
+    expect_file(typed, words + "\n")
+    expect_file(theirs, "abc\n")
+    assert tell(one, "clip von zuhause: ä")["ok"]
+    assert tell(one, "copy") == {"to": "copy", "ok": True, "text": "von zuhause: ä"}
+    assert tell(two, "copy")["text"] == "of the other"
+    s.cmd("key", 1, "ctrl+shift+v")
+    assert tell(one, "type \n")["ok"]
+    expect_file(typed, words + "\nvon zuhause: ä\n")
+    # It is as big as it is, and none of it is a command of theirs.
+    before = s.cmd("outputs")
+    for text in ("size 640x480", "away", "quit", "\nquit"):
+        one.send(1, text.encode())
+    assert tell(one, "clip x\nquit")["ok"] and tell(one, "copy")["text"] == "x\nquit"
+    assert s.cmd("outputs") == before
+    # A name that nobody has, or only a part of one, is nobody's.
+    for name in ("", "qoo-viewer-", "x"):
+        assert not s.q.cmd("clip", "viewer=" + name)["ok"], name
+    # The screen is unlocked by typing, and by nothing else.
+    s.cmd("lock")
+    assert not tell(one, "copy")["ok"] and not tell(one, "clip y")["ok"]
+    assert tell(one, "type wrong\n")["ok"]
+    assert tell(one, "type open sesame\n")["ok"]
+    wait_for(lambda: tell(one, "copy")["ok"], "it to be unlocked")
+    assert tell(one, "copy")["text"] == "x\nquit"
+    # Who has gone has no cursor there.
+    one.send(8, b"\x03\xe8")
+    assert tell(two, "copy")["text"] == "of the other"
+    s.alive()
+
+
+test_words_at_the_main_screen.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
 def test_who_is_at_the_other_end(s):
     """scripts/qoo-gate knows whose machine an address is, as Tailscale has it;
     and that it is nobody's if that is not certain."""
@@ -21269,7 +21338,7 @@ TESTS = [
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,
-         test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_a_door_without_the_main_screen,
+         test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_words_at_the_main_screen, test_a_door_without_the_main_screen,
     test_told_to_stop, test_a_session_that_dies, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

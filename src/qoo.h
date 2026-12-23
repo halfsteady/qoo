@@ -1008,6 +1008,7 @@ struct qoo_device {
 	 * remote-desktop client) start out on the same cursor. */
 	void *group;
 	bool virtual_device;
+	struct wl_client *by; // the program that made it, if one did
 	bool synthetic;
 	uint32_t guest; // it came in by this audience's door, and moves no other cursor
 	struct wl_listener guest_on[QOO_GUEST_HEARS], guest_going;
@@ -1735,6 +1736,7 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view);
 bool qoo_cursor_kept_from(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 int qoo_cursor_count(struct qoo_server *server);
 struct qoo_cursor *qoo_cursor_first(struct qoo_server *server);
+struct qoo_cursor *qoo_viewer_cursor(struct qoo_server *server, const char *name);
 void qoo_vkbd_init(struct qoo_server *server);
 void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
 	struct wlr_seat *seat, struct wl_resource *resource);

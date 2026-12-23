@@ -12,10 +12,13 @@
  * Bindings and the control socket can reassign any device afterwards.
  */
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include <wlr/backend/libinput.h>
@@ -990,6 +993,9 @@ void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
 	struct qoo_device *device = device_create(server, &keyboard->base,
 		qoo_seat_group(seat, client), true);
 	uint32_t audience = qoo_audience_let_act(server, client);
+	if (device) {
+		device->by = client;
+	}
 	if (device && audience) {
 		qoo_guest_take(device, audience, resource);
 	}
@@ -1003,12 +1009,48 @@ static void server_new_vptr(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = device_create(server, &vptr->pointer.base,
 		qoo_seat_group(event->suggested_seat, client), true);
 	uint32_t audience = qoo_audience_let_act(server, client);
+	if (device) {
+		device->by = client;
+	}
 	if (device && audience) {
 		pointer_remove_wake(device);
 		qoo_guest_take(device, audience, vptr->resource);
 	} else if (device) {
 		device->output = event->suggested_output;
 	}
+}
+
+/* Did it connect from a socket with that name? (An abstract one: it is what whoever
+ * started the program has called it, and nobody else can have it meanwhile. Its number
+ * would not do, for in a container that is another one.) */
+static bool came_from(struct wl_client *client, const char *name) {
+	struct sockaddr_un at;
+	socklen_t size = sizeof(at);
+	size_t len = strlen(name), before = offsetof(struct sockaddr_un, sun_path) + 1;
+	return len > 0 && !getpeername(wl_client_get_fd(client), (struct sockaddr *)&at, &size) &&
+		at.sun_family == AF_UNIX && size == before + len && !at.sun_path[0] &&
+		!memcmp(at.sun_path + 1, name, len);
+}
+
+/* The cursor of somebody who looks at a screen from elsewhere, by the program that shows
+ * it to them: the one they type with, if that is not the one they point with. If they
+ * have done neither yet, it is given to them as if they had. */
+struct qoo_cursor *qoo_viewer_cursor(struct qoo_server *server, const char *name) {
+	struct qoo_device *device, *of[] = {[QOO_DEVICE_POINTER] = NULL, [QOO_DEVICE_KEYBOARD] = NULL};
+	wl_list_for_each(device, &server->devices, link) {
+		if (device->by && !device->guest && came_from(device->by, name)) {
+			of[device->kind] = device;
+		}
+	}
+	struct qoo_device *points = of[QOO_DEVICE_POINTER], *types = of[QOO_DEVICE_KEYBOARD];
+	if (types && types->cursor) {
+		return types->cursor;
+	} else if (points && !points->cursor) {
+		qoo_device_assign(points, pick_cursor_for_pointer(points));
+	} else if (types && !points) {
+		qoo_device_assign(types, pick_cursor_for_keyboard(types));
+	}
+	return points ? points->cursor : types ? types->cursor : NULL;
 }
 
 /* ---- synthetic keyboards (control socket) ------------------------------ */
