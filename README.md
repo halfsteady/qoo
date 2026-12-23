@@ -858,9 +858,12 @@ each panel lists only what is on the desktop its screen is showing.*
   away (and to tell the app, if it asked to hear about clicks). From a
   script: `qooctl notify 2 'Build finished' 'All tests passed'`.
   Click the clock or choose *Notifications* in the desktop list on a narrow
-  bar. Each person has up to 20 recent messages in memory. You can still
-  click a live message if you may use its app. *Clear* clears your history
-  alone and leaves live notifications up.
+  bar. Each person has up to 20 recent messages in memory. On your own
+  screen a dot marks new messages by the clock, or on the desktop list
+  button if the clock is hidden. Open the list to clear the dot.
+  You can click a live message to use its default action. Once it fades
+  or is dismissed, click to visit the window it came from if you can
+  still see it. *Clear* empties your history alone and leaves banners up.
   A window's messages are for those present who could see it then and may
   still see it and its original desktop. Closing the window hides them.
   Messages addressed to a cursor alone stay with that person. Agents have

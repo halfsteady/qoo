@@ -782,6 +782,20 @@ zoom:
 	}
 
 done:
+	/* Only the private overlay. Leave all hit boxes unchanged. When
+	 * Fit or Back takes the clock's place, mark the list instead. */
+	if (panel->own && qoo_notice_dot(panel->own)) {
+		enum panel_item_kind where = timed && !fit ? PANEL_CLOCK : PANEL_DESKTOPS;
+		for (int i = 0; i < panel->nitems; i++) {
+			if (panel->items[i].kind == where) {
+				struct wlr_box b = panel->items[i].box;
+				cairo_arc(cr, b.x + b.width - 4.5, 4.5, 3, 0, 6.2832);
+				cairo_set_source_rgb(cr, 1.0, 0.72, 0.25);
+				cairo_fill(cr);
+				break;
+			}
+		}
+	}
 	qoo_canvas_end(cr);
 	qoo_scene_set_buffer(panel->node, buffer);
 	wlr_buffer_drop(buffer);
@@ -873,6 +887,12 @@ static void panel_touch(struct qoo_panel *panel) {
 	if (panel) {
 		panel->again = true;
 		panel_soon(panel->server);
+	}
+}
+
+void qoo_panel_notices(struct qoo_cursor *by) {
+	if (by && by->own) {
+		panel_touch(by->panel);
 	}
 }
 

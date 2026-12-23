@@ -112,6 +112,7 @@ struct sheet_row {
 	int tail_action;
 	int action;
 	uint64_t notice; // the version that was here when the list opened
+	enum qoo_notice_action press;
 	uint32_t a;       // the window or cursor it is about
 	int b;            // a desktop, a tile, a page
 	char ref[40];     // a screen's name, or a setting's
@@ -526,7 +527,7 @@ static bool build_zoom(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 /* A snapshot. A new message does not slide a different action under a finger. */
 static bool build_notices(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	uint64_t versions[QOO_RECENT];
-	int count = qoo_notice_versions(by, versions);
+	int count = qoo_notice_open(by, versions);
 	snprintf(sheet->title, sizeof(sheet->title), "Notifications");
 	if (!count) {
 		add_text(sheet, "No recent notifications");
@@ -540,9 +541,8 @@ static bool build_notices(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 		add_sep(sheet);
 		struct sheet_row *row = add_item(sheet, id, "", ACT_NOTICE);
 		row->notice = versions[i];
-		bool live;
-		qoo_notice_read(by, row->notice, &live);
-		row->disabled = !live;
+		qoo_notice_read(by, row->notice, &row->press);
+		row->disabled = row->press != NOTICE_CLICK && row->press != NOTICE_VISIT;
 	}
 	return true;
 }
@@ -2914,9 +2914,11 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 		struct sheet_row *row = &sheet->rows[i];
 		row->y = y;
 		if (row->notice) {
-			row->h = qoo_text_block(NULL, FONT, notice_label(sheet, row), 0, 0,
-				sheet->cw - 24, 2416, NULL) + 18;
-			if (row->h < ITEM_TALL) row->h = ITEM_TALL;
+			if (row->press != NOTICE_GONE || !row->h) {
+				row->h = qoo_text_block(NULL, FONT, notice_label(sheet, row), 0, 0,
+					sheet->cw - 24, 2416, NULL) + 18;
+				if (row->h < ITEM_TALL) row->h = ITEM_TALL;
+			}
 			y += row->h;
 			continue;
 		}
@@ -3578,7 +3580,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		bool valid = !row.disabled && qoo_sheet_shows(sheet, cursor);
 		qoo_launcher_close(cursor);
 		if (valid && action == ACT_NOTICE) {
-			qoo_notice_press(cursor, row.notice);
+			qoo_notice_press(cursor, row.notice, row.press);
 		} else if (valid) {
 			qoo_notices_clear(cursor, through);
 		}
@@ -4617,8 +4619,8 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 	return true;
 }
 
-/* A replacement or loss of access invalidates the snapshot. Expiry
- * leaves the text where it was but takes away the click. */
+/* Expiry can change a click into a visit. Count the change even if
+ * the row stays enabled, and leave every row where it was. */
 static void notices_follow(struct qoo_launcher *launcher) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct qoo_cursor *by = launcher->cursor;
@@ -4628,15 +4630,16 @@ static void notices_follow(struct qoo_launcher *launcher) {
 		if (!row->notice) {
 			continue;
 		}
-		bool live;
-		if (!qoo_notice_read(by, row->notice, &live)) {
+		enum qoo_notice_action press;
+		if (!qoo_notice_read(by, row->notice, &press)) {
 			qoo_launcher_close(by);
 			return;
 		}
-		if (live == row->disabled) {
-			row->disabled = !live;
-			if (!live && sheet->selected == i) sheet->selected = -1;
-			if (!live && sheet->hover == i) sheet->hover = -1;
+		if (press != row->press) {
+			row->press = press;
+			row->disabled = press != NOTICE_CLICK && press != NOTICE_VISIT;
+			if (row->disabled && sheet->selected == i) sheet->selected = -1;
+			if (row->disabled && sheet->hover == i) sheet->hover = -1;
 			changed = true;
 		}
 	}

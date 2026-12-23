@@ -163,9 +163,14 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 /* notify.c */
 #define TOAST_WIDTH 360
 #define QOO_RECENT 20
-int qoo_notice_versions(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]);
-const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version, bool *live);
-void qoo_notice_press(struct qoo_cursor *by, uint64_t version);
+enum qoo_notice_action { NOTICE_NONE, NOTICE_GONE, NOTICE_CLICK, NOTICE_VISIT };
+bool qoo_notice_dot(struct qoo_cursor *by);
+void qoo_panel_notices(struct qoo_cursor *by);
+int qoo_notice_open(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]);
+const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version,
+	enum qoo_notice_action *action);
+void qoo_notice_press(struct qoo_cursor *by, uint64_t version,
+	enum qoo_notice_action expected);
 void qoo_notices_clear(struct qoo_cursor *by, uint64_t through);
 void qoo_notices_renumber(struct qoo_output *output, int index, int by);
 

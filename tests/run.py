@@ -2478,6 +2478,13 @@ test_notifications.dbus = True
 test_layer_shell_clients.dbus = True  # (waybar wants a session bus)
 
 
+def recent_dot(s, who):
+    items = s.cmd("panel", who.cursor)["items"]
+    mark = next((i for i in items if i["kind"] == "clock"), None)
+    mark = mark or next(i for i in items if i["kind"] == "desktops")
+    return near(who.pixel(mark["x"] + mark["width"] - 5, 4), (255, 184, 64), 12)
+
+
 def test_recent_notifications(s):
     """What each could see then and still may, also at 320 pixels."""
     alex = Own(s, "Alex", "320x600")
@@ -2512,12 +2519,20 @@ def test_recent_notifications(s):
     assert recent() == expected and masked() == empty
     assert not sheet_row(s, "notice-1")["enabled"]
     s.cmd("sheet", 1, "close")
-    s.cmd("unshare", share["id"])
     assert not recent(alex.cursor)
     alex.cmd("sheet", "close")
+    alex.item("clock")
+    assert not recent_dot(s, alex)
     mine = s.cmd("notify", alex.cursor, text="For Alex\nOn the phone")["id"]
+    wait_for(lambda: recent_dot(s, alex), "a dot on Alex's own clock")
+    main = next(i for i in s.cmd("panel")["items"] if i["kind"] == "clock")
+    shot = watcher.cmd("shot", "cursor", share["cursor"])
+    assert not near(shot_pixel(shot, main["x"] + main["width"] - 5, 4), (255, 184, 64), 12)
+    s.cmd("unshare", share["id"])
     alex.cmd("desktop", 2)
     assert recent(alex.cursor) == ["For Alex\nOn the phone"]
+    wait_for(lambda: not recent_dot(s, alex), "opening the list to clear the dot")
+    assert not sheet_row(s, "notice-1", alex.cursor)["enabled"]
     click_row(s, "clear", alex.cursor)
     assert any(n["id"] == mine for n in s.notifications())
     s.cmd("dismiss", mine)
@@ -2577,6 +2592,78 @@ def test_recent_from_apps(s):
 
 
 test_recent_from_apps.dbus = True
+
+
+def test_recent_window_access(s):
+    """Only the same visible opening, including after expiry and unlock."""
+    alex, robin = Own(s, "Alex", "320x600"), Own(s, "Robin", "390x750")
+    s.cmd("move", 1, 400, 300)
+    w = s.spawn_window(1, "foot")["id"]
+    time.sleep(0.5)
+    level(s, "Alex", "window", w, "see")
+    level(s, "Robin", "window", w, "use")
+
+    def history(who):
+        who.cmd("click", *who.item("desktops", who.desktop()))
+        click_row(s, "notices", who.cursor)
+        page = sheet(s, who.cursor)
+        assert page["title"] == "Notifications", page
+        return [r for r in page["rows"] if r["id"].startswith("notice-")]
+
+    def send(title, timeout=0):
+        s.type(1, f"notify-send -t {timeout} {title}\n")
+        return wait_for(lambda: [n for n in s.notifications() if n["summary"] == title], title)[0]
+
+    alex.item("desktops", 1)
+    robin.item("desktops", 1)
+    note = send("BeforeBox")
+    wait_for(lambda: recent_dot(s, alex), "a message Alex can read")
+    level(s, "Alex", "window", w, "box")
+    wait_for(lambda: not recent_dot(s, alex), "no hint of a box's message")
+    assert not history(alex)
+    alex.cmd("sheet", "close")
+    rows = history(robin)
+    assert len(rows) == 1 and "BeforeBox" in rows[0]["label"] and rows[0]["enabled"], rows
+    s.cmd("dismiss", note["id"])
+    robin.cmd("sheet", "close")
+    robin.cmd("desktop", 2)
+    assert history(robin)[0]["enabled"]
+    click_row(s, "notice-1", robin.cursor)
+    assert robin.desktop() == 1 and s.cursors()[robin.cursor]["focus"] == w
+
+    # Look only. An expired message may take them there without giving them the keys.
+    level(s, "Alex", "window", w, "see")
+    alex.cmd("desktop", 2)
+    send("Faded", 600)
+    wait_for(lambda: not s.notifications(), "the banner to fade", timeout=5)
+    row = history(alex)[0]
+    assert "Faded" in row["label"] and row["enabled"], row
+    click_row(s, "notice-1", alex.cursor)
+    assert alex.desktop() == 1 and s.cursors()[alex.cursor]["focus"] != w
+
+    note = send("BeforeLock")
+    s.cmd("dismiss", note["id"])
+    wait_for(lambda: recent_dot(s, alex), "another's dismissal leaves Alex's dot")
+    s.cmd("lock")
+    level(s, "Alex", "window", w, "box")
+    s.type(1, "open sesame\n")
+    wait_for(lambda: not s.cmd("locked")["locked"], "unlock")
+    wait_for(lambda: not recent_dot(s, alex), "no dot for the lost permission")
+    assert not history(alex)
+    alex.cmd("sheet", "close")
+    assert "BeforeLock" in history(robin)[0]["label"]
+    s.cmd("close", w)
+    wait_for(lambda: w not in s.windows(), "the sender to go")
+    wait_for(lambda: not sheet_row(s, "notice-1", robin.cursor)["enabled"], "the closed window")
+    row = sheet_row(s, "notice-1", robin.cursor)
+    assert not row["enabled"] and row["label"] == "Window closed", row
+    robin.cmd("sheet", "close")
+    assert not history(robin)
+    s.alive()
+
+
+test_recent_window_access.dbus = True
+test_recent_window_access.env = {"QOO_LOCK_PASSWORD": "open sesame"}
 
 
 def test_lock_screen(s):
@@ -17861,6 +17948,7 @@ TESTS = [
     test_notifications,
     test_recent_notifications,
     test_recent_from_apps,
+    test_recent_window_access,
     test_lock_screen,
     test_display_settings,
     test_config_file,

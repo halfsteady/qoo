@@ -442,11 +442,13 @@ struct notice {
 	uint64_t version;
 	uint32_t id, output, window, opening, agent;
 	int desktop;
+	bool dismissed; // by this person
 	char text[2416]; // clamped app, summary and body, with separators
 };
 
 struct qoo_history {
 	int count;
+	uint64_t opened; // through this version, including an empty list
 	struct notice recent[QOO_RECENT]; // newest first
 };
 
@@ -456,7 +458,8 @@ static bool personal(struct qoo_cursor *by) {
 		(!qoo_lent(by) || by->who->agent);
 }
 
-static bool readable(struct qoo_cursor *by, const struct notice *n, bool act) {
+static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
+		bool *gone) {
 	if (!personal(by) || n->agent != (by->who->agent ? by->serial : 0)) {
 		return false;
 	}
@@ -472,7 +475,11 @@ static bool readable(struct qoo_cursor *by, const struct notice *n, bool act) {
 		}
 		if (n->window) {
 			struct qoo_toplevel *w = qoo_toplevel_by_id(by->server, n->window);
-			return w && w->opening == n->opening && qoo_may_find(by, w) &&
+			if (!w || !w->mapped || w->opening != n->opening) {
+				if (gone) *gone = true;
+				return false;
+			}
+			return qoo_may_find(by, w) &&
 				(!act || qoo_may_use(by, w));
 		}
 		/* A message to one cursor, with no window. On a shared monitor
@@ -504,6 +511,7 @@ static void forget_version(struct qoo_server *server, uint64_t version) {
 				memmove(h->recent + i, h->recent + i + 1,
 					(size_t)(h->count - i) * sizeof(*h->recent));
 				h->recent[h->count] = (struct notice){0};
+				qoo_panel_notices(qoo_person_cursor(who));
 				break;
 			}
 		}
@@ -538,7 +546,7 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid) {
 	struct qoo_cursor *by;
 	wl_list_for_each(by, &server->cursors, link) {
 		if ((by != from && (!w || n.agent || by->who->agent || w->loan || w->cseat->door)) ||
-				!readable(by, &n, false)) {
+				!readable(by, &n, false, NULL)) {
 			continue;
 		}
 		struct qoo_history *h = by->who->history;
@@ -553,6 +561,7 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid) {
 		}
 		memmove(h->recent + 1, h->recent, (size_t)(h->count - 1) * sizeof(n));
 		h->recent[0] = n;
+		qoo_panel_notices(by);
 	}
 }
 
@@ -569,41 +578,84 @@ void qoo_notices_renumber(struct qoo_output *output, int index, int by) {
 	}
 }
 
-int qoo_notice_versions(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]) {
+/* Live banners are on the shared screen. A person on their own screen
+ * has missed them unless they already opened the list or put one away
+ * themselves. A dismissal elsewhere says nothing about this person. */
+bool qoo_notice_dot(struct qoo_cursor *by) {
+	struct qoo_history *h = by && by->own && personal(by) ? by->who->history : NULL;
+	for (int i = 0; h && i < h->count; i++) {
+		const struct notice *n = &h->recent[i];
+		if (n->version <= h->opened) break;
+		if (!n->dismissed && readable(by, n, false, NULL)) return true;
+	}
+	return false;
+}
+
+int qoo_notice_open(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]) {
 	struct qoo_history *h = personal(by) ? by->who->history : NULL;
 	int count = 0;
 	for (int i = 0; h && i < h->count; i++) {
-		if (readable(by, &h->recent[i], false)) {
+		if (readable(by, &h->recent[i], false, NULL)) {
 			versions[count++] = h->recent[i].version;
 		}
+	}
+	if (h) {
+		h->opened = by->server->notify->version;
+		qoo_panel_notices(by);
 	}
 	return count;
 }
 
-static const struct notice *notice_of(struct qoo_cursor *by, uint64_t version) {
-	struct qoo_history *h = by->who->history;
+static struct notice *notice_of(struct qoo_cursor *by, uint64_t version) {
+	struct qoo_history *h = personal(by) ? by->who->history : NULL;
 	for (int i = 0; h && i < h->count; i++) {
-		if (h->recent[i].version == version && readable(by, &h->recent[i], false)) {
+		if (h->recent[i].version == version) {
 			return &h->recent[i];
 		}
 	}
 	return NULL;
 }
 
-const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version, bool *live) {
-	const struct notice *n = notice_of(by, version);
-	if (live) {
-		struct toast *t = n ? toast_by_id(by->server->notify, n->id) : NULL;
-		*live = t && t->version == version && t->cursor_id && !t->question &&
-			qoo_notify_may(by, t->id) && readable(by, n, true);
+/* Only an already open list has a row for a window that closed.
+ * Keep the place, reveal no old text and never follow a reused id. */
+static const char *notice_text(struct qoo_cursor *by, const struct notice *n,
+		enum qoo_notice_action *action) {
+	bool gone = false;
+	if (action) *action = NOTICE_NONE;
+	if (!n || !readable(by, n, false, &gone)) {
+		if (gone && action) *action = NOTICE_GONE;
+		return gone ? "Window closed" : NULL;
 	}
-	return n ? n->text : NULL;
+	if (action) {
+		struct toast *t = toast_by_id(by->server->notify, n->id);
+		if (!t || t->version != n->version) {
+			if (n->window) *action = NOTICE_VISIT;
+		} else if (t->cursor_id && !t->question && (n->window || t->default_action) &&
+				qoo_notify_may(by, t->id) && readable(by, n, true, NULL)) {
+			*action = NOTICE_CLICK;
+		}
+	}
+	return n->text;
 }
 
-void qoo_notice_press(struct qoo_cursor *by, uint64_t version) {
-	bool live;
-	if (qoo_notice_read(by, version, &live) && live) {
-		qoo_notify_click(by, notice_of(by, version)->id, BTN_LEFT, 0, 0);
+const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version,
+		enum qoo_notice_action *action) {
+	return notice_text(by, notice_of(by, version), action);
+}
+
+void qoo_notice_press(struct qoo_cursor *by, uint64_t version,
+		enum qoo_notice_action expected) {
+	const struct notice *n = notice_of(by, version);
+	enum qoo_notice_action action;
+	if (!notice_text(by, n, &action) || action != expected) {
+		return;
+	}
+	if (action == NOTICE_CLICK) {
+		qoo_notify_click(by, n->id, BTN_LEFT, 0, 0);
+	} else if (action == NOTICE_VISIT) {
+		/* readable checked this opening and qoo_may_find. Visit checks
+		 * again and gives no focus to someone who may only look. */
+		qoo_desktop_visit(by, qoo_toplevel_by_id(by->server, n->window));
 	}
 }
 
@@ -850,6 +902,13 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 		}
 	} else if (button == BTN_LEFT && toast->default_action) {
 		notify_emit_action(toast->bus, id);
+	}
+	if (toast->version) {
+		struct notice *mine = notice_of(cursor, toast->version);
+		if (mine) {
+			mine->dismissed = true;
+			qoo_panel_notices(cursor);
+		}
 	}
 	toast_destroy(toast, CLOSE_DISMISSED);
 }
