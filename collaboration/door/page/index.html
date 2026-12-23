@@ -30,18 +30,19 @@
           </svg>qoo</div>
           <button class="icon" id="theme" aria-label="Switch theme"><svg aria-hidden="true"><use href="#moon"/></svg></button>
         </header>
-        <h1 id="title">Choose a screen</h1>
-        <p>Open your own view or join everyone on the main screen.</p>
+        <h1 id="title">Open your screen</h1>
+        <p id="intro">Choose a name to open your own view of the workspace.</p>
         <form id="join">
           <label for="name">Your name</label>
-          <input id="name" placeholder="Enter your name" dir="auto" autocomplete="off" required aria-describedby="name-error">
-          <p id="name-error" role="alert" hidden>Enter a name with 1 to 40 characters.</p>
+          <input id="name" placeholder="Enter your name" dir="auto" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="name-error name-warning">
+          <p id="name-error" role="status" hidden></p>
+          <p id="name-warning" role="status" hidden>Someone here already uses this name. Choose another to open a separate screen.</p>
           <button class="primary">Open my screen
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
           </button>
         </form>
-        <button id="main"><svg aria-hidden="true"><use href="#monitor"/></svg>Join the main screen</button>
-        <p class="note">No sign-in yet. Names are display labels only.</p>
+        <button id="main" hidden><svg aria-hidden="true"><use href="#monitor"/></svg>Join the main screen</button>
+        <p class="note">No sign-in yet. Reusing a name restores its screen and permissions.</p>
         <noscript>Enable JavaScript to open a screen.</noscript>
       </section>
       <section class="presence" aria-labelledby="here">
