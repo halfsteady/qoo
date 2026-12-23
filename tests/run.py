@@ -1410,6 +1410,90 @@ def test_bindings_act_for_their_own_cursor(s):
     s.alive()
 
 
+def test_a_shared_pointer_moves_alone(s):
+    """Alt+Shift+2 moves the last mouse used, even with two mice on one cursor."""
+    first, last = (Wire(os.path.join(s.runtime, "wayland-0")) for _ in range(2))
+    try:
+        for device, x in ((first, 300), (last, 900)):
+            device.mouse()
+            device.keyboard()
+            device.move(x, 350)
+            device.key(30, 1)
+            device.key(30, 0)
+            assert device.sync()
+            assert list(s.cursors()) == [1] and s.cursors()[1]["x"] == x
+        two = s.new_cursor("second")
+        assert two == 2
+        # The first keyboard and the last mouse belong to different devices.
+        first.say(first.keys, 2, "IIII", 8 | 1, 0, 0, 0)  # Mod1 and Shift
+        first.key(3, 1)  # 2
+        first.key(3, 0)
+        first.say(first.keys, 2, "IIII", 0, 0, 0, 0)
+        assert first.sync()
+        first.move(400, 350)
+        assert first.sync()
+        last.move(1200, 350)
+        assert last.sync()
+        assert (s.cursors()[1]["x"], s.cursors()[two]["x"]) == (400, 1200), s.cursors()
+        keys = [d["cursor"] for d in s.cmd("devices")["devices"] if d["kind"] == "keyboard"]
+        assert keys == [1, 1], keys
+    finally:
+        first.line.close()
+        last.line.close()
+
+
+test_a_shared_pointer_moves_alone.config = "pointers = shared\n"
+test_a_shared_pointer_moves_alone.env = {"QOO_POINTERS": None}
+
+
+def test_screenshot_shortcuts(s):
+    """Both screenshot keys run the chosen command once, for the cursor that asked."""
+    path = os.path.join(s.dir, "captures")
+    two = s.new_cursor("second")
+    s.cmd("move", 1, 350, 300)
+    s.cmd("move", two, 950, 300)
+    s.cmd("key", 1, "Print")
+    expect_file(path, "1\n")
+    s.cmd("key", two, "alt+shift+s")
+    expect_file(path, f"1\n{two}\n")
+    s.alive()
+
+
+test_screenshot_shortcuts.config = 'screenshot = echo "$QOO_CURSOR" >> {dir}/captures\n'
+test_screenshot_shortcuts.env = {"QOO_SCREENSHOT": None}
+
+
+def test_screenshots_in_one_second(s):
+    """Two shortcuts during the same second must leave two different files."""
+    for name, script in (
+            ("date", "echo 20261223-090000"),
+            ("grim", f'{shutil.which("grim")} "$@" && echo captured >> "$HOME/done"')):
+        path = os.path.join(s.dir, name)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + script + "\n")
+        os.chmod(path, 0o755)
+    q = Session(s.name + "-capture", env={"PATH": s.dir + ":" + s.env["PATH"], "QOO_SCREENSHOT": None})
+    try:
+        q.cmd("move", 1, 350, 300)
+        pictures = os.path.join(q.dir, "Pictures")
+        first = os.path.join(pictures, "qoo-20261223-090000.png")
+        for n, key in enumerate(("Print", "alt+shift+s"), 1):
+            if n == 2:
+                q.cmd("launcher", 1, "open")
+                settled(q)
+            q.cmd("key", 1, key)
+            expect_file(os.path.join(q.dir, "done"), "captured\n" * n)
+            if n == 1:
+                with open(first, "rb") as f:
+                    original = f.read()
+        shots = os.listdir(pictures)
+        assert len(shots) == 2 and all(name.endswith(".png") for name in shots), shots
+        with open(first, "rb") as f:
+            assert f.read() == original and original.startswith(b"\x89PNG")
+    finally:
+        q.close()
+
+
 def test_move_a_keyboard_between_cursors(s):
     """Alt+<number> sends the keyboard that pressed it to that cursor, and
     the control socket can reassign any device."""
@@ -2757,6 +2841,42 @@ def test_remote_viewers_use_the_shell(s):
     s.alive()
 
 
+def test_taskbar_window_actions(s):
+    """Waybar minimizes, restores and closes the selected window, leaving the other alone."""
+    s.cmd("move", 1, 400, 350)
+    one, two = [s.spawn_window(1, f"foot -T {title} sleep 60")["id"] for title in ("One", "Two")]
+    config = os.path.join(s.dir, "waybar.json")
+    with open(config, "w") as f:
+        json.dump({"layer": "top", "position": "bottom", "height": 30,
+                   "modules-center": ["wlr/taskbar"],
+                   "wlr/taskbar": {"format": "{title}", "on-click": "activate",
+                                   "on-click-middle": "minimize", "on-click-right": "close"}}, f)
+    style = os.path.join(s.dir, "waybar.css")
+    with open(style, "w") as f:
+        f.write("#taskbar button { min-width: 120px; padding: 0; margin: 0; }\n")
+    s.cmd("spawn", 1, text=f"waybar -c {config} -s {style}")
+    wait_for(lambda: any(l["namespace"] == "waybar" and l["mapped"] for l in s.layers()),
+             "the taskbar", timeout=20)
+    time.sleep(0.5)
+    s.cmd("move", 1, 740, 885)
+    s.cmd("button", 1, "left")
+    time.sleep(0.2)
+    chosen = s.cursors()[1]["focus"]
+    other, = {one, two} - {chosen}
+    s.cmd("button", 1, "middle")
+    wait_for(lambda: s.windows()[chosen]["minimized"], "minimized from the taskbar")
+    assert not s.windows()[other]["minimized"]
+    s.cmd("button", 1, "left")
+    wait_for(lambda: not s.windows()[chosen]["minimized"] and s.cursors()[1]["focus"] == chosen,
+             "restored from the taskbar")
+    s.cmd("button", 1, "right")
+    wait_for(lambda: chosen not in s.windows(), "closed from the taskbar")
+    assert set(s.windows()) == {other} and not s.windows()[other]["minimized"]
+
+
+test_taskbar_window_actions.dbus = True
+
+
 def test_layer_shell_clients(s):
     """Other people's desktop pieces work: a wallpaper program, a bar that
     reserves space, and a launcher that takes one cursor's keyboard only."""
@@ -3320,6 +3440,38 @@ def test_display_settings(s):
     assert s.q.cmd("output", "NOPE-1", "scale", "2")["ok"] is False
     assert s.outputs()["HEADLESS-1"]["width"] == 1600
     s.alive()
+
+
+def test_virtual_screens_at_startup(s):
+    """The wildcard applies to both additional screens as well as the first one."""
+    outputs = sorted(s.outputs().values(), key=lambda out: out["x"])
+    assert all(out["virtual"] for out in outputs)
+    assert sorted((out["width"], out["height"], out["scale"]) for out in outputs) == [
+        (640, 360, 2), (800, 450, 2), (960, 540, 2)], outputs
+    assert outputs[0]["x"] == 0
+    assert all(a["x"] + a["width"] == b["x"] for a, b in zip(outputs, outputs[1:])), outputs
+
+
+test_virtual_screens_at_startup.config = "virtual_screens = 1280x720 1920x1080\noutput * scale 2\n"
+test_virtual_screens_at_startup.env = {"QOO_VIRTUAL_SCREENS": None}
+
+
+def test_keyboard_layout_switch(s):
+    """The same physical key types a different letter when the configured group changes."""
+    path = os.path.join(s.dir, "letters")
+    s.cmd("move", 1, 400, 350)
+    s.terminal(1, path)
+    time.sleep(0.5)
+    for expected in ("y\n", "y\nz\n", "y\nz\ny\n"):
+        if expected != "y\n":
+            s.cmd("key", 1, "alt+shift")
+        s.cmd("key", 1, "y")
+        s.cmd("key", 1, "Return")
+        expect_file(path, expected)
+
+
+test_keyboard_layout_switch.config = "keyboard_layout = us,de\nkeyboard_options = grp:alt_shift_toggle\n"
+test_keyboard_layout_switch.env = {"XKB_DEFAULT_LAYOUT": None, "XKB_DEFAULT_OPTIONS": None}
 
 
 def test_config_file(s):
@@ -8254,6 +8406,33 @@ def test_a_question_has_time_to_be_read(s):
 test_a_question_has_time_to_be_read.env = {"QOO_QUESTION_MS": "2000", "QOO_LOCK_PASSWORD": "pw"}
 
 
+def test_a_notification_moved_under_a_click(s):
+    """The old picture cannot be used to answer a different notification."""
+    share, agent = lend(s, "helper")
+    cid = share["cursor"]
+    pressed = os.path.join(s.dir, "pressed")
+    for word in ("First", "Second"):
+        agent.cmd("spawn", cid, text=f"sh -c 'notify-send -t 0 -A default=Open {word} > {pressed}.{word}'")
+        wait_for(lambda: any(n["summary"] == word and n["visible"] for n in s.notifications()), word)
+    a, b = sorted(s.notifications(), key=lambda note: note["y"])
+    x, y = a["x"] + 50, a["y"] + 20
+    shot = lambda: agent.cmd("shot", "cursor", cid)["frame"]
+    click = lambda frame: agent.raw(f"guard frame={frame} click {cid} {x} {y}")
+    before = shot()
+    s.cmd("dismiss", a["id"])
+    wait_for(lambda: any(n["id"] == b["id"] and n["y"] == a["y"] for n in s.notifications()),
+             "the other notification to take its place", timeout=2)
+    stale = click(before)
+    assert refused(stale, "stale_ref") and stale["about"] == "frame" and not stale["dispatched"], stale
+    assert not read(pressed + ".First") and not read(pressed + ".Second")
+    assert click(shot())["ok"]
+    wait_for(lambda: read(pressed + "." + b["summary"]).strip() == "default", "the intended action")
+    assert not read(pressed + "." + a["summary"])
+
+
+test_a_notification_moved_under_a_click.dbus = True
+
+
 def test_a_notification_changes_one_picture(s):
     """A notification comes, changes in place and goes. The other screen stays as it was."""
     outs = s.outputs()
@@ -12540,8 +12719,7 @@ def test_an_agents_programs_have_a_door_of_their_own(s):
     assert "started_by" not in s.windows()[s.cursors()[1]["focus"]]
     s.screenshot("title")
 
-    # The loan ends: what has no window ends with it, windows stay for the
-    # person, nobody else comes in, and with the last window all is over.
+    # Ending the loan closes its door. The person can keep using its windows.
     still = os.path.join(s.dir, "still")
     assert agent.cmd("spawn", cid, text=f"foot -T second -e sh -c 'while :; do date +%N > {still}; sleep 0.1; done'")["ok"]
     two = wait_for(lambda: set(s.windows()) - before - {one}, "the second window").pop()
@@ -12643,6 +12821,22 @@ exec {shutil.which("flock")} "$@"
         found = [c.splitlines() for c in text.split("----\n") if c]
         return [c for c in found if c[0] in kinds and "test" not in c]
     return calls
+
+
+def test_windowless_job_outlives_loan(s):
+    """A job outside a container can finish after its cursor has gone."""
+    share, agent = lend(s, "worker")
+    cid = share["cursor"]
+    assert share["programs"] == "door"
+    job = os.path.join(s.dir, "job")
+    command = (f"echo ready > {job}; for n in $(seq 100); do "
+               f"if test -f {job}.go; then echo done >> {job}; exit 0; fi; sleep .1; done")
+    assert agent.cmd("spawn", cid, text=command)["ok"]
+    expect_file(job, "ready\n")
+    s.cmd("unshare", share["id"])
+    assert cid not in s.cursors() and not s.windows()
+    open(job + ".go", "w").close()
+    expect_file(job, "ready\ndone\n")
 
 
 def test_an_agents_container(s):
@@ -13054,6 +13248,72 @@ def test_a_launch_is_good_for_a_window_it_opened(s):
     wait_for(lambda: usable(agent) == {window}, "it to be opened")
     assert s.windows()[window]["desktop"] == 3 and s.windows()[window]["open_to"] == [cid]
     s.alive()
+
+
+def launch_for_window(s, agent, cid):
+    """An app may already be running. Pass it what the new launch received."""
+    with tempfile.NamedTemporaryFile(dir=s.dir, delete=False) as f:
+        to = f.name
+    reply = agent.cmd("spawn", cid, text=f"sh -c 'echo $XDG_ACTIVATION_TOKEN > {to}'")
+    return reply["launch"], wait_for(lambda: read(to).strip(), "the token")
+
+
+def test_two_wait_for_one_launch(s):
+    """Each line waits its turn. One result goes to just one of two connections."""
+    s.cmd("move", 1, 300, 300)
+    share, agent = lend(s, "one")
+    cid = share["cursor"]
+    app = Told(s, 1)
+    app.new("first")
+    with contextlib.ExitStack() as stack:
+        lines = [qooctl.Qoo(s.env["QOO_SOCKET"]) for _ in range(2)]
+        for line in lines:
+            stack.callback(line.sock.close)
+            stack.callback(line.file.close)
+            line.sock.settimeout(5)
+            assert line.raw("as " + share["token"])["ok"]
+        for opens in (True, False):
+            name, token = launch_for_window(s, agent, cid)
+            for line in lines:
+                line.sock.sendall(f"launched {cid} {name}\nme\n".encode())
+            assert agent.cmd("me")["cursor"]["id"] == cid
+            assert not select.select([line.sock for line in lines], [], [], 0.1)[0]
+            expected = {"ok": True, "launch": name, "state": "unconfirmed"}
+            if opens:
+                expected.update(state="matched", window=app.new("second", "-", token))
+            replies = [json.loads(line.file.readline()) for line in lines]
+            assert replies.count(expected) == 1, replies
+            replies.remove(expected)
+            stale = replies[0]
+            assert refused(stale, "stale_ref") and stale["about"] == "launch" and not stale["dispatched"], stale
+            for line in lines:
+                assert json.loads(line.file.readline())["cursor"]["id"] == cid
+
+
+test_two_wait_for_one_launch.env = {"QOO_LAUNCHED_MS": "2000"}
+
+
+def test_asking_late_about_a_launch(s):
+    """The wait is measured from the start, even when nobody asked at the time."""
+    s.cmd("move", 1, 300, 300)
+    share, agent = lend(s, "one")
+    cid = share["cursor"]
+    app = Told(s, 1)
+    app.new("first")
+    early, token = launch_for_window(s, agent, cid)
+    window = app.new("early", "-", token)
+    late, token = launch_for_window(s, agent, cid)
+    empty = agent.cmd("spawn", cid, text="true")
+    time.sleep(empty["wait_ms"] / 1000 + 0.2)
+    app.new("late", "-", token)
+    start = time.monotonic()
+    assert agent.cmd("launched", cid, early) == {"ok": True, "launch": early, "state": "matched", "window": window}
+    for name in (empty["launch"], late):
+        assert agent.cmd("launched", cid, name) == {"ok": True, "launch": name, "state": "unconfirmed"}
+    assert time.monotonic() - start < 1
+
+
+test_asking_late_about_a_launch.env = {"QOO_LAUNCHED_MS": "2000"}
 
 
 def test_what_came_of_what_an_agent_started(s):
@@ -13530,6 +13790,37 @@ def test_a_full_screen_window_goes_with_its_desktop(s):
     time.sleep(0.2)
     assert not app.heard("key")
     s.alive()
+
+
+def test_keys_to_a_panel(s):
+    """A program's panel borrows the keyboard until the panel goes away."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1)
+    w = app.new("letter")
+    panel = Told(s, 1)
+    panel.do("panel", "bar", "top")
+    bar = wait_for(lambda: [layer for layer in s.layers() if layer["mapped"]], "the panel")[0]
+    share, agent = lend(s, "windows=all", "claude")
+    cid = share["cursor"]
+    assert agent.cmd("focus", cid, w)["ok"]
+    before = agent.cmd("me")
+    assert before["keys_to"] == "window" and before["cursor"]["focus"] == w, before
+
+    def key_to(app, title):
+        app.listen()
+        assert agent.cmd("key", cid, "a")["ok"]
+        wait_for(lambda: app.heard("key") == [f"key {title} down", f"key {title} up"], f"a key in {title}")
+
+    assert agent.cmd("click", cid, bar["x"] + 50, bar["y"] + 50)["ok"]
+    during = agent.cmd("me")
+    assert during["keys_to"] == "panel" and during["focus_ref"] != before["focus_ref"], during
+    key_to(panel, "bar")
+    os.kill(bar["pid"], signal.SIGTERM)
+    wait_for(lambda: not s.layers(), "the panel to close")
+    after = agent.cmd("me")
+    assert after["keys_to"] == "window" and after["cursor"]["focus"] == w, after
+    assert after["focus_ref"] not in (before["focus_ref"], during["focus_ref"]), after
+    key_to(app, "letter")
 
 
 def test_an_agent_is_put_out_of_a_panel(s):
@@ -17449,6 +17740,27 @@ gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.
     s.alive()
 
 
+def test_sign_in_while_locked(s):
+    """A request that could not be shown stays pending until somebody answers."""
+    s.cmd("lock")
+    who = s.cmd("person", "signed", "ts:18", "alex@example.com", "Alex")["person"]
+    assert who["entry"] == "asked", who
+    s.type(1, "pw\n")
+    wait_for(lambda: not s.cmd("locked")["locked"], "unlock")
+    assert not s.notifications(), s.notifications()
+    assert not s.q.cmd("audience", "new", f"person={who['id']}", "screen=800x600")["ok"]
+    s.cmd("sheet", 1, "settings", "qooers")
+    asks = [r for r in sheet(s)["rows"] if r["id"] == f"enter-{who['id']}"]
+    assert len(asks) == 1 and asks[0]["value"] == "alex@example.com", asks
+    s.cmd("sheet", 1, "close")
+    s.cmd("person", who["id"], "enter", "on")
+    screen = s.cmd("audience", "new", f"person={who['id']}", "screen=800x600")["audience"]
+    assert screen["person"] == who["id"]
+
+
+test_sign_in_while_locked.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
 def test_somebody_who_signs_in(s):
     """Who has proved who they are is that person wherever they come from and
     whatever they are called. Somebody new is asked about first; nobody gets what
@@ -17780,6 +18092,61 @@ def test_a_session_that_dies(s):
     assert done.returncode == 137, done
     assert os.listdir(run) == ["qoo-gate-wayland-77-5902"], os.listdir(run)
     assert "network rm qoo-share-wayland-7-net" in read(told), read(told)
+
+
+def test_demo_screen_addresses(s):
+    """Check both ends of each demo screen with stand-ins for the build and viewers."""
+    top = tempfile.mkdtemp(dir=s.dir)
+    os.mkdir(top + "/scripts")
+    for name in ("cat", "chmod", "dirname", "grep", "head", "id", "mkdir", "python3", "seq", "tail"):
+        os.symlink(shutil.which(name), top + "/" + name)
+
+    def tool(name, body):
+        path = top + "/" + name
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + body + "\n")
+        os.chmod(path, 0o755)
+
+    tool("dev", 'test "$1" = build')
+    tool("sleep", ":")
+    tool("tailscale", """case "$1" in
+ip) echo "$ADDRESS" ;;
+status) echo '{"Self":{"HostName":"here"}}' ;;
+esac""")
+    tool("docker", """case "$1" in
+rm) exit 0 ;;
+run) printf '%s\\n' "$@" > "$FAKE/args" ;;
+ps) echo qoo-demo ;;
+*) exit 1 ;;
+esac""")
+    tool("dbus-run-session", 'echo "$QOO_VIRTUAL_SCREENS" > "$FAKE/screens"')
+    for name in ("wayvnc", "websockify"):
+        tool(name, f'echo "$*" >> "$FAKE/{name}"')
+    shutil.copy(os.path.join(ROOT, "scripts", "demo.sh"), top + "/scripts")
+    inner = read(os.path.join(ROOT, "scripts", "demo-session.sh"))
+    inner = inner.replace("/tmp/home", top + "/home").replace("/tmp/run", top + "/run")
+    inner = inner.replace("/src/tools:", "")
+    for n, address in ((1, ""), (2, "100.64.0.5")):
+        fake = tempfile.mkdtemp(dir=top)
+        env = {"PATH": top, "FAKE": fake, "ADDRESS": address}
+        subprocess.run(["/bin/sh", top + "/scripts/demo.sh", *([] if n == 1 else ["2"])],
+                       env=env, check=True, timeout=10, capture_output=True)
+        args = read(fake + "/args").splitlines()
+        ports = [v for k, v in zip(args, args[1:]) if k == "-p"]
+        assert sorted(ports) == sorted(f"{host}:{port}:{port}" for host in ("127.0.0.1", address) if host
+                                       for i in range(n) for port in (5900 + i, 6080 + i)), args
+        assert f"QOO_DEMO_SCREENS={n}" in args and args[-1] == "/src/scripts/demo-session.sh"
+        env.update(v.split("=", 1) for k, v in zip(args, args[1:]) if k == "-e")
+        subprocess.run(["/bin/sh", "-c", inner], env=env, check=True, timeout=10, capture_output=True)
+        assert read(fake + "/screens").split() == [env["QOO_HEADLESS_SIZE"]] * (n - 1)
+
+        def calls(name):
+            return sorted(line.split() for line in read(fake + "/" + name).splitlines())
+        wait_for(lambda: len(calls("wayvnc")) == len(calls("websockify")) == n, "all demo viewers")
+        assert sorted((a[a.index("-o") + 1], a[-1]) for a in calls("wayvnc")) == [
+            (f"HEADLESS-{i + 1}", str(5900 + i)) for i in range(n)]
+        assert [a[-2:] for a in calls("websockify")] == [
+            [str(6080 + i), f"127.0.0.1:{5900 + i}"] for i in range(n)]
 
 
 def test_serving_a_session(s):
@@ -18562,6 +18929,58 @@ test_what_somebody_is_called.settings = (
     "desktop_access.HDMI-A-1=n:Robin=nothing,n:Robin B=use|*=see|n:Robin=use|\n"
     "kept=n:Robin=HEADLESS-1:1,HDMI-A-1:2+3\n"
     "person.1=Robin|all|#102030\nperson.2=Robin B|all|#102030\n")
+
+
+def test_two_active_installs(s):
+    """End one loan, lend there again, and quit with both installs in use."""
+    adapter = os.path.join(s.dir, "adapter")
+    events = adapter + ".log"
+    with open(adapter, "w") as f:
+        f.write(f"""#!{sys.executable}
+import os, runpy, sys, time
+print("Choose a task on x\\n  1  demo/main\\n  2  other/side\\nTask number (Enter to cancel) ", end="", flush=True)
+task = {{"1": "demo/main", "2": "other/side"}}[input().strip()]
+q = runpy.run_path({os.path.join(ROOT, "tools", "qooctl")!r})["Qoo"]()
+share = q.cmd("share", "ask", task)["request"]["share"]
+assert q.cmd("as", share["token"])["ok"]
+assert q.cmd("bind")["ok"]
+with open({events!r}, "a") as f:
+    print(sys.argv[sys.argv.index("-server") + 1], task, os.getpid(), share["id"], file=f)
+while q.cmd("me")["ok"]:
+    time.sleep(.05)
+""")
+    os.chmod(adapter, 0o755)
+    s.cmd("set", "agent.command", text=adapter)
+
+    def start(install, task):
+        before = len(read(events).splitlines())
+        s.cmd("sheet", 1, "settings", "agents")
+        click_row(s, f"lend-{install}")
+        click_row(s, f"task-{task}")
+        click_row(s, "lend-go")
+        wait_for(lambda: len(read(events).splitlines()) > before, "the new loan")
+        url, chosen, pid, loan = read(events).splitlines()[-1].split()
+        assert url == ("http://127.0.0.1:1", "https://studio.example")[install - 1]
+        assert chosen == ("demo/main", "other/side")[task - 1]
+        return int(pid), int(loan)
+
+    running = lambda pid: os.path.exists(f"/proc/{pid}")
+    loans = lambda: {item["id"] for item in s.cmd("shares")["shares"]}
+    first, a = start(1, 1)
+    second, b = start(2, 2)
+    assert first != second and loans() == {a, b}
+    s.cmd("unshare", a)
+    wait_for(lambda: not running(first), "the first adapter to end")
+    assert running(second) and loans() == {b}
+    third, c = start(1, 2)
+    assert running(second) and running(third) and loans() == {b, c}
+    s.cmd("quit")
+    assert s.proc.wait(timeout=5) == 0
+    wait_for(lambda: not running(second) and not running(third), "both adapters to exit")
+
+
+test_two_active_installs.settings = (
+    "installs=2\ninstall.1=Here|http://127.0.0.1:1||\ninstall.2=Studio|https://studio.example||\n")
 
 
 def test_two_lend_at_once(s):
@@ -21086,6 +21505,8 @@ TESTS = [
     test_drag_desktop_removed_under_pointer, test_drag_source_exits_over_bar,
     test_drag_text_between_editors, test_two_drags_at_once, test_drag_loses_its_source,
     test_drag_and_lock, test_drag_needs_both_apps,
+    test_a_shared_pointer_moves_alone, test_screenshot_shortcuts,
+    test_screenshots_in_one_second,
     test_move_a_keyboard_between_cursors,
     test_panel,
     test_launcher_belongs_to_one_cursor,
@@ -21098,6 +21519,7 @@ TESTS = [
     test_appearance,
     test_settings_are_read_at_start,
     test_remote_viewers_use_the_shell,
+    test_taskbar_window_actions,
     test_layer_shell_clients,
     test_notifications,
     test_recent_notifications,
@@ -21107,6 +21529,7 @@ TESTS = [
     test_recent_several_windows,
     test_lock_screen,
     test_display_settings,
+    test_virtual_screens_at_startup, test_keyboard_layout_switch,
     test_config_file,
     test_two_screens,
     test_desktops,
@@ -21168,6 +21591,7 @@ TESTS = [
     test_a_guest_is_nobody_at_the_desk,
     test_a_guest_in_the_menus,
     test_a_notification_waits_its_turn, test_a_question_has_time_to_be_read,
+    test_a_notification_moved_under_a_click,
     test_a_notification_changes_one_picture,
     test_nobody_else_answers_the_question,
     test_an_agent_asks_for_a_window, test_nothing_is_allowed_by_a_question_going_away,
@@ -21225,16 +21649,19 @@ TESTS = [
     test_an_agents_dialogs_are_its_own,
     test_an_agents_programs_have_a_door_of_their_own,
     test_a_person_pastes_into_an_agents_program,
+    test_windowless_job_outlives_loan,
     test_an_agents_container,
     test_an_agents_container_is_ended_once,
     test_an_agents_full_screen_turns_no_screen,
     test_keys_stay_out_of_another_windows_menu,
     test_an_agent_inherits_nothing_of_a_cursors,
     test_a_launch_is_good_for_a_window_it_opened,
+    test_two_wait_for_one_launch, test_asking_late_about_a_launch,
     test_what_came_of_what_an_agent_started, test_what_came_of_what_an_agent_picked, test_what_is_different_afterwards,
     test_an_apps_name_takes_no_window_from_a_person,
     test_a_new_window_is_for_who_asked_for_it,
     test_a_full_screen_window_goes_with_its_desktop,
+    test_keys_to_a_panel,
     test_an_agent_is_put_out_of_a_panel,
     test_an_agent_presses_no_notification_of_a_persons,
     test_what_is_taken_back_is_left_as_it_is,
@@ -21270,12 +21697,15 @@ TESTS = [
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_a_door_without_the_main_screen,
+    test_sign_in_while_locked,
+    test_demo_screen_addresses,
     test_told_to_stop, test_a_session_that_dies, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
     test_kept_by_settings_that_are_damaged, test_an_agent_that_is_off_a_desktop, test_whoever_is_known_is_not_forgotten_for_another,
     test_onto_a_desktop_of_another_screen,
     test_what_somebody_is_called,
+    test_two_active_installs,
     test_two_lend_at_once,
     test_a_window_on_every_infinite_desktop,
     test_each_gets_their_own_answer,
