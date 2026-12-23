@@ -14299,6 +14299,34 @@ def test_onto_a_desktop_of_another_screen(s):
     s.cmd("sheet", alex.cursor, "qooer", 1)
     assert "go" not in {r["id"] for r in sheet(s, alex.cursor)["rows"]}
     s.cmd("sheet", alex.cursor, "close")
+    # And by a press of their name; not if they are there, or may not go. Nobody else moves.
+    tip = lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == alex.cursor)["text"]
+    s.cmd("desktop", 1, 3)
+    alex.cmd("move", *alex.item("cursor", 1))
+    assert "Click to go there" in tip()
+    alex.cmd("click", *alex.item("cursor", 1))
+    assert where(alex.cursor) == (other, 3) == where(1) and "Click to go" not in tip()
+    alex.cmd("click", *alex.item("cursor", 1))
+    assert where(alex.cursor) == (other, 3)
+    s.cmd("person", alex.who, "admin", "off")
+    s.cmd("person", alex.who, "desktop", other, 2, "nothing")
+    s.cmd("desktop", 1, 2)
+    alex.cmd("move", 600, 400)
+    if ("cursor", 1) in {(i["kind"], i["id"]) for i in s.cmd("panel", alex.cursor)["items"]}:
+        alex.cmd("click", *alex.item("cursor", 1))
+        assert "Click to go" not in tip()
+    assert where(alex.cursor) == (other, 3) and where(1) == (other, 2)
+    # An agent: to where it is, but an admin stops it with that.
+    paused = lambda: next(x["paused"] for x in s.cmd("shares")["shares"] if x["cursor"] == lent)
+    s.cmd("person", person(s, lent), "desktop", out, 3, "use")
+    s.cmd("person", person(s, lent), "level", "nothing")
+    assert where(lent) == (out, 3)
+    alex.cmd("click", *alex.item("cursor", lent))
+    assert where(alex.cursor) == (out, 3) and not paused()
+    s.cmd("person", alex.who, "admin", "on")
+    alex.cmd("click", *alex.item("desktop", 1))
+    alex.cmd("click", *alex.item("cursor", lent))
+    assert where(alex.cursor) == (out, 1) and paused()
     s.alive()
 
 

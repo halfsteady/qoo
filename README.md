@@ -492,9 +492,10 @@ One address, and whoever opens it in a browser says what they are called and
 has a screen: the same desktops and windows as everybody, with a bar of their
 own. They go to another desktop, and nobody else's screen turns. On an infinite
 one each looks from where they like, as near as they like. On the same desktop
-they see each other's pointers and can work in the same windows. It is a view of
-their own and not a private one: what they do in a window is there for everybody
-who may see that window. Or they choose
+they see each other's pointers and can work in the same windows. A click on somebody's
+name in the bar goes to the desktop that they are on. It is a view of their own and
+not a private one: what they do in a window is there for everybody who may see that
+window. Or they choose
 *Join the main screen* and have a cursor on that one, beside whoever is there.
 
 `./dev host` serves it. By hand, from inside a session on a machine that has

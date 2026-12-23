@@ -1007,6 +1007,18 @@ static bool names_hidden(struct qoo_cursor *cursor, enum panel_item_kind kind,
 	return toplevel && !qoo_may(cursor, toplevel, QOO_SEE);
 }
 
+/* Where a press of somebody's name takes whoever has a screen of their own: to the
+ * desktop that they are on. NULL: nowhere. (An admin stops an agent with it.) */
+static struct qoo_output *name_goes_to(struct qoo_cursor *cursor, struct qoo_cursor *about,
+		int *desktop) {
+	struct qoo_output *at = NULL, *here = NULL;
+	*desktop = about ? qoo_cursor_desktop(about, &at) : 0;
+	return cursor->own && at && about != cursor && !qoo_cursor_program(cursor) &&
+		!(qoo_lent(about) && qoo_cursor_admin(cursor)) &&
+		qoo_desktop_open_to(at, *desktop, cursor) &&
+		(qoo_cursor_desktop(cursor, &here) != *desktop || here != at) ? at : NULL;
+}
+
 /* What there is to say about the thing a cursor is pointing at. */
 static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 	struct qoo_toplevel *refused = qoo_toplevel_by_id(cursor->server, cursor->refused);
@@ -1094,7 +1106,8 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			}
 		}
 		SAY(qoo_lent(about) && !qoo_lent(cursor) && qoo_cursor_admin(cursor) ?
-			"\nClick to pause, right-click for more" : "\nRight-click for more");
+			"\nClick to pause, right-click for more" : name_goes_to(cursor, about, &on) ?
+			"\nClick to go there, right-click for more" : "\nRight-click for more");
 	} else if (cursor->hover_kind == PANEL_DESKTOP && output) {
 		int d = (int)cursor->hover_id - 1, windows = 0;
 		if (d < 0 || d >= output->ndesktops) {
@@ -1712,7 +1725,15 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			 * let it carry on, middle-click to end the loan. (Not something
 			 * a program can do with a lent cursor, for itself or another. A
 			 * person whose own cursor is lent, with their mouse, can.) */
-			struct qoo_grant *grant = qoo_lent(qoo_cursor_by_id(server, item->id));
+			struct qoo_cursor *about = qoo_cursor_by_id(server, item->id);
+			struct qoo_grant *grant = qoo_lent(about);
+			int on;
+			struct qoo_output *at = name_goes_to(cursor, about, &on);
+			if (at && button == BTN_LEFT) {
+				tip_hide(cursor);
+				qoo_desktop_go(at, on, cursor, false);
+				return;
+			}
 			if (!grant || !qoo_cursor_admin(cursor) ||
 					(qoo_lent(cursor) && server->ipc_current)) {
 				break;
