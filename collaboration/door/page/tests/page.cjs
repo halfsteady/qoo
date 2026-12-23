@@ -83,12 +83,19 @@ async function run(page, phone) {
   };
   const visible = selector => page.locator(selector).waitFor();
   const click = selector => page.locator(selector).click();
+  const ax = await page.context().newCDPSession(page);
+  const checkDescription = async message => {
+    const expected = await page.innerText('#note');
+    const { nodes } = await ax.send('Accessibility.getFullAXTree');
+    const field = nodes.find(n => n.role.value === 'textbox' && n.name?.value === 'Your name');
+    assert.equal(field?.description?.value, message ? await page.innerText(message) + ' ' + expected : expected);
+  };
   await visit();
   await visible('#main'); // Older gateways omit the flag.
   assert.match(await page.innerText('#intro'), /Apps run on the host.*Others may see.*closing a window affects everyone.*zoom independently.*Join the main screen/);
   assert.equal(await page.innerText('#join button'), 'Open my view');
   assert.match(await page.innerText('#note'), /same screen with the same permissions/);
-  assert.match(await page.getAttribute('#name', 'aria-describedby'), /\bnote\b/);
+  await checkDescription(); // Empty, before any input.
   assert(await page.evaluate(() => {
     const box = selector => document.querySelector(selector).getBoundingClientRect();
     return box('#name').bottom <= box('#note').top && box('#note').bottom <= box('#join button').top;
@@ -120,6 +127,7 @@ async function run(page, phone) {
   await visit();
   await visible('#name-warning');
   await visible('#note');
+  await checkDescription('#name-warning');
   assert(await page.isHidden('#name-return'));
   assert.equal(await page.locator('#people img,#people svg[onload]').count(), 0);
   assert.equal(await page.locator('.who').first().innerText(), people[0].name);
@@ -145,10 +153,14 @@ async function run(page, phone) {
   await visible('#desktop-help');
   await page.fill('#name', 'Zoë Parks');
   assert(await page.isHidden('#name-warning'));
+  await checkDescription(); // Unique.
   for (const value of ['   ', 'a'.repeat(40), '🐚'.repeat(10), 'x\u200by',
     ...Array.from('|,="\\', symbol => 'x' + symbol + 'y')]) {
     await page.fill('#name', value);
     await visible('#name-error');
+    await checkDescription('#name-error');
+    assert(await page.evaluate(() => getComputedStyle(document.getElementById('name')).borderTopColor ===
+      getComputedStyle(document.getElementById('name-error')).color));
     await click('#join button');
     assert.equal(sockets.length, 0);
   }
@@ -199,6 +211,8 @@ async function run(page, phone) {
   people = [{ name, desktop: 'Main' }, { name: 'Bea', desktop: null }];
   await click('#back');
   await visible('#name-return');
+  await checkDescription('#name-return');
+  await ax.detach();
   assert(await page.isHidden('#name-warning'));
   await click('#main');
   await visible('#state.live');
@@ -484,7 +498,7 @@ async function run(page, phone) {
   await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, away, connection replacement, stream restart, drag release, resize, display density, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, first-use tips, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, name descriptions, keyboard focus, approval announcements, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, away, connection replacement, stream restart, drag release, resize, display density, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, first-use tips, late events, controls and cleanup');
 }
 
 async function displayDensity(browser, base, serve) {
@@ -623,6 +637,14 @@ async function signIn(page, base, remembered) {
   await page.clock.install();
   await page.goto(base);
   await visible('text=Can’t check access');
+  await page.evaluate(() => {
+    const status = document.querySelector('#access-status[role=status]');
+    window.announcements = [];
+    new MutationObserver(() => {
+      if (status.textContent) announcements.push(status.textContent);
+    }).observe(status, { childList: true, subtree: true, characterData: true });
+  });
+  const announcements = () => page.evaluate(() => window.announcements);
   await fits('offline');
   offline = false;
   await poll();
@@ -639,23 +661,38 @@ async function signIn(page, base, remembered) {
   await visible('text=/alex@example.com/');
   await fits('new');
   assert.equal(sockets.length, 0);
-  await page.click('#ask');
+  await page.keyboard.press('Tab');
+  await visible('#ask:focus');
+  await page.keyboard.press('Enter');
   await visible('text=Waiting for approval');
+  await visible('#ask:focus[aria-disabled=true]');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await announcements(), []);
   assert.equal(sockets[0].url(), 'wss://qoo.invalid/ws?screen=ask');
   assert.equal(await page.locator('canvas').count(), 0);
   await fits('asked');
   await page.clock.fastForward(55000);
   assert(await page.isDisabled('#ask'));
   await page.clock.fastForward(6000);
-  await visible('#ask:enabled');
-  await page.click('#ask');
-  await visible('#ask:disabled:text-is("Ask again")');
+  await visible('#ask:focus[aria-disabled=false]');
+  assert.equal(sockets.length, 1, 'Disabled requests ignore keyboard activation');
+  await page.keyboard.press('Space');
+  await visible('#ask:focus[aria-disabled=true]:text-is("Ask again")');
   assert.equal(sockets.length, 2);
   alex.state = 'in';
   alex.name = '<i>Alex</i>';
   here.people = [{ name: 'Sam', desktop: 'Studio', admin: true }];
   await page.clock.fastForward(5100);
   await visible('#identity');
+  await visible('#title:focus');
+  const grant = ['Access granted. Apps run on the host. Others may see what you open.'];
+  assert.deepEqual(await announcements(), grant);
+  await page.keyboard.press('Tab');
+  await visible('#join button:focus');
+  await page.clock.fastForward(5100);
+  await visible('#join button:focus');
+  assert.deepEqual(await announcements(), grant);
   assert.equal(await page.innerText('#identity'), alex.name);
   assert.equal(await page.locator('#identity i').count(), 0);
   assert(await page.isHidden('#main'));
@@ -690,7 +727,7 @@ async function signIn(page, base, remembered) {
   alex.state = 'new';
   refuse = true;
   await poll();
-  await visible('#ask:enabled');
+  await visible('#ask[aria-disabled=false]');
   await page.click('#ask');
   await visible('text=Request refused.');
   assert(await page.isDisabled('#ask'));
@@ -699,6 +736,16 @@ async function signIn(page, base, remembered) {
   await poll();
   await visible('#identity');
   assert(await page.isHidden('#notice'));
+  assert.deepEqual(await announcements(), grant, 'No grant announcement on direct entry');
+  alex.state = 'asked';
+  await poll();
+  await visible('#ask[aria-disabled=true]');
+  await page.focus('#ask');
+  alex.state = 'out';
+  await poll();
+  await visible('#title:focus[aria-live=polite]:text-is("Access denied")');
+  assert.equal(await page.textContent('#access-status'), '');
+  assert.deepEqual(await announcements(), grant);
   offline = true;
   await poll();
   await visible('text=Can’t check access');

@@ -96,6 +96,10 @@ function checkName() {
   const returning = listed && read('lastConnectedName') === name;
   $('name-warning').hidden = !listed || returning;
   $('name-return').hidden = !returning;
+  // Hidden descriptions are still read when referenced explicitly.
+  const visible = ['name-error', 'name-warning', 'name-return'].find(id => !$(id).hidden);
+  const description = visible ? visible + ' note' : 'note';
+  if (field.getAttribute('aria-describedby') !== description) field.setAttribute('aria-describedby', description);
   return message ? '' : name;
 }
 
@@ -139,9 +143,18 @@ function entry(next, title, intro, main = false) {
   if (next === 'asked' && !askAfter) askAfter = Date.now() + 60000;
   if (admitted || next === 'out') askAfter = 0;
   if ((admitted && ['asked', 'new'].includes(mode)) || (mode === 'out' && next !== 'out')) notice('');
-  $('ask').hidden = !ask;
-  $('ask').disabled = Date.now() < askAfter;
-  $('ask').textContent = next === 'asked' ? 'Ask again' : 'Ask to come in';
+  const button = $('ask');
+  if (!ask && document.activeElement === button) $('title').focus();
+  button.hidden = !ask;
+  const disabled = String(Date.now() < askAfter);
+  if (button.ariaDisabled !== disabled) button.ariaDisabled = disabled;
+  const label = next === 'asked' ? 'Ask again' : 'Ask to come in';
+  if (button.textContent !== label) button.textContent = label;
+  // The heading already says “Access denied” on refusal.
+  if (mode !== next) {
+    $('access-status').textContent = mode === 'asked' && next === 'in' ?
+      'Access granted. Apps run on the host. Others may see what you open.' : '';
+  }
   mode = next;
 }
 
@@ -177,10 +190,10 @@ function socketURL(screen) {
 }
 
 $('ask').onclick = () => {
-  if (asking || !['new', 'asked'].includes(mode) || Date.now() < askAfter) return;
+  if (asking || !['new', 'asked'].includes(mode) || $('ask').ariaDisabled === 'true' || Date.now() < askAfter) return;
   stopPolling();
   notice('');
-  $('ask').disabled = true;
+  $('ask').ariaDisabled = 'true';
   $('ask').textContent = 'Sending request…';
   askAfter = Date.now() + 60000;
   const request = asking = {};
