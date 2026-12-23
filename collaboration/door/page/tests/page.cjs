@@ -85,7 +85,11 @@ async function run(page) {
     { name: 'x'.repeat(40), color: '#345abc', agent: true, desktop: 'Y'.repeat(80) },
     { name: 'Zoë Park', desktop: null }];
   await page.setViewportSize({ width: 320, height: 660 });
+  // The last submitted form value alone is not evidence of a connection.
+  await page.evaluate(() => localStorage.setItem('qoo.name', 'Zoë Park'));
   await visit();
+  await visible('#name-warning');
+  assert(await page.isHidden('#name-return'));
   assert.equal(await page.locator('#people img,#people svg[onload]').count(), 0);
   assert.equal(await page.locator('.who').first().innerText(), people[0].name);
   assert(await page.evaluate(() => document.querySelector('#people').scrollWidth <= document.querySelector('#people').clientWidth));
@@ -119,6 +123,7 @@ async function run(page) {
   await click('#join button');
   await visible('#lost');
   assert.equal(await page.innerText('#reason'), 'Too many screens <b>now</b>');
+  assert.equal(await page.evaluate(() => localStorage.getItem('qoo.lastConnectedName')), null);
   assert.equal(await page.locator('#reason b,canvas').count(), 0);
   const url = new URL(sockets[0].url());
   assert.equal(url.origin + url.pathname, 'wss://qoo.invalid/ws');
@@ -128,6 +133,7 @@ async function run(page) {
   await page.setViewportSize({ width: 400, height: 680 });
   await page.waitForTimeout(450);
   assert.deepEqual(frames, []);
+  assert.equal(await page.evaluate(() => localStorage.getItem('qoo.lastConnectedName')), null);
   sockets[1].send('ready');
   await visible('#state.live');
   assert(await page.evaluate(() => view.scaleViewport && !view.resizeSession && view.socket.protocol === 'binary'));
@@ -148,7 +154,11 @@ async function run(page) {
   await visible('#lost');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.equal(sockets.length, 2);
+  // The gateway can still list our own screen after the viewer has gone.
+  people = [{ name, desktop: 'Main' }, { name: 'Bea', desktop: null }];
   await click('#back');
+  await visible('#name-return');
+  assert(await page.isHidden('#name-warning'));
   await click('#main');
   await visible('#state.live');
   assert.equal(sockets[2].url(), 'wss://qoo.invalid/ws?screen=main');
@@ -171,9 +181,22 @@ async function run(page) {
   await click('#leave');
   await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
+  await visit();
+  assert.equal(await page.inputValue('#name'), name);
+  await visible('#name-return');
+  assert(await page.isHidden('#name-warning'));
+  await page.fill('#name', 'Bea');
+  await visible('#name-warning');
+  assert(await page.isHidden('#name-return'));
+  await page.fill('#name', '  ' + name.normalize('NFD') + '  ');
+  await visible('#name-return');
+  assert(await page.isHidden('#name-warning'));
+  assert.equal(sockets.length, 3, 'A listed name never triggers an automatic connection');
   people = [];
   main = false;
   await visit();
+  assert(await page.isHidden('#name-warning'));
+  assert(await page.isHidden('#name-return'));
   assert(await page.isHidden('#main'));
   assert.doesNotMatch(await page.innerText('#intro'), /main screen/);
   main = true;
@@ -191,8 +214,12 @@ async function run(page) {
     Object.defineProperty(window, 'localStorage', { get() { throw new Error('Blocked storage'); } });
   });
   await page.emulateMedia({ colorScheme: 'dark' });
+  people = [{ name, desktop: 'Main' }];
   await visit();
   assert.equal(await page.getAttribute('html', 'data-theme'), 'dark');
+  await page.fill('#name', name);
+  await visible('#name-warning');
+  assert(await page.isHidden('#name-return'));
   const limit = '🐚'.repeat(9) + 'abc';
   await page.fill('#name', limit);
   await click('#join button');
@@ -204,7 +231,7 @@ async function run(page) {
   await visible('#lost');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, main availability, names, refusal, reconnect, resize, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, main availability, names, refusal, reconnect, resize, late events, controls and cleanup');
 }
 
 (async () => {

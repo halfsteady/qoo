@@ -85,7 +85,10 @@ function checkName() {
   if (error.textContent !== message) error.textContent = message;
   error.hidden = !message;
   field.setAttribute('aria-invalid', String(!!message));
-  $('name-warning').hidden = !!message || !namesHere.has(name);
+  const listed = !message && namesHere.has(name);
+  const returning = listed && read('lastConnectedName') === name;
+  $('name-warning').hidden = !listed || returning;
+  $('name-return').hidden = !returning;
   return message ? '' : name;
 }
 
@@ -255,7 +258,12 @@ async function openScreen(choice) {
       if (active !== session || session.live) return;
       clearTimeout(session.deadline);
       session.live = true;
-      if (choice.screen === 'own') watchSize(session, mount, openingSize);
+      if (choice.screen === 'own') {
+        // A saved form value can also be a refused attempt. Only remember a
+        // return hint after this viewer actually connected.
+        save('lastConnectedName', choice.name);
+        watchSize(session, mount, openingSize);
+      }
       $('state').textContent = 'Connected';
       $('state').classList.add('live');
       rfb.focus();
@@ -270,6 +278,7 @@ async function openScreen(choice) {
 
 function leave() {
   stop();
+  if (field.value) checkName();
   show('lobby');
   (previous?.screen === 'main' ? $('main') : field).focus();
   previous = null;
