@@ -11743,8 +11743,10 @@ def test_the_percentage_on_ones_own_screen(s):
         menu()
         choose("reset")
         assert not sheet(s, c) and zoom() == 1 and not near()
-    # From far off, 100% is where the window is that they are in.
-    alex.cmd("view", "pan", 3000, 0)
+    # From far off, 100% is where the window is that they are in, not between all of them.
+    look(s, 1, "pan", 900, 0)
+    s.spawn_window(1, "foot -T far")
+    alex.cmd("focus", w)
     menu()
     choose("all")
     menu()
