@@ -105,7 +105,7 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 	wlr_renderer_init_wl_display(server.renderer, server.display);
-	server.allocator = wlr_allocator_autocreate(server.backend, server.renderer);
+	server.allocator = qoo_allocator_create(server.backend, server.renderer);
 	if (!server.allocator) {
 		wlr_log(WLR_ERROR, "failed to create allocator");
 		return 1;

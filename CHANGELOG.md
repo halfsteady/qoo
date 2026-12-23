@@ -9,6 +9,7 @@
 - On an infinite desktop a window's menu has no full screen, pinning or tiling, and its frame no maximize button: they mean nothing there.
 - Somebody who is kept off the desktop they are on is taken to one they may use. They used to be stuck there.
 - What a qooer may not see is not in the pictures they are given, nor in what the bar, a note or a list says.
+- Fixed: qoo could hang or end some time after a screen without a display got another size or went away. The pictures of such screens are now in memory of qoo's own, and one that there is no room for is refused instead of ending qoo.
 - **Infinite desktops**: right-click a desktop in the bar and tick *Infinite*, and it has no edges any more (all of them at once: Settings → Desktops). Drag its empty part, or use the wheel or two fingers there, to move about; Mod+wheel, Mod+plus and Mod+minus or a pinch to zoom, Mod+0 to see everything and to come back. Windows work at any size. A map in the corner shows where things are and takes you there. You cannot get lost: the view stops at the outermost windows. Untick it, and its windows are all put back on the screen.
 - **All desktops at once** (Mod+Ctrl+Up or Mod+W, the new button in the bar, the Mission Control key, or three fingers up): a live picture of every desktop of the screen, and the windows of the one showing side by side. Go through them with the arrows, the wheel or a swipe; click a window or a desktop to go there; drag a window onto a desktop, or onto + for a new one.
 - **Swipe** with three fingers sideways to pull the next desktop in.

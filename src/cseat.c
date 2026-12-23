@@ -146,7 +146,6 @@ void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 	cs->acted_at = qoo_now_msec();
 }
 
-/* Whose doing is it, if anybody has just done something there? */
 /* Somebody has clicked or typed there: what the app does next is theirs. */
 void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 	struct qoo_toplevel *in = cursor->focus && cursor->focus->cseat == cs ?

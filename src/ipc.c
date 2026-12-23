@@ -720,8 +720,12 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		uint32_t seat = cursor->who->seat;
-		qoo_cursor_destroy(cursor);
-		qoo_person_removed(server, seat);
+		if (cursor->own) {
+			qoo_audience_close(server, cursor->guest); // (their screen goes too)
+		} else {
+			qoo_cursor_destroy(cursor);
+			qoo_person_removed(server, seat);
+		}
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "move") || !strcmp(cmd, "move-rel")) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);

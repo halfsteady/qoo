@@ -8476,6 +8476,78 @@ def test_nobody_is_stuck_on_a_closed_desktop(s):
     s.alive()
 
 
+def test_nobody_is_left_behind_by_what_is_said_of_them(s):
+    """What somebody may do in general is less from now on, and one desktop is
+    open to them all the same: that is where they are then. So it is for those
+    with a screen of their own, for agents and for the main screen."""
+    out = screen_name(s)
+    alex = Own(s, "Alex")
+    share, agent = lend(s, "windows=all", "claude")
+    for who, cursor in ((alex.who, alex.cursor), (person(s, share["cursor"]), share["cursor"])):
+        s.cmd("desktop", cursor, 3)
+        s.cmd("person", who, "desktop", out, 2, "use")
+        assert s.cursors()[cursor]["desktop"] == 3
+        s.cmd("person", who, "level", "nothing")
+        assert s.cursors()[cursor]["desktop"] == 2, s.cursors()[cursor]
+        assert s.q.cmd("desktop", cursor, 3)["ok"] is False or s.cursors()[cursor]["desktop"] == 2
+    # Somebody who is no admin any more is held to it from then on.
+    s.cmd("person", alex.who, "admin", "on")
+    s.cmd("desktop", alex.cursor, 4)
+    assert alex.desktop() == 4
+    s.cmd("person", alex.who, "admin", "off")
+    assert alex.desktop() == 2
+    # The main screen turns, if all who are at it are kept off what it shows.
+    robin = Own(s, "Robin")
+    s.cmd("person", robin.who, "admin", "on")
+    me = person(s, 1)
+    s.cmd("person", me, "admin", "off")
+    s.cmd("person", me, "desktop", out, 2, "see")
+    assert s.cmd("desktops")["screens"][0]["current"] == 1
+    s.cmd("person", me, "level", "nothing")
+    assert s.cmd("desktops")["screens"][0]["current"] == 2
+    s.alive()
+
+
+def test_somebody_shows_themselves_out(s):
+    """By their own hand, in their own menu and with their own mouse: which is
+    being listened to just then. Or their cursor is removed by its number."""
+    alex = Own(s, "Alex")
+    s.cmd("person", alex.who, "admin", "on")
+    for how in ("menu", "bar"):
+        wire = Wire(alex.now()["socket"])
+        wire.mouse()
+        if how == "menu":
+            s.cmd("sheet", alex.cursor, "qooer", alex.cursor)
+            row = sheet_row(s, "end", alex.cursor)
+            at, button = (row["x"] + row["width"] // 2, row["y"] + row["height"] // 2), 0x110
+        else:
+            at, button = alex.item("cursor", alex.cursor), 0x112
+        # (All of it at once, and more after it.)
+        wire.move(*at, 1200, 760)
+        for state in (1, 0):
+            wire.say(wire.pointer, 2, "III", 1, button, state)
+            wire.say(wire.pointer, 4)
+        for i in range(20):
+            wire.move(300 + i, 300, 1200, 760)
+        try:
+            wire.sync()
+        except OSError:
+            pass  # (hung up on)
+        s.alive()
+        if how == "menu":
+            wait_for(lambda: not s.cmd("audiences")["audiences"], "the screen to be gone")
+            assert list(s.cursors()) == [1]
+            alex = Own(s, "Alex")
+    s.cmd("audiences")
+    if not alex.now():
+        alex = Own(s, "Alex")
+    s.cmd("cursor-remove", alex.cursor)
+    assert not s.cmd("audiences")["audiences"] and list(s.cursors()) == [1]
+    again = Own(s, "Alex")
+    assert again.who == alex.who and again.picture()
+    s.alive()
+
+
 def test_people_are_known_by_name(s):
     """What was said of somebody is so the next time; a name is one line, and
     whoever is forgotten is somebody new."""
@@ -9127,27 +9199,45 @@ def test_what_somebody_may_on_their_own_screen(s):
 
 
 def test_no_room_for_one_more_screen(s):
-    """The pictures of screens are in shared memory. Where that is full there is
-    no further screen, and qoo goes on; writing to it all the same would end it."""
-    shm = os.statvfs("/dev/shm")
-    if shm.f_blocks * shm.f_frsize > 2 << 30:
-        return  # (somebody's own computer: it is not for a test to fill)
+    """Nobody who comes in takes all of the computer's memory for a screen: it is
+    not made, they are told why, and everything else goes on."""
     s.cmd("move", 1, 400, 300)
     a = s.spawn_window(1, "foot -T a")["id"]
-    for n in range(9):
-        said = s.q.cmd("audience", "new", "screen=7680x4320", f"P{n}")
-        if not said["ok"]:
-            break
-    assert "no memory left" in said["error"], said
-    assert "no memory left" in s.q.cmd("output-add", "8192x8192")["error"]
-    assert "no memory left" in s.q.cmd("output", "HEADLESS-1", "mode", "8192x8192")["error"]
-    # It is told of a screen that is to grow, too; and what there is stays good.
-    small = s.cmd("audience", "new", "screen=320x240", "Small")["audience"]["id"]
-    assert "no memory left" in s.q.cmd("audience", small, "size", "7680x4320")["error"]
+    big = s.cmd("audience", "new", "screen=1920x1080", "Alex")["audience"]["id"]
+    full = lambda *words: "no memory left" in s.q.cmd(*words).get("error", "")
+    assert full("audience", "new", "screen=1920x1080", "Robin")
+    assert full("output-add", "1920x1080") and full("audience", big, "size", "3840x2160")
+    assert full("output", "HEADLESS-1", "mode", "3840x2160")
+    # A smaller one there is room for; and in place of its own, for another.
+    small = s.cmd("audience", "new", "screen=320x240", "Robin")["audience"]["id"]
     s.cmd("audience", small, "size", "330x250")
+    s.cmd("audience", big, "size", "1900x1080")
+    s.cmd("audience", big, "end")
+    s.cmd("audience", small, "size", "1920x1080")
     s.cmd("move", 1, 500, 350)
     s.screenshot("full")
     assert s.windows()[a]
+    s.alive()
+
+
+test_no_room_for_one_more_screen.env = {"QOO_PICTURE_MEMORY": "66"}
+
+
+def test_pictures_that_were_thrown_away(s):
+    """A screen gets another size, or ends: the pictures it had are gone, and
+    nothing of qoo's goes on pointing at them. (That is seen where memory is
+    watched. Here, that all of it still works, whatever is where they were.)"""
+    s.cmd("move", 1, 400, 300)
+    red_terminal(s, 1)
+    for n in range(12):
+        size = ("1200x760", "800x600", "1200x760", "900x500")[n % 4]
+        alex = Own(s, "Alex", size)
+        for other in ("640x480", size):
+            s.cmd("audience", alex.id, "size", other)
+            time.sleep(0.02)
+        s.cmd("output", "HEADLESS-1", "mode", ("1600x900", "1280x720")[n % 2])
+        assert near(alex.pixel(*alex.spot("foot", 80, 250)), RED), n
+        s.cmd("audience", alex.id, "end")
     s.alive()
 
 
@@ -9346,6 +9436,8 @@ TESTS = [
     test_what_is_said_of_whom,
     test_somebody_who_is_no_admin,
     test_nobody_is_stuck_on_a_closed_desktop,
+    test_nobody_is_left_behind_by_what_is_said_of_them,
+    test_somebody_shows_themselves_out,
     test_people_are_known_by_name,
     test_what_was_closed_before_is_closed,
     test_lending_says_yes_once,
@@ -9354,6 +9446,7 @@ TESTS = [
     test_an_infinite_desktop_on_ones_own_screen,
     test_what_somebody_may_on_their_own_screen,
     test_no_room_for_one_more_screen,
+    test_pictures_that_were_thrown_away,
     test_a_screen_of_ones_own_by_the_door,
     test_one_address,
     test_programs_get_ordinary_signals,

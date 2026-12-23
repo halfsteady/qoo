@@ -34,7 +34,7 @@ for n in $(seq "$SCREENS"); do
 	done
 done
 
-docker run -d --name $NAME --init --shm-size 1g -u "$(id -u):$(id -g)" $PORTS \
+docker run -d --name $NAME --init -u "$(id -u):$(id -g)" $PORTS \
 	-v "$PWD:/src:ro" -w /tmp \
 	-e QOO_HEADLESS_SIZE="${QOO_HEADLESS_SIZE:-1440x810}" \
 	-e QOO_DEMO_SCREENS="$SCREENS" \

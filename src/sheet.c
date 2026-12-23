@@ -2867,7 +2867,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	case ACT_Q_END:
 		if (grant) {
-			qoo_grant_revoke(server, grant);
+			qoo_grant_end_by(cursor, grant);
 		} else {
 			qoo_audience_close(server, qoo_audience_of(who));
 		}

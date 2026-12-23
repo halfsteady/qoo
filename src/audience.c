@@ -973,6 +973,26 @@ void qoo_audience_close(struct qoo_server *server, uint32_t id) {
 	}
 }
 
+static void leave(void *data) {
+	struct qoo_server *server = data;
+	struct qoo_audience *audience, *tmp;
+	wl_list_for_each_safe(audience, tmp, &server->audiences, link) {
+		if (audience->leaving) {
+			audience_end(audience);
+		}
+	}
+}
+
+/* The same, said by somebody there, with the mouse or a key: their viewer is
+ * being listened to at this moment, and is hung up on when that is done. */
+void qoo_audience_leave(struct qoo_server *server, uint32_t id) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	if (audience && !audience->leaving) {
+		audience->leaving = true;
+		wl_event_loop_add_idle(server->loop, leave, server);
+	}
+}
+
 /* ---- for their guest (guest.c) --------------------------------------------- */
 
 /* Whose guest is a program that makes a pointer or a keyboard? 0: nobody's. */

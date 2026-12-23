@@ -293,6 +293,7 @@ static bool has_less(struct qoo_person *who) {
 /* It was said: whatever follows from it is so when this is done. What those who
  * may do less than before have seen till now no longer counts. */
 void qoo_access_after(struct qoo_server *server) {
+	qoo_desktops_obey(server);
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
 		struct qoo_cursor *cursor = qoo_person_cursor(who);
@@ -471,11 +472,16 @@ void qoo_access_write(FILE *out, const struct qoo_access *access) {
 	fputs("}}", out);
 }
 
-/* For a window's title: what is out of the ordinary. "" if nothing is. */
+/* For a window's title: what is out of the ordinary. "" if nothing is, or if
+ * there is nothing (NULL) that it could be said of. */
 void qoo_access_words(struct qoo_server *server, const struct qoo_access *access,
 		char *text, size_t size) {
 	static const char *const words[] = {"", "nobody sees it", "a grey box to others",
 		"others can look", "others can type", "everybody can do everything"};
+	if (!access) {
+		text[0] = '\0';
+		return;
+	}
 	size_t n = (size_t)snprintf(text, size, "%s", words[access->everyone]);
 	static const char *const one[] = {"", "not %s", "%s sees a box", "%s can look",
 		"%s can type", "%s can do everything"};

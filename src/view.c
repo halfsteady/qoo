@@ -14,10 +14,9 @@
  * the scene nodes are shifted, by (dx, dy), and what is looked up for a
  * cursor that is on a shadow is looked up shifted the same way.
  */
-#include <math.h>
 #include <stdlib.h>
-#include <sys/statvfs.h>
 #include <time.h>
+#include <unistd.h>
 #include <wlr/backend/headless.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/swapchain.h>
@@ -144,44 +143,40 @@ static double pictures(double width, double height) {
 }
 
 /* Is there room for the pictures of a screen of that size (`instead` of the
- * one it has now, or NULL)? They are in shared memory, which can be small: a
- * container has 64 MB if nobody says otherwise. It is given out as it is
- * written to and not when it is asked for, so that where there is none left
- * the write is the end of qoo. Hence this, before a screen is made. */
+ * one it has now, or NULL)? Whoever comes in by the door may ask for a large
+ * one: all of them together are not to take more than half of the computer's
+ * memory. (Or than QOO_PICTURE_MEMORY, in MB.) */
 bool qoo_view_room(struct qoo_server *server, int width, int height,
 		struct wlr_output *instead) {
-	struct statvfs shm;
-	if (!(server->allocator->buffer_caps & WLR_BUFFER_CAP_DATA_PTR) ||
-			statvfs("/dev/shm", &shm) < 0 || shm.f_blocks == 0) {
-		return true; // (they are on the graphics card, or there is no telling)
+	if (!(server->allocator->buffer_caps & WLR_BUFFER_CAP_DATA_PTR)) {
+		return true; // (they are on the graphics card)
 	}
-	/* What the screens there are may come to take, whether or not they have
-	 * yet; and what others have taken, as far as that can be told apart. */
-	double unit = shm.f_frsize, ours = 0;
-	double going = instead ? pictures(instead->width, instead->height) : 0;
+	const char *said = getenv("QOO_PICTURE_MEMORY");
+	double most = said ? atof(said) * 1e6 :
+		(double)sysconf(_SC_PHYS_PAGES) * (double)sysconf(_SC_PAGESIZE) / 2;
+	double all = pictures(width, height); // (of the others too: what they may come to)
 	struct qoo_output *output;
 	struct qoo_shadow *shadow;
 	struct qoo_audience *audience;
 	wl_list_for_each(output, &server->outputs, link) {
 		if (output->wlr_output != instead) {
-			ours += pictures(output->wlr_output->width, output->wlr_output->height);
+			all += pictures(output->wlr_output->width, output->wlr_output->height);
 		}
 	}
 	wl_list_for_each(shadow, &server->shadows, link) {
 		if (shadow->wlr_output) {
-			ours += pictures(shadow->wlr_output->width, shadow->wlr_output->height);
+			all += pictures(shadow->wlr_output->width, shadow->wlr_output->height);
 		}
 	}
 	wl_list_for_each(audience, &server->audiences, link) {
 		if (audience->wlr_output && audience->wlr_output != instead) {
-			ours += pictures(audience->wlr_output->width, audience->wlr_output->height);
+			all += pictures(audience->wlr_output->width, audience->wlr_output->height);
 		}
 	}
-	double others = fmax(0, (double)(shm.f_blocks - shm.f_bfree) * unit - ours - going);
-	bool room = others + ours + pictures(width, height) <= (double)shm.f_blocks * unit;
+	bool room = all <= most;
 	if (!room && !server->view_no_room) { // (once: it is asked again and again)
-		wlr_log(WLR_ERROR, "no room for one more screen of %dx%d: /dev/shm is %.0f MB "
-			"(for a container: --shm-size 1g)", width, height, shm.f_blocks * unit / 1e6);
+		wlr_log(WLR_ERROR, "one more screen of %dx%d would be too much: the pictures of "
+			"all could take %.0f MB, of %.0f", width, height, all / 1e6, most / 1e6);
 	}
 	server->view_no_room = !room;
 	return room;

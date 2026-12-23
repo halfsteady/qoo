@@ -936,6 +936,7 @@ void qoo_desktop_layout_changed(struct qoo_server *server);
 void qoo_desktop_output_gone(struct qoo_output *output);
 void qoo_desktop_describe(struct qoo_server *server, FILE *out);
 void qoo_desktops_save(struct qoo_output *output);
+void qoo_desktops_obey(struct qoo_server *server);
 
 /* layer.c: surfaces from layer-shell clients */
 void qoo_layer_init(struct qoo_server *server);
@@ -1110,6 +1111,7 @@ struct qoo_grant *qoo_grant_for_cursor(struct qoo_server *server,
 struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 	struct qoo_cursor *cursor, struct qoo_person *who, const char *label, bool view);
 void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant);
+void qoo_grant_end_by(struct qoo_cursor *by, struct qoo_grant *grant);
 void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 	bool paused);
 void qoo_grant_cursor_gone(struct qoo_server *server, uint32_t cursor);
@@ -1253,6 +1255,7 @@ struct qoo_person *qoo_audience_person(struct qoo_server *server, uint32_t id);
 uint32_t qoo_audience_of(struct qoo_person *who);
 void qoo_audience_settle(struct qoo_server *server, struct qoo_person *who, bool less);
 void qoo_audience_close(struct qoo_server *server, uint32_t id);
+void qoo_audience_leave(struct qoo_server *server, uint32_t id);
 void qoo_audience_drawn(struct qoo_server *server, struct wlr_surface *surface);
 void qoo_audience_repaint(struct qoo_server *server);
 void qoo_audience_renumber(struct qoo_output *output, int index, int by);
@@ -1315,9 +1318,13 @@ void qoo_guest_hit(struct qoo_cursor *cursor, struct qoo_hit *hit);
 void qoo_guest_on(struct qoo_cursor *cursor, struct wlr_surface *surface,
 	struct wlr_scene_node *node, double *sx, double *sy);
 
+/* buffers.c: memory for the pictures of screens */
+struct wlr_allocator *qoo_allocator_create(struct wlr_backend *backend,
+	struct wlr_renderer *renderer);
+
 /* view.c: desktops that carry on while they are not on their screen */
 void qoo_view_init(struct qoo_server *server);
-#define QOO_NO_ROOM "there is no memory left for a screen of that size (/dev/shm is full)"
+#define QOO_NO_ROOM "there is no memory left for a screen of that size"
 bool qoo_view_room(struct qoo_server *server, int width, int height,
 	struct wlr_output *instead);
 struct wlr_output *qoo_view_output(struct qoo_server *server, int width, int height);

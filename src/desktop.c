@@ -1023,6 +1023,17 @@ static void turn_away(struct qoo_output *output) {
 	}
 }
 
+/* Somebody may do more or less than before: nobody is left on a desktop that is
+ * closed to them, if there is another. */
+void qoo_desktops_obey(struct qoo_server *server) {
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		turn_away(output);
+	}
+	refresh(server);
+	qoo_desktop_drop_strays(server); // (typing there from another screen)
+}
+
 /* It has been said who may do what on this screen's desktops: so it is. */
 static void desktops_said(struct qoo_output *output, uint32_t closed_to) {
 	struct qoo_server *server = output->server;
@@ -1032,9 +1043,6 @@ static void desktops_said(struct qoo_output *output, uint32_t closed_to) {
 		qoo_grant_narrowed(server, cursor->id); // (there need not be a window there)
 	}
 	qoo_desktops_save(output);
-	turn_away(output);
-	refresh(server);
-	qoo_desktop_drop_strays(server); // (typing there from another screen)
 	qoo_access_after(server);
 }
 

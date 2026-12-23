@@ -1222,7 +1222,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			if (button == BTN_LEFT) {
 				qoo_grant_set_paused(server, grant, !grant->paused);
 			} else if (button == BTN_MIDDLE) {
-				qoo_grant_revoke(server, grant);
+				qoo_grant_end_by(cursor, grant);
 			}
 			return; // (the panel has been redrawn; its items are new)
 		} else if (item->kind == PANEL_OVERVIEW) {

@@ -178,6 +178,15 @@ void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant) {
 	qoo_panel_update(server);
 }
 
+/* Somebody ends it by hand: their own, perhaps. */
+void qoo_grant_end_by(struct qoo_cursor *by, struct qoo_grant *grant) {
+	if (by->guest && by->guest == grant->guest) {
+		qoo_audience_leave(by->server, by->guest);
+	} else {
+		qoo_grant_revoke(by->server, grant);
+	}
+}
+
 void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 		bool paused) {
 	grant->paused = paused;

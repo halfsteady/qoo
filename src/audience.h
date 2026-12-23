@@ -79,6 +79,7 @@ struct qoo_audience {
 	bool strict;  // whoever watches is shown out when they are to see less
 	bool input;   // they may have a pointer and a keyboard, and use windows
 	bool lost;    // what it looked at has just gone, and nobody was told yet
+	bool leaving; // it ends as soon as its viewer has been listened to
 	bool paused;  // but nothing of it is heard, whoever comes, until it is over
 	char *door; // the path of the socket
 	int door_fd;
