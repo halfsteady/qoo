@@ -64,13 +64,13 @@ The main screen always scales locally. Its viewers send no size requests.
 
 The toolbar identifies a personal screen as **My view · shared windows**. On small screens this shrinks to a status dot. The signed-in owner sees a gold shield and **Admin · main screen**, shortened to **Admin** on phones. Without sign-in the main screen says **Main, shared**. Both main screen labels stay visible when the toolbar collapses. Everyone watching the main screen can see what you do there. **Full screen in this browser** only changes your browser.
 
-On a personal screen, focus a field in the remote app and choose **Type** in the bottom controls. The field sends each committed edit as one `type` message, up to 2,000 Unicode code points. Enter and Backspace travel in the same order as the text. The field clears after each edit and ignores drops. Trying to paste shows a reminder to use **Clipboard** and keeps the typing field focused. Select the remote screen again to return to ordinary noVNC keyboard input.
+On any screen, select a field in the remote app and choose **Type** in the bottom controls. Both **Type** and **Clipboard** stay available when the toolbar collapses, on desktops and phones. The field sends each committed edit as one `type` message, up to 2,000 Unicode code points. Enter and Backspace travel in the same order as the text. The field clears after each edit and ignores drops. Trying to paste shows a reminder to use **Clipboard** and keeps the typing field focused. Select the remote screen again to return to ordinary noVNC keyboard input.
 
 While **Type** has focus, tap **Esc**, **Tab** or an arrow to send that key. Tap **Ctrl** and then a single key, for example **C**. Ctrl lights up until you use it, tap it again, leave the field or hide the page. A multi-character input method commit cancels Ctrl and keeps the text together.
 
-**Clipboard** stays available on personal screens even when the toolbar collapses. Paste up to 262,144 code points into the panel and choose **Send to screen** (`clip`). An empty field disables sending. Then paste in the remote app. To go the other way, copy in the app, choose **Get from screen** (`copy`) and copy the selected result by hand. The page never reads or writes the device clipboard automatically. Closing the panel clears both fields and discards any pending result. Only one read can be pending, even across panel openings.
+**Clipboard** transfers text for your cursor. Paste up to 262,144 code points into the panel and choose **Send to screen** (`clip`). An empty field disables sending. Then paste in the remote app. To go the other way, copy in the app, choose **Get from screen** (`copy`) and copy the selected result by hand. The page never reads or writes the device clipboard automatically. Closing the panel clears both fields and discards any pending result. Only one read can be pending, even across panel openings.
 
-On the main screen, **Type** is available on touch devices and uses [noVNC’s sendKey method](https://novnc.com/noVNC/docs/API.html) with explicit Shift presses for capitals and punctuation on a US layout. Other layouts, suggestions and input methods may behave differently.
+Serve this page with a gateway that supports `type`, `clip` and `copy` on both personal and main screens. While the main screen is locked, **Type** remains available. The gateway refuses clipboard transfers and the panel shows the reason. Unlock the screen and request the transfer again.
 
 ## Optional browser check
 
@@ -88,4 +88,4 @@ To inspect actual keyboard, pointer and text messages, run the second offline te
 NOVNC=/usr/share/novnc node collaboration/door/page/tests/input.cjs
 ```
 
-The browser loads the real viewer against a simulated RFB server. The test records outgoing messages while the access and screen checks finish in either order and while a replacement connects. It substitutes a recorder for the device clipboard and checks that only explicit transfer requests reach the server.
+The browser loads the real viewer against a simulated RFB server. The test runs on both a personal view and the signed-in owner’s admin screen. It records outgoing messages while the access and screen checks finish in either order and while a replacement connects. It substitutes a recorder for the device clipboard and checks that only explicit transfer requests reach the server.
