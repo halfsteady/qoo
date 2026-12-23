@@ -247,7 +247,7 @@ bool qoo_plane_in_view(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel)
 /* What this cursor sees of the desktop it is on, less the panel and bars. */
 void qoo_plane_area(struct qoo_cursor *cursor, struct wlr_box *area) {
 	if (cursor->own) {
-		qoo_own_area(cursor, area);
+		qoo_own_area(cursor, false, area);
 		return;
 	}
 	double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
@@ -261,11 +261,13 @@ void qoo_plane_area(struct qoo_cursor *cursor, struct wlr_box *area) {
 	}
 }
 
-/* And where a window that it carries can be. */
+/* And where a window that it brings along, or (`now`) carries, can be. */
 void qoo_plane_area_for(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
-		struct wlr_box *area) {
+		bool now, struct wlr_box *area) {
 	if (toplevel->sticky && toplevel->output) {
 		*area = toplevel->output->usable;
+	} else if (cursor->own) {
+		qoo_own_area(cursor, now, area);
 	} else {
 		qoo_plane_area(cursor, area);
 	}

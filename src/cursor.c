@@ -608,13 +608,17 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 	qoo_cursor_glass(cursor, &x, &y);
 	qoo_plane_point_for(cursor, cursor->grabbed, x, y, &x, &y);
 	qoo_toplevel_frame_box(cursor->grabbed, &box);
+	int was = box.y;
 	box.x = (int)floor(x - cursor->grab_x);
 	box.y = (int)floor(y - cursor->grab_y);
-	/* A title bar must never slide under the panel, out of reach. */
+	/* A title bar must never slide under the panel, out of reach. (On an infinite
+	 * desktop one may be further up already, of a window that is higher than what is
+	 * to be seen: it is not to jump.) */
 	struct wlr_box area;
-	qoo_plane_area_for(cursor, cursor->grabbed, &area);
+	qoo_plane_area_for(cursor, cursor->grabbed, true, &area);
 	if (area.height > 0 && box.y < area.y) {
-		box.y = area.y;
+		bool above = was < area.y && qoo_toplevel_on_plane(cursor->grabbed);
+		box.y = !above ? area.y : box.y < was ? was : box.y;
 	}
 	wlr_scene_node_set_position(&cursor->grabbed->tree->node, box.x, box.y);
 	qoo_arrange_changed_by(cursor);
@@ -1006,10 +1010,13 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	}
 	/* Fall back to the topmost window on the same screen that nobody else
 	 * is using. (One they do not see would have their keys unseen.) */
-	struct qoo_toplevel *next = NULL, *candidate;
+	struct qoo_toplevel *next = cursor->own ? qoo_own_after(cursor, toplevel) : NULL,
+		*candidate;
 	/* (A guest's keys go where they have clicked, and nowhere else.) */
 	wl_list_for_each(candidate, &cursor->server->toplevels, link) {
-		if ((!cursor->guest || cursor->own) && candidate != toplevel && qoo_toplevel_visible(candidate) &&
+		if (next) {
+			break;
+		} else if ((!cursor->guest || cursor->own) && candidate != toplevel && qoo_toplevel_visible(candidate) &&
 				candidate->output == toplevel->output &&
 				qoo_toplevel_in_reach(candidate, cursor) &&
 				qoo_plane_in_view(cursor, candidate) &&

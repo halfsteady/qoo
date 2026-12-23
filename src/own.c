@@ -226,23 +226,24 @@ static struct qoo_toplevel *parent_of(struct qoo_toplevel *toplevel) {
 	return NULL;
 }
 
-static void near_to(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
-	struct qoo_toplevel *parent = parent_of(toplevel);
+/* `y`: how far down the desktop they point, in the picture they have. */
+static void near_to(struct qoo_audience *audience, struct qoo_toplevel *toplevel, double y) {
 	struct wlr_box frame;
-	double y = audience->y + (audience->cursor->guest_y - audience->my) / audience->zoom;
 	qoo_audience_frame(audience, toplevel, &frame);
 	/* (If not all of it fits: the end of it, where something is being written
 	 * as a rule; but with the place they point at.) */
 	bool in = audience->cursor->focus == toplevel && y >= frame.y && y < frame.y + frame.height;
 	struct near *near = &audience->near;
-	*near = (struct near){.id = toplevel->id, .parent = parent ? parent->id : 0,
-		.top = frame.height, .at = in ? y - frame.y : frame.height, .timer = near->timer};
+	*near = (struct near){.id = toplevel->id, .top = frame.height,
+		.at = in ? y - frame.y : frame.height, .timer = near->timer};
 }
 
 /* Where that is looked at from. */
 static void near_place(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
 	struct near *near = &audience->near;
+	struct qoo_toplevel *parent = parent_of(toplevel);
 	struct wlr_box frame;
+	near->parent = parent ? parent->id : 0;
 	qoo_audience_frame(audience, toplevel, &frame);
 	double wide = 2 * half_w(audience), high = 2 * half_h(audience);
 	double zoom = wide / fmax(frame.width, 1), whole = high / fmax(frame.height, 1);
@@ -273,31 +274,49 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 	}
 }
 
-/* Look at it from there, as things are: at another one if they are in that now,
- * and from where they were before if there is none any more. */
+/* Which one it is by now: the one it was, or what that belonged to when it has been
+ * closed; but another when they are in that. NULL: none. (What they type is always
+ * for a window that they see.) */
+static struct qoo_toplevel *near_next(struct qoo_audience *audience) {
+	struct qoo_toplevel *focus = audience->cursor->focus,
+		*toplevel = qoo_toplevel_by_id(audience->server, audience->near.id);
+	if (!can_be_near(audience, toplevel)) {
+		toplevel = qoo_toplevel_by_id(audience->server, audience->near.parent);
+		if (!can_be_near(audience, toplevel)) {
+			return NULL;
+		}
+	}
+	return !focus || focus == toplevel ? toplevel :
+		can_be_near(audience, focus) ? focus : NULL;
+}
+
+/* Look at it from there, as things are; and from where they were before if there
+ * is none any more. Nothing moves while they press, also when it is closed then.
+ * (Nor behind the lock: it is there again afterwards.) */
 static void near_aim(struct qoo_audience *audience) {
-	struct qoo_server *server = audience->server;
 	struct qoo_cursor *cursor = audience->cursor;
 	struct near *near = &audience->near;
-	struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, near->id);
-	if (!can_be_near(audience, toplevel)) {
-		toplevel = qoo_toplevel_by_id(server, near->parent);
-		if (!can_be_near(audience, toplevel)) {
-			near->id = 0;
-			qoo_panel_update(server);
-			return;
-		}
-		near_to(audience, toplevel);
-	}
+	uint32_t was = near->id;
+	double zoom = near->zoom;
 	bool still = near->still && (int32_t)(near->still - qoo_now_msec()) > 0;
 	still = near->zoom > 0 && (still || cursor->buttons_down > 0 ||
 		cursor->mode != QOO_MODE_PASSTHROUGH);
-	if (!still) {
-		if (cursor->focus && cursor->focus != toplevel && can_be_near(audience, cursor->focus)) {
-			toplevel = cursor->focus;
-			near_to(audience, toplevel);
+	if (!still && !audience->server->locked) {
+		struct qoo_toplevel *toplevel = near_next(audience);
+		near->id = toplevel ? toplevel->id : 0;
+		if (toplevel && toplevel->id != was) {
+			near_to(audience, toplevel, zoom > 0 ? near->y +
+				(cursor->guest_y - audience->my) / zoom : 0);
 		}
-		near_place(audience, toplevel);
+		if (toplevel) {
+			near_place(audience, toplevel);
+		}
+		if (near->id != was || near->zoom != zoom) {
+			qoo_panel_update(audience->server); // (it says so)
+		}
+	}
+	if (near->id == 0 || near->zoom <= 0) {
+		return;
 	}
 	audience->x = near->x;
 	audience->y = near->y;
@@ -345,7 +364,9 @@ static void aim(struct qoo_audience *audience) {
 			audience->zoom = view->zoom;
 			return;
 		}
+		uint32_t near = audience->near.id; // (which has nothing to do with this)
 		fit(audience);
+		audience->near.id = near;
 		return;
 	}
 	struct wlr_box box = qoo_desktop_full(output, audience->desktop) ? output->box :
@@ -365,6 +386,7 @@ static void turn(struct qoo_audience *audience, struct qoo_output *output,
 		int desktop) {
 	audience->output = output;
 	audience->desktop = desktop;
+	audience->near.zoom = 0; // (there is nothing there that has to stay put)
 	qoo_own_aim(audience);
 	changed(audience);
 	qoo_panel_update(audience->server);
@@ -382,6 +404,7 @@ void qoo_own_forget(struct qoo_output *output, int desktop) {
 			}
 		}
 		if (audience->own && audience->output == output && audience->desktop == desktop) {
+			audience->near.zoom = 0; // (nor is it where it was)
 			qoo_own_aim(audience);
 			changed(audience);
 		}
@@ -479,12 +502,13 @@ void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) 
 	if (!audience || (toplevel && !qoo_own_near_can(cursor, toplevel))) {
 		return;
 	}
+	double y = audience->y + (cursor->guest_y - audience->my) / audience->zoom;
 	if (toplevel && cursor->focus != toplevel) {
 		qoo_cursor_set_focus(cursor, toplevel); // (it is the one they are in)
 	}
 	stand_back(audience);
 	if (toplevel) {
-		near_to(audience, toplevel);
+		near_to(audience, toplevel, y);
 		qoo_own_aim(audience);
 	}
 	changed(audience);
@@ -503,17 +527,40 @@ static int near_settled(void *data) {
 	return 0;
 }
 
-/* They press, or have let go: the picture stays as it is meanwhile, and a
- * little longer. */
+/* What their keys are for when that window goes, if it was brought up to them: what
+ * they see next. NULL: that is not for here to say. */
+struct qoo_toplevel *qoo_own_after(struct qoo_cursor *cursor, struct qoo_toplevel *gone) {
+	struct qoo_audience *audience = own_of(cursor);
+	struct qoo_toplevel *parent = audience && audience->near.id == gone->id ?
+		qoo_toplevel_by_id(cursor->server, audience->near.parent) : NULL;
+	return can_be_near(audience, parent) ? parent : NULL;
+}
+
+/* Does it lie over all the rest for them: it, and what belongs to it? Whatever the
+ * others have put in front of it. */
+bool qoo_own_lifts(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
+	struct qoo_toplevel *near = audience->near.id ?
+		qoo_toplevel_by_id(audience->server, audience->near.id) : NULL;
+	struct wlr_xdg_toplevel *each = near ? toplevel->xdg_toplevel : NULL;
+	while (each && each != near->xdg_toplevel) {
+		each = each->parent;
+	}
+	return each != NULL;
+}
+
+/* They press, or have let go: the picture stays as it is meanwhile, and, where it
+ * was the picture they pressed, a little longer. */
 void qoo_own_pressed(struct qoo_cursor *cursor, bool down) {
 	struct qoo_audience *audience = own_of(cursor);
 	struct near *near = audience ? &audience->near : NULL;
-	struct qoo_toplevel *toplevel = near && near->id ?
-		qoo_toplevel_by_id(cursor->server, near->id) : NULL;
-	if (!toplevel) {
+	if (!near || !near->id) {
 		return;
 	}
-	if (down && !cursor->launcher && cursor->guest_y >= cursor->server->panel_height) {
+	struct qoo_toplevel *toplevel = qoo_toplevel_by_id(cursor->server, near->id);
+	if (down) {
+		near->held = !cursor->launcher && cursor->guest_y >= cursor->server->panel_height;
+	}
+	if (down && near->held && can_be_near(audience, toplevel)) {
 		struct wlr_box frame;
 		qoo_audience_frame(audience, toplevel, &frame);
 		double x = audience->x + (cursor->guest_x - audience->mx) / audience->zoom - frame.x;
@@ -526,10 +573,10 @@ void qoo_own_pressed(struct qoo_cursor *cursor, bool down) {
 	if (!near->timer) {
 		near->timer = wl_event_loop_add_timer(cursor->server->loop, near_settled, audience);
 	}
-	near->still = qoo_now_msec() + STILL_MS;
-	near->still += near->still == 0;
+	near->still = near->held ? qoo_now_msec() + STILL_MS : 0;
+	near->still += near->held && near->still == 0;
 	if (near->timer) {
-		wl_event_source_timer_update(near->timer, STILL_MS + 1);
+		wl_event_source_timer_update(near->timer, near->held ? STILL_MS + 1 : 1);
 	}
 }
 
@@ -705,8 +752,21 @@ bool qoo_own_edge(struct qoo_cursor *cursor, bool go) {
 	return dx || dy;
 }
 
-/* What they see of the desktop they are on, as its windows have it. */
-void qoo_own_area(struct qoo_cursor *cursor, struct wlr_box *area) {
+/* Where they point, for what is opened there: as they look at it without the window
+ * that is brought up to them. */
+void qoo_own_spot(struct qoo_cursor *cursor, double *x, double *y) {
+	struct qoo_audience *audience = own_of(cursor);
+	if (audience && audience->output) {
+		uint32_t near = stand_back(audience);
+		qoo_audience_spot(cursor->server, cursor->guest, cursor->guest_x, cursor->guest_y,
+			x, y);
+		stand_near(audience, near);
+	}
+}
+
+/* What they see of the desktop they are on, as its windows have it. `now`: with the
+ * window that is brought up to them, for what they do with it. */
+void qoo_own_area(struct qoo_cursor *cursor, bool now, struct wlr_box *area) {
 	struct qoo_audience *audience = own_of(cursor);
 	*area = (struct wlr_box){0};
 	if (!audience || !audience->output) {
@@ -717,7 +777,7 @@ void qoo_own_area(struct qoo_cursor *cursor, struct wlr_box *area) {
 		return;
 	}
 	double l, t, r, b;
-	uint32_t near = stand_back(audience); // (one window is no room for another)
+	uint32_t near = now ? 0 : stand_back(audience); // (one is no room for another)
 	qoo_audience_spot(cursor->server, cursor->guest, 0, cursor->server->panel_height,
 		&l, &t);
 	qoo_audience_spot(cursor->server, cursor->guest, audience->width, audience->height,
@@ -1194,7 +1254,7 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 		turned(audience, all, seen);
 	}
 	if (near) {
-		audience->near.still = 0; // (it is another picture anyhow)
+		audience->near.zoom = 0; // (it is another picture anyhow)
 		stand_near(audience, near);
 	}
 	changed(audience);

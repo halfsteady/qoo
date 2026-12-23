@@ -301,11 +301,28 @@ static void refresh(struct qoo_audience *audience) {
 		sizeof(*audience->item));
 	audience->nitem = 0;
 	bool again = false; // the order from here on is another one
-	struct qoo_toplevel *toplevel;
-	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
-		if (!sees(audience, toplevel) || (audience->near.id && pinned(audience, toplevel))) {
+	int count = wl_list_length(&server->toplevels), at = 0;
+	struct qoo_toplevel *each, *order[count + 1];
+	wl_list_for_each_reverse(each, &server->toplevels, link) {
+		if (!sees(audience, each) || (audience->near.id && pinned(audience, each))) {
 			continue; // (what is on the glass would lie over what they look at)
 		}
+		order[at++] = each;
+	}
+	if (audience->near.id) {
+		struct qoo_toplevel *over[count + 1]; // (and that lies over all the rest)
+		int low = 0, high = 0;
+		for (int i = 0; i < at; i++) {
+			if (qoo_own_lifts(audience, order[i])) {
+				over[high++] = order[i];
+			} else {
+				order[low++] = order[i];
+			}
+		}
+		memcpy(order + low, over, (size_t)high * sizeof(*over));
+	}
+	for (int i = 0; i < at; i++) {
+		struct qoo_toplevel *toplevel = order[i];
 		struct item *item = &audience->item[audience->nitem++];
 		enum qoo_level sight = look_of(audience, toplevel);
 		int k = 0;

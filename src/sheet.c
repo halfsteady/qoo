@@ -669,8 +669,9 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 		qoo_plane_on(at, on)); // (one on every desktop is on that too)
 	if (by && by->own && (qoo_own_near(by) == toplevel->id ||
 			qoo_own_near_can(by, toplevel))) {
-		add_item(sheet, "near", qoo_own_near(by) == toplevel->id ?
-			"Back to the view before" : "Fit to my screen", ACT_WIN_NEAR);
+		bool back = qoo_own_near(by) == toplevel->id;
+		add_item(sheet, "near", back ? "Back to the view before" : "Fit to my screen",
+			ACT_WIN_NEAR)->b = back; // (what it does is what it says)
 		add_sep(sheet);
 	}
 	if (!toplevel->fullscreen && (!plane || toplevel->tile == QOO_TILE_MAXIMIZED)) {
@@ -3310,7 +3311,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 
 	case ACT_WIN_NEAR:
-		qoo_own_near_set(cursor, qoo_own_near(cursor) == window->id ? NULL : window);
+		qoo_own_near_set(cursor, row.b ? NULL : window);
 		break;
 	case ACT_WIN_MAX:
 		qoo_toplevel_toggle_maximize(window);

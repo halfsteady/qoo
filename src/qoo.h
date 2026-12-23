@@ -1037,7 +1037,7 @@ void qoo_plane_point_for(struct qoo_cursor *cursor, struct qoo_toplevel *topleve
 bool qoo_plane_in_view(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_plane_area(struct qoo_cursor *cursor, struct wlr_box *area);
 void qoo_plane_area_for(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
-	struct wlr_box *area);
+	bool now, struct wlr_box *area);
 struct wlr_scene_tree *qoo_plane_tree(struct qoo_output *output);
 bool qoo_plane_copying(struct qoo_output *output);
 bool qoo_plane_near(struct qoo_toplevel *toplevel);
@@ -1375,7 +1375,9 @@ void qoo_own_place(struct qoo_cursor *cursor);
 void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit);
 void qoo_own_moved(struct qoo_cursor *cursor);
 void qoo_own_snap(struct qoo_cursor *cursor, const struct wlr_box *area);
-void qoo_own_area(struct qoo_cursor *cursor, struct wlr_box *area);
+void qoo_own_area(struct qoo_cursor *cursor, bool now, struct wlr_box *area);
+void qoo_own_spot(struct qoo_cursor *cursor, double *x, double *y);
+struct qoo_toplevel *qoo_own_after(struct qoo_cursor *cursor, struct qoo_toplevel *gone);
 bool qoo_own_in_view(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_forget(struct qoo_output *output, int desktop);
 void qoo_own_pan(struct qoo_cursor *cursor, double dx, double dy);

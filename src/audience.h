@@ -45,6 +45,7 @@ struct near {
 	double at;       // and where in it they pressed last: that stays in sight
 	bool pressed;    // since it was put in its place
 	uint32_t still;  // until then it stays where it is, whatever happens
+	bool held;       // it is that picture they pressed, and not the bar or a menu
 	double x, y, zoom; // where that is
 	struct wl_event_source *timer;
 };
@@ -130,6 +131,7 @@ void qoo_audience_frame(struct qoo_audience *audience, struct qoo_toplevel *topl
 bool qoo_own_begin(struct qoo_audience *audience);
 void qoo_own_end(struct qoo_audience *audience);
 void qoo_own_aim(struct qoo_audience *audience);
+bool qoo_own_lifts(struct qoo_audience *audience, struct qoo_toplevel *toplevel);
 void qoo_own_glass(struct qoo_audience *audience, const struct wlr_box *box,
 	struct own_view *view);
 void qoo_own_resize(struct qoo_audience *audience, int width, int height, int dense);

@@ -1441,7 +1441,9 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	if (wlr_box_empty(&area)) {
 		qoo_output_usable_box(server, lx, ly, &area);
 	}
-	if (owner) {
+	if (owner && owner->own) {
+		qoo_own_spot(owner, &lx, &ly);
+	} else if (owner) {
 		qoo_plane_point(owner, lx, ly, &lx, &ly);
 	}
 	/* (However much of an infinite desktop there is to be seen, no window is
@@ -1536,7 +1538,10 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		qoo_plane_point_for(cursor, toplevel, x, y, &x, &y);
 		toplevel_area(toplevel, &area);
 		if (cursor->own) {
-			qoo_plane_area_for(cursor, toplevel, &area);
+			qoo_plane_area_for(cursor, toplevel, false, &area);
+			if (!toplevel->sticky) {
+				qoo_own_spot(cursor, &x, &y);
+			}
 		}
 		qoo_toplevel_frame_box(toplevel, &frame);
 		frame.x = (int)x - frame.width / 2;
