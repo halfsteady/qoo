@@ -211,7 +211,7 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 			toplevel) ? "true" : "false");
 	} else if (!qoo_access_none(&toplevel->access)) {
 		fputs(",\"open_to\":", out);
-		qoo_access_cursors(toplevel->server, out, &toplevel->access, true);
+		qoo_access_cursors(toplevel->server, out, &toplevel->access);
 		fputs(",\"access\":", out);
 		qoo_access_write(out, &toplevel->access);
 	}

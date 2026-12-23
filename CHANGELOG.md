@@ -8,7 +8,7 @@
 - **Lending is a step of its own**: *Lend a cursor to an agent…*, choose the install and the task, see what it will be able to do, and lend. It is no longer in the settings, and nothing is asked twice. What you choose is for that loan, unless you save it as the usual permissions.
 - On an infinite desktop a window's menu has no full screen, pinning or tiling, and its frame no maximize button: they mean nothing there.
 - Somebody who is kept off the desktop they are on is taken to one they may use. They used to be stuck there. If none is open to them, a screen of their own says so until one is.
-- *Keep them to* a desktop, in somebody's menu, is for a while: *No longer* brings back what was said before, also that they were not to be on some other one at all. With several screens it is about all of them.
+- *Keep them to* a desktop, in somebody's menu, is for a while: *No longer* brings back what was said before, also that they were not to be on some other one at all. It is about all screens, also one that is plugged in later, and all desktops, also new ones; and it holds for somebody who has left and comes again.
 - Somebody with a new name or colour is still who they were: what was said of them goes with them, also on screens that are not plugged in just now.
 - A name under a pointer no longer lies over a menu: it fades there.
 - What a qooer may not see is not in the pictures they are given, nor in what the bar, a note or a list says, down to the name of a desktop that is closed to them.

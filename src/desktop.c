@@ -124,20 +124,6 @@ bool qoo_cursor_kept(struct qoo_cursor *cursor, struct qoo_output *output) {
 	return false;
 }
 
-/* Is somebody kept to one desktop, for now? */
-bool qoo_person_kept(struct qoo_person *who) {
-	struct qoo_cursor *cursor = qoo_person_cursor(who);
-	struct qoo_grant *grant = cursor ? qoo_grant_for_cursor(who->server, cursor->id) : NULL;
-	bool kept = grant && grant->fence_kept;
-	struct qoo_output *output;
-	wl_list_for_each(output, &who->server->outputs, link) {
-		for (int d = 0; d < output->ndesktops; d++) {
-			kept = kept || qoo_access_kept_off(&output->desktop_access[d], who->id);
-		}
-	}
-	return kept;
-}
-
 /* On the desktop that is showing where it is, and allowed to be. */
 bool qoo_cursor_here(struct qoo_cursor *cursor) {
 	if (cursor->away) {
@@ -858,58 +844,84 @@ void qoo_desktop_layout_changed(struct qoo_server *server) {
 /* How many of a screen's desktops somebody may be on. */
 static int open_count(struct qoo_output *output, struct qoo_person *who) {
 	int n = 0;
-	for (int d = 0; who && d < output->ndesktops; d++) {
+	for (int d = 0; d < output->ndesktops; d++) {
 		n += qoo_level_on(who, output, d, NULL) > QOO_NOTHING;
 	}
 	return n;
 }
 
-/* How many are left to them then. One who is at the main screen, or is kept to
- * this one, has nothing from what another screen shows. */
+/* How many are left to them, if this screen's change: one who is at the main
+ * screen has nothing from what another one shows. Anybody else goes to any that
+ * is on, unless they are fenced in. */
 static int left_to(struct qoo_person *who, struct qoo_output *output) {
-	struct qoo_cursor *cursor = who ? qoo_person_cursor(who) : NULL;
-	if (!who || who->seat || (cursor && cursor->fence)) {
+	struct qoo_cursor *cursor = qoo_person_cursor(who);
+	if (who->seat) {
 		return open_count(output, who);
 	}
 	int n = 0;
 	struct qoo_output *other;
 	wl_list_for_each(other, &who->server->outputs, link) {
-		n += open_count(other, who);
+		n += !wlr_box_empty(&other->box) && (!cursor || !cursor->fence ||
+			cursor->fence == other) ? open_count(other, who) : 0;
 	}
 	return n;
 }
 
-/* Is somebody who is being kept to one desktop not to be on this new screen
- * either? (If they are left with none, this may be the one that it is on.) */
-static bool kept_elsewhere(struct qoo_person *who, struct qoo_output *output) {
-	int n = 0;
-	struct qoo_output *other;
-	wl_list_for_each(other, &who->server->outputs, link) {
-		n += other != output ? open_count(other, who) : 0;
+/* Are they being kept to a desktop of each of the other screens? */
+static bool kept_on_each(struct qoo_person *who, struct qoo_output *but) {
+	bool each = who->nkeeps > 0;
+	struct qoo_output *output;
+	wl_list_for_each(output, &who->server->outputs, link) {
+		bool on = output == but;
+		for (int d = 0; !on && d < output->ndesktops; d++) {
+			on = !qoo_kept_off(who, output, d);
+		}
+		each = each && on;
 	}
-	return n > 0 && qoo_person_kept(who);
+	return each;
 }
 
-/* A screen has been plugged in. A lent cursor that is kept to one desktop
- * of the screen it is on is not given the run of this one, and nor is somebody
- * who is being kept to one. */
+/* A screen has been plugged in. A lent cursor that is kept to one desktop of each
+ * is so on this one as well; and one that is off some of them has not got the run
+ * of this one. (Whoever is being kept to a desktop is not let onto it.) */
 void qoo_desktop_output_added(struct qoo_output *output) {
 	struct qoo_server *server = output->server;
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_output *at = NULL;
 		qoo_cursor_desktop(cursor, &at);
-		if (cursor->own && at != output && kept_elsewhere(cursor->who, output)) {
-			qoo_access_before(server);
-			for (int d = 0; d < output->ndesktops; d++) {
-				qoo_access_keep_off(&output->desktop_access[d], cursor->who->id, true);
+		if (!qoo_cursor_roams(cursor) || cursor->own || cursor->fence || !at ||
+				at == output || !qoo_cursor_kept(cursor, at)) {
+			continue;
+		}
+		qoo_access_before(server);
+		if (kept_on_each(cursor->who, output)) {
+			qoo_kept_to(cursor->who, output, output->desktop);
+		}
+		for (int d = 0; !cursor->who->nkeeps && d < output->ndesktops; d++) {
+			if (d != output->desktop && !output->desktop_owner[d]) {
+				qoo_access_say(&output->desktop_access[d], cursor->who->id, QOO_NOTHING);
 			}
-			qoo_access_after(server);
-		} else if (qoo_cursor_roams(cursor) && !cursor->own && !cursor->fence && at &&
-				at != output && qoo_cursor_kept(cursor, at) && !qoo_cursor_kept(cursor, output)) {
-			qoo_desktop_keep_to(cursor, output, output->desktop);
+		}
+		qoo_access_after(server);
+	}
+}
+
+/* Who is off a desktop, by their cursors: by name, or for now. */
+static void write_closed(struct qoo_output *output, int desktop, FILE *out) {
+	struct qoo_person *who;
+	bool first = true;
+	fputc('[', out);
+	wl_list_for_each(who, &output->server->people, link) {
+		struct qoo_cursor *cursor = qoo_person_cursor(who);
+		uint32_t id = cursor ? cursor->id : who->seat;
+		if (id && !output->desktop_owner[desktop] && (qoo_kept_off(who, output, desktop) ||
+				qoo_access_said(&output->desktop_access[desktop], who->id) == QOO_NOTHING)) {
+			fprintf(out, "%s%u", first ? "" : ",", id);
+			first = false;
 		}
 	}
+	fputc(']', out);
 }
 
 void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
@@ -972,7 +984,7 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 		for (int d = 0; d < output->ndesktops; d++) {
 			fputs(d ? "," : "", out);
 			if (!server->ipc_cursor) {
-				qoo_access_cursors(server, out, &output->desktop_access[d], false);
+				write_closed(output, d, out);
 			} else if (qoo_desktop_open_to(output, d, server->ipc_cursor)) {
 				fputs("[]", out);
 			} else { // (who else is kept off it is none of a share's business)
@@ -984,7 +996,7 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 			for (int d = 0; d < output->ndesktops; d++) {
 				struct qoo_access *access = qoo_desktop_access(output, d);
 				fputs(d ? "," : "", out);
-				qoo_access_cursors(server, out, access ? access : &nothing, true);
+				qoo_access_cursors(server, out, access ? access : &nothing);
 			}
 			fputs("],\"access\":[", out);
 			for (int d = 0; d < output->ndesktops; d++) {
@@ -1151,18 +1163,20 @@ static void desktops_said(struct qoo_output *output, uint32_t closed_to) {
 
 /* Say what somebody (or, with none, everybody) may do with what is on a
  * desktop. Nothing: they are kept off it, though never off the last one that is
- * open to them. */
-bool qoo_desktop_say(struct qoo_output *output, int desktop, struct qoo_person *who,
-		enum qoo_level level) {
+ * open to them. One that is opened to them (`in`) is so at once, also if they are
+ * being kept to others. */
+static bool desktop_say(struct qoo_output *output, int desktop, struct qoo_person *who,
+		enum qoo_level level, bool in) {
 	if (desktop < 0 || desktop >= output->ndesktops || output->desktop_owner[desktop]) {
 		return false; // (one made for a full-screen window goes with another)
 	}
 	struct qoo_access *access = &output->desktop_access[desktop];
 	enum qoo_level before = qoo_access_said(access, who ? who->id : 0);
-	if (before == level) {
+	in = in && who && qoo_kept_off(who, output, desktop);
+	if (before == level && !in) {
 		return true;
 	}
-	int had = left_to(who, output);
+	int had = who ? left_to(who, output) : 0;
 	qoo_access_before(output->server);
 	if (!qoo_access_say(access, who ? who->id : 0, level)) {
 		return false;
@@ -1172,56 +1186,49 @@ bool qoo_desktop_say(struct qoo_output *output, int desktop, struct qoo_person *
 		qoo_access_say(access, who->id, before);
 		return false;
 	}
+	if (in) {
+		qoo_kept_to(who, output, desktop);
+	}
 	desktops_said(output, who && level <= QOO_NOTHING ? who->id : 0);
 	return true;
+}
+
+bool qoo_desktop_say(struct qoo_output *output, int desktop, struct qoo_person *who,
+		enum qoo_level level) {
+	return desktop_say(output, desktop, who, level, level > QOO_NOTHING);
 }
 
 /* Let a cursor onto a desktop, or keep it off. */
 bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 		struct qoo_cursor *cursor, bool open) {
-	return cursor && desktop >= 0 && desktop < output->ndesktops &&
-		(open == qoo_desktop_open_to(output, desktop, cursor) ||
-		qoo_desktop_say(output, desktop, cursor->who, open ? QOO_UNSAID : QOO_NOTHING));
+	if (!cursor || desktop < 0 || desktop >= output->ndesktops) {
+		return false;
+	}
+	/* (If they are only off it for now, what was said of them there stands.) */
+	enum qoo_level said = qoo_access_said(&output->desktop_access[desktop], cursor->who->id);
+	enum qoo_level level = !open ? QOO_NOTHING : said > QOO_NOTHING ? said : QOO_UNSAID;
+	return open == qoo_desktop_open_to(output, desktop, cursor) ||
+		desktop_say(output, desktop, cursor->who, level, open);
 }
 
-/* Keep a cursor to one desktop of a screen (or, with none, let it onto them all
- * again, where it may do what it might before). What was said of the others
- * stands: it is so again after. Somebody with a screen of their own is kept off
- * those of the other screens with it; an agent may be lent some of each. */
+/* Keep a cursor to one desktop for now: that one and no other, of any screen. Or
+ * with -1 no longer, and with -2 to the one that each of them shows (or only that
+ * screen), also one that is off just now. */
 bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *screen,
 		int desktop) {
 	struct qoo_server *server = cursor->server;
 	if (desktop >= 0 && (!screen || desktop >= screen->ndesktops)) {
 		return false;
 	}
-	uint32_t who = cursor->who->id;
-	/* (One for a full-screen window goes with the one that window came from.) */
-	while (desktop > 0 && screen->desktop_owner[desktop]) {
-		desktop--;
-	}
-	struct qoo_output *output;
-	wl_list_for_each(output, &server->outputs, link) { // (all of them or none)
-		for (int d = 0; desktop >= 0 && d < output->ndesktops; d++) {
-			if ((output == screen || cursor->own) && !output->desktop_owner[d] &&
-					!qoo_access_room(&output->desktop_access[d], who)) {
-				return false;
-			}
-		}
-	}
 	qoo_access_before(server);
-	wl_list_for_each(output, &server->outputs, link) {
-		if (desktop >= 0 && output != screen && !cursor->own) {
-			continue;
+	qoo_kept_no_more(cursor->who);
+	struct qoo_output *output;
+	wl_list_for_each_reverse(output, &server->outputs, link) {
+		if (desktop != -1 && (!screen || output == screen)) {
+			qoo_kept_to(cursor->who, output, desktop >= 0 ? desktop : output->desktop);
 		}
-		for (int d = 0; d < output->ndesktops; d++) {
-			if (!output->desktop_owner[d]) {
-				qoo_access_keep_off(&output->desktop_access[d], who,
-					desktop >= 0 && (output != screen || d != desktop));
-			}
-		}
-		qoo_desktops_save(output);
 	}
-	if (desktop >= 0) {
+	if (desktop != -1) {
 		qoo_grant_narrowed(server, cursor->id);
 	}
 	qoo_access_after(server);
@@ -1415,17 +1422,18 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	output->desktop_color[index] = 0;
 	output->planes[index] = (struct qoo_plane_state){
 		.on = !owner && qoo_plane_usual(), .zoom = 1};
-	/* Nothing is said of a new one, but whoever is being kept to another is not
-	 * let onto it by that. Nor is an agent that is kept off any. */
+	/* Nothing is said of a new one, but an agent that is kept off any is not let
+	 * onto it by that. (Nor is whoever is being kept to another.) */
+	if (!owner) {
+		qoo_kept_renumber(output, index, 1);
+	}
 	struct qoo_access access = {0};
 	for (int d = 0; !owner && d <= output->ndesktops; d++) {
 		for (int i = 0; d != index && i < QOO_MAX_ACCESS; i++) {
 			uint32_t id = output->desktop_access[d].of[i].who;
 			struct qoo_person *who = id ? qoo_person_by_id(server, id) : NULL;
-			if (who && output->desktop_access[d].of[i].kept) {
-				qoo_access_keep_off(&access, id, true);
-			} else if (who && who->agent && output->desktop_access[d].of[i].level ==
-					QOO_NOTHING && !qoo_access_said(&access, id)) {
+			if (who && who->agent &&
+					output->desktop_access[d].of[i].level == QOO_NOTHING) {
 				qoo_access_say(&access, id, QOO_NOTHING);
 			}
 		}
@@ -1510,6 +1518,9 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	}
 	qoo_views_renumber(output, index, -1);
 	qoo_sheet_renumber(output, index, -1);
+	if (!owned) {
+		qoo_kept_renumber(output, index, -1);
+	}
 	for (int d = index; d + 1 < output->ndesktops; d++) {
 		memcpy(output->desktop_names[d], output->desktop_names[d + 1],
 			sizeof(output->desktop_names[0]));

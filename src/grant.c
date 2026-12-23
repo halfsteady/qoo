@@ -571,16 +571,7 @@ void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow)
 				grant = NULL;
 			}
 		} else if (lent && toast && keep && !strcmp(keep, "on")) {
-			struct qoo_output *output;
-			wl_list_for_each(output, &server->outputs, link) {
-				if (!wlr_box_empty(&output->box) && (!screen || output == screen)) {
-					if (!qoo_desktop_keep_to(lent, output, output->desktop)) {
-						qoo_grant_revoke(server, grant); // (not lent further than that)
-						grant = NULL;
-						break;
-					}
-				}
-			}
+			qoo_desktop_keep_to(lent, screen, -2);
 		}
 		ask->state = grant ? QOO_ASK_ALLOWED : QOO_ASK_DENIED;
 		ask->grant = grant ? grant->id : 0;

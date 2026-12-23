@@ -184,10 +184,6 @@ struct qoo_access {
 	struct {
 		uint32_t who;
 		enum qoo_level level;
-		/* They are kept to another desktop for now, and off this one: what was
-		 * said of them before (or nothing), and is so again after. */
-		bool kept;
-		enum qoo_level was;
 	} of[QOO_MAX_ACCESS];
 };
 
@@ -200,9 +196,18 @@ enum qoo_why {
 	QOO_WHY_DESKTOP,     // of them, on this desktop
 	QOO_WHY_DESKTOP_ALL, // of this desktop, for everybody
 	QOO_WHY_PERSON,      // it is what they may do in general
+	QOO_WHY_KEPT,        // they are being kept to another desktop, for now
 };
 
 /* Somebody who is here, or was: a person or an agent (people.c). */
+/* The desktops of one screen that somebody is being kept to, for now: by bit, of
+ * the ordinary ones. */
+#define QOO_MAX_KEEPS 8
+struct qoo_keep {
+	char screen[32];
+	uint32_t on;
+};
+
 struct qoo_person {
 	struct wl_list link;
 	struct qoo_server *server;
@@ -217,6 +222,8 @@ struct qoo_person {
 	enum qoo_level level; // in general
 	enum qoo_level most;  // and never more than this
 	bool opens; // may open apps even where they may only look, and use those
+	struct qoo_keep keep[QOO_MAX_KEEPS]; // where they are kept to, and nowhere
+	int nkeeps;                          // else (0: they are not being kept)
 	struct qoo_had *had; // what they may do, before something was said (access.c)
 	char was_on[32];     // the screen whose desktop their own screen was at
 	int was_at;          // last, and which one that was: where they come back to
@@ -1154,9 +1161,13 @@ const char *qoo_level_name(enum qoo_level level);
 int qoo_level_by_name(const char *name);
 enum qoo_level qoo_access_said(const struct qoo_access *access, uint32_t who);
 bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level level);
-bool qoo_access_room(const struct qoo_access *access, uint32_t who);
-void qoo_access_keep_off(struct qoo_access *access, uint32_t who, bool off);
-bool qoo_access_kept_off(const struct qoo_access *access, uint32_t who);
+bool qoo_access_saved(struct qoo_server *server, const char *name);
+bool qoo_kept_off(struct qoo_person *who, struct qoo_output *output, int desktop);
+void qoo_kept_to(struct qoo_person *who, struct qoo_output *output, int desktop);
+void qoo_kept_no_more(struct qoo_person *who);
+void qoo_kept_renumber(struct qoo_output *output, int index, int by);
+void qoo_kept_save(struct qoo_server *server);
+void qoo_kept_load(struct qoo_server *server);
 void qoo_access_renamed(struct qoo_server *server, const char *was, const char *name);
 bool qoo_access_none(const struct qoo_access *access);
 struct qoo_access *qoo_desktop_access(struct qoo_output *output, int desktop);
@@ -1177,7 +1188,7 @@ bool qoo_window_say(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level 
 void qoo_access_forget(struct qoo_server *server, uint32_t who);
 void qoo_access_write(FILE *out, const struct qoo_access *access);
 void qoo_access_cursors(struct qoo_server *server, FILE *out,
-	const struct qoo_access *access, bool open);
+	const struct qoo_access *access);
 void qoo_desktop_access_save(struct qoo_output *output);
 void qoo_desktop_access_load(struct qoo_output *output);
 void qoo_access_words(struct qoo_server *server, const struct qoo_access *access,
@@ -1515,7 +1526,6 @@ bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 	struct qoo_cursor *cursor, bool open);
 bool qoo_cursor_kept(struct qoo_cursor *cursor, struct qoo_output *output);
-bool qoo_person_kept(struct qoo_person *who);
 bool qoo_cursor_restricted(struct qoo_cursor *cursor);
 bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);

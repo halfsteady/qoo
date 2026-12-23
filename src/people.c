@@ -140,6 +140,7 @@ void qoo_person_removed(struct qoo_server *server, uint32_t seat) {
 			wl_list_for_each(output, &server->outputs, link) {
 				qoo_desktops_save(output);
 			}
+			qoo_kept_save(server);
 			return;
 		}
 	}
@@ -213,7 +214,6 @@ int qoo_person_exceptions(struct qoo_person *who) {
 	wl_list_for_each(output, &who->server->outputs, link) {
 		for (int d = 0; d < output->ndesktops; d++) {
 			n += !output->desktop_owner[d] &&
-				!qoo_access_kept_off(&output->desktop_access[d], who->id) &&
 				qoo_access_said(&output->desktop_access[d], who->id) != QOO_UNSAID;
 		}
 	}
@@ -230,8 +230,8 @@ static bool make_room(struct qoo_server *server) {
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
 		if (who->level == qoo_level_chosen(server, false) && !who->opens &&
-				!who->admin && qoo_person_exceptions(who) == 0 && !qoo_person_kept(who) &&
-				qoo_person_forget(who)) {
+				!who->admin && qoo_person_exceptions(who) == 0 && !who->nkeeps &&
+				!qoo_access_saved(server, who->name) && qoo_person_forget(who)) {
 			return true;
 		}
 	}
@@ -273,6 +273,7 @@ bool qoo_person_forget(struct qoo_person *who) {
 	qoo_person_gone(who);
 	people_save(server);
 	qoo_access_renamed(server, name, NULL);
+	qoo_kept_save(server);
 	qoo_panel_update(server);
 	return true;
 }
@@ -329,6 +330,7 @@ void qoo_person_like(struct qoo_person *who, const char *name, const float color
 		people_save(who->server);
 		if (strcmp(was, who->name)) { // (what was said of them is kept by name)
 			qoo_access_renamed(who->server, was, who->name);
+			qoo_kept_save(who->server);
 		}
 	}
 }
@@ -341,12 +343,26 @@ static void write_person(struct qoo_person *who, FILE *out) {
 	fprintf(out, "{\"id\":%u,\"name\":", who->id);
 	qoo_json_string(out, who->name);
 	fprintf(out, ",\"color\":\"#%02x%02x%02x\",\"agent\":%s,\"admin\":%s,"
-		"\"level\":\"%s\",\"most\":\"%s\",\"opens\":%s,\"known\":%s,\"audience\":", (int)(who->color[0] * 255),
+		"\"level\":\"%s\",\"most\":\"%s\",\"opens\":%s,\"known\":%s,\"kept\":", (int)(who->color[0] * 255),
 		(int)(who->color[1] * 255), (int)(who->color[2] * 255),
 		who->agent ? "true" : "false", who->admin ? "true" : "false",
 		qoo_level_name(who->level), qoo_level_name(who->most),
 		who->opens ? "true" : "false",
 		who->stays ? "true" : "false");
+	for (int i = 0; i < who->nkeeps; i++) {
+		fputs(i ? "," : "{", out);
+		qoo_json_string(out, who->keep[i].screen);
+		const char *open = ":[";
+		for (int d = 0; d < QOO_MAX_DESKTOPS; d++) { // (of the ordinary ones)
+			if (who->keep[i].on & 1u << d) {
+				fprintf(out, "%s%d", open, d + 1);
+				open = ",";
+			}
+		}
+		fputs(open[0] == ':' ? ":[]" : "]", out);
+	}
+	fputs(who->nkeeps ? "}" : "null", out);
+	fputs(",\"audience\":", out);
 	uint32_t audience = qoo_audience_of(who);
 	fprintf(out, audience ? "%u" : "null", audience);
 	if (!cursor) {
@@ -361,12 +377,15 @@ static void write_person(struct qoo_person *who, FILE *out) {
 		char name[48];
 		qoo_desktop_label(output, desktop, name, sizeof(name));
 		/* (Is that a desktop that whoever comes in next may be on, whoever
-		 * that is? Not if somebody is kept off it by name: it may be them.) */
+		 * that is? Not if it is closed to somebody, for whatever reason: it may
+		 * be them. An agent does not come in that way, nor does a guest.) */
 		struct qoo_access *access = qoo_desktop_access(output, desktop);
 		bool open = !output->desktop_owner[desktop] && (access && access->everyone ?
 			access->everyone : qoo_level_chosen(who->server, false)) > QOO_NOTHING;
-		for (int i = 0; access && i < QOO_MAX_ACCESS; i++) {
-			open = open && !(access->of[i].who && access->of[i].level == QOO_NOTHING);
+		struct qoo_person *any;
+		wl_list_for_each(any, &who->server->people, link) {
+			open = open && (any->agent || any->outside ||
+				qoo_level_on(any, output, desktop, NULL) > QOO_NOTHING);
 		}
 		fprintf(out, ",\"desktop_open\":%s", open ? "true" : "false");
 		fputs(",\"output\":", out);
@@ -475,4 +494,5 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 void qoo_people_init(struct qoo_server *server) {
 	wl_list_init(&server->people);
 	people_load(server);
+	qoo_kept_load(server);
 }

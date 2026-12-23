@@ -409,7 +409,7 @@ class Door:
                 screen.end = None
         try:
             screen.wishes[web] = size
-            await self.resize(screen)
+            await asyncio.shield(self.fit(screen))
             await self.show(web, screen.socket, [], screen)
             there = {one["id"] for one in (await self.qoo.cmd("audiences")).get("audiences", [])}
             await web.close("The connection was lost." if screen.id in there else
@@ -418,7 +418,7 @@ class Door:
             screen.viewers -= 1
             screen.wishes.pop(web, None)
             if screen.wishes:  # (whoever stays has it as big as they need)
-                screen.fit = asyncio.ensure_future(self.resize(screen))
+                self.fit(screen)
             if not screen.viewers:
                 screen.left += 1
                 screen.end = asyncio.get_running_loop().call_later(
@@ -439,8 +439,13 @@ class Door:
             raise Refused("How big is it to be?")
         return max(320, min(3840, int(width))), max(240, min(2160, int(height)))
 
-    async def resize(self, screen):
-        await whole(self.resized(screen))
+    def fit(self, screen):
+        """One at a time: what is wished meanwhile is seen to by the one that is at
+        it. (It goes on to its end, whoever wanted it.)"""
+        if not screen.fit or screen.fit.done():
+            screen.fit = asyncio.ensure_future(self.resized(screen))
+            screen.fit.add_done_callback(lambda done: done.cancelled() or done.exception())
+        return screen.fit
 
     async def resized(self, screen):
         """As big as the window of the first who came: with two at it, it does
@@ -512,7 +517,7 @@ class Door:
                 size = words[-1].split("x")
                 if len(words) == 2 and words[0] == "size" and len(size) == 2:
                     screen.wishes[web] = self.size(*size)
-                    await self.resize(screen)
+                    await asyncio.shield(self.fit(screen))
 
     async def to_browser(self, web, reader):
         while True:

@@ -928,8 +928,9 @@ static void write_audience(struct qoo_audience *audience, FILE *out) {
 			first = false;
 		}
 	}
-	fprintf(out, "},\"person\":%u,\"own\":%s,\"cursor\":", audience->who->id,
-		audience->own ? "true" : "false");
+	fprintf(out, "},\"person\":%u,\"own\":%s,\"waiting\":%s,\"cursor\":",
+		audience->who->id, audience->own ? "true" : "false",
+		qoo_own_waits(audience) ? "true" : "false"); // (for a desktop open to them)
 	fprintf(out, audience->cursor ? "%u}" : "null}",
 		audience->cursor ? audience->cursor->id : 0);
 }

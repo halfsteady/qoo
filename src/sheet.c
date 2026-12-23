@@ -375,7 +375,7 @@ static const char *why_words(enum qoo_why why) {
 	return why == QOO_WHY_OPENED ? "opened it" : why == QOO_WHY_ADMIN ? "an admin" :
 		why == QOO_WHY_WINDOW_ALL ? "as for everyone" : why == QOO_WHY_DESKTOP ||
 		why == QOO_WHY_DESKTOP_ALL ? "as on this desktop" :
-		why == QOO_WHY_PERSON ? "by default" : "";
+		why == QOO_WHY_PERSON ? "by default" : why == QOO_WHY_KEPT ? "for now" : "";
 }
 
 /* Everybody, and then one by one: what they may do with a window or, with none,
@@ -421,6 +421,7 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		enum qoo_level said = qoo_access_said(access, who->id);
 		enum qoo_level level = toplevel ? qoo_level_of(who, toplevel, &why) :
 			qoo_level_on(who, output, desktop, &why);
+		said = why == QOO_WHY_KEPT ? QOO_UNSAID : said; // (it does not count for now)
 		snprintf(id, sizeof(id), "who-%u", who->id);
 		row = add_level(sheet, id, who->name, action, level, said != QOO_UNSAID);
 		who_is(row, who);
@@ -678,7 +679,7 @@ static void about_words(struct qoo_person *who, struct qoo_cursor *by, const cha
 	snprintf(text, size, "%s%s%s%s%s%s%s%s%s%s", !cursor && !qoo_audience_of(who) ?
 		"Not here now" : where, screen ? " of " : "", screen ? screen : "",
 		where[0] && how[0] ? "  ·  " : "", how,
-		qoo_person_kept(who) ? "  ·  kept there" : "", more,
+		who->nkeeps ? "  ·  kept there" : "", more,
 		from ? "  ·  from " : "", from ? from + 3 : "",
 		!who->admin && qoo_audience_of(who) ? "  ·  own screen" : "");
 }
@@ -745,7 +746,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->b = on;
 		row->stay = true;
 		snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
-		if (qoo_person_kept(who)) {
+		if (who->nkeeps) {
 			row = add_item(sheet, "all", who->agent ? "No longer: let it onto the others again" :
 				"No longer: let them onto the others again", ACT_Q_ONLY);
 			row->a = who->id;
@@ -776,7 +777,8 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 			}
 			enum qoo_why why;
 			enum qoo_level level = qoo_level_on(who, output, d, &why);
-			bool said = qoo_access_said(&output->desktop_access[d], who->id) != QOO_UNSAID;
+			bool said = why != QOO_WHY_KEPT &&
+				qoo_access_said(&output->desktop_access[d], who->id) != QOO_UNSAID;
 			qoo_desktop_words(output, d, by, name, sizeof(name), true);
 			if (output == first) {
 				snprintf(id, sizeof(id), "desk-%d", d + 1);
@@ -793,7 +795,6 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 			snprintf(row->value, sizeof(row->value), "%s%s%s", here ?
 				who->agent ? "it is here" : "they are here" : "",
 				here && !said ? "  ·  " : "",
-				qoo_access_kept_off(&output->desktop_access[d], who->id) ? "for now" :
 				said ? "" :
 				why == QOO_WHY_DESKTOP_ALL ? "as for everyone" : why_words(why));
 			snprintf(row->ref, sizeof(row->ref), "%s", output->wlr_output->name);
@@ -3227,8 +3228,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		if (output && about) {
 			/* "Only that desktop" means no other screen's either. */
 			if (!qoo_desktop_keep_to(about, output, row.b)) {
-				qoo_notify_show(server, cursor, "That was not done", "Too much is "
-					"said of too many people on those desktops already.");
+				break;
 			} else if (grant && grant->own_cursor && row.b >= 0 && !about->fence) {
 				qoo_grant_set_fence(server, grant, output);
 				grant->fence_kept = about->fence != NULL;

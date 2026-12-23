@@ -2872,7 +2872,9 @@ def test_qooers_stay_on_their_desktop(s):
     click = lambda row: (right_click(s, 1, *panel_item(s, "cursor", cid)), click_row(s, row))
     click("all")
     s.cmd("key", 1, "Escape")
-    assert desktops_of(s, "closed") == [[], [], [cid], []]  # (as was said before)
+    # (As was said before; and one that is off any is not let onto a new one.)
+    assert desktops_of(s, "closed") == [[], [], [cid], [cid]]
+    s.cmd("desktop-open", "HEADLESS-1", 4, cid, "on")
     s.cmd("desktop-open", "HEADLESS-1", 3, cid, "on")
     s.cmd("desktop-open", "HEADLESS-1", 1, cid, "off")
     cursors = s.cursors()
@@ -2956,7 +2958,7 @@ def test_qooers_stay_on_their_desktop(s):
     assert kept() is None and "all" not in [r["id"] for r in sheet(s)["rows"]]
     click_row(s, "only")
     assert [sheet_row(s, f"desk-{n}")["pick"] for n in (1, 2, 3, 4)] == ["all"] + ["nothing"] * 3
-    assert kept() == "|" + "|".join([f"c:{two}=nothing<default"] * 3), kept()
+    assert kept() is None and s.cmd("settings")["settings"]["kept"] == f"c:{two}=HEADLESS-1:1"
     s.cmd("key", 1, "Escape")
     # I go to desktop 2: it stays, and moving its mouse does not bring it. (Its
     # pointer is there to be seen, for the bar, and touches nothing else.)
@@ -2976,6 +2978,7 @@ def test_qooers_stay_on_their_desktop(s):
     s.cmd("cursor-remove", two)
     assert not tips()[lent]["ring"]
     assert desktops_of(s, "closed") == [[], [lent], [lent], [lent]] and kept() is None
+    assert "kept" not in s.cmd("settings")["settings"]
     assert s.new_cursor("another") and desktops_of(s, "closed") == [[], [lent], [lent], [lent]]
     s.alive()
 
@@ -8949,6 +8952,19 @@ def test_one_address(s):
     s.cmd("person", their["Robin B"]["id"], "desktop", screen_name(s), 2, "nothing")
     wait_for(lambda: "Payroll" not in str(where()), "it not to be told any more")
     s.cmd("person", their["Robin B"]["id"], "desktop", screen_name(s), 2, "default")
+    wait_for(lambda: "Payroll" in str(where()), "the name of it")
+    s.cmd("person", their["Robin B"]["id"], "level", "nothing")
+    wait_for(lambda: "Payroll" not in str(where()), "it not to be told any more")
+    s.cmd("person", their["Robin B"]["id"], "level", "all")
+    wait_for(lambda: "Payroll" in str(where()), "the name of it")
+    s.cmd("sheet", 1, "person", their["Robin B"]["id"])  # (kept to another, for a while)
+    if s.cursors()[their["Robin B"]["cursor"]]["desktop"] == 2:
+        s.cmd("desktop", their["Robin B"]["cursor"], 1)
+        s.cmd("sheet", 1, "person", their["Robin B"]["id"])
+    click_row(s, "only")
+    wait_for(lambda: "Payroll" not in str(where()), "it not to be told any more")
+    click_row(s, "all")
+    s.cmd("sheet", 1, "close")
     # What is wrong is said.
     for query, why in (("screen=own&name=&width=800&height=600", "called"), ("screen=other", "no such screen"),
                        ("screen=own&name=Sam&width=a&height=600", "big"),
@@ -9336,6 +9352,58 @@ def test_pictures_that_were_thrown_away(s):
     s.alive()
 
 
+def test_a_screen_is_fitted_one_at_a_time(s):
+    """Three look at one screen, and qoo takes its time: it is made another size
+    one request after another, never two at once, and ends as big as the window of
+    the first who is still there."""
+    import asyncio
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("door", os.path.join(ROOT, "scripts", "qoo-door"))
+    door = importlib.util.module_from_spec(importlib.util.spec_from_loader("door", loader))
+    loader.exec_module(door)
+    asked, busy = [], []
+
+    class Slow:
+        async def cmd(self, *words):
+            assert not busy, (asked, words)
+            busy.append(words)
+            await asyncio.sleep(0.02)
+            asked.append(words[-1])
+            busy.clear()
+            if words[-1] == "666x666":
+                raise ConnectionError("gone")
+            return {"ok": True}
+
+    async def look():
+        it = door.Door.__new__(door.Door)
+        it.qoo = Slow()
+        screen = door.Screen({"id": 1, "socket": "x", "width": 1000, "height": 700})
+        for n, size in (("a", (900, 640)), ("b", (720, 520)), ("c", (390, 750))):
+            screen.wishes[n] = size
+            it.fit(screen)
+        await asyncio.sleep(0.01)
+        for n in ("a", "b"):  # (while the first is under way)
+            del screen.wishes[n]
+            it.fit(screen)
+        await screen.fit
+        assert asked == ["900x640", "390x750"] and screen.size == (390, 750), asked
+        screen.wishes["d"] = (500, 500)  # (not the first: nothing to be done)
+        await it.fit(screen)
+        assert len(asked) == 2
+        screen.wishes = {"d": (666, 666)}  # one that goes wrong is not the last
+        try:
+            await it.fit(screen)
+            assert False
+        except ConnectionError:
+            screen.wishes = {"d": (640, 480)}
+        await it.fit(screen)
+        assert screen.size == (640, 480)
+
+    asyncio.run(look())
+    s.alive()
+
+
 def test_permissions_on_a_small_screen(s):
     """An admin has the page of all qooers open on a phone: every choice is on it
     and can be clicked, and all of it can be reached with the arrow keys."""
@@ -9385,34 +9453,163 @@ def test_kept_to_a_desktop_and_let_go(s):
     out = screen_name(s)
     alex = Own(s, "Alex")
     rows = lambda: [sheet_row(s, f"desk-{n}")["pick"] for n in (1, 2, 3, 4)]
-    kept = lambda: s.cmd("settings")["settings"][f"desktop_access.{out}"]
+    said = lambda: s.cmd("settings")["settings"][f"desktop_access.{out}"]
+    kept = lambda: s.cmd("settings")["settings"].get("kept")
     # (That is what there was when qoo was started: see the settings below.)
     s.cmd("sheet", 1, "person", alex.who)
     assert rows() == ["all", "nothing", "nothing", "nothing"]
     click_row(s, "all")
-    assert rows() == ["all", "see", "nothing", "all"] and kept() == "|n:Alex=see|n:Alex=nothing|"
+    assert rows() == ["all", "see", "nothing", "all"] and kept() is None
+    assert said() == "|n:Alex=see|n:Alex=nothing|"
     # One that is simply closed to them is not something to be let go of here.
     assert "all" not in {r["id"] for r in sheet(s)["rows"]}
     click_row(s, "only")
     assert rows() == ["all", "nothing", "nothing", "nothing"]
-    assert kept() == "|n:Alex=nothing<see|n:Alex=nothing<nothing|n:Alex=nothing<default", kept()
+    assert (kept(), said()) == (f"n:Alex={out}:1", "|n:Alex=see|n:Alex=nothing|"), (kept(), said())
     click_row(s, "only")  # (twice is as good as once)
     s.cmd("desktop-add", out)  # (nor are they let onto a new one)
     s.cmd("sheet", 1, "person", alex.who)
     assert sheet_row(s, "desk-5")["pick"] == "nothing" and "for now" in sheet_row(s, "desk-5")["value"]
     s.cmd("sheet", 1, "settings", "qooers")
-    said = sheet_row(s, f"person-{alex.who}")["value"]
-    assert "kept there" in said and "exception" not in said, said  # (none that was meant to last)
+    words = sheet_row(s, f"person-{alex.who}")["value"]
+    assert "kept there" in words and "2 exceptions" in words, words  # (those that are to last)
     s.cmd("sheet", 1, "person", alex.who)
-    pick(s, "desk-4", "use")  # (said meanwhile: that stands)
+    pick(s, "desk-4", "use")  # (said meanwhile: so it is, at once, and after)
+    assert rows() == ["all", "nothing", "nothing", "use"] and kept() == f"n:Alex={out}:1+4", kept()
+    # What is said of one by its cursor does not undo what they may do there.
+    s.cmd("desktop-open", out, 2, alex.cursor, "on")
+    s.cmd("sheet", 1, "person", alex.who)
+    assert rows() == ["all", "see", "nothing", "use"], rows()
+    # With one put in before it, and one taken away, it is still the same ones.
+    s.cmd("desktop-remove", out, 1)
+    s.cmd("sheet", 1, "person", alex.who)
+    assert kept() == f"n:Alex={out}:1+3" and rows() == ["see", "nothing", "use", "nothing"], (kept(), rows())
+    s.cmd("desktop-add", out, 1)
+    s.cmd("sheet", 1, "person", alex.who)
+    assert kept() == f"n:Alex={out}:1+4" and rows() == ["see", "nothing", "nothing", "use"], (kept(), rows())
     click_row(s, "all")
-    assert rows() == ["all", "see", "nothing", "use"] and sheet_row(s, "desk-5")["pick"] == "all"
+    assert rows() == ["see", "all", "nothing", "use"] and kept() is None
     s.alive()
 
 
 test_kept_to_a_desktop_and_let_go.settings = (
-    "desktops.HEADLESS-1=|||\ndesktop_access.HEADLESS-1=|n:Alex=nothing<see|n:Alex=nothing<nothing|"
-    "n:Alex=nothing<default\nperson.1=Alex|all|#102030\n")
+    "desktops.HEADLESS-1=|||\ndesktop_access.HEADLESS-1=|n:Alex=see|n:Alex=nothing|\n"
+    "kept=n:Alex=HEADLESS-1:1|n:Nobody=HEADLESS-1:2|broken|n:Alex\nperson.1=Alex|all|#102030\n")
+
+
+def test_kept_to_a_desktop_whatever_comes(s):
+    """Kept to a desktop is off all others: also when they were not here as one
+    was added, or a screen was; and let go of is let go of on all of them, also
+    of a screen that is not here just then."""
+    out = screen_name(s)
+    other = s.cmd("output-add", "1280x720", "SIDE")["name"]
+    alex = Own(s, "Alex")
+    level = lambda screen, n: (s.cmd("sheet", 1, "person", alex.who), sheet_row(
+        s, f"desk-{n}" if screen == out else f"desk-{screen}-{n}")["pick"])[1]
+    s.cmd("person", alex.who, "desktop", other, 2, "see")
+    # Only one desktop on the screen it is of: nothing is closed there yet.
+    for _ in range(3):
+        s.cmd("desktop-remove", out, 2)
+    s.cmd("sheet", 1, "person", alex.who)
+    click_row(s, "only")
+    s.cmd("desktop-add", out)
+    assert (level(out, 1), level(out, 2), level(other, 1), level(other, 2)) == \
+        ("all", "nothing", "nothing", "nothing")
+    # They go, a third screen comes, and so do they.
+    s.cmd("audience", alex.id, "end")
+    third = s.cmd("output-add", "800x600", "THIRD")["name"]
+    alex = Own(s, "Alex")
+    assert level(third, 1) == "nothing" and level(out, 2) == "nothing"
+    assert alex.now()["desktop"] == 1 and s.q.cmd("desktop", alex.cursor, 2)["ok"] is False
+    # Let go of while the other one is not here: so it is there too, after.
+    s.cmd("output-remove", other)
+    s.cmd("sheet", 1, "person", alex.who)
+    click_row(s, "all")
+    s.cmd("output-add", "1280x720", "SIDE")
+    assert [level(other, n) for n in (1, 2, 3)] == ["all", "see", "all"]
+    assert "all" not in {r["id"] for r in sheet(s)["rows"]}
+    # The one they are kept to is taken away: they wait, and are let onto no other.
+    s.cmd("person", alex.who, "desktop", other, 2, "default")
+    s.cmd("sheet", 1, "person", alex.who)
+    click_row(s, "only")
+    s.cmd("desktop-remove", out, 1)
+    assert alex.now()["waiting"], alex.now()
+    assert s.cmd("settings")["settings"]["kept"] == f"n:Alex={out}:0"
+    s.cmd("sheet", 1, "person", alex.who)
+    click_row(s, "all")
+    assert not alex.now()["waiting"], alex.now()
+    s.alive()
+
+
+def test_an_agent_that_is_off_a_desktop(s):
+    """One that is off a desktop for good is not let onto a new one, also if it was
+    being kept to another when that came. And it can be off all but the one on the
+    screen it is fenced to, but not off that."""
+    out, other = screen_name(s), s.cmd("output-add", "1280x720")["name"]
+    share, agent = lend(s, "windows=all", "claude")
+    lent = share["cursor"]
+    who = person(s, lent)
+    s.cmd("person", who, "desktop", out, 2, "nothing")
+    s.cmd("sheet", 1, "person", who)
+    click_row(s, "only")
+    s.cmd("desktop-add", out)
+    s.cmd("sheet", 1, "person", who)
+    click_row(s, "all")
+    assert [sheet_row(s, f"desk-{n}")["pick"] for n in (1, 2, 3, 4, 5)] == \
+        ["all", "nothing", "all", "all", "nothing"]
+    # A screen that is plugged in then: it has not got the run of that either.
+    third = s.cmd("output-add", "800x600")["name"]
+    closed = lambda screen: next(x for x in s.cmd("desktops")["screens"] if x["output"] == screen)["closed"]
+    assert closed(third) == [[], [lent], [lent], [lent]] and closed(other) == [[]] * 4, closed(third)
+    s.cmd("output-remove", third)
+    # Fenced to the one screen: what is left on the other does not count, and what
+    # is closed there is not its last.
+    s.cmd("share-screen", share["id"], out)
+    for n in (3, 4):
+        s.cmd("person", who, "desktop", out, n, "nothing")
+    assert s.q.cmd("person", who, "desktop", out, 1, "nothing")["ok"] is False
+    for n in (1, 2, 3, 4):
+        assert s.q.cmd("person", who, "desktop", other, n, "nothing")["ok"], n
+    # A screen that is off is no place to be left with.
+    alex = Own(s, "Alex")
+    s.cmd("output", other, "off")
+    for n in (2, 3, 4, 5):
+        s.cmd("person", alex.who, "desktop", out, n, "nothing")
+    assert s.q.cmd("person", alex.who, "desktop", out, 1, "nothing")["ok"] is False
+    s.cmd("output", other, "on")
+    # Lent to the desktop that each screen shows: so it is on one that comes after.
+    s.cmd("unshare", share["id"])
+    s.cmd("set", "agent.desktop", text="on")
+    s.cmd("share", "ask", "Bridge")
+    answer(s, 1, wait_for(lambda: [n for n in s.notifications() if n["summary"].startswith("Lend a")], "it")[0])
+    lent = s.cmd("share", "asked")["request"]["share"]["cursor"]
+    fourth = s.cmd("output-add", "800x600")["name"]
+    for screen in (other, fourth):
+        assert closed(screen) == [[], [lent], [lent], [lent]], (screen, closed(screen))
+    s.alive()
+
+
+def test_whoever_is_known_is_not_forgotten_for_another(s):
+    """With as many known by name as there can be, somebody new takes the place of
+    one of whom nothing was said: not of one who is off a desktop, or kept to
+    one, of a screen that is not here just now."""
+    names = lambda: {p["name"] for p in s.cmd("people")["people"]}
+    access = s.cmd("settings")["settings"]["desktop_access.HDMI-A-1"]
+    for n in range(40):
+        s.cmd("person", "new", text=f"New {n}")
+    assert {"Robin", "Kim"} <= names() and len([n for n in names() if n != "1"]) == 32, names()
+    settings = s.cmd("settings")["settings"]
+    assert settings["desktop_access.HDMI-A-1"] == access and settings["kept"] == "n:Kim=HDMI-A-1:2"
+    robin = Own(s, "Robin")
+    s.cmd("output-add", "1280x720", "HDMI-A-1")
+    s.cmd("sheet", 1, "person", robin.who)
+    assert sheet_row(s, "desk-HDMI-A-1-1")["pick"] == "nothing"
+    s.alive()
+
+
+test_whoever_is_known_is_not_forgotten_for_another.settings = (
+    "desktop_access.HDMI-A-1=n:Robin=nothing|||\nkept=n:Kim=HDMI-A-1:2\n"
+    "person.1=Robin|all|#102030\nperson.2=Kim|all|#102030\n")
 
 
 def test_kept_to_a_desktop_of_one_screen(s):
@@ -9471,10 +9668,9 @@ def test_onto_a_desktop_of_another_screen(s):
             s.cmd("desktop", 1, showing)
             s.cmd("person", who, "level", "nothing")
             assert where(cursor) == (other, 1), (cursor, showing, s.cursors()[cursor])
-            assert not s.cursors()[cursor].get("waiting")
             if cursor == alex.cursor:
                 told = alex.now()
-                assert (told["output"], told["desktop"]) == (other, 1), told
+                assert (told["output"], told["desktop"], told["waiting"]) == (other, 1, False), told
             # And back.
             s.cmd("person", who, "desktop", out, 3, "use")
             s.cmd("person", who, "desktop", other, 1, "nothing")
@@ -9516,16 +9712,19 @@ def test_what_somebody_is_called(s):
     robin = Own(s, "Robin")
     s.cmd("cursor-name", robin.cursor, text="Kim")
     away = settings()["desktop_access.HDMI-A-1"]
-    assert away == "n:Kim=nothing,n:Robin B=use|*=see|n:Kim=nothing<use|", away
+    assert away == "n:Kim=nothing,n:Robin B=use|*=see|n:Kim=use|", away
+    assert settings()["kept"] == "n:Kim=HEADLESS-1:1,HDMI-A-1:2+3"
     s.cmd("audience", robin.id, "end")
     s.cmd("sheet", 1, "person", robin.who)
     click_row(s, "forget")
     assert settings()["desktop_access.HDMI-A-1"] == "n:Robin B=use|*=see||", settings()
+    assert "kept" not in settings()
     s.alive()
 
 
 test_what_somebody_is_called.settings = (
-    "desktop_access.HDMI-A-1=n:Robin=nothing,n:Robin B=use|*=see|n:Robin=nothing<use|\n"
+    "desktop_access.HDMI-A-1=n:Robin=nothing,n:Robin B=use|*=see|n:Robin=use|\n"
+    "kept=n:Robin=HEADLESS-1:1,HDMI-A-1:2+3\n"
     "person.1=Robin|all|#102030\nperson.2=Robin B|all|#102030\n")
 
 
@@ -9968,8 +10167,9 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
-    test_kept_to_a_desktop_and_let_go,
-    test_kept_to_a_desktop_of_one_screen,
+    test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
+    test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
+    test_an_agent_that_is_off_a_desktop, test_whoever_is_known_is_not_forgotten_for_another,
     test_onto_a_desktop_of_another_screen,
     test_what_somebody_is_called,
     test_two_lend_at_once,
