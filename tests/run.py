@@ -9931,6 +9931,115 @@ def test_only_what_is_new_is_sent(s):
     s.alive()
 
 
+def test_copies_of_what_comes_and_goes(s):
+    """Screens of people's own, and an infinite desktop from further away, show copies
+    of the windows. Whatever an app does with the parts of its window, a copy is
+    what the window is; and at the edge as well, where it is cut between two points."""
+    from PIL import Image, ImageChops
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("move", 1, 500, 350)
+    under = Told(s, 1)
+    under.new("under")
+    s.cmd("move", 1, 640, 430)
+    over = Told(s, 1)
+    over.new("over")
+    over.do("spot", "over", 0, 0, 300, 200, "ffffff")
+    ids = {w["title"]: i for i, w in s.windows().items()}
+    alex = Own(s, "Alex", "1000x700")
+    s.cmd("move", 1, 1500, 850)
+    alex.cmd("move", 990, 690)
+    look(s, 1, "zoom", 0.7)
+    alex.cmd("view", "zoom", 0.7)
+
+    def colour(title, x, y):
+        """Of that place in the app, on both."""
+        w = s.windows()[ids[title]]
+        c, z = w["content"], w["scale"]
+        w = next(w for w in alex.see()["windows"] if w["title"] == title)
+        far = alex.see()["zoom"]
+        inset = (w["width"] / far - c["width"] / z) / 2, w["height"] / far - c["height"] / z
+        side = (inset[0], inset[1] - inset[0])
+        return s.pixel("main", int(c["x"] + x * z), int(c["y"] + y * z)), \
+            alex.pixel(int(w["x"] + (side[0] + x) * far), int(w["y"] + (side[1] + y) * far))
+
+    def shows(title, x, y, rgb, what):
+        rgb = tuple(bytes.fromhex(rgb))
+        try:
+            wait_for(lambda: all(near(p, rgb, 6) for p in colour(title, x, y)), what, timeout=2)
+        except AssertionError:
+            raise AssertionError((what, rgb, colour(title, x, y))) from None
+
+    shows("under", 20, 20, "336699", "the one below")
+    shows("over", 20, 20, "ffffff", "the one above")
+    # A part comes, has another put in its place at once, and goes, while nothing
+    # else in the window is drawn; and what is above stays above.
+    under.do("part", "part", "under", 100, 60, 180, 120, "aa2222")
+    for n in range(12):
+        rgb = f"{40 + n * 16:02x}aa{200 - n * 16:02x}"
+        shows("under", 110, 70, "aa2222" if not n else rgb_was, f"part {n}")
+        shows("over", 20, 20, "ffffff", f"what is above it {n}")
+        under.do("swap", "part", rgb)
+        rgb_was = rgb
+    time.sleep(1.2)  # (until nothing is going on any more)
+    under.do("gone", "part")
+    shows("under", 110, 70, "336699", "after it has gone")
+    shows("over", 20, 20, "ffffff", "what is above it, then")
+    # Cut off at the edge, at any scale: what is drawn in the last of what is seen.
+    os.kill(s.windows()[ids["under"]]["pid"], signal.SIGTERM)
+    wait_for(lambda: len(s.windows()) == 1, "it to go")
+    # (Not in the bar, where the clock goes on.)
+    below = lambda: alex.picture().crop((0, 40, 1000, 700))
+    look_at = lambda: next(w for w in alex.see()["windows"] if w["title"] == "over")
+    for zoom, side in ((1.3, "right"), (1.3, "left"), (0.57, "right")):
+        alex.cmd("view", "reset")
+        alex.cmd("view", "to", ids["over"])
+        alex.cmd("view", "zoom", zoom)
+        alex.cmd("view", "pan", look_at()["x"] + (-820 if side == "right" else 150), 0)
+        for step in range(2):
+            alex.cmd("view", "pan", -1, 0)
+            x = look_at()["x"]
+            edge = int((1000 - x if side == "right" else -x) / zoom - 3)  # (less the frame)
+            over.do("plain", "over")
+            for n in range(-1, 2):
+                # (A few pictures with little in them: after one that is new all over,
+                # what is painted next is so too.)
+                for k in range(5):
+                    over.do("spot", "over", 150, 90 + k, 4, 1, f"{(edge * 5 + n * 40) % 255:02x}0000")
+                over.do("spot", "over", edge + n, 0, 1, 200, ("ffff00", "00ffff")[n % 2])
+                got = below()
+                alex.cmd("view", "pan", 0, 30)  # (and so this is)
+                alex.cmd("view", "pan", 0, -30)
+                off = ImageChops.difference(got, below()).point(lambda v: 255 if v > 2 else 0).getbbox()
+                assert not off, (zoom, side, x, edge + n, off)
+    # And on a screen with twice as many points, close by: where what is seen of it
+    # ends late within a point of the app.
+    s.cmd("output", "HEADLESS-1", "scale", 2)
+    for zoom in (1.87, 1.94):
+        look(s, 1, "reset")
+        look(s, 1, "to", ids["over"])
+        s.cmd("move", 1, 30, 430)
+        look(s, 1, "zoom", zoom)
+        look(s, 1, "pan", s.windows()[ids["over"]]["x"] - 690, 0)
+        w = s.windows()[ids["over"]]
+        c = w["content"]
+        edge, row = int((800 - c["x"]) / w["scale"]), 2 * (c["y"] + c["height"] // 2)
+
+        def end():
+            with Image.open(s.screenshot("end")) as image:
+                return [image.convert("RGB").getpixel((x, row)) for x in range(1590, 1600)]
+        assert 0 < edge < 100, (zoom, w)
+        over.do("plain", "over")
+        for n in (-1, 0):
+            for k in range(5):
+                over.do("spot", "over", 6, 90 + k, 4, 1, f"{(edge * 5 + n * 40) % 255:02x}0000")
+            over.do("spot", "over", edge + n, 0, 1, 200, ("ffff00", "00ffff")[n % 2])
+            got = end()
+            look(s, 1, "pan", 0, 30)
+            look(s, 1, "pan", 0, -30)
+            assert got == end(), (zoom, edge + n, got, end())
+    s.alive()
+
+
 def test_text_from_outside(s):
     """Text can be put on a cursor's clipboard and read from it, whoever else
     copies meanwhile; however long it is, and whatever an app does with it."""
@@ -11344,7 +11453,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_only_what_is_new_is_sent, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_only_what_is_new_is_sent, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

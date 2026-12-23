@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/render/wlr_texture.h>
+#include <wlr/util/region.h>
 
 #include "shell.h"
 
@@ -387,6 +388,13 @@ static uint64_t mix(uint64_t sum, uint64_t with) {
 	return (sum ^ with) * 0x100000001b3u;
 }
 
+/* Which surface that is a picture of: another one may be in the same place in
+ * memory, as big as that was, and have drawn as often. */
+static uint64_t surface_of(struct wlr_scene_buffer *buffer) {
+	struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(buffer);
+	return surface ? qoo_surface_number(surface->surface) : 0;
+}
+
 /* `drawn`: also by what is drawn in it. Without, only by what there is, where, and
  * how big: then a copy can stay, and have the new pictures put into it. */
 static uint64_t mirror_sum(struct wlr_scene_node *node, uint64_t sum, bool drawn) {
@@ -407,7 +415,7 @@ static uint64_t mirror_sum(struct wlr_scene_node *node, uint64_t sum, bool drawn
 		sum = mix(mix(sum, color[0] ^ (uint64_t)color[1] << 32), color[2] ^ color[3]);
 	} else {
 		struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
-		sum = mix(sum, (uint64_t)(uint32_t)buffer->dst_width << 32 |
+		sum = mix(mix(sum, surface_of(buffer)), (uint64_t)(uint32_t)buffer->dst_width << 32 |
 			(uint32_t)buffer->dst_height);
 		if (drawn) {
 			sum = mix(mix(sum, (uintptr_t)buffer->buffer), commit_of(buffer));
@@ -434,6 +442,37 @@ static uint64_t mirror_sum(struct wlr_scene_node *node, uint64_t sum, bool drawn
  * different from one made before. */
 uint64_t qoo_mirror_sum(struct wlr_scene_node *node, uint64_t sum) {
 	return mirror_sum(node, sum, true);
+}
+
+/* Another picture for a copy, of the same size, that is new in `drawn` or (NULL)
+ * anywhere. Made bigger or smaller, a point has something of those beside it, also
+ * of one that is cut off. And the scene goes by whole points of what is shown:
+ * where that begins or ends within one, there is a line along the edge that it
+ * leaves out. */
+static void picture_put(struct wlr_scene_buffer *copy, struct wlr_buffer *buffer,
+		pixman_region32_t *drawn) {
+	const struct wlr_fbox *src = &copy->src_box;
+	int x = (int)src->x, y = (int)src->y, w = (int)src->width, h = (int)src->height;
+	bool within = x != src->x || y != src->y || w != src->width || h != src->height;
+	if (drawn && (within || w != copy->dst_width || h != copy->dst_height)) {
+		wlr_region_expand(drawn, drawn, 1);
+	}
+	if (within && copy->node.enabled) {
+		struct pixman_box32 all = {x, y, (int)ceil(src->x + src->width),
+			(int)ceil(src->y + src->height)};
+		struct pixman_box32 sides[2] = {{x + w, all.y1, all.x2, all.y2},
+			{all.x1, y + h, all.x2, all.y2}};
+		bool edge = !drawn || copy->transform != WL_OUTPUT_TRANSFORM_NORMAL;
+		for (int i = 0; i < 2 && !edge; i++) {
+			edge = sides[i].x2 > sides[i].x1 && sides[i].y2 > sides[i].y1 &&
+				pixman_region32_contains_rectangle(drawn, &sides[i]) != PIXMAN_REGION_OUT;
+		}
+		if (edge) {
+			wlr_scene_buffer_set_buffer(copy, NULL); // (then all of it is new)
+			drawn = NULL;
+		}
+	}
+	wlr_scene_buffer_set_buffer_with_damage(copy, buffer, drawn);
 }
 
 /* What was drawn since, put into a copy of the same shape: only that is painted
@@ -465,8 +504,8 @@ static void mirror_follow(struct qoo_mirror *mirror, struct wlr_scene_node *node
 	pixman_region32_t drawn;
 	pixman_region32_init(&drawn);
 	bool known = surface && qoo_surface_drawn(surface->surface, item->seq, &drawn);
-	wlr_scene_buffer_set_buffer_with_damage(wlr_scene_buffer_from_node(item->node),
-		from->buffer, known ? &drawn : NULL);
+	picture_put(wlr_scene_buffer_from_node(item->node), from->buffer,
+		known ? &drawn : NULL);
 	pixman_region32_fini(&drawn);
 	item->buffer = from->buffer;
 	item->seq = seq;
@@ -487,10 +526,11 @@ struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree
 		mirror_follow(was, of, &at);
 		return was;
 	}
+	/* (In this order: whoever asks sees by its address that it is another one.) */
+	struct qoo_mirror *mirror = qoo_mirror_create(parent, of);
+	mirror->shape = shape;
 	qoo_mirror_destroy(was);
-	was = qoo_mirror_create(parent, of);
-	was->shape = shape;
-	return was;
+	return mirror;
 }
 
 /* ---- a window that opens, closes or changes place ------------------------- */

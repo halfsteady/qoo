@@ -15,6 +15,14 @@
  *     panel NAME LAYER             a panel that can be typed in, on that layer
  *     hide NAME, show NAME         take a window away, and bring it back
  *     full NAME                    ask to fill the screen
+ *     dots NAME FROM N             draw N times without waiting, one dot more each
+ *     sharp NAME, clear NAME       draw it twice as sharp, or see-through
+ *     spot NAME X Y W H RRGGBB     draw that much of it in another colour, and say
+ *                                  that only that is new
+ *     plain NAME                   draw all of it, without any of those
+ *     part NAME PARENT X Y W H RRGGBB  a surface of its own, in a window
+ *     swap NAME RRGGBB             take that away, and at once put another there
+ *     gone NAME                    take it away, and draw nothing after that
  *     env NAME                     say what is in the environment
  */
 #define _GNU_SOURCE
@@ -45,10 +53,17 @@ struct surface {
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
 	int width, height;
+	uint32_t color;
+	struct spot { int x, y, w, h; uint32_t color; } spot[128];
+	int nspot;
+	struct surface *parent; // of a part of a window
+	struct wl_subsurface *sub;
+	int x, y;
 };
 
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
+static struct wl_subcompositor *parts;
 static struct xdg_wm_base *shell;
 static struct wl_seat *seat;
 static struct xdg_activation_v1 *activation;
@@ -99,6 +114,7 @@ static struct surface *surface_new(const char *name, int width, int height) {
 	snprintf(surface->name, sizeof(surface->name), "%s", name);
 	surface->width = width;
 	surface->height = height;
+	surface->color = 0xff336699;
 	surface->wl = wl_compositor_create_surface(compositor);
 	surface->next = surfaces;
 	surfaces = surface;
@@ -119,7 +135,13 @@ static void paint(struct surface *surface, int scale, int dots, bool clear) {
 		int x = i % width, y = i / width, dot = (y - 10) / 20 * 14 + (x - 10) / 20;
 		bool on = x >= 10 && y >= 10 && x < 290 && dot < dots;
 		pixels[i] = clear ? 0 : on ? 0xffffffff - (uint32_t)dot * 0x000a0000 :
-			scale > 1 && x >= width / 2 ? 0xff996633 : 0xff336699;
+			scale > 1 && x >= width / 2 ? 0xff996633 : surface->color;
+		for (int s = 0; s < surface->nspot; s++) {
+			struct spot *spot = &surface->spot[s];
+			if (x >= spot->x && x < spot->x + spot->w && y >= spot->y && y < spot->y + spot->h) {
+				pixels[i] = spot->color;
+			}
+		}
 	}
 	munmap(pixels, size);
 	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
@@ -129,7 +151,10 @@ static void paint(struct surface *surface, int scale, int dots, bool clear) {
 	close(fd);
 	wl_surface_attach(surface->wl, buffer, 0, 0);
 	wl_surface_set_buffer_scale(surface->wl, scale);
-	if (dots > 0) {
+	if (dots < 0) { // (only the last of the spots)
+		struct spot *spot = &surface->spot[surface->nspot - 1];
+		wl_surface_damage(surface->wl, spot->x, spot->y, spot->w, spot->h);
+	} else if (dots > 0) {
 		wl_surface_damage(surface->wl, 10 + (dots - 1) % 14 * 20, 10 + (dots - 1) / 14 * 20, 20, 20);
 	} else {
 		wl_surface_damage(surface->wl, 0, 0, surface->width, surface->height);
@@ -139,6 +164,27 @@ static void paint(struct surface *surface, int scale, int dots, bool clear) {
 
 static void draw(struct surface *surface) {
 	paint(surface, 1, 0, false);
+}
+
+static uint32_t color_of(const char *word) {
+	return 0xff000000 | (uint32_t)strtoul(word, NULL, 16);
+}
+
+/* Shown with what it is a part of. */
+static void part_show(struct surface *part) {
+	part->wl = part->wl ? part->wl : wl_compositor_create_surface(compositor);
+	part->sub = wl_subcompositor_get_subsurface(parts, part->wl, part->parent->wl);
+	wl_subsurface_set_desync(part->sub);
+	wl_subsurface_set_position(part->sub, part->x, part->y);
+	draw(part);
+	wl_surface_commit(part->parent->wl);
+}
+
+static void part_drop(struct surface *part) {
+	wl_subsurface_destroy(part->sub);
+	wl_surface_destroy(part->wl);
+	part->sub = NULL;
+	part->wl = NULL;
 }
 
 static void xdg_configure(void *data, struct xdg_surface *xdg, uint32_t serial) {
@@ -431,6 +477,8 @@ static void registry_global(void *data, struct wl_registry *registry,
 		compositor = wl_registry_bind(registry, number, &wl_compositor_interface, 4);
 	} else if (!strcmp(what, wl_shm_interface.name)) {
 		shm = wl_registry_bind(registry, number, &wl_shm_interface, 1);
+	} else if (!strcmp(what, wl_subcompositor_interface.name)) {
+		parts = wl_registry_bind(registry, number, &wl_subcompositor_interface, 1);
 	} else if (!strcmp(what, xdg_wm_base_interface.name)) {
 		shell = wl_registry_bind(registry, number, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(shell, &shell_listener, NULL);
@@ -456,9 +504,9 @@ static const struct wl_registry_listener registry_listener = {
 /* ---- being told ----------------------------------------------------------- */
 
 static void obey(struct wl_display *display, char *line) {
-	char *word[4] = {"", "", "", ""};
+	char *word[8] = {"", "", "", "", "", "", "", ""};
 	int count = 0;
-	for (char *at = strtok(line, " "); at && count < 4; at = strtok(NULL, " ")) {
+	for (char *at = strtok(line, " "); at && count < 8; at = strtok(NULL, " ")) {
 		word[count++] = at;
 	}
 	struct surface *it = by_name(word[1]);
@@ -469,6 +517,13 @@ static void obey(struct wl_display *display, char *line) {
 		say("env %s %s", word[1], value ? value : "");
 	} else if (!strcmp(word[0], "panel") && layers) {
 		panel_new(word[1], word[2]);
+	} else if (!strcmp(word[0], "part") && parts && by_name(word[2])) {
+		struct surface *part = surface_new(word[1], atoi(word[5]), atoi(word[6]));
+		part->parent = by_name(word[2]);
+		part->x = atoi(word[3]);
+		part->y = atoi(word[4]);
+		part->color = color_of(word[7]);
+		part_show(part);
 	} else if (!strcmp(word[0], "menu") && by_name(word[2])) {
 		menu_new(word[1], by_name(word[2]));
 	} else if (!it) {
@@ -490,6 +545,19 @@ static void obey(struct wl_display *display, char *line) {
 		for (int from = atoi(word[2]), i = from; i < from + atoi(word[3]); i++) {
 			paint(it, 1, i, false);
 		}
+	} else if (!strcmp(word[0], "spot") && it->nspot < 128) {
+		it->spot[it->nspot++] = (struct spot){atoi(word[2]), atoi(word[3]), atoi(word[4]),
+			atoi(word[5]), color_of(word[6])};
+		paint(it, 1, -1, false);
+	} else if (!strcmp(word[0], "plain")) {
+		it->nspot = 0;
+		draw(it);
+	} else if (!strcmp(word[0], "swap") && it->sub) {
+		part_drop(it);
+		it->color = color_of(word[2]);
+		part_show(it);
+	} else if (!strcmp(word[0], "gone") && it->sub) {
+		part_drop(it);
 	} else if (!strcmp(word[0], "sharp") || !strcmp(word[0], "clear")) {
 		paint(it, word[0][0] == 's' ? 2 : 1, 0, word[0][0] == 'c');
 	} else if (!strcmp(word[0], "full")) {

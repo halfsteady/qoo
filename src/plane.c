@@ -949,7 +949,8 @@ void qoo_plane_frame_done(struct qoo_output *output, struct timespec *now) {
 struct watched {
 	struct qoo_server *server;
 	struct wlr_surface *surface;
-	struct wl_listener commit, destroy;
+	uint64_t number; // never that of another one
+	struct wl_listener commit, unmap, destroy;
 	struct wlr_addon addon;
 	struct {
 		uint32_t seq;
@@ -964,16 +965,25 @@ static const struct wlr_addon_interface watched_impl = {
 	.name = "qoo_watched", .destroy = watched_end,
 };
 
+static struct watched *watched_of(struct wlr_surface *surface) {
+	struct wlr_addon *addon = wlr_addon_find(&surface->addons, &watched_impl, &watched_impl);
+	return addon ? wl_container_of(addon, (struct watched *)NULL, addon) : NULL;
+}
+
+uint64_t qoo_surface_number(struct wlr_surface *surface) {
+	struct watched *watched = watched_of(surface);
+	return watched ? watched->number : 0;
+}
+
 /* Where a surface was drawn on after the commit `since`, in its buffer. False: that is
  * not known any more, so it may be anywhere. */
 bool qoo_surface_drawn(struct wlr_surface *surface, uint32_t since,
 		pixman_region32_t *where) {
-	struct wlr_addon *addon = wlr_addon_find(&surface->addons, &watched_impl, &watched_impl);
+	struct watched *watched = watched_of(surface);
 	uint32_t now = surface->current.seq;
-	if (!addon) {
+	if (!watched) {
 		return false;
 	}
-	struct watched *watched = wl_container_of(addon, watched, addon);
 	for (uint32_t seq = since + 1; seq != now + 1; seq++) {
 		if (watched->drawn[seq % DRAWN].seq != seq) {
 			return false; // (another one has its place by now)
@@ -983,11 +993,7 @@ bool qoo_surface_drawn(struct wlr_surface *surface, uint32_t since,
 	return true;
 }
 
-static void watched_commit(struct wl_listener *listener, void *data) {
-	struct watched *watched = wl_container_of(listener, watched, commit);
-	uint32_t seq = watched->surface->current.seq;
-	watched->drawn[seq % DRAWN].seq = seq;
-	pixman_region32_copy(&watched->drawn[seq % DRAWN].where, &watched->surface->buffer_damage);
+static void watched_changed(struct watched *watched) {
 	qoo_audience_drawn(watched->server, watched->surface);
 	struct qoo_output *output;
 	wl_list_for_each(output, &watched->server->outputs, link) {
@@ -997,9 +1003,24 @@ static void watched_commit(struct wl_listener *listener, void *data) {
 	}
 }
 
+/* A menu, or a part of a window, is taken away: that need not be drawn. */
+static void watched_unmap(struct wl_listener *listener, void *data) {
+	struct watched *watched = wl_container_of(listener, watched, unmap);
+	watched_changed(watched);
+}
+
+static void watched_commit(struct wl_listener *listener, void *data) {
+	struct watched *watched = wl_container_of(listener, watched, commit);
+	uint32_t seq = watched->surface->current.seq;
+	watched->drawn[seq % DRAWN].seq = seq;
+	pixman_region32_copy(&watched->drawn[seq % DRAWN].where, &watched->surface->buffer_damage);
+	watched_changed(watched);
+}
+
 static void watched_destroy(struct wl_listener *listener, void *data) {
 	struct watched *watched = wl_container_of(listener, watched, destroy);
 	wl_list_remove(&watched->commit.link);
+	wl_list_remove(&watched->unmap.link);
 	wl_list_remove(&watched->destroy.link);
 	wlr_addon_finish(&watched->addon);
 	for (int i = 0; i < DRAWN; i++) {
@@ -1011,15 +1032,19 @@ static void watched_destroy(struct wl_listener *listener, void *data) {
 static void new_surface(struct wl_listener *listener, void *data) {
 	struct qoo_server *server = wl_container_of(listener, server, new_surface);
 	struct wlr_surface *surface = data;
+	static uint64_t made;
 	struct watched *watched = calloc(1, sizeof(*watched));
 	watched->server = server;
 	watched->surface = surface;
+	watched->number = ++made;
 	for (int i = 0; i < DRAWN; i++) {
 		pixman_region32_init(&watched->drawn[i].where);
 	}
 	wlr_addon_init(&watched->addon, &surface->addons, &watched_impl, &watched_impl);
 	watched->commit.notify = watched_commit;
 	wl_signal_add(&surface->events.commit, &watched->commit);
+	watched->unmap.notify = watched_unmap;
+	wl_signal_add(&surface->events.unmap, &watched->unmap);
 	watched->destroy.notify = watched_destroy;
 	wl_signal_add(&surface->events.destroy, &watched->destroy);
 }
