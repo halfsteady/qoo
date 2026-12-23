@@ -946,6 +946,12 @@ settings file. Only apps picked from the launcher by their desktop entry
 and terminals are saved. Commands, file names, window titles and the apps of agents
 and guests are left out. Turning the setting off clears the list.
 
+Each infinite desktop remembers where you were looking and how far you
+had zoomed in or out. The main screen and each person's own screen keep
+their views separately in `settings.views`, even with the offer to reopen
+apps turned off. If you move before an app comes back, its window returns
+to its place on the desktop and your view stays where you put it.
+
 Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
 
     # comment

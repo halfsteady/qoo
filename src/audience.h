@@ -4,8 +4,6 @@
 
 #include "shell.h"
 
-#define ZOOM_LEAST 0.05
-#define ZOOM_MOST 2.0
 #define FIT_MARGIN 48
 
 struct item { // what there is of one window in the picture
@@ -33,13 +31,6 @@ struct other { // somebody else's pointer, with their name
 	struct wlr_scene_buffer *image, *tag;
 	struct shown drawn, named;
 	struct qoo_mirror *carried;
-};
-
-struct own_view {
-	struct qoo_output *output;
-	int desktop;
-	double x, y, zoom;
-	bool fitted; // for all there was to be in it, and not moved since
 };
 
 /* A window they have brought up to themselves (own.c): as wide as their screen,
@@ -127,8 +118,6 @@ struct qoo_audience {
 	int noticed; // which of the two things it says (own.c)
 	struct other *other;           // the pointers of others who are there
 	int nother;
-	struct own_view *view;         // where they looked at an infinite one from
-	int nview;
 	struct near near;
 	bool moved;
 };

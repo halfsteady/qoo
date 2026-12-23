@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Keep your place on an infinite desktop.** After a restart, the main screen and each person's own screen remember their position and zoom. Reopening an app leaves your view where it is.
 - **Open again what was open.** After a restart, Apps offers to reopen the apps you picked there and your terminals, on their desktops. Choose the × to pass, or turn the offer off in Settings → General.
 - Fixed: qoo told to stop from outside, as when the machine is turned off, was killed on the spot instead of ending in order. And after it had died, `./dev host` could find its port taken by the sign-in of the session before.
 

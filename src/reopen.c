@@ -3,6 +3,8 @@
  * activation token or claim of ownership. */
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,11 +15,12 @@
 #include "shell.h"
 
 #define TERMINAL "qoo.terminal"
-enum { LIMIT = QOO_SPAWN_TABLE, LINE = 320, ABOVE = 1, STICKY = 2, PLANE = 4 };
+enum { LIMIT = QOO_SPAWN_TABLE, LINE = 320, ABOVE = 1, STICKY = 2, PLANE = 4, DESK_POS = 8 };
 
 struct place {
 	char person[44], screen[64], id[128];
 	int desk, x, y, width, height, tile, flags;
+	int tile_x, tile_y; // the screenful filled by a tile on an infinite desktop
 };
 
 struct offer {
@@ -33,7 +36,15 @@ struct gone {
 	uint32_t when;
 };
 
+struct views {
+	char path[528], tmp[544];
+	char *last, *writing;
+	pthread_t thread;
+	bool ok;
+};
+
 struct qoo_reopen {
+	struct views views;
 	struct qoo_server *server;
 	struct wl_event_source *timer;
 	int lock;
@@ -57,13 +68,13 @@ static bool ready(struct qoo_cursor *c) {
 		qoo_may_open(c);
 }
 
-static void identify(struct place *p, struct qoo_person *who) {
+static void identify(char key[44], struct qoo_person *who) {
 	if (who->seat) {
-		snprintf(p->person, sizeof(p->person), "c:%u", who->seat);
+		snprintf(key, 44, "c:%u", who->seat);
 	} else if (who->account[0]) {
-		snprintf(p->person, sizeof(p->person), "a:%s", who->account);
+		snprintf(key, 44, "a:%s", who->account);
 	} else {
-		snprintf(p->person, sizeof(p->person), "n:%s", who->name);
+		snprintf(key, 44, "n:%s", who->name);
 	}
 }
 
@@ -79,7 +90,8 @@ static bool valid(const struct place *p) {
 		p->x >= -10000000 && p->x <= 10000000 &&
 		p->y >= -10000000 && p->y <= 10000000 &&
 		p->width > 0 && p->width <= 32768 && p->height > 0 && p->height <= 32768 &&
-		p->tile >= 0 && p->tile < QOO_TILE_COUNT && !(p->flags & ~7);
+		p->tile >= 0 && p->tile < QOO_TILE_COUNT && !(p->flags & ~15) &&
+		(!(p->flags & DESK_POS) || !(p->flags & (PLANE | STICKY)));
 }
 
 static bool number(char **s, char sep, int *value) {
@@ -98,27 +110,16 @@ static uint32_t gone_ms(void) {
 	return ms ? (uint32_t)atoi(ms) : 20000;
 }
 
-/* One complete record per line. No part of a bad file makes an offer; a line about
- * somebody who is not known here any more is passed over, and says nothing of the rest. */
-static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *known) {
-	*known = true;
-	struct place *p = &o->place;
-	char *key = strsep(&line, "|"), *screen = strsep(&line, "|");
-	if (!screen || !line || strlen(key) >= sizeof(p->person) ||
-			!word(screen, sizeof(p->screen)) ||
-			!number(&line, '|', &p->desk) || !number(&line, ' ', &p->x) ||
-			!number(&line, ' ', &p->y) || !number(&line, ' ', &p->width) ||
-			!number(&line, ' ', &p->height) || !number(&line, ' ', &p->tile) ||
-			!number(&line, '|', &p->flags) || !word(line, sizeof(p->id))) return false;
-	p->desk--; // numbered from one in the file
-	strcpy(p->id, line);
-	strcpy(p->screen, screen);
-	strcpy(p->person, key);
-	if (!valid(p)) return false;
+static bool resolve(struct qoo_server *server, char *key, uint32_t *person_id) {
 	if (!strncmp(key, "c:", 2)) {
 		char *seat = key + 2;
 		int n;
-		return seat[0] != '0' && number(&seat, '\0', &n) && n > 0;
+		if (seat[0] == '0' || !number(&seat, '\0', &n) || n <= 0) return false;
+		struct qoo_person *at;
+		wl_list_for_each(at, &server->people, link) {
+			if (at->seat == (uint32_t)n) *person_id = at->id;
+		}
+		return true;
 	}
 	/* A name that is forgotten and given to somebody new cannot carry
 	 * the old offer with it. A signed-in person is known by account. */
@@ -131,21 +132,52 @@ static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *
 	} else {
 		return false;
 	}
-	*known = who != NULL;
-	o->who = who ? who->id : 0;
+	*person_id = who ? who->id : 0;
 	return true;
 }
 
-static bool load(struct qoo_reopen *r) {
-	int fd = open(r->path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+/* One complete record per line. No part of a bad file makes an offer; a line about
+ * somebody who is not known here any more is passed over, and says nothing of the rest. */
+static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *known) {
+	*known = true;
+	struct place *p = &o->place;
+	char *key = strsep(&line, "|"), *screen = strsep(&line, "|");
+	if (!screen || !line || strlen(key) >= sizeof(p->person) ||
+			!word(screen, sizeof(p->screen)) ||
+			!number(&line, '|', &p->desk) || !number(&line, ' ', &p->x) ||
+			!number(&line, ' ', &p->y) || !number(&line, ' ', &p->width) ||
+			!number(&line, ' ', &p->height) || !number(&line, ' ', &p->tile) ||
+			!number(&line, '|', &p->flags)) return false;
+	if ((p->flags & DESK_POS) && p->tile != QOO_TILE_NONE &&
+			(!number(&line, ' ', &p->tile_x) || !number(&line, '|', &p->tile_y))) return false;
+	if (!word(line, sizeof(p->id))) return false;
+	p->desk--; // numbered from one in the file
+	strcpy(p->id, line);
+	strcpy(p->screen, screen);
+	strcpy(p->person, key);
+	if (!valid(p)) return false;
+	uint32_t id = 0;
+	if (!resolve(server, key, &id)) return false;
+	if (key[0] != 'c') {
+		o->who = id;
+		*known = id != 0;
+	}
+	return true;
+}
+
+static bool read_file(const char *path, char *text, size_t size) {
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0) return errno == ENOENT;
 	struct stat st;
 	bool ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_uid == getuid() &&
 		st.st_nlink == 1 && (st.st_mode & 07777) == 0600 && st.st_size > 0 &&
-		st.st_size < (off_t)sizeof(r->last) &&
-		read(fd, r->last, sizeof(r->last)) == st.st_size;
+		st.st_size < (off_t)size && read(fd, text, size) == st.st_size;
 	close(fd);
-	if (!ok || memchr(r->last, 0, st.st_size)) return false;
+	return ok && !memchr(text, 0, st.st_size);
+}
+
+static bool load(struct qoo_reopen *r) {
+	if (!read_file(r->path, r->last, sizeof(r->last))) return false;
 	char *at = r->last;
 	while (*at) {
 		char *end = strchr(at, '\n'), line[LINE];
@@ -161,21 +193,172 @@ static bool load(struct qoo_reopen *r) {
 	return true;
 }
 
-/* (The disk is not waited for: nobody's pointer would move meanwhile. After a power cut
- * the file may be the one before, or none that is any good.) */
-static bool save(struct qoo_reopen *r, const char *text) {
+/* Replace the whole file at once, without a sync to disk. After a power
+ * cut the file may be the one before, or none that is any good. */
+static bool save_file(const char *path, const char *tmp, const char *text) {
 	if (!text[0]) {
-		return !unlink(r->path) || errno == ENOENT;
+		return !unlink(path) || errno == ENOENT;
 	}
-	int fd = open(r->tmp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+	int fd = open(tmp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
 	if (fd < 0) return false;
 	size_t size = strlen(text);
 	bool ok = write(fd, text, size) == (ssize_t)size;
-	if (close(fd) || !ok || rename(r->tmp, r->path)) {
-		unlink(r->tmp);
+	if (close(fd) || !ok || rename(tmp, path)) {
+		unlink(tmp);
 		return false;
 	}
 	return true;
+}
+
+/* The view belongs to the desktop. There is one on its screen, and a
+ * centre and zoom for each person who has looked at it on their own.
+ * Keep them even if Apps is not to offer anything after a restart. */
+#define VIEW_BYTES (1024 * 1024)
+
+static bool view_line(struct qoo_server *server, char *line, bool apply) {
+	char *key = strsep(&line, "|"), *screen = strsep(&line, "|");
+	int desk;
+	if (!word(screen, 64) || !line || strlen(key) >= 44 ||
+			!number(&line, '|', &desk) || desk < 1 || desk > QOO_MAX_DESKTOPS) return false;
+	char *sx = strsep(&line, " "), *sy = strsep(&line, " "), *sz = strsep(&line, " ");
+	double x, y, zoom;
+	bool main = !strcmp(key, "main");
+	uint32_t id = 0;
+	if (!sy || !sz || !qoo_number(sx, &x) || !qoo_number(sy, &y) ||
+			!qoo_number(sz, &zoom) || zoom < ZOOM_LEAST || zoom > ZOOM_MOST ||
+			(line && (main || strcmp(line, "1"))) ||
+			(!main && !resolve(server, key, &id))) return false;
+	if (!apply) return true;
+	struct qoo_output *out = qoo_output_by_name(server, screen);
+	if (!out) return true;
+	int d = qoo_ordinary_desktop(out, desk - 1);
+	if (!qoo_plane_on(out, d) || qoo_ordinary_number(out, d) != desk - 1) return true;
+	if (main) {
+		struct qoo_plane_state *p = &out->planes[d];
+		p->x = round(x);
+		p->y = round(y);
+		p->rest_x = zoom == 1 ? 0 : x - p->x;
+		p->rest_y = zoom == 1 ? 0 : y - p->y;
+		p->zoom = zoom;
+	} else if (person(qoo_person_by_id(server, id))) {
+		struct own_view *v = qoo_plane_own(out, d, id, true);
+		if (v) *v = (struct own_view){.who = id, .fitted = line != NULL,
+			.x = x, .y = y, .zoom = zoom};
+	}
+	return true;
+}
+
+static bool load_views(struct qoo_reopen *r) {
+	struct views *v = &r->views;
+	char *text = calloc(1, VIEW_BYTES);
+	if (!text) return false;
+	bool ok = read_file(v->path, text, VIEW_BYTES);
+	/* Check the whole file before moving even one desktop. */
+	for (int pass = 0; ok && pass < 2; pass++) {
+		for (char *at = text; *at; ) {
+			char *end = strchr(at, '\n'), line[LINE];
+			if (!end || end - at >= LINE) {
+				ok = false;
+				break;
+			}
+			memcpy(line, at, end - at);
+			line[end - at] = '\0';
+			if (!view_line(r->server, line, pass != 0)) {
+				ok = false;
+				break;
+			}
+			at = end + 1;
+		}
+	}
+	if (ok && *text) {
+		v->last = strdup(text);
+		struct qoo_output *out;
+		wl_list_for_each(out, &r->server->outputs, link) qoo_plane_sync(out);
+		qoo_panel_update(r->server);
+	}
+	free(text);
+	return ok;
+}
+
+/* Only the writer touches the file while the session runs. Its snapshot
+ * has no pointers to screens, windows or people. */
+static void *write_views(void *data) {
+	struct views *v = data;
+	v->ok = save_file(v->path, v->tmp, v->writing);
+	return NULL;
+}
+
+/* A window can be much further away than a view command accepts. Leave
+ * out just that view if it cannot be read back. */
+static bool in_range(double x, double y, double zoom) {
+	return fabs(x) <= 1e6 && fabs(y) <= 1e6 && zoom >= ZOOM_LEAST && zoom <= ZOOM_MOST;
+}
+
+static char *views_text(struct qoo_server *server) {
+	char *text = NULL;
+	size_t len;
+	FILE *file = open_memstream(&text, &len);
+	if (!file) return NULL;
+	struct qoo_output *out;
+	wl_list_for_each(out, &server->outputs, link) {
+		const char *screen = out->wlr_output->name;
+		if (!word(screen, 64)) continue;
+		for (int d = 0; d < out->ndesktops; d++) {
+			const struct qoo_plane_state *p = &out->planes[d];
+			if (!p->on) continue;
+			int n = qoo_ordinary_number(out, d) + 1;
+			double x = p->x + p->rest_x, y = p->y + p->rest_y;
+			if ((x || y || p->zoom != 1) && in_range(x, y, p->zoom)) {
+				fprintf(file, "main|%s|%d|%.17g %.17g %.17g\n", screen, n, x, y, p->zoom);
+			}
+			for (int i = 0; i < QOO_MAX_PEOPLE; i++) {
+				const struct own_view *own = &p->own[i];
+				if (!own->who || !in_range(own->x, own->y, own->zoom)) continue;
+				struct qoo_person *who = qoo_person_by_id(server, own->who);
+				if (!person(who)) continue;
+				char key[44];
+				identify(key, who);
+				fprintf(file, "%s|%s|%d|%.17g %.17g %.17g%s\n", key, screen, n,
+					own->x, own->y, own->zoom, own->fitted ? " 1" : "");
+			}
+		}
+	}
+	bool ok = !ferror(file);
+	if (fclose(file) || !ok || len >= VIEW_BYTES) {
+		free(text);
+		return NULL;
+	}
+	return text;
+}
+
+static void remember_views(struct qoo_reopen *r, bool ending) {
+	struct views *v = &r->views;
+	if (v->writing) {
+		if (ending) pthread_join(v->thread, NULL);
+		else if (pthread_tryjoin_np(v->thread, NULL)) return;
+		if (v->ok) {
+			free(v->last);
+			v->last = v->writing;
+		} else {
+			free(v->writing);
+			wlr_log(WLR_ERROR, "Could not save desktop views");
+		}
+		v->writing = NULL;
+	}
+	char *text = views_text(r->server);
+	if (!text || !strcmp(text, v->last ? v->last : "")) {
+		free(text);
+		return;
+	}
+	if (ending) {
+		if (!save_file(v->path, v->tmp, text)) wlr_log(WLR_ERROR, "Could not save desktop views");
+	} else {
+		v->writing = text;
+		if (!pthread_create(&v->thread, NULL, write_views, v)) return;
+		v->writing = NULL;
+		wlr_log(WLR_ERROR, "Could not start saving desktop views");
+	}
+	free(text);
 }
 
 static int compare(const void *a, const void *b) {
@@ -208,10 +391,20 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 		.desk = qoo_ordinary_number(out, w->desktop),
 		.x = box.x - out->box.x, .y = box.y - out->box.y,
 		.width = box.width, .height = box.height, .tile = w->tile,
-		.flags = (w->on_top ? ABOVE : 0) | (w->sticky ? STICKY : 0) |
-			(!w->sticky && qoo_plane_on(out, w->desktop) ? PLANE : 0),
+		.flags = (w->on_top ? ABOVE : 0) | (w->sticky ? STICKY : 0),
 	};
-	identify(p, who);
+	int desk = qoo_ordinary_desktop(out, p->desk);
+	if (!w->sticky && qoo_plane_on(out, desk)) {
+		/* Panning moves the nodes by whole points. The fraction and
+		 * the zoom are only for drawing, never for placing a window. */
+		const struct qoo_plane_state *view = &out->planes[desk];
+		p->flags |= DESK_POS;
+		p->x += (int)view->x;
+		p->y += (int)view->y;
+		p->tile_x = w->tile_x - out->box.x + (int)view->x;
+		p->tile_y = w->tile_y - out->box.y + (int)view->y;
+	}
+	identify(p->person, who);
 	strcpy(p->id, w->reopen_id);
 	strcpy(p->screen, out->wlr_output->name);
 	return valid(p);
@@ -252,7 +445,7 @@ static void remember(struct qoo_reopen *r) {
 		if (o->who) {
 			struct qoo_person *who = qoo_person_by_id(r->server, o->who);
 			if (!person(who)) continue;
-			identify(&o->place, who);
+			identify(o->place.person, who);
 		}
 		add(places, &n, &o->place);
 	}
@@ -262,14 +455,18 @@ static void remember(struct qoo_reopen *r) {
 	size_t used = 0;
 	for (int i = 0; i < n; i++) {
 		struct place *p = &places[i];
-		int len = snprintf(text + used, LINE, "%s|%s|%d|%d %d %d %d %d %d|%s\n",
+		char tile[32] = "";
+		if ((p->flags & DESK_POS) && p->tile != QOO_TILE_NONE) {
+			snprintf(tile, sizeof(tile), "|%d %d", p->tile_x, p->tile_y);
+		}
+		int len = snprintf(text + used, LINE, "%s|%s|%d|%d %d %d %d %d %d%s|%s\n",
 			p->person, p->screen, p->desk + 1, p->x, p->y, p->width, p->height,
-			p->tile, p->flags, p->id);
+			p->tile, p->flags, tile, p->id);
 		if (len < 0 || len >= LINE) return;
 		used += len;
 	}
 	if (strcmp(text, r->last)) {
-		if (save(r, text)) strcpy(r->last, text);
+		if (save_file(r->path, r->tmp, text)) strcpy(r->last, text);
 		else wlr_log(WLR_ERROR, "Could not save the apps to reopen");
 	}
 }
@@ -310,7 +507,13 @@ static bool place_window(struct qoo_toplevel *w, struct qoo_cursor *c,
 		return false;
 	}
 	struct wlr_box b = {out->box.x + p->x, out->box.y + p->y, p->width, p->height};
-	if (!(p->flags & PLANE) || !qoo_plane_on(out, desk)) {
+	bool on_plane = qoo_plane_on(out, desk);
+	bool absolute = on_plane && (p->flags & DESK_POS);
+	if (absolute) {
+		b.x -= (int)out->planes[desk].x;
+		b.y -= (int)out->planes[desk].y;
+	} else if (!on_plane || !(p->flags & PLANE)) {
+		/* Old flag 4 already held the node position on an infinite desktop. */
 		b.x = fit(b.x, out->usable.x, out->usable.width, &b.width);
 		b.y = fit(b.y, out->usable.y, out->usable.height, &b.height);
 	}
@@ -319,6 +522,11 @@ static bool place_window(struct qoo_toplevel *w, struct qoo_cursor *c,
 	qoo_toplevel_set_sticky(w, p->flags & STICKY);
 	qoo_toplevel_set_frame_box(w, &b);
 	qoo_toplevel_set_tile(w, p->tile);
+	if (absolute && w->tile != QOO_TILE_NONE) {
+		w->tile_x = out->box.x + p->tile_x - (int)out->planes[desk].x;
+		w->tile_y = out->box.y + p->tile_y - (int)out->planes[desk].y;
+		qoo_toplevel_refit(w);
+	}
 	qoo_toplevel_set_on_top(w, p->flags & ABOVE);
 	qoo_toplevel_update_visibility(w);
 	return true;
@@ -489,7 +697,7 @@ void qoo_reopen_changed(struct qoo_server *server) {
 		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
 			server->spawns[i].reopen_id[0] = '\0';
 		}
-		if (!save(r, "")) wlr_log(WLR_ERROR, "Could not forget the apps to reopen");
+		if (!save_file(r->path, r->tmp, "")) wlr_log(WLR_ERROR, "Could not forget the apps to reopen");
 		qoo_panel_update(server);
 	}
 }
@@ -497,6 +705,7 @@ void qoo_reopen_changed(struct qoo_server *server) {
 static int tick(void *data) {
 	struct qoo_reopen *r = data;
 	remember(r);
+	remember_views(r, false);
 	wl_event_source_timer_update(r->timer, 4000);
 	return 0;
 }
@@ -533,7 +742,11 @@ void qoo_reopen_init(struct qoo_server *server) {
 	/* With the lock held, an unfinished write can only be from an earlier run. */
 	snprintf(r->tmp, sizeof(r->tmp), "%s.new", r->path);
 	unlink(r->tmp);
+	snprintf(r->views.path, sizeof(r->views.path), "%s.views", base);
+	snprintf(r->views.tmp, sizeof(r->views.tmp), "%s.new", r->views.path);
+	unlink(r->views.tmp);
 	server->reopen = r;
+	if (!load_views(r)) wlr_log(WLR_ERROR, "Ignoring an invalid file of desktop views");
 	qoo_reopen_changed(server);
 	if (!r->disabled && !load(r)) {
 		r->count = 0;
@@ -547,6 +760,8 @@ void qoo_reopen_finish(struct qoo_server *server) {
 	struct qoo_reopen *r = server->reopen;
 	if (r) {
 		remember(r);
+		remember_views(r, true);
+		free(r->views.last);
 		server->reopen = NULL;
 		wl_event_source_remove(r->timer);
 		close(r->lock);

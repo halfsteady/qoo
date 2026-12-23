@@ -75,21 +75,7 @@ static void changed(struct qoo_audience *audience) {
 /* ---- where it is looked at from ------------------------------------------- */
 
 static struct own_view *view_of(struct qoo_audience *audience, bool make) {
-	for (int i = 0; i < audience->nview; i++) {
-		if (audience->view[i].output == audience->output &&
-				audience->view[i].desktop == audience->desktop) {
-			return &audience->view[i];
-		}
-	}
-	if (!make) {
-		return NULL;
-	}
-	audience->view = realloc(audience->view,
-		(size_t)(audience->nview + 1) * sizeof(*audience->view));
-	struct own_view *view = &audience->view[audience->nview++];
-	view->output = audience->output;
-	view->desktop = audience->desktop;
-	return view;
+	return qoo_plane_own(audience->output, audience->desktop, audience->who->id, make);
 }
 
 /* All that is there for them, as a box; false: nothing. */
@@ -391,12 +377,6 @@ static void turn(struct qoo_audience *audience, struct qoo_output *output,
 void qoo_own_forget(struct qoo_output *output, int desktop) {
 	struct qoo_audience *audience;
 	wl_list_for_each(audience, &output->server->audiences, link) {
-		for (int i = 0; i < audience->nview; i++) {
-			if (audience->view[i].output == output && audience->view[i].desktop == desktop) {
-				audience->view[i] = audience->view[--audience->nview];
-				break;
-			}
-		}
 		if (audience->own && audience->output == output && audience->desktop == desktop) {
 			audience->near.zoom = 0; // (nor is it where it was)
 			qoo_own_aim(audience);
@@ -441,18 +421,6 @@ void qoo_own_place(struct qoo_cursor *cursor) {
 
 void qoo_own_renumber(struct qoo_audience *audience, struct qoo_output *output,
 		int index, int by) {
-	int kept = 0;
-	for (int i = 0; i < audience->nview; i++) {
-		struct own_view *view = &audience->view[i];
-		if (view->output == output) {
-			if (by == 0 || (by < 0 && view->desktop == index)) {
-				continue; // (it has gone)
-			}
-			view->desktop += by > 0 ? view->desktop >= index : -(view->desktop > index);
-		}
-		audience->view[kept++] = *view;
-	}
-	audience->nview = kept;
 	if (audience->output == output) {
 		if (by == 0 || (by < 0 && audience->desktop == index)) {
 			audience->desktop = -1; // (it is where their cursor is put, next)
@@ -1236,10 +1204,7 @@ void qoo_own_end(struct qoo_audience *audience) {
 	wlr_buffer_unlock(audience->pointer_shown.fine);
 	audience->pointer_shown = (struct shown){0};
 	free(audience->other);
-	free(audience->view);
 	audience->other = NULL;
-	audience->view = NULL;
-	audience->nview = 0;
 	audience->people = NULL;
 	audience->over = NULL; // (all of it goes with the picture)
 	audience->snap = NULL;

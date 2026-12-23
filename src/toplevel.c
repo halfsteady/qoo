@@ -1663,6 +1663,22 @@ static bool users_doing(struct qoo_toplevel *toplevel) {
 	return toplevel->cseat->user;
 }
 
+/* Opening a saved window must not move somebody across the desktop, or
+ * give a window out of sight their keys. */
+static void focus_opened(struct qoo_cursor *cursor, struct qoo_toplevel *w, bool placed) {
+	if (placed && !qoo_toplevel_in_reach(w, cursor)) return;
+	if (placed && qoo_toplevel_on_plane(w)) {
+		uint32_t near = qoo_own_near(cursor);
+		if ((!near || near == w->id) && qoo_plane_in_view(cursor, w)) {
+			qoo_cursor_set_focus_quiet(cursor, w);
+		} else if (cursor->focus == w) {
+			qoo_cursor_forget_toplevel(cursor, w); // (claimed after it appeared)
+		}
+	} else {
+		qoo_cursor_set_focus(cursor, w);
+	}
+}
+
 static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, map);
 	struct qoo_server *server = toplevel->server;
@@ -1780,9 +1796,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 
 	bool placed = qoo_reopen_mapped(toplevel, owner, came_of ? launch : direct);
 	qoo_toplevel_refresh_focus(toplevel);
-	if (owner && (!placed || qoo_toplevel_in_reach(toplevel, owner))) {
-		qoo_cursor_set_focus(owner, toplevel);
-	}
+	if (owner) focus_opened(owner, toplevel, placed);
 	if (!placed && toplevel->xdg_toplevel->requested.fullscreen && !users_doing(toplevel)) {
 		qoo_toplevel_set_fullscreen(toplevel, true, owner ? qoo_cursor_roams(owner) :
 			agents_doing(toplevel));
@@ -1856,10 +1870,8 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		qoo_toplevel_update_visibility(toplevel);
 		qoo_toplevel_refresh_focus(toplevel);
 	}
-	if (!fresh || !qoo_reopen_mapped(toplevel, cursor, launch) ||
-			qoo_toplevel_in_reach(toplevel, cursor)) {
-		qoo_cursor_set_focus(cursor, toplevel);
-	}
+	bool placed = fresh && qoo_reopen_mapped(toplevel, cursor, launch);
+	focus_opened(cursor, toplevel, placed);
 	qoo_panel_update(server);
 	if (fresh) {
 		qoo_launched_window(toplevel, launch->number);

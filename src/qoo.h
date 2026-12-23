@@ -86,12 +86,23 @@ struct qoo_map {
 	double x, y, zoom;
 };
 
+#define ZOOM_LEAST 0.05
+#define ZOOM_MOST 2.0
+
+/* A person's place on the desktop stays with it when their screen goes. */
+struct own_view {
+	uint32_t who;
+	bool fitted; // all there was fitted in the picture, and not moved since
+	double x, y, zoom;
+};
+
 /* A desktop without edges: how far the middle of the view has come from
  * where it began (whole points, and what is left over), and how big things
  * are in it (plane.c). */
 struct qoo_plane_state {
 	bool on;
 	double x, y, rest_x, rest_y, zoom;
+	struct own_view own[QOO_MAX_PEOPLE];
 };
 
 /* From the config file: settings for a screen, by name ("*" = every one). */
@@ -1165,6 +1176,8 @@ void qoo_slide_return(struct qoo_output *output);
 void qoo_slide_drop(struct qoo_output *output);
 
 /* plane.c: infinite desktops */
+struct own_view *qoo_plane_own(struct qoo_output *output, int desktop,
+	uint32_t who, bool make);
 void qoo_plane_init(struct qoo_server *server, struct wlr_compositor *compositor);
 bool qoo_plane_on(struct qoo_output *output, int desktop);
 bool qoo_plane_set(struct qoo_output *output, int desktop, bool on);

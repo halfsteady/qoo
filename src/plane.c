@@ -32,8 +32,6 @@
 
 #include "shell.h"
 
-#define ZOOM_LEAST 0.05
-#define ZOOM_MOST 2.0
 #define ZOOM_EASY 0.5   // this far away is always allowed
 #define SCREENS 8       // how far from where it began, each way
 #define KEEP 60         // of the outermost window, this much stays in sight
@@ -114,6 +112,27 @@ static struct qoo_plane_state *state(struct qoo_output *output, int desktop) {
 bool qoo_plane_on(struct qoo_output *output, int desktop) {
 	return output && desktop >= 0 && desktop < output->ndesktops &&
 		state(output, desktop)->on;
+}
+
+/* There is at most one screen of their own for each of the people kept by
+ * name or account. A place left by somebody forgotten can be used again. */
+struct own_view *qoo_plane_own(struct qoo_output *output, int desktop,
+		uint32_t who, bool make) {
+	struct own_view *all = state(output, desktop)->own;
+	for (int i = 0; i < QOO_MAX_PEOPLE; i++) {
+		if (all[i].who == who) return &all[i];
+	}
+	if (make) {
+		for (int i = 0; i < QOO_MAX_PEOPLE; i++) {
+			struct qoo_person *old = all[i].who ?
+				qoo_person_by_id(output->server, all[i].who) : NULL;
+			if (!old || !old->stays) {
+				all[i] = (struct own_view){.who = who};
+				return &all[i];
+			}
+		}
+	}
+	return NULL;
 }
 
 /* Is this window lying on an infinite desktop? (One shown on every desktop is
@@ -1083,6 +1102,13 @@ static void pointers_update(struct qoo_output *output) {
 	}
 }
 
+static void shift_saved(struct qoo_toplevel *toplevel, int dx, int dy) {
+	toplevel->saved.x -= dx;
+	toplevel->saved.y -= dy;
+	toplevel->tile_x -= dx;
+	toplevel->tile_y -= dy;
+}
+
 /* The windows of a desktop, all of them by as much. One that somebody has in
  * their hand stays there. */
 static void shift(struct qoo_output *output, int desktop, int dx, int dy) {
@@ -1090,6 +1116,16 @@ static void shift(struct qoo_output *output, int desktop, int dx, int dy) {
 	struct qoo_toplevel *toplevel;
 	struct qoo_cursor *cursor;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
+		/* Full screen has a desktop of its own. The place to go back
+		 * to still moves with the desktop the window came from. */
+		if (toplevel->fullscreen && !toplevel->sticky && toplevel->output == output &&
+				qoo_ordinary_desktop(output, qoo_ordinary_number(output,
+					toplevel->desktop)) == desktop) {
+			toplevel->unfull.x -= dx;
+			toplevel->unfull.y -= dy;
+			shift_saved(toplevel, dx, dy);
+			continue;
+		}
 		if (!lies_on(toplevel, output, desktop)) {
 			continue;
 		}
@@ -1107,10 +1143,7 @@ static void shift(struct qoo_output *output, int desktop, int dx, int dy) {
 		}
 		struct wlr_scene_node *node = &toplevel->tree->node;
 		wlr_scene_node_set_position(node, node->x - dx, node->y - dy);
-		toplevel->saved.x -= dx;
-		toplevel->saved.y -= dy;
-		toplevel->tile_x -= dx;
-		toplevel->tile_y -= dy;
+		shift_saved(toplevel, dx, dy);
 		toplevel->anchor_right -= dx;
 		toplevel->anchor_bottom -= dy;
 		wlr_scene_node_set_enabled(node, qoo_toplevel_visible(toplevel) &&

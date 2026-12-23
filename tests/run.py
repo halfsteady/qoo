@@ -4021,6 +4021,7 @@ class Reopening:
         os.makedirs(self.apps)
         settings = os.path.join(home, "settings")
         self.state = settings + ".reopen"
+        self.views = settings + ".views"
         self.env = {"HOME": home, "QOO_SETTINGS": settings, "XDG_DATA_HOME": data,
                     "XDG_DATA_DIRS": os.path.join(home, "empty"), "QOO_CONFIG": None,
                     "QOO_STARTUP": None}
@@ -4117,6 +4118,137 @@ def test_reopen_apps(s):
         b = windows[other]
         assert (b["x"], b["y"], b["on_top"]) == (185, 125, True), b
         home.offer(q, 0)
+
+
+def test_reopen_on_an_infinite_desktop(s):
+    """The desktop holds the window still, even when the person goes elsewhere."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        w = home.launch(q, "scribble")
+        put(q, w, 1270, 210)
+        look(q, 1, "zoom", 0.64)
+        before = look(q, 1, "pan", 315, 125)
+        was = place(q, w)
+        assert was != (1270, 210)
+    with home.session("same") as q:
+        assert infinite(q) == before
+        home.offer(q, 1)
+        q.cmd("key", 1, "Return")
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        assert place(q, w) == was and infinite(q) == before
+    with home.session("moved") as q:
+        def start(command):
+            with open(os.path.join(home.apps, "scribble.desktop"), "w") as f:
+                f.write(f"[Desktop Entry]\nType=Application\nName=scribble\nExec={command}\n")
+            home.offer(q, 1)
+            q.cmd("key", 1, "Return")
+
+        app = Told(q, 1, start=start)
+        look(q, 1, "zoom", 1)
+        now = look(q, 1, "pan", -2000, 0)
+        w = app.new("later")
+        app.do("activate", "later", app.token())
+        assert place(q, w) == (1270 - now["x"], 210 - now["y"]), q.windows()[w]
+        assert infinite(q) == now and not q.windows()[w]["in_view"]
+        assert q.cursors()[1]["focus"] != w
+
+
+def test_reopen_on_an_infinite_desktop_of_ones_own(s):
+    """Their screen can move independently of the windows and of the main view."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        alex = Own(q, "Alex", "1600x900")
+        w = home.launch(q, "notebook", alex.cursor)
+        put(q, w, 1110, 290)
+        look(q, 1, "pan", 320, -90)
+        theirs = look(q, alex.cursor, "pan", 420, -70)
+    with home.session("again") as q:
+        alex = Own(q, "Alex", "390x750")
+        assert view_of(q, alex) == theirs
+        here = look(q, alex.cursor, "pan", -1800, 0)
+        main = look(q, 1, "pan", -190, 230)
+        home.offer(q, 1, alex.cursor)
+        alex.cmd("key", "Return")
+        w = titled(q, "NOTEBOOK_MARKER")["id"]
+        assert place(q, w) == (1110 - main["x"], 290 - main["y"])
+        assert view_of(q, alex) == here and infinite(q) == main
+
+
+def test_reopen_infinite_tile(s):
+    """Keep both the tile and the window's place when pulled free."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        w = home.launch(q, "scribble")
+        put(q, w, 300, 200)
+        q.cmd("tile", w, "right")
+        wait_for(lambda: q.windows()[w]["width"] == 800, "the right half")
+        look(q, 1, "pan", 200, 0)
+    with home.session("again") as q:
+        now = look(q, 1, "pan", -100, 0)
+        home.offer(q, 1)
+        q.cmd("key", 1, "Return")
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        wait_for(lambda: q.windows()[w]["width"] == 800, "the tile to come back")
+        assert place(q, w) == (800 - now["x"], q.cmd("panel")["height"])
+        q.cmd("tile", w, "none")
+        assert place(q, w) == (300 - now["x"], 200)
+
+
+def test_reopen_infinite_fullscreen(s):
+    """A window put on its own desktop still belongs where it came from."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        w = home.launch(q, "scribble")
+        put(q, w, 245, 170)
+        q.cmd("fullscreen", w, "on")
+        assert q.windows()[w]["desktop"] == 2
+        q.cmd("desktop", 1, 1)
+        moved = look(q, 1, "pan", 270, 80)
+        assert moved["x"] == 270
+    with home.session("again") as q:
+        home.offer(q, 1)
+        q.cmd("key", 1, "Return")
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        assert place(q, w) == (245 - moved["x"], 170 - moved["y"])
+
+
+def test_reopen_infinite_near(s):
+    """A phone already looking at one window stays on that window."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        alex = Own(q, "Alex", "390x750")
+        home.launch(q, "notebook", alex.cursor)
+    with home.session("again") as q:
+        alex = Own(q, "Alex", "390x750")
+        w = q.spawn_window(alex.cursor, "foot -T nearby sleep 60")["id"]
+        alex.cmd("view", "near", w)
+        home.offer(q, 1, alex.cursor)
+        alex.cmd("key", "Return")
+        titled(q, "NOTEBOOK_MARKER")
+        settled(q)
+        assert q.cmd("view", alex.cursor)["near"] == w
+
+
+def test_reopen_infinite_old_file(s):
+    """Flag 4 used the position on screen, with the pan already taken off."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        look(q, 1, "pan", 300, 0)
+    with open(home.state, "w") as f:
+        f.write("c:1|HEADLESS-1|1|-150 180 540 380 0 4|scribble\n")
+    os.chmod(home.state, 0o600)
+    with home.session("again") as q:
+        assert infinite(q)["x"] == 300
+        home.offer(q, 1)
+        q.cmd("key", 1, "Return")
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        assert place(q, w) == (-150, 180)
 
 
 def reopen_before_activation(s, wrapper):
@@ -10256,6 +10388,114 @@ def test_infinite_desktops_are_remembered(s):
 
 test_infinite_desktops_are_remembered.settings = (
     "desktops.HEADLESS-1=||\ndesktop_infinite.HEADLESS-1=off|on\ninfinite=on\n")
+
+
+def test_infinite_views_are_kept(s):
+    """Each desktop is where it was, even after a crash with reopening switched off."""
+    home = Reopening(s)
+    with home.session("first", crash=True) as q:
+        q.cmd("set", "reopen", "off")
+        for d in (1, 2):
+            q.cmd("desktop-infinite", "HEADLESS-1", d, "on")
+        stamp = os.stat(home.env["QOO_SETTINGS"]).st_mtime_ns
+        look(q, 1, "zoom", 0.64)
+        first = look(q, 1, "pan", 265, -105)
+        q.cmd("desktop", 1, 2)
+        look(q, 1, "zoom", 1.25)
+        second = look(q, 1, "pan", -150, 80)
+        wait_for(lambda: len(read(home.views).splitlines()) == 2, "both views to be saved")
+        assert os.stat(home.views).st_mode & 0o777 == 0o600
+        written = os.stat(home.views).st_mtime_ns
+        time.sleep(4.5)
+        assert os.stat(home.views).st_mtime_ns == written
+        assert os.stat(home.env["QOO_SETTINGS"]).st_mtime_ns == stamp
+    with home.session("again", QOO_HEADLESS_SIZE="1280x720", QOO_ANIMATIONS="on") as q:
+        assert q.cmd("settings")["settings"]["reopen"] == "off"
+        assert not q.cmd("view", 1)["moving"]
+        assert desktops_of(q, "infinite")[:2] == [first, second]
+
+
+def test_infinite_views_by_person(s):
+    """Two people come back in the other order. One has another login and a wider screen."""
+    home = Reopening(s)
+
+    def signed(q, login, size):
+        who = q.cmd("person", "signed", "owner", "ts:7", login, "Sam")["person"]
+        return q.cmd("audience", "new", f"person={who['id']}", "screen=" + size)["audience"]["cursor"]
+
+    with home.session("first") as q:
+        for d in (1, 2):
+            q.cmd("desktop-infinite", "HEADLESS-1", d, "on")
+        main = look(q, 1, "pan", 330, 220)
+        alex = Own(q, "Alex A")
+        sam = signed(q, "old@example.com", "390x750")
+        look(q, sam, "zoom", 0.64)
+        phone = look(q, sam, "pan", -80, 90)
+        look(q, alex.cursor, "zoom", 1.25)
+        here = look(q, alex.cursor, "pan", 240, -120)
+        alex.cmd("desktop", 2)
+        there = look(q, alex.cursor, "pan", -190, 70)
+        q.cmd("audience", alex.id, "end")
+    raw = read(home.views)
+    assert "a:ts:7|" in raw and "example.com" not in raw and "Sam" not in raw, raw
+    with home.session("others") as q:
+        assert infinite(q) == main
+        robin = Own(q, "Robin")
+        assert view_of(q, robin) not in (here, phone)
+        robin.cmd("view", "pan", 10, 10)
+    with home.session("again") as q:
+        sam = signed(q, "new@example.com", "1000x700")
+        assert q.cmd("view", sam)["view"] == phone
+        alex = Own(q, "Alex A")
+        alex.cmd("desktop", 1)
+        assert view_of(q, alex) == here
+        alex.cmd("desktop", 2)
+        assert view_of(q, alex) == there and infinite(q) == main
+        q.cmd("audience", alex.id, "end")
+        q.cmd("person", alex.who, "forget")
+        other = Own(q, "Alex A")
+        other.cmd("desktop", 1)
+        assert other.who != alex.who and view_of(q, other) != here
+
+
+def test_infinite_views_left_over(s):
+    """One desktop has edges again and another has gone since the views were saved."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        for d in (1, 2, 3):
+            q.cmd("desktop-infinite", "HEADLESS-1", d, "on")
+            q.cmd("desktop", 1, d)
+            look(q, 1, "pan", d * 100, 30)
+        first = infinite(q, 1)
+    with open(home.env["QOO_SETTINGS"], "w") as f:
+        f.write("desktops.HEADLESS-1=One|Two\ndesktop_infinite.HEADLESS-1=on|off\n")
+    with home.session("again") as q:
+        assert desktops_of(q, "infinite") == [first, None]
+        q.cmd("desktop-add", "HEADLESS-1")
+        for d in (2, 3):
+            q.cmd("desktop-infinite", "HEADLESS-1", d, "on")
+            assert infinite(q, d) == {"x": 0, "y": 0, "zoom": 1}
+
+
+def test_infinite_views_damaged(s):
+    """One bad line leaves the whole file unused and is reported just once."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        look(q, 1, "pan", 250, -90)
+    good = read(home.views)
+    assert good.endswith("\n")
+    for name, extra in (("broken", "bad\nbad\n"), ("range", "main|HEADLESS-1|2|1 2 900\n"),
+                        ("partial", "main|HEADLESS-1|2|1 2 1"), ("nul", "bad\0\n"),
+                        ("number", "main|HEADLESS-1|2|nan 2 1\n")):
+        with open(home.views, "w") as f:
+            f.write(good + extra)
+        os.chmod(home.views, 0o600)
+        with home.session(name) as q:
+            assert infinite(q) == {"x": 0, "y": 0, "zoom": 1}
+            assert not q.notifications()
+            errors = [line for line in read(q.log.name).splitlines() if "ERROR" in line and "view" in line.lower()]
+            assert len(errors) == 1, errors
 
 
 def test_infinite_desktop_full_screen_and_pins(s):
@@ -19862,6 +20102,9 @@ TESTS = [
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
+    test_reopen_on_an_infinite_desktop, test_reopen_on_an_infinite_desktop_of_ones_own,
+    test_reopen_infinite_tile, test_reopen_infinite_old_file,
+    test_reopen_infinite_fullscreen, test_reopen_infinite_near,
     test_reopen_people, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
@@ -19933,6 +20176,8 @@ TESTS = [
     test_infinite_desktop_map,
     test_infinite_desktop_and_back,
     test_infinite_desktops_are_remembered,
+    test_infinite_views_are_kept, test_infinite_views_by_person,
+    test_infinite_views_left_over, test_infinite_views_damaged,
     test_infinite_desktop_full_screen_and_pins,
     test_infinite_desktop_tiles,
     test_infinite_desktop_edges,
