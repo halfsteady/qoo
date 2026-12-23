@@ -129,6 +129,9 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 .message h1 { font-size: 28px }
 #screen, #display { position: fixed; inset: 0; background: #090f1d; overflow: hidden }
 #display > div { width: 100%; height: 100% }
+#cover { position: absolute; inset: 0; z-index: 1; background: #090f1df7; display: grid; place-content: center; justify-items: center; gap: 18px }
+#cover p { color: white; font-size: 20px; font-weight: 600 }
+#cover button { width: auto; min-width: 112px }
 #controls { position: absolute; left: 50%; bottom: max(8px, env(safe-area-inset-bottom)); transform: translateX(-50%) }
 #bar, #compact, #feedback { background: #0e1933f5; border: 1px solid #ffffff38; border-radius: 16px; box-shadow: 0 3px 16px #0003; color: white }
 #compact { display: flex; width: fit-content; margin: auto }

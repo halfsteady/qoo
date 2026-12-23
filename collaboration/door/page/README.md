@@ -30,6 +30,14 @@ When the name appears in the participant list, the page warns that it is in use.
 
 Names are unverified and appear in the own-screen request URL. People who open the same name can share a screen. Use only with trusted participants. The gateway controls admission and must validate requests independently of the form.
 
+## Returning to a screen
+
+When the page is hidden, it releases held keys and buttons, clears the clipboard panel and blocks input. When you come back, **Reconnecting…** covers the picture. You can still choose **Leave**.
+
+The page asks the existing connection for a fresh numbered `here` reply and checks `/api/here` without using a cached response. It waits up to 4.5 seconds for both. An older gateway may stay silent. A missing reply tells the page nothing about whether the screen still exists.
+
+If the connection is uncertain, a new connection requires a click and another access check. A different login, sign-in mode or loss of access takes you back to the chooser. The main screen also requires continued permission to join it. Personal screens have a `visit` value kept only in memory. If that value changes after a resume, select a window before typing. The page never replays earlier text or clipboard operations.
+
 ## Screen size
 
 After noVNC connects, each viewer of a named screen sends a text message such as `size 960x640` on the same socket 300 ms after the last viewport change. The first viewer’s window sets the screen resolution. Other browsers scale the picture to fit their windows. The gateway remembers each viewer’s latest requested size.

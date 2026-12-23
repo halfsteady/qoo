@@ -84,6 +84,10 @@
   </main>
   <section id="screen" aria-label="Remote screen" hidden>
     <div id="display"></div>
+    <div id="cover" hidden>
+      <p role="status">Reconnecting…</p>
+      <button id="cancel">Leave</button>
+    </div>
     <div id="controls">
       <p id="feedback" role="status" hidden></p>
       <div id="compact">
@@ -126,7 +130,7 @@
   </section>
   <main id="lost" hidden>
     <section class="message">
-      <h1>Screen disconnected</h1>
+      <h1 id="lost-title">Screen disconnected</h1>
       <p id="reason" dir="auto" role="alert"></p>
       <button class="primary" id="retry">Reconnect</button>
       <button id="back">Back to screens</button>
