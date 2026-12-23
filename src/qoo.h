@@ -391,6 +391,8 @@ struct qoo_server {
 	struct wl_list people; // qoo_person.link: whoever is here, or was
 	uint32_t next_person_id;
 	struct wl_list audiences; // qoo_audience.link: other people's pictures
+	struct wl_list captures;  // capture.link: how those get to them
+	struct wl_global *capture_global; // for them, and nobody else
 	uint32_t next_audience_id;
 	bool audience_coming; // a client is being let in by an audience's own door
 	struct wl_list shadows; // qoo_shadow.link
@@ -1500,6 +1502,9 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 	struct qoo_toplevel *toplevel);
 void qoo_cursor_set_layer_focus(struct qoo_cursor *cursor,
 	struct qoo_layer *layer);
+/* capture.c */
+void qoo_capture_init(struct qoo_server *server);
+
 /* The client this cursor's keys currently go to, and which of its surfaces;
  * NULL while the keys are going to the launcher or nowhere. */
 struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,

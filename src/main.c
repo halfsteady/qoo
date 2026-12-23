@@ -134,6 +134,7 @@ int main(int argc, char *argv[]) {
 	wlr_screencopy_manager_v1_create(server.display);
 	wlr_ext_image_copy_capture_manager_v1_create(server.display, 1);
 	wlr_ext_output_image_capture_source_manager_v1_create(server.display, 1);
+	qoo_capture_init(&server);
 
 	qoo_toplevel_init(&server);
 	qoo_layer_init(&server);

@@ -50,6 +50,8 @@ protocol_xmls = {
   'xdg-shell': wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml',
   'cursor-shape-v1': wl_protocol_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
   'ext-image-copy-capture-v1': wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
+  'ext-image-capture-source-v1': wl_protocol_dir / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
+  'ext-foreign-toplevel-list-v1': wl_protocol_dir / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
   'wlr-layer-shell-unstable-v1': 'protocol/wlr-layer-shell-unstable-v1.xml',
   'wlr-output-management-unstable-v1': 'protocol/wlr-output-management-unstable-v1.xml',
   'virtual-keyboard-unstable-v1': 'protocol/virtual-keyboard-unstable-v1.xml',
@@ -71,6 +73,16 @@ vkbd_protocol_c = custom_target('virtual-keyboard-unstable-v1-protocol-c',
   output: 'virtual-keyboard-unstable-v1-protocol.c',
   command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
+
+# (And this, for the screens of their own that people have, see src/capture.c.)
+capture_protocol_c = []
+foreach name : ['ext-image-capture-source-v1', 'ext-foreign-toplevel-list-v1']
+  capture_protocol_c += custom_target(name + '-protocol-c',
+    input: protocol_xmls[name],
+    output: name + '-protocol.c',
+    command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+  )
+endforeach
 
 # The release history, for the About page.
 changelog_h = custom_target('changelog-h',
@@ -98,6 +110,7 @@ executable('qoo',
     'src/anim.c',
     'src/apps.c',
     'src/audience.c',
+    'src/capture.c',
     'src/guest.c',
     'src/own.c',
     'src/launcher.c',
@@ -121,6 +134,7 @@ executable('qoo',
     'src/vkbd.c',
     protocol_headers,
     vkbd_protocol_c,
+    capture_protocol_c,
     changelog_h,
   ],
   dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, png, threads, m, sdbus, pam, jpeg],

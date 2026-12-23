@@ -593,6 +593,9 @@ bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client
 				for (int i = 0; means[i]; i++) {
 					found = found || !strcmp(what, means[i]);
 				}
+				/* (There are two of these: theirs is the one that copies less.) */
+				found = found && (global == server->capture_global ||
+					strcmp(what, "ext_output_image_capture_source_manager_v1"));
 				for (int i = 0; hands[i] && audience->input; i++) {
 					found = found || !strcmp(what, hands[i]);
 				}
@@ -605,7 +608,7 @@ bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client
 			return false; // (a screen to them, and to nobody else)
 		}
 	}
-	return true;
+	return global != server->capture_global;
 }
 
 static int door_open(int fd, uint32_t mask, void *data) {

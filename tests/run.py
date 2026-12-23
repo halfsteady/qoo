@@ -12968,6 +12968,59 @@ def watched(s, one):
     return viewer
 
 
+def test_two_viewers_miss_nothing(s):
+    """Only what is new goes to a viewer. Two of them at one screen, one of which comes
+    later and is slow, have the same picture in the end as somebody who asks for all
+    of it; and so they do when the screen has had another size."""
+    import random
+    from PIL import Image, ImageChops
+    dice = random.Random(7)
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1)
+    app.new("one")
+    s.cmd("move", 1, 1000, 500)
+    app.new("two")
+    ids = {w["title"]: n for n, w in s.windows().items()}
+    alex = Own(s, "Alex", "500x400")
+
+    def same(viewer, what):
+        viewer.follow(quiet=0.5)
+        less = (0, 34 * alex.now()["dense"], viewer.width, viewer.height)  # (without the clock)
+        seen = Image.frombytes("RGB", (viewer.width, viewer.height), bytes(viewer.seen), "raw", "BGRX")
+        differs = ImageChops.difference(seen.crop(less), alex.picture().crop(less)).getbbox()
+        assert not differs, (what, differs)
+    for size, times in (("500x400", 60), ("390x500@2", 40)):
+        s.cmd("audience", alex.id, "size", size)
+        time.sleep(0.4)
+        first, second = watched(s, alex), None
+        for n in range(times):
+            what = dice.randrange(6)
+            if what < 3:
+                alex.cmd("move", dice.randrange(390), dice.randrange(40, 400))
+            elif what < 5:
+                app.do("spot", dice.choice(["one", "two"]), dice.randrange(200), dice.randrange(150),
+                       dice.randrange(1, 60), dice.randrange(1, 40), "%06x" % dice.randrange(1 << 24))
+            else:
+                s.cmd("focus", 1, ids[dice.choice(["one", "two"])])
+            if n == times // 3:
+                second = watched(s, alex)
+            if n % 4 == 0:
+                first.follow(quiet=0.02)
+        alex.cmd("move", 5, 395)
+        for viewer in (first, second):
+            same(viewer, (size, viewer is first))
+        app.do("plain", "one")
+        app.do("plain", "two")
+        # One small thing at a time: each buffer there is has missed the one before.
+        for n in range(8):
+            app.do("spot", "one", 20 * n, 30, 9, 9, "ffffff")
+            first.follow(quiet=0.06)
+        for viewer in (first, second):
+            same(viewer, (size, viewer is first, "small"))
+            viewer.close()
+    s.alive()
+
+
 def test_what_they_are_in_is_what_they_see(s):
     """Whatever others put over it, and wherever their keys go next: the window they
     are in is the one that is in their picture, and under their finger."""
@@ -13662,7 +13715,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
