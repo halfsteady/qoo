@@ -4048,6 +4048,39 @@ def test_typed_for_where_it_began(s):
     s.alive()
 
 
+def test_a_search_in_somebody_elses_picture(s):
+    """A second cursor sees neither the query nor how many rows came back."""
+    s.cmd("move", 1, 600, 350)
+    share, agent = lend(s, "helper")
+    c = share["cursor"]
+    agent.cmd("move", c, 1500, 780)
+    menu = s.cmd("launcher", 1, "open")["launcher"]
+    x, y = menu["x"] + 25, menu["y"]
+    first, last = y + 21, y + menu["height"] - 15
+    grey = (51, 56, 69)
+
+    def check():
+        image = agent.cmd("shot", "cursor", c)
+        assert shot_pixel(image, x, first) == shot_pixel(image, x, last) == grey
+
+    check()
+    s.type(1, "zzznothingmatches")
+    assert y + s.cmd("launcher", 1)["launcher"]["height"] < last
+    check()
+    # Nor do they learn it from where they can press.
+    for at in (first, last):
+        reply = agent.raw(f"click {c} {x} {at}")
+        assert refused(reply, "busy") and not reply["dispatched"], (at, reply)
+    s.cmd("launcher", 1, "close")
+    assert shot_pixel(agent.cmd("shot", "cursor", c), x, first) != grey
+    # One on a screen of somebody's own is not in this picture, and nothing is covered for it.
+    alex = Own(s, "Alex", "1000x700")
+    menu = s.cmd("launcher", alex.cursor, "open")["launcher"]
+    image = agent.cmd("shot", "cursor", c)
+    assert shot_pixel(image, menu["x"] + 25, menu["y"] + 21) != grey, menu
+    s.alive()
+
+
 def test_a_press_on_somebody_elses_launcher(s):
     """Nothing happens where somebody else has a launcher or a menu open. Whoever clicks
     there is told so, and is where they were."""
@@ -4063,7 +4096,7 @@ def test_a_press_on_somebody_elses_launcher(s):
 
     def tried():
         return [agent.raw(f"guard frame={agent.cmd('shot', 'cursor', cid)['frame']} {words}") for words in (
-            f"click {cid} {x} {y}", f"drag {cid} {x} {y} {x + 50} {y + 20}", f"scroll-at {cid} {x} {y} 1")]
+            f"click {cid} {x} {y}", f"drag {cid} {x + 90} {y} {x + 140} {y + 20}", f"scroll-at {cid} {x} {y} 1")]
     for reply in tried():
         assert not reply["ok"] and reply["code"] == "busy" and not reply["dispatched"], reply
     assert where() == was and s.cmd("launcher", 1)["launcher"]
@@ -6360,8 +6393,18 @@ def test_a_picture_is_of_one_screen(s):
             assert ImageChops.difference(body(other), body(look(b))).getbbox(), (what, n)
         agent.cmd("move", cid, *spot)
 
-    on_b("a launcher", lambda: s.cmd("launcher", 1, "open"), lambda: s.cmd("type", 1, "zzzz no such"),
-         lambda: [s.cmd("key", 1, "BackSpace") for _ in "zzzz no such"], lambda: s.cmd("launcher", 1, "close"))
+    on_b("a launcher", lambda: s.cmd("launcher", 1, "open"), lambda: s.cmd("launcher", 1, "close"))
+    # What somebody types into theirs is not in it, and makes none of it old.
+    s.cmd("launcher", 1, "open")
+    time.sleep(0.4)
+    other, menu = look(b), s.cmd("launcher", 1)["launcher"]
+    s.cmd("type", 1, "zzzz no such")
+    time.sleep(0.3)
+    assert s.cmd("launcher", 1)["launcher"]["height"] < menu["height"]
+    assert not ImageChops.difference(body(other), body(look(b))).getbbox()
+    told = agent.raw(f"guard frame={other['frame']} scroll-at {cid} {menu['x'] - 60} {menu['y']} 0")
+    assert told["ok"], (menu, told)
+    s.cmd("launcher", 1, "close")
     on_b("settings", lambda: s.cmd("sheet", 1, "settings"), lambda: s.cmd("sheet", 1, "close"))
     x, y = s.windows()[window]["x"], s.windows()[window]["y"]
     term = s.terminal(1, os.path.join(s.dir, "x"))["id"]
@@ -16955,6 +16998,7 @@ TESTS = [
     test_share_kept_to_one_screen,
     test_control_socket_takes_anything,
     test_typing_text, test_typed_for_where_it_began, test_a_press_on_somebody_elses_launcher,
+    test_a_search_in_somebody_elses_picture,
     test_nothing_is_left_held,
     test_a_share_cannot_get_round_its_limits,
     test_a_picture_stops_with_its_share,

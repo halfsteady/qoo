@@ -264,10 +264,12 @@ static void not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 	struct qoo_cursor *other;
 	wl_list_for_each(other, &server->cursors, link) {
 		struct qoo_launcher *launcher = other->launcher;
-		if (launcher && launcher->sheet && qoo_cursor_view(other) == view &&
-				!qoo_sheet_shows(launcher->sheet, cursor)) {
-			pixman_region32_union_rect(hidden, hidden, launcher->x, launcher->y,
-				(unsigned)launcher->width, (unsigned)launcher->height);
+		if (launcher && qoo_cursor_view(other) == view) {
+			int height = qoo_popup_private_height(launcher, cursor);
+			if (height > 0) {
+				pixman_region32_union_rect(hidden, hidden, launcher->x, launcher->y,
+					(unsigned)launcher->width, (unsigned)height);
+			}
 		}
 	}
 }

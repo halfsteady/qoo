@@ -35,12 +35,33 @@ static void launcher_fit(struct qoo_launcher *launcher) {
 	launcher->rows = width <= 0 || rows > LAUNCHER_ROWS ? LAUNCHER_ROWS : rows < 1 ? 1 : rows;
 }
 
+/* The room it takes, however many rows there are of what was found. A window's menu,
+ * or a page, is as large as it is. */
+static int whole_height(const struct qoo_launcher *launcher) {
+	return launcher->sheet ? launcher->height :
+		LAUNCHER_SEARCH + launcher->rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
+}
+
+/* How much of it is to be covered in a picture for `reader` (0: nothing). What somebody
+ * types into theirs is not for others, nor how much was found: all the room it can take
+ * is covered. (On a screen of somebody's own it is not in the picture at all.) */
+int qoo_popup_private_height(struct qoo_launcher *launcher, struct qoo_cursor *reader) {
+	if (launcher->cursor->glass) {
+		return 0;
+	}
+	if (launcher->sheet) {
+		return qoo_sheet_shows(launcher->sheet, reader) ? 0 : launcher->height;
+	}
+	return reader == launcher->cursor ? 0 : whole_height(launcher);
+}
+
 /* It has come, gone, or is somewhere else: pictures of where it was, and of where it
- * is, are old. (On a screen of somebody's own it is in no picture but theirs.) */
+ * is, are old. (On a screen of somebody's own it is in no picture but theirs. And what
+ * is typed into it makes nobody else's old: they have none of it.) */
 static void popup_counts(struct qoo_launcher *launcher, bool there) {
 	struct wlr_box now = {0};
 	if (there && launcher->height > 0) {
-		now = (struct wlr_box){launcher->x, launcher->y, launcher->width, launcher->height};
+		now = (struct wlr_box){launcher->x, launcher->y, launcher->width, whole_height(launcher)};
 	}
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_shadow *view = cursor->glass ? NULL : qoo_cursor_view(cursor);
@@ -637,8 +658,14 @@ struct qoo_cursor *qoo_launcher_at(struct qoo_server *server,
 	struct qoo_cursor *cursor, *found = NULL;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_launcher *launcher = cursor->launcher;
-		if (launcher && !cursor->glass && qoo_cursor_view(cursor) == view && lx >= launcher->x && lx < launcher->x + launcher->width &&
-				ly >= launcher->y && ly < launcher->y + launcher->height) {
+		if (!launcher || cursor->glass || qoo_cursor_view(cursor) != view) {
+			continue;
+		}
+		/* (An agent has a grey box there, and does not press on what it cannot see.) */
+		int height = server->ipc_cursor && server->ipc_cursor != cursor ?
+			whole_height(launcher) : launcher->height;
+		if (lx >= launcher->x && lx < launcher->x + launcher->width &&
+				ly >= launcher->y && ly < launcher->y + height) {
 			found = cursor; // later cursors' launchers are drawn on top
 		}
 	}

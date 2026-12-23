@@ -13,6 +13,7 @@
 - Fixed: an agent that is kept to one screen, or off a desktop, sees no part of a window from there that hangs over the edge: it is grey in its pictures. It could not be clicked or read about, but was in the picture.
 - Fixed: a dialog that a guest's window opens is not theirs to use, or to see, until that is said of it. It went with its window, as it does for people with a screen of their own; but a dialog to open a file shows a guest all the files there are.
 - Whoever watches an audience that is `new-strict` is disconnected by the lock screen, too.
+- An agent does not see what somebody types into their *Apps*, nor how much was found: that menu is a grey box in its pictures, it cannot press there, and typing in it does not send the agent to look again.
 - An agent is not sent to look again for what it could not see: a picture of one screen stays good while somebody opens a launcher, moves a window or has a panel on another, or something changes on a desktop that is not showing; and a list while a row that is out of sight in it is called something else.
 - Notifications: an app that sends a great many pushes out its own first, and not what somebody else's app said and nobody has seen; the time to answer a question runs while it can be read; and a notification makes pictures of its own screen old, and no others.
 - `after MS COMMAND` waits for what stays, and not for something that came and went; answers at once when a menu has opened, or for a command that says where the keys go; and names the screen when the cursor is on another desktop.

@@ -136,6 +136,7 @@ struct qoo_launcher {
 	xkb_keysym_t repeat_sym;
 	char repeat_text[8];
 };
+int qoo_popup_private_height(struct qoo_launcher *launcher, struct qoo_cursor *reader);
 struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor);
 void qoo_launcher_fade(struct qoo_launcher *launcher, struct wlr_scene_buffer *tag);
 void qoo_popup_changed(struct qoo_launcher *launcher);
