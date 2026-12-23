@@ -34,9 +34,10 @@
         <p id="intro">Choose a name to open your own view of the workspace.</p>
         <form id="join">
           <label for="name">Your name</label>
-          <input id="name" placeholder="Enter your name" dir="auto" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="name-error name-warning">
+          <input id="name" placeholder="Enter your name" dir="auto" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="name-error name-warning name-return">
           <p id="name-error" role="status" hidden></p>
           <p id="name-warning" role="status" hidden>Someone here already uses this name. Choose another to open a separate screen.</p>
+          <p id="name-return" role="status" hidden>This browser has used this name before. Open the screen to continue.</p>
           <button class="primary">Open my screen
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
           </button>
@@ -84,6 +85,14 @@
       </button>
       <div id="bar">
         <span id="state" role="status">Connecting…</span>
+        <label id="touch" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="1.5" y="5" width="21" height="14" rx="2"/>
+            <path d="M5 9h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M5 12h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M8 15h8"/>
+          </svg>
+          <textarea id="typing" rows="1" placeholder="Type" aria-label="Type on the remote screen"
+            autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></textarea>
+        </label>
         <button id="full" class="icon" aria-label="Full screen" title="Full screen">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>
         </button>
