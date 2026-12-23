@@ -337,6 +337,9 @@ static struct qoo_mirror *mirror_create(struct wlr_scene_tree *parent,
 	struct qoo_mirror *mirror = calloc(1, sizeof(*mirror));
 	mirror->scale = scale;
 	mirror->tree = wlr_scene_tree_create(parent);
+	/* Its pieces are born at (0, 0). Keep them out of the scene until
+	 * they are placed, or that corner is repainted and sent as well. */
+	wlr_scene_node_set_enabled(&mirror->tree->node, false);
 	mirror_add(mirror, of, 0, 0, gone);
 	/* (Borders go on top: made smaller, they are a line that what is beside
 	 * them would cover.) */
@@ -422,6 +425,7 @@ void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 			wlr_scene_node_set_position(item->node, box.x, box.y);
 		}
 	}
+	wlr_scene_node_set_enabled(&mirror->tree->node, true);
 }
 
 void qoo_mirror_raise(struct qoo_mirror *mirror) {

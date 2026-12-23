@@ -152,6 +152,7 @@ class Vnc:
             self.s.sendall(struct.pack("!BxHii", 2, 2, 0, -223))  # (as it is; and another size)
             self.s.sendall(struct.pack("!BBHHHH", 3, 0, 0, 0, self.width, self.height))
         area, any_came = 0, False
+        self.rectangles = []
         while select.select([self.s], [], [], quiet if any_came or not whole else 5)[0]:
             assert self._read(1)[0] == 0, "expected a framebuffer update"
             self._read(1)
@@ -166,6 +167,7 @@ class Vnc:
                     at = ((y + row) * self.width + x) * 4
                     self.seen[at:at + w * 4] = data[row * w * 4:(row + 1) * w * 4]
                 area += w * max(0, y + h - max(y, below))
+                self.rectangles.append((x, y, w, h))
                 any_came = True
             self.updates = getattr(self, "updates", 0) + 1
             self.s.sendall(struct.pack("!BBHHHH", 3, 1, 0, 0, self.width, self.height))
@@ -19001,6 +19003,30 @@ def test_a_phone_is_turned_while_it_waits(s):
     s.alive()
 
 
+def test_a_copy_starts_in_its_place(s):
+    """Replacing a window's picture at the bottom right should send nothing
+    of the top left, where a new copy's pieces start before they are placed."""
+    from PIL import Image, ImageChops
+    alex = Own(s, "Alex", "1600x900")
+    s.cmd("move", 1, 1200, 650)
+    app = Told(s, 1)
+    app.new("paper")
+    app.do("size", "paper", 400, 300)
+    s.cmd("move", 1, 1500, 800)
+    viewer = watched(s, alex)
+    for change in ("sharp", "clear", "plain"):
+        app.do(change, "paper")
+        assert viewer.follow(below=64)
+        # The clock can change, and updates can be rounded to 64-pixel blocks.
+        assert not any(x < 256 and y < 192 and y + h > 64
+                       for x, y, w, h in viewer.rectangles), viewer.rectangles
+        seen = Image.frombytes("RGB", (viewer.width, viewer.height), bytes(viewer.seen), "raw", "BGRX")
+        box = (0, 34, viewer.width, viewer.height)
+        assert not ImageChops.difference(seen.crop(box), alex.picture().crop(box)).getbbox(), change
+    viewer.close()
+    s.alive()
+
+
 def test_two_viewers_miss_nothing(s):
     """Only what is new goes to a viewer. Two of them at one screen, one of which comes
     later and is slow, have the same picture in the end as somebody who asks for all
@@ -19995,6 +20021,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
+    test_a_copy_starts_in_its_place,
     test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
