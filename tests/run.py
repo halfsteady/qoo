@@ -18313,6 +18313,20 @@ def test_the_qooers_app_about_who_is_here(s):
     assert desktops_of(s, "current") == 1
     click_row(s, "go")
     wait_for(lambda: not sheet(s) and desktops_of(s, "current") == 2, "to be where they are")
+    # On an infinite desktop, what they are in is brought into view.
+    s.cmd("desktop-infinite", out, 1, "on")
+    s.cmd("desktop", alex.cursor, 1)
+    far = s.spawn_window(alex.cursor, "foot -T Far")["id"]
+    s.cmd("desktop", 1, 1)
+    s.cmd("view", 1, "pan", 6000, 0)
+    s.cmd("desktop", 1, 2)
+    s.cmd("focus", alex.cursor, far)
+    s.cmd("sheet", 1, "qooers", alex.who)
+    wait_for(lambda: "go" in ids(), "the way to them")
+    gone = s.cmd("view", 1)
+    click_row(s, "go")
+    wait_for(lambda: desktops_of(s, "current") == 1 and s.cmd("view", 1)["view"]["x"] < 3000, "their window in view")
+    s.cmd("desktop-infinite", out, 1, "off")
     # An agent is one of them: paused, sent on, ended.
     share, agent = lend(s, "helper @ Studio")
     who = person(s, share["cursor"])
@@ -18368,6 +18382,63 @@ def test_the_qooers_app_is_for_admins(s):
     s.alive()
 
 
+def test_two_admins_with_the_qooers_app(s):
+    """What one of them has open says what the other has done, and a click in it is not
+    about what was there before."""
+    out = screen_name(s)
+    ids = lambda c=1: {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+    alex, robin = Own(s, "Alex"), Own(s, "Robin")
+    s.cmd("person", alex.who, "admin", "on")
+    # Both are at Robin's name. One who has typed nothing changes nothing.
+    for c in (1, alex.cursor):
+        s.cmd("sheet", c, "qooers", robin.who)
+        click_row(s, "rename", c)
+    s.type(alex.cursor, "a\n")
+    wait_for(lambda: s.cursors()[robin.cursor]["name"] == "Robina", "the new name")
+    click_row(s, "tab-table")
+    assert s.cursors()[robin.cursor]["name"] == "Robina"
+    wait_for(lambda: ids().get(f"row-{robin.who}", {}).get("label") == "Robina", "the table to have it")
+    # A question about a desktop stays, unless that one has another number now.
+    s.cmd("sheet", 1, "qooers", robin.who)
+    click_row(s, "desk-3")
+    s.cmd("desktop-add", out)
+    assert "pick-undo" in ids()
+    s.cmd("desktop-add", out, 1)
+    wait_for(lambda: "pick-undo" not in ids(), "the question to go")
+    # A loan that failed, and is begun anew by somebody else, is not theirs to clear.
+    adapter, log = os.path.join(s.dir, "adapter"), os.path.join(s.dir, "log")
+    with open(adapter, "w") as f:
+        f.write(f"""#!/bin/sh
+printf 'Choose a task on x\n  1  demo/main\nTask number (Enter to cancel) '
+read task; echo "$task" >> {log}
+echo; echo "no such luck"; exit 1
+""")
+    os.chmod(adapter, 0o755)
+    s.cmd("set", "agent.command", text=adapter)
+    s.cmd("sheet", 1, "settings", "agents")
+    click_row(s, "lend-1")
+    click_row(s, "task-1")
+    click_row(s, "lend-go")
+    row = wait_for(lambda: (lambda r: r if r and r["label"] == "Clear" else None)(ids().get("drop-1")), "it to have failed")
+    assert ids()["loan-1"]["value"] == "no such luck" and read(log) == "1\n", ids()
+    s.cmd("sheet", alex.cursor, "settings", "agents")
+    click_row(s, "lend-1", alex.cursor)
+    s.cmd("click", 1, row["x"] + 10, row["y"] + 10)
+    click_row(s, "task-1", alex.cursor)
+    time.sleep(0.3)
+    assert read(log) == "1\n" and sheet_row(s, "lend-go", alex.cursor)["enabled"], read(log)
+    s.cmd("sheet", alex.cursor, "close")
+    # And one that is done with is cleared.
+    s.cmd("sheet", 1, "settings", "agents")
+    click_row(s, "lend-1")
+    click_row(s, "task-1")
+    click_row(s, "lend-go")
+    wait_for(lambda: ids().get("drop-1", {}).get("label") == "Clear", "it to have failed again")
+    click_row(s, "drop-1")
+    assert "loan-1" not in ids()
+    s.alive()
+
+
 def test_inviting_somebody(s):
     """How somebody else comes in is said in three steps, with the address if whoever
     opened that has said so: qoo itself does not know of it."""
@@ -18385,6 +18456,8 @@ def test_inviting_somebody(s):
     wait_for(lambda: ids().get("address", {}).get("label") == "http://desk.example:6082/", "the address")
     click_row(s, "copy")
     assert s.cmd("clip", 1)["text"] == "http://desk.example:6082/" and "Copied" in ids()["copy"]["label"]
+    s.cmd("address", "http://other.example:6082/")  # (then that is not what was copied)
+    wait_for(lambda: ids()["address"]["label"] == "http://other.example:6082/" and ids()["copy"]["label"] == "Copy it", "the new one")
     s.cmd("person", "signed", "owner", "ts:7", "sam@example.com", "Sam")
     s.cmd("sheet", 1, "qooers")
     click_row(s, "invite")
@@ -18447,6 +18520,16 @@ def test_permissions_on_a_small_screen(s):
         assert 0 <= page["x"] and page["x"] + page["width"] <= 750 and page["y"] + page["height"] <= 330, page
         for row in page["rows"]:
             assert page["x"] <= row["x"] and row["x"] + row["width"] <= page["x"] + page["width"], row
+    # A list of levels that is longer than the screen goes down to its end.
+    s.cmd("sheet", c, "qooers", robin)
+    click_row(s, "desk-1", c)
+    page = sheet(s, c)
+    alex.cmd("key", "Page_Down")
+    row = sheet_row(s, "pick-all", c)
+    assert row["visible"] and row["y"] + row["height"] <= page["y"] + page["height"], row
+    click_row(s, "pick-see", c)
+    assert sheet_row(s, "desk-1", c)["label"] == "Look"
+    s.cmd("person", robin, "desktop", screen_name(s), 1, "default")
     s.cmd("audience", alex.id, "size", "390x750")
     s.cmd("sheet", c, "qooers", robin)
     click_row(s, "more", c)
@@ -21522,7 +21605,7 @@ TESTS = [
     test_what_somebody_may_on_their_own_screen, test_why_a_click_does_nothing,
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
-    test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_inviting_somebody,
+    test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app, test_inviting_somebody,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
     test_a_copy_starts_in_its_place,

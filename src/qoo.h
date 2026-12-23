@@ -1841,7 +1841,7 @@ void qoo_cursor_unpark(struct qoo_cursor *cursor);
 
 /* Right-click menus and the settings page (sheet.c). */
 void qoo_sheet_renumber(struct qoo_output *output, int index, int by);
-void qoo_qooers_renumber(struct qoo_output *output);
+void qoo_qooers_renumber(struct qoo_output *output, int index);
 void qoo_qooers_open(struct qoo_cursor *cursor, const char *tab, uint32_t who);
 void qoo_agents_usually(struct qoo_server *server, int may);
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,

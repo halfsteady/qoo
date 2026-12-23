@@ -85,9 +85,10 @@ struct qoo_qooers {
 	bool touch, narrow, placed;
 	int first, columns; // of the table: where it begins, and how many there is room for
 	uint64_t drawn;
-	bool copied;   // the address of this place
+	char copied[200]; // the address of this place, as it was then
 	bool typing;   // a new name
 	char text[40];
+	char was[40];  // (they may be called something else by now)
 	struct piece asks; // what there is a list of levels for (DO_NOTHING: there is none)
 };
 
@@ -369,8 +370,8 @@ static int add_person(struct qoo_qooers *app, struct qoo_person *who, int y) {
 
 /* What was lent to an agent that is not here yet, or did not come. */
 static int add_begun(struct qoo_qooers *app, struct qoo_server *server, int y) {
-	struct qoo_loan loans[8];
-	int n = qoo_loans_begun(server, loans, 8), w = app->view[PANE_LIST].width - 2 * 10;
+	struct qoo_loan loans[QOO_MAX_INSTALLS];
+	int n = qoo_loans_begun(server, loans, QOO_MAX_INSTALLS), w = app->view[PANE_LIST].width - 2 * 10;
 	if (n > 0) {
 		y = add_head(app, PANE_LIST, "Being lent", 18, y + 8, w - 16);
 	}
@@ -382,13 +383,14 @@ static int add_begun(struct qoo_qooers *app, struct qoo_server *server, int y) {
 		qoo_text_copy(p->note, sizeof(p->note), loans[i].says);
 		p->said = true;
 		p->window = loans[i].install;
-		const char *label = loans[i].running ? "End it" : "Clear";
+		const char *label = loans[i].pid ? "End it" : "Clear";
 		int bw = button_width(app, label);
 		p->n = bw + 16;
 		snprintf(id, sizeof(id), "drop-%u", loans[i].install);
 		p = add_button(app, PANE_LIST, DO_DROP, id, label, QUIET, 10 + w - 8 - bw,
 			y + (h - button_height(app)) / 2, bw);
 		p->window = loans[i].install;
+		p->shows = (uint64_t)loans[i].pid;
 		y += h + 6;
 	}
 	return y;
@@ -723,11 +725,11 @@ static void build_invite(struct qoo_qooers *app, struct qoo_server *server) {
 	const char *address = server->address;
 	bool signs = qoo_people_owned(server);
 	const char *const steps[][2] = {
-		{"1.  They open this address in a browser, on a computer or a phone",
-			"The one you have come in by yourself."},
+		{"1.  They open this in a browser",
+			"The address you have come in by yourself. A phone will do."},
 		{signs ? "2.  They are signed in to Tailscale" : "2.  They say what they are called", signs ?
-			"On your tailnet; or you share this machine with them, in Tailscale’s admin console: "
-			"Machines, this one, Share." : "And have a screen of their own at once. Anybody who "
+			"Somebody who is not on your tailnet: share this machine with them, in Tailscale’s "
+			"admin console under Machines." : "And have a screen of their own at once. Anybody who "
 			"can reach the address can do that."},
 		{signs ? "3.  You let them in" : "3.  You say what they may do", signs ? qoo_signin_open(server) ?
 			"They come in at once, as it says under Somebody new." : "They are at the top of the list "
@@ -740,9 +742,9 @@ static void build_invite(struct qoo_qooers *app, struct qoo_server *server) {
 		add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, id, steps[i][0], x, y, w, 24);
 		if (i == 0 && address[0]) {
 			add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "address", address, x + 22, y + 28, w - 22, 24);
-			p = add_button(app, PANE_PAGE, DO_COPY, "copy", app->copied ? "Copied: it is on your clipboard" :
-				"Copy it", PLAIN, x + 22, y + 58, button_width(app, app->copied ?
-				"Copied: it is on your clipboard" : "Copy it"));
+			const char *copy = strcmp(app->copied, address) ? "Copy it" : "Copied, here in qoo";
+			p = add_button(app, PANE_PAGE, DO_COPY, "copy", copy, PLAIN, x + 22, y + 58,
+				button_width(app, copy));
 			qoo_text_copy(p->note, sizeof(p->note), address);
 			y += 58 + button_height(app) + 20;
 			continue;
@@ -977,6 +979,9 @@ static void build_pick(struct qoo_qooers *app) {
 
 static void clamp(struct qoo_qooers *app) {
 	for (int p = 0; p < PANES; p++) {
+		if (p == PANE_PICK && app->asks.does && !app->view[p].height) {
+			continue; // (that is not made yet: it goes by where the others are)
+		}
 		int most = app->full[p] - app->view[p].height;
 		if (app->scroll[p] > most) app->scroll[p] = most;
 		if (app->scroll[p] < 0) app->scroll[p] = 0;
@@ -1599,7 +1604,7 @@ static void name_done(struct qoo_qooers *app, bool keep) {
 	struct qoo_person *who = qoo_person_by_id(by->server, app->who);
 	struct qoo_cursor *about = who ? qoo_person_cursor(who) : NULL;
 	app->typing = false;
-	if (keep && about && strcmp(app->text, who->name) && !qoo_cursor_set_name(about, app->text)) {
+	if (keep && about && strcmp(app->text, app->was) && !qoo_cursor_set_name(about, app->text)) {
 		refused(by, "Somebody else is known by that name.");
 	}
 }
@@ -1646,7 +1651,7 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		break;
 	case DO_INVITE:
 		app->invite = app->narrow || !app->invite;
-		app->copied = false;
+		app->copied[0] = '\0';
 		app->page = app->invite;
 		app->scroll[PANE_PAGE] = 0;
 		break;
@@ -1654,11 +1659,11 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		qoo_settings_open(by, "agents"); // (which takes this one's place)
 		return false;
 	case DO_DROP:
-		qoo_loan_drop(server, p.window);
+		qoo_loan_drop(server, p.window, (pid_t)p.shows);
 		break;
 	case DO_COPY:
 		qoo_clip_set(by, p.note);
-		app->copied = true;
+		snprintf(app->copied, sizeof(app->copied), "%.199s", p.note);
 		break;
 	case DO_MORE:
 		if (who) {
@@ -1694,6 +1699,10 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		if (who && output && elsewhere(app, who, &desktop) == output && desktop == p.desktop) {
 			qoo_launcher_close(by);
 			qoo_desktop_go(output, desktop, by, false);
+			if (about && about->focus && about->focus->output == output &&
+					about->focus->desktop == desktop) {
+				qoo_plane_reveal(by, about->focus); // (on an infinite one they can be anywhere)
+			}
 			return false;
 		}
 		break;
@@ -1702,6 +1711,7 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		if (about) {
 			app->typing = true;
 			snprintf(app->text, sizeof(app->text), "%s", who->name);
+			snprintf(app->was, sizeof(app->was), "%s", app->text);
 			app->scroll[PANE_PAGE] = 0;
 		}
 		break;
@@ -1982,12 +1992,14 @@ void qoo_qooers_refit(struct qoo_launcher *launcher) {
 	anew(launcher);
 }
 
-/* Desktops have other numbers now: what was being asked about one is asked no more. */
-void qoo_qooers_renumber(struct qoo_output *output) {
+/* Desktops from that one on have other numbers: what was being asked about one of them is
+ * asked no more. */
+void qoo_qooers_renumber(struct qoo_output *output, int index) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &output->server->cursors, link) {
 		struct qoo_qooers *app = cursor->launcher ? cursor->launcher->qooers : NULL;
-		if (app && app->asks.does == DO_ASK_DESK) {
+		if (app && app->asks.does == DO_ASK_DESK && app->asks.desktop >= index &&
+				!strcmp(app->asks.screen, output->wlr_output->name)) {
 			app->asks.does = DO_NOTHING;
 		}
 	}

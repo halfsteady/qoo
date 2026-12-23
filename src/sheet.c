@@ -2461,16 +2461,17 @@ int qoo_loans_begun(struct qoo_server *server, struct qoo_loan *loans, int most)
 		struct qoo_loan *loan = &loans[n++];
 		memset(loan, 0, sizeof(*loan));
 		loan->install = install->id;
-		loan->running = running;
+		loan->pid = running ? install->pid : 0;
 		snprintf(loan->what, sizeof(loan->what), "%s  ·  %s", install->task, install->name);
 		qoo_text_copy(loan->says, sizeof(loan->says), last[0] ? last : "asking the server");
 	}
 	return n;
 }
 
-void qoo_loan_drop(struct qoo_server *server, uint32_t id) {
+/* (That one, as it was listed: by now somebody can be lending there anew.) */
+void qoo_loan_drop(struct qoo_server *server, uint32_t id, pid_t pid) {
 	struct qoo_install *install = install_by_id(server, id);
-	if (install) {
+	if (install && install->chosen && (install_running(server, install) ? install->pid : 0) == pid) {
 		install_stop(server, install, false);
 		install->chosen = false;
 	}

@@ -233,11 +233,11 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out);
 /* What an agent is being lent, before it is here or if it does not come. */
 struct qoo_loan {
 	uint32_t install; // by which adapter
-	bool running;
+	pid_t pid;        // 0: that has ended
 	char what[160], says[200];
 };
 int qoo_loans_begun(struct qoo_server *server, struct qoo_loan *loans, int most);
-void qoo_loan_drop(struct qoo_server *server, uint32_t install);
+void qoo_loan_drop(struct qoo_server *server, uint32_t install, pid_t pid);
 
 /* qooers.c: the same, of the Qooers app */
 void qoo_qooers_render(struct qoo_launcher *launcher);
