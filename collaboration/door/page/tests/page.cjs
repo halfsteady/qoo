@@ -85,7 +85,8 @@ async function run(page, phone) {
   const click = selector => page.locator(selector).click();
   await visit();
   await visible('#main'); // Older gateways omit the flag.
-  assert.match(await page.innerText('#intro'), /You share windows.*Join the main screen/);
+  assert.match(await page.innerText('#intro'), /Apps run on the host.*Others may see.*closing a window affects everyone.*zoom independently.*Join the main screen/);
+  assert.equal(await page.innerText('#join button'), 'Open my view');
   assert.match(await page.innerText('#note'), /same screen with the same permissions/);
   assert.match(await page.getAttribute('#name', 'aria-describedby'), /\bnote\b/);
   assert(await page.evaluate(() => {
@@ -210,11 +211,14 @@ async function run(page, phone) {
   assert.equal(await page.locator('canvas').count(), 1);
   await page.mouse.move(1, 1);
   await visible('#handle');
+  assert(await page.isHidden('#quick-clipboard'));
   assert.equal(frames.length, 2, 'No stale or main-screen resizes');
   await click('#handle');
   if (await page.evaluate(() => document.fullscreenEnabled)) {
+    assert.equal(await page.getAttribute('#full', 'aria-label'), 'Full screen in this browser');
     await click('#full');
     await page.waitForFunction(() => document.fullscreenElement?.id === 'screen');
+    await visible('#full[title="Exit full screen in this browser"]');
     await click('#full');
     await page.waitForFunction(() => !document.fullscreenElement);
   }
@@ -290,7 +294,7 @@ async function run(page, phone) {
   await visible('#state.live');
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('scale'), '3');
-  assert.equal(await page.innerText('#state'), 'My screen');
+  assert.equal(await page.innerText('#state'), 'My view · shared windows');
   assert.match(await page.innerText('#feedback'), /Tap Apps or the grid.*Fit/);
   const checkTip = () => page.evaluate(() => {
     const tip = document.querySelector('#feedback').getBoundingClientRect();
@@ -327,6 +331,11 @@ async function run(page, phone) {
   }
   await larger.evaluate(el => el.remove());
   await visible('#quick');
+  await visible('#quick-clipboard');
+  await page.tap('#quick-clipboard');
+  await visible('#transfer');
+  assert(await page.isDisabled('#send'));
+  await page.tap('#done');
   await page.tap('#quick');
   assert(await page.evaluate(() => document.activeElement.id === 'typing'));
   assert.match(await page.innerText('#feedback'), /Tap a text field in the app, then Type/);
@@ -393,11 +402,18 @@ async function run(page, phone) {
   assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'false');
   await page.tap('#get');
   assert(await page.isDisabled('#get'));
+  assert(await page.isDisabled('#send'));
+  await page.fill('#outgoing', ' ');
+  assert(await page.isEnabled('#send'));
+  await page.fill('#outgoing', '');
+  assert(await page.isDisabled('#send'));
   await page.fill('#outgoing', 'one\n二');
   await page.tap('#send');
   await visible('text=Sending…');
+  await page.fill('#outgoing', '');
   await reply({ to: 'clip', ok: true });
   await visible('text=/Sent. Paste/');
+  assert(await page.isDisabled('#send'));
   assert(await page.isDisabled('#get'));
   await reply({ to: 'copy', ok: true, text: '<b>two</b>🍵' });
   await visible('#incoming');
@@ -522,7 +538,12 @@ async function displayDensity(browser, base, serve) {
   await metrics(1, 440);
   await page.waitForTimeout(2500);
   assert.deepEqual(frames, ['size 390x750@3', 'size 440x750@2.625', 'size 440x750@1']);
+  await page.setViewportSize({ width: 1024, height: 750 });
+  await page.locator('#feedback').filter({ hasText: 'Right-click' }).waitFor();
   if (await page.isVisible('#handle')) await page.click('#handle');
+  assert.equal(await page.innerText('#leave'), 'Leave screen');
+  assert.match(await page.getAttribute('#leave', 'title'), /Shared apps stay open/);
+  if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-wide.png'), scale: 'css' });
   await page.click('#leave');
   assert(await page.evaluate(() => watched.onchange === null));
   assert.deepEqual(errors, []);
@@ -693,10 +714,11 @@ async function phoneBack(page, base) {
   const you = { login: 'alex@example.com', name: 'Alex', state: 'in', admin: true };
   const here = { ok: true, signin: true, you, main: true, people: [] };
   const sockets = [], probes = [], other = [];
-  let block, requests = 0;
+  let block, requests = 0, offline = false;
   await page.route('**/api/here', async route => {
     requests++;
     if (block) await block;
+    if (offline) return route.fulfill({ status: 503 });
     await route.fulfill({ json: here });
   });
   await page.routeWebSocket('**/*', ws => {
@@ -722,7 +744,7 @@ async function phoneBack(page, base) {
   const open = async selector => {
     const count = probes.length;
     await page.click(selector);
-    await visible('#state.live');
+    await page.locator('#state.live').waitFor({ state: 'attached' });
     assert.equal(probes.length, count + 1);
     return probes.at(-1);
   };
@@ -785,11 +807,12 @@ async function phoneBack(page, base) {
   const count = requests;
   await page.clock.fastForward(4600);
   await visible('#retry');
-  assert.equal(await page.innerText('#retry'), 'Resume my screen');
+  assert.equal(await page.innerText('#retry'), 'Resume my view');
   assert.equal(sockets.length, 1);
   assert.equal(requests, count);
   const resumed = await open('#retry');
   assert.equal(again(), 'line-one');
+  await visible('#cover');
   await answer(resumed, 'replacement');
   await visible('text=Select a window to type.');
   assert.deepEqual(other, ['away', size, 'away', size, 'away']);
@@ -862,13 +885,14 @@ async function phoneBack(page, base) {
   assert.equal(sockets.length, 8);
   unblock();
   block = null;
-  await visible('#state.live');
-  assert(await page.isHidden('#cover'));
+  await page.locator('#state.live').waitFor({ state: 'attached' });
+  await visible('#cover');
   assert.equal(sockets.length, 9);
   assert.equal(again(), 'line-two');
   if (full) assert.equal(await page.evaluate(() => document.fullscreenElement?.id), 'screen');
   assert.notEqual(probes.at(-1), stable);
   await answer(probes.at(-1), 'stable', 'line-three');
+  await hidden('#cover');
   await sockets.at(-1).close({ code: 1012, reason: 'The picture has stopped.' });
   await visible('#retry');
   await page.clock.fastForward(6000);
@@ -878,6 +902,7 @@ async function phoneBack(page, base) {
   assert.equal(page.url(), base + '/');
   assert.doesNotMatch(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])), /line-|stale-line/);
   await answer(probes.at(-1), 'stable', 'line-four');
+  await hidden('#cover');
   await page.click('#leave');
   await open('#join button');
   assert.equal(again(), null, 'Leave discards the key');
@@ -907,6 +932,28 @@ async function phoneBack(page, base) {
   await seen(false);
   await visible('#retry');
   assert.equal(sockets.length, 13, 'A hidden tab never takes back the screen automatically');
+  offline = true;
+  await page.click('#retry');
+  await visible('text=/couldn’t check access/');
+  assert.equal(sockets.length, 13);
+  offline = false;
+  await open('#retry');
+  await visible('#cover');
+  await page.clock.fastForward(4600);
+  await visible('#retry');
+  assert.equal(sockets.length, 14, 'A silent replacement needs a manual retry');
+  you.admin = here.main = true;
+  await page.click('#back');
+  await open('#main');
+  await seen(true);
+  offline = true;
+  await seen(false);
+  await visible('text=/Go back to screens to try again/');
+  assert(await page.isHidden('#retry'));
+  offline = false;
+  await page.click('#back');
+  await visible('#main');
+  assert.equal(sockets.length, 15);
 }
 
 (async () => {

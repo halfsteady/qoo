@@ -161,6 +161,7 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 #transfer textarea { display: block; width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; padding: 10px; font: inherit }
 #transfer hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0 }
 #transfer p:not(:empty) { margin-top: 10px; overflow-wrap: anywhere }
+#copy-help { margin-bottom: 7px }
 #transfer .primary, #incoming { margin: 10px 0 0 }
 #transfer button:disabled { opacity: .65; cursor: default }
 #touch { display: flex; align-items: center; background: #ffffff17; border-radius: 10px; padding: 0 9px; margin: 0; gap: 6px }
@@ -168,8 +169,9 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 #touch svg { width: 21px; height: 21px; fill: none; stroke: white; stroke-linecap: round; stroke-width: 1.6 }
 #typing { width: 42px; height: 42px; resize: none; overflow: hidden; outline: none; border: 0; color: white; background: transparent; padding: 10px 0; font: 16px/22px system-ui, sans-serif }
 #typing::placeholder { color: #fff; opacity: 1 }
-@media (max-width: 510px) {
+@media (max-width: 639px) {
   #bar:has(#touch:not([hidden])) #state:not(.shared) { font-size: 0; padding: 0 4px; gap: 0 }
+  #leave span span { display: none }
   #state.shared { padding: 0 4px; gap: 5px; font-size: 12px }
 }
 @media (max-width: 370px) {
@@ -193,7 +195,7 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 #state.live.shared::before { background: currentColor }
 #bar button, #compact button { background: transparent; color: white; border-color: transparent; border-radius: 12px }
 #bar button:hover, #compact button:hover { background: #ffffff1c }
-#leave, #clipboard, #quick { width: auto; min-height: 42px; padding: 0 12px }
+#leave, #clipboard, #quick, #quick-clipboard { width: auto; min-height: 42px; padding: 0 12px }
 #handle { width: 48px; min-height: 36px; padding: 3px; opacity: .8 }
 #handle:hover, #handle:focus-visible { opacity: 1 }
 @media (max-width: 730px) {

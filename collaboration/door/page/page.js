@@ -162,9 +162,9 @@ function present(data) {
     return entry('new', 'Request access', 'You are signed in as ' + you.login + '.');
   }
   const main = signed ? data.main === true && you.admin === true : data.main !== false;
-  const intro = 'You share windows. On your own screen, you can switch desktops and zoom without changing anyone else’s view.';
-  entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your screen',
-    intro + (main ? ' Join the main screen to point at exactly what’s there.' : ''), main);
+  const intro = 'Apps run on the host. Others may see what you open. Moving, editing or closing a window affects everyone who shares it. In your view, you can switch desktops and zoom independently.';
+  entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your view',
+    intro + (main ? ' Join the main screen to share the same view.' : ''), main);
   if (signed) $('identity').replaceChildren(pointer(you.color), label('bdi', you.name));
   showPeople(data.people.filter(p => typeof p?.name === 'string'));
 }
@@ -238,6 +238,7 @@ function show(id) {
 
 function controls(expanded) {
   $('quick').hidden = expanded || $('touch').hidden;
+  $('quick-clipboard').hidden = expanded || $('clipboard').hidden;
   $('handle').hidden = expanded;
   $('handle').setAttribute('aria-expanded', String(expanded));
   $('bar').hidden = !expanded;
@@ -266,7 +267,7 @@ $('bar').onpointerleave = $('bar').onfocusout = collapseLater;
 function fullscreenLabel() {
   const button = $('full');
   button.hidden = !document.fullscreenEnabled;
-  button.title = button.ariaLabel = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+  button.title = button.ariaLabel = document.fullscreenElement ? 'Exit full screen in this browser' : 'Full screen in this browser';
 }
 document.addEventListener('fullscreenchange', fullscreenLabel);
 fullscreenLabel();
@@ -301,10 +302,13 @@ function tip(message, once) {
   feedback(message, true);
 }
 
-function narrowTip(width) {
+function windowTip(width) {
   // Match PANEL_NARROW in src/panel.c. Fit depends on the selected window.
-  if (width > 0 && width < 640 && document.activeElement !== $('typing')) {
+  if (!width || document.activeElement === $('typing')) return;
+  if (width < 640) {
     tip('Tap Apps or the grid to open an app. Tap the window count or icon to pick a window. Tap Fit when it appears.', 'seenWindowsTip');
+  } else {
+    tip('Choose a desktop in the top bar. Right-click someone’s name there to go to their desktop.', 'seenDesktopTip');
   }
 }
 
@@ -315,22 +319,31 @@ function clearTransfer() {
   panel = null;
   $('transfer').close();
   $('outgoing').value = $('incoming').value = '';
+  updateSend();
   $('incoming').hidden = true;
   $('sent').textContent = $('received').textContent = '';
 }
-$('clipboard').onclick = () => {
-  if (!active?.own || !active.live) return;
+function updateSend() {
+  $('send').disabled = !panel || !!active?.clip || !$('outgoing').value;
+}
+$('outgoing').oninput = () => {
+  updateSend();
+  if (!active?.clip) $('sent').textContent = '';
+};
+$('quick-clipboard').onclick = $('clipboard').onclick = () => {
+  if (!active?.own || !active.live || active.paused) return;
   panel = {};
   $('get').disabled = !!active.copy;
-  $('send').disabled = !!active.clip;
+  updateSend();
   $('transfer').showModal();
 };
 $('done').onclick = clearTransfer;
 $('transfer').oncancel = clearTransfer;
 
 function transfer(command) {
-  if (!panel || !active?.own || !active.live || active[command]) return;
+  if (!panel || !active?.own || !active.live || active.paused || active[command]) return;
   const send = command === 'clip';
+  if (send && !$('outgoing').value) return;
   if (send && [...$('outgoing').value].length > 256 * 1024) {
     $('sent').textContent = 'Send up to 262,144 characters at once.';
     return;
@@ -357,7 +370,8 @@ function textReply(session, reply) {
   const send = reply.to === 'clip';
   const target = session[reply.to];
   session[reply.to] = null;
-  $(send ? 'send' : 'get').disabled = false;
+  if (send) updateSend();
+  else $('get').disabled = false;
   if (target !== panel) return;
   if (reply.ok !== true) $(send ? 'sent' : 'received').textContent = error;
   else if (send) $('sent').textContent = 'Sent. Paste in the app on your screen.';
@@ -528,7 +542,7 @@ function watchSize(session, mount, openingSize) {
   function sendSize() {
     if (active !== session || session.paused || session.socket.readyState !== WebSocket.OPEN) return;
     const { width, height, wire } = screenSize(mount);
-    narrowTip(width);
+    windowTip(width);
     if (!width || !height || wire === last) return;
     session.socket.send('size ' + wire);
     last = wire;
@@ -670,12 +684,14 @@ function verify(session) {
   if (!check?.data) return;
   if (!allowed(previous, check.data)) return resetAccess();
   if (!check.answer) return;
-  if (session.own && previous.visit && previous.visit !== check.answer.visit) return interrupted(session, check.data);
+  const changed = session.own && previous.visit && previous.visit !== check.answer.visit;
+  if (changed && !check.replacement) return interrupted(session, check.data);
   if (session.own) previous.visit = check.answer.visit;
   cancelCheck(session);
   session.paused = false;
   fitScreen();
   session.remeasure?.();
+  if (changed) feedback('Select a window to type.');
   session.rfb.viewOnly = false;
   cover(false);
   controls(true);
@@ -683,17 +699,22 @@ function verify(session) {
   collapseLater();
 }
 
-function wake(session) {
+function wake(session, checkedAccess) {
   suspend(session);
-  const check = session.check = { controller: new AbortController() };
+  // A replacement already checked access before opening its socket. It
+  // still needs a fresh answer on that socket before it can accept input.
+  const check = session.check = {
+    controller: new AbortController(), data: checkedAccess, replacement: !!checkedAccess
+  };
   check.timer = setTimeout(() => interrupted(session, check.data), 4500);
   askHere(session);
+  if (checkedAccess) return;
   access(check.controller.signal).then(data => {
     if (session.check !== check) return;
     check.data = data;
     verify(session);
   }, () => {
-    if (session.check === check) interrupted(session);
+    if (session.check === check) interrupted(session, null, accessFailure());
   });
 }
 
@@ -701,6 +722,7 @@ function stop({ keepFullscreen = false } = {}) {
   const session = active;
   active = null;
   session?.release();
+  $('state').classList.remove('live');
   $('screen').classList.remove('keyboard');
   $('screen').style.removeProperty('--view-height');
   $('screen').style.removeProperty('--view-top');
@@ -725,6 +747,11 @@ function stop({ keepFullscreen = false } = {}) {
   session.socket?.close();
 }
 
+function accessFailure() {
+  return previous.screen === 'main' ? 'We couldn’t check access. Go back to screens to try again.' :
+    'We couldn’t check access. Check your connection and try again.';
+}
+
 // A missed answer does not tell us whether the old screen is still there.
 // Even a manual resume checks the account again before opening a new socket.
 async function checkResume(reopen) {
@@ -737,11 +764,11 @@ async function checkResume(reopen) {
     const data = await access(current.signal);
     if (poll !== current) return;
     if (!allowed(previous, data)) return resetAccess();
-    if (reopen) return openScreen(previous);
+    if (reopen) return openScreen(previous, false, data);
     $('retry').hidden = false;
   } catch {
     if (poll !== current) return;
-    $('reason').textContent = 'We couldn’t check access. Check your connection and try again.';
+    $('reason').textContent = accessFailure();
     $('retry').hidden = previous.screen !== 'own';
   } finally {
     clearTimeout(timer);
@@ -754,7 +781,7 @@ function interrupted(session, data, reason, needsAccess = false) {
   stop();
   $('lost-title').textContent = 'Connection interrupted';
   $('reason').textContent = reason || 'We couldn’t confirm the connection to your screen.';
-  $('retry').textContent = previous.screen === 'own' ? 'Resume my screen' : 'Resume main screen';
+  $('retry').textContent = previous.screen === 'own' ? 'Resume my view' : 'Resume main screen';
   $('retry').disabled = false;
   $('retry').hidden = needsAccess || (!data && previous.screen === 'main');
   show('lost');
@@ -790,17 +817,17 @@ function lost(session, reason, code) {
   $('retry').focus();
 }
 
-async function openScreen(choice, restarting = false) {
+async function openScreen(choice, restarting = false, checkedAccess) {
   if (active) return;
   notice('');
   previous = choice;
   choice.login = login;
   const session = active = { live: false, own: choice.screen === 'own', restarting };
   show('screen');
-  if (restarting) cover(true);
+  const replacement = choice.connected;
+  if (replacement) cover(true);
   fitScreen();
   $('state').textContent = 'Connecting…';
-  $('state').classList.remove('live');
   $('state').classList.toggle('shared', !session.own);
   $('shared').hidden = session.own;
   controls(true);
@@ -811,9 +838,9 @@ async function openScreen(choice, restarting = false) {
   try {
     if (restarting) {
       session.restartCheck = new AbortController();
-      const data = await access(session.restartCheck.signal);
+      checkedAccess = await access(session.restartCheck.signal);
       if (active !== session) return;
-      if (!allowed(choice, data)) return resetAccess();
+      if (!allowed(choice, checkedAccess)) return resetAccess();
     }
     const { default: RFB } = await import('/novnc/core/rfb.js');
     if (active !== session) return;
@@ -841,6 +868,7 @@ async function openScreen(choice, restarting = false) {
     });
     socket.addEventListener('close', event => lost(session, event.reason, event.code));
     const rfb = session.rfb = new RFB(mount, socket);
+    if (replacement) rfb.viewOnly = true;
     rfb.scaleViewport = true;
     rfb.resizeSession = false;
     rfb.background = '#090f1d';
@@ -848,6 +876,7 @@ async function openScreen(choice, restarting = false) {
       if (active !== session || session.live) return;
       clearTimeout(session.deadline);
       session.live = true;
+      choice.connected = true;
       session.connectedAt = performance.now();
       session.restarting = false;
       delete choice.key; // The new line gets its own key in the next here reply.
@@ -859,13 +888,14 @@ async function openScreen(choice, restarting = false) {
         if (choice.name) save('lastConnectedName', choice.name);
         watchSize(session, mount, openingSize);
       }
-      $('state').textContent = session.own ? 'My screen' : 'Main, shared';
+      $('state').textContent = session.own ? 'My view · shared windows' : 'Main, shared';
       $('state').classList.add('live');
-      askHere(session);
       if (document.hidden) return hideScreen(session);
+      if (replacement) return wake(session, checkedAccess);
+      askHere(session);
       cover(false);
       rfb.focus();
-      if (session.own) narrowTip(mount.clientWidth);
+      if (session.own) windowTip(mount.clientWidth);
       collapseLater();
     });
     rfb.addEventListener('credentialsrequired', () => lost(session, 'This screen requires credentials.'));
