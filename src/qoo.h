@@ -872,6 +872,7 @@ struct qoo_toplevel {
 	struct qoo_access access; // and what was said of it
 	char reopen_id[128];
 	uint32_t reopened; // the launch that placed it, if any
+	bool settled; // it has taken an app off the list of what to open again
 
 	struct wlr_box counted; // where it was when a picture of that was last made old
 
@@ -1036,6 +1037,7 @@ void qoo_reopen_changed(struct qoo_server *server);
 int qoo_reopen_count(struct qoo_cursor *cursor);
 void qoo_reopen_answer(struct qoo_cursor *cursor, bool open);
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app);
+void qoo_reopen_terminal(struct qoo_cursor *cursor);
 #define QOO_REOPEN_MS 30000 // that long an app may take to come (as its token may)
 void qoo_reopen_gone(struct qoo_toplevel *w);
 bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *cursor,

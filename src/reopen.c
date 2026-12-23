@@ -1,5 +1,6 @@
-/* Reopen the apps a person chose in the launcher. Never save or interpret
- * a command, window title, activation token or claim of ownership. */
+/* Reopen the apps a person chose in the launcher, a window for each that was
+ * open, and their terminals. Never save or interpret a command, window title,
+ * activation token or claim of ownership. */
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -11,6 +12,7 @@
 
 #include "shell.h"
 
+#define TERMINAL "qoo.terminal"
 enum { LIMIT = QOO_SPAWN_TABLE, LINE = 320, ABOVE = 1, STICKY = 2, PLANE = 4 };
 
 struct place {
@@ -153,10 +155,6 @@ static bool load(struct qoo_reopen *r) {
 		struct offer *o = &r->offers[r->count];
 		bool known;
 		if (!parse(r->server, line, o, &known)) return false;
-		for (int i = 0; i < r->count; i++) {
-			struct place *p = &r->offers[i].place;
-			if (!strcmp(p->person, o->place.person) && !strcmp(p->id, o->place.id)) return false;
-		}
 		if (known) r->count++;
 		at = end + 1;
 	}
@@ -183,7 +181,11 @@ static bool save(struct qoo_reopen *r, const char *text) {
 static int compare(const void *a, const void *b) {
 	const struct place *p = a, *q = b;
 	int order = strcmp(p->person, q->person);
-	return order ? order : strcmp(p->id, q->id);
+	if (!order) order = strcmp(p->id, q->id);
+	if (!order) order = strcmp(p->screen, q->screen);
+	if (!order) order = p->desk - q->desk;
+	if (!order) order = p->x - q->x;
+	return order ? order : p->y - q->y;
 }
 
 static bool ordinary(struct qoo_toplevel *w) {
@@ -224,9 +226,6 @@ void qoo_reopen_gone(struct qoo_toplevel *w) {
 }
 
 static void add(struct place *places, int *n, const struct place *p) {
-	for (int i = 0; i < *n; i++) {
-		if (!compare(&places[i], p)) return;
-	}
 	if (*n < LIMIT) places[(*n)++] = *p;
 }
 
@@ -244,7 +243,7 @@ static void remember(struct qoo_reopen *r) {
 	uint32_t now = qoo_now_msec(), keep = gone_ms();
 	for (unsigned i = 1; i <= LIMIT && i <= r->ngone; i++) {
 		struct gone *gone = &r->gone[(r->ngone - i) % LIMIT];
-		if (now - gone->when < keep) add(places, &n, &gone->place);
+		if (gone->place.id[0] && now - gone->when < keep) add(places, &n, &gone->place);
 	}
 	/* If the list fills, keep live apps ahead of old offers. */
 	for (int i = 0; i < r->count; i++) {
@@ -325,9 +324,33 @@ static bool place_window(struct qoo_toplevel *w, struct qoo_cursor *c,
 	return true;
 }
 
+/* What it is called in the file: its desktop entry, but for the terminal, which is
+ * whatever the settings say. */
+static const char *name_of(const struct qoo_app *app) {
+	return app->id ? app->id : TERMINAL;
+}
+
 static bool app_ok(const struct qoo_app *app) {
 	return app->builtin == QOO_APP_NORMAL && app->exec &&
-		app->exec[0] && word(app->id, sizeof(((struct place *)0)->id));
+		app->exec[0] && word(name_of(app), sizeof(((struct place *)0)->id));
+}
+
+static uint32_t started(struct qoo_cursor *cursor, pid_t pid, const char *name) {
+	struct qoo_server *server = cursor->server;
+	if (pid <= 0 || !server->reopen || server->reopen->disabled || !ready(cursor)) {
+		return 0;
+	}
+	struct qoo_launch *l = qoo_launch_by_number(server, server->launches);
+	if (!l || l->pid != pid || l->boxed || l->orphan) {
+		return 0;
+	}
+	strcpy(l->reopen_id, name);
+	l->reopen_person = cursor->who->id;
+	return l->number;
+}
+
+void qoo_reopen_terminal(struct qoo_cursor *cursor) {
+	started(cursor, qoo_spawn(cursor->server, cursor, cursor->server->terminal_cmd), TERMINAL);
 }
 
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app) {
@@ -346,22 +369,19 @@ uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app) 
 			app->wm_class ? app->wm_class : "");
 		pid = qoo_spawn_app(server, cursor, another ? app->new_window : app->exec, names);
 	}
-	if (pid <= 0 || !server->reopen || server->reopen->disabled ||
-			!ready(cursor) || !app_ok(app)) {
-		return 0;
-	}
-	struct qoo_launch *l = qoo_launch_by_number(server, server->launches);
-	if (!l || l->pid != pid || l->boxed || l->orphan) {
-		return 0;
-	}
-	strcpy(l->reopen_id, app->id);
-	l->reopen_person = cursor->who->id;
-	return l->number;
+	return app_ok(app) ? started(cursor, pid, name_of(app)) : 0;
 }
 
 static bool theirs(struct offer *o, struct qoo_person *who) {
 	if (o->who) return o->who == who->id;
 	return who->admin || (who->seat && strtoul(o->place.person + 2, NULL, 10) == who->seat);
+}
+
+static bool offers_launch(struct qoo_reopen *r, uint32_t number) {
+	for (int i = 0; i < r->count; i++) {
+		if (r->offers[i].launch == number) return true;
+	}
+	return false;
 }
 
 bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
@@ -377,8 +397,18 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 			qoo_now_msec() - l->time <= QOO_REOPEN_MS) {
 		strcpy(w->reopen_id, l->reopen_id);
 		l->reopen_id[0] = '\0';
+		/* (Closed and opened again: it is there once.) */
+		struct place p = {0};
+		describe(w, &p);
+		for (unsigned i = 1; i <= LIMIT && i <= r->ngone; i++) {
+			struct place *was = &r->gone[(r->ngone - i) % LIMIT].place;
+			if (!strcmp(was->person, p.person) && !strcmp(was->id, p.id)) {
+				was->id[0] = '\0';
+				break;
+			}
+		}
 	}
-	/* An app opened by hand settles just that person's offer. Only a
+	/* An app opened by hand settles one offer of it, of just that person. Only a
 	 * launch from the offer itself gets to move a window. */
 	const char *opened = w->reopen_id[0] ? w->reopen_id : w->xdg_toplevel->app_id;
 	if (!opened || !opened[0]) return false;
@@ -386,7 +416,11 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 		struct offer *o = &r->offers[i];
 		if (strcmp(o->place.id, opened) || !theirs(o, c->who)) continue;
 		if (!o->launch) {
+			/* (Not by one of the offer's own; and once, though it may be asked
+			 * again when the app says late what started it.) */
+			if (w->settled || (l && offers_launch(r, l->number))) continue;
 			o->place.id[0] = '\0';
+			w->settled = true;
 		} else if (l && o->launch == l->number && w->reopen_id[0]) {
 			o->place.id[0] = '\0';
 			if (!place_window(w, c, &o->place)) return false;
@@ -413,7 +447,7 @@ static int offered(struct qoo_cursor *c, bool answer, bool open) {
 				!destination(c, &o->place, &desk)) continue;
 		for (int j = 0; j < list->count; j++) {
 			struct qoo_app *app = &list->apps[j];
-			if (!app->id || strcmp(o->place.id, app->id) || !app_ok(app)) continue;
+			if (!app_ok(app) || strcmp(o->place.id, name_of(app))) continue;
 			count++;
 			if (answer) {
 				if (open) o->launch = qoo_reopen_start(c, app);

@@ -1647,6 +1647,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_launch *direct = NULL;
 	toplevel->reopen_id[0] = '\0';
 	toplevel->reopened = 0;
+	toplevel->settled = false;
 	toplevel->mapped = true;
 	wl_list_remove(&toplevel->link);
 	wl_list_insert(&server->toplevels, &toplevel->link);

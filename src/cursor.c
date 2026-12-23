@@ -1407,7 +1407,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		if (button == BTN_LEFT && cursor->desktop_click_time != 0 && same_spot &&
 				time - cursor->desktop_click_time < 400 && qoo_may_open(cursor)) {
 			cursor->desktop_click_time = 0;
-			qoo_spawn(server, cursor, server->terminal_cmd);
+			qoo_reopen_terminal(cursor);
 		} else if (button == BTN_LEFT) {
 			cursor->desktop_click_time = time ? time : 1;
 			qoo_plane_grab(cursor); // (an infinite one is moved about by this)

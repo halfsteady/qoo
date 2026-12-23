@@ -937,13 +937,13 @@ same from a script, and `qooctl settings` lists what has been set.
 After a restart, the first row in **Apps** offers to open your apps again
 on their desktops, in their old places where they fit. Choose the row to
 open them or its × to forget the offer. You can also open them one at a
-time. An admin can reopen the main screen’s apps too. What comes back
-inside each app is up to that app.
+time. Two windows of an app are two. An admin can reopen the main screen’s
+apps too. What comes back inside each app is up to that app.
 
 This is on by default. Every few seconds, if anything changed, qoo saves
 the person, desktop, position and app ID in `settings.reopen` beside the
 settings file. Only apps picked from the launcher by their desktop entry
-are saved. Commands, file names, window titles and the apps of agents
+and terminals are saved. Commands, file names, window titles and the apps of agents
 and guests are left out. Turning the setting off clears the list.
 
 Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:

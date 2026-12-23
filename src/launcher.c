@@ -228,7 +228,7 @@ static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w
 }
 
 static void reopen_label(int count, char *label, size_t size) {
-	snprintf(label, size, "Open again what was open (%d app%s)", count, count == 1 ? "" : "s");
+	snprintf(label, size, "Open again what was open (%d)", count);
 }
 
 /* The windows in the list as they are now: called something else, or on another desktop.

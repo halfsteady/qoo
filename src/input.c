@@ -555,7 +555,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	switch (sym) {
 	case XKB_KEY_Return:
 		if (qoo_may_open(cursor)) {
-			qoo_spawn(server, cursor, server->terminal_cmd);
+			qoo_reopen_terminal(cursor);
 		}
 		return true;
 	case XKB_KEY_comma:

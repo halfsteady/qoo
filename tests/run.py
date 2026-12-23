@@ -4062,7 +4062,7 @@ class Reopening:
         menu = q.cmd("launcher", cursor, "open")["launcher"]
         offers = [r for r in menu["results"] if r.startswith("Open again")]
         if count:
-            label = f"Open again what was open ({count} app{'s' if count != 1 else ''})"
+            label = f"Open again what was open ({count})"
             assert offers == [label] and menu["results"][0] == label and menu["selected"] == 0, menu
         else:
             assert not offers, menu
@@ -4149,19 +4149,47 @@ def test_reopen_wrapped_app(s):
 
 
 def test_reopen_by_hand(s):
-    """One row per offer, one count per app. Opening each app oneself takes it off the list."""
+    """One row for all, and each window counts. Opening one oneself takes it off the list."""
     home = Reopening(s)
     with home.session("first") as q:
         home.launch(q, "scribble")
         home.launch(q, "scribble")
         home.launch(q, "notebook")
     with home.session("second") as q:
-        home.offer(q, 2)
-        home.launch(q, "scribble")
-        home.offer(q, 1)
-        home.launch(q, "notebook")
+        for left, name in ((3, "scribble"), (2, "notebook"), (1, "scribble")):
+            home.offer(q, left)
+            home.launch(q, name)
         home.offer(q, 0)
-        assert len(q.windows()) == 2
+        assert len(q.windows()) == 3
+
+
+def test_reopen_two_of_one_and_terminals(s):
+    """Two windows of an app were two, each in its place; and terminals are most of what
+    some people have open. (From Apps, or with the shortcut. Not one that ran a command.)"""
+    home = Reopening(s)
+    places = lambda q: sorted((w["app_id"], w["desktop"], w["x"], w["y"]) for w in q.windows().values())
+    with home.session("first") as q:
+        at = iter(((1, 150, 120), (2, 320, 180), (1, 420, 140), (3, 90, 210)))
+
+        def put_next(w):
+            desktop, x, y = next(at)
+            put(q, w, x, y)
+            q.cmd("send", w, "desktop", desktop)
+        put_next(home.launch(q, "scribble"))
+        put_next(home.launch(q, "scribble"))
+        put_next(home.launch(q, "Terminal"))
+        before = set(q.windows())
+        q.cmd("key", 1, "alt+Return")
+        put_next(wait_for(lambda: set(q.windows()) - before, "a terminal").pop())
+        was = places(q)
+        q.spawn_window(1, "foot sleep 60")
+    assert len(read(home.state).splitlines()) == 4, read(home.state)
+    with home.session("second") as q:
+        home.offer(q, 4)
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: len(q.windows()) == 4, "all four")
+        wait_for(lambda: places(q) == was, f"each in its place: {was}")
+        assert q.cursors()[1]["desktop"] == 1
 
 
 def test_reopen_after_a_crash(s):
@@ -4342,7 +4370,6 @@ def test_reopen_damaged(s):
     assert good.endswith("\n")
     for name, data, mode in (("truncated", good[:-1], 0o600),
                              ("extra", good + "bad\n", 0o600),
-                             ("duplicate", good + good, 0o600),
                              ("foreign", good.replace("c:1|", "z:1|"), 0o600),
                              ("invalid", good.replace("scribble", "../scribble"), 0o600),
                              ("large", good + "x" * 1000000, 0o600),
@@ -19790,7 +19817,7 @@ TESTS = [
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
     test_reopen_people, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
-    test_reopen_somebody_forgotten,
+    test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
     test_picking_an_app_an_agent_has_running,
     test_screens_have_their_own_desktops,
     test_virtual_screens,
