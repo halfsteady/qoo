@@ -8125,11 +8125,12 @@ def drag_pair(s):
     return src, a, dst, b
 
 
-def drag_over(s, src, a, dst, b, expect=True, cursor=1):
+def drag_over(s, src, a, dst, b, expect=True, cursor=1, at=None):
     """Wait for the source to start, and when appropriate for COPY negotiation."""
+    at = at or (lambda w: inside(s, w, 80, 80))
     wa, wb = s.windows()[a], s.windows()[b]
     src.do("carry", wa["title"])
-    x, y = inside(s, a, 80, 80)
+    x, y = at(a)
     s.cmd("move", cursor, x, y)
     s.cmd("button", cursor, "left", "down")
     wait_for(lambda: src.heard("button"), "the initiating press")
@@ -8140,7 +8141,7 @@ def drag_over(s, src, a, dst, b, expect=True, cursor=1):
         time.sleep(0.05)
     assert src.heard("over") == ["over " + wa["title"]], src.said()
     dst.listen()
-    s.cmd("move", cursor, *inside(s, b, 80, 80))
+    s.cmd("move", cursor, *at(b))
     wait_for(lambda: src.heard("out"), "leaving the origin")
     if expect:
         wait_for(lambda: dst.heard("ready-copy"), "the target to negotiate COPY")
@@ -8188,6 +8189,45 @@ def test_drag_to_another_app(s):
         s.cmd("button", 1, "left", "up")
         wait_for(lambda: one.heard("finished"), "it to be dropped")
         assert other.heard("received") == ["received carried"]
+    s.alive()
+
+
+def test_drag_on_other_screens(s):
+    """On an infinite desktop, further away and nearer; and by two people at once, each on
+    a screen of their own, on another desktop than the main screen shows."""
+    src, a, dst, b = drag_pair(s)
+
+    def dropped(one, other, cursor=1):
+        s.cmd("button", cursor, "left", "up")
+        wait_for(lambda: one.heard("finished"), "it to be dropped")
+        assert other.heard("received") == ["received carried"] and not other.heard("button")
+
+    # Each with a pair of apps, side by side on the second desktop.
+    people = []
+    for name, y in (("Alex", 200), ("Robin", 520)):
+        one = Own(s, name)
+        one.cmd("click", *one.item("desktop", 2))
+        wait_for(lambda: one.desktop() == 2, "them to be there")
+        apps = []
+        for app, x in (("from", 250), ("to", 900)):
+            one.cmd("move", x, y)
+            told = Told(s, one.cursor, f"{app}-{name}")
+            apps += [told, told.new(f"{app}-{name}")]
+        apps[2].do("drops", f"to-{name}", "read")
+        people.append((one, apps))
+    for one, apps in people:
+        titles = {w: s.windows()[w]["title"] for w in apps[1::2]}
+        drag_over(s, *apps, cursor=one.cursor, at=lambda w: one.spot(titles[w], 80, 80))
+    assert s.cmd("desktops")["screens"][0]["current"] == 1
+    for one, apps in people:
+        dropped(apps[0], apps[2], one.cursor)
+    # The main screen meanwhile, from further away and from nearer.
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    for zoom in (0.5, 1.4):
+        s.cmd("view", 1, "zoom", zoom, 750, 400)
+        assert look(s)["zoom"] == zoom
+        drag_over(s, src, a, dst, b, at=lambda w: inside(s, w, round(80 * zoom), round(80 * zoom)))
+        dropped(src, dst)
     s.alive()
 
 
@@ -18703,7 +18743,7 @@ TESTS = [
     test_an_agent_and_a_late_copy, test_a_terminal_copies_when_it_is_done,
     test_gtk_app,
     test_bindings_act_for_their_own_cursor,
-    test_drag_to_another_app, test_a_drop_and_what_opens, test_a_drop_and_either_app_gone,
+    test_drag_to_another_app, test_drag_on_other_screens, test_a_drop_and_what_opens, test_a_drop_and_either_app_gone,
     test_drag_text_between_editors, test_two_drags_at_once, test_drag_loses_its_source,
     test_drag_and_lock, test_drag_needs_both_apps,
     test_move_a_keyboard_between_cursors,
