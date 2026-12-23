@@ -64,8 +64,11 @@
 #define QOO_MAX_ACCESS 32
 #define QOO_MAX_PEOPLE 32
 #define QOO_GONE_SCREENS 8
-#define QOO_SCREENSHOT_DEFAULT "mkdir -p \"$HOME/Pictures\" && " \
-	"grim \"$HOME/Pictures/qoo-$(date +%Y%m%d-%H%M%S).png\""
+/* Reserve the name before starting grim, even for simultaneous shortcuts. */
+#define QOO_SCREENSHOT_DEFAULT "mkdir -p \"$HOME/Pictures\" || exit 1; " \
+	"base=\"$HOME/Pictures/qoo-$(date +%Y%m%d-%H%M%S)\"; file=$base.png; " \
+	"(set -C; : > \"$file\") 2>/dev/null || file=$(mktemp \"$base-XXXXXX.png\") || exit 1; " \
+	"grim \"$file\" || { rm -f \"$file\"; exit 1; }"
 #define QOO_MAX_PARKED 8
 
 struct qoo_server;

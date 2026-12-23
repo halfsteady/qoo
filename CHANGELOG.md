@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Taking two screenshots in the same second now saves both in Pictures. The second gets a suffix so the first stays intact.
 - **The main screen is the admin screen, and only yours.** With a sign-in only whoever the machine belongs to can join it; other admins manage qooers from a screen of their own. *Admin* in its bar says so and opens the list of all qooers. The owner stays an admin, whatever another admin says.
 - **Clipboard and Type on the admin screen**, as on a screen of your own: any letter there is, and your own clipboard there. Typing unlocks the screen, too.
 - On a phone, held upright or sideways, the choices in Settings and menus and the buttons on a question are easier to tap. A name and its explanation have room of their own. Turn the phone sideways and the list of permissions stays a list.
