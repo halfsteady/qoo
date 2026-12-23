@@ -10041,6 +10041,62 @@ def test_text_that_is_cut_short(s):
     s.alive()
 
 
+def test_a_line_that_is_asked_about(s):
+    """A page that was away (a phone in a pocket) asks whether there is anybody at
+    the other end. It hears so at once, and whether this is the screen it had."""
+    door = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"), "--listen",
+                             "127.0.0.1:0", "--stay", "2"], env=s.env, text=True, stdout=subprocess.PIPE, stderr=s.log)
+    s.helpers.append(door)
+    port = int(door.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
+    come = lambda name="Alex": Browser(port, f"screen=own&name={name}&width=1000&height=700")
+    main = Browser(port, "screen=main")
+
+    def answer(who):
+        while True:
+            kind, data = who.message()
+            if kind == 1:
+                return json.loads(data)
+
+    def here(who):
+        who.send(1, b"here")
+        return answer(who)
+
+    assert here(main) == {"to": "here", "ok": True}
+    alex, robin = come(), come("Robin")
+    first = here(alex)
+    assert first["ok"] and first["to"] == "here" and first["visit"] and here(alex) == first
+    assert here(robin)["visit"] != first["visit"]
+    second = come()  # (another device of theirs: the same screen)
+    assert here(second) == first
+    # Whatever else takes its time: an app that is slow over what was copied, and
+    # a qoo that is busy.
+    cursor = next(c["id"] for c in s.cursors().values() if c["name"] == "Alex")
+    os.kill(s.proc.pid, signal.SIGSTOP)
+    try:
+        alex.send(1, b"clip something")
+        began = time.monotonic()
+        assert here(alex) == first and here(main)["ok"] and time.monotonic() - began < 1
+    finally:
+        os.kill(s.proc.pid, signal.SIGCONT)
+    assert answer(alex) == {"to": "clip", "ok": True}
+    assert s.cmd("clip", cursor)["text"] == "something"
+    # Away and back in time, it is the same one; later, another.
+    for one in (alex, second):
+        one.line.close()
+    time.sleep(0.5)
+    alex = come()
+    assert here(alex) == first
+    alex.line.close()
+    wait_for(lambda: not any(a["name"] == "Alex" for a in s.cmd("audiences")["audiences"]), "it to end")
+    alex = come()
+    assert here(alex)["visit"] not in (first["visit"], here(robin)["visit"])
+    # Nothing else is taken for it.
+    for text in (b"here ", b"here now", b"HERE", b" here"):
+        alex.send(1, text)
+    alex.send(2, b"here")
+    s.alive()
+
+
 def test_words_by_the_door(s):
     """Somebody with a screen of their own types any letter there is, and copies and
     pastes between that and the machine their browser is on. It is their own
@@ -11250,7 +11306,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_only_what_is_new_is_sent, test_text_that_is_cut_short, test_words_by_the_door,
+    test_only_what_is_new_is_sent, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

@@ -30,6 +30,13 @@ screen of somebody's own:
                       {"to": "copy", "ok": true, "text": "..."}, or an "error";
                       a copy may take a while, and nothing waits for it)
 
+And for any screen:
+
+    here              is this line still alive? It is answered at once, whatever
+                      else is going on: {"to": "here", "ok": true}, and for a
+                      screen of their own "visit": "..." as well, which is
+                      another one if that is not the screen they had before
+
 WITHOUT IT THERE IS NO SIGN-IN. A name is what somebody says it is, and whoever
 can open the main screen has the run of the session. Listen only where everybody
 who can reach it may do that.
@@ -227,6 +234,7 @@ class Screen:
 
     def __init__(self, audience):
         self.id, self.socket = audience["id"], audience["socket"]
+        self.visit = os.urandom(6).hex()  # (its number may be another's, later)
         self.size = audience["width"], audience["height"]
         self.ours = True    # (and not one that somebody made otherwise)
         self.viewers = 0
@@ -586,7 +594,7 @@ class Door:
                 except OSError:
                     await asyncio.sleep(0.02)
             tasks += [asyncio.ensure_future(one) for one in (
-                self.from_browser(web, todo), self.do(web, todo, writer, screen),
+                self.from_browser(web, todo, screen), self.do(web, todo, writer, screen),
                 self.to_browser(web, reader), self.watch(web))]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
@@ -607,11 +615,16 @@ class Door:
                 if os.path.exists(path):
                     os.unlink(path)
 
-    async def from_browser(self, web, todo):
+    async def from_browser(self, web, todo, screen):
         """What they send, until they are gone: which is to be noticed also while
-        something of theirs takes its time, for that ends with it."""
+        something of theirs takes its time, for that ends with it. A page that comes
+        back (a phone was in a pocket) asks whether there is anybody at this end."""
         while (said := await web.read()) is not None:
-            await todo.put(said)
+            if said == (Web.TEXT, b"here"):
+                visit = {"visit": screen.visit} if screen else {}
+                await web.send(Web.TEXT, json.dumps({"to": "here", "ok": True, **visit}).encode())
+            else:
+                await todo.put(said)
 
     async def do(self, web, todo, writer, screen):
         """All of that, in the order it came."""
