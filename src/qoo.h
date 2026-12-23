@@ -1321,6 +1321,8 @@ void qoo_audience_repaint(struct qoo_server *server);
 void qoo_audience_renumber(struct qoo_output *output, int index, int by);
 struct qoo_audience *qoo_audience_by_id(struct qoo_server *server, uint32_t id);
 uint32_t qoo_audience_revision(struct qoo_audience *audience);
+struct qoo_cursor *qoo_audience_cursor(struct qoo_audience *audience);
+bool qoo_audience_waits(struct qoo_audience *audience);
 bool qoo_audience_current(struct qoo_server *server, uint32_t id, uint32_t revision);
 struct qoo_shot_job *qoo_audience_shot(struct qoo_audience *audience,
 	const char *path, int *width, int *height, qoo_shot_done done, void *data);
@@ -1614,6 +1616,13 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_clip_paste(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_clip_drop(struct qoo_cursor *cursor);
+#define QOO_CLIP_MOST (1024 * 1024) // of text, to or from outside
+struct qoo_clip_read;
+typedef void (*qoo_clip_done)(void *data, const char *words, const char *why);
+void qoo_clip_set(struct qoo_cursor *cursor, const char *words);
+struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
+	void *data);
+void qoo_clip_read_end(struct qoo_clip_read *read);
 
 /* ipc.c */
 char *qoo_next_word(char **rest);

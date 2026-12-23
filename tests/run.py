@@ -8790,7 +8790,8 @@ class Browser:
     def send(self, kind, data, mask=b"\x07\x21\x03\x55", last=True):
         n = len(data)
         head = bytes([(0x80 if last else 0) | kind]) + (
-            bytes([0x80 | n]) if n < 126 else struct.pack(">BH", 0xFE, n))
+            bytes([0x80 | n]) if n < 126 else struct.pack(">BH", 0xFE, n) if n < 65536 else
+            struct.pack(">BQ", 0xFF, n))
         self.line.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
 
     def sendall(self, data):
@@ -8805,12 +8806,15 @@ class Browser:
         data, self.left = self.left[:n], self.left[n:]
         return data
 
+    def message(self):
+        first, size = self.exactly(2)
+        size = struct.unpack(">H", self.exactly(2))[0] if size == 126 else \
+            struct.unpack(">Q", self.exactly(8))[0] if size == 127 else size
+        return first & 15, self.exactly(size)
+
     def recv(self, n):
         while not self.over:
-            first, size = self.exactly(2)
-            size = struct.unpack(">H", self.exactly(2))[0] if size == 126 else \
-                struct.unpack(">Q", self.exactly(8))[0] if size == 127 else size
-            data = self.exactly(size)
+            first, data = self.message()
             if first & 15 == 8:
                 self.why = data[2:].decode()
                 return b""
@@ -9460,6 +9464,147 @@ def tailscale(path, known, me=7):
 def machine(host, number, login, name="", **node):
     return {"Node": {"Addresses": [host + ("/128" if ":" in host else "/32")], **node},
             "UserProfile": {"ID": number, "LoginName": login, "DisplayName": name}}
+
+
+def test_text_from_outside(s):
+    """Text can be put on a cursor's clipboard and read from it, whoever else
+    copies meanwhile; however long it is, and whatever an app does with it."""
+    a, b = os.path.join(s.dir, "a.txt"), os.path.join(s.dir, "b.txt")
+    two = s.new_cursor()
+    s.cmd("move", 1, 380, 230)
+    win_a = s.terminal(1, a)["id"]
+    s.cmd("move", two, 1150, 230)
+    win_b = s.terminal(two, b)["id"]
+    clip = lambda cursor: s.q.cmd("clip", cursor)
+
+    def paste(cursor, window):
+        s.click_window(cursor, window, 300, 200)
+        s.cmd("key", cursor, "ctrl+shift+v")
+        s.type(cursor, "\n")
+
+    assert not clip(1)["ok"] and "no text" in clip(1)["error"]
+    words = "Grüße, ñandú: 5 € für 中文 🙂 \\n \"q\" | ,="
+    s.cmd("clip", 1, "set", text=words)
+    s.cmd("clip", two, "set", text="two")
+    assert clip(1)["text"] == words and clip(two)["text"] == "two"
+    paste(1, win_a)
+    expect_file(a, words + "\n")
+    paste(two, win_b)
+    expect_file(b, "two\n")
+    # What is copied in an app comes out; and the other's is as it was.
+    content = s.windows()[win_b]["content"]
+    s.cmd("move", two, content["x"] + 12, content["y"] + 8)
+    s.cmd("button", two, "left")
+    s.cmd("button", two, "left")
+    s.cmd("clip", two, "set", text="")
+    assert not clip(two)["ok"]
+    s.cmd("key", two, "ctrl+shift+c")
+    wait_for(lambda: clip(two).get("text") == "two", "what was copied")
+    assert clip(1)["text"] == words
+    # Much of it, in pieces, there and back: more than fits into a pipe. And too much.
+    long = "".join(f"line {n} äö\n" for n in range(40000))
+    for n in range(0, len(long), 4000):
+        s.cmd("clip", 1, "more", text=long[n:n + 4000])
+    assert clip(1)["text"] == words  # (not before it is all there)
+    s.cmd("clip", 1, "set", text="end")
+    assert clip(1)["text"] == long + "end"
+    fits = next(n for n in range(140) if not s.q.cmd("clip", 1, "more", text="x" * 8000)["ok"])
+    assert fits == 1024 * 1024 // 8000, fits
+    s.cmd("clip", 1, "set", text="x")
+    # An app that has something and does not hand it over: not for ever, and
+    # nobody else waits for it. One that asks and does not read is let go.
+    files = lambda: len(os.listdir(f"/proc/{s.proc.pid}/fd"))
+    app = s.windows()[win_b]["pid"]
+    paste(two, win_b)
+    s.cmd("move", two, content["x"] + 12, content["y"] + 8)
+    s.cmd("button", two, "left")
+    s.cmd("button", two, "left")
+    s.cmd("key", two, "ctrl+shift+c")
+    wait_for(lambda: clip(two)["ok"], "something copied")
+    before = files()
+    os.kill(app, signal.SIGSTOP)
+    late = qooctl.Qoo(s.env["QOO_SOCKET"])
+    late.sock.sendall(f"clip {two}\n".encode())
+    began = time.monotonic()
+    assert clip(1)["text"] == "x" and time.monotonic() - began < 1
+    told = json.loads(late.file.readline())
+    assert not told["ok"] and "does not answer" in told["error"] and time.monotonic() - began < 9, told
+    os.kill(app, signal.SIGCONT)
+    s.cmd("clip", two, "set", text="y" * 1500)
+    for _ in range(300):
+        s.cmd("clip", two, "more", text="y" * 1500)
+    s.cmd("clip", two, "set", text="y")
+    s.click_window(two, win_b, 300, 200)
+    s.cmd("key", two, "ctrl+shift+v")
+    os.kill(app, signal.SIGSTOP)
+    late.file.close(); late.sock.close()
+    wait_for(lambda: files() <= before, "it to be let go", timeout=12)
+    os.kill(app, signal.SIGCONT)
+    # What an agent may do, this is not.
+    share, agent = lend(s, "windows=all", "claude")
+    assert not agent.cmd("clip", 1)["ok"] and not agent.cmd("clip", share["cursor"], "set", text="x")["ok"]
+    for wrong in ("clip 99", "clip audience=99", "clip 1 what", "type audience=99 x", "clip audience=x set y"):
+        assert not s.q.raw(wrong)["ok"], wrong
+    s.alive()
+
+
+def test_words_by_the_door(s):
+    """Somebody with a screen of their own types any letter there is, and copies and
+    pastes between that and the machine their browser is on. It is their own
+    clipboard, and nobody else's."""
+    door = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"), "--listen",
+                             "127.0.0.1:0", "--stay", "1"], env=s.env, text=True, stdout=subprocess.PIPE, stderr=s.log)
+    s.helpers.append(door)
+    port = int(door.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
+    come = lambda name: Browser(port, f"screen=own&name={name}&width=1000&height=700")
+
+    def tell(who, text):
+        who.send(1, text.encode())
+        while True:
+            kind, data = who.message()
+            if kind == 1:
+                return json.loads(data)
+
+    alex, robin = come("Alex"), come("Robin")
+    alex.viewer(), robin.viewer()
+    cursors = {c["name"]: c["id"] for c in s.cursors().values()}
+    # Where no window is, there is nothing to type in, and it is said so.
+    told = tell(alex, "type hello")
+    assert told["to"] == "type" and not told["ok"] and "window" in told["error"], told
+    typed = os.path.join(s.dir, "typed.txt")
+    s.cmd("move", cursors["Alex"], 500, 350)
+    s.terminal(cursors["Alex"], typed)
+    words = "é ß € ñ Å 中文 🙂 e\u0301 \\n |x|"
+    assert tell(alex, "type " + words + "\n") == {"to": "type", "ok": True}
+    expect_file(typed, words + "\n")
+    assert tell(alex, "type abX\b" + "c\r\n")["ok"]
+    expect_file(typed, words + "\nabc\n")
+    # On the clipboard, and into the app; and out again.
+    assert not tell(alex, "copy")["ok"]
+    assert tell(alex, "clip von zuhause: ä\tb")["ok"] and tell(robin, "clip other")["ok"]
+    assert tell(alex, "copy") == {"to": "copy", "ok": True, "text": "von zuhause: ä\tb"}
+    assert tell(robin, "copy")["text"] == "other" and not s.q.cmd("clip", 1)["ok"]
+    s.cmd("key", cursors["Alex"], "ctrl+shift+v")
+    assert tell(alex, "type \n")["ok"]
+    expect_file(typed, words + "\nabc\nvon zuhause: ä\tb\n")
+    many = "ab ü\n" * 20000
+    assert tell(alex, "clip " + many)["ok"] and tell(alex, "copy")["text"] == many
+    assert "too much" in tell(alex, "type " + "x" * 2001)["error"]
+    assert "too much" in tell(alex, "clip " + "x" * (256 * 1024 + 1))["error"]
+    # No command of its own can be made of it, whatever is in there.
+    for text in ("copy\nquit", "type\nquit", "quit", "\nquit"):  # (that is nothing it knows)
+        alex.send(1, text.encode())
+    for text in ("type x\nquit\n", "clip x\nquit", "clip x\0y\x1bz", "copy audience=1"):
+        assert tell(alex, text)["ok"], text
+    assert tell(alex, "copy")["text"] == "xyz"
+    assert s.cmd("cursors")["ok"]
+    # While they are paused, or the screen is locked, there is none of it.
+    share = next(x["guest"]["share"] for x in s.cmd("audiences")["audiences"] if x["name"] == "Alex")
+    s.cmd("share-pause", share, "on")
+    assert not tell(alex, "type x")["ok"] and not tell(alex, "copy")["ok"] and not tell(alex, "clip x")["ok"]
+    s.cmd("share-pause", share, "off")
+    assert tell(alex, "copy")["ok"]
+    s.alive()
 
 
 def test_who_is_at_the_other_end(s):
@@ -10561,7 +10706,7 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
-    test_who_is_at_the_other_end, test_signing_in_at_the_door,
+    test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside, test_words_by_the_door,
     test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

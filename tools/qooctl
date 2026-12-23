@@ -16,6 +16,7 @@ Every command prints one line of JSON. Examples:
     qooctl drag 2 400 300 600 420       press there, go to the second point, let go
     qooctl scroll-at 2 400 300 3        go there and scroll down three clicks
     qooctl type 2 'echo hello\\n'        type text as cursor 2
+    qooctl clip 2                       the text on its clipboard ("set TEXT": put it there)
     qooctl key 2 ctrl+c                 press a key combination
     qooctl focus 2 5                    focus window 5 for cursor 2 (or "none")
     qooctl spawn 2 foot                 launch a program; its window opens for cursor 2
@@ -167,7 +168,7 @@ def answers(path):
 
 
 def escape(text):
-    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
+    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\b", "\\b")
 
 
 class Qoo:
@@ -221,6 +222,14 @@ def run(qoo, cmd, args):
         # (from the shell) are turned into escapes so they survive the line.
         text = " ".join(args[1:]).replace("\n", "\\n").replace("\t", "\\t")
         reply = qoo.raw(f"{cmd} {args[0]} {text}")
+    elif cmd == "clip" and args[1:2] == ["set"]:
+        text = " ".join(args[2:])
+        while len(text) > 2000:  # (a line to qoo is only so long)
+            reply = qoo.cmd("clip", args[0], "more", text=text[:2000])
+            if not reply.get("ok"):
+                return reply
+            text = text[2000:]
+        reply = qoo.cmd("clip", args[0], "set", text=text)
     elif cmd == "notify" and len(args) >= 2:
         text = escape(args[1])
         if len(args) > 2:

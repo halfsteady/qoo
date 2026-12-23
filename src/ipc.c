@@ -51,6 +51,10 @@ struct ipc_client {
 	/* A long text on its way to an app, a stretch at a time. */
 	struct wl_event_source *type_timer;
 	uint32_t type_cursor, type_gen;
+	/* What is on a clipboard, being read; or put there, in several pieces. */
+	struct qoo_clip_read *clip;
+	char *clip_text;
+	uint32_t clip_cursor;
 	char *type_text;
 	size_t type_at;
 	bool type_ok;
@@ -261,7 +265,8 @@ static void unescape(char *s) {
 	for (; *s; s++) {
 		if (*s == '\\' && s[1]) {
 			s++;
-			*w++ = *s == 'n' ? '\n' : *s == 't' ? '\t' : *s == 'e' ? 0x1b : *s;
+			*w++ = *s == 'n' ? '\n' : *s == 't' ? '\t' : *s == 'e' ? 0x1b :
+				*s == 'b' ? '\b' : *s;
 		} else {
 			*w++ = *s;
 		}
@@ -288,6 +293,27 @@ static struct qoo_cursor *arg_cursor(struct qoo_server *server, char **rest,
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, (uint32_t)atoi(word));
 	if (!cursor) {
 		reply_error(out, "no such cursor");
+	}
+	return cursor;
+}
+
+/* The same; or "audience=ID", for the cursor of somebody with a screen of their
+ * own. (`theirs`: they do it themselves. It counts only when what they do with a
+ * mouse and a keyboard would.) */
+static struct qoo_cursor *arg_typist(struct qoo_server *server, char **rest,
+		bool *theirs, FILE *out) {
+	*theirs = !strncmp(*rest, "audience=", 9) && !server->ipc_cursor;
+	if (!*theirs) {
+		return arg_cursor(server, rest, out);
+	}
+	struct qoo_audience *audience = qoo_audience_by_id(server,
+		(uint32_t)strtoul(qoo_next_word(rest) + 9, NULL, 10));
+	struct qoo_cursor *cursor = audience ? qoo_audience_cursor(audience) : NULL;
+	if (!cursor) {
+		reply_error(out, "nobody has a screen of their own by that number");
+	} else if (!qoo_guest_heard(cursor) || qoo_audience_waits(audience)) {
+		reply_error(out, "nothing they do counts now");
+		cursor = NULL;
 	}
 	return cursor;
 }
@@ -351,6 +377,7 @@ static bool arg_optional(char **rest, double *value, FILE *out) {
 static int ipc_drag_step(void *data);
 static int ipc_type_step(void *data);
 static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size);
+static void ipc_clip_done(void *data, const char *words, const char *why);
 
 static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	char *rest = line;
@@ -865,16 +892,63 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		} else {
 			reply_error(out, "unknown key");
 		}
+	} else if (!strcmp(cmd, "clip")) {
+		/* clip CURSOR: the text on its clipboard. clip CURSOR set TEXT, after as
+		 * many of clip CURSOR more TEXT as it takes: put it there. */
+		bool theirs;
+		struct qoo_cursor *cursor = arg_typist(server, &rest, &theirs, out);
+		struct ipc_client *client = server->ipc_current;
+		if (!cursor) return;
+		if (server->locked || !client) {
+			reply_error(out, "not while the screen is locked");
+			return;
+		}
+		char *what = qoo_next_word(&rest);
+		if (!what[0]) {
+			client->clip = qoo_clip_read(cursor, ipc_clip_done, client);
+			if (!client->clip) {
+				reply_error(out, "there is no text on that clipboard");
+			}
+			return;
+		} else if (strcmp(what, "set") && strcmp(what, "more")) {
+			reply_error(out, "usage: clip CURSOR | clip CURSOR set|more TEXT");
+			return;
+		}
+		unescape(rest);
+		if (client->clip_cursor != cursor->id) {
+			free(client->clip_text);
+			client->clip_text = NULL;
+			client->clip_cursor = cursor->id;
+		}
+		size_t had = client->clip_text ? strlen(client->clip_text) : 0, n = strlen(rest);
+		if (had + n > QOO_CLIP_MOST) {
+			free(client->clip_text);
+			client->clip_text = NULL;
+			reply_error(out, "that is too much text");
+			return;
+		}
+		client->clip_text = realloc(client->clip_text, had + n + 1);
+		memcpy(client->clip_text + had, rest, n + 1);
+		if (!strcmp(what, "set")) {
+			qoo_clip_set(cursor, client->clip_text);
+			free(client->clip_text);
+			client->clip_text = NULL;
+		}
+		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "type")) {
-		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		bool theirs;
+		struct qoo_cursor *cursor = arg_typist(server, &rest, &theirs, out);
 		if (!cursor) return;
 		unescape(rest);
-		if (server->ipc_cursor && !cursor->launcher &&
+		if (theirs && !cursor->launcher && !qoo_cursor_typing_target(cursor, NULL)) {
+			reply_error(out, "they are in no window to type in");
+			return;
+		} else if (server->ipc_cursor && !cursor->launcher &&
 				!qoo_cursor_typing_target(cursor, NULL)) {
 			reply_denied(out, "this cursor is in no window, and its keys go nowhere: "
 				"focus one it may use, or open one");
 			return;
-		} else if (server->ipc_cursor && qoo_cursor_unheard(cursor)) {
+		} else if ((theirs || server->ipc_cursor) && qoo_cursor_unheard(cursor)) {
 			fputs("{\"ok\":false,\"error\":\"" MENU_OPEN "\",\"code\":\"busy\","
 				"\"dispatched\":false}", out);
 			return;
@@ -1491,7 +1565,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 /* Something is being done for it that takes time, or it has not read the
  * last answer: what it asks next waits its turn. */
 static bool ipc_client_busy(struct ipc_client *client) {
-	return client->drag_timer || client->shot || client->type_timer ||
+	return client->drag_timer || client->shot || client->type_timer || client->clip ||
 		client->again || client->unsent;
 }
 
@@ -1527,6 +1601,10 @@ static void ipc_client_close(struct ipc_client *client) {
 		wl_event_source_remove(client->unsent_timer);
 	}
 	ipc_type_end(client);
+	if (client->clip) {
+		qoo_clip_read_end(client->clip);
+	}
+	free(client->clip_text);
 	free(client->again);
 	if (client->again_timer) {
 		wl_event_source_remove(client->again_timer);
@@ -1951,6 +2029,27 @@ static bool ipc_cut(struct ipc_client *client) {
 	client->asked = false; // (what is left is not from the desktop)
 	client->shot_audience = 0;
 	return true;
+}
+
+/* What was on the clipboard is here, or is not to be had. */
+static void ipc_clip_done(void *data, const char *words, const char *why) {
+	struct ipc_client *client = data;
+	client->clip = NULL; // (it ends itself)
+	why = client->server->locked ? "not while the screen is locked" : why;
+	char *reply = NULL;
+	size_t length = 0;
+	FILE *out = open_memstream(&reply, &length);
+	if (why) {
+		reply_error(out, why);
+	} else {
+		fputs("{\"ok\":true,\"text\":", out);
+		qoo_json_string(out, words);
+		fputc('}', out);
+	}
+	fputc('\n', out);
+	fclose(out);
+	ipc_client_answer(client, reply);
+	free(reply);
 }
 
 /* The picture is ready. */

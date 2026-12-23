@@ -9,7 +9,13 @@
  * The app's real data source is never installed on a seat. Each seat that
  * should see it gets a small proxy source that forwards "send me the data"
  * to the real one, so seats can come and go without destroying the original.
+ *
+ * What is on a clipboard can also come from outside, as text (somebody with a
+ * screen of their own copied it on the machine their browser is on), and be read
+ * from there. An app takes its time over either, and qoo waits for none.
  */
+#include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -118,6 +124,25 @@ void qoo_clip_drop(struct qoo_cursor *cursor) {
 	}
 }
 
+/* This cursor has that on its clipboard now (NULL: nothing), from that app. */
+static void clip_take(struct qoo_cursor *cursor, struct wlr_data_source *source,
+		struct qoo_cseat *from) {
+	qoo_clip_drop(cursor);
+	if (source) {
+		cursor->clip = source;
+		cursor->clip_from = from;
+		cursor->clip_destroy.notify = clip_handle_destroy;
+		wl_signal_add(&source->events.destroy, &cursor->clip_destroy);
+	}
+	/* Show the new clipboard to every app this cursor is typing in. */
+	struct qoo_cseat *other;
+	wl_list_for_each(other, &cursor->server->cseats, link) {
+		if (other->keyboard_owner == cursor || other == from) {
+			qoo_clip_offer(other, cursor);
+		}
+	}
+}
+
 /* A client asked to set the selection (the user copied something). */
 void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 		uint32_t serial) {
@@ -128,21 +153,204 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 		wlr_seat_set_selection(cs->seat, source, serial);
 		return;
 	}
-	if (source == cursor->clip) {
+	if (source != cursor->clip) {
+		clip_take(cursor, source, cs);
+	}
+}
+
+/* ---- text from outside ----------------------------------------------------- */
+
+#define SLOW_MS 5000 // how long an app may take none of it, or say nothing
+#define PIECE 65536
+
+/* What text is called, as apps ask for it: the best first. */
+static const char *const text_types[] = {"text/plain;charset=utf-8", "UTF8_STRING",
+	"text/plain", "TEXT", "STRING"};
+
+struct text { // (it may be on its way to an app when something else is copied)
+	int used;
+	size_t size;
+	char words[];
+};
+
+struct text_source {
+	struct wlr_data_source base;
+	struct wl_event_loop *loop;
+	struct text *text;
+};
+
+struct sending {
+	struct text *text;
+	size_t at;
+	int fd;
+	struct wl_event_source *ready, *timer;
+};
+
+static void text_drop(struct text *text) {
+	if (--text->used == 0) {
+		free(text);
+	}
+}
+
+static void sending_end(struct sending *sending) {
+	wl_event_source_remove(sending->ready);
+	wl_event_source_remove(sending->timer);
+	close(sending->fd);
+	text_drop(sending->text);
+	free(sending);
+}
+
+static int sending_late(void *data) {
+	sending_end(data);
+	return 0;
+}
+
+static int sending_step(int fd, uint32_t mask, void *data) {
+	struct sending *sending = data;
+	struct text *text = sending->text;
+	ssize_t n = 0;
+	if (sending->at < text->size) {
+		n = write(fd, text->words + sending->at, text->size - sending->at);
+	}
+	if (n > 0) {
+		sending->at += (size_t)n;
+		wl_event_source_timer_update(sending->timer, SLOW_MS);
+	}
+	if (sending->at == text->size || (n <= 0 && errno != EAGAIN && errno != EINTR)) {
+		sending_end(sending); // (it has all of it, or wants no more)
+	}
+	return 0;
+}
+
+static void text_send(struct wlr_data_source *base, const char *mime_type, int32_t fd) {
+	struct text_source *source = wl_container_of(base, source, base);
+	struct sending *sending = calloc(1, sizeof(*sending));
+	int flags = fcntl(fd, F_GETFL);
+	if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+		free(sending);
+		close(fd);
 		return;
 	}
-	qoo_clip_drop(cursor);
-	if (source) {
-		cursor->clip = source;
-		cursor->clip_from = cs;
-		cursor->clip_destroy.notify = clip_handle_destroy;
-		wl_signal_add(&source->events.destroy, &cursor->clip_destroy);
+	sending->fd = fd;
+	sending->text = source->text;
+	sending->text->used++;
+	sending->ready = wl_event_loop_add_fd(source->loop, fd, WL_EVENT_WRITABLE,
+		sending_step, sending);
+	sending->timer = wl_event_loop_add_timer(source->loop, sending_late, sending);
+	if (!sending->ready) { // (that is no pipe: a file, say)
+		wl_event_source_remove(sending->timer);
+		text_drop(sending->text);
+		free(sending);
+		close(fd);
+		return;
 	}
-	/* Show the new clipboard to every app this cursor is typing in. */
-	struct qoo_cseat *other;
-	wl_list_for_each(other, &cs->server->cseats, link) {
-		if (other->keyboard_owner == cursor || other == cs) {
-			qoo_clip_offer(other, cursor);
+	wl_event_source_timer_update(sending->timer, SLOW_MS);
+}
+
+static void text_destroy(struct wlr_data_source *base) {
+	struct text_source *source = wl_container_of(base, source, base);
+	text_drop(source->text);
+	free(source);
+}
+
+static const struct wlr_data_source_impl text_impl = {
+	.send = text_send,
+	.destroy = text_destroy,
+};
+
+/* Put text on a cursor's clipboard, as if it had been copied there. */
+void qoo_clip_set(struct qoo_cursor *cursor, const char *words) {
+	size_t size = strlen(words);
+	if (size == 0) {
+		clip_take(cursor, NULL, NULL);
+		return;
+	}
+	struct text_source *source = calloc(1, sizeof(*source));
+	wlr_data_source_init(&source->base, &text_impl);
+	source->loop = cursor->server->loop;
+	source->text = malloc(sizeof(*source->text) + size);
+	source->text->used = 1;
+	source->text->size = size;
+	memcpy(source->text->words, words, size);
+	for (size_t i = 0; i < sizeof(text_types) / sizeof(text_types[0]); i++) {
+		char **slot = wl_array_add(&source->base.mime_types, sizeof(*slot));
+		*slot = strdup(text_types[i]);
+	}
+	clip_take(cursor, &source->base, NULL);
+}
+
+struct qoo_clip_read {
+	int fd;
+	char *words;
+	size_t size;
+	struct wl_event_source *ready, *timer;
+	qoo_clip_done done;
+	void *data;
+};
+
+/* Nobody waits for it any more. */
+void qoo_clip_read_end(struct qoo_clip_read *read) {
+	wl_event_source_remove(read->ready);
+	wl_event_source_remove(read->timer);
+	close(read->fd);
+	free(read->words);
+	free(read);
+}
+
+static void read_done(struct qoo_clip_read *read, const char *why) {
+	read->words[read->size] = '\0';
+	read->done(read->data, why ? NULL : read->words, why);
+	qoo_clip_read_end(read);
+}
+
+static int read_late(void *data) {
+	read_done(data, "the app it was copied in does not answer");
+	return 0;
+}
+
+static int read_step(int fd, uint32_t mask, void *data) {
+	struct qoo_clip_read *job = data;
+	job->words = realloc(job->words, job->size + PIECE + 1);
+	ssize_t n = read(fd, job->words + job->size, PIECE);
+	if (n > 0) {
+		job->size += (size_t)n;
+		wl_event_source_timer_update(job->timer, SLOW_MS);
+	}
+	if (job->size > QOO_CLIP_MOST) {
+		read_done(job, "that is too much text");
+	} else if (n == 0) {
+		read_done(job, NULL);
+	} else if (n < 0 && errno != EAGAIN && errno != EINTR) {
+		read_done(job, "it could not be read");
+	}
+	return 0;
+}
+
+/* Read the text on a cursor's clipboard; `done` gets it, or why not. NULL: there is
+ * none (and `done` is not called). */
+struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
+		void *data) {
+	const char *type = NULL;
+	for (size_t i = 0; cursor->clip && !type && i < sizeof(text_types) / sizeof(text_types[0]); i++) {
+		char **mime;
+		wl_array_for_each(mime, &cursor->clip->mime_types) {
+			type = !strcmp(*mime, text_types[i]) ? text_types[i] : type;
 		}
 	}
+	int ends[2];
+	if (!type || pipe2(ends, O_CLOEXEC) != 0) {
+		return NULL;
+	}
+	fcntl(ends[0], F_SETFL, O_NONBLOCK); // (ours only: an app may not expect it)
+	struct qoo_clip_read *read = calloc(1, sizeof(*read));
+	read->fd = ends[0];
+	read->words = calloc(1, 1);
+	read->done = done;
+	read->data = data;
+	read->ready = wl_event_loop_add_fd(cursor->server->loop, ends[0], WL_EVENT_READABLE,
+		read_step, read);
+	read->timer = wl_event_loop_add_timer(cursor->server->loop, read_late, read);
+	wl_event_source_timer_update(read->timer, SLOW_MS);
+	wlr_data_source_send(cursor->clip, type, ends[1]); // (which closes that end)
+	return read;
 }

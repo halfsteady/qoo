@@ -80,6 +80,16 @@ uint32_t qoo_audience_revision(struct qoo_audience *audience) {
 	return audience->revision;
 }
 
+/* The cursor of somebody with a screen of their own; NULL: of nobody. */
+struct qoo_cursor *qoo_audience_cursor(struct qoo_audience *audience) {
+	return audience->own ? audience->cursor : NULL;
+}
+
+/* Is there nowhere for them to be? */
+bool qoo_audience_waits(struct qoo_audience *audience) {
+	return qoo_own_waits(audience);
+}
+
 /* ---- what they may see ---------------------------------------------------- */
 
 static enum qoo_level sight_of(struct qoo_audience *audience,
