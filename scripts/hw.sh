@@ -70,6 +70,7 @@ if [ -n "$WD" ]; then
 		docker rm -f "$id" >/dev/null 2>&1 || true
 	done
 	rm -rf "$XDG_RUNTIME_DIR/qoo-apps-$WD"
+	rm -f "$XDG_RUNTIME_DIR/qoo-share-$WD"-*.screen
 	if systemctl --user show-environment 2>/dev/null | grep -qx "WAYLAND_DISPLAY=$WD"; then
 		dbus-update-activation-environment WAYLAND_DISPLAY= >/dev/null 2>&1 || true
 		systemctl --user unset-environment WAYLAND_DISPLAY >/dev/null 2>&1 || true

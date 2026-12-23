@@ -444,6 +444,7 @@ struct qoo_server {
 	pid_t install_find_pid;
 	char install_note[240];       // what came of the last of those
 	struct wl_event_source *agent_reaper;
+	struct wl_event_source *log_timer;
 	struct wlr_session *session; // NULL when headless
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
@@ -1700,6 +1701,12 @@ void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output);
 void qoo_menu_quit(struct qoo_cursor *cursor);
 void qoo_settings_open(struct qoo_cursor *cursor, const char *page);
 void qoo_agent_stop(struct qoo_server *server);
+bool qoo_agent_logs(struct qoo_server *server);
+
+/* log.c */
+void qoo_log_init(struct qoo_server *server);
+void qoo_log_watch(struct qoo_server *server);
+void qoo_log_cut(const char *path, size_t most);
 bool qoo_cursor_set_name(struct qoo_cursor *cursor, const char *name);
 void qoo_cursor_keep_on(struct qoo_cursor *cursor, struct qoo_output *output);
 void qoo_cursor_tags_fade(struct qoo_server *server);

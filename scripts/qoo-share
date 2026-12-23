@@ -31,18 +31,37 @@ IMAGE=${QOO_APP_IMAGE:-qoo-dev}
 PREFIX=qoo-share-$WAYLAND_DISPLAY
 SOCKET=${QOO_SOCKET:-$RUNTIME/qoo-$WAYLAND_DISPLAY.sock}
 
-# End one, by its container. A virtual screen that was added to be shared goes
-# with it, unless it is to be kept ($2). (What was on it moves to one that is left.)
+# Which virtual screen was added to be shared at that port. It is written down, with
+# which qoo it was a screen of: the container can have ended by itself. (Its label says
+# it as well, for one from before that was so.)
+this_qoo() {
+	stat -c %i.%Y "$SOCKET" 2>/dev/null || true
+}
+added_for() {
+	if [ -f "$RUNTIME/$PREFIX-$1.screen" ]; then
+		read -r one of <"$RUNTIME/$PREFIX-$1.screen" || true
+		[ "$of" != "$(this_qoo)" ] || echo "$one"
+	else
+		docker inspect -f '{{index .Config.Labels "qoo.screen"}}' "$PREFIX-$1" 2>/dev/null || true
+	fi
+}
+
+# End the one at that port. A virtual screen that was added for it goes with it,
+# unless it is to be kept ($2). (What was on it moves to one that is left.)
 end() {
-	added=$(docker inspect -f '{{index .Config.Labels "qoo.screen"}}' "$1" 2>/dev/null || true)
-	docker rm -f "$1" >/dev/null 2>&1 || true
+	added=$(added_for "$1")
+	docker rm -f "$PREFIX-$1" >/dev/null 2>&1 || true
+	rm -f "$RUNTIME/$PREFIX-$1.screen"
 	[ -z "$added" ] || [ "$added" = "${2:-}" ] ||
 		qooctl output-remove "$added" >/dev/null 2>&1 || true
 }
 
 if [ "${1:-}" = stop ]; then
-	docker ps -aq --filter "name=^$PREFIX-" | while read -r id; do
-		end "$id"
+	for port in $({
+		docker ps -a --filter "name=^$PREFIX-" --format '{{.Names}}'
+		ls "$RUNTIME"
+	} | sed -n "s/^$PREFIX-\([0-9][0-9]*\)\(\.screen\)\{0,1\}\$/\1/p" | sort -u); do
+		end "$port"
 	done
 	# (What says who comes ends when its file does.)
 	rm -rf "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY"-*
@@ -139,13 +158,20 @@ for at in sys.argv[2:]:
 }
 VNC_AT="127.0.0.1:$PORT $([ -z "$TS" ] || [ -n "$SIGNIN" ] || echo "$TS:$PORT")"
 WEB_AT="127.0.0.1:$WEB ${TS:+$TS:$WEB}"
-# (Of one that has just been stopped, they are free in a moment. While it runs they
-# are its own. If only its viewer has ended, the gate still has its port.)
-if [ -z "$(docker ps -q --filter "name=^$PREFIX-$PORT\$")" ]; then
-	! gate_runs || WEB_AT=
-	WRONG=$(ports $([ -n "$CHECK" ] && echo 0.5 || echo 5) $VNC_AT $WEB_AT) ||
-		fail "$WRONG (another program has it? --port takes others)"
-fi
+# (What the one that runs has itself is no other program's: its viewer, and its gate,
+# which can go on without that. This one may want more than those. Of one that has just
+# been stopped, they are free in a moment.)
+HELD=
+[ -z "$(docker ps -q --filter "name=^$PREFIX-$PORT\$")" ] ||
+	HELD=$(docker inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' \
+		"$PREFIX-$PORT" 2>/dev/null || true)
+! gate_runs || HELD="$HELD $(tr '\0' '\n' <"/proc/$pid/cmdline" | sed -n '/^--listen$/{n;p;}' | tr '\n' ' ')"
+NEED=
+for at in $VNC_AT $WEB_AT; do
+	case " $HELD " in *" $at "*) ;; *) NEED="$NEED $at" ;; esac
+done
+[ -z "$NEED" ] || WRONG=$(ports $([ -n "$CHECK" ] && echo 0.5 || echo 5) $NEED) ||
+	fail "$WRONG (another program has it? --port takes others)"
 [ -z "$CHECK" ] || exit 0
 
 # What was begun and came to nothing is taken away again, however it ended.
@@ -160,17 +186,18 @@ undo() {
 	[ -z "$GATE" ] || rm -rf "$GATE"
 	[ -z "$NET" ] || docker network rm "$NET" >/dev/null 2>&1 || true
 	[ -z "$ADDED" ] || qooctl output-remove "$ADDED" >/dev/null 2>&1 || true
+	[ -z "$ADDED" ] || rm -f "$RUNTIME/$PREFIX-$PORT.screen"
 }
 trap undo EXIT
 trap 'exit 1' HUP INT TERM
 
-if [ -n "$OLD" ] || gate_runs; then
+if [ -n "$OLD" ] || gate_runs || [ -f "$RUNTIME/$PREFIX-$PORT.screen" ]; then
 	# (A virtual screen that is shared again stays, and goes with this one.)
-	KEPT=$(docker inspect -f '{{index .Config.Labels "qoo.screen"}}' "$OLD" 2>/dev/null || true)
+	KEPT=$(added_for "$PORT")
 	[ "$KEPT" = "$SCREEN" ] || KEPT=
-	[ -z "$OLD" ] || end "$OLD" "$SCREEN"
+	end "$PORT" "$SCREEN"
 	rm -rf "$OLD_GATE"
-	WRONG=$(ports 5 $VNC_AT "127.0.0.1:$WEB" ${TS:+"$TS:$WEB"}) || fail "$WRONG"
+	WRONG=$(ports 5 $VNC_AT $WEB_AT) || fail "$WRONG"
 fi
 if [ -z "$SCREEN" ]; then
 	SCREEN=$(qooctl output-add "$SIZE" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p')
@@ -243,9 +270,10 @@ print(json.load(sys.stdin)["Self"].get("DNSName", "").rstrip("."))' 2>/dev/null 
 		--security-opt no-new-privileges
 fi
 
+[ -z "$ADDED$KEPT" ] || echo "${ADDED:-$KEPT} $(this_qoo)" >"$RUNTIME/$PREFIX-$PORT.screen"
 NAME=$PREFIX-$PORT
 # shellcheck disable=SC2086
-docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" $PORTS "$@" \
+docker run -d --rm --init --log-driver json-file --log-opt max-size=5m --name "$NAME" -u "$(id -u):$(id -g)" $PORTS "$@" \
 	-e HOME=/tmp -e SCREEN="$SCREEN" --label qoo.screen="${ADDED:-$KEPT}" \
 	"$IMAGE" sh -c "$SERVE" >/dev/null ||
 	fail "could not start the viewer's container"

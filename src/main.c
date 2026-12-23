@@ -185,6 +185,7 @@ int main(int argc, char *argv[]) {
 	wl_event_loop_add_signal(server.loop, SIGTERM, handle_signal, &server);
 
 	qoo_notify_init(&server);
+	qoo_log_init(&server);
 
 	struct qoo_autostart *entry;
 	wl_list_for_each(entry, &server.autostart, link) {

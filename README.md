@@ -13,10 +13,30 @@ the cursor focused on them.*
 ## Try it
 
 Everything is built in a container, and the demo runs in one: for that the machine
-needs only Docker. (`./dev host` and `./dev hw`, below, run qoo on the machine
-itself. To let others in, `./dev host` also needs Python and Tailscale there.)
+needs only Docker.
 
-    ./dev image        # once: build the container image
+    ./dev image        # once, and after an update: build the container image
+    ./dev demo         # a desktop to play with (1 below); ./dev demo stop ends it
+
+**To have it for yourself**, on a Linux machine that runs Docker, Python and
+Tailscale, from your other devices:
+
+    ./dev image
+    ./dev host
+
+1. It prints a link, `http://<this-machine>:6082/`. Open that on another device that is
+   signed in to your Tailscale as you: a laptop, a phone. (On the machine itself, use a
+   VNC viewer at `localhost:5902`: who comes from there cannot be told apart.)
+2. You are an admin. Choose a screen of your own, or the main one. The windows are the
+   same on both: each screen looks at them for itself.
+3. Give the link to somebody on your tailnet, and *Let Alex in?* is asked on the main
+   screen. Until you answer they wait; what they may do is in Settings, under Qooers.
+4. `./dev host stop` ends it. That closes the apps, and so does `./dev host` typed again:
+   save your work first.
+
+It is this machine, and no container: the apps are those installed here, and they, and
+whoever you let in, have your real files. More about it is under 2 and 5.
+
     ./dev test         # end-to-end tests, headless
 
 ### 1. From another computer (browser or VNC)

@@ -206,7 +206,8 @@ class Session:
         self.env = {k: v for k, v in self.env.items() if v is not None}
         if self.env.get("XDG_DATA_DIRS") == "SYSTEM":
             self.env["XDG_DATA_DIRS"] = os.path.join(self.dir, "system") + ":/usr/share"
-        self.log = open(os.path.join(OUT, f"{name}.log"), "w")
+        open(os.path.join(OUT, f"{name}.log"), "w").close()
+        self.log = open(os.path.join(OUT, f"{name}.log"), "a")  # (all of them write at its end)
         if dbus:
             # A session bus of its own, as a login session would have.
             bus = os.path.join(self.runtime, "bus")
@@ -12907,7 +12908,9 @@ elif what == "ps":
     asked = next(w for w in words if w.startswith("name=^"))[6:]
     print(*[n for n in os.listdir(box("")) if ("a" in words[0] or not is_there("stopped")) and (n == asked[:-1] if asked[-1] == "$" else n.startswith(asked))], sep="\\n")
 elif what == "inspect":
-    print("true" if "Running" in words[1] else open(box(words[2])).read())
+    ran = open(os.path.join(fake, "run")).read().split(" ")
+    print("true" if "Running" in words[1] else open(box(words[2])).read() if "PortBindings" not in words[1] else
+          " ".join(at.rsplit(":", 1)[0] for on, at in zip(ran, ran[1:]) if on == "-p"))
 elif what == "exec":
     sys.exit(not os.path.exists(box(words[0])))
 elif what == "rm":
@@ -13074,6 +13077,15 @@ def test_serving_a_session(s):
             good, said = at.do("host.sh", QOO_HOST_PORT=str(at.port + 1))
         assert not good and f"port {at.port + 1 + n} of 127.0.0.1 cannot be had" in said, said
         assert "goes on as it was" in said and pid() == first and at.left() == there, (said, at.left())
+    # Nor for one that it does not have itself, and the next one is to have: a VNC port on
+    # the tailnet, or an address that this machine has there now.
+    for address, more in (("127.0.0.2", {"QOO_HOST_SIGNIN": "off"}), ("127.0.0.3", {})):
+        at.says("address", address)
+        with socket.create_server((address, at.port + (0 if more else 180))):
+            good, said = at.do("host.sh", **more)
+        assert not good and f" of {address} cannot be had" in said and "goes on as it was" in said, said
+        assert pid() == first and at.left() == there, (said, at.left())
+    at.says("address", "127.0.0.2")
     at.says("stopped")
     with socket.create_server(("127.0.0.1", at.port)):
         good, said = at.do("host.sh")
@@ -13141,9 +13153,54 @@ def test_serving_a_session(s):
     good, said = share("HEADLESS-1")
     assert good and removed() == before + 1 and at.left() == ([name], [net], [], ["hw.sh"]), (said, at.left())
     assert at.do("qoo-share", "stop", **display)[0] and at.left() == ([], [], [], ["hw.sh"]), at.left()
+    # Its viewer has ended by itself: the screen that was made for it still goes, with the
+    # last of it or for the next one. But not one of that name of a later qoo.
+    ended = lambda: os.unlink(f"{at.fake}/containers/{name}")
+    notes = lambda: [n for n in os.listdir(at.run) if n.endswith(".screen")]
+    assert share()[0] and notes() == [name + ".screen"] and removed() == before + 1
+    ended()
+    assert at.do("qoo-share", "stop", **display)[0] and removed() == before + 2 and not notes()
+    assert share()[0]
+    ended()
+    assert share("HEADLESS-1")[0] and removed() == before + 3 and not notes()
+    assert share()[0]
+    at.says("no-run")
+    good, said = share("HEADLESS-9")  # (it was there before this one, and stays)
+    assert not good and removed() == before + 3 and notes() == [name + ".screen"], said
+    good, said = share()
+    assert not good and removed() == before + 5 and not notes(), said  # (that one, and the new one)
+    os.unlink(at.fake + "/no-run")
+    assert share()[0]
+    os.replace(at.run + "/qoo-wayland-7.sock", at.run + "/away")
+    open(at.run + "/qoo-wayland-7.sock", "w").close()
+    assert at.do("qoo-share", "stop", **display)[0] and removed() == before + 5 and not notes()
     assert at.do("host.sh", "stop")[0] and at.left() == nothing, at.left()
     good, said = at.do("qoo-share", "--help", WAYLAND_DISPLAY="")
     assert good and "qoo-share stop" in said and "set -e" not in said and "WAYLAND" not in said, said
+
+
+def test_a_log_that_grows(s):
+    """What the programs say goes into qoo's log, which is in memory. If that gets to be
+    too much, there is its beginning and its end; and whoever writes there goes on."""
+    path = os.path.join(OUT, f"{s.name}.log")
+    said = lambda: read(path)
+    s.cmd("spawn", 1, text="n=0; while sleep 0.05; do n=$((n+1)); echo tick $n.; done")
+    wait_for(lambda: "tick 3." in said(), "it to say something")
+    begin = said()[:200]
+    s.cmd("spawn", 1, text="yes 'all is as it was' | head -c 6000000; echo; echo that is all")
+    wait_for(lambda: "that is all" in said() and os.path.getsize(path) < 200000, "it to be cut")
+    text = said()
+    assert text.startswith(begin) and "qoo running: WAYLAND_DISPLAY=wayland-0" in text and "\0" not in text
+    assert text.count("is left out") == 1 and text.index("is left out") < text.index("that is all"), text[-300:]
+    last = int(re.findall(r"tick (\d+)\.", text)[-1])
+    wait_for(lambda: f"tick {last + 5}." in said(), "the other to go on")
+    size = os.path.getsize(path)
+    time.sleep(0.6)  # (it is not cut again for nothing)
+    assert os.path.getsize(path) > size and said().count("is left out") == 1
+    s.alive()
+
+
+test_a_log_that_grows.env = {"QOO_LOG_MOST": "200000", "QOO_LOG_MS": "150"}
 
 
 def test_who_signed_in_is_known_again(s):
@@ -15846,7 +15903,7 @@ TESTS = [
     test_launcher_runs_commands,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,
-    test_answers_and_who_they_are_for, test_a_launch_among_many, test_who_waits_at_the_door_is_not_forgotten,
+    test_a_log_that_grows, test_answers_and_who_they_are_for, test_a_launch_among_many, test_who_waits_at_the_door_is_not_forgotten,
     test_large_icons, test_back_where_there_is_no_room,
     test_a_click_is_for_what_was_there, test_a_picture_is_of_one_screen, test_a_list_changes_where_nobody_sees_it,
     test_pictures_of_a_turned_screen, test_a_part_of_a_picture, test_a_bar_that_is_drawn_again,

@@ -92,7 +92,9 @@ BEFORE=
 stop && BEFORE=" (the one that ran before is stopped)"
 
 : > "$LOG"
+# (The log is in memory, and has all that the apps say: it is not to grow for ever.)
 QOO_HEADLESS_SIZE="${QOO_HEADLESS_SIZE:-1600x900}" QOO_DEFAULT_MOD=alt \
+	QOO_LOG_MOST="${QOO_LOG_MOST:-16777216}" \
 	XDG_RUNTIME_DIR=$RUNTIME setsid sh scripts/hw.sh --headless >> "$LOG" 2>&1 < /dev/null &
 echo $! > "$PIDFILE"
 # (By the clock, and not by how often: one that hangs takes a while to be asked.)

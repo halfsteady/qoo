@@ -1953,6 +1953,21 @@ static void install_stop(struct qoo_server *server, struct qoo_install *install,
 	wl_event_source_timer_update(server->agent_reaper, 2000);
 }
 
+/* What they say is not to fill the runtime directory. Is there one that runs? */
+bool qoo_agent_logs(struct qoo_server *server) {
+	bool any = false;
+	for (int i = 0; i < server->ninstalls; i++) {
+		struct qoo_install *install = &server->installs[i];
+		if (install->pid > 0) {
+			char log[512];
+			install_log_path(server, install, log, sizeof(log));
+			qoo_log_cut(log, 1024 * 1024);
+			any = true;
+		}
+	}
+	return any;
+}
+
 /* qoo is closing: stop every adapter the settings page started. */
 void qoo_agent_stop(struct qoo_server *server) {
 	for (int i = 0; i < server->ninstalls; i++) {
@@ -2092,7 +2107,7 @@ static void install_start(struct qoo_server *server, struct qoo_install *install
 	if (pid == 0) {
 		setsid();
 		qoo_child_signals();
-		int out = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		int out = open(log, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0600);
 		if (out < 0 || dup2(input[0], STDIN_FILENO) < 0 ||
 				dup2(out, STDOUT_FILENO) < 0 || dup2(out, STDERR_FILENO) < 0) {
 			_exit(127);
@@ -2105,6 +2120,7 @@ static void install_start(struct qoo_server *server, struct qoo_install *install
 	install->pid = pid;
 	install->in = input[1];
 	install->chosen = install->allowed = false;
+	qoo_log_watch(server);
 }
 
 /* The last thing an install's adapter said, for the page. */
