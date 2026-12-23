@@ -1174,12 +1174,13 @@ void qoo_overview_release(struct qoo_cursor *cursor) {
 			return;
 		}
 		int to = ov->hot;
-		if (to == ov->ndesktops && !wlr_box_empty(&ov->plus_box)) {
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(ov->server, id);
+		bool goes = toplevel && toplevel->mapped && !toplevel->sticky &&
+			!toplevel->fullscreen; // (it may have been closed in their hand)
+		if (goes && to == ov->ndesktops && !wlr_box_empty(&ov->plus_box)) {
 			to = qoo_desktop_insert(output, output->ndesktops, "", 0);
 		}
-		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(ov->server, id);
-		if (toplevel && to >= 0 && !toplevel->sticky && !toplevel->fullscreen &&
-				qoo_desktop_open_to(output, to, cursor)) {
+		if (goes && to >= 0 && qoo_desktop_open_to(output, to, cursor)) {
 			qoo_toplevel_send_to_desktop(toplevel, to);
 		}
 		overview_refresh(ov);

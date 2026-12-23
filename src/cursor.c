@@ -605,13 +605,13 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 	struct wlr_box box;
 	double x, y;
 	qoo_cursor_glass(cursor, &x, &y);
-	qoo_plane_point(cursor, x, y, &x, &y);
+	qoo_plane_point_for(cursor, cursor->grabbed, x, y, &x, &y);
 	qoo_toplevel_frame_box(cursor->grabbed, &box);
 	box.x = (int)floor(x - cursor->grab_x);
 	box.y = (int)floor(y - cursor->grab_y);
 	/* A title bar must never slide under the panel, out of reach. */
 	struct wlr_box area;
-	qoo_plane_area(cursor, &area);
+	qoo_plane_area_for(cursor, cursor->grabbed, &area);
 	if (area.height > 0 && box.y < area.y) {
 		box.y = area.y;
 	}
@@ -629,7 +629,7 @@ static void cursor_process_resize(struct qoo_cursor *cursor) {
 	struct qoo_toplevel *toplevel = cursor->grabbed;
 	double border_x, border_y;
 	qoo_cursor_glass(cursor, &border_x, &border_y);
-	qoo_plane_point(cursor, border_x, border_y, &border_x, &border_y);
+	qoo_plane_point_for(cursor, toplevel, border_x, border_y, &border_x, &border_y);
 	border_x -= cursor->grab_x;
 	border_y -= cursor->grab_y;
 	int left = cursor->grab_box.x;
@@ -887,8 +887,9 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 	}
 	double hold_x, hold_y, press_x, press_y; // (among the windows)
 	qoo_cursor_glass(cursor, &hold_x, &hold_y);
-	qoo_plane_point(cursor, hold_x, hold_y, &hold_x, &hold_y);
-	qoo_plane_point(cursor, cursor->press_x, cursor->press_y, &press_x, &press_y);
+	qoo_plane_point_for(cursor, toplevel, hold_x, hold_y, &hold_x, &hold_y);
+	qoo_plane_point_for(cursor, toplevel, cursor->press_x, cursor->press_y, &press_x,
+		&press_y);
 	if (mode == QOO_MODE_MOVE) {
 		/* Dragging a maximized or half-screen window pulls it free. */
 		qoo_toplevel_float_for_drag(toplevel, hold_x);
@@ -995,13 +996,14 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 		return;
 	}
 	/* Fall back to the topmost window on the same screen that nobody else
-	 * is using. */
+	 * is using. (One they do not see would have their keys unseen.) */
 	struct qoo_toplevel *next = NULL, *candidate;
 	/* (A guest's keys go where they have clicked, and nowhere else.) */
 	wl_list_for_each(candidate, &cursor->server->toplevels, link) {
 		if ((!cursor->guest || cursor->own) && candidate != toplevel && qoo_toplevel_visible(candidate) &&
 				candidate->output == toplevel->output &&
 				qoo_toplevel_in_reach(candidate, cursor) &&
+				qoo_plane_in_view(cursor, candidate) &&
 				qoo_toplevel_focus_count(candidate) == 0) {
 			next = candidate;
 			break;

@@ -13,6 +13,7 @@ struct item { // what there is of one window in the picture
 	enum qoo_level sight; // (no more than seeing: that is all there is to see)
 	bool use;
 	struct wlr_box frame; // on the desktop
+	bool pinned;          // on every one, and so on the glass (see aim)
 	int border, bar;      // how much of that is the frame's
 	struct wlr_scene_tree *tree;
 	struct wlr_scene_rect *edge[4];
@@ -31,6 +32,7 @@ struct own_view {
 	struct qoo_output *output;
 	int desktop;
 	double x, y, zoom;
+	bool fitted; // for all there was to be in it, and not moved since
 };
 
 struct watcher { // a program that came in by their door
@@ -112,6 +114,8 @@ void qoo_audience_frame(struct qoo_audience *audience, struct qoo_toplevel *topl
 bool qoo_own_begin(struct qoo_audience *audience);
 void qoo_own_end(struct qoo_audience *audience);
 void qoo_own_aim(struct qoo_audience *audience);
+void qoo_own_glass(struct qoo_audience *audience, const struct wlr_box *box,
+	struct own_view *view);
 void qoo_own_resize(struct qoo_audience *audience, int width, int height);
 void qoo_own_drawn(struct qoo_audience *audience, bool dark);
 bool qoo_own_waits(struct qoo_audience *audience);

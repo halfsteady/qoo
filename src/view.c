@@ -309,6 +309,17 @@ static void shadow_free(struct qoo_shadow *shadow) {
  * all of them with it.) */
 void qoo_views_renumber(struct qoo_output *output, int index, int by) {
 	qoo_audience_renumber(output, index, by);
+	struct qoo_cursor *cursor; // (one that moves about one of them goes on)
+	wl_list_for_each(cursor, &output->server->cursors, link) {
+		if (by != 0 && cursor->mode == QOO_MODE_PAN && cursor->pan_output == output) {
+			if (by < 0 && cursor->pan_desktop == index) {
+				cursor->pan_desktop = -1; // (and is told so when it moves next)
+			} else if (cursor->pan_desktop > index ||
+					(by > 0 && cursor->pan_desktop == index)) {
+				cursor->pan_desktop += by;
+			}
+		}
+	}
 	struct qoo_shadow *shadow;
 	wl_list_for_each(shadow, &output->server->shadows, link) {
 		if (shadow->output != output) {

@@ -1533,10 +1533,10 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		struct wlr_box frame, area;
 		double x, y;
 		qoo_cursor_glass(cursor, &x, &y);
-		qoo_plane_point(cursor, x, y, &x, &y);
+		qoo_plane_point_for(cursor, toplevel, x, y, &x, &y);
 		toplevel_area(toplevel, &area);
 		if (cursor->own) {
-			qoo_plane_area(cursor, &area);
+			qoo_plane_area_for(cursor, toplevel, &area);
 		}
 		qoo_toplevel_frame_box(toplevel, &frame);
 		frame.x = (int)x - frame.width / 2;

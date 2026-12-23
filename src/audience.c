@@ -158,19 +158,37 @@ static void place_of(struct qoo_audience *audience, struct qoo_toplevel *topleve
 	frame->y += (int)gone_y - audience->output->box.y;
 }
 
+/* Is it on the glass there: on every desktop, and this one is infinite? (For a
+ * guest it is where it is for the people at the screen.) */
+static bool pinned(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
+	return audience->own && toplevel->sticky &&
+		qoo_plane_on(audience->output, audience->desktop);
+}
+
+/* What a window is looked at from: the same as all the rest, or, on the glass,
+ * as a desktop with edges is. */
+static struct own_view aim(struct qoo_audience *audience, bool glass) {
+	struct own_view view = {.x = audience->x, .y = audience->y, .zoom = audience->zoom};
+	if (glass) {
+		qoo_own_glass(audience, &audience->output->usable, &view);
+	}
+	return view;
+}
+
 static void corner_of(struct qoo_audience *audience, const struct item *item,
 		double *x, double *y) {
-	*x = audience->mx + (item->frame.x - audience->x) * audience->zoom;
-	*y = audience->my + (item->frame.y - audience->y) * audience->zoom;
+	struct own_view from = aim(audience, item->pinned);
+	*x = audience->mx + (item->frame.x - from.x) * from.zoom;
+	*y = audience->my + (item->frame.y - from.y) * from.zoom;
 }
 
 /* Where in the picture it is. (What they are told goes by this as well.) */
 static struct wlr_box spot_of(struct qoo_audience *audience, const struct item *item) {
-	double x, y;
+	double x, y, zoom = aim(audience, item->pinned).zoom;
 	corner_of(audience, item, &x, &y);
 	int l = (int)round(x), t = (int)round(y);
-	int w = (int)round(x + item->frame.width * audience->zoom) - l;
-	int h = (int)round(y + item->frame.height * audience->zoom) - t;
+	int w = (int)round(x + item->frame.width * zoom) - l;
+	int h = (int)round(y + item->frame.height * zoom) - t;
 	return (struct wlr_box){l, t, w < 4 ? 4 : w, h < 4 ? 4 : h};
 }
 
@@ -180,7 +198,7 @@ static void rect_place(struct wlr_scene_rect *rect, int x, int y, int w, int h) 
 }
 
 static void item_place(struct qoo_audience *audience, struct item *item) {
-	double zoom = audience->zoom, x, y;
+	double zoom = aim(audience, item->pinned).zoom, x, y;
 	struct wlr_box spot = spot_of(audience, item);
 	corner_of(audience, item, &x, &y);
 	int b = (int)round(item->border * zoom);
@@ -302,6 +320,7 @@ static void refresh(struct qoo_audience *audience) {
 		}
 		item->id = toplevel->id;
 		item->sight = sight;
+		item->pinned = pinned(audience, toplevel);
 		place_of(audience, toplevel, &item->frame);
 		again = item_make(audience, item, toplevel) || again;
 		if (sight == QOO_SEE) {
@@ -780,6 +799,16 @@ static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
  * the screen is going. Theirs is still the same one, or it has gone. */
 void qoo_audience_renumber(struct qoo_output *output, int index, int by) {
 	struct qoo_audience *audience;
+	struct qoo_person *who; // (and where whoever has left would come back to)
+	wl_list_for_each(who, &output->server->people, link) {
+		if (by != 0 && !strcmp(who->was_on, output->wlr_output->name)) {
+			if (by < 0 && who->was_at == index) {
+				who->was_on[0] = '\0';
+			} else if (who->was_at > index || (by > 0 && who->was_at == index)) {
+				who->was_at += by;
+			}
+		}
+	}
 	wl_list_for_each(audience, &output->server->audiences, link) {
 		if (audience->own) {
 			qoo_own_renumber(audience, output, index, by);
@@ -1059,11 +1088,12 @@ bool qoo_audience_place(struct qoo_server *server, uint32_t id,
 	return true;
 }
 
-/* A point of their picture: where on the desktop that is. */
-static void point_of(struct qoo_audience *audience, double px, double py, double *x,
-		double *y) {
-	*x = audience->x + (px - audience->mx) / audience->zoom;
-	*y = audience->y + (py - audience->my) / audience->zoom;
+/* A point of their picture: where on the desktop that is, or on the glass. */
+static void point_of(struct qoo_audience *audience, bool glass, double px, double py,
+		double *x, double *y) {
+	struct own_view from = aim(audience, glass);
+	*x = from.x + (px - audience->mx) / from.zoom;
+	*y = from.y + (py - audience->my) / from.zoom;
 }
 
 /* The same as windows have it, whose places change when the people at the
@@ -1075,9 +1105,22 @@ void qoo_audience_spot(struct qoo_server *server, uint32_t id, double px, double
 	if (audience && audience->output) {
 		double gone_x, gone_y;
 		qoo_plane_gone(audience->output, audience->desktop, &gone_x, &gone_y);
-		point_of(audience, px, py, x, y);
+		point_of(audience, false, px, py, x, y);
 		*x += audience->output->box.x - (int)gone_x;
 		*y += audience->output->box.y - (int)gone_y;
+	}
+}
+
+/* And as one of the windows has it: that may be on the glass. */
+void qoo_audience_spot_for(struct qoo_server *server, uint32_t id,
+		struct qoo_toplevel *toplevel, double px, double py, double *x, double *y) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	if (audience && audience->output && pinned(audience, toplevel)) {
+		point_of(audience, true, px, py, x, y);
+		*x += audience->output->box.x;
+		*y += audience->output->box.y;
+	} else {
+		qoo_audience_spot(server, id, px, py, x, y);
 	}
 }
 
@@ -1090,7 +1133,7 @@ void qoo_audience_among(struct qoo_server *server, uint32_t id,
 		struct wlr_box frame;
 		int at_x, at_y;
 		place_of(audience, toplevel, &frame);
-		point_of(audience, px, py, x, y);
+		point_of(audience, pinned(audience, toplevel), px, py, x, y);
 		wlr_scene_node_coords(&toplevel->tree->node, &at_x, &at_y);
 		*x += at_x - frame.x;
 		*y += at_y - frame.y;

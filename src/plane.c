@@ -37,6 +37,7 @@
 #define ZOOM_EASY 0.5   // this far away is always allowed
 #define SCREENS 8       // how far from where it began, each way
 #define KEEP 60         // of the outermost window, this much stays in sight
+#define SEEN 24         // how much of a window has to be, to say that it is
 #define CLOSE_BY 1500   // windows further off than this are switched off
 #define GRID 80
 #define GRID_LEAST 44.0
@@ -210,6 +211,39 @@ void qoo_plane_point(struct qoo_cursor *cursor, double lx, double ly, double *x,
 	*y = (ly - map.y) / map.zoom;
 }
 
+/* The same as that window has it: one that is on every desktop is on the glass,
+ * however an infinite one is looked at. */
+void qoo_plane_point_for(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
+		double lx, double ly, double *x, double *y) {
+	if (cursor->guest) {
+		qoo_audience_spot_for(cursor->server, cursor->guest, toplevel, lx, ly, x, y);
+	} else if (toplevel->sticky) {
+		*x = lx;
+		*y = ly;
+	} else {
+		qoo_plane_point(cursor, lx, ly, x, y);
+	}
+}
+
+/* Is there enough of that window in this cursor's picture to be seen? On a
+ * desktop with edges there always is. */
+bool qoo_plane_in_view(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	if (cursor->own) {
+		return qoo_own_in_view(cursor, toplevel);
+	}
+	if (!qoo_toplevel_on_plane(toplevel)) {
+		return true;
+	}
+	struct wlr_box box, seen;
+	struct qoo_map map;
+	qoo_toplevel_frame_box(toplevel, &box);
+	qoo_toplevel_map(toplevel, &map);
+	qoo_map_box(&map, &box);
+	return wlr_box_intersection(&seen, &box, &toplevel->output->usable) &&
+		seen.width >= (box.width < SEEN ? box.width : SEEN) &&
+		seen.height >= (box.height < SEEN ? box.height : SEEN);
+}
+
 /* What this cursor sees of the desktop it is on, less the panel and bars. */
 void qoo_plane_area(struct qoo_cursor *cursor, struct wlr_box *area) {
 	if (cursor->own) {
@@ -224,6 +258,16 @@ void qoo_plane_area(struct qoo_cursor *cursor, struct wlr_box *area) {
 		struct qoo_map map;
 		qoo_plane_map(output, output->desktop, &map);
 		qoo_map_back(&map, area);
+	}
+}
+
+/* And where a window that it carries can be. */
+void qoo_plane_area_for(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
+		struct wlr_box *area) {
+	if (toplevel->sticky && toplevel->output) {
+		*area = toplevel->output->usable;
+	} else {
+		qoo_plane_area(cursor, area);
 	}
 }
 
@@ -1644,6 +1688,7 @@ static void bring_in(struct qoo_output *output, int desktop) {
 		}
 		struct wlr_box frame;
 		qoo_toplevel_frame_box(toplevel, &frame);
+		toplevel->anchored = 0; // (to where it was)
 		wlr_scene_node_set_position(&toplevel->tree->node,
 			squeezed(frame.x, frame.width, all.x, all.width, room->x, room->width),
 			squeezed(frame.y, frame.height, all.y, all.height, room->y, room->height));
@@ -1664,8 +1709,11 @@ bool qoo_plane_set(struct qoo_output *output, int desktop, bool on) {
 	struct qoo_toplevel *toplevel, *tmp;
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
-		if (cursor->mode == QOO_MODE_PAN && cursor->pan_output == output) {
-			qoo_cursor_end_interactive(cursor);
+		if ((cursor->mode == QOO_MODE_PAN && cursor->pan_output == output &&
+				cursor->pan_desktop == desktop) || (cursor->mode == QOO_MODE_RESIZE &&
+				cursor->grabbed && cursor->grabbed->output == output &&
+				cursor->grabbed->desktop == desktop)) {
+			qoo_cursor_end_interactive(cursor); // (its other side is not where it was)
 		}
 	}
 	if (on) {
@@ -1684,6 +1732,7 @@ bool qoo_plane_set(struct qoo_output *output, int desktop, bool on) {
 	if (desktop == output->desktop) {
 		qoo_plane_sync(output);
 	}
+	qoo_own_forget(output, desktop);
 	bool moved = false;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (toplevel->output == output && toplevel->desktop == desktop) {

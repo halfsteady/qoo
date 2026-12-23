@@ -9288,6 +9288,303 @@ def test_an_infinite_desktop_on_ones_own_screen(s):
     s.alive()
 
 
+def view_of(s, one):
+    return s.cmd("view", one.cursor)["view"]
+
+
+def test_no_key_goes_out_of_sight(s):
+    """When the window somebody types in is closed, their keys go on to another
+    one only if they can see it."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    typed = os.path.join(s.dir, "far.txt")
+    s.cmd("move", 1, 500, 350)
+    far = s.terminal(1, typed)["id"]
+    alex = Own(s, "Alex")
+    # On a screen of one's own, some screens away from it. (Nobody goes further
+    # than something of what is there stays in view: so, by way of others.)
+    alex.cmd("move", 600, 400)
+    for name in ("stone 1", "stone 2", "one", "two"):
+        if name != "two":
+            alex.cmd("view", "pan", 5000, 0)
+        alex.cmd("spawn", f"foot -T '{name}' -w 300x200 sleep 1000")
+        wait_for(lambda: any(w["title"] == name for w in s.windows().values()), "the window")
+    one, two = (next(i for i, w in s.windows().items() if w["title"] == name) for name in ("one", "two"))
+    s.cmd("focus", 1, "none")
+    alex.cmd("focus", two)
+    alex.cmd("view", "pan", 300, 0)  # (from the last of the others, at the edge)
+    s.cmd("close", two)
+    wait_for(lambda: two not in s.windows(), "it to go")
+    assert s.cursors()[alex.cursor]["focus"] == one, s.cursors()[alex.cursor]  # (that one they see)
+    s.cmd("close", one)
+    wait_for(lambda: one not in s.windows(), "it to go")
+    assert not s.cursors()[alex.cursor]["focus"], s.cursors()[alex.cursor]
+    alex.cmd("type", "unseen")
+    # And at the main screen.
+    look(s, 1, "pan", 5000, 0)
+    s.cmd("move", 1, 800, 450)
+    assert not s.windows()[far]["in_view"], s.windows()[far]
+    for stone in [i for i, w in s.windows().items() if w["title"].startswith("stone") and w["in_view"]]:
+        s.cmd("close", stone)
+        wait_for(lambda: stone not in s.windows(), "it to go")
+    near_by = s.spawn_window(1, "foot -T near -w 300x200 sleep 1000")["id"]
+    s.cmd("focus", 1, near_by)
+    s.cmd("close", near_by)
+    wait_for(lambda: near_by not in s.windows(), "it to go")
+    assert not s.cursors()[1]["focus"], s.cursors()[1]
+    s.type(1, "unseen")
+    # Seen again, it is as ever: and it has heard nothing.
+    s.cmd("focus", 1, far)
+    s.type(1, "seen\n")
+    expect_file(typed, "seen\n")
+    s.alive()
+
+
+def test_an_infinite_desktop_becomes_ordinary_in_use(s):
+    """Whatever somebody has in their hand there, nothing jumps; and nobody is
+    left looking at a place where there is nothing any more."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("move", 1, 500, 350)
+    app = Told(s, 1)
+    app.new("near")
+    alex, robin = Own(s, "Alex"), Own(s, "Robin")
+    alex.cmd("view", "pan", 5000, 0)
+    alex.cmd("move", 600, 400)
+    other = Told(s, alex.cursor)
+    other.new("far")
+    far = next(i for i, w in s.windows().items() if w["title"] == "far")
+    size = lambda: (s.windows()[far]["width"], s.windows()[far]["height"])
+    for side, dx in (("right", -2), ("left", 2)):
+        was = size()
+        x, y = alex.spot("far", dx, 100)
+        alex.cmd("move", x, y)
+        alex.cmd("button", "left", "down")
+        alex.cmd("move", x + (40 if side == "right" else -40), y)
+        wait_for(lambda: size()[0] == was[0] + 40, f"it to be wider by its {side}")
+        s.cmd("desktop-infinite", "HEADLESS-1", 1, "off")
+        alex.cmd("move", x + 30, y + 5)
+        alex.cmd("move", x + 20, y)
+        time.sleep(0.3)
+        assert size() == (was[0] + 40, was[1]), (side, was, size())
+        w = s.windows()[far]
+        assert 0 <= w["x"] and w["x"] + w["width"] <= 1600, w
+        alex.cmd("button", "left", "up")
+        # Infinite once more: they see what there is, where it is now.
+        s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        seen = {w["title"]: w for w in alex.see()["windows"]}
+        for w in seen.values():
+            assert 0 <= w["x"] and w["x"] + w["width"] <= 1200 and w["y"] + w["height"] <= 760, (side, seen)
+    # An app that is slow to answer is not put back to where its side was.
+    alex.cmd("view", "pan", 600, 0)
+    x, y = alex.spot("far", 2, 100)
+    assert 0 < x < 1100 and view_of(s, alex)["zoom"] == 1, alex.see()
+    pid = s.windows()[far]["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    alex.cmd("move", x, y)
+    alex.cmd("button", "left", "down")
+    alex.cmd("move", x - 40, y)
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "off")
+    at = place(s, far)
+    os.kill(pid, signal.SIGCONT)
+    alex.cmd("button", "left", "up")
+    wait_for(lambda: size()[0] == was[0] + 80, "it to answer")
+    assert place(s, far) == at and 0 <= at[0], (at, place(s, far))
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    # The empty part of one is in somebody's hand while another becomes ordinary.
+    s.cmd("desktop-infinite", "HEADLESS-1", 2, "on")
+    alex.cmd("view", "pan", 0, 3000)
+    here = view_of(s, alex)
+    alex.cmd("move", 600, 400)
+    alex.cmd("button", "left", "down")
+    alex.cmd("move", 560, 400)
+    s.cmd("desktop-infinite", "HEADLESS-1", 2, "off")
+    alex.cmd("move", 500, 400)
+    alex.cmd("button", "left", "up")
+    assert view_of(s, alex)["x"] == here["x"] + 100, (here, view_of(s, alex))
+    s.alive()
+
+
+def test_a_pin_on_an_infinite_screen_of_ones_own(s):
+    """What is on every desktop stays on the glass there too, wherever somebody
+    looks; and it is used, carried and made bigger where it is seen."""
+    s.cmd("move", 1, 500, 350)
+    pin = red_terminal(s, 1)
+    s.cmd("pin", pin, "desktops", "on")
+    s.cmd("move", 1, 1000, 600)
+    app = Told(s, 1)
+    app.new("app")
+    alex, robin = Own(s, "Alex"), Own(s, "Robin", "800x600")
+    s.cmd("focus", 1, pin)
+    ordinary = {one.id: (one.spot("foot", 0, 0), one.spot("foot", -1, -1)) for one in (alex, robin)}
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    where = lambda one: (one.spot("foot", 0, 0), one.spot("foot", -1, -1))
+
+    def same(what):
+        for one in (alex, robin):
+            seen = [w for w in one.see()["windows"] if w["title"] == "foot"][0]
+            (x, y), (r, b) = ordinary[one.id]
+            assert abs(seen["x"] - x) <= 1 and abs(seen["y"] - y) <= 1 and \
+                abs(seen["x"] + seen["width"] - r) <= 2, (what, seen, ordinary[one.id])
+            assert near(one.pixel(seen["x"] + seen["width"] // 2, seen["y"] + seen["height"] // 2), RED), what
+    same("infinite")
+    alex.cmd("view", "pan", 700, 300)
+    robin.cmd("view", "zoom", 0.4)
+    same("moved about")
+    alex.cmd("view", "zoom", 0.6)
+    robin.cmd("view", "pan", -900, 0)
+    same("both")
+    # It hears what is done where it is seen.
+    typed = os.path.join(s.dir, "typed")
+    middle_of = lambda one: tuple((a + b) // 2 for a, b in zip(*ordinary[one.id]))
+    alex.cmd("click", *middle_of(alex))
+    assert s.cursors()[alex.cursor]["focus"] == pin
+    # Carried by its title it goes as far as the hand does, for either.
+    zoom = {alex.id: 1200 / 1600, robin.id: 800 / 1600}
+    for one in (alex, robin):
+        (x, y), _ = ordinary[one.id]
+        was = place(s, pin)
+        x, y = x + 60, y + round(12 * zoom[one.id])
+        one.cmd("drag", x, y, x + 60, y + 30)
+        now = place(s, pin)
+        assert abs(now[0] - was[0] - 60 / zoom[one.id]) <= 2 and \
+            abs(now[1] - was[1] - 30 / zoom[one.id]) <= 2, (was, now)
+        seen = [w for w in one.see()["windows"] if w["title"] == "foot"][0]
+        (l, t), _ = ordinary[one.id]
+        assert abs(seen["x"] - l - 60) <= 2 and abs(seen["y"] - t - 30) <= 2, (seen, ordinary[one.id])
+        one.cmd("drag", x + 60, y + 30, x, y)
+        assert max(abs(a - b) for a, b in zip(place(s, pin), was)) <= 2, (was, place(s, pin))
+        # And so does its corner.
+        w = s.windows()[pin]
+        for by, to in ((60, 60 / zoom[one.id]), (-60, 0)):
+            time.sleep(0.2)
+            seen = [i for i in one.see()["windows"] if i["title"] == "foot"][0]
+            r, b = seen["x"] + seen["width"] - 1, seen["y"] + seen["height"] - 1
+            one.cmd("drag", r, b, r + by, b + by // 2)
+            wait_for(lambda: abs(s.windows()[pin]["width"] - w["width"] - to) <= 16, f"it to be {by} wider: {w['width']}, {to}, {s.windows()[pin]['width']}")
+    # At the main screen too, from however far that is looked at.
+    look(s, 1, "zoom", 0.5)
+    was = place(s, pin)
+    x, y = was[0] + 100, was[1] + 12
+    s.cmd("drag", 1, x, y, x + 200, y + 100)
+    now = place(s, pin)
+    assert abs(now[0] - was[0] - 200) <= 2 and abs(now[1] - was[1] - 100) <= 2, (was, now)
+    s.alive()
+
+
+def test_desktops_go_while_somebody_is_away_or_moving(s):
+    """Desktops get other numbers when one goes, or comes in between: who comes
+    back is where they were, and who moves about one goes on doing so."""
+    names = ("one", "two", "three", "four")
+    for n, name in enumerate(names, 1):
+        s.cmd("desktop-name", "HEADLESS-1", n, text=name)
+        s.cmd("desktop-infinite", "HEADLESS-1", n, "on")
+    name_of = lambda one: desktop_names(s)[one.desktop() - 1]
+    alex, robin = Own(s, "Alex"), Own(s, "Robin")
+    alex.cmd("desktop", 3)
+    s.cmd("audience", alex.id, "end")
+    s.cmd("desktop-remove", "HEADLESS-1", 1)
+    alex = Own(s, "Alex")
+    assert name_of(alex) == "three", (desktop_names(s), alex.desktop())
+    s.cmd("audience", alex.id, "end")
+    s.cmd("desktop-remove", "HEADLESS-1", alex.told["desktop"])  # (that one itself)
+    alex = Own(s, "Alex")
+    assert alex.desktop() == s.cmd("desktops")["screens"][0]["current"]
+    s.cmd("desktop", 1, 2)
+    for one, turn in ((robin, "own"), (None, "main")):
+        for n, name in enumerate(("a", "b", "c", "d"), 1):
+            if len(desktop_names(s)) < n:
+                s.cmd("desktop-add", "HEADLESS-1", text=name)
+            s.cmd("desktop-name", "HEADLESS-1", n, text=name)
+            s.cmd("desktop-infinite", "HEADLESS-1", n, "on")
+        do = one.cmd if one else (lambda what, *words: s.cmd(what, 1, *words))
+        view = lambda: do("view")["view"]
+        do("desktop", 3)
+        do("move", 600, 400)
+        was = view()
+        do("button", "left", "down")
+        do("move", 560, 400)
+        s.cmd("desktop-remove", "HEADLESS-1", 1)
+        do("move", 500, 400)
+        now = wait_for(lambda: view()["x"] == was["x"] + 100 and view(), f"{turn}: it to go on")
+        do("button", "left", "up")
+        do("move", 400, 400)
+        assert view()["x"] == now["x"]
+        # The one in their hand goes: that is the end of it.
+        do("desktop", 1)
+        do("move", 600, 400)
+        do("button", "left", "down")
+        do("move", 560, 400)
+        s.cmd("desktop-remove", "HEADLESS-1", 1)
+        there = view()
+        do("move", 500, 400)
+        do("button", "left", "up")
+        assert view() == there, (turn, there, view())
+        s.alive()
+
+
+def test_what_is_carried_in_the_overview_is_closed(s):
+    """It is over the place for a new desktop: no desktop is made for it."""
+    a = s.spawn_window(1, "foot -T gone sleep 1000")["id"]
+    s.spawn_window(1, "foot -T stays sleep 1000")
+    before = desktop_names(s)
+    s.cmd("overview", 1, "on")
+    settled(s)
+    view = overview(s)
+    w = {w["id"]: w for w in view["windows"]}[a]
+    plus = view["new"]
+    s.cmd("move", 1, *middle(w))
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, middle(w)[0] + 40, middle(w)[1] - 40)
+    s.cmd("move", 1, *middle(plus))
+    s.cmd("close", a)
+    wait_for(lambda: a not in s.windows(), "it to go")
+    time.sleep(0.2)
+    s.cmd("button", 1, "left", "up")
+    assert desktop_names(s) == before, desktop_names(s)
+    s.alive()
+
+
+def test_an_infinite_desktop_when_ones_screen_turns(s):
+    """A phone is turned, or a window made narrow: all that was fitted is there
+    still, and whoever looks at something still sees it, as big as it was."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    app = Told(s, 1)
+    for name, x in (("left", 300), ("right", 1300)):
+        s.cmd("move", 1, x, 450)
+        app.new(name)
+    ids = {w["title"]: i for i, w in s.windows().items()}
+    x, y = middle(s.windows()[ids["right"]])
+    s.cmd("drag", 1, x, s.windows()[ids["right"]]["y"] + 12, 1590, s.windows()[ids["right"]]["y"] + 12)
+    alex = Own(s, "Alex", "1200x500")
+    turn = lambda w, h: s.cmd("audience", alex.id, "size", f"{w}x{h}")
+
+    def whole(title):
+        w = next(w for w in alex.see()["windows"] if w["title"] == title)
+        width, height = alex.picture().size
+        return w["x"] >= 0 and w["x"] + w["width"] <= width and w["y"] >= 34 and w["y"] + w["height"] <= height
+    # Fitted.
+    alex.cmd("view", "fit")
+    was = view_of(s, alex)
+    assert whole("left") and whole("right")
+    turn(390, 760)
+    assert whole("left") and whole("right"), alex.see()
+    turn(1200, 500)
+    assert whole("left") and whole("right") and view_of(s, alex) == was, (was, view_of(s, alex))
+    # From where they looked themselves, as big as they had it.
+    alex.cmd("view", "zoom", 0.7)
+    alex.cmd("view", "pan", 30, 0)
+    zoom = view_of(s, alex)["zoom"]
+    assert whole("left") and whole("right"), alex.see()
+    turn(390, 760)
+    assert view_of(s, alex)["zoom"] == zoom and (whole("left") or whole("right")), alex.see()
+    # What nobody has fitted, and is in view as it is, does not move.
+    alex.cmd("view", "reset")
+    alex.cmd("view", "to", ids["left"])
+    was = view_of(s, alex)
+    turn(420, 760)
+    assert view_of(s, alex) == was, (was, view_of(s, alex))
+    s.alive()
+
+
 def test_what_somebody_may_on_their_own_screen(s):
     """What is said of somebody goes for their own screen: what they see there,
     what they can do, and which desktops there are."""
@@ -10945,6 +11242,9 @@ TESTS = [
     test_a_screen_of_ones_own,
     test_windows_on_a_screen_of_ones_own,
     test_an_infinite_desktop_on_ones_own_screen,
+    test_no_key_goes_out_of_sight, test_an_infinite_desktop_becomes_ordinary_in_use,
+    test_a_pin_on_an_infinite_screen_of_ones_own, test_desktops_go_while_somebody_is_away_or_moving,
+    test_what_is_carried_in_the_overview_is_closed, test_an_infinite_desktop_when_ones_screen_turns,
     test_what_somebody_may_on_their_own_screen,
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
