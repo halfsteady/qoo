@@ -4188,6 +4188,44 @@ def test_reopen_after_a_crash(s):
         home.offer(q, 0)
 
 
+def test_reopen_when_the_apps_go_first(s):
+    """When a machine is turned off, the apps may be gone before qoo hears of it. Those are
+    offered. One that was closed, with qoo going on for a while, is not."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        q.cmd("send", w, "desktop", 2)
+        wait_for(lambda: "scribble" in read(home.state), "it to be saved")
+        os.kill(q.windows()[w]["pid"], signal.SIGKILL)
+        wait_for(lambda: not q.windows(), "it to go")
+        time.sleep(4.5)  # (as long as it takes until it is looked at again)
+        assert "scribble" in read(home.state)
+    with home.session("second", QOO_REOPEN_GONE_MS="300") as q:
+        home.offer(q, 1)
+        q.cmd("key", 1, "Return")
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        assert q.windows()[w]["desktop"] == 2
+        q.cmd("close", w)
+        wait_for(lambda: not q.windows(), "it to be closed")
+        wait_for(lambda: not os.path.exists(home.state), "it to be forgotten")
+    with home.session("third") as q:
+        home.offer(q, 0)
+
+
+def test_reopen_somebody_forgotten(s):
+    """A line about somebody nobody here knows says nothing of what others had open."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "scribble")
+    good = read(home.state)
+    with open(home.state, "w") as f:
+        f.write(good + good.replace("c:1|", "n:Unknown|") + good.replace("c:1|", "a:ts:99|"))
+    with home.session("second") as q:
+        home.offer(q, 1)
+        assert "Ignoring an invalid file" not in read(q.log.name)
+    assert read(home.state) == good
+
+
 def test_reopen_people(s):
     """A person can come back with another cursor and another screen. Admins also get the main screen."""
     home = Reopening(s)
@@ -4305,7 +4343,7 @@ def test_reopen_damaged(s):
     for name, data, mode in (("truncated", good[:-1], 0o600),
                              ("extra", good + "bad\n", 0o600),
                              ("duplicate", good + good, 0o600),
-                             ("foreign", good.replace("c:1|", "n:Unknown|"), 0o600),
+                             ("foreign", good.replace("c:1|", "z:1|"), 0o600),
                              ("invalid", good.replace("scribble", "../scribble"), 0o600),
                              ("large", good + "x" * 1000000, 0o600),
                              ("permissions", good, 0o644)):
@@ -19704,7 +19742,8 @@ TESTS = [
     test_picking_a_running_app_opens_another_window,
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
     test_reopen_people, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
-    test_reopen_late_activation, test_reopen_wrapped_app,
+    test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
+    test_reopen_somebody_forgotten,
     test_picking_an_app_an_agent_has_running,
     test_screens_have_their_own_desktops,
     test_virtual_screens,

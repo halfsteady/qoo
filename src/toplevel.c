@@ -1462,7 +1462,7 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 			if (server->spawns[i].pid == p) {
 				struct qoo_launch *l = &server->spawns[i];
 				if (depth <= 1 && !toplevel->cseat->had_window && !l->used &&
-						now - l->time <= 10000) {
+						now - l->time <= QOO_REOPEN_MS) {
 					*direct = ++matches == 1 ? l : NULL;
 				}
 				server->spawns[i].used = true;
@@ -1479,7 +1479,7 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 		struct qoo_launch *l = token ?
 			qoo_launch_by_number(server, (uint32_t)(uintptr_t)token->data) : NULL;
 		if (l && !l->used && l->reopen_id[0] && l->cursor_id == owner->id &&
-				l->reopen_person == owner->who->id && now - l->time <= 10000) {
+				l->reopen_person == owner->who->id && now - l->time <= QOO_REOPEN_MS) {
 			*direct = l;
 			l->used = true;
 		}
@@ -1842,6 +1842,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 
 static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
+	qoo_reopen_gone(toplevel);
 	qoo_window_cancel(toplevel->server, 0, toplevel->id);
 	qoo_arrange_changed_of(toplevel);
 	struct qoo_server *server = toplevel->server;

@@ -1036,6 +1036,8 @@ void qoo_reopen_changed(struct qoo_server *server);
 int qoo_reopen_count(struct qoo_cursor *cursor);
 void qoo_reopen_answer(struct qoo_cursor *cursor, bool open);
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app);
+#define QOO_REOPEN_MS 30000 // that long an app may take to come (as its token may)
+void qoo_reopen_gone(struct qoo_toplevel *w);
 bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *cursor,
 	struct qoo_launch *launch);
 
