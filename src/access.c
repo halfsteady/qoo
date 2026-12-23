@@ -176,7 +176,7 @@ enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *topleve
 bool qoo_may(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 		enum qoo_level level) {
 	/* (And of what is in a picture of their own, what is there.) */
-	return !cursor || ((!cursor->guest || qoo_audience_has(cursor->server,
+	return !cursor || ((!cursor->guest || cursor->own || qoo_audience_has(cursor->server,
 		cursor->guest, toplevel)) && qoo_level_of(cursor->who, toplevel, NULL) >= level);
 }
 
@@ -205,7 +205,7 @@ bool qoo_held(struct qoo_cursor *cursor) {
 /* A bar, a launcher, or whatever else another program shows around the windows
  * or behind them. */
 bool qoo_may_use_layer(struct qoo_cursor *cursor, struct qoo_layer *layer) {
-	return !(cursor && cursor->guest) &&
+	return !(cursor && cursor->guest) && // (nor is it in their picture)
 		(!qoo_held(cursor) || layer->lent_to == cursor->id);
 }
 

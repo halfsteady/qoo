@@ -92,6 +92,29 @@ static void reply_denied(FILE *out, const char *message) {
 	fputs(",\"code\":\"denied\",\"dispatched\":false}", out);
 }
 
+/* A press is refused, rather than coming to nothing, on what is not this
+ * cursor's to use. */
+static bool barred(struct qoo_cursor *cursor, double x, double y, FILE *out) {
+	const char *why = qoo_cursor_barred(cursor, x, y);
+	if (why) {
+		reply_denied(out, why);
+	}
+	return why != NULL;
+}
+
+/* Where a cursor has come to: on the screens, or on the one of its own. */
+static void write_place(FILE *out, struct qoo_cursor *cursor) {
+	double x, y;
+	qoo_cursor_glass(cursor, &x, &y);
+	fprintf(out, "{\"ok\":true,\"x\":%d,\"y\":%d}", (int)x, (int)y);
+}
+
+static bool barred_here(struct qoo_cursor *cursor, FILE *out) {
+	double x, y;
+	qoo_cursor_glass(cursor, &x, &y);
+	return barred(cursor, x, y, out);
+}
+
 static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 	fprintf(out, "{\"id\":%u,\"name\":", cursor->id);
 	qoo_json_string(out, cursor->name);
@@ -110,6 +133,10 @@ static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 		qoo_grant_write(cursor->server, out, grant, false);
 	} else {
 		fputs(",\"shared\":null", out);
+	}
+	if (cursor->own) { // (x and y are on the desk; this is on their own screen)
+		fprintf(out, ",\"own\":{\"audience\":%u,\"x\":%d,\"y\":%d}", cursor->guest,
+			(int)cursor->guest_x, (int)cursor->guest_y);
 	}
 	/* The pointer image showing: one of qoo's, or the app's own. */
 	fprintf(out, ",\"shape\":\"%s\"", cursor->shape < 0 ? "app" :
@@ -300,16 +327,6 @@ static struct qoo_person *still_open(struct qoo_server *server,
 		}
 	}
 	return NULL;
-}
-
-/* A press is refused, rather than coming to nothing, on what is not this
- * cursor's to use. */
-static bool barred(struct qoo_cursor *cursor, double x, double y, FILE *out) {
-	const char *why = qoo_cursor_barred(cursor, x, y);
-	if (why) {
-		reply_denied(out, why);
-	}
-	return why != NULL;
 }
 
 /* A place, or an amount: a plain number. */
@@ -712,12 +729,13 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		double x, y;
 		if (!arg_number(&rest, &x, out) || !arg_number(&rest, &y, out)) return;
 		if (!strcmp(cmd, "move-rel")) {
-			x += cursor->wlr_cursor->x;
-			y += cursor->wlr_cursor->y;
+			double at_x, at_y;
+			qoo_cursor_glass(cursor, &at_x, &at_y);
+			x += at_x;
+			y += at_y;
 		}
 		qoo_cursor_warp(cursor, x, y, now);
-		fprintf(out, "{\"ok\":true,\"x\":%d,\"y\":%d}", (int)cursor->wlr_cursor->x,
-			(int)cursor->wlr_cursor->y);
+		write_place(out, cursor);
 	} else if (!strcmp(cmd, "button")) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
@@ -725,8 +743,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		char *action = qoo_next_word(&rest);
 		uint32_t button = !strcmp(which, "right") ? BTN_RIGHT :
 			!strcmp(which, "middle") ? BTN_MIDDLE : BTN_LEFT;
-		if (strcmp(action, "up") && barred(cursor, cursor->wlr_cursor->x,
-				cursor->wlr_cursor->y, out)) return;
+		if (strcmp(action, "up") && barred_here(cursor, out)) return;
 		if (!strcmp(action, "down") || !action[0] || !strcmp(action, "click")) {
 			qoo_cursor_button(cursor, now, button, WL_POINTER_BUTTON_STATE_PRESSED);
 			qoo_cursor_frame(cursor);
@@ -798,15 +815,14 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				qoo_cursor_frame(cursor);
 			}
 		}
-		fprintf(out, "{\"ok\":true,\"x\":%d,\"y\":%d}", (int)cursor->wlr_cursor->x,
-			(int)cursor->wlr_cursor->y);
+		write_place(out, cursor);
 	} else if (!strcmp(cmd, "scroll")) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
 		/* scroll CURSOR DOWN [RIGHT]: wheel clicks, negative for up / left */
 		double amount, across;
 		if (!arg_optional(&rest, &amount, out) || !arg_optional(&rest, &across, out)) return;
-		if (barred(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, out)) return;
+		if (barred_here(cursor, out)) return;
 		if (amount != 0 || across == 0) {
 			qoo_cursor_axis(cursor, now, WL_POINTER_AXIS_VERTICAL_SCROLL,
 				amount * 15, (int32_t)(amount * 120), WL_POINTER_AXIS_SOURCE_WHEEL,
@@ -1219,7 +1235,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		fputc('}', out);
 	} else if (!strcmp(cmd, "panel")) {
-		qoo_panel_describe(server, out);
+		struct qoo_cursor *own = server->ipc_cursor ? NULL :
+			qoo_cursor_by_id(server, (uint32_t)atoi(qoo_next_word(&rest)));
+		qoo_panel_describe(server, own && own->own ? own : NULL, out);
 	} else if (!strcmp(cmd, "lock")) {
 		if (!qoo_lock(server)) {
 			reply_error(out, "no way to check a password here "
@@ -1832,8 +1850,9 @@ static int ipc_drag_step(void *data) {
 		snprintf(reply, sizeof(reply), "{\"ok\":false,\"error\":"
 			"\"the drag was cut short\",\"code\":\"%s\",\"dispatched\":true}\n", code);
 	} else {
-		snprintf(reply, sizeof(reply), "{\"ok\":true,\"x\":%d,\"y\":%d}\n",
-			(int)cursor->wlr_cursor->x, (int)cursor->wlr_cursor->y);
+		double x, y;
+		qoo_cursor_glass(cursor, &x, &y);
+		snprintf(reply, sizeof(reply), "{\"ok\":true,\"x\":%d,\"y\":%d}\n", (int)x, (int)y);
 	}
 	ipc_client_answer(client, reply);
 	return 0;

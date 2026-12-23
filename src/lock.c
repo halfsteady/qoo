@@ -502,7 +502,7 @@ static uint64_t last_done(struct qoo_server *server) {
 	uint64_t seq = 0;
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
-		if (!cursor->guest) {
+		if (!cursor->guest || cursor->own) {
 			seq = cursor->focus_seq > seq ? cursor->focus_seq : seq;
 			seq = cursor->key_seq > seq ? cursor->key_seq : seq;
 			seq = cursor->pointer_seq > seq ? cursor->pointer_seq : seq;

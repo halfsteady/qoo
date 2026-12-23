@@ -47,6 +47,9 @@ bool qoo_guest_heard(struct qoo_cursor *cursor) {
 	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
 	struct qoo_output *output = NULL, *at = NULL;
 	int desktop = 0;
+	if (cursor->own) {
+		return grant && !grant->paused && !server->locked;
+	}
 	return grant && grant->guest == cursor->guest && !grant->paused &&
 		!server->locked && qoo_audience_place(server, cursor->guest, &output, &desktop) &&
 		qoo_cursor_desktop(cursor, &at) == desktop && at == output;
@@ -59,6 +62,10 @@ void qoo_guest_place(struct qoo_cursor *cursor) {
 	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
 	struct qoo_output *output = NULL, *at = NULL;
 	int desktop = 0;
+	if (cursor->own) {
+		qoo_own_place(cursor);
+		return;
+	}
 	if (!grant || grant->paused ||
 			!qoo_audience_place(server, cursor->guest, &output, &desktop)) {
 		return;
@@ -93,6 +100,10 @@ void qoo_guest_place(struct qoo_cursor *cursor) {
 /* What they point at. A window that is not theirs to use is in the way of what
  * is behind it, in their picture as on a screen. */
 void qoo_guest_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
+	if (cursor->own) {
+		qoo_own_hit(cursor, hit);
+		return;
+	}
 	*hit = (struct qoo_hit){0};
 	if (!qoo_guest_heard(cursor)) {
 		hit->part = QOO_HIT_BARRED;
@@ -210,6 +221,7 @@ static void handle_going(struct wl_listener *listener, void *data) {
 	wl_list_remove(&device->guest_going.link);
 	wl_list_init(&device->guest_going.link);
 	if (device->cursor) {
+		device->guest_in = device->cursor->focus ? device->cursor->focus->id : 0;
 		qoo_guest_let_go(device->cursor);
 	}
 }
@@ -262,6 +274,17 @@ void qoo_guest_left(struct qoo_device *device) {
 		for (int i = 0; i < QOO_GUEST_HEARS; i++) {
 			wl_list_remove(&device->guest_on[i].link);
 		}
+	}
+	if (device->cursor && device->cursor->own) {
+		/* Their screen is still there, and they are at it, in the window they
+		 * were in: that they can come back to. */
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, device->guest_in);
+		if (toplevel && toplevel->mapped && !device->cursor->focus &&
+				qoo_may_use(device->cursor, toplevel)) {
+			qoo_cursor_set_focus_quiet(device->cursor, toplevel);
+		}
+		device->cursor = NULL;
+		return;
 	}
 	struct qoo_device *other;
 	wl_list_for_each(other, &server->devices, link) {

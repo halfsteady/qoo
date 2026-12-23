@@ -83,7 +83,7 @@ struct qoo_app_list {
 };
 
 struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
-	bool contained);
+	bool ends, bool contained);
 void qoo_apps_free(struct qoo_app_list *list);
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, int *out,
 	int max, int *best_score);

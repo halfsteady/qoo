@@ -282,6 +282,36 @@ void qoo_toplevel_resize(struct qoo_toplevel *toplevel, const struct wlr_box *bo
 	qoo_arrange_changed_of(toplevel);
 }
 
+/* What of a window's frame is at a point: its title bar, one of the buttons
+ * there, or a resize border. */
+void qoo_frame_hit(struct qoo_toplevel *toplevel, double lx, double ly,
+		struct qoo_hit *hit) {
+	hit->toplevel = toplevel;
+	struct wlr_box box;
+	qoo_toplevel_frame_box(hit->toplevel, &box);
+	int title = titlebar_height(hit->toplevel), b = border_width(hit->toplevel);
+	if (title > 0 && ly >= box.y + b && ly < box.y + b + title &&
+			lx >= box.x + b && lx < box.x + box.width - b) {
+		hit->part = QOO_HIT_TITLEBAR;
+		int from_right = box.x + box.width - b - 1 - (int)floor(lx);
+		if (has_controls(hit->toplevel) && from_right < 3 * QOO_CONTROL_WIDTH) {
+			static const enum qoo_control order[] = {QOO_CONTROL_CLOSE,
+				QOO_CONTROL_MAXIMIZE, QOO_CONTROL_MINIMIZE};
+			static const enum qoo_control plane[] = {QOO_CONTROL_CLOSE,
+				QOO_CONTROL_MINIMIZE, QOO_CONTROL_NONE};
+			hit->control = (hit->toplevel->controls_plane ? plane : order)
+				[from_right / QOO_CONTROL_WIDTH];
+		}
+		return;
+	}
+	hit->part = QOO_HIT_BORDER;
+	const int corner = 14;
+	if (lx < box.x + corner) hit->edges |= WLR_EDGE_LEFT;
+	if (lx >= box.x + box.width - corner) hit->edges |= WLR_EDGE_RIGHT;
+	if (ly < box.y + corner) hit->edges |= WLR_EDGE_TOP;
+	if (ly >= box.y + box.height - corner) hit->edges |= WLR_EDGE_BOTTOM;
+}
+
 /* Which window is under a point: its content, title bar, or resize border. */
 static bool hit_test_windows(struct qoo_server *server,
 		struct qoo_shadow *view, double lx, double ly, struct qoo_hit *hit) {
@@ -317,29 +347,7 @@ static bool hit_test_windows(struct qoo_server *server,
 			return true;
 		}
 	}
-	struct wlr_box box;
-	qoo_toplevel_frame_box(hit->toplevel, &box);
-	int title = titlebar_height(hit->toplevel), b = border_width(hit->toplevel);
-	if (title > 0 && ly >= box.y + b && ly < box.y + b + title &&
-			lx >= box.x + b && lx < box.x + box.width - b) {
-		hit->part = QOO_HIT_TITLEBAR;
-		int from_right = box.x + box.width - b - 1 - (int)floor(lx);
-		if (has_controls(hit->toplevel) && from_right < 3 * QOO_CONTROL_WIDTH) {
-			static const enum qoo_control order[] = {QOO_CONTROL_CLOSE,
-				QOO_CONTROL_MAXIMIZE, QOO_CONTROL_MINIMIZE};
-			static const enum qoo_control plane[] = {QOO_CONTROL_CLOSE,
-				QOO_CONTROL_MINIMIZE, QOO_CONTROL_NONE};
-			hit->control = (hit->toplevel->controls_plane ? plane : order)
-				[from_right / QOO_CONTROL_WIDTH];
-		}
-		return true;
-	}
-	hit->part = QOO_HIT_BORDER;
-	const int corner = 14;
-	if (lx < box.x + corner) hit->edges |= WLR_EDGE_LEFT;
-	if (lx >= box.x + box.width - corner) hit->edges |= WLR_EDGE_RIGHT;
-	if (ly < box.y + corner) hit->edges |= WLR_EDGE_TOP;
-	if (ly >= box.y + box.height - corner) hit->edges |= WLR_EDGE_BOTTOM;
+	qoo_frame_hit(hit->toplevel, lx, ly, hit);
 	return true;
 }
 
@@ -1219,12 +1227,12 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 	/* (If a person has just done something in the app, that is where it comes
 	 * from, whatever an agent has started.) */
 	struct qoo_cursor *actor = qoo_cseat_actor(toplevel->cseat);
-	bool by_person = actor && !qoo_cursor_roams(actor);
+	bool by_person = actor && !qoo_cursor_program(actor);
 	int found = -1;
 	for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
 		struct qoo_cursor *starter =
 			qoo_cursor_by_id(server, server->spawns[i].cursor_id);
-		if (by_person && starter && qoo_cursor_roams(starter)) {
+		if (by_person && starter && qoo_cursor_program(starter)) {
 			continue;
 		}
 		if (server->spawns[i].used || !server->spawns[i].cursor_id ||
@@ -1384,7 +1392,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	/* (An app that was running may have opened it for a launch it says nothing
 	 * of yet. The first window of a program is that program's own.) */
 	toplevel->asked = owner || !toplevel->cseat->had_window ||
-		(actor && !qoo_cursor_roams(actor));
+		(actor && !qoo_cursor_program(actor));
 	if (!owner) {
 		owner = qoo_cseat_owner_cursor(toplevel->cseat);
 		opened_for(toplevel, owner, OPENED_THERE);
@@ -1422,9 +1430,14 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	/* Open near the cursor that asked for it, cascading a little. */
 	struct wlr_box frame, area;
 	qoo_toplevel_frame_box(toplevel, &frame);
-	double lx = owner ? owner->wlr_cursor->x : 0;
-	double ly = owner ? owner->wlr_cursor->y : 0;
+	double lx = 0, ly = 0;
+	if (owner) {
+		qoo_cursor_glass(owner, &lx, &ly);
+	}
 	toplevel_area(toplevel, &area);
+	if (owner && owner->own) {
+		qoo_plane_area(owner, &area); // (of what they see of it, that is)
+	}
 	if (wlr_box_empty(&area)) {
 		qoo_output_usable_box(server, lx, ly, &area);
 	}
@@ -1437,6 +1450,12 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	if (qoo_toplevel_on_plane(toplevel)) {
 		most_w = toplevel->output->usable.width;
 		most_h = toplevel->output->usable.height;
+		if (owner && owner->own) {
+			struct wlr_box room;
+			qoo_cursor_glass_area(owner, 0, 0, &room);
+			most_w = room.width;
+			most_h = room.height;
+		}
 	}
 	int step = (int)(toplevel->id % 6) * 28;
 	int x = owner ? (int)lx - frame.width / 2 + step : area.x + 60 + step;
@@ -1513,8 +1532,12 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		}
 		struct wlr_box frame, area;
 		double x, y;
-		qoo_plane_point(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &x, &y);
+		qoo_cursor_glass(cursor, &x, &y);
+		qoo_plane_point(cursor, x, y, &x, &y);
 		toplevel_area(toplevel, &area);
+		if (cursor->own) {
+			qoo_plane_area(cursor, &area);
+		}
 		qoo_toplevel_frame_box(toplevel, &frame);
 		frame.x = (int)x - frame.width / 2;
 		frame.y = (int)y - frame.height / 2;

@@ -197,6 +197,10 @@ void qoo_map_back(const struct qoo_map *map, struct wlr_box *box) {
  * the desktop it is on. */
 void qoo_plane_point(struct qoo_cursor *cursor, double lx, double ly, double *x,
 		double *y) {
+	if (cursor->guest) { // (and theirs is a point of their picture)
+		qoo_audience_spot(cursor->server, cursor->guest, lx, ly, x, y);
+		return;
+	}
 	struct qoo_map map = {0, 0, 1};
 	struct qoo_output *output = qoo_cursor_view(cursor) ? NULL :
 		qoo_output_at(cursor->server, lx, ly);
@@ -209,6 +213,10 @@ void qoo_plane_point(struct qoo_cursor *cursor, double lx, double ly, double *x,
 
 /* What this cursor sees of the desktop it is on, less the panel and bars. */
 void qoo_plane_area(struct qoo_cursor *cursor, struct wlr_box *area) {
+	if (cursor->own) {
+		qoo_own_area(cursor, area);
+		return;
+	}
 	double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
 	qoo_output_usable_box(cursor->server, lx, ly, area);
 	struct qoo_output *output = qoo_cursor_view(cursor) ? NULL :
@@ -224,7 +232,8 @@ void qoo_plane_area(struct qoo_cursor *cursor, struct wlr_box *area) {
 bool qoo_plane_movable(struct qoo_cursor *cursor) {
 	struct qoo_output *output = NULL;
 	int desktop = qoo_cursor_desktop(cursor, &output);
-	return qoo_plane_on(output, desktop) && may_move(cursor, output, desktop);
+	return qoo_plane_on(output, desktop) &&
+		(cursor->own || may_move(cursor, output, desktop));
 }
 
 /* ---- how far it goes ------------------------------------------------------ */
@@ -1123,6 +1132,10 @@ static struct qoo_output *movable(struct qoo_cursor *cursor, int *desktop) {
 /* A step bigger (1) or smaller (-1), about the middle of the screen or, with
  * `here`, the pointer. */
 void qoo_plane_step(struct qoo_cursor *cursor, int by, bool here) {
+	if (cursor->own) {
+		qoo_own_step(cursor, by, here);
+		return;
+	}
 	int desktop;
 	struct qoo_output *output = movable(cursor, &desktop);
 	if (!output || desktop != output->desktop) {
@@ -1144,6 +1157,10 @@ void qoo_plane_step(struct qoo_cursor *cursor, int by, bool here) {
 /* Everything, or, from there, back to 100%: at the pointer, or at the window
  * this cursor is in. */
 void qoo_plane_toggle(struct qoo_cursor *cursor, bool here) {
+	if (cursor->own) {
+		qoo_own_toggle(cursor, here);
+		return;
+	}
 	int desktop;
 	struct qoo_output *output = movable(cursor, &desktop);
 	if (!output) {
@@ -1174,6 +1191,9 @@ void qoo_plane_toggle(struct qoo_cursor *cursor, bool here) {
 
 /* By part of a screen, with the arrow keys. */
 bool qoo_plane_nudge(struct qoo_cursor *cursor, int dx, int dy) {
+	if (cursor->own) {
+		return qoo_own_nudge(cursor, dx, dy);
+	}
 	int desktop;
 	struct qoo_output *output = movable(cursor, &desktop);
 	if (!output) {
@@ -1187,6 +1207,10 @@ bool qoo_plane_nudge(struct qoo_cursor *cursor, int dx, int dy) {
 
 /* A window that somebody goes to is brought into view, if it is not. */
 void qoo_plane_reveal(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	if (cursor->own) {
+		qoo_own_reveal(cursor, toplevel);
+		return;
+	}
 	struct qoo_output *output = toplevel->output;
 	int desktop = toplevel->desktop;
 	if (!toplevel->mapped || !qoo_toplevel_on_plane(toplevel) ||
@@ -1293,7 +1317,12 @@ static void map_go(struct qoo_output *output, double lx, double ly) {
 /* A button goes down on the empty desktop: hold on to it. */
 void qoo_plane_grab(struct qoo_cursor *cursor) {
 	int desktop;
-	struct qoo_output *output = movable(cursor, &desktop);
+	struct qoo_output *output = NULL;
+	if (cursor->own && qoo_plane_movable(cursor)) {
+		desktop = qoo_cursor_desktop(cursor, &output);
+	} else {
+		output = movable(cursor, &desktop);
+	}
 	if (!output || cursor->mode != QOO_MODE_PASSTHROUGH) {
 		return;
 	}
@@ -1301,8 +1330,7 @@ void qoo_plane_grab(struct qoo_cursor *cursor) {
 	cursor->pan_output = output;
 	cursor->pan_desktop = desktop;
 	cursor->pan_map = false;
-	cursor->pan_x = cursor->wlr_cursor->x;
-	cursor->pan_y = cursor->wlr_cursor->y;
+	qoo_cursor_glass(cursor, &cursor->pan_x, &cursor->pan_y);
 	cursor->pan_moved = false;
 }
 
@@ -1310,7 +1338,8 @@ void qoo_plane_grab(struct qoo_cursor *cursor) {
 void qoo_plane_drag(struct qoo_cursor *cursor) {
 	struct qoo_output *output = cursor->pan_output, *at = NULL;
 	int desktop = qoo_cursor_desktop(cursor, &at);
-	double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
+	double lx, ly;
+	qoo_cursor_glass(cursor, &lx, &ly);
 	double dx = cursor->pan_x - lx, dy = cursor->pan_y - ly;
 	if (!qoo_plane_on(output, cursor->pan_desktop) ||
 			(at == output && desktop != cursor->pan_desktop)) {
@@ -1338,13 +1367,17 @@ void qoo_plane_drag(struct qoo_cursor *cursor) {
 		}
 		return;
 	}
+	if (cursor->own) {
+		qoo_own_pan(cursor, dx, dy);
+		return;
+	}
 	push(output, cursor->pan_desktop, dx, dy);
 }
 
 void qoo_plane_let_go(struct qoo_cursor *cursor) {
 	struct qoo_output *output = cursor->pan_output;
 	cursor->pan_output = NULL;
-	if (output) {
+	if (output && !cursor->own) {
 		push_apply(output);
 		if (output->plane) {
 			output->plane->map_held = false;
@@ -1360,6 +1393,9 @@ void qoo_plane_let_go(struct qoo_cursor *cursor) {
  * it is none of this one's business. */
 bool qoo_plane_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientation,
 		double delta, bool wheel, uint32_t mods, bool empty) {
+	if (cursor->own) {
+		return qoo_own_scroll(cursor, orientation, delta, wheel, mods, empty);
+	}
 	int desktop;
 	struct qoo_output *output = movable(cursor, &desktop);
 	if (!output || cursor->mode == QOO_MODE_MOVE || cursor->mode == QOO_MODE_RESIZE) {
@@ -1403,7 +1439,7 @@ bool qoo_plane_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientatio
 void qoo_plane_pinch(struct qoo_cursor *cursor, char what, double scale, double dx,
 		double dy) {
 	int desktop;
-	struct qoo_output *output = movable(cursor, &desktop);
+	struct qoo_output *output = cursor->own ? NULL : movable(cursor, &desktop);
 	if (!output || desktop != output->desktop) {
 		cursor->pinch_from = 0;
 		return;
@@ -1447,6 +1483,11 @@ static int edge_tick(void *data) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		int desktop, dx, dy;
+		if (cursor->own && cursor->edging) {
+			cursor->edging = cursor->mode == QOO_MODE_MOVE && qoo_own_edge(cursor, true);
+			more = more || cursor->edging;
+			continue;
+		}
 		struct qoo_output *output = cursor->mode == QOO_MODE_MOVE ?
 			movable(cursor, &desktop) : NULL;
 		if (!cursor->edging || !output) {
@@ -1470,13 +1511,16 @@ static int edge_tick(void *data) {
 /* A window is being carried about: held against an edge, it takes the view
  * along. */
 void qoo_plane_edge(struct qoo_cursor *cursor) {
-	int desktop, dx, dy;
+	int desktop, dx = 0, dy = 0;
 	struct qoo_output *output = movable(cursor, &desktop);
-	if (!output) {
+	if (cursor->own) {
+		dx = qoo_own_edge(cursor, false);
+	} else if (!output) {
 		cursor->edging = false;
 		return;
+	} else {
+		edges_at(cursor, output, &dx, &dy);
 	}
-	edges_at(cursor, output, &dx, &dy);
 	if (!dx && !dy) {
 		cursor->edging = false;
 	} else if (!cursor->edging) {
@@ -1743,7 +1787,9 @@ void qoo_plane_describe(struct qoo_cursor *cursor, FILE *out) {
 	qoo_json_string(out, output ? output->wlr_output->name : "");
 	fprintf(out, ",\"desktop\":%d,\"infinite\":%s,\"view\":", desktop + 1,
 		qoo_plane_on(output, desktop) ? "true" : "false");
-	if (output) {
+	if (cursor->own && qoo_plane_on(output, desktop)) {
+		qoo_own_write(cursor, out);
+	} else if (output) {
 		qoo_plane_write(output, desktop, out);
 	} else {
 		fputs("null", out);
@@ -1777,6 +1823,8 @@ const char *qoo_plane_command(struct qoo_cursor *cursor, char *rest) {
 		return NULL;
 	} else if (!qoo_plane_on(output, desktop)) {
 		return "that cursor is not on an infinite desktop";
+	} else if (cursor->own) {
+		return qoo_own_command(cursor, what, rest);
 	} else if (!may_move(cursor, output, desktop)) {
 		return "that desktop is on the screen, and people are looking at it: a "
 			"lent cursor moves the view only on one that is out of sight";

@@ -151,7 +151,7 @@ void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 	struct qoo_toplevel *in = cursor->focus && cursor->focus->cseat == cs ?
 		cursor->focus : NULL;
-	cs->guests = cursor->guest != 0;
+	cs->guests = cursor->guest && !cursor->own;
 	cs->user = in ? !qoo_may(cursor, in, QOO_ALL) : cs->guests;
 }
 

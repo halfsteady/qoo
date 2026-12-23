@@ -277,8 +277,7 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 			unsetenv("QOO_CURSOR");
 			unsetenv("QOO_BY");
 		}
-		struct qoo_grant *grant = cursor ?
-			qoo_grant_for_cursor(server, cursor->id) : NULL;
+		struct qoo_grant *grant = qoo_lent(cursor);
 		unsetenv("QOO_LOAN");
 		if (grant && grant->own_cursor) {
 			char mark[32];
@@ -302,7 +301,7 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 	/* (Of what an agent runs, the program and no more: any word would do to
 	 * have the next window of an app by that name.) */
 	size_t len = strlen(cmd);
-	const char *program = cursor && qoo_cursor_roams(cursor) ?
+	const char *program = cursor && qoo_cursor_program(cursor) ?
 		program_of(cmd, &len) : cmd;
 	snprintf(server->spawns[server->spawn_next].what,
 		sizeof(server->spawns[0].what), "%s %.*s", names ? names : "", (int)len,
@@ -361,7 +360,8 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	xkb_keycode_t xkb_code = keycode + 8;
 
 	/* A cursor lent to a program gets no say over qoo itself: it cannot
-	 * switch consoles, quit or lock. */
+	 * switch consoles, quit or lock. (Nor does somebody who is not here, except
+	 * that whoever has the say may lock it.) */
 	bool lent = cursor && qoo_grant_for_cursor(server, cursor->id);
 
 	/* VT switching must work no matter what. */
@@ -447,6 +447,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		return true; // not on the desktop that is showing: its keys do nothing
 	}
 
+	if (cursor && cursor->own && sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+		return false; // (what they have in their hands stays theirs)
+	}
 	if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
 		if (device->synthetic) {
 			return true; // a control-socket keyboard belongs to its cursor
@@ -561,7 +564,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		cycle_focus(cursor);
 		return true;
 	case XKB_KEY_l:
-		if (!lent) {
+		if (!lent || (cursor->own && qoo_cursor_admin(cursor))) {
 			qoo_lock(server);
 		}
 		return true;
@@ -662,7 +665,12 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	if (!kb->keymap || !kb->xkb_state) {
 		return;
 	}
-	if (device->guest) {
+	if (device->guest && device->cursor && device->cursor->own) {
+		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && !server->locked &&
+				!qoo_guest_heard(device->cursor)) {
+			return; // (paused)
+		}
+	} else if (device->guest) {
 		/* A guest's keys are for the app they have clicked in: qoo does not
 		 * look at them, and its lock screen does not hear of them. */
 		bool press = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;

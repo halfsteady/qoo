@@ -211,7 +211,7 @@ static bool row_selectable(const struct sheet_row *row) {
 /* ---- what the rows say --------------------------------------------------- */
 
 static bool is_lent(struct qoo_server *server, struct qoo_cursor *cursor) {
-	return qoo_grant_for_cursor(server, cursor->id) != NULL;
+	return qoo_lent(cursor) != NULL;
 }
 
 /* What a row of the window menu does, may this cursor do that? For one that is
@@ -219,7 +219,7 @@ static bool is_lent(struct qoo_server *server, struct qoo_cursor *cursor) {
  * command, so that the menu is no way round them. */
 static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 		int action, uint32_t window, int b, const char *ref) {
-	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
+	struct qoo_grant *grant = qoo_lent(cursor);
 	if (action == ACT_WIN_LEVEL) {
 		return !grant && qoo_cursor_admin(cursor);
 	} else if (!grant) {
@@ -2515,8 +2515,9 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 		int x = sheet->ax, y = sheet->ay;
 		if (sheet->kind != SHEET_MENU) {
 			struct wlr_box area;
-			qoo_output_usable_box(cursor->server, cursor->wlr_cursor->x,
-				cursor->wlr_cursor->y, &area);
+			double at_x, at_y;
+			qoo_cursor_glass(cursor, &at_x, &at_y);
+			qoo_cursor_glass_area(cursor, at_x, at_y, &area);
 			if (!sheet->placed) {
 				sheet->ax = area.x + (area.width - w) / 2;
 				sheet->ay = area.y + (sheet->kind == SHEET_PROMPT ?
@@ -3486,8 +3487,10 @@ static struct qoo_sheet *sheet_open(struct qoo_cursor *cursor,
 	sheet->launcher = launcher;
 	sheet->selected = -1;
 	sheet->hover = -1;
-	sheet->ax = (int)cursor->wlr_cursor->x;
-	sheet->ay = (int)cursor->wlr_cursor->y;
+	double at_x, at_y;
+	qoo_cursor_glass(cursor, &at_x, &at_y);
+	sheet->ax = (int)at_x;
+	sheet->ay = (int)at_y;
 	launcher->sheet = sheet;
 	return sheet;
 }

@@ -8587,6 +8587,366 @@ sys.stdin.read()
 test_lending_says_yes_once.env = {"QOO_AGENT_WINDOWS": None}
 
 
+class Own:
+    """Somebody with a screen of their own, and what is where on it."""
+
+    def __init__(self, s, name, size="1200x760", by=None):
+        self.s = s
+        self.told = (by or s).cmd("audience", "new", f"screen={size}", name)["audience"]
+        self.id, self.cursor, self.who = self.told["id"], self.told["cursor"], self.told["person"]
+
+    def now(self):
+        return next((x for x in self.s.cmd("audiences")["audiences"] if x["id"] == self.id), None)
+
+    def see(self):
+        return self.s.cmd("audience", self.id, "see")
+
+    def spot(self, title, dx=40, dy=60):
+        """Where a place in a window is there, from its corner. (From the other
+        one, if that is less than nothing.)"""
+        told = self.see()
+        w = next(w for w in told["windows"] if w.get("title") == title)
+        z = told["zoom"]
+        return round(w["x"] + dx * z + (w["width"] if dx < 0 else 0)), \
+            round(w["y"] + dy * z + (w["height"] if dy < 0 else 0))
+
+    def cmd(self, what, *words):
+        return self.s.cmd(what, self.cursor, *words)
+
+    def item(self, kind, which=0):
+        def find():
+            for i in self.s.cmd("panel", self.cursor)["items"]:
+                if (i["kind"], i["id"]) == (kind, which):
+                    return i["x"] + i["width"] // 2, i["y"] + i["height"] // 2
+        return wait_for(find, f"{kind} {which} in their bar")
+
+    def picture(self):
+        import base64
+        import io
+        from PIL import Image
+        png = self.s.cmd("shot", "audience", self.id)["png"]
+        return Image.open(io.BytesIO(base64.b64decode(png))).convert("RGB")
+
+    def pixel(self, x, y):
+        return self.picture().getpixel((x, y))
+
+    def desktop(self):
+        return self.s.cursors()[self.cursor]["desktop"]
+
+
+def test_a_screen_of_ones_own(s):
+    """Two people at the same qoo, each at a screen of their own: they turn to
+    another desktop, open apps and work there, and nobody else's screen turns.
+    On the same desktop they see each other."""
+    showing = lambda: s.cmd("desktops")["screens"][0]["current"]
+    s.cmd("move", 1, 500, 350)
+    shared = red_terminal(s, 1)
+    alex, robin = Own(s, "Alex"), Own(s, "Robin", "800x600")
+    assert alex.told["own"] and alex.desktop() == robin.desktop() == 1
+    # As much as there is room for: all of the desktop, under their own bar.
+    for one, size in ((alex, (1200, 760)), (robin, (800, 600))):
+        assert one.picture().size == size
+        assert near(one.pixel(*one.spot("foot", 80, 250)), RED), one.see()
+        assert abs(one.see()["zoom"] - size[0] / 1600) < 0.002, one.see()
+        assert one.item("desktop", 1) and one.item("window", shared) and one.item("cursor", 1)
+    # One goes to another desktop, by the bar.
+    alex.cmd("click", *alex.item("desktop", 2))
+    assert (alex.desktop(), robin.desktop(), showing()) == (2, 1, 1)
+    assert not alex.see()["windows"] and robin.see()["windows"]
+    typed = os.path.join(s.dir, "typed")
+    alex.cmd("move", 600, 400)
+    known = set(s.windows())
+    alex.cmd("spawn", f"foot -T letter sh -c 'stty -echo; cat > {typed}'")
+    letter = wait_for(lambda: set(s.windows()) - known, "the window").pop()
+    wait_for(lambda: s.cursors()[alex.cursor]["focus"] == letter, "it to be theirs")
+    assert s.windows()[letter]["desktop"] == 2 and showing() == 1
+    wait_for(lambda: os.path.exists(typed), "the terminal")
+    s.type(alex.cursor, "dear robin\n")
+    expect_file(typed, "dear robin\n")
+    s.type(1, "x")  # (and who is at the main screen types where they were)
+    assert s.cursors()[1]["focus"] == shared
+    # The other one comes along, and there they both are.
+    robin.cmd("key", "alt+ctrl+Right")
+    assert robin.desktop() == 2 and showing() == 1
+    robin.cmd("move", *robin.spot("letter", 200, 100))
+    robin.cmd("click", *robin.spot("letter", 200, 100))
+    assert s.cursors()[robin.cursor]["focus"] == s.cursors()[alex.cursor]["focus"] == letter
+    x, y = alex.spot("letter", 200, 100)
+    seen = lambda: alex.picture().crop((x - 5, y - 5, x + 60, y + 50))
+    with_robin = seen()
+    robin.cmd("click", *robin.item("desktop", 1))
+    wait_for(lambda: seen().tobytes() != with_robin.tobytes(), "their pointer to be gone from there")
+    # The main screen can turn, and nobody goes with it.
+    s.cmd("desktop", 1, 2)
+    assert (showing(), alex.desktop(), robin.desktop()) == (2, 2, 1)
+    assert near(robin.pixel(*robin.spot("foot", 80, 250)), RED)
+    s.cmd("desktop", 1, 3)
+    assert (alex.desktop(), robin.desktop()) == (2, 1)
+    s.type(alex.cursor, "and again\n")
+    expect_file(typed, "dear robin\nand again\n")
+    # Who is known by a name has one screen; and what they had open stays.
+    assert s.cmd("audience", "new", "screen=640x480", "Alex")["joined"]
+    s.cmd("audience", alex.id, "size", "900x700")
+    assert alex.picture().size == (900, 700) and alex.now()["width"] == 900
+    s.cmd("audience", alex.id, "end")
+    assert alex.cursor not in s.cursors() and letter in s.windows()
+    back = Own(s, "Alex")
+    assert back.who == alex.who
+    for words in (("screen=10x10", "Sam"), ("screen=800", "Sam"), ("screen=800x600", ""), ("screen=99999x600", "Sam")):
+        assert s.q.cmd("audience", "new", *words)["ok"] is False, words
+    s.alive()
+
+
+def test_windows_on_a_screen_of_ones_own(s):
+    """A window's frame does there what it does at the main screen: it is
+    carried by its title, made bigger by its edge, put against a side, and its
+    buttons work. Menus and the list of apps open there, for them alone."""
+    s.cmd("move", 1, 800, 450)
+    a = s.spawn_window(1, "foot -T one -w 500x300")["id"]
+    box = lambda: s.windows()[a]
+    alex = Own(s, "Alex", "1600x900")  # (as big as the desktop: a point is a point)
+    assert alex.see()["zoom"] == 1
+    was = box()
+    assert alex.spot("one", 0, 0) == (was["x"], was["y"])
+    alex.cmd("drag", *alex.spot("one", 100, 12), *alex.spot("one", 0, -100))
+    assert (box()["x"], box()["y"]) == (was["x"] - 100, was["y"] + was["height"] - 112), (was, box())
+    was = box()
+    alex.cmd("drag", *alex.spot("one", -2, -2), was["x"] + was["width"] + 98, was["y"] + was["height"] + 30)
+    wait_for(lambda: box()["width"] > was["width"] + 80 and box()["height"] > was["height"] + 15, "it to be bigger")
+    # Against the side of the desktop: that half of it. It is said where first.
+    alex.cmd("move", *alex.spot("one", 100, 12))
+    alex.cmd("button", "left", "down")
+    alex.cmd("move", 700, 400)
+    plain = alex.pixel(60, 700)
+    alex.cmd("move", 2, 400)
+    assert alex.pixel(60, 700) != plain
+    alex.cmd("button", "left", "up")
+    wait_for(lambda: box()["tile"] == "left" and box()["width"] == 800, "it to take that half")
+    alex.cmd("drag", *alex.spot("one", 100, 12), 700, 300)
+    assert box()["tile"] == "none"
+    # Its own menu, there and nowhere else.
+    before = s.screenshot("before")
+    right_click(s, alex.cursor, *alex.spot("one", 100, 12))
+    menu = sheet(s, alex.cursor)
+    assert menu and (menu["x"], menu["y"]) != (0, 0)
+    look = alex.picture()
+    assert look.getpixel((menu["x"] + 12, menu["y"] + 30)) != plain
+    s.cmd("move", 1, 1500, 850)
+    s.cmd("click", 1, menu["x"] + 20, menu["y"] + menu["height"] - 10)
+    assert sheet(s, alex.cursor), "another's click closed it"
+    click_row(s, "minimize", alex.cursor)
+    assert box()["minimized"] and not alex.see()["windows"]
+    alex.cmd("click", *alex.item("window", a))
+    assert not box()["minimized"] and s.cursors()[alex.cursor]["focus"] == a
+    # Apps, by the button and by the key.
+    alex.cmd("click", *alex.item("apps"))
+    assert s.cursors()[alex.cursor]["launcher"] and not s.cursors()[1]["launcher"]
+    assert "Quit qoo" not in json.dumps(sheet(s, alex.cursor))
+    alex.cmd("key", "Escape")
+    alex.cmd("key", "alt+space")
+    alex.cmd("type", "sett")
+    alex.cmd("key", "Return")
+    page = wait_for(lambda: (sheet(s, alex.cursor) or {}).get("page"), "the settings")
+    assert page == "qooers"
+    assert sheet(s, alex.cursor)["x"] + sheet(s, alex.cursor)["width"] <= 1600
+    alex.cmd("key", "Escape")
+    # What the bar says of something, and a desktop in small.
+    alex.cmd("move", *alex.item("desktop", 2))
+    tip = lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == alex.cursor)
+    wait_for(lambda: tip()["showing"], "the note")
+    assert "Desktop 2" in tip()["text"]
+    right_click(s, alex.cursor, *alex.item("desktop", 2))
+    assert sheet(s, alex.cursor)["title"]
+    alex.cmd("key", "Escape")
+    # The whole of a screen: a desktop of its own, and they go there.
+    alex.cmd("click", *alex.spot("one", 100, 100))
+    alex.cmd("key", "alt+shift+f")
+    wait_for(lambda: box()["fullscreen"] and box()["width"] == 1600, "it to fill it")
+    assert alex.desktop() == box()["desktop"] == 2 and s.cmd("desktops")["screens"][0]["current"] == 1
+    wait_for(lambda: any(w.get("title") == "one" for w in alex.see()["windows"]), "it to be there")
+    alex.cmd("key", "alt+shift+f")
+    wait_for(lambda: not box()["fullscreen"] and box()["width"] < 1000, "it to be as it was")
+    assert alex.desktop() == box()["desktop"] == 1
+    # Closed by its button.
+    alex.cmd("click", *alex.spot("one", -18, 14))
+    wait_for(lambda: a not in s.windows(), "it to be closed")
+    del before
+    s.alive()
+
+
+def test_an_infinite_desktop_on_ones_own_screen(s):
+    """Everybody looks at it from where they like: one goes far off and another
+    stays near, and what is on it is in the same place for both."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("move", 1, 500, 350)
+    a = red_terminal(s, 1)
+    alex, robin = Own(s, "Alex"), Own(s, "Robin")
+    view = lambda one: s.cmd("view", one.cursor)["view"]
+    home, main = view(robin), infinite(s)
+    assert view(alex)["zoom"] == 1
+    at = place(s, a)
+    # By the wheel over the empty part, by hand, and with the key held closer.
+    alex.cmd("move", 1100, 700)
+    alex.cmd("scroll", 2)
+    assert view(alex)["y"] > home["y"]
+    here = view(alex)
+    alex.cmd("drag", 1100, 700, 900, 650)
+    assert (view(alex)["x"], view(alex)["y"]) == (here["x"] + 200, here["y"] + 50), (here, view(alex))
+    alex.cmd("key", "alt", "down")
+    alex.cmd("scroll", 4)
+    alex.cmd("key", "alt", "up")
+    assert view(alex)["zoom"] < 1
+    assert near(alex.pixel(*alex.spot("foot", 80, 250)), RED)
+    assert view(robin) == home and infinite(s) == main and place(s, a) == at
+    # Carried about there, it goes where they put it, whatever the scale.
+    zoom = view(alex)["zoom"]
+    x, y = alex.spot("foot", 100, 12)
+    alex.cmd("drag", x, y, x + 200, y + 100)
+    now = place(s, a)
+    assert abs(now[0] - at[0] - 200 / zoom) <= 2 and abs(now[1] - at[1] - 100 / zoom) <= 2, (at, now, zoom)
+    # And on, when it is held against the edge.
+    far = view(alex)["x"]
+    x, y = alex.spot("foot", 100, 12)
+    alex.cmd("move", x, y)
+    alex.cmd("button", "left", "down")
+    alex.cmd("move", 1198, y)
+    wait_for(lambda: view(alex)["x"] > far + 200, "the view to follow")
+    alex.cmd("button", "left", "up")
+    far = place(s, a)
+    assert far[0] > now[0] + 600, (now, far)
+    assert not any(w["x"] < 1200 for w in robin.see()["windows"]), robin.see()
+    # Out of sight, it is brought back by going to it.
+    robin.cmd("click", *robin.item("window", a))
+    assert near(robin.pixel(*robin.spot("foot", 80, 250)), RED)
+    robin.cmd("click", *robin.item("zoom"))
+    assert view(robin)["zoom"] == 1
+    # The people at the main screen move about, and nothing moves for these.
+    there, where = view(robin), robin.spot("foot", 0, 0)
+    look(s, 1, "pan", 700, 300)
+    look(s, 1, "zoom", 0.5)
+    assert view(robin) == there and robin.spot("foot", 0, 0) == where
+    robin.cmd("click", *robin.spot("foot", 100, 100))
+    assert s.cursors()[robin.cursor]["focus"] == a
+    # A window that opens is where they look.
+    alex.cmd("view", "reset")
+    alex.cmd("move", 600, 400)
+    known = set(s.windows())
+    alex.cmd("spawn", "foot -T new -w 300x200")
+    wait_for(lambda: set(s.windows()) - known, "the window")
+    spot = wait_for(lambda: next((w for w in alex.see()["windows"] if w.get("title") == "new"), None), "it to be there")
+    assert 0 <= spot["x"] and spot["x"] + spot["width"] <= 1200 and 34 <= spot["y"] <= 760 - spot["height"], spot
+    # Elsewhere and back: they are where they were.
+    was = view(alex)
+    alex.cmd("desktop", 2)
+    alex.cmd("desktop", 1)
+    assert view(alex) == was
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "off")
+    assert alex.see()["zoom"] == round(1200 / 1600, 4) and not s.cmd("view", alex.cursor)["infinite"]
+    s.alive()
+
+
+def test_what_somebody_may_on_their_own_screen(s):
+    """What is said of somebody goes for their own screen: what they see there,
+    what they can do, and which desktops there are."""
+    out = screen_name(s)
+    s.cmd("move", 1, 800, 450)
+    app = Told(s, 1)
+    a = app.new("letter")
+    front = red_terminal(s, 1)
+    put(s, front, 100, 100)
+    alex = Own(s, "Alex", "1600x900")
+    box = s.windows()[a]
+    inside = box["x"] + 200, box["y"] + 200
+    titles = lambda: sorted(w.get("title", "a box") for w in alex.see()["windows"])
+    shown = alex.pixel(*inside)
+    assert titles() == ["foot", "letter"]
+    level(s, "Alex", "window", a, "box")
+    assert titles() == ["a box", "foot"] and alex.pixel(*inside) != shown
+    alex.s.q.cmd("click", alex.cursor, *inside)
+    assert s.cursors()[alex.cursor]["focus"] != a
+    assert "letter" not in json.dumps(alex.see()) and ("window", a) not in \
+        {(i["kind"], i["id"]) for i in s.cmd("panel", alex.cursor)["items"]}
+    level(s, "Alex", "window", a, "nothing")
+    assert titles() == ["foot"]
+    level(s, "Alex", "window", a, "use")
+    alex.cmd("click", *inside)
+    assert s.cursors()[alex.cursor]["focus"] == a
+    level(s, "Alex", "window", front, "use")
+    assert "not move" in s.q.cmd("drag", alex.cursor, 200, 112, 300, 300)["error"]
+    assert place(s, front) == (100, 100)
+    # Only to look at, in general: and one desktop that is theirs.
+    for w in (a, front):
+        level(s, "Alex", "window", w, "default")
+    level(s, "Alex", "level", "see")
+    assert s.cursors()[alex.cursor]["focus"] is None and titles() == ["foot", "letter"]
+    assert refused(s.q.cmd("click", alex.cursor, 300, 300))
+    windows = set(s.windows())
+    alex.cmd("key", "alt+Return")
+    level(s, "Alex", "desktop", out, 2, "all")
+    alex.cmd("click", *alex.item("desktop", 2))
+    alex.cmd("key", "alt+Return")
+    its = wait_for(lambda: set(s.windows()) - windows, "their window")
+    assert len(its) == 1 and s.windows()[its.pop()]["desktop"] == 2
+    # Kept off the one they are on, they are on another; it is not in their bar.
+    level(s, "Alex", "desktop", out, 2, "nothing")
+    assert alex.desktop() == 1 and s.cursors()[alex.cursor]["live"]
+    names = lambda: [i["id"] for i in s.cmd("panel", alex.cursor)["items"] if i["kind"] == "desktop"]
+    wait_for(lambda: names() == [1, 3, 4], "it to be gone from their bar")
+    alex.cmd("key", "alt+ctrl+2")
+    assert alex.desktop() == 1
+    # They have no say over others, and may be given it.
+    alex.cmd("sheet", "settings", "general")
+    assert sheet(s, alex.cursor)["page"] == "qooers"
+    alex.cmd("sheet", "close")
+    s.cmd("person", alex.who, "admin", "on")
+    assert alex.see()["windows"] and names() is not None
+    alex.cmd("sheet", "settings", "general")
+    assert sheet(s, alex.cursor)["page"] == "general"
+    alex.cmd("sheet", "close")
+    s.alive()
+
+
+def test_a_screen_of_ones_own_by_the_door(s):
+    """With a viewer, a mouse and a keyboard; stopped, locked and shown out."""
+    typed = os.path.join(s.dir, "typed")
+    s.cmd("move", 1, 800, 450)
+    a = s.terminal(1, typed)["id"]
+    alex = Own(s, "Alex", "1000x700")
+    Guest.port += 1
+    alex.server = subprocess.Popen(
+        ["wayvnc", "-S", os.path.join(s.runtime, f"own-{Guest.port}"), "127.0.0.1", str(Guest.port)],
+        env=dict(s.env, WAYLAND_DISPLAY=alex.now()["socket"]), stdout=s.log, stderr=subprocess.STDOUT)
+    s.helpers.append(alex.server)
+    viewer = Vnc(Guest.port)
+    wait_for(lambda: s.cursors()[alex.cursor]["devices"], "their mouse and keyboard")
+    title = s.windows()[a]["title"]
+    viewer.click(*alex.spot(title, 100, 100))
+    wait_for(lambda: s.cursors()[alex.cursor]["focus"] == a, "them to be in it")
+    viewer.type("by hand\n")
+    expect_file(typed, "by hand\n")
+    viewer.click(*alex.item("desktop", 3))
+    wait_for(lambda: alex.desktop() == 3, "them to be there")
+    assert s.cmd("desktops")["screens"][0]["current"] == 1
+    viewer.click(*alex.item("desktop", 1))
+    wait_for(lambda: s.cursors()[alex.cursor]["focus"] == a, "them to be back in it")
+    # The viewer goes. They are still there, and so is what they had.
+    viewer.close()
+    alex.server.kill()
+    wait_for(lambda: not s.cursors()[alex.cursor]["devices"], "their mouse to be gone")
+    assert s.cursors()[alex.cursor]["focus"] == a
+    # Stopped from their menu, nothing they do does anything.
+    share = s.cursors()[alex.cursor]["shared"]["id"]
+    s.cmd("share-pause", share, "on")
+    assert s.q.cmd("click", alex.cursor, *alex.item("desktop", 2))["ok"] is False or alex.desktop() == 1
+    s.cmd("share-pause", share, "off")
+    alex.cmd("click", *alex.item("desktop", 2))
+    assert alex.desktop() == 2
+    s.cmd("sheet", 1, "person", alex.who)
+    click_row(s, "end")
+    assert alex.cursor not in s.cursors() and alex.now() is None and a in s.windows()
+    s.alive()
+
+
 def test_programs_get_ordinary_signals(s):
     """However qoo itself was started (a script starts it in the background,
     which means: ignore Ctrl+C), what is started in it is not told to."""
@@ -8744,6 +9104,11 @@ TESTS = [
     test_people_are_known_by_name,
     test_what_was_closed_before_is_closed,
     test_lending_says_yes_once,
+    test_a_screen_of_ones_own,
+    test_windows_on_a_screen_of_ones_own,
+    test_an_infinite_desktop_on_ones_own_screen,
+    test_what_somebody_may_on_their_own_screen,
+    test_a_screen_of_ones_own_by_the_door,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
 ]

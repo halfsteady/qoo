@@ -659,6 +659,11 @@ struct qoo_cursor {
 	 * they have. (What wlr_cursor says is for others to see.) */
 	uint32_t guest;
 	double guest_x, guest_y;
+	/* It is not only a picture that they have but a screen of their own (own.c).
+	 * What is in front of the windows for them is drawn there: `glass`. */
+	bool own;
+	struct wlr_scene_tree *glass; // NULL: over the screens, as for all others
+	struct qoo_panel *panel;      // the bar there
 };
 
 /* The private wl_seat of one client. */
@@ -828,6 +833,7 @@ struct qoo_device {
 	bool synthetic;
 	uint32_t guest; // it came in by this audience's door, and moves no other cursor
 	struct wl_listener guest_on[QOO_GUEST_HEARS], guest_going;
+	uint32_t guest_in; // while it goes: the window they typed in
 	struct wlr_output *output; // a remote viewer's pointer stays on its screen
 	struct qoo_cursor *cursor; // NULL: a keyboard waiting for its first key press
 	struct wl_listener destroy;
@@ -1054,6 +1060,8 @@ void qoo_panel_output_destroy(struct qoo_output *output);
 void qoo_panel_covered(struct qoo_output *output);
 bool qoo_panel_button_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
 bool qoo_panel_previews(struct qoo_output *output);
+void qoo_panel_own(struct qoo_cursor *cursor, struct wlr_scene_tree *parent, int width);
+void qoo_panel_own_end(struct qoo_cursor *cursor);
 void qoo_panel_not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 	struct qoo_shadow *view, pixman_region32_t *hidden);
 void qoo_panel_tips_drop(struct qoo_output *output);
@@ -1061,7 +1069,7 @@ bool qoo_panel_contains(struct qoo_server *server, struct qoo_shadow *view,
 	double lx, double ly);
 void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 	double ly);
-void qoo_panel_describe(struct qoo_server *server, FILE *out);
+void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE *out);
 void qoo_panel_hover(struct qoo_cursor *cursor);
 void qoo_panel_cursor_gone(struct qoo_cursor *cursor);
 void qoo_panel_tips(struct qoo_server *server, FILE *out);
@@ -1117,6 +1125,8 @@ struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark)
 	"window's title, on a desktop in the bar, or on its own name there)"
 #define QOO_NOT_TO_MOVE "this qooer may click and type in that window, and not move, " \
 	"resize or close it"
+struct qoo_grant *qoo_lent(struct qoo_cursor *cursor);
+bool qoo_cursor_program(struct qoo_cursor *cursor);
 const char *qoo_level_name(enum qoo_level level);
 int qoo_level_by_name(const char *name);
 enum qoo_level qoo_access_said(const struct qoo_access *access, uint32_t who);
@@ -1277,6 +1287,27 @@ bool qoo_guest_heard(struct qoo_cursor *cursor);
 void qoo_guest_let_go(struct qoo_cursor *cursor);
 void qoo_guest_look(struct qoo_server *server, uint32_t audience);
 void qoo_guest_place(struct qoo_cursor *cursor);
+
+/* own.c: a screen of one's own */
+void qoo_cursor_glass(struct qoo_cursor *cursor, double *x, double *y);
+void qoo_cursor_glass_area(struct qoo_cursor *cursor, double x, double y,
+	struct wlr_box *area);
+void qoo_own_place(struct qoo_cursor *cursor);
+void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit);
+void qoo_own_moved(struct qoo_cursor *cursor);
+void qoo_own_snap(struct qoo_cursor *cursor, const struct wlr_box *area);
+void qoo_own_area(struct qoo_cursor *cursor, struct wlr_box *area);
+void qoo_own_pan(struct qoo_cursor *cursor, double dx, double dy);
+double qoo_own_zoom(struct qoo_cursor *cursor);
+void qoo_own_step(struct qoo_cursor *cursor, int by, bool here);
+void qoo_own_toggle(struct qoo_cursor *cursor, bool here);
+bool qoo_own_nudge(struct qoo_cursor *cursor, int dx, int dy);
+void qoo_own_reveal(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+bool qoo_own_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientation,
+	double delta, bool wheel, uint32_t mods, bool empty);
+bool qoo_own_edge(struct qoo_cursor *cursor, bool go);
+void qoo_own_write(struct qoo_cursor *cursor, FILE *out);
+const char *qoo_own_command(struct qoo_cursor *cursor, const char *what, char *rest);
 void qoo_guest_hit(struct qoo_cursor *cursor, struct qoo_hit *hit);
 void qoo_guest_on(struct qoo_cursor *cursor, struct wlr_surface *surface,
 	struct wlr_scene_node *node, double *sx, double *sy);
@@ -1417,6 +1448,8 @@ uint32_t qoo_now_msec(void);
 
 /* toplevel.c */
 void qoo_toplevel_init(struct qoo_server *server);
+void qoo_frame_hit(struct qoo_toplevel *toplevel, double lx, double ly,
+	struct qoo_hit *hit);
 bool qoo_hit_test(struct qoo_server *server, struct qoo_shadow *view,
 	double lx, double ly, struct qoo_hit *hit);
 void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel);

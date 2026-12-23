@@ -1,0 +1,826 @@
+/*
+ * A screen of one's own.
+ *
+ * Somebody who comes from elsewhere can have more than a picture of one
+ * desktop (audience.c): a screen that is theirs. They are on whichever desktop
+ * they like, whatever the others look at, and turn to another by themselves.
+ * There is a bar, with what is on that desktop; there are the apps, menus and
+ * settings; and windows are moved, resized and closed as at the main screen.
+ *
+ * The desktops are the same ones for everybody. What is somebody's own is where
+ * they look at them from: an infinite one is seen by each from another place,
+ * as near or as far as they like; one with edges is made to fit. Others who are
+ * on that desktop are seen there with their pointers.
+ *
+ * It is made of what there was. Their cursor goes about the desktops like an
+ * agent's (view.c), so what they are on is kept going when the main screen
+ * shows another. Their picture goes where their cursor goes. What is in front
+ * of the windows is drawn in that picture and not on the desk: nobody else sees
+ * what menu they have open. And what they may do goes by the same rules as for
+ * everyone (access.c): a window that is not for them to see is a box in it, or
+ * is not there.
+ */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "audience.h"
+
+#define KEEP 90     // how much of what there is stays in sight, at least
+#define EDGE 6      // how near the edge a window is held to move the view
+#define EDGE_PACE 14
+
+static double within(double v, double low, double high) {
+	return v < low ? low : v > high ? high : v;
+}
+
+static struct qoo_audience *own_of(struct qoo_cursor *cursor) {
+	struct qoo_audience *audience = cursor && cursor->own ?
+		qoo_audience_by_id(cursor->server, cursor->guest) : NULL;
+	return audience && audience->cursor == cursor ? audience : NULL;
+}
+
+/* Where what a cursor has under its hand is: on the screens, or in their
+ * picture. (And that is where its menus are.) */
+void qoo_cursor_glass(struct qoo_cursor *cursor, double *x, double *y) {
+	*x = cursor->guest ? cursor->guest_x : cursor->wlr_cursor->x;
+	*y = cursor->guest ? cursor->guest_y : cursor->wlr_cursor->y;
+}
+
+/* The part of the screen there, less the bar, that a menu can be in. */
+void qoo_cursor_glass_area(struct qoo_cursor *cursor, double x, double y,
+		struct wlr_box *area) {
+	struct qoo_audience *audience = own_of(cursor);
+	if (audience) {
+		int bar = audience->server->panel_height;
+		*area = (struct wlr_box){0, bar, audience->width, audience->height - bar};
+	} else {
+		qoo_output_usable_box(cursor->server, x, y, area);
+	}
+}
+
+static bool infinite(struct qoo_audience *audience) {
+	return qoo_plane_on(audience->output, audience->desktop);
+}
+
+/* It is another picture from now on, as of the next one. */
+static void changed(struct qoo_audience *audience) {
+	audience->dirty = true;
+	wlr_output_schedule_frame(audience->wlr_output);
+}
+
+/* ---- where it is looked at from ------------------------------------------- */
+
+static struct own_view *view_of(struct qoo_audience *audience, bool make) {
+	for (int i = 0; i < audience->nview; i++) {
+		if (audience->view[i].output == audience->output &&
+				audience->view[i].desktop == audience->desktop) {
+			return &audience->view[i];
+		}
+	}
+	if (!make) {
+		return NULL;
+	}
+	audience->view = realloc(audience->view,
+		(size_t)(audience->nview + 1) * sizeof(*audience->view));
+	struct own_view *view = &audience->view[audience->nview++];
+	view->output = audience->output;
+	view->desktop = audience->desktop;
+	return view;
+}
+
+/* All that is there for them, as a box; false: nothing. */
+static bool everything(struct qoo_audience *audience, double box[4]) {
+	bool any = false;
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &audience->server->toplevels, link) {
+		if (!qoo_audience_sees(audience, toplevel) || !qoo_toplevel_on_plane(toplevel)) {
+			continue;
+		}
+		struct wlr_box frame;
+		qoo_audience_frame(audience, toplevel, &frame);
+		box[0] = any ? fmin(box[0], frame.x) : frame.x;
+		box[1] = any ? fmin(box[1], frame.y) : frame.y;
+		box[2] = any ? fmax(box[2], frame.x + frame.width) : frame.x + frame.width;
+		box[3] = any ? fmax(box[3], frame.y + frame.height) : frame.y + frame.height;
+		any = true;
+	}
+	return any;
+}
+
+/* Half of what there is room for in the picture. */
+static double half_w(struct qoo_audience *audience) {
+	return audience->mx;
+}
+
+static double half_h(struct qoo_audience *audience) {
+	return audience->height - audience->my;
+}
+
+static void home(struct qoo_audience *audience, double *x, double *y) {
+	struct qoo_output *output = audience->output;
+	*x = output->usable.x - output->box.x + output->usable.width / 2.0;
+	*y = output->usable.y - output->box.y + output->usable.height / 2.0;
+}
+
+static double whole(struct qoo_audience *audience, double *x, double *y) {
+	double all[4];
+	home(audience, x, y);
+	if (!everything(audience, all)) {
+		return 1;
+	}
+	*x = (all[0] + all[2]) / 2;
+	*y = (all[1] + all[3]) / 2;
+	double w = all[2] - all[0], h = all[3] - all[1];
+	if (w <= 2 * half_w(audience) && h <= 2 * half_h(audience)) {
+		return 1;
+	}
+	return within(fmin(2 * (half_w(audience) - FIT_MARGIN) / w,
+		2 * (half_h(audience) - FIT_MARGIN) / h), ZOOM_LEAST, 1);
+}
+
+/* Look from there: not so far off that nothing is left of what there is. (If
+ * nothing was to begin with, they can only come nearer.) */
+static void look(struct qoo_audience *audience, double x, double y, double zoom) {
+	double all[4], low[2], high[2], half[2] = {half_w(audience) / zoom,
+		half_h(audience) / zoom};
+	if (!everything(audience, all)) {
+		home(audience, &all[0], &all[1]);
+		all[2] = all[0];
+		all[3] = all[1];
+	}
+	for (int i = 0; i < 2; i++) {
+		double keep = fmin(KEEP / zoom, (all[i + 2] - all[i]) / 2);
+		low[i] = all[i] + keep - half[i];
+		high[i] = all[i + 2] - keep + half[i];
+	}
+	audience->x = within(x, fmin(low[0], audience->x), fmax(high[0], audience->x));
+	audience->y = within(y, fmin(low[1], audience->y), fmax(high[1], audience->y));
+	bool sized = zoom != audience->zoom;
+	audience->zoom = zoom;
+	if (zoom == 1) { // (a point of theirs is a point of the desktop)
+		audience->x = floor(audience->x) + audience->mx - floor(audience->mx);
+		audience->y = floor(audience->y) + audience->my - floor(audience->my);
+	}
+	struct own_view *view = view_of(audience, true);
+	view->x = audience->x;
+	view->y = audience->y;
+	view->zoom = audience->zoom;
+	changed(audience);
+	if (sized) {
+		qoo_panel_update(audience->server); // (it says how big things are)
+	}
+}
+
+/* Which part of the desktop is in their picture, as things are. One with edges
+ * is all there, as big as there is room for. */
+void qoo_own_aim(struct qoo_audience *audience) {
+	struct qoo_output *output = audience->output;
+	if (!output) {
+		return;
+	}
+	if (infinite(audience)) {
+		struct own_view *view = view_of(audience, false);
+		if (view) {
+			audience->x = view->x;
+			audience->y = view->y;
+			audience->zoom = view->zoom;
+			return;
+		}
+		double zoom = whole(audience, &audience->x, &audience->y);
+		look(audience, audience->x, audience->y, zoom);
+		return;
+	}
+	struct wlr_box box = qoo_desktop_full(output, audience->desktop) ? output->box :
+		output->usable;
+	if (wlr_box_empty(&box)) {
+		return;
+	}
+	audience->x = box.x - output->box.x + box.width / 2.0;
+	audience->y = box.y - output->box.y + box.height / 2.0;
+	double zoom = within(fmin(2 * half_w(audience) / box.width,
+		2 * half_h(audience) / box.height), ZOOM_LEAST, ZOOM_MOST);
+	audience->zoom = fabs(zoom - 1) < 0.01 ? 1 : zoom;
+}
+
+/* Their cursor is on another desktop now, and so are they. */
+static void turn(struct qoo_audience *audience, struct qoo_output *output,
+		int desktop) {
+	audience->output = output;
+	audience->desktop = desktop;
+	qoo_own_aim(audience);
+	changed(audience);
+	qoo_panel_update(audience->server);
+}
+
+/* Put their pointer on the desk where they point, as for a guest; but where
+ * they are is for them to say. */
+void qoo_own_place(struct qoo_cursor *cursor) {
+	struct qoo_audience *audience = own_of(cursor);
+	struct qoo_output *output = NULL;
+	int desktop = qoo_cursor_desktop(cursor, &output);
+	if (!audience) {
+		return;
+	}
+	if (!output || wlr_box_empty(&output->box)) {
+		if (audience->output) {
+			audience->output = NULL; // (until there is a screen again)
+			changed(audience);
+		}
+		return;
+	}
+	if (output != audience->output || desktop != audience->desktop) {
+		turn(audience, output, desktop);
+	}
+	double x, y;
+	qoo_audience_spot(cursor->server, cursor->guest, cursor->guest_x, cursor->guest_y,
+		&x, &y);
+	struct qoo_map map = {0, 0, 1};
+	if (desktop == output->desktop) {
+		qoo_plane_map(output, desktop, &map);
+	}
+	x = map.x + x * map.zoom;
+	y = map.y + y * map.zoom;
+	const struct wlr_box *box = &output->box;
+	wlr_cursor_warp_closest(cursor->wlr_cursor, NULL,
+		within(x, box->x, box->x + box->width - 1),
+		within(y, box->y, box->y + box->height - 1));
+}
+
+void qoo_own_renumber(struct qoo_audience *audience, struct qoo_output *output,
+		int index, int by) {
+	int kept = 0;
+	for (int i = 0; i < audience->nview; i++) {
+		struct own_view *view = &audience->view[i];
+		if (view->output == output) {
+			if (by == 0 || (by < 0 && view->desktop == index)) {
+				continue; // (it has gone)
+			}
+			view->desktop += by > 0 ? view->desktop >= index : -(view->desktop > index);
+		}
+		audience->view[kept++] = *view;
+	}
+	audience->nview = kept;
+	if (audience->output == output) {
+		if (by == 0 || (by < 0 && audience->desktop == index)) {
+			audience->desktop = -1; // (it is where their cursor is put, next)
+			audience->output = by == 0 ? NULL : output;
+		} else {
+			audience->desktop += by > 0 ? audience->desktop >= index :
+				-(audience->desktop > index);
+		}
+	}
+}
+
+/* ---- moving about an infinite one ------------------------------------------- */
+
+/* Theirs, if it is an infinite desktop that they are on. */
+static struct qoo_audience *roomy(struct qoo_cursor *cursor) {
+	struct qoo_audience *audience = own_of(cursor);
+	return audience && audience->output && !cursor->server->locked &&
+		infinite(audience) ? audience : NULL;
+}
+
+/* What is under their pointer is something else now. */
+static void moved(struct qoo_cursor *cursor) {
+	qoo_cursor_update_pointer(cursor, qoo_now_msec());
+}
+
+/* By so many points of the picture. */
+void qoo_own_pan(struct qoo_cursor *cursor, double dx, double dy) {
+	struct qoo_audience *audience = roomy(cursor);
+	if (audience && (dx != 0 || dy != 0)) {
+		double x = audience->x + audience->rest_x + dx / audience->zoom;
+		double y = audience->y + audience->rest_y + dy / audience->zoom;
+		look(audience, x, y, audience->zoom);
+		x -= audience->x;
+		y -= audience->y;
+		audience->rest_x = fabs(x) < 1 ? x : 0; // (more: it goes no further)
+		audience->rest_y = fabs(y) < 1 ? y : 0;
+	}
+}
+
+static void zoom_at(struct qoo_audience *audience, double zoom, double px, double py) {
+	double x, y, least = fmin(0.25, whole(audience, &x, &y));
+	zoom = within(zoom, least, ZOOM_MOST);
+	zoom = fabs(zoom - 1) < 0.03 ? 1 : zoom;
+	if (zoom != audience->zoom) {
+		look(audience,
+			audience->x + (px - audience->mx) * (1 / audience->zoom - 1 / zoom),
+			audience->y + (py - audience->my) * (1 / audience->zoom - 1 / zoom), zoom);
+	}
+}
+
+double qoo_own_zoom(struct qoo_cursor *cursor) {
+	struct qoo_audience *audience = own_of(cursor);
+	return audience ? audience->zoom : 1;
+}
+
+/* See qoo_plane_step, _toggle, _nudge, _reveal, _scroll and _pinch, which these
+ * are for them. */
+void qoo_own_step(struct qoo_cursor *cursor, int by, bool here) {
+	struct qoo_audience *audience = roomy(cursor);
+	if (!audience) {
+		return;
+	}
+	double now = audience->zoom, zoom = by > 0 ? now * 1.25 : now / 1.25;
+	if ((now < 0.99 && zoom > 1) || (now > 1.01 && zoom < 1)) {
+		zoom = 1;
+	}
+	zoom_at(audience, zoom, here ? cursor->guest_x : audience->mx,
+		here ? cursor->guest_y : audience->my);
+	moved(cursor);
+}
+
+void qoo_own_toggle(struct qoo_cursor *cursor, bool here) {
+	struct qoo_audience *audience = roomy(cursor);
+	if (!audience) {
+		return;
+	}
+	double x, y;
+	if (audience->zoom == 1) {
+		double zoom = whole(audience, &x, &y);
+		audience->x = x;
+		audience->y = y;
+		look(audience, x, y, zoom);
+	} else if (here || !cursor->focus || !qoo_audience_sees(audience, cursor->focus)) {
+		zoom_at(audience, 1, here ? cursor->guest_x : audience->mx,
+			here ? cursor->guest_y : audience->my);
+	} else {
+		struct wlr_box frame;
+		qoo_audience_frame(audience, cursor->focus, &frame);
+		look(audience, frame.x + frame.width / 2.0, frame.y + frame.height / 2.0, 1);
+	}
+	moved(cursor);
+}
+
+bool qoo_own_nudge(struct qoo_cursor *cursor, int dx, int dy) {
+	struct qoo_audience *audience = roomy(cursor);
+	if (audience) {
+		qoo_own_pan(cursor, dx * half_w(audience), dy * half_h(audience));
+		moved(cursor);
+	}
+	return audience != NULL;
+}
+
+/* How far to go, one way across, for [at, at + size] to be in [low, high]. */
+static double into(double at, double size, double low, double high, double room) {
+	room = size + 2 * room <= high - low ? room : 0;
+	if (at < low - 4 || at + size > high + 4) {
+		double by = at + size > high - room ? at + size - (high - room) : 0;
+		return at - by < low + room ? at - low - room : by;
+	}
+	return 0;
+}
+
+void qoo_own_reveal(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	struct qoo_audience *audience = roomy(cursor);
+	if (!audience || !qoo_audience_sees(audience, toplevel) ||
+			!qoo_toplevel_on_plane(toplevel)) {
+		return;
+	}
+	struct wlr_box frame;
+	qoo_audience_frame(audience, toplevel, &frame);
+	double w = half_w(audience) / audience->zoom, h = half_h(audience) / audience->zoom;
+	double room = 24 / audience->zoom;
+	double dx = into(frame.x, frame.width, audience->x - w, audience->x + w, room);
+	double dy = into(frame.y, frame.height, audience->y - h, audience->y + h, room);
+	if (dx != 0 || dy != 0) {
+		look(audience, audience->x + dx, audience->y + dy, audience->zoom);
+		moved(cursor);
+	}
+}
+
+bool qoo_own_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis orientation,
+		double delta, bool wheel, uint32_t mods, bool empty) {
+	struct qoo_audience *audience = roomy(cursor);
+	if (!audience || cursor->mode == QOO_MODE_MOVE || cursor->mode == QOO_MODE_RESIZE) {
+		return false;
+	}
+	if (mods & cursor->server->mod) {
+		if (orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+			double was = audience->zoom, zoom = was * exp(-delta * 0.012);
+			zoom = (was < 1 && zoom > 1) || (was > 1 && zoom < 1) ? 1 : zoom;
+			zoom_at(audience, zoom, cursor->guest_x, cursor->guest_y);
+			moved(cursor);
+		}
+		return true;
+	}
+	uint32_t now = qoo_now_msec();
+	bool going = cursor->pan_scrolled && now - cursor->pan_scrolled < 350;
+	if (!empty && !going) {
+		return false;
+	}
+	cursor->pan_scrolled = now ? now : 1;
+	double by = delta * (wheel ? 5 : 1.5);
+	bool across = (orientation == WL_POINTER_AXIS_HORIZONTAL_SCROLL) !=
+		((mods & WLR_MODIFIER_SHIFT) != 0);
+	qoo_own_pan(cursor, across ? by : 0, across ? 0 : by);
+	moved(cursor);
+	return true;
+}
+
+/* A window that is held against the edge takes the view along. True: it is. */
+bool qoo_own_edge(struct qoo_cursor *cursor, bool go) {
+	struct qoo_audience *audience = roomy(cursor);
+	if (!audience) {
+		return false;
+	}
+	double x = cursor->guest_x, y = cursor->guest_y;
+	int dx = x < EDGE ? -1 : x >= audience->width - EDGE ? 1 : 0;
+	int dy = y < audience->server->panel_height + EDGE ? -1 :
+		y >= audience->height - EDGE ? 1 : 0;
+	if (go && (dx || dy)) {
+		qoo_own_pan(cursor, dx * EDGE_PACE, dy * EDGE_PACE);
+		moved(cursor); // (what is in their hand comes along)
+	}
+	return dx || dy;
+}
+
+/* What they see of the desktop they are on, as its windows have it. */
+void qoo_own_area(struct qoo_cursor *cursor, struct wlr_box *area) {
+	struct qoo_audience *audience = own_of(cursor);
+	*area = (struct wlr_box){0};
+	if (!audience || !audience->output) {
+		return;
+	}
+	if (!infinite(audience)) {
+		*area = audience->output->usable;
+		return;
+	}
+	double l, t, r, b;
+	qoo_audience_spot(cursor->server, cursor->guest, 0, cursor->server->panel_height,
+		&l, &t);
+	qoo_audience_spot(cursor->server, cursor->guest, audience->width, audience->height,
+		&r, &b);
+	*area = (struct wlr_box){(int)ceil(l), (int)ceil(t), (int)(r - l), (int)(b - t)};
+}
+
+/* For the control socket: the place in the middle, and how big things are. */
+void qoo_own_write(struct qoo_cursor *cursor, FILE *out) {
+	struct qoo_audience *audience = own_of(cursor);
+	fprintf(out, "{\"x\":%.0f,\"y\":%.0f,\"zoom\":%.4g}", audience ? audience->x : 0,
+		audience ? audience->y : 0, audience ? audience->zoom : 1);
+}
+
+/* See qoo_plane_command. */
+const char *qoo_own_command(struct qoo_cursor *cursor, const char *what, char *rest) {
+	struct qoo_audience *audience = roomy(cursor);
+	double a, b;
+	if (!audience) {
+		return "that desktop is not to be seen now";
+	} else if (!strcmp(what, "pan")) {
+		if (!qoo_number(qoo_next_word(&rest), &a) || !qoo_number(qoo_next_word(&rest), &b)) {
+			return "usage: view CURSOR pan DX DY";
+		}
+		look(audience, audience->x + a, audience->y + b, audience->zoom);
+	} else if (!strcmp(what, "zoom")) {
+		char *how = qoo_next_word(&rest);
+		double zoom;
+		if (!strcmp(how, "in") || !strcmp(how, "out")) {
+			qoo_own_step(cursor, how[0] == 'i' ? 1 : -1, false);
+		} else if (!qoo_number(how, &zoom) || zoom <= 0) {
+			return "usage: view CURSOR zoom in|out|N [X Y]  (N: 1 is 100%)";
+		} else {
+			char *x = qoo_next_word(&rest), *y = qoo_next_word(&rest);
+			a = audience->mx;
+			b = audience->my;
+			if (x[0] && (!qoo_number(x, &a) || !qoo_number(y, &b))) {
+				return "usage: view CURSOR zoom in|out|N [X Y]  (N: 1 is 100%)";
+			}
+			zoom_at(audience, zoom, a, b);
+		}
+	} else if (!strcmp(what, "fit")) {
+		double x, y, zoom = whole(audience, &x, &y);
+		audience->x = x;
+		audience->y = y;
+		look(audience, x, y, zoom);
+	} else if (!strcmp(what, "reset")) {
+		zoom_at(audience, 1, audience->mx, audience->my);
+	} else if (!strcmp(what, "to")) {
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(cursor->server,
+			(uint32_t)atoi(qoo_next_word(&rest)));
+		if (!toplevel || !qoo_may(cursor, toplevel, QOO_BOX)) {
+			return "no such window";
+		}
+		qoo_own_reveal(cursor, toplevel);
+	} else {
+		return "usage: view CURSOR [pan DX DY | zoom in|out|N [X Y] | fit | reset | "
+			"to WINDOW]";
+	}
+	moved(cursor);
+	return NULL;
+}
+
+/* ---- pointing -------------------------------------------------------------- */
+
+void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
+	struct qoo_server *server = cursor->server;
+	struct qoo_audience *audience = own_of(cursor);
+	*hit = (struct qoo_hit){0};
+	if (!audience || !qoo_guest_heard(cursor)) {
+		hit->part = QOO_HIT_BARRED;
+		return;
+	}
+	double px = cursor->guest_x, py = cursor->guest_y, x, y, sx, sy;
+	struct qoo_launcher *launcher = cursor->launcher;
+	if (launcher && px >= launcher->x && px < launcher->x + launcher->width &&
+			py >= launcher->y && py < launcher->y + launcher->height) {
+		hit->part = QOO_HIT_LAUNCHER;
+		hit->launcher_owner = cursor;
+		return;
+	}
+	if (py < server->panel_height) {
+		hit->part = QOO_HIT_PANEL;
+		return;
+	}
+	if (audience->dirty) {
+		qoo_audience_refresh(audience);
+	}
+	for (int i = audience->nitem - 1; i >= 0; i--) {
+		struct item *item = &audience->item[i];
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
+		if (!toplevel) {
+			continue;
+		}
+		bool use = item->sight == QOO_SEE && qoo_may_use(cursor, toplevel);
+		if (item->mirror) {
+			qoo_audience_among(server, audience->id, toplevel, px, py, &x, &y);
+			struct wlr_scene_node *node =
+				wlr_scene_node_at(&toplevel->surface_tree->node, x, y, &sx, &sy);
+			struct wlr_scene_surface *surface = node &&
+				node->type == WLR_SCENE_NODE_BUFFER ? wlr_scene_surface_try_from_buffer(
+				wlr_scene_buffer_from_node(node)) : NULL;
+			if (surface) {
+				hit->part = QOO_HIT_BARRED;
+				if (use) {
+					hit->part = QOO_HIT_SURFACE;
+					hit->toplevel = toplevel;
+					hit->surface = surface->surface;
+					hit->node = node;
+					hit->sx = sx;
+					hit->sy = sy;
+				}
+				return;
+			}
+		}
+		struct wlr_box spot = qoo_audience_spot_of(audience, item);
+		if (wlr_box_contains_point(&spot, px, py)) {
+			hit->part = QOO_HIT_BARRED;
+			if (use) {
+				qoo_audience_spot(server, audience->id, px, py, &x, &y);
+				qoo_frame_hit(toplevel, x, y, hit);
+			}
+			return;
+		}
+	}
+}
+
+/* Where the window they carry would go, if they let go of it now. */
+void qoo_own_snap(struct qoo_cursor *cursor, const struct wlr_box *area) {
+	struct qoo_audience *audience = own_of(cursor);
+	if (!audience || !audience->snap) {
+		return;
+	}
+	wlr_scene_node_set_enabled(&audience->snap->node, area && audience->output);
+	if (area && audience->output) {
+		struct wlr_box *box = &audience->output->box;
+		wlr_scene_node_set_position(&audience->snap->node,
+			(int)round(audience->mx + (area->x - box->x - audience->x) * audience->zoom),
+			(int)round(audience->my + (area->y - box->y - audience->y) * audience->zoom));
+		wlr_scene_rect_set_size(audience->snap, (int)round(area->width * audience->zoom),
+			(int)round(area->height * audience->zoom));
+	}
+}
+
+/* ---- what is drawn --------------------------------------------------------- */
+
+/* A window, frame and all, as it is on the desk. */
+struct qoo_mirror *qoo_own_mirror(struct qoo_toplevel *toplevel,
+		struct wlr_scene_tree *parent, struct qoo_mirror *was, uint64_t *sum) {
+	uint64_t now = 0xcbf29ce484222325u;
+	struct wlr_scene_node *node;
+	wl_list_for_each(node, &toplevel->tree->children, link) {
+		if (node->enabled) {
+			now = qoo_mirror_sum(node, now);
+		}
+	}
+	if (was && now == *sum) {
+		return was;
+	}
+	*sum = now;
+	qoo_mirror_destroy(was);
+	return qoo_mirror_create(parent, &toplevel->tree->node);
+}
+
+static void show(struct wlr_scene_buffer *node, struct wlr_buffer **was,
+		struct wlr_buffer *image, double x, double y) {
+	if (image && image != *was) {
+		qoo_scene_set_buffer(node, image);
+		*was = image;
+	}
+	wlr_scene_node_set_enabled(&node->node, image != NULL);
+	wlr_scene_node_set_position(&node->node, (int)round(x), (int)round(y));
+}
+
+/* The others who are on this desktop, where they point; and their own pointer,
+ * in front of it all. */
+void qoo_own_people(struct qoo_audience *audience) {
+	struct qoo_server *server = audience->server;
+	struct qoo_cursor *own = audience->cursor, *cursor;
+	int n = 0;
+	audience->moved = false;
+	if (!own || !audience->people) {
+		return;
+	}
+	wl_list_for_each(cursor, &server->cursors, link) {
+		struct qoo_output *at = NULL;
+		if (cursor == own || !cursor->shown || !audience->output ||
+				qoo_cursor_desktop(cursor, &at) != audience->desktop ||
+				at != audience->output) {
+			continue;
+		}
+		if (n == audience->nother) {
+			audience->other = realloc(audience->other,
+				(size_t)(n + 1) * sizeof(*audience->other));
+			audience->other[n] = (struct other){
+				.image = wlr_scene_buffer_create(audience->people, NULL),
+				.tag = wlr_scene_buffer_create(audience->people, NULL)};
+			audience->nother++;
+		}
+		struct other *other = &audience->other[n++];
+		int shape = cursor->shape < 0 ? QOO_SHAPE_ARROW : cursor->shape;
+		double x, y, gone_x, gone_y;
+		qoo_cursor_glass(cursor, &x, &y);
+		qoo_plane_point(cursor, x, y, &x, &y);
+		qoo_plane_gone(at, audience->desktop, &gone_x, &gone_y);
+		x += (int)gone_x - at->box.x;
+		y += (int)gone_y - at->box.y;
+		x = audience->mx + (x - audience->x) * audience->zoom;
+		y = audience->my + (y - audience->y) * audience->zoom;
+		show(other->image, &other->drawn, cursor->images[shape],
+			x - cursor->hot[shape][0], y - cursor->hot[shape][1]);
+		show(other->tag, &other->named, cursor->tag->buffer, x + 14, y + 26);
+	}
+	while (audience->nother > n) {
+		struct other *other = &audience->other[--audience->nother];
+		wlr_scene_node_destroy(&other->image->node);
+		wlr_scene_node_destroy(&other->tag->node);
+	}
+	int shape = own->shape < 0 ? QOO_SHAPE_ARROW : own->shape;
+	show(audience->pointer, &audience->pointer_image, own->images[shape],
+		own->guest_x - own->hot[shape][0], own->guest_y - own->hot[shape][1]);
+}
+
+/* Somebody has moved: those on the same desktop see it. */
+void qoo_own_moved(struct qoo_cursor *cursor) {
+	struct qoo_audience *audience;
+	wl_list_for_each(audience, &cursor->server->audiences, link) {
+		if (audience->own && !audience->moved) {
+			audience->moved = true;
+			wlr_output_schedule_frame(audience->wlr_output);
+		}
+	}
+}
+
+/* What there is round the desktop, when it is not all of the picture. */
+static void sides(struct qoo_audience *audience, bool on) {
+	struct qoo_output *output = audience->output;
+	on = on && output && !infinite(audience);
+	int l = 0, t = 0, r = audience->width, b = audience->height;
+	int bar = audience->server->panel_height;
+	if (on) {
+		struct wlr_box box = qoo_desktop_full(output, audience->desktop) ? output->box :
+			output->usable;
+		double w = box.width * audience->zoom, h = box.height * audience->zoom;
+		l = (int)within(round(audience->mx - w / 2), 0, r);
+		t = (int)within(round(audience->my - h / 2), 0, b);
+		r = (int)within(round(audience->mx + w / 2), l, r);
+		b = (int)within(round(audience->my + h / 2), t, b);
+	}
+	const struct wlr_box part[4] = {{0, bar, audience->width, t - bar},
+		{0, b, audience->width, audience->height - b}, {0, t, l, b - t},
+		{r, t, audience->width - r, b - t}};
+	for (int i = 0; i < 4; i++) {
+		bool seen = on && part[i].width > 1 && part[i].height > 1;
+		wlr_scene_node_set_enabled(&audience->side[i]->node, seen);
+		if (seen) {
+			wlr_scene_node_set_position(&audience->side[i]->node, part[i].x, part[i].y);
+			wlr_scene_rect_set_size(audience->side[i], part[i].width, part[i].height);
+		}
+	}
+}
+
+/* The windows are in their places: the rest. */
+void qoo_own_drawn(struct qoo_audience *audience, bool dark) {
+	if (!audience->over) {
+		return;
+	}
+	wlr_scene_node_set_enabled(&audience->over->node, !dark);
+	wlr_scene_node_set_enabled(&audience->notice->node, dark && audience->server->locked);
+	sides(audience, !dark);
+	qoo_own_people(audience);
+}
+
+/* ---- coming and going ------------------------------------------------------ */
+
+bool qoo_own_begin(struct qoo_audience *audience) {
+	struct qoo_server *server = audience->server;
+	struct wlr_scene_tree *root = &audience->scene->tree;
+	const float shade[4] = {0, 0, 0, 0.45f}, white[4] = {0.92f, 0.93f, 0.95f, 1};
+	int bar = server->panel_height;
+	audience->mx = audience->width / 2.0;
+	audience->my = bar + (audience->height - bar) / 2.0;
+	audience->over = wlr_scene_tree_create(root);
+	for (int i = 0; i < 4; i++) {
+		audience->side[i] = wlr_scene_rect_create(audience->over, 0, 0, shade);
+	}
+	audience->notice = wlr_scene_buffer_create(root, NULL);
+	struct wlr_buffer *text = qoo_draw_text("Locked. Type the password and press Enter.",
+		"Sans 13", white, NULL, 0, 0, 0);
+	if (text) {
+		int w = 0, h = 0;
+		qoo_buffer_size(text, &w, &h);
+		qoo_scene_set_buffer(audience->notice, text);
+		wlr_buffer_drop(text);
+		wlr_scene_node_set_position(&audience->notice->node, (audience->width - w) / 2,
+			(audience->height - h) / 2);
+	}
+
+	struct qoo_grant *grant = qoo_grant_create(server, NULL, audience->who,
+		audience->name, false);
+	struct qoo_cursor *cursor = grant ? qoo_cursor_by_id(server, grant->cursor) : NULL;
+	if (!cursor) {
+		return false;
+	}
+	const float tint[4] = {cursor->color[0] * 0.22f, cursor->color[1] * 0.22f,
+		cursor->color[2] * 0.22f, 0.22f};
+	audience->snap = wlr_scene_rect_create(audience->over, 0, 0, tint);
+	wlr_scene_node_set_enabled(&audience->snap->node, false);
+	audience->people = wlr_scene_tree_create(audience->over);
+	audience->cursor = cursor;
+	grant->guest = cursor->guest = audience->id;
+	cursor->own = true;
+	cursor->guest_x = audience->mx;
+	cursor->guest_y = audience->my;
+	qoo_panel_own(cursor, audience->over, audience->width);
+	cursor->glass = wlr_scene_tree_create(audience->over);
+	wlr_scene_node_raise_to_top(&audience->pointer->node);
+
+	struct qoo_output *output = audience->output;
+	int desktop = audience->desktop;
+	audience->output = NULL; // (and they are brought there)
+	wlr_cursor_warp_closest(cursor->wlr_cursor, NULL,
+		output->box.x + output->box.width / 2.0, output->box.y + output->box.height / 2.0);
+	qoo_cursor_put(cursor, output, desktop);
+	qoo_views_sync(server);
+	qoo_own_place(cursor);
+	qoo_cursor_unpark(cursor);
+	return true;
+}
+
+/* (While it is still known whose picture it is.) */
+void qoo_own_end(struct qoo_audience *audience) {
+	struct qoo_server *server = audience->server;
+	struct qoo_cursor *cursor = audience->cursor;
+	if (cursor) {
+		qoo_launcher_close(cursor);
+		qoo_cursor_end_interactive(cursor);
+		qoo_guest_let_go(cursor);
+		qoo_panel_own_end(cursor);
+		cursor->glass = NULL;
+		audience->cursor = NULL;
+		struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
+		if (grant) {
+			grant->guest = 0;
+			qoo_grant_revoke(server, grant);
+		}
+	}
+	free(audience->other);
+	free(audience->view);
+	audience->other = NULL;
+	audience->view = NULL;
+	audience->nother = audience->nview = 0;
+	audience->people = NULL;
+	audience->over = NULL; // (all of it goes with the picture)
+	audience->snap = NULL;
+}
+
+/* Their window has another size. */
+void qoo_own_resize(struct qoo_audience *audience, int width, int height) {
+	struct qoo_cursor *cursor = audience->cursor;
+	int bar = audience->server->panel_height;
+	audience->width = width;
+	audience->height = height;
+	audience->mx = width / 2.0;
+	audience->my = bar + (height - bar) / 2.0;
+	if (cursor) {
+		qoo_launcher_close(cursor);
+		cursor->guest_x = fmin(cursor->guest_x, width - 1);
+		cursor->guest_y = fmin(cursor->guest_y, height - 1);
+		qoo_panel_own(cursor, audience->over, width);
+	}
+	qoo_own_aim(audience);
+	changed(audience);
+}

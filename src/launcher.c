@@ -374,9 +374,10 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 	qoo_arrange_changed_by(cursor);
 	launcher->repeat_timer =
 		wl_event_loop_add_timer(server->loop, launcher_handle_repeat, launcher);
-	launcher->node = wlr_scene_buffer_create(server->layer_popups, NULL);
+	launcher->node = wlr_scene_buffer_create(cursor->glass ? cursor->glass :
+		server->layer_popups, NULL);
 	cursor->launcher = launcher;
-	if (!qoo_cursor_view(cursor)) {
+	if (!qoo_cursor_view(cursor) && !cursor->glass) {
 		qoo_fade_in(qoo_cursor_output(cursor), launcher->node);
 	}
 	/* While it is open this cursor's keys go to it, so its window must stop
@@ -390,7 +391,8 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 
 /* Its picture is where its cursor's desktop is drawn. */
 static void launcher_place_node(struct qoo_launcher *launcher) {
-	struct qoo_shadow *view = qoo_cursor_view(launcher->cursor);
+	struct qoo_shadow *view = launcher->cursor->glass ? NULL :
+		qoo_cursor_view(launcher->cursor);
 	wlr_scene_node_set_position(&launcher->node->node,
 		launcher->x + (view ? view->dx : 0), launcher->y + (view ? view->dy : 0));
 }
@@ -406,11 +408,12 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 		int height) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct wlr_box area;
-	double at_x = cursor->wlr_cursor->x, at_y = cursor->wlr_cursor->y;
+	double at_x, at_y;
+	qoo_cursor_glass(cursor, &at_x, &at_y);
 	if (launcher->sheet) {
 		qoo_sheet_opened_at(launcher->sheet, &at_x, &at_y); // (it stays on that screen)
 	}
-	qoo_output_usable_box(cursor->server, at_x, at_y, &area);
+	qoo_cursor_glass_area(cursor, at_x, at_y, &area);
 	if (area.width > 0) {
 		if (x + width > area.x + area.width - 8) x = area.x + area.width - 8 - width;
 		if (y + height > area.y + area.height - 8) y = area.y + area.height - 8 - height;
@@ -434,18 +437,20 @@ void qoo_launcher_open(struct qoo_cursor *cursor) {
 	if (!launcher) {
 		return;
 	}
-	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
+	struct qoo_grant *grant = qoo_lent(cursor);
 	launcher->contained = grant && grant->apart == QOO_APART_BOX;
-	launcher->apps = qoo_apps_load(server, !grant, launcher->contained);
+	launcher->apps = qoo_apps_load(server, !grant,
+		!grant && (!cursor->own || qoo_cursor_admin(cursor)), launcher->contained);
 	launcher_refilter(launcher);
 
 	/* Open where the cursor is, kept fully on its screen. */
 	struct wlr_box area;
-	qoo_output_usable_box(server, cursor->wlr_cursor->x, cursor->wlr_cursor->y,
-		&area);
+	double at_x, at_y;
+	qoo_cursor_glass(cursor, &at_x, &at_y);
+	qoo_cursor_glass_area(cursor, at_x, at_y, &area);
 	int full_height = LAUNCHER_SEARCH + LAUNCHER_ROWS * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
-	int x = (int)cursor->wlr_cursor->x - LAUNCHER_WIDTH / 2;
-	int y = (int)cursor->wlr_cursor->y - LAUNCHER_SEARCH / 2;
+	int x = (int)at_x - LAUNCHER_WIDTH / 2;
+	int y = (int)at_y - LAUNCHER_SEARCH / 2;
 	if (area.width > 0) {
 		if (x + LAUNCHER_WIDTH > area.x + area.width - 8) x = area.x + area.width - 8 - LAUNCHER_WIDTH;
 		if (y + full_height > area.y + area.height - 8) y = area.y + area.height - 8 - full_height;
@@ -472,7 +477,7 @@ struct qoo_cursor *qoo_launcher_at(struct qoo_server *server,
 	struct qoo_cursor *cursor, *found = NULL;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_launcher *launcher = cursor->launcher;
-		if (launcher && qoo_cursor_view(cursor) == view && lx >= launcher->x && lx < launcher->x + launcher->width &&
+		if (launcher && !cursor->glass && qoo_cursor_view(cursor) == view && lx >= launcher->x && lx < launcher->x + launcher->width &&
 				ly >= launcher->y && ly < launcher->y + launcher->height) {
 			found = cursor; // later cursors' launchers are drawn on top
 		}

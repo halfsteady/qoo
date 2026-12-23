@@ -192,6 +192,9 @@ void qoo_cursor_default_image(struct qoo_cursor *cursor) {
 }
 
 static void cursor_update_tag(struct qoo_cursor *cursor) {
+	if (!wl_list_empty(&cursor->server->audiences)) {
+		qoo_own_moved(cursor);
+	}
 	if (cursor->guest) {
 		qoo_audience_pointer(cursor);
 	}
@@ -290,7 +293,7 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 
 /* Focus a window on purpose: it also comes to the front. */
 static void cursor_take(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
-	if (cursor->guest) {
+	if (cursor->guest && !cursor->own) {
 		qoo_cursor_set_focus_quiet(cursor, toplevel);
 		return; // (what is in front is not theirs to say)
 	}
@@ -336,7 +339,7 @@ static void cursor_take(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel
 void qoo_cursor_set_focus(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel) {
 	cursor_take(cursor, toplevel);
-	if (toplevel && cursor->focus == toplevel && !cursor->guest) {
+	if (toplevel && cursor->focus == toplevel && (!cursor->guest || cursor->own)) {
 		qoo_plane_reveal(cursor, toplevel);
 	}
 }
@@ -536,6 +539,7 @@ static void cursor_update_snap(struct qoo_cursor *cursor) {
 		if (cursor->snap_rect) {
 			wlr_scene_node_set_enabled(&cursor->snap_rect->node, false);
 		}
+		qoo_own_snap(cursor, NULL);
 		qoo_plane_edge(cursor);
 		return;
 	}
@@ -562,6 +566,7 @@ static void cursor_update_snap(struct qoo_cursor *cursor) {
 		qoo_tile_box(&whole, snap, &area);
 	}
 	cursor->snap = snap;
+	qoo_own_snap(cursor, snap == QOO_TILE_NONE ? NULL : &area);
 	if (snap == QOO_TILE_NONE) {
 		if (cursor->snap_rect) {
 			wlr_scene_node_set_enabled(&cursor->snap_rect->node, false);
@@ -584,7 +589,8 @@ static void cursor_update_snap(struct qoo_cursor *cursor) {
 static void cursor_process_move(struct qoo_cursor *cursor) {
 	struct wlr_box box;
 	double x, y;
-	qoo_plane_point(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &x, &y);
+	qoo_cursor_glass(cursor, &x, &y);
+	qoo_plane_point(cursor, x, y, &x, &y);
 	qoo_toplevel_frame_box(cursor->grabbed, &box);
 	box.x = (int)floor(x - cursor->grab_x);
 	box.y = (int)floor(y - cursor->grab_y);
@@ -597,16 +603,18 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 	wlr_scene_node_set_position(&cursor->grabbed->tree->node, box.x, box.y);
 	qoo_arrange_changed_by(cursor);
 	/* Carried onto another screen, it is that screen's window from then on. */
-	qoo_toplevel_follow(cursor->grabbed, cursor->wlr_cursor->x,
-		cursor->wlr_cursor->y);
+	if (!cursor->own) {
+		qoo_toplevel_follow(cursor->grabbed, cursor->wlr_cursor->x,
+			cursor->wlr_cursor->y);
+	}
 	cursor_update_snap(cursor);
 }
 
 static void cursor_process_resize(struct qoo_cursor *cursor) {
 	struct qoo_toplevel *toplevel = cursor->grabbed;
 	double border_x, border_y;
-	qoo_plane_point(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &border_x,
-		&border_y);
+	qoo_cursor_glass(cursor, &border_x, &border_y);
+	qoo_plane_point(cursor, border_x, border_y, &border_x, &border_y);
 	border_x -= cursor->grab_x;
 	border_y -= cursor->grab_y;
 	int left = cursor->grab_box.x;
@@ -672,9 +680,18 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 	if (cursor->launcher) {
 		return NULL; // (a press anywhere only puts that away)
 	}
-	wlr_output_layout_closest_point(cursor->server->output_layout,
-		cursor->fence ? cursor->fence->wlr_output : NULL, lx, ly, &lx, &ly);
-	cursor_hit_test(cursor, lx, ly, &hit);
+	if (cursor->own) {
+		double x = cursor->guest_x, y = cursor->guest_y;
+		cursor->guest_x = lx;
+		cursor->guest_y = ly;
+		cursor_hit_test(cursor, lx, ly, &hit);
+		cursor->guest_x = x;
+		cursor->guest_y = y;
+	} else {
+		wlr_output_layout_closest_point(cursor->server->output_layout,
+			cursor->fence ? cursor->fence->wlr_output : NULL, lx, ly, &lx, &ly);
+		cursor_hit_test(cursor, lx, ly, &hit);
+	}
 	return hit.part == QOO_HIT_BARRED ? QOO_NOT_ITS :
 		hit.toplevel && hit.part != QOO_HIT_SURFACE &&
 		!qoo_may(cursor, hit.toplevel, QOO_ALL) ? QOO_NOT_TO_MOVE : NULL; // (its frame)
@@ -724,7 +741,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	if (!live) {
 		return;
 	}
-	if (!cursor->guest) {
+	if (!cursor->guest || cursor->own) {
 		qoo_panel_hover(cursor);
 	}
 	if (!view && server->any_full_top && !cursor->guest) {
@@ -784,7 +801,9 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 			shape = QOO_SHAPE_NOT_ALLOWED;
 		} else if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner == cursor) {
 			/* (Over the shell or a title bar, the pointer belongs to no app.) */
-			qoo_launcher_motion(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y);
+			double gx, gy;
+			qoo_cursor_glass(cursor, &gx, &gy);
+			qoo_launcher_motion(cursor, gx, gy);
 		} else if (hit.part == QOO_HIT_OVERVIEW) {
 			qoo_overview_motion(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y);
 		}
@@ -830,7 +849,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel, enum qoo_cursor_mode mode,
 		uint32_t edges) {
-	if (cursor->guest || !qoo_may(cursor, toplevel, QOO_ALL)) {
+	if ((cursor->guest && !cursor->own) || !qoo_may(cursor, toplevel, QOO_ALL)) {
 		return; // (to use a window is not to move it)
 	}
 	/* One cursor per window at a time for move/resize. */
@@ -844,8 +863,8 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 		return;
 	}
 	double hold_x, hold_y, press_x, press_y; // (among the windows)
-	qoo_plane_point(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hold_x,
-		&hold_y);
+	qoo_cursor_glass(cursor, &hold_x, &hold_y);
+	qoo_plane_point(cursor, hold_x, hold_y, &hold_x, &hold_y);
 	qoo_plane_point(cursor, cursor->press_x, cursor->press_y, &press_x, &press_y);
 	if (mode == QOO_MODE_MOVE) {
 		/* Dragging a maximized or half-screen window pulls it free. */
@@ -915,6 +934,7 @@ void qoo_cursor_end_interactive(struct qoo_cursor *cursor) {
 	if (cursor->snap_rect) {
 		wlr_scene_node_set_enabled(&cursor->snap_rect->node, false);
 	}
+	qoo_own_snap(cursor, NULL);
 	if (panned) {
 		qoo_plane_let_go(cursor);
 	}
@@ -956,7 +976,7 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	struct qoo_toplevel *next = NULL, *candidate;
 	/* (A guest's keys go where they have clicked, and nowhere else.) */
 	wl_list_for_each(candidate, &cursor->server->toplevels, link) {
-		if (!cursor->guest && candidate != toplevel && qoo_toplevel_visible(candidate) &&
+		if ((!cursor->guest || cursor->own) && candidate != toplevel && qoo_toplevel_visible(candidate) &&
 				candidate->output == toplevel->output &&
 				qoo_toplevel_in_reach(candidate, cursor) &&
 				qoo_toplevel_focus_count(candidate) == 0) {
@@ -982,7 +1002,8 @@ static uint32_t edges_for_quadrant(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel) {
 	struct wlr_box box;
 	double lx, ly;
-	qoo_plane_point(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &lx, &ly);
+	qoo_cursor_glass(cursor, &lx, &ly);
+	qoo_plane_point(cursor, lx, ly, &lx, &ly);
 	qoo_toplevel_frame_box(toplevel, &box);
 	uint32_t edges = 0;
 	edges |= lx < box.x + box.width / 2.0 ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT;
@@ -1138,8 +1159,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		return; // not on the desktop that is showing: nothing there is its to press
 	}
 	if (cursor->buttons_down++ == 0) {
-		cursor->press_x = cursor->wlr_cursor->x;
-		cursor->press_y = cursor->wlr_cursor->y;
+		qoo_cursor_glass(cursor, &cursor->press_x, &cursor->press_y);
 	}
 	if (cursor->mode != QOO_MODE_PASSTHROUGH) {
 		return;
@@ -1148,11 +1168,12 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	if (server->locked) {
 		return; // the lock screen takes no clicks
 	}
-	if (cursor->guest) {
+	if (cursor->guest && !cursor->own) {
 		cursor_guest_press(cursor, time, button);
 		return;
 	}
-	double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
+	double lx, ly;
+	qoo_cursor_glass(cursor, &lx, &ly);
 	struct qoo_hit hit;
 	cursor_hit_test(cursor, lx, ly, &hit);
 	if (turned_away(cursor)) {
@@ -1318,13 +1339,16 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 	if (cursor->server->locked || !qoo_cursor_live(cursor)) {
 		return;
 	}
-	if (cursor->guest) {
+	if (cursor->guest && !cursor->own) {
 		cursor_scroll_app(cursor, time, orientation, delta, delta_discrete, source,
 			direction);
 		return;
 	}
-	struct qoo_cursor *owner = qoo_launcher_at(cursor->server,
-		qoo_cursor_view(cursor), cursor->wlr_cursor->x, cursor->wlr_cursor->y);
+	struct qoo_hit hit;
+	cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
+	struct qoo_cursor *owner = cursor->own ? hit.launcher_owner :
+		qoo_launcher_at(cursor->server, qoo_cursor_view(cursor),
+		cursor->wlr_cursor->x, cursor->wlr_cursor->y);
 	if (owner) {
 		if (owner == cursor && orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
 			/* A wheel gives a click at a time (15), a touchpad a great many
@@ -1341,16 +1365,13 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		}
 		return;
 	}
-	struct qoo_hit hit;
 	if (qoo_overview_at(cursor)) {
-		cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
 		if (hit.part == QOO_HIT_OVERVIEW) {
 			qoo_overview_scroll(cursor, delta);
 			return;
 		}
 	}
 	if (qoo_plane_movable(cursor)) {
-		cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
 		uint32_t mods = wlr_keyboard_get_modifiers(qoo_cursor_keyboard(cursor));
 		if (hit.part != QOO_HIT_PANEL && hit.part != QOO_HIT_TOAST &&
 				qoo_plane_scroll(cursor, orientation, delta,
@@ -1377,7 +1398,14 @@ void qoo_cursor_warp(struct qoo_cursor *cursor, double lx, double ly,
 		return;
 	}
 	cursor->pointer_seq = ++cursor->server->seq;
-	wlr_cursor_warp_closest(cursor->wlr_cursor, NULL, lx, ly);
+	if (cursor->own) { // (a place in their picture, and they go there in it)
+		int width = 1, height = 1;
+		qoo_audience_size(cursor->server, cursor->guest, &width, &height);
+		cursor->guest_x = fmax(0, fmin(width - 1, lx));
+		cursor->guest_y = fmax(0, fmin(height - 1, ly));
+	} else {
+		wlr_cursor_warp_closest(cursor->wlr_cursor, NULL, lx, ly);
+	}
 	qoo_cursor_arrive(cursor);
 	qoo_cursor_update_pointer(cursor, time);
 	qoo_cursor_frame(cursor);

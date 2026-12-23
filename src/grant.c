@@ -81,6 +81,18 @@ struct qoo_grant *qoo_grant_for_cursor(struct qoo_server *server,
 	return NULL;
 }
 
+/* The loan of a cursor that is a program's. (Whoever has a screen of their own
+ * is a person, though what they have is ended and paused in the same way.) */
+struct qoo_grant *qoo_lent(struct qoo_cursor *cursor) {
+	return cursor && !cursor->own ? qoo_grant_for_cursor(cursor->server, cursor->id) :
+		NULL;
+}
+
+/* A cursor that is no person's doing, but a program's. */
+bool qoo_cursor_program(struct qoo_cursor *cursor) {
+	return qoo_cursor_roams(cursor) && !cursor->own;
+}
+
 /* Share `cursor`, or with none a new cursor made for the purpose: that is an
  * agent's, or if that is said, somebody's whom qoo knows already. */
 struct qoo_grant *qoo_grant_create(struct qoo_server *server,
