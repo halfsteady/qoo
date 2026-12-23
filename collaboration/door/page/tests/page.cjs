@@ -23,6 +23,8 @@ async function run(page) {
   const base = 'https://qoo.invalid';
   const failures = [];
   const sockets = [];
+  const frames = [];
+  let main;
   let people = [
     { name: 'Jo', color: '#72d8ff', admin: true, desktop: 'Main' },
     { name: 'Bea', color: '#ffb878', desktop: 'Studio' },
@@ -38,7 +40,7 @@ async function run(page) {
       }
       if (url.pathname === '/api/here') {
         if (people === null) return route.fulfill({ status: 503 });
-        return route.fulfill({ json: { ok: true, people, desktops: ['Main', 'Studio'] } });
+        return route.fulfill({ json: { ok: true, main, people, desktops: ['Main', 'Studio'] } });
       }
       if (url.pathname === '/novnc/core/rfb.js') {
         return route.fulfill({ contentType: 'text/javascript', body: mock });
@@ -49,8 +51,10 @@ async function run(page) {
   });
   await page.routeWebSocket('**/*', ws => {
     sockets.push(ws);
+    const index = sockets.length - 1;
+    ws.onMessage(data => frames.push([index, data]));
     if (sockets.length === 1) ws.close({ code: 1008, reason: 'Too many screens <b>now</b>' });
-    else ws.send('ready');
+    else if (sockets.length !== 2) ws.send('ready');
   });
   const visit = async () => {
     await page.goto(base);
@@ -59,6 +63,7 @@ async function run(page) {
   const visible = selector => page.locator(selector).waitFor();
   const click = selector => page.locator(selector).click();
   await visit();
+  await visible('#main'); // Older gateways omit the flag.
   assert.equal(await page.locator('#people li').count(), 3);
   assert.deepEqual(await page.locator('.badge').allTextContents(), ['admin', 'agent']);
   for (const [width, height] of [[1280, 800], [740, 640], [390, 844], [320, 660]]) {
@@ -91,7 +96,7 @@ async function run(page) {
     assert.equal(sockets.length, 0);
   }
   const name = 'Zoë + / & 🐚';
-  await page.fill('#name', '  ' + name + ' ');
+  await page.fill('#name', '  ' + name.normalize('NFD') + ' ');
   await click('#join button');
   await visible('#lost');
   assert.equal(await page.innerText('#reason'), 'Too many screens <b>now</b>');
@@ -100,8 +105,25 @@ async function run(page) {
   assert.equal(url.origin + url.pathname, 'wss://qoo.invalid/ws');
   assert.deepEqual(Object.fromEntries(url.searchParams), { screen: 'own', name, width: '320', height: '660' });
   await click('#retry');
+  await visible('#display canvas');
+  await page.setViewportSize({ width: 400, height: 680 });
+  await page.waitForTimeout(450);
+  assert.deepEqual(frames, []);
+  sockets[1].send('ready');
   await visible('#state.live');
   assert(await page.evaluate(() => view.scaleViewport && !view.resizeSession && view.socket.protocol === 'binary'));
+  await page.waitForTimeout(450);
+  assert.deepEqual(frames, [[1, 'size 400x680']]);
+  for (const width of [440, 460, 480]) await page.setViewportSize({ width, height: 701 });
+  await page.waitForTimeout(100);
+  assert.equal(frames.length, 1);
+  await page.waitForTimeout(350);
+  assert.deepEqual(frames, [[1, 'size 400x680'], [1, 'size 480x701']]);
+  await page.setViewportSize({ width: 500, height: 702 });
+  await page.setViewportSize({ width: 480, height: 701 });
+  await page.waitForTimeout(450);
+  assert.equal(frames.length, 2);
+  await page.setViewportSize({ width: 560, height: 710 });
   await page.evaluate(() => { window.old = view; });
   await sockets[1].close({ code: 1000 });
   await visible('#lost');
@@ -111,6 +133,7 @@ async function run(page) {
   await click('#main');
   await visible('#state.live');
   assert.equal(sockets[2].url(), 'wss://qoo.invalid/ws?screen=main');
+  await page.setViewportSize({ width: 700, height: 540 });
   await page.evaluate(() => {
     old.target.append(document.createElement('canvas'));
     old.dispatchEvent(new Event('disconnect'));
@@ -118,6 +141,7 @@ async function run(page) {
   assert.equal(await page.locator('canvas').count(), 1);
   await page.mouse.move(1, 1);
   await visible('#handle');
+  assert.equal(frames.length, 2, 'No stale or main-screen resizes');
   await click('#handle');
   if (await page.evaluate(() => document.fullscreenEnabled)) {
     await click('#full');
@@ -129,7 +153,16 @@ async function run(page) {
   await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
   people = [];
+  main = false;
   await visit();
+  assert(await page.isHidden('#main'));
+  assert.doesNotMatch(await page.innerText('#intro'), /main screen/);
+  main = true;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await visible('#main');
+  main = false;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('#main').waitFor({ state: 'hidden' });
   assert.match(await page.innerText('#list-status'), /Nobody/);
   assert.equal(await page.inputValue('#name'), name);
   people = null;
@@ -145,11 +178,13 @@ async function run(page) {
   await click('#join button');
   await visible('#state.live');
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), '🐚'.repeat(40));
+  await page.waitForTimeout(450);
+  assert.equal(frames.length, 2, 'No redundant opening size');
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
   await visible('#lost');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, names, refusal, reconnect, late events, controls and cleanup');
+  console.log('PASS layouts, presence, main availability, names, refusal, reconnect, resize, late events, controls and cleanup');
 }
 
 (async () => {
