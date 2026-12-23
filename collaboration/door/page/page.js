@@ -304,7 +304,7 @@ function tip(message, once) {
 function narrowTip(width) {
   // Match PANEL_NARROW in src/panel.c. Fit depends on the selected window.
   if (width > 0 && width < 640 && document.activeElement !== $('typing')) {
-    tip('Tap the grid to open an app, or the window count or icon to pick one. Tap Fit when it appears.', 'seenWindowsTip');
+    tip('Tap Apps or the grid to open an app. Tap the window count or icon to pick a window. Tap Fit when it appears.', 'seenWindowsTip');
   }
 }
 
