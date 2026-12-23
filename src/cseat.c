@@ -252,6 +252,7 @@ static void cseat_request_start_drag(struct wl_listener *listener, void *data) {
 static void cseat_client_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_cseat *cs = wl_container_of(listener, cs, client_destroy);
 	struct qoo_server *server = cs->server;
+	cs->going = true;
 	qoo_drag_disconnect(cs);
 
 	struct qoo_cursor *cursor;

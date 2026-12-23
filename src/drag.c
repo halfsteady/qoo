@@ -111,6 +111,21 @@ static void finished(struct wlr_data_source *base) {
 	wlr_data_source_dnd_finish(d->real);
 }
 
+/* In the middle of a drag wlroots tells an app nothing of the keyboard: not of a key
+ * that is let go of, nor that somebody types elsewhere now. */
+void qoo_drag_keys(struct qoo_cseat *cs) {
+	if (cs->seat->drag) cs->keys_missed = true;
+}
+
+/* It is over: the app hears how things are. (Which keys are down is said to one that
+ * comes to be typed in, so it is out of it for a moment if it has missed any.) */
+static void keys_again(struct qoo_cseat *cs) {
+	if (cs->going) return;
+	if (cs->keys_missed) wlr_seat_keyboard_notify_clear_focus(cs->seat);
+	cs->keys_missed = false;
+	qoo_cseat_sync_keyboard(cs, -1);
+}
+
 /* wlroots tears down the destination grab and offers before calling this.
  * A leave during motion never cancels the drag at its origin. */
 static void dispose(struct wlr_data_source *base) {
@@ -118,6 +133,7 @@ static void dispose(struct wlr_data_source *base) {
 	if (d->from->outgoing == d) d->from->outgoing = NULL;
 	if (d->to->incoming == d) d->to->incoming = NULL;
 	if (d->timer) wl_event_source_remove(d->timer);
+	if (!d->dropped) keys_again(d->to);
 	if (d->real) {
 		wl_list_remove(&d->gone.link);
 		if (d->dropped && !d->finished) {
@@ -264,6 +280,7 @@ void qoo_drag_release(struct qoo_cursor *by, struct qoo_hit *hit, uint32_t time,
 			wlr_seat_pointer_notify_button(seat, time, button, WL_POINTER_BUTTON_STATE_PRESSED);
 			wlr_seat_pointer_notify_button(seat, time, button, WL_POINTER_BUTTON_STATE_RELEASED);
 			if (from->outgoing && from->outgoing->dropped) {
+				keys_again(from->outgoing->to);
 				wlr_seat_pointer_end_grab(from->seat);
 				return;
 			}
@@ -351,6 +368,7 @@ static void ended(struct wl_listener *listener, void *data) {
 			seat->pointer_state.grab_button, WL_POINTER_BUTTON_STATE_RELEASED);
 	}
 	if (cs->pointer_owner) qoo_cursor_drag_ended(cs->pointer_owner);
+	keys_again(cs);
 }
 
 void qoo_drag_start(struct qoo_cseat *cs, struct wlr_seat_request_start_drag_event *event) {

@@ -808,6 +808,7 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 			qoo_clip_paste(cs, cursor);
 		}
 	}
+	qoo_drag_keys(cs);
 	wlr_seat_set_keyboard(cs->seat, kb);
 	uint32_t before = wl_display_get_serial(cs->server->display);
 	wlr_seat_keyboard_notify_key(cs->seat, event->time_msec, event->keycode,
@@ -826,6 +827,7 @@ static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) 
 	if (!cs || cs->keyboard_owner != cursor || qoo_cursor_unheard(cursor)) {
 		return;
 	}
+	qoo_drag_keys(cs);
 	wlr_seat_set_keyboard(cs->seat, device->keyboard);
 	wlr_seat_keyboard_notify_modifiers(cs->seat, &device->keyboard->modifiers);
 }

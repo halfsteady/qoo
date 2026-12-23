@@ -8696,6 +8696,71 @@ def test_drag_released_on_the_bar(s):
     s.alive()
 
 
+def test_the_keyboard_after_a_drag(s):
+    """What somebody types goes elsewhere while they drag. wlroots tells an app nothing of
+    that in the middle of a drag: it has to hear of it when that is over, or it goes on
+    looking as if it were the one that is typed in."""
+    src, a, dst, b = drag_pair(s)
+    for end in ("drop", "escape", "over nothing"):
+        s.cmd("focus", 1, a)
+        wait_for(lambda: s.cursors()[1]["focus"] == a, "the first to be typed in")
+        time.sleep(0.2)
+        drag_over(s, src, a, dst, b)
+        s.cmd("focus", 1, b)
+        wait_for(lambda: dst.heard("typing"), "the other to be typed in")
+        seen = len(dst.heard("ready-copy"))
+        s.cmd("move", 1, *inside(s, b, 90, 80))
+        if end == "drop":
+            wait_for(lambda: len(dst.heard("ready-copy")) > seen, "the target")
+            s.cmd("button", 1, "left", "up")
+            wait_for(lambda: src.heard("finished"), "it to be dropped")
+        else:
+            if end == "escape":
+                s.cmd("key", 1, "Escape")
+            else:
+                s.cmd("move", 1, 800, 850)
+            s.cmd("button", 1, "left", "up")
+            wait_for(lambda: src.heard("cancelled"), "it to be let go of")
+        wait_for(lambda: src.heard("typing", "nottyping")[-1:] == ["nottyping from"],
+                 f"the first to hear that it is not typed in, after {end}: {src.said()[-12:]}")
+        s.cmd("key", 1, "x")
+        wait_for(lambda: dst.heard("key"), "the letter in the other")
+        assert dst.heard("typing", "nottyping")[-1:] == ["typing to"] and not src.heard("key"), dst.said()
+        # And the other way about: it hears of it when it is typed in again.
+        src.listen()
+        s.cmd("focus", 1, a)
+        wait_for(lambda: src.heard("typing") == ["typing from"], "the first to hear that it is typed in")
+    s.alive()
+
+
+def test_a_key_let_go_of_in_a_drag(s):
+    """Ctrl is held when they begin to drag, and not when they are through. The next letter
+    is a letter; and one that was down is not down for ever. If nothing was, the app is
+    not told anything."""
+    src, a, dst, b = drag_pair(s)
+    s.cmd("focus", 1, a)
+    for w in (b, a):  # (to another app; and within one)
+        for key in ("ctrl", "a", None):
+            src.listen()
+            if key:
+                s.cmd("key", 1, key, "down")
+                wait_for(lambda: src.heard("held" if key == "ctrl" else "key"), "it to be down")
+            start_carry(s, src, "from", inside(s, a, 80, 80))
+            s.cmd("move", 1, *inside(s, w, 120, 80))
+            if key:
+                s.cmd("key", 1, key, "up")
+            s.cmd("move", 1, 800, 850)
+            s.cmd("button", 1, "left", "up")
+            wait_for(lambda: src.heard("cancelled"), "it to be let go of")
+            time.sleep(0.2)
+            told = src.heard("typing", "nottyping", "held", "key")
+            assert told[-3:] == ["nottyping from", "typing from", "held 0"] if key else not told, (key, told)
+            src.listen()
+            s.cmd("key", 1, "b")
+            wait_for(lambda: src.heard("key", "held") == ["key from down", "key from up"], "the letter by itself")
+    s.alive()
+
+
 def test_a_drop_and_what_opens(s):
     """Somebody else was the last to click in the app it is dropped on. The window it
     opens for that is of whoever dropped it there."""
@@ -19291,6 +19356,7 @@ TESTS = [
     test_drag_over_window_buttons, test_drag_through_the_desktop_bar, test_drag_by_desktop_keys,
     test_drag_on_a_screen_of_ones_own, test_drag_released_on_the_bar,
     test_drag_starts_over_the_bar, test_drag_over_a_covered_button, test_drag_scrolling_a_list,
+    test_the_keyboard_after_a_drag, test_a_key_let_go_of_in_a_drag,
     test_drag_to_another_app, test_drag_on_other_screens, test_a_drop_and_what_opens, test_a_drop_and_either_app_gone,
     test_two_drags_when_the_screen_turns,
     test_drag_text_between_editors, test_two_drags_at_once, test_drag_loses_its_source,

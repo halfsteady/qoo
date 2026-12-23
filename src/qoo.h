@@ -834,6 +834,8 @@ struct qoo_cseat {
 	struct wlr_scene_tree *drag_icon;
 	struct wl_listener icon_gone, icon_commit;
 	uint32_t drag_grant, drag_revision;
+	bool keys_missed; // some went up or down in the middle of a drag
+	bool going; // its client is
 	struct wl_listener drag_end;
 	struct qoo_drop *outgoing, *incoming;
 
@@ -1840,6 +1842,7 @@ void qoo_foreign_output_destroy(struct qoo_server *server,
 bool qoo_idle_inhibited(struct qoo_server *server);
 
 /* drag.c */
+void qoo_drag_keys(struct qoo_cseat *cs);
 bool qoo_drag_in_hand(struct qoo_cursor *by);
 bool qoo_drag_turn(struct qoo_cursor *by);
 void qoo_drag_start(struct qoo_cseat *cs, struct wlr_seat_request_start_drag_event *event);
