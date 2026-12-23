@@ -1030,14 +1030,14 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		if (n + 1 < size) n += (size_t)snprintf(text + n, size - n, __VA_ARGS__); \
 		if (n >= size) n = size - 1; \
 	} while (0)
-	if (refused) {
-		if (!refused->mapped || qoo_may_use(cursor, refused)) {
+	if (cursor->refused) {
+		if (!refused || !refused->mapped || qoo_may_use(cursor, refused)) {
 			return;
 		}
 		SAY("%s\nAn admin can let you use it", qoo_may(cursor, refused, QOO_SEE) ?
 			"You can only look at this window" : "This window is not open to you");
 		/* (On their own screen: on another, somebody else may read it.) */
-		if (cursor->focus && cursor->glass) {
+		if (cursor->glass && cursor->focus && qoo_may_use(cursor, cursor->focus)) {
 			SAY("\nWhat you type goes to “%.60s”", qoo_toplevel_title(cursor->focus));
 		}
 	} else if (cursor->hover_kind == PANEL_APPS && cursor->own && !qoo_may_open(cursor)) {
@@ -1404,11 +1404,12 @@ void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel)
 	if (!cursor->tip_timer) {
 		cursor->tip_timer = wl_event_loop_add_timer(cursor->server->loop, tip_show, cursor);
 	}
+	uint32_t till = qoo_now_msec() + REFUSED_MS; // (before the timer is set: not after it)
 	if (!cursor->tip_timer || wl_event_source_timer_update(cursor->tip_timer, REFUSED_MS) < 0) {
 		return; // (it would stay)
 	}
 	cursor->refused = toplevel->id;
-	cursor->refused_till = qoo_now_msec() + REFUSED_MS;
+	cursor->refused_till = till;
 	qoo_cursor_glass(cursor, &cursor->refused_x, &cursor->refused_y);
 	tip_hide(cursor);
 	tip_show(cursor);
@@ -1535,7 +1536,9 @@ void qoo_panel_hover(struct qoo_cursor *cursor) {
 		}
 		/* (From one to the next, there is no waiting again.) */
 		bool reading = cursor->tip_gone && qoo_now_msec() - cursor->tip_gone < 400;
-		wl_event_source_timer_update(cursor->tip_timer, reading ? 50 : 450);
+		if (cursor->tip_timer) {
+			wl_event_source_timer_update(cursor->tip_timer, reading ? 50 : 450);
+		}
 	} else if (cursor->tip_timer) {
 		wl_event_source_timer_update(cursor->tip_timer, 0);
 	}

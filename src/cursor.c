@@ -716,8 +716,10 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 		 * more to it than the desktop.) */
 		bool behind = hit->layer && hit->layer->layer_surface->current.layer ==
 			ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
+		struct qoo_toplevel *barred = hit->toplevel;
 		memset(hit, 0, sizeof(*hit));
 		hit->part = behind ? QOO_HIT_NONE : QOO_HIT_BARRED;
+		hit->barred = barred;
 	}
 	/* While a screen shows all its desktops, that is what people there have
 	 * under their pointers, in place of its windows. */

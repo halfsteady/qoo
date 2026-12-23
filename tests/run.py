@@ -11066,6 +11066,38 @@ def test_why_a_click_does_nothing(s):
     click(*alex.item("apps"))
     assert tip()["showing"] and tip()["text"].startswith("You cannot open apps here")
     assert not s.cmd("launcher", alex.cursor)["launcher"]
+    # It is there while they point at something else; what they are in is closed to them,
+    # or what they pressed goes.
+    level(s, "Alex", "window", b, "use")
+    level(s, "Alex", "window", a, "see")
+    put(s, a, 100, 100)
+    click(*alex.spot("sums", 100, 100))
+    click(*alex.spot("letter", 100, 100))
+    assert "“sums”" in tip()["text"] and tip()["showing"]
+    level(s, "Alex", "window", b, "see")
+    assert "“sums”" not in tip()["text"] and "only look" in tip()["text"]
+    alex.cmd("move", *alex.item("desktop", 2))
+    wait_for(lambda: tip()["showing"] and tip()["text"].startswith("Desktop 2"), "that desktop")
+    time.sleep(4)
+    assert tip()["showing"] and tip()["text"].startswith("Desktop 2")
+    click(*alex.spot("letter", 100, 100))
+    assert "only look" in tip()["text"]
+    s.cmd("close", a)
+    wait_for(lambda: not tip()["showing"] and not tip()["text"], "it to go with its window", timeout=2)
+    # At the main screen as well; without a title, which others would read there.
+    first, here = (Wire(os.path.join(s.runtime, "wayland-0")) for _ in range(2))
+    for mouse in (first, here):  # (the first is the cursor's that is here)
+        mouse.mouse()
+        mouse.move(1000, 350)
+        assert mouse.sync()
+    kim = wait_for(lambda: next((c for c in s.cursors() if c not in (1, alex.cursor)), None), "their cursor")
+    s.cmd("focus", kim, b)
+    level(s, kim, "window", b, "see")
+    here.button(1)
+    here.button(0)
+    assert here.sync()
+    wait_for(lambda: tip(kim)["showing"], "them to be told")
+    assert tip(kim)["text"] == "You can only look at this window\nAn admin can let you use it"
     # Somebody who leaves in the middle of it.
     click(*alex.spot("sums", 100, 100))
     assert tip()["showing"]
