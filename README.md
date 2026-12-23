@@ -934,13 +934,14 @@ What you choose takes effect at once and is kept in `~/.config/qoo/settings`
 (or `$QOO_SETTINGS`), a file qoo writes. `qooctl set terminal kitty` does the
 same from a script, and `qooctl settings` lists what has been set.
 
-After a restart, qoo asks whoever comes back whether to open their apps
-again, on their desktops and in their old places where they fit. It asks
-once, when you first move the pointer. Until you decide, the same offer is
-the first row in **Apps**; its × forgets it. You can also open them one at a
-time. Two windows of an app are two. An admin can open just their own or
-everything, and what somebody else had open is still theirs. What comes
-back inside each app is up to that app.
+After a restart, qoo shows whoever comes back what was open: a picture of
+each desktop with every window in its place, and whose it was. Open all of
+it, only your own, or click one window to open just that. They come back on
+their desktops, in their old places where they fit. qoo asks once, when you
+first move the pointer. Until you decide, the first row in **Apps** brings
+the same card back; its × forgets it. Only an admin sees what others had
+open, and it is still theirs when an admin opens it. What comes back inside
+each app is up to that app.
 
 In *Settings → General* you can choose *Ask*, *In Apps* (it is there, and
 nobody is asked) or *Off*. Every few seconds, if anything changed, qoo saves

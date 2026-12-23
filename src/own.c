@@ -134,7 +134,7 @@ static double whole(struct qoo_audience *audience, double *x, double *y) {
 
 /* Look from there: not so far off that nothing is left of what there is. (If
  * nothing was to begin with, they can only come nearer.) */
-static void look(struct qoo_audience *audience, double x, double y, double zoom) {
+static struct own_view *look(struct qoo_audience *audience, double x, double y, double zoom) {
 	double all[4], low[2], high[2], half[2] = {half_w(audience) / zoom,
 		half_h(audience) / zoom};
 	if (!everything(audience, all)) {
@@ -157,21 +157,24 @@ static void look(struct qoo_audience *audience, double x, double y, double zoom)
 		audience->y = floor(audience->y) + audience->my - floor(audience->my);
 	}
 	struct own_view *view = view_of(audience, true);
-	view->x = audience->x;
-	view->y = audience->y;
-	view->zoom = audience->zoom;
-	view->fitted = false;
+	if (view) {
+		view->x = audience->x;
+		view->y = audience->y;
+		view->zoom = audience->zoom;
+		view->fitted = false;
+	}
 	changed(audience);
 	if (sized) {
 		qoo_panel_update(audience->server); // (it says how big things are)
 	}
+	return view;
 }
 
 /* All of it, from there: and that is how it stays when their screen turns. */
 static void fit(struct qoo_audience *audience) {
 	double zoom = whole(audience, &audience->x, &audience->y);
-	look(audience, audience->x, audience->y, zoom);
-	view_of(audience, true)->fitted = true;
+	struct own_view *view = look(audience, audience->x, audience->y, zoom);
+	if (view) view->fitted = true;
 }
 
 /* That much of a desktop, as big as there is room for. */
@@ -1253,9 +1256,9 @@ static void turned(struct qoo_audience *audience, const double all[4],
 		struct qoo_toplevel *seen) {
 	struct own_view *view = view_of(audience, false);
 	if (view && view->fitted && all[2] > all[0]) {
-		look(audience, (all[0] + all[2]) / 2, (all[1] + all[3]) / 2,
+		view = look(audience, (all[0] + all[2]) / 2, (all[1] + all[3]) / 2,
 			fitting(audience, all[2] - all[0], all[3] - all[1]));
-		view_of(audience, true)->fitted = true;
+		if (view) view->fitted = true;
 		return;
 	}
 	struct wlr_box frame;

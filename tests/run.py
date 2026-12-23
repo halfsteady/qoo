@@ -4064,19 +4064,44 @@ class Reopening:
         return w
 
     @staticmethod
-    def offer(q, count, cursor=1, everything=0):
-        """What Apps offers them: how much of their own and, for an admin, of everybody's."""
+    def offer(q, count, cursor=1):
+        """How much Apps offers them: their own and, for an admin, everybody's."""
         q.cmd("launcher", cursor, "close")
         menu = q.cmd("launcher", cursor, "open")["launcher"]
         offers = [r for r in menu["results"] if r.startswith("Open again")]
-        if count or everything:
-            labels = [f"Open again {'mine' if everything else 'what was open'} ({count})"] if count else []
-            labels += [f"Open again everything ({everything})"] if everything else []
-            assert offers == labels == menu["results"][:len(labels)] and menu["selected"] == 0, menu
+        if count:
+            label = f"Open again what was open ({count})…"
+            assert offers == [label] and menu["results"][0] == label and menu["selected"] == 0, menu
         else:
             assert not offers, menu
             q.cmd("launcher", cursor, "close")
         return menu
+
+    @staticmethod
+    def card(q, cursor=1):
+        """What the card says that has all of it: each desktop, with what was open there and
+        whose it was; and its buttons."""
+        menu = sheet(q, cursor)
+        if not menu or "answer" not in [row["id"] for row in menu["rows"]]:
+            return None
+        said, desktop = {}, None
+        for row in menu["rows"]:
+            if row["kind"] == "header":
+                desktop = said.setdefault(row["label"], [])
+            elif row["kind"] == "item":
+                desktop.append((row["label"], row["value"]))
+        return said, [cell["name"] for cell in menu["rows"][-1]["cells"]]
+
+    @staticmethod
+    def back(q, cursor=1, mine=False):
+        """Enter in Apps, and Enter again on the card: all of it (or left from there: only
+        what is theirs)."""
+        q.cmd("key", cursor, "Return")
+        assert Reopening.card(q, cursor), sheet(q, cursor)
+        if mine:
+            q.cmd("key", cursor, "Left")
+        q.cmd("key", cursor, "Return")
+        assert not sheet(q, cursor), sheet(q, cursor)
 
 
 def test_reopen_apps(s):
@@ -4113,7 +4138,7 @@ def test_reopen_apps(s):
     with home.session("second", QOO_HEADLESS_SIZE="1400x850") as q:
         assert not q.windows() and not q.notifications() and not sheet(q)
         home.offer(q, 2)
-        q.cmd("key", 1, "Return")
+        home.back(q)
         w = titled(q, "TODAY")["id"]
         other = titled(q, "NOTEBOOK_MARKER")["id"]
         # A hidden terminal draws its new size when the desktop comes into view.
@@ -4142,7 +4167,7 @@ def test_reopen_on_an_infinite_desktop(s):
     with home.session("same") as q:
         assert infinite(q) == before
         home.offer(q, 1)
-        q.cmd("key", 1, "Return")
+        home.back(q)
         w = titled(q, "SCRIBBLE_MARKER")["id"]
         assert place(q, w) == was and infinite(q) == before
     with home.session("moved") as q:
@@ -4150,7 +4175,7 @@ def test_reopen_on_an_infinite_desktop(s):
             with open(os.path.join(home.apps, "scribble.desktop"), "w") as f:
                 f.write(f"[Desktop Entry]\nType=Application\nName=scribble\nExec={command}\n")
             home.offer(q, 1)
-            q.cmd("key", 1, "Return")
+            home.back(q)
 
         app = Told(q, 1, start=start)
         look(q, 1, "zoom", 1)
@@ -4178,7 +4203,7 @@ def test_reopen_on_an_infinite_desktop_of_ones_own(s):
         here = look(q, alex.cursor, "pan", -1800, 0)
         main = look(q, 1, "pan", -190, 230)
         home.offer(q, 1, alex.cursor)
-        alex.cmd("key", "Return")
+        home.back(q, alex.cursor)
         w = titled(q, "NOTEBOOK_MARKER")["id"]
         assert place(q, w) == (1110 - main["x"], 290 - main["y"])
         assert view_of(q, alex) == here and infinite(q) == main
@@ -4192,6 +4217,9 @@ def test_reopen_everything_on_an_infinite_desktop(s):
         alex = Own(q, "Alex")
         w = home.launch(q, "notebook", alex.cursor)
         put(q, w, 1110, 290)
+        robin = Own(q, "Robin")
+        w = home.launch(q, "scribble", robin.cursor)
+        put(q, w, 150, 130)
         look(q, 1, "pan", 320, -90)
         look(q, alex.cursor, "zoom", 0.64)
         theirs = look(q, alex.cursor, "pan", 420, -70)
@@ -4203,9 +4231,18 @@ def test_reopen_everything_on_an_infinite_desktop(s):
         main = look(q, 1, "pan", -190, 230)
         look(q, robin.cursor, "zoom", 1.25)
         here = look(q, robin.cursor, "pan", -2300, 110)
-        home.offer(q, 0, robin.cursor, everything=1)
+        home.offer(q, 2, robin.cursor)
         robin.cmd("key", "Return")
+        assert home.card(q, robin.cursor)[0] == {"Desktop 1": [("scribble", "You"), ("notebook", "Alex")]}
+        click_row(q, "window-1", robin.cursor)
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        settled(q)
+        assert place(q, w) == (150 - main["x"], 130 - main["y"])
+        assert view_of(q, robin) == here and view_of(q, alex) == theirs and infinite(q) == main
+        assert home.card(q, robin.cursor)[0] == {"Desktop 1": [("scribble", "Opened"), ("notebook", "Alex")]}
+        pick(q, "answer", "Open everything (1)", robin.cursor)
         w = titled(q, "NOTEBOOK_MARKER")["id"]
+        assert not sheet(q, robin.cursor)
         assert q.windows()[w]["opened_by"] == alex.who
         assert place(q, w) == (1110 - main["x"], 290 - main["y"])
         assert view_of(q, robin) == here and view_of(q, alex) == theirs and infinite(q) == main
@@ -4224,12 +4261,39 @@ def test_reopen_infinite_tile(s):
     with home.session("again") as q:
         now = look(q, 1, "pan", -100, 0)
         home.offer(q, 1)
-        q.cmd("key", 1, "Return")
+        home.back(q)
         w = titled(q, "SCRIBBLE_MARKER")["id"]
         wait_for(lambda: q.windows()[w]["width"] == 800, "the tile to come back")
         assert place(q, w) == (800 - now["x"], q.cmd("panel")["height"])
         q.cmd("tile", w, "none")
         assert place(q, w) == (300 - now["x"], 200)
+
+
+def test_reopen_infinite_tile_picture(s):
+    """A tile far from the other window looks just like one floating in the same place."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        height = 900 - q.cmd("panel")["height"]
+
+    def card(name, box):
+        with open(home.state, "w") as f:
+            f.write("c:1|HEADLESS-1|1|120 120 540 380 0 8|notebook\n")
+            f.write(f"c:1|HEADLESS-1|1|{box}|scribble\n")
+        os.chmod(home.state, 0o600)
+        with home.session(name) as q:
+            home.offer(q, 2)
+            q.cmd("key", 1, "Return")
+            assert home.card(q)
+            menu = sheet(q)
+            x, y = menu["x"], menu["y"]
+            return shot_image(q.cmd("shot", "screen", screen_name(q))).crop(
+                (x, y, x + menu["width"], y + menu["height"])).tobytes()
+
+    # The right half of a screenful starting at (4000, 2000).
+    tile = card("tile", "150 130 510 360 3 8|4000 2000")
+    assert tile == card("same", f"4800 2000 800 {height} 0 8")
+    assert tile != card("near", "150 130 510 360 3 8|0 0")
 
 
 def test_reopen_infinite_fullscreen(s):
@@ -4246,7 +4310,7 @@ def test_reopen_infinite_fullscreen(s):
         assert moved["x"] == 270
     with home.session("again") as q:
         home.offer(q, 1)
-        q.cmd("key", 1, "Return")
+        home.back(q)
         w = titled(q, "SCRIBBLE_MARKER")["id"]
         assert place(q, w) == (245 - moved["x"], 170 - moved["y"])
 
@@ -4263,7 +4327,7 @@ def test_reopen_infinite_near(s):
         w = q.spawn_window(alex.cursor, "foot -T nearby sleep 60")["id"]
         alex.cmd("view", "near", w)
         home.offer(q, 1, alex.cursor)
-        alex.cmd("key", "Return")
+        home.back(q, alex.cursor)
         titled(q, "NOTEBOOK_MARKER")
         settled(q)
         assert q.cmd("view", alex.cursor)["near"] == w
@@ -4281,7 +4345,7 @@ def test_reopen_infinite_old_file(s):
     with home.session("again") as q:
         assert infinite(q)["x"] == 300
         home.offer(q, 1)
-        q.cmd("key", 1, "Return")
+        home.back(q)
         w = titled(q, "SCRIBBLE_MARKER")["id"]
         assert place(q, w) == (-150, 180)
 
@@ -4297,7 +4361,7 @@ def reopen_before_activation(s, wrapper):
             with open(os.path.join(home.apps, "scribble.desktop"), "w") as f:
                 f.write(f"[Desktop Entry]\nType=Application\nName=scribble\nExec={wrapper}{command}\n")
             home.offer(q, 1)
-            q.cmd("key", 1, "Return")
+            home.back(q)
 
         app = Told(q, 1, start=reopen)
         w = app.new("later")
@@ -4353,7 +4417,7 @@ def test_reopen_two_of_one_and_terminals(s):
     assert len(read(home.state).splitlines()) == 4, read(home.state)
     with home.session("second") as q:
         home.offer(q, 4)
-        q.cmd("key", 1, "Return")
+        home.back(q)
         wait_for(lambda: len(q.windows()) == 4, "all four")
         wait_for(lambda: places(q) == was, f"each in its place: {was}")
         assert q.cursors()[1]["desktop"] == 1
@@ -4396,11 +4460,11 @@ exec footclient -s {own} -a scribble sleep 60
         os.unlink(own)
     with home.session("second") as q:
         alex = Own(q, "Alex A")
-        home.offer(q, 2, everything=3)
-        q.cmd("key", 1, "Return")
+        home.offer(q, 3)
+        home.back(q, mine=True)
         wait_for(lambda: len(q.windows()) == 2, "two of them")
         home.offer(q, 1, alex.cursor)
-        alex.cmd("key", "Return")
+        home.back(q, alex.cursor)
         wait_for(lambda: len(q.windows()) == 3, "all three")
         time.sleep(0.5)
         assert places(q, alex) == was, (was, places(q, alex))
@@ -4444,7 +4508,7 @@ def test_reopen_when_the_apps_go_first(s):
         assert "scribble" in read(home.state)
     with home.session("second", QOO_REOPEN_GONE_MS="300") as q:
         home.offer(q, 1)
-        q.cmd("key", 1, "Return")
+        home.back(q)
         w = titled(q, "SCRIBBLE_MARKER")["id"]
         assert q.windows()[w]["desktop"] == 2
         q.cmd("close", w)
@@ -4491,19 +4555,18 @@ def test_reopen_people(s):
         guest = Guest(q)
         assert guest.cursor and q.cmd("launcher", guest.cursor, "open")["launcher"] is None
         q.cmd("person", robin.who, "admin", "on")
-        home.offer(q, 0, robin.cursor, everything=3)
-        q.cmd("launcher", robin.cursor, "close")
-        home.offer(q, 1, everything=3)
-        q.cmd("key", 1, "Return")
+        home.offer(q, 3, robin.cursor)
+        home.offer(q, 3)
+        home.back(q, mine=True)
         titled(q, "SCRIBBLE_MARKER")
-        home.offer(q, 0, everything=2)
+        home.offer(q, 2)
         alex = Own(q, "Alex A", "640x480")
         alex.cmd("desktop", 1)
         level(q, alex.cursor, "desktop", screen_name(q), 2, "nothing")
         home.offer(q, 0, alex.cursor)
         level(q, alex.cursor, "desktop", screen_name(q), 2, "default")
         home.offer(q, 2, alex.cursor)
-        alex.cmd("key", "Return")
+        home.back(q, alex.cursor)
         wait_for(lambda: len(q.windows()) == 3, "the same app for each person and another for Alex")
         theirs = [w for w in q.windows().values() if w["opened_by"] == alex.who]
         assert sorted((w["title"], w["desktop"]) for w in theirs) == [
@@ -4511,39 +4574,41 @@ def test_reopen_people(s):
 
 
 def test_reopen_asks(s):
-    """Whoever comes back after a restart is asked once, about their own. An admin can have
-    everything back, and what somebody else had open is still theirs."""
+    """Whoever comes back after a restart is asked once, and sees what was open, where and
+    whose. An admin can have everything back, and what somebody else had is still theirs."""
     home = Reopening(s)
     with home.session("first") as q:
+        q.cmd("desktop-name", screen_name(q), 1, "Main")
+        q.cmd("desktop-infinite", screen_name(q), 2, "on")
         home.launch(q, "scribble")
-        home.launch(q, "notebook")
+        w = home.launch(q, "notebook")
+        q.cmd("send", w, "desktop", 2)
         alex = Own(q, "Alex")
         alex.cmd("desktop", 2)
         home.launch(q, "colours", alex.cursor)
 
-    def asked(q, cursor=1):
-        menu = sheet(q, cursor)
-        return menu and menu.get("title") == "Welcome back" and [
-            row["id"] for row in menu["rows"] if row["id"]]
+    def press(q, name, cursor=1):
+        time.sleep(0.6)
+        pick(q, "answer", name, cursor)
 
     kept = read(home.state)
     with home.session("own", asks=True) as q:
         assert not sheet(q)
         q.cmd("move", 1, 500, 400)
-        assert asked(q) == ["mine", "all", "later"], sheet(q)
-        assert "3 windows" in sheet(q)["rows"][0]["label"], sheet(q)
-        box = sheet_row(q, "mine")
+        assert sheet(q)["title"] == "Welcome back", sheet(q)
+        assert home.card(q) == ({"Main": [("scribble", "You")], "Desktop 2": [
+            ("notebook", "You"), ("colours", "Alex")]}, ["Not now", "Only mine (2)", "Open everything (3)"])
         # Enter that was on its way is not an answer; nor is a press (see below).
         q.cmd("key", 1, "Return")
-        assert asked(q) and not q.windows()
-        time.sleep(0.6)
-        click_row(q, "mine")
+        assert home.card(q) and not q.windows()
+        press(q, "Only mine (2)")
         wait_for(lambda: len(q.windows()) == 2, "their own two")
         settled(q)
-        assert sorted(w["title"] for w in q.windows().values()) == ["NOTEBOOK_MARKER", "SCRIBBLE_MARKER"]
+        assert sorted((w["title"], w["desktop"]) for w in q.windows().values()) == [
+            ("NOTEBOOK_MARKER", 2), ("SCRIBBLE_MARKER", 1)]
         q.cmd("move", 1, 600, 500)
         assert not sheet(q)
-        home.offer(q, 0, everything=1)
+        home.offer(q, 1)
         q.cmd("launcher", 1, "close")
         # Alex is no admin, and is asked about the one that is theirs. They come by a phone,
         # where the first thing is a tap: it goes there and presses, all at once.
@@ -4552,15 +4617,15 @@ def test_reopen_asks(s):
         assert not sheet(q, alex.cursor)
         phone.pointer(60, 640, 1)
         phone.pointer(60, 640, 0)
-        wait_for(lambda: asked(q, alex.cursor) == ["mine", "later"], "the question")
+        wait_for(lambda: home.card(q, alex.cursor), "the question")
         time.sleep(0.6)
-        assert asked(q, alex.cursor)
-        later = sheet_row(q, "later", alex.cursor)
+        assert sheet(q, alex.cursor)["title"] == "Welcome back, Alex"
+        assert home.card(q, alex.cursor) == ({"Desktop 2": [("colours", "You")]}, ["Not now", "Open it"])
+        later = sheet_row(q, "answer", alex.cursor)["cells"][0]
         for pressed in (1, 0):
-            phone.pointer(later["x"] + 30, later["y"] + later["height"] // 2, pressed)
+            phone.pointer(later["x"] + 20, later["y"] + later["height"] // 2, pressed)
         wait_for(lambda: not sheet(q, alex.cursor), "an answer by a tap")
         phone.close()
-        assert not sheet(q, alex.cursor)
         alex.cmd("move", 320, 300)
         assert not sheet(q, alex.cursor)
         home.offer(q, 1, alex.cursor)
@@ -4568,15 +4633,24 @@ def test_reopen_asks(s):
     with home.session("everything", asks=True) as q:
         q.cmd("move", 1, 20, 700)
         q.cmd("button", 1, "left")
-        assert asked(q) == ["mine", "all", "later"], sheet(q)
+        assert home.card(q), sheet(q)
         robin = Own(q, "Robin")
         robin.cmd("move", 300, 300)
         assert not sheet(q, robin.cursor)  # (they had nothing open)
         alex = Own(q, "Alex")
         alex.cmd("move", 300, 300)
-        assert asked(q, alex.cursor)
+        assert home.card(q, alex.cursor)
+        # One of them alone. The card stays, with everything where it was.
         time.sleep(0.6)
-        click_row(q, "all")
+        before = sheet(q)
+        click_row(q, "window-2")
+        w = titled(q, "NOTEBOOK_MARKER")
+        settled(q)
+        assert w["desktop"] == 2 and len(q.windows()) == 1, q.windows()
+        assert home.card(q) == ({"Main": [("scribble", "You")], "Desktop 2": [
+            ("notebook", "Opened"), ("colours", "Alex")]}, ["Not now", "Only mine (1)", "Open everything (2)"])
+        assert [row["y"] for row in sheet(q)["rows"]] == [row["y"] for row in before["rows"]]
+        press(q, "Open everything (2)")
         wait_for(lambda: len(q.windows()) == 3, "everything")
         settled(q)
         assert not sheet(q, alex.cursor)  # (there is nothing left to ask)
@@ -4584,12 +4658,40 @@ def test_reopen_asks(s):
         assert theirs["opened_by"] == alex.who and theirs["desktop"] == 2, theirs
         home.offer(q, 0)
     assert read(home.state) == kept
+    # Many of them, on a phone that is held sideways: the buttons are there all the same.
+    with open(home.state, "w") as f:
+        f.write("".join(f"c:1|HEADLESS-1|{desk}|{40 * n} 60 500 380 0 0|scribble\n" for desk in (1, 2, 3)
+                        for n in range(6)) + kept)
+    with home.session("many", asks=True) as q:
+        robin = Own(q, "Robin", "700x330")
+        q.cmd("person", robin.who, "admin", "on")
+        robin.cmd("move", 5, 300)
+        menu, last = sheet(q, robin.cursor), sheet_row(q, "window-21", robin.cursor)
+        foot = sheet_row(q, "answer", robin.cursor)
+        assert foot["visible"] and not last["visible"] and foot["y"] + foot["height"] <= 330, menu
+        assert [cell["name"] for cell in foot["cells"]] == ["Not now", "Open all (21)"], foot
+        time.sleep(0.6)
+        for _ in range(21):
+            robin.cmd("key", "Down")
+        last = sheet_row(q, "window-21", robin.cursor)
+        assert last["visible"] and last["y"] + last["height"] <= foot["y"], (last, foot)
+        assert sheet_row(q, "answer", robin.cursor)["y"] == foot["y"]
+        pick(q, "answer", "Not now", robin.cursor)
+        assert not sheet(q, robin.cursor) and not q.windows()
+    with open(home.state, "w") as f:
+        f.write(kept)
+    with home.session("told", asks=True) as q:
+        # Somebody at the main screen may not see everything: it is not said there what others had.
+        q.cmd("cursor-new")
+        q.cmd("person", person(q, 2), "admin", "off")
+        q.cmd("move", 1, 500, 400)
+        assert home.card(q)[0] == {"Main": [("scribble", "You")], "Desktop 2": [("notebook", "You")]}
+        assert any(row["label"] == "And 1 that others had open" for row in sheet(q)["rows"]), sheet(q)
     with home.session("passed", asks=True) as q:
         # An admin may pass over everything, but not for the others.
         q.cmd("move", 1, 500, 400)
         q.cmd("key", 1, "Escape")
-        home.offer(q, 2, everything=3)
-        q.cmd("key", 1, "Down")
+        home.offer(q, 3)
         q.cmd("key", 1, "Delete")
         home.offer(q, 0)
         home.offer(q, 1, Own(q, "Alex").cursor)
@@ -4618,17 +4720,17 @@ def test_reopen_signed_in(s):
     saved = read(home.state)
     assert "a:ts:7|" in saved and "example.com" not in saved and "Sam" not in saved, saved
     with home.session("another") as q:
-        home.offer(q, 0, everything=1)
+        home.offer(q, 1)
         home.launch(q, "colours", Own(q, "Robin").cursor)
     with home.session("again") as q:
         cursor = sign_in(q, "new@example.com")
-        home.offer(q, 1, cursor, everything=2)
+        home.offer(q, 2, cursor)
         q.cmd("key", cursor, "Delete")
-        home.offer(q, 0, cursor, everything=1)
+        home.offer(q, 0, cursor)
         assert not q.windows()
         robin = Own(q, "Robin")
         home.offer(q, 1, robin.cursor)
-        robin.cmd("key", "Return")
+        home.back(q, robin.cursor)
         titled(q, "COLOURS_MARKER")
 
 
@@ -10605,6 +10707,23 @@ def test_infinite_views_by_person(s):
         assert other.who != alex.who and view_of(q, other) != here
 
 
+def test_infinite_views_at_capacity(s):
+    """When all 32 places are taken, forget only somebody who has gone away."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    alex = Own(s, "Alex")
+    here = look(s, alex.cursor, "pan", 270, -120)
+    for i in range(31):
+        other = Own(s, f"Visitor {i}", "390x750")
+        s.cmd("audience", other.id, "end")
+    assert "they are here" in s.q.cmd("person", alex.who, "forget")["error"]
+    robin = Own(s, "Robin")
+    there = look(s, robin.cursor, "pan", -310, 80)
+    for one, expected in ((alex, here), (robin, there)):
+        one.cmd("desktop", 2)
+        one.cmd("desktop", 1)
+        assert view_of(s, one) == expected
+
+
 def test_infinite_views_left_over(s):
     """One desktop has edges again and another has gone since the views were saved."""
     home = Reopening(s)
@@ -12522,7 +12641,8 @@ def test_what_is_different_afterwards(s):
     s.cmd("focus", 1, other)
     assert s.windows()[other]["visible"] and s.cursors()[cid]["focus"] == letter
     reply, took = then(lambda: write("call", "other", "12:01"), 500, "type", cid, "hello")
-    assert reply["after"]["state"] == "unchanged" and took >= 0.5, (reply, took)
+    # (qoo counts whole milliseconds: by a finer clock it can be a part of one less.)
+    assert reply["after"]["state"] == "unchanged" and took > 0.498, (reply, took)
     # Something is started: that is in the answer as it always is.
     reply, took = then(None, 2000, "spawn", cid, "foot", "-T", "started", "cat")
     assert reply["launch"] and reply["pid"] and ids(reply["after"]["appeared"]) == [titled(s, "started")["id"]], reply
@@ -12549,7 +12669,7 @@ def test_what_is_different_afterwards(s):
     assert reply["after"]["keys_to"] == "launcher" and took < 0.5, (reply, took)
     # (While a menu has them, it is not that window that it types in, whatever it is called.)
     reply, took = then(lambda: write("call", "letter", "Draft_3"), 500, "key", cid, "Down")
-    assert reply["after"]["state"] == "unchanged" and took >= 0.5, (reply, took)
+    assert reply["after"]["state"] == "unchanged" and took > 0.498, (reply, took)
     agent.cmd("type", cid, "foot -T picked -e cat")
     reply, took = then(None, 2000, "key", cid, "Return")
     assert ids(reply["after"]["appeared"]) == [titled(s, "picked")["id"]] and took < 1.5, (reply, took)
@@ -20275,7 +20395,7 @@ TESTS = [
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
     test_reopen_on_an_infinite_desktop, test_reopen_on_an_infinite_desktop_of_ones_own,
     test_reopen_everything_on_an_infinite_desktop,
-    test_reopen_infinite_tile, test_reopen_infinite_old_file,
+    test_reopen_infinite_tile, test_reopen_infinite_tile_picture, test_reopen_infinite_old_file,
     test_reopen_infinite_fullscreen, test_reopen_infinite_near,
     test_reopen_people, test_reopen_asks, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
@@ -20349,7 +20469,7 @@ TESTS = [
     test_infinite_desktop_and_back,
     test_infinite_desktops_are_remembered,
     test_infinite_views_are_kept, test_infinite_views_by_person,
-    test_infinite_views_with_damaged_reopen_file,
+    test_infinite_views_with_damaged_reopen_file, test_infinite_views_at_capacity,
     test_infinite_views_left_over, test_infinite_views_damaged,
     test_infinite_desktop_full_screen_and_pins,
     test_infinite_desktop_tiles,

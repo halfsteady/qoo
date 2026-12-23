@@ -126,7 +126,7 @@ struct own_view *qoo_plane_own(struct qoo_output *output, int desktop,
 		for (int i = 0; i < QOO_MAX_PEOPLE; i++) {
 			struct qoo_person *old = all[i].who ?
 				qoo_person_by_id(output->server, all[i].who) : NULL;
-			if (!old || !old->stays) {
+			if (!old || (!old->stays && !qoo_audience_of(old))) {
 				all[i] = (struct own_view){.who = who};
 				return &all[i];
 			}

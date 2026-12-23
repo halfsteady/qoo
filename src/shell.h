@@ -110,8 +110,7 @@ void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 #define LAUNCHER_MAX_RESULTS 256
 #define LAUNCHER_RUN (-1) // the row that runs what was typed, as a command
 #define LAUNCHER_WINDOW (-2)
-#define LAUNCHER_REOPEN (-3)     // what they had open, to open again,
-#define LAUNCHER_REOPEN_ALL (-4) // and what everybody had
+#define LAUNCHER_REOPEN (-3) // what was open before a restart
 #define LAUNCHER_WINDOWS 5
 struct qoo_found { // a window that is open, among what was searched for
 	uint32_t id, opening;
@@ -137,7 +136,7 @@ struct qoo_launcher {
 	int nfound, first_window;
 	bool find_only; // they may open no apps where they are
 	int results[LAUNCHER_MAX_RESULTS]; // app indices, or one of the special rows above
-	int reopen, reopen_all; // how many those two rows are about, if they are there
+	int reopen; // number of apps offered in the first row, if any
 	int nresults;
 	bool runnable; // what is typed names a program there is
 	bool contained; // it runs in a container, with what is in that
@@ -165,6 +164,25 @@ void qoo_popup_changed(struct qoo_launcher *launcher);
 void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	int height);
 
+/* reopen.c, back.c: a window that was open before a restart, and could be again */
+struct qoo_back {
+	int offer;        // which one that is,
+	char id[128];     // and of which app: it may be another's by now
+	const char *name, *icon; // (in the launcher's list of apps)
+	bool mine, done;
+	char whose[48];
+	float color[3];   // that person's
+	char desktop[96];
+	int at;           // stands for that desktop
+	bool plane;       // which is infinite
+	struct wlr_box box, screen; // where it was, from the corner of the screen
+};
+int qoo_reopen_list(struct qoo_cursor *cursor, struct qoo_back *items, int most);
+bool qoo_reopen_offers(struct qoo_cursor *cursor, const struct qoo_back *item);
+void qoo_reopen_one(struct qoo_cursor *cursor, const struct qoo_back *item);
+void qoo_back_picture(cairo_t *cr, const struct qoo_back *items, int from, int to, int lit,
+	double x, double y, double width, double height);
+
 /* notify.c */
 #define TOAST_WIDTH 360
 #define QOO_RECENT 20
@@ -182,7 +200,7 @@ void qoo_notices_renumber(struct qoo_output *output, int index, int by);
 
 /* sheet.c */
 void qoo_menu_notices(struct qoo_cursor *cursor, int x, int y);
-void qoo_menu_back(struct qoo_cursor *cursor);
+void qoo_menu_back(struct qoo_cursor *cursor, bool returned);
 bool qoo_sheet_settles(struct qoo_cursor *cursor);
 void qoo_notices_changed(struct qoo_server *server);
 void qoo_sheet_render(struct qoo_launcher *launcher);
