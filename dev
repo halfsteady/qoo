@@ -24,7 +24,7 @@ quiet() {
 	printf '%s\n' "$out" | tail -1
 }
 IMAGE=qoo-dev
-RUN="docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp/home -v $PWD:/src -w /src"
+RUN="docker run --rm --shm-size 1g -u $(id -u):$(id -g) -e HOME=/tmp/home -v $PWD:/src -w /src"
 
 case "${1:-}" in
 image)

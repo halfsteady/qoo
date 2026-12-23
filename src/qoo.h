@@ -354,6 +354,7 @@ struct qoo_server {
 	struct wlr_backend *view_backend;
 	struct wl_listener view_new_output;
 	struct wlr_output **view_making;
+	bool view_no_room;         // for the last screen that was asked for
 	struct wl_list people; // qoo_person.link: whoever is here, or was
 	uint32_t next_person_id;
 	struct wl_list audiences; // qoo_audience.link: other people's pictures
@@ -1316,6 +1317,9 @@ void qoo_guest_on(struct qoo_cursor *cursor, struct wlr_surface *surface,
 
 /* view.c: desktops that carry on while they are not on their screen */
 void qoo_view_init(struct qoo_server *server);
+#define QOO_NO_ROOM "there is no memory left for a screen of that size (/dev/shm is full)"
+bool qoo_view_room(struct qoo_server *server, int width, int height,
+	struct wlr_output *instead);
 struct wlr_output *qoo_view_output(struct qoo_server *server, int width, int height);
 void qoo_views_sync(struct qoo_server *server);
 void qoo_views_renumber(struct qoo_output *output, int index, int by);

@@ -1208,8 +1208,8 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 		audience = on ? audience_new(on, desktop, who, who->name, true, true, width,
 			height) : NULL;
 		if (!audience) {
-			return on ? "a picture for them could not be made" :
-				"no desktop is open to them";
+			return !on ? "no desktop is open to them" : server->view_no_room ?
+				QOO_NO_ROOM : "a picture for them could not be made";
 		}
 		audience->keeper = bound ? server->ipc_current : NULL;
 	}
@@ -1249,7 +1249,8 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		struct qoo_audience *audience = audience_new(output, desktop, who, rest, input,
 			false, output->box.width, output->box.height);
 		if (!audience) {
-			return "a picture for them could not be made";
+			return server->view_no_room ? QOO_NO_ROOM :
+				"a picture for them could not be made";
 		}
 		if (which[3]) { // (it lasts as long as the connection that asked for it)
 			audience->keeper = server->ipc_current;
@@ -1275,6 +1276,9 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		if (!audience->own || !size_of(qoo_next_word(&rest), &width, &height)) {
 			return audience->own ? "a screen is from 320x240 to 7680x4320" :
 				"theirs is as big as the screen it is a picture of";
+		}
+		if (!qoo_view_room(server, width, height, audience->wlr_output)) {
+			return QOO_NO_ROOM;
 		}
 		struct wlr_output_state state;
 		wlr_output_state_init(&state);

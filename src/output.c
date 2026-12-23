@@ -185,6 +185,9 @@ const char *qoo_output_add_virtual(struct qoo_server *server, int width,
 	if (name && qoo_output_by_name(server, name)) {
 		return "there is a screen of that name";
 	}
+	if (!qoo_view_room(server, width, height, NULL)) {
+		return QOO_NO_ROOM;
+	}
 	server->adding_virtual = true;
 	server->adding_name = name;
 	struct wlr_output *wlr_output =
@@ -296,6 +299,9 @@ const char *qoo_output_configure(struct qoo_output *output,
 			}
 			if (best) {
 				wlr_output_state_set_mode(&state, best);
+			} else if (wl_list_empty(&wlr_output->modes) &&
+					!qoo_view_room(server, width, height, wlr_output)) {
+				error = QOO_NO_ROOM;
 			} else if (wl_list_empty(&wlr_output->modes)) {
 				wlr_output_state_set_custom_mode(&state, width, height,
 					(int)((hz > 0 ? hz : 60) * 1000));

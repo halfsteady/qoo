@@ -9126,6 +9126,31 @@ def test_what_somebody_may_on_their_own_screen(s):
     s.alive()
 
 
+def test_no_room_for_one_more_screen(s):
+    """The pictures of screens are in shared memory. Where that is full there is
+    no further screen, and qoo goes on; writing to it all the same would end it."""
+    shm = os.statvfs("/dev/shm")
+    if shm.f_blocks * shm.f_frsize > 2 << 30:
+        return  # (somebody's own computer: it is not for a test to fill)
+    s.cmd("move", 1, 400, 300)
+    a = s.spawn_window(1, "foot -T a")["id"]
+    for n in range(9):
+        said = s.q.cmd("audience", "new", "screen=7680x4320", f"P{n}")
+        if not said["ok"]:
+            break
+    assert "no memory left" in said["error"], said
+    assert "no memory left" in s.q.cmd("output-add", "8192x8192")["error"]
+    assert "no memory left" in s.q.cmd("output", "HEADLESS-1", "mode", "8192x8192")["error"]
+    # It is told of a screen that is to grow, too; and what there is stays good.
+    small = s.cmd("audience", "new", "screen=320x240", "Small")["audience"]["id"]
+    assert "no memory left" in s.q.cmd("audience", small, "size", "7680x4320")["error"]
+    s.cmd("audience", small, "size", "330x250")
+    s.cmd("move", 1, 500, 350)
+    s.screenshot("full")
+    assert s.windows()[a]
+    s.alive()
+
+
 def test_a_screen_of_ones_own_by_the_door(s):
     """With a viewer, a mouse and a keyboard; stopped, locked and shown out."""
     typed = os.path.join(s.dir, "typed")
@@ -9328,6 +9353,7 @@ TESTS = [
     test_windows_on_a_screen_of_ones_own,
     test_an_infinite_desktop_on_ones_own_screen,
     test_what_somebody_may_on_their_own_screen,
+    test_no_room_for_one_more_screen,
     test_a_screen_of_ones_own_by_the_door,
     test_one_address,
     test_programs_get_ordinary_signals,
