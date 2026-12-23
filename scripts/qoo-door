@@ -93,6 +93,7 @@ SAID_FIRST = 64 * 1024         # ... and before their screen is there
 PING, SILENT = 20, 65          # seconds: asking whether they are there; giving up
 SLOW, STUCK = 15, 20           # ... for qoo to let somebody in; for what they send to be taken
 STOPPED = "The picture has stopped. Open it again."
+GREETING = 12                  # bytes: what a VNC server says before it has heard anything
 LOOK_AGAIN = 3                 # ... and whether somebody may still be at the main screen
 NAME_MOST = 39                 # bytes of a name, which is what qoo keeps of one
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -190,6 +191,7 @@ class Web:
         self.closed = False
         self.at = None      # which screen, once they are at it
         self.asked = None   # ... and what they asked before that
+        self.shown = False  # has anything of it come to them
         self.key = os.urandom(12).hex()
         self.over = asyncio.Event()  # somebody else has their place
 
@@ -592,19 +594,21 @@ class Door:
                 raise Refused("There is no screen now.")
             output = screens[0]["output"]
         shown = asyncio.ensure_future(self.show(web, said, self.options.display, ["-t", "-o", output], None))
+        asked = None
         try:
             while not (await asyncio.wait([shown], timeout=LOOK_AGAIN if who else None))[0]:
                 asked = asyncio.ensure_future(self.qoo.cmd("people"))
                 if shown in (await asyncio.wait([asked, shown], return_when=asyncio.FIRST_COMPLETED))[0]:
-                    asked.cancel()
                     break
                 people = asked.result().get("people", [])
                 if not any(one["id"] == who["id"] and one["admin"] and one["entry"] == "in" for one in people):
                     raise Refused("The main screen is for admins.")
             shown.result()
         finally:
-            shown.cancel()
-            await asyncio.gather(shown, return_exceptions=True)
+            begun = [one for one in (shown, asked) if one]
+            for one in begun:
+                one.cancel()
+            await asyncio.gather(*begun, return_exceptions=True)
         told = {} if web.closed else await self.at_once("desktops")
         gone = "screens" in told and not any(one["output"] == output for one in told["screens"])
         await web.close(*(("The main screen is not shown any more.",) if gone else (STOPPED, 1012)))
@@ -758,10 +762,12 @@ class Door:
         try:
             ended = asyncio.ensure_future(server.wait())
             tasks.append(ended)
-            until = time.monotonic() + 8
+            until = web.came + self.options.slow
             while writer is None:
-                if ended.done() or time.monotonic() > until:
+                if ended.done():
                     raise Refused("The screen could not be shown.")
+                elif time.monotonic() > until:
+                    raise Late()
                 try:
                     reader, writer = await asyncio.open_unix_connection(at)
                 except OSError:
@@ -773,7 +779,12 @@ class Door:
                 await self.is_here(web, web.asked)
             tasks += [asyncio.ensure_future(one) for one in (
                 self.do(web, said, writer, screen), self.to_browser(web, reader, screen))]
-            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            # (It may be there, and send nothing: that is no picture either.)
+            done, _ = await asyncio.wait(tasks, timeout=max(0, until - time.monotonic()),
+                                         return_when=asyncio.FIRST_COMPLETED)
+            if not done and not web.shown:
+                raise Late()
+            done = done or (await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED))[0]
             for task in done:
                 task.result()  # (or what went wrong with it)
         finally:
@@ -830,11 +841,11 @@ class Door:
             while True:
                 kind, data = await said.get()
                 if kind == Web.BINARY:
-                    writer.write(data)
                     try:
+                        writer.write(data)
                         await asyncio.wait_for(writer.drain(), self.options.stuck)
-                    except asyncio.TimeoutError:
-                        return  # (it hangs: they come in again, and get another)
+                    except (asyncio.TimeoutError, OSError):
+                        return  # (it hangs, or has ended: they come in again, and get another)
                     continue
                 elif not screen:
                     continue
@@ -892,16 +903,23 @@ class Door:
         return words
 
     async def to_browser(self, web, reader, screen):
+        sent = 0
         while True:
-            data = await reader.read(PIECE)
+            try:
+                data = await reader.read(PIECE)
+            except OSError:
+                return  # (it ended with something of theirs unread)
             if not data:
                 return
-            if screen:
-                screen.seen = True
             try:
                 await asyncio.wait_for(web.send(Web.BINARY, data), SILENT)
             except asyncio.TimeoutError:
                 return  # (they go on talking, and hear nothing)
+            sent += len(data)
+            if sent > GREETING and not web.shown:
+                web.shown = True
+                if screen:
+                    screen.seen = True
 
     async def watch(self, web):
         """A machine that was put to sleep does not say goodbye. (Nor does one
