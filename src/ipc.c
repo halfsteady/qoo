@@ -102,6 +102,15 @@ static void reply_refused(FILE *out, const char *code, const char *message) {
 	fprintf(out, ",\"code\":\"%s\",\"dispatched\":false}", code);
 }
 
+/* What it goes by is not so any more. `about` says which of that: a frame, the bar in
+ * it, where the keys go (focus), or something it has started (launch). */
+static void reply_stale(FILE *out, const char *about, const char *message, bool begun) {
+	fputs("{\"ok\":false,\"error\":", out);
+	qoo_json_string(out, message);
+	fprintf(out, ",\"code\":\"stale_ref\",\"about\":\"%s\",\"dispatched\":%s}", about,
+		begun ? "true" : "false");
+}
+
 static void reply_denied(FILE *out, const char *message) {
 	reply_refused(out, "denied", message);
 }
@@ -115,9 +124,10 @@ static void reply_busy(FILE *out, const char *message) {
  * cursor's to use. */
 static bool barred(struct qoo_cursor *cursor, double x, double y, FILE *out) {
 	const char *why = qoo_cursor_barred(cursor, x, y);
-	if (why) {
-		reply_refused(out, !strcmp(why, QOO_OTHERS_MENU) ? "busy" :
-			!strcmp(why, QOO_BAR_OLD) ? "stale_ref" : "denied", why);
+	if (why && (!strcmp(why, QOO_BAR_OLD) || !strcmp(why, QOO_NOT_IN_PICTURE))) {
+		reply_stale(out, !strcmp(why, QOO_BAR_OLD) ? "bar" : "frame", why, false);
+	} else if (why) {
+		reply_refused(out, !strcmp(why, QOO_OTHERS_MENU) ? "busy" : "denied", why);
 	}
 	return why != NULL;
 }
@@ -740,6 +750,14 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			}
 			qoo_anim_settle(server, output); // (an overview on its way out goes)
 		}
+		if (!qoo_shot_ready(output, view)) {
+			if (++client->waited <= 25) {
+				client->wait = 20;
+			} else {
+				reply_error(out, "that screen shows nothing new, and so there is no picture");
+			}
+			return;
+		}
 		struct wlr_box taken;
 		int width, height;
 		client->shot = qoo_shot(output, view, server->ipc_cursor, crop, path, &taken, &width, &height,
@@ -852,7 +870,17 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			const char *why = qoo_cursor_barred(cursor, to_x, to_y);
 			if (why && !strcmp(why, QOO_BAR_OLD) && barred(cursor, to_x, to_y, out)) return;
 		}
+		struct qoo_hit meant, there;
+		qoo_cursor_hit_there(cursor, x, y, &meant);
 		qoo_cursor_warp(cursor, x, y, now);
+		qoo_cursor_hit_there(cursor, x, y, &there);
+		if (server->ipc_frame && (meant.part != there.part ||
+				meant.toplevel != there.toplevel || meant.layer != there.layer)) {
+			/* (The bar comes out from the edge when a pointer gets there.) */
+			reply_stale(out, "frame", "something came out there as the pointer arrived, "
+				"and nothing was pressed; look again", true);
+			return;
+		}
 		if (!strcmp(cmd, "scroll-at")) {
 			for (int axis = 0; axis < 2; axis++) {
 				if (amounts[axis] != 0) {
@@ -1064,7 +1092,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		switch (grant ? qoo_launched_look(server, grant, name, &window) :
 				QOO_LAUNCH_UNKNOWN) {
 		case QOO_LAUNCH_UNKNOWN:
-			reply_refused(out, "stale_ref", "nothing is known by that name, or not any more");
+			reply_stale(out, "launch", "nothing is known by that name, or not any more", false);
 			break;
 		case QOO_LAUNCH_WAITING:
 			client->wait = LAUNCHED_MS;
@@ -1825,7 +1853,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 				if (*line) *line++ = '\0';
 			}
 		}
-		const char *code = "denied";
+		const char *code = "denied", *about = NULL;
 		const char *why = qoo_grant_check(server, client->grant, line, &code);
 		struct qoo_grant *grant = qoo_grant_by_id(server, client->grant);
 		/* The tokens it is given, and the ones it gives back, carry the
@@ -1857,18 +1885,26 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		if (!why && cursor) {
 			qoo_focus_token(cursor, token, sizeof(token));
 			server->ipc_bar_old = false;
+			server->ipc_frame = NULL;
+			if (frame) {
+				qoo_panel_flush(server); // (so that it is known what is in the bars)
+			}
 			if (frame && !qoo_frame_current(server, frame)) {
 				code = "stale_ref";
+				about = "frame";
 				why = "the screen is not arranged as it was in that picture; look again";
 			} else if (focus && strcmp(focus, token)) {
 				code = "stale_ref";
+				about = "focus";
 				why = "this cursor's keys no longer go where they did; look again";
 			}
 		}
 		client->asked = !why && cursor && !grant->paused && !server->locked;
 		client->asked_revision = server->token_rev;
 		client->asked_locks = server->locks;
-		if (why || !cursor) {
+		if (about) {
+			reply_stale(out, about, why, false);
+		} else if (why || !cursor) {
 			fputs("{\"ok\":false,\"error\":", out);
 			qoo_json_string(out, why ? why : "this share has ended");
 			/* (Refused before anything was done: nothing moved, nothing
@@ -1888,9 +1924,9 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 			} else {
 				fputs(",\"screen\":null", out);
 			}
-			fprintf(out, ",\"focus_ref\":\"%s\",\"launcher\":%s,\"epoch\":\"%08x\","
-				"\"paused\":%s,\"locked\":%s,\"revision\":%u,\"bound\":%s}", token,
-				cursor->launcher ? "true" : "false", qoo_epoch(server),
+			fprintf(out, ",\"focus_ref\":\"%s\",\"keys_to\":\"%s\",\"launcher\":%s,"
+				"\"epoch\":\"%08x\",\"paused\":%s,\"locked\":%s,\"revision\":%u,\"bound\":%s}", token,
+				qoo_cursor_keys_to(cursor), cursor->launcher ? "true" : "false", qoo_epoch(server),
 				grant->paused ? "true" : "false", server->locked ? "true" : "false",
 				grant->revision, client->bound ? "true" : "false");
 		} else {
@@ -1905,6 +1941,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		server->token_rev = 0;
 		server->ipc_fence = NULL;
 		server->ipc_cursor = NULL;
+		server->ipc_frame = NULL;
 		server->ipc_bar_old = false;
 	} else {
 		/* Someone at the desk speaking for a cursor: it comes over to the

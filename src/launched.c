@@ -14,18 +14,34 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "qoo.h"
 
 /* A window that takes longer than this to open is not waited for. And there is three
  * times as long to ask: whoever has started two things asks for one at a time. */
-static uint32_t wait_ms(void) {
+static uint64_t wait_ms(void) {
 	const char *wait = getenv("QOO_LAUNCHED_MS"); // (for the tests)
-	return wait ? (uint32_t)atoi(wait) : 10000;
+	return wait ? (uint64_t)atoi(wait) : 10000;
 }
 
-static uint32_t expires_ms(void) {
+static uint64_t expires_ms(void) {
 	return 3 * wait_ms();
+}
+
+/* (qoo_now_msec() begins anew after 49 days, and somebody may ask then.) */
+static uint64_t now_ms(void) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+}
+
+/* There is something, and it can be asked about still. (What a share saw before it was
+ * paused, or before the screen was locked, does not count any more.) */
+static bool receipt_good(struct qoo_server *server, struct qoo_grant *grant,
+		struct qoo_receipt *receipt) {
+	return receipt->number && now_ms() - receipt->began < expires_ms() &&
+		receipt->revision == grant->revision && receipt->locks == server->locks;
 }
 
 /* How much of a window whoever has this cursor is told of (NULL: the person at the
@@ -55,12 +71,10 @@ void qoo_launched_write(struct qoo_server *server, struct qoo_grant *grant,
 	if (!launch || launch->cursor_id != grant->cursor) {
 		return;
 	}
-	uint32_t now = qoo_now_msec();
 	struct qoo_receipt *receipt = NULL;
 	for (int i = 0; i < QOO_RECEIPTS && !receipt; i++) {
-		struct qoo_receipt *at = &grant->receipts[i];
-		if (!at->number || now - at->time >= expires_ms()) {
-			receipt = at;
+		if (!receipt_good(server, grant, &grant->receipts[i])) {
+			receipt = &grant->receipts[i];
 		}
 	}
 	if (!receipt) { // (it has started a lot, and has not asked)
@@ -68,11 +82,11 @@ void qoo_launched_write(struct qoo_server *server, struct qoo_grant *grant,
 		return;
 	}
 	*receipt = (struct qoo_receipt){.number = ++grant->launched, .launch = launch->number,
-		.time = launch->time, .revision = grant->revision, .locks = server->locks};
+		.began = now_ms(), .revision = grant->revision, .locks = server->locks};
 	char name[48];
 	receipt_name(grant, receipt, name, sizeof(name), qoo_epoch(server));
 	fprintf(out, ",\"launch\":\"%s\",\"state\":\"started\",\"wait_ms\":%u,"
-		"\"expires_ms\":%u", name, wait_ms(), expires_ms());
+		"\"expires_ms\":%u", name, (unsigned)wait_ms(), (unsigned)expires_ms());
 }
 
 /* That window has opened, and is where it is going to be: it came of that launch. */
@@ -86,10 +100,10 @@ void qoo_launched_window(struct qoo_toplevel *toplevel, uint32_t launch) {
 				continue;
 			}
 			receipt->launch = 0; // (it is one window, or none)
-			if (qoo_now_msec() - receipt->time < wait_ms() && qoo_level_told(
+			if (now_ms() - receipt->began < wait_ms() && qoo_level_told(
 					qoo_cursor_by_id(server, grant->cursor), toplevel) >= QOO_SEE) {
 				receipt->window = toplevel->id;
-				receipt->mapped_at = toplevel->mapped_at;
+				receipt->opening = toplevel->opening;
 			}
 		}
 	}
@@ -107,23 +121,17 @@ enum qoo_launched qoo_launched_look(struct qoo_server *server, struct qoo_grant 
 			receipt = &grant->receipts[i];
 		}
 	}
-	if (!receipt) {
-		return QOO_LAUNCH_UNKNOWN;
-	}
-	uint32_t age = qoo_now_msec() - receipt->time;
-	if (age >= expires_ms() || receipt->revision != grant->revision ||
-			receipt->locks != server->locks) {
-		receipt->number = 0;
+	if (!receipt || !receipt_good(server, grant, receipt)) {
 		return QOO_LAUNCH_UNKNOWN;
 	}
 	struct qoo_toplevel *toplevel = receipt->window ?
 		qoo_toplevel_by_id(server, receipt->window) : NULL;
-	if (toplevel && toplevel->mapped && toplevel->mapped_at == receipt->mapped_at &&
+	if (toplevel && toplevel->mapped && toplevel->opening == receipt->opening &&
 			qoo_level_told(qoo_cursor_by_id(server, grant->cursor), toplevel) >= QOO_SEE) {
 		*window = toplevel->id;
 		receipt->number = 0;
 		return QOO_LAUNCH_MATCHED;
-	} else if (age < wait_ms()) {
+	} else if (now_ms() - receipt->began < wait_ms()) {
 		return QOO_LAUNCH_WAITING;
 	}
 	receipt->number = 0;

@@ -1521,6 +1521,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 		qoo_desktops_save(output);
 	}
 	qoo_views_sync(server);
+	qoo_bars_changed(output);
 	qoo_panel_update(server);
 	return index;
 }
@@ -1609,6 +1610,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	qoo_audiences_lost(server);
 	qoo_desktop_drop_strays(server);
 	update_pointers(server);
+	qoo_bars_changed(output);
 	qoo_panel_update(server);
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_output *at = NULL;

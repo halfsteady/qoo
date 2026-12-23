@@ -57,6 +57,7 @@ enum panel_item_kind {
 struct panel_item {
 	enum panel_item_kind kind;
 	uint32_t id;
+	uint32_t serial; // whose it is, of a cursor (a number is given to the next one)
 	struct wlr_box box; // layout coordinates
 };
 
@@ -87,6 +88,9 @@ static void panel_add_item(struct qoo_panel *panel, enum panel_item_kind kind,
 	struct panel_item *item = &panel->items[panel->nitems++];
 	item->kind = kind;
 	item->id = id;
+	struct qoo_cursor *cursor = kind == PANEL_CURSOR ?
+		qoo_cursor_by_id(panel->server, id) : NULL;
+	item->serial = cursor ? cursor->serial : 0;
 	item->box = (struct wlr_box){panel->box.x + x, panel->box.y + y, w, h};
 }
 
@@ -777,7 +781,8 @@ static void panel_redraw(struct qoo_panel *panel) {
 	bool same = n == panel->nitems;
 	for (int i = 0; i < n && same; i++) {
 		struct panel_item *a = &was[i], *b = &panel->items[i];
-		same = a->kind == b->kind && a->id == b->id && wlr_box_equal(&a->box, &b->box);
+		same = a->kind == b->kind && a->id == b->id && a->serial == b->serial &&
+			wlr_box_equal(&a->box, &b->box);
 	}
 	if (!same && panel->view) {
 		panel->view->bar = ++panel->server->view_arrange; // (never one it had)
@@ -820,6 +825,26 @@ void qoo_panel_update(struct qoo_server *server) {
 	}
 	server->panel_idle =
 		wl_event_loop_add_idle(server->loop, panel_idle_render, server);
+}
+
+/* ... or now, for whoever goes by what is in it. */
+void qoo_panel_flush(struct qoo_server *server) {
+	if (server->panel_idle) {
+		wl_event_source_remove(server->panel_idle);
+		panel_idle_render(server);
+	}
+}
+
+/* What a button of the bars of this screen says is what it was, perhaps, and not
+ * what it does: the desktops have other numbers. */
+void qoo_bars_changed(struct qoo_output *output) {
+	output->bar++;
+	struct qoo_shadow *view;
+	wl_list_for_each(view, &output->server->shadows, link) {
+		if (view->output == output) {
+			view->bar = ++output->server->view_arrange;
+		}
+	}
 }
 
 /* Screens came or went: give each one a panel across its top edge. */

@@ -149,12 +149,17 @@ is refused (`"code": "stale_ref"`) if a window, launcher or notification
 has moved since the picture, or if its keys now go somewhere else, say
 because its window closed. What happens on another desktop does not count,
 nor does a bar that has changed, unless the click is in it. (What is in an
-app's window is not part of that, and its own menus and tooltips are not.)
+app's window is not part of that, and its own menus and tooltips are not.) A
+picture is good for the screen that it is of. The answer says what to look at
+again: `"about": "frame"`, `"bar"`, `"focus"`, or `"launch"` (see below). `me`
+says where keys go as well: `"keys_to"` a `window` (the one in `focus`), the
+`launcher`, a `panel` of some other program, or `nothing`.
 Every refusal carries a `code`: `denied`, `paused`, `ended`, `locked`,
 `away`, `stale_ref` or `busy` (somebody's launcher or menu is in the way
 just now), and says whether anything had been done: `"dispatched": false`
 when it was refused at the outset, `true` for a drag that was stopped half
-way (look again before doing anything else). A text stops where its keys
+way, or a click that was not made because the bar came out as the pointer got
+there (look again before doing anything else). A text stops where its keys
 would go somewhere else, say after a Return in the launcher: `"typed"` is
 how many characters of it were typed. Pausing a share, keeping it to a screen, or closing a
 desktop to it puts everything it saw before out of date as well. A picture
@@ -167,17 +172,26 @@ the connection, and so does one of which nothing is read for ten seconds.
 A program that was started may take a while to open its window, may never open
 one, or may have been running all along. So when a share starts something, with
 `spawn` or from its launcher (by a key, a click or a Return in a text), the
-answer has a name for it: `"launch": "L…"`. Then `launched 3 L…` waits for its
-window and says which one it is, `"state": "matched", "window": 41`, or after
-ten seconds `"unconfirmed"`. That is not a failure, and no reason to start it
-again: look (`windows`, `shot`). It means that no window said it came of that
-launch, as apps do that pass on the token they were started with
-(xdg-activation; most do), or that it is not for this share to see. A window
-that was found may not be ready to type in yet, so look before you type. It can
-be asked once, within thirty seconds. After that, or once the share was paused
-or changed or the screen was locked, it is `stale_ref`. With sixteen that it has
-not asked about, the next is started all the same, and has no name (`null`). Nor
-has what the person at the desk starts.
+answer has a name for it: `"launch": "L…", "state": "started"`. Read it also
+when a text was cut short by that (`"ok": false, "dispatched": true`). Then ask
+once, without a `guard`: `launched 3 L…` waits for its window and says which one
+it is, `"state": "matched", "window": 41`, or after ten seconds `"unconfirmed"`.
+
+- `matched` is said of a window that carries the token of that launch
+  (xdg-activation), and that this share may see. It does not say that the window
+  is ready, still open, or where the keys go: look again (`windows`, `me`,
+  `shot`) before you type.
+- `unconfirmed` means that qoo knows of no such window. The app may be there all
+  the same, as not every app passes its token on. Look, and do not start it again
+  because of this.
+- The connection that asks waits for the answer, and does nothing else until
+  then. Another connection with the same share can go on.
+- The answer is given once. After that, thirty seconds after the start, and once
+  the share was paused or changed or the screen was locked, the name is
+  `stale_ref`.
+- With sixteen that it has not asked about, the next is started all the same,
+  with `"launch": null, "tracking": "unavailable"`. What the person at the desk
+  starts has no name either.
 
 A lent cursor is **on a desktop of its own choosing**: the one it was lent
 on, until it goes to another with `desktop` (or by focusing a window that

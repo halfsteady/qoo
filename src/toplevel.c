@@ -1583,6 +1583,8 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	uint32_t came_of = owner && launch ? launch->number : 0;
 	toplevel->asked_by = 0;
 	toplevel->mapped_at = qoo_now_msec();
+	toplevel->opening = ++server->openings;
+	toplevel->launches = server->launches;
 
 	/* It belongs to the screen its cursor is on, and to the desktop that
 	 * screen is showing. Nobody's cursor: wherever something last happened. */
@@ -1691,7 +1693,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 	int on = qoo_cursor_desktop(cursor, &at);
 	bool fresh = !toplevel->asked && !launch->used &&
 		qoo_now_msec() - toplevel->mapped_at < 3000 &&
-		(int32_t)(toplevel->mapped_at - launch->time) >= 0;
+		(int32_t)(toplevel->launches - launch->number) >= 0; // (it had been started)
 	if (fresh) {
 		opened_for(toplevel, cursor, OPENED_LAUNCHED);
 		launch->used = true; // (one launch opens one window, and this was it)

@@ -436,6 +436,13 @@ bool qoo_cursor_unheard(struct qoo_cursor *cursor) {
 		top_of(cs->seat->keyboard_state.focused_surface) != top_of(target);
 }
 
+/* What a key that is pressed now is for. */
+const char *qoo_cursor_keys_to(struct qoo_cursor *cursor) {
+	return cursor->server->locked ? "nothing" : cursor->launcher ? "launcher" :
+		qoo_cursor_unheard(cursor) || !qoo_cursor_typing_target(cursor, NULL) ? "nothing" :
+		cursor->layer_focus && qoo_may_use_layer(cursor, cursor->layer_focus) ? "panel" : "window";
+}
+
 struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
 		struct wlr_surface **surface) {
 	struct wlr_surface *target = NULL;
@@ -726,20 +733,14 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 /* Why what is there is not for this cursor to press; NULL: it is. */
 const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 	struct qoo_hit hit;
-	if (cursor->own) {
-		double x = cursor->guest_x, y = cursor->guest_y;
-		cursor->guest_x = lx;
-		cursor->guest_y = ly;
-		cursor_hit_test(cursor, lx, ly, &hit);
-		cursor->guest_x = x;
-		cursor->guest_y = y;
-	} else {
-		wlr_output_layout_closest_point(cursor->server->output_layout,
-			cursor->fence ? cursor->fence->wlr_output : NULL, lx, ly, &lx, &ly);
-		cursor_hit_test(cursor, lx, ly, &hit);
-	}
-	if (hit.part == QOO_HIT_PANEL && cursor->server->ipc_bar_old) {
+	qoo_cursor_hit_there(cursor, lx, ly, &hit);
+	struct qoo_server *server = cursor->server;
+	bool aside = server->ipc_frame && !cursor->own &&
+		qoo_output_at(server, lx, ly) != server->ipc_frame;
+	if (hit.part == QOO_HIT_PANEL && (server->ipc_bar_old || aside)) {
 		return QOO_BAR_OLD;
+	} else if (aside) {
+		return QOO_NOT_IN_PICTURE;
 	} else if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner != cursor) {
 		return QOO_OTHERS_MENU; // (that is theirs alone)
 	} else if (cursor->launcher) {
@@ -748,6 +749,23 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 	return hit.part == QOO_HIT_BARRED ? QOO_NOT_ITS :
 		hit.toplevel && hit.part != QOO_HIT_SURFACE &&
 		!qoo_may(cursor, hit.toplevel, QOO_ALL) ? QOO_NOT_TO_MOVE : NULL; // (its frame)
+}
+
+/* What it would be at, if it went there. */
+void qoo_cursor_hit_there(struct qoo_cursor *cursor, double lx, double ly,
+		struct qoo_hit *hit) {
+	if (cursor->own) {
+		double x = cursor->guest_x, y = cursor->guest_y;
+		cursor->guest_x = lx;
+		cursor->guest_y = ly;
+		cursor_hit_test(cursor, lx, ly, hit);
+		cursor->guest_x = x;
+		cursor->guest_y = y;
+	} else {
+		wlr_output_layout_closest_point(cursor->server->output_layout,
+			cursor->fence ? cursor->fence->wlr_output : NULL, lx, ly, &lx, &ly);
+		cursor_hit_test(cursor, lx, ly, hit);
+	}
 }
 
 /* Is it at a screen that shows a desktop which is closed to it? (Not one that is

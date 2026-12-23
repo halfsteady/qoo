@@ -246,8 +246,9 @@ struct qoo_person {
 struct qoo_receipt {
 	uint32_t number;  // its name is made of that (0: there is nothing here)
 	uint32_t launch;  // which one it was (0: its window has opened)
-	uint32_t window, mapped_at; // that window, if the share may see it
-	uint32_t time, revision, locks; // how things stood then
+	uint32_t window, opening; // that window, if the share may see it, and when it opened
+	uint32_t revision, locks; // how things stood then
+	uint64_t began;
 };
 
 enum qoo_launched {
@@ -501,7 +502,8 @@ struct qoo_server {
 	uint32_t token_rev;    // the share revision that tokens being made carry
 	struct qoo_output *ipc_fence; // the one screen the running command may see
 	struct qoo_cursor *ipc_cursor; // the lent cursor the running command acts as
-	bool ipc_bar_old;      // it goes by a picture in which the bar is another one
+	struct qoo_output *ipc_frame; // it goes by a picture of that screen,
+	bool ipc_bar_old;             // in which the bar is another one
 	void *ipc_current;     // the control connection whose command is running
 	struct qoo_ask ask;
 	struct qoo_lock *lock;
@@ -553,6 +555,7 @@ struct qoo_server {
 	} spawns[QOO_SPAWN_TABLE];
 	int spawn_next;
 	uint32_t launches;
+	uint32_t openings; // how many windows have opened
 	uint32_t cursors_made;
 
 	int ipc_fd;
@@ -772,11 +775,15 @@ struct qoo_toplevel {
 	uint32_t asked_by;
 	bool asked;
 	uint32_t mapped_at;
+	uint32_t opening;  // which one that was, of all that have opened
+	uint32_t launches; // and how many things had been started before it
 	/* The loan it was opened for (0: a person's), and whom that was to. */
 	uint32_t loan;
 	char started_by[64];
 	uint32_t opened_by;       // the person or agent whose own it is, by that
 	struct qoo_access access; // and what was said of it
+
+	struct wlr_box counted; // where it was when a picture of that was last made old
 
 	/* tree is the outer frame; surface_tree holds the client's content. */
 	struct wlr_scene_tree *tree;
@@ -1208,6 +1215,7 @@ struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark)
 #define QOO_OTHERS_MENU "somebody else's launcher or menu is open there, and a click on it does " \
 	"nothing: wait for it to close, or use another place"
 #define QOO_BAR_OLD "what is in the bar is not where it was in that picture; look again"
+#define QOO_NOT_IN_PICTURE "that place is on another screen than the one in that picture"
 #define QOO_NOT_TO_MOVE "this qooer may click and type in that window, and not move, " \
 	"resize or close it"
 struct qoo_grant *qoo_lent(struct qoo_cursor *cursor);
@@ -1551,6 +1559,12 @@ struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
 struct qoo_cursor *qoo_cursor_most_recent(struct qoo_server *server);
 const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly);
 bool qoo_cursor_unheard(struct qoo_cursor *cursor);
+const char *qoo_cursor_keys_to(struct qoo_cursor *cursor);
+void qoo_cursor_hit_there(struct qoo_cursor *cursor, double lx, double ly,
+	struct qoo_hit *hit);
+void qoo_panel_flush(struct qoo_server *server);
+void qoo_bars_changed(struct qoo_output *output);
+bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view);
 bool qoo_cursor_kept_from(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 int qoo_cursor_count(struct qoo_server *server);
 struct qoo_cursor *qoo_cursor_first(struct qoo_server *server);

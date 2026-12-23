@@ -420,6 +420,19 @@ void qoo_arrange_changed_of(struct qoo_toplevel *toplevel) {
 		qoo_view_changed(view);
 		qoo_audience_touch(toplevel->server);
 	} else if (toplevel->output) {
+		/* (It can be over the edge of its screen, and on the one beside it.) */
+		struct wlr_box now, part;
+		qoo_toplevel_frame_box(toplevel, &now);
+		struct qoo_output *output;
+		wl_list_for_each(output, &toplevel->server->outputs, link) {
+			if (output != toplevel->output && !qoo_toplevel_on_plane(toplevel) &&
+					(wlr_box_intersection(&part, &output->box, &now) ||
+					wlr_box_intersection(&part, &output->box, &toplevel->counted))) {
+				output->arrange++;
+				qoo_plane_touch(output);
+			}
+		}
+		toplevel->counted = now;
 		qoo_arrange_changed(toplevel->server, toplevel->output);
 	} // (else it is on no screen, or not yet)
 }
@@ -468,6 +481,7 @@ bool qoo_frame_current(struct qoo_server *server, const char *token) {
 	wl_list_for_each(output, &server->outputs, link) {
 		qoo_frame_token(output, current, sizeof(current));
 		if (!wlr_box_empty(&output->box) && frame_is(server, current, token)) {
+			server->ipc_frame = output;
 			return true;
 		}
 	}

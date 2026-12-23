@@ -382,24 +382,32 @@ struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *o
 	return job;
 }
 
+/* Bring the picture up to date with anything that has just changed. False if that
+ * cannot be done at this moment (a monitor is still busy with the last one): what
+ * there is of it is from before, and is not to be taken for how things are. */
+bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view) {
+	struct qoo_server *server = output->server;
+	qoo_panel_flush(server);
+	struct wlr_scene_output *scene_output = view ? view->scene_output :
+		wlr_scene_get_scene_output(server->scene, output->wlr_output);
+	if (!scene_output || wlr_box_empty(&output->box)) {
+		return true; // (there is none, which is said elsewhere)
+	}
+	if (!view) {
+		qoo_plane_tick(output);
+	}
+	return wlr_scene_output_commit(scene_output, NULL);
+}
+
 /* The picture `output` is showing as of now (with a view: that desktop of it,
  * which is drawn out of sight, in the place of the screen's), or the part of
  * it inside `crop` (layout coordinates); as it is for `cursor`, if there is
- * one: what that one may not see is a grey box. */
+ * one: what that one may not see is a grey box. After qoo_shot_ready(). */
 struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view,
 		struct qoo_cursor *cursor,
 		const struct wlr_box *crop, const char *path, struct wlr_box *taken,
 		int *width, int *height, qoo_shot_done done, void *data) {
 	struct qoo_server *server = output->server;
-	/* Bring the picture up to date with anything that has just changed. */
-	struct wlr_scene_output *scene_output = view ? view->scene_output :
-		wlr_scene_get_scene_output(server->scene, output->wlr_output);
-	if (scene_output && !wlr_box_empty(&output->box)) {
-		if (!view) {
-			qoo_plane_tick(output);
-		}
-		wlr_scene_output_commit(scene_output, NULL);
-	}
 	pixman_region32_t hidden;
 	pixman_region32_init(&hidden);
 	if (cursor) {

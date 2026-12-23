@@ -7586,6 +7586,113 @@ def test_a_picture_of_a_desktop_by_itself(s):
     s.alive()
 
 
+def at_once(s, share, *lines):
+    """Several lines that qoo gets together, the last of them from an agent: what it
+    says to that. Nothing is drawn in between."""
+    line = qooctl.Qoo(s.env["QOO_SOCKET"])
+    *before, last = lines
+    asked = [*before, "as " + share["token"], last]
+    line.sock.sendall("".join(one + "\n" for one in asked).encode())
+    told = [json.loads(line.file.readline()) for _ in asked]
+    assert all(reply["ok"] for reply in told[:-1]), told
+    return told[-1]
+
+
+def test_a_picture_from_a_moment_ago(s):
+    """What an agent presses is what was in its picture, also when that has changed in the
+    same moment, on the screen beside it, or because its pointer came there."""
+    s.cmd("move", 1, 700, 500)
+    out = "HEADLESS-1"
+    for n, name in ((2, "Work"), (3, "Work")):
+        s.cmd("desktop-name", out, n, text=name)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    look = lambda: agent.cmd("shot", "cursor", cid)["frame"]
+    stale = lambda told, about, begun=False: refused(told, "stale_ref") and (told["about"], told["dispatched"]) == (about, begun)
+    where = lambda: s.cursors()[cid].get("desktop", 1)
+
+    def button(kind, number):
+        time.sleep(0.3)
+        it = next(i for i in s.cmd("panel")["items"] if (i["kind"], i["id"]) == (kind, number))
+        return f"{it['x'] + it['width'] // 2} {it['y'] + it['height'] // 2}"
+
+    # The desktops get other numbers before anything is drawn of that; or they do, and
+    # it looks as it did.
+    at = button("desktop", 2)
+    frame = look()
+    told = at_once(s, share, f"desktop-add {out} 1 Inserted", f"guard frame={frame} click {cid} {at}")
+    assert stale(told, "bar"), told
+    s.cmd("desktop-remove", out, 2)
+    at = button("desktop", 2)
+    frame = look()
+    s.cmd("desktop-remove", out, 2)
+    s.cmd("desktop-add", out, 2, text="Work")
+    assert button("desktop", 2) == at
+    assert stale(agent.raw(f"guard frame={frame} click {cid} {at}"), "bar")
+    # A window that is put away goes to another desktop, and its button to another bar.
+    app = Told(s, 1)
+    w = app.new("away")
+    s.cmd("minimize", w)
+    at = button("window", w)
+    frame = look()
+    told = at_once(s, share, f"send {w} desktop 2", f"guard frame={frame} click {cid} {at}")
+    assert refused(told, "stale_ref") and s.windows()[w]["minimized"], told
+
+    # The bar comes out from the edge as the pointer gets there: it was not in the picture.
+    full = app.new("full")
+    s.cmd("window-open", full, cid, "on")
+    s.cmd("fullscreen", full, "on")
+    time.sleep(0.4)
+    assert agent.cmd("desktop", cid, s.windows()[full]["desktop"])["ok"]
+    agent.cmd("move", cid, 700, 400)
+    time.sleep(0.3)
+    frame = look()
+    told = agent.raw(f"guard frame={frame} click {cid} 20 0")
+    assert stale(told, "frame", True) and not agent.cmd("me")["launcher"], told
+    frame = look()
+    assert agent.raw(f"guard frame={frame} click {cid} 20 10")["ok"] and agent.cmd("me")["launcher"]
+    agent.cmd("launcher", cid, "close")
+    frame = look()  # (to go away from there is not to be taken for something new)
+    assert agent.raw(f"guard frame={frame} click {cid} 700 400")["ok"]
+    s.cmd("fullscreen", full, "off")
+
+    # A picture is good for its own screen. What is over the edge of one is on the other.
+    second = s.cmd("output-add", "800x600")["name"]
+    box = next(o for o in s.cmd("outputs")["outputs"] if o["name"] == second)
+    x, y = box["x"] + 400, box["y"] + 300
+    s.cmd("desktop", 1, 1)
+    agent.cmd("desktop", cid, 1)
+    time.sleep(0.4)
+    shot = lambda name: agent.cmd("shot", "screen", name)["frame"]
+    first, other = shot(out), shot(second)
+    told = agent.raw(f"guard frame={first} click {cid} {x} {y}")
+    assert stale(told, "frame") and "another screen" in told["error"], told
+    assert agent.raw(f"guard frame={other} click {cid} {x} {y}")["ok"]
+    agent.cmd("move", cid, 700, 400)
+    s.cmd("move", 1, 700, 500)
+    over = s.terminal(1, os.path.join(s.dir, "over.txt"))["id"]
+    w = s.windows()[over]
+    s.cmd("drag", 1, w["x"] + 60, w["y"] + 10, box["x"] - 60, 300)
+    w = s.windows()[over]
+    assert w["output"] == out and w["x"] < box["x"] < w["x"] + w["width"], (w, box)
+    time.sleep(0.4)
+    other = shot(second)
+    s.cmd("close", over)
+    wait_for(lambda: over not in s.windows(), "it to be closed")
+    assert stale(agent.raw(f"guard frame={other} click {cid} {x} {y}"), "frame")
+
+    # And where its keys go is said together with the name for that.
+    agent.cmd("focus", cid, "none")
+    assert agent.cmd("me")["keys_to"] == "nothing"
+    mine = Told(s, cid, agent=agent).new("mine")
+    me = agent.cmd("me")
+    assert (me["keys_to"], me["cursor"]["focus"]) == ("window", mine), me
+    agent.cmd("launcher", cid, "open")
+    assert agent.cmd("me")["keys_to"] == "launcher"
+    assert stale(agent.raw(f"guard focus={me['focus_ref']} type {cid} x"), "focus")
+    s.alive()
+
+
 def test_an_agent_whose_desktop_goes(s):
     """An agent is kept to one desktop, and that desktop is removed. It has
     nowhere to be then: it is not let in anywhere else."""
@@ -8608,6 +8715,11 @@ def test_what_came_of_what_an_agent_started(s):
     time.sleep(9.2)
     assert agent.cmd("spawn", cid, text="true")["launch"]
     assert gone(agent.raw(f"launched {cid} {names[1]['launch']}"))
+    # (Nor does what a pause has put an end to take up any room.)
+    assert [agent.cmd("spawn", cid, text="true")["launch"] for _ in range(16)][15] is None
+    s.cmd("share-pause", one["id"], "on")
+    s.cmd("share-pause", one["id"], "off")
+    assert agent.cmd("spawn", cid, text="true")["launch"]
     s.alive()
 test_what_came_of_what_an_agent_started.env = {"QOO_LAUNCHED_MS": "3000"}
 
@@ -14764,7 +14876,7 @@ TESTS = [
     test_two_screens,
     test_desktops,
     test_qooers_stay_on_their_desktop,
-    test_a_program_works_out_of_sight, test_a_picture_of_a_desktop_by_itself,
+    test_a_program_works_out_of_sight, test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
     test_picking_an_app_an_agent_has_running,
