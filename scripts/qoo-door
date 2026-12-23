@@ -776,8 +776,8 @@ class Door:
             web.at = {"screen": "main"}
             if screen:
                 web.at = {"screen": "own", "visit": screen.visit, "key": web.key}
-            if web.asked:
-                await self.is_here(web, web.asked)
+            if web.asked:  # (who takes nothing of what is sent does not hold it up either)
+                await self.soon(web, self.is_here(web, web.asked))
             tasks += [asyncio.ensure_future(one) for one in (
                 self.do(web, said, writer, screen), self.to_browser(web, reader, screen))]
             # (It may be there, and send nothing: that is no picture either.)
