@@ -13717,6 +13717,39 @@ def test_all_of_them_move(s):
     s.alive()
 
 
+def test_the_keys_go_to_what_is_in_front(s):
+    """A window that is pinned on top, and on every desktop, comes to where a dialog of it
+    is, or that comes to it: whoever has no window then is given the dialog to type in,
+    and not what is behind it."""
+    s.cmd("move", 1, 600, 400)
+    app = Told(s, 1)
+    ids = {name: app.new(name, *more) for name, *more in (("one",), ("asks", "one"), ("other",))}
+    order = lambda: [w["title"] for w in s.cmd("windows")["windows"]]
+    typing = lambda: next((name for name, n in ids.items() if n == s.cursors()[1]["focus"]), None)
+    s.cmd("pin", ids["one"], "top")
+    s.cmd("pin", ids["one"], "desktops")
+    s.cmd("send", ids["asks"], "desktop", 2)
+    s.cmd("focus", 1, ids["other"])
+    time.sleep(0.2)
+    assert order()[0] == "one" and typing() == "other", (order(), typing())
+    s.cmd("desktop", 1, 2)
+    for _ in range(2):  # (at once, and when all is done)
+        assert (order()[:2], typing()) == (["asks", "one"], "asks"), (order(), typing())
+        time.sleep(0.2)
+    # The other way about, and what they were in goes in the same moment.
+    s.cmd("desktop", 1, 1)
+    s.cmd("focus", 1, ids["other"])
+    time.sleep(0.2)
+    assert order()[0] == "one" and typing() == "other", (order(), typing())
+    lines = f"send {ids['asks']} desktop 1\nminimize {ids['other']}\n"
+    s.q.sock.sendall(lines.encode())
+    assert all(json.loads(s.q.file.readline())["ok"] for _ in range(2))
+    for _ in range(2):
+        assert (order()[:2], typing()) == (["asks", "one"], "asks"), (order(), typing())
+        time.sleep(0.2)
+    s.alive()
+
+
 def test_in_front_where_it_is_drawn(s):
     """What the list has in front is drawn in front: a window that comes back, one that
     is somebody's dialog from now on, and the dialog of a dialog that is elsewhere."""
@@ -14254,7 +14287,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_in_front_where_it_is_drawn,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_the_door_when_qoo_does_not_answer, test_a_screen_that_does_not_get_its_size,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door,

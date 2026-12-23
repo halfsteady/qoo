@@ -87,8 +87,10 @@ static void update_pointers(struct qoo_server *server) {
 /* The topmost window on a desktop of a screen that no cursor is typing in. */
 static struct qoo_toplevel *free_window_on(struct qoo_output *output,
 		int desktop) {
-	struct qoo_toplevel *toplevel;
-	wl_list_for_each(toplevel, &output->server->toplevels, link) {
+	struct qoo_toplevel *order[wl_list_length(&output->server->toplevels) + 1];
+	int n = qoo_toplevels_in_order(output->server, order);
+	for (int i = 0; i < n; i++) {
+		struct qoo_toplevel *toplevel = order[i];
 		if (toplevel->output == output && qoo_toplevel_visible(toplevel) &&
 				(toplevel->desktop == desktop ||
 					(toplevel->sticky && desktop == output->desktop)) &&

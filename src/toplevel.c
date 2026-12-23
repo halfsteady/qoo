@@ -723,12 +723,11 @@ static void stack(struct qoo_toplevel **order, int i) {
 
 /* Every window where it belongs: `first` (may be NULL) in front, with its dialogs;
  * above it the ones that are pinned on top, with theirs; and the others as they were.
- * Only where that is another order than before is a picture out of date by it. False:
- * it was in order. (The list is made anew: not while somebody goes through it.) */
-static bool order_put(struct qoo_server *server, struct qoo_toplevel *first) {
+ * `old`, `order`: as they are in the list, and as they are to be. */
+static int in_order(struct qoo_server *server, struct qoo_toplevel *first,
+		struct qoo_toplevel **old, struct qoo_toplevel **order) {
 	int count = wl_list_length(&server->toplevels), n = 0, all = 0;
-	struct qoo_toplevel *each, *old[count + 1], *raised[count + 1], *group[count + 1],
-		*order[count + 1];
+	struct qoo_toplevel *each, *raised[count + 1], *group[count + 1];
 	wl_list_for_each(each, &server->toplevels, link) {
 		old[all++] = each;
 	}
@@ -754,6 +753,23 @@ static bool order_put(struct qoo_server *server, struct qoo_toplevel *first) {
 		}
 	}
 	qoo_toplevels_ask_first(order, n, false);
+	return n;
+}
+
+/* The windows, the front one first, also while the list has yet to be put in order.
+ * That stays as it is, for whoever is going through it. (`order` has room for as many
+ * as there are, and one more.) */
+int qoo_toplevels_in_order(struct qoo_server *server, struct qoo_toplevel **order) {
+	struct qoo_toplevel *old[wl_list_length(&server->toplevels) + 1];
+	return in_order(server, NULL, old, order);
+}
+
+/* Only where that is another order than before is a picture out of date by it. False:
+ * it was in order. (The list is made anew: not while somebody goes through it.) */
+static bool order_put(struct qoo_server *server, struct qoo_toplevel *first) {
+	int count = wl_list_length(&server->toplevels);
+	struct qoo_toplevel *old[count + 1], *order[count + 1];
+	int n = in_order(server, first, old, order);
 	if (!memcmp(order, old, (size_t)n * sizeof(*order))) {
 		return false;
 	}

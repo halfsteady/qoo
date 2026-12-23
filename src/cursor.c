@@ -1043,12 +1043,12 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	 * is using. (One they do not see would have their keys unseen.) */
 	bool lost = false;
 	struct qoo_toplevel *next = cursor->own ? qoo_own_after(cursor, toplevel, &lost) : NULL,
-		*candidate;
+		*order[wl_list_length(&cursor->server->toplevels) + 1];
+	int n = next ? 0 : qoo_toplevels_in_order(cursor->server, order);
 	/* (A guest's keys go where they have clicked, and nowhere else.) */
-	wl_list_for_each(candidate, &cursor->server->toplevels, link) {
-		if (next) {
-			break;
-		} else if ((!cursor->guest || cursor->own) && candidate != toplevel && qoo_toplevel_visible(candidate) &&
+	for (int i = 0; i < n; i++) {
+		struct qoo_toplevel *candidate = order[i];
+		if ((!cursor->guest || cursor->own) && candidate != toplevel && qoo_toplevel_visible(candidate) &&
 				candidate->output == toplevel->output &&
 				qoo_toplevel_in_reach(candidate, cursor) &&
 				qoo_plane_in_view(cursor, candidate) &&
