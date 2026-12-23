@@ -449,49 +449,144 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 	return false;
 }
 
-/* Use exactly the desktop entries this person sees in Apps. No command
+static bool asks(struct qoo_cursor *c) {
+	struct qoo_reopen *r = c->server->reopen;
+	return r && !r->disabled && r->count && ready(c) && c->launcher && c->launcher->apps;
+}
+
+/* Is that one there for them, among their own or `all` there are? Then the app it is of,
+ * and where it goes. Use exactly the desktop entries this person sees in Apps. No command
  * comes from the saved file. Recheck the destination on acceptance and
  * again when the app finally maps its window. */
-static int offered(struct qoo_cursor *c, bool all, bool answer, bool open) {
-	struct qoo_reopen *r = c->server->reopen;
-	if (!r || r->disabled || !r->count || !ready(c) || !c->launcher ||
-			!c->launcher->apps || (all && (!c->who->admin || c->who->back_passed))) return 0;
+static struct qoo_app *offered(struct qoo_cursor *c, int i, bool all,
+		struct qoo_output **out, int *desk) {
+	struct offer *o = &c->server->reopen->offers[i];
+	if (o->launch || !o->place.id[0] || (!mine(o, c->who) &&
+			(!all || !c->who->admin || c->who->back_passed))) return NULL;
+	*out = destination(c, &o->place, desk);
 	struct qoo_app_list *list = c->launcher->apps;
-	int count = 0;
-	for (int i = 0; i < r->count; i++) {
-		struct offer *o = &r->offers[i];
-		int desk;
-		if (o->launch || !o->place.id[0] || (!all && !mine(o, c->who)) ||
-				!destination(c, &o->place, &desk)) continue;
-		for (int j = 0; j < list->count; j++) {
-			struct qoo_app *app = &list->apps[j];
-			if (!app_ok(app) || strcmp(o->place.id, name_of(app))) continue;
-			count++;
-			if (answer) {
-				bool several = false;
-				for (int k = 0; k < r->count; k++) {
-					several |= k != i && !strcmp(r->offers[k].place.id, o->place.id);
-				}
-				if (open) o->launch = qoo_reopen_start(c, app, several);
-				/* (What somebody else had open is not an admin's to forget: they
-				 * are asked themselves when they come.) */
-				if (!o->launch && (open || !o->who || mine(o, c->who))) o->place.id[0] = '\0';
-			}
-			break;
-		}
+	for (int j = 0; *out && j < list->count; j++) {
+		struct qoo_app *app = &list->apps[j];
+		if (app_ok(app) && !strcmp(o->place.id, name_of(app))) return app;
+	}
+	return NULL;
+}
+
+/* How many: what they had open themselves and, for an admin, what everybody had. */
+int qoo_reopen_count(struct qoo_cursor *cursor) {
+	struct qoo_output *out;
+	int count = 0, desk;
+	for (int i = 0; asks(cursor) && i < cursor->server->reopen->count; i++) {
+		count += offered(cursor, i, true, &out, &desk) != NULL;
 	}
 	return count;
 }
 
-/* What they had open themselves or, for an admin, what everybody had. */
-int qoo_reopen_count(struct qoo_cursor *cursor, bool all) {
-	return offered(cursor, all, false, false);
+static void again(struct qoo_cursor *c, int i, struct qoo_app *app) {
+	struct qoo_reopen *r = c->server->reopen;
+	struct offer *o = &r->offers[i];
+	bool several = false;
+	for (int k = 0; k < r->count; k++) {
+		several |= k != i && !strcmp(r->offers[k].place.id, o->place.id);
+	}
+	o->launch = qoo_reopen_start(c, app, several);
+	if (!o->launch) o->place.id[0] = '\0';
 }
 
-void qoo_reopen_answer(struct qoo_cursor *cursor, bool all, bool open) {
-	int n = offered(cursor, all, true, open);
-	cursor->who->back_passed |= all && !open;
-	if (n) qoo_panel_update(cursor->server);
+void qoo_reopen_answer(struct qoo_cursor *cursor, bool all) {
+	struct qoo_output *out;
+	int desk;
+	for (int i = 0; asks(cursor) && i < cursor->server->reopen->count; i++) {
+		struct qoo_app *app = offered(cursor, i, all, &out, &desk);
+		if (app) again(cursor, i, app);
+	}
+	qoo_panel_update(cursor->server);
+}
+
+/* They want to hear no more of it. (What somebody else had open is not an admin's to
+ * forget: they are asked themselves when they come.) */
+void qoo_reopen_forget(struct qoo_cursor *cursor) {
+	struct qoo_output *out;
+	int desk;
+	for (int i = 0; asks(cursor) && i < cursor->server->reopen->count; i++) {
+		struct offer *o = &cursor->server->reopen->offers[i];
+		if (offered(cursor, i, true, &out, &desk) && (!o->who || mine(o, cursor->who))) {
+			o->place.id[0] = '\0';
+		}
+	}
+	cursor->who->back_passed = true;
+	qoo_panel_update(cursor->server);
+}
+
+static int by_place(const void *a, const void *b) {
+	const struct qoo_back *p = a, *q = b;
+	int order = p->at - q->at;
+	if (!order) order = q->mine - p->mine;
+	if (!order) order = strcmp(p->whose, q->whose);
+	if (!order) order = strcmp(p->name, q->name);
+	return order ? order : p->offer - q->offer;
+}
+
+/* All of it, one desktop after the other: what it is, where it was and whose. */
+int qoo_reopen_list(struct qoo_cursor *cursor, struct qoo_back *items, int most) {
+	struct qoo_server *server = cursor->server;
+	int n = 0;
+	for (int i = 0; asks(cursor) && i < server->reopen->count && n < most; i++) {
+		struct offer *o = &server->reopen->offers[i];
+		struct place *p = &o->place;
+		struct qoo_output *out, *other;
+		int desk, screen = 0;
+		struct qoo_app *app = offered(cursor, i, true, &out, &desk);
+		if (!app) continue;
+		struct qoo_back *b = &items[n++];
+		*b = (struct qoo_back){.offer = i, .name = app->name, .icon = app->icon,
+			.mine = mine(o, cursor->who), .plane = qoo_plane_on(out, desk),
+			.color = {0.62f, 0.65f, 0.72f}, .box = {p->x, p->y, p->width, p->height},
+			.screen = {0, 0, out->box.width, out->box.height}};
+		strcpy(b->id, p->id);
+		if (p->tile != QOO_TILE_NONE) {
+			struct wlr_box area = out->usable;
+			area.x -= out->box.x;
+			area.y -= out->box.y;
+			qoo_tile_box(&area, p->tile, &b->box);
+		}
+		wl_list_for_each(other, &server->outputs, link) {
+			if (other == out) break;
+			screen++;
+		}
+		b->at = screen * QOO_MAX_DESKTOPS + desk;
+		char label[80];
+		qoo_button_label(out, desk, cursor, label, sizeof(label));
+		bool number = label[strspn(label, "0123456789")] == '\0'; // (it has no name)
+		snprintf(b->desktop, sizeof(b->desktop), "%s%s", number ? "Desktop " : "", label);
+		struct qoo_person *who = whose(server, o);
+		if (who) memcpy(b->color, who->color, sizeof(b->color));
+		number = !who || who->name[strspn(who->name, "0123456789")] == '\0';
+		snprintf(b->whose, sizeof(b->whose), "%s", b->mine ? "You" :
+			number ? "Main screen" : who->name);
+	}
+	qsort(items, n, sizeof(*items), by_place);
+	return n;
+}
+
+static struct qoo_app *still(struct qoo_cursor *c, const struct qoo_back *item) {
+	struct qoo_output *out;
+	int desk;
+	return asks(c) && item->offer < c->server->reopen->count &&
+		!strcmp(c->server->reopen->offers[item->offer].place.id, item->id) ?
+		offered(c, item->offer, true, &out, &desk) : NULL;
+}
+
+bool qoo_reopen_offers(struct qoo_cursor *cursor, const struct qoo_back *item) {
+	return still(cursor, item) != NULL;
+}
+
+void qoo_reopen_one(struct qoo_cursor *cursor, const struct qoo_back *item) {
+	struct qoo_app *app = still(cursor, item);
+	if (app) {
+		again(cursor, item->offer, app);
+		qoo_panel_update(cursor->server);
+	}
 }
 
 /* Somebody moves their pointer for the first time since qoo started: they are asked
@@ -510,7 +605,7 @@ void qoo_reopen_ask(struct qoo_cursor *cursor) {
 		if (!o->launch && o->place.id[0] && (mine(o, cursor->who) ||
 				(!o->who && cursor->who->admin))) {
 			cursor->who->back_asked = true;
-			qoo_menu_back(cursor);
+			qoo_menu_back(cursor, true);
 			return;
 		}
 	}

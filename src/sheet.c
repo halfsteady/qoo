@@ -45,6 +45,12 @@
 #define CHOICES 6
 #define NARROW 620 // settings that are less wide than this have it all in one column
 #define LABEL_ROOM 230 // what something is called needs that much, beside what there is to choose
+#define CARD_W 540   // what was open before a restart
+#define CARD_TITLE 70
+#define CARD_NARROW 440
+#define CARD_ROW 32
+#define CARD_FOOT 50
+#define BUTTON_GAP 8
 #define WINDOWS_MOST 8 // single windows, in the menu of somebody
 #define LEND_MS 60000 // how long a yes given on the page waits for the question
 #define FONT "Sans 11"
@@ -95,7 +101,7 @@ enum action {
 	ACT_INSTALL_FIND, ACT_INSTALL_SUGGEST,
 	ACT_LIST_WINDOW, ACT_LIST_MENU, ACT_LIST_DESKTOP,
 	ACT_PERMISSION, ACT_PERMISSION_BACK,
-	ACT_BACK, ACT_SET_REOPEN,
+	ACT_BACK, ACT_BACK_ONE, ACT_SET_REOPEN,
 };
 
 static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
@@ -125,7 +131,7 @@ struct sheet_row {
 	int mark;         // one of several to choose from: 1, or 2 if it is this one
 	/* What a ROW_CHOICE offers, which of that it is (-1: none), and which one
 	 * the pointer or the keys are at. */
-	char choice[CHOICES][16];
+	char choice[CHOICES][24];
 	int nchoices, pick, cell;
 	int edge[CHOICES + 1]; // where each begins, from the first
 	bool implied;     // nobody has said so: it follows from something else
@@ -135,6 +141,8 @@ struct sheet_row {
 	char never[48];   // and why
 	uint32_t window;  // the window it is about, where `a` is somebody
 	char app[64];     // the app whose picture is before it
+	int back;         // which of what was open it is, from 1; or the first of a desktop
+	bool foot;        // its choices are the buttons at the foot of a card
 	float color[3];
 	int y, h;         // where it is among the rows
 };
@@ -173,8 +181,10 @@ struct qoo_sheet {
 	uint32_t zoom_screen;
 	int desktop;
 	uint32_t window, qooer;
-	int mine, all;   // how much was open that could be again,
-	uint32_t since;  // and when that was asked
+	struct qoo_back *back; // what was open, that could be again,
+	int nback;
+	uint32_t since;  // when that was asked,
+	bool returned;   // and whether it was, or they came to look
 };
 
 static uint64_t mixed(uint64_t sum, const void *of, size_t size) { // (FNV-1a)
@@ -1156,30 +1166,96 @@ static bool build_quit_menu(struct qoo_sheet *sheet, struct qoo_server *server) 
 	return true;
 }
 
-/* The first thing after a restart (qoo_reopen_ask). */
+/* A monitor is before everybody. What others had open is said there if whoever sits at it
+ * may see everything anyhow. */
+static bool may_be_told(struct qoo_cursor *cursor) {
+	struct qoo_person *who;
+	wl_list_for_each(who, &cursor->server->people, link) {
+		if (who->seat && !who->admin && !cursor->own) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* What was open before a restart: the first thing they see after it (qoo_reopen_ask), or
+ * from Apps. What has been opened since stays where it is, and says so. */
 static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
-	sheet->mine = qoo_reopen_count(cursor, false);
-	sheet->all = qoo_reopen_count(cursor, true);
-	int most = sheet->all > sheet->mine ? sheet->all : sheet->mine;
-	if (!most) {
+	int mine = 0, all = 0, shown = 0, hidden = 0;
+	bool told = may_be_told(cursor);
+	if (!sheet->back) {
+		sheet->back = calloc(SHEET_MAX_ROWS / 2, sizeof(*sheet->back));
+		sheet->nback = qoo_reopen_list(cursor, sheet->back, SHEET_MAX_ROWS / 2);
+	}
+	for (int i = 0; i < sheet->nback; i++) {
+		struct qoo_back *b = &sheet->back[i];
+		b->done = !qoo_reopen_offers(cursor, b);
+		all += !b->done;
+		mine += !b->done && b->mine;
+	}
+	if (!all) {
 		return false;
 	}
-	snprintf(sheet->title, sizeof(sheet->title), "Welcome back");
-	char line[160];
-	snprintf(line, sizeof(line), most == 1 ? "One window was open before qoo restarted." :
-		"%d windows were open before qoo restarted.", most);
-	add_text(sheet, line);
-	if (sheet->mine) {
-		snprintf(line, sizeof(line), "Open mine again (%d)", sheet->mine);
-		add_item(sheet, "mine", most == sheet->mine ? most == 1 ? "Open it again" :
-			"Open them again" : line, ACT_BACK);
+	const char *name = cursor->who->name;
+	bool named = name[strspn(name, "0123456789")] != '\0';
+	snprintf(sheet->title, sizeof(sheet->title), !sheet->returned ? "Open again" :
+		named ? "Welcome back, %s" : "Welcome back", name);
+	/* (As many as there is room for, with the buttons under them.) */
+	struct wlr_box *area = &sheet->launcher->area;
+	int high = area->width < NARROW ? ITEM_TALL : CARD_ROW;
+	int room = (area->height - CARD_TITLE - 100) / high;
+	int most = room < 3 ? 3 : room;
+	for (int i = 0, desk = -1; i < sheet->nback; i++) {
+		struct qoo_back *b = &sheet->back[i];
+		char id[48];
+		if (!b->mine && !told) {
+			hidden += !b->done;
+			continue;
+		}
+		if (shown >= most) {
+			break;
+		}
+		if (b->at != desk) {
+			desk = b->at;
+			add_sep(sheet);
+			row_add(sheet, ROW_HEADER, "", b->desktop)->back = i + 1;
+			most -= sheet->nrows > 1; // (its name takes room too)
+		}
+		snprintf(id, sizeof(id), "window-%d", i + 1);
+		struct sheet_row *row = add_item(sheet, id, b->name, ACT_BACK_ONE);
+		row->back = i + 1;
+		row->disabled = b->done;
+		snprintf(row->value, sizeof(row->value), "%s", b->done ? "Opened" : b->whose);
+		memcpy(row->color, b->color, sizeof(row->color));
+		shown++;
 	}
-	if (most > sheet->mine) {
-		snprintf(line, sizeof(line), "Open everything again (%d)", most);
-		add_item(sheet, "all", line, ACT_BACK)->b = 1;
+	add_sep(sheet);
+	int more = sheet->nback - shown - hidden;
+	if (more > 0 || hidden) {
+		char line[80];
+		snprintf(line, sizeof(line), more > 0 ? "And %d more" : "And %d that others had open",
+			more > 0 ? more + hidden : hidden);
+		add_text(sheet, line);
 	}
-	add_item(sheet, "later", "Not now", ACT_NONE);
-	add_text(sheet, "Until you decide, this is at the top of Apps.");
+	/* (The same buttons for as long as it is open: none is to move under a hand.) */
+	char own[24], every[24];
+	const char *words[4] = {"Not now"};
+	int n = 1, theirs = 0;
+	for (int i = 0; i < sheet->nback; i++) {
+		theirs += sheet->back[i].mine;
+	}
+	bool both = theirs && theirs < sheet->nback;
+	if (both) {
+		snprintf(own, sizeof(own), "Only mine (%d)", mine);
+		words[n++] = own;
+	}
+	snprintf(every, sizeof(every), both ? "Open everything (%d)" : sheet->nback == 1 ?
+		"Open it" : "Open all (%d)", all);
+	words[n++] = every;
+	struct sheet_row *row = add_choice(sheet, "answer", "", ACT_BACK, words);
+	row->foot = true;
+	row->stay = false;
+	row->not = both && !mine ? 1u << 1 : 0;
 	return true;
 }
 
@@ -2942,6 +3018,28 @@ static void lay_choices(const struct qoo_sheet *sheet, struct sheet_row *row) {
 	}
 }
 
+/* How large a desktop is drawn on the card, before what was open on it. */
+static void card_picture(const struct qoo_sheet *sheet, int *width, int *height) {
+	bool narrow = sheet->cw < CARD_NARROW;
+	*width = narrow ? 104 : 152;
+	*height = narrow ? 66 : 92;
+}
+
+/* The buttons of a card: at the right, or as wide as it is where there is little room. */
+static void lay_buttons(const struct qoo_sheet *sheet, struct sheet_row *row) {
+	int width[CHOICES], all = 0, room = sheet->cw - 16 + BUTTON_GAP;
+	for (int cell = 0; cell < row->nchoices; cell++) {
+		qoo_text_size("Sans Bold 10", row->choice[cell], 0, &width[cell], NULL);
+		width[cell] += BUTTON_GAP + (sheet->cw < CARD_NARROW ? 16 : 32);
+		all += width[cell];
+	}
+	int spare = sheet->cw < CARD_NARROW || all > room ? room - all : 0;
+	row->edge[0] = spare ? 0 : room - all;
+	for (int cell = 0; cell < row->nchoices; cell++) {
+		row->edge[cell + 1] = row->edge[cell] + width[cell] + spare / row->nchoices;
+	}
+}
+
 static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct qoo_cursor *cursor = launcher->cursor;
@@ -2970,9 +3068,11 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 		for (int i = 0; i < sheet->nrows; i++) {
 			w = sheet->rows[i].kind == ROW_CHOICE || sheet->rows[i].app[0] ? MENU_WIDE : w;
 		}
+		w = sheet->menu == MENU_BACK ? CARD_W : w;
 		w = w > area.width - 16 ? area.width - 16 : w;
 		sheet->cx = PAD;
-		sheet->cy = PAD + (sheet->title[0] ? TITLE_H : 0);
+		sheet->cy = PAD + (sheet->menu == MENU_BACK ? CARD_TITLE :
+			sheet->title[0] ? TITLE_H : 0);
 		sheet->cw = w - 2 * PAD;
 	}
 	int y = 0;
@@ -2989,6 +3089,24 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 		}
 		if (row->action == ACT_LEND_GO) {
 			row->h = 48;
+			y += row->h;
+			continue;
+		}
+		if (sheet->menu == MENU_BACK && sheet->kind == SHEET_MENU && row->kind != ROW_TEXT) {
+			bool last = i + 2 >= sheet->nrows || sheet->rows[i + 1].kind == ROW_TEXT;
+			int picture, from = i;
+			card_picture(sheet, &picture, &row->h);
+			while (from > 0 && sheet->rows[from].kind != ROW_HEADER) {
+				from--;
+			}
+			/* (A desktop is as high as its picture, however little was on it.) */
+			int left = sheet->rows[from].y + row->h + 6 - y;
+			row->h = row->foot ? CARD_FOOT : row->kind == ROW_HEADER ? 26 :
+				row->kind == ROW_ITEM ? area.width < NARROW ? ITEM_TALL : CARD_ROW :
+				(left > 4 ? left : 4) + (last ? 15 : 17);
+			if (row->foot) {
+				lay_buttons(sheet, row);
+			}
 			y += row->h;
 			continue;
 		}
@@ -3074,6 +3192,11 @@ static void snap_cell_box(const struct qoo_sheet *sheet, int cell, int *x, int *
  * a menu, which is narrow, across it and under the name. */
 static void choice_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
 		int cell, struct wlr_box *box) {
+	if (row->foot) {
+		*box = (struct wlr_box){8 + row->edge[cell], 6,
+			row->edge[cell + 1] - row->edge[cell] - BUTTON_GAP, CARD_FOOT - 12};
+		return;
+	}
 	bool wide = beside(sheet);
 	int left = wide ? sheet->cw - 12 - CHOICE_ROOM - (row->tail[0] ? TAIL_W + 4 : 0) : 12;
 	*box = (struct wlr_box){left + row->edge[cell], wide ? (row->h - CHOICE_CELL_H) / 2 :
@@ -3221,6 +3344,100 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	}
 }
 
+/* The card has a row for every window that was open: which app, and whose it was. */
+static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
+		double x, double y) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	struct sheet_row *row = &sheet->rows[index];
+	const float *owner = launcher->cursor->color;
+	bool selected = index == sheet->selected;
+	int pw, ph, tw, th;
+	card_picture(sheet, &pw, &ph);
+	double lx = x + 8 + pw + 14, right = x + sheet->cw - 14;
+	if (row->foot) {
+		for (int cell = 0; cell < row->nchoices; cell++) {
+			struct wlr_box box;
+			choice_box(sheet, row, cell, &box);
+			bool never = row->not & (1u << cell);
+			bool main = cell == row->nchoices - 1, at = selected && cell == row->cell && !never;
+			qoo_rounded_rect(cr, x + box.x, y + box.y, box.width, box.height, 9);
+			if (main) {
+				cairo_set_source_rgb(cr, at ? 0.36 : 0.27, at ? 0.57 : 0.49, at ? 0.99 : 0.93);
+			} else {
+				cairo_set_source_rgba(cr, 1, 1, 1, (at ? 0.20 : 0.09) - (cell ? 0 : 0.03));
+			}
+			cairo_fill(cr);
+			const char *font = cell ? "Sans Bold 10" : "Sans 10";
+			qoo_text_size(font, row->choice[cell], 0, &tw, &th);
+			tw = tw < box.width - 6 ? tw : box.width - 6;
+			qoo_text_draw(cr, font, row->choice[cell], x + box.x + (box.width - tw) / 2.0,
+				y + box.y + (box.height - th) / 2.0, box.width - 6, never ? faint_color : cell || at ? text_color : dim_color);
+		}
+		return;
+	}
+	if (row->kind == ROW_SEP) {
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
+		cairo_rectangle(cr, x + 8, y + row->h - 9, sheet->cw - 16, 1);
+		cairo_fill(cr);
+		return;
+	}
+	const struct qoo_back *b = &sheet->back[row->back - 1];
+	if (row->kind == ROW_HEADER) {
+		qoo_text_size(FONT_HEAD, row->label, 0, &tw, &th);
+		double end = lx + qoo_text_draw(cr, FONT_HEAD, row->label, lx, y + 2,
+			(int)(right - lx), text_color);
+		if (b->plane && right - end > 60 && !strcasestr(row->label, "infini")) {
+			qoo_text_draw(cr, "Sans 9", "infinite", end + 9, y + 4, (int)(right - end) - 9,
+				faint_color);
+		}
+		return;
+	}
+	if (selected && !row->disabled) {
+		qoo_rounded_rect(cr, lx - 8, y + 1, right - lx + 16, row->h - 2, 7);
+		cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], 0.22);
+		cairo_fill(cr);
+	}
+	cairo_push_group(cr);
+	qoo_icon_draw(cr, b->icon, b->name, lx, y + (row->h - 20) / 2.0, 20);
+	cairo_pop_group_to_source(cr);
+	cairo_paint_with_alpha(cr, row->disabled ? 0.4 : 1);
+	/* (At the one that is pointed at it says what a click does.) */
+	const char *says = selected && !row->disabled ? "Open just this" : row->value;
+	int room = (int)(right - lx) / 2 + 10;
+	qoo_text_size("Sans 9", says, room, &tw, &th);
+	qoo_text_draw(cr, "Sans 9", says, right - tw, y + (row->h - th) / 2.0, room,
+		selected && !row->disabled ? text_color : row->disabled ? faint_color : dim_color);
+	right -= tw + 9;
+	if (!row->disabled && !selected) {
+		cairo_new_path(cr);
+		cairo_arc(cr, right - 1, y + row->h / 2.0, 4, 0, 2 * M_PI);
+		cairo_set_source_rgb(cr, row->color[0], row->color[1], row->color[2]);
+		cairo_fill(cr);
+		right -= 13;
+	}
+	qoo_text_size(FONT, "Ag", 0, NULL, &th);
+	qoo_text_draw(cr, FONT, row->label, lx + 29, y + (row->h - th) / 2.0,
+		(int)(right - lx) - 33, row->disabled ? faint_color : text_color);
+}
+
+/* Each desktop, as it was, beside what was open on it. */
+static void draw_back_pictures(cairo_t *cr, struct qoo_sheet *sheet) {
+	for (int i = 0; i < sheet->nrows; i++) {
+		struct sheet_row *row = &sheet->rows[i];
+		if (row->kind != ROW_HEADER) {
+			continue;
+		}
+		int from = row->back - 1, to = from, lit = -1, pw, ph;
+		while (i + 1 + to - from < sheet->nrows && sheet->rows[i + 1 + to - from].kind == ROW_ITEM) {
+			lit = i + 1 + to - from == sheet->selected ? to : lit;
+			to++;
+		}
+		card_picture(sheet, &pw, &ph);
+		qoo_back_picture(cr, sheet->back, from, to, lit, sheet->cx + 8,
+			sheet->cy + row->y - sheet->scroll + 3, pw, ph);
+	}
+}
+
 static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		double x, double y) {
 	struct qoo_sheet *sheet = launcher->sheet;
@@ -3230,6 +3447,10 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	bool selected = index == sheet->selected;
 	bool hover = index == sheet->hover && !selected;
 
+	if (row->back || row->foot || (sheet->back && row->kind == ROW_SEP)) {
+		draw_back(cr, launcher, index, x, y);
+		return;
+	}
 	if (row->kind == ROW_HEADER) {
 		qoo_text_size(FONT_HEAD, row->label, 0, &tw, &th);
 		qoo_text_draw(cr, FONT_HEAD, row->label, x + 12, y + row->h - th - 6,
@@ -3509,6 +3730,12 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 				box.y + (box.height - th) / 2.0, box.width - 16,
 				p == sheet->page ? text_color : dim_color);
 		}
+	} else if (sheet->back) {
+		qoo_text_draw(cr, "Sans Bold 15", sheet->title, PAD + 8, PAD + 8,
+			w - 2 * PAD - 16, text_color);
+		qoo_text_draw(cr, FONT_SMALL, sheet->returned ?
+			"qoo restarted. This is what was open:" : "This was open before qoo restarted:",
+			PAD + 8, PAD + 38, w - 2 * PAD - 16, dim_color);
 	} else if (sheet->title[0]) {
 		qoo_text_size(FONT_HEAD, "Ag", 0, &tw, &th);
 		qoo_text_draw(cr, FONT_HEAD, sheet->title, PAD + 12,
@@ -3521,6 +3748,9 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 	cairo_save(cr);
 	cairo_rectangle(cr, sheet->cx, sheet->cy, sheet->cw, sheet->ch);
 	cairo_clip(cr);
+	if (sheet->back) {
+		draw_back_pictures(cr, sheet);
+	}
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];
 		int y = sheet->cy + row->y - sheet->scroll;
@@ -3692,7 +3922,8 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			row.ref[0] && !screen_of(server, row.ref)) {
 		action = ACT_NONE; // (that screen has been turned off)
 	} else if (!admin && action != ACT_DESK_GO && action != ACT_OPEN_SETTINGS &&
-			action != ACT_LIST_DESKTOP && action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_BACK && action != ACT_NONE) {
+			action != ACT_LIST_DESKTOP && action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_BACK &&
+			action != ACT_BACK_ONE && action != ACT_NONE) {
 		action = ACT_NONE; // (the rest is about how qoo is set up)
 	}
 	/* What was chosen, of what there is to choose from. Pressed again, it is
@@ -3761,10 +3992,17 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_lock(server);
 		return false;
 
-	case ACT_BACK:
-		qoo_reopen_answer(cursor, row.b, true);
+	case ACT_BACK: // (not now, or only their own if there is a choice, or all of it)
+		if (row.cell > 0) {
+			qoo_reopen_answer(cursor, row.cell == row.nchoices - 1);
+		}
 		qoo_launcher_close(cursor);
 		return false;
+	case ACT_BACK_ONE: {
+		struct qoo_back one = sheet->back[row.back - 1];
+		qoo_reopen_one(cursor, &one); // (which has the bar, and this, follow)
+		return cursor->launcher == launcher;
+	}
 	case ACT_QUIT:
 		qoo_launcher_close(cursor);
 		wl_display_terminate(server->display);
@@ -4303,6 +4541,9 @@ static void sheet_step(struct qoo_launcher *launcher, int by) {
 			if (sheet->rows[index].kind == ROW_SNAP && sheet->rows[index].b < 0) {
 				sheet->rows[index].b = 0;
 			}
+			if (sheet->rows[index].foot && sheet->rows[index].cell < 0) {
+				sheet->rows[index].cell = sheet->rows[index].nchoices - 1;
+			}
 			sheet_show(launcher, index);
 			return;
 		}
@@ -4694,6 +4935,9 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 	if (sheet->kind == SHEET_MENU && sheet->menu == MENU_ZOOM) {
 		return zoom_here(sheet, reader);
 	}
+	if (sheet->kind == SHEET_MENU && sheet->menu == MENU_BACK) { // (what others had open)
+		return sheet->launcher->cursor == reader || qoo_cursor_admin(reader);
+	}
 	if (sheet->kind == SHEET_MENU && sheet->launcher->cursor != reader &&
 			(sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_DESKTOP)) {
 		struct qoo_output *output = screen_of(reader->server, sheet->output);
@@ -4782,14 +5026,11 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 	} else if (sheet->menu == MENU_WINDOW) {
 		struct qoo_toplevel *window = qoo_toplevel_by_id(launcher->cursor->server, sheet->window);
 		there = window && window->mapped;
-	} else if (sheet->menu == MENU_BACK) { // (somebody else may have done it)
-		there = qoo_reopen_count(launcher->cursor, false) == sheet->mine &&
-			qoo_reopen_count(launcher->cursor, true) == sheet->all;
 	} else if (sheet->menu == MENU_DESKTOP) {
 		struct qoo_output *output = screen_of(launcher->cursor->server, sheet->output);
 		there = output && sheet->desktop >= 0 && sheet->desktop < output->ndesktops;
 	} else if (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_WINDOWS ||
-			sheet->menu == MENU_ZOOM) {
+			sheet->menu == MENU_ZOOM || sheet->menu == MENU_BACK) {
 		uint64_t drawn = sheet->drawn;
 		int selected = sheet->selected, scroll = sheet->scroll;
 		there = sheet_rebuild(launcher);
@@ -4839,6 +5080,7 @@ void qoo_sheet_free(struct qoo_sheet *sheet) {
 	if (sheet->timer) {
 		wl_event_source_remove(sheet->timer);
 	}
+	free(sheet->back);
 	free(sheet);
 }
 
@@ -5032,32 +5274,37 @@ void qoo_menu_quit(struct qoo_cursor *cursor) {
 	}
 }
 
-/* What was open before qoo restarted: again? Nobody asked for this, so it is not where
- * their pointer is, and no key does anything until they have gone to one of the rows. */
-void qoo_menu_back(struct qoo_cursor *cursor) {
+/* What was open before qoo restarted: again? If they have just `returned`, nobody asked
+ * for this, and no key does anything until they have gone to one of the rows. */
+void qoo_menu_back(struct qoo_cursor *cursor, bool returned) {
 	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
 	if (!sheet) {
 		return;
 	}
 	struct qoo_launcher *launcher = sheet->launcher;
 	sheet->menu = MENU_BACK;
+	sheet->returned = returned;
 	sheet->since = qoo_now_msec();
 	qoo_launcher_load_apps(launcher);
 	if (!sheet_rebuild(launcher)) {
 		qoo_launcher_close(cursor);
 		return;
 	}
+	if (!returned) { // (Enter in Apps, and Enter again)
+		sheet->selected = sheet->nrows - 1;
+		sheet->rows[sheet->selected].cell = sheet->rows[sheet->selected].nchoices - 1;
+	}
 	int width, height;
 	sheet_layout(launcher, &width, &height);
 	sheet->ax = launcher->area.x + (launcher->area.width - width) / 2;
-	sheet->ay = launcher->area.y + launcher->area.height / 5;
+	sheet->ay = launcher->area.y + (launcher->area.height - height) * 2 / 5;
 	qoo_sheet_render(launcher);
 }
 
 /* It has only just come up, by itself: a press now was meant for something else. */
 bool qoo_sheet_settles(struct qoo_cursor *cursor) {
 	struct qoo_sheet *sheet = cursor->launcher ? cursor->launcher->sheet : NULL;
-	return sheet && sheet->kind == SHEET_MENU && sheet->menu == MENU_BACK &&
+	return sheet && sheet->kind == SHEET_MENU && sheet->menu == MENU_BACK && sheet->returned &&
 		qoo_now_msec() - sheet->since < 500;
 }
 
