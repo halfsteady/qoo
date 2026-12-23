@@ -403,14 +403,14 @@ static void views_sync_once(struct qoo_server *server) {
 		}
 	}
 	/* Every window is drawn where its desktop is. */
-	bool moved = false;
+	bool any = false, moved;
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
-		moved = qoo_toplevel_apply_view(toplevel) || moved;
+		qoo_toplevel_place(toplevel, &moved);
+		any = any || moved;
 	}
-	if (moved) {
+	if (any) {
 		qoo_toplevel_restack(server);
-		qoo_arrange_changed(server, NULL);
 	}
 	wl_list_for_each_safe(shadow, tmp, &dead, link) {
 		wl_list_remove(&shadow->link);

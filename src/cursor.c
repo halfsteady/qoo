@@ -738,7 +738,9 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 			cursor->fence ? cursor->fence->wlr_output : NULL, lx, ly, &lx, &ly);
 		cursor_hit_test(cursor, lx, ly, &hit);
 	}
-	if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner != cursor) {
+	if (hit.part == QOO_HIT_PANEL && cursor->server->ipc_bar_old) {
+		return QOO_BAR_OLD;
+	} else if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner != cursor) {
 		return QOO_OTHERS_MENU; // (that is theirs alone)
 	} else if (cursor->launcher) {
 		return NULL; // (a press anywhere only puts that away)

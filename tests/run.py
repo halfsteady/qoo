@@ -7474,6 +7474,7 @@ def test_a_picture_of_a_desktop_by_itself(s):
     them does makes nobody else's picture out of date, unless something comes to be
     there, or goes from there."""
     s.cmd("move", 1, 300, 300)
+    s.cmd("desktop-name", "HEADLESS-1", 4, text="Far away")  # (wider than a number, in the bar)
     (one, first), (two, second) = lend(s, "one"), lend(s, "two")
     at = {first: one["cursor"], second: two["cursor"]}
     for desktop, agent in ((2, first), (3, second)):
@@ -7487,7 +7488,9 @@ def test_a_picture_of_a_desktop_by_itself(s):
         time.sleep(0.3)
         return new
     look = lambda agent: agent.cmd("shot", "cursor", at[agent])["frame"]
-    good = lambda agent, frame: agent.raw(f"guard frame={frame} click {at[agent]} 1300 700")["ok"]
+    press = lambda agent, frame, y: agent.raw(f"guard frame={frame} click {at[agent]} {1300 if y > 30 else 2} {y}")
+    good = lambda agent, frame: press(agent, frame, 700)["ok"]
+    bar = lambda agent, frame: press(agent, frame, 14)["ok"]  # (beside the first button)
     a = opened(first, at[first], "a")
     opened(second, at[second], "aside")
     frame = look(first)
@@ -7504,7 +7507,7 @@ def test_a_picture_of_a_desktop_by_itself(s):
         agent.cmd("close", w)
         wait_for(lambda: w not in s.windows(), "it to be closed")
         time.sleep(0.2)
-        assert good(first, frame), (agent is s, frame, look(first))
+        assert good(first, frame) and bar(first, frame), (agent is s, frame, look(first))
     # Something comes to it, from another one out of sight and from the screen; and goes.
     for agent, cursor in ((second, at[second]), (s, 1)):
         w = opened(agent, cursor, "w")
@@ -7518,19 +7521,68 @@ def test_a_picture_of_a_desktop_by_itself(s):
         wait_for(lambda: w not in s.windows(), "it to be closed")
     # Its own, as ever.
     for change in (lambda: first.cmd("tile", a, "left"), lambda: first.cmd("minimize", a),
-                   lambda: s.cmd("desktop-add", "HEADLESS-1")):
+                   lambda: first.cmd("focus", at[first], a), lambda: first.cmd("launcher", at[first], "open")):
         time.sleep(0.4)  # (until its program has done what it was last asked)
         frame = look(first)
         assert good(first, frame)
         frame = look(first)
         change()
         assert not good(first, frame), frame
+    first.cmd("launcher", at[first], "close")
+    # And on the screen, to somebody who is there: nothing of the others' is. (That one
+    # of them is elsewhere for a while is only said in the bar.)
+    three, third = lend(s, "three")
+    at[third] = three["cursor"]
+    third.cmd("move", at[third], 1300, 700)
+    time.sleep(0.4)
+    seen, frame = look(third), look(first)
+    assert ".d" not in seen, seen
+    w = opened(second, at[second], "w")
+    second.cmd("tile", w, "right")
+    second.cmd("close", w)
+    wait_for(lambda: w not in s.windows(), "it to be closed")
+    time.sleep(0.2)
+    assert good(third, seen) and bar(third, seen) and good(first, frame), (seen, look(third), frame, look(first))
+    second.cmd("desktop", at[second], 4)
+    time.sleep(0.2)
+    assert good(third, seen) and good(first, frame), (seen, look(third), frame, look(first))
+    told = press(third, seen, 14)
+    assert refused(told, "stale_ref") and not told["dispatched"] and "in the bar" in told["error"], told
+    second.cmd("desktop", at[second], 3)
+    # What there is to press in the bar is somewhere else, or is something else: a
+    # window that nobody sees goes from one to the other, a desktop has a longer name.
+    # That is nothing to a click on anything else.
+    b, c = opened(first, at[first], "b"), opened(second, at[second], "c")
+    first.cmd("minimize", a)
+    time.sleep(0.4)
+    seen, frame, theirs = look(third), look(first), look(second)
+    s.cmd("send", a, "desktop", 3)
+    time.sleep(0.2)
+    assert [bar(third, seen), bar(first, frame), bar(second, theirs)] == [True, False, False]
+    told = first.raw(f"guard frame={frame} drag {at[first]} 1300 700 2 14")  # (nor is it let go of there)
+    assert refused(told, "stale_ref") and "in the bar" in told["error"], told
+    assert good(third, seen) and good(first, frame) and good(second, theirs)
+    s.cmd("send", a, "desktop", 2)
+    for change, same in ((lambda: s.cmd("cursor-color", 1, "#123456"), True),  # (how it looks is another matter)
+                         (lambda: s.cmd("desktop-name", "HEADLESS-1", 1, text="A name that is longer"), False),
+                         (lambda: s.cmd("desktop-add", "HEADLESS-1"), False),
+                         (lambda: s.cmd("desktop", 1, 4), False), (lambda: s.cmd("desktop", 1, 1), False)):
+        time.sleep(0.4)
+        frame = look(first)
+        change()
+        time.sleep(0.4)
+        assert good(first, frame) and bar(first, frame) == same, (frame, look(first))
     # The numbers are not used again: not for one that is put away, and is back.
     first.cmd("desktop", at[first], 4)
     frame = look(first)
     first.cmd("desktop", at[first], 5)  # (nothing is on either)
     first.cmd("desktop", at[first], 4)
     assert not good(first, frame) and good(first, look(first))
+    # Its screen is as big as it was no more, with nothing on it that has to move.
+    frame = look(first)
+    s.cmd("output", "HEADLESS-1", "scale", 1.25)
+    time.sleep(0.3)
+    assert not good(first, frame)
     s.alive()
 
 
@@ -8352,6 +8404,10 @@ def test_keys_stay_out_of_another_windows_menu(s):
         reply = agent.raw(f"key {cid} {combo}")
         assert not reply["ok"] and reply["code"] == "busy" and not reply["dispatched"], (combo, reply)
     assert agent.raw(f"key {cid} ctrl")["ok"]
+    # (One that is held down is not held after that: they were told that it is not.)
+    assert agent.raw(f"key {cid} shift down")["ok"]
+    assert agent.raw(f"key {cid} ctrl+a down")["code"] == "busy"
+    assert agent.raw(f"key {cid} Return+ctrl")["code"] == "busy"
     time.sleep(0.3)
     assert not app.heard("key"), app.heard("key")
     s.type(1, "q")  # (the person's own do go to it)
@@ -8361,8 +8417,11 @@ def test_keys_stay_out_of_another_windows_menu(s):
     s.cmd("click", 1, 1500, 850)
     wait_for(lambda: app.heard("done"), "the menu to go")
     app.listen()
-    assert agent.cmd("type", cid, text="x")["ok"]
+    assert agent.cmd("key", cid, "x")["ok"]
     wait_for(lambda: app.heard("key") == ["key a down", "key a up"], "the agent's key")
+    assert app.heard("held") and set(app.heard("held")) == {"held 1"}, app.heard("held")  # (Shift, and not Ctrl)
+    assert agent.cmd("key", cid, "shift", "up")["ok"]
+    wait_for(lambda: app.heard("held")[-1] == "held 0", "it to let go")
     s.alive()
 
 

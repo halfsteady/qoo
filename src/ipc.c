@@ -93,17 +93,19 @@ static void reply_error(FILE *out, const char *message) {
 
 /* Not allowed, and nothing was done: said the way a lent cursor's other
  * refusals are, so that a program can tell. */
-static void reply_denied(FILE *out, const char *message) {
+static void reply_refused(FILE *out, const char *code, const char *message) {
 	fputs("{\"ok\":false,\"error\":", out);
 	qoo_json_string(out, message);
-	fputs(",\"code\":\"denied\",\"dispatched\":false}", out);
+	fprintf(out, ",\"code\":\"%s\",\"dispatched\":false}", code);
+}
+
+static void reply_denied(FILE *out, const char *message) {
+	reply_refused(out, "denied", message);
 }
 
 /* It could be done, and not at this moment. */
 static void reply_busy(FILE *out, const char *message) {
-	fputs("{\"ok\":false,\"error\":", out);
-	qoo_json_string(out, message);
-	fputs(",\"code\":\"busy\",\"dispatched\":false}", out);
+	reply_refused(out, "busy", message);
 }
 
 /* A press is refused, rather than coming to nothing, on what is not this
@@ -111,7 +113,8 @@ static void reply_busy(FILE *out, const char *message) {
 static bool barred(struct qoo_cursor *cursor, double x, double y, FILE *out) {
 	const char *why = qoo_cursor_barred(cursor, x, y);
 	if (why) {
-		(!strcmp(why, QOO_OTHERS_MENU) ? reply_busy : reply_denied)(out, why);
+		reply_refused(out, !strcmp(why, QOO_OTHERS_MENU) ? "busy" :
+			!strcmp(why, QOO_BAR_OLD) ? "stale_ref" : "denied", why);
 	}
 	return why != NULL;
 }
@@ -849,6 +852,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (!strcmp(cmd, "scroll-at") && (!arg_optional(&rest, &amounts[0], out) ||
 				!arg_optional(&rest, &amounts[1], out))) return;
 		if (barred(cursor, x, y, out)) return;
+		if (!strcmp(cmd, "drag")) { // (a window can be let go of on a desktop's button)
+			const char *why = qoo_cursor_barred(cursor, to_x, to_y);
+			if (why && !strcmp(why, QOO_BAR_OLD) && barred(cursor, to_x, to_y, out)) return;
+		}
 		qoo_cursor_warp(cursor, x, y, now);
 		if (!strcmp(cmd, "scroll-at")) {
 			for (int axis = 0; axis < 2; axis++) {
@@ -1828,6 +1835,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		char token[96] = "";
 		if (!why && cursor) {
 			qoo_focus_token(cursor, token, sizeof(token));
+			server->ipc_bar_old = false;
 			if (frame && !qoo_frame_current(server, frame)) {
 				code = "stale_ref";
 				why = "the screen is not arranged as it was in that picture; look again";
@@ -1870,6 +1878,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		server->token_rev = 0;
 		server->ipc_fence = NULL;
 		server->ipc_cursor = NULL;
+		server->ipc_bar_old = false;
 	} else {
 		/* Someone at the desk speaking for a cursor: it comes over to the
 		 * desktop that is showing, as it would for its own mouse. */

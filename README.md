@@ -147,7 +147,9 @@ shows, and `me` gives a `focus_ref` for where the cursor's keys go. Put
 either in front of an action, `guard frame=… focus=… type 3 hello`, and it
 is refused (`"code": "stale_ref"`) if a window, launcher or notification
 has moved since the picture, or if its keys now go somewhere else, say
-because its window closed. What happens on another desktop does not count.
+because its window closed. What happens on another desktop does not count,
+nor does a bar that has changed, unless the click is in it. (What is in an
+app's window is not part of that, and its own menus and tooltips are not.)
 Every refusal carries a `code`: `denied`, `paused`, `ended`, `locked`,
 `away`, `stale_ref` or `busy` (somebody's launcher or menu is in the way
 just now), and says whether anything had been done: `"dispatched": false`

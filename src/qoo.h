@@ -337,6 +337,7 @@ struct qoo_shadow {
 	int desktop;
 	int slot;
 	uint32_t arrange; // which of those changes was the last one here
+	uint32_t bar;     // ... and in its bar
 	int dx, dy; // from where things would be on the screen to where they are drawn
 	bool wanted, covered;
 	struct wlr_output *wlr_output; // shown to nobody
@@ -484,6 +485,7 @@ struct qoo_server {
 	uint32_t token_rev;    // the share revision that tokens being made carry
 	struct qoo_output *ipc_fence; // the one screen the running command may see
 	struct qoo_cursor *ipc_cursor; // the lent cursor the running command acts as
+	bool ipc_bar_old;      // it goes by a picture in which the bar is another one
 	void *ipc_current;     // the control connection whose command is running
 	struct qoo_ask ask;
 	struct qoo_lock *lock;
@@ -567,6 +569,7 @@ struct qoo_output {
 	bool peek;
 	struct wlr_buffer *shown; // the picture on it now (for screenshots)
 	uint32_t arrange;         // counts changes to what is where on it
+	uint32_t bar;             // ... and to what is where in its bar
 	struct wlr_scene_buffer *wallpaper;
 	uint64_t wallpaper_id;    // which background that is
 	bool going;               // it is being taken away: nothing starts on it
@@ -966,6 +969,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 bool qoo_desktop_remove(struct qoo_output *output, int index);
 struct qoo_output *qoo_cursor_output(struct qoo_cursor *cursor);
 bool qoo_toplevel_on_current(struct qoo_toplevel *toplevel);
+bool qoo_toplevel_place(struct qoo_toplevel *toplevel, bool *moved);
 void qoo_toplevel_update_visibility(struct qoo_toplevel *toplevel);
 /* Show another desktop on a screen. `by` (may be NULL) asked for it; with
  * `take`, the window that cursor is in comes along. */
@@ -1187,6 +1191,7 @@ struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark)
 	"window's title, on a desktop in the bar, or on its own name there)"
 #define QOO_OTHERS_MENU "somebody else's launcher or menu is open there, and a click on it does " \
 	"nothing: wait for it to close, or use another place"
+#define QOO_BAR_OLD "what is in the bar is not where it was in that picture; look again"
 #define QOO_NOT_TO_MOVE "this qooer may click and type in that window, and not move, " \
 	"resize or close it"
 struct qoo_grant *qoo_lent(struct qoo_cursor *cursor);

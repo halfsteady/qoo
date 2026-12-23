@@ -36,28 +36,42 @@ static void changed_at(struct qoo_server *server, struct wlr_scene_tree *there) 
 			return;
 		}
 	}
-	qoo_arrange_changed_screens(server);
+	bool screens = there == server->layer_windows;
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		screens = screens || (output->plane && qoo_plane_tree(output) == there);
+	}
+	if (screens) { // (else it was one that nobody is on any more)
+		qoo_arrange_changed_screens(server);
+	}
 }
 
-void qoo_toplevel_update_visibility(struct qoo_toplevel *toplevel) {
+/* Draw a window where its desktop is. If it came or went by that, the pictures of
+ * where it was seen are out of date, and of where it is seen now, and no others. */
+bool qoo_toplevel_place(struct qoo_toplevel *toplevel, bool *moved) {
 	struct wlr_scene_node *node = &toplevel->tree->node;
 	struct wlr_scene_tree *from = node->parent;
 	bool was = node->enabled;
-	bool moved = qoo_toplevel_apply_view(toplevel);
-	if (moved) {
-		qoo_toplevel_restack(toplevel->server);
+	*moved = qoo_toplevel_apply_view(toplevel);
+	if (!*moved && was == node->enabled) {
+		return false;
 	}
-	if (moved || was != node->enabled) {
-		/* (Where it neither was nor is, a picture is as good as before.) */
-		if (was) {
-			changed_at(toplevel->server, from);
-		}
-		if (node->enabled) {
-			changed_at(toplevel->server, node->parent);
-		}
-		qoo_audience_touch(toplevel->server);
-	} else {
+	if (was) {
+		changed_at(toplevel->server, from);
+	}
+	if (node->enabled) {
+		changed_at(toplevel->server, node->parent);
+	}
+	qoo_audience_touch(toplevel->server);
+	return true;
+}
+
+void qoo_toplevel_update_visibility(struct qoo_toplevel *toplevel) {
+	bool moved;
+	if (!qoo_toplevel_place(toplevel, &moved)) {
 		qoo_arrange_changed_of(toplevel);
+	} else if (moved) {
+		qoo_toplevel_restack(toplevel->server);
 	}
 	qoo_covered_update(toplevel->server);
 	qoo_grant_fence_sweep(toplevel->server);
@@ -421,11 +435,20 @@ static void desktop_switch(struct qoo_output *output, int desktop,
 			}
 		}
 	}
+	/* (On the others, which go on out of sight, everything is where it was.) */
+	bool moved, any = false;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (toplevel->output == output) {
-			qoo_toplevel_update_visibility(toplevel);
+			qoo_toplevel_place(toplevel, &moved);
+			any = any || moved;
 		}
 	}
+	if (any) {
+		qoo_toplevel_restack(server);
+	}
+	qoo_arrange_changed(server, output);
+	qoo_covered_update(server);
+	qoo_grant_fence_sweep(server);
 	qoo_plane_sync(output); // (one of the two may be an infinite one)
 
 	/* The desktop coming up: everyone gets back the window they had. */
@@ -506,8 +529,10 @@ static void cursor_go(struct qoo_cursor *cursor, struct qoo_output *output,
 		qoo_cursor_park(cursor);
 	}
 	carry(cursor, output, desktop);
-	qoo_views_changed(server); // (what it saw is not where it is now)
-	qoo_arrange_changed(server, output);
+	/* (A picture says which desktop it is of. What is on them is as it was, but for
+	 * the window that comes along.) */
+	qoo_plane_touch(output);
+	qoo_audience_touch(server);
 	qoo_views_sync(server);
 	if (with) {
 		qoo_toplevel_update_visibility(with);
@@ -1497,7 +1522,6 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	}
 	qoo_views_sync(server);
 	qoo_panel_update(server);
-	qoo_arrange_changed(server, NULL); // (the bars have one more to press)
 	return index;
 }
 
@@ -1586,7 +1610,6 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	qoo_desktop_drop_strays(server);
 	update_pointers(server);
 	qoo_panel_update(server);
-	qoo_arrange_changed(server, NULL);
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_output *at = NULL;
 		int on = qoo_cursor_desktop(cursor, &at);

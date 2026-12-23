@@ -421,9 +421,7 @@ void qoo_arrange_changed_of(struct qoo_toplevel *toplevel) {
 		qoo_audience_touch(toplevel->server);
 	} else if (toplevel->output) {
 		qoo_arrange_changed(toplevel->server, toplevel->output);
-	} else {
-		qoo_arrange_changed_screens(toplevel->server);
-	}
+	} // (else it is on no screen, or not yet)
 }
 
 /* A name for what is where: on a screen, or (with a view) on one of its
@@ -432,17 +430,29 @@ void qoo_frame_token_for(struct qoo_output *output, struct qoo_shadow *view,
 		char *token, size_t size) {
 	if (view) {
 		/* (Letters, digits and ._:- only, as for a screen: programs check.) */
-		snprintf(token, size, "F%08x-%s.d%d-%u-%u", qoo_epoch(output->server),
+		snprintf(token, size, "F%08x-%s.d%d-%u-%u-%u", qoo_epoch(output->server),
 			output->wlr_output->name, view->desktop + 1,
-			view->arrange, output->server->token_rev);
+			view->arrange, output->server->token_rev, view->bar);
 		return;
 	}
-	snprintf(token, size, "F%08x-%s-%u-%u", qoo_epoch(output->server),
-		output->wlr_output->name, output->arrange, output->server->token_rev);
+	snprintf(token, size, "F%08x-%s-%u-%u-%u", qoo_epoch(output->server),
+		output->wlr_output->name, output->arrange, output->server->token_rev, output->bar);
 }
 
 void qoo_frame_token(struct qoo_output *output, char *token, size_t size) {
 	qoo_frame_token_for(output, NULL, token, size);
+}
+
+/* The bar changes more often than all else (it says where everybody is), and matters
+ * only to who presses something in it: that is noted, and is no reason by itself. */
+static bool frame_is(struct qoo_server *server, const char *current, const char *token) {
+	const char *bar = strrchr(current, '-');
+	size_t n = (size_t)(bar - current) + 1;
+	if (strncmp(current, token, n)) {
+		return false;
+	}
+	server->ipc_bar_old = strcmp(current + n, token + n) != 0;
+	return true;
 }
 
 /* Is that still how things are, for the cursor that is asking (if one is)? */
@@ -452,12 +462,12 @@ bool qoo_frame_current(struct qoo_server *server, const char *token) {
 		qoo_cursor_view(server->ipc_cursor) : NULL;
 	if (view) {
 		qoo_frame_token_for(view->output, view, current, sizeof(current));
-		return !strcmp(current, token);
+		return frame_is(server, current, token);
 	}
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		qoo_frame_token(output, current, sizeof(current));
-		if (!wlr_box_empty(&output->box) && !strcmp(current, token)) {
+		if (!wlr_box_empty(&output->box) && frame_is(server, current, token)) {
 			return true;
 		}
 	}

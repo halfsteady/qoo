@@ -767,6 +767,25 @@ done:
 	wlr_buffer_drop(buffer);
 }
 
+/* Draw it anew, and count it if something to press is elsewhere by that, or is
+ * something else. (Not for how it looks: a dot, a colour, a window's title.) */
+static void panel_redraw(struct qoo_panel *panel) {
+	struct panel_item was[PANEL_MAX_ITEMS];
+	int n = panel->nitems;
+	memcpy(was, panel->items, (size_t)n * sizeof(was[0]));
+	panel_render(panel);
+	bool same = n == panel->nitems;
+	for (int i = 0; i < n && same; i++) {
+		struct panel_item *a = &was[i], *b = &panel->items[i];
+		same = a->kind == b->kind && a->id == b->id && wlr_box_equal(&a->box, &b->box);
+	}
+	if (!same && panel->view) {
+		panel->view->bar = ++panel->server->view_arrange; // (never one it had)
+	} else if (!same && !panel->own) {
+		panel->output->bar++;
+	}
+}
+
 static void panel_idle_render(void *data) {
 	struct qoo_server *server = data;
 	server->panel_idle = NULL;
@@ -776,13 +795,13 @@ static void panel_idle_render(void *data) {
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		if (output->panel) {
-			panel_render(output->panel);
+			panel_redraw(output->panel);
 		}
 	}
 	struct qoo_shadow *shadow;
 	wl_list_for_each(shadow, &server->shadows, link) {
 		if (shadow->panel) {
-			panel_render(shadow->panel);
+			panel_redraw(shadow->panel);
 		}
 	}
 	struct qoo_cursor *cursor;

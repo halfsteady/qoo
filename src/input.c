@@ -1188,14 +1188,23 @@ void qoo_synth_release(struct qoo_cursor *cursor) {
 	}
 }
 
+static bool key_held(struct wlr_keyboard *kb, xkb_keycode_t code) {
+	for (size_t i = 0; i < kb->num_keycodes; i++) {
+		if (kb->keycodes[i] + 8 == code) {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* Press a key combination such as "ctrl+shift+c", "Return" or "alt+Tab". *unheard: it
  * was for an app that does not get it now. */
 bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo, int action,
 		bool *unheard) {
 	struct wlr_keyboard *kb = qoo_cursor_synth_keyboard(cursor);
 	xkb_keycode_t codes[8];
+	bool goes_along[8] = {false}; // (a modifier: it is only there for another one)
 	int ncodes = 0;
-	xkb_keysym_t last = XKB_KEY_NoSymbol;
 	*unheard = false;
 
 	char buf[128];
@@ -1227,23 +1236,29 @@ bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo, int action,
 			xkb_keycode_t shift_code;
 			int shift_level;
 			if (find_key(kb->keymap, XKB_KEY_Shift_L, &shift_code, &shift_level)) {
+				goes_along[ncodes] = true;
 				codes[ncodes++] = shift_code;
 			}
 		}
+		goes_along[ncodes] = sym >= XKB_KEY_Shift_L && sym <= XKB_KEY_Hyper_R;
 		codes[ncodes++] = code;
-		last = sym;
 	}
 	if (ncodes == 0) {
 		return false;
 	}
 	if (action == 0 || action == 1) {
+		bool pressed[8];
 		for (int i = 0; i < ncodes; i++) {
 			uint32_t before = cursor->unheard;
+			pressed[i] = !key_held(kb, codes[i]);
 			synth_key(kb, codes[i], true);
 			/* (What counts is the key. One that only goes with others may be for the
 			 * shell, which sees when it is let go of.) */
-			*unheard = cursor->unheard != before &&
-				!(last >= XKB_KEY_Shift_L && last <= XKB_KEY_Hyper_R);
+			*unheard = *unheard || (cursor->unheard != before && !goes_along[i]);
+		}
+		/* It was refused, so nobody will think of letting go of it. */
+		for (int i = ncodes - 1; i >= 0 && action == 1 && *unheard; i--) {
+			if (pressed[i]) synth_key(kb, codes[i], false);
 		}
 	}
 	if (action == 0 || action == 2) {

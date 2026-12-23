@@ -663,6 +663,7 @@ static void server_layout_change(struct wl_listener *listener, void *data) {
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());
 	}
 	qoo_views_sync(server); // (desktops out of sight are as big as their screens)
+	qoo_arrange_changed(server, NULL); // (nothing need have moved for that)
 }
 
 /* The part of the screen under (lx, ly) that windows may use: all of it

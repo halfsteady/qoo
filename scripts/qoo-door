@@ -93,7 +93,8 @@ SAID_FIRST = 64 * 1024         # ... and before their screen is there
 PING, SILENT = 20, 65          # seconds: asking whether they are there; giving up
 SLOW, STUCK = 15, 20           # ... for qoo to let somebody in; for what they send to be taken
 STOPPED = "The picture has stopped. Open it again."
-GREETING = 12                  # bytes: what a VNC server says before it has heard anything
+GREETING = 12                  # bytes: what a VNC server says before it has heard anything. (More
+                               # than that is a sign of life, and need not be a picture yet.)
 LOOK_AGAIN = 3                 # ... and whether somebody may still be at the main screen
 NAME_MOST = 39                 # bytes of a name, which is what qoo keeps of one
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
