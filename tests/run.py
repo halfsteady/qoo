@@ -12933,10 +12933,11 @@ def test_what_they_are_in_is_what_they_see(s):
     s.cmd("focus", alex.cursor, b)
     wait_for(lambda: s.cmd("view", alex.cursor)["near"] == 0, "it to be over", timeout=2)
     viewer.follow()
-    before = bytes(viewer.seen)
+    below = 34 * viewer.width * 4  # (in the bar there is a clock)
+    before = bytes(viewer.seen[below:])
     x, y, w, h = in_picture(alex, "over")
     assert near(viewer.colour(x + w // 2, y + h // 2), green), alex.see()
-    assert bytes(viewer.seen) == before  # (it was there without being asked for)
+    assert bytes(viewer.seen[below:]) == before  # (it was there without being asked for)
     s.alive()
 
 
