@@ -169,12 +169,24 @@ static void cursor_show_image(struct qoo_cursor *cursor) {
 		(int)cursor->wlr_cursor->y - cursor->hot[shape][1] + (view ? view->dy : 0));
 }
 
-/* Show one of qoo's own pointer images, in this cursor's colour. */
-void qoo_cursor_set_shape(struct qoo_cursor *cursor, enum qoo_shape shape) {
+static void shape_draw(struct qoo_cursor *cursor, enum qoo_shape shape) {
 	if (!cursor->images[shape]) {
 		cursor->images[shape] = qoo_draw_shape(shape, cursor->color,
 			&cursor->hot[shape][0], &cursor->hot[shape][1]);
 	}
+}
+
+/* The one of qoo's own pointer images that others see of them: an arrow, while an
+ * app has one of its own there. */
+enum qoo_shape qoo_cursor_drawn(struct qoo_cursor *cursor) {
+	enum qoo_shape shape = cursor->shape < 0 ? QOO_SHAPE_ARROW : cursor->shape;
+	shape_draw(cursor, shape);
+	return shape;
+}
+
+/* Show one of qoo's own pointer images, in this cursor's colour. */
+void qoo_cursor_set_shape(struct qoo_cursor *cursor, enum qoo_shape shape) {
+	shape_draw(cursor, shape);
 	cursor->shape = shape;
 	cursor_show_image(cursor);
 }

@@ -24,7 +24,7 @@ struct item { // what there is of one window in the picture
 };
 
 struct shown { // a picture as it is, or drawn finer
-	struct wlr_buffer *image; // (only to tell whether it is another)
+	uint32_t number;          // which one (qoo_buffer_number)
 	struct wlr_buffer *fine;  // held on to
 };
 

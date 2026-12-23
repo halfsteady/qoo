@@ -949,10 +949,11 @@ void qoo_own_snap(struct qoo_cursor *cursor, const struct wlr_box *area) {
 static void show(struct qoo_audience *audience, struct wlr_scene_buffer *node,
 		struct shown *was, struct wlr_buffer *image, double x, double y) {
 	struct wlr_buffer *fine = qoo_buffer_fine(image, audience->dense);
-	if (image && (image != was->image || fine != was->fine)) {
+	uint32_t number = qoo_buffer_number(image);
+	if (number != was->number || fine != was->fine) {
 		qoo_scene_set_buffer(node, fine ? fine : image);
 		wlr_buffer_unlock(was->fine);
-		*was = (struct shown){image, fine};
+		*was = (struct shown){number, fine};
 	} else {
 		wlr_buffer_unlock(fine);
 	}
@@ -999,7 +1000,7 @@ void qoo_own_people(struct qoo_audience *audience) {
 			audience->nother++;
 		}
 		struct other *other = &audience->other[n++];
-		int shape = cursor->shape < 0 ? QOO_SHAPE_ARROW : cursor->shape;
+		int shape = qoo_cursor_drawn(cursor);
 		double x, y, gone_x, gone_y;
 		qoo_cursor_glass(cursor, &x, &y);
 		qoo_plane_point(cursor, x, y, &x, &y);
@@ -1016,7 +1017,7 @@ void qoo_own_people(struct qoo_audience *audience) {
 	while (audience->nother > n) {
 		other_drop(&audience->other[--audience->nother]);
 	}
-	int shape = own->shape < 0 ? QOO_SHAPE_ARROW : own->shape;
+	int shape = qoo_cursor_drawn(own);
 	show(audience, audience->pointer, &audience->pointer_shown, own->images[shape],
 		own->guest_x - own->hot[shape][0], own->guest_y - own->hot[shape][1]);
 }
@@ -1083,8 +1084,8 @@ static void notice(struct qoo_audience *audience) {
 		}
 	}
 	audience->noticed = now;
-	int w = 0, h = 0;
-	qoo_buffer_size(audience->notice->buffer, &w, &h);
+	/* (Not the size of what is in it: once it is with the graphics card, that has gone.) */
+	int w = audience->notice->dst_width, h = audience->notice->dst_height;
 	wlr_scene_node_set_position(&audience->notice->node, (audience->width - w) / 2,
 		(audience->height - h) / 2);
 	wlr_scene_node_set_enabled(&audience->notice->node, now != 0);

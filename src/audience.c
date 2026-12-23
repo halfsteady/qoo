@@ -1234,14 +1234,14 @@ void qoo_audience_pointer(struct qoo_cursor *cursor) {
 	if (audience && audience->own) {
 		return; // (own.c)
 	}
-	int shape = cursor->shape < 0 ? QOO_SHAPE_ARROW : cursor->shape;
-	struct wlr_buffer *image = cursor->images[shape];
 	if (!audience || !audience->pointer) {
 		return;
 	}
-	if (image && image != audience->pointer_shown.image) {
+	int shape = qoo_cursor_drawn(cursor);
+	struct wlr_buffer *image = cursor->images[shape];
+	if (image && qoo_buffer_number(image) != audience->pointer_shown.number) {
 		qoo_scene_set_buffer(audience->pointer, image);
-		audience->pointer_shown.image = image;
+		audience->pointer_shown.number = qoo_buffer_number(image);
 	}
 	wlr_scene_node_set_enabled(&audience->pointer->node, image != NULL);
 	wlr_scene_node_set_position(&audience->pointer->node,
@@ -1255,7 +1255,7 @@ void qoo_audience_pointer_gone(struct qoo_server *server, uint32_t id) {
 	if (audience && audience->pointer) {
 		wlr_scene_buffer_set_buffer(audience->pointer, NULL);
 		wlr_scene_node_set_enabled(&audience->pointer->node, false);
-		audience->pointer_shown.image = NULL;
+		audience->pointer_shown.number = 0;
 	}
 }
 

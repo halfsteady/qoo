@@ -15,6 +15,7 @@ struct qoo_buffer {
 	struct wlr_buffer base;
 	cairo_surface_t *surface;
 	int width, height; // in layout units; the pixels are draw_scale times that
+	uint32_t number;   // no other has it: where one was in memory, another may be
 	/* What it was drawn with, when it can be drawn again with more points to it.
 	 * Those pictures are there for as long as somebody holds on to them. */
 	void (*draw)(cairo_t *cr, const void *with);
@@ -81,6 +82,8 @@ static struct qoo_buffer *buffer_create(int width, int height) {
 		return NULL;
 	}
 	int pw = (int)ceil(width * draw_scale), ph = (int)ceil(height * draw_scale);
+	static uint32_t numbers;
+	buffer->number = ++numbers;
 	buffer->width = width;
 	buffer->height = height;
 	buffer->surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw, ph);
@@ -104,6 +107,15 @@ void qoo_buffer_size(struct wlr_buffer *wlr_buffer, int *width, int *height) {
 		*width = wlr_buffer ? wlr_buffer->width : 0;
 		*height = wlr_buffer ? wlr_buffer->height : 0;
 	}
+}
+
+/* Which of our images it is. 0: none of ours. */
+uint32_t qoo_buffer_number(struct wlr_buffer *wlr_buffer) {
+	if (!wlr_buffer || wlr_buffer->impl != &buffer_impl) {
+		return 0;
+	}
+	struct qoo_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	return buffer->number;
 }
 
 /* Show one of our images in a scene node at its intended size. */

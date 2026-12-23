@@ -875,6 +875,7 @@ struct qoo_device {
 	uint32_t guest; // it came in by this audience's door, and moves no other cursor
 	struct wl_listener guest_on[QOO_GUEST_HEARS], guest_going;
 	uint32_t guest_in; // while it goes: the window they typed in
+	const struct wl_client *guest_by; // which of those who look at that screen
 	struct wlr_output *output; // a remote viewer's pointer stays on its screen
 	struct qoo_cursor *cursor; // NULL: a keyboard waiting for its first key press
 	struct wl_listener destroy;
@@ -1470,6 +1471,7 @@ struct wlr_buffer *qoo_draw_shape(enum qoo_shape shape, const float color[4],
 void qoo_draw_set_scale(double scale);
 double qoo_draw_scale(void);
 void qoo_buffer_size(struct wlr_buffer *buffer, int *width, int *height);
+uint32_t qoo_buffer_number(struct wlr_buffer *buffer);
 void qoo_scene_set_buffer(struct wlr_scene_buffer *node,
 	struct wlr_buffer *buffer);
 
@@ -1522,6 +1524,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time);
 void qoo_cursor_leave_cseat(struct qoo_cursor *cursor);
 void qoo_cursor_default_image(struct qoo_cursor *cursor);
 void qoo_cursor_set_shape(struct qoo_cursor *cursor, enum qoo_shape shape);
+enum qoo_shape qoo_cursor_drawn(struct qoo_cursor *cursor);
 void qoo_cursor_redraw(struct qoo_cursor *cursor);
 void qoo_cursor_warp(struct qoo_cursor *cursor, double lx, double ly,
 	uint32_t time);

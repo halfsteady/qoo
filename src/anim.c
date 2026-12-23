@@ -252,10 +252,10 @@ struct qoo_mirror {
 	int n, room;
 };
 
-/* How often an app has drawn that. */
+/* How often an app has drawn that; or which of qoo's own pictures it is. */
 static uint32_t commit_of(struct wlr_scene_buffer *buffer) {
 	struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(buffer);
-	return surface ? surface->surface->current.seq : 0;
+	return surface ? surface->surface->current.seq : qoo_buffer_number(buffer->buffer);
 }
 
 /* Which part of a picture is shown: of the finer one there may be of it. */
