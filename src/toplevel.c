@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wlr/types/wlr_xdg_activation_v1.h>
 
 #include "shell.h"
 
@@ -1468,6 +1469,21 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 			}
 		}
 	}
+	/* A wrapper such as qoo-app hands on the activation token but is
+	 * not the app's parent. Only match a launch by the same owner. */
+	if (!matches && owner && !toplevel->cseat->had_window && server->activation &&
+			!toplevel->cseat->door && !toplevel->loan && !qoo_lent(owner)) {
+		const char *name = environ_of(toplevel->cseat->pid, "XDG_ACTIVATION_TOKEN=");
+		struct wlr_xdg_activation_token_v1 *token = name[0] ?
+			wlr_xdg_activation_v1_find_token(server->activation, name) : NULL;
+		struct qoo_launch *l = token ?
+			qoo_launch_by_number(server, (uint32_t)(uintptr_t)token->data) : NULL;
+		if (l && !l->used && l->reopen_id[0] && l->cursor_id == owner->id &&
+				l->reopen_person == owner->who->id && now - l->time <= 10000) {
+			*direct = l;
+			l->used = true;
+		}
+	}
 	if (!toplevel->cseat->had_window || !app_id || !app_id[0]) {
 		return NULL;
 	}
@@ -1630,6 +1646,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 
 	struct qoo_launch *direct = NULL;
 	toplevel->reopen_id[0] = '\0';
+	toplevel->reopened = 0;
 	toplevel->mapped = true;
 	wl_list_remove(&toplevel->link);
 	wl_list_insert(&server->toplevels, &toplevel->link);
@@ -1765,7 +1782,9 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch) {
 	struct qoo_server *server = toplevel->server;
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, launch->cursor_id);
-	if (!cursor) {
+	/* An app can present its token after mapping. Its launch has
+	 * already placed the window, possibly on another desktop. */
+	if (!cursor || toplevel->reopened == launch->number) {
 		return;
 	}
 	struct qoo_output *at = NULL;

@@ -4119,6 +4119,35 @@ def test_reopen_apps(s):
         home.offer(q, 0)
 
 
+def reopen_before_activation(s, wrapper):
+    """Some apps ask for focus only once their window has appeared."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        q.cmd("send", w, "desktop", 2)
+    with home.session("direct") as q:
+        def reopen(command):
+            with open(os.path.join(home.apps, "scribble.desktop"), "w") as f:
+                f.write(f"[Desktop Entry]\nType=Application\nName=scribble\nExec={wrapper}{command}\n")
+            home.offer(q, 1)
+            q.cmd("key", 1, "Return")
+
+        app = Told(q, 1, start=reopen)
+        w = app.new("later")
+        assert q.windows()[w]["desktop"] == 2 and q.cursors()[1]["desktop"] == 1
+        app.do("activate", "later", app.token())
+        assert q.windows()[w]["desktop"] == 2 and q.cursors()[1]["desktop"] == 1
+
+
+def test_reopen_late_activation(s):
+    reopen_before_activation(s, "")
+
+
+def test_reopen_wrapped_app(s):
+    """Like qoo-app, a wrapper can start the app outside the launcher's process tree."""
+    reopen_before_activation(s, "setsid -f ")
+
+
 def test_reopen_by_hand(s):
     """One row per offer, one count per app. Opening each app oneself takes it off the list."""
     home = Reopening(s)
@@ -4186,6 +4215,11 @@ def test_reopen_people(s):
         home.offer(q, 1, robin.cursor)
         robin.cmd("key", "Return")
         titled(q, "SCRIBBLE_MARKER")
+        # The same offer was selected here. A key on its way must not
+        # launch the next app in the list in its place.
+        assert not any(r.startswith("Open again") for r in sheet(q)["results"])
+        q.cmd("key", 1, "Return")
+        assert sheet(q) and len(q.windows()) == 1
         home.offer(q, 0)
         alex = Own(q, "Alex A", "640x480")
         alex.cmd("desktop", 1)
@@ -11548,7 +11582,7 @@ class Told:
     (tests/client.c), and says what it hears."""
     program = None
 
-    def __init__(self, s, cursor, app_id="told", agent=None):
+    def __init__(self, s, cursor, app_id="told", agent=None, start=None):
         if not Told.program:
             Told.program = os.path.join(tempfile.mkdtemp(prefix="qoo-client-"), "client")
             shared = subprocess.run(["pkg-config", "--variable=pkgdatadir", "wayland-protocols"],
@@ -11568,7 +11602,11 @@ class Told:
         self.s = s
         base = tempfile.mktemp(prefix="told-", dir=s.dir)
         self.fifo, self.log = base + ".fifo", base + ".log"
-        (agent or s).cmd("spawn", cursor, text=f"{Told.program} {self.fifo} {self.log} {app_id}")
+        command = f"{Told.program} {self.fifo} {self.log} {app_id}"
+        if start:
+            start(command)
+        else:
+            (agent or s).cmd("spawn", cursor, text=command)
         wait_for(lambda: "ready" in self.said(), "the program")
 
     def said(self):
@@ -19666,6 +19704,7 @@ TESTS = [
     test_picking_a_running_app_opens_another_window,
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
     test_reopen_people, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
+    test_reopen_late_activation, test_reopen_wrapped_app,
     test_picking_an_app_an_agent_has_running,
     test_screens_have_their_own_desktops,
     test_virtual_screens,

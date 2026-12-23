@@ -178,16 +178,6 @@ static void remember(struct qoo_reopen *r) {
 	if (r->disabled || r->server->locked) return;
 	struct place places[LIMIT];
 	int n = 0;
-	for (int i = 0; i < r->count; i++) {
-		struct offer *o = &r->offers[i];
-		if (o->launch || !o->place.id[0]) continue;
-		if (o->who) {
-			struct qoo_person *who = qoo_person_by_id(r->server, o->who);
-			if (!person(who)) continue;
-			identify(&o->place, who);
-		}
-		places[n++] = o->place;
-	}
 	struct qoo_toplevel *w;
 	wl_list_for_each(w, &r->server->toplevels, link) {
 		if (n == LIMIT) break;
@@ -215,6 +205,17 @@ static void remember(struct qoo_reopen *r) {
 			if (!compare(&places[i], &p)) seen = true;
 		}
 		if (!seen && valid(&p)) places[n++] = p;
+	}
+	/* If the list fills, keep live apps ahead of old offers. */
+	for (int i = 0; i < r->count && n < LIMIT; i++) {
+		struct offer *o = &r->offers[i];
+		if (o->launch || !o->place.id[0]) continue;
+		if (o->who) {
+			struct qoo_person *who = qoo_person_by_id(r->server, o->who);
+			if (!person(who)) continue;
+			identify(&o->place, who);
+		}
+		places[n++] = o->place;
 	}
 	/* Raising a window alone should not rewrite the file. */
 	qsort(places, n, sizeof(places[0]), compare);
@@ -348,7 +349,9 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 			o->place.id[0] = '\0';
 		} else if (l && o->launch == l->number && w->reopen_id[0]) {
 			o->place.id[0] = '\0';
-			return place_window(w, c, &o->place);
+			if (!place_window(w, c, &o->place)) return false;
+			w->reopened = l->number;
+			return true;
 		}
 	}
 	return false;

@@ -871,6 +871,7 @@ struct qoo_toplevel {
 	uint32_t opened_by;       // the person or agent whose own it is, by that
 	struct qoo_access access; // and what was said of it
 	char reopen_id[128];
+	uint32_t reopened; // the launch that placed it, if any
 
 	struct wlr_box counted; // where it was when a picture of that was last made old
 
