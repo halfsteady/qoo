@@ -146,15 +146,20 @@ static struct qoo_toplevel *free_window_on(struct qoo_output *output,
 
 bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 		struct qoo_cursor *cursor) {
-	if (!output || !cursor || desktop < 0 || desktop >= output->ndesktops ||
-			cursor->who->outside) { // (who is where their picture is taken)
+	return !cursor || qoo_desktop_open_to_person(output, desktop, cursor->who);
+}
+
+bool qoo_desktop_open_to_person(struct qoo_output *output, int desktop,
+		struct qoo_person *who) {
+	if (!output || desktop < 0 || desktop >= output->ndesktops ||
+			who->outside) { // (who is where their picture is taken)
 		return true;
 	}
 	/* (One that was made for a window that is not there for them is not, either.) */
 	struct qoo_toplevel *owner = output->desktop_owner[desktop] ?
 		qoo_toplevel_by_id(output->server, output->desktop_owner[desktop]) : NULL;
-	return qoo_level_on(cursor->who, output, desktop, NULL) > QOO_NOTHING &&
-		(!owner || qoo_level_of(cursor->who, owner, NULL) > QOO_NOTHING);
+	return qoo_level_on(who, output, desktop, NULL) > QOO_NOTHING &&
+		(!owner || qoo_level_of(who, owner, NULL) > QOO_NOTHING);
 }
 
 /* May it know what that desktop is called? (One that a window has to itself is called
@@ -1566,6 +1571,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	}
 	output->desktop_access[index] = access;
 	output->ndesktops++;
+	if (!owner) qoo_reopen_renumber(output, index, 1);
 	qoo_sheet_renumber(output, index, 1);
 	qoo_overview_renumber(output, index, 1);
 	struct qoo_cursor *cursor;
@@ -1601,27 +1607,32 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	return index;
 }
 
+static int neighbour(struct qoo_output *output, int index) {
+	if (index < 0 || index >= output->ndesktops) return -1;
+	/* A desktop made for one full-screen window cannot take the others. */
+	int target = index - 1;
+	while (target >= 0 && output->desktop_owner[target]) target--;
+	if (target < 0) {
+		target = index + 1;
+		while (target < output->ndesktops && output->desktop_owner[target]) target++;
+		if (target == output->ndesktops) return -1;
+	}
+	return target;
+}
+
+bool qoo_desktop_removable(struct qoo_output *output, int index) {
+	return neighbour(output, index) >= 0;
+}
+
 /* Take a desktop away. Its windows move to the one before it (the one
- * after, for the first). A screen keeps at least one. */
+ * after, for the first). A screen keeps at least one ordinary desktop. */
 bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	struct qoo_server *server = output->server;
-	if (index < 0 || index >= output->ndesktops || output->ndesktops <= 1) {
-		return false;
-	}
-	int target = index > 0 ? index - 1 : 1;
+	int target = neighbour(output, index);
+	if (target < 0) return false;
 	sweep_held++;
 	qoo_plane_settle(output);
 	bool owned = output->desktop_owner[index] != 0;
-	if (owned) {
-		/* Back to where the full-screen window came from: the nearest
-		 * ordinary desktop before it. */
-		for (int d = index - 1; d >= 0; d--) {
-			if (!output->desktop_owner[d]) {
-				target = d;
-				break;
-			}
-		}
-	}
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (toplevel->output == output && toplevel->desktop == index) {
@@ -1649,6 +1660,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	qoo_overview_renumber(output, index, -1);
 	if (!owned) {
 		qoo_kept_renumber(output, index, -1);
+		qoo_reopen_renumber(output, index, -1);
 	}
 	for (int d = index; d + 1 < output->ndesktops; d++) {
 		memcpy(output->desktop_names[d], output->desktop_names[d + 1],

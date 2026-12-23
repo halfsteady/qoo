@@ -490,7 +490,7 @@ static void overview_place(struct qoo_overview *ov) {
 			o * (ov->hot == ov->ndesktops ? 1 : 0.65), screen);
 	}
 	bool crossed = ov->hot >= 0 && ov->hot < ov->ndesktops && !ov->dragging &&
-		ov->ndesktops > 1 && o > 0.9;
+		qoo_desktop_removable(ov->output, ov->hot) && o > 0.9;
 	qoo_piece_place(&ov->cross, crossed ? ov->desktops[ov->hot].box.x - 9 : 0,
 		crossed ? ov->desktops[ov->hot].box.y - 9 : 0, 1, crossed ? 1 : 0, screen);
 
@@ -1031,7 +1031,7 @@ enum ov_part { OV_NONE, OV_WINDOW, OV_DESKTOP, OV_CROSS, OV_PLUS, OV_MOVING };
 
 static enum ov_part overview_hit(struct qoo_overview *ov, double lx, double ly,
 		uint32_t *id) {
-	if (ov->hot >= 0 && ov->hot < ov->ndesktops && ov->ndesktops > 1) {
+	if (ov->hot >= 0 && ov->hot < ov->ndesktops && qoo_desktop_removable(ov->output, ov->hot)) {
 		struct wlr_box *box = &ov->desktops[ov->hot].box;
 		if (hypot(lx - (box->x + 2), ly - (box->y + 2)) < 12) {
 			*id = (uint32_t)ov->hot;

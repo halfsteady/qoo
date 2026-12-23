@@ -587,6 +587,7 @@ static const struct wl_data_source_listener source_listener = {
 	source_action,
 };
 static void offer_type(void *data, struct wl_data_offer *offer, const char *type) {
+	say("offered %s", type);
 }
 static void offer_actions(void *data, struct wl_data_offer *offer, uint32_t actions) {
 }

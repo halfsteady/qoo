@@ -873,6 +873,53 @@ def test_copy_then_close_the_editor(s):
     s.alive()
 
 
+def test_keep_copy_when_the_writer_exits(s):
+    """Explicit copy. The writer supplies all bytes and exits before the keeper can read."""
+    s.cmd("move", 1, 350, 300)
+    app = Told(s, 1)
+    w = app.new("from")
+    s.cmd("focus", 1, w)
+    s.cmd("key", 1, "ctrl+c")
+    app.do("copy", "from", "complete", "text/plain,UTF8_STRING", "once")
+    wait_for(lambda: app.heard("asked-for"), "the keeper to request text")
+    os.kill(s.proc.pid, signal.SIGSTOP)
+    try:
+        time.sleep(0.5)
+    finally:
+        os.kill(s.proc.pid, signal.SIGCONT)
+    wait_for(lambda: w not in s.windows(), "the writer to exit")
+    got = s.q.cmd("clip", 1)
+    assert got == {"ok": True, "text": "complete"}, got
+    target = Told(s, 1)
+    dest = target.new("to")
+    s.cmd("focus", 1, dest)
+    s.cmd("key", 1, "a")
+    offered = set(target.said())
+    assert {"offered text/plain", "offered UTF8_STRING"} <= offered, offered
+    for kind in ("text/plain", "UTF8_STRING"):
+        target.do("paste", "to", kind)
+        assert target.heard("pasted") == ["pasted complete"], kind
+    s.alive()
+
+
+def test_clipboard_at_restart(s):
+    """An active clipboard read may not delay shutdown or reappear in a new session."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        app = Told(q, 1)
+        w = app.new("from")
+        q.cmd("focus", 1, w)
+        q.cmd("key", 1, "ctrl+c")
+        app.do("copy", "from", "complete", "text/plain,text/html", "stall-html")
+        wait_for(lambda: app.heard("stalled") == ["stalled text/html"], "HTML pending")
+    assert q.proc.returncode == 0, q.proc.returncode
+    with home.session("again") as q:
+        got = q.q.cmd("clip", 1)
+        assert got["ok"] is False, got
+        q.cmd("clip", 1, "set", text="fresh")
+        assert q.cmd("clip", 1)["text"] == "fresh"
+
+
 def test_copy_outlives_its_source(s):
     """Keep the last copy, with its formats, even in a target already typing."""
     s.cmd("move", 1, 1100, 500)
@@ -2064,6 +2111,27 @@ def test_snap_and_pin(s):
     assert desktops(s)["HEADLESS-1"][1][1] == [win_b]
     s.screenshot("snap-and-pin")
     s.alive()
+
+
+def test_last_ordinary_desktop(s):
+    """A full-screen window is no substitute for the last ordinary desktop."""
+    out = screen_name(s)
+    while len(desktop_names(s)) > 1:
+        s.cmd("desktop-remove", out, 2)
+    w = s.spawn_window(1, "foot sleep 60")["id"]
+    s.cmd("fullscreen", w, "on")
+    assert s.windows()[w]["desktop"] == 2
+    s.cmd("desktop", 1, 1)
+    s.cmd("sheet", 1, "desktop", out, 1)
+    assert not sheet_row(s, "remove")["enabled"]
+    s.cmd("sheet", 1, "settings", "desktops")
+    assert "tail" not in sheet_row(s, f"desk-{out}-1")
+    assert not s.q.cmd("desktop-remove", out, 1)["ok"]
+    s.cmd("sheet", 1, "desktop", out, 2)
+    assert sheet_row(s, "remove")["enabled"]
+    click_row(s, "remove")
+    wait_for(lambda: len(desktop_names(s)) == 1, "leaving full screen")
+    assert s.windows()[w]["desktop"] == 1
 
 
 def test_full_screen_desktop(s):
@@ -4333,6 +4401,131 @@ def test_reopen_infinite_near(s):
         assert q.cmd("view", alex.cursor)["near"] == w
 
 
+def test_reopen_desktop_inserted(s):
+    """An inserted desktop takes the number, but not the apps, of the one after it."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-name", screen_name(q), 2, "Work")
+        w = home.launch(q, "scribble")
+        q.cmd("send", w, "desktop", 2)
+    with home.session("again") as q:
+        home.offer(q, 1)
+        q.cmd("key", 1, "Return")
+        assert "Work" in home.card(q)[0]
+        q.cmd("desktop-add", screen_name(q), 1, "Break")
+        assert desktop_names(q)[:3] == ["", "Break", "Work"]
+        q.cmd("desktop-name", screen_name(q), 3, "Sketches")
+        q.cmd("key", 1, "Return")
+        assert titled(q, "SCRIBBLE_MARKER")["desktop"] == 3
+
+
+def test_reopen_desktop_removed(s):
+    """A removed desktop takes its pending windows to the same neighbour as live ones."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        for i, name in enumerate(("scribble", "colours"), 2):
+            w = home.launch(q, name)
+            q.cmd("send", w, "desktop", i)
+    with home.session("again") as q:
+        q.cmd("desktop-remove", screen_name(q), 2)
+        home.offer(q, 2)
+        home.back(q)
+        assert titled(q, "SCRIBBLE_MARKER")["desktop"] == 1
+        assert titled(q, "COLOURS_MARKER")["desktop"] == 2
+
+
+def test_reopen_now_infinite(s):
+    """An ordinary window stays at its place when its desktop becomes infinite."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        put(q, w, 150, 175)
+    with home.session("again") as q:
+        q.cmd("desktop-infinite", screen_name(q), 1, "on")
+        main = look(q, 1, "pan", 320, 90)
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        assert place(q, w) == (150 - main["x"], 175 - main["y"]), (main, place(q, w))
+        assert infinite(q) == main
+
+
+def test_reopen_now_ordinary(s):
+    """The saved window fits a smaller screen when its desktop loses its infinite space."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", screen_name(q), 1, "on")
+        w = home.launch(q, "scribble")
+        put(q, w, 1270, 210)
+        look(q, 1, "pan", 420, 130)
+    with home.session("again", QOO_HEADLESS_SIZE="800x600") as q:
+        q.cmd("desktop-infinite", screen_name(q), 1, "off")
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        wait_for(lambda: q.windows()[w]["width"] <= 800, "resized")
+        a = q.windows()[w]
+        assert 0 <= a["x"] <= 800 - a["width"] and 34 <= a["y"] <= 600 - a["height"], a
+
+
+def test_reopen_ordinary_after_pan(s):
+    """A window already in view stays there when the desktop becomes ordinary."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", screen_name(q), 1, "on")
+        w = home.launch(q, "scribble")
+        put(q, w, 510, 260)
+        look(q, 1, "pan", 300, 80)
+    with home.session("again") as q:
+        q.cmd("desktop-infinite", screen_name(q), 1, "off")
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        assert place(q, w) == (210, 180), place(q, w)
+
+
+def test_reopen_remove_beside_fullscreen(s):
+    """A full-screen desktop takes neither live windows nor offers from its neighbour."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        q.cmd("send", w, "desktop", 2)
+    with home.session("again") as q:
+        w = home.launch(q, "colours")
+        q.cmd("fullscreen", w, "on")
+        assert q.windows()[w]["desktop"] == 2
+        q.cmd("desktop", 1, 3)
+        live = home.launch(q, "notebook")
+        q.cmd("desktop-remove", screen_name(q), 3)
+        home.offer(q, 1)
+        home.back(q)
+        back = titled(q, "SCRIBBLE_MARKER")
+        assert back["desktop"] == q.windows()[live]["desktop"] == 1
+
+
+def test_reopen_unanswered_after_insert(s):
+    """Inserting a desktop while an offer waits keeps the app on its original desktop."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        out = screen_name(q)
+        q.cmd("desktop-name", out, 2, text="Notes")
+        q.cmd("desktop-infinite", out, 2, "on")
+        q.cmd("desktop", 1, 2)
+        w = home.launch(q, "scribble")
+        assert q.windows()[w]["desktop"] == 2
+        expected = look(q, 1, "pan", 265, -105)
+        was = place(q, w)
+    with home.session("insert") as q:
+        q.cmd("desktop-add", out, 1, text="Other")
+        assert infinite(q, 3) == expected
+    with home.session("again") as q:
+        assert desktop_names(q)[2] == "Notes" and infinite(q, 3) == expected
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        assert q.windows()[w]["desktop"] == 3 and place(q, w) == was, (q.windows()[w], read(home.state))
+
+
 def test_reopen_infinite_old_file(s):
     """Flag 4 used the position on screen, with the pan already taken off."""
     home = Reopening(s)
@@ -4344,10 +4537,11 @@ def test_reopen_infinite_old_file(s):
     os.chmod(home.state, 0o600)
     with home.session("again") as q:
         assert infinite(q)["x"] == 300
+        look(q, 1, "pan", 100, 50)
         home.offer(q, 1)
         home.back(q)
         w = titled(q, "SCRIBBLE_MARKER")["id"]
-        assert place(q, w) == (-150, 180)
+        assert place(q, w) == (-250, 130)
 
 
 def reopen_before_activation(s, wrapper):
@@ -4377,6 +4571,266 @@ def test_reopen_late_activation(s):
 def test_reopen_wrapped_app(s):
     """Like qoo-app, a wrapper can start the app outside the launcher's process tree."""
     reopen_before_activation(s, "setsid -f ")
+
+
+def delayed_scribble(home, q, cursor, count=1, app_id="different"):
+    """Run the desktop entry now, let the program choose when its window appears."""
+    def start(command):
+        with open(os.path.join(home.apps, "scribble.desktop"), "w") as f:
+            f.write(f"[Desktop Entry]\nType=Application\nName=scribble\nExec={command}\n")
+        home.offer(q, count, cursor)
+        if count == 1:
+            home.back(q, cursor)
+        else:
+            q.cmd("key", cursor, "Return")
+            click_row(q, "window-1", cursor)
+    return Told(q, cursor, app_id, start=start)
+
+
+def test_reopen_interrupted_launch(s):
+    """A restart before the app shows anything leaves its place for another try."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        q.cmd("send", w, "desktop", 2)
+    before = read(home.state)
+    with home.session("waiting") as q:
+        delayed_scribble(home, q, 1)
+        assert not q.windows()
+        home.offer(q, 0)  # the request is already in progress
+    assert read(home.state) == before
+    home.entry("scribble", "BACK")
+    with home.session("again") as q:
+        home.offer(q, 1)
+        home.back(q)
+        assert titled(q, "BACK")["desktop"] == 2
+
+
+def test_reopen_after_timeout(s):
+    """A missed launch can be tried again from Apps. A late window gets no place."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        q.cmd("send", w, "desktop", 2)
+    before = read(home.state)
+    with home.session("waiting") as q:
+        app = delayed_scribble(home, q, 1, app_id="scribble")
+        home.offer(q, 0)
+        time.sleep(30.1)  # lifetime of the launch and its token
+        assert read(home.state) == before
+        q.cmd("move", 1, 500, 300)
+        assert not sheet(q)
+        home.offer(q, 1)
+        q.cmd("launcher", 1, "close")
+        w = app.new("late")
+        assert q.windows()[w]["desktop"] == 1
+        home.entry("scribble", "RETRY")
+        home.offer(q, 1)
+        home.back(q)
+        assert titled(q, "RETRY")["desktop"] == 2
+        home.offer(q, 0)
+
+
+def test_reopen_closed_to_starter(s):
+    """An app that opens elsewhere counts once, where it actually opened."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex")
+        w = home.launch(q, "scribble", alex.cursor)
+        q.cmd("send", w, "desktop", 2)
+    with home.session("again") as q:
+        alex = Own(q, "Alex")
+        app = delayed_scribble(home, q, alex.cursor)
+        q.cmd("person", alex.who, "desktop", screen_name(q), 2, "nothing")
+        wid = app.new("elsewhere")
+        assert q.windows()[wid]["desktop"] == 1
+        q.cmd("person", alex.who, "desktop", screen_name(q), 2, "default")
+        home.offer(q, 0, alex.cursor)
+    lines = read(home.state).splitlines()
+    assert len(lines) == 1 and lines[0].split("|")[2] == "1", lines
+
+
+def test_reopen_admin_leaves(s):
+    """An admin reopening another person's app may leave before it shows up."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex")
+        w = home.launch(q, "scribble", alex.cursor)
+        q.cmd("send", w, "desktop", 2)
+    with home.session("again") as q:
+        alex = Own(q, "Alex")
+        sam = Own(q, "Sam")
+        q.cmd("person", sam.who, "admin", "on")
+        app = delayed_scribble(home, q, sam.cursor)
+        q.cmd("audience", sam.id, "end")
+        wid = app.new("afterwards")
+        w = q.windows()[wid]
+        assert w["opened_by"] == alex.who and w["desktop"] == 2, w
+        assert not w["focused_by"] and "open_to" not in w, w
+        home.offer(q, 0)
+
+
+def test_reopen_after_leaving(s):
+    """The person who asked a slow app to start leaves before it opens a window."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex")
+        w = home.launch(q, "scribble", alex.cursor)
+        q.cmd("send", w, "desktop", 2)
+    with home.session("again") as q:
+        alex = Own(q, "Alex")
+        app = delayed_scribble(home, q, alex.cursor)
+        q.cmd("audience", alex.id, "end")
+        wid = app.new("afterwards")
+        w = q.windows()[wid]
+        assert not w["focused_by"] and q.cursors()[1]["desktop"] == 1
+        assert (w["opened_by"], w["desktop"]) == (alex.who, 2), w
+        home.offer(q, 0)
+    with home.session("third") as q:
+        home.offer(q, 1, Own(q, "Alex").cursor)
+
+
+def test_reopen_two_answers(s):
+    """Both open the card. The same app is opened by hand, then both answer together."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "scribble")
+        alex = Own(q, "Alex")
+        home.launch(q, "notebook", alex.cursor)
+        w = home.launch(q, "scribble", alex.cursor)
+        q.cmd("send", w, "desktop", 2)
+    with home.session("again") as q:
+        alex = Own(q, "Alex")
+        home.offer(q, 3)
+        q.cmd("key", 1, "Return")
+        assert home.card(q)
+        home.launch(q, "notebook", alex.cursor)
+        assert ("notebook", "Opened") in home.card(q)[0]["Desktop 1"], sheet(q)
+        home.offer(q, 1, alex.cursor)
+        alex.cmd("key", "Return")
+        assert home.card(q, alex.cursor)
+        q.q.sock.sendall(f"key {alex.cursor} Return\nkey 1 Return\n".encode())
+        assert all(json.loads(q.q.file.readline())["ok"] for _ in range(2))
+        wait_for(lambda: len(q.windows()) >= 3, "both answers")
+        settled(q)
+        assert not sheet(q) and not sheet(q, alex.cursor)
+        windows = [(w["app_id"], w["opened_by"] == alex.who, w["desktop"]) for w in q.windows().values()]
+        assert sorted(windows) == [("notebook", True, 1), ("scribble", False, 1), ("scribble", True, 2)], windows
+        home.offer(q, 0)
+
+
+def test_reopen_extra_window(s):
+    """Picking just one of two windows should leave the other place available."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "scribble")
+        w = home.launch(q, "scribble")
+        q.cmd("send", w, "desktop", 2)
+    with home.session("again") as q:
+        app = delayed_scribble(home, q, 1, 2, "scribble")
+        w = app.new("first")
+        assert q.windows()[w]["desktop"] == 1
+        assert home.card(q)
+        app.new("also")
+        assert home.card(q), "the extra window from the first launch took the second offer"
+        home.offer(q, 1)
+
+
+def test_reopen_token_over_guess(s):
+    """An app already running opens a window just before the requested one arrives."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        w = home.launch(q, "scribble")
+        put(q, w, 220, 170)
+        q.cmd("send", w, "desktop", 2)
+    with home.session("again") as q:
+        running = Told(q, 1, "scribble")
+        running.new("existing")
+        requested = delayed_scribble(home, q, 1)
+        guess = running.new("other")
+        assert q.windows()[guess]["desktop"] == 2
+        actual = requested.new("actual", "-", requested.token())
+        assert q.windows()[actual]["desktop"] == 2, q.windows()[actual]
+        assert place(q, actual) == (220, 170)
+        assert q.windows()[guess]["desktop"] == 2
+    assert read(home.state).count("|scribble\n") == 1, read(home.state)
+
+
+def test_reopen_after_forgetting(s):
+    """A new person with the same name cannot inherit a launch."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex")
+        w = home.launch(q, "scribble", alex.cursor)
+        q.cmd("send", w, "desktop", 2)
+    with home.session("again") as q:
+        alex = Own(q, "Alex")
+        app = delayed_scribble(home, q, alex.cursor)
+        q.cmd("audience", alex.id, "end")
+        q.cmd("person", alex.who, "forget")
+        other = Own(q, "Alex")
+        wid = app.new("afterwards")
+        w = q.windows()[wid]
+        assert other.who != alex.who
+        assert w["opened_by"] not in (alex.who, other.who) and w["desktop"] == 1, w
+        home.offer(q, 0, other.cursor)
+    assert not read(home.state), read(home.state)
+
+
+def test_reopen_shown_out(s):
+    """The window of somebody shown out gets no special placement or owner."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        who = q.cmd("person", "signed", "ts:8", "alex@example.com", "Alex")["person"]["id"]
+        q.cmd("person", who, "enter", "on")
+        q.cmd("person", who, "level", "all")
+        screen = q.cmd("audience", "new", f"person={who}", "screen=1200x760")["audience"]
+        w = home.launch(q, "scribble", screen["cursor"])
+        q.cmd("send", w, "desktop", 2)
+    with home.session("again") as q:
+        who = q.cmd("person", "signed", "ts:8", "alex@example.com", "Alex")["person"]["id"]
+        screen = q.cmd("audience", "new", f"person={who}", "screen=1200x760")["audience"]
+        app = delayed_scribble(home, q, screen["cursor"])
+        q.cmd("person", who, "enter", "off")
+        wid = app.new("afterwards")
+        w = q.windows()[wid]
+        assert w["opened_by"] != who and w["desktop"] == 1, w
+    assert not read(home.state), read(home.state)
+
+
+def test_reopen_desktop_closed(s):
+    """The person must still be allowed on the desktop when the app arrives."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex")
+        w = home.launch(q, "scribble", alex.cursor)
+        q.cmd("send", w, "desktop", 2)
+    with home.session("again") as q:
+        alex = Own(q, "Alex")
+        app = delayed_scribble(home, q, alex.cursor)
+        q.cmd("audience", alex.id, "end")
+        q.cmd("person", alex.who, "desktop", screen_name(q), 2, "nothing")
+        wid = app.new("afterwards")
+        w = q.windows()[wid]
+        assert w["opened_by"] != alex.who and w["desktop"] == 1, w
+
+
+def test_reopen_no_focus_after_leaving(s):
+    """Even on the visible desktop, a departed person's launch takes nobody's focus."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex")
+        home.launch(q, "scribble", alex.cursor)
+    with home.session("again") as q:
+        alex = Own(q, "Alex")
+        focus = q.spawn_window(1, "foot -T staying sleep 60")["id"]
+        app = delayed_scribble(home, q, alex.cursor)
+        q.cmd("audience", alex.id, "end")
+        q.cmd("focus", 1, focus)
+        wid = app.new("afterwards")
+        w = q.windows()[wid]
+        assert w["opened_by"] == alex.who and not w["focused_by"], w
+        assert q.cursors()[1]["focus"] == focus
 
 
 def test_reopen_by_hand(s):
@@ -9341,6 +9795,41 @@ def test_drag_over_window_buttons(s):
     s.alive()
 
 
+def test_drag_desktop_removed_under_pointer(s):
+    """A different desktop taking the hovered number gets a new half second."""
+    src, a, dst, b = drag_pair(s)
+    out = screen_name(s)
+    s.cmd("send", b, "desktop", 3)
+    start_carry(s, src, "from", inside(s, a, 80, 80))
+    s.cmd("move", 1, *panel_item(s, "desktop", 2))
+    time.sleep(0.25)
+    began = time.monotonic()
+    s.cmd("desktop-remove", out, 2)
+    assert s.windows()[b]["desktop"] == 2
+    s.cmd("move", 1, *panel_item(s, "desktop", 2))
+    wait_for(lambda: s.cursors()[1]["desktop"] == 2, "the replacement desktop", 2)
+    assert time.monotonic() - began >= 0.40
+    drop_carried(s, src, dst, inside(s, b, 80, 80))
+    click_after_drag(s, dst, b, "to")
+    s.alive()
+
+
+def test_drag_source_exits_over_bar(s):
+    """Closing the sender during hover cancels the switch and frees the pointer."""
+    src, a, dst, b = drag_pair(s)
+    pid = s.windows()[a]["pid"]
+    start_carry(s, src, "from", inside(s, a, 80, 80))
+    s.cmd("move", 1, *panel_item(s, "desktop", 2))
+    os.kill(pid, signal.SIGTERM)
+    wait_for(lambda: a not in s.windows(), "the sender to close")
+    time.sleep(0.6)
+    assert s.cursors()[1]["desktop"] == 1
+    s.cmd("button", 1, "left", "up")
+    assert not dst.heard("dropped", "received")
+    click_after_drag(s, dst, b, "to")
+    s.alive()
+
+
 def test_drag_through_the_desktop_bar(s):
     src, a, dst, b = drag_pair(s)
     s.cmd("send", b, "desktop", 2)
@@ -10655,6 +11144,86 @@ def test_infinite_desktops_are_remembered(s):
 
 test_infinite_desktops_are_remembered.settings = (
     "desktops.HEADLESS-1=||\ndesktop_infinite.HEADLESS-1=off|on\ninfinite=on\n")
+
+
+def test_infinite_views_finish_while_moving(s):
+    """A periodic save during a glide and the last save both take the destination."""
+    home = Reopening(s)
+    with home.session("moving", QOO_ANIMATIONS="on") as q:
+        q.cmd("desktop-infinite", screen_name(q), 1, "on")
+        destinations = set()
+        moving = []
+
+        def until_saved():
+            reply = q.cmd("view", 1, "pan", 65, -45)
+            moving.append(reply["moving"])
+            target = reply["view"]
+            destinations.add((target["x"], target["y"], target["zoom"]))
+            return read(home.views)
+
+        raw = wait_for(until_saved, "a periodic save while moving")
+        assert any(moving), "the view never moved"
+        assert tuple(map(float, raw.strip().split("|")[-1].split())) in destinations, raw
+        last = q.cmd("view", 1, "zoom", 0.64, 510, 329)
+        assert last["moving"], last
+    with home.session("again", QOO_ANIMATIONS="on") as q:
+        assert infinite(q) == last["view"], (infinite(q), last)
+        assert not q.cmd("view", 1)["moving"]
+
+
+def test_infinite_views_renumbered(s):
+    """A rename, insertion and removal keep both views with their desktop."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        out = screen_name(q)
+        q.cmd("desktop-infinite", out, 2, "on")
+        q.cmd("desktop", 1, 2)
+        main = look(q, 1, "pan", 310, -105)
+        alex = Own(q, "Alex", "390x750")
+        alex.cmd("desktop", 2)
+        own = look(q, alex.cursor, "pan", -60, 80)
+        q.cmd("desktop-name", out, 2, text="Sketches")
+        q.cmd("desktop-add", out, 1, text="Inserted")
+        assert desktop_names(q)[2] == "Sketches"
+        assert infinite(q, 3) == main and view_of(q, alex) == own
+        q.cmd("audience", alex.id, "end")
+    with home.session("second") as q:
+        assert desktop_names(q)[2] == "Sketches"
+        assert infinite(q, 3) == main
+        alex = Own(q, "Alex", "390x750")
+        alex.cmd("desktop", 3)
+        assert view_of(q, alex) == own
+        q.cmd("audience", alex.id, "end")
+        q.cmd("desktop-remove", out, 1)
+        q.cmd("desktop-name", out, 2, text="Ideas")
+    with home.session("third") as q:
+        assert desktop_names(q)[1] == "Ideas"
+        assert infinite(q, 2) == main
+        alex = Own(q, "Alex", "390x750")
+        alex.cmd("desktop", 2)
+        assert view_of(q, alex) == own
+        q.cmd("audience", alex.id, "end")
+        q.cmd("desktop-remove", out, 2)
+    assert not read(home.views), read(home.views)
+
+
+def test_infinite_views_when_panning_stops(s):
+    """SIGTERM between the last drag motion and the next frame keeps that motion."""
+    home = Reopening(s)
+    q = Session(s.name + "-pan", env=home.env)
+    try:
+        q.cmd("move", 1, 800, 450)
+        q.cmd("launcher", 1, "close")
+        q.cmd("desktop-infinite", screen_name(q), 1, "on")
+        q.cmd("button", 1, "left", "down")
+        q.cmd("move", 1, 650, 390)
+        # No command between motion and SIGTERM. Even a query flushes the drag.
+        q.proc.terminate()
+        assert q.proc.wait(timeout=5) == 0
+    finally:
+        q.close()
+    with home.session("again") as q:
+        assert infinite(q) == {"x": 150, "y": 60, "zoom": 1}, (infinite(q), read(home.views))
 
 
 def test_infinite_views_are_kept(s):
@@ -20498,6 +21067,7 @@ TESTS = [
     test_primary, test_an_agents_program_and_what_is_selected, test_middle_click_in_terminals, test_middle_click_in_one_editor,
     test_copy_then_close_the_editor, test_copy_outlives_its_source, test_what_is_not_saved,
     test_not_everything_is_read_of_each_copy, test_no_extra_read_through_a_door,
+    test_keep_copy_when_the_writer_exits, test_clipboard_at_restart,
     test_copy_while_the_first_never_answers,
     test_what_is_held_of_a_copy, test_a_copy_that_cannot_be_held, test_the_app_copies_later,
     test_an_agent_and_a_late_copy, test_a_terminal_copies_when_it_is_done,
@@ -20513,6 +21083,7 @@ TESTS = [
     test_the_keyboard_after_a_drag, test_a_key_let_go_of_in_a_drag,
     test_drag_to_another_app, test_drag_on_other_screens, test_a_drop_and_what_opens, test_a_drop_and_either_app_gone,
     test_two_drags_when_the_screen_turns,
+    test_drag_desktop_removed_under_pointer, test_drag_source_exits_over_bar,
     test_drag_text_between_editors, test_two_drags_at_once, test_drag_loses_its_source,
     test_drag_and_lock, test_drag_needs_both_apps,
     test_move_a_keyboard_between_cursors,
@@ -20547,11 +21118,18 @@ TESTS = [
     test_reopen_on_an_infinite_desktop, test_reopen_on_an_infinite_desktop_of_ones_own,
     test_reopen_everything_on_an_infinite_desktop,
     test_reopen_infinite_tile, test_reopen_infinite_tile_picture, test_reopen_infinite_old_file,
+    test_reopen_desktop_inserted, test_reopen_desktop_removed, test_reopen_now_infinite,
+    test_reopen_now_ordinary, test_reopen_ordinary_after_pan, test_reopen_remove_beside_fullscreen,
+    test_reopen_unanswered_after_insert,
     test_reopen_infinite_fullscreen, test_reopen_infinite_near,
     test_reopen_people, test_reopen_asks, test_reopen_card_follows, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
-    test_reopen_windows_of_one_program,
+    test_reopen_interrupted_launch, test_reopen_after_leaving, test_reopen_two_answers,
+    test_reopen_extra_window, test_reopen_token_over_guess, test_reopen_after_forgetting,
+    test_reopen_shown_out, test_reopen_desktop_closed, test_reopen_no_focus_after_leaving,
+    test_reopen_closed_to_starter, test_reopen_admin_leaves, test_last_ordinary_desktop,
+    test_reopen_windows_of_one_program, test_reopen_after_timeout,
     test_picking_an_app_an_agent_has_running,
     test_screens_have_their_own_desktops,
     test_virtual_screens,
@@ -20619,6 +21197,8 @@ TESTS = [
     test_infinite_desktop_map,
     test_infinite_desktop_and_back,
     test_infinite_desktops_are_remembered,
+    test_infinite_views_finish_while_moving, test_infinite_views_renumbered,
+    test_infinite_views_when_panning_stops,
     test_infinite_views_are_kept, test_infinite_views_by_person,
     test_infinite_views_with_damaged_reopen_file, test_infinite_views_at_capacity,
     test_infinite_views_left_over, test_infinite_views_damaged,

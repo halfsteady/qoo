@@ -641,7 +641,7 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	} else {
 		row = add_item(sheet, "remove", "Remove this desktop", ACT_DESK_REMOVE);
 		row->danger = true;
-		row->disabled = output->ndesktops <= 1;
+		row->disabled = !qoo_desktop_removable(output, d);
 	}
 	/* (One made for a full-screen window: what goes for that window.) */
 	struct qoo_toplevel *owner =
@@ -1528,7 +1528,7 @@ static void build_desktops(struct qoo_sheet *sheet, struct qoo_server *server) {
 				"a name, if you want one", ACT_DESK_NAME_SET);
 			snprintf(row->ref, sizeof(row->ref), "%s", output->wlr_output->name);
 			row->b = d;
-			if (output->ndesktops > 1) {
+			if (qoo_desktop_removable(output, d)) {
 				snprintf(row->tail, sizeof(row->tail), "Remove");
 				row->tail_action = ACT_DESK_REMOVE;
 			}

@@ -1472,7 +1472,7 @@ static bool launch_names(const struct qoo_launch *launch, const char *app_id) {
  * nothing has come of that launch yet, the window is that cursor's.
  */
 static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
-		struct qoo_cursor *owner, struct qoo_launch **direct) {
+		struct qoo_cursor *owner, struct qoo_launch **direct, bool *by_name) {
 	struct qoo_server *server = toplevel->server;
 	const char *app_id = toplevel->xdg_toplevel->app_id;
 	uint32_t now = qoo_now_msec();
@@ -1483,7 +1483,8 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
 			if (server->spawns[i].pid == p) {
 				struct qoo_launch *l = &server->spawns[i];
-				if (depth <= 1 && !toplevel->cseat->had_window && !l->used &&
+				if (depth <= 1 && !toplevel->cseat->had_window &&
+						(!l->used || qoo_reopen_guessed(server, l)) &&
 						now - l->time <= QOO_REOPEN_MS) {
 					*direct = ++matches == 1 ? l : NULL;
 				}
@@ -1500,7 +1501,8 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 			wlr_xdg_activation_v1_find_token(server->activation, name) : NULL;
 		struct qoo_launch *l = token ?
 			qoo_launch_by_number(server, (uint32_t)(uintptr_t)token->data) : NULL;
-		if (l && !l->used && l->reopen_id[0] && l->cursor_id == owner->id &&
+		if (l && (!l->used || qoo_reopen_guessed(server, l)) &&
+				l->reopen_id[0] && l->cursor_id == owner->id &&
 				l->reopen_person == owner->who->id && now - l->time <= QOO_REOPEN_MS) {
 			*direct = l;
 			l->used = true;
@@ -1547,11 +1549,13 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
 			}
 		}
 		if (mine) {
+			*by_name = true;
 			mine->used = true;
 			*direct = mine;
 		}
 		return NULL;
 	}
+	*by_name = true;
 	server->spawns[found].used = true;
 	*direct = &server->spawns[found];
 	return qoo_cursor_by_id(server, server->spawns[found].cursor_id);
@@ -1684,9 +1688,9 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_server *server = toplevel->server;
 
 	struct qoo_launch *direct = NULL;
+	bool by_name = false;
 	toplevel->reopen_id[0] = '\0';
 	toplevel->reopened = 0;
-	toplevel->settled = false;
 	toplevel->mapped = true;
 	wl_list_remove(&toplevel->link);
 	wl_list_insert(&server->toplevels, &toplevel->link);
@@ -1705,7 +1709,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	if (!owner) {
 		owner = qoo_cseat_owner_cursor(toplevel->cseat);
 		opened_for(toplevel, owner, OPENED_THERE);
-		struct qoo_cursor *other = launched_elsewhere(toplevel, owner, &direct);
+		struct qoo_cursor *other = launched_elsewhere(toplevel, owner, &direct, &by_name);
 		if (other) {
 			owner = other;
 			opened_for(toplevel, other, OPENED_GUESS);
@@ -1794,9 +1798,10 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	qoo_toplevel_restack(server); // (it is drawn where it was made, or was last)
 	qoo_toplevel_raise(toplevel);
 
-	bool placed = qoo_reopen_mapped(toplevel, owner, came_of ? launch : direct);
+	struct qoo_launch *start = came_of ? launch : direct;
+	bool placed = qoo_reopen_mapped(toplevel, owner, start, by_name);
 	qoo_toplevel_refresh_focus(toplevel);
-	if (owner) focus_opened(owner, toplevel, placed);
+	if (owner && !(start && start->orphan && placed)) focus_opened(owner, toplevel, placed);
 	if (!placed && toplevel->xdg_toplevel->requested.fullscreen && !users_doing(toplevel)) {
 		qoo_toplevel_set_fullscreen(toplevel, true, owner ? qoo_cursor_roams(owner) :
 			agents_doing(toplevel));
@@ -1829,7 +1834,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 	}
 	struct qoo_output *at = NULL;
 	int on = qoo_cursor_desktop(cursor, &at);
-	bool fresh = !toplevel->asked && !launch->used &&
+	bool fresh = !toplevel->asked && (!launch->used || qoo_reopen_guessed(server, launch)) &&
 		qoo_now_msec() - toplevel->mapped_at < 3000 &&
 		(int32_t)(toplevel->launches - launch->number) >= 0; // (it had been started)
 	if (fresh) {
@@ -1870,7 +1875,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		qoo_toplevel_update_visibility(toplevel);
 		qoo_toplevel_refresh_focus(toplevel);
 	}
-	bool placed = fresh && qoo_reopen_mapped(toplevel, cursor, launch);
+	bool placed = fresh && qoo_reopen_mapped(toplevel, cursor, launch, false);
 	focus_opened(cursor, toplevel, placed);
 	qoo_panel_update(server);
 	if (fresh) {

@@ -27,6 +27,7 @@ struct offer {
 	struct place place;
 	uint32_t who; // the person here this time, even if renamed
 	uint32_t launch; // accepted, waiting for that app's first window
+	uint32_t guess; // matched by name until the app tells us which window
 };
 
 /* One whose window went a moment ago. When a machine is turned off the apps may be told
@@ -441,7 +442,7 @@ static void remember(struct qoo_reopen *r) {
 	/* If the list fills, keep live apps ahead of old offers. */
 	for (int i = 0; i < r->count; i++) {
 		struct offer *o = &r->offers[i];
-		if (o->launch || !o->place.id[0]) continue;
+		if (o->guess || !o->place.id[0]) continue; // a launch alone is still waiting
 		if (o->who) {
 			struct qoo_person *who = qoo_person_by_id(r->server, o->who);
 			if (!person(who)) continue;
@@ -471,21 +472,21 @@ static void remember(struct qoo_reopen *r) {
 	}
 }
 
-static bool available(struct qoo_output *out, int d, struct qoo_cursor *c) {
-	return qoo_desktop_open_to(out, d, c) &&
-		(c->who->opens || qoo_level_on(c->who, out, d, NULL) >= QOO_USE);
+static bool available(struct qoo_output *out, int d, struct qoo_person *who) {
+	return qoo_desktop_open_to_person(out, d, who) &&
+		(who->opens || qoo_level_on(who, out, d, NULL) >= QOO_USE);
 }
 
-static struct qoo_output *destination(struct qoo_cursor *c, const struct place *p,
-		int *desk) {
-	struct qoo_output *out = qoo_output_by_name(c->server, p->screen);
-	if (!out || (c->fence && c->fence != out) || wlr_box_empty(&out->box) ||
+static struct qoo_output *destination(struct qoo_person *who, struct qoo_output *fence,
+		const struct place *p, int *desk) {
+	struct qoo_output *out = qoo_output_by_name(who->server, p->screen);
+	if (!out || (fence && fence != out) || wlr_box_empty(&out->box) ||
 			wlr_box_empty(&out->usable)) return NULL;
 	*desk = qoo_ordinary_desktop(out, p->desk);
-	if (qoo_ordinary_number(out, *desk) != p->desk || !available(out, *desk, c)) return NULL;
+	if (qoo_ordinary_number(out, *desk) != p->desk || !available(out, *desk, who)) return NULL;
 	if (p->flags & STICKY) {
 		for (int i = 0; i < out->ndesktops; i++) {
-			if (!available(out, i, c)) return NULL;
+			if (!available(out, i, who)) return NULL;
 		}
 	}
 	return out;
@@ -499,10 +500,88 @@ static int fit(int pos, int start, int length, int *size) {
 	return pos < start ? start : pos > end ? end : pos;
 }
 
-static bool place_window(struct qoo_toplevel *w, struct qoo_cursor *c,
-		const struct place *p) {
+/* A pending window follows the same desktop as an open one. On a change
+ * of desktop, keep its position on screen, accounting for both pans.
+ * The numbers in a place do not include full-screen desktops. */
+static void change_places(struct qoo_output *out, int index, int by,
+		const struct qoo_plane_state *from, const struct qoo_plane_state *to) {
+	struct qoo_reopen *r = out->server->reopen;
+	if (!r || r->disabled) return;
+	int desk = qoo_ordinary_number(out, index);
+	struct place *moved[2 * LIMIT];
+	int n = 0;
+	struct wlr_box room = out->usable, all = {0};
+	room.x -= out->box.x;
+	room.y -= out->box.y;
+	uint32_t now = qoo_now_msec(), keep = gone_ms();
+	for (int i = 0; i < r->count + LIMIT; i++) {
+		struct place *p;
+		if (i < r->count) {
+			p = &r->offers[i].place;
+		} else {
+			struct gone *gone = &r->gone[i - r->count];
+			if (now - gone->when >= keep) continue;
+			p = &gone->place;
+		}
+		if (!p->id[0] || p->desk < desk || strcmp(p->screen, out->wlr_output->name)) continue;
+		if (by > 0 || p->desk > desk) {
+			if (p->desk + by < QOO_MAX_DESKTOPS) p->desk += by;
+			continue;
+		}
+		if (by < 0 && desk) p->desk--;
+		if ((p->flags & STICKY) || (!from && (p->flags & DESK_POS))) continue;
+		if (from && (p->flags & DESK_POS)) {
+			p->x -= (int)from->x;
+			p->y -= (int)from->y;
+			p->tile_x -= (int)from->x;
+			p->tile_y -= (int)from->y;
+		} else {
+			p->tile_x = room.x;
+			p->tile_y = room.y;
+		}
+		p->flags &= ~(DESK_POS | PLANE);
+		if (to && to->on) {
+			p->flags |= DESK_POS;
+			p->x += (int)to->x;
+			p->y += (int)to->y;
+			p->tile_x += (int)to->x;
+			p->tile_y += (int)to->y;
+		} else if (from && from->on && p->tile == QOO_TILE_NONE) {
+			/* Bring the group into the available space in the same order. */
+			if (!n) all = (struct wlr_box){p->x, p->y, p->width, p->height};
+			int right = fmax(all.x + all.width, p->x + p->width);
+			int bottom = fmax(all.y + all.height, p->y + p->height);
+			all.x = fmin(all.x, p->x);
+			all.y = fmin(all.y, p->y);
+			all.width = right - all.x;
+			all.height = bottom - all.y;
+			moved[n++] = p;
+		}
+	}
+	for (int i = 0; i < n; i++) {
+		struct place *p = moved[i];
+		struct wlr_box b = {p->x, p->y, p->width, p->height};
+		qoo_plane_bring_in(&b, &all, &room);
+		p->x = fit(b.x, room.x, room.width, &p->width);
+		p->y = fit(b.y, room.y, room.height, &p->height);
+	}
+}
+
+void qoo_reopen_renumber(struct qoo_output *out, int index, int by) {
+	int desk = qoo_ordinary_number(out, index);
+	int target = qoo_ordinary_desktop(out, desk ? desk - 1 : 1);
+	change_places(out, index, by, &out->planes[index], &out->planes[target]);
+}
+
+void qoo_reopen_plane(struct qoo_output *out, int desktop, bool on) {
+	struct qoo_plane_state *view = &out->planes[desktop];
+	change_places(out, desktop, 0, on ? NULL : view, on ? view : NULL);
+}
+
+static bool place_window(struct qoo_toplevel *w, struct qoo_person *who,
+		struct qoo_output *fence, const struct place *p) {
 	int desk;
-	struct qoo_output *out = destination(c, p, &desk);
+	struct qoo_output *out = destination(who, fence, p, &desk);
 	if (!out || w->fullscreen) {
 		return false;
 	}
@@ -599,62 +678,91 @@ static bool mine(const struct offer *o, struct qoo_person *who) {
 		who->seat && strtoul(o->place.person + 2, NULL, 10) == who->seat;
 }
 
-static bool offers_launch(struct qoo_reopen *r, uint32_t number) {
+static struct offer *for_launch(struct qoo_reopen *r, struct qoo_launch *l) {
 	for (int i = 0; i < r->count; i++) {
-		if (r->offers[i].launch == number) return true;
+		struct offer *o = &r->offers[i];
+		if (o->launch == l->number && !strcmp(o->place.id, l->reopen_id)) return o;
 	}
-	return false;
+	return NULL;
+}
+
+/* Once a launch expires, Apps can offer it again. Keep its number so
+ * qoo_reopen_ask does not bring the card up again on its own. */
+static bool waiting(struct qoo_reopen *r, const struct offer *o) {
+	if (!o->launch) return false;
+	if (o->guess) return true; // already placed
+	struct qoo_launch *l = qoo_launch_by_number(r->server, o->launch);
+	return l && qoo_now_msec() - l->time <= QOO_REOPEN_MS;
+}
+
+bool qoo_reopen_guessed(struct qoo_server *server, struct qoo_launch *l) {
+	if (!server->reopen || !l->reopen_id[0] || l->boxed ||
+			qoo_now_msec() - l->time > QOO_REOPEN_MS) return false;
+	struct offer *o = for_launch(server->reopen, l);
+	return o && o->guess;
 }
 
 bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
-		struct qoo_launch *l) {
+		struct qoo_launch *l, bool by_name) {
 	struct qoo_reopen *r = w->server->reopen;
-	if (!r || r->disabled || !ready(c) || !ordinary(w) || c->who->id != w->opened_by) {
+	if (!r || r->disabled || w->server->locked || !ordinary(w) || !l ||
+			l->boxed || !l->reopen_id[0] || qoo_now_msec() - l->time > QOO_REOPEN_MS) {
 		return false;
 	}
-	/* Only a token or an unambiguous, direct child of the launcher can
-	 * supply l. The app's own name need not be its desktop file's name. */
-	if (l && l->reopen_id[0] && !l->orphan && !l->boxed &&
-			l->cursor_id == c->id && l->reopen_person == w->opened_by &&
-			qoo_now_msec() - l->time <= QOO_REOPEN_MS) {
-		strcpy(w->reopen_id, l->reopen_id);
-		l->reopen_id[0] = '\0';
-		/* (Closed and opened again: it is there once.) */
-		struct place p = {0};
-		describe(w, &p);
-		for (unsigned i = 1; i <= LIMIT && i <= r->ngone; i++) {
-			struct place *was = &r->gone[(r->ngone - i) % LIMIT].place;
-			if (!strcmp(was->person, p.person) && !strcmp(was->id, p.id)) {
-				was->id[0] = '\0';
+	struct offer *o = for_launch(r, l);
+	struct qoo_person *starter = qoo_person_by_id(w->server, l->reopen_person);
+	if (l->orphan) {
+		/* The screen has closed. Only the launch itself can say who
+		 * answered, never an app name or the next person at that cursor. */
+		if (!o || by_name || !person(starter)) return false;
+	} else if (!ready(c) || l->cursor_id != c->id || starter != c->who ||
+			l->reopen_person != w->opened_by) {
+		return false;
+	}
+	bool placed = o && place_window(w, starter, l->orphan ? NULL : c->fence, &o->place);
+	if (l->orphan && !placed) return false;
+	if (o) {
+		/* A running app may open a window before saying which launch
+		 * it belongs to. A token or direct child takes precedence. */
+		struct qoo_toplevel *other = o->guess ? qoo_toplevel_by_id(w->server, o->guess) : NULL;
+		if (other && other->reopened == l->number) {
+			other->reopen_id[0] = '\0';
+			other->reopened = 0;
+		}
+		o->guess = by_name ? w->id : 0;
+		if (!by_name) o->place.id[0] = '\0';
+		if (placed) {
+			/* ordinary() ruled out a loan. Discard any access attributed
+			 * to a fallback cursor before the exact launch was known. */
+			if (l->orphan) w->access = (struct qoo_access){0};
+			struct qoo_person *who = whose(w->server, o);
+			w->opened_by = person(who) ? who->id : starter->id;
+			w->reopened = l->number;
+		}
+	} else {
+		/* One manual launch from Apps settles one of their offers.
+		 * An extra window with the same app_id settles nothing. */
+		for (int i = 0; i < r->count; i++) {
+			struct offer *item = &r->offers[i];
+			if (!waiting(r, item) && mine(item, starter) && !strcmp(item->place.id, l->reopen_id)) {
+				item->place.id[0] = '\0';
 				break;
 			}
 		}
 	}
-	/* An app opened by hand settles one offer of it, of just that person. Only a
-	 * launch from the offer itself gets to move a window. */
-	const char *opened = w->reopen_id[0] ? w->reopen_id : w->xdg_toplevel->app_id;
-	if (!opened || !opened[0]) return false;
-	for (int i = 0; i < r->count; i++) {
-		struct offer *o = &r->offers[i];
-		if (strcmp(o->place.id, opened)) continue;
-		if (!o->launch) {
-			if (!mine(o, c->who)) continue;
-			/* (Not by one of the offer's own; and once, though it may be asked
-			 * again when the app says late what started it.) */
-			if (w->settled || (l && offers_launch(r, l->number))) continue;
-			o->place.id[0] = '\0';
-			w->settled = true;
-		} else if (l && o->launch == l->number && w->reopen_id[0]) {
-			o->place.id[0] = '\0';
-			if (!place_window(w, c, &o->place)) return false;
-			/* (An admin has brought back somebody else's: it is still theirs.) */
-			struct qoo_person *who = whose(w->server, o);
-			if (person(who)) w->opened_by = who->id;
-			w->reopened = l->number;
-			return true;
+	strcpy(w->reopen_id, l->reopen_id);
+	if (!o || !by_name) l->reopen_id[0] = '\0';
+	/* Closed and opened again: it is there once. */
+	struct place p = {0};
+	describe(w, &p);
+	for (unsigned i = 1; i <= LIMIT && i <= r->ngone; i++) {
+		struct place *was = &r->gone[(r->ngone - i) % LIMIT].place;
+		if (!strcmp(was->person, p.person) && !strcmp(was->id, p.id)) {
+			was->id[0] = '\0';
+			break;
 		}
 	}
-	return false;
+	return placed;
 }
 
 static bool asks(struct qoo_cursor *c) {
@@ -669,9 +777,9 @@ static bool asks(struct qoo_cursor *c) {
 static struct qoo_app *offered(struct qoo_cursor *c, int i, bool all,
 		struct qoo_output **out, int *desk) {
 	struct offer *o = &c->server->reopen->offers[i];
-	if (o->launch || !o->place.id[0] || (!mine(o, c->who) &&
+	if (!o->place.id[0] || waiting(c->server->reopen, o) || (!mine(o, c->who) &&
 			(!all || !c->who->admin || c->who->back_passed))) return NULL;
-	*out = destination(c, &o->place, desk);
+	*out = destination(c->who, c->fence, &o->place, desk);
 	struct qoo_app_list *list = c->launcher->apps;
 	for (int j = 0; *out && j < list->count; j++) {
 		struct qoo_app *app = &list->apps[j];
@@ -698,7 +806,6 @@ static void again(struct qoo_cursor *c, int i, struct qoo_app *app) {
 		several |= k != i && !strcmp(r->offers[k].place.id, o->place.id);
 	}
 	o->launch = qoo_reopen_start(c, app, several);
-	if (!o->launch) o->place.id[0] = '\0';
 }
 
 void qoo_reopen_answer(struct qoo_cursor *cursor, bool all) {
@@ -790,10 +897,6 @@ static struct qoo_app *still(struct qoo_cursor *c, const struct qoo_back *item) 
 		offered(c, item->offer, true, &out, &desk) : NULL;
 }
 
-bool qoo_reopen_offers(struct qoo_cursor *cursor, const struct qoo_back *item) {
-	return still(cursor, item) != NULL;
-}
-
 void qoo_reopen_one(struct qoo_cursor *cursor, const struct qoo_back *item) {
 	struct qoo_app *app = still(cursor, item);
 	if (app) {
@@ -848,6 +951,7 @@ void qoo_reopen_changed(struct qoo_server *server) {
 
 static int tick(void *data) {
 	struct qoo_reopen *r = data;
+	qoo_plane_flush(r->server);
 	remember(r);
 	remember_views(r, false);
 	wl_event_source_timer_update(r->timer, 4000);
@@ -897,12 +1001,20 @@ void qoo_reopen_init(struct qoo_server *server) {
 		r->last[0] = '\0';
 		wlr_log(WLR_ERROR, "Ignoring an invalid file of apps to reopen");
 	}
+	/* Old flag 4 positions are relative to the view we just loaded. */
+	struct qoo_output *out;
+	wl_list_for_each(out, &server->outputs, link) {
+		for (int d = 0; d < out->ndesktops; d++) {
+			if (qoo_plane_on(out, d)) qoo_reopen_plane(out, d, true);
+		}
+	}
 	wl_event_source_timer_update(r->timer, 4000);
 }
 
 void qoo_reopen_finish(struct qoo_server *server) {
 	struct qoo_reopen *r = server->reopen;
 	if (r) {
+		qoo_plane_flush(server);
 		remember(r);
 		remember_views(r, true);
 		free(r->views.last);

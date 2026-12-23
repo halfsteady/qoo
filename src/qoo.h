@@ -886,7 +886,6 @@ struct qoo_toplevel {
 	struct qoo_access access; // and what was said of it
 	char reopen_id[128];
 	uint32_t reopened; // the launch that placed it, if any
-	bool settled; // it has taken an app off the list of what to open again
 
 	struct wlr_box counted; // where it was when a picture of that was last made old
 
@@ -1048,6 +1047,8 @@ struct qoo_app;
 void qoo_reopen_init(struct qoo_server *server);
 void qoo_reopen_finish(struct qoo_server *server);
 void qoo_reopen_changed(struct qoo_server *server);
+void qoo_reopen_renumber(struct qoo_output *out, int index, int by);
+void qoo_reopen_plane(struct qoo_output *out, int desktop, bool on);
 int qoo_reopen_count(struct qoo_cursor *cursor);
 void qoo_reopen_answer(struct qoo_cursor *cursor, bool all);
 void qoo_reopen_forget(struct qoo_cursor *cursor);
@@ -1056,8 +1057,9 @@ uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, 
 void qoo_reopen_terminal(struct qoo_cursor *cursor);
 #define QOO_REOPEN_MS 30000 // that long an app may take to come (as its token may)
 void qoo_reopen_gone(struct qoo_toplevel *w);
+bool qoo_reopen_guessed(struct qoo_server *server, struct qoo_launch *launch);
 bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *cursor,
-	struct qoo_launch *launch);
+	struct qoo_launch *launch, bool by_name);
 
 /* lock.c: the lock screen */
 void qoo_lock_init(struct qoo_server *server);
@@ -1120,6 +1122,7 @@ void qoo_desktop_set_name(struct qoo_output *output, int desktop,
 int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	uint32_t owner);
 bool qoo_desktop_remove(struct qoo_output *output, int index);
+bool qoo_desktop_removable(struct qoo_output *output, int index);
 struct qoo_output *qoo_cursor_output(struct qoo_cursor *cursor);
 bool qoo_toplevel_on_current(struct qoo_toplevel *toplevel);
 bool qoo_toplevel_place(struct qoo_toplevel *toplevel, bool *moved);
@@ -1185,6 +1188,8 @@ struct own_view *qoo_plane_own(struct qoo_output *output, int desktop,
 	uint32_t who, bool make);
 void qoo_plane_init(struct qoo_server *server, struct wlr_compositor *compositor);
 bool qoo_plane_on(struct qoo_output *output, int desktop);
+void qoo_plane_bring_in(struct wlr_box *frame, const struct wlr_box *all,
+	const struct wlr_box *room);
 bool qoo_plane_set(struct qoo_output *output, int desktop, bool on);
 void qoo_plane_set_all(struct qoo_server *server, bool on);
 bool qoo_plane_usual(void);
@@ -1812,6 +1817,8 @@ int qoo_ordinary_number(struct qoo_output *output, int desktop);
 int qoo_ordinary_desktop(struct qoo_output *output, int number);
 bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 	struct qoo_cursor *cursor);
+bool qoo_desktop_open_to_person(struct qoo_output *output, int desktop,
+	struct qoo_person *who);
 bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 	struct qoo_cursor *cursor, bool open);
 bool qoo_cursor_kept(struct qoo_cursor *cursor, struct qoo_output *output);

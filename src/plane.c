@@ -1741,6 +1741,12 @@ static int squeezed(int at, int size, int all_at, int all_size, int to, int room
 	return to + (int)((double)(at - all_at) * (room - size) / (all_size - size));
 }
 
+void qoo_plane_bring_in(struct wlr_box *frame, const struct wlr_box *all,
+		const struct wlr_box *room) {
+	frame->x = squeezed(frame->x, frame->width, all->x, all->width, room->x, room->width);
+	frame->y = squeezed(frame->y, frame->height, all->y, all->height, room->y, room->height);
+}
+
 static void bring_in(struct qoo_output *output, int desktop) {
 	struct wlr_box all, *room = &output->usable;
 	bool any;
@@ -1753,9 +1759,8 @@ static void bring_in(struct qoo_output *output, int desktop) {
 		struct wlr_box frame;
 		qoo_toplevel_frame_box(toplevel, &frame);
 		toplevel->anchored = 0; // (to where it was)
-		wlr_scene_node_set_position(&toplevel->tree->node,
-			squeezed(frame.x, frame.width, all.x, all.width, room->x, room->width),
-			squeezed(frame.y, frame.height, all.y, all.height, room->y, room->height));
+		qoo_plane_bring_in(&frame, &all, room);
+		wlr_scene_node_set_position(&toplevel->tree->node, frame.x, frame.y);
 	}
 }
 
@@ -1789,7 +1794,9 @@ bool qoo_plane_set(struct qoo_output *output, int desktop, bool on) {
 			}
 		}
 		*state(output, desktop) = (struct qoo_plane_state){.on = true, .zoom = 1};
+		qoo_reopen_plane(output, desktop, true);
 	} else {
+		qoo_reopen_plane(output, desktop, false);
 		bring_in(output, desktop);
 		*state(output, desktop) = (struct qoo_plane_state){.zoom = 1};
 	}

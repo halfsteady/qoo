@@ -183,7 +183,6 @@ struct qoo_back {
 	struct wlr_box box, screen; // where it was, from the corner of the screen
 };
 int qoo_reopen_list(struct qoo_cursor *cursor, struct qoo_back *items, int most);
-bool qoo_reopen_offers(struct qoo_cursor *cursor, const struct qoo_back *item);
 void qoo_reopen_one(struct qoo_cursor *cursor, const struct qoo_back *item);
 void qoo_back_picture(cairo_t *cr, const struct qoo_back *items, int from, int to, int lit,
 	double x, double y, double width, double height);

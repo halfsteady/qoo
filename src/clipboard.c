@@ -65,12 +65,12 @@ static void proxy_handle_real_destroy(struct wl_listener *listener, void *data) 
 	wlr_data_source_destroy(&proxy->base);
 }
 
-static bool add_type(struct wlr_data_source *source, const char *name) {
+static bool add_type(struct wl_array *types, const char *name) {
 	char *copy = strdup(name);
 	if (!copy) {
 		return false;
 	}
-	char **slot = wl_array_add(&source->mime_types, sizeof(*slot));
+	char **slot = wl_array_add(types, sizeof(*slot));
 	if (!slot) {
 		free(copy);
 		return false;
@@ -87,7 +87,7 @@ static struct qoo_clip_proxy *proxy_create(struct wlr_data_source *real) {
 	wlr_data_source_init(&proxy->base, &proxy_impl);
 	char **mime;
 	wl_array_for_each(mime, &real->mime_types) {
-		if (!add_type(&proxy->base, *mime)) {
+		if (!add_type(&proxy->base.mime_types, *mime)) {
 			wlr_data_source_destroy(&proxy->base);
 			return NULL;
 		}
@@ -555,7 +555,7 @@ bool qoo_clip_set(struct qoo_cursor *cursor, const char *words) {
 	source->text->size = size;
 	memcpy(source->text->words, words, size);
 	for (size_t i = 0; i < sizeof(text_types) / sizeof(text_types[0]); i++) {
-		if (!add_type(&source->base, text_types[i])) {
+		if (!add_type(&source->base.mime_types, text_types[i])) {
 			wlr_data_source_destroy(&source->base);
 			return false;
 		}
@@ -589,17 +589,21 @@ struct qoo_clip_read {
 	void *data;
 };
 
+static bool writer_gone(int fd) {
+	struct pollfd pipe = {.fd = fd, .events = POLLIN};
+	int result;
+	do {
+		result = poll(&pipe, 1, 0);
+	} while (result < 0 && errno == EINTR);
+	return result > 0 && (pipe.revents & POLLHUP);
+}
+
 /* A writer may close and exit before we read even its first byte.
  * With the pipe already closed, read it to EOF. With a writer still
  * attached, finish outside this signal without waiting for it. */
 static void read_source_gone(struct wl_listener *listener, void *data) {
 	struct qoo_clip_read *read = wl_container_of(listener, read, source_destroy);
-	struct pollfd pipe = {.fd = read->fd, .events = POLLIN};
-	int result;
-	do {
-		result = poll(&pipe, 1, 0);
-	} while (result < 0 && errno == EINTR);
-	if (result <= 0 || !(pipe.revents & POLLHUP)) {
+	if (!writer_gone(read->fd)) {
 		read->gone = true;
 		wl_event_source_timer_update(read->timer, 1);
 	}
@@ -1099,7 +1103,8 @@ struct qoo_clip_keep {
 	bool few;    // only what is worth asking for each time something is copied
 	size_t next; // of the types that are offered
 
-	const char *type; // the one being read
+	char *type; // the one being read, even if the app has gone
+	struct wl_array aliases; // text is asked for once, under its best name
 	struct text *part;
 	size_t room;
 	int fd;
@@ -1107,6 +1112,7 @@ struct qoo_clip_keep {
 };
 
 static int keep_step(int fd, uint32_t mask, void *data);
+static bool keep_read(struct qoo_clip_keep *keep, bool ending);
 
 static void keep_shut(struct qoo_clip_keep *keep) {
 	if (keep->ready) {
@@ -1117,6 +1123,12 @@ static void keep_shut(struct qoo_clip_keep *keep) {
 		close(keep->fd);
 		keep->fd = -1;
 	}
+	free(keep->type);
+	keep->type = NULL;
+	char **mime;
+	wl_array_for_each(mime, &keep->aliases) free(*mime);
+	wl_array_release(&keep->aliases);
+	wl_array_init(&keep->aliases);
 	free(keep->part);
 	keep->part = NULL;
 	keep->room = 0;
@@ -1169,13 +1181,15 @@ static void keep_settle(struct qoo_cursor *cursor) {
 	clip_tell(from);
 }
 
-/* Take only complete parts. The source and its list of types may
- * already be going away, so record each part's names at EOF. */
+/* Only what reached EOF. A closed pipe may still hold the last part.
+ * Never wait for a writer or ask the departing app for another part. */
 static struct wlr_data_source *keep_saved(struct qoo_cursor *cursor) {
 	struct qoo_clip_keep *keep = cursor->clip_keep;
-	if (!keep || !keep->persist || !keep->into || !keep->into->base.mime_types.size) {
-		return NULL;
+	if (!keep || !keep->persist || !keep->into) return NULL;
+	if (keep->part && writer_gone(keep->fd)) {
+		while (keep_read(keep, true)) {}
 	}
+	if (!keep->into->base.mime_types.size) return NULL;
 	struct wlr_data_source *saved = &keep->into->base;
 	keep->into = NULL;
 	return saved;
@@ -1200,15 +1214,21 @@ static bool keep_ask(struct qoo_clip_keep *keep, const char *type) {
 		return false;
 	}
 	keep->fd = ends[0];
-	keep->type = type;
+	keep->type = strdup(type);
 	keep->part = malloc(sizeof(*keep->part));
-	keep->ready = keep->part && fcntl(ends[0], F_SETFL, O_NONBLOCK) == 0 ?
+	keep->ready = keep->type && keep->part && fcntl(ends[0], F_SETFL, O_NONBLOCK) == 0 ?
 		wl_event_loop_add_fd(server->loop, ends[0], WL_EVENT_READABLE, keep_step, keep) : NULL;
 	if (!keep->ready) {
 		close(ends[1]);
 		return false;
 	}
 	*keep->part = (struct text){.used = 1};
+	if (is_text(type)) {
+		char **mime;
+		wl_array_for_each(mime, &keep->cursor->clip->mime_types) {
+			if (is_text(*mime)) add_type(&keep->aliases, *mime);
+		}
+	}
 	wlr_data_source_send(keep->cursor->clip, type, ends[1]); // (which closes that end)
 	return true;
 }
@@ -1252,48 +1272,42 @@ static int keep_late(void *data) {
 	return 0;
 }
 
-static int keep_step(int fd, uint32_t mask, void *data) {
-	struct qoo_clip_keep *keep = data;
+/* True while there is more to read of this part. */
+static bool keep_read(struct qoo_clip_keep *keep, bool ending) {
 	struct text *part = keep->part;
 	if (part->size == keep->room) {
 		size_t room = keep->room ? 2 * keep->room : 4096;
 		part = realloc(part, sizeof(*part) + room);
-		if (!part) {
-			keep_next(keep);
-			return 0;
-		}
+		if (!part) return false;
 		keep->part = part;
 		keep->room = room;
 	}
 	size_t room = keep->room - part->size;
-	ssize_t n = read(fd, part->words + part->size, room > PIECE ? PIECE : room);
+	ssize_t n = read(keep->fd, part->words + part->size, room > PIECE ? PIECE : room);
 	if (n > 0) {
 		part->size += (size_t)n;
-		if (keep->size + part->size > KEEP_BYTES) {
-			keep_next(keep); // without this one
-		}
-	} else if (n == 0) {
-		struct text_source *into = keep->into;
-		if (is_text(keep->type)) {
-			into->text = part;
-			keep->part = NULL;
-			char **mime;
-			wl_array_for_each(mime, &keep->cursor->clip->mime_types) {
-				if (is_text(*mime)) add_type(&into->base, *mime);
-			}
-		} else {
-			char *type = strdup(keep->type);
-			if (type) {
-				into->parts[into->nparts++] = (struct part){type, part};
-				add_type(&into->base, type);
-				keep->part = NULL;
-			}
-		}
-		keep->size += part->size;
-		keep_next(keep);
-	} else if (errno != EAGAIN && errno != EINTR) {
-		keep_next(keep);
+		return keep->size + part->size <= KEEP_BYTES;
 	}
+	if (n < 0) return errno == EINTR || (!ending && errno == EAGAIN);
+	if (ending && !part->size) return false;
+	struct text_source *into = keep->into;
+	if (is_text(keep->type)) {
+		into->text = part;
+		/* Text is always first. Only now are its names offered. */
+		into->base.mime_types = keep->aliases;
+		wl_array_init(&keep->aliases);
+	} else {
+		into->parts[into->nparts++] = (struct part){keep->type, part};
+		add_type(&into->base.mime_types, keep->type);
+		keep->type = NULL;
+	}
+	keep->part = NULL;
+	keep->size += part->size;
+	return false;
+}
+
+static int keep_step(int fd, uint32_t mask, void *data) {
+	if (!keep_read(data, false)) keep_next(data);
 	return 0;
 }
 
