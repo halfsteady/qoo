@@ -723,6 +723,7 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "copy") && clipboard) {
 		copy(word[2], word[3], word[4], last_serial);
 	} else if (!strcmp(word[0], "remember")) {
+		wl_display_roundtrip(display); // (what was done before this may not be here yet)
 		remembered = last_serial;
 	} else if (!strcmp(word[0], "later") && clipboard) {
 		if (*word[2]) {

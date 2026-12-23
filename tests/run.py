@@ -9440,9 +9440,8 @@ def test_a_person_pastes_into_an_agents_program(s):
     share, agent = lend(s, "claude")
     cid = share["cursor"]
     s.cmd("move", cid, 1100, 500)
-    before = set(s.windows())
     assert agent.cmd("spawn", cid, text=f"env WAYLAND_DEBUG=client foot -T its -e sh -c 'cat > {typed}' 2> {told}")["ok"]
-    its = wait_for(lambda: set(s.windows()) - before, "its window").pop()
+    its = titled(s, "its")["id"]  # (wl-copy opens one too, for a moment)
     offers = lambda: len(re.findall(r"wl_data_device#\d+\.selection\(wl_data_offer", read(told)))
     s.click_window(1, its)
     wait_for(lambda: s.cursors()[1]["focus"] == its, "the person to be in it")
