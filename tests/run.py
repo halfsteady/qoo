@@ -12811,10 +12811,13 @@ def test_somebody_who_signs_in(s):
     s.cmd("cursor-remove", guest)
     s.cmd("person", jan["id"], "enter", "off")
     assert not questions()
-    # However many ask, there is room for the next, and nobody else is forgotten
-    # for them; a question goes with whoever is.
+    # However many ask, nobody else is forgotten for them, nor one of them for another while
+    # the question is there; a question goes with whoever is.
     before = {p["id"]: p for p in s.cmd("people")["people"] if p["known"]}
-    many = [signed(f"ts:{n}", f"n{n}@example.com", "A name that is as long as it can b 2") for n in range(100, 140)]
+    many = [s.q.raw(f"person signed ts:{n} n{n}@example.com A name that is as long as it can b 2") for n in range(100, 140)]
+    assert [r["ok"] for r in many] == [n < 32 - len(before) for n in range(40)], many
+    assert all("Too many" in r["error"] for r in many if not r["ok"]), many
+    many = [r["person"] for r in many if r["ok"]]
     after = {p["id"]: p for p in s.cmd("people")["people"] if p["known"]}
     assert len({p["name"] for p in many}) > 20 and len(after) == 32 and before.items() <= after.items(), (many, after)
     came = {p["account"]: p["id"] for p in many}
