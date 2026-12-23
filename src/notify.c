@@ -455,7 +455,6 @@ struct notice {
 	time_t when;
 	struct notice_place *places;
 	int nplaces;
-	bool dismissed; // by this person
 	char text[2416]; // clamped app, summary and body, with separators
 };
 
@@ -636,15 +635,14 @@ void qoo_notices_renumber(struct qoo_output *output, int index, int by) {
 	}
 }
 
-/* Live banners are on the shared screen. A person on their own screen
- * has missed them unless they already opened the list or put one away
- * themselves. A dismissal elsewhere says nothing about this person. */
+/* Live banners are on the shared screen. On a private screen the
+ * mark lasts until the person opens the list. */
 bool qoo_notice_dot(struct qoo_cursor *by) {
 	struct qoo_history *h = by && by->own && personal(by) ? by->who->history : NULL;
 	for (int i = 0; h && i < h->count; i++) {
 		const struct notice *n = &h->recent[i];
 		if (n->version <= h->opened) break;
-		if (!n->dismissed && readable(by, n, false, NULL)) return true;
+		if (readable(by, n, false, NULL)) return true;
 	}
 	return false;
 }
@@ -976,13 +974,6 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 		}
 	} else if (button == BTN_LEFT && toast->default_action) {
 		notify_emit_action(toast->bus, id);
-	}
-	if (toast->version) {
-		struct notice *mine = notice_of(cursor, toast->version);
-		if (mine) {
-			mine->dismissed = true;
-			qoo_panel_notices(cursor);
-		}
 	}
 	toast_destroy(toast, CLOSE_DISMISSED);
 }

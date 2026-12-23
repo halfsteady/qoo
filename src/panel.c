@@ -789,8 +789,9 @@ done:
 		for (int i = 0; i < panel->nitems; i++) {
 			if (panel->items[i].kind == where) {
 				struct wlr_box b = panel->items[i].box;
-				cairo_arc(cr, b.x + b.width - 4.5, 4.5, 3, 0, 6.2832);
-				cairo_set_source_rgb(cr, 1.0, 0.72, 0.25);
+				double dot_x = where == PANEL_DESKTOPS ? b.x + 4.5 : b.x + b.width - 4.5;
+				cairo_arc(cr, dot_x, 4.5, 3, 0, 6.2832);
+				cairo_set_source_rgb(cr, color_text[0], color_text[1], color_text[2]);
 				cairo_fill(cr);
 				break;
 			}

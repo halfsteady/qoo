@@ -2661,7 +2661,8 @@ def recent_dot(s, who):
     items = s.cmd("panel", who.cursor)["items"]
     mark = next((i for i in items if i["kind"] == "clock"), None)
     mark = mark or next(i for i in items if i["kind"] == "desktops")
-    return near(who.pixel(mark["x"] + mark["width"] - 5, 4), (255, 184, 64), 12)
+    x = mark["x"] + (4 if mark["kind"] == "desktops" else mark["width"] - 5)
+    return near(who.pixel(x, 4), (235, 238, 243), 12)
 
 
 def test_recent_notifications(s):
@@ -2705,10 +2706,19 @@ def test_recent_notifications(s):
     assert not recent_dot(s, alex)
     mine = s.cmd("notify", alex.cursor, text="For Alex\nOn the phone")["id"]
     wait_for(lambda: recent_dot(s, alex), "a dot on Alex's own clock")
+    # Give the main cursor unread mail too, then wait for its bar to redraw.
+    s.cmd("dismiss", s.cmd("notify", 1, text="On the desk")["id"])
+    expected = ["On the desk", *expected[:-1]]
+    w = s.spawn_window(1, "foot -T redraw -w 700x420")["id"]
+    panel_item(s, "window", w)
     main = next(i for i in s.cmd("panel")["items"] if i["kind"] == "clock")
     shot = watcher.cmd("shot", "cursor", share["cursor"])
-    assert not near(shot_pixel(shot, main["x"] + main["width"] - 5, 4), (255, 184, 64), 12)
+    assert not near(shot_pixel(shot, main["x"] + main["width"] - 5, 4), (235, 238, 243), 12)
     s.cmd("unshare", share["id"])
+    s.cmd("focus", alex.cursor, w)
+    alex.item("near", w)
+    assert not any(i["kind"] == "clock" for i in s.cmd("panel", alex.cursor)["items"])
+    wait_for(lambda: recent_dot(s, alex), "a dot at top left of Desktops while Fit is showing")
     alex.cmd("desktop", 2)
     assert recent(alex.cursor) == ["For Alex\nOn the phone"]
     wait_for(lambda: not recent_dot(s, alex), "opening the list to clear the dot")
