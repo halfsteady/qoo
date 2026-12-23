@@ -402,8 +402,7 @@ static int read_late(void *data) {
 
 static int read_step(int fd, uint32_t mask, void *data) {
 	struct qoo_clip_read *job = data;
-	uint32_t took = qoo_now_msec() - job->since;
-	if (job->gone || took >= job->limit) {
+	if (job->gone) {
 		return read_late(job);
 	}
 	if (job->size == job->capacity && job->capacity < QOO_CLIP_MOST + 1) {
@@ -439,8 +438,8 @@ static int read_step(int fd, uint32_t mask, void *data) {
 			read_done(job, "that is too much text");
 			return 0;
 		}
-		took = qoo_now_msec() - job->since;
-		if (took >= job->limit) {
+		uint32_t took = qoo_now_msec() - job->since;
+		if (took >= job->limit) { // (also if a byte comes now and then)
 			return read_late(job);
 		}
 		uint32_t left = job->limit - took;

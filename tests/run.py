@@ -11053,7 +11053,7 @@ def test_why_a_click_does_nothing(s):
     assert wait_for(lambda: tip()["showing"] and tip()["text"], "them to be told").startswith(
         "This window is not open to you\n")
     level(s, "Alex", "window", a, "use")
-    wait_for(lambda: not tip()["text"], "it to be so no more")
+    wait_for(lambda: not tip()["text"], "it to be so no more", timeout=2)
     click(1540, 860)
     wait_for(lambda: focus() == a and not tip()["showing"], "them to be in it")
     # The buttons of the bar as well; at once, and not only after a while.
@@ -12156,7 +12156,17 @@ def test_text_at_the_end_of_a_pipe(s):
     one = 1024 * 1024
     assert copied(str(one), "many")["text"] == "x" * one
     assert "too much" in copied(str(one + 1), "many")["error"]
-    assert copied("complete", "once") == {"ok": True, "text": "complete"}
+    # It has written, and has gone, before a byte of it is read.
+    s.cmd("key", 1, "a")
+    app.do("copy", "writer", "complete", "text/plain", "once")
+    line = qooctl.Qoo(s.env["QOO_SOCKET"])
+    line.sock.sendall(b"clip 1\n")
+    time.sleep(0.15)
+    os.kill(s.proc.pid, signal.SIGSTOP)
+    time.sleep(0.5)
+    os.kill(s.proc.pid, signal.SIGCONT)
+    assert json.loads(line.file.readline()) == {"ok": True, "text": "complete"}
+    line.file.close(), line.sock.close()
     wait_for(lambda: not s.windows(), "the app to exit")
     assert not s.q.cmd("clip", 1)["ok"]
     s.alive()

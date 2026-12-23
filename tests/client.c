@@ -425,6 +425,9 @@ static void source_target(void *data, struct wl_data_source *source,
 }
 static void source_send(void *data, struct wl_data_source *source,
 		const char *type, int32_t fd) {
+	if (!strcmp(copy_how, "once")) {
+		usleep(300000); // (see the test)
+	}
 	if (!strcmp(copy_how, "many")) {
 		char piece[4096];
 		memset(piece, 'x', sizeof(piece));
