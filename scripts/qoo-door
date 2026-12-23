@@ -27,7 +27,8 @@ screen of somebody's own:
     type TEXT         type that where they are, whatever letters it has
     clip TEXT         put that on their clipboard
     copy              what is on it? (these three are answered, in JSON:
-                      {"to": "copy", "ok": true, "text": "..."}, or an "error")
+                      {"to": "copy", "ok": true, "text": "..."}, or an "error";
+                      a copy may take a while, and nothing waits for it)
 
 WITHOUT IT THERE IS NO SIGN-IN. A name is what somebody says it is, and whoever
 can open the main screen has the run of the session. Listen only where everybody
@@ -572,7 +573,7 @@ class Door:
             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.folder, "LANG": "C.UTF-8",
                  "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "WAYLAND_DISPLAY": display},
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
-        tasks, writer = [], None
+        tasks, writer, todo = [], None, asyncio.Queue(64)
         try:
             ended = asyncio.ensure_future(server.wait())
             tasks.append(ended)
@@ -585,7 +586,8 @@ class Door:
                 except OSError:
                     await asyncio.sleep(0.02)
             tasks += [asyncio.ensure_future(one) for one in (
-                self.from_browser(web, writer, screen), self.to_browser(web, reader), self.watch(web))]
+                self.from_browser(web, todo), self.do(web, todo, writer, screen),
+                self.to_browser(web, reader), self.watch(web))]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()  # (or what went wrong with it)
@@ -605,25 +607,43 @@ class Door:
                 if os.path.exists(path):
                     os.unlink(path)
 
-    async def from_browser(self, web, writer, screen):
-        while True:
-            said = await web.read()
-            if said is None:
-                return
-            kind, data = said
-            if kind == Web.BINARY:
-                writer.write(data)
-                await writer.drain()
-            elif screen:  # (what is not for the VNC server is in words)
+    async def from_browser(self, web, todo):
+        """What they send, until they are gone: which is to be noticed also while
+        something of theirs takes its time, for that ends with it."""
+        while (said := await web.read()) is not None:
+            await todo.put(said)
+
+    async def do(self, web, todo, writer, screen):
+        """All of that, in the order it came."""
+        copying = None
+        try:
+            while True:
+                kind, data = await todo.get()
+                if kind == Web.BINARY:
+                    writer.write(data)
+                    await writer.drain()
+                    continue
+                elif not screen:
+                    continue
+                # What is not for the VNC server is in words.
                 what, _, words = data.decode("utf-8", "replace").partition(" ")
                 size = words[:20].split("x")
                 if what == "size" and len(size) == 2:  # their window is another one now
                     screen.wishes[web] = self.size(*size)
                     await asyncio.shield(self.fit(screen))
-                elif what in ("type", "clip", "copy"):
+                elif what in ("type", "clip"):
                     async with screen.words:
-                        told = await self.text(screen, what, words)
-                    await web.send(Web.TEXT, json.dumps({"to": what, **told}).encode())
+                        await self.tell(web, what, self.text(screen, what, words))
+                elif what == "copy" and (not copying or copying.done()):
+                    # (An app may be slow over it. Their mouse is not to wait for that.)
+                    copying = asyncio.ensure_future(self.tell(web, what, self.text(screen, what, "")))
+        finally:
+            if copying:
+                copying.cancel()
+                await asyncio.gather(copying, return_exceptions=True)
+
+    async def tell(self, web, what, doing):
+        await web.send(Web.TEXT, json.dumps({"to": what, **await doing}).encode())
 
     async def text(self, screen, what, words):
         """Text of theirs, whole, and not as keys of some keyboard: typed where they

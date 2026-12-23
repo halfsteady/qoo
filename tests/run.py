@@ -9548,6 +9548,72 @@ def test_text_from_outside(s):
     s.alive()
 
 
+def test_text_that_is_cut_short(s):
+    """Half of what was copied is never said to be all of it; and what somebody does
+    from outside ends when they are paused, or gone, also in the middle."""
+    alex = Own(s, "Alex")
+    share = alex.now()["guest"]["share"]
+    app = Told(s, alex.cursor)
+    app.new("app")
+    app.do("slowly", "app")
+    pid = next(w["pid"] for w in s.windows().values() if w["title"] == "app")
+    s.cmd("key", alex.cursor, "a")  # (an app may copy only after something was done in it)
+    files = lambda: len(os.listdir(f"/proc/{s.proc.pid}/fd"))
+
+    def ask():
+        """Somebody asks what is on it; and the app has given half."""
+        line = qooctl.Qoo(s.env["QOO_SOCKET"])
+        app.listen()
+        line.sock.sendall(f"clip audience={alex.id}\n".encode())
+        wait_for(lambda: app.heard("sending"), "it to be asked")
+        return line
+
+    told = lambda line: json.loads(line.file.readline())
+    app.do("copy", "app", "half")
+    before = files()
+    line = ask()
+    app.do("rest", "app", "-whole")
+    assert told(line) == {"ok": True, "text": "half-whole"}
+    line.file.close(), line.sock.close()
+    # Whoever asked is gone: nothing of it stays.
+    line = ask()
+    line.file.close(), line.sock.close()
+    wait_for(lambda: files() <= before, "it to be let go")
+    app.do("rest", "app", "-late")
+    assert "nobody reads" in app.said()
+    # Something else is copied, or they are paused, before it is all there.
+    line = ask()
+    s.cmd("key", alex.cursor, "a")
+    app.do("copy", "app", "other")
+    app.do("rest", "app", "-whole")
+    answer = told(line)
+    assert not answer["ok"] and "not there any more" in answer["error"], answer
+    line = ask()
+    s.cmd("share-pause", share, "on")
+    app.do("rest", "app", "-whole")
+    answer = told(line)
+    assert not answer["ok"] and "nothing they do counts" in answer["error"], answer
+    s.cmd("share-pause", share, "off")
+    # The app dies over it.
+    line = ask()
+    os.kill(pid, signal.SIGKILL)
+    answer = told(line)
+    assert not answer["ok"] and "not there any more" in answer["error"], answer
+    # Typing stops with a pause, and does not go on after it.
+    typed = os.path.join(s.dir, "typed.txt")
+    s.terminal(alex.cursor, typed)
+    words = ("x" * 63 + "\n") * 150
+    line.sock.sendall(f"type audience={alex.id} {qooctl.escape(words)}\n".encode())
+    s.cmd("share-pause", share, "on")
+    answer = told(line)
+    assert not answer["ok"] and answer["code"] == "paused", answer
+    s.cmd("share-pause", share, "off")
+    time.sleep(0.5)
+    size = len(read(typed))
+    assert size < len(words) // 2, size
+    s.alive()
+
+
 def test_words_by_the_door(s):
     """Somebody with a screen of their own types any letter there is, and copies and
     pastes between that and the machine their browser is on. It is their own
@@ -9604,6 +9670,27 @@ def test_words_by_the_door(s):
     assert not tell(alex, "type x")["ok"] and not tell(alex, "copy")["ok"] and not tell(alex, "clip x")["ok"]
     s.cmd("share-pause", share, "off")
     assert tell(alex, "copy")["ok"]
+    # An app that is slow to hand over what was copied holds up nothing else of
+    # theirs. And with their window goes what is still to be typed.
+    app = Told(s, cursors["Alex"])
+    app.new("app")
+    app.do("slowly", "app")
+    s.cmd("key", cursors["Alex"], "a")
+    app.do("copy", "app", "half")
+    app.listen()
+    alex.send(1, b"copy")
+    wait_for(lambda: app.heard("sending"), "it to be asked")
+    s.cmd("focus", cursors["Alex"], next(w["id"] for w in s.windows().values() if w["app_id"] == "foot"))
+    assert tell(alex, "type there\n") == {"to": "type", "ok": True}
+    app.do("rest", "app", "-whole")
+    assert json.loads(alex.message()[1]) == {"to": "copy", "ok": True, "text": "half-whole"}
+    before = len(wait_for(lambda: read(typed).endswith("there\n") and read(typed), "what was typed"))
+    for _ in range(8):
+        alex.send(1, b"type " + (b"y" * 99 + b"\n") * 20)
+    alex.send(8, b"\x03\xe8")  # (goodbye)
+    time.sleep(1.5)
+    assert len(read(typed)) - before < 8000, len(read(typed)) - before
+    assert tell(robin, "copy")["text"] == "other"
     s.alive()
 
 
@@ -10732,7 +10819,8 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
-    test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside, test_words_by_the_door,
+    test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
+    test_text_that_is_cut_short, test_words_by_the_door,
     test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

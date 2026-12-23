@@ -21,6 +21,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <stdarg.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -329,7 +330,10 @@ static void seat_name(void *data, struct wl_seat *which, const char *name) {
 }
 static const struct wl_seat_listener seat_listener = {seat_capabilities, seat_name};
 
-/* The clipboard: "copy WINDOW TEXT", and "paste WINDOW" says what comes. */
+/* The clipboard: "copy WINDOW TEXT", and "paste WINDOW" says what comes. After
+ * "slowly WINDOW" whoever asks for it gets no end of it before "rest WINDOW TEXT". */
+static bool slowly;
+static int held = -1;
 static void source_target(void *data, struct wl_data_source *source,
 		const char *type) {
 }
@@ -337,6 +341,11 @@ static void source_send(void *data, struct wl_data_source *source,
 		const char *type, int32_t fd) {
 	if (write(fd, data, strlen(data)) < 0) {
 		say("cannot send");
+	}
+	if (slowly) {
+		held = fd;
+		say("sending");
+		return;
 	}
 	close(fd);
 }
@@ -469,6 +478,14 @@ static void obey(struct wl_display *display, char *line) {
 		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "copy") && clipboard) {
 		copy(word[2]);
+	} else if (!strcmp(word[0], "slowly")) {
+		slowly = true;
+	} else if (!strcmp(word[0], "rest") && held >= 0) {
+		if (write(held, word[2], strlen(word[2])) < 0) {
+			say("nobody reads");
+		}
+		close(held);
+		held = -1;
 	} else if (!strcmp(word[0], "paste") && clipboard) {
 		paste(display);
 	} else {
@@ -479,6 +496,7 @@ static void obey(struct wl_display *display, char *line) {
 }
 
 int main(int argc, char **argv) {
+	signal(SIGPIPE, SIG_IGN); // (whoever pastes may be gone)
 	out = argc > 2 ? fopen(argv[2], "a") : NULL;
 	struct wl_display *display = out ? wl_display_connect(NULL) : NULL;
 	if (!display) {

@@ -161,6 +161,8 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 /* ---- text from outside ----------------------------------------------------- */
 
 #define SLOW_MS 5000 // how long an app may take none of it, or say nothing
+#define MOST_MS 15000 // and how long for all of it, if it is to be read here
+#define OVER_MS 20 // (an app that has just gone may be noticed after what it wrote)
 #define PIECE 65536
 
 /* What text is called, as apps ask for it: the best first. */
@@ -193,8 +195,12 @@ static void text_drop(struct text *text) {
 }
 
 static void sending_end(struct sending *sending) {
-	wl_event_source_remove(sending->ready);
-	wl_event_source_remove(sending->timer);
+	if (sending->ready) {
+		wl_event_source_remove(sending->ready);
+	}
+	if (sending->timer) {
+		wl_event_source_remove(sending->timer);
+	}
 	close(sending->fd);
 	text_drop(sending->text);
 	free(sending);
@@ -237,11 +243,8 @@ static void text_send(struct wlr_data_source *base, const char *mime_type, int32
 	sending->ready = wl_event_loop_add_fd(source->loop, fd, WL_EVENT_WRITABLE,
 		sending_step, sending);
 	sending->timer = wl_event_loop_add_timer(source->loop, sending_late, sending);
-	if (!sending->ready) { // (that is no pipe: a file, say)
-		wl_event_source_remove(sending->timer);
-		text_drop(sending->text);
-		free(sending);
-		close(fd);
+	if (!sending->ready || !sending->timer) { // (that is no pipe: a file, say)
+		sending_end(sending);
 		return;
 	}
 	wl_event_source_timer_update(sending->timer, SLOW_MS);
@@ -284,14 +287,30 @@ struct qoo_clip_read {
 	char *words;
 	size_t size;
 	struct wl_event_source *ready, *timer;
+	uint32_t since;
+	bool over, gone; // all there is has been read; what it is from is no more
+	struct wl_listener source_destroy;
 	qoo_clip_done done;
 	void *data;
 };
 
+/* The app has gone, or something else was copied: what has come may be half of it. */
+static void read_source_gone(struct wl_listener *listener, void *data) {
+	struct qoo_clip_read *read = wl_container_of(listener, read, source_destroy);
+	read->gone = true;
+	wl_list_remove(&read->source_destroy.link);
+	wl_list_init(&read->source_destroy.link);
+}
+
 /* Nobody waits for it any more. */
 void qoo_clip_read_end(struct qoo_clip_read *read) {
-	wl_event_source_remove(read->ready);
-	wl_event_source_remove(read->timer);
+	wl_list_remove(&read->source_destroy.link);
+	if (read->ready) {
+		wl_event_source_remove(read->ready);
+	}
+	if (read->timer) {
+		wl_event_source_remove(read->timer);
+	}
 	close(read->fd);
 	free(read->words);
 	free(read);
@@ -304,7 +323,9 @@ static void read_done(struct qoo_clip_read *read, const char *why) {
 }
 
 static int read_late(void *data) {
-	read_done(data, "the app it was copied in does not answer");
+	struct qoo_clip_read *read = data;
+	read_done(read, !read->over ? "the app it was copied in does not answer" :
+		read->gone ? "what was copied is not there any more" : NULL);
 	return 0;
 }
 
@@ -314,12 +335,17 @@ static int read_step(int fd, uint32_t mask, void *data) {
 	ssize_t n = read(fd, job->words + job->size, PIECE);
 	if (n > 0) {
 		job->size += (size_t)n;
-		wl_event_source_timer_update(job->timer, SLOW_MS);
+		uint32_t took = qoo_now_msec() - job->since;
+		wl_event_source_timer_update(job->timer, took + SLOW_MS < MOST_MS ? SLOW_MS :
+			took < MOST_MS ? (int)(MOST_MS - took) : 1);
 	}
 	if (job->size > QOO_CLIP_MOST) {
 		read_done(job, "that is too much text");
 	} else if (n == 0) {
-		read_done(job, NULL);
+		job->over = true;
+		wl_event_source_remove(job->ready); // (or it says so without end)
+		job->ready = NULL;
+		wl_event_source_timer_update(job->timer, OVER_MS);
 	} else if (n < 0 && errno != EAGAIN && errno != EINTR) {
 		read_done(job, "it could not be read");
 	}
@@ -347,9 +373,17 @@ struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done don
 	read->words = calloc(1, 1);
 	read->done = done;
 	read->data = data;
+	read->since = qoo_now_msec();
+	read->source_destroy.notify = read_source_gone;
+	wl_signal_add(&cursor->clip->events.destroy, &read->source_destroy);
 	read->ready = wl_event_loop_add_fd(cursor->server->loop, ends[0], WL_EVENT_READABLE,
 		read_step, read);
 	read->timer = wl_event_loop_add_timer(cursor->server->loop, read_late, read);
+	if (!read->ready || !read->timer) { // (too much is open)
+		close(ends[1]);
+		qoo_clip_read_end(read);
+		return NULL;
+	}
 	wl_event_source_timer_update(read->timer, SLOW_MS);
 	wlr_data_source_send(cursor->clip, type, ends[1]); // (which closes that end)
 	return read;

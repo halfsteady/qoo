@@ -50,11 +50,13 @@ struct ipc_client {
 	bool wait;
 	/* A long text on its way to an app, a stretch at a time. */
 	struct wl_event_source *type_timer;
-	uint32_t type_cursor, type_gen;
+	uint32_t type_cursor, type_serial, type_gen;
+	uint32_t type_theirs; // (as in arg_typist)
 	/* What is on a clipboard, being read; or put there, in several pieces. */
 	struct qoo_clip_read *clip;
 	char *clip_text;
-	uint32_t clip_cursor;
+	uint32_t clip_serial; // (of the cursor it is for)
+	uint32_t clip_theirs;
 	char *type_text;
 	size_t type_at;
 	bool type_ok;
@@ -297,23 +299,30 @@ static struct qoo_cursor *arg_cursor(struct qoo_server *server, char **rest,
 	return cursor;
 }
 
-/* The same; or "audience=ID", for the cursor of somebody with a screen of their
- * own. (`theirs`: they do it themselves. It counts only when what they do with a
- * mouse and a keyboard would.) */
+/* The cursor of somebody with a screen of their own, for what they do themselves: it
+ * counts only when what they do with a mouse and a keyboard would. NULL, and why. */
+static struct qoo_cursor *their_cursor(struct qoo_server *server, uint32_t id,
+		const char **why) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	struct qoo_cursor *cursor = audience ? qoo_audience_cursor(audience) : NULL;
+	*why = !cursor ? "nobody has a screen of their own by that number" :
+		!qoo_guest_heard(cursor) || qoo_audience_waits(audience) ?
+		"nothing they do counts now" : NULL;
+	return *why ? NULL : cursor;
+}
+
+/* The same as arg_cursor; or "audience=ID" for one of those (`theirs`, or 0). */
 static struct qoo_cursor *arg_typist(struct qoo_server *server, char **rest,
-		bool *theirs, FILE *out) {
-	*theirs = !strncmp(*rest, "audience=", 9) && !server->ipc_cursor;
-	if (!*theirs) {
+		uint32_t *theirs, FILE *out) {
+	*theirs = 0;
+	if (strncmp(*rest, "audience=", 9) || server->ipc_cursor) {
 		return arg_cursor(server, rest, out);
 	}
-	struct qoo_audience *audience = qoo_audience_by_id(server,
-		(uint32_t)strtoul(qoo_next_word(rest) + 9, NULL, 10));
-	struct qoo_cursor *cursor = audience ? qoo_audience_cursor(audience) : NULL;
+	const char *why;
+	*theirs = (uint32_t)strtoul(qoo_next_word(rest) + 9, NULL, 10);
+	struct qoo_cursor *cursor = their_cursor(server, *theirs, &why);
 	if (!cursor) {
-		reply_error(out, "nobody has a screen of their own by that number");
-	} else if (!qoo_guest_heard(cursor) || qoo_audience_waits(audience)) {
-		reply_error(out, "nothing they do counts now");
-		cursor = NULL;
+		reply_error(out, why);
 	}
 	return cursor;
 }
@@ -895,7 +904,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	} else if (!strcmp(cmd, "clip")) {
 		/* clip CURSOR: the text on its clipboard. clip CURSOR set TEXT, after as
 		 * many of clip CURSOR more TEXT as it takes: put it there. */
-		bool theirs;
+		uint32_t theirs;
 		struct qoo_cursor *cursor = arg_typist(server, &rest, &theirs, out);
 		struct ipc_client *client = server->ipc_current;
 		if (!cursor) return;
@@ -905,6 +914,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		char *what = qoo_next_word(&rest);
 		if (!what[0]) {
+			client->clip_theirs = theirs;
 			client->clip = qoo_clip_read(cursor, ipc_clip_done, client);
 			if (!client->clip) {
 				reply_error(out, "there is no text on that clipboard");
@@ -915,10 +925,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		unescape(rest);
-		if (client->clip_cursor != cursor->id) {
+		if (client->clip_serial != cursor->serial) {
 			free(client->clip_text);
 			client->clip_text = NULL;
-			client->clip_cursor = cursor->id;
+			client->clip_serial = cursor->serial;
 		}
 		size_t had = client->clip_text ? strlen(client->clip_text) : 0, n = strlen(rest);
 		if (had + n > QOO_CLIP_MOST) {
@@ -936,7 +946,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "type")) {
-		bool theirs;
+		uint32_t theirs;
 		struct qoo_cursor *cursor = arg_typist(server, &rest, &theirs, out);
 		if (!cursor) return;
 		unescape(rest);
@@ -959,6 +969,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (rest[typed] && (client->type_text = strdup(rest + typed))) {
 			/* ipc_type_step does the rest, and answers. */
 			client->type_cursor = cursor->id;
+			client->type_serial = cursor->serial;
+			client->type_theirs = theirs;
 			client->type_gen = cursor->focus_gen;
 			client->type_at = 0;
 			client->type_ok = ok;
@@ -1963,7 +1975,14 @@ static int ipc_drag_step(void *data) {
 static int ipc_type_step(void *data) {
 	struct ipc_client *client = data;
 	struct qoo_cursor *cursor = qoo_cursor_by_id(client->server, client->type_cursor);
-	const char *code = ipc_stopped(client, cursor);
+	if (cursor && cursor->serial != client->type_serial) {
+		cursor = NULL; // (another one, that has its number now)
+	}
+	const char *code = ipc_stopped(client, cursor), *why;
+	if (!code && client->type_theirs &&
+			!their_cursor(client->server, client->type_theirs, &why)) {
+		code = "paused";
+	}
 	if (!code && cursor->focus_gen != client->type_gen) {
 		code = "stale_ref";
 	}
@@ -2035,7 +2054,11 @@ static bool ipc_cut(struct ipc_client *client) {
 static void ipc_clip_done(void *data, const char *words, const char *why) {
 	struct ipc_client *client = data;
 	client->clip = NULL; // (it ends itself)
-	why = client->server->locked ? "not while the screen is locked" : why;
+	if (client->server->locked) {
+		why = "not while the screen is locked";
+	} else if (client->clip_theirs && !why) {
+		their_cursor(client->server, client->clip_theirs, &why);
+	}
 	char *reply = NULL;
 	size_t length = 0;
 	FILE *out = open_memstream(&reply, &length);
