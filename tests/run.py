@@ -854,7 +854,7 @@ def test_launcher_belongs_to_one_cursor(s):
     # Another cursor cannot click through or operate my launcher.
     mine = s.cmd("launcher", 1)["launcher"]
     s.cmd("move", two, mine["x"] + 100, mine["first_row_y"] + 10)
-    s.cmd("button", two, "left")
+    assert s.q.raw(f"button {two} left")["code"] == "busy"
     assert s.cursors()[1]["launcher"] and s.cursors()[two]["focus"] == win_b
 
     # Enter starts the app, and its window is cursor 1's alone.
@@ -11222,7 +11222,11 @@ def test_a_line_that_is_asked_about(s):
                              "127.0.0.1:0", "--stay", "2"], env=s.env, text=True, stdout=subprocess.PIPE, stderr=s.log)
     s.helpers.append(door)
     port = int(door.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
-    come = lambda name="Alex": Browser(port, f"screen=own&name={name}&width=1000&height=700")
+
+    def come(name="Alex"):
+        one = Browser(port, f"screen=own&name={name}&width=1000&height=700")
+        one.viewer()  # (who has seen nothing of it yet has nothing to come back to)
+        return one
     main = Browser(port, "screen=main")
 
     def answer(who):
