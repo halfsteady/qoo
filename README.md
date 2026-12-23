@@ -392,7 +392,9 @@ wayvnc and noVNC:
 
 On a phone or a tablet, *Type* at the bottom opens its keyboard for the window you
 are in, and what you write arrives as it is, in any alphabet. (On the main screen:
-only letters, digits and signs of an American keyboard.)
+only letters, digits and signs of an American keyboard.) While it is open there is a
+row above it with the keys a phone does not have: *Esc*, *Tab*, the arrows, and *Ctrl*,
+which goes with the next one you press.
 The bar has two lists there: tap the name of the desktop for all of them, and the
 name of the window for all windows on it, the ones opened last first. *More* beside
 one, or **…** for the one you are in, is its menu, with *Close* and *Maximize*. What
@@ -406,8 +408,8 @@ one over it. Go to another window and that one is fitted. Of one that is
 higher than the screen then, press near the top or the bottom of what you see to get
 to the rest. On a wider screen of your own it is in the window's menu.
 
-A phone has two or three points where its browser counts one. If the page says so
-(`scale=3` as it comes in, `size 390x750@3` later), the picture is made as sharp as
+A phone has two or three points where its browser counts one. The page says so
+(`scale=3` as it comes in, `size 390x750@3` later), and the picture is made as sharp as
 that, as long as it stays below six million points (`qoo-door --points`) and there
 is the memory for it. By hand: `qooctl audience 1 size 390x750@3`.
 
@@ -423,6 +425,11 @@ Whoever comes back to the page, to another tab or with a phone from their pocket
 goes on where they were: the page asks first whether the line still holds and
 whether they may still come in. Until it knows, nothing is typed or clicked. Keys
 and buttons that were held when they left are let go.
+
+You can have your screen open on a laptop and on a phone. The first one you look at
+decides how big it is, and the other shows that as large as it can. Put that one away,
+or go to another tab there, and it is the other one's turn. If only the picture stops,
+the page fetches it again by itself.
 
 **Signing in** is by Tailscale: `./dev host`, and `qoo-share --door --tailnet`,
 ask it whose machine a connection comes from. Nobody types a password, and

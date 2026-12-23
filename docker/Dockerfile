@@ -16,6 +16,8 @@ RUN git init -q /neatvnc && cd /neatvnc \
     && git fetch -q --depth 1 https://github.com/any1/neatvnc \
          3295c11b934a83dbcb44beabf3f21a8b885a2d11 \
     && git checkout -q FETCH_HEAD \
+    # (Else it is called after the commit as well, which is longer than wayvnc expects.)
+    && rm -rf .git \
     && meson setup build --prefix /usr/local --libdir lib --buildtype release \
          -Djpeg=enabled -Dtls=enabled -Dnettle=enabled -Dgbm=enabled -Dh264=enabled \
     && ninja -C build install && strip /usr/local/lib/libneatvnc.so.0.0.0
