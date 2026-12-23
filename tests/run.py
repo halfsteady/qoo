@@ -18274,6 +18274,7 @@ def test_serving_a_session(s):
     assert f"QOO_SOCKET={at.run}/qoo-wayland-7.sock" in ran and "/another/one" not in ran + at.told("qooctl.log"), ran
     # qoo is told where others can come in: by a name, if they find it by that.
     assert f" address http://127.0.0.2:{at.port + 180}/ signin\n" in at.told("qooctl.log"), at.told("qooctl.log")
+    published = len(at.told("qooctl.log"))
     # What is missing for a new one leaves the one there is alone.
     first, index = pid(), at.top + "/collaboration/door/page/index.html"
 
@@ -18328,6 +18329,7 @@ def test_serving_a_session(s):
     with socket.create_server(("127.0.0.1", at.port)):
         good, said = at.do("host.sh")
     assert not good and "cannot be had" in said and pid() == first and at.left() == there, (said, at.left())
+    assert " address " not in at.told("qooctl.log")[published:]
     # What it still has itself is no other program's: the gate goes on without its viewer.
     os.unlink(f"{at.fake}/containers/{name}")
     good, said = at.do("host.sh")
@@ -18338,9 +18340,12 @@ def test_serving_a_session(s):
     for magic, called in ((False, "127.0.0.2"), (True, "here.tail.example")):
         at.says("status", json.dumps({"Self": {"DNSName": "here.tail.example."}, "CurrentTailnet": {"MagicDNSEnabled": magic}}))
         first = pid()
+        before = len(at.told("qooctl.log"))
         good, said = at.do("host.sh")
         assert good and pid() != first and at.left() == there, (said, at.left())
-        assert at.told("qooctl.log").count(f" address http://{called}:{at.port + 180}/ signin\n") > (called[0] == "1"), at.told("qooctl.log")
+        updates = at.told("qooctl.log")[before:]
+        urls = [line.split(" address ")[1] for line in updates.splitlines() if " address http" in line]
+        assert urls == [f"http://{called}:{at.port + 180}/ signin"], updates
         assert "--name here.tail.example --name here " in at.told("run")
     os.unlink(at.fake + "/status")
     # A screen at another port changes nothing about that; and once it has ended, nobody can come there.
@@ -18398,7 +18403,9 @@ def test_serving_a_session(s):
     assert good and removed() == before and at.left() == there, (said, at.left())
     good, said = share("--door", "--tailnet", "HEADLESS-1")
     assert good and removed() == before + 1 and at.left() == there, (said, at.left())
+    assert at.told("said").endswith(f":{at.port + 180}/\n")
     good, said = share("HEADLESS-1")
+    assert at.told("said") == "none\n"
     assert good and removed() == before + 1 and at.left() == ([name], [net], [], ["hw.sh"]), (said, at.left())
     assert at.do("qoo-share", "stop", **display)[0] and at.left() == ([], [], [], ["hw.sh"]), at.left()
     # Its viewer has ended by itself: the screen that was made for it still goes, with the
@@ -18803,6 +18810,68 @@ def test_the_qooers_app_about_who_is_here(s):
     s.alive()
 
 
+def test_the_qooers_app_on_two_screens(s):
+    """Desktop two on one screen is independent of desktop two on another.
+    Unplugging the screen whose desktop is being edited dismisses the choice."""
+    first = screen_name(s)
+    side = s.cmd("output-add", "1280x720", "SIDE")["name"]
+    robin = s.cmd("person", "new", text="Robin")["person"]["id"]
+    s.cmd("move", 1, 300, 300)
+    s.cmd("sheet", 1, "settings", "qooers")
+    click_row(s, "qooers")
+    assert sheet(s)["kind"] == "qooers"
+    click_row(s, f"person-{robin}")
+    click_row(s, f"desk-{first}-2")
+    click_row(s, "pick-see")
+    # Four desktops per screen. Page across to the second screen in the table.
+    click_row(s, "tab-table")
+    assert sheet_row(s, f"cell-{robin}-2")["label"] == "Look"
+    click_row(s, "after")
+    assert side in sheet_row(s, "column-8")["label"]
+    assert side in sheet_row(s, "column-6")["label"]
+    click_row(s, f"cell-{robin}-6")
+    click_row(s, "pick-box")
+    click_row(s, f"row-{robin}")
+    assert sheet_row(s, f"desk-{first}-2")["label"] == "Look"
+    assert sheet_row(s, f"desk-{side}-2")["label"] == "Box"
+    click_row(s, f"desk-{side}-2")
+    assert sheet_row(s, "pick-box")["on"]
+    s.cmd("output-remove", side)
+    assert sheet_row(s, "desk-2")["label"] == "Look"
+    assert not any(r["id"].startswith("pick-") for r in sheet(s)["rows"])
+    s.alive()
+
+
+def test_the_qooers_app_pictures(s):
+    """The same window appears in the picture as an app, a box, or nothing,
+    according to what the person looking at that desktop may see."""
+    out = screen_name(s)
+    robin = s.cmd("person", "new", text="Robin")["person"]["id"]
+    window = s.spawn_window(1, "foot -T Notes")["id"]
+    put(s, window, 240, 150)
+    s.cmd("person", robin, "window", window, "see")
+    qooers(s, robin)
+
+    def picture(n):
+        p = row_in_view(s, f"pic-{n}")
+        s.cmd("move", 1, 5, 5)
+        x, y = p["x"], p["y"]
+        image = shot_image(s.cmd("shot", "screen", out))
+        return image.crop((x, y, x + p["width"], y + p["height"])).tobytes()
+
+    seen, empty = picture(1), picture(2)
+    assert seen != empty
+    for level in ("box", "nothing", "see"):
+        click_row(s, f"win-{window}")
+        click_row(s, f"pick-{level}")
+        now = picture(1)
+        if level == "box":
+            assert now not in (seen, empty)
+        else:
+            assert now == (empty if level == "nothing" else seen), level
+    s.alive()
+
+
 def test_the_qooers_app_is_for_admins(s):
     """Others get to see who is here, and nothing of what an admin has open; and somebody
     who is no admin any more has it no longer."""
@@ -19003,13 +19072,17 @@ def test_inviting_somebody(s):
     click_row(s, "invite", alex.cursor)
     row = sheet_row(s, "address", alex.cursor)
     assert row["value"] == long and row["height"] > 1.5 * ids()["address"]["height"], row
+    click_row(s, "copy", alex.cursor)
+    assert s.cmd("clip", alex.cursor)["text"] == long
     wait_for(lambda: "Tailscale" in ids()["step-2"]["label"], "how it is now")
     assert "Tailscale" in ids()["step-2"]["label"] and "let them in" in ids()["step-3"]["label"]
     s.cmd("set", "people.new", "in")
     wait_for(lambda: "at once" in ids()["step-3"]["label"], "that nobody is asked")
+    assert s.cmd("address", "none")["address"] == ""
+    wait_for(lambda: not {"address", "copy"} & set(ids()), "the link to disappear from the open invitation")
+    assert "step-1" in ids()
     click_row(s, "invite")
     assert "step-1" not in ids()
-    assert s.cmd("address", "none")["address"] == ""
     s.alive()
 
 
@@ -22210,6 +22283,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
     test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
+    test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
     test_a_copy_starts_in_its_place,
