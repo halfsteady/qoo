@@ -349,16 +349,6 @@ function textReply(session, reply) {
   } else $('received').textContent = 'The screen clipboard is empty.';
 }
 
-// A phone keyboard can shrink the visible area without resizing the layout.
-function positionKeys() {
-  const viewport = window.visualViewport;
-  const offset = viewport && !$('keys').hidden && viewport.scale === 1
-    ? window.innerHeight - viewport.height - viewport.offsetTop : 0;
-  $('controls').style.setProperty('--keyboard', (Math.max(0, offset) + 8) + 'px');
-}
-window.visualViewport?.addEventListener('resize', positionKeys);
-window.visualViewport?.addEventListener('scroll', positionKeys);
-
 const keysyms = {
   Escape: 0xff1b, Tab: 0xff09, ArrowLeft: 0xff51, ArrowUp: 0xff52,
   ArrowRight: 0xff53, ArrowDown: 0xff54, Enter: 0xff0d, Backspace: 0xff08
@@ -430,7 +420,6 @@ function touchKeyboard(session) {
   input.onfocus = () => {
     reset();
     $('keys').hidden = false;
-    positionKeys();
   };
   let committed;
   input.onblur = () => {
@@ -438,7 +427,6 @@ function touchKeyboard(session) {
     committed = null;
     input.value = '';
     $('keys').hidden = true;
-    positionKeys();
   };
   input.onpaste = input.ondrop = event => event.preventDefault();
   input.addEventListener('compositionend', event => {
@@ -464,6 +452,33 @@ function touchKeyboard(session) {
   };
   $('touch').hidden = false;
 }
+
+// Some browsers resize the layout for the keyboard. Others only shrink and
+// pan the visual viewport. In both cases watchSize measures the final mount.
+function fitScreen() {
+  const viewport = window.visualViewport;
+  if (!active || (viewport && viewport.scale !== 1)) return;
+  const screen = $('screen');
+  const layout = document.documentElement.clientHeight;
+  const overlay = viewport && viewport.height > 0 && Math.round(viewport.height) < layout;
+  const keyboard = overlay || layout < (active.beforeKeyboard || 0);
+  const restored = !keyboard && screen.classList.contains('keyboard');
+  screen.classList.toggle('keyboard', keyboard);
+  screen.style.setProperty('--view-height', overlay ? viewport.height + 'px' : '');
+  screen.style.setProperty('--view-top', overlay ? viewport.offsetTop + 'px' : '');
+  if (restored) window.scrollTo(0, 0);
+}
+$('screen').addEventListener('focusin', event => {
+  if (active && navigator.maxTouchPoints && event.target.tagName === 'TEXTAREA' && !$('screen').classList.contains('keyboard')) {
+    active.beforeKeyboard = document.documentElement.clientHeight;
+  }
+});
+$('screen').addEventListener('focusout', event => {
+  if (active && event.target.tagName === 'TEXTAREA') active.beforeKeyboard = 0;
+});
+window.visualViewport?.addEventListener('resize', fitScreen);
+window.visualViewport?.addEventListener('scroll', fitScreen);
+window.addEventListener('resize', fitScreen);
 
 // Watch the browser's viewport, never the canvas whose resolution we change.
 // The first observation catches resizes during the noVNC handshake.
@@ -607,6 +622,9 @@ function stop() {
   const session = active;
   active = null;
   session?.release();
+  $('screen').classList.remove('keyboard');
+  $('screen').style.removeProperty('--view-height');
+  $('screen').style.removeProperty('--view-top');
   clearTimeout(hideTimer);
   $('cover').hidden = true;
   $('display').inert = false;
@@ -695,6 +713,7 @@ async function openScreen(choice) {
   choice.login = login;
   const session = active = { live: false, own: choice.screen === 'own' };
   show('screen');
+  fitScreen();
   $('state').textContent = 'Connecting…';
   $('state').classList.remove('live');
   $('state').classList.toggle('shared', !session.own);

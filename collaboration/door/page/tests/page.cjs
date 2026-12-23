@@ -241,6 +241,23 @@ async function run(page, phone) {
   page.on('pageerror', err => failures.push(err.message));
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', { get() { throw new Error('Blocked storage'); } });
+    // Model a keyboard that covers the layout instead of resizing it.
+    const viewport = new EventTarget();
+    let size = {};
+    Object.defineProperties(viewport, {
+      height: { get: () => size.height ?? innerHeight },
+      offsetTop: { get: () => size.top ?? 0 },
+      scale: { get: () => size.scale ?? 1 }
+    });
+    Object.defineProperty(window, 'visualViewport', { value: viewport });
+    window.setView = next => {
+      const type = next.height === size.height ? 'scroll' : 'resize';
+      size = next;
+      viewport.dispatchEvent(new Event(type));
+    };
+    window.scrolls = [];
+    const scroll = window.scrollTo.bind(window);
+    window.scrollTo = (...args) => { scrolls.push(args); scroll(...args); };
   });
   await page.emulateMedia({ colorScheme: 'dark' });
   people = [{ name, desktop: 'Main' }];
@@ -265,6 +282,8 @@ async function run(page, phone) {
   await visible('#quick');
   await page.tap('#quick');
   assert(await page.evaluate(() => document.activeElement.id === 'typing'));
+  await keyboardViewport(page, frames);
+  const beforeTyping = frames.length;
   await page.keyboard.insertText('Hi! é ß € 中文 🙂');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter');
@@ -346,7 +365,7 @@ async function run(page, phone) {
   assert.equal(await page.inputValue('#outgoing'), '');
   await reply({ to: 'type', ok: false, error: 'nothing they do counts now' });
   await visible('text=nothing they do counts now');
-  assert.deepEqual(frames.slice(2).map(([, data]) => data), ['size 320x660',
+  assert.deepEqual(frames.slice(beforeTyping).map(([, data]) => data), [
     'type Hi! é ß € 中文 🙂', 'type \b', 'type \n', 'type ' + joined, 'type é', 'copy', 'clip one\n二', 'copy', 'copy']);
   main = true;
   await click('#leave');
@@ -384,7 +403,51 @@ async function run(page, phone) {
   await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, drag release, resize, Unicode, clipboard, touch typing, extra keys, shared labels, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, drag release, resize, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, late events, controls and cleanup');
+}
+
+async function keyboardViewport(page, frames) {
+  const view = options => page.evaluate(options => window.setView(options), options);
+  const geometry = () => page.evaluate(() => {
+    const box = window.view.target.getBoundingClientRect();
+    const controls = document.getElementById('controls').getBoundingClientRect();
+    return [innerHeight, box.top, box.height, controls.top >= box.top, box.bottom - controls.bottom];
+  });
+  const sizes = () => frames.slice(2).map(([, data]) => data);
+  assert.deepEqual(sizes(), ['size 320x660']);
+  await page.evaluate(() => { scrolls.length = 0; });
+  await view({ height: 410, top: 35 });
+  assert.deepEqual(await geometry(), [660, 35, 410, true, 8]);
+  await view({ height: 410, top: 80 });
+  assert.deepEqual(await geometry(), [660, 80, 410, true, 8]);
+  if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-keyboard.png') });
+  await page.waitForTimeout(450);
+  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410']);
+  await view({ height: 205, top: 100, scale: 2 });
+  await page.waitForTimeout(450);
+  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410']);
+  assert.deepEqual(await page.evaluate(() => scrolls), []);
+  await view({});
+  assert.deepEqual(await geometry(), [660, 0, 660, true, 8]);
+  assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0]]);
+  await page.waitForTimeout(450);
+  await view({ height: 330, top: 45, scale: 2 });
+  await page.waitForTimeout(450);
+  await view({});
+  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410', 'size 320x660']);
+  assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0]]);
+  assert.match(await page.getAttribute('meta[name=viewport]', 'content'), /interactive-widget=resizes-content/);
+  // Both viewports shrink together. The mount should follow the layout once.
+  await page.setViewportSize({ width: 320, height: 390 });
+  await page.waitForTimeout(450);
+  assert.deepEqual(await geometry(), [390, 0, 390, true, 8]);
+  assert(await page.isVisible('#screen.keyboard'));
+  await page.setViewportSize({ width: 320, height: 660 });
+  await page.waitForTimeout(450);
+  assert.deepEqual(await geometry(), [660, 0, 660, true, 8]);
+  assert(await page.isHidden('#screen.keyboard'));
+  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410', 'size 320x660', 'size 320x390', 'size 320x660']);
+  assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0], [0, 0]]);
 }
 
 async function signIn(page, base, remembered) {
