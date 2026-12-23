@@ -4231,7 +4231,9 @@ def test_a_picture_stops_with_its_share(s):
     share = s.cmd("share", "new", "windows=all", "drag")["share"]
     conn = ask_as(s, share, f"drag {share['cursor']} 700 600 900 700")
     time.sleep(0.05)
-    change("resumed", share)
+    # (In one go: the drag does not come to its next step in between.)
+    s.q.sock.sendall("".join(f"share-pause {share['id']} {how}\n" for how in ("on", "off")).encode())
+    assert all(json.loads(s.q.file.readline())["ok"] for _ in range(2))
     reply = json.loads(take(conn))
     assert reply["code"] == "stale_ref" and reply["dispatched"] is True, reply
     conn.close()
@@ -4760,7 +4762,8 @@ class Wire:
     def sync(self):
         """Wait until qoo has seen to all of it. False: it has hung up on us."""
         done = self.id()
-        self.say(1, 0, "I", done)
+        with contextlib.suppress(BrokenPipeError):  # (it has, already: and said why)
+            self.say(1, 0, "I", done)
         while True:
             more = self.line.recv(65536)
             if not more:
