@@ -59,7 +59,7 @@ static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 
 enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
 enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT,
-	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM, MENU_NOTICES };
+	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM, MENU_NOTICES, MENU_BACK };
 enum page {
 	PAGE_GENERAL, PAGE_LOOK, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
 	PAGE_ABOUT, PAGE_COUNT,
@@ -95,6 +95,7 @@ enum action {
 	ACT_INSTALL_FIND, ACT_INSTALL_SUGGEST,
 	ACT_LIST_WINDOW, ACT_LIST_MENU, ACT_LIST_DESKTOP,
 	ACT_PERMISSION, ACT_PERMISSION_BACK,
+	ACT_BACK, ACT_SET_REOPEN,
 };
 
 static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
@@ -172,6 +173,8 @@ struct qoo_sheet {
 	uint32_t zoom_screen;
 	int desktop;
 	uint32_t window, qooer;
+	int mine, all;   // how much was open that could be again,
+	uint32_t since;  // and when that was asked
 };
 
 static uint64_t mixed(uint64_t sum, const void *of, size_t size) { // (FNV-1a)
@@ -1153,6 +1156,33 @@ static bool build_quit_menu(struct qoo_sheet *sheet, struct qoo_server *server) 
 	return true;
 }
 
+/* The first thing after a restart (qoo_reopen_ask). */
+static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
+	sheet->mine = qoo_reopen_count(cursor, false);
+	sheet->all = qoo_reopen_count(cursor, true);
+	int most = sheet->all > sheet->mine ? sheet->all : sheet->mine;
+	if (!most) {
+		return false;
+	}
+	snprintf(sheet->title, sizeof(sheet->title), "Welcome back");
+	char line[160];
+	snprintf(line, sizeof(line), most == 1 ? "One window was open before qoo restarted." :
+		"%d windows were open before qoo restarted.", most);
+	add_text(sheet, line);
+	if (sheet->mine) {
+		snprintf(line, sizeof(line), "Open mine again (%d)", sheet->mine);
+		add_item(sheet, "mine", most == sheet->mine ? most == 1 ? "Open it again" :
+			"Open them again" : line, ACT_BACK);
+	}
+	if (most > sheet->mine) {
+		snprintf(line, sizeof(line), "Open everything again (%d)", most);
+		add_item(sheet, "all", line, ACT_BACK)->b = 1;
+	}
+	add_item(sheet, "later", "Not now", ACT_NONE);
+	add_text(sheet, "Until you decide, this is at the top of Apps.");
+	return true;
+}
+
 /* ---- the settings page --------------------------------------------------- */
 
 /* (A setting with a variable of its own goes by that: what was in the
@@ -1188,10 +1218,13 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	} else {
 		snprintf(row->value, sizeof(row->value), "Never");
 	}
-	row = add_item(sheet, "reopen", "Offer to open again what was open", ACT_SET_TO);
-	snprintf(row->ref, sizeof(row->ref), "reopen");
-	row->check = strcmp(setting_or_env(server, "reopen", NULL), "off") != 0;
-	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
+	static const char *const reopen[] = {"Ask", "In Apps", "Off", NULL};
+	const char *how = setting_or_env(server, "reopen", NULL);
+	row = add_choice(sheet, "reopen", "Open again what was open", ACT_SET_REOPEN, reopen);
+	row->pick = !strcmp(how, "off") ? 2 : !strcmp(how, "apps");
+	snprintf(row->value, sizeof(row->value), "%s", row->pick == 2 ?
+		"qoo does not keep what is open" : row->pick ? "after a restart, if you look there" :
+		"when you come back after a restart");
 	row = add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
 	add_text(sheet, "Type in a box and press Enter. What you choose here is kept "
@@ -2848,6 +2881,8 @@ static bool sheet_rebuild(struct qoo_launcher *launcher) {
 		ok = build_qooer_menu(sheet, server, cursor);
 	} else if (sheet->menu == MENU_QUIT) {
 		ok = build_quit_menu(sheet, server);
+	} else if (sheet->menu == MENU_BACK) {
+		ok = build_back(sheet, cursor);
 	} else if (sheet->menu == MENU_DESKTOPS) {
 		ok = build_desktop_list(sheet, server, cursor);
 	} else if (sheet->menu == MENU_WINDOWS) {
@@ -3657,7 +3692,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			row.ref[0] && !screen_of(server, row.ref)) {
 		action = ACT_NONE; // (that screen has been turned off)
 	} else if (!admin && action != ACT_DESK_GO && action != ACT_OPEN_SETTINGS &&
-			action != ACT_LIST_DESKTOP && action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_NONE) {
+			action != ACT_LIST_DESKTOP && action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_BACK && action != ACT_NONE) {
 		action = ACT_NONE; // (the rest is about how qoo is set up)
 	}
 	/* What was chosen, of what there is to choose from. Pressed again, it is
@@ -3726,6 +3761,10 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_lock(server);
 		return false;
 
+	case ACT_BACK:
+		qoo_reopen_answer(cursor, row.b, true);
+		qoo_launcher_close(cursor);
+		return false;
 	case ACT_QUIT:
 		qoo_launcher_close(cursor);
 		wl_display_terminate(server->display);
@@ -4056,6 +4095,11 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		 * is kept, or the config file's would be back next time.) */
 		qoo_setting_set(server, row.ref, row.value);
 		break;
+	case ACT_SET_REOPEN: {
+		static const char *const to[] = {"ask", "apps", "off"};
+		qoo_setting_set(server, "reopen", to[row.cell]);
+		break;
+	}
 	case ACT_SET_TO:
 		/* (The row carries what a click turns the setting to.) */
 		qoo_setting_set(server, row.ref, row.hint);
@@ -4738,6 +4782,9 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 	} else if (sheet->menu == MENU_WINDOW) {
 		struct qoo_toplevel *window = qoo_toplevel_by_id(launcher->cursor->server, sheet->window);
 		there = window && window->mapped;
+	} else if (sheet->menu == MENU_BACK) { // (somebody else may have done it)
+		there = qoo_reopen_count(launcher->cursor, false) == sheet->mine &&
+			qoo_reopen_count(launcher->cursor, true) == sheet->all;
 	} else if (sheet->menu == MENU_DESKTOP) {
 		struct qoo_output *output = screen_of(launcher->cursor->server, sheet->output);
 		there = output && sheet->desktop >= 0 && sheet->desktop < output->ndesktops;
@@ -4983,6 +5030,35 @@ void qoo_menu_quit(struct qoo_cursor *cursor) {
 		sheet->selected = 1;
 		qoo_sheet_render(sheet->launcher);
 	}
+}
+
+/* What was open before qoo restarted: again? Nobody asked for this, so it is not where
+ * their pointer is, and no key does anything until they have gone to one of the rows. */
+void qoo_menu_back(struct qoo_cursor *cursor) {
+	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
+	if (!sheet) {
+		return;
+	}
+	struct qoo_launcher *launcher = sheet->launcher;
+	sheet->menu = MENU_BACK;
+	sheet->since = qoo_now_msec();
+	qoo_launcher_load_apps(launcher);
+	if (!sheet_rebuild(launcher)) {
+		qoo_launcher_close(cursor);
+		return;
+	}
+	int width, height;
+	sheet_layout(launcher, &width, &height);
+	sheet->ax = launcher->area.x + (launcher->area.width - width) / 2;
+	sheet->ay = launcher->area.y + launcher->area.height / 5;
+	qoo_sheet_render(launcher);
+}
+
+/* It has only just come up, by itself: a press now was meant for something else. */
+bool qoo_sheet_settles(struct qoo_cursor *cursor) {
+	struct qoo_sheet *sheet = cursor->launcher ? cursor->launcher->sheet : NULL;
+	return sheet && sheet->kind == SHEET_MENU && sheet->menu == MENU_BACK &&
+		qoo_now_msec() - sheet->since < 500;
 }
 
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output) {

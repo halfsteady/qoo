@@ -54,7 +54,7 @@ struct qoo_reopen {
 	struct gone gone[LIMIT]; // the latest at ngone - 1, and round again
 	unsigned ngone;
 	char last[LIMIT * LINE + 1];
-	bool disabled;
+	bool disabled, quiet; // (quiet: it is in Apps, and nobody is asked)
 };
 
 static bool person(struct qoo_person *who) {
@@ -582,9 +582,21 @@ uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, 
 	return app_ok(app) ? started(cursor, pid, name_of(app)) : 0;
 }
 
-static bool theirs(struct offer *o, struct qoo_person *who) {
-	if (o->who) return o->who == who->id;
-	return who->admin || (who->seat && strtoul(o->place.person + 2, NULL, 10) == who->seat);
+/* Whose it was: somebody who is known here, or whoever is at the main screen by the
+ * number of their cursor. (NULL: that one is not there this time.) */
+static struct qoo_person *whose(struct qoo_server *server, const struct offer *o) {
+	if (o->who) return qoo_person_by_id(server, o->who);
+	uint32_t seat = strtoul(o->place.person + 2, NULL, 10);
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who->seat && who->seat == seat) return who;
+	}
+	return NULL;
+}
+
+static bool mine(const struct offer *o, struct qoo_person *who) {
+	return o->who ? o->who == who->id :
+		who->seat && strtoul(o->place.person + 2, NULL, 10) == who->seat;
 }
 
 static bool offers_launch(struct qoo_reopen *r, uint32_t number) {
@@ -624,8 +636,9 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 	if (!opened || !opened[0]) return false;
 	for (int i = 0; i < r->count; i++) {
 		struct offer *o = &r->offers[i];
-		if (strcmp(o->place.id, opened) || !theirs(o, c->who)) continue;
+		if (strcmp(o->place.id, opened)) continue;
 		if (!o->launch) {
+			if (!mine(o, c->who)) continue;
 			/* (Not by one of the offer's own; and once, though it may be asked
 			 * again when the app says late what started it.) */
 			if (w->settled || (l && offers_launch(r, l->number))) continue;
@@ -634,6 +647,9 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 		} else if (l && o->launch == l->number && w->reopen_id[0]) {
 			o->place.id[0] = '\0';
 			if (!place_window(w, c, &o->place)) return false;
+			/* (An admin has brought back somebody else's: it is still theirs.) */
+			struct qoo_person *who = whose(w->server, o);
+			if (person(who)) w->opened_by = who->id;
 			w->reopened = l->number;
 			return true;
 		}
@@ -644,16 +660,16 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 /* Use exactly the desktop entries this person sees in Apps. No command
  * comes from the saved file. Recheck the destination on acceptance and
  * again when the app finally maps its window. */
-static int offered(struct qoo_cursor *c, bool answer, bool open) {
+static int offered(struct qoo_cursor *c, bool all, bool answer, bool open) {
 	struct qoo_reopen *r = c->server->reopen;
 	if (!r || r->disabled || !r->count || !ready(c) || !c->launcher ||
-			!c->launcher->apps) return 0;
+			!c->launcher->apps || (all && (!c->who->admin || c->who->back_passed))) return 0;
 	struct qoo_app_list *list = c->launcher->apps;
 	int count = 0;
 	for (int i = 0; i < r->count; i++) {
 		struct offer *o = &r->offers[i];
 		int desk;
-		if (o->launch || !o->place.id[0] || !theirs(o, c->who) ||
+		if (o->launch || !o->place.id[0] || (!all && !mine(o, c->who)) ||
 				!destination(c, &o->place, &desk)) continue;
 		for (int j = 0; j < list->count; j++) {
 			struct qoo_app *app = &list->apps[j];
@@ -665,7 +681,9 @@ static int offered(struct qoo_cursor *c, bool answer, bool open) {
 					several |= k != i && !strcmp(r->offers[k].place.id, o->place.id);
 				}
 				if (open) o->launch = qoo_reopen_start(c, app, several);
-				if (!o->launch) o->place.id[0] = '\0';
+				/* (What somebody else had open is not an admin's to forget: they
+				 * are asked themselves when they come.) */
+				if (!o->launch && (open || !o->who || mine(o, c->who))) o->place.id[0] = '\0';
 			}
 			break;
 		}
@@ -673,12 +691,37 @@ static int offered(struct qoo_cursor *c, bool answer, bool open) {
 	return count;
 }
 
-int qoo_reopen_count(struct qoo_cursor *cursor) {
-	return offered(cursor, false, false);
+/* What they had open themselves or, for an admin, what everybody had. */
+int qoo_reopen_count(struct qoo_cursor *cursor, bool all) {
+	return offered(cursor, all, false, false);
 }
 
-void qoo_reopen_answer(struct qoo_cursor *cursor, bool open) {
-	if (offered(cursor, true, open)) qoo_panel_update(cursor->server);
+void qoo_reopen_answer(struct qoo_cursor *cursor, bool all, bool open) {
+	int n = offered(cursor, all, true, open);
+	cursor->who->back_passed |= all && !open;
+	if (n) qoo_panel_update(cursor->server);
+}
+
+/* Somebody moves their pointer for the first time since qoo started: they are asked
+ * whether to open again what was open. Not an admin about what only others had: those are
+ * asked themselves. It is in Apps as well, whatever they say. */
+void qoo_reopen_ask(struct qoo_cursor *cursor) {
+	struct qoo_reopen *r = cursor->server->reopen;
+	if (!r || r->disabled || r->quiet || !r->count || !cursor->who ||
+			cursor->who->back_asked || cursor->launcher || !ready(cursor) ||
+			!qoo_cursor_live(cursor) || cursor->mode != QOO_MODE_PASSTHROUGH ||
+			cursor->buttons_down || qoo_overview_open_on(qoo_cursor_output(cursor))) {
+		return;
+	}
+	for (int i = 0; i < r->count; i++) {
+		const struct offer *o = &r->offers[i];
+		if (!o->launch && o->place.id[0] && (mine(o, cursor->who) ||
+				(!o->who && cursor->who->admin))) {
+			cursor->who->back_asked = true;
+			qoo_menu_back(cursor);
+			return;
+		}
+	}
 }
 
 void qoo_reopen_changed(struct qoo_server *server) {
@@ -686,6 +729,7 @@ void qoo_reopen_changed(struct qoo_server *server) {
 	if (!r) return;
 	const char *mode = qoo_setting_get(server, "reopen");
 	r->disabled = mode && !strcmp(mode, "off");
+	r->quiet = mode && !strcmp(mode, "apps");
 	if (r->disabled) {
 		r->count = 0;
 		r->ngone = 0;

@@ -110,7 +110,8 @@ void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 #define LAUNCHER_MAX_RESULTS 256
 #define LAUNCHER_RUN (-1) // the row that runs what was typed, as a command
 #define LAUNCHER_WINDOW (-2)
-#define LAUNCHER_REOPEN (-3)
+#define LAUNCHER_REOPEN (-3)     // what they had open, to open again,
+#define LAUNCHER_REOPEN_ALL (-4) // and what everybody had
 #define LAUNCHER_WINDOWS 5
 struct qoo_found { // a window that is open, among what was searched for
 	uint32_t id, opening;
@@ -136,7 +137,7 @@ struct qoo_launcher {
 	int nfound, first_window;
 	bool find_only; // they may open no apps where they are
 	int results[LAUNCHER_MAX_RESULTS]; // app indices, or one of the special rows above
-	int reopen; // number of apps offered in the first row, if any
+	int reopen, reopen_all; // how many those two rows are about, if they are there
 	int nresults;
 	bool runnable; // what is typed names a program there is
 	bool contained; // it runs in a container, with what is in that
@@ -158,6 +159,7 @@ void qoo_button_label(struct qoo_output *output, int desktop, struct qoo_cursor 
 void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window);
 int qoo_popup_private_height(struct qoo_launcher *launcher, struct qoo_cursor *reader);
 struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor);
+void qoo_launcher_load_apps(struct qoo_launcher *launcher);
 void qoo_launcher_fade(struct qoo_launcher *launcher, struct wlr_scene_buffer *tag);
 void qoo_popup_changed(struct qoo_launcher *launcher);
 void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
@@ -180,6 +182,8 @@ void qoo_notices_renumber(struct qoo_output *output, int index, int by);
 
 /* sheet.c */
 void qoo_menu_notices(struct qoo_cursor *cursor, int x, int y);
+void qoo_menu_back(struct qoo_cursor *cursor);
+bool qoo_sheet_settles(struct qoo_cursor *cursor);
 void qoo_notices_changed(struct qoo_server *server);
 void qoo_sheet_render(struct qoo_launcher *launcher);
 uint64_t qoo_sheet_does(const struct qoo_sheet *sheet);
