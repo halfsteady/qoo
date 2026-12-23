@@ -824,6 +824,12 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	snprintf(sheet->title, sizeof(sheet->title), "%s%s", who->name, self ? "  ·  you" :
 		who->agent ? "  ·  agent" : who->outside ? "  ·  a guest" : "");
 	struct sheet_row *row;
+	if (admin && grant && (grant->clip_reads || grant->clip_writes)) {
+		char summary[112];
+		snprintf(summary, sizeof(summary), "Text taken from its clipboard: %u×, put there: %u×",
+			grant->clip_reads, grant->clip_writes);
+		add_text(sheet, summary);
+	}
 	if (about && (admin || self)) {
 		row = add_item(sheet, "rename", "Rename…", ACT_Q_RENAME);
 		row->a = who->id;

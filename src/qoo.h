@@ -286,6 +286,8 @@ struct qoo_grant {
 	uint32_t launched;         // how many of those there have been
 	struct qoo_window_request requests[QOO_RECEIPTS];
 	uint32_t requested;
+	uint32_t clip_reads, clip_writes; // completed reads and sets, including clears
+	bool clip_last_read;
 };
 
 /* What an agent is lent: as is usual, or as was chosen for one loan. */
@@ -753,6 +755,8 @@ struct qoo_cursor {
 	struct wlr_data_source *clip;
 	struct wl_listener clip_destroy;
 	struct qoo_cseat *clip_from; // the app it was copied in
+	uint32_t clip_grant, clip_window; // only an attributable offer, or that loan's set
+	uint64_t clip_generation;
 
 	/* A guest's: the audience they are, and where they point in the picture
 	 * they have. (What wlr_cursor says is for others to see.) */
@@ -783,6 +787,7 @@ struct qoo_cseat {
 	uint32_t pressed_at; // when a button was last pressed in it
 	/* The cursor that last did something there that can open a window. */
 	uint32_t acted_by, acted_at;
+	uint32_t copy_grant, copy_revision, copy_locks, copy_window;
 	bool guests; // the last to do anything at all there was a guest
 	bool user;   // ... or anybody who may click and type in it, and no more
 	struct wlr_data_source *offered_clip; // real source behind the current selection proxy
@@ -1785,6 +1790,8 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_clip_paste(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_clip_drop(struct qoo_cursor *cursor);
+bool qoo_clip_allowed(struct qoo_cursor *cursor, struct qoo_grant *grant);
+bool qoo_clip_readable(struct qoo_cursor *cursor, struct qoo_grant *grant);
 #define QOO_CLIP_MOST (1024 * 1024) // of text, to or from outside
 struct qoo_clip_read;
 typedef void (*qoo_clip_done)(void *data, const char *words, const char *why);

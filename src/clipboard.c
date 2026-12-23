@@ -126,6 +126,7 @@ static void clip_handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&cursor->clip_destroy.link);
 	cursor->clip = NULL;
 	cursor->clip_from = NULL;
+	cursor->clip_grant = cursor->clip_window = 0;
 	struct qoo_cseat *cs;
 	wl_list_for_each(cs, &cursor->server->cseats, link) {
 		if (cs->offered_clip == gone) {
@@ -148,6 +149,7 @@ static void clip_take(struct qoo_cursor *cursor, struct wlr_data_source *source,
 		struct qoo_cseat *from) {
 	qoo_clip_drop(cursor);
 	if (source) {
+		cursor->clip_generation++;
 		cursor->clip = source;
 		cursor->clip_from = from;
 		cursor->clip_destroy.notify = clip_handle_destroy;
@@ -162,6 +164,70 @@ static void clip_take(struct qoo_cursor *cursor, struct wlr_data_source *source,
 	}
 }
 
+/* A loan of somebody's existing cursor would mix two people's copies.
+ * Only the program's own cursor has an independent selection. */
+bool qoo_clip_allowed(struct qoo_cursor *cursor, struct qoo_grant *grant) {
+	return grant && grant->own_cursor && !grant->guest && !grant->view &&
+		cursor && cursor->id == grant->cursor && cursor->who && cursor->who->agent &&
+		!cursor->who->stays && !cursor->who->seat;
+}
+
+static bool clip_window(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
+	if (!window || !window->mapped || !window->output || !window->cseat ||
+			(cursor->fence && cursor->fence != window->output) ||
+			!qoo_desktop_open_to(window->output, window->desktop, cursor) ||
+			!qoo_may_use(cursor, window)) {
+		return false;
+	}
+	struct qoo_cseat *cs = window->cseat;
+	struct qoo_toplevel *other;
+	wl_list_for_each(other, &cs->server->toplevels, link) {
+		/* (Which of its windows an app copied in, it does not say.) */
+		if (other != window && other->cseat == cs && other->mapped &&
+				!qoo_may_use(cursor, other)) {
+			return false;
+		}
+	}
+	struct qoo_layer *layer;
+	wl_list_for_each(layer, &cs->server->layers, link) {
+		if (layer->cseat == cs && layer->mapped) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool qoo_clip_readable(struct qoo_cursor *cursor, struct qoo_grant *grant) {
+	if (!qoo_clip_allowed(cursor, grant) || grant->paused || cursor->server->locked ||
+			!qoo_cursor_live(cursor) || qoo_overview_at(cursor) ||
+			!cursor->clip || cursor->clip_grant != grant->id) {
+		return false;
+	}
+	if (!cursor->clip_window) {
+		return !cursor->clip_from; // (set by this loan)
+	}
+	struct qoo_toplevel *window = qoo_toplevel_by_id(cursor->server, cursor->clip_window);
+	return clip_window(cursor, window) && window->cseat == cursor->clip_from;
+}
+
+/* Attribute an app offer only while the same loan still drives its one
+ * window. In particular, a recent actor alone can be out of date. */
+static void clip_origin(struct qoo_cursor *cursor, struct qoo_cseat *cs) {
+	struct qoo_grant *grant = qoo_lent(cursor);
+	struct qoo_toplevel *in = cursor->focus;
+	if (!qoo_clip_allowed(cursor, grant) || grant->paused || grant->id != cs->copy_grant ||
+			grant->revision != cs->copy_revision || cs->server->locks != cs->copy_locks ||
+			!qoo_cursor_live(cursor) || qoo_overview_at(cursor) ||
+			cs->keyboard_owner != cursor || qoo_cseat_actor(cs) != cursor ||
+			cursor->layer_focus || qoo_cursor_unheard(cursor) ||
+			qoo_cursor_typing_target(cursor, NULL) != cs ||
+			!clip_window(cursor, in) || in->cseat != cs || in->id != cs->copy_window) {
+		return;
+	}
+	cursor->clip_grant = grant->id;
+	cursor->clip_window = in->id;
+}
+
 /* A client asked to set the selection (the user copied something). */
 void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 		uint32_t serial) {
@@ -174,6 +240,10 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 	}
 	if (source != cursor->clip) {
 		clip_take(cursor, source, cs);
+		if (source) {
+			clip_origin(cursor, cs);
+		}
+		cs->copy_grant = 0;
 	}
 }
 

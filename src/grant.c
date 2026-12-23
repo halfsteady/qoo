@@ -342,6 +342,10 @@ void qoo_grant_write(struct qoo_server *server, FILE *out,
 		fprintf(out, ",\"person\":%u,\"level\":\"%s\"", cursor->who->id,
 			qoo_level_name(cursor->who->admin ? QOO_ALL : cursor->who->level));
 	}
+	if (grant->clip_reads || grant->clip_writes) {
+		fprintf(out, ",\"clipboard\":{\"reads\":%u,\"writes\":%u,\"last\":\"%s\"}",
+			grant->clip_reads, grant->clip_writes, grant->clip_last_read ? "read" : "write");
+	}
 	qoo_apart_write(server, out, grant);
 	fputc('}', out);
 }
@@ -847,6 +851,12 @@ static const char *check_words(struct qoo_server *server,
 		if (strcmp(word[0], "shot")) {
 			return "this share may look, and nothing else";
 		}
+	}
+	if (!strcmp(word[0], "clip")) {
+		char number[16];
+		snprintf(number, sizeof(number), "%u", grant->cursor);
+		return qoo_clip_allowed(self, grant) && !strcmp(word[1], number) ? NULL :
+			"only an acting agent with its own cursor can use its clipboard";
 	}
 	/* Things it does as its own cursor: the first word names the cursor. */
 	static const char *const as_cursor[] = {"move", "move-rel", "button",

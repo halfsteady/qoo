@@ -12166,12 +12166,205 @@ def test_text_from_outside(s):
     wait_for(lambda: files() <= before, "it to be let go", timeout=12)
     receiver.do("waiting", "reader")
     assert receiver.heard("pipe") == ["pipe 1 closed"]
-    # What an agent may do, this is not.
+    # An agent cannot touch either of these clipboards.
     share, agent = lend(s, "windows=all", "claude")
-    assert not agent.cmd("clip", 1)["ok"] and not agent.cmd("clip", share["cursor"], "set", text="x")["ok"]
+    assert refused(agent.cmd("clip", 1)) and refused(agent.cmd("clip", two, "set", text="x"))
     for wrong in ("clip 99", "clip audience=99", "clip 1 what", "type audience=99 x", "clip audience=x set y"):
         assert not s.q.raw(wrong)["ok"], wrong
     s.alive()
+
+
+def test_an_agents_clipboard(s):
+    """Only its own dedicated cursor. Chunks remain private to the connection."""
+    share, agent = lend(s, "windows=own", "Robin")
+    cid = share["cursor"]
+    ask = lambda *args, **kw: agent.cmd("clip", cid, *args, **kw)
+    missing = {"ok": False, "error": "there is no text on that clipboard"}
+    assert ask() == missing
+    s.cmd("clip", cid, "set", text="from-outside")
+    assert ask() == missing
+    assert s.cmd("clip", cid)["text"] == "from-outside"
+    for other in ("audience=1", "1", f"{cid}x"):
+        for tail in ("", " more x", " set x"):
+            assert refused(agent.raw(f"clip {other}{tail}"))
+    assert refused(agent.raw(f"guard focus=old clip {cid} set x"), "stale_ref")
+    assert ask("more", text="line one\n")["ok"] and ask() == missing
+    # On the same loan, another connection can make its own offer meanwhile.
+    assert at_once(s, share, f"clip {cid} set interim")["ok"]
+    assert ask()["text"] == "interim"
+    assert ask("set", text="δ 🙂")["ok"]
+    assert ask()["text"] == "line one\nδ 🙂"
+    record = {"reads": 2, "writes": 2, "last": "read"}
+    assert s.cursors()[cid]["shared"]["clipboard"] == record
+    s.cmd("sheet", 1, "qooer", cid)
+    summary = json.dumps(sheet(s), ensure_ascii=False)
+    assert "taken from its clipboard: 2×, put there: 2×" in summary and "line one" not in summary
+    s.cmd("sheet", 1, "close")
+    assert ask("set", text="")["ok"] and ask() == missing
+
+    # Changing who a connection speaks for discards its draft.
+    assert at_once(s, share, f"clip {cid} more local", f"clip {cid} set agent")["ok"]
+    assert ask()["text"] == "agent"
+    for change in ("pause", "lock"):
+        assert ask("more", text="before")["ok"]
+        if change == "pause":
+            s.cmd("share-pause", share["id"], "on")
+            assert refused(ask(), "paused")
+            s.cmd("share-pause", share["id"], "off")
+        else:
+            s.cmd("lock")
+            assert refused(ask(), "locked")
+            s.type(1, "pw\n")
+        assert refused(ask("set", text="after"), "stale_ref")
+        assert ask()["text"] == "agent"
+    part = "a" * 8000
+    for _ in range(131):
+        assert ask("more", text=part)["ok"]
+    assert ask("set", text="b" * 576)["ok"]
+    assert ask()["text"] == part * 131 + "b" * 576
+    for _ in range(131):
+        assert ask("more", text=part)["ok"]
+    assert "too much" in ask("set", text="b" * 577)["error"]
+    assert ask()["text"] == part * 131 + "b" * 576
+
+    # Once the first bytes were sent, replacing the selection also stops
+    # what has yet to leave the compositor. A partial JSON line is unusable.
+    conn = ask_as(s, share, f"clip {cid}")
+    assert take(conn, 1) == b"{"
+    assert ask("set", text="changed")["ok"]
+    left = take(conn)
+    assert b"\n" not in left and len(left) < len(part) * 131
+    conn.close()
+
+    two = s.new_cursor("Kim")
+    s.cmd("clip", two, "set", text="mine")
+    for which in (two, "new-view"):
+        limited = s.cmd("share", which, "watch")["share"]
+        for tail in ("", " more x", " set x"):
+            assert refused(at_once(s, limited, f"clip {limited['cursor']}{tail}"))
+        s.cmd("unshare", limited["id"])
+    # Somebody's own cursor that is lent has their clipboard, and theirs alone.
+    theirs = s.cmd("share", two, "act")["share"]
+    for tail in ("", " more x", " set x"):
+        assert refused(at_once(s, theirs, f"clip {two}{tail}"))
+    s.cmd("unshare", theirs["id"])
+    assert s.cmd("clip", two)["text"] == "mine"
+    s.alive()
+
+
+test_an_agents_clipboard.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
+def test_what_an_agent_copied(s):
+    """The source remains the window it came from, even after focus moves."""
+    app = Told(s, 1)
+    a = app.new("first")
+    second = Told(s, 1)
+    b = second.new("second")
+    share, agent = lend(s, "windows=use", "Robin")
+    cid = share["cursor"]
+    clip = lambda: agent.cmd("clip", cid)
+    missing = clip()
+    assert not missing["ok"] and "no text" in missing["error"]
+    assert agent.cmd("focus", cid, a)["ok"]
+    assert agent.cmd("clip", cid, "set", text="from-agent")["ok"]
+    app.do("env", "WAYLAND_DISPLAY")  # (dispatch the new offer before asking for it)
+    app.do("paste", "first")
+    assert app.heard("pasted") == ["pasted from-agent"]
+    assert agent.cmd("key", cid, "a")["ok"]
+    app.do("copy", "first", "from-first")
+    assert clip()["text"] == "from-first"
+    assert agent.cmd("focus", cid, b)["ok"]
+    assert clip()["text"] == "from-first"
+    assert agent.cmd("clip", cid, "more", text="before")["ok"]
+    level(s, cid, "window", a, "see")
+    assert clip() == missing
+    assert refused(agent.cmd("clip", cid, "set", text="after"), "stale_ref")
+    assert s.cmd("clip", cid)["text"] == "from-first"
+    level(s, cid, "window", a, "use")
+    app.do("hide", "first")
+    wait_for(lambda: a not in s.windows(), "the source to unmap")
+    app.do("show", "first")
+    titled(s, "first")
+    assert clip() == missing
+    assert agent.cmd("focus", cid, b)["ok"]
+    # A command at the desk is not attributed to the loan.
+    s.cmd("key", cid, "a")
+    second.do("copy", "second", "at-desk")
+    assert s.cmd("clip", cid)["text"] == "at-desk" and clip() == missing
+    # The app has two windows: it may have been copied in either, so it takes both.
+    c = second.new("third")
+    assert agent.cmd("focus", cid, b)["ok"]
+    assert agent.cmd("key", cid, "a")["ok"]
+    second.do("copy", "second", "uncertain")
+    assert s.cmd("clip", cid)["text"] == clip()["text"] == "uncertain"
+    level(s, cid, "window", c, "see")
+    assert s.cmd("clip", cid)["text"] == "uncertain" and clip() == missing
+    s.alive()
+
+
+def test_an_agents_copy_in_flight(s):
+    """The app has written some bytes. Check again after the last byte."""
+    app = Told(s, 1)
+    window = app.new("writer")
+    app.do("slowly", "writer")
+    for change in ("pause", "less", "replace", "lock", "end"):
+        share, agent = lend(s, "windows=use", "Robin")
+        cid = share["cursor"]
+        assert agent.cmd("focus", cid, window)["ok"]
+        assert agent.cmd("key", cid, "a")["ok"]
+        app.do("copy", "writer", "half")
+        app.listen()
+        agent.sock.sendall(f"clip {cid}\n".encode())
+        wait_for(lambda: app.heard("sending"), "the first half to be on its way")
+        if change == "pause":
+            s.cmd("share-pause", share["id"], "on")
+            s.cmd("share-pause", share["id"], "off")
+        elif change == "less":
+            level(s, cid, "window", window, "see")
+        elif change == "lock":
+            s.cmd("lock")
+            s.type(1, "pw\n")
+        elif change == "replace":
+            assert at_once(s, share, f"clip {cid} set new")["ok"]
+        else:
+            s.cmd("unshare", share["id"])
+        app.do("rest", "writer", "-whole")
+        answer = json.loads(agent.file.readline())
+        assert answer == {"ok": False, "error": "there is no text on that clipboard"}, answer
+        if change != "end":
+            s.cmd("unshare", share["id"])
+        agent.file.close()
+        agent.sock.close()
+    s.alive()
+
+
+test_an_agents_copy_in_flight.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
+def test_clipboard_drafts_are_bounded(s):
+    """An idle loan cannot leave an unlimited number of partly built texts."""
+    share, agent = lend(s, "Robin")
+    cid = share["cursor"]
+    part = "a" * 8000
+    writers = []
+    for _ in range(8):
+        writer = qooctl.Qoo(s.env["QOO_SOCKET"])
+        assert writer.raw("as " + share["token"])["ok"]
+        writers.append(writer)
+        for _ in range(66):  # over 512 KiB, so capacity has doubled to 1 MiB
+            assert writer.cmd("clip", cid, "more", text=part)["ok"]
+    assert "too much" in agent.cmd("clip", cid, "more", text=part)["error"]
+    s.cmd("share-pause", share["id"], "on")
+    s.cmd("share-pause", share["id"], "off")
+    assert agent.cmd("clip", cid, "set", text="fresh")["ok"]
+    for writer in writers:
+        assert refused(writer.cmd("clip", cid, "set", text="tail"), "stale_ref")
+        writer.file.close()
+        writer.sock.close()
+    assert agent.cmd("clip", cid)["text"] == "fresh"
+    s.alive()
+
 
 
 def test_text_at_the_end_of_a_pipe(s):
@@ -16798,6 +16991,8 @@ TESTS = [
     test_no_key_goes_out_of_sight, test_an_infinite_desktop_becomes_ordinary_in_use,
     test_the_screen_goes_with_a_pin_on_it, test_a_pin_on_an_infinite_screen_of_ones_own, test_desktops_go_while_somebody_is_away_or_moving,
     test_what_is_carried_in_the_overview_is_closed, test_an_infinite_desktop_when_ones_screen_turns,
+    test_an_agents_clipboard, test_what_an_agent_copied, test_an_agents_copy_in_flight,
+    test_clipboard_drafts_are_bounded,
     test_text_at_the_end_of_a_pipe, test_text_that_keeps_coming, test_many_pastes_in_progress,
     test_what_somebody_may_on_their_own_screen, test_why_a_click_does_nothing,
     test_no_room_for_one_more_screen,

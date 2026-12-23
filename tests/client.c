@@ -52,6 +52,7 @@ struct surface {
 	struct surface *next;
 	char name[64], opens_by_key[64], opens_by_click[64];
 	bool carried; // from the next press on
+	bool hiding;  // what it is asked until that is through is about nothing any more
 	struct wl_surface *wl;
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
@@ -199,6 +200,9 @@ static void part_drop(struct surface *part) {
 }
 
 static void xdg_configure(void *data, struct xdg_surface *xdg, uint32_t serial) {
+	if (((struct surface *)data)->hiding) {
+		return;
+	}
 	xdg_surface_ack_configure(xdg, serial);
 	draw(data);
 }
@@ -663,6 +667,9 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "hide")) {
 		wl_surface_attach(it->wl, NULL, 0, 0);
 		wl_surface_commit(it->wl);
+		it->hiding = true;
+		wl_display_roundtrip(display);
+		it->hiding = false;
 	} else if (!strcmp(word[0], "show")) {
 		xdg_toplevel_set_title(it->toplevel, it->name);
 		xdg_toplevel_set_app_id(it->toplevel, app_id);

@@ -150,6 +150,13 @@ void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 	struct qoo_toplevel *in = cursor->focus && cursor->focus->cseat == cs ?
 		cursor->focus : NULL;
+	/* A selection arrives later and names a client, not a window. Remember
+	 * a direct action of this loan, never an action at the desk. */
+	struct qoo_grant *grant = cs->server->ipc_cursor == cursor ? qoo_lent(cursor) : NULL;
+	cs->copy_grant = grant && in ? grant->id : 0;
+	cs->copy_revision = grant ? grant->revision : 0;
+	cs->copy_locks = cs->server->locks;
+	cs->copy_window = in ? in->id : 0;
 	cs->guests = cursor->guest && !cursor->own;
 	cs->user = in ? !qoo_may(cursor, in, QOO_ALL) : cs->guests;
 }

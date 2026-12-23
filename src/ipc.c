@@ -59,6 +59,9 @@ struct ipc_client {
 	size_t clip_size, clip_capacity;
 	uint32_t clip_serial; // (of the cursor it is for)
 	uint32_t clip_theirs;
+	uint32_t draft_revision, draft_locks;
+	uint64_t clip_generation; // the offer an agent asked for
+	bool clip_answer, draft_lost;
 	char *type_text;
 	size_t type_at;
 	bool type_ok;
@@ -457,6 +460,51 @@ static int ipc_drag_step(void *data);
 static int ipc_type_step(void *data);
 static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size);
 static void ipc_clip_done(void *data, const char *words, const char *why);
+
+#define NO_CLIP "there is no text on that clipboard"
+
+static void draft_drop(struct ipc_client *client) {
+	free(client->clip_text);
+	client->clip_text = NULL;
+	client->clip_capacity = client->clip_size = 0;
+}
+
+/* An agent may have several connections. Reserve at most eight full drafts
+ * across all of them. Reclaim invalid drafts even if their owners are idle. */
+static bool draft_room(struct ipc_client *client, size_t capacity) {
+	if (!client->grant) {
+		return true;
+	}
+	size_t left = 8 * (QOO_CLIP_MOST + 1);
+	struct ipc_client *other;
+	wl_list_for_each(other, &client->server->ipc_clients, link) {
+		if (other == client || !other->grant || !other->clip_text) {
+			continue;
+		}
+		struct qoo_grant *grant = qoo_grant_by_id(other->server, other->grant);
+		if (!grant || grant->revision != other->draft_revision ||
+				other->draft_locks != other->server->locks) {
+			draft_drop(other);
+			other->draft_lost = true;
+			continue;
+		}
+		if (other->clip_capacity > left) {
+			return false;
+		}
+		left -= other->clip_capacity;
+	}
+	return capacity <= left;
+}
+
+static void clip_record(struct qoo_server *server, struct qoo_grant *grant, bool read) {
+	if (read) {
+		grant->clip_reads++;
+	} else {
+		grant->clip_writes++;
+	}
+	grant->clip_last_read = read;
+	qoo_panel_update(server);
+}
 
 static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	char *rest = line;
@@ -1013,8 +1061,18 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			reply_error(out, "not while the screen is locked");
 			return;
 		}
+		struct qoo_grant *loan = qoo_grant_by_id(server, client->grant);
+		if (client->grant && (!qoo_clip_allowed(cursor, loan) || cursor != server->ipc_cursor)) {
+			reply_refused(out, "denied", "only the agent's own clipboard");
+			return;
+		}
 		char *what = qoo_next_word(&rest);
 		if (!what[0]) {
+			if (loan && !qoo_clip_readable(cursor, loan)) {
+				reply_error(out, NO_CLIP);
+				return;
+			}
+			client->clip_generation = cursor->clip_generation;
 			client->clip_theirs = theirs;
 			const char *why = NULL;
 			client->clip = qoo_clip_read(cursor, ipc_clip_done, client, &why);
@@ -1027,11 +1085,21 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		unescape(rest);
+		if (loan && (client->draft_lost || (client->clip_text &&
+				(client->draft_revision != loan->revision || client->draft_locks != server->locks ||
+				client->clip_serial != cursor->serial)))) {
+			draft_drop(client);
+			client->draft_lost = false;
+			reply_stale(out, "share", "the share changed. Send the text again", false);
+			return;
+		}
 		if (client->clip_serial != cursor->serial) {
-			free(client->clip_text);
-			client->clip_text = NULL;
-			client->clip_size = client->clip_capacity = 0;
+			draft_drop(client);
 			client->clip_serial = cursor->serial;
+		}
+		if (loan) {
+			client->draft_revision = loan->revision;
+			client->draft_locks = server->locks;
 		}
 		size_t had = client->clip_size, n = strlen(rest);
 		const char *error = NULL;
@@ -1045,12 +1113,16 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			if (more > QOO_CLIP_MOST + 1) {
 				more = QOO_CLIP_MOST + 1;
 			}
-			char *text = realloc(client->clip_text, more);
-			if (!text) {
-				error = "out of memory";
+			if (!draft_room(client, more)) {
+				error = "too much text waiting for agents";
 			} else {
-				client->clip_text = text;
-				client->clip_capacity = more;
+				char *text = realloc(client->clip_text, more);
+				if (!text) {
+					error = "out of memory";
+				} else {
+					client->clip_text = text;
+					client->clip_capacity = more;
+				}
 			}
 		}
 		bool set = !strcmp(what, "set");
@@ -1059,12 +1131,15 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			client->clip_size += n;
 			if (set && !qoo_clip_set(cursor, client->clip_text)) {
 				error = "out of memory";
+			} else if (set && loan) {
+				if (cursor->clip) {
+					cursor->clip_grant = loan->id;
+				}
+				clip_record(server, loan, false);
 			}
 		}
 		if (set || error) {
-			free(client->clip_text);
-			client->clip_text = NULL;
-			client->clip_size = client->clip_capacity = 0;
+			draft_drop(client);
 		}
 		if (error) {
 			reply_error(out, error);
@@ -1847,7 +1922,7 @@ static void ipc_client_close(struct ipc_client *client) {
 	if (client->clip) {
 		qoo_clip_read_end(client->clip);
 	}
-	free(client->clip_text);
+	draft_drop(client);
 	free(client->again);
 	if (client->again_timer) {
 		wl_event_source_remove(client->again_timer);
@@ -2071,6 +2146,7 @@ static int ipc_again(void *data) {
 static void ipc_run_line(struct ipc_client *client, char *line) {
 	client->server->ipc_current = client;
 	client->asked = false;
+	client->clip_answer = false;
 	client->shot_audience = 0;
 	char *whole = strdup(line); // (it is taken apart below)
 	char *reply = NULL;
@@ -2082,6 +2158,8 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		 * can do only what that share allows. There is no way back. */
 		struct qoo_grant *grant = qoo_grant_by_token(server, line + 3);
 		if (grant) {
+			draft_drop(client); // (nothing started under an earlier authority)
+			client->draft_lost = false;
 			client->grant = grant->id;
 			server->ask.collected |= server->ask.grant == grant->id;
 			fputs("{\"ok\":true,\"share\":", out);
@@ -2419,6 +2497,12 @@ static void write_withheld(FILE *out, const char *code) {
  * no such end: false, and that is the end of the connection. */
 static bool ipc_cut(struct ipc_client *client) {
 	const char *code = ipc_withheld(client);
+	if (client->clip_answer) {
+		struct qoo_grant *loan = qoo_grant_by_id(client->server, client->grant);
+		struct qoo_cursor *cursor = loan ? qoo_cursor_by_id(client->server, loan->cursor) : NULL;
+		return !code && qoo_clip_readable(cursor, loan) &&
+			cursor->clip_generation == client->clip_generation;
+	}
 	if (!code || (client->unsent_to > 0 && client->unsent_at >= client->unsent_to)) {
 		return true;
 	}
@@ -2448,7 +2532,17 @@ static bool ipc_cut(struct ipc_client *client) {
 static void ipc_clip_done(void *data, const char *words, const char *why) {
 	struct ipc_client *client = data;
 	client->clip = NULL; // (it ends itself)
-	if (client->server->locked) {
+	if (client->grant) {
+		struct qoo_grant *loan = qoo_grant_by_id(client->server, client->grant);
+		struct qoo_cursor *cursor = loan ? qoo_cursor_by_id(client->server, loan->cursor) : NULL;
+		if (ipc_withheld(client) || !qoo_clip_readable(cursor, loan) ||
+				cursor->clip_generation != client->clip_generation) {
+			why = NO_CLIP;
+		} else if (!why) {
+			client->clip_answer = true; // (check again if the reply does not fit)
+			clip_record(client->server, loan, true);
+		}
+	} else if (client->server->locked) {
 		why = "not while the screen is locked";
 	} else if (client->clip_theirs && !why) {
 		their_cursor(client->server, client->clip_theirs, &why);

@@ -217,6 +217,22 @@ it is, `"state": "matched", "window": 41`, or after ten seconds `"unconfirmed"`.
   with `"launch": null, "tracking": "unavailable"`. What the person at the desk
   starts has no name either.
 
+An agent that may act, with a cursor of its own, has a clipboard of its own, for text.
+`clip 3 set hello` puts text there, for cursor 3; pasting it in an app is a key press like
+any other. A longer one goes in pieces on one connection: `clip 3 more TEXT` as often as
+needed, then `clip 3 set LAST`, which is what puts it there. An empty `set` clears it.
+Escapes are those of `type`; one command is less than 16 KiB, and all of it at most 1 MiB.
+If a piece is refused, start again.
+
+`clip 3` gives, in `text`, what is there: what the agent has put there itself, or what it
+has just copied in an app, as long as it may use every window of that app. For anything
+else the answer is the same as for nothing: what a person copied, or an app by itself, or
+from a window that is closed or no longer open to the agent. It can take 15 seconds, if
+the app is slow. If the share changes or the screen is locked meanwhile, it ends, even in
+the middle of an answer. Who may only look, or has been lent a person's own cursor, has no
+part in this. How often an agent did it is in the menu of its name, for an admin; what the
+text was is written down nowhere.
+
 An agent that may not do something with a window can ask for it, instead of sending its
 person elsewhere to change that: `ask-window 41 use To fill in the address`. Whoever is at
 the main screen, and may decide that, is asked on the desktop, with what the window is
