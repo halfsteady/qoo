@@ -54,6 +54,7 @@ or the one there is).
 import argparse
 import asyncio
 import base64
+import collections
 import contextlib
 import glob
 import hashlib
@@ -76,7 +77,10 @@ HEAD_MOST = 16 * 1024          # of a request
 FRAME_MOST = 4 * 1024 * 1024   # of what a browser sends in one go
 PIECE = 64 * 1024
 TYPE_MOST, CLIP_MOST = 2000, 256 * 1024  # letters: typed at once, and copied
+SAID_MOST = 4 * 1024 * 1024    # of what they sent, waiting for its turn ...
+SAID_FIRST = 64 * 1024         # ... and before their screen is there
 PING, SILENT = 20, 65          # seconds: asking whether they are there; giving up
+SLOW, STUCK = 15, 20           # ... for qoo to let somebody in; for what they send to be taken
 LOOK_AGAIN = 3                 # ... and whether somebody may still be at the main screen
 NAME_MOST = 39                 # bytes of a name, which is what qoo keeps of one
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -137,6 +141,10 @@ class Qoo:
         return json.loads(reply)
 
 
+class Late(Exception):
+    """Whoever is at the door is not kept there for ever."""
+
+
 def whole(work):
     """Something that is to be done to its end, though whoever wanted it may be
     gone by then: half a question to qoo, and the next one would get its answer."""
@@ -165,6 +173,8 @@ class Web:
         self.reader, self.writer = reader, writer
         self.heard = time.monotonic()
         self.closed = False
+        self.at = None      # which screen, once they are at it
+        self.asked = None   # ... and what they asked before that
 
     async def send(self, kind, data=b""):
         if self.closed:
@@ -226,6 +236,37 @@ class Web:
                     return kind, bytes(data)
 
 
+class Said:
+    """What a browser has sent and nobody has seen to yet, in the order it came. (So
+    much of it, and not so many pieces: a mouse alone sends a hundred a second.)"""
+    EACH = 200  # bytes, about, that one takes up with nothing in it
+
+    def __init__(self):
+        self.all, self.size = collections.deque(), 0
+        self.some, self.room = asyncio.Event(), asyncio.Event()
+
+    async def put(self, kind, data, most):
+        while self.size and self.size + len(data) > most:
+            self.room.clear()
+            await self.room.wait()
+        if kind == Web.BINARY and self.all and self.all[-1][0] == kind:
+            self.all[-1][1].extend(data)
+        else:
+            self.all.append((kind, bytearray(data)))
+            self.size += self.EACH
+        self.size += len(data)
+        self.some.set()
+
+    async def get(self):
+        while not self.all:
+            self.some.clear()
+            await self.some.wait()
+        kind, data = self.all.popleft()
+        self.size -= len(data) + self.EACH
+        self.room.set()
+        return kind, bytes(data)
+
+
 def unmasked(data, mask):
     n = len(data)
     if not n:
@@ -245,6 +286,7 @@ class Screen:
         self.size = audience["width"], audience["height"], audience["dense"]
         self.ours = True    # (and not one that somebody made otherwise)
         self.viewers = 0
+        self.seen = False   # by anybody, yet
         self.wishes = {}    # how big it is to be, by those who look at it
         self.fit = None
         self.words = asyncio.Lock()  # one of them types or copies at a time
@@ -264,6 +306,7 @@ class Door:
         self.inside = 0
         self.here = (0, None)
         self.folder = tempfile.mkdtemp(prefix="qoo-door-")
+        self.ending = set()
         self.count = 0
 
     # ---- who they are
@@ -454,46 +497,70 @@ class Door:
         if "binary" in [one.strip() for one in headers.get("sec-websocket-protocol", "").split(",")]:
             head.append("Sec-WebSocket-Protocol: binary")
         writer.write("\r\n".join(head).encode() + b"\r\n\r\n")
-        web = Web(reader, writer)
+        web, said = Web(reader, writer), Said()
         # (From here on what is wrong is said over the WebSocket: a page is not
         # told what else a server says.)
         if self.inside >= self.options.most:
             await web.close("There are too many people here already.", 1013)
             return
         self.inside += 1
+        tasks = [asyncio.ensure_future(one) for one in (
+            self.let_in(web, said, visitor, asked), self.from_browser(web, said), self.watch(web))]
         try:
-            who = await self.signed(visitor) if visitor else None
-            if who and asked.get("screen") == "ask":  # (that is all they came for)
-                await web.close("")
-            elif who and who["entry"] != "in":
-                raise Refused("You are not let in here." if who["entry"] == "out" else
-                              "You have not been let in yet.")
-            elif asked.get("screen") == "own":
-                await self.own(web, asked, who)
-            elif asked.get("screen") == "main" and not self.options.no_main:
-                await self.main(web, who)
-            else:
-                raise Refused("There is no such screen here.")
+            # (Whoever goes while they are still being let in is gone.)
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in tasks:
+                if task.done():
+                    task.result()  # (or what went wrong with it)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await web.close("The connection was lost.")
         except Refused as why:
             await web.close(str(why), 1008)
+        except Late:
+            await web.close("It takes too long to open. Try again in a moment.", 1013)
         except OSError:
             await web.close("The connection to qoo was lost.", 1011)
         except Exception:
             traceback.print_exc()
             await web.close("Something went wrong here.", 1011)
         finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             self.inside -= 1
 
-    async def main(self, web, who):
+    async def let_in(self, web, said, visitor, asked):
+        who = await self.soon(self.signed(visitor)) if visitor else None
+        if who and asked.get("screen") == "ask":  # (that is all they came for)
+            await web.close("")
+        elif who and who["entry"] != "in":
+            raise Refused("You are not let in here." if who["entry"] == "out" else
+                          "You have not been let in yet.")
+        elif asked.get("screen") == "own":
+            await self.own(web, said, asked, who)
+        elif asked.get("screen") == "main" and not self.options.no_main:
+            await self.main(web, said, who)
+        else:
+            raise Refused("There is no such screen here.")
+
+    async def soon(self, work):
+        try:
+            return await asyncio.wait_for(work, self.options.slow)
+        except asyncio.TimeoutError:
+            raise Late() from None
+
+    async def main(self, web, said, who):
         if who and not who["admin"]:
             raise Refused("The main screen is for admins.")
         output = self.options.main
         if not output:
-            screens = (await self.qoo.cmd("desktops")).get("screens", [])
+            screens = (await self.soon(self.qoo.cmd("desktops"))).get("screens", [])
             if not screens:
                 raise Refused("There is no screen now.")
             output = screens[0]["output"]
-        shown = asyncio.ensure_future(self.show(web, self.options.display, ["-t", "-o", output], None))
+        shown = asyncio.ensure_future(self.show(web, said, self.options.display, ["-t", "-o", output], None))
         try:
             while not (await asyncio.wait([shown], timeout=LOOK_AGAIN if who else None))[0]:
                 people = (await self.qoo.cmd("people")).get("people", [])
@@ -505,13 +572,39 @@ class Door:
             await asyncio.gather(shown, return_exceptions=True)
         await web.close("The main screen is not shown any more.")
 
-    async def own(self, web, asked, who):
+    async def own(self, web, said, asked, who):
         name = re.sub(" +", " ", unicodedata.normalize("NFC", asked.get("name", ""))).strip(" ")
         if not who and not 1 <= len(name.encode()) <= NAME_MOST:
             raise Refused("That name is too long: up to 39 letters, or fewer if they are not plain ones." if name else
                           "Say what you are called.")
         size = self.size(asked.get("width", ""), asked.get("height", ""), asked.get("scale", ""))
+        # (Begun, it goes on to its end, and is undone if they have gone by then.)
+        there = [True]
+        opening = asyncio.ensure_future(self.opened(size, name, who, there))
+        try:
+            who, screen = await self.soon(asyncio.shield(opening))
+        except (Late, asyncio.CancelledError):
+            there[0] = False
+            opening.add_done_callback(self.not_wanted)
+            raise
+        try:
+            screen.wishes[web] = size
+            await asyncio.shield(self.fit(screen))
+            await self.show(web, said, screen.socket, [], screen)
+        finally:
+            screen.wishes.pop(web, None)
+            if screen.wishes:  # (whoever stays has it as big as they need)
+                self.fit(screen)
+            self.leaves(who, screen)
+        if not web.closed:  # (they are still there, and are told why it ended)
+            there = {one["id"] for one in (await self.qoo.cmd("audiences")).get("audiences", [])}
+            await web.close("The connection was lost." if screen.id in there else
+                            "Your screen was closed at the main screen.")
+
+    async def opened(self, size, name, who, there):
         async with self.turn:
+            if not there[0]:
+                return None  # (they did not wait for their turn)
             told = await self.made(size, lambda size: ("audience", "new-bound", *(
                 [f"person={who['id']}", "screen=" + size] if who else ["screen=" + size, name])))
             if not told.get("ok"):
@@ -525,23 +618,21 @@ class Door:
             if screen.end:
                 screen.end.cancel()
                 screen.end = None
-        try:
-            screen.wishes[web] = size
-            await asyncio.shield(self.fit(screen))
-            await self.show(web, screen.socket, [], screen)
-        finally:
-            screen.viewers -= 1
-            screen.wishes.pop(web, None)
-            if screen.wishes:  # (whoever stays has it as big as they need)
-                self.fit(screen)
-            if not screen.viewers:
-                screen.left += 1
-                screen.end = asyncio.get_running_loop().call_later(
-                    self.options.stay, lambda left=screen.left: asyncio.ensure_future(self.gone(who, screen, left)))
-        if not web.closed:  # (they are still there, and are told why it ended)
-            there = {one["id"] for one in (await self.qoo.cmd("audiences")).get("audiences", [])}
-            await web.close("The connection was lost." if screen.id in there else
-                            "Your screen was closed at the main screen.")
+            return who, screen
+
+    def not_wanted(self, opening):
+        if not opening.cancelled() and not opening.exception() and opening.result():
+            self.leaves(*opening.result())
+
+    def leaves(self, who, screen):
+        """One fewer looks at it. With nobody left it is there for a while yet, unless
+        nobody ever saw it."""
+        screen.viewers -= 1
+        if not screen.viewers:
+            screen.left += 1
+            screen.end = asyncio.get_running_loop().call_later(
+                self.options.stay if screen.seen else 0,
+                lambda left=screen.left: asyncio.ensure_future(self.gone(who, screen, left)))
 
     async def gone(self, who, screen, left):
         """They have not come back. (Unless they did, and have just left again:
@@ -599,7 +690,7 @@ class Door:
 
     # ---- a viewer
 
-    async def show(self, web, display, words, screen):
+    async def show(self, web, said, display, words, screen):
         """A VNC server for this one browser, until either of them goes."""
         self.count += 1
         at = os.path.join(self.folder, str(self.count))
@@ -609,7 +700,7 @@ class Door:
             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.folder, "LANG": "C.UTF-8",
                  "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "WAYLAND_DISPLAY": display},
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
-        tasks, writer, todo = [], None, asyncio.Queue(64)
+        tasks, writer = [], None
         try:
             ended = asyncio.ensure_future(server.wait())
             tasks.append(ended)
@@ -621,50 +712,75 @@ class Door:
                     reader, writer = await asyncio.open_unix_connection(at)
                 except OSError:
                     await asyncio.sleep(0.02)
+            web.at = {"screen": "main"}
+            if screen:
+                screen.seen = True
+                web.at = {"screen": "own", "visit": screen.visit}
+            if web.asked:
+                await self.is_here(web, web.asked)
             tasks += [asyncio.ensure_future(one) for one in (
-                self.from_browser(web, todo, screen), self.do(web, todo, writer, screen),
-                self.to_browser(web, reader), self.watch(web))]
+                self.do(web, said, writer, screen), self.to_browser(web, reader))]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()  # (or what went wrong with it)
         finally:
             for task in tasks:
                 task.cancel()
-            if writer:
-                writer.close()
+            # (To the end, also when this is broken off a second time.)
+            ending = asyncio.ensure_future(self.put_away(server, writer, (at, at + ".ctl")))
+            self.ending.add(ending)
+            ending.add_done_callback(self.ending.discard)
+            await asyncio.shield(ending)
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def put_away(self, server, writer, paths):
+        """A VNC server that nobody looks at any more, whatever it is at."""
+        if writer:
+            writer.close()
+        with contextlib.suppress(ProcessLookupError):
             if server.returncode is None:
                 server.terminate()
                 try:
                     await asyncio.wait_for(server.wait(), 3)
                 except asyncio.TimeoutError:
                     server.kill()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            for path in (at, at + ".ctl"):
-                if os.path.exists(path):
-                    os.unlink(path)
+                    await server.wait()
+        for path in paths:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
 
-    async def from_browser(self, web, todo, screen):
+    async def from_browser(self, web, said):
         """What they send, until they are gone: which is to be noticed also while
         something of theirs takes its time, for that ends with it. A page that comes
         back (a phone was in a pocket) asks whether there is anybody at this end."""
-        while (said := await web.read()) is not None:
-            asked = said[0] == Web.TEXT and re.fullmatch(rb"here(?: ([A-Za-z0-9]{1,32}))?", said[1])
-            if asked:
-                told = {"id": asked[1].decode()} if asked[1] else {}
-                told.update({"screen": "own", "visit": screen.visit} if screen else {"screen": "main"})
-                await web.send(Web.TEXT, json.dumps({"to": "here", "ok": True, **told}).encode())
+        while (one := await web.read()) is not None:
+            asked = one[0] == Web.TEXT and re.fullmatch(rb"here(?: ([A-Za-z0-9]{1,32}))?", one[1])
+            if asked and web.at:
+                await self.is_here(web, asked)
+            elif asked:
+                web.asked = asked  # (they are told when it is there)
             else:
-                await todo.put(said)
+                try:
+                    await asyncio.wait_for(said.put(*one, SAID_MOST if web.at else SAID_FIRST), self.options.stuck)
+                except asyncio.TimeoutError:
+                    return  # (nobody takes it: what they do comes to nothing)
 
-    async def do(self, web, todo, writer, screen):
+    async def is_here(self, web, asked):
+        told = {"id": asked[1].decode()} if asked[1] else {}
+        await web.send(Web.TEXT, json.dumps({"to": "here", "ok": True, **told, **web.at}).encode())
+
+    async def do(self, web, said, writer, screen):
         """All of that, in the order it came."""
         copying = None
         try:
             while True:
-                kind, data = await todo.get()
+                kind, data = await said.get()
                 if kind == Web.BINARY:
                     writer.write(data)
-                    await writer.drain()
+                    try:
+                        await asyncio.wait_for(writer.drain(), self.options.stuck)
+                    except asyncio.TimeoutError:
+                        return  # (it hangs: they come in again, and get another)
                     continue
                 elif not screen:
                     continue
@@ -756,6 +872,8 @@ def options(argv):
     parser.add_argument("--gate", help=argparse.SUPPRESS)
     parser.add_argument("--points", type=float, default=6, help=argparse.SUPPRESS)
     parser.add_argument("--stay", type=float, default=60, help=argparse.SUPPRESS)
+    parser.add_argument("--slow", type=float, default=SLOW, help=argparse.SUPPRESS)
+    parser.add_argument("--stuck", type=float, default=STUCK, help=argparse.SUPPRESS)
     parser.add_argument("--most", type=int, default=24, help=argparse.SUPPRESS)
     # (As it is here, or as it was packed: see scripts/bundle.sh.)
     pages = [os.path.join(HERE, "..", *where) for where in (("collaboration", "door", "page"), ("share", "qoo", "door"))]
@@ -815,10 +933,11 @@ async def run(chosen):
     finally:
         for server in listening:
             server.close()
-        mine = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+        mine = asyncio.all_tasks() - {asyncio.current_task()} - door.ending
         for task in mine:
             task.cancel()
         await asyncio.gather(*mine, return_exceptions=True)
+        await asyncio.gather(*door.ending, return_exceptions=True)
         shutil.rmtree(door.folder, ignore_errors=True)
     return 0 if stop.is_set() else 1
 

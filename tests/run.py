@@ -6,6 +6,7 @@ control socket exactly as an agent would, and checks what the applications
 actually received. Screenshots land in tests/out/.
 """
 import asyncio
+import contextlib
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -10607,6 +10608,198 @@ def test_text_that_is_cut_short(s):
     s.alive()
 
 
+def test_a_pointer_that_an_app_hides(s):
+    """An app hides somebody's pointer while they type in it. That is for them: others
+    see where they are, also when qoo draws its pointers anew meanwhile."""
+    s.cmd("move", 1, 500, 400)
+    editor = s.spawn_window(1, "mousepad")
+    alex = Own(s, "Alex", "1000x700")
+    alex.cmd("move", 5, 690)
+    s.cmd("move", 1, editor["x"] + editor["width"] // 2, editor["y"] + editor["height"] // 2)
+    color = tuple(int(s.cursors()[1]["color"][i:i + 2], 16) for i in (1, 3, 5))
+
+    def arrow():
+        told = next(w for w in alex.see()["windows"] if w["id"] == editor["id"])
+        x, y = (round(told[at] + told[size] / 2) for at, size in (("x", "width"), ("y", "height")))
+        around = alex.picture().convert("RGB").crop((x - 4, y - 4, x + 16, y + 22))
+        return sum(n for n, got in around.getcolors(9999) if near(got, color))
+    wait_for(lambda: s.type(1, "a") or time.sleep(0.2) or s.cursors()[1]["shape"] == "app", "the app to hide it")
+    seen = wait_for(lambda: arrow() > 60 and arrow(), "the others to see an arrow")
+    for _ in range(2):
+        s.cmd("set", "cursor_size", 24)
+        time.sleep(0.3)
+    assert s.cursors()[1]["shape"] == "app" and abs(arrow() - seen) < 10, (seen, arrow(), s.cursors()[1]["shape"])
+    s.alive()
+
+
+def the_door(s, *more):
+    """scripts/qoo-door at this qoo: it, and the port to come in by."""
+    door = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"), "--listen",
+                             "127.0.0.1:0", *more], env=s.env, text=True, stdout=subprocess.PIPE, stderr=s.log)
+    s.helpers.append(door)
+    return door, int(door.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
+
+
+def started_by(process):
+    return [int(n) for n in read(f"/proc/{process.pid}/task/{process.pid}/children").split()]
+
+
+def test_who_does_not_wait_at_the_door(s):
+    """Somebody comes, and goes before their screen is there: they take up no place, and
+    no screen is left behind. Who waits is not kept waiting for ever."""
+    door, port = the_door(s, "--stay", "30", "--most", "4", "--slow", "2")
+    come = lambda name: Browser(port, f"screen=own&name={name}&width=600&height=400")
+    alex = come("Alex").viewer()
+    here = lambda: [x["name"] for x in s.cmd("audiences")["audiences"]]
+    os.kill(s.proc.pid, signal.SIGSTOP)
+    try:
+        for n in range(9):  # (more than there is room for, if they were to stay)
+            one = come(f"Kim{n}")
+            one.close() if n % 2 else one.send(8, b"\x03\xe8")
+            time.sleep(0.05)
+        sam = come("Sam")
+        began = time.monotonic()
+        assert "too long" in sam.reason() and 1 < time.monotonic() - began < 5, sam.why
+    finally:
+        os.kill(s.proc.pid, signal.SIGCONT)
+    robin = come("Robin").viewer()  # (whose turn is after all of theirs)
+    wait_for(lambda: sorted(here()) == ["Alex", "Robin"], "nothing to be left of them", timeout=5)
+    made = {x["name"]: x["id"] for x in s.cmd("audiences")["audiences"]}
+    assert made["Robin"] - made["Alex"] < 4, made  # (nor was one made for each of them first)
+    assert len(started_by(door)) == 2, started_by(door)
+    # Who was at their screen finds it as it was, also after such a visit.
+    alex.close()
+    again = come("Alex")
+    again.close()
+    time.sleep(1)
+    assert "Alex" in here()
+    come("Alex").viewer()
+    s.alive()
+
+
+def test_a_viewer_that_hangs(s):
+    """The program that sends somebody their screen does not go on. What they say to the
+    door itself is heard, however much is waiting; and it does not outlive them."""
+    door, port = the_door(s, "--stay", "1", "--stuck", "3")
+    come = lambda name: Browser(port, f"screen=own&name={name}&width=600&height=400")
+    alex, robin = come("Alex"), come("Robin")
+    alex.viewer()
+    [slow] = started_by(door)[:1] if len(started_by(door)) == 1 else [min(started_by(door))]
+    robin.viewer()
+    os.kill(slow, signal.SIGSTOP)
+    for n in range(3000):
+        alex.send(2, struct.pack(">BBHH", 5, 0, n % 600, n % 400) * 40)
+    began = time.monotonic()
+    alex.send(1, b"here 1")
+    while (said := alex.message())[0] != 1:
+        pass
+    assert json.loads(said[1])["ok"] and time.monotonic() - began < 2, said
+    alex.close()
+    wait_for(lambda: slow not in started_by(door), "it to be gone", timeout=8)
+    assert len(started_by(door)) == 1
+    # More than a program takes that hangs, with something in it or not: that is the
+    # end of it, and they can come in again.
+    memory = lambda: int(re.search(r"VmRSS:\s+(\d+)", read(f"/proc/{door.pid}/status"))[1]) // 1024
+    before = memory()
+    for much in (60, 0.6):  # (MB; a socket takes a little of it)
+        kim = come("Kim")
+        kim.viewer()
+        [slow] = set(started_by(door)) - {min(started_by(door))}
+        os.kill(slow, signal.SIGSTOP)
+        frame = bytes([0x82, 0xFE]) + struct.pack(">H", 60000) + bytes(60004)
+        kim.line.settimeout(0.5)
+        sent = 0
+        with contextlib.suppress(OSError):
+            while sent < much * 1e6:
+                sent += kim.line.send(frame)
+        assert (sent < 60e6 or much < 60) and memory() - before < 40, (sent, before, memory())
+        wait_for(lambda: slow not in started_by(door), "it to be gone", timeout=12)
+        kim.close()
+    # What waits is counted by what it takes, also with nothing in it; and is in order.
+    async def many():
+        said = script("qoo-door", "scripts").Said()
+        for n in range(300):
+            await said.put(2, b"%03d" % n, 10000)
+        await said.put(1, b"words", 10000)
+        await said.put(2, b"more", 10000)
+        assert len(said.all) == 3
+        assert await said.get() == (2, b"".join(b"%03d" % n for n in range(300)))
+        assert [await said.get(), await said.get()] == [(1, b"words"), (2, b"more")] and said.size == 0
+        with contextlib.suppress(asyncio.TimeoutError):
+            for n in range(1000):
+                await asyncio.wait_for(said.put(1, b"", 10000), 0.2)
+        assert len(said.all) < 100, len(said.all)
+    asyncio.run(many())
+    # Nor does it outlive the door.
+    [slow] = started_by(door)
+    where = next(a for a in read(f"/proc/{slow}/cmdline").split("\0") if a.endswith(".ctl"))
+    os.kill(slow, signal.SIGSTOP)
+    robin.close()
+    time.sleep(0.5)  # (it is asked to go, and does not)
+    door.terminate()
+    assert door.wait(10) == 0
+    assert not os.path.exists(f"/proc/{slow}") and not os.path.exists(os.path.dirname(where))
+    s.alive()
+
+
+def test_one_of_two_tabs_is_closed(s):
+    """Somebody has their screen open twice. That one of them is closed takes nothing out
+    of their hand in the other."""
+    app = Told(s, 1)
+    s.cmd("move", 1, 600, 400)
+    app.new("one")
+    foot = s.terminal(1, os.path.join(s.dir, "typed"))["id"]
+    door, port = the_door(s)
+    come = lambda: Browser(port, "screen=own&name=Alex&width=1000&height=700").viewer()
+    first, second = come(), come()
+    alex = next(c for c in s.cursors().values() if c["name"] == "Alex")["id"]
+    mine = next(x["id"] for x in s.cmd("audiences")["audiences"])
+    place = lambda title: next(w for w in s.cmd("audience", mine, "see")["windows"] if w["title"] == title)
+    s.cmd("focus", alex, titled(s, "one")["id"])
+    w = place("one")
+    x, y = round(w["x"] + w["width"] / 2), round(w["y"] + w["height"] / 2)
+    for by_mouse in (False, True):
+        first.pointer(x - 5, y - 5)
+        app.listen()
+        second.pointer(x, y, 1)
+        wait_for(lambda: app.heard("button"), "it to hear the button")
+        if by_mouse:  # (the last to move, and with nothing in its hand)
+            first.pointer(x + 4, y + 3)
+            time.sleep(0.2)
+        first.close()
+        wait_for(lambda: len(started_by(door)) == 1, "the first to be gone")
+        time.sleep(0.2)
+        assert not [line for line in app.heard("leave", "button")[1:]], app.heard("leave", "button")
+        second.pointer(x + 30, y + 20, 1)
+        second.pointer(x + 30, y + 20, 0)
+        wait_for(lambda: len(app.heard("button")) == 2, "it to hear that it is let go of")
+        assert not app.heard("leave"), app.said()[app.at:]
+        first = come()
+    # The one that goes was typed in last: they go on in the other.
+    w = place(s.windows()[foot]["title"])
+    second.click(round(w["x"] + 60), round(w["y"] + 60))
+    wait_for(lambda: s.cursors()[alex]["focus"] == foot, "them to be in it")
+    first.type("fro")
+    time.sleep(0.3)
+    first.close()
+    wait_for(lambda: len(started_by(door)) == 1, "the first to be gone")
+    second.type("m both\n")
+    expect_file(os.path.join(s.dir, "typed"), "from both\n")
+    # What the one that goes does hold comes to nothing, and is no click.
+    first = come()
+    s.cmd("focus", alex, titled(s, "one")["id"])
+    w = place("one")
+    x, y = round(w["x"] + w["width"] / 2), round(w["y"] + w["height"] / 2)
+    app.listen()
+    first.pointer(x, y, 1)
+    wait_for(lambda: app.heard("button"), "it to hear the button")
+    first.close()
+    wait_for(lambda: len(started_by(door)) == 1 and app.heard("leave"), "it to be let go of")
+    kinds = [line.split()[0] for line in app.heard("leave", "button")]
+    assert kinds.index("leave") == 1, kinds
+    s.alive()
+
+
 def test_a_line_that_is_asked_about(s):
     """A page that was away (a phone in a pocket) asks whether there is anybody at
     the other end. It hears so at once, and whether this is the screen it had."""
@@ -13715,7 +13908,8 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
+         test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

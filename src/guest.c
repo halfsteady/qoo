@@ -214,6 +214,21 @@ static void handle_frame(struct wl_listener *listener, void *data) {
 
 /* ---- coming and going ------------------------------------------------------ */
 
+/* Is somebody else at that screen, while whoever this is of has nothing in their
+ * hand? (The same person, at another device or in another tab.) */
+static bool only_looked(struct qoo_device *device) {
+	size_t held = device->kind == QOO_DEVICE_POINTER ?
+		wlr_pointer_from_input_device(device->wlr_device)->button_count :
+		device->keyboard->num_keycodes;
+	struct qoo_device *other;
+	wl_list_for_each(other, &device->server->devices, link) {
+		if (other->guest == device->guest && other->guest_by != device->guest_by) {
+			return held == 0;
+		}
+	}
+	return false;
+}
+
 /* It is about to go. wlroots will let go of what is held down on it, one by
  * one, which to an app is a click, or a key let go of: before that, they have
  * nothing in their hands. */
@@ -221,7 +236,11 @@ static void handle_going(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, guest_going);
 	wl_list_remove(&device->guest_going.link);
 	wl_list_init(&device->guest_going.link);
-	if (device->cursor) {
+	if (device->cursor && only_looked(device)) {
+		if (device->cursor->last_pointer == device) {
+			device->cursor->last_pointer = NULL; // (what is held is held by the other)
+		}
+	} else if (device->cursor) {
 		device->guest_in = device->cursor->focus ? device->cursor->focus->id : 0;
 		qoo_guest_let_go(device->cursor);
 	}
@@ -233,6 +252,7 @@ void qoo_guest_take(struct qoo_device *device, uint32_t audience,
 		struct wl_resource *resource) {
 	struct qoo_server *server = device->server;
 	device->guest = audience;
+	device->guest_by = wl_resource_get_client(resource);
 	device->guest_going.notify = handle_going;
 	wl_resource_add_destroy_listener(resource, &device->guest_going);
 	struct qoo_cursor *cursor = cursor_of(server, audience);
