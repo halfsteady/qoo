@@ -500,9 +500,11 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label,
 			terms->apart == QOO_APART_BOX ? "in a container, without your files or a network" :
 			"run as you, with your files and network");
 	}
+	const char *wait = getenv("QOO_QUESTION_MS"); // (for the tests)
 	/* (Somebody has just said yes to this one, where it said the same.) */
 	uint32_t toast = answered ? 0 : qoo_notify_ask(server, NULL, "Refuse", "Allow", view ?
-		"Let an agent watch this desktop?" : "Lend a cursor to an agent?", body, 45000);
+		"Let an agent watch this desktop?" : "Lend a cursor to an agent?", body,
+		wait ? atoi(wait) : 45000);
 	if (!toast && !answered) {
 		return false;
 	}

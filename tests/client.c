@@ -23,6 +23,7 @@
  *     part NAME PARENT X Y W H RRGGBB  a surface of its own, in a window
  *     swap NAME RRGGBB             take that away, and at once put another there
  *     gone NAME                    take it away, and draw nothing after that
+ *     carry NAME                   drag a text out of it, from the next press on
  *     env NAME                     say what is in the environment
  */
 #define _GNU_SOURCE
@@ -49,6 +50,7 @@
 struct surface {
 	struct surface *next;
 	char name[64], opens_by_key[64], opens_by_click[64];
+	bool carried; // from the next press on
 	struct wl_surface *wl;
 	struct xdg_surface *xdg;
 	struct xdg_toplevel *toplevel;
@@ -330,6 +332,8 @@ static const struct wl_keyboard_listener keyboard_listener = {
 	keyboard_modifiers, keyboard_repeat,
 };
 
+static void carry(struct surface *from, uint32_t serial);
+
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
 		struct wl_surface *wl, wl_fixed_t x, wl_fixed_t y) {
 	pointed = by_wl(wl);
@@ -352,6 +356,10 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
 	last_serial = serial;
 	say("button %s %s", name_of(pointed), state ? "down" : "up");
 	say("at %s %d %d", name_of(pointed), at_x, at_y);
+	if (state && pointed && pointed->carried) {
+		pointed->carried = false;
+		carry(pointed, serial);
+	}
 	if (!state && pointed) {
 		open_next(pointed->opens_by_click);
 	}
@@ -394,6 +402,9 @@ static const struct wl_seat_listener seat_listener = {seat_capabilities, seat_na
 /* The clipboard: "copy WINDOW TEXT", and "paste WINDOW" says what comes. After
  * "slowly WINDOW" whoever asks for it gets no end of it before "rest WINDOW TEXT". */
 static bool slowly;
+static struct surface *over; // what is dragged now
+static struct wl_data_offer *carried; // that
+static struct wl_data_source *carrying; // and where it comes from
 static int held = -1;
 static void source_target(void *data, struct wl_data_source *source,
 		const char *type) {
@@ -411,13 +422,34 @@ static void source_send(void *data, struct wl_data_source *source,
 	close(fd);
 }
 static void source_cancelled(void *data, struct wl_data_source *source) {
+	if (source == carrying) { // (and not what was copied, once something else is)
+		say("cancelled");
+		wl_data_source_destroy(source);
+		carrying = NULL;
+	}
+}
+static void source_dropped(void *data, struct wl_data_source *source) {
+}
+static void source_finished(void *data, struct wl_data_source *source) {
+	say("finished");
+	wl_data_source_destroy(source);
+	carrying = NULL;
+}
+static void source_action(void *data, struct wl_data_source *source, uint32_t action) {
 }
 static const struct wl_data_source_listener source_listener = {
-	source_target, source_send, source_cancelled,
+	source_target, source_send, source_cancelled, source_dropped, source_finished,
+	source_action,
 };
 static void offer_type(void *data, struct wl_data_offer *offer, const char *type) {
 }
-static const struct wl_data_offer_listener offer_listener = {offer_type};
+static void offer_actions(void *data, struct wl_data_offer *offer, uint32_t actions) {
+}
+static void offer_action(void *data, struct wl_data_offer *offer, uint32_t action) {
+}
+static const struct wl_data_offer_listener offer_listener = {
+	offer_type, offer_actions, offer_action,
+};
 static void clipboard_offer(void *data, struct wl_data_device *device,
 		struct wl_data_offer *offer) {
 	wl_data_offer_add_listener(offer, &offer_listener, NULL);
@@ -425,13 +457,28 @@ static void clipboard_offer(void *data, struct wl_data_device *device,
 static void clipboard_enter(void *data, struct wl_data_device *device,
 		uint32_t serial, struct wl_surface *wl, wl_fixed_t x, wl_fixed_t y,
 		struct wl_data_offer *offer) {
+	over = by_wl(wl);
+	carried = offer;
+	if (offer) {
+		wl_data_offer_accept(offer, serial, "text/plain");
+		wl_data_offer_set_actions(offer, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
+			WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+	}
+	say("over %s", name_of(over));
 }
 static void clipboard_leave(void *data, struct wl_data_device *device) {
+	say("out %s", name_of(over));
 }
 static void clipboard_motion(void *data, struct wl_data_device *device,
 		uint32_t time, wl_fixed_t x, wl_fixed_t y) {
 }
 static void clipboard_drop(void *data, struct wl_data_device *device) {
+	say("dropped %s", name_of(over));
+	if (carried) {
+		wl_data_offer_finish(carried);
+		wl_data_offer_destroy(carried);
+		carried = NULL;
+	}
 }
 static void clipboard_selection(void *data, struct wl_data_device *device,
 		struct wl_data_offer *offer) {
@@ -441,6 +488,16 @@ static const struct wl_data_device_listener clipboard_listener = {
 	clipboard_offer, clipboard_enter, clipboard_leave, clipboard_motion,
 	clipboard_drop, clipboard_selection,
 };
+
+static void carry(struct surface *from, uint32_t serial) {
+	struct wl_data_source *source =
+		wl_data_device_manager_create_data_source(clipboards);
+	wl_data_source_add_listener(source, &source_listener, strdup("carried"));
+	wl_data_source_offer(source, "text/plain");
+	wl_data_source_set_actions(source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+	wl_data_device_start_drag(clipboard, source, from->wl, NULL, serial);
+	carrying = source;
+}
 
 static void copy(const char *text) {
 	struct wl_data_source *source =
@@ -492,7 +549,7 @@ static void registry_global(void *data, struct wl_registry *registry,
 	} else if (!strcmp(what, zwp_idle_inhibit_manager_v1_interface.name)) {
 		idle = wl_registry_bind(registry, number, &zwp_idle_inhibit_manager_v1_interface, 1);
 	} else if (!strcmp(what, wl_data_device_manager_interface.name)) {
-		clipboards = wl_registry_bind(registry, number, &wl_data_device_manager_interface, 1);
+		clipboards = wl_registry_bind(registry, number, &wl_data_device_manager_interface, 3);
 	}
 }
 static void registry_gone(void *data, struct wl_registry *registry, uint32_t number) {
@@ -558,13 +615,12 @@ static void obey(struct wl_display *display, char *line) {
 		part_show(it);
 	} else if (!strcmp(word[0], "gone") && it->sub) {
 		part_drop(it);
-	} else if (!strcmp(word[0], "hide")) { // (there is no such window any more)
-		wl_surface_attach(it->wl, NULL, 0, 0);
-		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "sharp") || !strcmp(word[0], "clear")) {
 		paint(it, word[0][0] == 's' ? 2 : 1, 0, word[0][0] == 'c');
 	} else if (!strcmp(word[0], "full")) {
 		xdg_toplevel_set_fullscreen(it->toplevel, NULL);
+	} else if (!strcmp(word[0], "carry") && clipboards) {
+		it->carried = true;
 	} else if (!strcmp(word[0], "awake") && idle) { // (as a film does)
 		zwp_idle_inhibit_manager_v1_create_inhibitor(idle, it->wl);
 		wl_surface_commit(it->wl);

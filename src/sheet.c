@@ -574,7 +574,10 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 /* and the windows on the one that they have before them. */
 static bool build_window_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	struct qoo_toplevel *windows[QOO_LISTED_MAX];
-	int n = qoo_panel_list(by, windows, QOO_LISTED_MAX);
+	/* (Of the bar it hangs from, wherever their pointer has gone since.) */
+	struct qoo_output *output = by->own ? NULL :
+		qoo_output_by_name(by->server, sheet->output);
+	int n = by->own || output ? qoo_panel_list(by, output, windows, QOO_LISTED_MAX) : 0;
 	sheet->here = -1;
 	for (int i = 0; i < n; i++) {
 		char id[48];
@@ -640,10 +643,11 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by) {
 			} else {
 				row->b += by;
 			}
-			if (sheet->menu == MENU_DESKTOPS && row->action != ACT_LIST_DESKTOP) {
+			if (sheet->menu == MENU_DESKTOPS && row->action == ACT_DESK_GO) {
 				/* (By which it is known when the list is made again.) */
-				snprintf(row->id, sizeof(row->id), row->action == ACT_DESK_GO ?
-					"desktop-%d" : "", row->b + 1);
+				snprintf(row->id, sizeof(row->id), "desktop-%d", row->b + 1);
+			} else if (sheet->menu == MENU_DESKTOPS && row->action == ACT_NONE) {
+				row->id[0] = '\0';
 			}
 		}
 	}
@@ -3255,7 +3259,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	case ACT_DESK_ADD:
 		if (output) {
-			int made = qoo_desktop_insert(output, row.b + 1, "", 0);
+			/* (From the list it is one more after all there are now.) */
+			bool last = sheet->kind == SHEET_MENU && sheet->menu == MENU_DESKTOPS;
+			int made = qoo_desktop_insert(output, last ? output->ndesktops : row.b + 1, "", 0);
 			if (made >= 0 && sheet->kind == SHEET_MENU) {
 				qoo_desktop_go(output, made, cursor, false);
 			}
@@ -4012,18 +4018,20 @@ void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	}
 }
 
-/* Enter is for a row that can be seen: when the one it was for has gone out of
- * sight, it is for the nearest that has not. (But for a box that is typed in.) */
+/* In a list, Enter is for a row that can be seen: when the one it was for has gone
+ * out of sight, it is for the nearest that has not. (Elsewhere the rows are of all
+ * kinds, and what is chosen stays what somebody chose.) */
 static void sheet_keep_in_sight(struct qoo_sheet *sheet) {
-	if (sheet->selected < 0 || sheet->selected >= sheet->nrows ||
-			sheet->rows[sheet->selected].kind == ROW_FIELD) {
+	if (sheet->kind != SHEET_MENU || (sheet->menu != MENU_DESKTOPS &&
+			sheet->menu != MENU_WINDOWS) || sheet->selected < 0 ||
+			sheet->selected >= sheet->nrows) {
 		return;
 	}
 	int top = sheet->scroll, bottom = top + sheet->ch, best = -1;
 	struct sheet_row *was = &sheet->rows[sheet->selected];
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];
-		if (row_selectable(row) && row->kind != ROW_FIELD && row->y >= top &&
+		if (row_selectable(row) && row->y >= top &&
 				row->y + row->h <= bottom && (best < 0 ||
 				abs(row->y - was->y) < abs(sheet->rows[best].y - was->y))) {
 			best = i;
@@ -4077,14 +4085,17 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 		struct qoo_toplevel *window = qoo_toplevel_by_id(launcher->cursor->server, sheet->window);
 		there = window && window->mapped;
 	} else if (sheet->menu == MENU_DESKTOP) {
-		there = sheet->desktop >= 0;
+		struct qoo_output *output = qoo_output_by_name(launcher->cursor->server, sheet->output);
+		there = output && sheet->desktop >= 0 && sheet->desktop < output->ndesktops;
 	} else if (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_WINDOWS) {
 		uint64_t drawn = sheet->drawn;
-		int selected = sheet->selected;
+		int selected = sheet->selected, scroll = sheet->scroll;
 		there = sheet_rebuild(launcher);
 		int width, height;
 		sheet_layout(launcher, &width, &height); // (the rows are new, if like the old)
-		if (there && (sheet->drawn != drawn || sheet->selected != selected)) {
+		sheet_show(launcher, sheet->selected); // (it may be further down now)
+		if (there && (sheet->drawn != drawn || sheet->selected != selected ||
+				sheet->scroll != scroll)) {
 			qoo_sheet_render(launcher);
 		}
 	}
@@ -4213,15 +4224,16 @@ void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	}
 }
 
-/* What the bar has no room for: the desktops of a screen, or (NULL) the windows.
- * It hangs from its button. */
-void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, int x, int y) {
+/* What the bar of a screen has no room for: its desktops, or the windows. It hangs
+ * from its button. */
+void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, bool windows,
+		int x, int y) {
 	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
 	if (!sheet) {
 		return;
 	}
-	sheet->menu = output ? MENU_DESKTOPS : MENU_WINDOWS;
-	if (output) {
+	sheet->menu = windows ? MENU_WINDOWS : MENU_DESKTOPS;
+	if (output) { // (a screen of somebody's own may be between two)
 		snprintf(sheet->output, sizeof(sheet->output), "%s", output->wlr_output->name);
 	}
 	sheet->ax = x;

@@ -786,7 +786,8 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	struct wlr_surface *surface = NULL;
 	double sx = 0, sy = 0;
 	enum qoo_shape shape = QOO_SHAPE_ARROW; // where no app says otherwise
-	bool dragging = cursor->pointer_cseat && cursor->pointer_cseat->seat->drag;
+	bool dragging = cursor->pointer_cseat && cursor->pointer_cseat->seat->drag &&
+		cursor->pointer_cseat->pointer_owner == cursor;
 	bool grabbing = cursor->grab_surface && cursor->buttons_down > 0 &&
 		!dragging && !server->locked;
 	if (grabbing && cursor->guest) {
@@ -834,6 +835,13 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	}
 
 	struct qoo_cseat *cs = qoo_cseat_for_surface(server, surface);
+	if (dragging && !server->locked && cs != cursor->pointer_cseat) {
+		/* What they drag stays in their hand over what is no part of that app: it is
+		 * on its way to another window of it. Let go of here, it goes nowhere. */
+		wlr_seat_pointer_notify_clear_focus(cursor->pointer_cseat->seat);
+		qoo_cursor_set_shape(cursor, cs ? QOO_SHAPE_NOT_ALLOWED : shape);
+		return;
+	}
 	if (!cs) {
 		if (cursor->pointer_cseat) {
 			qoo_cursor_leave_cseat(cursor);

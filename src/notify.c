@@ -87,17 +87,26 @@ static void notify_layout(struct qoo_notify *notify);
 
 /* ---- drawing ----------------------------------------------------------- */
 
+static struct qoo_output *toast_output(struct toast *toast);
+
+/* As wide as they are, or as there is room for. */
+static int toast_width(struct toast *toast) {
+	struct qoo_output *output = toast_output(toast);
+	int room = output ? output->usable.width - 2 * TOAST_MARGIN : 0;
+	return room <= 0 || room > TOAST_WIDTH ? TOAST_WIDTH : room < 200 ? 200 : room;
+}
+
 /* Where a question's buttons are, from its corner: 0 to refuse, 1 to allow. */
 static struct wlr_box question_button(struct toast *toast, int which) {
-	const int pad = 12, gap = 8, width = (TOAST_WIDTH - 2 * pad - 4 - gap) / 2;
+	const int pad = 12, gap = 8, width = (toast->box.width - 2 * pad - 4 - gap) / 2;
 	return (struct wlr_box){pad + 4 + which * (width + gap),
 		toast->box.height - pad - QUESTION_BUTTON_H, width, QUESTION_BUTTON_H};
 }
 
 static void toast_render(struct toast *toast) {
 	const int pad = 12, icon = 32;
-	int text_x = pad + 4 + icon + 10;
-	int text_w = TOAST_WIDTH - text_x - pad;
+	int text_x = pad + 4 + icon + 10, wide = toast_width(toast);
+	int text_w = wide - text_x - pad;
 	bool has_app = toast->app && toast->app[0];
 	bool has_body = toast->body && toast->body[0];
 	/* (A question is shown whole: nothing that is being agreed to may be
@@ -116,11 +125,11 @@ static void toast_render(struct toast *toast) {
 		(toast->question ? QUESTION_BUTTON_H + pad : 0);
 
 	struct wlr_buffer *buffer;
-	cairo_t *cr = qoo_canvas_begin(TOAST_WIDTH, height, &buffer);
+	cairo_t *cr = qoo_canvas_begin(wide, height, &buffer);
 	if (!cr) {
 		return;
 	}
-	qoo_rounded_rect(cr, 0.5, 0.5, TOAST_WIDTH - 1, height - 1, 10);
+	qoo_rounded_rect(cr, 0.5, 0.5, wide - 1, height - 1, 10);
 	cairo_set_source_rgba(cr, 0.125, 0.135, 0.175, 0.97);
 	cairo_fill_preserve(cr);
 	cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
@@ -153,7 +162,7 @@ static void toast_render(struct toast *toast) {
 	if (has_body) {
 		qoo_text_block(cr, "Sans 9", toast->body, text_x, y, text_w, lines, soft);
 	}
-	toast->box.width = TOAST_WIDTH;
+	toast->box.width = wide;
 	toast->box.height = height;
 	for (int i = 0; toast->question && i < 2; i++) {
 		struct wlr_box box = question_button(toast, i);
@@ -205,10 +214,13 @@ static void notify_layout(struct qoo_notify *notify) {
 			if (toast_output(toast) != output) {
 				continue;
 			}
+			if (toast->box.width != toast_width(toast)) {
+				toast_render(toast); // (it is on another screen, or that has another size)
+			}
 			bool fits = area.width > 0 && shown < TOAST_VISIBLE &&
 				y + toast->box.height <= area.y + area.height;
 			if (fits) {
-				int x = area.x + area.width - TOAST_WIDTH - TOAST_MARGIN;
+				int x = area.x + area.width - toast->box.width - TOAST_MARGIN;
 				if (!toast->node->node.enabled || toast->box.x != x ||
 						toast->box.y != y) {
 					toast->there_since = qoo_now_msec();
@@ -219,7 +231,7 @@ static void notify_layout(struct qoo_notify *notify) {
 					toast->box.y);
 				y += toast->box.height + TOAST_GAP;
 				shown++;
-				if (!toast->shown && toast->timeout_ms > 0) {
+				if (!toast->shown && toast->timeout_ms > 0 && !toast->question) {
 					/* The clock starts when it can actually be read. */
 					wl_event_source_timer_update(toast->timer, toast->timeout_ms);
 				}
@@ -420,7 +432,9 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	toast->question = question;
 	toast->bus = bus;
 	toast->timeout_ms = timeout_ms < 0 ? TOAST_DEFAULT_MS : timeout_ms;
-	wl_event_source_timer_update(toast->timer, 0);
+	/* (Whoever asks waits for the answer, and nobody else can ask meanwhile: so its
+	 * time runs from now, also where there is no room to show it.) */
+	wl_event_source_timer_update(toast->timer, question && timeout_ms > 0 ? timeout_ms : 0);
 	toast->has_color = cursor != NULL;
 	toast->cursor_id = cursor ? cursor->id : 0;
 	if (cursor) {

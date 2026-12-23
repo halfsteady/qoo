@@ -428,6 +428,12 @@ static struct ov_window *window_by_id(struct qoo_overview *ov, uint32_t id) {
 	return NULL;
 }
 
+/* Is that one of those that are there side by side? */
+static bool on_show(struct qoo_overview *ov, uint32_t id) {
+	struct ov_window *window = window_by_id(ov, id);
+	return window && window->desktop == ov->output->desktop;
+}
+
 /* Where a window is drawn now. */
 static void window_box(struct qoo_overview *ov, struct ov_window *window,
 		double *x, double *y, double *w, double *h, double *alpha) {
@@ -760,7 +766,7 @@ static void overview_refresh(struct qoo_overview *ov) {
 	}
 	if (changed) {
 		windows_fill(ov);
-		if (!window_by_id(ov, ov->selected)) {
+		if (!on_show(ov, ov->selected)) {
 			overview_select(ov, qoo_cursor_by_id(ov->server, ov->by));
 		}
 		overview_place(ov);
@@ -851,10 +857,12 @@ static int overview_tick(void *data) {
 		struct qoo_cursor *cursor;
 		bool waiting = false;
 		wl_list_for_each(cursor, &server->cursors, link) {
-			waiting = waiting || (qoo_grant_for_cursor(server, cursor->id) &&
+			struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
+			waiting = waiting || (grant && !grant->guest && // (who has their own picture)
 				qoo_cursor_output(cursor) == ov->output && !cursor->away);
 		}
-		if (waiting && qoo_now_msec() - ov->touched > IDLE_MS) {
+		const char *idle = getenv("QOO_OVERVIEW_IDLE_MS"); // (for the tests)
+		if (waiting && qoo_now_msec() - ov->touched > (idle ? (uint32_t)atoi(idle) : IDLE_MS)) {
 			qoo_overview_close(ov->output);
 			return 0;
 		}
@@ -1054,6 +1062,11 @@ static enum ov_part overview_hit(struct qoo_overview *ov, double lx, double ly,
 void qoo_overview_motion(struct qoo_cursor *cursor, double lx, double ly) {
 	struct qoo_overview *ov = qoo_cursor_output(cursor)->overview;
 	uint32_t id = 0;
+	if (ov->dragging && ov->drag_cursor != cursor->id &&
+			qoo_cursor_by_id(ov->server, ov->drag_cursor)) {
+		ov->touched = qoo_now_msec();
+		return; // (somebody else has a window in their hand: where it goes is theirs)
+	}
 	enum ov_part part = overview_hit(ov, lx, ly, &id);
 	int hot = part == OV_DESKTOP || part == OV_CROSS ? (int)id :
 		part == OV_PLUS ? ov->ndesktops : -1;
@@ -1173,7 +1186,11 @@ void qoo_overview_release(struct qoo_cursor *cursor) {
 			overview_pick(ov, cursor, id);
 			return;
 		}
-		int to = ov->hot;
+		uint32_t over = 0; // (where they are now, and not what was lit last)
+		enum ov_part part = overview_hit(ov, cursor->wlr_cursor->x, cursor->wlr_cursor->y,
+			&over);
+		int to = part == OV_DESKTOP || part == OV_CROSS ? (int)over :
+			part == OV_PLUS ? ov->ndesktops : -1;
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(ov->server, id);
 		bool goes = toplevel && toplevel->mapped && !toplevel->sticky &&
 			!toplevel->fullscreen; // (it may have been closed in their hand)
@@ -1281,7 +1298,7 @@ void qoo_overview_key(struct qoo_cursor *cursor, xkb_keysym_t sym, bool shift) {
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
 	case XKB_KEY_space:
-		overview_pick(ov, cursor, ov->selected);
+		overview_pick(ov, cursor, on_show(ov, ov->selected) ? ov->selected : 0);
 		break;
 	default:
 		if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {

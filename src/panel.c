@@ -133,9 +133,9 @@ static int panel_windows(struct qoo_panel *panel, struct qoo_toplevel **out,
 
 /* The windows that have a name in the bar `cursor` has before it, and that it
  * may see: the ones opened last first. */
-int qoo_panel_list(struct qoo_cursor *cursor, struct qoo_toplevel **out, int max) {
+int qoo_panel_list(struct qoo_cursor *cursor, struct qoo_output *output,
+		struct qoo_toplevel **out, int max) {
 	struct qoo_shadow *view = qoo_cursor_view(cursor);
-	struct qoo_output *output = qoo_cursor_output(cursor);
 	struct qoo_panel *panel = cursor->own ? cursor->panel : view ? view->panel :
 		output ? output->panel : NULL;
 	struct qoo_toplevel *windows[QOO_LISTED_MAX];
@@ -399,12 +399,13 @@ static void panel_render(struct qoo_panel *panel) {
 		char label[160];
 		int room = w - x - after - need - 2 * edge - clock_w - 2;
 		int full = desktop_button(panel, panel_desktop(panel), name_w, label, sizeof(label), &tw) + 16;
-		int least = full - (tw < name_w ? tw : name_w) + PANEL_NAME_LEAST;
+		int has = tw < name_w ? tw : name_w; // (what there is to take from)
+		int least = full - has + PANEL_NAME_LEAST;
 		if (room < full && room < least && !fit) {
 			timed = false; // (a phone has a clock of its own)
 			room += clock_w + edge;
 		}
-		name_w = room >= full ? name_w : name_w - (full - room) > 8 ? name_w - (full - room) : 8;
+		name_w = room >= full ? name_w : has - (full - room) > 8 ? has - (full - room) : 8;
 	} else {
 		int room = w - x - after - need - 2 * edge - clock_w - PANEL_PILL_LEAST - 12;
 		listed = desktops_crowd(panel, room < w / 2 ? room : w / 2);
@@ -703,7 +704,7 @@ zoom:
 			}
 			cairo_restore(cr);
 			bool seen = toplevel->seen_by[0] && bw > 60;
-			if (bw > 60) {
+			if (bw - 30 - (seen ? 30 : 8) >= 20) { // (or it is an ellipsis at most)
 				qoo_text_draw(cr, PANEL_FONT, title, x + 30, ty,
 					bw - 30 - (seen ? 30 : 8),
 					toplevel->minimized ? color_dim : color_text);
@@ -743,7 +744,7 @@ zoom:
 		}
 		if (shown < n) {
 			char more[16];
-			snprintf(more, sizeof(more), shown ? "+%d" : "%d", n - shown);
+			snprintf(more, sizeof(more), shown && n - shown < 100 ? "+%d" : "%d", n - shown);
 			list_button(cr, panel, NULL, more, x, PANEL_LIST_W, ty);
 		}
 	}
@@ -1431,8 +1432,8 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			qoo_launcher_toggle(cursor);
 		} else if (item->kind == PANEL_WINDOWS || (item->kind == PANEL_DESKTOPS &&
 				button != BTN_RIGHT)) {
-			qoo_menu_list(cursor, item->kind == PANEL_WINDOWS ? NULL : panel->output,
-				item->box.x, item->box.y + item->box.height + 4);
+			qoo_menu_list(cursor, panel->output, item->kind == PANEL_WINDOWS, item->box.x,
+				item->box.y + item->box.height + 4);
 			return;
 		} else if (item->kind == PANEL_DESKTOPS) {
 			qoo_menu_desktop(cursor, panel->output, (int)item->id - 1);
