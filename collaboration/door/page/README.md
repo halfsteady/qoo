@@ -1,0 +1,19 @@
+# Qoo screen chooser
+
+Serve `index.html` at the gateway root with `page.css` and `page.js` beside it. These are the only three page files needed at runtime. Use the JavaScript module MIME type for the script and for the gateway's local [noVNC RFB module](https://novnc.com/noVNC/docs/API.html) at `/novnc/core/rfb.js`. The module must accept an existing WebSocket as its second argument. There is no build step or external asset fetch.
+
+The page refreshes `GET /api/here` every five seconds while the chooser is visible. Each row in `people` can display a name, six-digit hex pointer colour, admin and agent badges, and an optional desktop. A failed refresh clears the list. The display name and appearance preference use local storage when available.
+
+**Open my screen** sends a trimmed name (1–40 Unicode code points) and the opening viewport dimensions in CSS pixels. **Join the main screen** uses only `screen=main`. Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. The page scales the picture locally and leaves the remote resolution alone. There is no browser clipboard integration. A refusal or a 20-second connection timeout removes the viewer. Reconnection requires a click.
+
+Names are unverified and appear in the own-screen request URL. Use only with trusted participants. The gateway controls admission and must validate requests independently of the form. For a gateway using one-shot strict audiences, require fresh owner approval before allowing a replacement interactive audience. The page cannot grant that approval.
+
+## Optional browser check
+
+With Node.js, Playwright Core (tested with 1.66.1) and Chromium available, run from the repository root. Set `CHROME` to the browser executable if it is outside Playwright's browser cache.
+
+```sh
+node collaboration/door/page/tests/page.cjs
+```
+
+The test intercepts requests in the browser and supplies sample people, a fake RFB module and simulated WebSockets. It opens no server and uses no credentials or live screens. Set `QOO_PREVIEW` to an existing directory to save sample layout screenshots. Check the gateway's packaged noVNC module, real connection and touch behavior separately.
