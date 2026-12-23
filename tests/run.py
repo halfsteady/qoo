@@ -8587,6 +8587,204 @@ sys.stdin.read()
 test_lending_says_yes_once.env = {"QOO_AGENT_WINDOWS": None}
 
 
+class Browser:
+    """What a page does at the one address (scripts/qoo-door): it opens a
+    WebSocket there, and speaks VNC over it. To Vnc it is a socket."""
+
+    def __init__(self, port, query, **headers):
+        self.line = socket.create_connection(("127.0.0.1", port), timeout=10)
+        said = {"Host": f"127.0.0.1:{port}", "Origin": f"http://127.0.0.1:{port}", "Upgrade": "websocket",
+                "Connection": "Upgrade", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Protocol": "binary",
+                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
+        said.update({name.replace("_", "-"): value for name, value in headers.items()})
+        self.line.sendall((f"GET /ws?{query} HTTP/1.1\r\n" + "".join(
+            f"{name}: {value}\r\n" for name, value in said.items() if value) + "\r\n").encode())
+        self.left, self.over, self.why = b"", b"", None
+        while b"\r\n\r\n" not in self.left:
+            more = self.line.recv(4096)
+            if not more:
+                break
+            self.left += more
+        head, _, self.left = self.left.partition(b"\r\n\r\n")
+        self.status = int(head.split()[1])
+        self.head = head.decode()
+
+    def send(self, kind, data, mask=b"\x07\x21\x03\x55", last=True):
+        n = len(data)
+        head = bytes([(0x80 if last else 0) | kind]) + (
+            bytes([0x80 | n]) if n < 126 else struct.pack(">BH", 0xFE, n))
+        self.line.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def sendall(self, data):
+        self.send(2, data)
+
+    def exactly(self, n):
+        while len(self.left) < n:
+            more = self.line.recv(65536)
+            if not more:
+                raise ConnectionError(self.why or "it hung up")
+            self.left += more
+        data, self.left = self.left[:n], self.left[n:]
+        return data
+
+    def recv(self, n):
+        while not self.over:
+            first, size = self.exactly(2)
+            size = struct.unpack(">H", self.exactly(2))[0] if size == 126 else \
+                struct.unpack(">Q", self.exactly(8))[0] if size == 127 else size
+            data = self.exactly(size)
+            if first & 15 == 8:
+                self.why = data[2:].decode()
+                return b""
+            elif first & 15 == 9:
+                self.send(10, data)
+            elif first & 15 == 2:
+                self.over = data
+        data, self.over = self.over[:n], self.over[n:]
+        return data
+
+    def settimeout(self, seconds):
+        self.line.settimeout(seconds)
+
+    def close(self):
+        self.line.close()
+
+    def reason(self):
+        """Why it was shown out."""
+        while self.recv(65536):
+            pass
+        return self.why
+
+    def viewer(self):
+        Vnc._connect, was = staticmethod(lambda port: self), Vnc._connect
+        try:
+            return Vnc(0)
+        finally:
+            Vnc._connect = staticmethod(was)
+
+
+def test_one_address(s):
+    """scripts/qoo-door: one address that everybody comes in by, each with a
+    browser of their own, and has a screen of their own or joins the main one."""
+    import urllib.error
+    import urllib.request
+    door = os.path.join(ROOT, "scripts", "qoo-door")
+    typed = os.path.join(s.dir, "typed")
+    s.cmd("move", 1, 500, 350)
+    a = s.terminal(1, typed)["id"]
+    server = subprocess.Popen([sys.executable, "-B", door, "--listen", "127.0.0.1:0", "--stay", "2", "--name",
+                               "qoo.example", "--most", "4"], env=s.env, text=True,
+                              stdout=subprocess.PIPE, stderr=s.log)
+    s.helpers.append(server)
+    port = int(server.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
+
+    def get(path, host=f"127.0.0.1:{port}", method="GET"):
+        ask = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"Host": host}, method=method)
+        try:
+            with urllib.request.urlopen(ask, timeout=10) as reply:
+                return reply.status, reply.read(), reply.headers
+        except urllib.error.HTTPError as error:
+            return error.code, error.read(), error.headers
+
+    def fetch(path):
+        return get(path)[0]
+
+    # What there is to be had, and nothing else.
+    status, page, headers = get("/")
+    assert status == 200 and b"Open my screen" in page and "script-src 'self'" in headers["Content-Security-Policy"]
+    assert get("/novnc/core/rfb.js")[0] == 200 and get("/page.js")[2]["Content-Type"].startswith("text/javascript")
+    for path in ("/README.md", "/../README.md", "/%2e%2e/README.md", "/novnc/core/../../../../etc/passwd",
+                 "/novnc/core/%2e%2e/%2e%2e/vnc.html", "/novnc/vnc.html", "/novnc/core/", "//etc/passwd"):
+        assert fetch(path) == 404, path
+    assert get("/", method="POST")[0] == 405
+    # By its own names only.
+    assert get("/", "qoo.example")[0] == get("/", f"localhost:{port}")[0] == 200
+    assert get("/", "elsewhere.example")[0] == get("/api/here", f"elsewhere.example:{port}")[0] == 421
+    for headers in ({"Origin": "http://elsewhere.example"}, {"Origin": None}, {"Origin": "null"},
+                    {"Origin": "http://127.0.0.1:1"}, {"Host": "elsewhere.example", "Origin": "http://elsewhere.example"}):
+        assert Browser(port, "screen=main", **headers).status in (403, 421), headers
+    assert Browser(port, "screen=main", Upgrade="").status == 400
+    assert len(s.cursors()) == 1
+    # Two people come in, and each looks at another desktop.
+    alex = Browser(port, "screen=own&name=Alex&width=1000&height=700")
+    assert alex.status == 101 and "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" in alex.head
+    alex = alex.viewer()
+    robin = Browser(port, "screen=own&name=Robin%20B&width=800&height=600").viewer()
+    assert (alex.width, alex.height, robin.width, robin.height) == (1000, 700, 800, 600)
+    people = lambda: {p["name"]: p for p in json.loads(get("/api/here")[1])["people"]}
+    wait_for(lambda: {"Alex", "Robin B"} <= set(people()), "them to be here", timeout=5)
+    assert people()["1"]["admin"] and not people()["Alex"]["admin"] and people()["Alex"]["desktop"] == "Desktop 1"
+    their = {p["name"]: p for p in s.cmd("people")["people"]}
+    cursor, other = their["Alex"]["cursor"], their["Robin B"]["cursor"]
+    wait_for(lambda: s.cursors()[cursor]["devices"] and s.cursors()[other]["devices"], "their mice")
+    at = lambda who: s.cursors()[who]["desktop"]
+    item = lambda who, n: next((i["x"] + 8, i["y"] + 12) for i in s.cmd("panel", who)["items"]
+                               if (i["kind"], i["id"]) == ("desktop", n))
+    alex.click(*item(cursor, 2))
+    robin.click(*item(other, 3))
+    wait_for(lambda: (at(cursor), at(other)) == (2, 3), "each to be where they went")
+    assert s.cmd("desktops")["screens"][0]["current"] == 1
+    robin.click(*item(other, 1))
+    wait_for(lambda: at(other) == 1, "them to be back")
+    told = s.cmd("audience", their["Robin B"]["audience"], "see")
+    w = next(w for w in told["windows"] if w["id"] == a)
+    robin.click(round(w["x"] + 60), round(w["y"] + 60))
+    wait_for(lambda: s.cursors()[other]["focus"] == a, "them to be in it")
+    robin.type("from afar\n")
+    expect_file(typed, "from afar\n")
+    # Their window gets another size, and so does what they see.
+    size = lambda: next((x["width"], x["height"]) for x in s.cmd("audiences")["audiences"]
+                        if x["id"] == their["Alex"]["audience"])
+    alex.s.send(1, b"size 900x640")
+    wait_for(lambda: size() == (900, 640), "the other size")
+    for nonsense in (b"size 1x", b"size", b"\xff\xfe", b"end"):
+        alex.s.send(1, nonsense)
+        if nonsense == b"size 1x":
+            assert "How big" in alex.s.reason()
+            break
+    # Gone for a moment, they find it as they left it; for longer, and it goes.
+    alex = Browser(port, "screen=own&name=Alex&width=900&height=640").viewer()
+    assert s.cursors()[cursor]["desktop"] == 2
+    alex.close()
+    wait_for(lambda: cursor not in s.cursors(), "them to have gone", timeout=8)
+    assert other in s.cursors() and a in s.windows()
+    # (And when they come back, it is to where they were.)
+    alex = Browser(port, "screen=own&name=Alex&width=900&height=640").viewer()
+    cursor = next(p for p in s.cmd("people")["people"] if p["name"] == "Alex")["cursor"]
+    assert at(cursor) == 2
+    # The main screen, with a cursor of their own there. (The first to come has
+    # the one that nobody has in their hand.)
+    known = set(s.cursors())
+    first = Browser(port, "screen=main").viewer()
+    first.pointer(500, 400)
+    wait_for(lambda: (s.cursors()[1]["x"], s.cursors()[1]["y"]) == (500, 400), "the first one to be moved")
+    guest = Browser(port, "screen=main").viewer()
+    guest.pointer(300, 200)  # (it is there from when they first move)
+    here = wait_for(lambda: set(s.cursors()) - known, "another cursor").pop()
+    wait_for(lambda: (s.cursors()[here]["x"], s.cursors()[here]["y"]) == (300, 200), "it to be moved")
+    guest.close()
+    wait_for(lambda: here not in s.cursors(), "it to go with them")
+    first.close()
+    # What is wrong is said.
+    for query, why in (("screen=own&name=&width=800&height=600", "called"), ("screen=other", "no such screen"),
+                       ("screen=own&name=Sam&width=a&height=600", "big"),
+                       ("screen=own&name=" + 41 * "x" + "&width=800&height=600", "called"),
+                       ("screen=own&name=a%0Aquit&width=800&height=600", "name")):
+        assert why in Browser(port, query).reason(), query
+    more = [Browser(port, "screen=own&name=Sam&width=800&height=600") for _ in range(2)]
+    for one in more:
+        one.viewer()
+    assert "too many" in Browser(port, "screen=main").reason()
+    # Shown out at the main screen, they are told so.
+    s.cmd("audience", their["Robin B"]["audience"], "end")
+    assert "closed at the main screen" in robin.s.reason()
+    # And the door goes, with everybody who came by it.
+    server.terminate()
+    assert server.wait(10) == 0
+    wait_for(lambda: len(s.cursors()) == 1 and not s.cmd("audiences")["audiences"], "them all to be gone")
+    s.alive()
+
+
 class Own:
     """Somebody with a screen of their own, and what is where on it."""
 
@@ -8660,6 +8858,8 @@ def test_a_screen_of_ones_own(s):
     letter = wait_for(lambda: set(s.windows()) - known, "the window").pop()
     wait_for(lambda: s.cursors()[alex.cursor]["focus"] == letter, "it to be theirs")
     assert s.windows()[letter]["desktop"] == 2 and showing() == 1
+    assert "started_by" not in s.windows()[letter]  # (that is said of programs)
+    assert s.windows()[letter]["opened_by"] == alex.who
     wait_for(lambda: os.path.exists(typed), "the terminal")
     s.type(alex.cursor, "dear robin\n")
     expect_file(typed, "dear robin\n")
@@ -9109,6 +9309,7 @@ TESTS = [
     test_an_infinite_desktop_on_ones_own_screen,
     test_what_somebody_may_on_their_own_screen,
     test_a_screen_of_ones_own_by_the_door,
+    test_one_address,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
 ]

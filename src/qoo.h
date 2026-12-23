@@ -228,6 +228,8 @@ struct qoo_person {
 	enum qoo_level most;  // and never more than this
 	bool opens; // may open apps, even where they may otherwise only look
 	struct qoo_had *had; // what they may do, before something was said (access.c)
+	char was_on[32];     // the screen whose desktop their own screen was at
+	int was_at;          // last, and which one that was: where they come back to
 };
 
 struct qoo_grant {

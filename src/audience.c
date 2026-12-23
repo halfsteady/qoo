@@ -1185,9 +1185,16 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 	struct qoo_audience *audience = qoo_audience_by_id(server, qoo_audience_of(who));
 	bool there = audience != NULL;
 	if (!audience) {
-		/* Where the main screen is, if that is for them; or the first that is. */
-		struct qoo_output *output, *on = NULL;
-		int desktop = -1;
+		/* Where they were; or where the main screen is, if that is for them; or
+		 * the first that is. */
+		struct qoo_output *output, *on = who->was_on[0] ?
+			qoo_output_by_name(server, who->was_on) : NULL;
+		int desktop = who->was_at;
+		if (!on || wlr_box_empty(&on->box) || desktop >= on->ndesktops ||
+				qoo_level_on(who, on, desktop, NULL) <= QOO_NOTHING) {
+			on = NULL;
+			desktop = -1;
+		}
 		wl_list_for_each(output, &server->outputs, link) {
 			for (int i = -1; i < output->ndesktops && desktop < 0; i++) {
 				int d = i < 0 ? output->desktop : i;

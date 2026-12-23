@@ -785,6 +785,13 @@ void qoo_own_end(struct qoo_audience *audience) {
 	struct qoo_server *server = audience->server;
 	struct qoo_cursor *cursor = audience->cursor;
 	if (cursor) {
+		struct qoo_output *at = NULL;
+		int desktop = qoo_cursor_desktop(cursor, &at);
+		if (at && audience->who) {
+			snprintf(audience->who->was_on, sizeof(audience->who->was_on), "%s",
+				at->wlr_output->name);
+			audience->who->was_at = desktop;
+		}
 		qoo_launcher_close(cursor);
 		qoo_cursor_end_interactive(cursor);
 		qoo_guest_let_go(cursor);

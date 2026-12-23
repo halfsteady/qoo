@@ -230,7 +230,7 @@ enum qoo_apart qoo_apart_chosen(struct qoo_server *server) {
 /* Why what a cursor starts cannot be kept as it should be: NULL if it can. It
  * is then not started at all, rather than started without. */
 const char *qoo_apart_trouble(struct qoo_server *server, struct qoo_cursor *cursor) {
-	struct qoo_grant *grant = cursor ? qoo_grant_for_cursor(server, cursor->id) : NULL;
+	struct qoo_grant *grant = qoo_lent(cursor); // (people open what anybody here does)
 	if (!grant || grant->apart != QOO_APART_BOX) {
 		return NULL;
 	}
@@ -293,7 +293,7 @@ void qoo_apart_write(struct qoo_server *server, FILE *out, struct qoo_grant *gra
  * *open: it needs none. */
 struct qoo_door *qoo_door_for(struct qoo_server *server, struct qoo_cursor *cursor,
 		bool *open) {
-	struct qoo_grant *grant = cursor ? qoo_grant_for_cursor(server, cursor->id) : NULL;
+	struct qoo_grant *grant = qoo_lent(cursor); // (people open what anybody here does)
 	*open = !grant || grant->apart == QOO_APART_OPEN;
 	if (*open) {
 		return NULL;
