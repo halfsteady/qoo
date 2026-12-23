@@ -147,7 +147,7 @@ class Vnc:
         if whole:
             self.seen = bytearray(self.width * self.height * 4)
             self.s.sendall(struct.pack("!BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
-            self.s.sendall(struct.pack("!BxHi", 2, 1, 0))
+            self.s.sendall(struct.pack("!BxHii", 2, 2, 0, -223))  # (as it is; and another size)
             self.s.sendall(struct.pack("!BBHHHH", 3, 0, 0, 0, self.width, self.height))
         area, any_came = 0, False
         while select.select([self.s], [], [], quiet if any_came or not whole else 5)[0]:
@@ -155,6 +155,9 @@ class Vnc:
             self._read(1)
             for _ in range(struct.unpack("!H", self._read(2))[0]):
                 x, y, w, h, encoding = struct.unpack("!HHHHi", self._read(12))
+                if encoding == -223:
+                    self.width, self.height, self.seen = w, h, bytearray(w * h * 4)
+                    continue
                 assert encoding == 0, f"unexpected encoding {encoding}"
                 data = self._read(w * h * 4)
                 for row in range(h):
@@ -12388,6 +12391,27 @@ def test_a_choice_stays_what_somebody_chose(s):
     s.alive()
 
 
+def test_a_menu_of_a_screen_that_goes(s):
+    """A screen is turned off while somebody chooses what everybody may do on a desktop
+    of it: that is no choice any more, and nothing is changed by it."""
+    other = s.cmd("output-add", "1280x720")["name"]
+    Own(s, "Alex", "800x600")
+    s.cmd("move", 1, 400, 300)
+    about = lambda: s.cmd("sheet", 1, "desktop", other, 1) and sheet_row(s, "who-everyone")
+    assert about()["pick"] == "all"
+    cell = next(c for c in about()["cells"] if c["name"] == "see")
+    lines = [f"output {other} off", f"move 1 {cell['x'] + cell['width'] // 2} {cell['y'] + cell['height'] // 2}",
+             "button 1 left down", "button 1 left up"]
+    s.q.sock.sendall("".join(line + "\n" for line in lines).encode())
+    assert all(json.loads(s.q.file.readline())["ok"] for _ in lines)
+    time.sleep(0.2)
+    s.cmd("output", other, "on")
+    assert about()["pick"] == "all", about()
+    pick(s, "who-everyone", "see")  # (as it is with the screen there)
+    assert about()["pick"] == "see", about()
+    s.alive()
+
+
 def test_what_is_picked_can_be_seen(s):
     """On a small screen a list is longer than there is room for. What Enter, or a
     click, is for is always in sight: when it is opened, when it is scrolled, and
@@ -13210,7 +13234,27 @@ def test_two_viewers_miss_nothing(s):
             first.follow(quiet=0.06)
         for viewer in (first, second):
             same(viewer, (size, viewer is first, "small"))
-            viewer.close()
+            if size == "500x400":
+                viewer.close()
+    # Both go on looking while it gets smaller, larger and sharper; each time with
+    # something new at the side of it that they have not been sent.
+    for size in ("330x260@2", "660x520", "500x400@2", "501x401", "390x500@2"):
+        w, h, dense = (int(n) for n in re.fullmatch(r"(\d+)x(\d+)@?(\d?)", size + ("" if "@" in size else "@1")).groups())
+        now = alex.now()
+        # (Both at once, and only that: wayvnc 0.9.1 ends when a picture gets smaller
+        # while it has more for a viewer than that one has asked for yet.)
+        s.q.sock.sendall(f"move {alex.cursor} {now['width'] - 20} {now['height'] - 20}\n"
+                         f"audience {alex.id} size {size}\n".encode())
+        assert all(json.loads(s.q.file.readline())["ok"] for _ in range(2)), size
+        for viewer in (first, second):
+            same(viewer, (size, viewer is first))
+            assert (viewer.width, viewer.height) == (w * dense, h * dense), (size, viewer.width, viewer.height)
+        alex.cmd("move", 5, 200)
+        for viewer in (first, second):
+            same(viewer, (size, viewer is first, "after"))
+        app.do("spot", "two", 0, 0, 300, 200, "%06x" % dice.randrange(1 << 24))
+        for viewer in (first, second):
+            same(viewer, (size, viewer is first, "and an app"))
     s.alive()
 
 
@@ -13469,6 +13513,136 @@ def test_a_dialog_and_who_is_beside_it(s):
     s.cmd("minimize", letter)
     settled(s)
     assert front() == "over" and frame() != was, order()
+    s.alive()
+
+
+def test_all_of_them_move(s):
+    """A screen goes, with windows on it that are pinned on top and dialogs of theirs:
+    each of them is on another one then, and back when it is there again."""
+    first = screen_name(s)
+    other = s.cmd("output-add", "1280x720")["name"]
+    s.cmd("move", 1, 2200, 300)
+    app = Told(s, 1)
+    ids = {}
+    for n in "abc":
+        ids["one" + n] = app.new("one" + n)
+        ids["asks" + n] = app.new("asks" + n, "one" + n)
+    where = lambda: {w["title"]: w["output"] for w in s.windows().values()}
+    order = lambda: [w["title"] for w in s.cmd("windows")["windows"]]
+    assert set(where().values()) == {other}, where()
+    for how in (("output", other, "off"), ("output", other, "on"), ("output-remove", other)):
+        # (Each pinned one first, and what it asks after that: they are to change places
+        # as soon as one of them has moved.)
+        for n in "bca":
+            s.cmd("pin", ids["one" + n], "top")
+        s.cmd("focus", 1, ids["onea"])
+        s.cmd(*how)
+        now = other if how[-1] == "on" else first
+        assert set(where().values()) == {now}, (how, where())
+        assert all(order().index("asks" + n) < order().index("one" + n) for n in "abc"), (how, order())
+        for n in "bca":
+            s.cmd("pin", ids["one" + n], "top", "off")
+    s.alive()
+
+
+def test_in_front_where_it_is_drawn(s):
+    """What the list has in front is drawn in front: a window that comes back, one that
+    is somebody's dialog from now on, and the dialog of a dialog that is elsewhere."""
+    s.cmd("move", 1, 500, 400)
+    app = Told(s, 1)
+    colors = {"red": "cc2222", "blue": "2222cc", "green": "20a040"}
+    for name in colors:
+        app.new(name)
+        app.do("spot", name, 0, 0, 400, 300, colors[name])
+    ids = {w["title"]: n for n, w in s.windows().items()}
+    x, y = (max(s.windows()[n][k] for n in ids.values()) + 40 for k in ("x", "y"))  # (on all of them)
+    alex = Own(s, "Alex", "1000x700")
+    alex.cmd("move", 990, 690)
+    s.cmd("move", 1, 1580, 880)
+
+    def front():
+        """In both pictures, and for a click."""
+        settled(s)
+        time.sleep(0.4)
+        name_of = lambda got: next((n for n, c in colors.items() if near(got, bytes.fromhex(c), 8)), got)
+        there = s.windows()[ids["red"]]
+        told = next(w for w in alex.see()["windows"] if w["id"] == ids["red"])
+        k = told["width"] / there["width"]
+        got = {name_of(s.pixel("front", x, y)), name_of(alex.pixel(
+            round(told["x"] + (x - there["x"]) * k), round(told["y"] + (y - there["y"]) * k)))}
+        listed = [w["title"] for w in s.cmd("windows")["windows"] if w["desktop"] == 1 and not w["minimized"]
+                  and w["title"] in colors]
+        assert got == {listed[0]}, (got, listed)
+        return listed[0]
+    assert front() == "green"
+    s.cmd("focus", 1, ids["blue"])
+    assert front() == "blue"
+    # (What is behind the other as it was drawn, and is the first of them again.)
+    s.cmd("focus", 1, ids["green"])
+    assert front() == "green"
+    app.do("hide", "blue")
+    s.cmd("move", 1, 500, 400)
+    app.do("show", "blue")
+    ids["blue"] = titled(s, "blue")["id"]
+    s.cmd("move", 1, 1580, 880)
+    assert front() == "blue"
+    # It has a window it belongs to only now.
+    s.cmd("focus", 1, ids["red"])
+    assert front() == "red"
+    app.do("child", "blue", "red")
+    assert front() == "blue"
+    # A dialog of that dialog, which is somewhere else.
+    app.do("child", "green", "blue")
+    assert front() == "green"
+    for name in ("blue", "green"):
+        s.cmd("send", ids[name], "desktop", 2)
+    s.cmd("focus", 1, ids["red"])
+    assert front() == "red"
+    s.cmd("send", ids["green"], "desktop", 1)
+    assert front() == "green"
+    app.do("child", "green", "-")
+    s.cmd("focus", 1, ids["red"])
+    assert front() == "red"
+    s.alive()
+
+
+def test_carried_while_desktops_go(s):
+    """Desktops get other numbers while somebody carries a window about the overview: it
+    goes where they let go of it. One that has been sent off meanwhile does not."""
+    a = s.terminal(1, os.path.join(s.dir, "a.txt"))["id"]
+    s.cmd("move", 1, 1500, 850)
+    names = ("one", "two", "three", "four")
+    for n, name in enumerate(names):
+        s.cmd("desktop-name", screen_name(s), n + 1, name)
+    at = lambda: s.cmd("desktops")["screens"][0]["names"][s.windows()[a]["desktop"] - 1]
+
+    def carry(to):
+        if not overview(s)["open"]:
+            overview(s, 1, "on")
+        settled(s)
+        view = overview(s)
+        s.cmd("move", 1, *middle({w["id"]: w for w in view["windows"]}[a]))
+        s.cmd("button", 1, "left", "down")
+        s.cmd("move", 1, *middle(view["new"] if to == "new" else view["desktops"][to]))
+    s.cmd("send", a, "desktop", 2)
+    s.cmd("desktop", 1, 2)
+    carry(3)
+    s.cmd("desktop-remove", screen_name(s), 1)
+    settled(s)
+    s.cmd("move", 1, *middle(overview(s)["desktops"][2]))
+    s.cmd("button", 1, "left", "up")
+    assert at() == "four", at()
+    # Sent off, and then it has the number that it was carried from.
+    s.cmd("send", a, "desktop", 2)
+    s.cmd("desktop", 1, 2)
+    assert at() == "three"
+    carry("new")
+    s.cmd("send", a, "desktop", 3)
+    s.cmd("desktop-remove", screen_name(s), 1)
+    settled(s)
+    s.cmd("move", 1, *middle(overview(s)["new"]))
+    s.cmd("button", 1, "left", "up")
+    assert at() == "four" and len(overview(s)["desktops"]) == 2, (at(), overview(s)["desktops"])
     s.alive()
 
 
@@ -13908,7 +14082,8 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_in_front_where_it_is_drawn,
+         test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
@@ -13923,7 +14098,7 @@ TESTS = [
     test_what_is_closed_is_not_told,
     test_a_bar_with_little_room, test_a_main_screen_with_little_room,
     test_a_bar_has_a_way_to_everything, test_a_list_goes_on_being_of_what_there_is,
-    test_what_is_picked_can_be_seen, test_a_pause_is_for_a_key_that_is_held_too, test_what_is_open_stays_when_the_screen_turns,
+    test_a_menu_of_a_screen_that_goes, test_what_is_picked_can_be_seen, test_a_pause_is_for_a_key_that_is_held_too, test_what_is_open_stays_when_the_screen_turns,
     test_a_name_that_can_be_kept,
     test_a_screen_of_ones_own_by_the_door,
     test_one_address,

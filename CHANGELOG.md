@@ -16,6 +16,8 @@
 - On a sharp screen of somebody's own, and with *Fit*, the titles and buttons of windows, names and pointers are drawn as sharp as the screen is, and no longer made larger.
 - Fixed: with a graphics card at work (`WLR_RENDERER=gles2`), the names of others were missing on a screen of somebody's own.
 - Fixed: the dialog of an app no longer disappears behind its own window when that is clicked. It stays on top with a window that is pinned on top; one that is on another desktop is left where it is there; and one that comes back to its window is before that again.
+- Fixed: a window that comes back, or that an app opens late, is drawn in front when it is the one in front. One that turns out to be a dialog of another later on is put before it then, also when what is between the two is on another desktop.
+- Fixed: a window that is carried about the overview goes where it is let go of, also when desktops are taken away meanwhile. And what a menu says of a desktop is not done any more once the screen it is on has been turned off.
 - Fixed: a window that opens for nobody in particular is not put over one that is pinned on top.
 - Fixed: a window that is carried from an infinite desktop to a screen with edges has its title where it can be reached.
 - Fixed: when the screen gets narrower while a question is there, *Allow* could come to be where *Refuse* was, under a click that was on its way. Such a click is no answer now.

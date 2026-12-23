@@ -693,9 +693,13 @@ void qoo_toplevels_ask_first(struct qoo_toplevel **order, int n, bool anywhere) 
 	for (int depth = 0; again && depth <= n; depth++) {
 		again = false;
 		for (int i = 1; i < n; i++) {
+			/* (One between them may be somewhere else.) */
 			struct qoo_toplevel *it = order[i], *parent = qoo_toplevel_parent(it);
-			int at = parent && (anywhere || together(it, parent)) ?
-				place_in(parent, order, i) : -1;
+			while (parent && !(anywhere ? place_in(parent, order, n) >= 0 :
+					together(it, parent))) {
+				parent = qoo_toplevel_parent(parent);
+			}
+			int at = parent ? place_in(parent, order, i) : -1;
 			if (at >= 0) {
 				memmove(order + at + 1, order + at, (size_t)(i - at) * sizeof(*order));
 				order[at] = it;
@@ -719,8 +723,9 @@ static void stack(struct qoo_toplevel **order, int i) {
 
 /* Every window where it belongs: `first` (may be NULL) in front, with its dialogs;
  * above it the ones that are pinned on top, with theirs; and the others as they were.
- * Only where that is another order than before is a picture out of date by it. */
-static void order_put(struct qoo_server *server, struct qoo_toplevel *first) {
+ * Only where that is another order than before is a picture out of date by it. False:
+ * it was in order. (The list is made anew: not while somebody goes through it.) */
+static bool order_put(struct qoo_server *server, struct qoo_toplevel *first) {
 	int count = wl_list_length(&server->toplevels), n = 0, all = 0;
 	struct qoo_toplevel *each, *old[count + 1], *raised[count + 1], *group[count + 1],
 		*order[count + 1];
@@ -750,7 +755,7 @@ static void order_put(struct qoo_server *server, struct qoo_toplevel *first) {
 	}
 	qoo_toplevels_ask_first(order, n, false);
 	if (!memcmp(order, old, (size_t)n * sizeof(*order))) {
-		return;
+		return false;
 	}
 	for (int i = 0; i < n; i++) {
 		wl_list_remove(&order[i]->link);
@@ -777,6 +782,28 @@ static void order_put(struct qoo_server *server, struct qoo_toplevel *first) {
 		}
 	}
 	qoo_audience_touch(server); // (there may be others beside one in their picture)
+	return true;
+}
+
+static void order_mend(void *data) {
+	struct qoo_server *server = data;
+	server->order_idle = NULL;
+	if (order_put(server, NULL)) {
+		qoo_covered_update(server);
+		struct qoo_cursor *cursor;
+		wl_list_for_each(cursor, &server->cursors, link) {
+			qoo_cursor_update_pointer(cursor, qoo_now_msec());
+		}
+	}
+}
+
+/* A window has come to others, or gone from them, or is a dialog of another one now.
+ * Whoever did that may be doing it to all of them, one after the other: they are put
+ * in order when that is done. */
+static void order_soon(struct qoo_server *server) {
+	if (!server->order_idle) {
+		server->order_idle = wl_event_loop_add_idle(server->loop, order_mend, server);
+	}
 }
 
 /* Put a window in front, and its dialogs before it. */
@@ -1034,7 +1061,7 @@ void qoo_toplevel_toggle_maximize(struct qoo_toplevel *toplevel) {
  * stays as big as the screen either way.
  */
 void qoo_covered_update(struct qoo_server *server) {
-	order_put(server, NULL); // (one may have come back to those it belongs with)
+	order_soon(server); // (one may have come back to those it belongs with)
 	qoo_desktop_sweep(server);
 	qoo_views_covered(server);
 	struct qoo_output *output;
@@ -1610,6 +1637,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		qoo_toplevel_set_frame_box(toplevel, &fit);
 	}
 	qoo_toplevel_apply_view(toplevel);
+	qoo_toplevel_restack(server); // (it is drawn where it was made, or was last)
 	qoo_toplevel_raise(toplevel);
 
 	qoo_toplevel_refresh_focus(toplevel);
@@ -1740,6 +1768,11 @@ static void toplevel_handle_set_title(struct wl_listener *listener, void *data) 
 	qoo_panel_update(toplevel->server);
 }
 
+static void toplevel_handle_set_parent(struct wl_listener *listener, void *data) {
+	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, set_parent);
+	order_soon(toplevel->server);
+}
+
 static void toplevel_drop_decoration(struct qoo_toplevel *toplevel) {
 	if (toplevel->decoration) {
 		wl_list_remove(&toplevel->decoration_destroy.link);
@@ -1780,6 +1813,7 @@ static void toplevel_handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&toplevel->request_minimize.link);
 	wl_list_remove(&toplevel->request_fullscreen.link);
 	wl_list_remove(&toplevel->set_title.link);
+	wl_list_remove(&toplevel->set_parent.link);
 	wl_list_remove(&toplevel->link);
 	wlr_scene_node_destroy(&toplevel->tree->node);
 	free(toplevel->chip_colors);
@@ -1904,6 +1938,8 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 		&toplevel->request_fullscreen);
 	toplevel->set_title.notify = toplevel_handle_set_title;
 	wl_signal_add(&xdg_toplevel->events.set_title, &toplevel->set_title);
+	toplevel->set_parent.notify = toplevel_handle_set_parent;
+	wl_signal_add(&xdg_toplevel->events.set_parent, &toplevel->set_parent);
 }
 
 /* ---- decorations ------------------------------------------------------- */

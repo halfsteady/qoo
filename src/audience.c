@@ -594,7 +594,7 @@ bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client
 					found = found || !strcmp(what, means[i]);
 				}
 				/* (There are two of these: theirs is the one that copies less.) */
-				found = found && (global == server->capture_global ||
+				found = found && (global == server->capture_global || !server->capture_global ||
 					strcmp(what, "ext_output_image_capture_source_manager_v1"));
 				for (int i = 0; hands[i] && audience->input; i++) {
 					found = found || !strcmp(what, hands[i]);

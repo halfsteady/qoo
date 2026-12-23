@@ -591,6 +591,9 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "next")) {
 		snprintf(!strcmp(word[2], "key") ? it->opens_by_key : it->opens_by_click,
 			sizeof(it->opens_by_key), "%s", word[3]);
+	} else if (!strcmp(word[0], "child")) {
+		struct surface *of = by_name(word[2]);
+		xdg_toplevel_set_parent(it->toplevel, of ? of->toplevel : NULL);
 	} else if (!strcmp(word[0], "hide")) {
 		wl_surface_attach(it->wl, NULL, 0, 0);
 		wl_surface_commit(it->wl);

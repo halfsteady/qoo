@@ -1142,7 +1142,6 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 	case OV_WINDOW:
 		/* (Whether it is picked or carried off is seen when it is let go.) */
 		if (!ov->drag_window || !qoo_cursor_by_id(ov->server, ov->drag_cursor)) {
-			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(ov->server, id);
 			ov->drag_window = id;
 			ov->drag_desktop = toplevel ? toplevel->desktop : -1;
 			ov->drag_cursor = cursor->id;
@@ -1171,6 +1170,22 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 	default:
 		qoo_overview_close(output);
 		break;
+	}
+}
+
+/* A desktop was put in at `index` (by +1) or taken out there (by -1): the one a window
+ * is carried from has another number now. (With that one gone, so is where it was: it
+ * is not carried any more.) */
+void qoo_overview_renumber(struct qoo_output *output, int index, int by) {
+	struct qoo_overview *ov = output->overview;
+	if (!ov || !ov->drag_window) {
+		return;
+	}
+	if (by < 0 && ov->drag_desktop == index) {
+		ov->drag_window = 0;
+		ov->dragging = false;
+	} else if (ov->drag_desktop > index || (by > 0 && ov->drag_desktop == index)) {
+		ov->drag_desktop += by;
 	}
 }
 

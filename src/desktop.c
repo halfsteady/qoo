@@ -1441,6 +1441,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	output->desktop_access[index] = access;
 	output->ndesktops++;
 	qoo_sheet_renumber(output, index, 1);
+	qoo_overview_renumber(output, index, 1);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		if (cursor->away && cursor->away_output == output &&
@@ -1518,6 +1519,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	}
 	qoo_views_renumber(output, index, -1);
 	qoo_sheet_renumber(output, index, -1);
+	qoo_overview_renumber(output, index, -1);
 	if (!owned) {
 		qoo_kept_renumber(output, index, -1);
 	}

@@ -454,6 +454,7 @@ struct qoo_server {
 
 	int panel_height; // 0 when the panel is switched off
 	struct wl_event_source *panel_idle;
+	struct wl_event_source *order_idle; // the windows are to be put in order
 	struct wl_event_source *clock_timer;
 
 	struct wlr_output_layout *output_layout;
@@ -823,6 +824,7 @@ struct qoo_toplevel {
 	struct wl_listener request_minimize;
 	struct wl_listener request_fullscreen;
 	struct wl_listener set_title;
+	struct wl_listener set_parent;
 
 	/* Its entry in the window list that taskbars read (foreign.c). */
 	struct wlr_foreign_toplevel_handle_v1 *foreign;
@@ -1088,6 +1090,7 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 	double ly);
 void qoo_overview_release(struct qoo_cursor *cursor);
 void qoo_overview_let_go(struct qoo_cursor *cursor);
+void qoo_overview_renumber(struct qoo_output *output, int index, int by);
 void qoo_overview_scroll(struct qoo_cursor *cursor, double delta);
 void qoo_overview_key(struct qoo_cursor *cursor, xkb_keysym_t sym, bool shift);
 void qoo_overview_describe(struct qoo_server *server, FILE *out);
