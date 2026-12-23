@@ -187,19 +187,19 @@ desktop, for somebody who may not see all of it. For them each window is
 nothing about what is in it, or `shown`. They look from where they like,
 whatever the screen is showing.
 
-    qooctl audience new HEADLESS-1 1 Bea      # desktop 1, for Bea → {"audience": {"id": 1, …
+    qooctl audience new HEADLESS-1 1 Robin      # desktop 1, for Robin → {"audience": {"id": 1, …
     qooctl audience 1 window 5 shown          # window 5; `others` is every other window
     qooctl audience 1 view fit                # or: home, or X Y ZOOM (the middle, how near)
-    qooctl audience 1 see                     # what Bea is told is there
-    qooctl shot audience 1 bea.png            # what Bea sees
+    qooctl audience 1 see                     # what Robin is told is there
+    qooctl shot audience 1 robin.png            # what Robin sees
     qooctl audiences ; qooctl audience 1 end
 
-Once somebody looks at a desktop, the menu of each window on it (right-click its
-title) says what they see of it: nothing, a grey box, or all of it; a click
-goes on to the next. A window that is shown to somebody has *Seen by Bea* in
-its title and an eye on its button in the bar. The desktop's own menu says what
-they see of all the windows you have not chosen for, also ones you open later,
-and ends their view.
+Once somebody looks at a desktop they are in the menu of each window on it
+(right-click its title), with a row of what they may see of it: *Nothing*, a
+grey *Box*, or *Look*. A window that is shown to somebody has *Seen by Robin* in
+its title and an eye on its button in the bar. What they see of all the windows
+you have not chosen for, also ones you open later, is in **Settings → Qooers**,
+where *More…* beside their name also ends their view.
 
 What is hidden leaves no trace in either. The bar, notifications and pointers
 are not in it at all, and the frames are plain, so that they do not say who
@@ -230,13 +230,13 @@ though not what.
 **A guest who may do more than look.** Make the audience with `input=on`, and
 start the VNC server without `-d`:
 
-    qooctl audience new input=on HEADLESS-1 1 Bea   # → its "id" and "socket"
-    qooctl audience 1 window 5 use                  # or, from its menu: *Can use it*
+    qooctl audience new input=on HEADLESS-1 1 Robin   # → its "id" and "socket"
+    qooctl audience 1 window 5 use                  # or, from its menu: *Use*
 
 (`new-bound` and `new-strict` are for a program that stays connected: `qooctl`
 leaves once it has its answer, and such an audience ends with that.)
 
-There is then one more step for a window: Bea can *use* it, which is to click,
+There is then one more step for a window: Robin can *use* it, which is to click,
 scroll and type in it and in its menus. It is not to move, resize or close it by
 its frame, to bring it to the front, or to have it fill the screen, which the
 app cannot do by itself either until somebody else has done something in it. You
@@ -245,7 +245,7 @@ use, not even if it opened because of what they did. They see of it what you
 chose for all the other windows, and that is nothing unless you said otherwise.
 While somebody is connected they have a cursor with their name. Click its pill in
 the bar to pause it, which it stays if they go and come again, and right-click
-for *Show them out*. A window they may use has *Seen by Bea (may use it)* in its
+for *Show them out*. A window they may use has *Seen by Robin (may use it)* in its
 title, also while they are paused: that takes nothing from what they may do, and
 nothing they do is heard until it is over.
 
@@ -278,10 +278,11 @@ once: type its address (and a name, or it takes the one the install gives
 itself), or have qoo find the ones this machine's Controlplaine knows and pick
 from those. The one on this machine is there to start with. Choose one, and it
 is asked which tasks it has, there and then, with the one you lent to last time
-marked. Pick a task, see what the loan will be (what it may do, on which
+marked. Pick a task, say what goes for this loan (what it may do, on which
 desktops, how its programs run), and press *Lend*: that is the question and the
-answer in one, and nothing more is asked. What you chose is what the next loan
-starts from. A loan is to a task, which means to every terminal in it. Each
+answer in one, and nothing more is asked. What you choose there is for that loan;
+*Offer these permissions next time too* makes it where the next one starts. A
+loan is to a task, which means to every terminal in it. Each
 install has its own connection, so there can be loans to several at once. The
 agent is then in the list of qooers, with everybody else, and is ended there or
 from its pill.
@@ -387,7 +388,8 @@ notifications yet, and what is copied in the browser's machine is not to be
 pasted there.
 
 **There is no sign-in.** A name is what somebody says it is; what you say about
-"Alex" goes for whoever calls themselves that. And whoever can open the main
+"Alex" goes for whoever calls themselves that, and two who say the same name share
+one screen. (A name has up to 39 letters, fewer if they are not plain ones.) And whoever can open the main
 screen has the run of the session (`qoo-door --no-main` leaves it out). So
 listen only where everybody who can reach it may do that. It does turn away
 other web pages, and answers to its own names only, so that no page somebody
@@ -412,8 +414,12 @@ everything, and say what the others may. For all others there is one ladder:
 | *Nothing* | it is not there for them: no window, no name, no picture |
 | *Box* | a grey box where it is, and nothing of what is in it |
 | *Look* | they see it |
-| *Type* | they click, scroll and type in it |
+| *Use* | they click, scroll and type in it |
 | *All* | they move, resize, minimize and close it too |
+
+In general, though not of one window or desktop, there is a step between *Look*
+and *Use*: with **Own apps** somebody may open apps and do everything with those,
+and only looks at the rest. With *Look* alone they open nothing.
 
 As it comes, everybody may do **all**. To say something else:
 
@@ -421,20 +427,24 @@ As it comes, everybody may do **all**. To say something else:
   also say what somebody new may do, and make somebody an admin;
 - on a **desktop**: right-click it in the bar, for everybody or one of them. A
   desktop of somebody's own is one where the others may do *Nothing*, or only
-  *Look*. Who is on a desktop that is closed to them is taken to one that is not;
+  *Look*. Who is on a desktop that is closed to them is taken to one that is not,
+  and somebody with a screen of their own waits there if there is none;
 - for a **window**: right-click its title, for everybody or one of them.
 
 What is nearest counts: a window before its desktop, and that before what is
-said in general; somebody by name before everybody. What somebody has opened is
+said in general; somebody by name before everybody. Settings says beside a name
+of how many desktops and windows something else was said. What somebody has opened is
 theirs to use, unless something else is said of them in that very window. Take
 something away and it is so at once, in the middle of a word if need be.
 
     qooctl people                                  # everybody, and what they may do
-    qooctl person everyone window 5 look           # nothing, box, see, use, all; default
+    qooctl person everyone window 5 see            # nothing, box, see, use, all; default
     qooctl person 3 desktop HEADLESS-1 2 nothing
     qooctl person 3 level see ; qooctl person 3 admin on
 
-What was said of people is remembered by their name, and of desktops by their
+What somebody may not see is not named to them either: a desktop that is closed
+to them is "another desktop", and a window that is not there for them is not
+counted. What was said of people is remembered by their name, and of desktops by their
 place; of a window, for as long as it is there. As with agents, this keeps
 things tidy between people who mean well: somebody who may open a terminal has
 one as you.
@@ -673,13 +683,12 @@ the cursor that opened it.
   which of them are infinite.
 - *Windows*: whether a full-screen app gets a desktop of its own, and the
   keys for snapping and pinning.
-- *Qooers*: everyone's name and colour, and the desktops each may use;
-  make one, remove one, pause or end a loan.
-- *Agents*: the Controlplaine installs you have added, to lend this desktop
-  to a task on one, and what is lent right now.
+- *Qooers*: everybody who is here or has been, people and agents, and what each
+  may do; what somebody new may do; name and colour; lend a cursor to an agent,
+  pause a loan or end it.
 - *About*: the version and what changed in each ([CHANGELOG.md](CHANGELOG.md)).
 
-![The Settings page, showing three qooers, one of them lent to a program](docs/settings.png)
+![Lending a cursor to an agent: which task, and what it may do](docs/settings.png)
 
 ![The Appearance page: background styles, pictures found in the Pictures folder, the clock](docs/appearance.png)
 

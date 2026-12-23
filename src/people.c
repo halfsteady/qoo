@@ -17,6 +17,8 @@
 
 #include "qoo.h"
 
+static void people_save(struct qoo_server *server);
+
 struct qoo_person *qoo_person_by_id(struct qoo_server *server, uint32_t id) {
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
@@ -110,6 +112,12 @@ struct qoo_person *qoo_person_at(struct qoo_server *server, uint32_t seat) {
 
 /* Their cursor has gone, or their loan, or their picture. */
 void qoo_person_gone(struct qoo_person *who) {
+	if (who && who->stays && !qoo_audience_of(who)) {
+		/* (The last of those who are known: the first has been gone longest.) */
+		wl_list_remove(&who->link);
+		wl_list_insert(who->server->people.prev, &who->link);
+		people_save(who->server);
+	}
 	if (who && !who->stays && !who->seat && !qoo_person_cursor(who) &&
 			!qoo_audience_of(who)) {
 		qoo_access_forget(who->server, who->id);
@@ -157,9 +165,10 @@ static void people_save(struct qoo_server *server) {
 	wl_list_for_each(who, &server->people, link) {
 		if (who->stays && n < QOO_MAX_PEOPLE) {
 			snprintf(key, sizeof(key), "person.%d", ++n);
-			snprintf(value, sizeof(value), "%s|%s|#%02x%02x%02x", who->name,
+			snprintf(value, sizeof(value), "%s|%s|#%02x%02x%02x%s", who->name,
 				qoo_level_name(who->level), (int)(who->color[0] * 255),
-				(int)(who->color[1] * 255), (int)(who->color[2] * 255));
+				(int)(who->color[1] * 255), (int)(who->color[2] * 255),
+				who->opens ? "|opens" : "");
 			qoo_setting_set(server, key, value);
 		}
 	}
@@ -189,9 +198,42 @@ static void people_load(struct qoo_server *server) {
 			who->color[2] = b / 255.0f;
 			int at = qoo_level_by_name(level);
 			who->level = at > QOO_UNSAID ? (enum qoo_level)at : QOO_ALL;
+			const char *more = strchr(bar + 1, '|');
+			more = more ? strchr(more + 1, '|') : NULL;
+			who->opens = more && !strcmp(more, "|opens");
 			who->stays = true;
 		}
 	}
+}
+
+/* Of how many desktops and windows was something said about them by name? */
+int qoo_person_exceptions(struct qoo_person *who) {
+	int n = 0;
+	struct qoo_output *output;
+	wl_list_for_each(output, &who->server->outputs, link) {
+		for (int d = 0; d < output->ndesktops; d++) {
+			n += !output->desktop_owner[d] &&
+				qoo_access_said(&output->desktop_access[d], who->id) != QOO_UNSAID;
+		}
+	}
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &who->server->toplevels, link) {
+		n += toplevel->mapped && qoo_access_said(&toplevel->access, who->id) != QOO_UNSAID;
+	}
+	return n;
+}
+
+/* There are as many as can be remembered: forget the one who has been gone for
+ * the longest, of those about whom nobody has said anything. */
+static bool make_room(struct qoo_server *server) {
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who->level == qoo_level_chosen(server, false) && !who->opens &&
+				!who->admin && qoo_person_exceptions(who) == 0 && qoo_person_forget(who)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /* Somebody with that name: the one who was here, or a new one. NULL: that is
@@ -207,7 +249,7 @@ struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name)
 	wl_list_for_each(who, &server->people, link) {
 		n += who->stays;
 	}
-	if (n >= QOO_MAX_PEOPLE) {
+	if (n >= QOO_MAX_PEOPLE && !make_room(server)) {
 		return NULL;
 	}
 	who = qoo_person_new(server, clean);
@@ -236,11 +278,20 @@ bool qoo_person_forget(struct qoo_person *who) {
 
 /* ---- what they may do ----------------------------------------------------- */
 
-void qoo_person_level(struct qoo_person *who, enum qoo_level level) {
+/* In general; and whether they may, besides, open apps and use those. */
+void qoo_person_level(struct qoo_person *who, enum qoo_level level, bool opens) {
 	qoo_access_before(who->server);
 	who->level = level;
+	who->opens = opens;
 	people_save(who->server);
 	qoo_access_after(who->server);
+}
+
+/* An agent has just been lent a cursor: to do that, or to `view` only. */
+void qoo_person_lent(struct qoo_person *who, enum qoo_level level, bool view) {
+	who->level = level;
+	who->most = view ? QOO_SEE : QOO_ALL;
+	who->opens = !view && level == QOO_SEE; // (its own windows, and no others)
 }
 
 /* Make somebody an admin, or not one. There is always one left: false, when
@@ -300,16 +351,21 @@ static void write_person(struct qoo_person *who, FILE *out) {
 	int desktop = qoo_cursor_desktop(cursor, &output);
 	fprintf(out, ",\"here\":true,\"cursor\":%u,\"share\":", cursor->id);
 	fprintf(out, grant ? "%u" : "null", grant ? grant->id : 0);
-	fputs(",\"output\":", out);
 	if (output) {
 		char name[48];
 		qoo_desktop_label(output, desktop, name, sizeof(name));
+		/* (Is that a desktop that whoever comes in next may be on?) */
+		struct qoo_access *access = qoo_desktop_access(output, desktop);
+		bool open = !output->desktop_owner[desktop] && (access && access->everyone ?
+			access->everyone : qoo_level_chosen(who->server, false)) > QOO_NOTHING;
+		fprintf(out, ",\"desktop_open\":%s", open ? "true" : "false");
+		fputs(",\"output\":", out);
 		qoo_json_string(out, output->wlr_output->name);
 		fprintf(out, ",\"desktop\":%d,\"desktop_name\":", desktop + 1);
 		qoo_json_string(out, name);
 		fputc('}', out);
 	} else {
-		fputs("null,\"desktop\":null}", out);
+		fputs(",\"output\":null,\"desktop\":null}", out);
 	}
 }
 
@@ -380,7 +436,7 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		if (level <= QOO_UNSAID) {
 			return USAGE;
 		}
-		qoo_person_level(who, (enum qoo_level)level);
+		qoo_person_level(who, (enum qoo_level)level, who->opens);
 	} else if (who && !strcmp(what, "admin")) {
 		char *how = qoo_next_word(&rest);
 		if (strcmp(how, "on") && strcmp(how, "off")) {
@@ -394,7 +450,7 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		if (strcmp(how, "on") && strcmp(how, "off")) {
 			return USAGE;
 		}
-		who->opens = !strcmp(how, "on");
+		qoo_person_level(who, who->level, !strcmp(how, "on"));
 	} else if (who && !strcmp(what, "forget")) {
 		if (!qoo_person_forget(who)) {
 			return "they are here, or are not known by name";

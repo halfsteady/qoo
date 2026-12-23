@@ -107,7 +107,11 @@ bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 			cursor->who->outside) { // (who is where their picture is taken)
 		return true;
 	}
-	return qoo_level_on(cursor->who, output, desktop, NULL) > QOO_NOTHING;
+	/* (One that was made for a window that is not there for them is not, either.) */
+	struct qoo_toplevel *owner = output->desktop_owner[desktop] ?
+		qoo_toplevel_by_id(output->server, output->desktop_owner[desktop]) : NULL;
+	return qoo_level_on(cursor->who, output, desktop, NULL) > QOO_NOTHING &&
+		(!owner || qoo_level_of(cursor->who, owner, NULL) > QOO_NOTHING);
 }
 
 /* Is it kept off any desktop of this screen? */
@@ -158,9 +162,17 @@ static void settle(struct qoo_server *server) {
 		int on = qoo_cursor_desktop(cursor, &at);
 		if (qoo_cursor_roams(cursor) && at && !wlr_box_empty(&at->box) &&
 				!qoo_desktop_open_to(at, on, cursor)) {
+			struct qoo_output *other;
 			int to = qoo_desktop_open_to(at, at->desktop, cursor) ? at->desktop : -1;
 			for (int d = 0; d < at->ndesktops && to < 0; d++) {
 				to = qoo_desktop_open_to(at, d, cursor) ? d : -1;
+			}
+			wl_list_for_each(other, &server->outputs, link) {
+				for (int d = 0; to < 0 && !cursor->fence && !wlr_box_empty(&other->box) &&
+						d < other->ndesktops; d++) {
+					to = qoo_desktop_open_to(other, d, cursor) ? d : -1;
+					at = to >= 0 ? other : at;
+				}
 			}
 			if (to >= 0) {
 				qoo_launcher_close(cursor);
@@ -847,14 +859,20 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 			 * no business of a share that is kept off it.) */
 			char label[160] = "";
 			if (output->desktop_owner[d]) {
-				qoo_desktop_label(output, d, label, sizeof(label));
+				qoo_desktop_words(output, d, server->ipc_cursor, label, sizeof(label), true);
+				if (!output->desktop_names[d][0] && !output->desktop_owner[d]) {
+					snprintf(label, sizeof(label), "%d", d + 1);
+				}
 			}
 			qoo_json_string(out, !qoo_desktop_open_to(output, d, server->ipc_cursor) ?
 				"" : label[0] ? label : output->desktop_names[d]);
 		}
 		fputs("],\"made_for\":[", out);
 		for (int d = 0; d < output->ndesktops; d++) {
-			fprintf(out, "%s%u", d ? "," : "", output->desktop_owner[d]);
+			struct qoo_toplevel *owner =
+				qoo_toplevel_by_id(server, output->desktop_owner[d]);
+			fprintf(out, "%s%u", d ? "," : "", !owner ||
+				qoo_may(server->ipc_cursor, owner, QOO_BOX) ? output->desktop_owner[d] : 0);
 		}
 		fputs("],\"colors\":[", out);
 		for (int d = 0; d < output->ndesktops; d++) {
@@ -928,7 +946,8 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 				if (!qoo_desktop_open_to(output, d, server->ipc_cursor)) {
 					break; // (not this share's to see)
 				}
-				if (toplevel->output == output && toplevel->desktop == d) {
+				if (toplevel->output == output && toplevel->desktop == d &&
+						qoo_may(server->ipc_cursor, toplevel, QOO_BOX)) {
 					fprintf(out, "%s%u", first_window ? "" : ",", toplevel->id);
 					first_window = false;
 				}
@@ -1046,6 +1065,15 @@ static void desktops_said(struct qoo_output *output, uint32_t closed_to) {
 	qoo_access_after(server);
 }
 
+/* How many of a screen's desktops somebody may be on. */
+static int open_count(struct qoo_output *output, struct qoo_person *who) {
+	int n = 0;
+	for (int d = 0; who && d < output->ndesktops; d++) {
+		n += qoo_level_on(who, output, d, NULL) > QOO_NOTHING;
+	}
+	return n;
+}
+
 /* Say what somebody (or, with none, everybody) may do with what is on a
  * desktop. Nothing: they are kept off it, though never off the last one of a
  * screen that is open to them. */
@@ -1059,19 +1087,17 @@ bool qoo_desktop_say(struct qoo_output *output, int desktop, struct qoo_person *
 	if (before == level) {
 		return true;
 	}
+	int had = open_count(output, who);
 	qoo_access_before(output->server);
 	if (!qoo_access_say(access, who ? who->id : 0, level)) {
 		return false;
 	}
-	int left = 0;
-	for (int d = 0; who && d < output->ndesktops; d++) {
-		left += qoo_level_on(who, output, d, NULL) > QOO_NOTHING;
-	}
-	if (who && !who->outside && left == 0 && level == QOO_NOTHING) {
+	/* (Taking back that they may be here can come to the same.) */
+	if (who && !who->outside && had > 0 && open_count(output, who) == 0) {
 		qoo_access_say(access, who->id, before);
 		return false;
 	}
-	desktops_said(output, who && level == QOO_NOTHING ? who->id : 0);
+	desktops_said(output, who && level <= QOO_NOTHING ? who->id : 0);
 	return true;
 }
 
@@ -1084,7 +1110,7 @@ bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 }
 
 /* Keep a cursor to one desktop of a screen (or, with none, let it onto
- * them all again). */
+ * them all again, where it may do what it might before). */
 bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *output,
 		int desktop) {
 	if (!output || desktop >= output->ndesktops) {
@@ -1099,12 +1125,8 @@ bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *output,
 		desktop--;
 	}
 	for (int d = 0; d < output->ndesktops; d++) {
-		struct qoo_access *access = &output->desktop_access[d];
-		bool closed = qoo_access_said(access, who) == QOO_NOTHING;
-		if (output->desktop_owner[d] || (desktop >= 0 && d != desktop) == closed) {
-			continue;
-		}
-		if (!qoo_access_say(access, who, closed ? QOO_UNSAID : QOO_NOTHING)) {
+		if (!output->desktop_owner[d] && !qoo_access_keep_off(&output->desktop_access[d],
+				who, desktop >= 0 && d != desktop)) {
 			memcpy(output->desktop_access, was, sizeof(was));
 			return false; // (all of them or none)
 		}
@@ -1243,6 +1265,25 @@ void qoo_desktop_label(struct qoo_output *output, int desktop, char *label,
 		clean_name(label, size, app ? app : qoo_toplevel_title(owner));
 	} else {
 		snprintf(label, size, "%d", desktop + 1);
+	}
+}
+
+/* The same in a sentence, "Payroll" or "desktop 2", as far as it is for whoever
+ * reads it to know. (None: that is an admin, or qoo.) */
+void qoo_desktop_words(struct qoo_output *output, int desktop,
+		struct qoo_cursor *reader, char *text, size_t size, bool capital) {
+	struct qoo_toplevel *owner = desktop >= 0 && desktop < output->ndesktops &&
+		output->desktop_owner[desktop] ?
+		qoo_toplevel_by_id(output->server, output->desktop_owner[desktop]) : NULL;
+	if (reader && !qoo_desktop_open_to(output, desktop, reader)) {
+		snprintf(text, size, capital ? "Another desktop" : "another desktop");
+	} else if (owner && reader && !qoo_may(reader, owner, QOO_SEE)) {
+		snprintf(text, size, capital ? "Full screen" : "a full-screen window");
+	} else if (owner || (desktop >= 0 && desktop < output->ndesktops &&
+			output->desktop_names[desktop][0])) {
+		qoo_desktop_label(output, desktop, text, size);
+	} else {
+		snprintf(text, size, "%s %d", capital ? "Desktop" : "desktop", desktop + 1);
 	}
 }
 

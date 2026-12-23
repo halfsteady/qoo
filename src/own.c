@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "audience.h"
+#include "shell.h"
 
 #define KEEP 90     // how much of what there is stays in sight, at least
 #define EDGE 6      // how near the edge a window is held to move the view
@@ -624,6 +625,12 @@ static void show(struct wlr_scene_buffer *node, struct wlr_buffer **was,
 	wlr_scene_node_set_position(&node->node, (int)round(x), (int)round(y));
 }
 
+/* Is there no desktop that is open to them? Then they wait until there is. */
+bool qoo_own_waits(struct qoo_audience *audience) {
+	return !audience->output || (audience->own && audience->cursor && audience->desktop >= 0 &&
+		!qoo_desktop_open_to(audience->output, audience->desktop, audience->cursor));
+}
+
 /* The others who are on this desktop, where they point; and their own pointer,
  * in front of it all. */
 void qoo_own_people(struct qoo_audience *audience) {
@@ -636,7 +643,7 @@ void qoo_own_people(struct qoo_audience *audience) {
 	}
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_output *at = NULL;
-		if (cursor == own || !cursor->shown || !audience->output ||
+		if (cursor == own || !cursor->shown || qoo_own_waits(audience) ||
 				qoo_cursor_desktop(cursor, &at) != audience->desktop ||
 				at != audience->output) {
 			continue;
@@ -662,6 +669,7 @@ void qoo_own_people(struct qoo_audience *audience) {
 		show(other->image, &other->drawn, cursor->images[shape],
 			x - cursor->hot[shape][0], y - cursor->hot[shape][1]);
 		show(other->tag, &other->named, cursor->tag->buffer, x + 14, y + 26);
+		qoo_launcher_fade(own->launcher, other->tag);
 	}
 	while (audience->nother > n) {
 		struct other *other = &audience->other[--audience->nother];
@@ -712,13 +720,35 @@ static void sides(struct qoo_audience *audience, bool on) {
 	}
 }
 
+/* Why there is nothing to see. */
+static void notice(struct qoo_audience *audience) {
+	static const char *const says[] = {"", "Locked. Type the password and press Enter.",
+		"No desktop is open to you now. When one is, it will be here."};
+	const float white[4] = {0.92f, 0.93f, 0.95f, 1};
+	int now = audience->server->locked ? 1 : qoo_own_waits(audience) ? 2 : 0;
+	if (now && now != audience->noticed) {
+		struct wlr_buffer *text = qoo_draw_text(says[now], "Sans 13", white, NULL,
+			audience->width - 24, 0, 0);
+		if (text) {
+			qoo_scene_set_buffer(audience->notice, text);
+			wlr_buffer_drop(text);
+		}
+	}
+	audience->noticed = now;
+	int w = 0, h = 0;
+	qoo_buffer_size(audience->notice->buffer, &w, &h);
+	wlr_scene_node_set_position(&audience->notice->node, (audience->width - w) / 2,
+		(audience->height - h) / 2);
+	wlr_scene_node_set_enabled(&audience->notice->node, now != 0);
+}
+
 /* The windows are in their places: the rest. */
 void qoo_own_drawn(struct qoo_audience *audience, bool dark) {
 	if (!audience->over) {
 		return;
 	}
 	wlr_scene_node_set_enabled(&audience->over->node, !dark);
-	wlr_scene_node_set_enabled(&audience->notice->node, dark && audience->server->locked);
+	notice(audience);
 	sides(audience, !dark);
 	qoo_own_people(audience);
 }
@@ -728,7 +758,7 @@ void qoo_own_drawn(struct qoo_audience *audience, bool dark) {
 bool qoo_own_begin(struct qoo_audience *audience) {
 	struct qoo_server *server = audience->server;
 	struct wlr_scene_tree *root = &audience->scene->tree;
-	const float shade[4] = {0, 0, 0, 0.45f}, white[4] = {0.92f, 0.93f, 0.95f, 1};
+	const float shade[4] = {0, 0, 0, 0.45f};
 	int bar = server->panel_height;
 	audience->mx = audience->width / 2.0;
 	audience->my = bar + (audience->height - bar) / 2.0;
@@ -737,16 +767,6 @@ bool qoo_own_begin(struct qoo_audience *audience) {
 		audience->side[i] = wlr_scene_rect_create(audience->over, 0, 0, shade);
 	}
 	audience->notice = wlr_scene_buffer_create(root, NULL);
-	struct wlr_buffer *text = qoo_draw_text("Locked. Type the password and press Enter.",
-		"Sans 13", white, NULL, 0, 0, 0);
-	if (text) {
-		int w = 0, h = 0;
-		qoo_buffer_size(text, &w, &h);
-		qoo_scene_set_buffer(audience->notice, text);
-		wlr_buffer_drop(text);
-		wlr_scene_node_set_position(&audience->notice->node, (audience->width - w) / 2,
-			(audience->height - h) / 2);
-	}
 
 	struct qoo_grant *grant = qoo_grant_create(server, NULL, audience->who,
 		audience->name, false);
@@ -820,6 +840,7 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height) {
 	int bar = audience->server->panel_height;
 	audience->width = width;
 	audience->height = height;
+	audience->noticed = 0; // (it is as wide as there is room)
 	audience->mx = width / 2.0;
 	audience->my = bar + (height - bar) / 2.0;
 	if (cursor) {

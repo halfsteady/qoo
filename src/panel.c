@@ -95,7 +95,8 @@ static int panel_windows(struct qoo_panel *panel, struct qoo_toplevel **out,
 			qoo_toplevel_on_current(toplevel);
 		if (panel->own) { // (and what is not for them to see has no name)
 			on = qoo_toplevel_with(toplevel, panel->own) &&
-				qoo_may(panel->own, toplevel, QOO_SEE);
+				qoo_may(panel->own, toplevel, QOO_SEE) && qoo_desktop_open_to(
+				panel->output, panel_desktop(panel), panel->own);
 		}
 		if (toplevel->mapped && n < max && on &&
 				(toplevel->output == panel->output || !toplevel->output)) {
@@ -186,7 +187,8 @@ static void panel_render(struct qoo_panel *panel) {
 		qoo_cursor_desktop(panel->own, &at);
 		panel->output = at;
 		if (!at) {
-			return; // (no screen there is, and so no desktops)
+			panel->nitems = 0; // (no screen there is, and so no desktops)
+			return;
 		}
 	}
 	int w = panel->box.width, h = panel->box.height;
@@ -245,6 +247,9 @@ static void panel_render(struct qoo_panel *panel) {
 			}
 			char label[160];
 			qoo_desktop_label(output, d, label, sizeof(label));
+			if (panel->own && output->desktop_owner[d]) { // (if they may know its app)
+				qoo_desktop_words(output, d, panel->own, label, sizeof(label), true);
+			}
 			/* A number gets a square; a name gets the room it needs. */
 			int dw = 24;
 			qoo_text_size(PANEL_FONT, label, 0, &tw, NULL);
@@ -376,10 +381,12 @@ zoom:
 			on == panel_desktop(panel) : qoo_cursor_here(cursor);
 		if (!here && at) {
 			char where[40];
-			qoo_desktop_label(at, on, where, sizeof(where));
-			snprintf(name, sizeof(name), "%s \xc2\xb7 %s%s", cursor->name,
-				at->desktop_names[on][0] || at->desktop_owner[on] ? "" : "desktop ",
-				where);
+			if (panel->own && !qoo_desktop_open_to(at, on, panel->own)) {
+				snprintf(where, sizeof(where), "elsewhere");
+			} else {
+				qoo_desktop_words(at, on, panel->own, where, sizeof(where), false);
+			}
+			snprintf(name, sizeof(name), "%s \xc2\xb7 %s", cursor->name, where);
 		} else {
 			snprintf(name, sizeof(name), "%s", cursor->name);
 		}
@@ -673,7 +680,7 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			about->who->level : about->who->most];
 		char where[40] = "";
 		if (at) {
-			qoo_desktop_label(at, on, where, sizeof(where));
+			qoo_desktop_words(at, on, cursor, where, sizeof(where), false);
 		}
 		SAY("Qooer %s%s", about->name, about == cursor ? " (you)" : "");
 		if (about->own) {
@@ -691,8 +698,7 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			SAY("\nThey may %s", does);
 		}
 		if (at) {
-			SAY("\nOn %s%s%s", at->desktop_names[on][0] || at->desktop_owner[on] ?
-				"" : "desktop ", where, qoo_cursor_here(about) ? "" :
+			SAY("\nOn %s%s", where, qoo_cursor_here(about) ? "" :
 				qoo_cursor_live(about) ? ", out of sight: it carries on there" :
 				", which is not showing");
 		}
@@ -702,8 +708,8 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		if (at && qoo_cursor_kept(about, at)) {
 			SAY("\nKept to:");
 			for (int d = 0; d < at->ndesktops; d++) {
-				if (qoo_desktop_open_to(at, d, about)) {
-					qoo_desktop_label(at, d, where, sizeof(where));
+				if (qoo_desktop_open_to(at, d, about) && qoo_desktop_open_to(at, d, cursor)) {
+					qoo_desktop_words(at, d, cursor, where, sizeof(where), false);
 					SAY(" %s,", where);
 				}
 			}
@@ -719,14 +725,13 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			return;
 		}
 		char label[40];
-		qoo_desktop_label(output, d, label, sizeof(label));
+		qoo_desktop_words(output, d, cursor, label, sizeof(label), true);
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
 			windows += toplevel->mapped && toplevel->output == output &&
-				toplevel->desktop == d;
+				toplevel->desktop == d && qoo_may(cursor, toplevel, QOO_BOX);
 		}
-		SAY("%s%s", output->desktop_names[d][0] || output->desktop_owner[d] ?
-			"" : "Desktop ", label);
+		SAY("%s", label);
 		SAY(windows == 1 ? "\n1 window" : windows ? "\n%d windows" : "\nEmpty", windows);
 		SAY("%s", qoo_desktop_full(output, d) ? ", full screen" :
 			output->planes[d].on ? ", infinite" : "");
@@ -751,8 +756,10 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		if (names[0]) {
 			SAY("\nWhat is on it: %s", names);
 		}
-		SAY("\nRight-click to rename or colour it, to say who may use it, or to %s",
-			output->planes[d].on ? "give it edges again" : "make it infinite");
+		if (qoo_cursor_admin(cursor)) {
+			SAY("\nRight-click to rename or colour it, to say who may use it, or to %s",
+				output->planes[d].on ? "give it edges again" : "make it infinite");
+		}
 	} else if (cursor->hover_kind == PANEL_WINDOW) {
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, cursor->hover_id);
 		if (!toplevel) {
@@ -811,6 +818,10 @@ void qoo_panel_output_destroy(struct qoo_output *output) {
 			tip_hide(cursor);
 			cursor->hover_output = NULL;
 			cursor->hover_kind = -1;
+		}
+		if (cursor->panel && cursor->panel->output == output) {
+			cursor->panel->output = NULL; // (until it is known where they are now)
+			cursor->panel->nitems = 0;
 		}
 	}
 	if (!output->panel) {
@@ -1184,7 +1195,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 	struct qoo_server *server = cursor->server;
 	struct qoo_panel *panel = cursor->own ? cursor->panel :
 		panel_at(server, qoo_cursor_view(cursor), lx, ly);
-	if (!panel) {
+	if (!panel || !panel->output) {
 		return;
 	}
 	for (int i = 0; i < panel->nitems; i++) {
@@ -1304,6 +1315,11 @@ void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE 
 		for (int i = 0; panel && (view || !output->covered) &&
 				(!server->ipc_fence || output == server->ipc_fence) && i < panel->nitems; i++) {
 			struct panel_item *item = &panel->items[i];
+			struct qoo_toplevel *window = item->kind == PANEL_WINDOW ?
+				qoo_toplevel_by_id(server, item->id) : NULL;
+			if (window && !qoo_may(server->ipc_cursor, window, QOO_BOX)) {
+				continue; // (it is not there for this one)
+			}
 			fprintf(out, "%s{\"kind\":\"%s\",\"id\":%u,\"x\":%d,\"y\":%d,"
 				"\"width\":%d,\"height\":%d,\"output\":\"%s\"}", first ? "" : ",",
 				kinds[item->kind], item->id, item->box.x, item->box.y,

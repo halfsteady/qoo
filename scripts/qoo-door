@@ -45,6 +45,7 @@ HEAD_MOST = 16 * 1024          # of a request
 FRAME_MOST = 4 * 1024 * 1024   # of what a browser sends in one go
 PIECE = 64 * 1024
 PING, SILENT = 20, 65          # seconds: asking whether they are there; giving up
+NAME_MOST = 39                 # bytes of a name, which is what qoo keeps of one
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".js": "text/javascript; charset=utf-8"}
 PAGE = {"/": "index.html", "/index.html": "index.html", "/page.css": "page.css", "/page.js": "page.js"}
@@ -80,6 +81,9 @@ class Qoo:
         line = " ".join(str(word) for word in words)
         if re.search(r"[\x00-\x1f\x7f]", line):
             raise Refused("that is no name")  # (it would be a command of its own)
+        return await whole(self.ask(line))
+
+    async def ask(self, line):
         async with self.turn:
             self.writer.write(line.encode() + b"\n")
             await self.writer.drain()
@@ -87,6 +91,14 @@ class Qoo:
         if not reply:
             raise ConnectionError("qoo has stopped")
         return json.loads(reply)
+
+
+def whole(work):
+    """Something that is to be done to its end, though whoever wanted it may be
+    gone by then: half a question to qoo, and the next one would get its answer."""
+    task = asyncio.ensure_future(work)
+    task.add_done_callback(lambda done: done.cancelled() or done.exception())
+    return asyncio.shield(task)
 
 
 def socket_path():
@@ -120,6 +132,11 @@ class Web:
         self.writer.write(head + data)
         await self.writer.drain()
 
+    def ask(self):
+        """Are they there? What they say to that is heard like anything else."""
+        if not self.closed:
+            self.writer.write(bytes([0x80 | self.HELLO, 0]))
+
     async def close(self, why="", code=1000):
         """Say why (which the page shows), and hang up."""
         if self.closed:
@@ -133,7 +150,7 @@ class Web:
 
     async def read(self):
         """What they say next, whole: (kind, data), or None when they are gone."""
-        kind, data = None, b""
+        kind, data = None, bytearray()
         while True:
             try:
                 first, second = await self.reader.readexactly(2)
@@ -162,7 +179,7 @@ class Web:
                 kind = what or kind
                 data += piece
                 if last:
-                    return kind, data
+                    return kind, bytes(data)
 
 
 def unmasked(data, mask):
@@ -181,6 +198,7 @@ class Screen:
     def __init__(self, audience):
         self.id, self.socket = audience["id"], audience["socket"]
         self.size = audience["width"], audience["height"]
+        self.ours = True    # (and not one that somebody made otherwise)
         self.viewers = 0
         self.end = None
 
@@ -213,6 +231,10 @@ class Door:
             pass  # (gone, or it is taking its time)
         finally:
             writer.close()
+            try:
+                await asyncio.wait_for(writer.wait_closed(), 5)
+            except (OSError, asyncio.TimeoutError):
+                writer.transport.abort()  # (it does not read what is left for it)
 
     def understand(self, head):
         lines = head.decode("latin-1").split("\r\n")
@@ -247,7 +269,10 @@ class Door:
     async def answer(self, reader, writer, method, target, headers):
         if method not in ("GET", "HEAD"):
             raise Refused("there is nothing to send here", 405)
-        parts = urlsplit(target)
+        try:
+            parts = urlsplit(target)
+        except ValueError:
+            raise Refused("that was not understood") from None
         path = unquote(parts.path)
         if path == "/ws":
             await self.come_in(reader, writer, parts.query, headers)
@@ -280,7 +305,7 @@ class Door:
         head += [f"{name}: {value}" for name, value in SAFE.items()]
         head += [f"Location: {to}"] if to else []
         writer.write("\r\n".join(head).encode() + b"\r\n\r\n" + (b"" if method == "HEAD" else body))
-        await writer.drain()
+        await asyncio.wait_for(writer.drain(), 20)
 
     async def who_is_here(self):
         """Everybody, and the desktop each of them is on."""
@@ -289,7 +314,8 @@ class Door:
             people = (await self.qoo.cmd("people")).get("people", [])
             answer = {"ok": True, "main": not self.options.no_main, "people": [
                 {"name": one["name"], "color": one["color"], "admin": one["admin"], "agent": one["agent"],
-                 "desktop": self.desktop(one.get("desktop_name") or "")} for one in people if one["here"]]}
+                 "desktop": self.desktop(one.get("desktop_name") or "") if one.get("desktop_open") else None}
+                for one in people if one["here"]]}
             self.here = time.monotonic(), answer
         return answer
 
@@ -311,7 +337,10 @@ class Door:
             raise Refused("this is for a browser's WebSocket")
         # Only from our own page: any page can open a WebSocket to anywhere, and
         # a browser says which one it was.
-        origin = urlsplit(headers.get("origin", ""))
+        try:
+            origin = urlsplit(headers.get("origin", ""))
+        except ValueError:
+            origin = urlsplit("")
         if origin.scheme not in ("http", "https") or origin.netloc.lower() != headers["host"].lower():
             raise Refused("not from another page", 403)
         asked = {name: values[-1] for name, values in parse_qs(query).items()}
@@ -357,9 +386,10 @@ class Door:
         await web.close("The main screen is not shown any more.")
 
     async def own(self, web, asked):
-        name = unicodedata.normalize("NFC", asked.get("name", "")).strip()
-        if not 1 <= len(name) <= 40:
-            raise Refused("Say what you are called, in 1 to 40 letters.")
+        name = re.sub(" +", " ", unicodedata.normalize("NFC", asked.get("name", ""))).strip(" ")
+        if not 1 <= len(name.encode()) <= NAME_MOST:
+            raise Refused("That name is too long: up to 39 letters, or fewer if they are not plain ones." if name else
+                          "Say what you are called.")
         size = self.size(asked.get("width", ""), asked.get("height", ""))
         async with self.turn:
             told = await self.qoo.cmd("audience", "new-bound", "screen=%dx%d" % size, name)
@@ -369,6 +399,7 @@ class Door:
             screen = self.screens.get(who)
             if not screen or screen.id != told["audience"]["id"]:
                 screen = self.screens[who] = Screen(told["audience"])
+                screen.ours = not told["joined"]
             screen.viewers += 1
             if screen.end:
                 screen.end.cancel()
@@ -390,7 +421,8 @@ class Door:
         async with self.turn:
             if not screen.viewers and self.screens.get(who) is screen:
                 del self.screens[who]
-                await self.qoo.cmd("audience", screen.id, "end")
+                if screen.ours:
+                    await self.qoo.cmd("audience", screen.id, "end")
 
     @staticmethod
     def size(width, height):
@@ -399,6 +431,9 @@ class Door:
         return max(320, min(3840, int(width))), max(240, min(2160, int(height)))
 
     async def resize(self, screen, size):
+        await whole(self.resized(screen, size))
+
+    async def resized(self, screen, size):
         if screen.size != size:
             if (await self.qoo.cmd("audience", screen.id, "size", "%dx%d" % size)).get("ok"):
                 screen.size = size
@@ -473,10 +508,11 @@ class Door:
             await web.send(Web.BINARY, data)
 
     async def watch(self, web):
-        """A machine that was put to sleep does not say goodbye."""
+        """A machine that was put to sleep does not say goodbye. (Nor does one
+        that has stopped reading: hence no waiting for this to be sent.)"""
         while time.monotonic() - web.heard < SILENT:
             await asyncio.sleep(PING)
-            await web.send(Web.HELLO)
+            web.ask()
 
 
 # ---- starting -----------------------------------------------------------------

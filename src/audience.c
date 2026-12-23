@@ -96,7 +96,7 @@ static enum qoo_level look_of(struct qoo_audience *audience,
 
 /* Is there anything of this window on that desktop, for them? */
 static bool sees(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
-	return audience->output && toplevel->mapped && !toplevel->minimized &&
+	return !qoo_own_waits(audience) && toplevel->mapped && !toplevel->minimized &&
 		toplevel->output == audience->output &&
 		(toplevel->desktop == audience->desktop || toplevel->sticky) &&
 		sight_of(audience, toplevel) > QOO_NOTHING;
@@ -1198,9 +1198,16 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 	if (!size_of(size, &width, &height)) {
 		return "a screen is from 320x240 to 7680x4320";
 	}
+	/* (Two that differ only in what cannot be kept are not to be one person.) */
+	char clean[sizeof(((struct qoo_person *)0)->name)];
+	qoo_person_clean(clean, sizeof(clean), name);
+	if (!clean[0] || strcmp(clean, name)) {
+		return "That name cannot be used. A name has up to 39 letters (fewer if they are "
+			"not plain ones), and none of | , = \" \\";
+	}
 	struct qoo_person *who = qoo_person_known(server, name);
 	if (!who) {
-		return "that is no name, or too many people are known here (see people)";
+		return "too many people are known here: one has to be forgotten first (see people)";
 	}
 	struct qoo_audience *audience = qoo_audience_by_id(server, qoo_audience_of(who));
 	bool there = audience != NULL;
@@ -1210,12 +1217,14 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 		struct qoo_output *output, *on = who->was_on[0] ?
 			qoo_output_by_name(server, who->was_on) : NULL;
 		int desktop = who->was_at;
+		struct qoo_output *any = NULL;
 		if (!on || wlr_box_empty(&on->box) || desktop >= on->ndesktops ||
 				qoo_level_on(who, on, desktop, NULL) <= QOO_NOTHING) {
 			on = NULL;
 			desktop = -1;
 		}
 		wl_list_for_each(output, &server->outputs, link) {
+			any = any || wlr_box_empty(&output->box) ? any : output;
 			for (int i = -1; i < output->ndesktops && desktop < 0; i++) {
 				int d = i < 0 ? output->desktop : i;
 				if (!wlr_box_empty(&output->box) &&
@@ -1225,10 +1234,14 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 				}
 			}
 		}
+		if (!on && any) { // (none is: they wait where the screen is, and see nothing)
+			on = any;
+			desktop = any->desktop;
+		}
 		audience = on ? audience_new(on, desktop, who, who->name, true, true, width,
 			height) : NULL;
 		if (!audience) {
-			return !on ? "no desktop is open to them" : server->view_no_room ?
+			return !on ? "there is no screen now" : server->view_no_room ?
 				QOO_NO_ROOM : "a picture for them could not be made";
 		}
 		audience->keeper = bound ? server->ipc_current : NULL;
@@ -1329,7 +1342,7 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 			return "that is said of one window at a time: new ones are never theirs "
 				"to use from the start";
 		} else if (others) {
-			qoo_person_level(audience->who, (enum qoo_level)sight);
+			qoo_person_level(audience->who, (enum qoo_level)sight, audience->who->opens);
 		} else if (!toplevel || !toplevel->mapped) {
 			return "no such window";
 		} else if (!qoo_window_say(toplevel, audience->who->id, (enum qoo_level)sight)) {
@@ -1342,7 +1355,9 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 	} else if (!strcmp(what, "view")) {
 		char *how = qoo_next_word(&rest);
 		double x, y, zoom;
-		if (!strcmp(how, "home")) {
+		if (audience->own) {
+			return "where they look is theirs to say (see: view CURSOR)";
+		} else if (!strcmp(how, "home")) {
 			view_home(audience);
 		} else if (!strcmp(how, "fit")) {
 			view_fit(audience);

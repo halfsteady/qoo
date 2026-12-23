@@ -75,8 +75,34 @@ bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level leve
 	if (level != QOO_UNSAID && slot >= 0) {
 		access->of[slot].who = who;
 		access->of[slot].level = level;
+		access->of[slot].kept = false;
 	}
 	return level == QOO_UNSAID || slot >= 0;
+}
+
+/* Keep somebody off for now, or no longer: then what was said of them before is
+ * so again. False: there are too many already. */
+bool qoo_access_keep_off(struct qoo_access *access, uint32_t who, bool off) {
+	enum qoo_level was = QOO_UNSAID;
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		if (who && access->of[i].who == who) {
+			if (access->of[i].level == QOO_NOTHING && off) {
+				return true;
+			}
+			was = off ? access->of[i].level : access->of[i].kept ? access->of[i].was :
+				access->of[i].level == QOO_NOTHING ? QOO_UNSAID : access->of[i].level;
+		}
+	}
+	if (!qoo_access_say(access, who, off ? QOO_NOTHING : was)) {
+		return false;
+	}
+	for (int i = 0; off && i < QOO_MAX_ACCESS; i++) {
+		if (access->of[i].who == who) {
+			access->of[i].kept = was != QOO_UNSAID;
+			access->of[i].was = was;
+		}
+	}
+	return true;
 }
 
 bool qoo_access_none(const struct qoo_access *access) {
@@ -185,7 +211,7 @@ bool qoo_may_use(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 }
 
 /* May it open apps where it is? (One who may do no more than look opens
- * nothing. An agent that is held to the windows it opens does.) */
+ * nothing, unless they may use what they open themselves.) */
 bool qoo_may_open(struct qoo_cursor *cursor) {
 	if (!cursor || !cursor->who || cursor->who->opens) {
 		return true;
@@ -374,6 +400,9 @@ void qoo_desktop_access_save(struct qoo_output *output) {
 				fprintf(out, "n:%s", who->name);
 			}
 			fprintf(out, "=%s", qoo_level_name(access->of[i].level));
+			if (access->of[i].kept) { // (what is to be so again, after)
+				fprintf(out, "<%s", qoo_level_name(access->of[i].was));
+			}
 			comma = ",";
 			any = true;
 		}
@@ -391,7 +420,10 @@ void qoo_desktop_access_save(struct qoo_output *output) {
 
 static void load_one(struct qoo_output *output, int desktop, char *said, bool old) {
 	struct qoo_server *server = output->server;
-	char *is = strchr(said, '=');
+	char *is = strchr(said, '='), *was = is ? strchr(is, '<') : NULL;
+	if (was) {
+		*was++ = '\0';
+	}
 	int level = old ? QOO_NOTHING : is ? qoo_level_by_name(is + 1) : -1;
 	if (is) {
 		*is = '\0';
@@ -402,8 +434,14 @@ static void load_one(struct qoo_output *output, int desktop, char *said, bool ol
 		qoo_person_by_name(server, said + 2) :
 		seat > 0 && seat < 1000 ? qoo_person_at(server, seat) : NULL;
 	if (level > QOO_UNSAID && (who || !strcmp(said, "*"))) {
-		qoo_access_say(&output->desktop_access[desktop], who ? who->id : 0,
-			(enum qoo_level)level);
+		struct qoo_access *access = &output->desktop_access[desktop];
+		int before = was && who ? qoo_level_by_name(was) : -1;
+		if (before >= 0) {
+			qoo_access_say(access, who->id, (enum qoo_level)before);
+			qoo_access_keep_off(access, who->id, true);
+		} else {
+			qoo_access_say(access, who ? who->id : 0, (enum qoo_level)level);
+		}
 	}
 }
 
@@ -477,14 +515,14 @@ void qoo_access_write(FILE *out, const struct qoo_access *access) {
 void qoo_access_words(struct qoo_server *server, const struct qoo_access *access,
 		char *text, size_t size) {
 	static const char *const words[] = {"", "nobody sees it", "a grey box to others",
-		"others can look", "others can type", "everybody can do everything"};
+		"others can look", "others can use it", "everybody can do everything"};
 	if (!access) {
 		text[0] = '\0';
 		return;
 	}
 	size_t n = (size_t)snprintf(text, size, "%s", words[access->everyone]);
 	static const char *const one[] = {"", "not %s", "%s sees a box", "%s can look",
-		"%s can type", "%s can do everything"};
+		"%s can use it", "%s can do everything"};
 	for (int i = 0; i < QOO_MAX_ACCESS && n + 1 < size; i++) {
 		struct qoo_person *who = access->of[i].who ?
 			qoo_person_by_id(server, access->of[i].who) : NULL;

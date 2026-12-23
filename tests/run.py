@@ -1528,7 +1528,7 @@ echo eof > {said}.end
     assert page_now["kind"] == "settings" and page_now["page"] == "general", page_now
     assert [p["id"] for p in page_now["pages"]] == \
         ["general", "appearance", "desktops", "windows", "qooers", "about"]
-    assert page_now["width"] == 820 and 0 < page_now["x"] and \
+    assert page_now["width"] == 880 and 0 < page_now["x"] and \
         page_now["x"] + page_now["width"] < 1600
 
     # General: a box is typed into and Enter keeps it.
@@ -1596,7 +1596,7 @@ echo eof > {said}.end
     lent = s.cmd("share", "new", "bot @ Studio")["share"]["cursor"]
     s.cmd("sheet", 1, "settings", "qooers")
     row = sheet_row(s, f"person-{person(s, lent)}")
-    assert row["agent"] and row["label"] == "bot" and row["pick"] == "see" and "from Studio" in row["value"], row
+    assert row["agent"] and row["label"] == "bot" and row["pick"] == "own" and "from Studio" in row["value"], row
     more(person(s, lent))
     click_row(s, "pause")
     assert s.cursors()[lent]["shared"]["paused"] is True and sheet_row(s, "pause")["on"] is True
@@ -1642,15 +1642,25 @@ echo eof > {said}.end
     s.screenshot("lend")
     assert sheet_row(s, "task-2")["on"] and sheet_row(s, "lend-go")["label"] == "Lend to other/side"
     assert not os.path.exists(said)  # (nothing is lent by choosing)
-    # To look only: another adapter, started for that. The choice stands.
+    # To look only: another adapter, started for that. The choice of a task
+    # stands. All this is for this loan, and only kept if that is asked for.
+    before = settings()
     pick(s, "lend-may", "Look")
     wait_for(lambda: tasks() == ["demo/main", "other/side"], "the tasks again")
-    assert sheet_row(s, "task-2")["on"] and settings()["agent.control"] == "off"
+    assert sheet_row(s, "task-2")["on"] and sheet_row(s, "lend-may")["pick"] == "Look"
     pick(s, "lend-may", "All")
     wait_for(lambda: tasks() == ["demo/main", "other/side"], "the tasks once more")
+    assert settings() == before
+    click_row(s, "lend-keep")
     assert settings()["agent.control"] == "on" and settings()["agent.windows"] == "all"
+    assert "lend-keep" not in ids()
     s.cmd("set", "agent.windows")
     s.cmd("set", "agent.screen", "HEADLESS-1")
+    click_row(s, "back")
+    click_row(s, "back")
+    click_row(s, "lend")  # (from the start, it is as it usually is)
+    click_row(s, "lend-2")
+    wait_for(tasks, "the tasks for that screen")
     click_row(s, "back")
     wait_for(lambda: "lend-2" in ids(), "the installs again")
     click_row(s, "lend-2")
@@ -2940,7 +2950,7 @@ def test_qooers_stay_on_their_desktop(s):
     assert kept() is None and "all" not in [r["id"] for r in sheet(s)["rows"]]
     click_row(s, "only")
     assert [sheet_row(s, f"desk-{n}")["pick"] for n in (1, 2, 3, 4)] == ["all"] + ["nothing"] * 3
-    assert kept() == "|" + "|".join([f"c:{two}=nothing"] * 3)
+    assert kept() == "|" + "|".join([f"c:{two}=nothing"] * 3), kept()
     s.cmd("key", 1, "Escape")
     # I go to desktop 2: it stays, and moving its mouse does not bring it. (Its
     # pointer is there to be seen, for the bar, and touches nothing else.)
@@ -5563,7 +5573,7 @@ def test_an_audience_in_the_menus(s):
     bea = s.cmd("audience", "new", "HEADLESS-1", 1, "Bea")["audience"]["id"]
     kai = s.cmd("audience", "new", "HEADLESS-1", 1, "Kai")["audience"]["id"]
     s.cmd("audience", "new", "HEADLESS-1", 2, "Elsewhere")
-    assert rows(a) == {"Everyone": "all", "Bea": "nothing", "Kai": "nothing", "Elsewhere": "nothing"}
+    assert rows(a) == {"Everyone": "all", "Bea": "nothing", "Kai": "nothing", "Elsewhere": "nothing"}, rows(a)
     row = f"who-{person(s, 'Bea')}"
 
     def seen(who):
@@ -6994,6 +7004,45 @@ def test_a_screen_goes_from_under_a_pointer(s):
         s.alive()
 
 
+def test_a_screen_goes_from_under_an_agent(s):
+    """An agent is on a desktop out of sight, of a screen that is unplugged. Its
+    pointer was kept to that screen, and is not from then on: neither when the
+    next one is plugged in, nor on a desktop of another one."""
+    home = screen_name(s)
+    for n in range(3):
+        s.cmd("output-add", "1280x720", "SIDE")
+        s.cmd("output-add", "1024x768", "THIRD")
+        # Somebody with a screen of their own is on one of its desktops, too.
+        who = s.cmd("person", "new", text=f"Alex {n}")["person"]["id"]
+        s.cmd("person", who, "level", "nothing")
+        s.cmd("person", who, "desktop", "SIDE", 2, "use")
+        alex = Own(s, f"Alex {n}")
+        alex.cmd("move", 300, 300)
+        assert s.cursors()[alex.cursor]["output"] == "SIDE", s.cursors()
+        share, agent = lend(s, f"agent {n}")
+        s.cmd("move", share["cursor"], s.outputs()["SIDE"]["x"] + 300, 300)
+        s.cmd("desktop", share["cursor"], 3)
+        # (What the others show is not for it: it goes from one that is out of
+        # sight to another.)
+        for name in (home, "THIRD"):
+            level(s, share["cursor"], "desktop", name, 1, "nothing")
+        s.cmd("move", share["cursor"], s.outputs()["SIDE"]["x"] + 310, 310)
+        at = s.cursors()[share["cursor"]]
+        assert (at["output"], at["desktop"], at["here"]) == ("SIDE", 3, False), at
+        s.cmd("output-remove", "SIDE")
+        at = s.cursors()[share["cursor"]]
+        assert at["output"] in (home, "THIRD") and at["desktop"] != 1 and not at["here"], at
+        s.cmd("output-add", "800x600", "OTHER")
+        for x in (100, 900, 1700, 2500):
+            s.q.cmd("move", share["cursor"], x, 200)
+        s.cmd("output-remove", "THIRD")
+        s.cmd("output-remove", "OTHER")
+        assert s.cursors()[share["cursor"]]["output"] == home
+        s.cmd("unshare", share["id"])
+        s.cmd("audience", alex.id, "end")
+        s.alive()
+
+
 def test_the_only_screen_stays_on(s):
     """A program that arranges screens cannot leave none of them on."""
     ran = subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--off"], env=s.env,
@@ -7361,7 +7410,7 @@ def test_the_menus_open_windows_to_agents(s):
     s.cmd("sheet", cid, "close")
     s.cmd("sheet", 1, "settings", "qooers")
     s.screenshot("settings")
-    for name, kept in (("All", "all"), ("Type", "use"), ("Own apps", "own")):
+    for name, kept in (("All", "all"), ("Use", "use"), ("Own apps", "own")):
         pick(s, "new-agents", name)
         wait_for(lambda: s.cmd("settings")["settings"].get("agent.windows") == kept, "the setting")
     pick(s, "new-people", "see")
@@ -7606,6 +7655,8 @@ def test_an_agents_container(s):
         assert sheet_row(s, "lend-apart")["pick"] == now
         assert lend(s, "one")[0]["programs"] == programs
         pick(s, "lend-apart", then)
+        assert lend(s, "one")[0]["programs"] == programs  # (that was for one loan)
+        click_row(s, "lend-keep")
     assert sheet_row(s, "lend-apart")["pick"] == "In a container"
     s.alive()
     shutil.rmtree(APART_TOOLS)
@@ -8323,6 +8374,10 @@ def test_how_much_of_a_window(s):
     assert told() is None and not agent.cmd("spawn", cid, text="foot -T its")["ok"]
     level(s, cid, "level", "box")
     assert "letter" not in json.dumps(told())
+    assert not agent.cmd("spawn", cid, text="foot -T its")["ok"]
+    level(s, cid, "level", "see")
+    assert not agent.cmd("spawn", cid, text="foot -T its")["ok"]  # (to look is to look)
+    level(s, cid, "opens", "on")
     known = set(s.windows())
     assert agent.cmd("spawn", cid, text="foot -T its")["ok"]
     its = wait_for(lambda: set(s.windows()) - known, "its window").pop()
@@ -8527,9 +8582,9 @@ def test_somebody_shows_themselves_out(s):
         for state in (1, 0):
             wire.say(wire.pointer, 2, "III", 1, button, state)
             wire.say(wire.pointer, 4)
-        for i in range(20):
-            wire.move(300 + i, 300, 1200, 760)
         try:
+            for i in range(20):
+                wire.move(300 + i, 300, 1200, 760)
             wire.sync()
         except OSError:
             pass  # (hung up on)
@@ -8575,7 +8630,22 @@ def test_people_are_known_by_name(s):
     for n in range(40):
         s.q.cmd("person", "new", text=f"Number {n}")
     assert len([p for p in s.cmd("people")["people"] if p["known"]]) == 32
-    assert s.q.cmd("person", "new", text="One more")["ok"] is False
+    # One more: whoever has been gone longest is forgotten for it, if nobody
+    # ever said anything about them.
+    known = lambda: [p["name"] for p in s.cmd("people")["people"] if p["known"]]
+    was = known()
+    s.cmd("person", "new", text="One more")
+    assert len(known()) == 32 and "One more" in known() and "Robin" not in known(), (was, known())
+    # (Not the next two: one may only see boxes, one is kept off a desktop.)
+    oldest = [p for p in s.cmd("people")["people"] if p["known"] and p["name"] != "Sam the first"][:2]
+    s.cmd("person", oldest[0]["id"], "desktop", screen_name(s), 2, "nothing")
+    s.cmd("person", "new", text="And one")
+    assert len(known()) == 32 and {"And one", "Sam the first", oldest[0]["name"]} <= set(known()), known()
+    assert oldest[1]["name"] not in known()
+    for p in s.cmd("people")["people"]:
+        if p["known"]:
+            s.cmd("person", p["id"], "level", "see")
+    assert s.q.cmd("person", "new", text="Too many")["ok"] is False and "Too many" not in known()
     s.alive()
 
 
@@ -8858,7 +8928,8 @@ def test_one_address(s):
     # What is wrong is said.
     for query, why in (("screen=own&name=&width=800&height=600", "called"), ("screen=other", "no such screen"),
                        ("screen=own&name=Sam&width=a&height=600", "big"),
-                       ("screen=own&name=" + 41 * "x" + "&width=800&height=600", "called"),
+                       ("screen=own&name=" + 40 * "x" + "&width=800&height=600", "too long"),
+                       ("screen=own&name=a%2Cb&width=800&height=600", "cannot be used"),
                        ("screen=own&name=a%0Aquit&width=800&height=600", "name")):
         assert why in Browser(port, query).reason(), query
     serving = lambda: open(f"/proc/{server.pid}/task/{server.pid}/children").read().split()
@@ -9241,6 +9312,150 @@ def test_pictures_that_were_thrown_away(s):
     s.alive()
 
 
+def test_each_gets_their_own_answer(s):
+    """scripts/qoo-door has one line to qoo for everybody. Somebody goes while
+    theirs is being answered: the next one does not get that answer. And one who
+    has stopped reading does not hold up the watch over whether they are there."""
+    import asyncio
+    loader = importlib.machinery.SourceFileLoader("qoo_door", os.path.join(ROOT, "scripts", "qoo-door"))
+    door = importlib.util.module_from_spec(importlib.util.spec_from_loader("qoo_door", loader))
+    loader.exec_module(door)
+    door.PING, door.SILENT = 0.1, 0.5
+    path = os.path.join(s.dir, "door-test.sock")
+
+    async def slow(reader, writer):
+        while line := await reader.readline():
+            await asyncio.sleep(0.05)
+            writer.write(json.dumps({"to": line.decode().strip()}).encode() + b"\n")
+
+    async def run():
+        server = await asyncio.start_unix_server(slow, path)
+        qoo = door.Qoo()
+        await qoo.open(path)
+        for n in range(5):
+            gone = asyncio.ensure_future(qoo.cmd("first", n))
+            await asyncio.sleep(0.01 * n)
+            gone.cancel()
+            assert (await qoo.cmd("second", n))["to"] == f"second {n}"
+
+        # (A browser that never reads: much has been sent to it already.)
+        async def deaf(reader, writer):
+            await asyncio.sleep(30)
+        other = await asyncio.start_unix_server(deaf, path + "2")
+        reader, writer = await asyncio.open_unix_connection(path + "2")
+        writer.write(bytes(4 * 1024 * 1024))
+        await asyncio.wait_for(door.Door.watch(None, door.Web(reader, writer)), 5)
+        writer.transport.abort()
+        other.close()
+        server.close()
+    asyncio.run(run())
+
+
+def test_waiting_for_a_desktop(s):
+    """Nothing is open to somebody with a screen of their own: they are told so,
+    see nothing and nobody, and it is there again as soon as something is. That
+    goes for somebody who comes in like that, too."""
+    out = screen_name(s)
+    s.cmd("move", 1, 800, 450)
+    red = red_terminal(s, 1)
+    alex = Own(s, "Alex", "1600x900")
+    spot = alex.spot("foot", 80, 250)
+    assert near(alex.pixel(*spot), RED)
+    s.cmd("person", alex.who, "window", red, "use")  # (nor what is open to them on one that is not)
+    s.cmd("person", alex.who, "level", "nothing")
+    dark = alex.pixel(*spot)
+    assert not near(dark, RED) and not alex.see()["windows"]
+    said = lambda one: len(set(one.picture().crop((400, 380, 1200, 520)).getdata()))
+    assert said(alex) > 8  # (words are there)
+    assert not [i for i in alex.cmd("panel")["items"] if i["kind"] in ("desktop", "window")]
+    assert s.q.cmd("click", alex.cursor, *spot)["ok"] in (True, False)
+    assert s.cursors()[alex.cursor]["focus"] is None
+    # Locked, it says that; and then this again.
+    s.cmd("audience", alex.id, "size", "700x500")
+    s.cmd("audience", alex.id, "size", "1600x900")
+    assert said(alex) > 8
+    robin = Own(s, "Alex")  # (the same person, who comes back)
+    assert robin.id == alex.id
+    for n in range(1, 5):
+        s.cmd("person", "everyone", "desktop", out, n, "nothing")
+    kim = Own(s, "Kim", "1600x900")
+    assert said(kim) > 8 and not kim.see()["windows"]
+    assert s.q.cmd("spawn", kim.cursor, text="foot")["ok"] is False
+    s.cmd("person", kim.who, "desktop", out, 1, "use")
+    wait_for(lambda: near(kim.pixel(*spot), RED), "it to be there for one")
+    assert not near(alex.pixel(*spot), RED)
+    s.cmd("person", alex.who, "desktop", out, 2, "use")
+    assert alex.desktop() == 2 and kim.desktop() == 1
+    assert red in s.windows()
+    s.alive()
+
+
+def test_what_is_closed_is_not_told(s):
+    """Of a desktop that is not for them, and of a window that is not there for
+    them, somebody who is no admin finds no name: not in the bar, in what it says
+    under the pointer, in the menus or in the settings."""
+    out = screen_name(s)
+    s.cmd("desktop-name", out, 2, "Payroll")
+    s.cmd("move", 1, 400, 300)
+    mine = s.spawn_window(1, "foot -T mine")["id"]
+    other = s.spawn_window(1, "foot -T salaries -a secretapp")["id"]
+    alex = Own(s, "Alex")
+    s.cmd("person", alex.who, "admin", "off")
+    s.cmd("person", alex.who, "desktop", out, 2, "nothing")
+    s.cmd("person", alex.who, "window", other, "nothing")
+    s.cmd("desktop", 1, 2)
+
+    def words():
+        told = [alex.cmd("panel"), alex.see()]
+        for kind, n in (("cursor", 1), ("desktop", 1), ("cursor", alex.cursor)):
+            alex.cmd("move", *alex.item(kind, n))
+            time.sleep(0.8)
+            told.append(s.cmd("tips"))
+        for sheet_words in (("settings", "qooers"), ("qooer", 1), ("window", mine), ("desktop", out, 1)):
+            if s.q.cmd("sheet", alex.cursor, *sheet_words)["ok"]:
+                told.append(sheet(s, alex.cursor))
+                s.cmd("sheet", alex.cursor, "close")
+        return json.dumps(told)
+    told = words()
+    assert "another desktop" in told.lower(), told
+    for word in ("Payroll", "salaries", "secretapp"):
+        assert word not in told, (word, told)
+    # Nor do they put a window there.
+    s.cmd("sheet", alex.cursor, "window", mine)
+    assert not [r for r in sheet(s, alex.cursor)["rows"] if r["id"] == "send-2"]
+    s.cmd("sheet", alex.cursor, "close")
+    # A desktop made for a window that is not there for them is not there either.
+    s.cmd("desktop", 1, 1)
+    s.cmd("focus", 1, other)
+    s.cmd("fullscreen", other, "on")
+    made = wait_for(lambda: s.windows()[other]["fullscreen"] and s.windows()[other]["desktop"], "it to have the screen")
+    assert s.cmd("desktops")["screens"][0]["made_for"][made - 1] == other, s.cmd("desktops")
+    assert ("desktop", made) not in [(i["kind"], i["id"]) for i in alex.cmd("panel")["items"]]
+    s.q.cmd("desktop", alex.cursor, made)
+    assert alex.desktop() != made
+    # And the one who may do everything is told everything. (What was said of
+    # an admin by name holds, until one of them takes it back.)
+    s.cmd("person", alex.who, "admin", "on")
+    now = s.cmd("desktops")["screens"][0]["names"].index("Payroll") + 1  # (one more is before it)
+    s.cmd("person", alex.who, "desktop", out, now, "default")
+    s.cmd("desktop", 1, now)
+    told = words()
+    assert "Payroll" in told, told
+
+
+def test_a_name_that_can_be_kept(s):
+    """People are known by their name, so it is one that is kept as it is, and is
+    not that of somebody else."""
+    alex, robin = Own(s, "Alex"), Own(s, "Robin")
+    for name in ("Al,ex", "Al=ex", "Al|ex", 'Al"ex', "x" * 40, "\u00e9" * 20, "  "):
+        assert s.q.cmd("audience", "new", "screen=800x600", text=name)["ok"] is False, name
+    assert Own(s, "\u00e9" * 19).told["name"] == "\u00e9" * 19
+    assert "somebody else" in s.q.cmd("cursor-name", alex.cursor, text="Robin")["error"]
+    s.cmd("cursor-name", alex.cursor, text="Alex=all,n:Kim=all")
+    names = {p["name"] for p in s.cmd("people")["people"]}
+    assert "Robin" in names and not [n for n in names if set(n) & set(",=|")], names
+
+
 def test_a_screen_of_ones_own_by_the_door(s):
     """With a viewer, a mouse and a keyboard; stopped, locked and shown out."""
     typed = os.path.join(s.dir, "typed")
@@ -9406,6 +9621,7 @@ TESTS = [
     test_a_screen_goes_with_things_on_it,
     test_a_window_an_agent_had_is_let_go,
     test_a_screen_goes_from_under_a_pointer,
+    test_a_screen_goes_from_under_an_agent,
     test_a_desktop_is_closed_while_an_agent_types_in_it,
     test_the_only_screen_stays_on,
     test_an_agent_whose_desktop_goes,
@@ -9447,6 +9663,10 @@ TESTS = [
     test_what_somebody_may_on_their_own_screen,
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
+    test_each_gets_their_own_answer,
+    test_waiting_for_a_desktop,
+    test_what_is_closed_is_not_told,
+    test_a_name_that_can_be_kept,
     test_a_screen_of_ones_own_by_the_door,
     test_one_address,
     test_programs_get_ordinary_signals,

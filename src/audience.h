@@ -94,6 +94,7 @@ struct qoo_audience {
 	struct wlr_scene_rect *snap;   // where the window they carry would go
 	struct wlr_scene_tree *people;
 	struct wlr_scene_buffer *notice;
+	int noticed; // which of the two things it says (own.c)
 	struct other *other;           // the pointers of others who are there
 	int nother;
 	struct own_view *view;         // where they looked at an infinite one from
@@ -114,6 +115,7 @@ void qoo_own_end(struct qoo_audience *audience);
 void qoo_own_aim(struct qoo_audience *audience);
 void qoo_own_resize(struct qoo_audience *audience, int width, int height);
 void qoo_own_drawn(struct qoo_audience *audience, bool dark);
+bool qoo_own_waits(struct qoo_audience *audience);
 void qoo_own_people(struct qoo_audience *audience);
 struct qoo_mirror *qoo_own_mirror(struct qoo_toplevel *toplevel,
 	struct wlr_scene_tree *parent, struct qoo_mirror *was, uint64_t *sum);

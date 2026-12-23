@@ -204,6 +204,7 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 		qoo_sheet_free(launcher->sheet);
 	}
 	free(launcher);
+	qoo_cursor_tags_fade(cursor->server);
 	/* Give the cursor's keyboard back to its window. */
 	if (cursor->focus) {
 		qoo_cseat_sync_keyboard(cursor->focus->cseat, -1);
@@ -403,6 +404,17 @@ void qoo_launcher_replace(struct qoo_cursor *cursor) {
 	}
 }
 
+/* The name under somebody's pointer is faint where it would lie over this. */
+void qoo_launcher_fade(struct qoo_launcher *launcher, struct wlr_scene_buffer *tag) {
+	int w = 0, h = 0;
+	qoo_buffer_size(tag->buffer, &w, &h);
+	const struct wlr_scene_node *node = launcher ? &launcher->node->node : NULL;
+	bool over = node && tag->node.x < node->x + launcher->width &&
+		tag->node.x + w > node->x && tag->node.y < node->y + launcher->height &&
+		tag->node.y + h > node->y;
+	wlr_scene_buffer_set_opacity(tag, over ? 0.12f : 1);
+}
+
 /* Put it with its corner at (x, y), kept fully on the screen that is there. */
 void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 		int height) {
@@ -425,6 +437,7 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	launcher->width = width;
 	launcher->height = height;
 	launcher_place_node(launcher);
+	qoo_cursor_tags_fade(cursor->server);
 	qoo_arrange_changed_by(cursor);
 }
 

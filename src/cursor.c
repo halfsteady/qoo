@@ -54,29 +54,21 @@ static void cursor_restyled(struct qoo_cursor *cursor) {
 	qoo_panel_update(server);
 }
 
-void qoo_cursor_set_name(struct qoo_cursor *cursor, const char *name) {
-	char plain[256], clean[sizeof(cursor->name)];
-	size_t n = 0;
-	while (name && *name == ' ') {
-		name++;
-	}
-	for (; name && *name && n + 1 < sizeof(plain); name++) {
-		if (*name != '|' && (unsigned char)*name >= 0x20) {
-			plain[n++] = *name;
-		}
-	}
-	plain[n] = '\0';
-	qoo_text_copy(clean, sizeof(clean), plain); // (whole characters only)
-	n = strlen(clean);
-	while (n > 0 && clean[n - 1] == ' ') {
-		n--;
-	}
-	clean[n] = '\0';
-	if (n == 0) {
+/* False: somebody else who is known by name is called that. */
+bool qoo_cursor_set_name(struct qoo_cursor *cursor, const char *name) {
+	char clean[sizeof(cursor->name)];
+	qoo_person_clean(clean, sizeof(clean), name ? name : "");
+	if (!clean[0]) {
 		snprintf(clean, sizeof(clean), "%u", cursor->id);
+	}
+	struct qoo_person *known = cursor->who && cursor->who->stays ?
+		qoo_person_by_name(cursor->server, clean) : NULL;
+	if (known && known != cursor->who) {
+		return false; // (what was said of the one would be so for the other)
 	}
 	snprintf(cursor->name, sizeof(cursor->name), "%s", clean);
 	cursor_restyled(cursor);
+	return true;
 }
 
 void qoo_cursor_set_color(struct qoo_cursor *cursor, const float rgb[3]) {
@@ -191,6 +183,28 @@ void qoo_cursor_default_image(struct qoo_cursor *cursor) {
 	qoo_cursor_set_shape(cursor, QOO_SHAPE_ARROW);
 }
 
+/* A name is not to lie over a menu that somebody is reading on these screens. */
+static void tag_fade(struct qoo_cursor *cursor) {
+	struct qoo_cursor *other;
+	qoo_launcher_fade(NULL, cursor->tag);
+	wl_list_for_each(other, &cursor->server->cursors, link) {
+		if (other->launcher && !other->glass && cursor->tag->opacity == 1) {
+			qoo_launcher_fade(other->launcher, cursor->tag);
+		}
+	}
+}
+
+/* A menu has come, or gone. */
+void qoo_cursor_tags_fade(struct qoo_server *server) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		tag_fade(cursor);
+		if (cursor->glass) {
+			qoo_own_moved(cursor); // (and in the pictures of those with their own)
+		}
+	}
+}
+
 static void cursor_update_tag(struct qoo_cursor *cursor) {
 	if (!wl_list_empty(&cursor->server->audiences)) {
 		qoo_own_moved(cursor);
@@ -204,6 +218,7 @@ static void cursor_update_tag(struct qoo_cursor *cursor) {
 	wlr_scene_node_set_position(&cursor->tag->node,
 		(int)(cursor->wlr_cursor->x + 14 * zoom) + dx,
 		(int)(cursor->wlr_cursor->y + 26 * zoom) + dy);
+	tag_fade(cursor);
 	if (cursor->halo) {
 		wlr_scene_node_set_position(&cursor->halo->node,
 			(int)cursor->wlr_cursor->x - QOO_HALO_SIZE / 2 + dx,
@@ -705,6 +720,15 @@ static bool turned_away(struct qoo_cursor *cursor) {
 		!qoo_desktop_open_to(output, output->desktop, cursor);
 }
 
+/* Its pointer does not leave this screen. (NULL: it goes anywhere. A screen that
+ * goes is to be let go of here first: wlroots does not do that by itself.) */
+void qoo_cursor_keep_on(struct qoo_cursor *cursor, struct qoo_output *output) {
+	if (cursor->kept_on != output) {
+		cursor->kept_on = output;
+		wlr_cursor_map_to_output(cursor->wlr_cursor, output ? output->wlr_output : NULL);
+	}
+}
+
 /* Work out what is under the cursor and deliver enter/motion to it. */
 void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	struct qoo_server *server = cursor->server;
@@ -713,12 +737,11 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	}
 	bool live = qoo_cursor_live(cursor);
 	struct qoo_shadow *view = live ? qoo_cursor_view(cursor) : NULL;
+	qoo_cursor_keep_on(cursor, view ? view->output : cursor->fence);
 	if ((view != NULL) != cursor->in_view) {
 		/* Onto a desktop that is out of sight, or back from one: its pointer
-		 * is drawn where it is, and out of sight it stays on its own screen. */
+		 * is drawn where it is. */
 		cursor->in_view = view != NULL;
-		wlr_cursor_map_to_output(cursor->wlr_cursor, view ? view->output->wlr_output :
-			cursor->fence ? cursor->fence->wlr_output : NULL);
 		if (cursor->in_view) {
 			wlr_cursor_unset_image(cursor->wlr_cursor);
 		} else if (cursor->sprite) {

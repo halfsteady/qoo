@@ -125,9 +125,7 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 		if (!who) {
 			who = qoo_person_new(server, name);
 			who->agent = true;
-			who->level = qoo_level_chosen(server, true);
-			who->most = view ? QOO_SEE : QOO_ALL;
-			who->opens = !view; // (its own apps it may use, whatever else)
+			qoo_person_lent(who, qoo_level_chosen(server, true), view);
 		}
 		cursor = qoo_cursor_create(server, who, name, true);
 		grant->own_cursor = true;
@@ -172,7 +170,7 @@ void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant) {
 	}
 	if (!remove && cursor && cursor->fence) {
 		cursor->fence = NULL; // its own again: the whole desktop
-		wlr_cursor_map_to_output(cursor->wlr_cursor, NULL);
+		qoo_cursor_keep_on(cursor, NULL);
 	}
 	qoo_views_sync(server);
 	qoo_panel_update(server);
@@ -226,15 +224,14 @@ void qoo_grant_set_fence(struct qoo_server *server, struct qoo_grant *grant,
 	}
 	cursor->fence = output;
 	grant->revision++; // what it saw before may not be its to act on now
-	wlr_cursor_map_to_output(cursor->wlr_cursor,
-		output ? output->wlr_output : NULL);
+	qoo_cursor_keep_on(cursor, output);
 	if (output && cursor->away && cursor->away_output != output) {
 		/* It was on a desktop of another screen: it is on what this one shows. */
 		qoo_cursor_park(cursor);
 		cursor->away = false;
 		cursor->away_output = NULL;
 	}
-	cursor->in_view = false; // (looked at afresh, and mapped as it should be)
+	cursor->in_view = false; // (looked at afresh)
 	if (cursor->sprite) {
 		wlr_scene_node_set_enabled(&cursor->sprite->node, false);
 	}
@@ -283,18 +280,18 @@ void qoo_grant_output_gone(struct qoo_output *output) {
 		}
 		struct qoo_cursor *cursor = qoo_cursor_by_id(server, found->cursor);
 		cursor->fence = NULL;
-		wlr_cursor_map_to_output(cursor->wlr_cursor, NULL);
+		qoo_cursor_keep_on(cursor, NULL);
 		qoo_grant_revoke(server, found);
 	}
 	struct qoo_cursor *cursor; // (a fence with no share: there is none, but be sure)
 	wl_list_for_each(cursor, &server->cursors, link) {
 		if (cursor->fence == output) {
 			cursor->fence = NULL;
-			wlr_cursor_map_to_output(cursor->wlr_cursor, NULL);
+			qoo_cursor_keep_on(cursor, NULL);
 		}
 	}
 	if (server->ask.state == QOO_ASK_PENDING &&
-			!strcmp(server->ask.screen, output->wlr_output->name)) {
+			!strcmp(server->ask.terms.screen, output->wlr_output->name)) {
 		qoo_notify_dismiss(server, server->ask.toast); // (which makes it a no)
 	}
 }
@@ -462,20 +459,20 @@ void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size) {
  * itself: a notification with a button for yes and one for no. A lent
  * cursor's click does not count, and leaving it alone refuses.
  */
-bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
-		struct qoo_output *screen, enum qoo_apart apart, enum qoo_level level,
-		pid_t pid, bool answered) {
+bool qoo_grant_ask(struct qoo_server *server, const char *label,
+		const struct qoo_terms *terms, pid_t pid, bool answered) {
 	struct qoo_ask *ask = &server->ask;
+	bool view = terms->view;
+	enum qoo_level level = terms->level;
 	if (ask->state == QOO_ASK_PENDING || server->locked) {
 		return false;
 	}
 	char body[800], where[200] = "";
 	qoo_text_copy(ask->label, sizeof(ask->label), label && *label ? label : "an agent");
-	snprintf(ask->screen, sizeof(ask->screen), "%s",
-		screen ? screen->wlr_output->name : "");
-	if (screen) {
+	ask->terms = *terms;
+	if (terms->screen[0]) {
 		snprintf(where, sizeof(where), " Only screen %s: it cannot leave it or "
-			"see the others.", ask->screen);
+			"see the others.", terms->screen);
 	}
 	const char *keep = qoo_setting_get(server, "agent.desktop");
 	if (keep && !strcmp(keep, "on")) {
@@ -498,7 +495,7 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
 			ask->label, where, level >= QOO_ALL ? "every window it can see" :
 			level == QOO_USE ? "every window it can see, by clicking and typing in it" :
 			"the windows it opens, and those you open to it",
-			apart == QOO_APART_BOX ? "in a container, without your files or a network" :
+			terms->apart == QOO_APART_BOX ? "in a container, without your files or a network" :
 			"run as you, with your files and network");
 	}
 	/* (Somebody has just said yes to this one, where it said the same.) */
@@ -511,9 +508,6 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
 	ask->state = QOO_ASK_PENDING;
 	ask->toast = toast;
 	ask->grant = 0;
-	ask->view = view;
-	ask->apart = apart;
-	ask->level = level;
 	ask->asker = server->ipc_current;
 	ask->pid = pid;
 	ask->collected = false;
@@ -549,23 +543,32 @@ void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow)
 		return;
 	}
 	if (allow) {
-		struct qoo_output *screen = ask->screen[0] ?
-			qoo_output_by_name(server, ask->screen) : NULL;
-		struct qoo_grant *grant = ask->screen[0] && !screen ? NULL :
-			qoo_grant_create(server, NULL, NULL, ask->label, ask->view);
+		const struct qoo_terms *terms = &ask->terms;
+		struct qoo_output *screen = terms->screen[0] ?
+			qoo_output_by_name(server, terms->screen) : NULL;
+		struct qoo_grant *grant = terms->screen[0] && !screen ? NULL :
+			qoo_grant_create(server, NULL, NULL, ask->label, terms->view);
 		if (grant) {
-			grant->apart = ask->apart; // (as the question said)
+			grant->apart = terms->apart; // (as the question said)
 			grant->pid = ask->pid;
-			qoo_cursor_by_id(server, grant->cursor)->who->level = ask->level;
+			qoo_person_lent(qoo_cursor_by_id(server, grant->cursor)->who, terms->level,
+				terms->view);
 		}
 		if (grant && screen) {
 			qoo_grant_set_fence(server, grant, screen);
 		}
-		/* Lent "to the desktop that is showing": it is kept to that one, on
-		 * its screen, or on each screen if it has the run of them. */
+		/* Lent to one desktop: it is kept to that. Or, where nobody said which,
+		 * to the one that is showing, on its screen, or on each screen if it
+		 * has the run of them. */
 		const char *keep = qoo_setting_get(server, "agent.desktop");
 		struct qoo_cursor *lent = grant ? qoo_cursor_by_id(server, grant->cursor) : NULL;
-		if (lent && keep && !strcmp(keep, "on")) {
+		if (lent && terms->desktop != -1) {
+			if (!screen || terms->desktop < 0 ||
+					!qoo_desktop_keep_to(lent, screen, terms->desktop)) {
+				qoo_grant_revoke(server, grant); // (not lent further than that)
+				grant = NULL;
+			}
+		} else if (lent && toast && keep && !strcmp(keep, "on")) {
 			struct qoo_output *output;
 			wl_list_for_each(output, &server->outputs, link) {
 				if (!wlr_box_empty(&output->box) && (!screen || output == screen)) {
@@ -598,9 +601,9 @@ void qoo_grant_ask_write(struct qoo_server *server, FILE *out) {
 	struct qoo_grant *grant = ask->state == QOO_ASK_ALLOWED ?
 		qoo_grant_by_id(server, ask->grant) : NULL;
 	fprintf(out, "{\"id\":%u,\"state\":\"%s\",\"access\":\"%s\"", ask->id,
-		states[ask->state], ask->view ? "view" : "act");
-	if (ask->screen[0]) {
-		fprintf(out, ",\"screen\":\"%s\"", ask->screen);
+		states[ask->state], ask->terms.view ? "view" : "act");
+	if (ask->terms.screen[0]) {
+		fprintf(out, ",\"screen\":\"%s\"", ask->terms.screen);
 	} else {
 		fputs(",\"screen\":null", out);
 	}

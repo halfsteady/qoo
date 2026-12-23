@@ -430,7 +430,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		enum qoo_apart apart = qoo_apart_chosen(server);
 		char folder[48] = "", about = 0;
 		enum qoo_level level = qoo_level_chosen(server, true);
-		bool said = false;
+		bool said = false, apart_said = false;
 		while (*rest == ' ') rest++;
 		while (strcmp(which, "asked") && (!strncmp(rest, "screen=", 7) ||
 				!strncmp(rest, "apart=", 6) || !strncmp(rest, "folder=", 7) ||
@@ -460,11 +460,13 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				}
 				snprintf(folder, sizeof(folder), "%s", value);
 			} else if (!strcmp(value, "off")) {
+				apart_said = true;
 				apart = QOO_APART_OPEN;
 			} else if (strcmp(value, "on")) {
 				reply_error(out, "apart is on or off");
 				return;
 			} else {
+				apart_said = true;
 				apart = QOO_APART_BOX;
 			}
 			while (*rest == ' ') rest++;
@@ -481,8 +483,19 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			if (asker) {
 				getsockopt(asker->fd, SOL_SOCKET, SO_PEERCRED, &from, &size);
 			}
-			if (!qoo_grant_ask(server, rest, view, screen, apart, level, from.pid,
-					qoo_lend_expected(server, from.pid, view, apart, level))) {
+			/* (It may be the one that somebody has just told to, on the page that
+			 * says all that the question would. Then that is what it is lent, and
+			 * the question has been answered; unless it asks for something else.) */
+			struct qoo_terms asks = {.view = view, .level = level, .apart = apart,
+				.desktop = -1}, told;
+			snprintf(asks.screen, sizeof(asks.screen), "%s",
+				screen ? screen->wlr_output->name : "");
+			bool answered = qoo_lend_terms(server, from.pid, &told) &&
+				view == told.view && (!said || level == told.level) &&
+				(!apart_said || apart == told.apart) &&
+				(!screen || !strcmp(told.screen, asks.screen));
+			if (!qoo_grant_ask(server, rest, answered ? &told : &asks, from.pid,
+					answered)) {
 				reply_error(out, server->locked ? "the screen is locked" :
 					"another request is already waiting for an answer");
 				return;
@@ -520,7 +533,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		grant->apart = apart;
 		if (grant->own_cursor) {
-			qoo_cursor_by_id(server, grant->cursor)->who->level = level;
+			qoo_person_lent(qoo_cursor_by_id(server, grant->cursor)->who, level, view);
 		}
 		if (folder[0]) {
 			snprintf(grant->folder, sizeof(grant->folder), "%s", folder);
@@ -575,7 +588,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			}
 			struct qoo_cursor *its = qoo_cursor_by_id(server, grant->cursor);
 			if (!grant->guest && its) {
-				qoo_person_level(its->who, strcmp(which, "all") ? QOO_SEE : QOO_ALL);
+				bool all = !strcmp(which, "all");
+				qoo_person_level(its->who, all ? QOO_ALL : QOO_SEE,
+					!all && !grant->view);
 			}
 		} else {
 			qoo_grant_set_paused(server, grant, strcmp(qoo_next_word(&rest), "off"));
@@ -1111,7 +1126,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (!cursor) return;
 		if (!strcmp(cmd, "cursor-name")) {
 			unescape(rest);
-			qoo_cursor_set_name(cursor, rest);
+			if (!qoo_cursor_set_name(cursor, rest)) {
+				reply_error(out, "somebody else is called that");
+				return;
+			}
 		} else {
 			unsigned r, g, b;
 			if (sscanf(rest, "#%2x%2x%2x", &r, &g, &b) != 3) {

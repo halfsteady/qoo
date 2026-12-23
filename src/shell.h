@@ -123,6 +123,7 @@ struct qoo_launcher {
 	char repeat_text[8];
 };
 struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor);
+void qoo_launcher_fade(struct qoo_launcher *launcher, struct wlr_scene_buffer *tag);
 void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	int height);
 

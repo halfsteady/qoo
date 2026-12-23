@@ -73,6 +73,12 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 			}
 		}
 	}
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->kept_on == output) {
+			qoo_cursor_keep_on(cursor, NULL);
+		}
+	}
 	qoo_foreign_output_destroy(server, output->wlr_output);
 	qoo_layer_output_destroy(output);
 	qoo_panel_output_destroy(output);
