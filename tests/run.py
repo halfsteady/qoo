@@ -12296,7 +12296,8 @@ def test_what_is_different_afterwards(s):
     s.cmd("focus", 1, other)
     assert s.windows()[other]["visible"] and s.cursors()[cid]["focus"] == letter
     reply, took = then(lambda: write("call", "other", "12:01"), 500, "type", cid, "hello")
-    assert reply["after"]["state"] == "unchanged" and took >= 0.5, (reply, took)
+    # (qoo counts whole milliseconds: by a finer clock it can be a part of one less.)
+    assert reply["after"]["state"] == "unchanged" and took > 0.498, (reply, took)
     # Something is started: that is in the answer as it always is.
     reply, took = then(None, 2000, "spawn", cid, "foot", "-T", "started", "cat")
     assert reply["launch"] and reply["pid"] and ids(reply["after"]["appeared"]) == [titled(s, "started")["id"]], reply
@@ -12323,7 +12324,7 @@ def test_what_is_different_afterwards(s):
     assert reply["after"]["keys_to"] == "launcher" and took < 0.5, (reply, took)
     # (While a menu has them, it is not that window that it types in, whatever it is called.)
     reply, took = then(lambda: write("call", "letter", "Draft_3"), 500, "key", cid, "Down")
-    assert reply["after"]["state"] == "unchanged" and took >= 0.5, (reply, took)
+    assert reply["after"]["state"] == "unchanged" and took > 0.498, (reply, took)
     agent.cmd("type", cid, "foot -T picked -e cat")
     reply, took = then(None, 2000, "key", cid, "Return")
     assert ids(reply["after"]["appeared"]) == [titled(s, "picked")["id"]] and took < 1.5, (reply, took)
