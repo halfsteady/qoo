@@ -31,7 +31,9 @@
 #define PANEL_WINDOW_MIN 56
 #define PANEL_LIST_W 44  // the button of the windows that have none
 #define PANEL_NARROW 640 // less than this, and there are lists only
+#define PANEL_WORDED 480 // less, and "Apps" is a picture only (if there are windows)
 #define PANEL_MENU_W 36  // the button of a window's menu, there
+#define PANEL_TITLE_LEAST 64 // of a window's name, before "3 windows" is only "3"
 #define PANEL_GAP 5      // between those of windows
 #define PANEL_ZOOM_W 52  // how big things are on an infinite desktop
 #define PANEL_NAME_W 96  // the most that is said of a desktop's name,
@@ -308,7 +310,9 @@ static void windows_narrow(cairo_t *cr, struct qoo_panel *panel,
 	int width = right - x < PANEL_WINDOW_MAX ? right - x : PANEL_WINDOW_MAX, tw;
 	snprintf(count, sizeof(count), n == 1 ? "%d window" : "%d windows", n);
 	qoo_text_size(PANEL_FONT, count, 0, &tw, NULL);
-	bool brief = in || tw + 30 > width;
+	/* (Beside the name of the one they are in a number says little. It has the room it
+	 * needs first, but not all there is.) */
+	bool brief = in ? width - 19 - tw - 36 < PANEL_TITLE_LEAST : tw + 30 > width;
 	if (brief) {
 		snprintf(count, sizeof(count), "%d", n);
 	}
@@ -347,33 +351,40 @@ static void panel_render(struct qoo_panel *panel) {
 	double ty = (h - th) / 2.0;
 	bool narrow = w < PANEL_NARROW;
 
-	/* Apps button. */
+	struct qoo_toplevel *windows[QOO_LISTED_MAX], *in = NULL;
+	int n = panel_windows(panel, windows, QOO_LISTED_MAX);
+	for (int i = 0; i < n && panel->own; i++) {
+		in = panel->own->focus == windows[i] ? windows[i] : in;
+	}
+
+	/* Apps button. (In words as well if there is room for that; and it says so if
+	 * they may open none here.) */
 	int x = 6;
-	qoo_text_size(PANEL_FONT, "Apps", 0, &tw, NULL);
-	int apps_w = 12 + 12 + (narrow ? 0 : 7 + tw) + 12;
+	bool opens = !panel->own || qoo_may_open(panel->own), 
+		worded = w >= PANEL_WORDED || n == 0;
+	const char *apps = opens ? "Apps" : "Apps off";
+	qoo_text_size(PANEL_FONT, apps, 0, &tw, NULL);
+	int apps_w = 12 + 12 + (worded ? 7 + tw : 0) + 12;
 	qoo_rounded_rect(cr, x, by, apps_w, PANEL_BUTTON_H, 7);
-	cairo_set_source_rgba(cr, 1, 1, 1, panel_hot(panel, PANEL_APPS, 0) ? 0.18 : 0.10);
+	cairo_set_source_rgba(cr, 1, 1, 1, !opens ? 0.04 :
+		panel_hot(panel, PANEL_APPS, 0) ? 0.18 : 0.10);
 	cairo_fill(cr);
-	cairo_set_source_rgba(cr, 0.92, 0.93, 0.95, 1.0);
+	cairo_set_source_rgba(cr, 0.92, 0.93, 0.95, opens ? 1.0 : 0.35);
 	for (int row = 0; row < 3; row++) {
 		for (int col = 0; col < 3; col++) {
 			cairo_rectangle(cr, x + 12 + col * 4.5, h / 2.0 - 6 + row * 4.5, 3, 3);
 		}
 	}
 	cairo_fill(cr);
-	if (!narrow) {
-		qoo_text_draw(cr, PANEL_FONT, "Apps", x + 12 + 12 + 7, ty, 0, color_text);
+	if (worded) {
+		qoo_text_draw(cr, PANEL_FONT, apps, x + 12 + 12 + 7, ty, 0,
+			opens ? color_text : color_dim);
 	}
 	panel_add_item(panel, PANEL_APPS, 0, x, 0, apps_w, h);
 	x += apps_w + (narrow ? 6 : 10);
 
 	/* Every window can be reached from here, at least from a list. The room for
 	 * that is kept, and what else there is to say has what is left. */
-	struct qoo_toplevel *windows[QOO_LISTED_MAX], *in = NULL;
-	int n = panel_windows(panel, windows, QOO_LISTED_MAX);
-	for (int i = 0; i < n && panel->own; i++) {
-		in = panel->own->focus == windows[i] ? windows[i] : in;
-	}
 	int need = n == 0 ? 0 : PANEL_LIST_W + (narrow && in && qoo_may_use(panel->own, in) ?
 		PANEL_MENU_W + PANEL_GAP : 0);
 	/* (Where the clock would be. On a small screen: a phone has one. And the way back

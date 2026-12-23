@@ -575,7 +575,8 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 	}
 	if (here >= 0 && !is_lent(server, by)) {
 		add_sep(sheet);
-		row = add_item(sheet, "this", "More for this desktop…", ACT_LIST_DESKTOP);
+		row = add_item(sheet, "this", qoo_cursor_admin(by) ? "More for this desktop…" :
+			"This desktop and people…", ACT_LIST_DESKTOP);
 		row->b = sheet->rows[here].b;
 	}
 	if (qoo_cursor_admin(by) && !is_lent(server, by)) {

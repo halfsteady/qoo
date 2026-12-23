@@ -145,7 +145,7 @@ static void ask(struct qoo_person *who) {
 	snprintf(summary, sizeof(summary), "Let %s in?", who->name);
 	/* (By default: a desktop or a window can say otherwise.) */
 	snprintf(body, sizeof(body), "%s\n%sBy default, %s can %s%s. You can change this in "
-		"Settings, under Qooers.\nUntil you answer, they wait.", who->login, same, who->name,
+		"Settings, under Qooers.\nThey wait until you answer: here, or there later.", who->login, same, who->name,
 		level >= QOO_ALL ? "control every window" :
 		level == QOO_USE ? "click and type in every window" :
 		level == QOO_SEE ? "look at every window" :

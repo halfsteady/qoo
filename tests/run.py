@@ -12164,6 +12164,42 @@ def items(s, cursor=None):
     return [(i["kind"], i["id"]) for i in s.cmd("panel", *([cursor] if cursor else []))["items"]]
 
 
+def test_the_bar_says_if_there_are_apps(s):
+    """Somebody new is at a desktop with nothing on it: the button they need says what it
+    is, on a phone too. If they may open nothing there it says that, and for as long as
+    it is so."""
+    alex = Own(s, "Alex", "390x750")
+    s.cmd("person", alex.who, "admin", "off")
+
+    def button():
+        """How wide it is, and how bright what is on it."""
+        time.sleep(0.3)
+        it = next(i for i in s.cmd("panel", alex.cursor)["items"] if i["kind"] == "apps")
+        assert it["x"] + it["width"] <= alex.item("desktops", 1)[0]
+        part = alex.picture().convert("L").crop((it["x"], 4, it["x"] + it["width"], 30))
+        return it["width"], part.getextrema()[1]
+    alex.cmd("move", 300, 600)
+    named, bright = button()
+    s.cmd("person", alex.who, "level", "see")
+    off, dim = button()
+    assert 60 < named < off < 110 and bright > 210 and dim < 190, (named, bright, off, dim)
+    alex.cmd("click", *alex.item("apps"))
+    assert not s.cursors()[alex.cursor]["launcher"]
+    alex.cmd("move", 300, 600)
+    s.cmd("person", alex.who, "opens", "on")  # (what they open themselves they may use)
+    assert button() == (named, bright)
+    alex.cmd("click", *alex.item("apps"))
+    assert s.cursors()[alex.cursor]["launcher"]
+    alex.cmd("key", "Escape")
+    s.cmd("person", alex.who, "level", "all")
+    s.spawn_window(1, "foot -T one -W 30x8")
+    small, _ = button()
+    assert small < 40, small  # (there is other need of the room now)
+    s.cmd("audience", alex.id, "size", "600x320")
+    assert button()[0] == named
+    s.alive()
+
+
 def test_a_bar_with_little_room(s):
     """On a phone there is no room for a button for each window and desktop: there
     is a list of them, in which all are, and a menu for the window they are in.
@@ -12244,7 +12280,7 @@ def test_a_bar_with_little_room(s):
     told = inside(sheet(s, alex.cursor))
     assert [(r["id"], r["label"], r["value"]) for r in told["rows"] if r["id"]] == [
         ("desktop-1", "Main", "6 windows"), ("desktop-2", "Workshop", "empty"),
-        ("desktop-3", "Mail", "empty"), ("this", "More for this desktop…", "")], told
+        ("desktop-3", "Mail", "empty"), ("this", "This desktop and people…", "")], told
     assert "Payroll" not in json.dumps(told) and told["selected"] == 0
     s.cmd("key", alex.cursor, "Down")
     s.cmd("key", alex.cursor, "Return")
@@ -14325,7 +14361,7 @@ TESTS = [
     test_each_gets_their_own_answer,
     test_waiting_for_a_desktop,
     test_what_is_closed_is_not_told,
-    test_a_bar_with_little_room, test_a_main_screen_with_little_room,
+    test_the_bar_says_if_there_are_apps, test_a_bar_with_little_room, test_a_main_screen_with_little_room,
     test_a_bar_has_a_way_to_everything, test_a_list_goes_on_being_of_what_there_is,
     test_a_menu_of_a_screen_that_goes, test_what_is_picked_can_be_seen, test_a_pause_is_for_a_key_that_is_held_too, test_what_is_open_stays_when_the_screen_turns,
     test_a_name_that_can_be_kept,
