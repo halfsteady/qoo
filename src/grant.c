@@ -420,7 +420,13 @@ void qoo_arrange_changed_of(struct qoo_toplevel *toplevel) {
 	if (view) {
 		qoo_view_changed(view);
 		qoo_audience_touch(toplevel->server);
-	} else if (toplevel->output) {
+		return;
+	}
+	/* (Minimized, or on a desktop that is not showing, it is in no picture of a screen:
+	 * but for the map of an infinite desktop, and all desktops at once.) */
+	bool seen = toplevel->tree->node.enabled || !wlr_box_empty(&toplevel->counted) ||
+		qoo_toplevel_on_plane(toplevel);
+	if (toplevel->output && (seen || toplevel->output->overview)) {
 		qoo_arrange_changed_by_window(toplevel);
 	} // (else it is on no screen, or not yet)
 }
@@ -439,7 +445,8 @@ void qoo_arrange_changed_by_window(struct qoo_toplevel *toplevel) {
 			qoo_plane_touch(output);
 		}
 	}
-	toplevel->counted = qoo_toplevel_on_plane(toplevel) ? (struct wlr_box){0} : now;
+	toplevel->counted = qoo_toplevel_on_plane(toplevel) || !toplevel->tree->node.enabled ?
+		(struct wlr_box){0} : now;
 	qoo_audience_touch(toplevel->server);
 }
 
@@ -521,6 +528,14 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label,
 	enum qoo_level level = terms->level;
 	if (ask->state == QOO_ASK_PENDING || server->locked) {
 		return false;
+	} else if (qoo_grant_ask_unheard(server)) {
+		/* (There is one answer at a time. In place of a yes that whoever asked has
+		 * not heard of, they would be told of another; and nobody of that share.) */
+		if (ask->asker != server->ipc_current) {
+			return false;
+		}
+		qoo_grant_revoke(server, qoo_grant_by_id(server, ask->grant));
+		ask->state = QOO_ASK_DENIED;
 	}
 	char body[800], where[200] = "";
 	qoo_text_copy(ask->label, sizeof(ask->label), label && *label ? label : "an agent");
@@ -572,6 +587,13 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label,
 		qoo_grant_ask_answer(server, 0, true);
 	}
 	return true;
+}
+
+/* There was a yes, and the one who asked is still there, and has not been told. */
+bool qoo_grant_ask_unheard(struct qoo_server *server) {
+	struct qoo_ask *ask = &server->ask;
+	return ask->state == QOO_ASK_ALLOWED && !ask->collected && ask->asker &&
+		qoo_grant_by_id(server, ask->grant);
 }
 
 /* The connection that asked has gone. Nobody is left to take the answer:

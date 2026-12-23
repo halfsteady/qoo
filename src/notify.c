@@ -303,6 +303,7 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	free(toast->about);
 	free(toast);
 	qoo_grant_ask_closed(notify->server, id);
+	qoo_signin_closed(notify->server, id);
 	notify_emit_closed(bus, id, reason);
 	notify_layout(notify);
 	struct qoo_cursor *cursor;
@@ -651,6 +652,7 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 		return r;
 	}
 	uint8_t urgency = 1;
+	const char *image = NULL, *entry = NULL; // (its picture, and the app's .desktop file)
 	r = sd_bus_message_enter_container(m, 'a', "{sv}");
 	if (r < 0) {
 		return r;
@@ -663,6 +665,11 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 		if (!strcmp(key, "urgency") &&
 				sd_bus_message_enter_container(m, 'v', "y") > 0) {
 			sd_bus_message_read(m, "y", &urgency);
+			sd_bus_message_exit_container(m);
+		} else if ((!strcmp(key, "image-path") || !strcmp(key, "image_path") ||
+				!strcmp(key, "desktop-entry")) &&
+				sd_bus_message_enter_container(m, 'v', "s") > 0) {
+			sd_bus_message_read(m, "s", key[0] == 'i' ? &image : &entry);
 			sd_bus_message_exit_container(m);
 		} else if ((r = sd_bus_message_skip(m, "v")) < 0) {
 			return r;
@@ -680,6 +687,13 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 	}
 	if (timeout < 0 && urgency >= 2) {
 		timeout = 0; // critical: stays until dismissed
+	}
+
+	/* (Which of them there is, is up to the app, or to what it uses for this.) */
+	if (image && qoo_icon(image)) {
+		icon = image;
+	} else if (entry && entry[0] && !qoo_icon(icon)) {
+		icon = qoo_icon_for_app_id(server, entry);
 	}
 
 	/* Whose program is this? */

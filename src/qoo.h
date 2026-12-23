@@ -311,7 +311,7 @@ struct qoo_ask {
 	uint32_t grant; // the share that came of it
 	struct qoo_terms terms; // what it asks for
 	void *asker;    // the connection that asked, while it is still there
-	bool collected; // the asker has been told the answer was yes
+	bool collected; // the asker has been told the answer was yes (or uses what it got)
 	char label[64];
 	pid_t pid;
 };
@@ -1279,6 +1279,7 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 bool qoo_person_enter(struct qoo_person *who, enum qoo_entry entry);
 bool qoo_signin_open(struct qoo_server *server);
 void qoo_signin_answer(struct qoo_server *server, uint32_t toast, bool allow);
+void qoo_signin_closed(struct qoo_server *server, uint32_t toast);
 void qoo_signin_save(struct qoo_person *who, char *text, size_t size);
 void qoo_signin_load(struct qoo_person *who, const char *word);
 void qoo_signin_loaded(struct qoo_person *who);
@@ -1325,6 +1326,7 @@ bool qoo_frame_current(struct qoo_server *server, const char *token);
 void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size);
 bool qoo_grant_ask(struct qoo_server *server, const char *label,
 	const struct qoo_terms *terms, pid_t pid, bool answered);
+bool qoo_grant_ask_unheard(struct qoo_server *server);
 void qoo_grant_ask_gone(struct qoo_server *server, void *asker);
 void qoo_grant_ask_write(struct qoo_server *server, FILE *out);
 void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow);
@@ -1505,6 +1507,7 @@ struct qoo_launch *qoo_launch_by_number(struct qoo_server *server, uint32_t numb
 enum qoo_level qoo_level_told(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_launched_write(struct qoo_server *server, struct qoo_grant *grant,
 	uint32_t before, FILE *out);
+bool qoo_launched_awaits(struct qoo_server *server, uint32_t launch);
 void qoo_launched_window(struct qoo_toplevel *toplevel, uint32_t launch);
 /* after.c: what is different after something an agent did */
 struct qoo_after;

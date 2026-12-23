@@ -290,7 +290,12 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
 		_exit(127);
 	}
-	/* Remember who launched it, so its window gets that cursor's focus. */
+	/* Remember who launched it, so its window gets that cursor's focus. That is in
+	 * place of the oldest one, but for those that are waited for. */
+	for (int i = 0; i < QOO_SPAWN_TABLE - 1 &&
+			qoo_launched_awaits(server, server->spawns[server->spawn_next].number); i++) {
+		server->spawn_next = (server->spawn_next + 1) % QOO_SPAWN_TABLE;
+	}
 	server->spawns[server->spawn_next].number = number;
 	server->spawns[server->spawn_next].pid = pid;
 	server->spawns[server->spawn_next].cursor_id = cursor ? cursor->id : 0;

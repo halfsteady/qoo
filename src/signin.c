@@ -195,6 +195,14 @@ void qoo_signin_answer(struct qoo_server *server, uint32_t toast, bool allow) {
 	}
 }
 
+/* That question is not there any more. */
+void qoo_signin_closed(struct qoo_server *server, uint32_t toast) {
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		who->asked = who->asked == toast ? 0 : who->asked;
+	}
+}
+
 /* "signed [owner] ACCOUNT LOGIN NAME": somebody who has proved to be that is at the door.
  * NULL, and why. The owner of this machine is an admin, and is not asked about. */
 struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,

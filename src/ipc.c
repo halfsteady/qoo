@@ -593,6 +593,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			if (!qoo_grant_ask(server, rest, answered ? &told : &asks, from.pid,
 					answered)) {
 				reply_error(out, server->locked ? "the screen is locked" :
+					qoo_grant_ask_unheard(server) ?
+					"another request has its answer, and has not taken it yet" :
 					"another request is already waiting for an answer");
 				return;
 			}
@@ -1953,6 +1955,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		struct qoo_grant *grant = qoo_grant_by_token(server, line + 3);
 		if (grant) {
 			client->grant = grant->id;
+			server->ask.collected |= server->ask.grant == grant->id;
 			fputs("{\"ok\":true,\"share\":", out);
 			qoo_grant_write(server, out, grant, false);
 			fputc('}', out);

@@ -425,6 +425,27 @@ static int icon_count;
 #define ICON_CACHE_MOST 400
 #define ICON_FILE_MOST (4 * 1024 * 1024)
 #define ICON_SIDE_MOST 2048
+#define ICON_SIDE_KEPT 128 // (they are drawn a good deal smaller than that)
+
+/* What is kept of a large one: 400 of them are kept, and each could be 16 MB. */
+static cairo_surface_t *icon_kept(cairo_surface_t *surface) {
+	int w = cairo_image_surface_get_width(surface);
+	int h = cairo_image_surface_get_height(surface);
+	int to_w = w < ICON_SIDE_KEPT ? w : ICON_SIDE_KEPT;
+	int to_h = h < ICON_SIDE_KEPT ? h : ICON_SIDE_KEPT;
+	if (w == to_w && h == to_h) {
+		return surface;
+	}
+	cairo_surface_t *kept = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, to_w, to_h);
+	cairo_t *cr = cairo_create(kept);
+	cairo_scale(cr, (double)to_w / w, (double)to_h / h);
+	cairo_set_source_surface(cr, surface, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_destroy(surface);
+	return kept;
+}
 
 /* (Any app can name a file here, as its icon or its notification's, and it
  * is read while everyone waits. So: an ordinary file, not a pipe that never
@@ -452,7 +473,7 @@ static cairo_surface_t *icon_read(const char *path) {
 	}
 	cairo_surface_t *surface = cairo_image_surface_create_from_png(path);
 	if (cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
-		return surface;
+		return icon_kept(surface);
 	}
 	cairo_surface_destroy(surface);
 	return NULL;

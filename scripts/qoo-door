@@ -195,6 +195,7 @@ class Web:
         self.shown = False  # has anything of it come to them
         self.key = os.urandom(12).hex()
         self.over = asyncio.Event()  # somebody else has their place
+        self.back = False   # ... or is coming in to have it
 
     async def send(self, kind, data=b""):
         if not self.closed:
@@ -433,7 +434,11 @@ class Door:
         elif path == "/vnc.html":  # (where the main screen was to be had before)
             await self.reply(writer, 302, "text/plain", b"", method, "/")
         elif path == "/api/here":
-            body = json.dumps(await self.who_is_here(visitor)).encode()
+            try:
+                told = await asyncio.wait_for(self.who_is_here(visitor), self.options.slow)
+            except asyncio.TimeoutError:
+                raise Refused("It takes too long to answer. Try again in a moment.", 503) from None
+            body = json.dumps(told).encode()
             await self.reply(writer, 200, "application/json", body, method)
         else:
             await self.reply(writer, 200, *self.file(path), method)
@@ -523,9 +528,15 @@ class Door:
         web, said = Web(reader, writer), Said()
         # (From here on what is wrong is said over the WebSocket: a page is not
         # told what else a server says.)
-        if self.inside >= self.options.most:
+        # (Whoever comes back takes the place they had: their old line is dead, and
+        # goes when they are in. That is one for one.)
+        pages = [page for screen in self.screens.values() for page in screen.pages]
+        before = next((page for page in pages if page.key == asked.get("again") and not page.back), None)
+        if not before and self.inside - sum(page.back for page in pages) >= self.options.most:
             await web.close("There are too many people here already.", 1013)
             return
+        if before:
+            before.back = True
         self.inside += 1
         tasks = [asyncio.ensure_future(one) for one in (
             self.let_in(web, said, visitor, asked), self.from_browser(web, said), self.watch(web),
@@ -556,6 +567,8 @@ class Door:
                 await asyncio.gather(*tasks, return_exceptions=True)
             finally:
                 self.inside -= 1
+                if before:
+                    before.back = False
 
     async def let_in(self, web, said, visitor, asked):
         who = await self.soon(web, self.signed(visitor)) if visitor else None

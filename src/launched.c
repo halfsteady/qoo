@@ -89,6 +89,21 @@ void qoo_launched_write(struct qoo_server *server, struct qoo_grant *grant,
 		"\"expires_ms\":%u", name, (unsigned)wait_ms(), (unsigned)expires_ms());
 }
 
+/* Does somebody wait for the window that comes of it? */
+bool qoo_launched_awaits(struct qoo_server *server, uint32_t launch) {
+	struct qoo_grant *grant;
+	wl_list_for_each(grant, &server->grants, link) {
+		for (int i = 0; launch && i < QOO_RECEIPTS; i++) {
+			struct qoo_receipt *receipt = &grant->receipts[i];
+			if (receipt->launch == launch && receipt_good(server, grant, receipt) &&
+					now_ms() - receipt->began < wait_ms()) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 /* That window has opened, and is where it is going to be: it came of that launch. */
 void qoo_launched_window(struct qoo_toplevel *toplevel, uint32_t launch) {
 	struct qoo_server *server = toplevel->server;

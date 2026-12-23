@@ -6214,6 +6214,20 @@ def test_a_picture_is_of_one_screen(s):
          lambda: s.cmd("minimize", term), lambda: s.cmd("focus", 1, term), lambda: s.cmd("send", term, "desktop", 2),
          lambda: s.cmd("send", term, "desktop", 1), lambda: app.do("hide", "on-b"), lambda: app.new("another"))
     on_b("a panel", lambda: app.do("panel", "bar", "overlay"), lambda: app.do("size", "bar", 300, 200))
+    # What goes on where nobody looks is in no picture: not of that screen either.
+    for app_, name, where in ((app, "another", b), (mine, "on-a", a)):
+        out_of = titled(s, name)["id"]
+        s.cmd("send", out_of, "desktop", 3)
+        time.sleep(0.4)
+        frame = look(where)["frame"]
+        app_.do("size", name, 250, 190)
+        wait_for(lambda: s.windows()[out_of]["width"] < 270, "it to be smaller")
+        x, y = (2500, 650) if where == b else spot
+        assert agent.raw(f"guard frame={frame} scroll-at {cid} {x} {y} 0")["ok"], name
+        s.cmd("send", out_of, "desktop", 1)
+        time.sleep(0.4)
+        told = agent.raw(f"guard frame={frame} scroll-at {cid} {x} {y} 0")
+        assert refused(told, "stale_ref"), (name, told)
     # From here to there, both are others.
     first, other = look(a), look(b)
     s.cmd("send", term, "screen", a)
@@ -6243,6 +6257,7 @@ def test_a_list_changes_where_nobody_sees_it(s):
     app = Told(s, cid, agent=agent)
     for n in range(20):
         app.new(f"w{n}")
+    s.cmd("minimize", titled(s, "w0")["id"])
     x, y = next((i["x"] + i["width"] // 2, i["y"] + i["height"] // 2) for i in agent.cmd("panel")["items"] if i["kind"] == "windows")
     agent.cmd("click", cid, x, y)
     rows = lambda: [r for r in sheet(s, cid)["rows"] if r["id"].startswith("window-")]
@@ -6257,6 +6272,13 @@ def test_a_list_changes_where_nobody_sees_it(s):
             app.do("call", r["label"], f"{r['label']}_{n}")  # (that is what it is called to us)
             told = agent.raw(f"guard frame={frame} scroll-at {cid} {point(seen[0])[0]} {point(seen[0])[1]} 0")
             assert told["ok"], (row, n, told)
+    # Nor when one goes that is out of sight in the list, and everywhere else.
+    assert rows()[-1]["value"] == "minimized" and not rows()[-1]["visible"], rows()[-1]
+    frame, n = look(), len(rows())
+    app.do("hide", "w0")
+    wait_for(lambda: len(rows()) == n - 1, "the list to be shorter")
+    told = agent.raw(f"guard frame={frame} scroll-at {cid} {point(seen[0])[0]} {point(seen[0])[1]} 0")
+    assert told["ok"], (frame, look(), told)
     # But not when it is scrolled: then there is another in that place.
     frame = look()
     agent.cmd("scroll-at", cid, *point(seen[0]), 2)
@@ -11858,6 +11880,148 @@ def test_the_door_when_qoo_does_not_answer(s):
     s.alive()
 
 
+def test_answers_and_who_they_are_for(s):
+    """Two programs ask for a cursor, one after the other. The first is told what was said to
+    it, also if it comes for that late: until then the second waits. A yes that is taken by
+    nobody leaves nobody's cursor."""
+    question = lambda: next((n for n in s.notifications() if n.get("buttons")), None)
+    shares, cursors = len(s.cmd("shares")["shares"]), len(s.cursors())
+    one, two = qooctl.Qoo(s.env["QOO_SOCKET"]), qooctl.Qoo(s.env["QOO_SOCKET"])
+    first = one.cmd("share", "ask", "One")["request"]["id"]
+    answer(s, 1, wait_for(question, "the first question"))
+    told = two.raw("share ask Two")
+    assert not told["ok"] and "not taken it" in told["error"], told
+    assert two.cmd("share", "asked")["request"]["id"] == first
+    told = one.cmd("share", "asked")["request"]
+    assert (told["id"], told["state"], told["share"]["label"]) == (first, "allowed", "One"), told
+    # It has it: the next one can ask, and that one is still there.
+    assert two.cmd("share", "ask", "Two")["request"]["state"] == "pending"
+    answer(s, 1, wait_for(question, "the second question"))
+    assert len(s.cmd("shares")["shares"]) == shares + 2
+    # It asks again instead of taking it: what it was lent, and never knew of, is no more.
+    assert two.cmd("share", "ask", "Two again")["request"]["state"] == "pending"
+    assert [x["label"] for x in s.cmd("shares")["shares"]][shares:] == ["One"]
+    answer(s, 1, wait_for(question, "the third question"))
+    two.sock.close(), two.file.close()
+    wait_for(lambda: len(s.cmd("shares")["shares"]) == shares + 1, "that to be undone")
+    # One that takes it by its name has it as well. And one that is taken back is no answer.
+    two = qooctl.Qoo(s.env["QOO_SOCKET"])
+    two.cmd("share", "ask", "Two")
+    answer(s, 1, wait_for(question, "the fourth question"))
+    s.cmd("unshare", s.cmd("shares")["shares"][-1]["id"])
+    assert one.cmd("share", "ask", "One more")["request"]["state"] == "pending"
+    answer(s, 1, wait_for(question, "the fifth question"), "refuse")
+    s.cmd("unshare", told["share"]["id"])
+    assert (len(s.cmd("shares")["shares"]), len(s.cursors())) == (shares, cursors)
+    s.alive()
+
+
+def test_a_launch_among_many(s):
+    """A program that takes its time is still known for what it was started by, however many
+    others have been started since."""
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    app, to = Told(s, 1), os.path.join(s.dir, "handed")
+    launch = agent.cmd("spawn", cid, text=f"sh -c 'echo $XDG_ACTIVATION_TOKEN > {to}'")["launch"]
+    token = wait_for(lambda: os.path.exists(to) and read(to).strip(), "the token")
+    for _ in range(150):  # (qoo remembers 64)
+        s.cmd("spawn", 1, text="true")
+    window = app.new("late", "-", token)
+    told = agent.cmd("launched", cid, launch)
+    assert told["state"] == "matched" and told["window"] == window, told
+    s.alive()
+
+
+def test_who_waits_at_the_door_is_not_forgotten(s):
+    """There are as many as can be known. Somebody new takes the place of one who asked to
+    come in and has gone; not of one the question about whom is still there."""
+    for n in range(31):
+        s.cmd("person", s.cmd("person", "new", text=f"Known {n}")["person"]["id"], "level", "see")
+    sign = lambda n: s.q.raw(f"person signed ts:{n} new{n}@example.com New {n}")
+    entries = lambda: {p["login"]: p["entry"] for p in s.cmd("people")["people"] if p["login"]}
+    asked = lambda: next((n for n in s.notifications() if n["summary"].startswith("Let ")), None)
+    assert sign(1)["ok"] and entries() == {"new1@example.com": "asked"} and wait_for(asked, "the question")
+    told = sign(2)
+    assert not told["ok"] and "Too many" in told["error"] and entries() == {"new1@example.com": "asked"}, told
+    s.cmd("move", 1, asked()["x"] + 20, asked()["y"] + 12)
+    time.sleep(0.7)
+    s.cmd("click", 1, asked()["x"] + 20, asked()["y"] + 12, "right")  # (put away, and not answered)
+    wait_for(lambda: not asked(), "the question to go")
+    assert sign(2)["ok"] and entries() == {"new2@example.com": "asked"}
+    s.alive()
+
+
+def test_large_icons(s):
+    """An icon can be as large as an app likes. It is kept as large as it is drawn."""
+    from PIL import Image
+    icons = os.path.join(s.dir, "icons")
+    os.makedirs(icons)
+    big = Image.new("RGBA", (2048, 2048), (200, 30, 60, 255))
+    big.paste((20, 60, 220, 255), (0, 0, 1024, 2048))
+    big.save(os.path.join(icons, "0.png"))
+    rss = lambda: int(re.search(r"VmRSS:\s+(\d+)", read(f"/proc/{s.proc.pid}/status"))[1]) // 1024
+    note = lambda n, ms=300: s.cmd("spawn", 1, text=f"notify-send -t {ms} -i '{icons}/{n}.png' 'icon {n}'")
+    seen = lambda n: next((x for x in s.notifications() if x["summary"] == f"icon {n}"), None)
+    for n in range(1, 25):
+        os.symlink("0.png", os.path.join(icons, f"{n}.png"))
+    note(0, 3000)
+    there = wait_for(lambda: seen(0), "it")
+    time.sleep(0.3)
+    shot = Image.open(s.screenshot("large-icon")).convert("RGB")
+    colors = [shot.getpixel((x, there["y"] + there["height"] // 2)) for x in range(there["x"], there["x"] + 60)]
+    assert (20, 60, 220) in colors and (200, 30, 60) in colors, colors
+    before = rss()
+    for n in range(1, 25):
+        note(n)
+        wait_for(lambda: seen(n), f"number {n}")
+    assert rss() - before < 60, (before, rss())  # (or else it is 16 MB for each)
+    s.alive()
+
+
+test_large_icons.dbus = True
+
+
+def test_back_where_there_is_no_room(s):
+    """As many are here as there may be, and the line of one of them is dead: that one comes
+    back all the same, in place of the old one, and nobody else does by that. And whoever
+    only asks who is here is not kept for ever, if qoo does not answer."""
+    door, port = the_door(s, "--stay", "30", "--most", "2", "--slow", "2")
+    come = lambda name, more="": Browser(port, f"screen=own&name={name}&width=600&height=400{more}")
+
+    def key(one):
+        one.send(1, b"here 1")
+        while (said := one.message())[0] != 1:
+            pass
+        return json.loads(said[1])["key"]
+    alex, sam = come("Alex"), come("Sam")
+    alex.viewer()
+    sam.viewer()
+    was = key(alex)
+    assert "too many" in come("Kim").reason() and "too many" in come("Alex", "&again=" + "0" * 24).reason()
+    again = come("Alex", "&again=" + was)
+    again.viewer()
+    wait_for(lambda: len(started_by(door)) == 2, "the old line to be done with")
+    assert key(again) != was and "too many" in come("Alex", "&again=" + was).reason()
+    was, sams = key(again), key(sam)
+    os.kill(s.proc.pid, signal.SIGSTOP)
+    try:
+        # (One for one: the second that says so finds the place taken, and another has their own.)
+        alexes = [come("Alex", "&again=" + was) for _ in range(2)]
+        back = come("Sam", "&again=" + sams)
+        assert "too many" in alexes[1].reason() and "too long" in alexes[0].reason(), [one.why for one in alexes]
+        assert "too long" in back.reason() and "too many" in come("Kim").reason(), back.why
+        began = time.monotonic()
+        with contextlib.suppress(urllib.error.HTTPError):
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/here", timeout=8).read()
+            raise AssertionError("it answered")
+        assert 1 < time.monotonic() - began < 5
+    finally:
+        os.kill(s.proc.pid, signal.SIGCONT)
+    come("Alex", "&again=" + was).viewer()
+    assert json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/here", timeout=8))["ok"]
+    s.alive()
+
+
 def test_a_picture_that_does_not_come(s):
     """What is to send the picture is there, and sends nothing, or only what it says to
     everybody. Whoever waits is told so, and takes up no place; nor does what they came
@@ -15682,6 +15846,8 @@ TESTS = [
     test_launcher_runs_commands,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,
+    test_answers_and_who_they_are_for, test_a_launch_among_many, test_who_waits_at_the_door_is_not_forgotten,
+    test_large_icons, test_back_where_there_is_no_room,
     test_a_click_is_for_what_was_there, test_a_picture_is_of_one_screen, test_a_list_changes_where_nobody_sees_it,
     test_pictures_of_a_turned_screen, test_a_part_of_a_picture, test_a_bar_that_is_drawn_again,
     test_a_bar_under_a_pointer_that_rests, test_a_bar_where_another_screen_was,

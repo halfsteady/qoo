@@ -239,19 +239,20 @@ int qoo_person_exceptions(struct qoo_person *who) {
 
 /* There are as many as can be remembered: forget the one who has been gone for
  * the longest, of those about whom nobody has said anything; or else of those who
- * have asked to come in and were not answered. (They can ask again.) */
+ * have asked to come in and were not answered. (They can ask again. Whoever waits at the
+ * door now does not lose their place there: the question about them is still up.) */
 static bool make_room(struct qoo_server *server) {
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
 		if (who->level == qoo_level_chosen(server, false) && !who->opens &&
 				!who->admin && !who->account[0] && qoo_person_exceptions(who) == 0 &&
-				!who->nkeeps &&
+				!who->nkeeps && !who->asked &&
 				!qoo_access_saved(server, who->name) && qoo_person_forget(who)) {
 			return true;
 		}
 	}
 	wl_list_for_each(who, &server->people, link) {
-		if (who->entry == QOO_ENTRY_ASKED && qoo_person_forget(who)) {
+		if (who->entry == QOO_ENTRY_ASKED && !who->asked && qoo_person_forget(who)) {
 			return true;
 		}
 	}
