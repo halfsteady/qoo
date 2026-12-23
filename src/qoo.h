@@ -234,6 +234,7 @@ struct qoo_person {
 	float color[4];
 	bool agent;  // a program, that was lent a cursor
 	bool admin;  // may do everything, and say what others may
+	bool owner;  // this machine is theirs, says who signs them in: always an admin
 	bool stays;  // known by name: what was said of them outlasts their visit
 	uint32_t seat; // at the main screen, by the number of their cursor
 	bool outside;  // what is open to everybody is not open to them
@@ -1426,6 +1427,8 @@ enum qoo_level qoo_level_chosen(struct qoo_server *server, bool agent);
 void qoo_person_level(struct qoo_person *who, enum qoo_level level, bool opens);
 void qoo_person_lent(struct qoo_person *who, enum qoo_level level, bool view);
 bool qoo_person_admin(struct qoo_person *who, bool admin);
+bool qoo_people_owned(struct qoo_server *server);
+bool qoo_person_head(struct qoo_person *who);
 bool qoo_cursor_admin(struct qoo_cursor *cursor);
 void qoo_person_like(struct qoo_person *who, const char *name, const float color[4]);
 void qoo_people_write(struct qoo_server *server, FILE *out);

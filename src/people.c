@@ -286,7 +286,7 @@ struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name)
 /* Forget somebody who is not here. */
 bool qoo_person_forget(struct qoo_person *who) {
 	struct qoo_server *server = who->server;
-	if (!who->stays || qoo_person_cursor(who) || qoo_audience_of(who)) {
+	if (!who->stays || who->owner || qoo_person_cursor(who) || qoo_audience_of(who)) {
 		return false;
 	}
 	char name[sizeof(who->name)];
@@ -321,9 +321,29 @@ void qoo_person_lent(struct qoo_person *who, enum qoo_level level, bool view) {
 	who->opens = !view && level == QOO_SEE; // (its own windows, and no others)
 }
 
+/* Is it known whose machine this is? (Only with a sign-in.) */
+bool qoo_people_owned(struct qoo_server *server) {
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who->owner) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The one whose machine it is, or who is at the main screen, which is then only
+ * theirs to join: an admin for good, whatever another admin says. */
+bool qoo_person_head(struct qoo_person *who) {
+	return who->owner || (who->seat == 1 && qoo_people_owned(who->server));
+}
+
 /* Make somebody an admin, or not one. There is always one left here: false, when
  * this is the last. */
 bool qoo_person_admin(struct qoo_person *who, bool admin) {
+	if (!admin && qoo_person_head(who)) {
+		return false;
+	}
 	int others = 0;
 	struct qoo_person *other;
 	wl_list_for_each(other, &who->server->people, link) {
@@ -365,15 +385,17 @@ void qoo_person_like(struct qoo_person *who, const char *name, const float color
 
 /* ---- the control socket ---------------------------------------------------- */
 
+#define THEIRS "this machine is theirs: they are an admin, and stay one"
+
 static void write_person(struct qoo_person *who, FILE *out) {
 	struct qoo_cursor *cursor = qoo_person_cursor(who);
 	struct qoo_grant *grant = cursor ? qoo_grant_for_cursor(who->server, cursor->id) : NULL;
 	fprintf(out, "{\"id\":%u,\"name\":", who->id);
 	qoo_json_string(out, who->name);
-	fprintf(out, ",\"color\":\"#%02x%02x%02x\",\"agent\":%s,\"admin\":%s,"
+	fprintf(out, ",\"color\":\"#%02x%02x%02x\",\"agent\":%s,\"admin\":%s,\"owner\":%s,"
 		"\"level\":\"%s\",\"most\":\"%s\",\"opens\":%s,\"known\":%s,\"kept\":", (int)(who->color[0] * 255),
 		(int)(who->color[1] * 255), (int)(who->color[2] * 255),
-		who->agent ? "true" : "false", who->admin ? "true" : "false",
+		who->agent ? "true" : "false", who->admin ? "true" : "false", who->owner ? "true" : "false",
 		qoo_level_name(who->level), qoo_level_name(who->most),
 		who->opens ? "true" : "false",
 		who->stays ? "true" : "false");
@@ -503,7 +525,7 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		if (strcmp(how, "on") && strcmp(how, "off")) {
 			return USAGE;
 		} else if (!qoo_person_admin(who, !strcmp(how, "on"))) {
-			return who->agent ? "an agent is never an admin" :
+			return who->agent ? "an agent is never an admin" : qoo_person_head(who) ? THEIRS :
 				who->entry != QOO_ENTRY_IN ? "they have not been let in" :
 				"there has to be one admin here";
 		}
@@ -515,7 +537,7 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 			return "that is for somebody who signs in";
 		}
 		if (!qoo_person_enter(who, !strcmp(how, "on") ? QOO_ENTRY_IN : QOO_ENTRY_OUT)) {
-			return "there has to be one admin here";
+			return qoo_person_head(who) ? THEIRS : "there has to be one admin here";
 		}
 	} else if (who && !strcmp(what, "opens")) {
 		char *how = qoo_next_word(&rest);
@@ -525,7 +547,7 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		qoo_person_level(who, who->level, !strcmp(how, "on"));
 	} else if (who && !strcmp(what, "forget")) {
 		if (!qoo_person_forget(who)) {
-			return "they are here, or are not known by name";
+			return who->owner ? THEIRS : "they are here, or are not known by name";
 		}
 	} else {
 		return USAGE;

@@ -16750,12 +16750,14 @@ gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.
     # The owner is in, and may have the main screen.
     told = here(me)
     assert (told["you"]["name"], told["you"]["state"], told["you"]["admin"], told["main"]) == ("Sam", "in", True, True), told
+    assert told["you"]["owner"] is True
     assert not any(p.get("login") for p in s.cmd("people")["people"])  # (looking at the page is not coming in)
     mine = own(me).viewer()
     assert (mine.width, mine.height) == (1000, 700)
     # Somebody new: told nothing but who they are. By coming to the door they ask.
     told = here(alex)
-    assert told["you"] == {"login": "alex@example.com", "state": "new", "admin": False, "name": "Alex|x", "color": None}
+    assert told["you"] == {"login": "alex@example.com", "state": "new", "admin": False, "owner": False,
+                           "name": "Alex|x", "color": None}
     assert told["people"] == [] and told["main"] is False and not questions()
     assert "not been let in yet" in own(alex).reason()
     note = wait_for(questions, "the question")[0]
@@ -16769,26 +16771,32 @@ gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.
     assert names["Alexx"]["login"] == "alex@example.com" and names["Alexx"]["audience"], names  # (and not Sam's)
     wait_for(lambda: {"Sam", "Alexx"} <= {p["name"] for p in here(alex)["people"]}, "them all to be told")
     assert "alex@" not in json.dumps(here(me)["people"]) and "ts:" not in json.dumps(here(me))
-    # The main screen is for admins; and for as long as they are one.
-    there = main(alex)
-    assert there.recv(65536) == b"" and "for admins" in there.why  # (not a moment of it)
-    assert here(alex)["main"] is False
-    s.cmd("person", names["Alexx"]["id"], "admin", "on")
-    assert here(alex)["main"] is True
-    there = main(alex)
+    # The main screen is only for the owner; not for another admin either.
+    for admin in ("off", "on"):
+        s.cmd("person", names["Alexx"]["id"], "admin", admin)
+        there = main(alex)
+        assert there.recv(65536) == b"" and "whoever this machine belongs to" in there.why  # (not a moment of it)
+        told = here(alex)
+        assert (told["main"], told["you"]["admin"], told["you"]["owner"]) == (False, admin == "on", False), told
+    there = main(me)
     there.viewer()
     os.kill(s.proc.pid, signal.SIGSTOP)
     try:
-        time.sleep(3.5)  # (whether they are one still is being asked)
+        time.sleep(3.5)  # (whether it is theirs still is being asked)
         os.kill(max(started_by(inside)), signal.SIGKILL)
         began = time.monotonic()
         assert "stopped" in there.reason() and there.code == 1012 and time.monotonic() - began < 5, there.why
     finally:
         os.kill(s.proc.pid, signal.SIGCONT)
-    there = main(alex)
-    there.viewer()
     s.cmd("person", names["Alexx"]["id"], "admin", "off")
-    assert "for admins" in there.reason()
+    # For as long as it is theirs. (It is somebody else's from now on; and then theirs again.)
+    there = main(me)
+    there.viewer()
+    kim = s.cmd("person", "signed", "owner", "ts:77", "kim@example.com", "Kim")["person"]
+    assert "whoever this machine belongs to" in there.reason()
+    main(me).viewer()
+    s.cmd("person", kim["id"], "forget")
+    assert [p["name"] for p in s.cmd("people")["people"] if p["owner"]] == ["Sam"]
     # Another device of theirs, whatever it says it is called: one person, one screen.
     phone = "127.0.0.8"
     assert here(phone)["you"]["name"] == "Alexx" and here(phone)["you"]["state"] == "in"
@@ -16861,7 +16869,7 @@ def test_somebody_who_signs_in(s):
     # What is kept: who they are, with what was said of them.
     s.cmd("person", alex["id"], "level", "see")
     assert "Sam 2|see|" in str(settings()) and "|account=ts:8|login=alex@example.com" in str(settings())
-    assert any(v.endswith("|account=ts:7|login=me@example.com|admin") for v in settings().values()), settings()
+    assert any(v.endswith("|account=ts:7|login=me@example.com|admin|owner") for v in settings().values()), settings()
     # By that name, but without having proved it: nothing of theirs.
     for name in ("Sam", "Sam 2"):
         no = s.q.cmd("audience", "new", "screen=1200x760", name)
@@ -16950,19 +16958,31 @@ def test_somebody_who_signs_in(s):
     who = person_of(alex["id"])
     assert (who["entry"], who["admin"], who["audience"]) == ("out", False, None), who
     assert not screen(alex["id"])["ok"]
-    # The last admin here is not shown out; one who is not here can be.
-    s.cmd("person", person(s, 1), "admin", "off")
-    for what in ("enter", "admin"):
-        no = s.q.cmd("person", owner["id"], what, "off")
-        assert not no["ok"] and "one admin" in no["error"], no
-        who = person_of(owner["id"])
-        assert (who["entry"], who["admin"], bool(who["audience"])) == ("in", True, True), who
-    s.cmd("person", person(s, 1), "admin", "on")
-    s.cmd("person", owner["id"], "enter", "off")
-    who = person_of(owner["id"])
-    assert (who["entry"], who["admin"], who["audience"]) == ("out", False, None), who
-    # (But whose machine it is, is in again as soon as they come.)
-    assert signed("owner", "ts:7", "me@example.com", "Sam")["admin"]
+    # Whose machine it is, is an admin for good; and so is who is at the main screen, which is
+    # theirs. That is so whoever else is one, and whether they are here or not.
+    s.cmd("person", alex["id"], "enter", "on")
+    s.cmd("person", alex["id"], "admin", "on")
+    for who, whats in ((owner["id"], ("enter", "admin")), (person(s, 1), ("admin",))):
+        for what in whats:
+            no = s.q.cmd("person", who, what, "off")
+            assert not no["ok"] and "this machine is theirs" in no["error"], no
+        assert (person_of(who)["entry"], person_of(who)["admin"]) == ("in", True), person_of(who)
+    assert person_of(owner["id"])["owner"] and not person_of(alex["id"])["owner"]
+    assert not s.q.cmd("person", owner["id"], "forget")["ok"]
+    s.cmd("sheet", 1, "person", owner["id"])
+    rows = [row["id"] for row in sheet(s)["rows"]]
+    assert not {"enter", "admin", "level", "forget", "only"} & set(rows), rows
+    s.cmd("key", 1, "Escape")
+    # The bar of the main screen says that it is the admin's, and has all qooers behind that.
+    s.cmd("click", 1, *panel_item(s, "admin"))
+    assert sheet(s)["title"] == "Settings" and sheet_row(s, "new-people"), sheet(s)
+    s.cmd("key", 1, "Escape")
+    # (It becomes somebody else's: then only they are.)
+    signed("owner", "ts:9", "kim@example.com", "Kim")
+    assert [p["id"] for p in s.cmd("people")["people"] if p["owner"]] == [kim["id"]], s.cmd("people")["people"]
+    s.cmd("person", owner["id"], "admin", "off")
+    signed("owner", "ts:7", "me@example.com", "Sam")
+    assert person_of(owner["id"])["admin"] and not person_of(kim["id"])["owner"]
     # With this, somebody new comes in at once.
     s.cmd("sheet", 1, "settings", "qooers")
     pick(s, "new-entry", "Let them in")
@@ -17400,6 +17420,9 @@ def test_who_signed_in_is_known_again(s):
         ("Sam", True, "in", "me@example.com", False), ("Alex", False, "in", "alex@example.com", True),
         ("Kim", False, "out", "kim@example.com", False), ("Robin", False, "in", None, False),
         ("Jo", False, "asked", "jo@example.com", False), ("Twin", False, "in", None, False)], people
+    # Whose machine it is stays known: that is one person, who is let in and an admin.
+    assert [n for n in people if people[n]["owner"]] == ["Sam"], people
+    assert not s.q.cmd("person", people["Sam"]["id"], "admin", "off")["ok"]
     s.cmd("cursor-color", Own(s, "Robin").cursor, "#123456")  # (it is written anew)
     lines = [v for k, v in s.cmd("settings")["settings"].items() if k.startswith("person.")]
     assert "Alex|see|#102030|opens|account=ts:8|login=alex@example.com" in lines and \
@@ -17411,9 +17434,9 @@ def test_who_signed_in_is_known_again(s):
 
 
 test_who_signed_in_is_known_again.settings = (
-    "person.1=Sam|all|#102030|account=ts:7|login=me@example.com|admin\n"
-    "person.2=Alex|see|#102030|login=alex@example.com|account=ts:8|opens\n"
-    "person.3=Kim|all|#102030|admin|account=ts:9|login=kim@example.com|out\nperson.4=Robin|all|#102030|admin|login=me@example.com\n"
+    "person.1=Sam|all|#102030|account=ts:7|login=me@example.com|admin|owner\n"
+    "person.2=Alex|see|#102030|login=alex@example.com|account=ts:8|opens|owner\n"
+    "person.3=Kim|all|#102030|admin|owner|account=ts:9|login=kim@example.com|out\nperson.4=Robin|all|#102030|admin|login=me@example.com\n"
     "person.5=Jo|all|#102030|asked|account=ts:10|login=jo@example.com\n"
     "person.6=Twin|all|#102030|account=ts:7|login=me@example.com|admin\n")
 

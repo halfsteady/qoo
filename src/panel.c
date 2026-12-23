@@ -52,6 +52,7 @@ enum panel_item_kind {
 	PANEL_WINDOWS,  // the list of the windows
 	PANEL_MENU,     // the menu of the window they are in: id
 	PANEL_NEAR,     // that window as wide as their screen, and back: id
+	PANEL_ADMIN,    // on the main screen: it is an admin's, and all qooers
 };
 
 struct panel_item {
@@ -80,6 +81,7 @@ static int panel_desktop(struct qoo_panel *panel) {
 
 static const float color_text[4] = {0.92f, 0.93f, 0.95f, 1.0f};
 static const float color_dim[4] = {0.62f, 0.64f, 0.69f, 1.0f};
+static const float color_admin[4] = {0.96f, 0.77f, 0.38f, 1.0f};
 
 static void panel_add_item(struct qoo_panel *panel, enum panel_item_kind kind,
 		uint32_t id, int x, int y, int w, int h) {
@@ -200,6 +202,18 @@ static void draw_infinite(cairo_t *cr, double x, double y) {
 }
 
 /* That there is a list behind it, about (x, y). */
+/* A shield, for what is an admin's. */
+static void draw_shield(cairo_t *cr, double x, double y) {
+	cairo_new_path(cr);
+	cairo_move_to(cr, x + 5.5, y);
+	cairo_curve_to(cr, x + 7.5, y + 1.6, x + 9.2, y + 2, x + 11, y + 2);
+	cairo_curve_to(cr, x + 11.2, y + 7.4, x + 9.4, y + 10.6, x + 5.5, y + 12.4);
+	cairo_curve_to(cr, x + 1.6, y + 10.6, x - 0.2, y + 7.4, x, y + 2);
+	cairo_curve_to(cr, x + 1.8, y + 2, x + 3.5, y + 1.6, x + 5.5, y);
+	cairo_close_path(cr);
+	cairo_fill(cr);
+}
+
 static void draw_more(cairo_t *cr, double x, double y) {
 	cairo_new_path(cr);
 	cairo_move_to(cr, x - 3.5, y - 1.5);
@@ -607,6 +621,23 @@ zoom:
 	if (narrow) {
 		windows_narrow(cr, panel, in, n, x, right, ty);
 		goto done;
+	}
+	/* Where only the owner may come, it says so: what is done here is an admin's doing. */
+	if (!panel->own && !panel->view && qoo_people_owned(server)) {
+		qoo_text_size(PANEL_FONT, "Admin", 0, &tw, NULL);
+		int admin_w = 10 + 11 + 6 + tw + 11;
+		if (right - admin_w - 6 - PANEL_PILL_LEAST - 12 - need >= x) {
+			right -= admin_w;
+			qoo_rounded_rect(cr, right, by + 1, admin_w, PANEL_BUTTON_H - 2, (PANEL_BUTTON_H - 2) / 2.0);
+			cairo_set_source_rgba(cr, color_admin[0], color_admin[1], color_admin[2],
+				panel_hot(panel, PANEL_ADMIN, 0) ? 0.30 : 0.17);
+			cairo_fill(cr);
+			cairo_set_source_rgb(cr, color_admin[0], color_admin[1], color_admin[2]);
+			draw_shield(cr, right + 10, h / 2.0 - 6);
+			qoo_text_draw(cr, PANEL_FONT, "Admin", right + 27, ty, 0, color_admin);
+			panel_add_item(panel, PANEL_ADMIN, 0, right, 0, admin_w, h);
+			right -= 6;
+		}
 	}
 	int first = right;
 	wl_list_for_each_reverse(cursor, &server->cursors, link) {
@@ -1097,6 +1128,8 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		SAY("You cannot open apps here\nAn admin can let you");
 	} else if (cursor->hover_kind == PANEL_CLOCK) {
 		SAY("Recent notifications");
+	} else if (cursor->hover_kind == PANEL_ADMIN) {
+		SAY("This is the admin screen: only you can join it\nClick for all qooers and what they may do");
 	} else if (cursor->hover_kind == PANEL_OVERVIEW) {
 		SAY("All desktops\n%s+Ctrl+Up, or three fingers up on a touchpad",
 			server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");
@@ -1713,7 +1746,7 @@ static void panel_point(struct qoo_cursor *cursor, bool expired) {
 	tip_hide(cursor);
 	if (!dragging && (kind == PANEL_APPS || kind == PANEL_CURSOR ||
 			kind == PANEL_DESKTOP || kind == PANEL_WINDOW || kind == PANEL_OVERVIEW ||
-			kind == PANEL_ZOOM || kind == PANEL_CLOCK)) {
+			kind == PANEL_ZOOM || kind == PANEL_CLOCK || kind == PANEL_ADMIN)) {
 		if (!cursor->tip_timer) {
 			cursor->tip_timer = wl_event_loop_add_timer(server->loop, tip_show, cursor);
 		}
@@ -1754,7 +1787,7 @@ void qoo_panel_cursor_gone(struct qoo_cursor *cursor) {
  * a ring is round it. */
 void qoo_panel_tips(struct qoo_server *server, FILE *out) {
 	static const char *kinds[] = {"apps", "window", "cursor", "clock", "desktop",
-		"overview", "zoom", "desktops", "windows", "menu", "near"};
+		"overview", "zoom", "desktops", "windows", "menu", "near", "admin"};
 	fputs("{\"ok\":true,\"cursors\":[", out);
 	struct qoo_cursor *cursor;
 	bool first = true;
@@ -1937,6 +1970,10 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 				qoo_grant_end_by(cursor, grant);
 			}
 			return; // (the panel has been redrawn; its items are new)
+		} else if (item->kind == PANEL_ADMIN) {
+			tip_hide(cursor);
+			qoo_settings_open(cursor, "qooers");
+			return;
 		} else if (item->kind == PANEL_OVERVIEW) {
 			if (button == BTN_LEFT && !qoo_cursor_roams(cursor)) {
 				qoo_overview_toggle(cursor);
@@ -1990,7 +2027,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
  * somebody has. */
 void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE *out) {
 	static const char *kinds[] = {"apps", "window", "cursor", "clock", "desktop",
-		"overview", "zoom", "desktops", "windows", "menu", "near"};
+		"overview", "zoom", "desktops", "windows", "menu", "near", "admin"};
 	if (own) {
 		struct qoo_panel *panel = own->panel;
 		fprintf(out, "{\"ok\":true,\"height\":%d,\"items\":[", server->panel_height);

@@ -131,7 +131,7 @@ cat <<MSG
 
 This is qoo running on the machine itself: the launcher has the apps that
 are installed here, and they see your real files. In a browser everybody has a
-screen of their own, and an admin can join the main one. Every VNC viewer that
+screen of their own, and you can join the main one, the admin screen. Every VNC viewer that
 connects gets its own cursor on the main one. Shortcuts use Alt,
 unless Settings or QOO_MOD say otherwise.
 $([ -z "$SIGNIN" ] && echo "

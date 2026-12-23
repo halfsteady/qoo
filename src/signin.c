@@ -51,7 +51,8 @@ bool qoo_signin_open(struct qoo_server *server) {
 void qoo_signin_save(struct qoo_person *who, char *text, size_t size) {
 	text[0] = '\0';
 	if (who->account[0]) {
-		snprintf(text, size, "|account=%s|login=%s%s%s%s", who->account, who->login, who->admin ? "|admin" : "",
+		snprintf(text, size, "|account=%s|login=%s%s%s%s%s", who->account, who->login, who->admin ? "|admin" : "",
+			who->owner ? "|owner" : "",
 			who->entry != QOO_ENTRY_IN ? "|" : "",
 			who->entry != QOO_ENTRY_IN ? entry_names[who->entry] : "");
 	}
@@ -71,6 +72,8 @@ void qoo_signin_load(struct qoo_person *who, const char *word) {
 		}
 	} else if (!strcmp(word, "admin")) {
 		who->admin = true;
+	} else if (!strcmp(word, "owner")) {
+		who->owner = !qoo_people_owned(who->server);
 	} else if (!strcmp(word, "asked")) {
 		who->entry = QOO_ENTRY_ASKED;
 	} else if (!strcmp(word, "out")) {
@@ -80,6 +83,7 @@ void qoo_signin_load(struct qoo_person *who, const char *word) {
 
 void qoo_signin_loaded(struct qoo_person *who) {
 	who->admin = who->admin && who->account[0] && who->entry == QOO_ENTRY_IN;
+	who->owner = who->owner && who->admin;
 	if (!who->account[0]) {
 		who->login[0] = '\0';
 	}
@@ -167,7 +171,8 @@ static void ask(struct qoo_person *who) {
 bool qoo_person_enter(struct qoo_person *who, enum qoo_entry entry) {
 	struct qoo_server *server = who->server;
 	uint32_t asked = who->asked;
-	if (entry != QOO_ENTRY_IN && who->admin && !qoo_person_admin(who, false)) {
+	if (entry != QOO_ENTRY_IN && (who->admin || qoo_person_head(who)) &&
+			!qoo_person_admin(who, false)) {
 		return false;
 	}
 	who->entry = entry;
@@ -204,7 +209,7 @@ void qoo_signin_closed(struct qoo_server *server, uint32_t toast) {
 }
 
 /* "signed [owner] ACCOUNT LOGIN NAME": somebody who has proved to be that is at the door.
- * NULL, and why. The owner of this machine is an admin, and is not asked about. */
+ * NULL, and why. The owner of this machine is an admin for good, and is not asked about. */
 struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 		const char **why) {
 	char *account = qoo_next_word(&rest);
@@ -238,7 +243,16 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 		qoo_people_save(server);
 		who->asked_at = who->asked ? 0 : who->asked_at; // (the question says the old one)
 	}
-	if (owner && (who->entry != QOO_ENTRY_IN || !who->admin)) {
+	if (owner && (who->entry != QOO_ENTRY_IN || !who->admin || !who->owner)) {
+		struct qoo_person *other;
+		wl_list_for_each(other, &server->people, link) {
+			other->owner = other == who; // (it is one person's; it may have been another's)
+		}
+		wl_list_for_each(other, &server->people, link) {
+			if (!other->admin && qoo_person_head(other)) { // (the main screen is theirs now)
+				qoo_person_admin(other, true);
+			}
+		}
 		qoo_person_enter(who, QOO_ENTRY_IN);
 		qoo_person_admin(who, true);
 	} else if (who->entry == QOO_ENTRY_ASKED) {

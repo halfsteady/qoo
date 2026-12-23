@@ -513,6 +513,7 @@ name in the bar goes to the desktop that they are on. It is a view of their own 
 not a private one: what they do in a window is there for everybody who may see that
 window. Or they choose
 *Join the main screen* and have a cursor on that one, beside whoever is there.
+(With a sign-in only whoever the machine belongs to can do that.)
 
 `./dev host` serves it. By hand, from inside a session on a machine that has
 wayvnc and noVNC:
@@ -580,7 +581,9 @@ nobody can say they are somebody else.
   called and whichever device they come from. Two devices of one person share one
   screen. Somebody who was here before by name only is somebody else, as far as
   that goes: what was said of that name is not said of the account.
-- The main screen is for admins.
+- The main screen is yours alone: only you can join it, also when others are
+  admins. *Admin* in its bar says so, and opens the list of all qooers. You, and
+  whoever is at that screen, stay an admin whatever another admin says.
 - A machine with a tag, or one that Tailscale does not know, is nobody's, and is
   not let in. Nor is a browser on this machine itself: any program here could
   be behind that. (It has the VNC port, which is for this machine only.)

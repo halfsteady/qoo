@@ -19,7 +19,7 @@ their own there. No port for each of them, and nothing to install.
                                      connection who it is from
 
 With --gate somebody new is asked about at the main screen before they come in,
-and that screen is for admins only. Nobody says what they are called: they have
+and that screen is only for whoever this machine belongs to. Nobody says what they are called: they have
 the name they are known by.
 
 A page speaks VNC to its screen, in binary messages. In words it can say, for a
@@ -93,6 +93,7 @@ SAID_FIRST = 64 * 1024         # ... and before their screen is there
 PING, SILENT = 20, 65          # seconds: asking whether they are there; giving up
 SLOW, STUCK = 15, 20           # ... for qoo to let somebody in; for what they send to be taken
 STOPPED = "The picture has stopped. Open it again."
+NOT_THEIRS = "The main screen is only for whoever this machine belongs to."
 GREETING = 12                  # bytes: what a VNC server says before it has heard anything. (More
                                # than that is a sign of life, and need not be a picture yet.)
 LOOK_AGAIN = 3                 # ... and whether somebody may still be at the main screen
@@ -475,11 +476,11 @@ class Door:
         if visitor["account"]:
             one, state = await self.known(visitor)
             admin = state == "in" and bool(visitor["owner"] or (one and one["admin"]))
-            answer["you"] = {"login": visitor["login"], "state": state, "admin": admin,
+            answer["you"] = {"login": visitor["login"], "state": state, "admin": admin, "owner": visitor["owner"],
                              "name": one["name"] if one else self.plain(visitor["name"]) or visitor["login"],
                              "color": one["color"] if one else None}
             if state == "in":
-                answer.update(people=(await self.everybody())["people"], main=admin and not self.options.no_main)
+                answer.update(people=(await self.everybody())["people"], main=visitor["owner"] and not self.options.no_main)
         return answer
 
     async def everybody(self):
@@ -599,8 +600,8 @@ class Door:
             return {}
 
     async def main(self, web, said, who):
-        if who and not who["admin"]:
-            raise Refused("The main screen is for admins.")
+        if who and not who["owner"]:
+            raise Refused(NOT_THEIRS)
         output = self.options.main
         if not output:
             screens = (await self.soon(web, self.qoo.cmd("desktops"))).get("screens", [])
@@ -615,8 +616,8 @@ class Door:
                 if shown in (await asyncio.wait([asked, shown], return_when=asyncio.FIRST_COMPLETED))[0]:
                     break
                 people = asked.result().get("people", [])
-                if not any(one["id"] == who["id"] and one["admin"] and one["entry"] == "in" for one in people):
-                    raise Refused("The main screen is for admins.")
+                if not any(one["id"] == who["id"] and one["owner"] for one in people):
+                    raise Refused(NOT_THEIRS)
             shown.result()
         finally:
             begun = [one for one in (shown, asked) if one]

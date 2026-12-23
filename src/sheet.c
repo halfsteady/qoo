@@ -915,6 +915,7 @@ static void about_words(struct qoo_person *who, struct qoo_cursor *by, const cha
 	const char *screen = at && wl_list_length(&who->server->outputs) > 1 ?
 		at->wlr_output->name : NULL;
 	const char *how = grant && grant->paused ? "paused" :
+		who->owner ? "owner of this machine" : qoo_person_head(who) ? "the admin screen" :
 		who->admin ? "admin: can change permissions" :
 		who->agent ? grant && grant->view ? "looks only" : "" :
 		!qoo_audience_of(who) && cursor && !qoo_cursor_has_devices(cursor) ?
@@ -973,13 +974,18 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->b = on;
 		snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
 	}
-	if (admin && !self && who->account[0]) {
+	bool head = qoo_person_head(who);
+	if (admin && !self && head) {
+		add_text(sheet, who->owner ? "This machine is theirs. They are always an admin, and "
+			"only they can join the main screen." : "The main screen of this machine. Only whoever "
+			"it belongs to can join it, and what is done there is an admin's doing.");
+	} else if (admin && !self && who->account[0]) {
 		row = add_item(sheet, "enter", "May come in", ACT_Q_ENTER);
 		row->a = who->id;
 		row->stay = true;
 		row->check = who->entry == QOO_ENTRY_IN;
 	}
-	if (admin && !self) {
+	if (admin && !self && !head) {
 		add_header(sheet, who->agent ? "What it may do" : who->entry == QOO_ENTRY_IN ?
 			"What they may do" : "What they may do once they are let in");
 		if (!who->agent && !who->outside && who->entry == QOO_ENTRY_IN) {
@@ -1000,7 +1006,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 			}
 		}
 	}
-	if (admin && !self && at && !who->outside) {
+	if (admin && !self && !head && at && !who->outside) {
 		qoo_desktop_words(at, on, by, name, sizeof(name), false);
 		snprintf(line, sizeof(line), "Keep %s to %s", who->agent ? "it" : "them", name);
 		row = add_item(sheet, "only", line, ACT_Q_ONLY);
@@ -1100,7 +1106,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		row = add_item(sheet, "remove", "Remove", ACT_Q_REMOVE);
 		row->a = who->id;
 		row->danger = true;
-	} else if (admin && !about && who->stays && !qoo_audience_of(who)) {
+	} else if (admin && !about && who->stays && !who->owner && !qoo_audience_of(who)) {
 		row = add_item(sheet, "forget", "Forget them", ACT_Q_FORGET);
 		row->a = who->id;
 		row->danger = true;
