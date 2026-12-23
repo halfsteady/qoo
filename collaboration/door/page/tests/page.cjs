@@ -16,10 +16,12 @@ export default class RFB extends EventTarget {
     socket.onclose = () => this.dispatchEvent(new Event('disconnect'));
   }
   focus() {}
+  keys = [];
+  sendKey(...args) { this.keys.push(args); }
   disconnect() { this.socket.close(); }
 }`;
 
-async function run(page) {
+async function run(page, phone) {
   const base = 'https://qoo.invalid';
   const failures = [];
   const sockets = [];
@@ -32,7 +34,7 @@ async function run(page) {
   ];
   page.setDefaultTimeout(4000);
   page.on('pageerror', err => failures.push(err.message));
-  await page.route('**/*', route => {
+  const serve = route => {
     const url = new URL(route.request().url());
     if (url.origin === base) {
       if (['/', '/page.js', '/page.css'].includes(url.pathname)) {
@@ -48,14 +50,18 @@ async function run(page) {
     }
     failures.push(url.href);
     return route.abort();
-  });
-  await page.routeWebSocket('**/*', ws => {
+  };
+  const connect = ws => {
     sockets.push(ws);
     const index = sockets.length - 1;
     ws.onMessage(data => frames.push([index, data]));
     if (sockets.length === 1) ws.close({ code: 1008, reason: 'Too many screens <b>now</b>' });
     else if (sockets.length !== 2) ws.send('ready');
-  });
+  };
+  for (const client of [page, phone]) {
+    await client.route('**/*', serve);
+    await client.routeWebSocket('**/*', connect);
+  }
   const visit = async () => {
     await page.goto(base);
     await page.waitForFunction(() => !document.querySelector('#list-status').textContent.startsWith('Checking'));
@@ -136,6 +142,7 @@ async function run(page) {
   assert.equal(await page.evaluate(() => localStorage.getItem('qoo.lastConnectedName')), null);
   sockets[1].send('ready');
   await visible('#state.live');
+  assert(await page.isHidden('#touch'));
   assert(await page.evaluate(() => view.scaleViewport && !view.resizeSession && view.socket.protocol === 'binary'));
   await page.waitForTimeout(450);
   assert.deepEqual(frames, [[1, 'size 400x680']]);
@@ -210,6 +217,10 @@ async function run(page) {
   people = null;
   await visit();
   assert.match(await page.innerText('#list-status'), /unavailable/);
+  await page.close();
+  page = phone;
+  page.setDefaultTimeout(4000);
+  page.on('pageerror', err => failures.push(err.message));
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', { get() { throw new Error('Blocked storage'); } });
   });
@@ -225,18 +236,46 @@ async function run(page) {
   await click('#join button');
   await visible('#state.live');
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
+  await visible('#touch');
+  await page.setViewportSize({ width: 320, height: 660 });
+  assert(await page.evaluate(() => document.querySelector('#bar').getBoundingClientRect().width <= innerWidth));
+  if (process.env.QOO_PREVIEW) {
+    await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-touch.png') });
+  }
+  await page.tap('#typing');
+  await page.keyboard.insertText('Hi!');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  const shift = down => [0xffe1, 'ShiftLeft', down];
+  assert.deepEqual(await page.evaluate(() => view.keys), [
+    shift(true), [72], shift(false), [105], shift(true), [33], shift(false),
+    [0xff08, 'Backspace'], [0xff0d, 'Enter']
+  ]);
+  await page.evaluate(() => {
+    const field = document.querySelector('#typing');
+    field.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', data: 'ignore' }));
+    field.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', data: 'e', isComposing: true }));
+    field.dispatchEvent(new CompositionEvent('compositionend', { data: 'é' }));
+    field.blur();
+  });
+  assert.deepEqual(await page.evaluate(() => view.keys.slice(9)), [[233]]);
+  assert.equal(await page.inputValue('#typing'), '');
   await page.waitForTimeout(450);
-  assert.equal(frames.length, 2, 'No redundant opening size');
+  assert.deepEqual(frames.slice(2), [[3, 'size 320x660']]);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
   await visible('#lost');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, returning names, main availability, names, refusal, reconnect, resize, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, main availability, names, refusal, reconnect, resize, touch typing, late events, controls and cleanup');
 }
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true,
     args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
-  try { await run(await browser.newPage({ colorScheme: 'light' })); }
+  try {
+    await run(await browser.newPage({ colorScheme: 'light' }), await browser.newPage({
+      hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }
+    }));
+  }
   finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
