@@ -4184,6 +4184,33 @@ def test_reopen_on_an_infinite_desktop_of_ones_own(s):
         assert view_of(q, alex) == here and infinite(q) == main
 
 
+def test_reopen_everything_on_an_infinite_desktop(s):
+    """An admin brings back another person's window. Each keeps their own view."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        alex = Own(q, "Alex")
+        w = home.launch(q, "notebook", alex.cursor)
+        put(q, w, 1110, 290)
+        look(q, 1, "pan", 320, -90)
+        look(q, alex.cursor, "zoom", 0.64)
+        theirs = look(q, alex.cursor, "pan", 420, -70)
+    with home.session("again") as q:
+        robin = Own(q, "Robin")
+        q.cmd("person", robin.who, "admin", "on")
+        alex = Own(q, "Alex")
+        assert view_of(q, alex) == theirs
+        main = look(q, 1, "pan", -190, 230)
+        look(q, robin.cursor, "zoom", 1.25)
+        here = look(q, robin.cursor, "pan", -2300, 110)
+        home.offer(q, 0, robin.cursor, everything=1)
+        robin.cmd("key", "Return")
+        w = titled(q, "NOTEBOOK_MARKER")["id"]
+        assert q.windows()[w]["opened_by"] == alex.who
+        assert place(q, w) == (1110 - main["x"], 290 - main["y"])
+        assert view_of(q, robin) == here and view_of(q, alex) == theirs and infinite(q) == main
+
+
 def test_reopen_infinite_tile(s):
     """Keep both the tile and the window's place when pulled free."""
     home = Reopening(s)
@@ -10511,6 +10538,28 @@ def test_infinite_views_are_kept(s):
         assert q.cmd("settings")["settings"]["reopen"] == "off"
         assert not q.cmd("view", 1)["moving"]
         assert desktops_of(q, "infinite")[:2] == [first, second]
+
+
+def test_infinite_views_with_damaged_reopen_file(s):
+    """An unreadable list of apps cannot prevent reading or saving views."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        main = look(q, 1, "pan", 330, 220)
+    for mode in ("ask", "off"):
+        with open(home.state, "w") as f:
+            f.write("bad\n")
+        os.chmod(home.state, 0o600)
+        with home.session(mode) as q:
+            assert q.cmd("settings")["settings"].get("reopen", "ask") == mode
+            assert ("Ignoring an invalid file of apps to reopen" in read(q.log.name)) == (mode == "ask")
+            home.offer(q, 0)
+            assert infinite(q) == main
+            main = look(q, 1, "pan", 120, -60)
+            if mode == "ask":
+                q.cmd("set", "reopen", "off")
+    with home.session("again") as q:
+        assert infinite(q) == main
 
 
 def test_infinite_views_by_person(s):
@@ -20225,6 +20274,7 @@ TESTS = [
     test_picking_a_running_app_opens_another_window,
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
     test_reopen_on_an_infinite_desktop, test_reopen_on_an_infinite_desktop_of_ones_own,
+    test_reopen_everything_on_an_infinite_desktop,
     test_reopen_infinite_tile, test_reopen_infinite_old_file,
     test_reopen_infinite_fullscreen, test_reopen_infinite_near,
     test_reopen_people, test_reopen_asks, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
@@ -20299,6 +20349,7 @@ TESTS = [
     test_infinite_desktop_and_back,
     test_infinite_desktops_are_remembered,
     test_infinite_views_are_kept, test_infinite_views_by_person,
+    test_infinite_views_with_damaged_reopen_file,
     test_infinite_views_left_over, test_infinite_views_damaged,
     test_infinite_desktop_full_screen_and_pins,
     test_infinite_desktop_tiles,
