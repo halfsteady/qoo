@@ -114,8 +114,9 @@ bool qoo_plane_on(struct qoo_output *output, int desktop) {
 		state(output, desktop)->on;
 }
 
-/* There is at most one screen of their own for each of the people kept by
- * name or account. A place left by somebody forgotten can be used again. */
+/* Only people kept by name or account have a screen of their own. There
+ * are at most QOO_MAX_PEOPLE of them, and nobody with a screen can be
+ * forgotten. So when asked to make a view we can always find a place. */
 struct own_view *qoo_plane_own(struct qoo_output *output, int desktop,
 		uint32_t who, bool make) {
 	struct own_view *all = state(output, desktop)->own;
@@ -126,7 +127,7 @@ struct own_view *qoo_plane_own(struct qoo_output *output, int desktop,
 		for (int i = 0; i < QOO_MAX_PEOPLE; i++) {
 			struct qoo_person *old = all[i].who ?
 				qoo_person_by_id(output->server, all[i].who) : NULL;
-			if (!old || (!old->stays && !qoo_audience_of(old))) {
+			if (!old || !old->stays) {
 				all[i] = (struct own_view){.who = who};
 				return &all[i];
 			}
