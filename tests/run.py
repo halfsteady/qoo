@@ -10524,7 +10524,15 @@ def test_somebody_who_is_no_admin(s):
     s.cmd("key", two, "alt+space")
     s.cmd("sheet", 1, "person", who)
     time.sleep(0.3)
-    assert s.cursors()[two]["focus"] is None and set(s.windows()) == before and not s.cursors()[two]["launcher"]
+    assert s.cursors()[two]["focus"] is None and set(s.windows()) == before
+    # (What there is to search is what they see. Nothing is started from there.)
+    s.type(two, "foot")
+    menu = sheet(s, two)
+    assert menu["query"] == "foot" and not menu["results"] and menu["run_row"] == -1, menu
+    s.cmd("key", two, "Return")
+    time.sleep(0.3)
+    assert s.cursors()[two]["focus"] is None and set(s.windows()) == before
+    s.cmd("launcher", two, "close")
     pick(s, "level", "all")
     s.cmd("drag", two, *title, title[0] + 100, title[1] + 80)
     wait_for(lambda: (s.windows()[a]["x"], s.windows()[a]["y"]) == (box["x"] + 100, box["y"] + 80), "it to be moved")
