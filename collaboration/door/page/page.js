@@ -480,23 +480,52 @@ window.visualViewport?.addEventListener('resize', fitScreen);
 window.visualViewport?.addEventListener('scroll', fitScreen);
 window.addEventListener('resize', fitScreen);
 
-// Watch the browser's viewport, never the canvas whose resolution we change.
-// The first observation catches resizes during the noVNC handshake.
+// The gateway chooses the actual picture density. Both the opening request
+// and subsequent changes use CSS dimensions, independent of the framebuffer.
+function density() {
+  const ratio = String(window.devicePixelRatio);
+  return /^\d{1,2}(\.\d{1,20})?$/.test(ratio) && Number(ratio) > 0 ? ratio : '1';
+}
+
+function screenSize(mount) {
+  const width = mount.clientWidth, height = mount.clientHeight, scale = density();
+  return { width, height, scale, wire: width + 'x' + height + '@' + scale };
+}
+
 function watchSize(session, mount, openingSize) {
-  let last = openingSize;
-  session.observer = new ResizeObserver(() => {
+  let last = openingSize.wire, query, scale, timer;
+  function schedule() {
     if (active !== session) return;
-    clearTimeout(session.resizeTimer);
-    session.resizeTimer = setTimeout(() => {
-      if (active !== session || session.socket.readyState !== WebSocket.OPEN) return;
-      const width = mount.clientWidth, height = mount.clientHeight;
-      const size = width + 'x' + height;
-      if (!width || !height || size === last) return;
-      session.socket.send('size ' + size);
-      last = size;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (active !== session || session.paused || session.socket.readyState !== WebSocket.OPEN) return;
+      const { width, height, wire } = screenSize(mount);
+      if (!width || !height || wire === last) return;
+      session.socket.send('size ' + wire);
+      last = wire;
     }, 300);
-  });
-  session.observer.observe(mount);
+  }
+  function checkDensity() {
+    if (active !== session || session.paused || scale === density()) return;
+    if (query) query.onchange = null;
+    scale = density();
+    query = matchMedia('(resolution: ' + scale + 'dppx)');
+    query.onchange = checkDensity;
+    schedule();
+  }
+  const observer = new ResizeObserver(schedule);
+  observer.observe(mount);
+  checkDensity();
+  // Chromium can change the ratio without delivering a media query event.
+  // Check only the ratio here, with no layout read or network traffic at rest.
+  const fallback = setInterval(checkDensity, 2000);
+  session.remeasure = schedule;
+  session.stopWatching = () => {
+    clearInterval(fallback);
+    clearTimeout(timer);
+    query.onchange = null;
+    observer.disconnect();
+  };
 }
 
 // Track only currently held input. Release through the same canvas before
@@ -595,6 +624,7 @@ function verify(session) {
   if (session.own) previous.visit = check.answer.visit;
   cancelCheck(session);
   session.paused = false;
+  session.remeasure?.();
   session.rfb.viewOnly = false;
   $('display').inert = false;
   $('controls').hidden = false;
@@ -642,8 +672,7 @@ function stop() {
   if (!session) return;
   cancelCheck(session);
   clearTimeout(session.deadline);
-  clearTimeout(session.resizeTimer);
-  session.observer?.disconnect();
+  session.stopWatching?.();
   try { session.rfb?.disconnect(); } catch { /* A failed viewer may already be detached. */ }
   session.socket?.close();
 }
@@ -729,11 +758,9 @@ async function openScreen(choice) {
     const url = socketURL(choice.screen);
     let openingSize;
     if (choice.screen === 'own') {
-      const width = mount.clientWidth, height = mount.clientHeight;
-      openingSize = width + 'x' + height;
+      openingSize = screenSize(mount);
       if (choice.name) url.searchParams.set('name', choice.name);
-      url.searchParams.set('width', width);
-      url.searchParams.set('height', height);
+      for (const key of ['width', 'height', 'scale']) url.searchParams.set(key, openingSize[key]);
     }
     // Keep the raw socket's close reason. noVNC's disconnect event reports
     // only whether shutdown was clean.

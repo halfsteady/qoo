@@ -148,7 +148,7 @@ async function run(page, phone) {
   assert.equal(await page.locator('#reason b,canvas').count(), 0);
   const url = new URL(sockets[0].url());
   assert.equal(url.origin + url.pathname, 'wss://qoo.invalid/ws');
-  assert.deepEqual(Object.fromEntries(url.searchParams), { screen: 'own', name, width: '320', height: '660' });
+  assert.deepEqual(Object.fromEntries(url.searchParams), { screen: 'own', name, width: '320', height: '660', scale: '1' });
   await click('#retry');
   await visible('#display canvas');
   await page.setViewportSize({ width: 400, height: 680 });
@@ -161,12 +161,12 @@ async function run(page, phone) {
   await visible('#clipboard');
   assert(await page.evaluate(() => view.scaleViewport && !view.resizeSession && view.socket.protocol === 'binary'));
   await page.waitForTimeout(450);
-  assert.deepEqual(frames, [[1, 'size 400x680']]);
+  assert.deepEqual(frames, [[1, 'size 400x680@1']]);
   for (const width of [440, 460, 480]) await page.setViewportSize({ width, height: 701 });
   await page.waitForTimeout(100);
   assert.equal(frames.length, 1);
   await page.waitForTimeout(350);
-  assert.deepEqual(frames, [[1, 'size 400x680'], [1, 'size 480x701']]);
+  assert.deepEqual(frames, [[1, 'size 400x680@1'], [1, 'size 480x701@1']]);
   await page.setViewportSize({ width: 500, height: 702 });
   await page.setViewportSize({ width: 480, height: 701 });
   await page.waitForTimeout(450);
@@ -230,6 +230,7 @@ async function run(page, phone) {
   await page.locator('#main').waitFor({ state: 'hidden' });
   assert.match(await page.innerText('#list-status'), /Nobody/);
   assert.equal(await page.inputValue('#name'), name);
+  await displayDensity(page.context().browser(), base, serve);
   people = null;
   await visit();
   assert.match(await page.innerText('#list-status'), /unavailable/);
@@ -271,6 +272,7 @@ async function run(page, phone) {
   await click('#join button');
   await visible('#state.live');
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
+  assert.equal(new URL(sockets.at(-1).url()).searchParams.get('scale'), '3');
   assert.equal(await page.innerText('#state'), 'My screen');
   assert(await page.isHidden('#shared'));
   await visible('#touch');
@@ -403,7 +405,65 @@ async function run(page, phone) {
   await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, drag release, resize, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, drag release, resize, display density, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, late events, controls and cleanup');
+}
+
+async function displayDensity(browser, base, serve) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 750 }, deviceScaleFactor: 2.625 });
+  page.setDefaultTimeout(4000);
+  const frames = [], urls = [], errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.route('**/*', serve);
+  await page.routeWebSocket('**/*', ws => {
+    urls.push(new URL(ws.url()));
+    ws.onMessage(data => { if (!data.startsWith('here ')) frames.push(data); });
+    ws.send(Buffer.from('ready'));
+  });
+  await page.addInitScript(() => {
+    const match = window.matchMedia.bind(window);
+    window.matchMedia = media => {
+      const query = match(media);
+      if (media.includes('resolution')) window.watched = query;
+      return query;
+    };
+  });
+  const cdp = await page.context().newCDPSession(page);
+  const metrics = (deviceScaleFactor, width = 390) => cdp.send('Emulation.setDeviceMetricsOverride',
+    { deviceScaleFactor, width, height: 750, mobile: false });
+  await page.goto(base);
+  await page.fill('#name', 'Alex');
+  await page.click('#join button');
+  await page.locator('#state.live').waitFor();
+  assert.deepEqual(Object.fromEntries(urls[0].searchParams), {
+    screen: 'own', name: 'Alex', width: '390', height: '750', scale: '2.625'
+  });
+  // A much larger framebuffer must not change the requested CSS geometry.
+  await page.evaluate(() => {
+    const canvas = document.querySelector('canvas');
+    canvas.width = 1170;
+    canvas.height = 2250;
+  });
+  await page.waitForTimeout(450);
+  assert.deepEqual(frames, []);
+  // DevTools changes the ratio but can omit the media query change event.
+  const notify = () => page.evaluate(() => watched.dispatchEvent(new Event('change')));
+  await metrics(3);
+  await notify();
+  await page.waitForTimeout(450);
+  assert.deepEqual(frames, ['size 390x750@3']);
+  assert.equal(await page.evaluate(() => watched.media), '(resolution: 3dppx)');
+  await metrics(2.625, 440);
+  await notify();
+  await page.waitForTimeout(450);
+  assert.deepEqual(frames, ['size 390x750@3', 'size 440x750@2.625']);
+  await metrics(1, 440);
+  await page.waitForTimeout(2500);
+  assert.deepEqual(frames, ['size 390x750@3', 'size 440x750@2.625', 'size 440x750@1']);
+  if (await page.isVisible('#handle')) await page.click('#handle');
+  await page.click('#leave');
+  assert(await page.evaluate(() => watched.onchange === null));
+  assert.deepEqual(errors, []);
+  await page.close();
 }
 
 async function keyboardViewport(page, frames) {
@@ -414,7 +474,7 @@ async function keyboardViewport(page, frames) {
     return [innerHeight, box.top, box.height, controls.top >= box.top, box.bottom - controls.bottom];
   });
   const sizes = () => frames.slice(2).map(([, data]) => data);
-  assert.deepEqual(sizes(), ['size 320x660']);
+  assert.deepEqual(sizes(), ['size 320x660@3']);
   await page.evaluate(() => { scrolls.length = 0; });
   await view({ height: 410, top: 35 });
   assert.deepEqual(await geometry(), [660, 35, 410, true, 8]);
@@ -422,10 +482,10 @@ async function keyboardViewport(page, frames) {
   assert.deepEqual(await geometry(), [660, 80, 410, true, 8]);
   if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-keyboard.png') });
   await page.waitForTimeout(450);
-  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410']);
+  assert.deepEqual(sizes(), ['size 320x660@3', 'size 320x410@3']);
   await view({ height: 205, top: 100, scale: 2 });
   await page.waitForTimeout(450);
-  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410']);
+  assert.deepEqual(sizes(), ['size 320x660@3', 'size 320x410@3']);
   assert.deepEqual(await page.evaluate(() => scrolls), []);
   await view({});
   assert.deepEqual(await geometry(), [660, 0, 660, true, 8]);
@@ -434,7 +494,7 @@ async function keyboardViewport(page, frames) {
   await view({ height: 330, top: 45, scale: 2 });
   await page.waitForTimeout(450);
   await view({});
-  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410', 'size 320x660']);
+  assert.deepEqual(sizes(), ['size 320x660@3', 'size 320x410@3', 'size 320x660@3']);
   assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0]]);
   assert.match(await page.getAttribute('meta[name=viewport]', 'content'), /interactive-widget=resizes-content/);
   // Both viewports shrink together. The mount should follow the layout once.
@@ -446,7 +506,7 @@ async function keyboardViewport(page, frames) {
   await page.waitForTimeout(450);
   assert.deepEqual(await geometry(), [660, 0, 660, true, 8]);
   assert(await page.isHidden('#screen.keyboard'));
-  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410', 'size 320x660', 'size 320x390', 'size 320x660']);
+  assert.deepEqual(sizes(), ['size 320x660@3', 'size 320x410@3', 'size 320x660@3', 'size 320x390@3', 'size 320x660@3']);
   assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0], [0, 0]]);
 }
 
@@ -533,7 +593,7 @@ async function signIn(page, base, remembered) {
   assert.equal(await page.innerText('#notice'), 'The main screen is for admins.');
   await page.click('#join button');
   await visible('#state.live');
-  assert.equal(sockets[3].url(), 'wss://qoo.invalid/ws?screen=own&width=390&height=750');
+  assert.equal(sockets[3].url(), 'wss://qoo.invalid/ws?screen=own&width=390&height=750&scale=1');
   alex.state = 'out';
   await sockets[3].close({ code: 1008, reason: 'Closed <b>now</b>' });
   await visible('text=Access denied');
@@ -711,7 +771,7 @@ async function phoneBack(page, base) {
     args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
   try {
     await run(await browser.newPage({ colorScheme: 'light' }), await browser.newPage({
-      hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }
+      hasTouch: true, isMobile: true, deviceScaleFactor: 3, viewport: { width: 390, height: 844 }
     }));
   }
   finally { await browser.close(); }

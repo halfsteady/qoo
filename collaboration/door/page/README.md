@@ -18,11 +18,11 @@ When the gateway replies with `"signin": true`, it supplies the identity for thi
 | `in` | Their name, pointer colour, the participant list and **Open my screen**. Admins also see **Join the main screen** when the gateway offers it. |
 | `out` | Access denied, with no screen controls |
 
-Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. Opening a personal screen sends only `screen=own`, `width` and `height`. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
+Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. Opening a personal screen sends only `screen=own`, `width`, `height` and `scale`. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
 
 ## Without sign-in
 
-**Open my screen** sends a name and the opening viewport dimensions in CSS pixels. The form normalizes names to NFC, collapses repeated spaces and removes leading and trailing spaces. It checks the gateway's 39-byte UTF-8 limit and reserved characters as you type.
+**Open my screen** sends a name, the opening viewport dimensions in CSS pixels and the display density. The form normalizes names to NFC, collapses repeated spaces and removes leading and trailing spaces. It checks the gateway's 39-byte UTF-8 limit and reserved characters as you type.
 
 When the name appears in the participant list, the page warns that it is in use. If it matches the last personal screen successfully connected in this browser, the page shows a quiet reminder instead. Refused attempts and visits to the main screen leave that record alone. Both messages are advisory. Shared browsers, names and stale lists cannot establish who is connected.
 
@@ -42,7 +42,9 @@ If the connection is uncertain, a new connection requires a click and another ac
 
 On phones the page asks the browser to resize the layout when the keyboard opens. If only the visible area shrinks, the picture and controls follow that area's height and vertical offset together. Pinch zoom leaves the screen size alone. The viewer always measures the container holding the picture.
 
-After noVNC connects, each viewer of a named screen sends a text message such as `size 960x640` on the same socket 300 ms after the last viewport change. The first viewer’s window sets the screen resolution. Other browsers scale the picture to fit their windows. The gateway remembers each viewer’s latest requested size.
+For a personal screen, the page sends `window.devicePixelRatio` separately from the CSS dimensions. A 390 × 750 viewport on a high-density phone might open with `width=390&height=750&scale=2.625`. The gateway chooses the rendering density subject to its pixel and memory limits. noVNC fits the resulting picture to the viewport.
+
+After noVNC connects, a change in size or display density sends a message such as `size 390x750@3` on the same socket after 300 ms of quiet. Use the matching gateway with support for the `@scale` suffix. The first viewer’s window sets the screen resolution. Other browsers scale the picture to fit their windows. The gateway remembers each viewer’s latest requested size.
 
 For example, if you open a screen on a laptop and then join it on a phone, rotating the phone leaves the laptop’s layout alone. When the laptop disconnects, the gateway applies the phone’s latest size. With more viewers, the next one in connection order sets the resolution.
 
