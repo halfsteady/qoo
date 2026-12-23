@@ -1312,9 +1312,10 @@ const char *qoo_grant_check(struct qoo_server *server, uint32_t grant_id,
 bool qoo_grant_dedicated(struct qoo_server *server, struct qoo_cursor *cursor);
 uint32_t qoo_epoch(struct qoo_server *server);
 void qoo_arrange_changed(struct qoo_server *server, struct qoo_output *output);
-void qoo_arrange_changed_by(struct qoo_cursor *cursor);
 void qoo_arrange_changed_of(struct qoo_toplevel *toplevel);
+void qoo_arrange_changed_by_window(struct qoo_toplevel *toplevel);
 void qoo_arrange_changed_screens(struct qoo_server *server);
+void qoo_arrange_changed_at(struct qoo_server *server, const struct wlr_box *box);
 void qoo_view_changed(struct qoo_shadow *view);
 void qoo_views_changed(struct qoo_server *server);
 void qoo_frame_token_for(struct qoo_output *output, struct qoo_shadow *view,

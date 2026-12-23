@@ -655,7 +655,7 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 		box.y = box.y < least ? least : box.y;
 	}
 	wlr_scene_node_set_position(&cursor->grabbed->tree->node, box.x, box.y);
-	qoo_arrange_changed_by(cursor);
+	qoo_arrange_changed_of(cursor->grabbed);
 	/* Carried onto another screen, it is that screen's window from then on. */
 	if (!cursor->own) {
 		struct qoo_output *from = cursor->grabbed->output;
@@ -745,7 +745,9 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 	} else if (hit.part == QOO_HIT_LAUNCHER && server->ipc_menu_old) {
 		return QOO_MENU_OLD;
 	} else if (cursor->launcher) {
-		return NULL; // (a press anywhere only puts that away)
+		/* (A press anywhere only puts that away. If it was not there yet, on this
+		 * screen or another, that is not what is wanted.) */
+		return server->ipc_menu_old ? QOO_MENU_OLD : NULL;
 	}
 	return hit.part == QOO_HIT_BARRED ? QOO_NOT_ITS :
 		hit.toplevel && hit.part != QOO_HIT_SURFACE &&

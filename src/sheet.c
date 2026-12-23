@@ -162,6 +162,14 @@ struct qoo_sheet {
 	uint32_t window, qooer;
 };
 
+static uint64_t mixed(uint64_t sum, const void *of, size_t size) { // (FNV-1a)
+	const unsigned char *bytes = of;
+	for (size_t i = 0; i < size; i++) {
+		sum = (sum ^ bytes[i]) * 0x100000001b3u;
+	}
+	return sum;
+}
+
 /* ---- rows --------------------------------------------------------------- */
 
 static struct sheet_row *row_add(struct qoo_sheet *sheet, enum row_kind kind,
@@ -2573,11 +2581,8 @@ static bool sheet_rebuild(struct qoo_launcher *launcher) {
 	} else {
 		ok = build_panel_menu(sheet, server, cursor);
 	}
-	sheet->drawn = 0xcbf29ce484222325u;
-	const unsigned char *bytes = (const unsigned char *)sheet->rows;
-	for (size_t i = 0; i < (size_t)sheet->nrows * sizeof(sheet->rows[0]); i++) {
-		sheet->drawn = (sheet->drawn ^ bytes[i]) * 0x100000001b3u;
-	}
+	sheet->drawn = mixed(0xcbf29ce484222325u, sheet->rows,
+		(size_t)sheet->nrows * sizeof(sheet->rows[0]));
 	sheet->selected = -1;
 	sheet->hover = -1;
 	for (int i = 0; i < sheet->nrows && keep[0]; i++) {
@@ -3025,14 +3030,28 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	qoo_text_draw(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
 }
 
-/* Stands for what a click in it does: what the rows are, and which part of them is in
- * sight. */
+/* Stands for what a click in it does: what the rows are that are in sight, and where.
+ * (In a list of windows or desktops it is that window or desktop, whatever it is
+ * called at the moment.) */
 uint64_t qoo_sheet_does(const struct qoo_sheet *sheet) {
-	uint64_t does = sheet->drawn;
-	const int at[] = {sheet->kind, sheet->menu, sheet->page, sheet->scroll, sheet->nrows,
-		sheet->cx, sheet->cy, sheet->cw, sheet->ch};
-	for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
-		does = (does ^ (uint32_t)at[i]) * 0x100000001b3u;
+	static struct sheet_row row;
+	const int at[] = {sheet->kind, sheet->menu, sheet->page, sheet->cx, sheet->cy,
+		sheet->cw, sheet->ch};
+	bool list = sheet->kind == SHEET_MENU &&
+		(sheet->menu == MENU_WINDOWS || sheet->menu == MENU_DESKTOPS);
+	uint64_t does = mixed(0xcbf29ce484222325u, at, sizeof(at));
+	for (int i = 0; i < sheet->nrows; i++) {
+		row = sheet->rows[i];
+		row.y -= sheet->scroll;
+		if (row.y + row.h <= 0 || row.y >= sheet->ch) {
+			continue;
+		}
+		row.cell = -1; // (where the pointer is)
+		if (list) {
+			memset(row.label, 0, sizeof(row.label));
+			memset(row.app, 0, sizeof(row.app));
+		}
+		does = mixed(does, &row, sizeof(row));
 	}
 	return does;
 }

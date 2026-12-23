@@ -6167,6 +6167,109 @@ def test_a_click_is_for_what_was_there(s):
     s.alive()
 
 
+def test_a_picture_is_of_one_screen(s):
+    """What comes, goes and moves on another screen, or in a list where nobody can see it,
+    makes no picture old: an agent that acts by what it saw is not sent to look again and
+    again for nothing. What does change there does."""
+    from PIL import ImageChops
+    a, b = "HEADLESS-1", s.cmd("output-add", "1280x720")["name"]  # (from x=1600)
+    s.cmd("move", 1, 1900, 200)
+    app = Told(s, 1)
+    window = app.new("on-b")
+    s.cmd("move", 1, 300, 300)
+    share, agent = lend(s, "windows=all", "claude")
+    cid = share["cursor"]
+    mine = Told(s, cid, agent=agent)
+    agent.cmd("move", cid, 300, 200)
+    here = mine.new("on-a")
+    w = s.windows()[here]
+    assert w["output"] == a and s.windows()[window]["output"] == b, s.windows()
+    spot = w["x"] + 100, w["y"] + 100
+    look = lambda screen: agent.cmd("shot", "screen", screen)
+    good = lambda frame: agent.raw(f"guard frame={frame} scroll-at {cid} {spot[0]} {spot[1]} 0")
+    body = lambda shot: shot_image(shot).crop((0, 40, 1280, 720))
+
+    def on_b(what, *steps):
+        """Pictures of B are old by that, one after the other; and those of A are not."""
+        for n, step in enumerate(steps):
+            time.sleep(0.4)
+            s.cmd("move", 1, 2500, 650)
+            first, other = look(a), look(b)
+            step()
+            time.sleep(0.3)
+            assert good(first["frame"])["ok"], (what, n)
+            told = agent.raw(f"guard frame={other['frame']} scroll-at {cid} 2500 650 0")
+            assert refused(told, "stale_ref") and told["about"] == "frame", (what, n, told)
+            assert ImageChops.difference(body(other), body(look(b))).getbbox(), (what, n)
+        agent.cmd("move", cid, *spot)
+
+    on_b("a launcher", lambda: s.cmd("launcher", 1, "open"), lambda: s.cmd("type", 1, "zzzz no such"),
+         lambda: [s.cmd("key", 1, "BackSpace") for _ in "zzzz no such"], lambda: s.cmd("launcher", 1, "close"))
+    on_b("settings", lambda: s.cmd("sheet", 1, "settings"), lambda: s.cmd("sheet", 1, "close"))
+    x, y = s.windows()[window]["x"], s.windows()[window]["y"]
+    term = s.terminal(1, os.path.join(s.dir, "x"))["id"]
+    t = s.windows()[term]
+    assert t["output"] == b, t
+    on_b("a window", lambda: s.cmd("drag", 1, t["x"] + 60, t["y"] + 14, t["x"] + 120, t["y"] + 60),
+         lambda: s.cmd("minimize", term), lambda: s.cmd("focus", 1, term), lambda: s.cmd("send", term, "desktop", 2),
+         lambda: s.cmd("send", term, "desktop", 1), lambda: app.do("hide", "on-b"), lambda: app.new("another"))
+    on_b("a panel", lambda: app.do("panel", "bar", "overlay"), lambda: app.do("size", "bar", 300, 200))
+    # From here to there, both are others.
+    first, other = look(a), look(b)
+    s.cmd("send", term, "screen", a)
+    time.sleep(0.4)
+    assert refused(good(first["frame"]), "stale_ref")
+    assert refused(agent.raw(f"guard frame={other['frame']} scroll-at {cid} 2500 650 0"), "stale_ref")
+    # Its own menu, that was not there when it looked at the other screen: a click would only
+    # put that away.
+    s.cmd("minimize", term)
+    time.sleep(0.4)
+    first = look(a)
+    agent.cmd("move", cid, 2500, 600)
+    agent.cmd("launcher", cid, "open")
+    told = agent.raw(f"guard frame={first['frame']} click {cid} {spot[0]} {spot[1]}")
+    assert refused(told, "stale_ref") and told["about"] == "frame" and agent.cmd("me")["launcher"], told
+    agent.cmd("launcher", cid, "close")
+    s.alive()
+
+
+def test_a_list_changes_where_nobody_sees_it(s):
+    """A row that is out of sight in a long list can be called something else as often as it
+    likes: what is in sight does what it did. So does one in sight, whatever it is called."""
+    out = s.cmd("output-add", "800x300")["name"]
+    s.cmd("move", 1, 1800, 150)
+    share, agent = lend(s, "windows=all", f"screen={out}", "claude")
+    cid = share["cursor"]
+    app = Told(s, cid, agent=agent)
+    for n in range(20):
+        app.new(f"w{n}")
+    x, y = next((i["x"] + i["width"] // 2, i["y"] + i["height"] // 2) for i in agent.cmd("panel")["items"] if i["kind"] == "windows")
+    agent.cmd("click", cid, x, y)
+    rows = lambda: [r for r in sheet(s, cid)["rows"] if r["id"].startswith("window-")]
+    seen = [r for r in rows() if r["visible"]]
+    away = [r for r in rows() if not r["visible"]]
+    assert len(seen) > 3 and len(away) > 3, rows()
+    look = lambda: agent.cmd("shot", "cursor", cid)["frame"]
+    point = lambda r: (r["x"] + 60, r["y"] + r["height"] // 2)
+    for r, row in ((away[-1], "one that is out of sight"), (seen[1], "one that is in sight")):
+        for n in range(3):
+            frame = look()
+            app.do("call", r["label"], f"{r['label']}_{n}")  # (that is what it is called to us)
+            told = agent.raw(f"guard frame={frame} scroll-at {cid} {point(seen[0])[0]} {point(seen[0])[1]} 0")
+            assert told["ok"], (row, n, told)
+    # But not when it is scrolled: then there is another in that place.
+    frame = look()
+    agent.cmd("scroll-at", cid, *point(seen[0]), 2)
+    told = agent.raw(f"guard frame={frame} click {cid} {point(seen[0])[0]} {point(seen[0])[1]}")
+    assert refused(told, "stale_ref") and "menu" in told["error"], told
+    # The one that was in the picture is the one there is.
+    frame, target = look(), next(r for r in rows() if r["visible"])
+    app.do("call", target["label"].split(" ")[0], "at_last")
+    told = agent.raw(f"guard frame={frame} click {cid} {point(target)[0]} {point(target)[1]}")
+    assert told["ok"] and s.cursors()[cid]["focus"] == int(target["id"].split("-")[1]), (told, target)
+    s.alive()
+
+
 def test_a_part_of_a_picture(s):
     """A picture of one window is that part of the picture of the screen, whichever way the
     screen is turned and however big things are on it; also with something in front of it
@@ -15579,7 +15682,7 @@ TESTS = [
     test_launcher_runs_commands,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,
-    test_a_click_is_for_what_was_there,
+    test_a_click_is_for_what_was_there, test_a_picture_is_of_one_screen, test_a_list_changes_where_nobody_sees_it,
     test_pictures_of_a_turned_screen, test_a_part_of_a_picture, test_a_bar_that_is_drawn_again,
     test_a_bar_under_a_pointer_that_rests, test_a_bar_where_another_screen_was,
     test_who_is_shown_a_pointer,

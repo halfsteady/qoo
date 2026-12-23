@@ -35,13 +35,28 @@ static void launcher_fit(struct qoo_launcher *launcher) {
 	launcher->rows = width <= 0 || rows > LAUNCHER_ROWS ? LAUNCHER_ROWS : rows < 1 ? 1 : rows;
 }
 
-/* It has come, gone, or is somewhere else. (On a screen of somebody's own that is in
- * no picture but theirs.) */
-static void popup_counts(struct qoo_launcher *launcher) {
-	launcher->counted = launcher->height;
-	if (!launcher->cursor->glass) {
-		qoo_arrange_changed_by(launcher->cursor);
+/* It has come, gone, or is somewhere else: pictures of where it was, and of where it
+ * is, are old. (On a screen of somebody's own it is in no picture but theirs.) */
+static void popup_counts(struct qoo_launcher *launcher, bool there) {
+	struct wlr_box now = {0};
+	if (there && launcher->height > 0) {
+		now = (struct wlr_box){launcher->x, launcher->y, launcher->width, launcher->height};
 	}
+	if (wlr_box_equal(&now, &launcher->drawn)) {
+		return;
+	}
+	launcher->drawn = now;
+	struct qoo_cursor *cursor = launcher->cursor;
+	struct qoo_shadow *view = qoo_cursor_view(cursor);
+	if (cursor->glass) {
+		return;
+	} else if (view) {
+		qoo_view_changed(view);
+		now = (struct wlr_box){0};
+	}
+	qoo_arrange_changed_at(cursor->server, &launcher->on_screens);
+	qoo_arrange_changed_at(cursor->server, &now);
+	launcher->on_screens = now;
 }
 
 static uint64_t mix(uint64_t sum, const void *of, size_t size) {
@@ -72,9 +87,7 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 		launcher->does = does;
 		launcher->cursor->menu_gen++;
 	}
-	if (launcher->height != launcher->counted) {
-		popup_counts(launcher);
-	}
+	popup_counts(launcher, true);
 }
 
 static void launcher_render(struct qoo_launcher *launcher) {
@@ -254,7 +267,7 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	}
 	cursor->launcher = NULL;
 	cursor->focus_gen++;
-	popup_counts(launcher);
+	popup_counts(launcher, false);
 	wl_event_source_remove(launcher->repeat_timer);
 	wlr_scene_node_destroy(&launcher->node->node);
 	if (launcher->apps) {
@@ -432,7 +445,6 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 	struct qoo_launcher *launcher = calloc(1, sizeof(*launcher));
 	launcher->cursor = cursor;
 	cursor->focus_gen++; // its keys go here now
-	popup_counts(launcher);
 	launcher->repeat_timer =
 		wl_event_loop_add_timer(server->loop, launcher_handle_repeat, launcher);
 	launcher->node = wlr_scene_buffer_create(cursor->glass ? cursor->glass :
@@ -501,7 +513,7 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	launcher->height = height;
 	launcher_place_node(launcher);
 	qoo_cursor_tags_fade(cursor->server);
-	popup_counts(launcher);
+	popup_counts(launcher, true);
 }
 
 /* The app list with its corner at (x, y), kept fully on its screen even when it

@@ -128,7 +128,8 @@ static void layer_counts(struct qoo_layer *layer) {
 	} else {
 		now = (struct wlr_box){0};
 	}
-	if (in != layer->counted_in || !wlr_box_equal(&now, &layer->counted)) {
+	bool other = in != layer->counted_in && !wlr_box_empty(&now); // (else it is in no picture)
+	if (other || !wlr_box_equal(&now, &layer->counted)) {
 		layer->counted = now;
 		layer->counted_in = in;
 		qoo_arrange_changed(layer->server, layer->output);
@@ -288,8 +289,8 @@ void qoo_layer_cursor_gone(struct qoo_server *server, uint32_t id) {
 static void layer_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_layer *layer = wl_container_of(listener, layer, map);
 	layer->mapped = true;
-	qoo_arrange_changed_screens(layer->server);
 	qoo_layer_arrange(layer->output);
+	layer_counts(layer);
 	layer_claim_keyboard(layer);
 	layer_update_pointers(layer->server);
 }
@@ -297,7 +298,7 @@ static void layer_handle_map(struct wl_listener *listener, void *data) {
 static void layer_handle_unmap(struct wl_listener *listener, void *data) {
 	struct qoo_layer *layer = wl_container_of(listener, layer, unmap);
 	layer->mapped = false;
-	qoo_arrange_changed_screens(layer->server);
+	layer_counts(layer);
 	layer_drop_focus(layer);
 	qoo_layer_arrange(layer->output);
 	layer_update_pointers(layer->server);

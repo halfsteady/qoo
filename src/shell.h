@@ -128,7 +128,8 @@ struct qoo_launcher {
 	int scroll;
 
 	uint64_t does; // stands for what a click in it does,
-	int counted;   // and how high it was when a picture of it was last made old
+	struct wlr_box drawn; // where it is, as far as pictures of it are concerned,
+	struct wlr_box on_screens; // and where on the screens (nowhere, out of sight)
 
 	struct wl_event_source *repeat_timer;
 	uint32_t repeat_keycode;

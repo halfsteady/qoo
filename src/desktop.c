@@ -28,7 +28,8 @@ bool qoo_toplevel_on_current(struct qoo_toplevel *toplevel) {
 
 /* A window came to be drawn there, or was: on a desktop out of sight, or else on
  * one of the screens. */
-static void changed_at(struct qoo_server *server, struct wlr_scene_tree *there) {
+static void changed_at(struct qoo_toplevel *toplevel, struct wlr_scene_tree *there) {
+	struct qoo_server *server = toplevel->server;
 	struct qoo_shadow *view;
 	wl_list_for_each(view, &server->shadows, link) {
 		if (view->windows == there) {
@@ -36,14 +37,16 @@ static void changed_at(struct qoo_server *server, struct wlr_scene_tree *there) 
 			return;
 		}
 	}
-	bool screens = there == server->layer_windows;
+	if (there == server->layer_windows) {
+		qoo_arrange_changed_by_window(toplevel);
+		return;
+	}
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
-		screens = screens || (output->plane && qoo_plane_tree(output) == there);
-	}
-	if (screens) { // (else it was one that nobody is on any more)
-		qoo_arrange_changed_screens(server);
-	}
+		if (output->plane && qoo_plane_tree(output) == there) {
+			qoo_arrange_changed(server, output);
+		}
+	} // (else it was one that nobody is on any more)
 }
 
 /* Draw a window where its desktop is. If it came or went by that, the pictures of
@@ -57,10 +60,10 @@ bool qoo_toplevel_place(struct qoo_toplevel *toplevel, bool *moved) {
 		return false;
 	}
 	if (was) {
-		changed_at(toplevel->server, from);
+		changed_at(toplevel, from);
 	}
 	if (node->enabled) {
-		changed_at(toplevel->server, node->parent);
+		changed_at(toplevel, node->parent);
 	}
 	qoo_audience_touch(toplevel->server);
 	return true;

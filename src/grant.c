@@ -403,14 +403,15 @@ void qoo_arrange_changed_screens(struct qoo_server *server) {
 	}
 }
 
-/* A cursor changed something where it is (a menu of its own, a window it
- * is dragging): that is the screens, or the desktops out of sight. */
-void qoo_arrange_changed_by(struct qoo_cursor *cursor) {
-	struct qoo_shadow *view = qoo_cursor_view(cursor);
-	if (view) {
-		qoo_view_changed(view);
-	} else {
-		qoo_arrange_changed_screens(cursor->server);
+/* The same, of what is on the screens here, if anything is. */
+void qoo_arrange_changed_at(struct qoo_server *server, const struct wlr_box *box) {
+	struct qoo_output *output;
+	struct wlr_box part;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (wlr_box_intersection(&part, &output->box, box)) {
+			output->arrange++;
+			qoo_plane_touch(output);
+		}
 	}
 }
 
@@ -420,21 +421,26 @@ void qoo_arrange_changed_of(struct qoo_toplevel *toplevel) {
 		qoo_view_changed(view);
 		qoo_audience_touch(toplevel->server);
 	} else if (toplevel->output) {
-		/* (It can be over the edge of its screen, and on the one beside it.) */
-		struct wlr_box now, part;
-		qoo_toplevel_frame_box(toplevel, &now);
-		struct qoo_output *output;
-		wl_list_for_each(output, &toplevel->server->outputs, link) {
-			if (output != toplevel->output && !qoo_toplevel_on_plane(toplevel) &&
-					(wlr_box_intersection(&part, &output->box, &now) ||
-					wlr_box_intersection(&part, &output->box, &toplevel->counted))) {
-				output->arrange++;
-				qoo_plane_touch(output);
-			}
-		}
-		toplevel->counted = now;
-		qoo_arrange_changed(toplevel->server, toplevel->output);
+		qoo_arrange_changed_by_window(toplevel);
 	} // (else it is on no screen, or not yet)
+}
+
+/* The screens it is on, and was when it was last counted. (It can be over the edge of
+ * its own, and on the one beside that.) */
+void qoo_arrange_changed_by_window(struct qoo_toplevel *toplevel) {
+	struct wlr_box now, part;
+	qoo_toplevel_frame_box(toplevel, &now);
+	struct qoo_output *output;
+	wl_list_for_each(output, &toplevel->server->outputs, link) {
+		if (output == toplevel->output || (!qoo_toplevel_on_plane(toplevel) &&
+				wlr_box_intersection(&part, &output->box, &now)) ||
+				wlr_box_intersection(&part, &output->box, &toplevel->counted)) {
+			output->arrange++;
+			qoo_plane_touch(output);
+		}
+	}
+	toplevel->counted = qoo_toplevel_on_plane(toplevel) ? (struct wlr_box){0} : now;
+	qoo_audience_touch(toplevel->server);
 }
 
 /* A name for what is where: on a screen, or (with a view) on one of its
