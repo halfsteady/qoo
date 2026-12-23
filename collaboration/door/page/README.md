@@ -2,15 +2,31 @@
 
 Serve `index.html` at the gateway root with `page.css` and `page.js` beside it. These are the only three page files needed at runtime. Use the JavaScript module MIME type for the script and for the gateway's local [noVNC RFB module](https://novnc.com/noVNC/docs/API.html) at `/novnc/core/rfb.js`. The module must accept an existing WebSocket as its second argument. There is no build step or external asset fetch.
 
-The page refreshes `GET /api/here` every five seconds while the chooser is visible. Each row in `people` can display a name, six-digit hex pointer colour, admin and agent badges, and an optional desktop. A failed refresh clears the list. The display name and appearance preference use local storage when available.
+The page refreshes `GET /api/here` every five seconds while the chooser is visible. Each row in `people` can display a name, six-digit hex pointer colour, admin and agent badges, and an optional desktop. A failed refresh clears the list. Only a successful reply can reveal the name form. The appearance preference uses local storage when available.
+
+Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. Binary data stays with noVNC. There is no browser clipboard integration. A refusal or a 20-second connection timeout removes the viewer. Reconnection requires a click.
+
+## With Tailscale sign-in
+
+When the gateway replies with `"signin": true`, it supplies the identity for this connection. The chooser leaves saved names alone and keeps the login and display name out of browser storage and URLs.
+
+| Gateway reply | What the visitor sees |
+| --- | --- |
+| `you: null` | A prompt to use a device signed in to Tailscale |
+| `new` | Their login and **Ask to come in** |
+| `asked` | A waiting message that updates automatically and **Ask again** after a minute |
+| `in` | Their name, pointer colour, the participant list and **Open my screen**. Admins also see **Join the main screen** when the gateway offers it. |
+| `out` | Access denied, with no screen controls |
+
+Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. Opening a personal screen sends only `screen=own`, `width` and `height`. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
+
+## Without sign-in
 
 **Open my screen** sends a name and the opening viewport dimensions in CSS pixels. The form normalizes names to NFC, collapses repeated spaces and removes leading and trailing spaces. It checks the gateway's 39-byte UTF-8 limit and reserved characters as you type.
 
 When the name appears in the participant list, the page warns that it is in use. If it matches the last personal screen successfully connected in this browser, the page shows a quiet reminder instead. Refused attempts and visits to the main screen leave that record alone. Both messages are advisory. Shared browsers, names and stale lists cannot establish who is connected.
 
 **Join the main screen** uses only `screen=main`. It appears when a successful presence reply allows it. Older gateways omit `main` and keep the option available. A reply with `"main": false` hides the option.
-
-Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. Binary data stays with noVNC. There is no browser clipboard integration. A refusal or a 20-second connection timeout removes the viewer. Reconnection requires a click.
 
 Names are unverified and appear in the own-screen request URL. People who open the same name can share a screen. Use only with trusted participants. The gateway controls admission and must validate requests independently of the form.
 

@@ -217,6 +217,7 @@ async function run(page, phone) {
   people = null;
   await visit();
   assert.match(await page.innerText('#list-status'), /unavailable/);
+  await signIn(page, base, name);
   await page.close();
   page = phone;
   page.setDefaultTimeout(4000);
@@ -266,7 +267,122 @@ async function run(page, phone) {
   await visible('#lost');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, returning names, main availability, names, refusal, reconnect, resize, touch typing, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, resize, touch typing, late events, controls and cleanup');
+}
+
+async function signIn(page, base, remembered) {
+  const alex = { login: 'alex@example.com', name: 'Alex', color: '#2eb79c', admin: false, state: 'new' };
+  const here = { ok: true, signin: true, main: false, you: null, people: [] };
+  const sockets = [];
+  let offline = true, refuse = false;
+  await page.route('**/api/here', route => offline ? route.fulfill({ status: 503 }) : route.fulfill({ json: here }));
+  await page.routeWebSocket('**/*', ws => {
+    sockets.push(ws);
+    if (new URL(ws.url()).searchParams.get('screen') === 'ask') {
+      if (refuse) return ws.close({ code: 1008, reason: 'Request refused.' });
+      alex.state = 'asked';
+      ws.close({ code: 1000 });
+    } else ws.send('ready');
+  });
+  const poll = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const visible = selector => page.locator(selector).waitFor();
+  const fits = async stage => {
+    assert(await page.isHidden('#name') && await page.isHidden('#note'));
+    assert.equal(await page.inputValue('#name'), '');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+      document.querySelector('.entry').getBoundingClientRect().bottom <= innerHeight));
+    if (process.env.QOO_PREVIEW) await page.screenshot({
+      path: path.join(process.env.QOO_PREVIEW, 'qoo-sign-' + stage + '.png')
+    });
+  };
+  await page.setViewportSize({ width: 390, height: 750 });
+  await page.clock.install();
+  await page.goto(base);
+  await visible('text=Can’t check access');
+  await fits('offline');
+  offline = false;
+  await poll();
+  await visible('text=/device signed in to Tailscale/');
+  assert.equal(await page.locator('button:visible').count(), 0);
+  here.you = alex;
+  alex.login = '<b>Alex</b>@example.com';
+  await poll();
+  await visible('#ask');
+  assert.equal(await page.innerText('#intro'), 'You are signed in as ' + alex.login + '.');
+  assert.equal(await page.locator('#intro b').count(), 0);
+  alex.login = 'alex@example.com';
+  await poll();
+  await visible('text=/alex@example.com/');
+  await fits('new');
+  assert.equal(sockets.length, 0);
+  await page.click('#ask');
+  await visible('text=Waiting for approval');
+  assert.equal(sockets[0].url(), 'wss://qoo.invalid/ws?screen=ask');
+  assert.equal(await page.locator('canvas').count(), 0);
+  await fits('asked');
+  await page.clock.fastForward(55000);
+  assert(await page.isDisabled('#ask'));
+  await page.clock.fastForward(6000);
+  await visible('#ask:enabled');
+  await page.click('#ask');
+  await visible('#ask:disabled:text-is("Ask again")');
+  assert.equal(sockets.length, 2);
+  alex.state = 'in';
+  alex.name = '<i>Alex</i>';
+  here.people = [{ name: 'Sam', desktop: 'Studio', admin: true }];
+  await page.clock.fastForward(5100);
+  await visible('#identity');
+  assert.equal(await page.innerText('#identity'), alex.name);
+  assert.equal(await page.locator('#identity i').count(), 0);
+  assert(await page.isHidden('#main'));
+  assert.equal(sockets.length, 2, 'Admission requires a click to open a screen');
+  alex.name = 'Alex';
+  alex.admin = true;
+  here.main = true;
+  await poll();
+  await visible('#main');
+  await fits('in');
+  await page.click('#main');
+  await visible('#state.live');
+  assert.equal(sockets[2].url(), 'wss://qoo.invalid/ws?screen=main');
+  alex.admin = false;
+  here.main = false;
+  await sockets[2].close({ code: 1008, reason: 'The main screen is for admins.' });
+  await visible('#identity');
+  assert(await page.isHidden('#main'));
+  assert.equal(await page.innerText('#notice'), 'The main screen is for admins.');
+  await page.click('#join button');
+  await visible('#state.live');
+  assert.equal(sockets[3].url(), 'wss://qoo.invalid/ws?screen=own&width=390&height=750');
+  alex.state = 'out';
+  await sockets[3].close({ code: 1008, reason: 'Closed <b>now</b>' });
+  await visible('text=Access denied');
+  assert.equal(await page.innerText('#notice'), 'Closed <b>now</b>');
+  assert.equal(await page.locator('#notice b,canvas,button:visible,#people li').count(), 0);
+  await fits('out');
+  await page.clock.fastForward(10000);
+  assert.equal(sockets.length, 4);
+  alex.state = 'new';
+  refuse = true;
+  await poll();
+  await visible('#ask:enabled');
+  await page.click('#ask');
+  await visible('text=Request refused.');
+  assert(await page.isDisabled('#ask'));
+  assert(await page.isHidden('#join'));
+  alex.state = 'in';
+  await poll();
+  await visible('#identity');
+  assert(await page.isHidden('#notice'));
+  offline = true;
+  await poll();
+  await visible('text=Can’t check access');
+  assert.equal(await page.locator('button:visible,#people li').count(), 0);
+  assert.equal(await page.innerText('#identity'), '');
+  assert.equal(page.url(), base + '/');
+  assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), {
+    'qoo.name': remembered, 'qoo.lastConnectedName': remembered, 'qoo.theme': 'dark'
+  });
 }
 
 (async () => {
