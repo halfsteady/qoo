@@ -14251,14 +14251,13 @@ def test_the_percentage_on_ones_own_screen(s):
     def near():
         return alex.cmd("view")["near"]
 
-    for width, height, scale in ((320, 240, "@3"), (390, 750, ""), (1440, 900, "")):
+    for width, height, scale in ((320, 240, "@3"), (390, 750, ""), (750, 330, ""), (1440, 900, "")):
         s.cmd("audience", alex.id, "size", f"{width}x{height}{scale}")
         before = view_of(s, alex)
         m = menu()
         assert m["x"] >= 0 and m["x"] + m["width"] <= width
         assert m["y"] >= 34 and m["y"] + m["height"] <= height
-        if width == 320:
-            assert [r["height"] for r in m["rows"]] == [40] * 4
+        assert [r["height"] for r in m["rows"]] == [32 if width == 1440 else 40] * 4
         alex.cmd("key", "Escape")
         assert not sheet(s, c) and view_of(s, alex) == before
 
@@ -17441,6 +17440,95 @@ test_who_signed_in_is_known_again.settings = (
     "person.6=Twin|all|#102030|account=ts:7|login=me@example.com|admin\n")
 
 
+def test_sheets_on_a_phone(s):
+    """A fingertip fits the choices on either side of a turn. Even the last one is reachable."""
+    out = screen_name(s)
+    robin = s.cmd("person", "new", text="Robin")["person"]["id"]
+    alex = Own(s, "Alex", "390x750")
+    c = alex.cursor
+    s.cmd("person", alex.who, "admin", "on")
+    s.cmd("desktop-name", out, 2, "Project sketches and reference")
+    w = s.spawn_window(1, "foot -T Notebook")["id"]
+
+    def check():
+        m = sheet(s, c)
+        assert 0 <= m["x"] <= width - m["width"] and 34 <= m["y"] <= height - m["height"]
+        for tab in m.get("pages", []):
+            assert tab["height"] >= 36 and tab["y"] + tab["height"] <= m["y"] + m["height"], tab
+        for row in m["rows"]:
+            if row["kind"] in ("choice", "field", "item", "snap"):
+                assert row["height"] >= 40, row
+            cells = row.get("cells", [])
+            for box in cells + ([row["tail"]] if "tail" in row else []):
+                assert box["width"] >= 36 and box["height"] >= 40, box
+                for key, length in (("x", "width"), ("y", "height")):
+                    assert row[key] <= box[key] <= row[key] + row[length] - box[length], row
+            assert all(a["x"] + a["width"] <= b["x"] for a, b in zip(cells, cells[1:])), row
+        return m
+
+    def last():
+        m = check()
+        alex.cmd("move", m["x"] + m["width"] - 8, m["y"] + m["height"] - 26)
+        alex.cmd("scroll", 100)
+        end = sheet(s, c)["rows"][-1]
+        assert end["y"] + end["height"] <= m["y"] + m["height"], end
+
+    for width, height in ((390, 750), (750, 330)):
+        s.cmd("audience", alex.id, "size", f"{width}x{height}")
+        for page in ("general", "appearance", "desktops", "windows", "about"):
+            s.cmd("sheet", c, "settings", page)
+            last()
+        s.cmd("sheet", c, "settings", "qooers")
+        check()
+        assert sheet_row(s, f"person-{alex.who}", c)["value"].endswith("admin")
+        assert "cells" not in sheet_row(s, f"person-{robin}", c)
+        for rid, choice in (("new-people", "see"), ("new-agents", "Look")):
+            pick(s, rid, choice, c)
+            assert sheet_row(s, rid, c)["pick"] == choice
+        s.cmd("sheet", c, "settings", "qooers")
+        click_row(s, "lend", c)
+        last()
+        s.cmd("sheet", c, "person", robin)
+        check()
+        assert "cells" not in sheet_row(s, "level", c)
+        click_row(s, "level", c)
+        m = check()
+        assert len([r for r in m["rows"] if r["id"].startswith("permission-")]) == 7
+        for _ in range(6):
+            alex.cmd("key", "Down")
+            m = sheet(s, c)
+            assert m["rows"][m["selected"]]["visible"]
+        alex.cmd("key", "Escape")
+        row = row_in_view(s, "desk-2", c)
+        assert row["label"] == "Project sketches and reference"
+        cell = next(cell for cell in row["cells"] if cell["name"] == "see")
+        alex.cmd("click", cell["x"] + 2, cell["y"] + 2)
+        # Picking the same one again on the second turn takes it back.
+        assert sheet_row(s, "desk-2", c)["said"] == (width == 390)
+        s.cmd("sheet", c, "desktop", out, 1)
+        last()
+        s.cmd("sheet", c, "window", w)
+        check()
+        snap = row_in_view(s, "snap", c)["cells"][1]
+        alex.cmd("click", snap["x"] + 2, snap["y"] + 2)
+        assert s.windows()[w]["tile"] == "right"
+        s.cmd("tile", w, "none")
+
+
+def test_question_buttons_on_a_phone(s):
+    """A question can change height even though its width stays the same."""
+    out = screen_name(s)
+    s.cmd("share", "ask", "Helper")
+    for size, button_h in (("1600x900", 30), ("750x330", 40), ("390x750", 40)):
+        s.cmd("output", out, "mode", size)
+        note = next(n for n in s.notifications() if n.get("buttons"))
+        assert note["visible"] and all(b["height"] == button_h for b in note["buttons"]), note
+    time.sleep(0.6)
+    no = note["buttons"][0]
+    s.cmd("click", 1, no["x"] + 10, no["y"] + 2)
+    assert s.cmd("share", "asked")["request"]["state"] == "denied"
+
+
 def test_permissions_on_a_small_screen(s):
     """A phone offers the same defaults one per row. Applying one returns to
     the same name, and More and the list are reachable with the keys."""
@@ -20554,7 +20642,7 @@ TESTS = [
     test_what_somebody_may_on_their_own_screen, test_why_a_click_does_nothing,
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
-    test_permissions_on_a_small_screen,
+    test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
     test_a_copy_starts_in_its_place,
     test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,

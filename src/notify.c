@@ -28,7 +28,6 @@
  * it is: it may have come up under a pointer that was about to press on
  * something else. */
 #define QUESTION_LINES 14
-#define QUESTION_BUTTON_H 30
 #define QUESTION_SETTLE_MS 500
 
 struct toast {
@@ -43,6 +42,7 @@ struct toast {
 	bool has_color;
 	bool default_action;
 	bool question; // qoo's own (qoo_notify_ask): with buttons to answer it,
+	int button_h;
 	bool window_request; // ... for a window: what that is called is not for everybody
 	char *about;   // whom it is about (or NULL), whose letter it has,
 	char no[24], yes[24]; // and what is on the buttons
@@ -107,7 +107,12 @@ static int toast_width(struct toast *toast) {
 static struct wlr_box question_button(struct toast *toast, int which) {
 	const int pad = 12, gap = 8, width = (toast->box.width - 2 * pad - 4 - gap) / 2;
 	return (struct wlr_box){pad + 4 + which * (width + gap),
-		toast->box.height - pad - QUESTION_BUTTON_H, width, QUESTION_BUTTON_H};
+		toast->box.height - pad - toast->button_h, width, toast->button_h};
+}
+
+static int button_height(struct toast *toast) {
+	struct qoo_output *output = toast_output(toast);
+	return output && qoo_phone_area(&output->usable) ? 40 : 30;
 }
 
 static void toast_render(struct toast *toast) {
@@ -128,8 +133,9 @@ static void toast_render(struct toast *toast) {
 		body_h = qoo_text_block(NULL, "Sans 9", toast->body, 0, 0, text_w, lines, NULL);
 	}
 	int text_h = app_h + (has_app ? 2 : 0) + summary_h + (has_body ? 3 + body_h : 0);
+	toast->button_h = toast->question ? button_height(toast) : 0;
 	int height = (text_h > icon ? text_h : icon) + 2 * pad +
-		(toast->question ? QUESTION_BUTTON_H + pad : 0);
+		(toast->question ? toast->button_h + pad : 0);
 
 	struct wlr_buffer *buffer;
 	cairo_t *cr = qoo_canvas_begin(wide, height, &buffer);
@@ -262,7 +268,8 @@ static void notify_layout(struct qoo_notify *notify) {
 			if (toast_output(toast) != output) {
 				continue;
 			}
-			if (toast->box.width != toast_width(toast)) {
+			if (toast->box.width != toast_width(toast) ||
+					(toast->question && toast->button_h != button_height(toast))) {
 				toast_render(toast); // (it is on another screen, or that has another size)
 			}
 			bool was = toast->node->node.enabled;

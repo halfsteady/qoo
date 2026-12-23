@@ -6,6 +6,11 @@
 
 #include "qoo.h"
 
+/* The area below the bar. Leave room to tap on a phone held either way. */
+static inline bool qoo_phone_area(const struct wlr_box *area) {
+	return area->width < 636 || area->height <= 400;
+}
+
 /* draw.c */
 cairo_t *qoo_canvas_begin(int width, int height, struct wlr_buffer **buffer);
 #define QOO_FINEST 4 // points to one, each way, at most

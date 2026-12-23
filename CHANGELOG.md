@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **The main screen is the admin screen, and only yours.** With a sign-in only whoever the machine belongs to can join it; other admins manage qooers from a screen of their own. *Admin* in its bar says so and opens the list of all qooers. The owner stays an admin, whatever another admin says.
+- On a phone, held upright or sideways, the choices in Settings and menus and the buttons on a question are easier to tap. A name and its explanation have room of their own. Turn the phone sideways and the list of permissions stays a list.
 - **Keep your place on an infinite desktop.** After a restart, the main screen and each person's own screen remember their position and zoom. Reopening an app leaves your view where it is.
 - **Open again what was open.** After a restart, qoo shows you what was open: each desktop with its windows where they were, and whose they are. Open everything, only your own, or one window. It asks once, and until you decide it is also at the top of Apps. This is for apps picked in Apps, and terminals. What others had open is still theirs when an admin opens it. Settings → General has *Ask*, *In Apps* and *Off*.
 - Scrolling costs less when others watch on screens of their own: the top left corner of the screen was sent along each time.
