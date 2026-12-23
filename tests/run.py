@@ -9031,9 +9031,9 @@ def test_an_agents_programs_leave_the_keys_alone(s):
     s.alive()
 
 
-def lend(s, *words):
+def lend(s, *words, how="new"):
     """A new cursor on loan: (the share, a connection that is it)."""
-    share = s.cmd("share", "new", *words)["share"]
+    share = s.cmd("share", how, *words)["share"]
     agent = qooctl.Qoo(s.env["QOO_SOCKET"])
     assert agent.raw("as " + share["token"])["ok"]
     return share, agent
@@ -10260,7 +10260,7 @@ def test_what_came_of_what_an_agent_picked(s):
     agent.cmd("launcher", cid, "close")
     assert "launch" not in s.cmd("spawn", 1, text="true")
     # One that only looks on may ask nothing.
-    _, watcher = lend(s, "view", "watcher")
+    _, watcher = lend(s, "watcher", how="new-view")
     assert refused(watcher.raw(f"launched {cid} L1-2-3"), "denied")
     s.alive()
 
@@ -14819,8 +14819,8 @@ test_who_signed_in_is_known_again.settings = (
 
 
 def test_permissions_on_a_small_screen(s):
-    """An admin has the page of all qooers open on a phone: every choice is on it
-    and can be clicked, and all of it can be reached with the arrow keys."""
+    """A phone offers the same defaults one per row. Applying one returns to
+    the same name, and More and the list are reachable with the keys."""
     robin = s.cmd("person", "new", text="Robin")["person"]["id"]
     alex = Own(s, "Alex", "390x750")
     s.cmd("person", alex.who, "admin", "on")
@@ -14828,12 +14828,26 @@ def test_permissions_on_a_small_screen(s):
     s.cmd("sheet", alex.cursor, "settings", "qooers")
     page = sheet(s, alex.cursor)
     assert 0 <= page["x"] and page["x"] + page["width"] <= 390 and page["y"] + page["height"] <= 750, page
-    for name in ("Nothing", "Box", "Look", "Own apps", "Use", "All"):
-        row = row_in_view(s, f"person-{robin}", alex.cursor)
-        cell = next(c for c in row["cells"] if c["name"] == {"Look": "see", "Own apps": "own"}.get(name, name.lower()))
-        assert page["x"] <= cell["x"] and cell["x"] + cell["width"] <= page["x"] + page["width"], (name, cell)
-        alex.cmd("click", cell["x"] + cell["width"] // 2, cell["y"] + cell["height"] // 2)
-        assert level() == {"Look": "see", "Own apps": "see"}.get(name, name.lower()), name
+    rid = f"person-{robin}"
+    for action, name in zip(("nothing", "box", "see", "own", "use", "all"),
+                            ("Nothing", "Box", "Look", "Own apps", "Use", "All")):
+        row = row_in_view(s, rid, alex.cursor)
+        assert "cells" not in row and row["tail"]["height"] >= 32, row
+        click_row(s, rid, alex.cursor)
+        choices = [r for r in sheet(s, alex.cursor)["rows"] if "on" in r]
+        assert len(choices) == 6 and sum(r["on"] for r in choices) == 1
+        assert all(r["value"] and r["height"] >= 52 for r in choices)
+        click_row(s, f"permission-{action}", alex.cursor)
+        back = sheet_row(s, rid, alex.cursor)  # (where it was)
+        assert back["y"] == row["y"] and f"· {name}" in back["value"], back
+        assert level() == ("see" if action == "own" else action)
+        who = next(p for p in s.cmd("people")["people"] if p["id"] == robin)
+        assert who["opens"] == (action == "own")
+    click_row(s, rid, alex.cursor)
+    assert sheet_row(s, "permission-all", alex.cursor)["on"]
+    alex.cmd("key", "Up")
+    alex.cmd("key", "Escape")
+    assert level() == "all" and sheet_row(s, rid, alex.cursor)["visible"]
     # With a little more room there is a list of pages at the side, and the
     # choices are still under the names, and not over them.
     robins = Own(s, "Kim", "640x650")
@@ -14842,7 +14856,7 @@ def test_permissions_on_a_small_screen(s):
     row = row_in_view(s, f"person-{robin}", robins.cursor)
     assert row["cells"][0]["y"] >= row["y"] + 24 and row["cells"][0]["x"] <= row["x"] + 20, row
     s.cmd("sheet", robins.cursor, "close")
-    # "More…", with the keys: down to them, and past the last of the choices.
+    # Right goes to More, and Left returns to Permissions.
     alex.cmd("move", 5, 745)
     s.cmd("sheet", alex.cursor, "settings", "qooers")
     ids = [r["id"] for r in sheet(s, alex.cursor)["rows"]]
@@ -14850,15 +14864,47 @@ def test_permissions_on_a_small_screen(s):
         if sheet(s, alex.cursor)["selected"] == ids.index(f"person-{robin}"):
             break
         s.cmd("key", alex.cursor, "Down")
-    for _ in range(7):
-        s.cmd("key", alex.cursor, "Right")
+    alex.cmd("key", "Right")
+    alex.cmd("key", "Left")
+    alex.cmd("key", "Return")
+    assert sheet_row(s, "permission-all", alex.cursor)["on"]
+    alex.cmd("key", "Left")
+    alex.cmd("key", "Right")
     assert sheet_row(s, f"person-{robin}", alex.cursor)["tail"]["at"], sheet_row(s, f"person-{robin}", alex.cursor)
     s.cmd("key", alex.cursor, "Return")
     menu = wait_for(lambda: (lambda m: m if m and m["title"] == "Robin" else None)(sheet(s, alex.cursor)), "their menu")
+    assert "cells" not in sheet_row(s, "level", alex.cursor)
+    click_row(s, "level", alex.cursor)
+    click_row(s, "permission-back", alex.cursor)
+    assert sheet(s, alex.cursor)["title"] == "Robin" and level() == "all"
     s.cmd("sheet", alex.cursor, "settings", "qooers")  # (and it closes without a key)
     alex.cmd("click", page["x"] + page["width"] - 40, page["y"] + 22)
     wait_for(lambda: not sheet(s, alex.cursor), "Settings to close")
     assert menu["x"] >= 0 and menu["x"] + menu["width"] <= 390 and menu["y"] + menu["height"] <= 750, menu
+    assert level() == "all"
+    # An unavailable choice gives its reason, even on the smallest width.
+    s.cmd("audience", alex.id, "size", "320x600")
+    share, watcher = lend(s, "watcher", how="new-view")
+    s.cmd("sheet", alex.cursor, "person", person(s, share["cursor"]))
+    click_row(s, "level", alex.cursor)
+    for action in ("own", "use", "all"):
+        option = sheet_row(s, f"permission-{action}", alex.cursor)
+        assert not option["enabled"] and "look only" in option["value"], option
+    alex.cmd("move", 5, 595)
+    ids = [r["id"] for r in sheet(s, alex.cursor)["rows"]]
+    for _ in range(4):
+        if sheet(s, alex.cursor)["selected"] == ids.index("permission-see"):
+            break
+        alex.cmd("key", "Down")
+    alex.cmd("key", "Down")
+    assert sheet(s, alex.cursor)["selected"] == 0  # (past what cannot be chosen, to Back)
+    alex.cmd("key", "Return")
+    # Demotion between opening the list and choosing prevents a change.
+    s.cmd("sheet", alex.cursor, "person", robin)
+    click_row(s, "level", alex.cursor)
+    option = row_in_view(s, "permission-nothing", alex.cursor)
+    s.cmd("person", alex.who, "admin", "off")
+    alex.cmd("click", option["x"] + 24, option["y"] + 20)
     assert level() == "all"
     s.alive()
 
