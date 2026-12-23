@@ -51,6 +51,7 @@ struct qoo_audience {
 	struct qoo_output *output; // whose desktop it is; NULL: that has gone
 	int desktop;
 	int width, height;
+	int dense; // so many points of the picture to one of those, each way
 
 	uint32_t revision; // goes up when they are to see less than before
 	struct { uint32_t id, handle; } *known;
@@ -116,7 +117,7 @@ void qoo_own_end(struct qoo_audience *audience);
 void qoo_own_aim(struct qoo_audience *audience);
 void qoo_own_glass(struct qoo_audience *audience, const struct wlr_box *box,
 	struct own_view *view);
-void qoo_own_resize(struct qoo_audience *audience, int width, int height);
+void qoo_own_resize(struct qoo_audience *audience, int width, int height, int dense);
 void qoo_own_drawn(struct qoo_audience *audience, bool dark);
 bool qoo_own_waits(struct qoo_audience *audience);
 void qoo_own_people(struct qoo_audience *audience);

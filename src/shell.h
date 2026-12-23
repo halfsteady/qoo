@@ -8,6 +8,8 @@
 
 /* draw.c */
 cairo_t *qoo_canvas_begin(int width, int height, struct wlr_buffer **buffer);
+cairo_t *qoo_canvas_begin_at(double scale, int width, int height,
+	struct wlr_buffer **buffer);
 void qoo_canvas_end(cairo_t *cr);
 void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
 	double r);

@@ -11,6 +11,8 @@ their own there. No port for each of them, and nothing to install.
     qoo-door --name qoo.example.org  a name it may be called by, besides its number
     qoo-door --no-main               only screens of their own
     qoo-door --main HEADLESS-2       which screen the main one is (or: the first)
+    qoo-door --points 6              how large a picture may get by being sharp, in
+                                     millions of points (0: none is sharper)
     qoo-door --stay 60               how many seconds a screen waits for whoever
                                      had it to come back (a page that is reloaded)
     qoo-door --gate SOCKET           listen there, for qoo-gate, which says of each
@@ -23,7 +25,10 @@ the name they are known by.
 A page speaks VNC to its screen, in binary messages. In words it can say, for a
 screen of somebody's own:
 
-    size 1280x720     their window is another size now
+    size 1280x720     their window is another size now. (size 390x750@3: and
+                      three points of their screen are one of those, each way.
+                      It is made as sharp as that if it is no larger than
+                      --points then; also ...&scale=3, when they come in.)
     type TEXT         type that where they are, whatever letters it has
     clip TEXT         put that on their clipboard
     copy              what is on it? (these three are answered, in JSON:
@@ -237,7 +242,7 @@ class Screen:
     def __init__(self, audience):
         self.id, self.socket = audience["id"], audience["socket"]
         self.visit = os.urandom(6).hex()  # (its number may be another's, later)
-        self.size = audience["width"], audience["height"]
+        self.size = audience["width"], audience["height"], audience["dense"]
         self.ours = True    # (and not one that somebody made otherwise)
         self.viewers = 0
         self.wishes = {}    # how big it is to be, by those who look at it
@@ -505,10 +510,10 @@ class Door:
         if not who and not 1 <= len(name.encode()) <= NAME_MOST:
             raise Refused("That name is too long: up to 39 letters, or fewer if they are not plain ones." if name else
                           "Say what you are called.")
-        size = self.size(asked.get("width", ""), asked.get("height", ""))
+        size = self.size(asked.get("width", ""), asked.get("height", ""), asked.get("scale", ""))
         async with self.turn:
-            told = await self.qoo.cmd("audience", "new-bound", *(
-                [f"person={who['id']}", "screen=%dx%d" % size] if who else ["screen=%dx%d" % size, name]))
+            told = await self.made(size, lambda size: ("audience", "new-bound", *(
+                [f"person={who['id']}", "screen=" + size] if who else ["screen=" + size, name])))
             if not told.get("ok"):
                 raise Refused(told.get("error", "It could not be opened."))
             who = told["audience"]["person"]
@@ -547,11 +552,26 @@ class Door:
                 if screen.ours:
                     await self.qoo.cmd("audience", screen.id, "end")
 
-    @staticmethod
-    def size(width, height):
-        if not re.fullmatch(r"[0-9]{1,5}", width) or not re.fullmatch(r"[0-9]{1,5}", height):
+    def size(self, width, height, scale=""):
+        """As big as they say, and as sharp as their screen, if that is not too much
+        to draw and send. (A phone's picture was made small, and then blown up.)"""
+        if not re.fullmatch(r"[0-9]{1,5}", width) or not re.fullmatch(r"[0-9]{1,5}", height) or \
+                not re.fullmatch(r"([0-9]{1,2}(\.[0-9]{0,20})?)?", scale):
             raise Refused("How big is it to be?")
-        return max(320, min(3840, int(width))), max(240, min(2160, int(height)))
+        width, height = max(320, min(3840, int(width))), max(240, min(2160, int(height)))
+        dense = max(1, min(3, round(float(scale or 1))))
+        while dense > 1 and width * height * dense ** 2 > self.options.points * 1e6:
+            dense -= 1
+        return width, height, dense
+
+    async def made(self, size, words):
+        """Of that size, and as sharp as there is memory for. (`words`: what is
+        asked of qoo, for a size.)"""
+        for dense in range(size[2], 0, -1):
+            told = await self.qoo.cmd(*words("%dx%d@%d" % (*size[:2], dense)))
+            if told.get("ok"):
+                break
+        return told
 
     def fit(self, screen):
         """One at a time: what is wished meanwhile is seen to by the one that is at
@@ -566,7 +586,7 @@ class Door:
         not go back and forth. (The other has it made to fit by their browser.)"""
         wish = lambda: next(iter(screen.wishes.values()), screen.size)
         while screen.size != (size := wish()):  # (which may be another by then)
-            if (await self.qoo.cmd("audience", screen.id, "size", "%dx%d" % size)).get("ok"):
+            if (await self.made(size, lambda size: ("audience", screen.id, "size", size))).get("ok"):
                 screen.size = size
             elif size == wish():
                 return  # (it is not to be had, and nothing else is wished)
@@ -644,9 +664,10 @@ class Door:
                     continue
                 # What is not for the VNC server is in words.
                 what, _, words = data.decode("utf-8", "replace").partition(" ")
-                size = words[:20].split("x")
+                size = words[:60].split("x")
                 if what == "size" and len(size) == 2:  # their window is another one now
-                    screen.wishes[web] = self.size(*size)
+                    height, _, scale = size[1].partition("@")
+                    screen.wishes[web] = self.size(size[0], height, scale)
                     await asyncio.shield(self.fit(screen))
                 elif what in ("type", "clip"):
                     async with screen.words:
@@ -727,6 +748,7 @@ def options(argv):
     parser.add_argument("--no-main", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--main", default="", help=argparse.SUPPRESS)
     parser.add_argument("--gate", help=argparse.SUPPRESS)
+    parser.add_argument("--points", type=float, default=6, help=argparse.SUPPRESS)
     parser.add_argument("--stay", type=float, default=60, help=argparse.SUPPRESS)
     parser.add_argument("--most", type=int, default=24, help=argparse.SUPPRESS)
     # (As it is here, or as it was packed: see scripts/bundle.sh.)

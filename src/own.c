@@ -360,6 +360,12 @@ double qoo_own_zoom(struct qoo_cursor *cursor) {
 	return audience ? audience->zoom : 1;
 }
 
+/* How many points of the picture are one of what is drawn on it. */
+double qoo_own_dense(struct qoo_cursor *cursor) {
+	struct qoo_audience *audience = own_of(cursor);
+	return audience ? audience->dense : 1;
+}
+
 /* See qoo_plane_step, _toggle, _nudge, _reveal, _scroll and _pinch, which these
  * are for them. */
 void qoo_own_step(struct qoo_cursor *cursor, int by, bool here) {
@@ -751,7 +757,7 @@ static void notice(struct qoo_audience *audience) {
 		w = w < room ? w : room;
 		h = qoo_text_block(NULL, "Sans 13", says[now], 0, 0, w, 6, NULL);
 		struct wlr_buffer *text = NULL;
-		cairo_t *cr = w > 0 ? qoo_canvas_begin(w, h, &text) : NULL;
+		cairo_t *cr = w > 0 ? qoo_canvas_begin_at(audience->dense, w, h, &text) : NULL;
 		if (cr) {
 			qoo_text_block(cr, "Sans 13", says[now], 0, 0, w, 6, white);
 			qoo_canvas_end(cr);
@@ -912,8 +918,8 @@ static void turned(struct qoo_audience *audience, const double all[4],
 	}
 }
 
-/* Their window has another size. */
-void qoo_own_resize(struct qoo_audience *audience, int width, int height) {
+/* Their window has another size (or is on a denser screen now). */
+void qoo_own_resize(struct qoo_audience *audience, int width, int height, int dense) {
 	struct qoo_cursor *cursor = audience->cursor;
 	int bar = audience->server->panel_height;
 	double all[4] = {0};
@@ -933,6 +939,8 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height) {
 	}
 	audience->width = width;
 	audience->height = height;
+	bool sharper = dense != audience->dense;
+	audience->dense = dense;
 	audience->noticed = 0; // (it is as wide as there is room)
 	audience->mx = width / 2.0;
 	audience->my = bar + (height - bar) / 2.0;
@@ -941,6 +949,9 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height) {
 		cursor->guest_y = fmin(cursor->guest_y, height - 1);
 		qoo_panel_own(cursor, audience->over, width);
 		qoo_launcher_refit(cursor);
+		if (sharper) {
+			qoo_launcher_redraw(cursor);
+		}
 	}
 	qoo_own_aim(audience);
 	if (cursor && audience->output && infinite(audience)) {

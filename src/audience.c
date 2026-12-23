@@ -731,9 +731,21 @@ static void audience_end(struct qoo_audience *audience) {
 	qoo_person_gone(who); // (unless they are known by name)
 }
 
+/* As large as they are, and as dense. */
+static bool size_set(struct qoo_audience *audience, int width, int height, int dense) {
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_enabled(&state, true);
+	wlr_output_state_set_custom_mode(&state, width * dense, height * dense, 60000);
+	wlr_output_state_set_scale(&state, (float)dense);
+	bool ok = wlr_output_commit_state(audience->wlr_output, &state);
+	wlr_output_state_finish(&state);
+	return ok;
+}
+
 static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 		struct qoo_person *who, const char *name, bool input, bool own, int width,
-		int height) {
+		int height, int dense) {
 	struct qoo_server *server = output->server;
 	struct qoo_audience *audience = calloc(1, sizeof(*audience));
 	audience->server = server;
@@ -746,11 +758,12 @@ static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 	audience->own = own;
 	audience->width = width;
 	audience->height = height;
+	audience->dense = dense;
 	view_home(audience);
 	audience->door_fd = -1;
 	wl_list_init(&audience->watchers);
 	wl_list_insert(server->audiences.prev, &audience->link);
-	audience->wlr_output = qoo_view_output(server, audience->width, audience->height);
+	audience->wlr_output = qoo_view_output(server, width * dense, height * dense);
 	if (!audience->wlr_output) {
 		audience_end(audience);
 		return NULL;
@@ -775,12 +788,7 @@ static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 		wlr_scene_output_create(audience->scene, audience->wlr_output);
 	wallpaper(audience);
 
-	struct wlr_output_state state;
-	wlr_output_state_init(&state);
-	wlr_output_state_set_enabled(&state, true);
-	wlr_output_state_set_custom_mode(&state, audience->width, audience->height, 60000);
-	bool ok = wlr_output_commit_state(audience->wlr_output, &state);
-	wlr_output_state_finish(&state);
+	bool ok = size_set(audience, width, height, dense);
 	audience->timer = wl_event_loop_add_timer(server->loop, audience_look, audience);
 	ok = ok && (!own || qoo_own_begin(audience));
 	/* (There is a picture before there is a way in to it.) */
@@ -948,10 +956,10 @@ static void write_audience(struct qoo_audience *audience, FILE *out) {
 		fputs("null", out);
 	}
 	fprintf(out, ",\"bound\":%s,\"strict\":%s,\"watching\":%d,\"width\":%d,"
-		"\"height\":%d,\"others\":\"%s\",\"windows\":{",
+		"\"height\":%d,\"dense\":%d,\"others\":\"%s\",\"windows\":{",
 		audience->keeper ? "true" : "false", audience->strict ? "true" : "false",
 		wl_list_length(&audience->watchers), audience->width, audience->height,
-		sight_names[audience->who->level]);
+		audience->dense, sight_names[audience->who->level]);
 	bool first = true;
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &audience->server->toplevels, link) {
@@ -1227,26 +1235,32 @@ void qoo_audience_pointer_gone(struct qoo_server *server, uint32_t id) {
 /* ---- being told ------------------------------------------------------------- */
 
 #define USAGE "usage: audience new|new-bound|new-strict [input=on] OUTPUT DESKTOP [NAME] | " \
-	"audience new|new-bound screen=WIDTHxHEIGHT NAME | " \
-	"audience new|new-bound person=ID screen=WIDTHxHEIGHT | audience ID size WIDTHxHEIGHT | " \
+	"audience new|new-bound screen=WIDTHxHEIGHT[@DENSE] NAME | " \
+	"audience new|new-bound person=ID screen=WIDTHxHEIGHT[@DENSE] | " \
+	"audience ID size WIDTHxHEIGHT[@DENSE] | " \
 	"audience ID end | " \
 	"audience ID window WINDOW|others hidden|box|shown|use | " \
 	"audience ID view home|fit|X Y ZOOM | audience ID see"
 
 /* "1280x800": as big as a screen can be. */
-static bool size_of(const char *word, int *width, int *height) {
-	char rest;
-	return sscanf(word, "%dx%d%c", width, height, &rest) == 2 && *width >= 320 &&
-		*height >= 240 && *width <= 7680 && *height <= 4320;
+static bool size_of(const char *word, int *width, int *height, int *dense) {
+	char at, rest;
+	*dense = 1;
+	int n = sscanf(word, "%dx%d%c%d%c", width, height, &at, dense, &rest);
+	return (n == 2 || (n == 4 && at == '@')) && *width >= 320 &&
+		*height >= 240 && *dense >= 1 && *dense <= 3 && *width * *dense <= 7680 &&
+		*height * *dense <= 4320;
 }
+#define SIZES "a screen is from 320x240 to 7680x4320, or WIDTHxHEIGHT@2 (or @3) with as " \
+	"many times that in points"
 
 /* A screen of their own for somebody who is known by that name from then on. If
  * they have one it is that one: they have come in twice. */
 static const char *own_screen(struct qoo_server *server, bool bound, const char *size,
 		const char *signed_as, const char *name, FILE *out) {
-	int width, height;
-	if (!size_of(size, &width, &height)) {
-		return "a screen is from 320x240 to 7680x4320";
+	int width, height, dense;
+	if (!size_of(size, &width, &height, &dense)) {
+		return SIZES;
 	}
 	struct qoo_person *who;
 	if (signed_as) { // (who has proved to be that: see signin.c)
@@ -1299,7 +1313,7 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 			desktop = any->desktop;
 		}
 		audience = on ? audience_new(on, desktop, who, who->name, true, true, width,
-			height) : NULL;
+			height, dense) : NULL;
 		if (!audience) {
 			return !on ? "there is no screen now" : server->view_no_room ?
 				QOO_NO_ROOM : "a picture for them could not be made";
@@ -1345,7 +1359,7 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		who->level = QOO_NOTHING;
 		who->most = input ? QOO_USE : QOO_SEE;
 		struct qoo_audience *audience = audience_new(output, desktop, who, rest, input,
-			false, output->box.width, output->box.height);
+			false, output->box.width, output->box.height, 1);
 		if (!audience) {
 			return server->view_no_room ? QOO_NO_ROOM :
 				"a picture for them could not be made";
@@ -1370,23 +1384,17 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 	} else if (!strcmp(what, "end")) {
 		audience_end(audience);
 	} else if (!strcmp(what, "size")) {
-		int width, height;
-		if (!audience->own || !size_of(qoo_next_word(&rest), &width, &height)) {
-			return audience->own ? "a screen is from 320x240 to 7680x4320" :
-				"theirs is as big as the screen it is a picture of";
+		int width, height, dense;
+		if (!audience->own || !size_of(qoo_next_word(&rest), &width, &height, &dense)) {
+			return audience->own ? SIZES : "theirs is as big as the screen it is a picture of";
 		}
-		if (!qoo_view_room(server, width, height, audience->wlr_output)) {
+		if (!qoo_view_room(server, width * dense, height * dense, audience->wlr_output)) {
 			return QOO_NO_ROOM;
 		}
-		struct wlr_output_state state;
-		wlr_output_state_init(&state);
-		wlr_output_state_set_custom_mode(&state, width, height, 60000);
-		bool ok = wlr_output_commit_state(audience->wlr_output, &state);
-		wlr_output_state_finish(&state);
-		if (!ok) {
+		if (!size_set(audience, width, height, dense)) {
 			return "their screen could not be made that big";
 		}
-		qoo_own_resize(audience, width, height);
+		qoo_own_resize(audience, width, height, dense);
 		wlr_scene_rect_set_size(audience->ground, width, height);
 		wallpaper(audience);
 	} else if (!strcmp(what, "window")) {

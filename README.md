@@ -396,6 +396,11 @@ name of the window for all windows on it, the ones opened last first. *More* bes
 one, or **…** for the one you are in, is its menu, with *Close* and *Maximize*. What
 is open, like *Apps* or a name you are typing, stays open when the phone is turned.
 
+A phone has two or three points where its browser counts one. If the page says so
+(`scale=3` as it comes in, `size 390x750@3` later), the picture is made as sharp as
+that, as long as it stays below six million points (`qoo-door --points`) and there
+is the memory for it. By hand: `qooctl audience 1 size 390x750@3`.
+
 A page that is reloaded, or a laptop that was shut for a moment, finds its
 screen as it was. Who comes back later starts on the desktop they were on, and
 the windows they had are still there: windows belong to the desktops. On the

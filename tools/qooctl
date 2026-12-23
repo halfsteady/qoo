@@ -111,6 +111,7 @@ Every command prints one line of JSON. Examples:
     qooctl audience new screen=1600x900 Alex
                                         a screen of their own for Alex (see README);
                                         then "audience 1 size 1280x720", "audience 1 end"
+                                        (390x750@3: with three points for each, each way)
     qooctl audiences                    who has one, or a picture of a desktop
     qooctl share new apart=on claude    ...whose programs run in a container, without
                                         your files or a network (off: as if you had

@@ -45,7 +45,8 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	launcher->height = LAUNCHER_SEARCH + rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
 
 	struct wlr_buffer *buffer;
-	cairo_t *cr = qoo_canvas_begin(launcher->width, launcher->height, &buffer);
+	cairo_t *cr = qoo_canvas_begin_at(qoo_own_dense(cursor), launcher->width,
+		launcher->height, &buffer);
 	if (!cr) {
 		return;
 	}
@@ -540,6 +541,12 @@ void qoo_launcher_obey(struct qoo_cursor *cursor) {
 void qoo_launcher_follow(struct qoo_cursor *cursor) {
 	if (cursor->launcher && cursor->launcher->sheet) {
 		qoo_sheet_follow(cursor->launcher);
+	}
+}
+
+void qoo_launcher_redraw(struct qoo_cursor *cursor) {
+	if (cursor->launcher) {
+		launcher_render(cursor->launcher);
 	}
 }
 

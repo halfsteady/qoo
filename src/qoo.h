@@ -1379,6 +1379,7 @@ bool qoo_own_in_view(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_forget(struct qoo_output *output, int desktop);
 void qoo_own_pan(struct qoo_cursor *cursor, double dx, double dy);
 double qoo_own_zoom(struct qoo_cursor *cursor);
+double qoo_own_dense(struct qoo_cursor *cursor);
 void qoo_own_step(struct qoo_cursor *cursor, int by, bool here);
 void qoo_own_toggle(struct qoo_cursor *cursor, bool here);
 bool qoo_own_nudge(struct qoo_cursor *cursor, int dx, int dy);
@@ -1423,6 +1424,7 @@ void qoo_launcher_replace(struct qoo_cursor *cursor);
 void qoo_launcher_refit(struct qoo_cursor *cursor);
 void qoo_launcher_obey(struct qoo_cursor *cursor);
 void qoo_launcher_follow(struct qoo_cursor *cursor);
+void qoo_launcher_redraw(struct qoo_cursor *cursor);
 void qoo_launcher_let_go(struct qoo_cursor *cursor);
 struct wlr_buffer *qoo_wallpaper_draw(struct qoo_server *server, int width,
 	int height);

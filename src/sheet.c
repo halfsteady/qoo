@@ -3018,7 +3018,7 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 	}
 
 	struct wlr_buffer *buffer;
-	cairo_t *cr = qoo_canvas_begin(w, h, &buffer);
+	cairo_t *cr = qoo_canvas_begin_at(qoo_own_dense(cursor), w, h, &buffer);
 	if (!cr) {
 		return;
 	}

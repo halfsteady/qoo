@@ -328,7 +328,7 @@ static void panel_render(struct qoo_panel *panel) {
 	}
 	int w = panel->box.width, h = panel->box.height;
 	struct wlr_buffer *buffer;
-	cairo_t *cr = qoo_canvas_begin(w, h, &buffer);
+	cairo_t *cr = qoo_canvas_begin_at(panel->own ? qoo_own_dense(panel->own) : 1, w, h, &buffer);
 	if (!cr) {
 		return;
 	}
@@ -1111,7 +1111,7 @@ static int tip_show(void *data) {
 		qoo_text_size("Sans 9", text, pw, &tw, &th);
 		w = pw + 16;
 		h = 8 + ph + 7 + th + 8;
-		cairo_t *cr = qoo_canvas_begin(w, h, &buffer);
+		cairo_t *cr = qoo_canvas_begin_at(qoo_own_dense(cursor), w, h, &buffer);
 		if (!cr) {
 			return 0;
 		}
@@ -1121,7 +1121,10 @@ static int tip_show(void *data) {
 		qoo_text_draw(cr, "Sans 9", text, 9, 8 + ph + 7, pw, fg);
 		qoo_canvas_end(cr);
 	} else {
+		double was = qoo_draw_scale();
+		qoo_draw_set_scale(fmax(was, qoo_own_dense(cursor)));
 		buffer = qoo_draw_text(text, "Sans 9", fg, bg, 340, 10, 7);
+		qoo_draw_set_scale(was);
 		if (!buffer) {
 			return 0;
 		}

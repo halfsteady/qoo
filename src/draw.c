@@ -173,6 +173,16 @@ cairo_t *qoo_canvas_begin(int width, int height, struct wlr_buffer **buffer) {
 	return cairo_create(qbuf->surface);
 }
 
+/* The same for a screen that may be denser than the others (somebody's own). */
+cairo_t *qoo_canvas_begin_at(double scale, int width, int height,
+		struct wlr_buffer **buffer) {
+	double was = draw_scale;
+	draw_scale = scale > was ? scale : was;
+	cairo_t *cr = qoo_canvas_begin(width, height, buffer);
+	draw_scale = was;
+	return cr;
+}
+
 void qoo_canvas_end(cairo_t *cr) {
 	cairo_surface_t *surface = cairo_get_target(cr);
 	cairo_destroy(cr);

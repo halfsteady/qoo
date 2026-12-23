@@ -8948,6 +8948,14 @@ def test_one_address(s):
                         if x["id"] == their["Alex"]["audience"])
     alex.s.send(1, b"size 900x640")
     wait_for(lambda: size() == (900, 640), "the other size")
+    # And as sharp as that one is, if it says so, but not without end.
+    sharp = lambda: next(x["dense"] for x in s.cmd("audiences")["audiences"] if x["id"] == their["Alex"]["audience"])
+    assert sharp() == 1
+    for said, much in (("390x750@3", 3), ("390x750@2.625", 3), ("390x750@1.25", 1), ("1440x800@2", 2),
+                       ("1900x1000@2", 1), ("900x640@9", 3), ("900x640", 1)):
+        alex.s.send(1, b"size " + said.encode())
+        wide = tuple(int(n) for n in said.split("@")[0].split("x"))
+        wait_for(lambda: size() == wide and sharp() == much, f"{said}: {size(), sharp()}")
     # A second one at the same screen gets it as it is. It is as big as they
     # need when the first one leaves.
     second = Browser(port, "screen=own&name=Alex&width=700&height=500").viewer()
@@ -9036,6 +9044,7 @@ class Own:
     def __init__(self, s, name, size="1200x760", by=None):
         self.s = s
         self.told = (by or s).cmd("audience", "new", f"screen={size}", name)["audience"]
+        self.dense = self.told["dense"]
         self.id, self.cursor, self.who = self.told["id"], self.told["cursor"], self.told["person"]
 
     def now(self):
@@ -9071,7 +9080,7 @@ class Own:
         return Image.open(io.BytesIO(base64.b64decode(png))).convert("RGB")
 
     def pixel(self, x, y):
-        return self.picture().getpixel((x, y))
+        return self.picture().getpixel((x * self.dense, y * self.dense))
 
     def desktop(self):
         return self.s.cursors()[self.cursor]["desktop"]
@@ -9704,6 +9713,31 @@ def test_no_room_for_one_more_screen(s):
 test_no_room_for_one_more_screen.env = {"QOO_PICTURE_MEMORY": "66"}
 
 
+def test_as_sharp_as_there_is_memory_for(s):
+    """Somebody whose screen is sharp comes in all the same when there is not the
+    memory for a picture like that: it is as sharp as there is."""
+    door = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"), "--listen",
+                             "127.0.0.1:0", "--stay", "2"], env=s.env, text=True, stdout=subprocess.PIPE, stderr=s.log)
+    s.helpers.append(door)
+    port = int(door.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
+    now = lambda: [(x["width"], x["height"], x["dense"]) for x in s.cmd("audiences")["audiences"]]
+    # (A letter where the name would be is the name: what is said of the size is not.)
+    alex = Browser(port, "screen=own&name=SIZE&width=430&height=850&scale=3").viewer()
+    assert now() == [(430, 850, 2)] and (alex.width, alex.height) == (860, 1700), now()
+    assert s.cmd("audiences")["audiences"][0]["name"] == "SIZE"
+    alex.s.send(1, b"size 390x700@3")
+    wait_for(lambda: now() == [(390, 700, 3)], "one there is room for")
+    alex.s.send(1, b"size 1440x800@2")
+    wait_for(lambda: now() == [(1440, 800, 1)], "one that is only large")
+    refused = Browser(port, "screen=own&name=Robin&width=1440&height=800&scale=x")
+    assert "How big" in refused.reason()
+    alex.close()
+    s.alive()
+
+
+test_as_sharp_as_there_is_memory_for.env = {"QOO_PICTURE_MEMORY": "66"}
+
+
 def test_pictures_that_were_thrown_away(s):
     """A screen gets another size, or ends: the pictures it had are gone, and
     nothing of qoo's goes on pointing at them. (That is seen where memory is
@@ -9822,14 +9856,14 @@ def machine(host, number, login, name="", **node):
             "UserProfile": {"ID": number, "LoginName": login, "DisplayName": name}}
 
 
-def test_only_what_is_new_is_sent(s):
+def test_only_what_is_new_is_sent(s, dense=1):
     """On a screen of somebody's own a letter that is typed is sent as that, and not
     as the whole window anew. And whatever happens there, what a viewer has put
     together from all of it is what there is to see."""
     from PIL import Image, ImageChops
     import random
     chance = random.Random(int(os.environ.get("QOO_TEST_SEED", 4)))
-    alex = Own(s, "Alex", "1000x700")
+    alex = Own(s, "Alex", f"1000x700@{dense}")
     # What is behind an app that can be seen through all at once is there.
     s.cmd("move", 1, 500, 350)
     app = Told(s, 1)
@@ -9857,9 +9891,9 @@ def test_only_what_is_new_is_sent(s):
 
     def same(what):
         # (Not counting the bar, whose clock goes on; it is sent in rows of 64.)
-        area = viewer.follow(below=64)
+        area = viewer.follow(below=64 * dense) / dense ** 2
         for _ in range(2):  # (or has it gone on just now? What is wrong stays wrong.)
-            got = Image.frombuffer("RGB", (1000, 700), bytes(viewer.seen), "raw", "BGRX", 0, 1)
+            got = Image.frombuffer("RGB", (1000 * dense, 700 * dense), bytes(viewer.seen), "raw", "BGRX", 0, 1)
             off = ImageChops.difference(got, alex.picture()).point(lambda v: 255 if v > 2 else 0).getbbox()
             if not off:
                 break
@@ -9906,7 +9940,7 @@ def test_only_what_is_new_is_sent(s):
     # Others come over it, and go; it is moved, and drawn in all the while.
     s.cmd("move", 1, 900, 500)
     small = s.spawn_window(1, "foot -o cursor.blink=no -W 40x10 sh -c 'stty -echo; cat'")["id"]
-    for step in range(24):
+    for step in range(24 // dense):
         what = chance.choice(("type", "type", "move", "size", "view", "scroll", "two"))
         window = chance.choice((big["id"], small))
         s.cmd("focus", 1, window)
@@ -9929,6 +9963,12 @@ def test_only_what_is_new_is_sent(s):
         same(f"step {step}: {what} {window}")
     viewer.close()
     s.alive()
+
+
+
+def test_a_sharp_screen_too_gets_only_what_is_new(s):
+    """The same with two points of the picture to each of their screen, each way."""
+    test_only_what_is_new_is_sent(s, 2)
 
 
 def test_copies_of_what_comes_and_goes(s):
@@ -11895,6 +11935,110 @@ def test_a_name_that_can_be_kept(s):
     assert "Robin" in names and not [n for n in names if set(n) & set(",=|")], names
 
 
+def test_a_sharp_screen_of_ones_own(s):
+    """A phone has three points where its page counts one. Somebody's screen can be
+    as sharp as that: what is on it is where it was, as big as it was, with more to
+    be seen of it. It is no matter of anybody else."""
+    from PIL import Image, ImageChops
+    s.cmd("move", 1, 800, 450)
+    text = s.spawn_window(1, "foot -T text -o cursor.blink=no -W 100x24 sh -c 'cat /src/LICENSE | head -20; sleep 100'"
+                          if os.path.exists("/src/LICENSE") else "foot -T text -W 100x24 sh -c 'seq 20; sleep 100'")["id"]
+    s.cmd("move", 1, 20, 880)
+    alex = Own(s, "Alex", "390x750")
+    assert alex.told["dense"] == 1 and alex.picture().size == (390, 750)
+    alex.cmd("move", 195, 400)
+    main = Image.open(s.screenshot("before")).convert("RGB")
+    pictures, told = {}, {}
+    for dense in (1, 2, 3):
+        s.cmd("audience", alex.id, "size", f"390x750@{dense}")
+        alex.dense = dense
+        now = alex.now()
+        assert (now["width"], now["height"], now["dense"]) == (390, 750, dense), now
+        alex.cmd("click", *alex.item("windows"))
+        menu = sheet(s, alex.cursor)
+        told[dense] = (alex.see()["windows"], s.cmd("panel", alex.cursor)["items"], menu["rows"], menu["x"], menu["y"])
+        pictures[dense] = alex.picture()
+        assert pictures[dense].size == (390 * dense, 750 * dense)
+        s.cmd("sheet", alex.cursor, "close")
+    assert told[1] == told[2] == told[3], told
+    # Made as big as the largest, there is more in the sharper one: also in the bar
+    # and the menu, which are drawn for it, and it is no other picture.
+    most = lambda dense: pictures[dense].resize((1170, 2250), Image.BILINEAR).convert("L")
+    def edges(dense, box):  # (squared: one that is blurred is as high, but not as steep)
+        part = most(dense).crop(tuple(3 * v for v in box))
+        return sum(v * v * n for n, v in ImageChops.difference(part, ImageChops.offset(part, 1, 0)).getcolors(256)) / \
+            (part.width * part.height)
+    row = told[1][2][0]
+    w = told[1][0][0]
+    for box in ((250, 4, 386, 30), (row["x"] + 26, row["y"], row["x"] + 120, row["y"] + 40),
+                (round(w["x"]) + 2, round(w["y"]) + 10, round(w["x"]) + 80, round(w["y"]) + 60)):
+        assert edges(1, box) * 1.3 < edges(2, box) < edges(3, box), (box, [edges(d, box) for d in (1, 2, 3)])
+    small = [pictures[d].resize((39, 75), Image.BOX).convert("L") for d in (1, 2, 3)]
+    assert all(max(ImageChops.difference(small[0], other).getextrema()) < 40 for other in small[1:])
+    alex.cmd("move", 195, 400)
+    assert not ImageChops.difference(main, Image.open(s.screenshot("after")).convert("RGB")).crop((0, 0, 1300, 860)).getbbox()
+    # What is open while it gets another size is as sharp as if it were opened then.
+    def as_sharp(what, opens, closes):
+        got = []
+        for first in (1, 3):
+            s.cmd("audience", alex.id, "size", f"390x750@{first}")
+            opens()
+            time.sleep(0.3)
+            pictures[first] = alex.picture()
+            s.cmd("audience", alex.id, "size", "390x750@3")
+            alex.cmd("move", 195, 700)
+            got.append(wait_for(lambda: alex.picture(), "it").crop((0, 102, 1170, 1950)))
+            closes()
+        off = ImageChops.difference(*got).point(lambda v: 255 if v > 2 else 0).getbbox()
+        assert not off, (what, off)
+        assert edges(1, (30, 40, 360, 300)) * 1.3 < edges(3, (30, 40, 360, 300)), what
+
+    away = lambda: s.cmd("sheet", alex.cursor, "close")
+    as_sharp("a list", lambda: alex.cmd("click", *alex.item("windows")), away)
+    as_sharp("Apps", lambda: alex.cmd("click", *alex.item("apps")), lambda: alex.cmd("key", "Escape"))
+    # And so is what a button of the bar says of itself.
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    said = {}
+    for dense in (1, 3):
+        s.cmd("audience", alex.id, "size", f"1000x700@{dense}")
+        alex.dense = dense
+        for what in (("desktop", 2), ("zoom",)):
+            alex.cmd("move", 500, 600)
+            alex.cmd("move", *alex.item(*what))
+            wait_for(lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == alex.cursor)["showing"], "the tip")
+            time.sleep(0.2)
+            x = min(max(alex.item(*what)[0], 86), 900)
+            top = 198 if what == ("desktop", 2) else 42  # (below its picture)
+            part = alex.picture().resize((3000, 2100), Image.BILINEAR).convert("L").crop(
+                (3 * x - 240, 3 * top, 3 * x + 240, 3 * top + 42))
+            said[what, dense] = sum(v * v * n for n, v in ImageChops.difference(
+                part, ImageChops.offset(part, 1, 0)).getcolors(256))
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "off")
+    s.cmd("audience", alex.id, "size", "390x750@3")
+    for what in (("desktop", 2), ("zoom",)):
+        assert 0 < said[what, 1] * 1.3 < said[what, 3], said
+    # What they point at is what is there.
+    Guest.port += 1
+    s.helpers.append(subprocess.Popen(
+        ["wayvnc", "-R", "-S", os.path.join(s.runtime, "own.ctl"), "127.0.0.1", str(Guest.port)],
+        env=dict(s.env, WAYLAND_DISPLAY=alex.now()["socket"]), stdout=s.log, stderr=subprocess.STDOUT))
+    viewer = Vnc(Guest.port)
+    assert (viewer.width, viewer.height) == (1170, 2250)
+    x, y = alex.spot("text", 100, 100)
+    viewer.click(3 * x + 1, 3 * y + 1)
+    wait_for(lambda: s.cursors()[alex.cursor]["focus"] == text, "them to be in it")
+    x, y = alex.item("desktops", 1)
+    viewer.click(3 * x + 1, 3 * y + 1)
+    wait_for(lambda: sheet(s, alex.cursor), "the list")
+    viewer.close()
+    # How sharp: up to three times, and no larger than any other.
+    for wrong in ("390x750@0", "390x750@4", "390x750@", "390x750@2x", "390x750x2", "390x750@-1", "4000x2000@2"):
+        assert not s.q.cmd("audience", alex.id, "size", wrong)["ok"], wrong
+        assert not s.q.cmd("audience", "new", "screen=" + wrong, "Robin")["ok"], wrong
+    assert alex.now()["dense"] == 3
+    s.alive()
+
+
 def test_a_screen_of_ones_own_by_the_door(s):
     """With a viewer, a mouse and a keyboard; stopped, locked and shown out."""
     typed = os.path.join(s.dir, "typed")
@@ -12107,7 +12251,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_only_what_is_new_is_sent, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_sharp_screen_of_ones_own, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
