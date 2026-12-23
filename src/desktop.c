@@ -157,6 +157,14 @@ bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 		(!owner || qoo_level_of(cursor->who, owner, NULL) > QOO_NOTHING);
 }
 
+/* May it know what that desktop is called? (One that a window has to itself is called
+ * after that.) */
+bool qoo_desktop_named_to(struct qoo_output *output, int desktop, struct qoo_cursor *cursor) {
+	struct qoo_toplevel *owner = output->desktop_owner[desktop] ?
+		qoo_toplevel_by_id(output->server, output->desktop_owner[desktop]) : NULL;
+	return qoo_desktop_open_to(output, desktop, cursor) && (!owner || qoo_sees(cursor, owner));
+}
+
 /* Is it kept off any desktop of this screen? */
 bool qoo_cursor_kept(struct qoo_cursor *cursor, struct qoo_output *output) {
 	for (int d = 0; output && d < output->ndesktops; d++) {

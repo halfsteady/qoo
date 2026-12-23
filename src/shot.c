@@ -228,7 +228,7 @@ static void window_parts(struct qoo_toplevel *toplevel, pixman_region32_t *regio
 
 /* May it see that window at all? (Not one of a screen or a desktop that it is kept
  * off, either: it can be over the edge of that, and be here.) */
-static bool sees(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+bool qoo_sees(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	return qoo_may(cursor, toplevel, QOO_SEE) &&
 		qoo_level_told(cursor, toplevel) >= QOO_SEE;
 }
@@ -246,7 +246,7 @@ static void not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 				qoo_toplevel_view(toplevel) != view) {
 			continue;
 		}
-		if (!sees(cursor, toplevel)) {
+		if (!qoo_sees(cursor, toplevel)) {
 			window_parts(toplevel, hidden, false);
 			any = true;
 		} else if (any) {
@@ -278,7 +278,7 @@ static void not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 bool qoo_hides_any(struct qoo_cursor *cursor) {
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &cursor->server->toplevels, link) {
-		if (toplevel->mapped && !sees(cursor, toplevel)) {
+		if (toplevel->mapped && !qoo_sees(cursor, toplevel)) {
 			return true;
 		}
 	}

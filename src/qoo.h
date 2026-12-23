@@ -1403,6 +1403,7 @@ struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *o
 	const pixman_region32_t *hidden,
 	const char *path, struct wlr_box *taken, int *width, int *height,
 	qoo_shot_done done, void *data);
+bool qoo_sees(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 bool qoo_hides_any(struct qoo_cursor *cursor);
 void qoo_shot_forget(struct qoo_shot_job *job);
 
@@ -1719,6 +1720,7 @@ bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 	struct qoo_cursor *cursor, bool open);
 bool qoo_cursor_kept(struct qoo_cursor *cursor, struct qoo_output *output);
+bool qoo_desktop_named_to(struct qoo_output *output, int desktop, struct qoo_cursor *cursor);
 bool qoo_cursor_restricted(struct qoo_cursor *cursor);
 bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);

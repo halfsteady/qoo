@@ -998,13 +998,18 @@ static struct qoo_panel *hover_panel(struct qoo_cursor *cursor) {
 		cursor->hover_output ? cursor->hover_output->panel : NULL;
 }
 
-static bool names_hidden(struct qoo_cursor *cursor, enum panel_item_kind kind,
-		uint32_t id) {
+/* Is what that says not for `cursor`: a window or a desktop that it does not know of? */
+static bool names_hidden(struct qoo_cursor *cursor, struct qoo_output *output,
+		enum panel_item_kind kind, uint32_t id) {
 	struct qoo_server *server = cursor->server;
+	if (kind == PANEL_DESKTOP || kind == PANEL_DESKTOPS) {
+		return output && id > 0 && id <= (uint32_t)output->ndesktops &&
+			!qoo_desktop_named_to(output, (int)id - 1, cursor);
+	}
 	struct qoo_cursor *about = kind == PANEL_CURSOR ? qoo_cursor_by_id(server, id) : NULL;
 	struct qoo_toplevel *toplevel = kind == PANEL_WINDOW ?
 		qoo_toplevel_by_id(server, id) : about ? about->focus : NULL;
-	return toplevel && !qoo_may(cursor, toplevel, QOO_SEE);
+	return toplevel && !qoo_sees(cursor, toplevel);
 }
 
 /* Where a press of somebody's name takes whoever has a screen of their own: to the
@@ -1090,7 +1095,7 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 				qoo_cursor_live(about) ? ", out of sight: it carries on there" :
 				", which is not showing");
 		}
-		if (about->focus && !names_hidden(cursor, PANEL_CURSOR, about->id)) {
+		if (about->focus && !names_hidden(cursor, NULL, PANEL_CURSOR, about->id)) {
 			SAY("\nIn %.60s", qoo_toplevel_title(about->focus));
 		}
 		if (at && qoo_cursor_kept(about, at)) {
@@ -1230,14 +1235,14 @@ void qoo_panel_output_destroy(struct qoo_output *output) {
 	output->panel = NULL;
 }
 
-/* Where this screen's bar, and the notes under it, say what the windows are
- * called that `cursor` is not to see. */
+/* Where this screen's bar, and the notes under it, say what the windows and desktops
+ * are called that `cursor` is not to know of. */
 void qoo_panel_not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 		struct qoo_shadow *view, pixman_region32_t *hidden) {
 	struct qoo_panel *panel = view ? view->panel : output->panel;
 	for (int i = 0; panel && i < panel->nitems; i++) {
 		struct panel_item *item = &panel->items[i];
-		if (item->kind == PANEL_WINDOW && names_hidden(cursor, item->kind, item->id)) {
+		if (item->kind != PANEL_CURSOR && names_hidden(cursor, output, item->kind, item->id)) {
 			pixman_region32_union_rect(hidden, hidden, item->box.x, item->box.y,
 				(unsigned)item->box.width, (unsigned)item->box.height);
 		}
@@ -1245,7 +1250,7 @@ void qoo_panel_not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 	struct qoo_cursor *other;
 	wl_list_for_each(other, &cursor->server->cursors, link) {
 		if (view || !other->tip || other->glass || other->hover_output != output ||
-				!names_hidden(cursor, other->hover_kind, other->hover_id)) {
+				!names_hidden(cursor, output, other->hover_kind, other->hover_id)) {
 			continue;
 		}
 		int width = other->tip->dst_width, height = other->tip->dst_height;

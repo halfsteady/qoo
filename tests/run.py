@@ -4081,6 +4081,85 @@ def test_a_search_in_somebody_elses_picture(s):
     s.alive()
 
 
+def test_names_in_somebody_elses_picture(s):
+    """What a desktop that is closed to an agent is called is nowhere in its pictures: not
+    in the bar, beside a pointer, or in a menu that somebody has open. Nor is what a
+    window on it is called. With nothing closed, nothing is covered."""
+    from PIL import ImageChops
+    out = screen_name(s)
+    s.cmd("move", 1, 700, 500)
+    app = Told(s, 1)
+    there = app.new("NONO")
+    s.cmd("send", there, "desktop", 2)
+    share, agent = lend(s, "windows=all", "claude")
+    c = share["cursor"]
+    agent.cmd("move", c, 420, 560)
+    same = lambda one, two: not ImageChops.difference(one, two).getbbox()
+    whole = lambda: shot_image(s.cmd("shot", "screen", out))
+
+    def called(name):
+        s.cmd("desktop-name", out, 2, name)
+        app.do("call", "NONO", name)
+        titled(s, name)
+        time.sleep(0.5)
+
+    def told(what, show, hide=lambda: None):
+        """The agent's picture with one name and with the other, and that these are in it."""
+        seen, real = [], []
+        for name in ("NONO", "ONON"):  # (as wide as each other)
+            called(name)
+            show()
+            time.sleep(0.5)
+            seen.append(agent.cmd("shot", "cursor", c))
+            real.append(whole())
+            hide()
+        assert not same(*real), what
+        if not seen[0]["ok"]:  # (while somebody looks at it in small there is none)
+            assert all(r["code"] == "away" for r in seen), (what, seen)
+            return False
+        one, two = map(shot_image, seen)
+        assert same(one.crop((0, 34, *one.size)), two.crop((0, 34, *two.size))) and \
+            same(one.crop((0, 0, one.width // 2, 34)), two.crop((0, 0, one.width // 2, 34))), what
+        return True
+    closed = lambda: s.cmd("sheet", 1, "close")
+    called("NONO")
+    s.cmd("move", 1, 700, 500)
+    time.sleep(0.4)
+    assert same(shot_image(agent.cmd("shot", "cursor", c)), whole())  # (all of it is theirs to see)
+    s.cmd("desktop-open", out, 2, c, "off")
+    assert told("the bar", lambda: None)
+    assert told("a menu", lambda: s.cmd("sheet", 1, "desktop", out, 2), closed)
+    told("beside the pointer", lambda: s.cmd("move", 1, *panel_item(s, "desktop", 2)),
+         lambda: s.cmd("move", 1, 700, 500))
+    grey = (51, 56, 69)
+
+    def covered(row_id):
+        time.sleep(0.4)
+        row = sheet_row(s, row_id)
+        return shot_pixel(agent.cmd("shot", "cursor", c), row["x"] + 6, row["y"] + 6) == grey
+    # The menu of a window that is theirs to use, but not there: and once they may go there.
+    level(s, c, "window", there, "use")
+    s.cmd("sheet", 1, "window", there)
+    assert covered("close")
+    s.cmd("desktop-open", out, 2, c, "on")
+    assert not covered("close")
+    closed()
+    s.cmd("desktop-open", out, 2, c, "off")
+    # On a small screen there is a list of them.
+    s.cmd("send", there, "desktop", 3)
+    s.cmd("output", out, "mode", "500x600")
+    time.sleep(0.5)
+    listed = lambda: s.cmd("click", 1, *panel_item(s, "desktops", 1))
+    assert told("the list of them", listed, closed)
+    # Nor how many windows there are, of which they do not know them all.
+    s.cmd("desktop-open", out, 2, c, "on")
+    listed()
+    assert not covered("desktop-3")
+    level(s, c, "window", there, "nothing")
+    assert covered("desktop-3")
+    s.alive()
+
+
 def test_a_press_on_somebody_elses_launcher(s):
     """Nothing happens where somebody else has a launcher or a menu open. Whoever clicks
     there is told so, and is where they were."""
@@ -16999,6 +17078,7 @@ TESTS = [
     test_control_socket_takes_anything,
     test_typing_text, test_typed_for_where_it_began, test_a_press_on_somebody_elses_launcher,
     test_a_search_in_somebody_elses_picture,
+    test_names_in_somebody_elses_picture,
     test_nothing_is_left_held,
     test_a_share_cannot_get_round_its_limits,
     test_a_picture_stops_with_its_share,

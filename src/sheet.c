@@ -4143,9 +4143,20 @@ void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
 	}
 }
 
-/* Is what it says for `reader` to know? (Not of a window they do not see, be it
- * the menu of that or a list it is in.) */
+/* Is what it says for `reader` to know? (Not of a window they do not see, or of a
+ * desktop that is closed to them, be it the menu of that or a list it is in.) */
 bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
+	if (sheet->kind == SHEET_MENU && sheet->launcher->cursor != reader &&
+			(sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_DESKTOP)) {
+		struct qoo_output *output = screen_of(reader->server, sheet->output);
+		bool list = sheet->menu == MENU_DESKTOPS;
+		for (int d = 0; output && d < output->ndesktops; d++) {
+			if ((list || d == sheet->desktop) && !qoo_desktop_named_to(output, d, reader)) {
+				return false;
+			}
+		}
+		return !list || !qoo_hides_any(reader); // (it says how many windows there are)
+	}
 	bool list = sheet->kind == SHEET_MENU && sheet->menu == MENU_WINDOWS;
 	if (!list && (sheet->kind != SHEET_MENU || sheet->menu != MENU_WINDOW)) {
 		return true;
@@ -4153,7 +4164,7 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 	for (int i = 0; i < (list ? sheet->nrows : 1); i++) {
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(reader->server,
 			list ? sheet->rows[i].window : sheet->window);
-		if (toplevel && !qoo_may(reader, toplevel, QOO_SEE)) {
+		if (toplevel && !qoo_sees(reader, toplevel)) {
 			return false;
 		}
 	}
