@@ -767,8 +767,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 			row->disabled = true;
 		}
 		if (who->nkeeps) {
-			row = add_item(sheet, "all", who->agent ? "Let it onto the others again" :
-				"Let them onto the others again", ACT_Q_ONLY);
+			row = add_item(sheet, "all", "Remove this limit", ACT_Q_ONLY);
 			row->a = who->id;
 			row->b = -1;
 			row->stay = true;

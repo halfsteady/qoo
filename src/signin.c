@@ -132,13 +132,15 @@ static void ask(struct qoo_person *who) {
 	char summary[96], body[480];
 	enum qoo_level level = who->level;
 	snprintf(summary, sizeof(summary), "Let %s in?", who->name);
-	snprintf(body, sizeof(body), "%s\n%s%s can %s. You can change this in Settings, under "
-		"Qooers.\nUntil you answer, they wait.", who->login, same, who->name,
-		level >= QOO_ALL ? "control every window and open apps, with access to your files" :
-		level == QOO_USE ? "click and type in every window and open apps, with access to "
-		"your files" : who->opens ? "look at every window, and open apps, with access to "
-		"your files" : level == QOO_SEE ? "look at every window, and do nothing else" :
-		"see which screen this is, but nothing of what is in the windows");
+	/* (By default: a desktop or a window can say otherwise.) */
+	snprintf(body, sizeof(body), "%s\n%sBy default, %s can %s%s. You can change this in "
+		"Settings, under Qooers.\nUntil you answer, they wait.", who->login, same, who->name,
+		level >= QOO_ALL ? "control every window" :
+		level == QOO_USE ? "click and type in every window" :
+		level == QOO_SEE ? "look at every window" :
+		level == QOO_BOX ? "see grey boxes where the windows are" : "see no windows",
+		level >= QOO_USE || who->opens ? " and open apps, with access to your files" :
+		level == QOO_SEE ? ", and do nothing else" : "");
 	/* (What is on the button says whom it is for: there may be two of these.) */
 	char yes[24];
 	snprintf(yes, sizeof(yes), strlen(who->name) > 14 ? "Let them in" : "Let %s in", who->name);
@@ -190,9 +192,11 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 	bool owner = !strcmp(account, "owner");
 	account = owner ? qoo_next_word(&rest) : account;
 	char *login = qoo_next_word(&rest);
-	if (!word_ok(account, sizeof(((struct qoo_person *)0)->account)) ||
-			!word_ok(login, sizeof(((struct qoo_person *)0)->login))) {
+	if (!word_ok(account, sizeof(((struct qoo_person *)0)->account)) || !login[0]) {
 		*why = "usage: person signed [owner] ACCOUNT LOGIN NAME";
+		return NULL;
+	} else if (!word_ok(login, sizeof(((struct qoo_person *)0)->login))) {
+		*why = "This login cannot be used here: it is too long, or has unusual letters in it.";
 		return NULL;
 	}
 	struct qoo_person *who = qoo_person_by_account(server, account);
@@ -200,8 +204,8 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 		char name[sizeof(who->name)];
 		name_for(server, login, rest, name, sizeof(name));
 		who = qoo_person_by_name(server, name) ? NULL : qoo_person_known(server, name);
-		if (!who) {
-			*why = "too many people are known here: one has to be forgotten first";
+		if (!who || who->account[0]) { // (nobody becomes somebody who is known)
+			*why = "Too many people are known here: one has to be forgotten first.";
 			return NULL;
 		}
 		snprintf(who->account, sizeof(who->account), "%s", account);
@@ -212,6 +216,7 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 	} else if (strcmp(who->login, login)) { // (they have another address now)
 		snprintf(who->login, sizeof(who->login), "%s", login);
 		qoo_people_save(server);
+		who->asked_at = who->asked ? 0 : who->asked_at; // (the question says the old one)
 	}
 	if (owner && (who->entry != QOO_ENTRY_IN || !who->admin)) {
 		qoo_person_enter(who, QOO_ENTRY_IN);
