@@ -72,20 +72,27 @@ print(next(p for p in range(5900, 5990) if free(p) and free(p + 180)))')
 fi
 WEB=$((PORT + 180))
 
-ADDED=
-if [ -z "$SCREEN" ]; then
-	SCREEN=$(qooctl output-add "$SIZE" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p')
-	[ -n "$SCREEN" ] || { echo "qoo-share: could not add a virtual screen" >&2; exit 1; }
-	ADDED=$SCREEN
-	echo "added virtual screen $SCREEN ($SIZE)"
-fi
+# What was begun and came to nothing is taken away again, however it ended.
+ADDED= GATE= NAME= READY=
+undo() {
+	[ -z "$READY" ] || return 0
+	[ -z "$GATE" ] || rm -f "$GATE/on"
+	[ -z "$NAME" ] || docker rm -f "$NAME" >/dev/null 2>&1 || true
+	[ -z "$ADDED" ] || qooctl output-remove "$ADDED" >/dev/null 2>&1 || true
+}
+trap undo EXIT
+trap 'exit 1' HUP INT TERM
 fail() {
 	echo "qoo-share: $1" >&2
-	[ -n "$ADDED" ] && qooctl output-remove "$ADDED" >/dev/null 2>&1
-	[ -z "${GATE:-}" ] || rm -f "$GATE/on"
 	exit 1
 }
 
+if [ -z "$SCREEN" ]; then
+	SCREEN=$(qooctl output-add "$SIZE" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p')
+	[ -n "$SCREEN" ] || fail "could not add a virtual screen"
+	ADDED=$SCREEN
+	echo "added virtual screen $SCREEN ($SIZE)"
+fi
 VNC="-p 127.0.0.1:$PORT:5900"
 PORTS="$VNC -p 127.0.0.1:$WEB:6080"
 HOST=localhost
@@ -160,10 +167,18 @@ docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" $PORTS "$@" \
 	-e HOME=/tmp -e SCREEN="$SCREEN" --label qoo.screen="$ADDED" \
 	"$IMAGE" sh -c "$SERVE" >/dev/null ||
 	fail "could not start the viewer's container"
-sleep 1
-if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" != true ]; then
+# It is there when both of them listen, 5900 and what the browser comes to.
+listens() {
+	docker exec "$NAME" grep -q "$1" /proc/net/tcp /proc/net/unix 2>/dev/null
+}
+[ -n "$SIGNIN" ] && BROWSER="$GATE/door" || BROWSER=':17C0 .* 0A '
+for i in $(seq 50); do
+	listens ':170C .* 0A ' && listens "$BROWSER" && READY=1 && break
+	[ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ] || break
+	sleep 0.2
+done
+[ -n "$READY" ] ||
 	fail "the viewer for $SCREEN did not start (is that a screen? see qooctl outputs)"
-fi
 AT="$HOST:$PORT   (no password)"
 [ -z "$SIGNIN" ] || AT="localhost:$PORT   (from this machine only: no password)"
 cat <<MSG

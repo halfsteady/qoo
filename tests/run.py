@@ -9494,6 +9494,27 @@ def test_who_is_at_the_other_end(s):
         assert gate.brought_by("127.0.0.1") is None and not gate.brought_by("100.64.0.1")
     except OSError as error:
         assert "does not have the address" in str(error)
+    # A way in that could not be opened anew is tried again, until it can be.
+    tried = []
+
+    async def again():
+        way = gate.Way(gate.Gate(None), "127.0.0.1", 0)
+        await way.open()
+        gate.brought_by = lambda host: ("lo", 2)
+        listen = gate.listen
+
+        async def not_yet(*words):
+            tried.append(words)
+            if len(tried) < 3:
+                raise OSError("taken")
+            return await listen(*words)
+        gate.listen = not_yet
+        for _ in range(5):
+            await way.look()
+        assert len(tried) == 3 and way.server.is_serving(), tried
+        way.close()
+
+    asyncio.run(again())
     wrong = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-gate"), "--tailscaled", path,
                             "--listen", "100.64.0.1:0", "--door", path], capture_output=True, text=True, timeout=20)
     assert wrong.returncode and "does not have the address" in wrong.stderr, wrong

@@ -185,24 +185,26 @@ class Way:
         self.server = self.interface = None
 
     async def open(self):
-        self.interface = brought_by(self.host)
+        interface = brought_by(self.host)
         self.server = await asyncio.start_server(
-            self.gate.meet, sock=await listen(self.host, self.port, self.interface), limit=PIECE)
+            self.gate.meet, sock=await listen(self.host, self.port, interface), limit=PIECE)
+        self.interface = interface
         self.port = self.server.sockets[0].getsockname()[1]
 
     async def look(self):
         """Tailscale that was started anew has another interface, by the same name.
         Nothing comes in by the one that was."""
         try:
-            if self.interface != brought_by(self.host):
+            if not self.server or self.interface != brought_by(self.host):
                 self.close()
                 await self.open()
         except OSError:
-            pass  # (it has none just now)
+            pass  # (it has none just now, or the port is taken: the next time)
 
     def close(self):
         if self.server:
             self.server.close()
+            self.server = None
 
 
 def number_of(path):

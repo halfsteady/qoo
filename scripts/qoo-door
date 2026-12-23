@@ -490,9 +490,6 @@ class Door:
             screen.wishes[web] = size
             await asyncio.shield(self.fit(screen))
             await self.show(web, screen.socket, [], screen)
-            there = {one["id"] for one in (await self.qoo.cmd("audiences")).get("audiences", [])}
-            await web.close("The connection was lost." if screen.id in there else
-                            "Your screen was closed at the main screen.")
         finally:
             screen.viewers -= 1
             screen.wishes.pop(web, None)
@@ -502,6 +499,10 @@ class Door:
                 screen.left += 1
                 screen.end = asyncio.get_running_loop().call_later(
                     self.options.stay, lambda left=screen.left: asyncio.ensure_future(self.gone(who, screen, left)))
+        if not web.closed:  # (they are still there, and are told why it ended)
+            there = {one["id"] for one in (await self.qoo.cmd("audiences")).get("audiences", [])}
+            await web.close("The connection was lost." if screen.id in there else
+                            "Your screen was closed at the main screen.")
 
     async def gone(self, who, screen, left):
         """They have not come back. (Unless they did, and have just left again:
