@@ -127,6 +127,9 @@ struct qoo_launcher {
 	int selected;
 	int scroll;
 
+	uint64_t does; // stands for what a click in it does,
+	int counted;   // and how high it was when a picture of it was last made old
+
 	struct wl_event_source *repeat_timer;
 	uint32_t repeat_keycode;
 	xkb_keysym_t repeat_sym;
@@ -134,11 +137,13 @@ struct qoo_launcher {
 };
 struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor);
 void qoo_launcher_fade(struct qoo_launcher *launcher, struct wlr_scene_buffer *tag);
+void qoo_popup_changed(struct qoo_launcher *launcher);
 void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	int height);
 
 /* sheet.c */
 void qoo_sheet_render(struct qoo_launcher *launcher);
+uint64_t qoo_sheet_does(const struct qoo_sheet *sheet);
 bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	const char *text);
 void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly);

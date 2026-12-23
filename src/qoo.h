@@ -505,7 +505,8 @@ struct qoo_server {
 	struct qoo_output *ipc_fence; // the one screen the running command may see
 	struct qoo_cursor *ipc_cursor; // the lent cursor the running command acts as
 	struct qoo_output *ipc_frame; // it goes by a picture of that screen,
-	bool ipc_bar_old;             // in which the bar is another one
+	bool ipc_bar_old;             // in which the bar is another one,
+	bool ipc_menu_old;            // or what its own menu does
 	void *ipc_current;     // the control connection whose command is running
 	struct qoo_ask ask;
 	struct qoo_lock *lock;
@@ -640,6 +641,7 @@ struct qoo_cursor {
 	uint64_t focus_seq, key_seq, pointer_seq;
 	double scrolled; // over its launcher, short of a whole row so far
 	uint32_t focus_gen; // counts changes to where this cursor's keys go
+	uint32_t menu_gen;  // and to what a click in its launcher or menu does
 	uint32_t unheard;   // ... and those an app did not get, for a menu in another window
 	/* A lent cursor may be kept to one screen: it cannot leave it, and the
 	 * windows on other screens are not its to see, click or type in. */
@@ -880,6 +882,9 @@ struct qoo_layer {
 	 * cursor works on a desktop out of sight, this is out of sight too. */
 	uint32_t lent_to;
 	bool put_away;
+	/* What there was of it when a picture of that was last made old. */
+	struct wlr_box counted;
+	int counted_in;
 	struct wl_listener map;
 	struct wl_listener unmap;
 	struct wl_listener commit;
@@ -1218,6 +1223,7 @@ struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark)
 #define QOO_OTHERS_MENU "somebody else's launcher or menu is open there, and a click on it does " \
 	"nothing: wait for it to close, or use another place"
 #define QOO_BAR_OLD "what is in the bar is not where it was in that picture; look again"
+#define QOO_MENU_OLD "what is in that menu is not what it was in that picture; look again"
 #define QOO_NOT_IN_PICTURE "that place is on another screen than the one in that picture"
 #define QOO_NOT_TO_MOVE "this qooer may click and type in that window, and not move, " \
 	"resize or close it"

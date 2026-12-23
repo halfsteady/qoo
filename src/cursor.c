@@ -735,14 +735,15 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 	struct qoo_hit hit;
 	qoo_cursor_hit_there(cursor, lx, ly, &hit);
 	struct qoo_server *server = cursor->server;
-	bool aside = server->ipc_frame && !cursor->own &&
-		qoo_output_at(server, lx, ly) != server->ipc_frame;
-	if (hit.part == QOO_HIT_PANEL && (server->ipc_bar_old || aside)) {
-		return QOO_BAR_OLD;
-	} else if (aside) {
+	if (server->ipc_frame && !cursor->own &&
+			!wlr_box_contains_point(&server->ipc_frame->box, lx, ly)) {
 		return QOO_NOT_IN_PICTURE;
+	} else if (hit.part == QOO_HIT_PANEL && server->ipc_bar_old) {
+		return QOO_BAR_OLD;
 	} else if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner != cursor) {
 		return QOO_OTHERS_MENU; // (that is theirs alone)
+	} else if (hit.part == QOO_HIT_LAUNCHER && server->ipc_menu_old) {
+		return QOO_MENU_OLD;
 	} else if (cursor->launcher) {
 		return NULL; // (a press anywhere only puts that away)
 	}
@@ -762,8 +763,11 @@ void qoo_cursor_hit_there(struct qoo_cursor *cursor, double lx, double ly,
 		cursor->guest_x = x;
 		cursor->guest_y = y;
 	} else {
+		/* (It does not leave the screen it is kept to, nor the desktop out of sight.) */
+		struct qoo_shadow *view = qoo_cursor_view(cursor);
+		struct qoo_output *on = view ? view->output : cursor->fence;
 		wlr_output_layout_closest_point(cursor->server->output_layout,
-			cursor->fence ? cursor->fence->wlr_output : NULL, lx, ly, &lx, &ly);
+			on ? on->wlr_output : NULL, lx, ly, &lx, &ly);
 		cursor_hit_test(cursor, lx, ly, hit);
 	}
 }

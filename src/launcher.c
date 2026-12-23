@@ -35,6 +35,48 @@ static void launcher_fit(struct qoo_launcher *launcher) {
 	launcher->rows = width <= 0 || rows > LAUNCHER_ROWS ? LAUNCHER_ROWS : rows < 1 ? 1 : rows;
 }
 
+/* It has come, gone, or is somewhere else. (On a screen of somebody's own that is in
+ * no picture but theirs.) */
+static void popup_counts(struct qoo_launcher *launcher) {
+	launcher->counted = launcher->height;
+	if (!launcher->cursor->glass) {
+		qoo_arrange_changed_by(launcher->cursor);
+	}
+}
+
+static uint64_t mix(uint64_t sum, const void *of, size_t size) {
+	const unsigned char *bytes = of;
+	for (size_t i = 0; i < size; i++) {
+		sum = (sum ^ bytes[i]) * 0x100000001b3u;
+	}
+	return sum;
+}
+
+/* It was drawn anew. Does a click in it still do what it did? If not, that is noted
+ * for whoever goes by a picture of it. (Which row is lit makes no difference.) */
+void qoo_popup_changed(struct qoo_launcher *launcher) {
+	uint64_t does = 0xcbf29ce484222325u;
+	if (launcher->sheet) {
+		does = qoo_sheet_does(launcher->sheet);
+	} else {
+		for (int i = 0; i < visible_rows(launcher); i++) {
+			int at = launcher->scroll + i;
+			int row = at < launcher->nresults ? launcher->results[at] : LAUNCHER_RUN - 1;
+			does = mix(does, &row, sizeof(row));
+			if (row == LAUNCHER_RUN) {
+				does = mix(does, launcher->query, strlen(launcher->query));
+			}
+		}
+	}
+	if (does != launcher->does) {
+		launcher->does = does;
+		launcher->cursor->menu_gen++;
+	}
+	if (launcher->height != launcher->counted) {
+		popup_counts(launcher);
+	}
+}
+
 static void launcher_render(struct qoo_launcher *launcher) {
 	if (launcher->sheet) {
 		qoo_sheet_render(launcher);
@@ -142,6 +184,7 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	qoo_canvas_end(cr);
 	qoo_scene_set_buffer(launcher->node, buffer);
 	wlr_buffer_drop(buffer);
+	qoo_popup_changed(launcher);
 }
 
 /* Would the shell find something to run in this? Where it is more than a
@@ -211,7 +254,7 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	}
 	cursor->launcher = NULL;
 	cursor->focus_gen++;
-	qoo_arrange_changed_by(cursor);
+	popup_counts(launcher);
 	wl_event_source_remove(launcher->repeat_timer);
 	wlr_scene_node_destroy(&launcher->node->node);
 	if (launcher->apps) {
@@ -389,7 +432,7 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 	struct qoo_launcher *launcher = calloc(1, sizeof(*launcher));
 	launcher->cursor = cursor;
 	cursor->focus_gen++; // its keys go here now
-	qoo_arrange_changed_by(cursor);
+	popup_counts(launcher);
 	launcher->repeat_timer =
 		wl_event_loop_add_timer(server->loop, launcher_handle_repeat, launcher);
 	launcher->node = wlr_scene_buffer_create(cursor->glass ? cursor->glass :
@@ -458,7 +501,7 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	launcher->height = height;
 	launcher_place_node(launcher);
 	qoo_cursor_tags_fade(cursor->server);
-	qoo_arrange_changed_by(cursor);
+	popup_counts(launcher);
 }
 
 /* The app list with its corner at (x, y), kept fully on its screen even when it

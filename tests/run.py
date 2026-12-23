@@ -6006,6 +6006,92 @@ def test_pictures_of_a_turned_screen(s):
     s.alive()
 
 
+def test_a_click_is_for_what_was_there(s):
+    """What an agent presses is what was in its picture: not another row of its launcher,
+    nor what was behind that, nor something that came over the edge of another screen."""
+    s.cmd("move", 1, 20, 880)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    look = lambda *what: agent.cmd("shot", *(what or ("cursor", cid)))["frame"]
+    stale = lambda told, about: refused(told, "stale_ref") and (told["about"], told["dispatched"]) == (about, False)
+
+    # Another connection of the same share changes what is typed: the row runs something else.
+    app = Told(s, cid, agent=agent)
+    behind = app.new("FULLbehind")
+    agent.cmd("launcher", cid, "open")
+    menu = agent.cmd("launcher", cid)["launcher"]
+    assert len(menu["results"]) > 1, menu
+    row = menu["x"] + 60, menu["first_row_y"] + menu["row_height"] // 2
+    frame = look()
+    agent.cmd("move", cid, row[0], row[1] + menu["row_height"])
+    assert agent.cmd("launcher", cid)["launcher"]["selected"] == 1
+    assert agent.raw(f"guard frame={frame} scroll-at {cid} {row[0]} {row[1]} 0")["ok"], "it was only pointed at"
+    agent.cmd("type", cid, "true one")
+    row = menu["x"] + 60, agent.cmd("launcher", cid)["launcher"]["first_row_y"] + menu["row_height"] // 2
+    frame = look()
+    for _ in "one":
+        s.cmd("key", cid, "BackSpace")
+    s.cmd("type", cid, "two")
+    assert agent.cmd("launcher", cid)["launcher"]["query"] == "true two"
+    told = agent.raw(f"guard frame={frame} click {cid} {row[0]} {row[1]}")
+    assert stale(told, "frame") and "menu" in told["error"] and "launch" not in told, told
+    # Two presses: the first one starts it, and there is nothing there for the second.
+    app.listen()
+    frame = look()
+    told = agent.raw(f"guard frame={frame} click {cid} {row[0]} {row[1]} left 2")
+    assert told["ok"] and told["pressed"] == 1 and told["launch"], told
+    assert not agent.cmd("me")["launcher"]
+    time.sleep(0.2)
+    assert not app.heard("button"), app.heard("button")
+    told = agent.cmd("click", cid, *row, "left", 2)
+    assert told["ok"] and "pressed" not in told, told
+    wait_for(lambda: len(app.heard("button")) == 4, "both presses")
+
+    s.cmd("fullscreen", behind, "off")
+    wait_for(lambda: not s.windows()[behind]["fullscreen"], "it to be a window again")
+
+    # A panel of another program goes to another edge, over what was free there.
+    bars = Told(s, 1, "bars")
+    bars.do("panel", "bar", "overlay")
+    time.sleep(0.3)
+    frame = look()
+    assert agent.raw(f"guard frame={frame} move {cid} 800 500")["ok"]
+    bars.do("edge", "bar", "top")
+    assert stale(agent.raw(f"guard frame={frame} click {cid} 800 60"), "frame")
+    frame = look()
+    bars.do("size", "bar", 400, 300)
+    assert stale(agent.raw(f"guard frame={frame} click {cid} 800 280"), "frame")
+
+    # A window grows by itself, onto the screen beside its own.
+    second = s.cmd("output-add", "800x600")["name"]
+    box = next(o for o in s.cmd("outputs")["outputs"] if o["name"] == second)
+    other = Told(s, 1)
+    s.cmd("move", 1, 100, 120)
+    grows = other.new("grows")
+    w = s.windows()[grows]
+    assert w["x"] + w["width"] <= box["x"] and w["y"] + 100 < box["height"], w
+    time.sleep(0.4)
+    frame = look("screen", second)
+    assert agent.raw(f"guard frame={frame} scroll-at {cid} {box['x'] + 100} {w['y'] + 100} 1")["ok"]
+    other.do("size", "grows", box["x"] - w["x"] + 200, 400)
+    told = agent.raw(f"guard frame={frame} click {cid} {box['x'] + 100} {w['y'] + 100}")
+    assert stale(told, "frame") and "not arranged" in told["error"], told
+
+    # On a desktop out of sight as well, only what was in the picture is pressed, and the
+    # bar of another screen was not.
+    agent.cmd("move", cid, 700, 500)
+    agent.cmd("desktop", cid, 3)
+    time.sleep(0.4)
+    frame = look()
+    for at in ((box["x"] + 100, 300), (box["x"] + 100, 10), (700, -5)):
+        told = agent.raw(f"guard frame={frame} click {cid} {at[0]} {at[1]}")
+        assert stale(told, "frame") and "another screen" in told["error"], (at, told)
+    told = agent.raw(f"guard frame={frame} drag {cid} 700 500 {box['x'] + 100} 10")
+    assert stale(told, "frame"), told
+    assert agent.raw(f"guard frame={frame} click {cid} 700 500")["ok"]
+    s.alive()
+
+
 def test_a_part_of_a_picture(s):
     """A picture of one window is that part of the picture of the screen, whichever way the
     screen is turned and however big things are on it; also with something in front of it
@@ -15084,6 +15170,7 @@ TESTS = [
     test_launcher_runs_commands,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,
+    test_a_click_is_for_what_was_there,
     test_pictures_of_a_turned_screen, test_a_part_of_a_picture, test_a_bar_that_is_drawn_again,
     test_who_is_shown_a_pointer,
     test_overview,

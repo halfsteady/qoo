@@ -74,7 +74,7 @@ container hides which program sent them.
 No screen free, or you are somewhere else? `./dev host` runs that bundle on
 the machine with no screen at all and serves it to a browser (port 6082)
 or a VNC viewer (5902), the way the demo is served. The difference from the
-demo is that nothing is in a container: the launcher has the apps installed
+demo is that no app is in a container: the launcher has the apps installed
 on the machine, a browser included, and they see your real files. In a
 browser it is `http://<this-machine>:6082/`, where everybody has **a screen of
 their own**, or, as an admin, joins the main one (see 5 below). It listens on
@@ -139,7 +139,7 @@ programs, handle windows, switch desktops, and ask for pictures of the
 screen (`shot`, returned in the reply). It cannot act as another cursor,
 make or remove cursors, change screens, lock or quit qoo (not by a command
 and not with the keys for it), write files through `shot`, or see or end
-shares. While the screen is locked it can do nothing at all.
+shares. While the screen is locked it can do nothing but ask about itself (`me`).
 
 A program looks, thinks, then acts, and the desktop may have changed in
 between. So a picture comes with a `frame` name for the arrangement it
@@ -149,9 +149,11 @@ is refused (`"code": "stale_ref"`) if a window, launcher or notification
 has moved since the picture, or if its keys now go somewhere else, say
 because its window closed. What happens on another desktop does not count,
 nor does a bar that has changed, unless the click is in it. (What is in an
-app's window is not part of that, and its own menus and tooltips are not.) A
+app's window is not part of that, and its own menus and tooltips are not. What
+its own launcher or a menu of qoo's says is, for a click in that.) A
 picture is good for the screen that it is of. The answer says what to look at
-again: `"about": "frame"`, `"bar"`, `"focus"`, or `"launch"` (see below). `me`
+again: `"about": "frame"`, `"bar"`, `"focus"`, `"launch"` (see below), or
+`"share"`: all of it, as what this share may see or do was changed. `me`
 says where keys go as well: `"keys_to"` a `window` (the one in `focus`), the
 `launcher`, a `panel` of some other program, or `nothing`.
 Every refusal carries a `code`: `denied`, `paused`, `ended`, `locked`,
@@ -159,7 +161,9 @@ Every refusal carries a `code`: `denied`, `paused`, `ended`, `locked`,
 just now), and says whether anything had been done: `"dispatched": false`
 when it was refused at the outset, `true` for a drag that was stopped half
 way, or a click that was not made because the bar came out as the pointer got
-there (look again before doing anything else). A text stops where its keys
+there (look again before doing anything else). A double click ends with its first
+press if that put away what was there, say a row of the launcher: `"pressed": 1`
+says so. A text stops where its keys
 would go somewhere else, say after a Return in the launcher: `"typed"` is
 how many characters of it were typed. Pausing a share, keeping it to a screen, or closing a
 desktop to it puts everything it saw before out of date as well. A picture
@@ -220,8 +224,8 @@ question on the desktop as a notification with two buttons, *Allow* and
 counts: not a lent cursor's, nor one in the first half second, which may have
 been meant for what was there before. The question lasts only as long as the program that
 asked is still connected. `qooctl share ask-view NAME` asks for less: to
-**watch only**. Such a share gets pictures and the list of windows, and
-qoo refuses it everything else. A program that sends `bind` on its
+**watch only**. Such a share gets pictures, and is told which windows, desktops and
+screens there are; qoo refuses it everything else. A program that sends `bind` on its
 connection ties the share to it: if the program dies, the share ends and
 its cursor goes.
 
@@ -312,7 +316,7 @@ app. Give this to people you would let sit at that app.
 The lent cursor is on the desktop like any other, with its name on its tag.
 No mouse or keyboard is ever attached to a cursor made for a program.
 In the panel its pill has a ring around the dot. **Click the pill to pause
-it** (everything it asks is refused until you click again), **middle-click
+it** (all it can ask then is how things stand with itself, until you click again), **middle-click
 to end the loan**, right-click for a menu with both and the screen it is
 kept to; `qooctl shares`, `share-pause`, `unshare` do the same.
 
@@ -530,7 +534,7 @@ everything, and say what the others may. For all others there is one ladder:
 
 | | |
 |---|---|
-| *Nothing* | it is not there for them: no window, no name, no picture |
+| *Nothing* | it is not there for them: no window, no name, no picture (in a picture of a screen where it is, that place is grey) |
 | *Box* | a grey box where it is, and nothing of what is in it |
 | *Look* | they see it |
 | *Use* | they click, scroll and type in it |

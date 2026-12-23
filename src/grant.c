@@ -441,15 +441,17 @@ void qoo_arrange_changed_of(struct qoo_toplevel *toplevel) {
  * desktops that is kept going out of sight. */
 void qoo_frame_token_for(struct qoo_output *output, struct qoo_shadow *view,
 		char *token, size_t size) {
+	struct qoo_cursor *asks = output->server->ipc_cursor;
+	uint32_t menu = asks ? asks->menu_gen : 0;
 	if (view) {
 		/* (Letters, digits and ._:- only, as for a screen: programs check.) */
-		snprintf(token, size, "F%08x-%s.d%d-%u-%u-%u", qoo_epoch(output->server),
+		snprintf(token, size, "F%08x-%s.d%d-%u-%u-%u.%u", qoo_epoch(output->server),
 			output->wlr_output->name, view->desktop + 1,
-			view->arrange, output->server->token_rev, view->bar);
+			view->arrange, output->server->token_rev, view->bar, menu);
 		return;
 	}
-	snprintf(token, size, "F%08x-%s-%u-%u-%u", qoo_epoch(output->server),
-		output->wlr_output->name, output->arrange, output->server->token_rev, output->bar);
+	snprintf(token, size, "F%08x-%s-%u-%u-%u.%u", qoo_epoch(output->server),
+		output->wlr_output->name, output->arrange, output->server->token_rev, output->bar, menu);
 }
 
 void qoo_frame_token(struct qoo_output *output, char *token, size_t size) {
@@ -457,14 +459,19 @@ void qoo_frame_token(struct qoo_output *output, char *token, size_t size) {
 }
 
 /* The bar changes more often than all else (it says where everybody is), and matters
- * only to who presses something in it: that is noted, and is no reason by itself. */
+ * only to who presses something in it: that is noted, and is no reason by itself. So
+ * is what their own menu does. */
 static bool frame_is(struct qoo_server *server, const char *current, const char *token) {
 	const char *bar = strrchr(current, '-');
 	size_t n = (size_t)(bar - current) + 1;
 	if (strncmp(current, token, n)) {
 		return false;
 	}
-	server->ipc_bar_old = strcmp(current + n, token + n) != 0;
+	const char *menu = strchr(current + n, '.'), *was = strchr(token + n, '.');
+	size_t digits = (size_t)(menu - current) - n;
+	server->ipc_bar_old = !was || (size_t)(was - token) - n != digits ||
+		strncmp(current + n, token + n, digits) != 0;
+	server->ipc_menu_old = !was || strcmp(menu, was) != 0;
 	return true;
 }
 
@@ -475,6 +482,7 @@ bool qoo_frame_current(struct qoo_server *server, const char *token) {
 		qoo_cursor_view(server->ipc_cursor) : NULL;
 	if (view) {
 		qoo_frame_token_for(view->output, view, current, sizeof(current));
+		server->ipc_frame = view->output;
 		return frame_is(server, current, token);
 	}
 	struct qoo_output *output;

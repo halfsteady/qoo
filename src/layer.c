@@ -118,6 +118,23 @@ void qoo_layer_arrange(struct qoo_output *output) {
 
 /* Bars above the windows are put away while a full-screen window is on top
  * of their screen. */
+/* A picture shows it where it was, in front of what it was. */
+static void layer_counts(struct qoo_layer *layer) {
+	struct wlr_box now = {0};
+	int in = layer->layer_surface->current.layer;
+	if (layer->mapped && wlr_scene_node_coords(&layer->scene->tree->node, &now.x, &now.y)) {
+		now.width = layer->layer_surface->surface->current.width;
+		now.height = layer->layer_surface->surface->current.height;
+	} else {
+		now = (struct wlr_box){0};
+	}
+	if (in != layer->counted_in || !wlr_box_equal(&now, &layer->counted)) {
+		layer->counted = now;
+		layer->counted_in = in;
+		qoo_arrange_changed(layer->server, layer->output);
+	}
+}
+
 void qoo_layer_covered(struct qoo_output *output) {
 	struct qoo_layer *layer;
 	wl_list_for_each(layer, &output->server->layers, link) {
@@ -129,6 +146,7 @@ void qoo_layer_covered(struct qoo_output *output) {
 			ls->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP;
 		wlr_scene_node_set_enabled(&layer->scene->tree->node,
 			layer->mapped && !hidden && !layer->put_away);
+		layer_counts(layer);
 	}
 }
 
@@ -295,6 +313,8 @@ static void layer_handle_commit(struct wl_listener *listener, void *data) {
 		wlr_scene_node_reparent(&layer->scene->tree->node,
 			layer->server->layer_shell_tree[ls->current.layer]);
 		qoo_layer_arrange(layer->output);
+	} else {
+		layer_counts(layer); // (what it draws may have another size)
 	}
 	if (layer->mapped && ls->current.keyboard_interactive ==
 			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {

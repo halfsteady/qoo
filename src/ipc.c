@@ -124,12 +124,20 @@ static void reply_busy(FILE *out, const char *message) {
  * cursor's to use. */
 static bool barred(struct qoo_cursor *cursor, double x, double y, FILE *out) {
 	const char *why = qoo_cursor_barred(cursor, x, y);
-	if (why && (!strcmp(why, QOO_BAR_OLD) || !strcmp(why, QOO_NOT_IN_PICTURE))) {
+	if (why && (!strcmp(why, QOO_BAR_OLD) || !strcmp(why, QOO_NOT_IN_PICTURE) ||
+			!strcmp(why, QOO_MENU_OLD))) {
 		reply_stale(out, !strcmp(why, QOO_BAR_OLD) ? "bar" : "frame", why, false);
 	} else if (why) {
 		reply_refused(out, !strcmp(why, QOO_OTHERS_MENU) ? "busy" : "denied", why);
 	}
 	return why != NULL;
+}
+
+/* Is the same thing there, to press? (These are compared, and not looked into: one of
+ * them may be gone.) */
+static bool same_there(const struct qoo_hit *a, const struct qoo_hit *b) {
+	return a->part == b->part && a->toplevel == b->toplevel && a->layer == b->layer &&
+		a->launcher_owner == b->launcher_owner && a->toast_id == b->toast_id;
 }
 
 /* Where a cursor has come to: on the screens, or on the one of its own. */
@@ -415,12 +423,26 @@ static int characters(const char *text, size_t bytes) {
 	return n;
 }
 
+/* Why something that was under way had to stop: one of the codes, or that what it went
+ * by is not so any more, which is said as "stale_ref" and with what that was. */
+#define SHARE_OLD "share" // what is seen and may be done has changed
+#define KEYS_OLD "focus"
+
+static const char *stopped_words(const char *code, char *words, size_t size) {
+	bool old = !strcmp(code, SHARE_OLD) || !strcmp(code, KEYS_OLD);
+	snprintf(words, size, old ? "\"code\":\"stale_ref\",\"about\":\"%s\"" :
+		"\"code\":\"%s\"", code);
+	return words;
+}
+
 /* What became of a text that was not typed to its end. */
 static void typing_cut(char *reply, size_t size, const char *code, int typed) {
+	char words[60];
 	snprintf(reply, size, "{\"ok\":false,\"error\":\"the typing was cut short%s\","
-		"\"code\":\"%s\",\"dispatched\":true,\"typed\":%d}",
-		!strcmp(code, "stale_ref") ? ": the keys go somewhere else now" :
-		!strcmp(code, "busy") ? ": " MENU_OPEN : "", code, typed);
+		"%s,\"dispatched\":true,\"typed\":%d}",
+		!strcmp(code, KEYS_OLD) ? ": the keys go somewhere else now" :
+		!strcmp(code, "busy") ? ": " MENU_OPEN : "",
+		stopped_words(code, words, sizeof(words)), typed);
 }
 
 static bool ipc_client_busy(struct ipc_client *client);
@@ -866,16 +888,16 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (!strcmp(cmd, "scroll-at") && (!arg_optional(&rest, &amounts[0], out) ||
 				!arg_optional(&rest, &amounts[1], out))) return;
 		if (barred(cursor, x, y, out)) return;
-		if (!strcmp(cmd, "drag")) { // (a window can be let go of on a desktop's button)
-			const char *why = qoo_cursor_barred(cursor, to_x, to_y);
-			if (why && !strcmp(why, QOO_BAR_OLD) && barred(cursor, to_x, to_y, out)) return;
+		if (!strcmp(cmd, "drag")) { // (it may end on another screen, but not in a bar that is another)
+			struct qoo_hit end;
+			qoo_cursor_hit_there(cursor, to_x, to_y, &end);
+			if (end.part == QOO_HIT_PANEL && barred(cursor, to_x, to_y, out)) return;
 		}
-		struct qoo_hit meant, there;
+		struct qoo_hit meant, there, still;
 		qoo_cursor_hit_there(cursor, x, y, &meant);
 		qoo_cursor_warp(cursor, x, y, now);
 		qoo_cursor_hit_there(cursor, x, y, &there);
-		if (server->ipc_frame && (meant.part != there.part ||
-				meant.toplevel != there.toplevel || meant.layer != there.layer)) {
+		if (server->ipc_frame && !same_there(&meant, &there)) {
 			/* (The bar comes out from the edge when a pointer gets there.) */
 			reply_stale(out, "frame", "something came out there as the pointer arrived, "
 				"and nothing was pressed; look again", true);
@@ -916,13 +938,23 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				wl_event_source_timer_update(client->drag_timer, DRAG_STEP_MS);
 				return;
 			}
-			for (int i = 0; i < count; i++, now += 12) {
+			int pressed = 0;
+			for (; pressed < count; pressed++, now += 12) {
+				if (pressed > 0) { // (the first may have put away what was there)
+					qoo_cursor_hit_there(cursor, x, y, &still);
+					if (!same_there(&there, &still)) break;
+				}
 				qoo_cursor_button(cursor, now, button,
 					WL_POINTER_BUTTON_STATE_PRESSED);
 				qoo_cursor_frame(cursor);
 				qoo_cursor_button(cursor, now + 9, button,
 					WL_POINTER_BUTTON_STATE_RELEASED);
 				qoo_cursor_frame(cursor);
+			}
+			if (pressed < count) {
+				qoo_cursor_glass(cursor, &x, &y);
+				fprintf(out, "{\"ok\":true,\"x\":%d,\"y\":%d,\"pressed\":%d}", (int)x, (int)y, pressed);
+				return;
 			}
 		}
 		write_place(out, cursor);
@@ -1027,7 +1059,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		struct ipc_client *client = server->ipc_current;
 		if (rest[typed] && aside) {
 			char reply[240];
-			typing_cut(reply, sizeof(reply), "stale_ref", characters(rest, typed));
+			typing_cut(reply, sizeof(reply), KEYS_OLD, characters(rest, typed));
 			fputs(reply, out);
 			return;
 		} else if (rest[typed] && (client->type_text = strdup(rest + typed))) {
@@ -1853,6 +1885,11 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 				if (*line) *line++ = '\0';
 			}
 		}
+		if (frame || focus) {
+			/* (First what is to be done yet: a bar that is to be drawn, a menu that
+			 * goes with its window. What is said to be as it was is as it is then.) */
+			qoo_panel_flush(server);
+		}
 		const char *code = "denied", *about = NULL;
 		const char *why = qoo_grant_check(server, client->grant, line, &code);
 		struct qoo_grant *grant = qoo_grant_by_id(server, client->grant);
@@ -1884,11 +1921,8 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		char token[96] = "";
 		if (!why && cursor) {
 			qoo_focus_token(cursor, token, sizeof(token));
-			server->ipc_bar_old = false;
+			server->ipc_bar_old = server->ipc_menu_old = false;
 			server->ipc_frame = NULL;
-			if (frame) {
-				qoo_panel_flush(server); // (so that it is known what is in the bars)
-			}
 			if (frame && !qoo_frame_current(server, frame)) {
 				code = "stale_ref";
 				about = "frame";
@@ -1942,7 +1976,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		server->ipc_fence = NULL;
 		server->ipc_cursor = NULL;
 		server->ipc_frame = NULL;
-		server->ipc_bar_old = false;
+		server->ipc_bar_old = server->ipc_menu_old = false;
 	} else {
 		/* Someone at the desk speaking for a cursor: it comes over to the
 		 * desktop that is showing, as it would for its own mouse. */
@@ -2025,7 +2059,7 @@ static const char *ipc_withheld(struct ipc_client *client) {
 	struct qoo_server *server = client->server;
 	if (client->shot_audience) { // (for somebody else, and theirs has changed)
 		return server->locks == client->asked_locks && qoo_audience_current(server,
-			client->shot_audience, client->asked_revision) ? NULL : "stale_ref";
+			client->shot_audience, client->asked_revision) ? NULL : SHARE_OLD;
 	}
 	if (!client->asked) {
 		return NULL;
@@ -2033,7 +2067,7 @@ static const char *ipc_withheld(struct ipc_client *client) {
 	struct qoo_grant *grant = qoo_grant_by_id(server, client->grant);
 	return !grant ? "ended" : grant->paused ? "paused" : server->locked ? "locked" :
 		grant->revision != client->asked_revision ||
-		server->locks != client->asked_locks ? "stale_ref" : NULL;
+		server->locks != client->asked_locks ? SHARE_OLD : NULL;
 }
 
 /* The same for what a cursor is in the middle of doing. */
@@ -2070,8 +2104,9 @@ static int ipc_drag_step(void *data) {
 	client->drag_timer = NULL;
 	char reply[200];
 	if (code) {
-		snprintf(reply, sizeof(reply), "{\"ok\":false,\"error\":"
-			"\"the drag was cut short\",\"code\":\"%s\",\"dispatched\":true}\n", code);
+		char words[60];
+		snprintf(reply, sizeof(reply), "{\"ok\":false,\"error\":\"the drag was cut short\","
+			"%s,\"dispatched\":true}\n", stopped_words(code, words, sizeof(words)));
 	} else {
 		double x, y;
 		qoo_cursor_glass(cursor, &x, &y);
@@ -2095,7 +2130,7 @@ static int ipc_type_step(void *data) {
 		code = "paused";
 	}
 	if (!code && cursor->focus_gen != client->type_gen) {
-		code = "stale_ref";
+		code = KEYS_OLD;
 	}
 	if (!code && qoo_cursor_unheard(cursor)) {
 		code = "busy";
@@ -2108,7 +2143,7 @@ static int ipc_type_step(void *data) {
 		client->type_at += typed;
 		client->typed += characters(rest, typed);
 		if (rest[typed] && aside) {
-			code = "stale_ref";
+			code = KEYS_OLD;
 		} else if (rest[typed]) {
 			wl_event_source_timer_update(client->type_timer, TYPE_STEP_MS);
 			return 0;
@@ -2139,8 +2174,10 @@ static int ipc_type_step(void *data) {
 
 /* (After what has been said of it already, or with nothing before it.) */
 static void write_withheld(FILE *out, const char *code) {
+	char words[60];
 	fprintf(out, "\"ok\":false,\"error\":\"what may be seen there changed while "
-		"the picture was on its way\",\"code\":\"%s\",\"dispatched\":false}\n", code);
+		"the picture was on its way\",%s,\"dispatched\":false}\n",
+		stopped_words(code, words, sizeof(words)));
 }
 
 /* The rest of an answer that has only been sent in part: not any more, if

@@ -3025,6 +3025,18 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	qoo_text_draw(cr, FONT, row->label, lx, ty, (int)(right - lx), color);
 }
 
+/* Stands for what a click in it does: what the rows are, and which part of them is in
+ * sight. */
+uint64_t qoo_sheet_does(const struct qoo_sheet *sheet) {
+	uint64_t does = sheet->drawn;
+	const int at[] = {sheet->kind, sheet->menu, sheet->page, sheet->scroll, sheet->nrows,
+		sheet->cx, sheet->cy, sheet->cw, sheet->ch};
+	for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+		does = (does ^ (uint32_t)at[i]) * 0x100000001b3u;
+	}
+	return does;
+}
+
 void qoo_sheet_render(struct qoo_launcher *launcher) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct qoo_cursor *cursor = launcher->cursor;
@@ -3135,6 +3147,7 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 	qoo_canvas_end(cr);
 	qoo_scene_set_buffer(launcher->node, buffer);
 	wlr_buffer_drop(buffer);
+	qoo_popup_changed(launcher);
 }
 
 /* ---- doing things -------------------------------------------------------- */

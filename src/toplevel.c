@@ -573,9 +573,7 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 	int outer_w = w + 2 * b, outer_h = h + t + 2 * b;
 	bool resized = w != toplevel->content_w || t != toplevel->title_h ||
 		b != toplevel->border_w;
-	if (resized || h != toplevel->content_h) {
-		qoo_arrange_changed_of(toplevel);
-	}
+	bool other = resized || h != toplevel->content_h;
 	if (toplevel->anchored) {
 		int x = toplevel->anchored & WLR_EDGE_LEFT ?
 			toplevel->anchor_right - outer_w : toplevel->tree->node.x;
@@ -613,6 +611,9 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 	toplevel->content_h = h;
 	toplevel->title_h = t;
 	toplevel->border_w = b;
+	if (other) { // (with its new size: it may be over the edge of its screen now)
+		qoo_arrange_changed_of(toplevel);
+	}
 	wlr_scene_node_set_enabled(&toplevel->controls->node, has_controls(toplevel));
 	wlr_scene_node_set_position(&toplevel->controls->node,
 		b + w - 3 * QOO_CONTROL_WIDTH, b);

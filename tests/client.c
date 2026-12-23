@@ -61,6 +61,7 @@ struct surface {
 	struct surface *parent; // of a part of a window
 	struct wl_subsurface *sub;
 	int x, y;
+	struct zwlr_layer_surface_v1 *layer; // if it is a panel
 };
 
 static struct wl_compositor *compositor;
@@ -288,6 +289,7 @@ static void panel_new(const char *name, const char *layer) {
 	struct zwlr_layer_surface_v1 *shown = zwlr_layer_shell_v1_get_layer_surface(
 		layers, surface->wl, NULL, which, name);
 	zwlr_layer_surface_v1_add_listener(shown, &layer_listener, surface);
+	surface->layer = shown;
 	zwlr_layer_surface_v1_set_size(shown, surface->width, surface->height);
 	zwlr_layer_surface_v1_set_anchor(shown, which ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM :
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
@@ -602,6 +604,14 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "child")) {
 		struct surface *of = by_name(word[2]);
 		xdg_toplevel_set_parent(it->toplevel, of ? of->toplevel : NULL);
+	} else if (!strcmp(word[0], "size")) { // (by itself, and at once)
+		it->width = atoi(word[2]);
+		it->height = atoi(word[3]);
+		draw(it);
+	} else if (!strcmp(word[0], "edge") && it->layer) {
+		zwlr_layer_surface_v1_set_anchor(it->layer, !strcmp(word[2], "top") ?
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP : ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
+		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "hide")) {
 		wl_surface_attach(it->wl, NULL, 0, 0);
 		wl_surface_commit(it->wl);
