@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Open again what was open.** After a restart, Apps offers to reopen the apps you picked there, on their desktops. Choose the × to pass, or turn the offer off in Settings → General.
+- Fixed: qoo told to stop from outside, as when the machine is turned off, was killed on the spot instead of ending in order. And after it had died, `./dev host` could find its port taken by the sign-in of the session before.
 
 - **Everybody with a screen of their own.** One address (`./dev host`, or `qoo-door`): whoever opens it in a browser says what they are called, and has the same desktops and windows as everybody on a screen that is theirs. They go to another desktop, and look about an infinite one, without turning anybody else's. Or they join the main screen. Reload the page and it is as it was. On a phone there is a field to type in.
 - **Signing in, through Tailscale.** `./dev host`, and `qoo-share --door --tailnet`, know whose machine somebody comes from. You are an admin at once; anybody else is asked about on the main screen before they see anything, and can be shown out again in Settings → Qooers. What you say of somebody goes with their account. The main screen is for admins, and its VNC port only for this machine. `QOO_HOST_SIGNIN=off` and `--no-signin` do without.

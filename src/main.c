@@ -72,6 +72,15 @@ int main(int argc, char *argv[]) {
 	}
 	wlr_log_init(verbosity, NULL);
 
+	/* These are asked for further down. But a library may start a thread before that (Pango
+	 * does, for the fonts), and one that does not hold them back is given them in our
+	 * place, and all of qoo dies of it. A thread starts with what is held back here. */
+	sigset_t ours;
+	sigemptyset(&ours);
+	sigaddset(&ours, SIGINT);
+	sigaddset(&ours, SIGTERM);
+	sigprocmask(SIG_BLOCK, &ours, NULL);
+
 	struct qoo_server server = {0};
 	server.ipc_fd = -1;
 	wl_list_init(&server.pastes);

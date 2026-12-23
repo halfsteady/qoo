@@ -61,6 +61,8 @@ status=0
 WD=$(cat "$MARK" 2>/dev/null || true)
 rm -f "$MARK"
 if [ -n "$WD" ]; then
+	# (What says who comes ends when its file does, and has the port until then.)
+	rm -rf "$XDG_RUNTIME_DIR/qoo-gate-$WD"-*
 	{
 		docker ps -aq --filter "name=^qoo-apps-$WD\$" --filter "name=^qoo-share-$WD-"
 		# (Those of agents, by the control socket: see qoo-apart.)
@@ -69,6 +71,7 @@ if [ -n "$WD" ]; then
 	while read -r id; do
 		docker rm -f "$id" >/dev/null 2>&1 || true
 	done
+	docker network rm "qoo-share-$WD-net" >/dev/null 2>&1 || true
 	rm -rf "$XDG_RUNTIME_DIR/qoo-apps-$WD"
 	rm -f "$XDG_RUNTIME_DIR/qoo-share-$WD"-*.screen
 	if systemctl --user show-environment 2>/dev/null | grep -qx "WAYLAND_DISPLAY=$WD"; then

@@ -16513,17 +16513,64 @@ rm -f "$XDG_RUNTIME_DIR/qoo-wayland-7.sock"
 
     def left(self):
         """What there is of it: containers, networks, gates and programs."""
-        running = []
+        lines, parent = {}, {}
         for pid in filter(str.isdigit, os.listdir("/proc")):
             try:
                 with open(f"/proc/{pid}/cmdline") as f:
-                    line = f.read().replace("\0", " ")
+                    lines[pid] = f.read().replace("\0", " ")
+                with open(f"/proc/{pid}/stat") as f:
+                    parent[pid] = f.read().rpartition(")")[2].split()[1]
             except OSError:
                 continue
-            if "scripts/qoo-gate" in line or "scripts/hw.sh" in line:
-                running.append("qoo-gate" if "scripts/qoo-gate" in line else "hw.sh")
+        # (A script that is about to start something is there twice for a moment.)
+        running = ["qoo-gate" if "scripts/qoo-gate" in line else "hw.sh" for pid, line in lines.items()
+                   if ("scripts/qoo-gate" in line or "scripts/hw.sh" in line) and lines.get(parent.get(pid)) != line]
         return (sorted(os.listdir(self.fake + "/containers")), sorted(os.listdir(self.fake + "/nets")),
                 [n for n in os.listdir(self.run) if n.startswith("qoo-gate")], sorted(running))
+
+
+def test_told_to_stop(s):
+    """A machine that is turned off, or Ctrl+C where it was started: qoo ends as it does when
+    somebody asks for it in the menu. A library's thread may have been there before qoo said
+    that these signals are its own, and must not be given them: all of qoo dies of that."""
+    for name, number in (("term", signal.SIGTERM), ("int", signal.SIGINT)):
+        home = Reopening(types.SimpleNamespace(name=name, dir=tempfile.mkdtemp(prefix="told-", dir=s.dir)))
+        q = Session(f"{s.name}-{name}", env=home.env)
+        try:
+            q.cmd("move", 1, 400, 300)
+            home.launch(q, "scribble")
+            assert len(os.listdir(f"/proc/{q.proc.pid}/task")) > 1, "no other thread: this says nothing"
+            q.proc.send_signal(number)
+            assert q.proc.wait(timeout=5) == 0
+            assert "scribble" in read(home.state)
+            assert not os.path.exists(q.env.get("QOO_SOCKET") or os.path.join(q.runtime, "qoo-wayland-0.sock"))
+        finally:
+            q.close()
+
+
+def test_a_session_that_dies(s):
+    """scripts/hw.sh, when qoo is killed: who says who comes in goes too, and does not keep
+    the port from the next one. Those of another session are left alone."""
+    top = os.path.join(s.dir, "top")
+    run = os.path.join(s.dir, "there")
+    for d in (top + "/scripts", top + "/dist/bin", run):
+        os.makedirs(d)
+    shutil.copy(os.path.join(ROOT, "scripts", "hw.sh"), top + "/scripts/hw.sh")
+    told = os.path.join(s.dir, "docker.txt")
+    for name, text in (("qoo", 'WAYLAND_DISPLAY=wayland-7 sh -c "$QOO_STARTUP"\nkill -9 $$\n'),
+                       ("docker", f'echo "$@" >>{told}\n'),
+                       ("dbus-update-activation-environment", "exit 0\n"), ("systemctl", "exit 1\n")):
+        with open(f"{top}/dist/bin/{name}", "w") as f:
+            f.write("#!/bin/sh\n" + text)
+        os.chmod(f"{top}/dist/bin/{name}", 0o755)
+    for display in ("wayland-7", "wayland-77"):
+        os.makedirs(f"{run}/qoo-gate-{display}-5902")
+        open(f"{run}/qoo-gate-{display}-5902/on", "w").close()
+    env = {**os.environ, "XDG_RUNTIME_DIR": run, "PATH": f"{top}/dist/bin:{os.environ['PATH']}"}
+    done = subprocess.run(["sh", top + "/scripts/hw.sh", "--headless"], env=env, capture_output=True, text=True, timeout=20)
+    assert done.returncode == 137, done
+    assert os.listdir(run) == ["qoo-gate-wayland-77-5902"], os.listdir(run)
+    assert "network rm qoo-share-wayland-7-net" in read(told), read(told)
 
 
 def test_serving_a_session(s):
@@ -19878,7 +19925,7 @@ TESTS = [
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_a_door_without_the_main_screen,
-    test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
+    test_told_to_stop, test_a_session_that_dies, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
     test_kept_by_settings_that_are_damaged, test_an_agent_that_is_off_a_desktop, test_whoever_is_known_is_not_forgotten_for_another,
