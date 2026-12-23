@@ -9770,15 +9770,15 @@ def test_a_screen_is_fitted_one_at_a_time(s):
             await asyncio.sleep(0.02)
             asked.append(words[-1])
             busy.clear()
-            if words[-1] == "666x666":
+            if words[-1] == "666x666@1":
                 raise ConnectionError("gone")
-            return {"ok": words[-1] != "3840x2160"}
+            return {"ok": words[-1] not in ("3840x2160@1", "800x600@3")}
 
     async def look():
         it = door.Door.__new__(door.Door)
         it.qoo = Slow()
-        screen = door.Screen({"id": 1, "socket": "x", "width": 1000, "height": 700})
-        for n, size in (("a", (900, 640)), ("b", (720, 520)), ("c", (390, 750))):
+        screen = door.Screen({"id": 1, "socket": "x", "width": 1000, "height": 700, "dense": 1})
+        for n, size in (("a", (900, 640, 1)), ("b", (720, 520, 2)), ("c", (390, 750, 3))):
             screen.wishes[n] = size
             it.fit(screen)
         await asyncio.sleep(0.01)
@@ -9786,29 +9786,29 @@ def test_a_screen_is_fitted_one_at_a_time(s):
             del screen.wishes[n]
             it.fit(screen)
         await screen.fit
-        assert asked == ["900x640", "390x750"] and screen.size == (390, 750), asked
-        screen.wishes["d"] = (500, 500)  # (not the first: nothing to be done)
+        assert asked == ["900x640@1", "390x750@3"] and screen.size == (390, 750, 3), asked
+        screen.wishes["d"] = (500, 500, 1)  # (not the first: nothing to be done)
         await it.fit(screen)
         assert len(asked) == 2
-        screen.wishes = {"d": (666, 666)}  # one that goes wrong is not the last
+        screen.wishes = {"d": (666, 666, 1)}  # one that goes wrong is not the last
         try:
             await it.fit(screen)
             assert False
         except ConnectionError:
-            screen.wishes = {"d": (640, 480)}
+            screen.wishes = {"d": (640, 480, 1)}
         await it.fit(screen)
-        assert screen.size == (640, 480)
+        assert screen.size == (640, 480, 1)
         # One that is refused is not asked for again; but another that was wished
-        # meanwhile is seen to.
+        # meanwhile is seen to: as sharp as it can be had.
         asked.clear()
-        screen.wishes = {"e": (3840, 2160), "f": (800, 600)}
+        screen.wishes = {"e": (3840, 2160, 1), "f": (800, 600, 3)}
         await it.fit(screen)
-        assert asked == ["3840x2160"] and screen.size == (640, 480), asked
+        assert asked == ["3840x2160@1"] and screen.size == (640, 480, 1), asked
         it.fit(screen)
         await asyncio.sleep(0.01)
         del screen.wishes["e"]
         await it.fit(screen)
-        assert asked == ["3840x2160"] * 2 + ["800x600"] and screen.size == (800, 600), asked
+        assert asked == ["3840x2160@1"] * 2 + ["800x600@3", "800x600@2"] and screen.size == (800, 600, 3), asked
 
     asyncio.run(look())
     s.alive()
@@ -11352,7 +11352,7 @@ def test_each_gets_their_own_answer(s):
 
         # Who left, came back and has just left again has all the time there is:
         # the end of the first time does not count.
-        screen = door.Screen({"id": 7, "socket": "", "width": 800, "height": 600})
+        screen = door.Screen({"id": 7, "socket": "", "width": 800, "height": 600, "dense": 1})
         here = types.SimpleNamespace(turn=asyncio.Lock(), screens={3: screen}, qoo=qoo)
         screen.left = 2
         await door.Door.gone(here, 3, screen, 1)
