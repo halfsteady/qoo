@@ -133,6 +133,7 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 	} else {
 		/* What a person had open (Settings, say) is not lent along. */
 		qoo_launcher_close(cursor);
+		qoo_primary_drop(cursor); // an existing cursor changes hands
 	}
 	grant->id = ++server->next_grant_id;
 	grant->revision = 1;

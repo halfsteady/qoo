@@ -270,6 +270,7 @@ bool qoo_lock(struct qoo_server *server) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_launcher_close(cursor);
+		qoo_primary_drop(cursor);
 		qoo_cursor_end_interactive(cursor);
 		qoo_cursor_leave_cseat(cursor);
 	}

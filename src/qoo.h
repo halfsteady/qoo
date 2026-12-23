@@ -760,6 +760,9 @@ struct qoo_cursor {
 	uint64_t clip_generation;
 	struct qoo_clip_keep *clip_keep; // somebody else is in that app: read, to be held here
 
+	struct qoo_primary *primary;
+	uint64_t primary_generation;
+
 	/* A guest's: the audience they are, and where they point in the picture
 	 * they have. (What wlr_cursor says is for others to see.) */
 	uint32_t guest;
@@ -778,6 +781,11 @@ struct qoo_told {
 	uint32_t first, last, at; // (and when the last one was)
 	uint32_t who;             // the serial of the cursor
 	uint64_t clip;            // which of its clipboards that one had then
+};
+
+struct qoo_primary_event {
+	uint32_t who, first, last, at, window, opening, locks, grant, revision;
+	uint64_t generation;
 };
 
 /* The private wl_seat of one client. */
@@ -802,6 +810,9 @@ struct qoo_cseat {
 	uint32_t copy_grant, copy_revision, copy_locks, copy_window;
 	struct qoo_told told[QOO_TOLD];
 	unsigned int ntold; // how many there have been (the last is at ntold - 1)
+	struct qoo_primary_event primary_events[QOO_TOLD];
+	unsigned primary_next;
+	uint32_t primary_by; // whose middle press this seat was offered text for
 	bool guests; // the last to do anything at all there was a guest
 	bool user;   // ... or anybody who may click and type in it, and no more
 	struct wlr_data_source *offered_clip; // real source behind the current selection proxy
@@ -1807,6 +1818,17 @@ void qoo_foreign_unmap(struct qoo_toplevel *toplevel);
 void qoo_foreign_output_destroy(struct qoo_server *server,
 	struct wlr_output *output);
 bool qoo_idle_inhibited(struct qoo_server *server);
+
+/* PRIMARY uses separate serials, selection and offers. */
+void qoo_primary_told(struct qoo_cseat *cs, struct qoo_cursor *by,
+	uint32_t first, uint32_t last);
+void qoo_primary_request(struct qoo_cseat *cs, struct wlr_primary_selection_source *source,
+	uint32_t serial);
+void qoo_primary_focus(struct qoo_cseat *cs, struct qoo_cursor *by);
+void qoo_primary_near(struct qoo_cseat *cs, struct qoo_cursor *here, bool take);
+void qoo_primary_paste(struct qoo_cseat *cs, struct qoo_cursor *by);
+void qoo_primary_drop(struct qoo_cursor *by);
+void qoo_primary_obey(struct qoo_cursor *by);
 
 /* clipboard.c */
 struct qoo_cursor *qoo_cseat_user(struct qoo_cseat *cs);

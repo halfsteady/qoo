@@ -53,8 +53,8 @@ struct qoo_door {
 /* What an app needs. All that is not named here it does not find: pictures of
  * the screens, pointers and keyboards of its own making, the list of windows,
  * bars and covers over everything, where the screens are and their settings,
- * keeping the screen from locking, and whatever is added to qoo later. (The
- * middle-click selection stays within an app, see cseat.c. A token from
+ * keeping the screen from locking, and whatever is added to qoo later. (A
+ * middle press offers the selection for that paste. A token from
  * xdg_activation is good for the cursor it was given to, and what it brings
  * forward is a window of the asker's own.) */
 bool qoo_door_lets(const struct wl_global *global) {

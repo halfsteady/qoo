@@ -97,6 +97,7 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	}
 	cs->keyboard_owner = owner;
 	qoo_clip_others(cs, owner);
+	qoo_primary_focus(cs, owner);
 	if (!owner) {
 		wlr_seat_keyboard_notify_clear_focus(cs->seat);
 		return;
@@ -171,6 +172,7 @@ void qoo_cseat_told(struct qoo_cseat *cs, struct qoo_cursor *cursor, uint32_t be
 	if (now == before) {
 		return; // (it was not told)
 	}
+	qoo_primary_told(cs, cursor, before + 1, now);
 	struct qoo_told *told = &cs->told[(cs->ntold - 1) % QOO_TOLD];
 	if (cs->ntold == 0 || told->who != cursor->serial ||
 			told->clip != cursor->clip_generation) {
@@ -220,8 +222,7 @@ static void cseat_request_set_primary_selection(struct wl_listener *listener,
 	struct qoo_cseat *cs =
 		wl_container_of(listener, cs, request_set_primary_selection);
 	struct wlr_seat_request_set_primary_selection_event *event = data;
-	/* Primary selection (middle-click paste) stays inside the app for now. */
-	wlr_seat_set_primary_selection(cs->seat, event->source, event->serial);
+	qoo_primary_request(cs, event->source, event->serial);
 }
 
 static void cseat_request_start_drag(struct wl_listener *listener, void *data) {

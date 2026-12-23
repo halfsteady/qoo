@@ -1064,6 +1064,14 @@ that, in the compositor:
   inside one app too: once somebody else types in the app you copied from, qoo
   keeps your copy (up to 8 MB of it) and they paste their own. An app that is
   slow to copy still copies for whoever asked it to.
+- **Middle-click paste** follows the cursor that selected the text. In
+  apps that support Wayland primary selection, select in one window and
+  press the middle button in another. Moving over somebody else's selection
+  leaves it alone. When another person selects or middle-clicks in that app,
+  qoo can hold up to 1 MiB of the first person's text while they can use
+  the original window. Locking clears these selections. GTK apps have it
+  switched off since GNOME 50; to have it there:
+  `gsettings set org.gnome.desktop.interface gtk-enable-primary-paste true`.
 - **Menus and popups** opened by one cursor don't swallow anyone else's input.
 - **The shell follows the same rule.** The panel is shared but acts for
   whoever clicks it; a launcher belongs to one cursor; a notification belongs
@@ -1104,8 +1112,7 @@ art: <https://blinry.org/multi-seat-wayland/>.
 
 ## What is not there yet
 
-- **Dragging between apps**, and middle-click paste between apps. Both work
-  inside one app; across apps they need the same bridge the clipboard has.
+- **Dragging between apps**. Dragging inside one app works.
 - **Xwayland** (X11-only apps), touch, tablets, input methods.
 - **Third-party screen lockers** (swaylock and others use a separate
   protocol). Only the built-in lock is supported. Of an app's notification

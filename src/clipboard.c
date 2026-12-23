@@ -722,6 +722,350 @@ struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done don
 	return read;
 }
 
+/* ---- PRIMARY: selecting and middle-clicking --------------------------------
+ *
+ * Independent of the regular clipboard. Only the bounded pipe reader and
+ * writer above are shared. The native source stays with the selecting app
+ * until another selection or an actual middle press in that same app.
+ * A seat gets a proxy only for a paste, never for passing over an app. */
+struct qoo_primary {
+	struct qoo_cursor *by;
+	struct qoo_primary_event origin;
+	struct wlr_primary_selection_source *native;
+	struct wl_listener destroy;
+	struct qoo_clip_read *reading;
+	struct text *held;
+};
+
+struct primary_offer {
+	struct wlr_primary_selection_source base;
+	struct qoo_cseat *cs;
+	struct qoo_primary_event to;
+};
+
+static struct qoo_cursor *primary_owner(struct qoo_server *server,
+		const struct qoo_primary_event *e) {
+	if (server->locked || e->locks != server->locks) return NULL;
+	struct qoo_cursor *by;
+	wl_list_for_each(by, &server->cursors, link) {
+		if (by->serial != e->who) continue;
+		struct qoo_grant *g = qoo_grant_for_cursor(server, by->id);
+		if (by->primary_generation != e->generation || (g ? g->id : 0) != e->grant ||
+				(g && (!g->own_cursor || g->paused || g->view || g->revision != e->revision))) {
+			return NULL;
+		}
+		struct qoo_toplevel *w = qoo_toplevel_by_id(server, e->window);
+		return w && w->mapped && w->opening == e->opening && w->output &&
+			qoo_may_use(by, w) && qoo_level_told(by, w) >= QOO_USE ? by : NULL;
+	}
+	return NULL;
+}
+
+static struct qoo_primary_event primary_event(struct qoo_cursor *by,
+		struct qoo_toplevel *w) {
+	struct qoo_grant *g = qoo_grant_for_cursor(by->server, by->id);
+	return (struct qoo_primary_event){.who = by->serial, .generation = by->primary_generation,
+		.window = w->id, .opening = w->opening, .locks = by->server->locks,
+		.grant = g ? g->id : 0, .revision = g ? g->revision : 0, .at = qoo_now_msec()};
+}
+
+void qoo_primary_told(struct qoo_cseat *cs, struct qoo_cursor *by,
+		uint32_t first, uint32_t last) {
+	if (!by->focus || by->focus->cseat != cs || by->layer_focus) return;
+	struct qoo_primary_event *e = &cs->primary_events[cs->primary_next++ % QOO_TOLD];
+	*e = primary_event(by, by->focus);
+	e->first = first;
+	e->last = last;
+}
+
+static void primary_show(struct qoo_cseat *cs, struct primary_offer *offer) {
+	cs->primary_by = offer ? offer->to.who : 0;
+	/* As for a clipboard proxy, leave room for an earlier answer from
+	 * another hand. The PRIMARY event ring decides whether it counts. */
+	wlr_seat_set_primary_selection(cs->seat, offer ? &offer->base : NULL,
+		wl_display_next_serial(cs->server->display) - LONG_AGO);
+}
+
+void qoo_primary_focus(struct qoo_cseat *cs, struct qoo_cursor *by) {
+	/* A paste offer is good for that focus only. Removing a proxy
+	 * does not cancel an app's native highlight. */
+	if (cs->primary_by && (!by || cs->primary_by != by->serial)) {
+		primary_show(cs, NULL);
+	}
+	qoo_primary_near(cs, by, false);
+}
+
+static void primary_cancel(struct qoo_primary *p) {
+	struct wlr_primary_selection_source *source = p->native;
+	if (source) {
+		p->native = NULL;
+		wl_list_remove(&p->destroy.link);
+		wlr_primary_selection_source_destroy(source);
+	}
+}
+
+void qoo_primary_drop(struct qoo_cursor *by) {
+	struct qoo_primary *p = by->primary;
+	by->primary = NULL;
+	by->primary_generation++;
+	if (!p) return;
+	struct qoo_cseat *cs;
+	wl_list_for_each(cs, &by->server->cseats, link) {
+		if (cs->primary_by == by->serial) primary_show(cs, NULL);
+	}
+	primary_cancel(p);
+	if (p->reading) qoo_clip_read_end(p->reading);
+	if (p->held) text_drop(p->held);
+	free(p);
+}
+
+/* A press, release and more keys may all be out before the first
+ * answer. Let later serials in this client supersede this selection.
+ * An older clear or a reply from another app must not do so. */
+static void primary_advance(struct qoo_cseat *cs, struct qoo_primary_event *e,
+		struct qoo_cursor *by) {
+	uint64_t old = e->generation;
+	qoo_primary_drop(by);
+	for (int i = 0; i < QOO_TOLD; i++) {
+		struct qoo_primary_event *at = &cs->primary_events[i];
+		if (at->who == e->who && at->generation == old &&
+				(int32_t)(at->first - e->first) >= 0) {
+			at->generation = by->primary_generation;
+		}
+	}
+}
+
+static void primary_destroyed(struct wl_listener *listener, void *data) {
+	struct qoo_primary *p = wl_container_of(listener, p, destroy);
+	wl_list_remove(&p->destroy.link);
+	p->native = NULL;
+	/* The app has put it away itself, and may be about to say it once more for the
+	 * same click: GTK does so for every selection. That is not too late. */
+	struct qoo_cursor *by = p->by;
+	uint64_t generation = by->primary_generation;
+	qoo_primary_drop(by);
+	by->primary_generation = generation;
+}
+
+void qoo_primary_obey(struct qoo_cursor *by) {
+	if (by->primary && !primary_owner(by->server, &by->primary->origin)) {
+		qoo_primary_drop(by);
+	}
+}
+
+static void primary_done(void *data, const char *words, const char *why) {
+	struct qoo_primary *p = data;
+	p->reading = NULL;
+	if (!primary_owner(p->by->server, &p->origin)) {
+		qoo_primary_drop(p->by);
+		return;
+	}
+	if (words) {
+		size_t n = strlen(words);
+		p->held = malloc(sizeof(*p->held) + n);
+		if (p->held) {
+			*p->held = (struct text){.used = 1, .size = n};
+			memcpy(p->held->words, words, n);
+		}
+	}
+	if (!p->native && !p->held) qoo_primary_drop(p->by);
+}
+
+static void primary_read(struct qoo_primary *p) {
+	if (p->held || p->reading || !p->native) return;
+	const char *type = NULL;
+	for (size_t i = 0; !type && i < sizeof(text_types) / sizeof(text_types[0]); i++) {
+		char **name;
+		wl_array_for_each(name, &p->native->mime_types) {
+			if (!strcasecmp(*name, text_types[i])) {
+				type = *name;
+				break;
+			}
+		}
+	}
+	int ends[2];
+	if (!type || pipe2(ends, O_CLOEXEC) < 0) return;
+	struct qoo_clip_read *job = calloc(1, sizeof(*job));
+	if (!job) {
+		close(ends[0]);
+		close(ends[1]);
+		return;
+	}
+	struct wl_event_loop *loop = p->by->server->loop;
+	job->fd = ends[0];
+	job->data = p;
+	job->done = primary_done;
+	job->since = qoo_now_msec();
+	job->limit = 3000;
+	/* This read belongs to p. Intentional native cancellation may
+	 * precede EOF, while replacement and withdrawal stop it outright. */
+	wl_list_init(&job->source_destroy.link);
+	job->timer = wl_event_loop_add_timer(loop, read_late, job);
+	job->ready = fcntl(job->fd, F_SETFL, O_NONBLOCK) < 0 ? NULL :
+		wl_event_loop_add_fd(loop, job->fd, WL_EVENT_READABLE, read_step, job);
+	if (!job->ready || !job->timer || wl_event_source_timer_update(job->timer, 3000) < 0) {
+		close(ends[1]);
+		qoo_clip_read_end(job);
+		return;
+	}
+	p->reading = job;
+	wlr_primary_selection_source_send(p->native, type, ends[1]);
+}
+
+/* Get a head start on reading the selection. No waiting, and no
+ * cancellation for just typing or moving a pointer. */
+void qoo_primary_near(struct qoo_cseat *cs, struct qoo_cursor *here, bool take) {
+	if (!here) return;
+	struct qoo_cursor *by;
+	wl_list_for_each(by, &cs->server->cursors, link) {
+		struct qoo_primary *p = by->primary;
+		if (by == here || !p || !p->native) continue;
+		struct qoo_toplevel *w = qoo_toplevel_by_id(cs->server, p->origin.window);
+		if (!w || w->cseat != cs) continue;
+		if (!primary_owner(cs->server, &p->origin)) {
+			qoo_primary_drop(by);
+			continue;
+		}
+		primary_read(p);
+		if (take) {
+			primary_cancel(p);
+			if (!p->held && !p->reading) qoo_primary_drop(by);
+		}
+	}
+}
+
+static void primary_send(struct wlr_primary_selection_source *base,
+		const char *type, int fd) {
+	struct primary_offer *offer = wl_container_of(base, offer, base);
+	struct qoo_cseat *cs = offer->cs;
+	struct qoo_cursor *by = primary_owner(cs->server, &offer->to);
+	struct qoo_primary *p = by ? by->primary : NULL;
+	if (!p || cs->keyboard_owner != by || qoo_cursor_typing_target(by, NULL) != cs ||
+			!by->focus || by->focus->id != offer->to.window ||
+			by->focus->cseat != cs || !primary_owner(cs->server, &p->origin)) {
+		close(fd);
+		return;
+	}
+	if (p->native) {
+		char **name;
+		wl_array_for_each(name, &p->native->mime_types) {
+			if (!strcmp(type, *name)) {
+				wlr_primary_selection_source_send(p->native, type, fd);
+				return;
+			}
+		}
+		close(fd);
+	} else if (p->held && is_text(type)) {
+		/* text_send retains the bytes independently for the transfer. */
+		struct text_source held = {.server = by->server, .text = p->held};
+		text_send(&held.base, type, fd);
+	} else {
+		close(fd);
+	}
+}
+
+static void primary_free(struct wlr_primary_selection_source *base) {
+	struct primary_offer *offer = wl_container_of(base, offer, base);
+	free(offer);
+}
+
+static const struct wlr_primary_selection_source_impl primary_impl = {
+	.send = primary_send,
+	.destroy = primary_free,
+};
+
+static bool primary_type(struct primary_offer *offer, const char *name) {
+	char **slot = wl_array_add(&offer->base.mime_types, sizeof(*slot));
+	return slot && (*slot = strdup(name));
+}
+
+static struct primary_offer *primary_make(struct qoo_cseat *cs, struct qoo_cursor *by) {
+	struct qoo_primary *p = by->primary;
+	if (!p || !by->focus || by->focus->cseat != cs || cs->keyboard_owner != by ||
+			qoo_cursor_typing_target(by, NULL) != cs) return NULL;
+	struct qoo_primary_event to = primary_event(by, by->focus);
+	if (!primary_owner(cs->server, &to) || !primary_owner(cs->server, &p->origin)) return NULL;
+	struct primary_offer *offer = calloc(1, sizeof(*offer));
+	if (!offer) return NULL;
+	offer->cs = cs;
+	offer->to = to;
+	wlr_primary_selection_source_init(&offer->base, &primary_impl);
+	if (p->native) {
+		char **name;
+		wl_array_for_each(name, &p->native->mime_types) {
+			if (!primary_type(offer, *name)) goto failed;
+		}
+	} else if (p->held) {
+		for (size_t i = 0; i < sizeof(text_types) / sizeof(text_types[0]); i++) {
+			if (!primary_type(offer, text_types[i])) goto failed;
+		}
+	} else {
+		goto failed;
+	}
+	return offer;
+failed:
+	wlr_primary_selection_source_destroy(&offer->base);
+	return NULL;
+}
+
+/* Called only for a middle press that is actually being forwarded. */
+void qoo_primary_paste(struct qoo_cseat *cs, struct qoo_cursor *by) {
+	qoo_primary_near(cs, by, true);
+	primary_show(cs, primary_make(cs, by));
+}
+
+void qoo_primary_request(struct qoo_cseat *cs, struct wlr_primary_selection_source *source,
+		uint32_t serial) {
+	struct qoo_cursor *by;
+	wl_list_for_each(by, &cs->server->cursors, link) {
+		if (source && by->primary && by->primary->native == source) return;
+	}
+	struct qoo_primary_event *e = NULL;
+	for (unsigned i = 0; i < QOO_TOLD; i++) {
+		struct qoo_primary_event *at =
+			&cs->primary_events[(cs->primary_next - 1 - i) % QOO_TOLD];
+		if (at->who && (int32_t)(serial - at->first) >= 0 && (int32_t)(at->last - serial) >= 0) {
+			e = at;
+			break;
+		}
+	}
+	by = e ? primary_owner(cs->server, e) : NULL;
+	if (!by || (cs->door && qoo_now_msec() - e->at > 5000)) {
+		if (source) wlr_primary_selection_source_destroy(source);
+		return;
+	}
+	if (!source) {
+		/* An app losing a highlight cannot clear a later selection
+		 * held for somebody else, or a copy already handed off. */
+		if (!by->primary || !by->primary->native ||
+				by->primary->origin.window != e->window) return;
+		primary_advance(cs, e, by);
+		return;
+	}
+	qoo_primary_near(cs, by, true);
+	primary_advance(cs, e, by);
+	struct qoo_primary *p = calloc(1, sizeof(*p));
+	if (!p) {
+		wlr_primary_selection_source_destroy(source);
+		return;
+	}
+	by->primary = p;
+	p->by = by;
+	p->origin = *e;
+	p->native = source;
+	p->destroy.notify = primary_destroyed;
+	wl_signal_add(&source->events.destroy, &p->destroy);
+	if (cs->primary_by) primary_show(cs, NULL);
+	/* A second person may have arrived while the answer was on its way. */
+	struct qoo_cursor *other;
+	wl_list_for_each(other, &cs->server->cursors, link) {
+		if (other != by && (other->pointer_cseat == cs || cs->keyboard_owner == other)) {
+			primary_read(p);
+			break;
+		}
+	}
+}
+
 /* ---- one app, more than one person ---------------------------------------- */
 
 #define KEEP_MS 3000 // how long an app may take over all of it

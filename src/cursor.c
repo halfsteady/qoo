@@ -938,6 +938,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		cursor->pointer_cseat = cs;
 		qoo_cursor_default_image(cursor);
 		qoo_clip_others(cs, cursor);
+		qoo_primary_near(cs, cursor, false);
 	}
 
 	wlr_seat_pointer_notify_enter(cs->seat, surface, sx, sy);
@@ -1181,6 +1182,9 @@ static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
 		qoo_cseat_acted(cs, cursor);
 		qoo_cseat_by(cs, cursor);
 		hands_on(cursor, cs);
+		if (button == BTN_MIDDLE && hit->toplevel && hit->toplevel == cursor->focus) {
+			qoo_primary_paste(cs, cursor);
+		}
 		uint32_t before = wl_display_get_serial(cs->server->display);
 		wlr_seat_pointer_notify_button(cs->seat, time, button,
 			WL_POINTER_BUTTON_STATE_PRESSED);
@@ -1760,6 +1764,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	cursor_clear_grab(cursor);
 	qoo_cursor_leave_cseat(cursor);
 	qoo_clip_drop(cursor);
+	qoo_primary_drop(cursor);
 
 	qoo_cursor_set_layer_focus(cursor, NULL);
 	struct qoo_toplevel *focus = cursor->focus;

@@ -667,6 +667,185 @@ def test_two_people_copy_in_one_app(s):
     s.alive()
 
 
+def test_primary(s):
+    """Pre-reading, handoff, a late answer to a release, and loss of access."""
+    two = s.new_cursor("Alex")
+    s.cmd("move", 1, 320, 300)
+    left = Told(s, 1)
+    a = left.new("first")
+    s.cmd("move", two, 1250, 600)
+    right = Told(s, two)
+    b = right.new("second")
+
+    def middle(c, app, w, expected):
+        app.listen()
+        s.cmd("move", c, *inside(s, w, 50, 60))
+        s.cmd("button", c, "middle")
+        wait_for(lambda: app.heard("middle"), "a middle press")
+        assert app.heard("middle") == ["middle " + expected], app.heard("middle")
+
+    s.cmd("clip", 1, "set", text="ordinary")
+    s.click_window(1, a)
+    left.do("remember", "first")
+    s.cmd("focus", two, a)
+    s.cmd("key", two, "b")
+    left.do("selected", "first", "alpha")  # cursor 1's release, before Alex typed
+    s.cmd("move", two, *inside(s, a, 55, 65))
+    wait_for(lambda: left.heard("sending-primary"), "a held copy")
+    s.cmd("key", two, "d")
+    assert not left.heard("cancel-primary")
+    middle(two, left, a, "nothing")
+    assert left.heard("cancel-primary") == ["cancel-primary alpha"]
+    middle(1, right, b, "alpha")
+    s.click_window(two, b)
+    right.do("select", "second", "bravo")
+    middle(two, left, a, "bravo")
+    middle(1, left, a, "alpha")
+    assert s.cmd("clip", 1)["text"] == "ordinary"
+
+    # A new selection also takes over a native highlight. Keep the first
+    # one for its owner. Reading a different cursor's clipboard is unrelated.
+    s.click_window(1, a)
+    left.do("select", "first", "before")
+    s.cmd("focus", two, a)
+    s.cmd("key", two, "z")
+    time.sleep(0.2)
+    left.do("select", "first", "after")
+    assert "cancel-primary before" in left.heard("cancel-primary")
+    middle(1, right, b, "before")
+    middle(two, right, b, "after")
+    right.do("paste", "second")
+    assert right.heard("pasted") == ["pasted nothing"]
+    s.cmd("focus", 1, b)
+    s.cmd("key", 1, "ctrl+v")
+    right.do("paste", "second")
+    assert right.heard("pasted") == ["pasted ordinary"]
+
+    # The serial of an earlier clear cannot remove the new selection.
+    s.click_window(1, a)
+    left.do("remember", "first")
+    s.cmd("key", 1, "j")
+    left.do("select", "first", "new")
+    left.do("selected", "first")
+    middle(1, right, b, "new")
+    level(s, 1, "window", a, "nothing")
+    middle(1, right, b, "nothing")
+    assert s.cmd("clip", 1)["text"] == "ordinary"
+    level(s, 1, "window", a, "all")
+    middle(1, right, b, "nothing")
+    s.cmd("lock")
+    s.type(1, "open sesame\n")
+    middle(two, right, b, "nothing")
+    s.alive()
+
+
+test_primary.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_an_agents_program_and_what_is_selected(s):
+    """What a person has selected reaches an agent's program when they press the middle
+    button in it, and by nothing else that they or the agent do."""
+    s.cmd("move", 1, 320, 300)
+    mine = Told(s, 1)
+    m = mine.new("mine")
+    s.click_window(1, m)
+    mine.do("select", "mine", "secret")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("move", cid, 1250, 600)
+    its = Told(s, cid, "its", agent)
+    w = its.new("its")
+
+    def middle(cursor, app, window, by=s):
+        app.listen()
+        by.cmd("move", cursor, *inside(s, window, 50, 60))
+        by.cmd("button", cursor, "middle")
+        wait_for(lambda: app.heard("middle"), "a middle press")
+        return app.heard("middle")[0].split(" ", 1)[1]
+
+    # They look in, click and type there.
+    its.listen()
+    s.cmd("move", 1, *inside(s, w, 60, 60))
+    s.cmd("button", 1, "left")
+    s.cmd("key", 1, "a")
+    wait_for(lambda: s.cursors()[1]["focus"] == w, "the person to be in it")
+    time.sleep(0.3)
+    assert "primary offered" not in its.heard("primary"), its.heard("primary")
+    # The agent presses the button: it has selected nothing.
+    assert middle(cid, its, w, agent) == "nothing"
+    assert "primary offered" not in its.heard("primary") and not mine.heard("sending-primary")
+    # They do.
+    assert middle(1, its, w) == "secret"
+    # That was for this once: the agent, right after, has none of it.
+    assert middle(cid, its, w, agent) == "nothing"
+    # What the agent selects is its own, and theirs is still theirs.
+    its.do("select", "its", "agents")
+    assert middle(cid, its, w, agent) == "agents"
+    assert middle(1, mine, m) == "secret"
+    s.alive()
+
+
+def test_middle_click_in_terminals(s):
+    """Two real native selections. Pasting one leaves the other available."""
+    two = s.new_cursor()
+    files = [os.path.join(s.dir, name) for name in ("first.txt", "second.txt", "out.txt")]
+    ids = []
+    for c, x, y, path in zip((1, two, 1), (380, 1150, 700), (230, 230, 650), files):
+        s.cmd("move", c, x, y)
+        ids.append(s.terminal(c, path)["id"])
+    time.sleep(0.5)
+    for c, w, text, path in zip((1, two), ids, ("alpha", "bravo"), files):
+        s.click_window(c, w, 300, 200)
+        s.type(c, text + "\n")
+        expect_file(path, text + "\n")
+        time.sleep(0.1)
+        s.cmd("move", c, *inside(s, w, 12, 8))
+        s.cmd("button", c, "left")
+        s.cmd("button", c, "left")
+    expected = ""
+    for c, text in ((1, "alpha"), (two, "bravo"), (1, "alpha")):
+        s.cmd("move", c, *inside(s, ids[2], 300, 200))
+        s.cmd("button", c, "middle")
+        time.sleep(0.2)
+        s.type(c, "\n")
+        expected += text + "\n"
+        expect_file(files[2], expected)
+
+
+def test_middle_click_in_one_editor(s):
+    """The app's cached selection must yield on a middle press by somebody else."""
+    two = s.new_cursor()
+    s.cmd("move", 1, 390, 300)
+    path = os.path.join(s.dir, "edit.txt")
+    open(path, "w").write("alpha")
+    # (GNOME has had it switched off since 50: this editor has settings of its own.)
+    kept = os.path.join(s.dir, "gtk", "glib-2.0", "settings")
+    os.makedirs(kept)
+    with open(os.path.join(kept, "keyfile"), "w") as f:
+        f.write("[org/gnome/desktop/interface]\ngtk-enable-primary-paste=true\n")
+    w = s.spawn_window(1, f"env GSETTINGS_BACKEND=keyfile XDG_CONFIG_HOME={s.dir}/gtk mousepad --disable-server {path}")["id"]
+    s.cmd("move", two, 1250, 600)
+    source = Told(s, two)
+    b = source.new("from")
+    s.click_window(two, b)
+    source.do("select", "from", "bravo")
+    time.sleep(0.8)
+    s.click_window(1, w, 200, 150)
+    s.cmd("key", 1, "ctrl+a")
+    time.sleep(0.2)
+    s.cmd("move", two, *inside(s, w, 200, 150))
+    time.sleep(0.3)
+    s.cmd("button", two, "middle")
+    time.sleep(0.6)
+    s.cmd("key", two, "ctrl+s")
+    wait_for(lambda: open(path).read().strip() == "alphabravo", "only Alex's primary pasted")
+    s.cmd("move", 1, *inside(s, b, 50, 50))
+    source.listen()
+    s.cmd("button", 1, "middle")
+    wait_for(lambda: "middle alpha" in source.heard("middle"), "the editor selection held for cursor 1")
+    s.alive()
+
+
 def test_what_is_held_of_a_copy(s):
     """What one has copied in an app is held by qoo as soon as somebody else types there:
     all of it, also when the app has gone, and only then."""
@@ -9942,6 +10121,7 @@ class Told:
             for name, xml in (("shell", f"{shared}/stable/xdg-shell/xdg-shell.xml"),
                               ("activation", f"{shared}/staging/xdg-activation/xdg-activation-v1.xml"),
                               ("idle", f"{shared}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml"),
+                              ("primary", f"{shared}/unstable/primary-selection/primary-selection-unstable-v1.xml"),
                               ("layer", f"{ROOT}/protocol/wlr-layer-shell-unstable-v1.xml")):
                 base = os.path.join(os.path.dirname(Told.program), name)
                 subprocess.run(["wayland-scanner", "client-header", xml, base + ".h"], check=True)
@@ -18000,6 +18180,7 @@ TESTS = [
     test_vnc_viewers_get_their_own_cursor,
     test_one_vnc_server_many_viewers,
     test_each_cursor_has_its_own_clipboard, test_two_people_copy_in_one_app,
+    test_primary, test_an_agents_program_and_what_is_selected, test_middle_click_in_terminals, test_middle_click_in_one_editor,
     test_what_is_held_of_a_copy, test_a_copy_that_cannot_be_held, test_the_app_copies_later,
     test_an_agent_and_a_late_copy, test_a_terminal_copies_when_it_is_done,
     test_gtk_app,

@@ -45,6 +45,7 @@
 #include "activation.h"
 #include "idle.h"
 #include "layer.h"
+#include "primary.h"
 #include "shell.h"
 
 #define KEY_N 49
@@ -91,6 +92,81 @@ static void say(const char *format, ...) {
 	va_end(args);
 	fputc('\n', out);
 	fflush(out);
+}
+
+/* A client that pastes from its own selection until cancelled. */
+static struct zwp_primary_selection_device_manager_v1 *manager;
+static struct zwp_primary_selection_device_v1 *primary;
+static struct zwp_primary_selection_offer_v1 *selection;
+static struct zwp_primary_selection_source_v1 *native;
+static struct wl_display *connection;
+
+static void primary_send(void *data, struct zwp_primary_selection_source_v1 *source,
+		const char *type, int fd) {
+	say("sending-primary %s", (char *)data);
+	if (write(fd, data, strlen(data)) < 0) say("closed");
+	close(fd);
+}
+
+static void primary_cancel(void *data, struct zwp_primary_selection_source_v1 *source) {
+	if (native == source) native = NULL;
+	say("cancel-primary %s", (char *)data);
+	zwp_primary_selection_source_v1_destroy(source);
+	free(data);
+}
+
+static const struct zwp_primary_selection_source_v1_listener primary_source = {
+	primary_send, primary_cancel,
+};
+
+static void select_text(uint32_t serial, const char *words) {
+	struct zwp_primary_selection_source_v1 *source = NULL;
+	if (*words) {
+		native = source = zwp_primary_selection_device_manager_v1_create_source(manager);
+		zwp_primary_selection_source_v1_add_listener(source, &primary_source, strdup(words));
+		zwp_primary_selection_source_v1_offer(source, "text/plain");
+		zwp_primary_selection_source_v1_offer(source, "text/plain;charset=utf-8"); // (for GTK)
+	}
+	zwp_primary_selection_device_v1_set_selection(primary, source, serial);
+}
+
+static void primary_type(void *data, struct zwp_primary_selection_offer_v1 *offer,
+		const char *type) {}
+static const struct zwp_primary_selection_offer_v1_listener types = {primary_type};
+
+static void primary_offer(void *data, struct zwp_primary_selection_device_v1 *device,
+		struct zwp_primary_selection_offer_v1 *offer) {
+	zwp_primary_selection_offer_v1_add_listener(offer, &types, NULL);
+}
+
+static void primary_given(void *data, struct zwp_primary_selection_device_v1 *device,
+		struct zwp_primary_selection_offer_v1 *offer) {
+	if (selection) zwp_primary_selection_offer_v1_destroy(selection);
+	selection = offer;
+	say("primary %s", offer ? "offered" : "none");
+}
+
+static const struct zwp_primary_selection_device_v1_listener primary_listener = {
+	primary_offer, primary_given,
+};
+
+static void middle(void) {
+	int ends[2];
+	char got[200] = "";
+	if (native) {
+		snprintf(got, sizeof(got), "%s",
+			(char *)zwp_primary_selection_source_v1_get_user_data(native));
+	} else if (selection && pipe(ends) == 0) {
+		zwp_primary_selection_offer_v1_receive(selection, "text/plain", ends[1]);
+		close(ends[1]);
+		wl_display_flush(connection);
+		struct pollfd poller = {ends[0], POLLIN, 0};
+		if (poll(&poller, 1, 1500) > 0 && read(ends[0], got, sizeof(got) - 1) < 0) {
+			say("cannot read");
+		}
+		close(ends[0]);
+	}
+	say("middle %s", got[0] ? got : "nothing");
 }
 
 static const char *name_of(struct surface *surface) {
@@ -372,6 +448,7 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
 	last_serial = serial;
 	say("button %s %s", name_of(pointed), state ? "down" : "up");
 	say("at %s %d %d", name_of(pointed), at_x, at_y);
+	if (state && button == 0x112 && primary) middle();
 	if (state && pointed && pointed->carried) {
 		pointed->carried = false;
 		carry(pointed, serial);
@@ -626,6 +703,9 @@ static void registry_global(void *data, struct wl_registry *registry,
 		layers = wl_registry_bind(registry, number, &zwlr_layer_shell_v1_interface, 4);
 	} else if (!strcmp(what, zwp_idle_inhibit_manager_v1_interface.name)) {
 		idle = wl_registry_bind(registry, number, &zwp_idle_inhibit_manager_v1_interface, 1);
+	} else if (!strcmp(what, zwp_primary_selection_device_manager_v1_interface.name)) {
+		manager = wl_registry_bind(registry, number,
+			&zwp_primary_selection_device_manager_v1_interface, 1);
 	} else if (!strcmp(what, wl_data_device_manager_interface.name)) {
 		clipboards = wl_registry_bind(registry, number, &wl_data_device_manager_interface, 3);
 	}
@@ -730,6 +810,11 @@ static void obey(struct wl_display *display, char *line) {
 		if (child > 0) waitpid(child, NULL, 0);
 	} else if (!strcmp(word[0], "copy") && clipboard) {
 		copy(word[2], word[3], word[4], last_serial);
+	} else if (!strcmp(word[0], "select") && primary) {
+		wl_display_roundtrip(display); // (as below: the click may not be here yet)
+		select_text(last_serial, word[2]);
+	} else if (!strcmp(word[0], "selected") && primary) {
+		select_text(remembered, word[2]);
 	} else if (!strcmp(word[0], "remember")) {
 		wl_display_roundtrip(display); // (what was done before this may not be here yet)
 		remembered = last_serial;
@@ -784,6 +869,11 @@ int main(int argc, char **argv) {
 	if (clipboards && seat) {
 		clipboard = wl_data_device_manager_get_data_device(clipboards, seat);
 		wl_data_device_add_listener(clipboard, &clipboard_listener, NULL);
+	}
+	if (manager && seat) {
+		connection = display;
+		primary = zwp_primary_selection_device_manager_v1_get_device(manager, seat);
+		zwp_primary_selection_device_v1_add_listener(primary, &primary_listener, NULL);
 	}
 	mkfifo(argv[1], 0600);
 	int fifo = open(argv[1], O_RDWR | O_NONBLOCK | O_CLOEXEC);

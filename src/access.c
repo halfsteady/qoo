@@ -395,6 +395,7 @@ void qoo_access_sweep(struct qoo_server *server) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_launcher_obey(cursor);
+		qoo_primary_obey(cursor);
 		struct qoo_toplevel *focus = cursor->focus;
 		struct qoo_layer *layer = cursor->layer_focus;
 		bool typing = focus && !qoo_may_use(cursor, focus);
