@@ -1815,6 +1815,7 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	qoo_arrange_changed_of(toplevel);
 	struct qoo_server *server = toplevel->server;
 
+	qoo_drag_unmap(toplevel);
 	qoo_effect_close(toplevel);
 	toplevel->mapped = false;
 	toplevel->minimized = false;

@@ -383,6 +383,11 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		}
 	}
 
+	if (nsyms > 0 && syms[0] == XKB_KEY_Escape && cursor && cursor->pointer_cseat &&
+			cursor->pointer_cseat->seat->drag) {
+		qoo_cursor_leave_cseat(cursor);
+		return true;
+	}
 	uint32_t mods = wlr_keyboard_get_modifiers(kb);
 	uint32_t relevant = mods &
 		(WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO | WLR_MODIFIER_CTRL);
@@ -769,6 +774,7 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 	if (!cs) {
 		return;
 	}
+	qoo_drag_busy(cs);
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		if (qoo_cursor_unheard(cursor)) {
 			cursor->unheard++;

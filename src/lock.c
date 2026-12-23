@@ -273,6 +273,7 @@ bool qoo_lock(struct qoo_server *server) {
 		qoo_primary_drop(cursor);
 		qoo_cursor_end_interactive(cursor);
 		qoo_cursor_leave_cseat(cursor);
+		qoo_drag_forget(cursor);
 	}
 	server->locked = true;
 	server->locks++;

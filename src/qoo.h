@@ -819,6 +819,12 @@ struct qoo_cseat {
 	struct wlr_data_source *offered_clip; // real source behind the current selection proxy
 	uint32_t offered_at; // and its serial
 
+	/* A native grab on this seat, and at most one foreign offer per direction. */
+	struct qoo_toplevel *drag_window;
+	uint32_t drag_grant, drag_revision;
+	struct wl_listener drag_end;
+	struct qoo_drop *outgoing, *incoming;
+
 	struct wl_listener client_destroy;
 	struct wl_listener request_set_cursor;
 	struct wl_listener request_set_selection;
@@ -1819,6 +1825,17 @@ void qoo_foreign_unmap(struct qoo_toplevel *toplevel);
 void qoo_foreign_output_destroy(struct qoo_server *server,
 	struct wlr_output *output);
 bool qoo_idle_inhibited(struct qoo_server *server);
+
+/* drag.c */
+void qoo_drag_start(struct qoo_cseat *cs, struct wlr_seat_request_start_drag_event *event);
+bool qoo_drag_motion(struct qoo_cursor *by, struct qoo_cseat *to,
+	struct wlr_surface *surface, double sx, double sy, uint32_t time);
+void qoo_drag_release(struct qoo_cursor *by, struct qoo_hit *hit, uint32_t time, uint32_t button);
+void qoo_drag_busy(struct qoo_cseat *cs);
+void qoo_drag_unmap(struct qoo_toplevel *w);
+void qoo_drag_forget(struct qoo_cursor *by);
+void qoo_drag_disconnect(struct qoo_cseat *cs);
+void qoo_cursor_drag_ended(struct qoo_cursor *cursor);
 
 /* PRIMARY uses separate serials, selection and offers. */
 void qoo_primary_told(struct qoo_cseat *cs, struct qoo_cursor *by,

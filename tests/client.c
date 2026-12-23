@@ -502,6 +502,7 @@ static struct wl_data_source *offering;
 static struct wl_data_source *mine; // it pastes that by itself, as apps do, until it is told
 static const char *mine_text;
 static int taken[12], ntaken;
+static bool refuse_drop, read_drop, twice_drop, keep_drop;
 static struct surface *over; // what is dragged now
 static struct wl_data_offer *carried; // that
 static struct wl_data_source *carrying; // and where it comes from
@@ -569,6 +570,7 @@ static void source_cancelled(void *data, struct wl_data_source *source) {
 	}
 }
 static void source_dropped(void *data, struct wl_data_source *source) {
+	say("performed");
 }
 static void source_finished(void *data, struct wl_data_source *source) {
 	say("finished");
@@ -586,6 +588,7 @@ static void offer_type(void *data, struct wl_data_offer *offer, const char *type
 static void offer_actions(void *data, struct wl_data_offer *offer, uint32_t actions) {
 }
 static void offer_action(void *data, struct wl_data_offer *offer, uint32_t action) {
+	if (offer == carried && action == WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY) say("ready-copy");
 }
 static const struct wl_data_offer_listener offer_listener = {
 	offer_type, offer_actions, offer_action,
@@ -600,7 +603,7 @@ static void clipboard_enter(void *data, struct wl_data_device *device,
 	over = by_wl(wl);
 	carried = offer;
 	if (offer) {
-		wl_data_offer_accept(offer, serial, "text/plain");
+		wl_data_offer_accept(offer, serial, refuse_drop ? NULL : "text/plain");
 		wl_data_offer_set_actions(offer, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
 			WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
 	}
@@ -614,7 +617,24 @@ static void clipboard_motion(void *data, struct wl_data_device *device,
 }
 static void clipboard_drop(void *data, struct wl_data_device *device) {
 	say("dropped %s", name_of(over));
-	if (carried) {
+	if (carried && !keep_drop) {
+		if (twice_drop) { // as GTK does
+			wl_data_offer_accept(carried, 0, "text/plain");
+		}
+		if (read_drop) {
+			int ends[2];
+			if (pipe(ends) == 0) {
+				wl_data_offer_receive(carried, "text/plain", ends[1]);
+				close(ends[1]);
+				wl_display_flush(connection);
+				struct pollfd p = {ends[0], POLLIN, 0};
+				char buf[80] = "";
+				if (poll(&p, 1, 1500) > 0 && read(ends[0], buf, sizeof(buf) - 1) > 0) {
+					say("received %s", buf);
+				}
+				close(ends[0]);
+			}
+		}
 		wl_data_offer_finish(carried);
 		wl_data_offer_destroy(carried);
 		carried = NULL;
@@ -807,6 +827,15 @@ static void obey(struct wl_display *display, char *line) {
 		paint(it, word[0][0] == 's' ? 2 : 1, 0, word[0][0] == 'c');
 	} else if (!strcmp(word[0], "full")) {
 		xdg_toplevel_set_fullscreen(it->toplevel, NULL);
+	} else if (!strcmp(word[0], "drops")) {
+		refuse_drop = !strcmp(word[2], "refuse");
+		twice_drop = !strcmp(word[2], "twice");
+		read_drop = twice_drop || !strcmp(word[2], "read");
+		keep_drop = !strcmp(word[2], "keep");
+	} else if (!strcmp(word[0], "finish") && carried) { // what it kept
+		wl_data_offer_finish(carried);
+		wl_data_offer_destroy(carried);
+		carried = NULL;
 	} else if (!strcmp(word[0], "carry") && clipboards) {
 		it->carried = true;
 	} else if (!strcmp(word[0], "awake") && idle) { // (as a film does)
@@ -878,12 +907,12 @@ int main(int argc, char **argv) {
 	wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
 	wl_display_roundtrip(display);
 	wl_display_roundtrip(display);
+	connection = display;
 	if (clipboards && seat) {
 		clipboard = wl_data_device_manager_get_data_device(clipboards, seat);
 		wl_data_device_add_listener(clipboard, &clipboard_listener, NULL);
 	}
 	if (manager && seat) {
-		connection = display;
 		primary = zwp_primary_selection_device_manager_v1_get_device(manager, seat);
 		zwp_primary_selection_device_v1_add_listener(primary, &primary_listener, NULL);
 	}

@@ -8114,6 +8114,300 @@ def test_what_is_in_a_hand_that_is_gone(s):
     s.alive()
 
 
+def drag_pair(s):
+    s.cmd("move", 1, 300, 300)
+    src = Told(s, 1, "sender")
+    a = src.new("from")
+    s.cmd("move", 1, 1200, 300)
+    dst = Told(s, 1, "receiver")
+    b = dst.new("to")
+    dst.do("drops", "to", "read")
+    return src, a, dst, b
+
+
+def drag_over(s, src, a, dst, b, expect=True, cursor=1):
+    """Wait for the source to start, and when appropriate for COPY negotiation."""
+    wa, wb = s.windows()[a], s.windows()[b]
+    src.do("carry", wa["title"])
+    x, y = inside(s, a, 80, 80)
+    s.cmd("move", cursor, x, y)
+    s.cmd("button", cursor, "left", "down")
+    wait_for(lambda: src.heard("button"), "the initiating press")
+    for i in range(40):
+        s.cmd("move", cursor, x + i % 20, y + 3)
+        if src.heard("over"):
+            break
+        time.sleep(0.05)
+    assert src.heard("over") == ["over " + wa["title"]], src.said()
+    dst.listen()
+    s.cmd("move", cursor, *inside(s, b, 80, 80))
+    wait_for(lambda: src.heard("out"), "leaving the origin")
+    if expect:
+        wait_for(lambda: dst.heard("ready-copy"), "the target to negotiate COPY")
+        assert dst.heard("over") == ["over " + wb["title"]]
+        assert not dst.heard("button", "enter")
+    else:
+        time.sleep(0.15)
+        assert not dst.heard("over", "ready-copy"), dst.said()
+
+
+def test_drag_to_another_app(s):
+    """Use real data devices. Check both button lists again after leaving each grab."""
+    src, a, dst, b = drag_pair(s)
+    s.cmd("clip", 1, "set", text="ordinary")
+    for how in ("read", "refuse", "escape", "leave", "twice"):
+        dst.do("drops", "to", how)
+        drag_over(s, src, a, dst, b)
+        if how == "escape":
+            s.cmd("key", 1, "Escape")
+            wait_for(lambda: src.heard("cancelled"), "Escape before release")
+        if how == "leave":
+            s.cmd("move", 1, 800, 850)
+            wait_for(lambda: dst.heard("out"), "leaving the destination")
+            assert not src.heard("cancelled", "finished")
+        s.cmd("button", 1, "left", "up")
+        if how in ("read", "twice"):
+            wait_for(lambda: src.heard("finished"), "finish after the transfer")
+            assert src.heard("performed", "finished", "cancelled") == ["performed", "finished"]
+            assert dst.heard("dropped", "received") == ["dropped to", "received carried"]
+        else:
+            wait_for(lambda: src.heard("cancelled"), "the refused drag to end")
+            assert not dst.heard("dropped", "received") and not src.heard("performed", "finished")
+        assert not dst.heard("button")
+        assert src.heard("button") == ["button from down"]
+        assert s.cmd("clip", 1)["text"] == "ordinary"
+        for app, w, name in ((dst, b, "to"), (src, a, "from")):
+            app.listen()
+            s.cmd("click", 1, *inside(s, w, 80, 80))
+            wait_for(lambda: app.heard("button") == [f"button {name} down", f"button {name} up"],
+                     f"an ordinary click on {name}")
+    # And straight back, with no pointer in the first app since.
+    src.do("drops", "from", "read")
+    for one, w, other, x in ((src, a, dst, b), (dst, b, src, a)):
+        drag_over(s, one, w, other, x)
+        s.cmd("button", 1, "left", "up")
+        wait_for(lambda: one.heard("finished"), "it to be dropped")
+        assert other.heard("received") == ["received carried"]
+    s.alive()
+
+
+def test_a_drop_and_what_opens(s):
+    """Somebody else was the last to click in the app it is dropped on. The window it
+    opens for that is of whoever dropped it there."""
+    src, a, dst, b = drag_pair(s)
+    two = s.new_cursor("Alex")
+    s.cmd("click", two, *inside(s, b, 60, 60))
+    s.cmd("focus", two, "none")
+    s.cmd("move", two, 800, 850)
+    drag_over(s, src, a, dst, b)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: src.heard("finished"), "it to be dropped")
+    c = dst.new("opened")
+    wait_for(lambda: s.cursors()[1]["focus"] == c, "it to be theirs")
+    assert s.cursors()[two]["focus"] != c
+    s.alive()
+
+
+def test_a_drop_and_either_app_gone(s):
+    """The app under it is killed; or it is, or the one it comes from, or it never says it
+    has what it was given, once that was dropped. The other goes on, and so does qoo."""
+    def end(w):
+        os.kill(s.windows()[w]["pid"], signal.SIGKILL)
+        wait_for(lambda: w not in s.windows(), "it to be gone")
+
+    def clicks(app, w, name):
+        app.listen()
+        s.cmd("click", 1, *inside(s, w, 80, 80))
+        wait_for(lambda: app.heard("button") == [f"button {name} down", f"button {name} up"],
+                 f"an ordinary click on {name}")
+
+    def again(app, name, x):
+        s.cmd("move", 1, x, 300)
+        app = Told(s, 1, app)
+        return app, app.new(name)
+
+    src, a, dst, b = drag_pair(s)
+    drag_over(s, src, a, dst, b)
+    end(b)
+    s.cmd("move", 1, 800, 850)
+    assert not src.heard("cancelled", "performed")  # (it is in their hand yet)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: src.heard("cancelled"), "nothing to drop it on")
+    clicks(src, a, "from")
+
+    dst, b = again("second", "to", 1200)
+    dst.do("drops", "to", "keep")
+    drag_over(s, src, a, dst, b)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: src.heard("performed") and dst.heard("dropped"), "the drop")
+    assert not src.heard("cancelled", "finished")
+    end(b)
+    wait_for(lambda: src.heard("cancelled"), "it to be told that nobody took it")
+    clicks(src, a, "from")
+
+    dst, b = again("third", "to", 1200)
+    dst.do("drops", "to", "keep")
+    drag_over(s, src, a, dst, b)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: dst.heard("dropped"), "the drop")
+    time.sleep(0.5)
+    assert not src.heard("cancelled")
+    wait_for(lambda: src.heard("cancelled"), "it to be given up")
+    dst.do("finish", "to")  # late, and no matter
+    clicks(dst, b, "to")
+
+    drag_over(s, src, a, dst, b)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: src.heard("performed") and dst.heard("dropped"), "the drop")
+    end(a)
+    dst.do("finish", "to")
+    clicks(dst, b, "to")
+    s.alive()
+
+
+test_a_drop_and_either_app_gone.env = {"QOO_DROP_MS": "1500"}
+
+
+def test_drag_text_between_editors(s):
+    """Two real ones. GTK says once more that it takes it when it already has it."""
+    paths = [os.path.join(s.dir, name) for name in ("one.txt", "two.txt")]
+    ids = []
+    for path, text, x in zip(paths, ("alphabet", ""), (390, 1200)):
+        with open(path, "w") as f:
+            f.write(text)
+        s.cmd("move", 1, x, 300)
+        ids.append(s.spawn_window(1, f"mousepad --disable-server {path}")["id"])
+    a, b = ids
+    time.sleep(0.8)
+    s.click_window(1, a, 200, 200)
+    s.cmd("key", 1, "ctrl+a")
+    time.sleep(0.3)
+    x, y = inside(s, a, 30, 78)
+    s.cmd("move", 1, x, y)
+    s.cmd("button", 1, "left", "down")
+    for i in range(12):
+        s.cmd("move", 1, x + 3 * i, y + i)
+        time.sleep(0.02)
+    tx, ty = inside(s, b, 200, 220)
+    for i in range(1, 11):
+        s.cmd("move", 1, x + (tx - x) * i // 10, y + (ty - y) * i // 10)
+        time.sleep(0.03)
+    time.sleep(0.3)
+    s.cmd("button", 1, "left", "up")
+    time.sleep(0.5)
+    s.cmd("focus", 1, b)
+    s.cmd("key", 1, "ctrl+s")
+    wait_for(lambda: open(paths[1]).read().strip() == "alphabet", "it to be in the other")
+    assert open(paths[0]).read() == "alphabet" and "*" not in s.windows()[a]["title"]
+    s.alive()
+
+
+def test_two_drags_at_once(s):
+    src, a, dst, b = drag_pair(s)
+    two = s.new_cursor("Alex")
+    s.cmd("move", two, 300, 650)
+    other = Told(s, two)
+    c = other.new("also")
+    s.cmd("move", two, 1200, 650)
+    last = Told(s, two)
+    d = last.new("last")
+    last.do("drops", "last", "read")
+    drag_over(s, src, a, dst, b)
+    drag_over(s, other, c, last, d, cursor=two)
+    s.cmd("key", 1, "Escape")
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: src.heard("cancelled"), "only the first to let go")
+    assert not last.heard("out") and not dst.heard("dropped")
+    s.cmd("button", two, "left", "up")
+    wait_for(lambda: other.heard("finished"), "Alex to drop")
+    assert last.heard("received") == ["received carried"]
+    s.alive()
+
+
+def test_drag_loses_its_source(s):
+    src, a, dst, b = drag_pair(s)
+    drag_over(s, src, a, dst, b)
+    os.kill(s.windows()[a]["pid"], signal.SIGTERM)
+    wait_for(lambda: a not in s.windows() and dst.heard("out"), "the source to disappear")
+    s.cmd("button", 1, "left", "up")
+    s.cmd("click", 1, *inside(s, b, 80, 80))
+    wait_for(lambda: dst.heard("button") == ["button to down", "button to up"], "the next click")
+    assert not dst.heard("dropped", "received")
+    s.alive()
+
+
+def test_drag_and_lock(s):
+    src, a, dst, b = drag_pair(s)
+    drag_over(s, src, a, dst, b)
+    s.cmd("lock")
+    wait_for(lambda: src.heard("cancelled") and dst.heard("out"), "lock to end both grabs")
+    s.cmd("button", 1, "left", "up")
+    s.type(1, "open sesame\n")
+    s.cmd("click", 1, *inside(s, b, 80, 80))
+    wait_for(lambda: dst.heard("button") == ["button to down", "button to up"], "after unlock")
+    assert not dst.heard("dropped", "received")
+    s.alive()
+
+
+test_drag_and_lock.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_drag_needs_both_apps(s):
+    src, a, dst, b = drag_pair(s)
+
+    def refused(source, w, target, other):
+        drag_over(s, source, w, target, other, False)
+        s.cmd("button", 1, "left", "up")
+        wait_for(lambda: source.heard("cancelled"), "nowhere to drop")
+        assert not target.heard("over", "dropped", "received")
+
+    level(s, 1, "window", b, "see")
+    refused(src, a, dst, b)
+    level(s, 1, "window", b, "all")
+    # As with pasting, another window of the app that is not theirs is no matter.
+    s.cmd("move", 1, 1200, 700)
+    level(s, 1, "window", dst.new("other"), "see")
+    drag_over(s, src, a, dst, b)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: src.heard("finished"), "it to be dropped")
+    assert dst.heard("received") == ["received carried"]
+    # Whoever types there while they carry something does type there.
+    drag_over(s, src, a, dst, b)
+    s.cmd("focus", 1, b)
+    s.cmd("key", 1, "x")
+    wait_for(lambda: dst.heard("key"), "the letter to arrive")
+    s.cmd("move", 1, 800, 850)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: src.heard("cancelled"), "it to be let go of")
+    s.cmd("focus", 1, a)
+    two = s.new_cursor("Alex")
+    s.cmd("move", two, 1550, 850)
+    s.cmd("focus", two, b)
+    refused(src, a, dst, b)
+    s.cmd("focus", two, "none")
+    s.cmd("move", two, *inside(s, b, 50, 50))
+    refused(src, a, dst, b)
+    s.cmd("move", two, 1550, 850)
+    drag_over(s, src, a, dst, b)
+    s.cmd("focus", two, b)
+    s.cmd("key", two, "a")
+    wait_for(lambda: dst.heard("out") and dst.heard("key"), "Alex to get the keyboard")
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: src.heard("cancelled"), "the target is busy")
+    assert not dst.heard("dropped")
+    s.cmd("cursor-remove", two)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    s.cmd("move", cid, 750, 680)
+    its = Told(s, cid, "agent", agent)
+    c = its.new("its")
+    s.cmd("focus", cid, "none")
+    s.cmd("move", cid, 1550, 850)
+    refused(src, a, its, c)
+    refused(its, c, dst, b)
+    s.alive()
+
+
 def test_a_drag_that_is_broken_off(s):
     """Something is in somebody's hand, over a window that would take it. They go to
     another desktop by the keys: it was not let go of there. And another button
@@ -8205,6 +8499,7 @@ def test_a_drag_across_a_gap(s):
             wait_for(lambda: app.heard("finished"), f"it to be dropped: {app.said()}")
             assert app.heard("dropped") == ["dropped two"] and not app.heard("cancelled")
         else:
+            s.cmd("move", 1, 800, 850)  # the window in between may now take a drop
             s.cmd("button", 1, "left", "up")
             wait_for(lambda: app.heard("cancelled"), f"it to be over: {app.said()}")
             assert not app.heard("dropped")
@@ -18408,6 +18703,9 @@ TESTS = [
     test_an_agent_and_a_late_copy, test_a_terminal_copies_when_it_is_done,
     test_gtk_app,
     test_bindings_act_for_their_own_cursor,
+    test_drag_to_another_app, test_a_drop_and_what_opens, test_a_drop_and_either_app_gone,
+    test_drag_text_between_editors, test_two_drags_at_once, test_drag_loses_its_source,
+    test_drag_and_lock, test_drag_needs_both_apps,
     test_move_a_keyboard_between_cursors,
     test_panel,
     test_launcher_belongs_to_one_cursor,

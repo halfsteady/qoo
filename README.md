@@ -1078,6 +1078,10 @@ that, in the compositor:
   the original window. Locking clears these selections. GTK apps have it
   switched off since GNOME 50; to have it there:
   `gsettings set org.gnome.desktop.interface gtk-enable-primary-paste true`.
+- **Dragging between apps** copies what you drag when both apps support
+  it and you may use both windows. An app can ask for the data as soon
+  as you drag over it. Escape cancels the drag. A window in use by
+  somebody else and an agent's program do not take part in these drops.
 - **Menus and popups** opened by one cursor don't swallow anyone else's input.
 - **The shell follows the same rule.** The panel is shared but acts for
   whoever clicks it; a launcher belongs to one cursor; a notification belongs
@@ -1118,7 +1122,6 @@ art: <https://blinry.org/multi-seat-wayland/>.
 
 ## What is not there yet
 
-- **Dragging between apps**. Dragging inside one app works.
 - **Xwayland** (X11-only apps), touch, tablets, input methods.
 - **Third-party screen lockers** (swaylock and others use a separate
   protocol). Only the built-in lock is supported. Of an app's notification

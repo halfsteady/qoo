@@ -534,6 +534,13 @@ static void cursor_clear_grab(struct qoo_cursor *cursor) {
 	cursor->grab_surface = NULL;
 }
 
+void qoo_cursor_drag_ended(struct qoo_cursor *cursor) {
+	/* A drag starts with one forwarded press. Later presses never went
+	 * to the app. Leave buttons_down to the physical releases. */
+	cursor->nforwarded = 0;
+	cursor_clear_grab(cursor);
+}
+
 /* A qooer's pointer is drawn, and it can do things, only on the desktop it
  * is on. Away from what is showing it lets go of everything and is put
  * out of sight; back, it gets its arrow and the window it was typing in. */
@@ -900,12 +907,12 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	}
 
 	struct qoo_cseat *cs = qoo_cseat_for_surface(server, surface);
-	if (dragging && !server->locked && cs != cursor->pointer_cseat) {
-		/* What they drag stays in their hand over what is no part of that app: it is
-		 * on its way to another window of it. Let go of here, it goes nowhere. */
-		wlr_seat_pointer_notify_clear_focus(cursor->pointer_cseat->seat);
-		qoo_cursor_set_shape(cursor, cs ? QOO_SHAPE_NOT_ALLOWED : shape);
-		return;
+	if (dragging && !server->locked) {
+		bool over = qoo_drag_motion(cursor, cs, surface, sx, sy, time);
+		if (cs != cursor->pointer_cseat) {
+			qoo_cursor_set_shape(cursor, over ? QOO_SHAPE_COPY : cs ? QOO_SHAPE_NOT_ALLOWED : shape);
+			return;
+		}
 	}
 	if (!cs) {
 		if (cursor->pointer_cseat) {
@@ -916,6 +923,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	}
 
 	if (cs->pointer_owner != cursor) {
+		qoo_drag_busy(cs);
 		struct qoo_cursor *other = cs->pointer_owner;
 		if (other && other->buttons_down > 0) {
 			/* Another cursor is mid-click or mid-drag in this app. An app
@@ -1215,7 +1223,7 @@ void qoo_cursor_release_buttons(struct qoo_cursor *cursor) {
 	uint32_t now = qoo_now_msec();
 	qoo_overview_let_go(cursor);
 	if (carries(cursor)) {
-		wlr_seat_pointer_notify_clear_focus(cursor->pointer_cseat->seat);
+		qoo_cursor_leave_cseat(cursor);
 	}
 	while (cursor->nforwarded > 0) {
 		qoo_cursor_button(cursor, now, cursor->forwarded[0],
@@ -1225,6 +1233,7 @@ void qoo_cursor_release_buttons(struct qoo_cursor *cursor) {
 		cursor->buttons_down = 0;
 		qoo_cursor_end_interactive(cursor);
 		cursor_clear_grab(cursor);
+		qoo_own_pressed(cursor, false);
 		qoo_cursor_update_pointer(cursor, now);
 	}
 }
@@ -1263,6 +1272,14 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 				qoo_cseat_acted(cs, cursor);
 				qoo_cseat_by(cs, cursor);
 				hands_on(cursor, cs);
+				if (cs->seat->drag) {
+					struct qoo_hit hit = {0};
+					if (!server->locked && qoo_cursor_live(cursor)) {
+						cursor_hit_test(cursor, cursor->wlr_cursor->x, cursor->wlr_cursor->y, &hit);
+					}
+					qoo_drag_release(cursor, &hit, time, button);
+					break;
+				}
 				uint32_t before = wl_display_get_serial(cs->server->display);
 				wlr_seat_pointer_notify_button(cs->seat, time, button, state);
 				qoo_cseat_told(cs, cursor, before, QOO_COPY_RELEASE);
@@ -1763,6 +1780,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	qoo_cursor_end_interactive(cursor);
 	cursor_clear_grab(cursor);
 	qoo_cursor_leave_cseat(cursor);
+	qoo_drag_forget(cursor);
 	qoo_clip_drop(cursor);
 	qoo_primary_drop(cursor);
 

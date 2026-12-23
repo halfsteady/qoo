@@ -95,6 +95,7 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 			owner_seq = seq;
 		}
 	}
+	if (owner && owner != cs->keyboard_owner) qoo_drag_busy(cs);
 	cs->keyboard_owner = owner;
 	qoo_clip_others(cs, owner);
 	qoo_primary_focus(cs, owner);
@@ -240,11 +241,9 @@ static void cseat_request_set_primary_selection(struct wl_listener *listener,
 static void cseat_request_start_drag(struct wl_listener *listener, void *data) {
 	struct qoo_cseat *cs = wl_container_of(listener, cs, request_start_drag);
 	struct wlr_seat_request_start_drag_event *event = data;
-	/* Drags work inside one app; dragging between apps needs a bridge that
-	 * does not exist yet. */
 	if (wlr_seat_validate_pointer_grab_serial(cs->seat, event->origin,
 			event->serial)) {
-		wlr_seat_start_pointer_drag(cs->seat, event->drag, event->serial);
+		qoo_drag_start(cs, event);
 	} else {
 		wlr_data_source_destroy(event->drag->source);
 	}
@@ -253,6 +252,7 @@ static void cseat_request_start_drag(struct wl_listener *listener, void *data) {
 static void cseat_client_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_cseat *cs = wl_container_of(listener, cs, client_destroy);
 	struct qoo_server *server = cs->server;
+	qoo_drag_disconnect(cs);
 
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
