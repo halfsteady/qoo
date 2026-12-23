@@ -164,6 +164,21 @@ Throw away what there is of a `png` in it: it was sent before that moment,
 and is not a whole picture. Another answer that is under way then ends with
 the connection, and so does one of which nothing is read for ten seconds.
 
+A program that was started may take a while to open its window, may never open
+one, or may have been running all along. So when a share starts something, with
+`spawn` or from its launcher (by a key, a click or a Return in a text), the
+answer has a name for it: `"launch": "L…"`. Then `launched 3 L…` waits for its
+window and says which one it is, `"state": "matched", "window": 41`, or after
+ten seconds `"unconfirmed"`. That is not a failure, and no reason to start it
+again: look (`windows`, `shot`). It means that no window said it came of that
+launch, as apps do that pass on the token they were started with
+(xdg-activation; most do), or that it is not for this share to see. A window
+that was found may not be ready to type in yet, so look before you type. It can
+be asked once, within thirty seconds. After that, or once the share was paused
+or changed or the screen was locked, it is `stale_ref`. With sixteen that it has
+not asked about, the next is started all the same, and has no name (`null`). Nor
+has what the person at the desk starts.
+
 A lent cursor is **on a desktop of its own choosing**: the one it was lent
 on, until it goes to another with `desktop` (or by focusing a window that
 is elsewhere). That moves the cursor and nothing else. Your screen is never

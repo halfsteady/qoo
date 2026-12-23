@@ -8506,6 +8506,157 @@ def test_a_launch_is_good_for_a_window_it_opened(s):
     s.alive()
 
 
+def test_what_came_of_what_an_agent_started(s):
+    """An agent that has started something can ask once which window came of it. It is
+    told of the one that says so itself, if it may see that; and of anything else no
+    more than that nothing is known, and no sooner."""
+    s.cmd("move", 1, 300, 300)
+    (one, agent), (two, other) = lend(s, "one"), lend(s, "two")
+    cid = one["cursor"]
+    agent.cmd("desktop", cid, 2)
+    gone = lambda reply: refused(reply, "stale_ref") and not reply["dispatched"] and "window" not in reply
+    looks = []  # (what is asked, and when it was answered)
+
+    def ask(name, by=one):
+        """Ask on a connection of its own: what comes back is in the list."""
+        line, told = qooctl.Qoo(s.env["QOO_SOCKET"]), []
+        assert line.raw("as " + by["token"])["ok"]
+
+        def wait():
+            told.append(line.raw(f"launched {by['cursor']} {name}"))
+            told.append(time.monotonic())
+        looks.append(threading.Thread(target=wait, daemon=True))
+        looks[-1].start()
+        return told
+
+    def start(by=agent, cursor=None):
+        """Something that opens no window: what it is called, and what it was handed."""
+        to = tempfile.mktemp(prefix="token-", dir=s.dir)
+        reply = by.cmd("spawn", cursor or cid, text=f"sh -c 'echo $XDG_ACTIVATION_TOKEN > {to}'")
+        assert reply["ok"] and reply["pid"] > 0 and reply["state"] == "started", reply
+        assert reply["expires_ms"] == 3 * reply["wait_ms"] == 9000, reply
+        return reply["launch"], wait_for(lambda: read(to).strip(), "the token"), time.monotonic()
+
+    # An app that has been running all along opens two of them, the later one first.
+    app = Told(s, 1)
+    app.new("first")
+    (a, for_a, _), (b, for_b, _) = start(), start()
+    told_a = ask(a)
+    window = app.new("b", "-", for_b)
+    assert agent.cmd("launched", cid, b) == {"ok": True, "launch": b, "state": "matched", "window": window}
+    assert gone(agent.raw(f"launched {cid} {b}")) and not told_a  # (it is said once)
+    window = app.new("a", "-", for_a)
+    wait_for(lambda: len(told_a) == 2, "the answer")
+    assert told_a[0] == {"ok": True, "launch": a, "state": "matched", "window": window}, told_a
+    # Or it says so when the window is there already.
+    a, token, _ = start()
+    window = app.new("later")
+    told = ask(a)
+    app.do("activate", "later", token)
+    wait_for(lambda: len(told) == 2, "the answer")
+    assert told[0]["window"] == window and s.windows()[window]["desktop"] == 2, told
+
+    # What is not known, or not for it to know, is all the same: one that opens nothing,
+    # one that says nothing, a window that was there before, one that has gone again,
+    # and one that is on a desktop by now that it is kept off.
+    before = app.new("before")
+    time.sleep(3.2)  # (from then on it is not one that has just opened)
+    s.cmd("desktop-open", "HEADLESS-1", 3, cid, "off")
+    asked = []
+    for what in ("nothing", "silent", "before", "gone", "elsewhere"):
+        name, token, when = start()
+        if what == "silent":
+            app.new("silent")
+        elif what == "before":
+            app.do("activate", "before", token)
+        elif what == "gone":
+            app.new("gone", "-", token)
+            app.do("hide", "gone")
+            app.do("show", "gone")  # (which is another one, that nobody asked for)
+        elif what == "elsewhere":
+            s.cmd("send", app.new("elsewhere", "-", token), "desktop", 3)
+        asked.append((what, name, when, ask(name)))
+    for what, name, when, told in asked:
+        wait_for(lambda: len(told) == 2, f"the answer about {what}")
+        assert told[0] == {"ok": True, "launch": name, "state": "unconfirmed"}, (what, told)
+        assert 2.6 < told[1] - when < 4.5, (what, told[1] - when)
+        assert gone(agent.raw(f"launched {cid} {name}")), what
+
+    # Whoever it is not of hears the same as when there is no such thing.
+    s.cmd("desktop-open", "HEADLESS-1", 3, cid, "on")
+    name, token, _ = start()
+    answers = [other.raw(f"launched {two['cursor']} {name}"), other.raw(f"launched {two['cursor']} L1-2-3"),
+               agent.raw(f"launched {cid} {name[:-1]}")]
+    assert all(gone(answer) for answer in answers) and len({answer["error"] for answer in answers}) == 1, answers
+    assert refused(other.raw(f"launched {cid} {name}"), "denied")
+    assert not s.q.raw(f"launched {cid} {name}")["ok"]
+    # A pause ends it, and so does a lock: also when that is over again.
+    told = ask(name)
+    s.cmd("share-pause", one["id"], "on")
+    wait_for(lambda: len(told) == 2, "the answer")
+    assert refused(told[0], "paused"), told
+    s.cmd("share-pause", one["id"], "off")
+    app.new("paused", "-", token)
+    assert gone(agent.raw(f"launched {cid} {name}"))
+
+    # There is no end of what it can start, but of what it can ask about. That is its own
+    # doing, and nobody else's; and it passes.
+    names = [agent.cmd("spawn", cid, text="true") for _ in range(17)]
+    assert all(reply["launch"] for reply in names[:16]) and len({r["launch"] for r in names[:16]}) == 16
+    assert names[16]["ok"] and names[16]["launch"] is None and names[16]["tracking"] == "unavailable", names[16]
+    assert other.cmd("spawn", two["cursor"], text="true")["launch"]
+    time.sleep(9.2)
+    assert agent.cmd("spawn", cid, text="true")["launch"]
+    assert gone(agent.raw(f"launched {cid} {names[1]['launch']}"))
+    s.alive()
+test_what_came_of_what_an_agent_started.env = {"QOO_LAUNCHED_MS": "3000"}
+
+
+def test_what_came_of_what_an_agent_picked(s):
+    """It is the same for what an agent starts from its launcher: by a key, by a click, or
+    by a text with a Return in it, also when that stops there."""
+    s.cmd("move", 1, 300, 300)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    launcher = lambda: agent.cmd("launcher", cid)["launcher"]
+
+    def came_of(reply):
+        assert reply["state"] == "started", reply
+        told = agent.cmd("launched", cid, reply["launch"])
+        assert told["state"] == "matched", told
+        w = s.windows()[told["window"]]
+        assert w["app_id"] == "foot", w
+        return w
+
+    assert "launch" not in agent.cmd("launcher", cid, "open")
+    assert "launch" not in agent.raw(f"type {cid} foo")
+    assert "launch" not in agent.raw(f"key {cid} t")
+    seen = {came_of(agent.raw(f"key {cid} Return"))["id"]}
+    agent.cmd("launcher", cid, "open")
+    seen.add(came_of(agent.raw(f"type {cid} foot\\n"))["id"])
+    for ahead in ("", "\\b" * 150):
+        agent.cmd("launcher", cid, "open")
+        reply = agent.raw(f"type {cid} {ahead}foot\\nhello")
+        assert reply["code"] == "stale_ref" and reply["dispatched"], reply
+        seen.add(came_of(reply)["id"])
+    agent.cmd("launcher", cid, "open")
+    agent.raw(f"type {cid} foot")
+    menu = launcher()
+    reply = agent.raw(f"click {cid} {menu['x'] + 60} {menu['first_row_y'] + 10}")
+    seen.add(came_of(reply)["id"])
+    assert len(seen) == 5, seen
+    # Nothing was started, or not by an agent.
+    agent.cmd("launcher", cid, "open")
+    agent.raw(f"type {cid} no-such-thing-at-all")
+    assert "launch" not in agent.raw(f"key {cid} Return")
+    agent.cmd("launcher", cid, "close")
+    assert "launch" not in s.cmd("spawn", 1, text="true")
+    # One that only looks on may ask nothing.
+    _, watcher = lend(s, "view", "watcher")
+    assert refused(watcher.raw(f"launched {cid} L1-2-3"), "denied")
+    s.alive()
+
+
 def test_an_apps_name_takes_no_window_from_a_person(s):
     """The next window of an app that is running goes to who has just started
     the app again: not to an agent that only says its name, nor while a person
@@ -14679,6 +14830,7 @@ TESTS = [
     test_keys_stay_out_of_another_windows_menu,
     test_an_agent_inherits_nothing_of_a_cursors,
     test_a_launch_is_good_for_a_window_it_opened,
+    test_what_came_of_what_an_agent_started, test_what_came_of_what_an_agent_picked,
     test_an_apps_name_takes_no_window_from_a_person,
     test_a_new_window_is_for_who_asked_for_it,
     test_a_full_screen_window_goes_with_its_desktop,

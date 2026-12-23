@@ -20,6 +20,7 @@ Every command prints one line of JSON. Examples:
     qooctl key 2 ctrl+c                 press a key combination
     qooctl focus 2 5                    focus window 5 for cursor 2 (or "none")
     qooctl spawn 2 foot                 launch a program; its window opens for cursor 2
+    qooctl launched 2 L…                (a share:) the window that came of what it launched
     qooctl attach 3 2                   make input device 3 drive cursor 2
     qooctl close 5                      ask window 5 to close
     qooctl minimize 5                   hide window 5 (focusing it brings it back)

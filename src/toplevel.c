@@ -1580,6 +1580,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		launch->used = true;
 	}
 	toplevel->cseat->had_window = true;
+	uint32_t came_of = owner && launch ? launch->number : 0;
 	toplevel->asked_by = 0;
 	toplevel->mapped_at = qoo_now_msec();
 
@@ -1668,6 +1669,9 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	if (!toplevel->fullscreen) {
 		qoo_effect_open(toplevel);
 	}
+	if (came_of) {
+		qoo_launched_window(toplevel, came_of);
+	}
 	wlr_log(WLR_INFO, "window %u mapped (pid %d) for cursor %u", toplevel->id,
 		(int)toplevel->cseat->pid, owner ? owner->id : 0);
 }
@@ -1728,6 +1732,9 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 	}
 	qoo_cursor_set_focus(cursor, toplevel);
 	qoo_panel_update(server);
+	if (fresh) {
+		qoo_launched_window(toplevel, launch->number);
+	}
 }
 
 static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {

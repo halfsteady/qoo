@@ -787,7 +787,7 @@ static const char *check_words(struct qoo_server *server,
 	/* Things it does as its own cursor: the first word names the cursor. */
 	static const char *const as_cursor[] = {"move", "move-rel", "button",
 		"scroll", "key", "type", "focus", "spawn", "desktop", "launcher",
-		"click", "drag", "scroll-at", "view", "pinch", NULL};
+		"click", "drag", "scroll-at", "view", "pinch", "launched", NULL};
 	if (one_of(word[0], as_cursor)) {
 		return (uint32_t)atoi(word[1]) == grant->cursor ? NULL :
 			"a shared cursor can only act as itself";

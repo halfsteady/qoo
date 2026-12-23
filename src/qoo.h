@@ -240,6 +240,20 @@ struct qoo_person {
 	int was_at;          // last, and which one that was: where they come back to
 };
 
+/* Something a share has started, until it has asked what became of it (launched.c). */
+#define QOO_RECEIPTS 16
+
+struct qoo_receipt {
+	uint32_t number;  // its name is made of that (0: there is nothing here)
+	uint32_t launch;  // which one it was (0: its window has opened)
+	uint32_t window, mapped_at; // that window, if the share may see it
+	uint32_t time, revision, locks; // how things stood then
+};
+
+enum qoo_launched {
+	QOO_LAUNCH_UNKNOWN, QOO_LAUNCH_WAITING, QOO_LAUNCH_MATCHED, QOO_LAUNCH_UNCONFIRMED,
+};
+
 struct qoo_grant {
 	struct wl_list link;
 	uint32_t id;
@@ -256,6 +270,8 @@ struct qoo_grant {
 	uint32_t revision; // goes up when it is paused or resumed, kept to a
 	                   // screen, or kept off a desktop or a window it had
 	pid_t pid;                 // the program that asked for it, if one did
+	struct qoo_receipt receipts[QOO_RECEIPTS];
+	uint32_t launched;         // how many of those there have been
 };
 
 /* What an agent is lent: as is usual, or as was chosen for one loan. */
@@ -1466,6 +1482,12 @@ void qoo_toplevel_hide(struct qoo_toplevel *toplevel, bool hidden);
 bool qoo_toplevel_showing(struct qoo_toplevel *toplevel);
 void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch);
 struct qoo_launch *qoo_launch_by_number(struct qoo_server *server, uint32_t number);
+enum qoo_level qoo_level_told(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+void qoo_launched_write(struct qoo_server *server, struct qoo_grant *grant,
+	uint32_t before, FILE *out);
+void qoo_launched_window(struct qoo_toplevel *toplevel, uint32_t launch);
+enum qoo_launched qoo_launched_look(struct qoo_server *server, struct qoo_grant *grant,
+	const char *name, uint32_t *window);
 void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_cseat_drop_keys(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 struct qoo_cursor *qoo_cseat_actor(struct qoo_cseat *cs);

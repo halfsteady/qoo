@@ -47,7 +47,7 @@ struct ipc_client {
 	struct wl_event_source *again_timer;
 	char *again;
 	int waited;
-	bool wait;
+	int wait; // for so long (ms), before that
 	/* A long text on its way to an app, a stretch at a time. */
 	struct wl_event_source *type_timer;
 	uint32_t type_cursor, type_serial, type_gen;
@@ -81,6 +81,9 @@ struct ipc_client {
  * disconnected for it. Anything shorter than a stretch goes at once. */
 #define TYPE_STRETCH 128
 #define TYPE_STEP_MS 8
+
+/* How often it is looked whether a window has come of what a share has started. */
+#define LAUNCHED_MS 40
 
 /* A program that takes nothing of its answer for this long is let go. */
 #define UNSENT_MS 10000
@@ -410,6 +413,7 @@ static void typing_cut(char *reply, size_t size, const char *code, int typed) {
 		!strcmp(code, "busy") ? ": " MENU_OPEN : "", code, typed);
 }
 
+static bool ipc_client_busy(struct ipc_client *client);
 static int ipc_drag_step(void *data);
 static int ipc_type_step(void *data);
 static void ipc_shot_done(void *data, bool ok, const char *base64, size_t size);
@@ -436,15 +440,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		struct qoo_toplevel *toplevel;
 		bool first = true;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
-			if (server->ipc_fence && toplevel->output != server->ipc_fence) {
-				continue;
-			}
-			if (toplevel->output && !qoo_desktop_open_to(toplevel->output,
-					toplevel->desktop, server->ipc_cursor)) {
-				continue; // (on a desktop this share is kept off)
-			}
-			enum qoo_level level = server->ipc_cursor ?
-				qoo_level_of(server->ipc_cursor->who, toplevel, NULL) : QOO_ALL;
+			enum qoo_level level = qoo_level_told(server->ipc_cursor, toplevel);
 			if (level == QOO_NOTHING) {
 				continue;
 			}
@@ -739,7 +735,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		if (!view && (qoo_anim_busy(output) || output->slide)) {
 			if (++client->waited <= 25) {
-				client->wait = true; // (half a second at the most)
+				client->wait = 20; // (half a second at the most)
 				return;
 			}
 			qoo_anim_settle(server, output); // (an overview on its way out goes)
@@ -1056,6 +1052,31 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		pid_t pid = qoo_spawn(server, cursor, rest);
 		fprintf(out, "{\"ok\":%s,\"pid\":%d}", pid > 0 ? "true" : "false", (int)pid);
+	} else if (!strcmp(cmd, "launched")) {
+		/* launched CURSOR LAUNCH: which window came of what a share has started?
+		 * It is asked once, and answered when that is known, or is not going to be. */
+		struct ipc_client *client = server->ipc_current;
+		struct qoo_grant *grant = server->ipc_cursor && client ?
+			qoo_grant_by_id(server, client->grant) : NULL;
+		if (!arg_cursor(server, &rest, out)) return;
+		char *name = qoo_next_word(&rest);
+		uint32_t window = 0;
+		switch (grant ? qoo_launched_look(server, grant, name, &window) :
+				QOO_LAUNCH_UNKNOWN) {
+		case QOO_LAUNCH_UNKNOWN:
+			reply_refused(out, "stale_ref", "nothing is known by that name, or not any more");
+			break;
+		case QOO_LAUNCH_WAITING:
+			client->wait = LAUNCHED_MS;
+			break;
+		case QOO_LAUNCH_MATCHED:
+			fprintf(out, "{\"ok\":true,\"launch\":\"%s\",\"state\":\"matched\","
+				"\"window\":%u}", name, window);
+			break;
+		case QOO_LAUNCH_UNCONFIRMED:
+			fprintf(out, "{\"ok\":true,\"launch\":\"%s\",\"state\":\"unconfirmed\"}", name);
+			break;
+		}
 	} else if (!strcmp(cmd, "attach")) {
 		struct qoo_device *device =
 			qoo_device_by_id(server, (uint32_t)atoi(qoo_next_word(&rest)));
@@ -1873,7 +1894,13 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 				grant->paused ? "true" : "false", server->locked ? "true" : "false",
 				grant->revision, client->bound ? "true" : "false");
 		} else {
+			uint32_t before = server->launches;
 			handle_command(server, line, out);
+			if (server->launches != before && !ipc_client_busy(client)) {
+				fseek(out, -1, SEEK_CUR); // (the bracket at its end)
+				qoo_launched_write(server, grant, before, out);
+				fputc('}', out);
+			}
 		}
 		server->token_rev = 0;
 		server->ipc_fence = NULL;
@@ -1907,11 +1934,11 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 			client->again_timer =
 				wl_event_loop_add_timer(server->loop, ipc_again, client);
 		}
-		wl_event_source_timer_update(client->again_timer, 20);
+		wl_event_source_timer_update(client->again_timer, client->wait);
 	} else {
 		client->waited = 0;
 	}
-	client->wait = false;
+	client->wait = 0;
 	free(whole);
 	if (!ipc_client_busy(client)) { // (what takes time answers when it is done)
 		ipc_send(client, reply, size);
@@ -2036,6 +2063,7 @@ static int ipc_type_step(void *data) {
 	if (!code && qoo_cursor_unheard(cursor)) {
 		code = "busy";
 	}
+	uint32_t before = client->server->launches;
 	if (!code) {
 		const char *rest = client->type_text + client->type_at;
 		bool aside;
@@ -2049,16 +2077,26 @@ static int ipc_type_step(void *data) {
 			return 0;
 		}
 	}
-	char reply[240];
+	char cut[240];
 	if (code) {
-		typing_cut(reply, sizeof(reply) - 1, code, client->typed);
-		strcat(reply, "\n");
+		typing_cut(cut, sizeof(cut), code, client->typed);
 	} else {
-		snprintf(reply, sizeof(reply), "%s", client->type_ok ? "{\"ok\":true}\n" :
-			"{\"ok\":false,\"error\":\"" UNTYPABLE "\"}\n");
+		snprintf(cut, sizeof(cut), "%s", client->type_ok ? "{\"ok\":true}" :
+			"{\"ok\":false,\"error\":\"" UNTYPABLE "\"}");
 	}
+	char *reply = NULL;
+	size_t size = 0;
+	FILE *out = open_memstream(&reply, &size);
+	fwrite(cut, 1, strlen(cut) - 1, out);
+	struct qoo_grant *grant = qoo_grant_by_id(client->server, client->grant);
+	if (grant) {
+		qoo_launched_write(client->server, grant, before, out);
+	}
+	fputs("}\n", out);
+	fclose(out);
 	ipc_type_end(client);
 	ipc_client_answer(client, reply);
+	free(reply);
 	return 0;
 }
 
