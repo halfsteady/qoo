@@ -380,6 +380,9 @@ wayvnc and noVNC:
     qoo-door                          # http://127.0.0.1:6100, for this machine only
     qoo-door --listen 192.0.2.7:6100  # `qoo-door --help` has the rest
 
+On a phone or a tablet, *Type* at the bottom opens its keyboard for the window you
+are in. (Letters, digits and signs of an American keyboard; others do not arrive.)
+
 A page that is reloaded, or a laptop that was shut for a moment, finds its
 screen as it was. Who comes back later starts on the desktop they were on, and
 the windows they had are still there: windows belong to the desktops. On the
