@@ -571,8 +571,8 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 
 /* and the windows on the one that they have before them. */
 static bool build_window_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
-	struct qoo_toplevel *windows[64];
-	int n = qoo_panel_list(by, windows, 64);
+	struct qoo_toplevel *windows[QOO_LISTED_MAX];
+	int n = qoo_panel_list(by, windows, QOO_LISTED_MAX);
 	sheet->here = -1;
 	for (int i = 0; i < n; i++) {
 		char id[48];
@@ -637,6 +637,11 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by) {
 				row->disabled = true;
 			} else {
 				row->b += by;
+			}
+			if (sheet->menu == MENU_DESKTOPS && row->action != ACT_LIST_DESKTOP) {
+				/* (By which it is known when the list is made again.) */
+				snprintf(row->id, sizeof(row->id), row->action == ACT_DESK_GO ?
+					"desktop-%d" : "", row->b + 1);
 			}
 		}
 	}
@@ -3769,6 +3774,9 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 			if ((cell >= 0 || !row->nchoices) && cell < row->nchoices + (row->tail_action != 0)) {
 				row->cell = cell;
 			}
+		} else if (row && sheet->kind == SHEET_MENU && row->plain_tail && row->tail_action &&
+				sym == XKB_KEY_Right) {
+			return sheet_run(launcher, row->tail_action, row); // (what is beside it)
 		} else if (sheet->kind == SHEET_SETTINGS && !field) {
 			int page = sheet->page;
 			do {
@@ -3993,6 +4001,29 @@ void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	}
 }
 
+/* Enter is for a row that can be seen: when the one it was for has gone out of
+ * sight, it is for the nearest that has not. (But for a box that is typed in.) */
+static void sheet_keep_in_sight(struct qoo_sheet *sheet) {
+	if (sheet->selected < 0 || sheet->selected >= sheet->nrows ||
+			sheet->rows[sheet->selected].kind == ROW_FIELD) {
+		return;
+	}
+	int top = sheet->scroll, bottom = top + sheet->ch, best = -1;
+	struct sheet_row *was = &sheet->rows[sheet->selected];
+	for (int i = 0; i < sheet->nrows; i++) {
+		struct sheet_row *row = &sheet->rows[i];
+		if (row_selectable(row) && row->kind != ROW_FIELD && row->y >= top &&
+				row->y + row->h <= bottom && (best < 0 ||
+				abs(row->y - was->y) < abs(sheet->rows[best].y - was->y))) {
+			best = i;
+		}
+	}
+	if (best != sheet->selected) {
+		was->cell = -1;
+		sheet->selected = best;
+	}
+}
+
 void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	int max = sheet->content_h - sheet->ch;
@@ -4001,6 +4032,7 @@ void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
 	if (scroll < 0) scroll = 0;
 	if (scroll != sheet->scroll) {
 		sheet->scroll = scroll;
+		sheet_keep_in_sight(sheet);
 		qoo_sheet_render(launcher);
 	}
 }
@@ -4020,6 +4052,34 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 		}
 	}
 	return true;
+}
+
+/* Things have changed while it is open. A list goes on being of what there is, and
+ * a menu closes when what it is about has gone. (It is not made again: nothing is
+ * to move under a hand that is about to click on "Close".) */
+void qoo_sheet_follow(struct qoo_launcher *launcher) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	bool there = true;
+	if (sheet->kind != SHEET_MENU) {
+		return;
+	} else if (sheet->menu == MENU_WINDOW) {
+		struct qoo_toplevel *window = qoo_toplevel_by_id(launcher->cursor->server, sheet->window);
+		there = window && window->mapped;
+	} else if (sheet->menu == MENU_DESKTOP) {
+		there = sheet->desktop >= 0;
+	} else if (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_WINDOWS) {
+		uint64_t drawn = sheet->drawn;
+		int selected = sheet->selected;
+		there = sheet_rebuild(launcher);
+		int width, height;
+		sheet_layout(launcher, &width, &height); // (the rows are new, if like the old)
+		if (there && (sheet->drawn != drawn || sheet->selected != selected)) {
+			qoo_sheet_render(launcher);
+		}
+	}
+	if (!there) {
+		qoo_launcher_close(launcher->cursor);
+	}
 }
 
 /* The screen it is on has another size: it is put, and laid out, as there is
@@ -4162,6 +4222,9 @@ void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, int x, 
 	if (sheet->here >= 0 && row_selectable(&sheet->rows[sheet->here])) {
 		sheet->selected = sheet->here; // (where the keys start from)
 	}
+	int width, height;
+	sheet_layout(sheet->launcher, &width, &height);
+	sheet_show(sheet->launcher, sheet->selected);
 	qoo_sheet_render(sheet->launcher);
 }
 

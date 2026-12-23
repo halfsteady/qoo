@@ -536,6 +536,20 @@ void qoo_launcher_obey(struct qoo_cursor *cursor) {
 	}
 }
 
+/* Things are not as they were when it was opened. */
+void qoo_launcher_follow(struct qoo_cursor *cursor) {
+	if (cursor->launcher && cursor->launcher->sheet) {
+		qoo_sheet_follow(cursor->launcher);
+	}
+}
+
+/* Their hands are taken off everything: a key that is held says no more. */
+void qoo_launcher_let_go(struct qoo_cursor *cursor) {
+	if (cursor->launcher) {
+		wl_event_source_timer_update(cursor->launcher->repeat_timer, 0);
+	}
+}
+
 void qoo_launcher_toggle(struct qoo_cursor *cursor) {
 	if (cursor->launcher) {
 		qoo_launcher_close(cursor);
@@ -560,8 +574,8 @@ struct qoo_cursor *qoo_launcher_at(struct qoo_server *server,
 
 static int launcher_row_at(struct qoo_launcher *launcher, double ly) {
 	double offset = ly - launcher->y - LAUNCHER_PAD - LAUNCHER_SEARCH;
-	if (offset < 0) {
-		return -1;
+	if (offset < 0 || offset >= visible_rows(launcher) * LAUNCHER_ROW) {
+		return -1; // (the frame below the last one is not the one after that)
 	}
 	int index = launcher->scroll + (int)(offset / LAUNCHER_ROW);
 	return index < launcher->nresults ? index : -1;

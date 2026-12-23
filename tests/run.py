@@ -11431,14 +11431,15 @@ def test_a_bar_with_little_room(s):
     click(f"window-{ids[6]}", tail=True)
     assert inside(sheet(s, alex.cursor))["title"] == "number 6"
     s.cmd("sheet", alex.cursor, "close")
-    # What they may no longer do by the time they choose it is not done.
+    # What they may no longer do is no longer offered.
     alex.cmd("click", *alex.item("windows"))
+    assert "tail" in sheet_row(s, f"window-{ids[6]}", alex.cursor)
     s.cmd("person", alex.who, "window", ids[6], "see")
-    click(f"window-{ids[6]}", tail=True)
-    assert not sheet(s, alex.cursor), sheet(s, alex.cursor)
-    alex.cmd("click", *alex.item("windows"))
+    row = wait_for(lambda: (lambda r: not r["enabled"] and r)(sheet_row(s, f"window-{ids[6]}", alex.cursor)), "it to say so")
+    assert row["value"] == "view only" and "tail" not in row, row
     click(f"window-{ids[6]}")
-    assert s.cursors()[alex.cursor]["focus"] == ids[5]
+    assert s.cursors()[alex.cursor]["focus"] == ids[5] and sheet(s, alex.cursor)
+    s.cmd("sheet", alex.cursor, "close")
     # And one that is no longer for them to see does not stay there with its name.
     for opened in ("list", "menu"):
         s.cmd("person", alex.who, "window", ids[6], "all")
@@ -11543,6 +11544,207 @@ def test_a_main_screen_with_little_room(s):
         row = sheet_row(s, "desktop-3")
         s.cmd("click", 1, *((row["x"] + 20, row["y"] + 15) if wanted else (250, 800)))
         assert not sheet(s) and current() == (3 if wanted else 2)
+    s.alive()
+
+
+def test_a_bar_has_a_way_to_everything(s):
+    """However wide a screen is, whatever its desktops are called and whatever the
+    clock says: nothing in the bar lies on something else, and there is a way to
+    each window and each desktop, if only by a list."""
+    out = screen_name(s)
+    s.cmd("move", 1, 400, 300)
+    ids = [s.spawn_window(1, f"foot -T 'number {n}' -w 300x200")["id"] for n in range(3)]
+    alex = Own(s, "Alex", "390x750")
+    s.cmd("focus", alex.cursor, ids[1])
+    s.cmd("person", alex.who, "admin", "on")
+    for name in ("Robin", "Somebody with a long name", "Kim"):
+        s.cmd("cursor-new", name)
+
+    def fits(width, cursor, what):
+        told = s.cmd("panel", cursor)["items"] if cursor != 1 else s.cmd("panel")["items"]
+        boxes = sorted((i["x"], i["x"] + i["width"], i["kind"]) for i in told)
+        assert all(a[1] <= b[0] for a, b in zip(boxes, boxes[1:])), (what, width, boxes)
+        assert boxes[0][0] >= 0 and boxes[-1][1] <= width, (what, width, boxes)
+        kinds = [i["kind"] for i in told]
+        assert "windows" in kinds or kinds.count("window") == 3, (what, width, boxes)
+        assert "desktops" in kinds or kinds.count("desktop") == 4, (what, width, boxes)
+        assert all(i["width"] >= 24 for i in told if i["kind"] != "clock"), (what, width, boxes)
+        if width < 640:
+            assert ("menu" in kinds) == (cursor != 1), (what, width, boxes)
+        else:
+            assert "clock" in kinds and "cursor" in kinds, (what, width, boxes)
+        return kinds
+    timed = {}
+    for clock in ("24", "12"):
+        s.cmd("set", "clock", clock)
+        for names in ((), (1,), (1, 2), (1, 2, 3, 4)):
+            for n in range(1, 5):
+                s.cmd("desktop-name", out, n, f"Quarterly planning {n}" if n in names else "")
+            for infinite in ("off", "on"):
+                s.cmd("desktop-infinite", out, 1, infinite)
+                for width in (320, 344, 360, 390, 430, 520, 639, 640, 660, 700, 768, 820, 900, 1024):
+                    s.cmd("audience", alex.id, "size", f"{width}x500")
+                    kinds = fits(width, alex.cursor, (clock, names, infinite, "own"))
+                    timed[clock, bool(names), infinite, width] = "clock" in kinds
+                    if width in (520, 640, 700, 820):
+                        s.cmd("output", out, "mode", f"{width}x500")
+                        fits(width, 1, (clock, names, infinite, "main"))
+    # (The time goes only where a name would have no room.)
+    assert timed["24", False, "on", 320] and timed["12", True, "off", 390], timed
+    assert not timed["12", True, "on", 320], timed
+    s.alive()
+
+
+def test_a_list_goes_on_being_of_what_there_is(s):
+    """While a list is open windows come and go, and so do desktops. It says so,
+    and what somebody has picked in it is still that one."""
+    out = screen_name(s)
+    s.cmd("move", 1, 400, 300)
+    ids = [s.spawn_window(1, f"foot -T 'number {n}' -w 300x200")["id"] for n in range(4)]
+    alex = Own(s, "Alex", "390x750")
+    rows = lambda: [r["id"] for r in (sheet(s, alex.cursor) or {"rows": []})["rows"] if r["id"]]
+    picked = lambda: (lambda t: t["rows"][t["selected"]]["id"] if t["selected"] >= 0 else None)(sheet(s, alex.cursor))
+    named = lambda *which: [f"window-{i}" for i in which]
+    alex.cmd("click", *alex.item("windows"))
+    assert rows() == named(*reversed(ids)), rows()
+    s.cmd("key", alex.cursor, "Down")
+    s.cmd("key", alex.cursor, "Down")
+    chosen = picked()
+    assert chosen in named(*ids), chosen
+    gone = next(i for i in reversed(ids) if f"window-{i}" != chosen)
+    s.cmd("close", gone)
+    wait_for(lambda: gone not in s.windows() and f"window-{gone}" not in rows(), "it to go from the list")
+    assert picked() == chosen
+    late = s.spawn_window(1, "foot -T late -w 300x200")["id"]
+    wait_for(lambda: rows()[:1] == named(late), "the new one to be in the list")
+    assert picked() == chosen and len(rows()) == 4
+    s.cmd("send", late, "desktop", 2)
+    wait_for(lambda: f"window-{late}" not in rows(), "one that went to another desktop to go")
+    assert alex.desktop() == 1 and picked() == chosen
+    # Right is what is beside it: its menu. That closes with the window.
+    s.cmd("key", alex.cursor, "Right")
+    assert sheet(s, alex.cursor)["title"].startswith("number"), sheet(s, alex.cursor)
+    s.cmd("close", int(chosen.split("-")[1]))
+    wait_for(lambda: not sheet(s, alex.cursor), "its menu to close")
+    # When there is none any more, there is no list.
+    alex.cmd("click", *alex.item("windows"))
+    for i in s.windows():
+        s.cmd("close", i) if i != late else None
+    wait_for(lambda: not sheet(s, alex.cursor), "the empty list to close")
+    # The desktops, by their names. The new one is always after the last.
+    s.cmd("person", alex.who, "admin", "on")
+    for n in range(1, 5):
+        s.cmd("desktop-name", out, n, "ABCD"[n - 1])
+    labels = lambda: [r["label"] for r in sheet(s, alex.cursor)["rows"] if r["id"].startswith("desktop-")]
+    chosen = lambda: (lambda t: t["rows"][t["selected"]]["label"])(sheet(s, alex.cursor))
+    alex.cmd("click", *alex.item("desktops", 1))
+    s.cmd("key", alex.cursor, "Down")
+    s.cmd("key", alex.cursor, "Down")
+    assert labels() == list("ABCD") and chosen() == "C"
+    s.cmd("desktop-remove", out, 2)
+    wait_for(lambda: labels() == list("ACD"), "B to go")
+    assert chosen() == "C"
+    s.cmd("desktop-remove", out, 3)
+    wait_for(lambda: labels() == list("AC"), "D to go")
+    s.cmd("desktop-add", out)
+    wait_for(lambda: len(labels()) == 3, "a new one")
+    assert chosen() == "C" and sheet_row(s, "add", alex.cursor)["enabled"]
+    row = sheet_row(s, "add", alex.cursor)
+    alex.cmd("click", row["x"] + 20, row["y"] + 15)
+    assert alex.desktop() == 4 == len(s.cmd("desktops")["screens"][0]["names"]), alex.desktop()
+    assert s.cmd("desktops")["screens"][0]["names"][:2] == ["A", "C"]
+    alex.cmd("click", *alex.item("desktops", 4))
+    s.cmd("key", alex.cursor, "Up") if chosen() != "C" else None
+    s.alive()
+
+
+def test_what_is_picked_can_be_seen(s):
+    """On a small screen a list is longer than there is room for. What Enter, or a
+    click, is for is always in sight: when it is opened, when it is scrolled, and
+    when the screen turns."""
+    out = screen_name(s)
+    s.cmd("move", 1, 400, 300)
+    ids = [s.spawn_window(1, f"foot -T 'number {n}' -w 300x200")["id"] for n in range(9)]
+    alex = Own(s, "Alex", "390x320")
+
+    def seen(cursor=alex.cursor):
+        told = sheet(s, cursor)
+        row = told["rows"][told["selected"]]
+        assert told["selected"] >= 0 and row["y"] >= told["y"] and \
+            row["y"] + row["height"] <= told["y"] + told["height"], told
+        return row["id"]
+    s.cmd("focus", alex.cursor, ids[1])
+    alex.cmd("click", *alex.item("windows"))
+    assert seen() == f"window-{ids[1]}"
+    for key in ("Page_Up", "Page_Down", "Page_Up"):
+        s.cmd("key", alex.cursor, key)
+        first = seen()
+    assert first != f"window-{ids[1]}"
+    s.cmd("audience", alex.id, "size", "390x240")
+    assert seen()
+    alex.cmd("move", *[(r["x"] + 30, r["y"] + 20) for r in sheet(s, alex.cursor)["rows"] if r["id"] == seen()][0])
+    alex.cmd("scroll", 2)
+    now = seen()
+    s.cmd("key", alex.cursor, "Return")
+    assert f"window-{s.cursors()[alex.cursor]['focus']}" == now
+    # The apps: below the last row there is a frame, and not one more app.
+    alex.cmd("click", *alex.item("apps"))
+    told = s.cmd("launcher", alex.cursor)["launcher"]
+    assert len(told["results"]) >= 4 and told["selected"] == 0, told
+    before = set(s.windows())
+    alex.cmd("click", told["x"] + told["width"] // 2, told["y"] + told["height"] - 3)
+    told = s.cmd("launcher", alex.cursor)["launcher"]
+    assert told and told["selected"] == 0 and set(s.windows()) == before, told
+    s.cmd("launcher", alex.cursor, "close") if told else None
+    # Somebody before a desktop that is closed to them gets to the last one, also
+    # with a wheel.
+    two = s.cmd("cursor-new", "Robin")["cursor"]["id"]
+    while len(s.cmd("desktops")["screens"][0]["names"]) < 11:
+        s.cmd("desktop-add", out)
+    s.cmd("output", out, "mode", "500x300")
+    s.cmd("desktop-open", out, 2, 1, "off")
+    s.cmd("desktop", two, 2)
+    i = next(i for i in s.cmd("panel")["items"] if i["kind"] == "desktops")
+    s.cmd("click", 1, i["x"] + 10, i["y"] + 15)
+    told = sheet(s)
+    last = told["rows"][[r["id"] for r in told["rows"]].index("desktop-11")]
+    assert last["y"] > told["y"] + told["height"], told
+    s.cmd("move", 1, told["x"] + 60, told["y"] + 60)
+    for _ in range(12):
+        s.cmd("scroll", 1, 1)
+    row = sheet_row(s, "desktop-11")
+    assert row["y"] + row["height"] <= told["y"] + told["height"], sheet(s)
+    s.cmd("click", 1, row["x"] + 20, row["y"] + 15)
+    assert s.cmd("desktops")["screens"][0]["current"] == 11
+    s.alive()
+
+
+def test_a_pause_is_for_a_key_that_is_held_too(s):
+    """Somebody at a screen of their own holds a key down in what they have open,
+    and is stopped for a while: it goes no further by itself."""
+    alex = Own(s, "Alex", "800x600")
+    Guest.port += 1
+    s.helpers.append(subprocess.Popen(
+        ["wayvnc", "-S", os.path.join(s.runtime, "own.ctl"), "127.0.0.1", str(Guest.port)],
+        env=dict(s.env, WAYLAND_DISPLAY=alex.now()["socket"]), stdout=s.log, stderr=subprocess.STDOUT))
+    viewer = Vnc(Guest.port)
+    now = lambda: s.cmd("launcher", alex.cursor)["launcher"]
+    viewer.click(*alex.item("apps"))
+    wait_for(now, "the apps")
+    viewer.type("x")
+    viewer.s.sendall(struct.pack("!BBxxI", 4, 1, ord("e")))  # (and it stays down)
+    wait_for(lambda: len(now()["query"]) > 5, "the key to repeat")
+    share = s.cursors()[alex.cursor]["shared"]["id"]
+    s.cmd("share-pause", share, "on")
+    was = now()
+    assert was and was["query"].startswith("xeeee"), was
+    time.sleep(0.5)
+    assert now() == was, (was["query"], now()["query"])
+    viewer.s.sendall(struct.pack("!BBxxI", 4, 0, ord("e")))
+    s.cmd("share-pause", share, "off")
+    viewer.type("y")
+    wait_for(lambda: now() and now()["query"] == was["query"] + "y", "them to go on typing")
+    viewer.close()
     s.alive()
 
 
@@ -11918,7 +12120,8 @@ TESTS = [
     test_waiting_for_a_desktop,
     test_what_is_closed_is_not_told,
     test_a_bar_with_little_room, test_a_main_screen_with_little_room,
-    test_what_is_open_stays_when_the_screen_turns,
+    test_a_bar_has_a_way_to_everything, test_a_list_goes_on_being_of_what_there_is,
+    test_what_is_picked_can_be_seen, test_a_pause_is_for_a_key_that_is_held_too, test_what_is_open_stays_when_the_screen_turns,
     test_a_name_that_can_be_kept,
     test_a_screen_of_ones_own_by_the_door,
     test_one_address,

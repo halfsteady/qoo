@@ -1422,6 +1422,8 @@ void qoo_panel_view_destroy(struct qoo_shadow *shadow);
 void qoo_launcher_replace(struct qoo_cursor *cursor);
 void qoo_launcher_refit(struct qoo_cursor *cursor);
 void qoo_launcher_obey(struct qoo_cursor *cursor);
+void qoo_launcher_follow(struct qoo_cursor *cursor);
+void qoo_launcher_let_go(struct qoo_cursor *cursor);
 struct wlr_buffer *qoo_wallpaper_draw(struct qoo_server *server, int width,
 	int height);
 bool qoo_toplevel_apply_view(struct qoo_toplevel *toplevel);
@@ -1587,6 +1589,7 @@ void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, int x, int y);
+#define QOO_LISTED_MAX 160 // as many windows as a list has room for
 void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about);
 bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *terms);
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output);

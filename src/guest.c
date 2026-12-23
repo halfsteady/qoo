@@ -132,6 +132,7 @@ void qoo_guest_on(struct qoo_cursor *cursor, struct wlr_surface *surface,
 /* Take their hands off everything: what is held down is not a click, and what
  * they typed in hears no more from them. */
 void qoo_guest_let_go(struct qoo_cursor *cursor) {
+	qoo_launcher_let_go(cursor);
 	qoo_cursor_drop_buttons(cursor);
 	qoo_cursor_set_focus_quiet(cursor, NULL);
 	qoo_cursor_leave_cseat(cursor);

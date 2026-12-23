@@ -1368,7 +1368,10 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		enum wl_pointer_axis_relative_direction direction) {
 	qoo_cursor_arrive(cursor);
 	cursor->pointer_seq = ++cursor->server->seq;
-	if (cursor->server->locked || !qoo_cursor_live(cursor)) {
+	/* (Before a desktop that is closed to them there is only the list of the
+	 * others, if it is open: see the clicks.) */
+	bool live = qoo_cursor_live(cursor);
+	if (cursor->server->locked || (!live && !(cursor->launcher && turned_away(cursor)))) {
 		return;
 	}
 	if (cursor->guest && !cursor->own) {
@@ -1395,6 +1398,9 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 				qoo_launcher_scroll(cursor, rows);
 			}
 		}
+		return;
+	}
+	if (!live) {
 		return;
 	}
 	if (qoo_overview_at(cursor)) {
