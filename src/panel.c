@@ -376,10 +376,11 @@ static void panel_render(struct qoo_panel *panel) {
 	}
 	int need = n == 0 ? 0 : PANEL_LIST_W + (narrow && in && qoo_may_use(panel->own, in) ?
 		PANEL_MENU_W + PANEL_GAP : 0);
-	/* (On a small screen that is where the clock would be: a phone has one.) */
+	/* (Where the clock would be. On a small screen: a phone has one. And the way back
+	 * is there however wide it is, for who has turned their phone.) */
 	uint32_t near = panel->own ? qoo_own_near(panel->own) : 0;
-	const char *fit = !narrow || !panel->own ? NULL : near ? "Back" :
-		in && qoo_own_near_can(panel->own, in) ? "Fit" : NULL;
+	const char *fit = near ? "Back" : narrow && in && panel->own &&
+		qoo_own_near_can(panel->own, in) ? "Fit" : NULL;
 	bool plane = !panel->view && qoo_plane_on(panel->output, panel_desktop(panel));
 	bool all_at_once = !panel->own && !narrow; // (the button of the overview)
 	int after = (plane ? PANEL_ZOOM_W : 0) + (all_at_once ? 24 + 8 : narrow ? 4 : 8);
@@ -539,7 +540,7 @@ zoom:
 
 	/* Right side, laid out from the edge inwards: clock, then cursors. */
 	int right = w - edge;
-	if (!narrow) { // with the date, if that is not the room of a window's button
+	if (!narrow && !fit) { // with the date, if that is not the room of a window's button
 		char dated[64];
 		int some = (n < 3 ? n : 3) * (PANEL_WINDOW_MIN + PANEL_GAP);
 		clock_text(server, dated, sizeof(dated), false);

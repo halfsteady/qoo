@@ -379,7 +379,9 @@ One address, and whoever opens it in a browser says what they are called and
 has a screen: the same desktops and windows as everybody, with a bar of their
 own. They go to another desktop, and nobody else's screen turns. On an infinite
 one each looks from where they like, as near as they like. On the same desktop
-they see each other's pointers and can work in the same windows. Or they choose
+they see each other's pointers and can work in the same windows. It is a view of
+their own and not a private one: what they do in a window is there for everybody
+who may see that window. Or they choose
 *Join the main screen* and have a cursor on that one, beside whoever is there.
 
 `./dev host` serves it. By hand, from inside a session on a machine that has
@@ -396,9 +398,10 @@ name of the window for all windows on it, the ones opened last first. *More* bes
 one, or **…** for the one you are in, is its menu, with *Close* and *Maximize*. What
 is open, like *Apps* or a name you are typing, stays open when the phone is turned.
 
-*Fit*, where the clock would be, makes the window you are in as wide as the phone,
-and *Back* returns to where you were. The window itself stays as it is, and nobody
-else sees any of it. It is before all others for you then, also when somebody puts
+*Fit*, in the corner of the bar, makes the window you are in as wide as the phone,
+and *Back* returns to where you were, also when the phone has been turned. Only your
+view is another: the window stays as it is, for everybody who may see it. It is
+before all others for you then, also when somebody puts
 one over it. Go to another window and that one is fitted. Of one that is
 higher than the screen then, press near the top or the bottom of what you see to get
 to the rest. On a wider screen of your own it is in the window's menu.

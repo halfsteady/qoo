@@ -13226,6 +13226,28 @@ def test_a_dialog_and_who_is_beside_it(s):
     s.alive()
 
 
+def test_the_way_back_when_the_phone_is_turned(s):
+    """A window is brought up to somebody, and they turn their phone: the way back is in
+    the same corner, and the clock is there when it is not needed any more."""
+    s.cmd("move", 1, 800, 450)
+    a = s.spawn_window(1, "foot -T one -w 600x400 sh -c 'sleep 1000'")["id"]
+    alex = Own(s, "Alex", "390x750")
+    s.cmd("focus", alex.cursor, a)
+    items = lambda: {i["kind"]: i for i in alex.cmd("panel")["items"]}
+    alex.cmd("click", *alex.item("near", a))
+    for w, h in ((390, 750), (750, 390), (1280, 720)):
+        s.cmd("audience", alex.id, "size", f"{w}x{h}")
+        wait_for(lambda: "near" in items() and w - 20 < items()["near"]["x"] + items()["near"]["width"] <= w,
+                 f"the way back at {w}")
+        assert s.cmd("view", alex.cursor)["near"] == a and "clock" not in items(), items()
+        last = max((i["x"] + i["width"] for k, i in items().items() if k != "near"), default=0)
+        assert last <= items()["near"]["x"], items()
+    alex.cmd("click", *alex.item("near", a))
+    wait_for(lambda: s.cmd("view", alex.cursor)["near"] == 0 and "clock" in items() and "near" not in items(),
+             "them to be back")
+    s.alive()
+
+
 def test_the_one_they_asked_for(s):
     """The window that is brought up to them goes while they press. They are in the
     other then: if they ask for that, it is brought up too, and else they see all."""
@@ -13640,7 +13662,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
