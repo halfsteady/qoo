@@ -10768,9 +10768,10 @@ def test_a_viewer_that_hangs(s):
     door itself is heard, however much is waiting; and it does not outlive them."""
     door, port = the_door(s, "--stay", "1", "--stuck", "3")
     come = lambda name: Browser(port, f"screen=own&name={name}&width=600&height=400")
-    alex, robin = come("Alex"), come("Robin")
+    alex = come("Alex")
     alex.viewer()
-    [slow] = started_by(door)[:1] if len(started_by(door)) == 1 else [min(started_by(door))]
+    [slow] = started_by(door)
+    robin = come("Robin")
     robin.viewer()
     os.kill(slow, signal.SIGSTOP)
     for n in range(3000):
@@ -10782,7 +10783,7 @@ def test_a_viewer_that_hangs(s):
     assert json.loads(said[1])["ok"] and time.monotonic() - began < 2, said
     alex.close()
     wait_for(lambda: slow not in started_by(door), "it to be gone", timeout=8)
-    assert len(started_by(door)) == 1
+    [good] = started_by(door)
     # More than a program takes that hangs, with something in it or not: that is the
     # end of it, and they can come in again.
     memory = lambda: int(re.search(r"VmRSS:\s+(\d+)", read(f"/proc/{door.pid}/status"))[1]) // 1024
@@ -10790,7 +10791,7 @@ def test_a_viewer_that_hangs(s):
     for much in (60, 0.6):  # (MB; a socket takes a little of it)
         kim = come("Kim")
         kim.viewer()
-        [slow] = set(started_by(door)) - {min(started_by(door))}
+        [slow] = set(started_by(door)) - {good}
         os.kill(slow, signal.SIGSTOP)
         frame = bytes([0x82, 0xFE]) + struct.pack(">H", 60000) + bytes(60004)
         kim.line.settimeout(0.5)
