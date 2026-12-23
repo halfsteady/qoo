@@ -12,6 +12,16 @@ export default class RFB extends EventTarget {
     window.view = this;
     const canvas = document.createElement('canvas');
     target.append(canvas);
+    // Like noVNC, keep a page-wide capture layer until window sees mouseup.
+    // The canvas consumes its own mouseup without releasing that layer.
+    canvas.addEventListener('mouseup', event => event.stopPropagation());
+    canvas.addEventListener('mousedown', () => {
+      const layer = document.createElement('div');
+      layer.id = 'capture';
+      layer.style.cssText = 'position:fixed; inset:0; z-index:10000';
+      document.body.append(layer);
+      window.addEventListener('mouseup', () => layer.remove(), { once: true });
+    });
     socket.addEventListener('message', event => {
       if (typeof event.data === 'string') throw Error('Text reached RFB');
       this.dispatchEvent(new Event('connect'));
@@ -231,6 +241,23 @@ async function run(page, phone) {
   page.on('pageerror', err => failures.push(err.message));
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', { get() { throw new Error('Blocked storage'); } });
+    // Model a keyboard that covers the layout instead of resizing it.
+    const viewport = new EventTarget();
+    let size = {};
+    Object.defineProperties(viewport, {
+      height: { get: () => size.height ?? innerHeight },
+      offsetTop: { get: () => size.top ?? 0 },
+      scale: { get: () => size.scale ?? 1 }
+    });
+    Object.defineProperty(window, 'visualViewport', { value: viewport });
+    window.setView = next => {
+      const type = next.height === size.height ? 'scroll' : 'resize';
+      size = next;
+      viewport.dispatchEvent(new Event(type));
+    };
+    window.scrolls = [];
+    const scroll = window.scrollTo.bind(window);
+    window.scrollTo = (...args) => { scrolls.push(args); scroll(...args); };
   });
   await page.emulateMedia({ colorScheme: 'dark' });
   people = [{ name, desktop: 'Main' }];
@@ -244,6 +271,8 @@ async function run(page, phone) {
   await click('#join button');
   await visible('#state.live');
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
+  assert.equal(await page.innerText('#state'), 'My screen');
+  assert(await page.isHidden('#shared'));
   await visible('#touch');
   await page.setViewportSize({ width: 320, height: 660 });
   assert(await page.evaluate(() => document.querySelector('#bar').getBoundingClientRect().width <= innerWidth));
@@ -253,6 +282,8 @@ async function run(page, phone) {
   await visible('#quick');
   await page.tap('#quick');
   assert(await page.evaluate(() => document.activeElement.id === 'typing'));
+  await keyboardViewport(page, frames);
+  const beforeTyping = frames.length;
   await page.keyboard.insertText('Hi! é ß € 中文 🙂');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter');
@@ -269,9 +300,38 @@ async function run(page, phone) {
   }, joined);
   assert.equal(await page.inputValue('#typing'), '');
   assert.deepEqual(await page.evaluate(() => view.keys), []);
+  await page.tap('#typing');
+  await visible('#keys');
+  const control = down => [0xffe3, 'ControlLeft', down];
+  const tapKey = async selector => {
+    await page.tap(selector);
+    assert(await page.evaluate(() => document.activeElement.id === 'typing'));
+  };
+  await tapKey('#ctrl');
+  assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'true');
+  assert.deepEqual(await page.evaluate(() => view.keys), []);
+  await page.keyboard.insertText('c');
+  assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'false');
+  await page.keyboard.insertText('é');
+  await tapKey('#ctrl');
+  await tapKey('#ctrl');
+  await tapKey('[data-key=Escape]');
+  await tapKey('[data-key=Tab]');
+  await tapKey('#ctrl');
+  for (const direction of ['Left', 'Up', 'Right', 'Down']) await tapKey('[data-key=Arrow' + direction + ']');
+  await tapKey('#ctrl');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await page.evaluate(() => view.keys), [
+    control(true), [99, undefined], control(false), [0xff1b, 'Escape'], [0xff09, 'Tab'],
+    control(true), [0xff51, 'ArrowLeft'], control(false), [0xff52, 'ArrowUp'],
+    [0xff53, 'ArrowRight'], [0xff54, 'ArrowDown'], control(true), [0xff0d, 'Enter'], control(false)
+  ]);
+  await tapKey('#ctrl');
   const reply = data => sockets[3].send(JSON.stringify(data));
   await page.tap('#clipboard');
   await visible('#transfer');
+  assert(await page.isHidden('#keys'));
+  assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'false');
   await page.tap('#get');
   assert(await page.isDisabled('#get'));
   await page.fill('#outgoing', 'one\n二');
@@ -305,15 +365,28 @@ async function run(page, phone) {
   assert.equal(await page.inputValue('#outgoing'), '');
   await reply({ to: 'type', ok: false, error: 'nothing they do counts now' });
   await visible('text=nothing they do counts now');
-  assert.deepEqual(frames.slice(2).map(([, data]) => data), ['size 320x660',
-    'type Hi! é ß € 中文 🙂', 'type \b', 'type \n', 'type ' + joined, 'copy', 'clip one\n二', 'copy', 'copy']);
+  assert.deepEqual(frames.slice(beforeTyping).map(([, data]) => data), [
+    'type Hi! é ß € 中文 🙂', 'type \b', 'type \n', 'type ' + joined, 'type é', 'copy', 'clip one\n二', 'copy', 'copy']);
   main = true;
   await click('#leave');
   await visible('#main');
   await click('#main');
   await visible('#state.live');
   assert(await page.isHidden('#clipboard'));
-  await page.tap('#typing');
+  assert.equal(await page.innerText('#state'), 'Main, shared');
+  await page.mouse.move(1, 1);
+  await visible('#shared');
+  await page.tap('#quick');
+  await tapKey('#ctrl');
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 420 });
+    assert(await page.evaluate(() => ['keys', 'bar', 'state'].every(id => {
+      const box = document.getElementById(id).getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+    }) && getComputedStyle(document.getElementById('state')).fontSize !== '0px'));
+    if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-keys-' + width + '.png') });
+  }
+  await tapKey('#ctrl');
   await page.keyboard.insertText('Hi!');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter');
@@ -322,13 +395,59 @@ async function run(page, phone) {
     shift(true), [72], shift(false), [105], shift(true), [33], shift(false),
     [0xff08, 'Backspace'], [0xff0d, 'Enter']
   ]);
+  await tapKey('#ctrl');
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'false');
   await visible('#cover');
   await page.tap('#cancel');
   await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
   assert.deepEqual(failures, []);
-  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, resize, Unicode, clipboard, touch typing, late events, controls and cleanup');
+  console.log('PASS layouts, presence, returning names, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, drag release, resize, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, late events, controls and cleanup');
+}
+
+async function keyboardViewport(page, frames) {
+  const view = options => page.evaluate(options => window.setView(options), options);
+  const geometry = () => page.evaluate(() => {
+    const box = window.view.target.getBoundingClientRect();
+    const controls = document.getElementById('controls').getBoundingClientRect();
+    return [innerHeight, box.top, box.height, controls.top >= box.top, box.bottom - controls.bottom];
+  });
+  const sizes = () => frames.slice(2).map(([, data]) => data);
+  assert.deepEqual(sizes(), ['size 320x660']);
+  await page.evaluate(() => { scrolls.length = 0; });
+  await view({ height: 410, top: 35 });
+  assert.deepEqual(await geometry(), [660, 35, 410, true, 8]);
+  await view({ height: 410, top: 80 });
+  assert.deepEqual(await geometry(), [660, 80, 410, true, 8]);
+  if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-keyboard.png') });
+  await page.waitForTimeout(450);
+  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410']);
+  await view({ height: 205, top: 100, scale: 2 });
+  await page.waitForTimeout(450);
+  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410']);
+  assert.deepEqual(await page.evaluate(() => scrolls), []);
+  await view({});
+  assert.deepEqual(await geometry(), [660, 0, 660, true, 8]);
+  assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0]]);
+  await page.waitForTimeout(450);
+  await view({ height: 330, top: 45, scale: 2 });
+  await page.waitForTimeout(450);
+  await view({});
+  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410', 'size 320x660']);
+  assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0]]);
+  assert.match(await page.getAttribute('meta[name=viewport]', 'content'), /interactive-widget=resizes-content/);
+  // Both viewports shrink together. The mount should follow the layout once.
+  await page.setViewportSize({ width: 320, height: 390 });
+  await page.waitForTimeout(450);
+  assert.deepEqual(await geometry(), [390, 0, 390, true, 8]);
+  assert(await page.isVisible('#screen.keyboard'));
+  await page.setViewportSize({ width: 320, height: 660 });
+  await page.waitForTimeout(450);
+  assert.deepEqual(await geometry(), [660, 0, 660, true, 8]);
+  assert(await page.isHidden('#screen.keyboard'));
+  assert.deepEqual(sizes(), ['size 320x660', 'size 320x410', 'size 320x660', 'size 320x390', 'size 320x660']);
+  assert.deepEqual(await page.evaluate(() => scrolls), [[0, 0], [0, 0]]);
 }
 
 async function signIn(page, base, remembered) {
@@ -483,16 +602,21 @@ async function phoneBack(page, base) {
   };
   await page.goto(base);
   const first = await open('#join button');
+  const drag = async () => {
+    await page.dispatchEvent('canvas', 'mousedown', { buttons: 1, clientX: 18, clientY: 12 });
+    await visible('#capture');
+  };
   await page.evaluate(() => {
     const canvas = document.querySelector('canvas');
     window.released = [];
     canvas.onkeyup = event => released.push(event.code);
     canvas.onmouseup = event => released.push(event.buttons);
     canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', code: 'ShiftLeft' }));
-    canvas.dispatchEvent(new MouseEvent('mousedown', { buttons: 1 }));
   });
+  await drag();
   await seen(true);
   await visible('#cover');
+  assert.equal(await page.locator('#capture').count(), 0);
   assert.deepEqual(await page.evaluate(() => released), ['ShiftLeft', 0]);
   assert(await page.evaluate(() => view.viewOnly && document.getElementById('display').inert));
   await seen(false);
@@ -517,6 +641,11 @@ async function phoneBack(page, base) {
   await page.fill('#outgoing', 'discard this draft');
   await seen(true);
   assert.equal(await page.inputValue('#outgoing'), '');
+  await seen(false);
+  await answer(probes.at(-1));
+  await hidden('#cover');
+  await drag();
+  await seen(true);
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
@@ -563,11 +692,18 @@ async function phoneBack(page, base) {
   assert(await page.isHidden('#retry'));
   assert.equal(sockets.length, 5);
   await open('#join button');
+  await drag();
+  await sockets.at(-1).close({ code: 1011, reason: 'Lost during drag.' });
+  await visible('#retry');
+  assert.equal(await page.locator('#capture').count(), 0);
+  await page.click('#back');
+  await visible('#identity');
+  await open('#join button');
   you.state = 'out';
   await sockets.at(-1).close({ code: 1000, reason: 'Your screen was closed at the main screen.' });
   await visible('text=Access denied');
   assert(await page.isHidden('#retry'));
-  assert.equal(sockets.length, 6);
+  assert.equal(sockets.length, 7);
 }
 
 (async () => {
