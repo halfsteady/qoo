@@ -1367,22 +1367,22 @@ struct qoo_cursor *qoo_cursor_for_pid(struct qoo_server *server, pid_t pid,
 }
 
 /* D-Bus gives us a process, not a window. A command in a terminal
- * belongs with the terminal. Stop at the first client or launch and
- * decline to guess between windows, or after one disappeared. */
+ * belongs with the terminal. A process with multiple mapped clients
+ * is ambiguous. Several windows on the same connection are fine. */
 bool qoo_notice_origin(struct qoo_server *server, pid_t pid,
-		struct qoo_toplevel **window) {
-	*window = NULL;
+		struct qoo_cseat **client) {
+	*client = NULL;
 	for (int depth = 0; pid > 1 && depth < 32; pid = parent_pid(pid), depth++) {
 		struct qoo_toplevel *w;
 		wl_list_for_each(w, &server->toplevels, link) {
-			if (w->cseat && w->cseat->pid == pid) {
-				if (*window || !w->mapped) {
+			if (w->mapped && w->cseat && w->cseat->pid == pid) {
+				if (*client && *client != w->cseat) {
 					return false;
 				}
-				*window = w;
+				*client = w->cseat;
 			}
 		}
-		if (*window) {
+		if (*client) {
 			return true;
 		}
 		struct qoo_cseat *cs;

@@ -167,6 +167,7 @@ enum qoo_notice_action { NOTICE_NONE, NOTICE_GONE, NOTICE_CLICK, NOTICE_VISIT };
 bool qoo_notice_dot(struct qoo_cursor *by);
 void qoo_panel_notices(struct qoo_cursor *by);
 int qoo_notice_open(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]);
+void qoo_notice_time(struct qoo_cursor *by, uint64_t version, char *buf, size_t size);
 const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version,
 	enum qoo_notice_action *action);
 void qoo_notice_press(struct qoo_cursor *by, uint64_t version,

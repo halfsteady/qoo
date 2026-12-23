@@ -39,6 +39,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include "activation.h"
@@ -720,6 +721,13 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "awake") && idle) { // (as a film does)
 		zwp_idle_inhibit_manager_v1_create_inhibitor(idle, it->wl);
 		wl_surface_commit(it->wl);
+	} else if (!strcmp(word[0], "notify")) {
+		pid_t child = fork();
+		if (!child) {
+			execlp("notify-send", "notify-send", "-t", "0", word[2], (char *)NULL);
+			_exit(127);
+		}
+		if (child > 0) waitpid(child, NULL, 0);
 	} else if (!strcmp(word[0], "copy") && clipboard) {
 		copy(word[2], word[3], word[4], last_serial);
 	} else if (!strcmp(word[0], "remember")) {

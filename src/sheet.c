@@ -542,6 +542,7 @@ static bool build_notices(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 		struct sheet_row *row = add_item(sheet, id, "", ACT_NOTICE);
 		row->notice = versions[i];
 		qoo_notice_read(by, row->notice, &row->press);
+		qoo_notice_time(by, row->notice, row->value, sizeof(row->value));
 		row->disabled = row->press != NOTICE_CLICK && row->press != NOTICE_VISIT;
 	}
 	return true;
@@ -550,6 +551,32 @@ static bool build_notices(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 static const char *notice_label(struct qoo_sheet *sheet, struct sheet_row *row) {
 	const char *text = qoo_notice_read(sheet->launcher->cursor, row->notice, NULL);
 	return text ? text : "";
+}
+
+/* Reserve the right end of the heading for the time. The body
+ * has the whole width, including on a phone. */
+static int notice_draw(cairo_t *cr, struct qoo_sheet *sheet, struct sheet_row *row,
+		double x, double y) {
+	const char *text = notice_label(sheet, row);
+	const char *body = strchr(text, '\n');
+	char head[416];
+	if (body) {
+		snprintf(head, sizeof(head), "%.*s", (int)(body - text), text);
+		text = head;
+	}
+	int w = sheet->cw - 24, tw;
+	qoo_text_size(FONT_SMALL, row->value, 0, &tw, NULL);
+	if (tw > w / 2) tw = w / 2;
+	if (cr && tw) {
+		qoo_text_draw(cr, FONT_SMALL, row->value, x + w - tw, y + 1, tw, dim_color);
+	}
+	int h = qoo_text_block(cr, FONT, text, x, y, w - tw - 6, 2416,
+		row->disabled ? dim_color : text_color);
+	if (body) {
+		h += 4;
+		h += qoo_text_block(cr, FONT_SMALL, body + 1, x, y + h, w, 2416, dim_color);
+	}
+	return h;
 }
 
 static bool build_desktop_menu(struct qoo_sheet *sheet,
@@ -2915,8 +2942,7 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 		row->y = y;
 		if (row->notice) {
 			if (row->press != NOTICE_GONE || !row->h) {
-				row->h = qoo_text_block(NULL, FONT, notice_label(sheet, row), 0, 0,
-					sheet->cw - 24, 2416, NULL) + 18;
+				row->h = notice_draw(NULL, sheet, row, 0, 0) + 18;
 				if (row->h < ITEM_TALL) row->h = ITEM_TALL;
 			}
 			y += row->h;
@@ -3221,8 +3247,7 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		cairo_fill(cr);
 	}
 	if (row->notice) {
-		qoo_text_block(cr, FONT, notice_label(sheet, row), x + 12, y + 9,
-			w - 24, 2416, row->disabled ? dim_color : text_color);
+		notice_draw(cr, sheet, row, x + 12, y + 9);
 		return;
 	}
 	const float *color = row->disabled ? faint_color : row->danger ? danger_color :
@@ -4634,6 +4659,12 @@ static void notices_follow(struct qoo_launcher *launcher) {
 		if (!qoo_notice_read(by, row->notice, &press)) {
 			qoo_launcher_close(by);
 			return;
+		}
+		char when[sizeof(row->value)];
+		qoo_notice_time(by, row->notice, when, sizeof(when));
+		if (strcmp(when, row->value)) {
+			snprintf(row->value, sizeof(row->value), "%s", when);
+			changed = true;
 		}
 		if (press != row->press) {
 			row->press = press;

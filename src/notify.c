@@ -438,10 +438,23 @@ static char *clamped(const char *text, size_t most) {
 
 /* A person keeps their own copies. No client, cursor, window or output
  * pointer outlives the event. An id can be replaced while still live. */
+struct notice_place {
+	uint32_t output;
+	int desktop;
+};
+
+struct notice_target {
+	bool gone;
+	struct qoo_toplevel *only;
+};
+
 struct notice {
 	uint64_t version;
-	uint32_t id, output, window, opening, agent;
-	int desktop;
+	uint32_t id, last_opening, agent;
+	uint64_t client;
+	time_t when;
+	struct notice_place *places;
+	int nplaces;
 	bool dismissed; // by this person
 	char text[2416]; // clamped app, summary and body, with separators
 };
@@ -458,33 +471,28 @@ static bool personal(struct qoo_cursor *by) {
 		(!qoo_lent(by) || by->who->agent);
 }
 
-static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
-		bool *gone) {
-	if (!personal(by) || n->agent != (by->who->agent ? by->serial : 0)) {
-		return false;
+void qoo_history_free(struct qoo_history *h) {
+	for (int i = 0; h && i < h->count; i++) {
+		free(h->recent[i].places);
 	}
+	free(h);
+}
+
+static bool allowed_here(struct qoo_cursor *by, const struct notice_place *place,
+		bool direct, bool act) {
 	struct qoo_output *out;
 	wl_list_for_each(out, &by->server->outputs, link) {
-		if (out->serial != n->output) {
+		if (out->serial != place->output) {
 			continue;
 		}
-		int d = n->desktop;
+		int d = place->desktop;
 		if (out->going || wlr_box_empty(&out->box) || !qoo_desktop_named_to(out, d, by) ||
 				qoo_level_on(by->who, out, d, NULL) < (act ? QOO_USE : QOO_SEE)) {
 			return false;
 		}
-		if (n->window) {
-			struct qoo_toplevel *w = qoo_toplevel_by_id(by->server, n->window);
-			if (!w || !w->mapped || w->opening != n->opening) {
-				if (gone) *gone = true;
-				return false;
-			}
-			return qoo_may_find(by, w) &&
-				(!act || qoo_may_use(by, w));
-		}
 		/* A message to one cursor, with no window. On a shared monitor
 		 * keep the names of private desktops off other desktops too. */
-		if (!by->own && (out != qoo_cursor_output(by) || d != out->desktop)) {
+		if (direct && !by->own && (out != qoo_cursor_output(by) || d != out->desktop)) {
 			struct qoo_access *access = qoo_desktop_access(out, d);
 			if (!access || !qoo_access_none(access) || out->desktop_owner[d]) {
 				return false;
@@ -501,12 +509,43 @@ static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
 	return false;
 }
 
+/* The sender identified a client. Every mapped window must be
+ * readable, even one that opened later. Only an opening that existed
+ * at arrival can keep the message alive or be visited from it. */
+static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
+		struct notice_target *target) {
+	if (!personal(by) || n->agent != (by->who->agent ? by->serial : 0)) {
+		return false;
+	}
+	for (int i = 0; i < n->nplaces; i++) {
+		if (!allowed_here(by, &n->places[i], !n->client, act)) return false;
+	}
+	if (!n->client) return true;
+	struct qoo_toplevel *w, *original = NULL;
+	int count = 0;
+	wl_list_for_each(w, &by->server->toplevels, link) {
+		if (!w->mapped || !w->cseat || w->cseat->notice_client != n->client) continue;
+		if (!qoo_may_find(by, w) || (act && !qoo_may_use(by, w)) ||
+				((w->loan || w->cseat->door) && w->opened_by != by->who->id)) {
+			return false;
+		}
+		count++;
+		if ((int32_t)(n->last_opening - w->opening) >= 0) original = w;
+	}
+	if (target) {
+		target->gone = !original;
+		target->only = count == 1 ? original : NULL;
+	}
+	return original != NULL;
+}
+
 static void forget_version(struct qoo_server *server, uint64_t version) {
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
 		struct qoo_history *h = who->history;
 		for (int i = 0; h && i < h->count; i++) {
 			if (h->recent[i].version == version) {
+				free(h->recent[i].places);
 				h->count--;
 				memmove(h->recent + i, h->recent + i + 1,
 					(size_t)(h->count - i) * sizeof(*h->recent));
@@ -524,28 +563,36 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid) {
 		forget_version(server, toast->version);
 	}
 	toast->version = ++toast->notify->version;
-	struct qoo_toplevel *w = NULL;
-	if (!personal(from) || (toast->bus && !qoo_notice_origin(server, pid, &w)) ||
-			(w && (w->loan || w->cseat->door) && w->opened_by != from->who->id)) {
-		return;
-	}
-	struct qoo_output *out = NULL;
-	int d = qoo_cursor_desktop(from, &out);
-	if (w) {
-		out = w->output;
-		d = w->desktop;
-	}
-	if (!out) {
+	struct qoo_cseat *client = NULL;
+	if (!personal(from) || (toast->bus && !qoo_notice_origin(server, pid, &client))) {
 		return;
 	}
 	struct notice n = {.version = toast->version, .id = toast->id,
-		.output = out->serial, .desktop = d, .window = w ? w->id : 0,
-		.opening = w ? w->opening : 0, .agent = from->who->agent ? from->serial : 0};
+		.when = time(NULL), .last_opening = server->openings,
+		.agent = from->who->agent ? from->serial : 0};
+	struct qoo_toplevel *w;
+	struct qoo_output *out = NULL;
+	int d = qoo_cursor_desktop(from, &out);
+	if (!client && !out) return;
+	if (client && !client->notice_client) client->notice_client = n.version;
+	n.client = client ? client->notice_client : 0;
+	size_t limit = client ? (size_t)wl_list_length(&server->toplevels) : 1;
+	n.places = calloc(limit, sizeof(*n.places));
+	if (!n.places) return;
+	if (client) {
+		wl_list_for_each(w, &server->toplevels, link) {
+			if (!w->mapped || w->cseat != client) continue;
+			n.places[n.nplaces++] = (struct notice_place){
+				w->output ? w->output->serial : 0, w->desktop};
+		}
+	} else {
+		n.places[n.nplaces++] = (struct notice_place){out->serial, d};
+	}
 	snprintf(n.text, sizeof(n.text), "%s%s%s%s%s", toast->app,
 		toast->app[0] ? " · " : "", toast->summary, toast->body[0] ? "\n" : "", toast->body);
 	struct qoo_cursor *by;
 	wl_list_for_each(by, &server->cursors, link) {
-		if ((by != from && (!w || n.agent || by->who->agent || w->loan || w->cseat->door)) ||
+		if ((by != from && (!client || n.agent || by->who->agent)) ||
 				!readable(by, &n, false, NULL)) {
 			continue;
 		}
@@ -556,13 +603,21 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid) {
 		if (!h || (h->count && h->recent[0].version == n.version)) {
 			continue;
 		}
-		if (h->count < QOO_RECENT) {
+		size_t bytes = (size_t)n.nplaces * sizeof(*n.places);
+		struct notice_place *copy = malloc(bytes);
+		if (!copy) continue;
+		memcpy(copy, n.places, bytes);
+		if (h->count == QOO_RECENT) {
+			free(h->recent[h->count - 1].places);
+		} else {
 			h->count++;
 		}
 		memmove(h->recent + 1, h->recent, (size_t)(h->count - 1) * sizeof(n));
 		h->recent[0] = n;
+		h->recent[0].places = copy;
 		qoo_panel_notices(by);
 	}
+	free(n.places);
 }
 
 void qoo_notices_renumber(struct qoo_output *output, int index, int by) {
@@ -571,8 +626,11 @@ void qoo_notices_renumber(struct qoo_output *output, int index, int by) {
 		struct qoo_history *h = who->history;
 		for (int i = 0; h && i < h->count; i++) {
 			struct notice *n = &h->recent[i];
-			if (n->output == output->serial && n->desktop >= index) {
-				n->desktop = by < 0 && n->desktop == index ? -1 : n->desktop + by;
+			for (int j = 0; j < n->nplaces; j++) {
+				struct notice_place *p = &n->places[j];
+				if (p->output == output->serial && p->desktop >= index) {
+					p->desktop = by < 0 && p->desktop == index ? -1 : p->desktop + by;
+				}
 			}
 		}
 	}
@@ -616,21 +674,34 @@ static struct notice *notice_of(struct qoo_cursor *by, uint64_t version) {
 	return NULL;
 }
 
+void qoo_notice_time(struct qoo_cursor *by, uint64_t version, char *buf, size_t size) {
+	const struct notice *n = notice_of(by, version);
+	*buf = '\0';
+	if (!n || !readable(by, n, false, NULL)) return;
+	struct tm then, today;
+	time_t now = time(NULL);
+	if (!localtime_r(&n->when, &then) || !localtime_r(&now, &today)) return;
+	bool date = today.tm_year != then.tm_year || today.tm_yday != then.tm_yday;
+	const char *hours = getenv("QOO_CLOCK");
+	bool twelve = hours && !strcmp(hours, "12");
+	strftime(buf, size, date ? (twelve ? "%-d %b %-I:%M %p" : "%-d %b %H:%M") :
+		(twelve ? "%-I:%M %p" : "%H:%M"), &then);
+}
+
 /* Only an already open list has a row for a window that closed.
  * Keep the place, reveal no old text and never follow a reused id. */
 static const char *notice_text(struct qoo_cursor *by, const struct notice *n,
-		enum qoo_notice_action *action) {
-	bool gone = false;
+		enum qoo_notice_action *action, struct notice_target *target) {
 	if (action) *action = NOTICE_NONE;
-	if (!n || !readable(by, n, false, &gone)) {
-		if (gone && action) *action = NOTICE_GONE;
-		return gone ? "Window closed" : NULL;
+	if (!n || !readable(by, n, false, target)) {
+		if (target->gone && action) *action = NOTICE_GONE;
+		return target->gone ? "Window closed" : NULL;
 	}
 	if (action) {
 		struct toast *t = toast_by_id(by->server->notify, n->id);
 		if (!t || t->version != n->version) {
-			if (n->window) *action = NOTICE_VISIT;
-		} else if (t->cursor_id && !t->question && (n->window || t->default_action) &&
+			if (target->only) *action = NOTICE_VISIT;
+		} else if (t->cursor_id && !t->question && (target->only || t->default_action) &&
 				qoo_notify_may(by, t->id) && readable(by, n, true, NULL)) {
 			*action = NOTICE_CLICK;
 		}
@@ -640,14 +711,16 @@ static const char *notice_text(struct qoo_cursor *by, const struct notice *n,
 
 const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version,
 		enum qoo_notice_action *action) {
-	return notice_text(by, notice_of(by, version), action);
+	struct notice_target target = {0};
+	return notice_text(by, notice_of(by, version), action, &target);
 }
 
 void qoo_notice_press(struct qoo_cursor *by, uint64_t version,
 		enum qoo_notice_action expected) {
 	const struct notice *n = notice_of(by, version);
 	enum qoo_notice_action action;
-	if (!notice_text(by, n, &action) || action != expected) {
+	struct notice_target target = {0};
+	if (!notice_text(by, n, &action, &target) || action != expected) {
 		return;
 	}
 	if (action == NOTICE_CLICK) {
@@ -655,7 +728,7 @@ void qoo_notice_press(struct qoo_cursor *by, uint64_t version,
 	} else if (action == NOTICE_VISIT) {
 		/* readable checked this opening and qoo_may_find. Visit checks
 		 * again and gives no focus to someone who may only look. */
-		qoo_desktop_visit(by, qoo_toplevel_by_id(by->server, n->window));
+		qoo_desktop_visit(by, target.only);
 	}
 }
 
@@ -663,6 +736,7 @@ void qoo_notice_press(struct qoo_cursor *by, uint64_t version,
 void qoo_notices_clear(struct qoo_cursor *by, uint64_t through) {
 	struct qoo_history *h = personal(by) ? by->who->history : NULL;
 	while (h && h->count && h->recent[h->count - 1].version <= through) {
+		free(h->recent[h->count - 1].places);
 		h->recent[--h->count] = (struct notice){0};
 	}
 }

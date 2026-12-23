@@ -795,6 +795,7 @@ struct qoo_cseat {
 	struct qoo_cursor *pointer_owner;
 	struct qoo_cursor *keyboard_owner;
 	bool had_window; // it has opened one before: an app that is running
+	uint64_t notice_client; // a notification can outlast the connection
 	uint32_t pressed_at; // when a button was last pressed in it
 	/* The cursor that last did something there that can open a window. */
 	uint32_t acted_by, acted_at;
@@ -1000,6 +1001,7 @@ void qoo_lock_set_after(struct qoo_server *server, double minutes);
 
 /* notify.c: notifications */
 void qoo_notify_init(struct qoo_server *server);
+void qoo_history_free(struct qoo_history *h);
 uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
 	const char *no, const char *yes, const char *summary,
 	const char *body, int timeout_ms);
@@ -1790,7 +1792,7 @@ const char *qoo_toplevel_title(struct qoo_toplevel *toplevel);
 struct qoo_toplevel *qoo_toplevel_by_id(struct qoo_server *server, uint32_t id);
 int qoo_toplevel_focus_count(struct qoo_toplevel *toplevel);
 bool qoo_notice_origin(struct qoo_server *server, pid_t pid,
-	struct qoo_toplevel **window);
+	struct qoo_cseat **client);
 /* The cursor a process belongs to: the one that launched it (or one of its
  * ancestors), or the one typing in the terminal it was started from. */
 bool qoo_pid_orphan(struct qoo_server *server, pid_t pid);

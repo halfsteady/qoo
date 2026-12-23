@@ -2518,6 +2518,7 @@ def test_recent_notifications(s):
     expected = [f"Build {i}" for i in range(21, 1, -1)]
     assert recent() == expected and masked() == empty
     assert not sheet_row(s, "notice-1")["enabled"]
+    assert re.search(r"\d{1,2}:\d\d", sheet_row(s, "notice-1")["value"])
     s.cmd("sheet", 1, "close")
     assert not recent(alex.cursor)
     alex.cmd("sheet", "close")
@@ -2538,6 +2539,10 @@ def test_recent_notifications(s):
     s.cmd("dismiss", mine)
     assert not recent(alex.cursor)
     alex.cmd("sheet", "close")
+    loan = s.cmd("share", 1, "helper")["share"]
+    assert not recent()
+    s.cmd("sheet", 1, "close")
+    s.cmd("unshare", loan["id"])
     assert recent() == expected
     s.cmd("lock")
     assert not sheet(s)
@@ -2664,6 +2669,73 @@ def test_recent_window_access(s):
 
 test_recent_window_access.dbus = True
 test_recent_window_access.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_recent_desktop_access(s):
+    out = screen_name(s)
+    alex = Own(s, "Alex", "320x600")
+    alex.cmd("desktop", 2)
+    s.cmd("dismiss", s.cmd("notify", alex.cursor, text="Original")["id"])
+    alex.cmd("desktop", 1)
+
+    def listed():
+        alex.cmd("click", *alex.item("desktops", 1))
+        click_row(s, "notices", alex.cursor)
+        page = sheet(s, alex.cursor)
+        assert page["title"] == "Notifications"
+        alex.cmd("sheet", "close")
+        return "Original" in json.dumps(page)
+
+    assert listed()
+    s.cmd("desktop-add", out, 1)
+    level(s, "Alex", "desktop", out, 2, "nothing")
+    assert listed()  # the original is 3 now
+    level(s, "Alex", "desktop", out, 3, "box")
+    assert not listed()
+    level(s, "Alex", "desktop", out, 3, "see")
+    assert listed()
+    s.cmd("desktop-remove", out, 2)
+    level(s, "Alex", "desktop", out, 3, "nothing")
+    assert listed()
+
+
+def test_recent_several_windows(s):
+    app = Told(s, 1)
+    a, b = app.new("first"), app.new("second")
+    alex = Own(s, "Alex", "320x600")
+    alex.cmd("desktop", 2)
+
+    def send(title):
+        app.do("notify", "first", title)
+        note = wait_for(s.notifications, title)[0]
+        assert note["cursor"] == 1 and note["summary"] == title, note
+        s.cmd("dismiss", note["id"])
+
+    def rows():
+        alex.cmd("click", *alex.item("desktops", 2))
+        click_row(s, "notices", alex.cursor)
+        page = sheet(s, alex.cursor)
+        assert page["title"] == "Notifications"
+        return [r for r in page["rows"] if r["id"].startswith("notice-")]
+
+    level(s, "Alex", "window", a, "box")
+    send("Before")
+    level(s, "Alex", "window", a, "use")
+    send("Both")
+    visible = rows()
+    assert len(visible) == 1 and "Both" in visible[0]["label"] and not visible[0]["enabled"], visible
+    alex.cmd("sheet", "close")
+    level(s, "Alex", "window", b, "box")
+    assert not rows()
+    alex.cmd("sheet", "close")
+    level(s, "Alex", "window", b, "use")
+    app.do("hide", "second")
+    assert rows()[0]["enabled"]
+    click_row(s, "notice-1", alex.cursor)
+    assert alex.desktop() == 1 and s.cursors()[alex.cursor]["focus"] == a
+
+
+test_recent_several_windows.dbus = True
 
 
 def test_lock_screen(s):
@@ -17949,6 +18021,8 @@ TESTS = [
     test_recent_notifications,
     test_recent_from_apps,
     test_recent_window_access,
+    test_recent_desktop_access,
+    test_recent_several_windows,
     test_lock_screen,
     test_display_settings,
     test_config_file,

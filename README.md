@@ -864,8 +864,11 @@ each panel lists only what is on the desktop its screen is showing.*
   You can click a live message to use its default action. Once it fades
   or is dismissed, click to visit the window it came from if you can
   still see it. *Clear* empties your history alone and leaves banners up.
-  A window's messages are for those present who could see it then and may
-  still see it and its original desktop. Closing the window hides them.
+  Each entry shows when it arrived. If an app has several windows on
+  the same connection you must be able to see them all then and now,
+  and still have access to the original desktops. You can visit a window
+  from an old message only when one original window remains and no
+  other window is open on that connection.
   Messages addressed to a cursor alone stay with that person. Agents have
   only their own. Qoo skips questions, ambiguous senders and messages that
   arrive while locked. Earlier messages are checked again after unlock.
