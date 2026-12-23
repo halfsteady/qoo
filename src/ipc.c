@@ -67,6 +67,11 @@ struct ipc_client {
 	uint32_t drag_cursor, drag_button;
 	double drag_x, drag_y, drag_to_x, drag_to_y;
 	int drag_step;
+	/* It wants to know what is different when it is done, and that is its answer
+	 * till then. */
+	struct qoo_after *after;
+	struct wl_event_source *after_timer;
+	char *after_reply;
 };
 
 /* A drag takes about a quarter of a second, as a hand's would: an app
@@ -1704,7 +1709,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
  * last answer: what it asks next waits its turn. */
 static bool ipc_client_busy(struct ipc_client *client) {
 	return client->drag_timer || client->shot || client->type_timer || client->clip ||
-		client->again || client->unsent;
+		client->again || client->after_reply || client->unsent;
 }
 
 /* What to listen for on its connection, as things are. */
@@ -1721,6 +1726,13 @@ static void ipc_type_end(struct ipc_client *client) {
 	}
 	free(client->type_text);
 	client->type_text = NULL;
+}
+
+static void ipc_after_end(struct ipc_client *client) {
+	qoo_after_free(client->after);
+	client->after = NULL;
+	free(client->after_reply);
+	client->after_reply = NULL;
 }
 
 static void ipc_client_close(struct ipc_client *client) {
@@ -1746,6 +1758,10 @@ static void ipc_client_close(struct ipc_client *client) {
 	free(client->again);
 	if (client->again_timer) {
 		wl_event_source_remove(client->again_timer);
+	}
+	ipc_after_end(client);
+	if (client->after_timer) {
+		wl_event_source_remove(client->after_timer);
 	}
 	/* A lent cursor whose program has gone must not be left mid-drag, or
 	 * with a key held. */
@@ -1831,6 +1847,84 @@ static void ipc_send(struct ipc_client *client, const char *reply, size_t size) 
 
 static void ipc_run_line(struct ipc_client *client, char *line);
 static bool ipc_client_run(struct ipc_client *client);
+static const char *ipc_stopped(struct ipc_client *client, struct qoo_cursor *cursor);
+
+/* It has done something, and that is a while ago: is anything different? */
+static int ipc_after_look(void *data) {
+	struct ipc_client *client = data;
+	struct qoo_server *server = client->server;
+	struct qoo_grant *grant = qoo_grant_by_id(server, client->grant);
+	struct qoo_cursor *cursor = grant ? qoo_cursor_by_id(server, grant->cursor) : NULL;
+	bool known = !ipc_stopped(client, cursor); // (what it may see is what it was)
+	int wait = known ? qoo_after_look(client->after, cursor) : 0;
+	if (wait > 0) {
+		wl_event_source_timer_update(client->after_timer, wait);
+		return 0;
+	}
+	char *reply = NULL;
+	size_t size = 0;
+	FILE *out = open_memstream(&reply, &size);
+	fwrite(client->after_reply, 1, strcspn(client->after_reply, "\n") - 1, out);
+	fputs(",\"after\":", out);
+	if (known) {
+		server->token_rev = grant->revision;
+		qoo_after_write(client->after, cursor, out);
+		server->token_rev = 0;
+	} else {
+		fputs("{\"state\":\"unknown\"}", out);
+	}
+	fputs("}\n", out);
+	fclose(out);
+	ipc_after_end(client);
+	ipc_send(client, reply, size);
+	free(reply);
+	ipc_client_run(client);
+	return 0;
+}
+
+/* That is its answer, now or, if it was done and there is more to be said, soon. */
+static void ipc_reply(struct ipc_client *client, const char *reply, size_t size) {
+	struct qoo_grant *grant = client->after ?
+		qoo_grant_by_id(client->server, client->grant) : NULL;
+	struct qoo_cursor *cursor = grant ?
+		qoo_cursor_by_id(client->server, grant->cursor) : NULL;
+	static const char done[] = "{\"ok\":true";
+	if (!cursor || strncmp(reply, done, sizeof(done) - 1) || ipc_stopped(client, cursor)) {
+		ipc_after_end(client);
+		ipc_send(client, reply, size);
+		return;
+	}
+	client->after_reply = strdup(reply);
+	if (!client->after_timer) {
+		client->after_timer = wl_event_loop_add_timer(client->server->loop,
+			ipc_after_look, client);
+	}
+	wl_event_source_timer_update(client->after_timer, qoo_after_done(client->after, cursor));
+}
+
+/* "after MS COMMAND", for what does something: takes the first two words off, and
+ * says how long that is. -1: it is not that; -2: it is, and no good. */
+static int after_ms(char **line) {
+	static const char *const doing[] = {"click", "button", "drag", "scroll", "scroll-at",
+		"key", "type", "focus", "spawn", "close", "minimize", "fullscreen", "tile",
+		"send", NULL};
+	if (strncmp(*line, "after ", 6)) {
+		return -1;
+	}
+	char *end;
+	long ms = strtol(*line + 6, &end, 10);
+	if (end == *line + 6 || *end != ' ' || ms < 0 || ms > 2000) {
+		return -2;
+	}
+	*line = end + 1;
+	size_t len = strcspn(*line, " ");
+	for (int i = 0; doing[i]; i++) {
+		if (strlen(doing[i]) == len && !strncmp(*line, doing[i], len)) {
+			return (int)ms;
+		}
+	}
+	return -2;
+}
 
 static int ipc_again(void *data) {
 	struct ipc_client *client = data;
@@ -1885,13 +1979,16 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 				if (*line) *line++ = '\0';
 			}
 		}
+		int after = after_ms(&line);
 		if (frame || focus) {
 			/* (First what is to be done yet: a bar that is to be drawn, a menu that
 			 * goes with its window. What is said to be as it was is as it is then.) */
 			qoo_panel_flush(server);
 		}
 		const char *code = "denied", *about = NULL;
-		const char *why = qoo_grant_check(server, client->grant, line, &code);
+		const char *why = after == -2 ? "after MS COMMAND, with up to 2000 ms, and a command "
+			"that does something (click, key, type, ...)" :
+			qoo_grant_check(server, client->grant, line, &code);
 		struct qoo_grant *grant = qoo_grant_by_id(server, client->grant);
 		/* The tokens it is given, and the ones it gives back, carry the
 		 * share's revision: a pause puts everything it saw out of date. */
@@ -1965,6 +2062,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 				grant->revision, client->bound ? "true" : "false");
 		} else {
 			uint32_t before = server->launches;
+			client->after = after >= 0 ? qoo_after_begin(cursor, after) : NULL;
 			handle_command(server, line, out);
 			if (server->launches != before && !ipc_client_busy(client)) {
 				fseek(out, -1, SEEK_CUR); // (the bracket at its end)
@@ -2012,7 +2110,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 	client->wait = 0;
 	free(whole);
 	if (!ipc_client_busy(client)) { // (what takes time answers when it is done)
-		ipc_send(client, reply, size);
+		ipc_reply(client, reply, size);
 	}
 	free(reply);
 }
@@ -2047,7 +2145,7 @@ static bool ipc_client_run(struct ipc_client *client) {
 /* Something that took time is done: answer, and go on with what the program
  * sent meanwhile (which may end it). */
 static void ipc_client_answer(struct ipc_client *client, const char *reply) {
-	ipc_send(client, reply, strlen(reply));
+	ipc_reply(client, reply, strlen(reply));
 	ipc_client_run(client);
 }
 

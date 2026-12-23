@@ -9164,6 +9164,143 @@ def test_what_came_of_what_an_agent_started(s):
 test_what_came_of_what_an_agent_started.env = {"QOO_LAUNCHED_MS": "3000"}
 
 
+def test_what_is_different_afterwards(s):
+    """An agent that does something can be told what is different when that has come to
+    rest: which windows are there, or are not any more, and where its keys go. It hears
+    of nothing it is not told of anyway, and that takes as long as nothing at all."""
+    s.cmd("move", 1, 300, 300)
+    share, agent = lend(s, "windows=all", "claude")
+    cid = share["cursor"]
+    app = Told(s, 1)
+    letter, other = app.new("letter"), app.new("other")
+    # (Each lies a little to the right of and below the one before.)
+    place = lambda w: (s.windows()[w]["x"] + (12 if w == letter else 290), s.windows()[w]["y"] + (12 if w == letter else 190))
+    agent.cmd("click", cid, *place(letter))
+    ids = lambda told: [w["id"] for w in told]
+
+    def then(what, ms, *words, by=agent):
+        """Do that, and something else while it is waited for. What it said, and how long that took."""
+        began, late = time.monotonic(), []
+        if what:
+            late.append(threading.Timer(0.15, what))
+            late[0].start()
+        reply = by.raw(f"after {ms} " + " ".join(str(w) for w in words))
+        took = time.monotonic() - began
+        for one in late:
+            one.join()
+        return reply, took
+
+    def write(*words):
+        with open(app.fifo, "w") as fifo:
+            fifo.write(" ".join(str(w) for w in words) + "\n")
+
+    # A click that opens something, in a window that it was not in: that it is in that one
+    # now is not all there is to say.
+    app.do("next", "other", "click", "dialog")
+    reply, took = then(None, 2000, "click", cid, *place(other))
+    dialog = titled(s, "dialog")["id"]
+    after = reply["after"]
+    assert reply["ok"] and (reply["x"], reply["y"]) == place(other) and took < 1.5, (reply, took)
+    assert after["state"] == "changed" and after["appeared"] == [{"id": dialog, "title": "dialog", "app_id": "told"}], after
+    me = agent.cmd("me")
+    assert (after["focus"], after["keys_to"], after["focus_ref"]) == (dialog, "window", me["focus_ref"]), (after, me)
+    assert "gone" not in after and "hidden" not in after and "titles" not in after, after
+    # It goes on from there without another look.
+    reply = agent.raw(f"guard focus={after['focus_ref']} after 100 key {cid} a")
+    assert reply == {"ok": True, "after": {"state": "unchanged", "ms": reply["after"]["ms"]}}, reply
+    assert 100 <= reply["after"]["ms"] < 300, reply
+    # (Nor is it all there is if that takes its time.)
+    reply, took = then(lambda: write("new", "late"), 2000, "click", cid, *place(letter))
+    late = titled(s, "late")["id"]
+    assert ids(reply["after"]["appeared"]) == [late] and reply["after"]["focus"] == s.cursors()[cid]["focus"], reply
+    app.do("hide", "late")
+    agent.cmd("focus", cid, dialog)
+    # It is gone, or put away.
+    reply, took = then(None, 2000, "minimize", other)
+    assert reply["after"]["hidden"] == [other] and "gone" not in reply["after"] and took < 1.5, (reply, took)
+    reply, took = then(lambda: write("hide", "dialog"), 2000, "key", cid, "Escape")
+    after = reply["after"]
+    assert after["gone"] == [dialog] and after["focus"] == s.cursors()[cid]["focus"] != dialog and took < 1.5, (after, took)
+    agent.cmd("focus", cid, letter)
+    # What the window is called that it types in; and not what another is.
+    reply, took = then(lambda: write("call", "letter", "Draft_2"), 2000, "type", cid, "hello")
+    assert reply["after"]["titles"] == [{"id": letter, "title": "Draft 2"}] and took < 1.5, (reply, took)
+    s.cmd("focus", 1, other)
+    assert s.windows()[other]["visible"] and s.cursors()[cid]["focus"] == letter
+    reply, took = then(lambda: write("call", "other", "12:01"), 500, "type", cid, "hello")
+    assert reply["after"]["state"] == "unchanged" and took >= 0.5, (reply, took)
+    # Something is started: that is in the answer as it always is.
+    reply, took = then(None, 2000, "spawn", cid, "foot", "-T", "started", "cat")
+    assert reply["launch"] and reply["pid"] and ids(reply["after"]["appeared"]) == [titled(s, "started")["id"]], reply
+    agent.cmd("focus", cid, letter)
+
+    # At once, or not at all: one look, and no waiting.
+    reply, took = then(None, 0, "click", cid, *place(letter))
+    assert reply["after"]["state"] == "unchanged" and took < 0.2, (reply, took)
+    # Out of its sight, nothing happens: on another desktop, or what is not there for it. Of
+    # what it may only know is there, it is told that it is.
+    agent.cmd("focus", cid, letter)
+    first = set(s.windows())
+    elsewhere = lambda: s.cmd("spawn", 1, text="foot -T far -e cat")
+    s.cmd("desktop", 1, 3)
+    reply, took = then(elsewhere, 700, "key", cid, "b")
+    assert reply["after"]["state"] == "unchanged" and took >= 0.7, (reply, took)
+    far = titled(s, "far")
+    assert far["desktop"] == 3 and len(s.windows()) == len(first) + 1
+    s.cmd("desktop", 1, 1)
+    for word in ("nothing", "box", "see"):
+        level(s, cid, "window", far["id"], word)
+        s.cmd("send", far["id"], "desktop", 3)
+        agent.cmd("focus", cid, letter)
+        reply, took = then(lambda: s.cmd("send", far["id"], "desktop", 1), 700, "key", cid, "c")
+        assert s.windows()[far["id"]]["desktop"] == 1
+        if word == "nothing":
+            assert reply["after"]["state"] == "unchanged" and took >= 0.7, (reply, took)
+        else:
+            assert took < 0.7 and reply["after"]["appeared"] == [
+                {"id": far["id"], "box": True} if word == "box" else
+                {"id": far["id"], "title": "far", "app_id": "foot"}], (reply, took)
+    # (It may look at that one, and no more.)
+    s.cmd("focus", 1, far["id"])
+    far = s.windows()[far["id"]]
+    reply, took = then(None, 1000, "click", cid, far["x"] + far["width"] - 40, far["y"] + far["height"] - 40)
+    assert refused(reply, "denied") and "after" not in reply and took < 0.3, (reply, took)
+
+    # What is not done is refused as it always is, and at once. So is what is no such thing.
+    here = place(letter)
+    for words, code in (((3000, "click", cid, *here), "denied"), (("x", "click", cid, *here), "denied"),
+                        ((-1, "click", cid, *here), "denied"), ((500, "me"), "denied"), ((500, "after", 5, "me"), "denied"),
+                        ((500, "launched", cid, "L1"), "denied"), ((500,), "denied"), ((500, "click", 1, *here), "denied")):
+        reply, took = then(None, *words)
+        assert not reply["ok"] and reply["code"] == code and "after" not in reply and took < 0.3, (words, reply)
+    frame = agent.cmd("shot", "cursor", cid)["frame"]
+    app.new("later")
+    reply = agent.raw(f"guard frame={frame} after 1000 click {cid} {here[0]} {here[1]}")
+    assert refused(reply, "stale_ref") and reply["about"] == "frame" and "after" not in reply, reply
+    # Paused in the meantime, or somebody locks the screen: it is not told any more.
+    agent.cmd("focus", cid, letter)
+    reply, took = then(lambda: s.cmd("share-pause", share["id"], "on"), 2000, "key", cid, "d")
+    assert reply == {"ok": True, "after": {"state": "unknown"}} and took < 1, (reply, took)
+    s.cmd("share-pause", share["id"], "off")
+    # And one that hangs up while it waits is no trouble to anybody.
+    line = qooctl.Qoo(s.env["QOO_SOCKET"])
+    line.raw("as " + share["token"])
+    line.file.write(f"after 1000 key {cid} e\n".encode())
+    line.file.flush()
+    line.sock.close()
+    del line
+    # One after the other, on one connection; and another one can go on meanwhile.
+    agent.file.write(f"after 300 key {cid} f\nme\n".encode())
+    agent.file.flush()
+    second = qooctl.Qoo(s.env["QOO_SOCKET"])
+    second.raw("as " + share["token"])
+    began = time.monotonic()
+    assert second.cmd("me")["ok"] and time.monotonic() - began < 0.2
+    assert json.loads(agent.file.readline())["after"]["state"] == "unchanged"
+    assert json.loads(agent.file.readline())["cursor"]["id"] == cid
+    s.alive()
+
+
 def test_what_came_of_what_an_agent_picked(s):
     """It is the same for what an agent starts from its launcher: by a key, by a click, or
     by a text with a Return in it, also when that stops there."""
@@ -15487,7 +15624,7 @@ TESTS = [
     test_keys_stay_out_of_another_windows_menu,
     test_an_agent_inherits_nothing_of_a_cursors,
     test_a_launch_is_good_for_a_window_it_opened,
-    test_what_came_of_what_an_agent_started, test_what_came_of_what_an_agent_picked,
+    test_what_came_of_what_an_agent_started, test_what_came_of_what_an_agent_picked, test_what_is_different_afterwards,
     test_an_apps_name_takes_no_window_from_a_person,
     test_a_new_window_is_for_who_asked_for_it,
     test_a_full_screen_window_goes_with_its_desktop,

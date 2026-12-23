@@ -13,6 +13,7 @@
 - Fixed: an agent that is kept to one screen, or off a desktop, sees no part of a window from there that hangs over the edge: it is grey in its pictures. It could not be clicked or read about, but was in the picture.
 - Fixed: a dialog that a guest's window opens is not theirs to use, or to see, until that is said of it. It went with its window, as it does for people with a screen of their own; but a dialog to open a file shows a guest all the files there are.
 - Whoever watches an audience that is `new-strict` is disconnected by the lock screen, too.
+- An agent can be told what is different after something it did: `after 800 click 3 420 180` answers which windows are there now, or not any more, and where its keys go, as soon as that has come to rest. It takes a picture less to find that a dialog has opened.
 - Fixed: the note under the bar goes on saying what is so: when a window is called something else, and when somebody comes or goes and the bar moves under a pointer that rests. It used to be about what was there before, until somebody moved.
 - Fixed: a desktop that is filled by a window of no known app is called after that window in every bar at once, also when the name changes.
 - Fixed: a screen that is switched off has no bar any more. With another screen put where it was, the old bar lay there and took the clicks.

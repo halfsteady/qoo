@@ -1505,6 +1505,13 @@ enum qoo_level qoo_level_told(struct qoo_cursor *cursor, struct qoo_toplevel *to
 void qoo_launched_write(struct qoo_server *server, struct qoo_grant *grant,
 	uint32_t before, FILE *out);
 void qoo_launched_window(struct qoo_toplevel *toplevel, uint32_t launch);
+/* after.c: what is different after something an agent did */
+struct qoo_after;
+struct qoo_after *qoo_after_begin(struct qoo_cursor *cursor, int ms);
+int qoo_after_done(struct qoo_after *after, struct qoo_cursor *cursor);
+int qoo_after_look(struct qoo_after *after, struct qoo_cursor *cursor);
+void qoo_after_write(struct qoo_after *after, struct qoo_cursor *cursor, FILE *out);
+void qoo_after_free(struct qoo_after *after);
 enum qoo_launched qoo_launched_look(struct qoo_server *server, struct qoo_grant *grant,
 	const char *name, uint32_t *window);
 void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor);

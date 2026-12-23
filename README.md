@@ -197,6 +197,30 @@ it is, `"state": "matched", "window": 41`, or after ten seconds `"unconfirmed"`.
   with `"launch": null, "tracking": "unavailable"`. What the person at the desk
   starts has no name either.
 
+To know what came of a click there need not be a picture. With `after MS` before a
+command that does something (and after a `guard`, if there is one), the answer also says
+what is different when that has come to rest, or when so many milliseconds are over,
+2000 at most:
+
+    guard focus=K… after 800 click 3 420 180
+    {"ok": true, "x": 420, "y": 180, "after": {"state": "changed", "ms": 124,
+     "appeared": [{"id": 17, "title": "Open File", "app_id": "…"}],
+     "focus": 17, "keys_to": "window", "focus_ref": "K…"}}
+
+- `appeared`, `hidden` (put away, or on another desktop now) and `gone` are the windows
+  on the desktop the cursor is on; `titles` is what the window it types in is called now;
+  `focus`, `keys_to` and `focus_ref` are as in `me`, where they are others than before;
+  and `desktop` is there alone if the cursor is on another one, where all is to be looked
+  at. What is the same is left out, and `"state": "unchanged"` is said if all of it is.
+- It compares, and does not say why. Something can have appeared for another reason, and
+  `unchanged` does not mean that a click came to nothing, or that nothing is about to:
+  what changes inside a window is not part of it. So do not do it again because of this.
+- It is told of nothing here that `windows` and `me` would not tell it, and what it is
+  not told of does not make the answer come sooner. `"state": "unknown"`: the share was
+  paused or changed in the meantime, or the screen was locked.
+- With `after 0` there is one look, and no waiting. What was refused or cut short is
+  answered at once, without an `after`.
+
 A lent cursor is **on a desktop of its own choosing**: the one it was lent
 on, until it goes to another with `desktop` (or by focusing a window that
 is elsewhere). That moves the cursor and nothing else. Your screen is never
