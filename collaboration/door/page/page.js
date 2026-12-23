@@ -6,6 +6,8 @@ let namesHere = new Set();
 let active = null;
 let previous = null;
 let pollTimer, poll, hideTimer;
+let mode = 'checking';
+let asking = null, askAfter = 0;
 
 function read(key) {
   try { return localStorage.getItem('qoo.' + key); } catch { return null; }
@@ -50,10 +52,14 @@ function icon(id) {
   return svg;
 }
 
+function pointer(color) {
+  const cursor = icon('pointer');
+  cursor.style.color = typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) ? color : '#afccff';
+  return cursor;
+}
+
 function person(row) {
   const li = document.createElement('li');
-  const cursor = icon('pointer');
-  cursor.style.color = typeof row.color === 'string' && /^#[0-9a-f]{6}$/i.test(row.color) ? row.color : '#afccff';
   const who = label('span', '', 'who');
   who.append(label('bdi', row.name));
   if (row.admin === true) who.append(label('span', 'admin', 'badge'));
@@ -62,7 +68,7 @@ function person(row) {
   if (typeof row.desktop === 'string' && row.desktop) {
     place.append(icon('monitor'), label('bdi', row.desktop));
   }
-  li.append(cursor, who, place);
+  li.append(pointer(row.color), who, place);
   return li;
 }
 
@@ -108,9 +114,95 @@ function stopPolling() {
   poll = null;
 }
 
+function notice(text) {
+  $('notice').textContent = text;
+  $('notice').hidden = !text;
+}
+
+// Only an explicit reply from the gateway can reveal the old name form.
+function entry(next, title, intro, main = false) {
+  const manual = next === 'manual';
+  const admitted = manual || next === 'in';
+  const ask = next === 'new' || next === 'asked';
+  if (manual && mode !== 'manual') field.value = read('name') || '';
+  if (!manual) field.value = '';
+  field.disabled = !manual;
+  $('manual').hidden = $('note').hidden = !manual;
+  $('identity').hidden = next !== 'in';
+  if (next !== 'in') $('identity').replaceChildren();
+  $('join').hidden = $('theme').hidden = $('roster').hidden = !admitted;
+  $('main').hidden = !main;
+  if ($('title').textContent !== title) $('title').textContent = title;
+  if ($('intro').textContent !== intro) $('intro').textContent = intro;
+  // A new tab may already find a pending request. Its age is unknown.
+  if (next === 'asked' && !askAfter) askAfter = Date.now() + 60000;
+  if (admitted || next === 'out') askAfter = 0;
+  if ((admitted && ['asked', 'new'].includes(mode)) || (mode === 'out' && next !== 'out')) notice('');
+  $('ask').hidden = !ask;
+  $('ask').disabled = Date.now() < askAfter;
+  $('ask').textContent = next === 'asked' ? 'Ask again' : 'Ask to come in';
+  mode = next;
+}
+
+function present(data) {
+  const signed = data.signin === true;
+  if (!signed && data.signin !== undefined && data.signin !== false) throw Error();
+  const you = signed ? data.you : null;
+  if (signed && you !== null && (typeof you?.login !== 'string' || typeof you.name !== 'string' ||
+      !['new', 'asked', 'in', 'out'].includes(you.state))) throw Error();
+  if (signed && you?.state !== 'in') {
+    showPeople([], '');
+    if (!you) return entry('unknown', 'We couldn’t identify you',
+      'Open this page from a device signed in to Tailscale.');
+    if (you.state === 'out') return entry('out', 'Access denied', 'You don’t have access to this workspace.');
+    if (you.state === 'asked') return entry('asked', 'Waiting for approval',
+      'Your request went to the main screen. This page will update automatically when you’re let in. You can ask again after a minute.');
+    return entry('new', 'Request access', 'You are signed in as ' + you.login + '.');
+  }
+  const main = signed ? data.main === true && you.admin === true : data.main !== false;
+  entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your screen',
+    main ? 'Open your own view or join everyone on the main screen.'
+      : signed ? 'Open your own view of the workspace.' : 'Choose a name to open your own view of the workspace.', main);
+  if (signed) $('identity').replaceChildren(pointer(you.color), label('bdi', you.name));
+  showPeople(data.people.filter(p => typeof p?.name === 'string'));
+}
+
+function socketURL(screen) {
+  const url = new URL('/ws', location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('screen', screen);
+  return url;
+}
+
+$('ask').onclick = () => {
+  if (asking || !['new', 'asked'].includes(mode) || Date.now() < askAfter) return;
+  stopPolling();
+  notice('');
+  $('ask').disabled = true;
+  $('ask').textContent = 'Sending request…';
+  askAfter = Date.now() + 60000;
+  const request = asking = {};
+  function finish(error) {
+    if (asking !== request) return;
+    clearTimeout(request.timer);
+    asking = null;
+    if (error) notice(error);
+    refresh();
+  }
+  const failure = 'The request could not be confirmed. Please try again in a minute.';
+  try {
+    const socket = request.socket = new WebSocket(socketURL('ask').href, 'binary');
+    socket.onclose = event => finish(event.code === 1000 ? '' : event.reason || failure);
+    request.timer = setTimeout(() => {
+      finish(failure);
+      socket.close();
+    }, 10000);
+  } catch { finish(failure); }
+};
+
 async function refresh() {
   stopPolling();
-  if ($('lobby').hidden || document.hidden) return;
+  if ($('lobby').hidden || document.hidden || asking) return;
   const current = poll = new AbortController();
   const deadline = setTimeout(() => current.abort(), 8000);
   try {
@@ -118,16 +210,12 @@ async function refresh() {
     if (!response.ok) throw Error();
     const data = await response.json();
     if (data.ok !== true || !Array.isArray(data.people)) throw Error();
-    if (poll === current) {
-      const main = data.main !== false;
-      $('main').hidden = !main;
-      $('title').textContent = main ? 'Choose a screen' : 'Open your screen';
-      $('intro').textContent = main ? 'Open your own view or join everyone on the main screen.'
-        : 'Choose a name to open your own view of the workspace.';
-      showPeople(data.people.filter(p => typeof p?.name === 'string'));
-    }
+    if (poll === current) present(data);
   } catch {
-    if (poll === current) showPeople([], 'The list is unavailable right now.');
+    if (poll === current) {
+      if (mode !== 'manual') entry('checking', 'Can’t check access', 'We’ll try again in a few seconds.');
+      showPeople([], 'The list is unavailable right now.');
+    }
   } finally {
     clearTimeout(deadline);
     if (poll === current) pollTimer = setTimeout(refresh, 5000);
@@ -263,14 +351,21 @@ function stop() {
 
 function lost(session, reason) {
   if (active !== session) return;
+  const message = reason || 'The connection to qoo was lost.';
+  if (mode === 'in') {
+    notice(message);
+    leave();
+    return;
+  }
   stop();
-  $('reason').textContent = reason || 'The connection to qoo was lost.';
+  $('reason').textContent = message;
   show('lost');
   $('retry').focus();
 }
 
 async function openScreen(choice) {
   if (active) return;
+  notice('');
   previous = choice;
   const session = active = { live: false };
   show('screen');
@@ -283,14 +378,12 @@ async function openScreen(choice) {
   try {
     const { default: RFB } = await import('/novnc/core/rfb.js');
     if (active !== session) return;
-    const url = new URL('/ws', location.href);
-    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    url.searchParams.set('screen', choice.screen);
+    const url = socketURL(choice.screen);
     let openingSize;
     if (choice.screen === 'own') {
       const width = mount.clientWidth, height = mount.clientHeight;
       openingSize = width + 'x' + height;
-      url.searchParams.set('name', choice.name);
+      if (choice.name) url.searchParams.set('name', choice.name);
       url.searchParams.set('width', width);
       url.searchParams.set('height', height);
     }
@@ -310,7 +403,7 @@ async function openScreen(choice) {
       if (choice.screen === 'own') {
         // A saved form value can also be a refused attempt. Only remember a
         // return hint after this viewer actually connected.
-        save('lastConnectedName', choice.name);
+        if (choice.name) save('lastConnectedName', choice.name);
         watchSize(session, mount, openingSize);
       }
       $('state').textContent = 'Connected';
@@ -327,6 +420,13 @@ async function openScreen(choice) {
 
 function leave() {
   stop();
+  if (mode === 'in') {
+    previous = null;
+    entry('checking', 'Checking access…', '');
+    showPeople([], '');
+    show('lobby');
+    return;
+  }
   if (field.value) checkName();
   show('lobby');
   (previous?.screen === 'main' ? $('main') : field).focus();
@@ -334,12 +434,14 @@ function leave() {
 }
 $('leave').onclick = $('back').onclick = leave;
 $('retry').onclick = () => openScreen(previous);
-$('main').onclick = () => openScreen({ screen: 'main' });
-field.value = read('name') || '';
-if (field.value) checkName();
+$('main').onclick = () => {
+  if (!$('main').hidden) openScreen({ screen: 'main' });
+};
 field.oninput = checkName;
 $('join').onsubmit = event => {
   event.preventDefault();
+  if (mode === 'in') return openScreen({ screen: 'own' });
+  if (mode !== 'manual') return;
   const name = checkName();
   if (!name) {
     field.focus();
@@ -350,8 +452,18 @@ $('join').onsubmit = event => {
   openScreen({ screen: 'own', name });
 };
 window.addEventListener('pagehide', () => {
-  stopPolling();
+  if (asking) {
+    clearTimeout(asking.timer);
+    asking.socket.close();
+    asking = null;
+  }
   if (active) lost(active, 'The screen closed when you left this page.');
+  stopPolling();
+  if (mode !== 'manual') {
+    entry('checking', 'Checking access…', '');
+    showPeople([], '');
+    notice('');
+  }
 });
 document.addEventListener('visibilitychange', refresh);
 window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });

@@ -52,6 +52,10 @@ main {
   display: grid;
   grid-template-columns: 1.08fr 1fr;
 }
+.card:has(#roster[hidden]) { width: min(460px, 100%); grid-template-columns: 1fr }
+.card:has(#roster[hidden]) .presence { grid-row: 1 }
+.card:has(#roster[hidden]) .sky { height: auto; aspect-ratio: 5 / 2 }
+.card:has(#roster[hidden]) header { margin-bottom: 26px }
 .entry, .message { padding: clamp(30px, 5vw, 56px); min-width: 0 }
 header, .brand, button, h2, li, .place, #bar, #state { display: flex; align-items: center }
 header { justify-content: space-between; margin-bottom: 42px }
@@ -91,6 +95,12 @@ button svg, .place svg {
 .icon { width: 42px; min-height: 42px; padding: 0; color: var(--mute); border-radius: 50% }
 .primary { color: white; background: var(--accent); border-color: transparent; margin: 20px 0 12px }
 .primary:hover { background: #1941b9 }
+.primary:disabled { background: var(--hover); color: var(--mute); cursor: default; transform: none }
+#intro, #notice, #identity { overflow-wrap: anywhere }
+#notice { color: var(--error); margin-top: 12px }
+#identity { display: flex; align-items: center; gap: 10px; font-weight: 620 }
+#identity svg { width: 24px; height: 24px; flex: none; filter: drop-shadow(0 0 1px #627696) }
+#ask { margin-bottom: 0 }
 :focus-visible { outline: 3px solid #74a0ff; outline-offset: 3px }
 form { margin-top: 28px }
 label { display: block; font-size: 14px; font-weight: 620; margin-bottom: 7px }
