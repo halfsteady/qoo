@@ -20,7 +20,6 @@ struct item { // what there is of one window in the picture
 	struct qoo_piece title;
 	uint64_t title_sum;
 	struct qoo_mirror *mirror; // what is in it
-	uint64_t sum;
 };
 
 struct other { // somebody else's pointer, with their name
@@ -117,8 +116,6 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height);
 void qoo_own_drawn(struct qoo_audience *audience, bool dark);
 bool qoo_own_waits(struct qoo_audience *audience);
 void qoo_own_people(struct qoo_audience *audience);
-struct qoo_mirror *qoo_own_mirror(struct qoo_toplevel *toplevel,
-	struct wlr_scene_tree *parent, struct qoo_mirror *was, uint64_t *sum);
 void qoo_own_renumber(struct qoo_audience *audience, struct qoo_output *output,
 	int index, int by);
 

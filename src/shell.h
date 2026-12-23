@@ -34,6 +34,8 @@ void qoo_piece_place(struct qoo_piece *piece, double x, double y, double scale,
 void qoo_piece_drop(struct qoo_piece *piece);
 struct qoo_mirror *qoo_mirror_create(struct wlr_scene_tree *parent,
 	struct wlr_scene_node *of);
+struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree *parent,
+	struct wlr_scene_node *of);
 void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 	double sy, float alpha, const struct wlr_box *clip);
 void qoo_mirror_raise(struct qoo_mirror *mirror);

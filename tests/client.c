@@ -105,25 +105,40 @@ static struct surface *surface_new(const char *name, int width, int height) {
 	return surface;
 }
 
-static void draw(struct surface *surface) {
-	int stride = surface->width * 4, size = stride * surface->height;
+/* `scale` times as sharp: then its right half has another colour. With so many
+ * `dots`, the last of which is said to be new. `clear`: it can be seen through. */
+static void paint(struct surface *surface, int scale, int dots, bool clear) {
+	int width = surface->width * scale, height = surface->height * scale;
+	int stride = width * 4, size = stride * height;
 	int fd = memfd_create("client", MFD_CLOEXEC);
 	if (fd < 0 || ftruncate(fd, size) < 0) {
 		exit(1);
 	}
 	uint32_t *pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	for (int i = 0; i < size / 4; i++) {
-		pixels[i] = 0xff336699;
+		int x = i % width, y = i / width, dot = (y - 10) / 20 * 14 + (x - 10) / 20;
+		bool on = x >= 10 && y >= 10 && x < 290 && dot < dots;
+		pixels[i] = clear ? 0 : on ? 0xffffffff - (uint32_t)dot * 0x000a0000 :
+			scale > 1 && x >= width / 2 ? 0xff996633 : 0xff336699;
 	}
 	munmap(pixels, size);
 	struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
-	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, surface->width,
-		surface->height, stride, WL_SHM_FORMAT_XRGB8888);
+	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride,
+		clear ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
 	wl_shm_pool_destroy(pool);
 	close(fd);
 	wl_surface_attach(surface->wl, buffer, 0, 0);
-	wl_surface_damage(surface->wl, 0, 0, surface->width, surface->height);
+	wl_surface_set_buffer_scale(surface->wl, scale);
+	if (dots > 0) {
+		wl_surface_damage(surface->wl, 10 + (dots - 1) % 14 * 20, 10 + (dots - 1) / 14 * 20, 20, 20);
+	} else {
+		wl_surface_damage(surface->wl, 0, 0, surface->width, surface->height);
+	}
 	wl_surface_commit(surface->wl);
+}
+
+static void draw(struct surface *surface) {
+	paint(surface, 1, 0, false);
 }
 
 static void xdg_configure(void *data, struct xdg_surface *xdg, uint32_t serial) {
@@ -471,6 +486,12 @@ static void obey(struct wl_display *display, char *line) {
 		xdg_toplevel_set_title(it->toplevel, it->name);
 		xdg_toplevel_set_app_id(it->toplevel, app_id);
 		wl_surface_commit(it->wl);
+	} else if (!strcmp(word[0], "dots")) { // (one after the other, waiting for nothing)
+		for (int from = atoi(word[2]), i = from; i < from + atoi(word[3]); i++) {
+			paint(it, 1, i, false);
+		}
+	} else if (!strcmp(word[0], "sharp") || !strcmp(word[0], "clear")) {
+		paint(it, word[0][0] == 's' ? 2 : 1, 0, word[0][0] == 'c');
 	} else if (!strcmp(word[0], "full")) {
 		xdg_toplevel_set_fullscreen(it->toplevel, NULL);
 	} else if (!strcmp(word[0], "awake") && idle) { // (as a film does)

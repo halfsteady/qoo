@@ -597,24 +597,6 @@ void qoo_own_snap(struct qoo_cursor *cursor, const struct wlr_box *area) {
 
 /* ---- what is drawn --------------------------------------------------------- */
 
-/* A window, frame and all, as it is on the desk. */
-struct qoo_mirror *qoo_own_mirror(struct qoo_toplevel *toplevel,
-		struct wlr_scene_tree *parent, struct qoo_mirror *was, uint64_t *sum) {
-	uint64_t now = 0xcbf29ce484222325u;
-	struct wlr_scene_node *node;
-	wl_list_for_each(node, &toplevel->tree->children, link) {
-		if (node->enabled) {
-			now = qoo_mirror_sum(node, now);
-		}
-	}
-	if (was && now == *sum) {
-		return was;
-	}
-	*sum = now;
-	qoo_mirror_destroy(was);
-	return qoo_mirror_create(parent, &toplevel->tree->node);
-}
-
 static void show(struct wlr_scene_buffer *node, struct wlr_buffer **was,
 		struct wlr_buffer *image, double x, double y) {
 	if (image && image != *was) {

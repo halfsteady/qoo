@@ -246,7 +246,7 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 	}
 	if (audience->own) { // (all of it, just as it is)
 		item->border = item->bar = 0;
-		item->mirror = qoo_own_mirror(toplevel, item->tree, item->mirror, &item->sum);
+		item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->tree->node);
 		return made;
 	}
 	uint64_t sum = title_sum(toplevel);
@@ -257,12 +257,7 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 			qoo_draw_text(qoo_toplevel_title(toplevel), "Sans 10", name, NULL,
 				room, 0, 0));
 	}
-	sum = qoo_mirror_sum(&toplevel->surface_tree->node, 0);
-	if (made || sum != item->sum) {
-		item->sum = sum;
-		qoo_mirror_destroy(item->mirror);
-		item->mirror = qoo_mirror_create(item->tree, &toplevel->surface_tree->node);
-	}
+	item->mirror = qoo_mirror_keep(item->mirror, item->tree, &toplevel->surface_tree->node);
 	return made;
 }
 

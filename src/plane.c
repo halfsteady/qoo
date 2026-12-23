@@ -62,7 +62,6 @@ struct spot { // a view: how far it has travelled, and how big things are in it
 struct plane_copy {
 	uint32_t id;
 	struct qoo_mirror *mirror;
-	uint64_t sum;
 };
 
 enum map_part { MAP_NONE, MAP_AREA, MAP_OUT, MAP_RESET, MAP_IN, MAP_FIT, MAP_PARTS };
@@ -465,18 +464,6 @@ static void drawn_map(struct qoo_plane *plane, struct qoo_map *map) {
 	}
 }
 
-/* Another number as soon as a copy of that window would look different. */
-uint64_t qoo_toplevel_sum(struct qoo_toplevel *toplevel) {
-	uint64_t sum = 0xcbf29ce484222325u ^ toplevel->id;
-	struct wlr_scene_node *node;
-	wl_list_for_each(node, &toplevel->tree->children, link) {
-		if (node->enabled) {
-			sum = qoo_mirror_sum(node, sum);
-		}
-	}
-	return sum;
-}
-
 /* A copy of every window that can be seen, up to date and in order. */
 static void copies_refresh(struct qoo_plane *plane) {
 	struct qoo_server *server = plane->server;
@@ -510,20 +497,19 @@ static void copies_refresh(struct qoo_plane *plane) {
 			k++;
 		}
 		struct plane_copy *copy = &plane->copy[plane->ncopies++];
-		uint64_t sum = qoo_toplevel_sum(toplevel);
 		copy->id = toplevel->id;
-		copy->sum = sum;
-		if (k < nold && old[k].sum == sum) {
-			copy->mirror = old[k].mirror;
+		struct qoo_mirror *was = NULL;
+		if (k < nold) {
+			was = old[k].mirror;
 			old[k].mirror = NULL;
 			raise = raise || k < last;
 			last = k;
-			if (raise) {
-				qoo_mirror_raise(copy->mirror);
-			}
-		} else {
-			copy->mirror = qoo_mirror_create(plane->copies, &toplevel->tree->node);
+		}
+		copy->mirror = qoo_mirror_keep(was, plane->copies, &toplevel->tree->node);
+		if (copy->mirror != was) {
 			raise = true; // (it is on top, and what goes over it is not yet)
+		} else if (raise) {
+			qoo_mirror_raise(was);
 		}
 		qoo_mirror_place(copy->mirror, map.x + frame.x * map.zoom,
 			map.y + frame.y * map.zoom, map.zoom, map.zoom, 1, &output->box);
@@ -913,15 +899,51 @@ void qoo_plane_frame_done(struct qoo_output *output, struct timespec *now) {
 	}
 }
 
+#define DRAWN 8 // commits that are remembered: a copy is seldom further behind
+
 /* Every surface there is: when an app draws, its copy is out of date. */
 struct watched {
 	struct qoo_server *server;
 	struct wlr_surface *surface;
 	struct wl_listener commit, destroy;
+	struct wlr_addon addon;
+	struct {
+		uint32_t seq;
+		pixman_region32_t where;
+	} drawn[DRAWN]; // (by their number, over and over)
 };
+
+static void watched_end(struct wlr_addon *addon) {
+	wlr_addon_finish(addon); // (the rest goes in watched_destroy)
+}
+static const struct wlr_addon_interface watched_impl = {
+	.name = "qoo_watched", .destroy = watched_end,
+};
+
+/* Where a surface was drawn on after the commit `since`, in its buffer. False: that is
+ * not known any more, so it may be anywhere. */
+bool qoo_surface_drawn(struct wlr_surface *surface, uint32_t since,
+		pixman_region32_t *where) {
+	struct wlr_addon *addon = wlr_addon_find(&surface->addons, &watched_impl, &watched_impl);
+	uint32_t now = surface->current.seq;
+	if (!addon) {
+		return false;
+	}
+	struct watched *watched = wl_container_of(addon, watched, addon);
+	for (uint32_t seq = since + 1; seq != now + 1; seq++) {
+		if (watched->drawn[seq % DRAWN].seq != seq) {
+			return false; // (another one has its place by now)
+		}
+		pixman_region32_union(where, where, &watched->drawn[seq % DRAWN].where);
+	}
+	return true;
+}
 
 static void watched_commit(struct wl_listener *listener, void *data) {
 	struct watched *watched = wl_container_of(listener, watched, commit);
+	uint32_t seq = watched->surface->current.seq;
+	watched->drawn[seq % DRAWN].seq = seq;
+	pixman_region32_copy(&watched->drawn[seq % DRAWN].where, &watched->surface->buffer_damage);
 	qoo_audience_drawn(watched->server, watched->surface);
 	struct qoo_output *output;
 	wl_list_for_each(output, &watched->server->outputs, link) {
@@ -935,6 +957,10 @@ static void watched_destroy(struct wl_listener *listener, void *data) {
 	struct watched *watched = wl_container_of(listener, watched, destroy);
 	wl_list_remove(&watched->commit.link);
 	wl_list_remove(&watched->destroy.link);
+	wlr_addon_finish(&watched->addon);
+	for (int i = 0; i < DRAWN; i++) {
+		pixman_region32_fini(&watched->drawn[i].where);
+	}
 	free(watched);
 }
 
@@ -944,6 +970,10 @@ static void new_surface(struct wl_listener *listener, void *data) {
 	struct watched *watched = calloc(1, sizeof(*watched));
 	watched->server = server;
 	watched->surface = surface;
+	for (int i = 0; i < DRAWN; i++) {
+		pixman_region32_init(&watched->drawn[i].where);
+	}
+	wlr_addon_init(&watched->addon, &surface->addons, &watched_impl, &watched_impl);
 	watched->commit.notify = watched_commit;
 	wl_signal_add(&surface->events.commit, &watched->commit);
 	watched->destroy.notify = watched_destroy;

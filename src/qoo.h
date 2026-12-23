@@ -1025,7 +1025,8 @@ bool qoo_toplevel_on_plane(struct qoo_toplevel *toplevel);
 void qoo_plane_map(struct qoo_output *output, int desktop, struct qoo_map *map);
 void qoo_toplevel_map(struct qoo_toplevel *toplevel, struct qoo_map *map);
 void qoo_plane_gone(struct qoo_output *output, int desktop, double *x, double *y);
-uint64_t qoo_toplevel_sum(struct qoo_toplevel *toplevel);
+bool qoo_surface_drawn(struct wlr_surface *surface, uint32_t since,
+	pixman_region32_t *where);
 void qoo_map_box(const struct qoo_map *map, struct wlr_box *box);
 void qoo_map_back(const struct qoo_map *map, struct wlr_box *box);
 void qoo_plane_point(struct qoo_cursor *cursor, double lx, double ly, double *x,

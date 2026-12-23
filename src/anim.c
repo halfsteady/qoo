@@ -238,13 +238,22 @@ struct mirror_item {
 	struct wlr_fbox src;
 	float color[4];
 	bool turned;
+	struct wlr_buffer *buffer; // what was copied, only to be compared
+	uint32_t seq; // and as of which commit
 };
 
 struct qoo_mirror {
 	struct wlr_scene_tree *tree;
+	uint64_t shape; // of what is copied, by which it can be kept
 	struct mirror_item *items;
 	int n, room;
 };
+
+/* How often an app has drawn that. */
+static uint32_t commit_of(struct wlr_scene_buffer *buffer) {
+	struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(buffer);
+	return surface ? surface->surface->current.seq : 0;
+}
 
 /* `gone`: something in it that has just been switched off, and is wanted all
  * the same (what is in a window, as the window closes). */
@@ -294,6 +303,8 @@ static void mirror_add(struct qoo_mirror *mirror, struct wlr_scene_node *node,
 		}
 		wlr_scene_buffer_set_transform(copy, from->transform);
 		item.node = &copy->node;
+		item.buffer = from->buffer;
+		item.seq = commit_of(from);
 	}
 	if (mirror->n == mirror->room) {
 		mirror->room = mirror->room ? mirror->room * 2 : 16;
@@ -376,16 +387,16 @@ static uint64_t mix(uint64_t sum, uint64_t with) {
 	return (sum ^ with) * 0x100000001b3u;
 }
 
-/* A number that is another one as soon as a copy made now would look
- * different from one made before. */
-uint64_t qoo_mirror_sum(struct wlr_scene_node *node, uint64_t sum) {
+/* `drawn`: also by what is drawn in it. Without, only by what there is, where, and
+ * how big: then a copy can stay, and have the new pictures put into it. */
+static uint64_t mirror_sum(struct wlr_scene_node *node, uint64_t sum, bool drawn) {
 	sum = mix(mix(sum, (uint64_t)(uint32_t)node->x << 32 | (uint32_t)node->y),
 		(uintptr_t)node);
 	if (node->type == WLR_SCENE_NODE_TREE) {
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
 			if (child->enabled) {
-				sum = qoo_mirror_sum(child, sum);
+				sum = mirror_sum(child, sum, drawn);
 			}
 		}
 	} else if (node->type == WLR_SCENE_NODE_RECT) {
@@ -396,13 +407,90 @@ uint64_t qoo_mirror_sum(struct wlr_scene_node *node, uint64_t sum) {
 		sum = mix(mix(sum, color[0] ^ (uint64_t)color[1] << 32), color[2] ^ color[3]);
 	} else {
 		struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
-		struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(buffer);
-		sum = mix(mix(sum, (uintptr_t)buffer->buffer),
-			surface ? surface->surface->current.seq : 0);
 		sum = mix(sum, (uint64_t)(uint32_t)buffer->dst_width << 32 |
 			(uint32_t)buffer->dst_height);
+		if (drawn) {
+			sum = mix(mix(sum, (uintptr_t)buffer->buffer), commit_of(buffer));
+		} else if (buffer->buffer) {
+			/* (One that can be seen through, after one that cannot: the scene
+			 * would not draw what is behind it.) */
+			sum = mix(sum, (uint64_t)(uint32_t)buffer->buffer->width << 32 |
+				(uint32_t)buffer->buffer->height);
+			sum = mix(sum, (uint64_t)buffer->transform << 1 |
+				buffer->WLR_PRIVATE.buffer_is_opaque);
+			double src[4] = {buffer->src_box.x, buffer->src_box.y,
+				buffer->src_box.width, buffer->src_box.height};
+			for (int i = 0; i < 4; i++) {
+				sum = mix(sum, (uint64_t)(int64_t)(src[i] * 256));
+			}
+		} else {
+			sum = mix(sum, 1);
+		}
 	}
 	return sum;
+}
+
+/* A number that is another one as soon as a copy made now would look
+ * different from one made before. */
+uint64_t qoo_mirror_sum(struct wlr_scene_node *node, uint64_t sum) {
+	return mirror_sum(node, sum, true);
+}
+
+/* What was drawn since, put into a copy of the same shape: only that is painted
+ * and sent anew. (In the order of mirror_add.) */
+static void mirror_follow(struct qoo_mirror *mirror, struct wlr_scene_node *node, int *at) {
+	if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+			if (child->enabled) {
+				mirror_follow(mirror, child, at);
+			}
+		}
+		return;
+	} else if (node->type == WLR_SCENE_NODE_RECT) {
+		struct wlr_scene_rect *rect = wlr_scene_rect_from_node(node);
+		*at += rect->width > 0 && rect->height > 0;
+		return;
+	}
+	struct wlr_scene_buffer *from = wlr_scene_buffer_from_node(node);
+	if (!from->buffer) {
+		return;
+	}
+	struct mirror_item *item = &mirror->items[(*at)++];
+	uint32_t seq = commit_of(from);
+	if (item->buffer == from->buffer && item->seq == seq) {
+		return;
+	}
+	struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(from);
+	pixman_region32_t drawn;
+	pixman_region32_init(&drawn);
+	bool known = surface && qoo_surface_drawn(surface->surface, item->seq, &drawn);
+	wlr_scene_buffer_set_buffer_with_damage(wlr_scene_buffer_from_node(item->node),
+		from->buffer, known ? &drawn : NULL);
+	pixman_region32_fini(&drawn);
+	item->buffer = from->buffer;
+	item->seq = seq;
+}
+
+/* A copy of what is in a tree, up to date: the one there was, if it can be. */
+struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree *parent,
+		struct wlr_scene_node *of) {
+	uint64_t shape = 0xcbf29ce484222325u;
+	struct wlr_scene_node *node;
+	wl_list_for_each(node, &wlr_scene_tree_from_node(of)->children, link) {
+		if (node->enabled) {
+			shape = mirror_sum(node, shape, false);
+		}
+	}
+	if (was && was->shape == shape) {
+		int at = 0;
+		mirror_follow(was, of, &at);
+		return was;
+	}
+	qoo_mirror_destroy(was);
+	was = qoo_mirror_create(parent, of);
+	was->shape = shape;
+	return was;
 }
 
 /* ---- a window that opens, closes or changes place ------------------------- */

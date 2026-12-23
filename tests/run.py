@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import socket
@@ -135,6 +136,31 @@ class Vnc:
             b, g, r = picture[(y * width + x) * 4:(y * width + x) * 4 + 3]
             return r, g, b
         return pixel, pointers
+
+    def follow(self, quiet=0.4):
+        """Go on with the picture there was, as a viewer does that stays: only what
+        is sent anew is put into it. Returns how many points that were, when
+        nothing more has come for a while. (The picture is in self.seen.)"""
+        whole = not hasattr(self, "seen")
+        if whole:
+            self.seen = bytearray(self.width * self.height * 4)
+            self.s.sendall(struct.pack("!BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
+            self.s.sendall(struct.pack("!BxHi", 2, 1, 0))
+            self.s.sendall(struct.pack("!BBHHHH", 3, 0, 0, 0, self.width, self.height))
+        area = 0
+        while select.select([self.s], [], [], quiet if area or not whole else 5)[0]:
+            assert self._read(1)[0] == 0, "expected a framebuffer update"
+            self._read(1)
+            for _ in range(struct.unpack("!H", self._read(2))[0]):
+                x, y, w, h, encoding = struct.unpack("!HHHHi", self._read(12))
+                assert encoding == 0, f"unexpected encoding {encoding}"
+                data = self._read(w * h * 4)
+                for row in range(h):
+                    at = ((y + row) * self.width + x) * 4
+                    self.seen[at:at + w * 4] = data[row * w * 4:(row + 1) * w * 4]
+                area += w * h
+            self.s.sendall(struct.pack("!BBHHHH", 3, 1, 0, 0, self.width, self.height))
+        return area
 
     def close(self):
         self.s.close()
@@ -9466,6 +9492,110 @@ def machine(host, number, login, name="", **node):
             "UserProfile": {"ID": number, "LoginName": login, "DisplayName": name}}
 
 
+def test_only_what_is_new_is_sent(s):
+    """On a screen of somebody's own a letter that is typed is sent as that, and not
+    as the whole window anew. And whatever happens there, what a viewer has put
+    together from all of it is what there is to see."""
+    from PIL import Image, ImageChops
+    import random
+    chance = random.Random(int(os.environ.get("QOO_TEST_SEED", 4)))
+    alex = Own(s, "Alex", "1000x700")
+    # What is behind an app that can be seen through all at once is there.
+    s.cmd("move", 1, 500, 350)
+    app = Told(s, 1)
+    app.new("app")
+    s.cmd("move", 1, 1500, 850)
+    wait_for(lambda: near(alex.pixel(*alex.spot("app", 150, 120)), (0x33, 0x66, 0x99)), "it to be drawn")
+    app.do("clear", "app")
+    assert max(alex.pixel(*alex.spot("app", 150, 120))) > 30, alex.pixel(*alex.spot("app", 150, 120))
+    os.kill(next(w["pid"] for w in s.windows().values()), signal.SIGTERM)
+    wait_for(lambda: not s.windows(), "it to go")
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    Guest.port += 1
+    s.helpers.append(subprocess.Popen(
+        ["wayvnc", "-R", "-S", os.path.join(s.runtime, "own.ctl"), "127.0.0.1", str(Guest.port)],
+        env=dict(s.env, WAYLAND_DISPLAY=alex.now()["socket"]), stdout=s.log, stderr=subprocess.STDOUT))
+    s.cmd("move", 1, 700, 420)
+    big = s.cmd("spawn", 1, text="foot -o cursor.blink=no -W 110x32 sh -c 'stty -echo; cat'") and \
+        wait_for(lambda: next(iter(s.windows().values()), None), "the window")
+    s.cmd("move", 1, 1500, 850)
+    alex.cmd("move", 20, 690)
+    s.cmd("focus", 1, big["id"])
+    time.sleep(0.5)
+    viewer = Vnc(Guest.port)
+    viewer.follow()
+
+    def same(what):
+        area = viewer.follow()
+        got = Image.frombuffer("RGB", (1000, 700), bytes(viewer.seen), "raw", "BGRX", 0, 1)
+        off = ImageChops.difference(got, alex.picture()).point(lambda v: 255 if v > 2 else 0).getbbox()
+        if off:
+            got.save(os.path.join(OUT, "sent.png"))
+            alex.picture().save(os.path.join(OUT, "there.png"))
+        assert not off, (what, off)
+        return area
+
+    same("at first")
+    for zoom in (None, 0.5, 0.83, 1.25):
+        if zoom:
+            alex.cmd("view", "zoom", zoom)
+            same(f"zoom {zoom}")
+        window = next(w for w in alex.see()["windows"])
+        room = min(window["width"], 1000) * min(window["height"], 700)
+        s.cmd("type", 1, text="a line\n")
+        area = same(f"a line at {zoom}")
+        assert 0 < area < room / 5, (zoom, area, room)
+    # Drawn several times between two pictures; as sharp again, though no bigger;
+    # and so that it can be seen through.
+    s.cmd("move", 1, 1250, 500)
+    app = Told(s, 1)
+    app.new("app")
+    window = next(w for w in s.windows().values() if w["title"] == "app")
+    for zoom in (1, 0.7):
+        alex.cmd("view", "zoom", zoom)
+        alex.cmd("view", "to", window["id"])
+        app.do("sharp", "app")
+        same("sharp")
+        assert near(alex.pixel(*alex.spot("app", -40, 100)), (0x99, 0x66, 0x33))
+        for n in (1, 3, 7, 8, 9, 12, 30):
+            app.do("show", "app")
+            app.do("dots", "app", 1, 1)
+            same("one dot")
+            app.do("dots", "app", 2, n)
+            same(f"{n} dots more at {zoom}")
+        app.do("clear", "app")
+        same("seen through")
+        assert not near(alex.pixel(*alex.spot("app", 150, 150)), (0x33, 0x66, 0x99))
+    os.kill(window["pid"], signal.SIGTERM)
+    wait_for(lambda: len(s.windows()) == 1, "it to go")
+    # Others come over it, and go; it is moved, and drawn in all the while.
+    s.cmd("move", 1, 900, 500)
+    small = s.spawn_window(1, "foot -o cursor.blink=no -W 40x10 sh -c 'stty -echo; cat'")["id"]
+    for step in range(24):
+        what = chance.choice(("type", "type", "move", "size", "view", "scroll", "two"))
+        window = chance.choice((big["id"], small))
+        s.cmd("focus", 1, window)
+        if what == "type":
+            s.cmd("type", 1, text=chance.choice(("x", "word ", "a whole line\n", "\n\n")))
+        elif what in ("move", "size"):
+            w = s.windows()[window]
+            at = (w["x"] + 70, w["y"] + 12) if what == "move" else (w["x"] + w["width"] - 1, w["y"] + w["height"] - 1)
+            if 0 < at[0] < 1600 and 40 < at[1] < 900:
+                s.cmd("drag", 1, *at, chance.randrange(300, 1300), chance.randrange(200, 700))
+            s.cmd("move", 1, 1500, 850)
+        elif what == "view":
+            alex.cmd("view", "zoom", chance.choice((0.4, 0.77, 1, 1.5)))
+        elif what == "scroll":
+            s.cmd("type", 1, text="\n".join(str(n) for n in range(30)) + "\n")
+        elif what == "two":
+            for one in (big["id"], small):
+                s.cmd("focus", 1, one)
+                s.cmd("type", 1, text="both ")
+        same(f"step {step}: {what} {window}")
+    viewer.close()
+    s.alive()
+
+
 def test_text_from_outside(s):
     """Text can be put on a cursor's clipboard and read from it, whoever else
     copies meanwhile; however long it is, and whatever an app does with it."""
@@ -10820,7 +10950,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_text_that_is_cut_short, test_words_by_the_door,
+    test_only_what_is_new_is_sent, test_text_that_is_cut_short, test_words_by_the_door,
     test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
