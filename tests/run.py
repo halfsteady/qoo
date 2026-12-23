@@ -8355,6 +8355,20 @@ def test_what_is_said_of_whom(s):
     level(s, second, "window", a, "default")
     level(s, second, "level", "box")
     assert can() == (True, False)
+    # One who was let look is not let more by it; and what is open to everyone is
+    # not open to a guest from elsewhere, to whom each window is opened by itself.
+    looks = s.cmd("share", "new-view", "three")["share"]
+    three = qooctl.Qoo(s.env["QOO_SOCKET"])
+    three.raw("as " + looks["token"])
+    level(s, looks["cursor"], "level", "all")
+    level(s, "everyone", "window", a, "all")
+    assert [w["id"] for w in three.cmd("windows")["windows"]] == [a] and a not in usable(three)
+    kim = s.cmd("audience", "new", "input=on", out, 1, "Kim")["audience"]["id"]
+    assert not s.cmd("audience", kim, "see")["windows"]
+    s.cmd("audience", kim, "window", a, "shown")
+    assert len(s.cmd("audience", kim, "see")["windows"]) == 1
+    s.cmd("audience", kim, "end")
+    level(s, "everyone", "window", a, "default")
     # A person at the main screen is an admin, whom none of that is about.
     level(s, "everyone", "window", a, "see")
     s.cmd("focus", 1, a)
@@ -8385,6 +8399,9 @@ def test_somebody_who_is_no_admin(s):
     s.cmd("click", two, box["x"] + 60, box["y"] + 90)
     assert s.cursors()[two]["focus"] == a
     s.q.cmd("drag", two, *title, title[0] + 100, title[1] + 80)
+    s.cmd("key", two, "alt", "down")  # (with that held, a window is carried by any part of it)
+    s.q.cmd("drag", two, box["x"] + 90, box["y"] + 90, box["x"] + 190, box["y"] + 150)
+    s.cmd("key", two, "alt", "up")
     for chord in ("alt+q", "alt+m", "alt+f", "alt+Left"):
         s.cmd("key", two, chord)
     s.cmd("move", two, *title)
