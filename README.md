@@ -406,7 +406,7 @@ nobody can say they are somebody else.
   called and whichever device they come from. Two devices of one person share one
   screen.
 - The main screen is for admins.
-- A machine with a tag, or one that is not on your tailnet, is nobody's, and is
+- A machine with a tag, or one that Tailscale does not know, is nobody's, and is
   not let in. Nor is a browser on this machine itself: any program here could
   be behind that. (It has the VNC port, which is for this machine only.)
 
