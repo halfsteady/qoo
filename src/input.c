@@ -793,8 +793,10 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 		}
 	}
 	wlr_seat_set_keyboard(cs->seat, kb);
+	uint32_t before = wl_display_get_serial(cs->server->display);
 	wlr_seat_keyboard_notify_key(cs->seat, event->time_msec, event->keycode,
 		event->state);
+	qoo_cseat_told(cs, cursor, before);
 }
 
 static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) {

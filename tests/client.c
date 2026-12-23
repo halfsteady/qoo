@@ -79,7 +79,7 @@ static struct wl_data_device *clipboard;
 static struct wl_data_offer *copied; // what there is to paste
 static struct surface *surfaces, *pointed, *typing;
 static const char *app_id = "client";
-static uint32_t last_serial;
+static uint32_t last_serial, remembered;
 static int at_x, at_y; // the pointer, in what it is on
 static FILE *out;
 
@@ -414,11 +414,15 @@ static void seat_name(void *data, struct wl_seat *which, const char *name) {
 }
 static const struct wl_seat_listener seat_listener = {seat_capabilities, seat_name};
 
-/* The clipboard: "copy WINDOW TEXT", and "paste WINDOW" says what comes. After
- * "slowly WINDOW" whoever asks for it gets no end of it before "rest WINDOW TEXT". */
+/* The clipboard: "copy WINDOW TEXT [TYPES]", and "paste WINDOW [TYPE]" says what comes.
+ * "later WINDOW TEXT" copies for what was done last before "remember WINDOW". After
+ * "slowly WINDOW" whoever asks for it gets no end of it before "rest WINDOW TEXT",
+ * and after "quickly WINDOW" all of it again. */
 static bool slowly;
 static char copy_how[32];
 static struct wl_data_source *offering;
+static struct wl_data_source *mine; // it pastes that by itself, as apps do, until it is told
+static const char *mine_text;
 static int taken[12], ntaken;
 static struct surface *over; // what is dragged now
 static struct wl_data_offer *carried; // that
@@ -431,6 +435,9 @@ static void source_send(void *data, struct wl_data_source *source,
 		const char *type, int32_t fd) {
 	if (!strcmp(copy_how, "once")) {
 		usleep(300000); // (see the test)
+	}
+	if (!strcmp(type, "text/html")) {
+		if (write(fd, "html ", 5) < 0) say("closed");
 	}
 	if (!strcmp(copy_how, "many")) {
 		char piece[4096];
@@ -464,6 +471,12 @@ static void source_cancelled(void *data, struct wl_data_source *source) {
 		say("cancelled");
 		wl_data_source_destroy(source);
 		carrying = NULL;
+	} else {
+		say("let-go %s", (char *)data);
+		if (source == mine) {
+			mine = NULL;
+			copied = NULL; // (what there is now it has yet to hear)
+		}
 	}
 }
 static void source_dropped(void *data, struct wl_data_source *source) {
@@ -537,14 +550,19 @@ static void carry(struct surface *from, uint32_t serial) {
 	carrying = source;
 }
 
-static void copy(const char *text, const char *mime, const char *how) {
+static void copy(const char *text, const char *mime, const char *how, uint32_t serial) {
 	struct wl_data_source *source =
 		wl_data_device_manager_create_data_source(clipboards);
-	wl_data_source_add_listener(source, &source_listener, strdup(text));
-	offering = source;
+	mine_text = strdup(text);
+	wl_data_source_add_listener(source, &source_listener, (void *)mine_text);
+	offering = mine = source;
 	snprintf(copy_how, sizeof(copy_how), "%s", how);
-	wl_data_source_offer(source, *mime ? mime : "text/plain");
-	wl_data_device_set_selection(clipboard, source, last_serial);
+	char types[200], *rest = types;
+	snprintf(types, sizeof(types), "%s", *mime ? mime : "text/plain");
+	for (const char *type; (type = strsep(&rest, ","));) {
+		wl_data_source_offer(source, type);
+	}
+	wl_data_device_set_selection(clipboard, source, serial);
 }
 
 /* Ask for a paste, check it has started, then do not read any of it. */
@@ -564,11 +582,13 @@ static void take(struct wl_display *display) {
 	}
 }
 
-static void paste(struct wl_display *display) {
+static void paste(struct wl_display *display, const char *type) {
 	int ends[2];
 	char got[200] = "";
-	if (copied && pipe(ends) == 0) {
-		wl_data_offer_receive(copied, "text/plain", ends[1]);
+	if (mine) {
+		snprintf(got, sizeof(got), "%s", mine_text);
+	} else if (copied && pipe(ends) == 0) {
+		wl_data_offer_receive(copied, *type ? type : "text/plain", ends[1]);
 		close(ends[1]);
 		wl_display_flush(display);
 		struct pollfd fd = {ends[0], POLLIN, 0};
@@ -701,10 +721,19 @@ static void obey(struct wl_display *display, char *line) {
 		zwp_idle_inhibit_manager_v1_create_inhibitor(idle, it->wl);
 		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "copy") && clipboard) {
-		copy(word[2], word[3], word[4]);
+		copy(word[2], word[3], word[4], last_serial);
+	} else if (!strcmp(word[0], "remember")) {
+		remembered = last_serial;
+	} else if (!strcmp(word[0], "later") && clipboard) {
+		if (*word[2]) {
+			copy(word[2], "", "", remembered);
+		} else {
+			wl_data_device_set_selection(clipboard, NULL, remembered);
+			mine = NULL;
+		}
 	} else if (!strcmp(word[0], "withdraw") && offering) {
 		wl_data_source_destroy(offering); // still holding the write end
-		offering = NULL;
+		offering = mine = NULL;
 	} else if (!strcmp(word[0], "take")) {
 		take(display);
 	} else if (!strcmp(word[0], "waiting")) {
@@ -715,6 +744,8 @@ static void obey(struct wl_display *display, char *line) {
 		}
 	} else if (!strcmp(word[0], "slowly")) {
 		slowly = true;
+	} else if (!strcmp(word[0], "quickly")) {
+		slowly = false;
 	} else if (!strcmp(word[0], "rest") && held >= 0) {
 		if (write(held, word[2], strlen(word[2])) < 0) {
 			say("nobody reads");
@@ -722,7 +753,7 @@ static void obey(struct wl_display *display, char *line) {
 		close(held);
 		held = -1;
 	} else if (!strcmp(word[0], "paste") && clipboard) {
-		paste(display);
+		paste(display, word[2]);
 	} else {
 		say("cannot %s", word[0]);
 		return;

@@ -1041,7 +1041,10 @@ that, in the compositor:
   none (Mousepad is one), in the way `src/apps.c` lists. An app started
   some other way, by a command typed in a terminal, say, does as it likes.
 - **Clipboard** is per cursor: what you copy follows you into whichever app
-  you paste in next, and never replaces what someone else copied.
+  you paste in next, and never replaces what someone else copied. That holds
+  inside one app too: once somebody else types in the app you copied from, qoo
+  keeps your copy (up to 8 MB of it) and they paste their own. An app that is
+  slow to copy still copies for whoever asked it to.
 - **Menus and popups** opened by one cursor don't swallow anyone else's input.
 - **The shell follows the same rule.** The panel is shared but acts for
   whoever clicks it; a launcher belongs to one cursor; a notification belongs

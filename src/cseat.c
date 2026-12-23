@@ -96,6 +96,7 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 		}
 	}
 	cs->keyboard_owner = owner;
+	qoo_clip_others(cs, owner);
 	if (!owner) {
 		wlr_seat_keyboard_notify_clear_focus(cs->seat);
 		return;
@@ -113,8 +114,10 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 			keys[nkeys++] = kb->keycodes[i];
 		}
 	}
+	uint32_t before = wl_display_get_serial(server->display);
 	wlr_seat_keyboard_notify_enter(cs->seat, owner_surface, keys, nkeys,
 		&kb->modifiers);
+	qoo_cseat_told(cs, owner, before);
 }
 
 static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
@@ -159,6 +162,25 @@ void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 	cs->copy_window = in ? in->id : 0;
 	cs->guests = cursor->guest && !cursor->own;
 	cs->user = in ? !qoo_may(cursor, in, QOO_ALL) : cs->guests;
+}
+
+/* The app has just been told of something this cursor did. Which serials it got with
+ * that is not said by all of what tells it: they are those since `before`. */
+void qoo_cseat_told(struct qoo_cseat *cs, struct qoo_cursor *cursor, uint32_t before) {
+	uint32_t now = wl_display_get_serial(cs->server->display);
+	if (now == before) {
+		return; // (it was not told)
+	}
+	struct qoo_told *told = &cs->told[(cs->ntold - 1) % QOO_TOLD];
+	if (cs->ntold == 0 || told->who != cursor->serial ||
+			told->clip != cursor->clip_generation) {
+		told = &cs->told[cs->ntold++ % QOO_TOLD];
+		told->first = before + 1;
+		told->who = cursor->serial;
+		told->clip = cursor->clip_generation;
+	}
+	told->last = now;
+	told->at = qoo_now_msec();
 }
 
 /* Whose doing is it, if anybody has just done something there? */
@@ -221,6 +243,9 @@ static void cseat_client_destroy(struct wl_listener *listener, void *data) {
 
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->clip_from == cs) {
+			cursor->clip_from = NULL; // (what was copied there may be held here)
+		}
 		if (cursor->pointer_cseat == cs) {
 			cursor->pointer_cseat = NULL;
 			cursor->nforwarded = 0;

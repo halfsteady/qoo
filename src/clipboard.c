@@ -10,6 +10,10 @@
  * should see it gets a small proxy source that forwards "send me the data"
  * to the real one, so seats can come and go without destroying the original.
  *
+ * An app that has copied something pastes that by itself, whatever it is offered. So
+ * when somebody else types in the same app, what was copied there is held here from
+ * then on, and the app is told that it is no longer the one (see qoo_clip_others).
+ *
  * What is on a clipboard can also come from outside, as text (somebody with a
  * screen of their own copied it on the machine their browser is on), and be read
  * from there. An app takes its time over either, and qoo waits for none.
@@ -94,6 +98,11 @@ static struct qoo_clip_proxy *proxy_create(struct wlr_data_source *real) {
 	return proxy;
 }
 
+/* wlroots takes no answer of an app that is older than what its seat was offered since.
+ * That can be one for another cursor, so here it hears of an offer as if it were long ago,
+ * and what is too late is said below. */
+#define LONG_AGO (UINT32_MAX / 4)
+
 static void clip_show(struct qoo_cseat *cs, struct wlr_data_source *real) {
 	if (cs->offered_clip == real && (real || !cs->seat->selection_source)) {
 		return;
@@ -101,8 +110,9 @@ static void clip_show(struct qoo_cseat *cs, struct wlr_data_source *real) {
 	struct qoo_clip_proxy *proxy = real ? proxy_create(real) : NULL;
 	/* Even if there is no room for this offer, take the previous one away. */
 	cs->offered_clip = proxy ? real : NULL;
+	cs->offered_at = wl_display_next_serial(cs->server->display);
 	wlr_seat_set_selection(cs->seat, proxy ? &proxy->base : NULL,
-		wl_display_next_serial(cs->server->display));
+		cs->offered_at - LONG_AGO);
 }
 
 /* Make this client's selection mirror the given cursor's clipboard. */
@@ -120,9 +130,31 @@ void qoo_clip_paste(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 	clip_show(cs, cursor->clip);
 }
 
+/* The app has thought that the clipboard was its own. Say again what there is on it for
+ * the one who types there, also if that is what it was offered last. */
+static void clip_tell(struct qoo_cseat *cs) {
+	if (!cs->keyboard_owner) {
+		return;
+	}
+	if (!cs->seat->selection_source) {
+		/* (That there is nothing it would not hear, if that is no change.) */
+		struct qoo_clip_proxy *nothing = calloc(1, sizeof(*nothing));
+		if (nothing) {
+			wlr_data_source_init(&nothing->base, &proxy_impl);
+			wlr_seat_set_selection(cs->seat, &nothing->base, 0);
+		}
+	}
+	cs->offered_clip = NULL;
+	qoo_clip_offer(cs, cs->keyboard_owner);
+}
+
+static void keep_start(struct qoo_cursor *cursor);
+static void keep_end(struct qoo_cursor *cursor);
+
 static void clip_handle_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, clip_destroy);
 	struct wlr_data_source *gone = cursor->clip;
+	keep_end(cursor);
 	wl_list_remove(&cursor->clip_destroy.link);
 	cursor->clip = NULL;
 	cursor->clip_from = NULL;
@@ -148,18 +180,27 @@ void qoo_clip_drop(struct qoo_cursor *cursor) {
 static void clip_take(struct qoo_cursor *cursor, struct wlr_data_source *source,
 		struct qoo_cseat *from) {
 	qoo_clip_drop(cursor);
+	cursor->clip_generation++; // (nothing is newer than what was there, too)
 	if (source) {
-		cursor->clip_generation++;
 		cursor->clip = source;
 		cursor->clip_from = from;
 		cursor->clip_destroy.notify = clip_handle_destroy;
 		wl_signal_add(&source->events.destroy, &cursor->clip_destroy);
 	}
-	/* Show the new clipboard to every app this cursor is typing in. */
+	/* Show the new clipboard to every app this cursor is typing in. (Not to the one it
+	 * comes from, if somebody else has gone on to type there.) */
 	struct qoo_cseat *other;
 	wl_list_for_each(other, &cursor->server->cseats, link) {
-		if (other->keyboard_owner == cursor || other == from) {
+		if (other->keyboard_owner == cursor || (other == from && !other->keyboard_owner)) {
 			qoo_clip_offer(other, cursor);
+		}
+	}
+	struct qoo_cursor *here;
+	wl_list_for_each(here, &cursor->server->cursors, link) {
+		if (source && from && here != cursor && (here->pointer_cseat == from ||
+				qoo_cursor_typing_target(here, NULL) == from)) {
+			keep_start(cursor);
+			break;
 		}
 	}
 }
@@ -226,22 +267,90 @@ static void clip_origin(struct qoo_cursor *cursor, struct qoo_cseat *cs) {
 	cursor->clip_window = in->id;
 }
 
-/* A client asked to set the selection (the user copied something). */
+/* What did the app get that serial with? NULL: nothing that is known. */
+static struct qoo_told *told_with(struct qoo_cseat *cs, uint32_t serial) {
+	for (unsigned int i = 0; i < QOO_TOLD && i < cs->ntold; i++) {
+		struct qoo_told *told = &cs->told[(cs->ntold - 1 - i) % QOO_TOLD];
+		if ((int32_t)(serial - told->first) >= 0 && (int32_t)(told->last - serial) >= 0) {
+			return told;
+		}
+	}
+	return NULL;
+}
+
+/* Whoever did that: what the app copies for it goes to them, whoever is there by now.
+ * NULL: to nobody, as they have gone, have copied something else since, or may not use
+ * the app any more. An agent's program has little time: it is not to change what is on
+ * somebody's clipboard when they have long been elsewhere. */
+static struct qoo_cursor *told_by(struct qoo_cseat *cs, struct qoo_told *told) {
+	struct qoo_cursor *cursor, *who = NULL;
+	wl_list_for_each(cursor, &cs->server->cursors, link) {
+		if (cursor->serial == told->who) {
+			who = cursor;
+		}
+	}
+	if (!who || who->clip_generation != told->clip || (cs->door &&
+			qoo_cursor_typing_target(who, NULL) != cs && qoo_now_msec() - told->at > 5000)) {
+		return NULL;
+	}
+	bool windows = false;
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &cs->server->toplevels, link) {
+		if (toplevel->cseat == cs && toplevel->mapped) {
+			if (qoo_may_use(who, toplevel)) {
+				return who;
+			}
+			windows = true;
+		}
+	}
+	return windows ? NULL : who;
+}
+
+/* A client asked to set the selection (the user copied something). It answers in its own
+ * time: the serial says what that is an answer to. */
 void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 		uint32_t serial) {
-	struct qoo_cursor *cursor = qoo_cseat_user(cs);
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &cs->server->cursors, link) {
+		if (source && cursor->clip == source) {
+			return; // (some say it twice)
+		}
+	}
+	struct qoo_told *told = told_with(cs, serial);
+	bool late = false;
+	if (told) {
+		cursor = told_by(cs, told);
+		late = !cursor;
+	} else {
+		cursor = qoo_cseat_user(cs);
+		late = cs->seat->selection_source && (int32_t)(serial - cs->offered_at) < 0;
+	}
+	if (late) {
+		if (source) {
+			wlr_data_source_destroy(source);
+			clip_tell(cs);
+		}
+		return;
+	}
 	if (!cursor) {
 		/* Nobody is using this client; keep the selection local to it. */
 		cs->offered_clip = NULL;
-		wlr_seat_set_selection(cs->seat, source, serial);
+		cs->offered_at = serial;
+		wlr_seat_set_selection(cs->seat, source, serial - LONG_AGO);
 		return;
 	}
 	if (source != cursor->clip) {
 		clip_take(cursor, source, cs);
+	}
+	/* (An answer for one is not one for whoever did something there after them.) */
+	if (!told || told == &cs->told[(cs->ntold - 1) % QOO_TOLD]) {
 		if (source) {
 			clip_origin(cursor, cs);
 		}
 		cs->copy_grant = 0;
+	}
+	if (told) {
+		told->clip = cursor->clip_generation; // (there may be more to come of it)
 	}
 }
 
@@ -251,6 +360,7 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 #define MOST_MS 15000 // and how long for all of it, if it is to be read here
 #define PASTE_BYTES (8 * 1024 * 1024)
 #define PIECE 65536
+#define KEEP_PARTS 16 // of what is not only text, so many kinds
 
 /* What text is called, as apps ask for it: the best first. */
 static const char *const text_types[] = {"text/plain;charset=utf-8", "UTF8_STRING",
@@ -265,7 +375,13 @@ struct text { // (it may be on its way to an app when something else is copied)
 struct text_source {
 	struct wlr_data_source base;
 	struct qoo_server *server;
-	struct text *text;
+	struct text *text; // under all the names there are for that
+	/* What is no text, or not only: held here for the app it was copied in. */
+	struct part {
+		char *type;
+		struct text *data;
+	} parts[KEEP_PARTS];
+	int nparts;
 };
 
 struct sending {
@@ -326,9 +442,28 @@ static int sending_step(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
+static bool is_text(const char *type) {
+	for (size_t i = 0; i < sizeof(text_types) / sizeof(text_types[0]); i++) {
+		if (!strcasecmp(type, text_types[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static struct text *text_as(struct text_source *source, const char *type) {
+	for (int i = 0; i < source->nparts; i++) {
+		if (!strcmp(source->parts[i].type, type)) {
+			return source->parts[i].data;
+		}
+	}
+	return is_text(type) ? source->text : NULL;
+}
+
 static void text_send(struct wlr_data_source *base, const char *mime_type, int32_t fd) {
 	struct text_source *source = wl_container_of(base, source, base);
-	struct sending *sending = calloc(1, sizeof(*sending));
+	struct text *text = text_as(source, mime_type);
+	struct sending *sending = text ? calloc(1, sizeof(*sending)) : NULL;
 	int flags = fcntl(fd, F_GETFL);
 	if (!sending || flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
 		free(sending);
@@ -336,7 +471,7 @@ static void text_send(struct wlr_data_source *base, const char *mime_type, int32
 		return;
 	}
 	sending->fd = fd;
-	sending->text = source->text;
+	sending->text = text;
 	sending->text->used++;
 	struct qoo_server *server = source->server;
 	sending->ready = wl_event_loop_add_fd(server->loop, fd, WL_EVENT_WRITABLE,
@@ -362,7 +497,13 @@ static void text_send(struct wlr_data_source *base, const char *mime_type, int32
 
 static void text_destroy(struct wlr_data_source *base) {
 	struct text_source *source = wl_container_of(base, source, base);
-	text_drop(source->text);
+	for (int i = 0; i < source->nparts; i++) {
+		free(source->parts[i].type);
+		text_drop(source->parts[i].data);
+	}
+	if (source->text) {
+		text_drop(source->text);
+	}
 	free(source);
 }
 
@@ -401,6 +542,19 @@ bool qoo_clip_set(struct qoo_cursor *cursor, const char *words) {
 	}
 	clip_take(cursor, &source->base, NULL);
 	return true;
+}
+
+/* What does it offer its text as? In the spelling that it did, and the best of them. */
+static const char *text_type(struct wlr_data_source *source) {
+	for (size_t i = 0; i < sizeof(text_types) / sizeof(text_types[0]); i++) {
+		char **mime;
+		wl_array_for_each(mime, &source->mime_types) {
+			if (!strcasecmp(*mime, text_types[i])) {
+				return *mime;
+			}
+		}
+	}
+	return NULL;
 }
 
 struct qoo_clip_read {
@@ -524,16 +678,7 @@ static int read_step(int fd, uint32_t mask, void *data) {
 /* NULL means it did not start: why says why, and done is not called. */
 struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
 		void *data, const char **why) {
-	const char *type = NULL;
-	for (size_t i = 0; cursor->clip && !type && i < sizeof(text_types) / sizeof(text_types[0]); i++) {
-		char **mime;
-		wl_array_for_each(mime, &cursor->clip->mime_types) {
-			if (!strcasecmp(*mime, text_types[i])) {
-				type = *mime; // ask for the spelling that was offered
-				break;
-			}
-		}
-	}
+	const char *type = cursor->clip ? text_type(cursor->clip) : NULL;
 	int ends[2];
 	if (!type) {
 		*why = "there is no text on that clipboard";
@@ -575,4 +720,227 @@ struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done don
 	}
 	wlr_data_source_send(cursor->clip, type, ends[1]); // (which closes that end)
 	return read;
+}
+
+/* ---- one app, more than one person ---------------------------------------- */
+
+#define KEEP_MS 3000 // how long an app may take over all of it
+#define KEEP_BYTES PASTE_BYTES
+
+struct qoo_clip_keep {
+	struct qoo_cursor *cursor;
+	struct text_source *into; // what has been read of it (NULL: there was nothing)
+	size_t size;
+	bool text_asked, done;
+	size_t next; // of the types that are offered
+
+	const char *type; // the one being read
+	struct text *part;
+	size_t room;
+	int fd;
+	struct wl_event_source *ready, *timer;
+};
+
+static int keep_step(int fd, uint32_t mask, void *data);
+
+static void keep_shut(struct qoo_clip_keep *keep) {
+	if (keep->ready) {
+		wl_event_source_remove(keep->ready);
+		keep->ready = NULL;
+	}
+	if (keep->fd >= 0) {
+		close(keep->fd);
+		keep->fd = -1;
+	}
+	free(keep->part);
+	keep->part = NULL;
+	keep->room = 0;
+}
+
+static void keep_end(struct qoo_cursor *cursor) {
+	struct qoo_clip_keep *keep = cursor->clip_keep;
+	if (keep) {
+		cursor->clip_keep = NULL;
+		keep_shut(keep);
+		if (keep->timer) {
+			wl_event_source_remove(keep->timer);
+		}
+		if (keep->into) {
+			wlr_data_source_destroy(&keep->into->base);
+		}
+		free(keep);
+	}
+}
+
+/* It has been read, and somebody else types in that app: hold it from here on. For the
+ * one who copied it nothing changes. */
+static void keep_settle(struct qoo_cursor *cursor) {
+	struct qoo_clip_keep *keep = cursor->clip_keep;
+	struct qoo_cseat *from = cursor->clip_from, *cs;
+	if (!keep || !keep->done || !keep->into || !from || !from->keyboard_owner ||
+			from->keyboard_owner == cursor) {
+		return;
+	}
+	struct wlr_data_source *old = cursor->clip, *held = &keep->into->base;
+	keep->into = NULL;
+	keep_end(cursor);
+	wl_list_remove(&cursor->clip_destroy.link);
+	wl_signal_add(&held->events.destroy, &cursor->clip_destroy);
+	cursor->clip = held;
+	wl_list_for_each(cs, &cursor->server->cseats, link) {
+		if (cs != from && cs->offered_clip == old) {
+			clip_show(cs, held);
+		}
+	}
+	/* (Who is just reading it goes on: the app has been asked for that.) */
+	struct wl_listener *listener, *next;
+	wl_list_for_each_safe(listener, next, &old->events.destroy.listener_list, link) {
+		if (listener->notify == read_source_gone) {
+			wl_list_remove(&listener->link);
+			wl_signal_add(&held->events.destroy, listener);
+		}
+	}
+	wlr_data_source_destroy(old); // now the app is told
+	clip_tell(from);
+}
+
+static void keep_done(struct qoo_clip_keep *keep) {
+	keep_shut(keep);
+	keep->done = true;
+	wl_event_source_timer_update(keep->timer, 0);
+	struct text_source *into = keep->into;
+	bool any = false;
+	char **mime;
+	wl_array_for_each(mime, &keep->cursor->clip->mime_types) {
+		if (text_as(into, *mime)) {
+			any = add_type(&into->base, *mime) || any;
+		}
+	}
+	if (!any) {
+		keep->into = NULL; // (the app stays the one who has it)
+		wlr_data_source_destroy(&into->base);
+	}
+	keep_settle(keep->cursor);
+}
+
+static bool keep_ask(struct qoo_clip_keep *keep, const char *type) {
+	struct qoo_server *server = keep->cursor->server;
+	int ends[2];
+	if (pipe2(ends, O_CLOEXEC) != 0) {
+		return false;
+	}
+	keep->fd = ends[0];
+	keep->type = type;
+	keep->part = malloc(sizeof(*keep->part));
+	keep->ready = keep->part && fcntl(ends[0], F_SETFL, O_NONBLOCK) == 0 ?
+		wl_event_loop_add_fd(server->loop, ends[0], WL_EVENT_READABLE, keep_step, keep) : NULL;
+	if (!keep->ready) {
+		close(ends[1]);
+		return false;
+	}
+	*keep->part = (struct text){.used = 1};
+	wlr_data_source_send(keep->cursor->clip, type, ends[1]); // (which closes that end)
+	return true;
+}
+
+/* One after the other: the text, and what else there is. What has no name of the kind
+ * that says what it is (text/html, image/png) is between the parts of one program. */
+static void keep_next(struct qoo_clip_keep *keep) {
+	keep_shut(keep);
+	struct wlr_data_source *clip = keep->cursor->clip;
+	const char *type = NULL;
+	if (!keep->text_asked) {
+		keep->text_asked = true;
+		type = text_type(clip);
+	}
+	char **types = clip->mime_types.data;
+	size_t n = clip->mime_types.size / sizeof(*types);
+	while (!type && keep->next < n && keep->into->nparts < KEEP_PARTS) {
+		const char *name = types[keep->next++];
+		type = strchr(name, '/') && !is_text(name) ? name : NULL;
+	}
+	if (!type || !keep_ask(keep, type)) {
+		keep_done(keep);
+	}
+}
+
+static int keep_late(void *data) {
+	keep_done(data);
+	return 0;
+}
+
+static int keep_step(int fd, uint32_t mask, void *data) {
+	struct qoo_clip_keep *keep = data;
+	struct text *part = keep->part;
+	if (part->size == keep->room) {
+		size_t room = keep->room ? 2 * keep->room : 4096;
+		part = realloc(part, sizeof(*part) + room);
+		if (!part) {
+			keep_next(keep);
+			return 0;
+		}
+		keep->part = part;
+		keep->room = room;
+	}
+	size_t room = keep->room - part->size;
+	ssize_t n = read(fd, part->words + part->size, room > PIECE ? PIECE : room);
+	if (n > 0) {
+		part->size += (size_t)n;
+		if (keep->size + part->size > KEEP_BYTES) {
+			keep_next(keep); // without this one
+		}
+	} else if (n == 0) {
+		struct text_source *into = keep->into;
+		if (is_text(keep->type)) {
+			into->text = part;
+			keep->part = NULL;
+		} else {
+			char *type = strdup(keep->type);
+			if (type) {
+				into->parts[into->nparts++] = (struct part){type, part};
+				keep->part = NULL;
+			}
+		}
+		keep->size += part->size;
+		keep_next(keep);
+	} else if (errno != EAGAIN && errno != EINTR) {
+		keep_next(keep);
+	}
+	return 0;
+}
+
+static void keep_start(struct qoo_cursor *cursor) {
+	struct qoo_clip_keep *keep = calloc(1, sizeof(*keep));
+	struct text_source *into = calloc(1, sizeof(*into));
+	struct wl_event_source *timer = keep && into ? wl_event_loop_add_timer(
+		cursor->server->loop, keep_late, keep) : NULL;
+	if (!timer) {
+		free(keep);
+		free(into);
+		return;
+	}
+	wlr_data_source_init(&into->base, &text_impl);
+	into->server = cursor->server;
+	keep->cursor = cursor;
+	keep->into = into;
+	keep->timer = timer;
+	keep->fd = -1;
+	cursor->clip_keep = keep;
+	wl_event_source_timer_update(timer, KEEP_MS);
+	keep_next(keep);
+}
+
+/* `here` is in this app, or its pointer has just come there. What others have copied in it
+ * is read, so that it is here when somebody types there who is not the one it is for. */
+void qoo_clip_others(struct qoo_cseat *cs, struct qoo_cursor *here) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &cs->server->cursors, link) {
+		if (here && cursor != here && cursor->clip_from == cs && cursor->clip &&
+				cursor->clip->impl != &text_impl) {
+			if (!cursor->clip_keep) {
+				keep_start(cursor);
+			}
+			keep_settle(cursor);
+		}
+	}
 }

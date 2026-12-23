@@ -615,6 +615,263 @@ def test_each_cursor_has_its_own_clipboard(s):
     s.alive()
 
 
+def inside(s, window, dx, dy):
+    """Where that is, from the corner of what the app has drawn."""
+    content = s.windows()[window]["content"]
+    return content["x"] + dx, content["y"] + dy
+
+
+def test_two_people_copy_in_one_app(s):
+    """An app that has copied something pastes that by itself, whatever it is offered. Who
+    types there next pastes their own all the same, and the first one's stays as it was."""
+    two = s.new_cursor("Alex")
+    s.cmd("move", 1, 400, 300)
+    s.cmd("move", two, 1150, 620)
+    path = os.path.join(s.dir, "n.txt")
+    open(path, "w").write("x\n")
+    w = s.spawn_window(1, "mousepad --disable-server " + path)["id"]
+    time.sleep(0.8)
+
+    def write(cursor, *keys):
+        s.click_window(cursor, w, 300, 200)
+        for key in keys:
+            time.sleep(0.05)
+            s.cmd("key", cursor, key)
+
+    def has(cursor, words):
+        reply = s.q.cmd("clip", cursor)
+        assert (reply["text"] == words) if words else not reply["ok"], (cursor, words, reply)
+
+    def text(words):
+        time.sleep(0.6)  # (it is still at the paste; and two clicks are not to be a double one)
+        write(1, "ctrl+s")
+        try:
+            wait_for(lambda: open(path).read().strip() == words, "it to be saved")
+        except AssertionError:
+            raise AssertionError(f"{open(path).read()!r}, not {words!r}")
+
+    for theirs in ("bravo", ""):
+        s.cmd("clip", two, "set", text=theirs)
+        write(1, "ctrl+a")
+        s.type(1, "alpha")
+        write(1, "ctrl+a", "ctrl+c")
+        wait_for(lambda: s.q.cmd("clip", 1).get("text") == "alpha", "it to be copied")
+        s.cmd("move", two, *inside(s, w, 200, 150))
+        write(two, "ctrl+End", "ctrl+v")
+        text("alpha" + theirs)
+        has(1, "alpha")
+        has(two, theirs)
+        write(1, "ctrl+End", "ctrl+v")  # and back: the first one's own again
+        text("alpha" + theirs + "alpha")
+        s.cmd("move", two, 1150, 620)
+    s.alive()
+
+
+def test_what_is_held_of_a_copy(s):
+    """What one has copied in an app is held by qoo as soon as somebody else types there:
+    all of it, also when the app has gone, and only then."""
+    two = s.new_cursor("Alex")
+    s.cmd("move", 1, 300, 200)
+    app, other = Told(s, 1), Told(s, two)
+    w, o = app.new("shared"), other.new("other")
+    s.cmd("focus", 1, w)
+    s.cmd("key", 1, "a")
+    app.do("copy", "shared", "alpha", "text/plain,text/html,PRIVATE")
+    has = lambda c: s.q.cmd("clip", c).get("text")
+    assert has(1) == "alpha"
+    # Their own coming and going is nothing to the app, nor is somebody passing over it.
+    s.cmd("move", two, *inside(s, w, 60, 60))
+    s.cmd("focus", 1, o)
+    s.cmd("focus", 1, w)
+    time.sleep(0.2)
+    assert not app.heard("let-go")
+    s.cmd("click", two, *inside(s, w, 60, 60))
+    wait_for(lambda: app.heard("let-go") == ["let-go alpha"], "the app to be told")
+    app.do("paste", "shared")
+    assert app.heard("pasted") == ["pasted nothing"] and not has(two)
+    # Its first owner pastes it here and elsewhere, as text and as what else it was.
+    s.cmd("focus", 1, w)
+    s.cmd("key", 1, "b")
+    app.do("paste", "shared")
+    assert app.heard("pasted") == ["pasted alpha"]
+    os.kill(s.windows()[w]["pid"], signal.SIGTERM)
+    wait_for(lambda: w not in s.windows(), "the app to be gone")
+    s.cmd("focus", 1, o)
+    s.cmd("key", 1, "b")
+    other.do("paste", "other", "text/html")
+    assert other.heard("pasted") == ["pasted html alpha"]
+    other.do("paste", "other", "PRIVATE")
+    assert other.heard("pasted") == ["pasted nothing"]
+    assert has(1) == "alpha"
+    s.alive()
+
+
+def test_a_copy_that_cannot_be_held(s):
+    """An app that does not hand out what it has copied keeps it. Nobody waits for that."""
+    two = s.new_cursor("Alex")
+    s.cmd("move", 1, 300, 200)
+    app = Told(s, 1)
+    w = app.new("shared")
+    s.cmd("focus", 1, w)
+    app.do("slowly", "shared")
+    s.cmd("key", 1, "a")
+    app.do("copy", "shared", "half")
+    s.cmd("clip", two, "set", text="mine")
+    app.listen()
+    s.cmd("move", two, *inside(s, w, 60, 60))
+    wait_for(lambda: app.heard("sending"), "it to be asked before they do anything there")
+    s.cmd("button", two, "left")
+    s.cmd("key", two, "b")
+    time.sleep(3.3)
+    assert not app.heard("let-go") and s.cmd("clip", two)["text"] == "mine"
+    # Copied again, in one go, it is held.
+    app.do("rest", "shared", "-whole")
+    app.do("quickly", "shared")
+    s.cmd("focus", 1, w)
+    s.cmd("key", 1, "a")
+    app.do("copy", "shared", "more")
+    s.cmd("click", two, *inside(s, w, 60, 60))
+    wait_for(lambda: "let-go more" in app.heard("let-go"), "it to be held")
+    assert s.cmd("clip", 1)["text"] == "more" and s.cmd("clip", two)["text"] == "mine"
+    s.alive()
+
+
+def test_the_app_copies_later(s):
+    """An app takes its time. What it copies goes to the one who asked for it, not to
+    whoever has clicked or typed there since."""
+    two = s.new_cursor("Alex")
+    s.cmd("move", 1, 300, 200)
+    app = Told(s, 1)
+    w = app.new("shared")
+    has = lambda c: s.q.cmd("clip", c).get("text")
+
+    def asked(cursor, how="key"):
+        """The app hears of it, and has not done it yet."""
+        if how == "key":
+            s.cmd("focus", cursor, w)
+            s.cmd("key", cursor, "a")
+        else:
+            s.cmd("click", cursor, *inside(s, w, 60, 60))
+        app.do("remember", "shared")
+
+    def pasted():
+        app.do("paste", "shared")
+        return app.heard("pasted")[-1].split(" ", 1)[1]
+
+    # With a key and with a click; and whether or not the other one has something too.
+    for theirs in (None, "theirs"):
+        if theirs:
+            s.cmd("clip", two, "set", text=theirs)
+        for how in ("key", "click"):
+            asked(1, how)
+            s.cmd("click", two, *inside(s, w, 60, 60))
+            app.do("later", "shared", "alpha-" + how)
+            assert (has(1), has(two)) == ("alpha-" + how, theirs)
+            assert pasted() == (theirs or "nothing")  # (it is Alex who is there)
+    # More can come of the same key; also that it is to be empty.
+    app.do("later", "shared", "beta")
+    assert has(1) == "beta"
+    app.do("later", "shared")
+    assert (has(1), has(two)) == (None, "theirs")
+    # What they have copied since is newer, and that there is to be nothing is so too.
+    for newer in ("newer", ""):
+        asked(1)
+        s.cmd("click", two, *inside(s, w, 60, 60))
+        s.cmd("clip", 1, "set", text=newer)
+        app.do("later", "shared", "old")
+        assert (has(1), has(two)) == (newer or None, "theirs")
+        wait_for(lambda: "let-go old" in app.heard("let-go"), "the app to know")
+        assert pasted() == "theirs"
+    # They have gone, and the next one has got their number.
+    asked(two)
+    s.cmd("focus", 1, w)
+    s.cmd("cursor-remove", two)
+    assert s.new_cursor("Robin") == two
+    app.do("later", "shared", "gone")
+    assert (has(1), has(two)) == (None, None)
+    # They may not use it any more.
+    asked(two)
+    level(s, two, "window", w, "see")
+    app.do("later", "shared", "taken")
+    assert (has(1), has(two)) == (None, None)
+    level(s, two, "window", w, "use")
+    app.do("later", "shared", "given")
+    assert (has(1), has(two)) == (None, "given")
+    s.alive()
+
+
+def test_an_agent_and_a_late_copy(s):
+    """What comes late for a person is not an agent's, and does not cost it its own. In an
+    agent's program what a person did there counts for a little while."""
+    s.cmd("move", 1, 1200, 600)
+    mine = Told(s, 1, "mine").new("mine")
+    s.cmd("move", 1, 300, 200)
+    app = Told(s, 1)
+    w = app.new("shared")
+    share, agent = lend(s, "windows=all", "claude")
+    cid = share["cursor"]
+    has = lambda c: s.q.cmd("clip", c).get("text")
+    s.cmd("focus", 1, w)
+    s.cmd("key", 1, "a")
+    app.do("remember", "shared")
+    agent.cmd("focus", cid, w)
+    agent.cmd("key", cid, "ctrl+c")
+    app.do("later", "shared", "person")
+    assert (has(1), has(cid)) == ("person", None)
+    app.do("copy", "shared", "agent")
+    assert agent.cmd("clip", cid)["text"] == "agent" and has(1) == "person"
+    # In flight when somebody else comes to type there: whoever reads it gets all of it.
+    s.cmd("move", 1, 1000, 850)
+    s.cmd("move", 1, *inside(s, w, 60, 60))
+    time.sleep(0.3)
+    app.do("slowly", "shared")
+    app.listen()
+    agent.sock.sendall(f"clip {cid}\n".encode())
+    wait_for(lambda: app.heard("sending"), "it to be on its way")
+    s.cmd("button", 1, "left")
+    wait_for(lambda: "let-go agent" in app.heard("let-go"), "it to be held")
+    app.do("rest", "shared", "-whole")
+    answer = json.loads(agent.file.readline())
+    assert answer.get("text") == "agent-whole", answer
+    # Its own program.
+    its = Told(s, cid, "its", agent=agent)
+    w = its.new("its")
+    for late, text in ((0, "soon"), (5.3, "poison")):
+        s.cmd("focus", 1, w)
+        s.cmd("key", 1, "a")
+        its.do("remember", "its")
+        s.cmd("focus", 1, mine)
+        time.sleep(late)
+        its.do("later", "its", text)
+        assert has(1) == "soon", has(1)
+    s.alive()
+
+
+def test_a_terminal_copies_when_it_is_done(s):
+    """The program in a terminal is at it for a while before it copies something, and an app
+    goes on when whoever asked for it has gone to another window."""
+    s.cmd("move", 1, 300, 200)
+    s.cmd("clip", 1, "set", text="before")
+    w = s.spawn_window(1, "foot sh -c 'read x; sleep 6; printf \"\\033]52;c;bGF0ZQ==\\007\"; sleep 60'")["id"]
+    s.cmd("focus", 1, w)
+    time.sleep(0.4)
+    s.cmd("key", 1, "Return")
+    time.sleep(5.2)
+    assert s.cmd("clip", 1)["text"] == "before"
+    wait_for(lambda: s.cmd("clip", 1)["text"] == "late", "it to be copied")
+    app = Told(s, 1)
+    s.cmd("focus", 1, app.new("editor"))
+    s.cmd("key", 1, "a")
+    app.do("remember", "editor")
+    s.cmd("focus", 1, w)
+    app.do("later", "editor", "ready")
+    assert s.cmd("clip", 1)["text"] == "ready"
+    s.cmd("key", 1, "a")
+    app.do("later", "editor", "again")
+    assert s.cmd("clip", 1)["text"] == "again"
+    s.alive()
+
+
 def test_gtk_app(s):
     """A GTK app (client-side decorations, menus) works alongside a terminal
     driven by another cursor."""
@@ -17291,7 +17548,9 @@ TESTS = [
     test_move_window_with_two_cursors,
     test_vnc_viewers_get_their_own_cursor,
     test_one_vnc_server_many_viewers,
-    test_each_cursor_has_its_own_clipboard,
+    test_each_cursor_has_its_own_clipboard, test_two_people_copy_in_one_app,
+    test_what_is_held_of_a_copy, test_a_copy_that_cannot_be_held, test_the_app_copies_later,
+    test_an_agent_and_a_late_copy, test_a_terminal_copies_when_it_is_done,
     test_gtk_app,
     test_bindings_act_for_their_own_cursor,
     test_move_a_keyboard_between_cursors,

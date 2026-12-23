@@ -937,6 +937,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		cs->pointer_owner = cursor;
 		cursor->pointer_cseat = cs;
 		qoo_cursor_default_image(cursor);
+		qoo_clip_others(cs, cursor);
 	}
 
 	wlr_seat_pointer_notify_enter(cs->seat, surface, sx, sy);
@@ -1180,8 +1181,10 @@ static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
 		qoo_cseat_acted(cs, cursor);
 		qoo_cseat_by(cs, cursor);
 		hands_on(cursor, cs);
+		uint32_t before = wl_display_get_serial(cs->server->display);
 		wlr_seat_pointer_notify_button(cs->seat, time, button,
 			WL_POINTER_BUTTON_STATE_PRESSED);
+		qoo_cseat_told(cs, cursor, before);
 	}
 }
 
@@ -1256,7 +1259,9 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 				qoo_cseat_acted(cs, cursor);
 				qoo_cseat_by(cs, cursor);
 				hands_on(cursor, cs);
+				uint32_t before = wl_display_get_serial(cs->server->display);
 				wlr_seat_pointer_notify_button(cs->seat, time, button, state);
+				qoo_cseat_told(cs, cursor, before);
 			}
 			break;
 		}
