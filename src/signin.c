@@ -107,9 +107,10 @@ static void name_for(struct qoo_server *server, const char *login, const char *n
 	}
 	snprintf(to, size, "%s", clean);
 	for (int n = 2; n < 100 && qoo_person_by_name(server, to); n++) {
-		char most[sizeof(clean) - 4];
+		char most[sizeof(clean) - 4], with[sizeof(most) + 12];
 		qoo_text_copy(most, sizeof(most), clean); // (which cuts no letter in two)
-		snprintf(to, size, "%s %d", most, n);
+		snprintf(with, sizeof(with), "%s %d", most, n);
+		qoo_person_clean(to, size, with); // (as it will be: is that one free?)
 	}
 }
 
@@ -191,7 +192,7 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 	if (!who) {
 		char name[sizeof(who->name)];
 		name_for(server, login, rest, name, sizeof(name));
-		who = qoo_person_known(server, name);
+		who = qoo_person_by_name(server, name) ? NULL : qoo_person_known(server, name);
 		if (!who) {
 			*why = "too many people are known here: one has to be forgotten first";
 			return NULL;

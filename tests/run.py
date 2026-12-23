@@ -9654,7 +9654,9 @@ def test_somebody_who_signs_in(s):
     alex = signed("ts:8", "alex@example.com", "Sam")  # (that name is taken)
     assert (alex["name"], alex["admin"], alex["entry"]) == ("Sam 2", False, "asked"), alex
     assert not screen(alex["id"])["ok"] and "alex@example.com" in questions()[0]["body"]
-    assert signed("ts:8", "alex@example.com", "Another")["id"] == alex["id"] and len(questions()) == 1
+    put = questions()[0]["id"]
+    assert signed("ts:8", "alex@example.com", "Another")["id"] == alex["id"]
+    assert [n["id"] for n in questions()] == [put]  # (and it is not put again so soon)
     answer(s, 1, questions()[0])
     wait_for(lambda: person_of(alex["id"])["entry"] == "in", "them to be let in")
     told = screen(alex["id"])["audience"]
@@ -9676,6 +9678,16 @@ def test_somebody_who_signs_in(s):
     assert (twin["name"], twin["entry"]) == ("Sam 2 2", "asked") and "NOT the one" in questions()[0]["body"], twin
     s.cmd("person", twin["id"], "enter", "off")
     assert not questions()
+    # However many ask, there is room for the next, and nobody else is forgotten
+    # for them; a question goes with whoever is.
+    before = {p["id"]: p for p in s.cmd("people")["people"] if p["known"]}
+    many = [signed(f"ts:{n}", f"n{n}@example.com", "A name that is as long as it can b 2")["name"] for n in range(100, 140)]
+    after = {p["id"]: p for p in s.cmd("people")["people"] if p["known"]}
+    assert len(set(many)) > 20 and len(after) == 32 and before.items() <= after.items(), (many, after)
+    for p in after.values():
+        if p["id"] not in before:
+            assert s.cmd("person", p["id"], "forget")["ok"]
+    assert not questions(), questions()
     # In Settings: the one who wants to come in, and what is done with others.
     kim = signed("ts:9", "kim@example.com", "Kim")
     s.cmd("sheet", 1, "settings", "qooers")
