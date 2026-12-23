@@ -84,6 +84,7 @@ if [ "${1:-}" = stop ]; then
 	# (What says who comes ends when its file does.)
 	rm -rf "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY"-*
 	docker network rm "$PREFIX-net" >/dev/null 2>&1 || true
+	timeout 5 qooctl address none >/dev/null 2>&1 || true
 	echo "no screens are shared now"
 	exit 0
 fi
@@ -242,12 +243,16 @@ WHERE="/vnc.html?autoconnect=1&resize=scale"
 set -- -v "$RUNTIME/$WAYLAND_DISPLAY:/qoo/wayland" \
 	-e WAYLAND_DISPLAY=/qoo/wayland -e XDG_RUNTIME_DIR=/tmp
 if [ -n "$DOOR" ]; then
-	NAMES="--name $(hostname | tr 'A-Z' 'a-z')"
+	NAMES="--name $(hostname | tr 'A-Z' 'a-z')" CALLED=
 	if [ -n "$TAILNET" ]; then
 		# (It answers to the names this machine has there, and to no others.)
+		# (The second word: do others find it by that?)
 		FULL=$(tailscale status --self --peers=false --json 2>/dev/null | python3 -c '
 import json, sys
-print(json.load(sys.stdin)["Self"].get("DNSName", "").rstrip("."))' 2>/dev/null || true)
+told = json.load(sys.stdin)
+name = told["Self"].get("DNSName", "").rstrip(".")
+print(name, name if (told.get("CurrentTailnet") or {}).get("MagicDNSEnabled") else "")' 2>/dev/null || true)
+		CALLED=${FULL#* } FULL=${FULL%% *}
 		[ -z "$FULL" ] || NAMES="$NAMES --name $FULL --name ${FULL%%.*}"
 	fi
 	LISTEN="--listen 0.0.0.0:6080"
@@ -313,6 +318,8 @@ if [ -n "$GATE_PID" ] && ! kill -0 "$GATE_PID" 2>/dev/null; then
 	READY=
 	fail "nobody can be let in any more: $(tail -1 "$GATE/log")"
 fi
+# (For whoever wants to invite somebody. A qoo from before that is told nothing.)
+[ -z "$DOOR" ] || timeout 5 qooctl address "http://${CALLED:-$HOST}:$WEB/" >/dev/null 2>&1 || true
 AT="$HOST:$PORT   (no password)"
 [ -z "$SIGNIN" ] || AT="localhost:$PORT   (from this machine only: no password)"
 cat <<MSG

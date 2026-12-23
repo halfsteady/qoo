@@ -202,18 +202,6 @@ static void draw_infinite(cairo_t *cr, double x, double y) {
 }
 
 /* That there is a list behind it, about (x, y). */
-/* A shield, for what is an admin's. */
-static void draw_shield(cairo_t *cr, double x, double y) {
-	cairo_new_path(cr);
-	cairo_move_to(cr, x + 5.5, y);
-	cairo_curve_to(cr, x + 7.5, y + 1.6, x + 9.2, y + 2, x + 11, y + 2);
-	cairo_curve_to(cr, x + 11.2, y + 7.4, x + 9.4, y + 10.6, x + 5.5, y + 12.4);
-	cairo_curve_to(cr, x + 1.6, y + 10.6, x - 0.2, y + 7.4, x, y + 2);
-	cairo_curve_to(cr, x + 1.8, y + 2, x + 3.5, y + 1.6, x + 5.5, y);
-	cairo_close_path(cr);
-	cairo_fill(cr);
-}
-
 static void draw_more(cairo_t *cr, double x, double y) {
 	cairo_new_path(cr);
 	cairo_move_to(cr, x - 3.5, y - 1.5);
@@ -633,7 +621,7 @@ zoom:
 				panel_hot(panel, PANEL_ADMIN, 0) ? 0.30 : 0.17);
 			cairo_fill(cr);
 			cairo_set_source_rgb(cr, color_admin[0], color_admin[1], color_admin[2]);
-			draw_shield(cr, right + 10, h / 2.0 - 6);
+			qoo_draw_shield(cr, right + 10, h / 2.0 - 6);
 			qoo_text_draw(cr, PANEL_FONT, "Admin", right + 27, ty, 0, color_admin);
 			panel_add_item(panel, PANEL_ADMIN, 0, right, 0, admin_w, h);
 			right -= 6;
@@ -1972,7 +1960,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			return; // (the panel has been redrawn; its items are new)
 		} else if (item->kind == PANEL_ADMIN) {
 			tip_hide(cursor);
-			qoo_settings_open(cursor, "qooers");
+			qoo_qooers_open(cursor, NULL, 0);
 			return;
 		} else if (item->kind == PANEL_OVERVIEW) {
 			if (button == BTN_LEFT && !qoo_cursor_roams(cursor)) {

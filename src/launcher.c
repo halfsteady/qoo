@@ -39,7 +39,7 @@ static void launcher_fit(struct qoo_launcher *launcher) {
 /* The room it takes, however many rows there are of what was found. A window's menu,
  * or a page, is as large as it is. */
 static int whole_height(const struct qoo_launcher *launcher) {
-	return launcher->sheet ? launcher->height :
+	return launcher->sheet || launcher->qooers ? launcher->height :
 		LAUNCHER_SEARCH + launcher->rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
 }
 
@@ -52,6 +52,8 @@ int qoo_popup_private_height(struct qoo_launcher *launcher, struct qoo_cursor *r
 	}
 	if (launcher->sheet) {
 		return qoo_sheet_shows(launcher->sheet, reader) ? 0 : launcher->height;
+	} else if (launcher->qooers) {
+		return qoo_qooers_shows(launcher->qooers, reader) ? 0 : launcher->height;
 	}
 	return reader == launcher->cursor ? 0 : whole_height(launcher);
 }
@@ -106,6 +108,8 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 	uint64_t does = 0xcbf29ce484222325u;
 	if (launcher->sheet) {
 		does = qoo_sheet_does(launcher->sheet);
+	} else if (launcher->qooers) {
+		does = qoo_qooers_does(launcher->qooers);
 	} else {
 		for (int i = 0; i < visible_rows(launcher); i++) {
 			int at = launcher->scroll + i;
@@ -289,6 +293,9 @@ static void found_search(struct qoo_launcher *launcher) {
 static void launcher_render(struct qoo_launcher *launcher) {
 	if (launcher->sheet) {
 		qoo_sheet_render(launcher);
+		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_render(launcher);
 		return;
 	}
 	found_follow(launcher);
@@ -530,6 +537,9 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	if (launcher->sheet) {
 		qoo_sheet_free(launcher->sheet);
 	}
+	if (launcher->qooers) {
+		qoo_qooers_free(launcher->qooers);
+	}
 	free(launcher);
 	qoo_cursor_tags_fade(cursor->server);
 	/* Give the cursor's keyboard back to its window. */
@@ -578,6 +588,9 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 		} else if (app->builtin == QOO_APP_SETTINGS) {
 			qoo_settings_open(cursor, NULL); // (which takes this one's place)
 			return false;
+		} else if (app->builtin == QOO_APP_QOOERS) {
+			qoo_qooers_open(cursor, NULL, 0);
+			return false;
 		} else if (app->builtin == QOO_APP_LOCK) {
 			qoo_launcher_close(cursor);
 			qoo_lock(server);
@@ -595,6 +608,8 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		const char *text) {
 	if (launcher->sheet) {
 		return qoo_sheet_key(launcher, sym, text);
+	} else if (launcher->qooers) {
+		return qoo_qooers_key(launcher, sym, text);
 	}
 	size_t len = strlen(launcher->query);
 	switch (sym) {
@@ -681,7 +696,8 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	uint32_t mods = wlr_keyboard_get_modifiers(kb);
 	if (!(mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO))) {
 		xkb_state_key_get_utf8(kb->xkb_state, event->keycode + 8, text, sizeof(text));
-	} else if ((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u && !launcher->sheet) {
+	} else if ((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u && !launcher->sheet &&
+			!launcher->qooers) {
 		launcher->query[0] = '\0';
 		launcher_refilter(launcher);
 		launcher_render(launcher);
@@ -692,7 +708,8 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	}
 	/* Held keys repeat, like in any text field. */
 	if (sym != XKB_KEY_Escape && sym != XKB_KEY_Return &&
-			(!launcher->sheet || qoo_sheet_repeats(launcher, sym))) {
+			(!launcher->sheet || qoo_sheet_repeats(launcher, sym)) &&
+			(!launcher->qooers || qoo_qooers_repeats(launcher, sym))) {
 		launcher->repeat_keycode = event->keycode;
 		launcher->repeat_sym = sym;
 		snprintf(launcher->repeat_text, sizeof(launcher->repeat_text), "%s", text);
@@ -769,6 +786,8 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	qoo_cursor_glass(cursor, &at_x, &at_y);
 	if (launcher->sheet) {
 		qoo_sheet_opened_at(launcher->sheet, &at_x, &at_y); // (it stays on that screen)
+	} else if (launcher->qooers) {
+		qoo_qooers_opened_at(launcher->qooers, &at_x, &at_y);
 	}
 	qoo_cursor_glass_area(cursor, at_x, at_y, &area);
 	if (area.width > 0) {
@@ -849,6 +868,9 @@ void qoo_launcher_refit(struct qoo_cursor *cursor) {
 	if (launcher->sheet) {
 		qoo_sheet_refit(launcher);
 		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_refit(launcher);
+		return;
 	}
 	launcher_fit(launcher);
 	launcher_select(launcher, launcher->selected); // (which is still in sight)
@@ -864,6 +886,8 @@ void qoo_launcher_obey(struct qoo_cursor *cursor) {
 	if (cursor->launcher && cursor->launcher->sheet &&
 			!qoo_sheet_shows(cursor->launcher->sheet, cursor)) {
 		qoo_launcher_close(cursor);
+	} else if (cursor->launcher && cursor->launcher->qooers) {
+		qoo_qooers_follow(cursor->launcher);
 	} else if (cursor->launcher && found_follow(cursor->launcher)) {
 		launcher_render(cursor->launcher);
 	}
@@ -873,6 +897,8 @@ void qoo_launcher_obey(struct qoo_cursor *cursor) {
 void qoo_launcher_follow(struct qoo_cursor *cursor) {
 	if (cursor->launcher && cursor->launcher->sheet) {
 		qoo_sheet_follow(cursor->launcher);
+	} else if (cursor->launcher && cursor->launcher->qooers) {
+		qoo_qooers_follow(cursor->launcher);
 	} else if (cursor->launcher && found_follow(cursor->launcher)) {
 		launcher_render(cursor->launcher);
 	}
@@ -934,6 +960,9 @@ void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly) {
 	if (launcher->sheet) {
 		qoo_sheet_motion(launcher, lx, ly);
 		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_motion(launcher, lx, ly);
+		return;
 	}
 	int index = launcher_row_at(launcher, ly);
 	if (index >= 0 && index != launcher->selected) {
@@ -946,6 +975,9 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 	struct qoo_launcher *launcher = owner->launcher;
 	if (launcher->sheet) {
 		qoo_sheet_click(launcher, lx, ly);
+		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_click(launcher, lx, ly);
 		return;
 	}
 	int index = launcher_row_at(launcher, ly);
@@ -965,6 +997,9 @@ void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 	struct qoo_launcher *launcher = owner->launcher;
 	if (launcher->sheet) {
 		qoo_sheet_scroll(launcher, rows * 2);
+		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_scroll(launcher, rows * 2);
 		return;
 	}
 	int max = launcher->nresults - launcher->rows;
@@ -988,6 +1023,9 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 	struct qoo_launcher *launcher = cursor->launcher;
 	if (launcher->sheet) {
 		qoo_sheet_describe(launcher, out);
+		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_describe(launcher, out);
 		return;
 	}
 	if (found_follow(launcher)) {

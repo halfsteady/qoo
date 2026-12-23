@@ -30,7 +30,8 @@ Tailscale, from your other devices:
 2. You are an admin. Choose a screen of your own, or the main one. The windows are the
    same on both: each screen looks at them for itself.
 3. Give the link to somebody on your tailnet, and *Let Alex in?* is asked on the main
-   screen. Until you answer they wait; what they may do is in Settings, under Qooers.
+   screen. Until you answer they wait. What each may do is in **Qooers**, behind *Admin*
+   in the bar, and *Invite…* there has the link.
 4. `./dev host stop` ends it. That closes the apps, and so does `./dev host` typed again:
    save your work first.
 
@@ -334,8 +335,8 @@ Once somebody looks at a desktop they are in the menu of each window on it
 (right-click its title), with a row of what they may see of it: *Nothing*, a
 grey *Box*, or *Look*. A window that is shown to somebody has *Seen by Robin* in
 its title and an eye on its button in the bar. What they see of all the windows
-you have not chosen for, also ones you open later, is in **Settings → Qooers**,
-where *More…* beside their name also ends their view.
+you have not chosen for, also ones you open later, is on their page in **Qooers**
+(in *Apps*), where *Show out* ends their view.
 
 What is hidden leaves no trace in either. The bar, notifications and pointers
 are not in it at all, and the frames are plain, so that they do not say who
@@ -409,7 +410,7 @@ it** (all it can ask then is how things stand with itself, until you click again
 to end the loan**, right-click for a menu with both and the screen it is
 kept to; `qooctl shares`, `share-pause`, `unshare` do the same.
 
-**Settings → Qooers → *Lend a cursor to an agent…*** does this without a
+***Lend to an agent…* in Qooers** (in *Apps*) does this without a
 terminal, for Controlplaine. You add each Controlplaine **install** you use
 once: type its address (and a name, or it takes the one the install gives
 itself), or have qoo find the ones this machine's Controlplaine knows and pick
@@ -422,7 +423,8 @@ that loan; *Save as the usual permissions* makes it where the next one starts.
 From the menu of a desktop, it is that desktop that is offered. A loan is to a
 task, which means to every terminal in it. Each install has its own
 connection, so there can be loans to several at once. The agent is then in the
-list of qooers, with everybody else, and is ended there or from its pill.
+list of qooers, with everybody else, and is ended there or from its pill. Until it
+has come, or if it does not, the list says what its install says.
 
 Behind the page is Controlplaine's bridge, `controlplaine-qoo`, which qoo
 starts once per install (`-server`, `-name`, `-screen`, `-control` as
@@ -438,7 +440,7 @@ for this machine only.
 
 **What it may do is what anybody may**, and is said in the same places: see
 *Who may do what* below. As it comes, an agent may do everything; choose *Own
-apps* for new agents (Settings → Qooers, or *It may* when you lend) and it works
+apps* for new agents (Qooers → *Somebody new*, or *It may* when you lend) and it works
 in the windows it opens, and only looks at yours. Whatever it may do, some
 things stay a person's: notifications for you, the bars and launchers of other
 programs, qoo's settings, and what anybody may do. A window of its that fills
@@ -572,19 +574,19 @@ nobody can say they are somebody else.
 
 - You, whose machine this is, are let in at once and are an admin.
 - Somebody new is asked about on the main screen: *Let Alex in?* Until that is
-  answered they wait, and see nothing. *Settings → Qooers* has the same, to
-  answer later, and *May come in* in somebody's menu shows them out again. There
-  you also choose that somebody new comes in at once.
+  answered they wait, and see nothing. *Qooers* has the same at the top of its
+  list, to answer later, and *Show out* on somebody's page. Under *Somebody new*
+  you can choose that they come in at once.
 - **The first evening** goes like this. They open the address, press *Ask to come in*,
   and wait. You get the question on the main screen for two minutes; after that, or
-  if the screen is locked, it is in *Settings → Qooers*. You answer, and they open
+  if the screen is locked, it is in *Qooers*. You answer, and they open
   their screen. (They can ask again after a minute.)
 - What you say of somebody goes with their Tailscale account, whatever they are
   called and whichever device they come from. Two devices of one person share one
   screen. Somebody who was here before by name only is somebody else, as far as
   that goes: what was said of that name is not said of the account.
 - The main screen is yours alone: only you can join it, also when others are
-  admins. *Admin* in its bar says so, and opens the list of all qooers. You, and
+  admins. *Admin* in its bar says so, and opens *Qooers*. You, and
   whoever is at that screen, stay an admin whatever another admin says.
 - A machine with a tag, or one that Tailscale does not know, is nobody's, and is
   not let in. Nor is a browser on this machine itself: any program here could
@@ -593,7 +595,7 @@ nobody can say they are somebody else.
 To **invite somebody** who is not on your tailnet, [share this machine with
 them](https://tailscale.com/docs/features/sharing) in Tailscale: only this one, and
 an invitation that is used once. They open `http://<this-machine>.<tailnet>.ts.net:6082/`
-and ask to come in. Sharing is about the whole machine, so look at your access rules
+and ask to come in. (*Invite…* in *Qooers* has that address, to copy.) Sharing is about the whole machine, so look at your access rules
 first: port 6082 is all they need. To end it, end the sharing there, and *Keep out* here.
 
 **Going back to an older qoo**, put back the settings from before as well
@@ -643,8 +645,8 @@ and only looks at the rest. With *Look* alone they open nothing.
 
 As it comes, everybody may do **all**. To say something else:
 
-- in general: **Settings → Qooers**, or right-click somebody's pill. There you
-  also say what somebody new may do, and make somebody an admin;
+- in general: on their page in **Qooers**, or right-click somebody's pill. There you
+  also make somebody an admin;
 - on a **desktop**: right-click it in the bar, for everybody or one of them. A
   desktop of somebody's own is one where the others may do *Nothing*, or only
   *Look*. Who is on a desktop that is closed to them is taken to one that is not,
@@ -655,8 +657,7 @@ As it comes, everybody may do **all**. To say something else:
 - for a **window**: right-click its title, for everybody or one of them.
 
 What is nearest counts: a window before its desktop, and that before what is
-said in general; somebody by name before everybody. Settings says beside a name
-of how many desktops and windows something else was said. What somebody has opened is
+said in general; somebody by name before everybody. What somebody has opened is
 theirs to use, unless something else is said of them in that very window. Take
 something away and it is so at once, in the middle of a word if need be.
 
@@ -665,6 +666,21 @@ something away and it is so at once, in the middle of a word if need be.
     qooctl person 3 desktop HEADLESS-1 2 nothing
     qooctl person 3 level see ; qooctl person 3 admin on
 
+**Qooers** has all of it in one place. It is an app for admins, in *Apps* and, on
+the main screen, behind *Admin* in the bar:
+
+- *People*: who wants to come in, who is here and where, and who has been. Somebody's
+  page says what they may do in general, has a small picture of each desktop as
+  they get to see it with what they may do there under it, and lists the windows of
+  which something else was said and those they have opened. From there you go to
+  where they are, change their name or colour, pause a loan, or show them out.
+- *Who may what*: everybody and every desktop in one table. Press a square to change
+  it; one with a frame was chosen for that desktop.
+- *Somebody new*: whether they are asked about, and what new people and agents may do.
+
+On a phone the list comes first, and somebody's page after it. Who is no admin finds
+who is here, and their own name and colour, in *Settings → Who is here*.
+
 What somebody may not see is not named to them either: a desktop that is
 closed to them is "another desktop", and a window that is not there for them
 is not counted. What was said of people is remembered by their name (and goes
@@ -672,7 +688,7 @@ with them to another one), and of desktops by their place; of a window, for as
 long as it is there. As with agents, this keeps things tidy between people who
 mean well: somebody who may open a terminal has one as you.
 
-![Everybody in Settings, people and agents, each with what they may do](docs/people.png)
+![Qooers: who is here, and what one of them may do, in general and on each desktop](docs/people.png)
 
 ## The desktop
 
@@ -850,7 +866,7 @@ each panel lists only what is on the desktop its screen is showing.*
 - **Qooers.** That is what qoo calls whoever is behind a cursor: a person at
   the desk, someone watching from a browser, a program you lent one to.
   Each has a name and a colour, which you can change (right-click its pill,
-  or Settings) and which are remembered. What each may do is in *Who may do
+  or their page in *Qooers*) and which are remembered. What each may do is in *Who may do
   what*, above.
 - **Background**: one of eight generated styles (`backdrop = ocean`), or a
   picture, PNG or JPEG, scaled to cover each screen (`wallpaper =
@@ -926,9 +942,8 @@ the cursor that opened it.
   which of them are infinite.
 - *Windows*: whether a full-screen app gets a desktop of its own, and the
   keys for snapping and pinning.
-- *Qooers*: everybody who is here or has been, people and agents, and what each
-  may do; what somebody new may do; name and colour; lend a cursor to an agent,
-  pause a loan or end it.
+- *Qooers*: the way to the app of that name, and to lending a cursor to an agent.
+  For others than admins it is *Who is here*.
 - *About*: the version and what changed in each ([CHANGELOG.md](CHANGELOG.md)).
 
 ![Lending a cursor to an agent: which task, and what it may do](docs/settings.png)
@@ -1217,6 +1232,7 @@ from an SSH session.
     src/panel.c      the panel
     src/launcher.c   per-cursor launchers
     src/sheet.c      right-click menus and the Settings page
+    src/qooers.c     the Qooers app: who is here, and what each of them may do
     src/notify.c     notifications (the org.freedesktop.Notifications service)
     src/lock.c       the lock screen
     src/output.c     screens: modes, scale, position; virtual screens

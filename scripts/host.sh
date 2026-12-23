@@ -136,7 +136,7 @@ connects gets its own cursor on the main one. Shortcuts use Alt,
 unless Settings or QOO_MOD say otherwise.
 $([ -z "$SIGNIN" ] && echo "
 You are an admin when you open it from a machine of yours. Anybody else is
-asked about on the main screen, and in Settings, under Qooers." || echo "
+asked about on the main screen, and in Qooers (behind Admin in its bar)." || echo "
 THERE IS NO SIGN-IN: whoever on your tailnet opens it can do all that you can.")
 
   QOO_SOCKET=$RUNTIME/qoo-$WD.sock tools/qooctl cursors    inspect / drive it

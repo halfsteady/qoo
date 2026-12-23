@@ -374,6 +374,18 @@ int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
 	return h;
 }
 
+/* 11 by 12: what an admin does, and what is theirs. */
+void qoo_draw_shield(cairo_t *cr, double x, double y) {
+	cairo_new_path(cr);
+	cairo_move_to(cr, x + 5.5, y);
+	cairo_curve_to(cr, x + 7.5, y + 1.6, x + 9.2, y + 2, x + 11, y + 2);
+	cairo_curve_to(cr, x + 11.2, y + 7.4, x + 9.4, y + 10.6, x + 5.5, y + 12.4);
+	cairo_curve_to(cr, x + 1.6, y + 10.6, x - 0.2, y + 7.4, x, y + 2);
+	cairo_curve_to(cr, x + 1.8, y + 2, x + 3.5, y + 1.6, x + 5.5, y);
+	cairo_close_path(cr);
+	cairo_fill(cr);
+}
+
 /* A rounded tile carrying the first letter of a name, tinted by the name:
  * the stand-in for an app that has no icon. */
 void qoo_draw_letter_tile(cairo_t *cr, const char *name, double x, double y,

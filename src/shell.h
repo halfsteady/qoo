@@ -24,6 +24,7 @@ void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
 	double r);
 void qoo_text_size(const char *font, const char *text, int max_width,
 	int *width, int *height);
+void qoo_draw_shield(cairo_t *cr, double x, double y);
 void qoo_draw_letter_tile(cairo_t *cr, const char *name, double x, double y,
 	double size);
 int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
@@ -72,6 +73,7 @@ enum qoo_app_builtin {
 	QOO_APP_QUIT,
 	QOO_APP_LOCK,
 	QOO_APP_SETTINGS,
+	QOO_APP_QOOERS,
 };
 
 struct qoo_app {
@@ -110,7 +112,7 @@ void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 /*
  * launcher.c: the thing a cursor has open in front of everything else. It
  * is the list of apps, or (with a sheet) a menu, a question or the settings
- * page; a cursor has one at a time, and its keys go there.
+ * page, or the Qooers app; a cursor has one at a time, and its keys go there.
  */
 #define LAUNCHER_MAX_RESULTS 256
 #define LAUNCHER_RUN (-1) // the row that runs what was typed, as a command
@@ -126,6 +128,7 @@ struct qoo_found { // a window that is open, among what was searched for
 };
 
 struct qoo_sheet;
+struct qoo_qooers;
 struct qoo_launcher {
 	struct qoo_cursor *cursor;
 	struct wlr_scene_buffer *node;
@@ -133,6 +136,7 @@ struct qoo_launcher {
 	int rows; // of apps, that there is room for
 	struct wlr_box area; // what it was fitted into
 	struct qoo_sheet *sheet;
+	struct qoo_qooers *qooers;
 	bool drag_list; // opened by resting a drag on the bar
 
 	char query[128];
@@ -175,6 +179,7 @@ struct qoo_back {
 	char id[128];     // and of which app: it may be another's by now
 	const char *name, *icon; // (in the launcher's list of apps)
 	bool mine, done;
+	bool blank;       // no more is shown than that something is there
 	char whose[48];
 	float color[3];   // that person's
 	char desktop[96];
@@ -224,5 +229,30 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader);
 void qoo_sheet_follow(struct qoo_launcher *launcher);
 void qoo_sheet_refit(struct qoo_launcher *launcher);
 void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out);
+
+/* What an agent is being lent, before it is here or if it does not come. */
+struct qoo_loan {
+	uint32_t install; // by which adapter
+	bool running;
+	char what[160], says[200];
+};
+int qoo_loans_begun(struct qoo_server *server, struct qoo_loan *loans, int most);
+void qoo_loan_drop(struct qoo_server *server, uint32_t install);
+
+/* qooers.c: the same, of the Qooers app */
+void qoo_qooers_render(struct qoo_launcher *launcher);
+uint64_t qoo_qooers_does(const struct qoo_qooers *app);
+bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char *text);
+bool qoo_qooers_repeats(struct qoo_launcher *launcher, xkb_keysym_t sym);
+void qoo_qooers_click(struct qoo_launcher *launcher, double lx, double ly);
+void qoo_qooers_motion(struct qoo_launcher *launcher, double lx, double ly);
+void qoo_qooers_scroll(struct qoo_launcher *launcher, int rows);
+void qoo_qooers_free(struct qoo_qooers *app);
+void qoo_qooers_leave(struct qoo_cursor *cursor);
+void qoo_qooers_opened_at(const struct qoo_qooers *app, double *x, double *y);
+bool qoo_qooers_shows(const struct qoo_qooers *app, struct qoo_cursor *reader);
+void qoo_qooers_follow(struct qoo_launcher *launcher);
+void qoo_qooers_refit(struct qoo_launcher *launcher);
+void qoo_qooers_describe(struct qoo_launcher *launcher, FILE *out);
 
 #endif

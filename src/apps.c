@@ -303,6 +303,12 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 		app->exec = strdup("");
 		app->icon = strdup("preferences-system");
 		app->builtin = QOO_APP_SETTINGS;
+		app = list_add(list);
+		app->name = strdup("Qooers");
+		app->detail = strdup("Who is here, and what each of them may do");
+		app->exec = strdup("");
+		app->icon = strdup("system-users");
+		app->builtin = QOO_APP_QOOERS;
 	}
 
 	if (ends) {

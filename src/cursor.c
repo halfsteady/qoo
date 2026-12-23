@@ -1354,6 +1354,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	}
 	if (cursor->launcher) {
 		qoo_sheet_leave(cursor);
+		qoo_qooers_leave(cursor);
 		qoo_launcher_close(cursor); // a click elsewhere dismisses mine
 		return;
 	}

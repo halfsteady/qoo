@@ -82,12 +82,16 @@ Every command prints one line of JSON. Examples:
                                         "pinch 1 by 0.8" ..., "pinch 1 end"
     qooctl tips                         what each pointer is on in the bar, and what
                                         the bar says about it
+    qooctl address http://desk:6082/    where others can come in with a browser, to be
+                                        shown under Qooers, Invite (qoo-share says it;
+                                        none: nowhere)
     qooctl set terminal kitty           change a setting now and keep it (no value:
                                         forget it); the names are the config file's
     qooctl settings                     what has been set that way
     qooctl cursor-name 2 Ann            what a cursor is called
     qooctl cursor-color 2 '#ff8800'     and its colour
-    qooctl sheet 2 settings [page]      open Settings for cursor 2; also: desktop
+    qooctl sheet 2 settings [page]      open Settings for cursor 2; also: qooers
+                                        [people | table | new | ID] | desktop
                                         OUTPUT N | window ID | qooer ID | panel OUTPUT
                                         (their right-click menus) | close
     qooctl send 5 screen HDMI-A-1       move window 5 to another screen

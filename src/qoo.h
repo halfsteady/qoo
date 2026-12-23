@@ -578,6 +578,7 @@ struct qoo_server {
 	bool shared_pointer;                  // policy: every mouse drives cursor 1
 	uint32_t mod;                         // WLR_MODIFIER_* used for compositor bindings
 	const char *terminal_cmd;
+	char address[200]; // where others can come in, if whoever opened that has said so
 	const char *screenshot_cmd;
 
 	uint64_t seq; // activity clock: bumped on every focus/key/pointer event
@@ -1840,6 +1841,9 @@ void qoo_cursor_unpark(struct qoo_cursor *cursor);
 
 /* Right-click menus and the settings page (sheet.c). */
 void qoo_sheet_renumber(struct qoo_output *output, int index, int by);
+void qoo_qooers_renumber(struct qoo_output *output);
+void qoo_qooers_open(struct qoo_cursor *cursor, const char *tab, uint32_t who);
+void qoo_agents_usually(struct qoo_server *server, int may);
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);

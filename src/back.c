@@ -70,7 +70,7 @@ void qoo_back_picture(cairo_t *cr, const struct qoo_back *items, int from, int t
 		cairo_set_line_width(cr, i == lit ? 2 : 1.25);
 		cairo_stroke(cr);
 		double icon = fmin(fmin(w, h) * 0.62, 22);
-		if (icon >= 7) {
+		if (icon >= 7 && !b->blank) {
 			qoo_icon_draw(cr, b->icon, b->name, wx + (w - icon) / 2, wy + (h - icon) / 2, icon);
 		}
 		cairo_pop_group_to_source(cr);

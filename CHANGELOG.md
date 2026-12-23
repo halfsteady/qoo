@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Qooers, an app of its own.** Who wants to come in, who is here and where, and what each of them may do: in general, on each desktop, with small pictures of the desktops as they see them, and with single windows. *Who may what* has everybody and every desktop in one table, *Somebody new* what others may do when they come, and *Invite…* the address to give them. It is in Apps, for admins, and behind *Admin* in the bar of the main screen. On a phone the list comes first. The page in Settings leads there; for others it says who is here.
 - **The main screen is the admin screen, and only yours.** With a sign-in only whoever the machine belongs to can join it; other admins manage qooers from a screen of their own. *Admin* in its bar says so and opens the list of all qooers. The owner stays an admin, whatever another admin says.
 - On a phone, held upright or sideways, the choices in Settings and menus and the buttons on a question are easier to tap. A name and its explanation have room of their own. Turn the phone sideways and the list of permissions stays a list.
 - **Keep your place on an infinite desktop.** After a restart, the main screen and each person's own screen remember their position and zoom. Reopening an app leaves your view where it is.
