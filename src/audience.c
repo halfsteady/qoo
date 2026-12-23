@@ -54,18 +54,13 @@
 #define ZOOM_MOST 2.0
 #define FIT_MARGIN 48
 
-/* (In this order: each is more than the one before.) */
-enum sight { SIGHT_HIDDEN, SIGHT_BOX, SIGHT_SHOWN, SIGHT_USE };
-static const char *const sight_names[] = {"hidden", "box", "shown", "use", NULL};
-
-struct right { // what was said about one window
-	uint32_t id;
-	enum sight sight;
-};
+/* (What the levels of access.c are called for an audience.) */
+static const char *const sight_names[] = {"", "hidden", "box", "shown", "use", "all",
+	NULL};
 
 struct item { // what there is of one window in the picture
 	uint32_t id, handle;
-	enum sight sight; // (no more than shown: that is all there is to see)
+	enum qoo_level sight; // (no more than seeing: that is all there is to see)
 	bool use;
 	struct wlr_box frame; // on the desktop
 	int border, bar;      // how much of that is the frame's
@@ -90,14 +85,12 @@ struct qoo_audience {
 	struct qoo_server *server;
 	uint32_t id;
 	char name[64];
+	struct qoo_person *who;    // and what they may do goes by that (access.c)
 	struct qoo_output *output; // whose desktop it is; NULL: that has gone
 	int desktop;
 	int width, height;
 
 	uint32_t revision; // goes up when they are to see less than before
-	enum sight others; // the windows nothing was said about
-	struct right *right;
-	int nright;
 	struct { uint32_t id, handle; } *known;
 	int nknown;
 
@@ -155,19 +148,16 @@ uint32_t qoo_audience_revision(struct qoo_audience *audience) {
 
 /* ---- what they may see ---------------------------------------------------- */
 
-static enum sight sight_of(struct qoo_audience *audience, uint32_t window) {
-	for (int i = 0; i < audience->nright; i++) {
-		if (audience->right[i].id == window) {
-			return audience->right[i].sight;
-		}
-	}
-	return audience->others;
+static enum qoo_level sight_of(struct qoo_audience *audience,
+		struct qoo_toplevel *toplevel) {
+	return qoo_level_of(audience->who, toplevel, NULL);
 }
 
 /* What there is of it to see. */
-static enum sight look_of(struct qoo_audience *audience, uint32_t window) {
-	enum sight sight = sight_of(audience, window);
-	return sight > SIGHT_SHOWN ? SIGHT_SHOWN : sight;
+static enum qoo_level look_of(struct qoo_audience *audience,
+		struct qoo_toplevel *toplevel) {
+	enum qoo_level sight = sight_of(audience, toplevel);
+	return sight > QOO_SEE ? QOO_SEE : sight;
 }
 
 /* Is there anything of this window on that desktop, for them? */
@@ -175,7 +165,7 @@ static bool sees(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
 	return audience->output && toplevel->mapped && !toplevel->minimized &&
 		toplevel->output == audience->output &&
 		(toplevel->desktop == audience->desktop || toplevel->sticky) &&
-		sight_of(audience, toplevel->id) != SIGHT_HIDDEN;
+		sight_of(audience, toplevel) > QOO_NOTHING;
 }
 
 static uint32_t handle_of(struct qoo_audience *audience, uint32_t window) {
@@ -298,16 +288,16 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 			item->edge[i] = wlr_scene_rect_create(item->tree, 0, 0, edge);
 		}
 	}
-	bool use = sight_of(audience, item->id) == SIGHT_USE;
+	bool use = audience->input && sight_of(audience, toplevel) >= QOO_USE;
 	if (use != item->use) {
 		item->use = use;
 		for (int i = 0; i < 4; i++) {
 			wlr_scene_rect_set_color(item->edge[i], use ? edge_use : edge);
 		}
 	}
-	item->border = item->sight == SIGHT_SHOWN ? toplevel->border_w : 1;
-	item->bar = item->sight == SIGHT_SHOWN ? toplevel->title_h : 0;
-	if (item->sight != SIGHT_SHOWN) {
+	item->border = item->sight == QOO_SEE ? toplevel->border_w : 1;
+	item->bar = item->sight == QOO_SEE ? toplevel->title_h : 0;
+	if (item->sight != QOO_SEE) {
 		return made;
 	}
 	uint64_t sum = title_sum(toplevel);
@@ -349,7 +339,7 @@ static void refresh(struct qoo_audience *audience) {
 			continue;
 		}
 		struct item *item = &audience->item[audience->nitem++];
-		enum sight sight = look_of(audience, toplevel->id);
+		enum qoo_level sight = look_of(audience, toplevel);
 		int k = 0;
 		while (k < nold && (old[k].id != toplevel->id || old[k].sight != sight)) {
 			k++;
@@ -364,7 +354,7 @@ static void refresh(struct qoo_audience *audience) {
 		item->sight = sight;
 		place_of(audience, toplevel, &item->frame);
 		again = item_make(audience, item, toplevel) || again;
-		if (sight == SIGHT_SHOWN) {
+		if (sight == QOO_SEE) {
 			item->handle = handle_of(audience, item->id);
 		}
 		if (again) {
@@ -438,8 +428,8 @@ static void audience_commit(struct wl_listener *listener, void *data) {
 		wlr_buffer_lock(event->state->buffer) : NULL;
 }
 
-/* Whoever sits at the screen can tell from a window's title who else is
- * shown it. */
+/* Whoever sits at the screen can tell from a window's title which outsiders are
+ * shown it. (Those who are at home here see what there is.) */
 static void tell_owner(struct qoo_server *server) {
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
@@ -447,11 +437,11 @@ static void tell_owner(struct qoo_server *server) {
 		size_t n = 0;
 		struct qoo_audience *audience;
 		wl_list_for_each(audience, &server->audiences, link) {
-			if (n < sizeof(names) && sees(audience, toplevel) &&
-					look_of(audience, toplevel->id) == SIGHT_SHOWN) {
+			if (n < sizeof(names) && audience->who->outside &&
+					sees(audience, toplevel) && look_of(audience, toplevel) == QOO_SEE) {
 				n += (size_t)snprintf(names + n, sizeof(names) - n, "%s%s%s",
 					n > 0 ? ", " : "", audience->name[0] ? audience->name : "somebody",
-					sight_of(audience, toplevel->id) == SIGHT_USE ? " (may use it)" : "");
+					sight_of(audience, toplevel) >= QOO_USE ? " (may use it)" : "");
 			}
 		}
 		if (strcmp(names, toplevel->seen_by)) {
@@ -508,7 +498,7 @@ void qoo_audience_drawn(struct qoo_server *server, struct wlr_surface *surface) 
 		struct qoo_audience *audience;
 		wl_list_for_each(audience, &server->audiences, link) {
 			if (sees(audience, toplevel) &&
-					look_of(audience, toplevel->id) == SIGHT_SHOWN) {
+					look_of(audience, toplevel) == QOO_SEE) {
 				audience->dirty = true;
 				wlr_output_schedule_frame(audience->wlr_output);
 			}
@@ -682,9 +672,10 @@ static bool door_make(struct qoo_audience *audience) {
 	return true;
 }
 
-/* What they may see has changed since it was at that revision: make it so. */
-static bool settle(struct qoo_audience *audience, uint32_t revision) {
-	bool out = audience->strict && audience->revision != revision;
+/* What they may see is not what it was, or is less than that: make it so. */
+static bool settle(struct qoo_audience *audience, bool less) {
+	bool out = audience->strict && less;
+	audience->revision += less;
 	/* (What they may not use they let go of, and now: what they do next may
 	 * be here already.) */
 	qoo_access_sweep(audience->server);
@@ -735,18 +726,20 @@ static void audience_end(struct qoo_audience *audience) {
 	}
 	tell_owner(audience->server);
 	wlr_log(WLR_INFO, "audience %u (\"%s\") ended", audience->id, audience->name);
-	free(audience->right);
+	struct qoo_person *who = audience->who;
 	free(audience->known);
 	free(audience);
+	qoo_person_gone(who); // (unless they are known by name)
 }
 
 static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
-		const char *name, bool input) {
+		struct qoo_person *who, const char *name, bool input) {
 	struct qoo_server *server = output->server;
 	struct qoo_audience *audience = calloc(1, sizeof(*audience));
 	audience->server = server;
 	audience->id = ++server->next_audience_id;
 	snprintf(audience->name, sizeof(audience->name), "%s", name);
+	audience->who = who;
 	audience->output = output;
 	audience->desktop = desktop;
 	audience->input = input;
@@ -810,7 +803,6 @@ void qoo_audience_renumber(struct qoo_output *output, int index, int by) {
 		}
 		if (by == 0 || (by < 0 && audience->desktop == index)) {
 			audience->output = NULL;
-			audience->revision++;
 			audience->lost = true; // (told once all is in its new place)
 		} else if (audience->desktop > index || (by > 0 && audience->desktop == index)) {
 			audience->desktop += by;
@@ -824,22 +816,28 @@ void qoo_audiences_lost(struct qoo_server *server) {
 	wl_list_for_each(audience, &server->audiences, link) {
 		if (audience->lost) {
 			audience->lost = false;
-			settle(audience, audience->revision - 1);
+			settle(audience, true);
 		}
 	}
 }
 
-/* A window has closed. If its app shows it again it is one that has just
- * opened, and nothing has been said about that. */
-void qoo_audience_closed(struct qoo_toplevel *toplevel) {
+/* The one that is this person's; 0: they have none. */
+uint32_t qoo_audience_of(struct qoo_person *who) {
 	struct qoo_audience *audience;
-	wl_list_for_each(audience, &toplevel->server->audiences, link) {
-		for (int i = 0; i < audience->nright; i++) {
-			if (audience->right[i].id == toplevel->id) {
-				audience->right[i] = audience->right[--audience->nright];
-				break;
-			}
+	wl_list_for_each(audience, &who->server->audiences, link) {
+		if (audience->who == who) {
+			return audience->id;
 		}
+	}
+	return 0;
+}
+
+/* It was said what they may do (see qoo_access_after). */
+void qoo_audience_settle(struct qoo_server *server, struct qoo_person *who, bool less) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, qoo_audience_of(who));
+	if (audience) {
+		settle(audience, less);
+		tell_owner(server);
 	}
 }
 
@@ -887,7 +885,7 @@ static void write_seen(struct qoo_audience *audience, FILE *out) {
 		audience->output && !audience->server->locked ? "true" : "false");
 	for (int i = audience->nitem - 1; i >= 0; i--) { // (the one in front first)
 		struct item *item = &audience->item[i];
-		struct qoo_toplevel *toplevel = item->sight == SIGHT_SHOWN ?
+		struct qoo_toplevel *toplevel = item->sight == QOO_SEE ?
 			qoo_toplevel_by_id(audience->server, item->id) : NULL;
 		fputs(i < audience->nitem - 1 ? ",{" : "{", out);
 		if (toplevel) {
@@ -937,16 +935,18 @@ static void write_audience(struct qoo_audience *audience, FILE *out) {
 		"\"height\":%d,\"others\":\"%s\",\"windows\":{",
 		audience->keeper ? "true" : "false", audience->strict ? "true" : "false",
 		wl_list_length(&audience->watchers), audience->width, audience->height,
-		sight_names[audience->others]);
+		sight_names[audience->who->level]);
 	bool first = true;
-	for (int i = 0; i < audience->nright; i++) {
-		if (qoo_toplevel_by_id(audience->server, audience->right[i].id)) {
-			fprintf(out, "%s\"%u\":\"%s\"", first ? "" : ",", audience->right[i].id,
-				sight_names[audience->right[i].sight]);
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &audience->server->toplevels, link) {
+		enum qoo_level said = qoo_access_said(&toplevel->access, audience->who->id);
+		if (said) {
+			fprintf(out, "%s\"%u\":\"%s\"", first ? "" : ",", toplevel->id,
+				sight_names[said]);
 			first = false;
 		}
 	}
-	fputs("}}", out);
+	fprintf(out, "},\"person\":%u}", audience->who->id);
 }
 
 void qoo_audience_write_all(struct qoo_server *server, FILE *out) {
@@ -961,38 +961,6 @@ void qoo_audience_write_all(struct qoo_server *server, FILE *out) {
 		write_audience(audience, out);
 	}
 	fputs("]}", out);
-}
-
-/* A window that has gone needs no more said about it. */
-static void rights_prune(struct qoo_audience *audience) {
-	int n = 0;
-	for (int i = 0; i < audience->nright; i++) {
-		if (qoo_toplevel_by_id(audience->server, audience->right[i].id)) {
-			audience->right[n++] = audience->right[i];
-		}
-	}
-	audience->nright = n;
-}
-
-/* (Of window 0: of every one that nothing else was said about.) */
-static void right_set(struct qoo_audience *audience, uint32_t window,
-		enum sight sight) {
-	audience->revision += sight < sight_of(audience, window);
-	if (!window) {
-		audience->others = sight;
-		return;
-	}
-	rights_prune(audience);
-	int i = 0;
-	while (i < audience->nright && audience->right[i].id != window) {
-		i++;
-	}
-	if (i == audience->nright) {
-		audience->right = realloc(audience->right,
-			(size_t)(i + 1) * sizeof(*audience->right));
-		audience->nright++;
-	}
-	audience->right[i] = (struct right){window, sight};
 }
 
 /* ---- the menus ------------------------------------------------------------- */
@@ -1011,26 +979,6 @@ bool qoo_audience_next(struct qoo_output *output, int desktop, uint32_t *id,
 		}
 	}
 	return false;
-}
-
-const char *qoo_audience_sight(struct qoo_server *server, uint32_t id, uint32_t window) {
-	struct qoo_audience *audience = qoo_audience_by_id(server, id);
-	return sight_names[audience ? sight_of(audience, window) : SIGHT_HIDDEN];
-}
-
-/* Hidden, a box, shown, for a guest to use, and hidden again: a window, or
- * with 0 all those that nothing else was said about. (By way of the box: one
- * click too many does not show anybody what is in it. And a window is theirs
- * to use when that is said of it, never because it has just opened.) */
-void qoo_audience_turn(struct qoo_server *server, uint32_t id, uint32_t window) {
-	struct qoo_audience *audience = qoo_audience_by_id(server, id);
-	if (audience && (!window || qoo_toplevel_by_id(server, window))) {
-		uint32_t revision = audience->revision;
-		int most = window && audience->input ? SIGHT_USE : SIGHT_SHOWN;
-		right_set(audience, window, (sight_of(audience, window) + 1) % (most + 1));
-		settle(audience, revision);
-		tell_owner(server);
-	}
 }
 
 void qoo_audience_close(struct qoo_server *server, uint32_t id) {
@@ -1054,6 +1002,11 @@ uint32_t qoo_audience_let_act(struct qoo_server *server, struct wl_client *clien
 		}
 	}
 	return 0;
+}
+
+struct qoo_person *qoo_audience_person(struct qoo_server *server, uint32_t id) {
+	struct qoo_audience *audience = qoo_audience_by_id(server, id);
+	return audience ? audience->who : NULL;
 }
 
 /* A guest who is paused stays so when they go and come again, which is another
@@ -1133,12 +1086,11 @@ void qoo_audience_among(struct qoo_server *server, uint32_t id,
 	}
 }
 
-/* May they use it, as things are? */
-bool qoo_audience_uses(struct qoo_server *server, uint32_t id,
+/* Is it in their picture, as things are, for them to do something with? */
+bool qoo_audience_has(struct qoo_server *server, uint32_t id,
 		struct qoo_toplevel *toplevel) {
 	struct qoo_audience *audience = qoo_audience_by_id(server, id);
-	return audience && audience->input && !server->locked &&
-		sees(audience, toplevel) && sight_of(audience, toplevel->id) == SIGHT_USE;
+	return audience && audience->input && !server->locked && sees(audience, toplevel);
 }
 
 /* What is at a point of their picture: a part of a window they may use, or
@@ -1167,7 +1119,8 @@ void qoo_audience_at(struct qoo_server *server, uint32_t id, double px, double p
 				wlr_scene_buffer_from_node(node)) : NULL;
 			if (surface) {
 				hit->part = QOO_HIT_BARRED;
-				if (qoo_audience_uses(server, id, toplevel)) {
+				if (qoo_audience_has(server, id, toplevel) &&
+						sight_of(audience, toplevel) >= QOO_USE) {
 					hit->part = QOO_HIT_SURFACE;
 					hit->toplevel = toplevel;
 					hit->surface = surface->surface;
@@ -1238,7 +1191,12 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 			return USAGE;
 		}
 		while (*rest == ' ') rest++;
-		struct qoo_audience *audience = audience_new(output, desktop, rest, input);
+		/* (Nothing is open to them but what is said to be.) */
+		struct qoo_person *who = qoo_person_new(server, rest[0] ? rest : "guest");
+		who->outside = true;
+		who->level = QOO_NOTHING;
+		who->most = input ? QOO_USE : QOO_SEE;
+		struct qoo_audience *audience = audience_new(output, desktop, who, rest, input);
 		if (!audience) {
 			return "a picture for them could not be made";
 		}
@@ -1263,31 +1221,30 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		audience_end(audience);
 	} else if (!strcmp(what, "window")) {
 		char *window = qoo_next_word(&rest), *how = qoo_next_word(&rest);
-		uint32_t revision = audience->revision;
-		int sight = 0;
+		int sight = QOO_NOTHING;
 		while (sight_names[sight] && strcmp(sight_names[sight], how)) {
 			sight++;
 		}
 		if (!sight_names[sight]) {
 			return USAGE;
 		}
-		if (sight == SIGHT_USE && !audience->input) {
+		bool others = !strcmp(window, "others");
+		struct qoo_toplevel *toplevel = others ? NULL :
+			qoo_toplevel_by_id(server, (uint32_t)atoi(window));
+		if (sight >= QOO_USE && !audience->input) {
 			return "they only look: an audience that may use windows is made with input=on";
-		} else if (!strcmp(window, "others")) {
-			if (sight == SIGHT_USE) {
-				return "that is said of one window at a time: new ones are never theirs "
-					"to use from the start";
-			}
-			right_set(audience, 0, sight);
-		} else if (qoo_toplevel_by_id(server, (uint32_t)atoi(window))) {
-			right_set(audience, (uint32_t)atoi(window), sight);
-		} else {
+		} else if (others && sight >= QOO_USE && audience->who->outside) {
+			return "that is said of one window at a time: new ones are never theirs "
+				"to use from the start";
+		} else if (others) {
+			qoo_person_level(audience->who, (enum qoo_level)sight);
+		} else if (!toplevel || !toplevel->mapped) {
 			return "no such window";
+		} else if (!qoo_window_say(toplevel, audience->who->id, (enum qoo_level)sight)) {
+			return "something was said of too many there already";
 		}
 		/* (At once: when this is answered, that is what there is to see.) */
-		bool ok = settle(audience, revision);
-		tell_owner(server);
-		if (!ok) {
+		if (audience->behind || !audience->door) {
 			return "that is so from now on, but their picture could not be made yet";
 		}
 	} else if (!strcmp(what, "view")) {

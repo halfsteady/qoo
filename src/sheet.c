@@ -23,6 +23,7 @@
 
 #define SHEET_MAX_ROWS 160
 #define MENU_WIDTH 272
+#define MENU_WIDE 336 // (one that says who may do what)
 #define PROMPT_WIDTH 360
 #define SETTINGS_W 820
 #define SETTINGS_H 640
@@ -35,6 +36,11 @@
 #define SNAP_CELL_W 30
 #define SNAP_CELL_H 22
 #define TAIL_W 76
+#define CHOICE_H 46 // what there is to choose from, beside what it is about
+#define CHOICE_TALL 60 // or under it
+#define CHOICE_CELL_H 24
+#define CHOICES 5
+#define LEND_MS 60000 // how long a yes given on the page waits for the question
 #define FONT "Sans 11"
 #define FONT_SMALL "Sans 10"
 #define FONT_HEAD "Sans Bold 11"
@@ -49,32 +55,33 @@ enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
 enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT };
 enum page {
 	PAGE_GENERAL, PAGE_LOOK, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
-	PAGE_AGENTS, PAGE_ABOUT, PAGE_COUNT,
+	PAGE_ABOUT, PAGE_COUNT,
 };
 static const char *const page_names[PAGE_COUNT] = {"General", "Appearance",
-	"Desktops", "Windows", "Qooers", "Agents", "About"};
+	"Desktops", "Windows", "Qooers", "About"};
 static const char *const page_ids[PAGE_COUNT] = {"general", "appearance",
-	"desktops", "windows", "qooers", "agents", "about"};
+	"desktops", "windows", "qooers", "about"};
 
-enum row_kind { ROW_HEADER, ROW_TEXT, ROW_SEP, ROW_ITEM, ROW_FIELD, ROW_SNAP };
+enum row_kind { ROW_HEADER, ROW_TEXT, ROW_SEP, ROW_ITEM, ROW_FIELD, ROW_SNAP,
+	ROW_CHOICE };
 
 enum action {
 	ACT_NONE,
 	ACT_DESK_GO, ACT_DESK_RENAME, ACT_DESK_NAME_SET, ACT_DESK_ADD,
 	ACT_DESK_REMOVE, ACT_DESK_COLOR, ACT_DESK_INFINITE, ACT_DESK_ALL_INFINITE,
-	ACT_DESK_FIT, ACT_DESK_LET,
+	ACT_DESK_FIT, ACT_DESK_LEVEL,
 	ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
-	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
-	ACT_WIN_SEEN, ACT_SEEN_REST, ACT_SEEN_END,
+	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
-	ACT_Q_SCREEN, ACT_Q_OPEN, ACT_Q_ONLY, ACT_Q_KEEP, ACT_Q_WINDOWS,
-	ACT_Q_END, ACT_Q_ADD,
+	ACT_Q_SCREEN, ACT_Q_LEVEL, ACT_Q_OPENS, ACT_Q_ADMIN, ACT_Q_DESK, ACT_Q_ONLY,
+	ACT_Q_MORE, ACT_Q_FORGET, ACT_Q_END, ACT_Q_ADD,
+	ACT_NEW_LEVEL, ACT_LEND, ACT_LEND_BACK, ACT_LEND_TASK, ACT_LEND_MAY,
+	ACT_LEND_DESKTOP, ACT_LEND_SCREEN, ACT_LEND_APART, ACT_LEND_NAME, ACT_LEND_GO,
 	ACT_OPEN_SETTINGS, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER, ACT_QUIT,
 	ACT_SET_MOD, ACT_SET_LOCK, ACT_SET_FULLSCREEN, ACT_SET_KEY, ACT_SET_FLAG,
 	ACT_SET_TO, ACT_SET_BACKDROP, ACT_SET_PICTURE,
-	ACT_AGENT_SCREEN,
 	ACT_INSTALL_URL, ACT_INSTALL_REMOVE, ACT_INSTALL_LEND,
-	ACT_INSTALL_TASK, ACT_INSTALL_STOP, ACT_INSTALL_DRAFT, ACT_INSTALL_ADD,
+	ACT_INSTALL_STOP, ACT_INSTALL_DRAFT, ACT_INSTALL_ADD,
 	ACT_INSTALL_FIND, ACT_INSTALL_SUGGEST,
 };
 
@@ -98,6 +105,17 @@ struct sheet_row {
 	int check;        // -1: not a switch
 	bool danger, disabled, dirty, stay, swatch;
 	bool button;      // drawn as something to press
+	bool agent;       // whose name it is, is an agent's
+	bool plain_tail;  // the small button takes nothing away
+	int mark;         // one of several to choose from: 1, or 2 if it is this one
+	/* What a ROW_CHOICE offers, which of that it is (-1: none), and which one
+	 * the pointer or the keys are at. */
+	char choice[CHOICES][16];
+	int nchoices, pick, cell;
+	bool implied;     // nobody has said so: it follows from something else
+	bool levels;      // those are the levels of access.c, from the first
+	unsigned not;     // the ones that cannot be chosen, by bit
+	uint32_t window;  // the window it is about, where `a` is somebody
 	float color[3];
 	int y, h;         // where it is among the rows
 };
@@ -115,6 +133,9 @@ struct qoo_sheet {
 	int cx, cy, cw, ch; // where the rows go, inside the sheet
 	int ax, ay;         // where a menu was asked for
 	bool placed;
+	bool lend;          // the page of qooers is at lending a cursor to an agent,
+	uint32_t install;   // at which install,
+	char task[96];      // and to which of its tasks
 	uint64_t drawn; // stands for what the rows said when last made
 	struct wl_event_source *timer;
 	/* What it is about. */
@@ -133,6 +154,7 @@ static struct sheet_row *row_add(struct qoo_sheet *sheet, enum row_kind kind,
 	memset(row, 0, sizeof(*row));
 	row->kind = kind;
 	row->check = -1;
+	row->pick = row->cell = -1;
 	snprintf(row->id, sizeof(row->id), "%s", id ? id : "");
 	snprintf(row->label, sizeof(row->label), "%s", label ? label : "");
 	return row;
@@ -154,6 +176,19 @@ static struct sheet_row *add_field(struct qoo_sheet *sheet, const char *id,
 	return row;
 }
 
+static struct sheet_row *add_choice(struct qoo_sheet *sheet, const char *id,
+		const char *label, int action, const char *const *words) {
+	struct sheet_row *row = row_add(sheet, ROW_CHOICE, id, label);
+	row->action = action;
+	row->stay = true;
+	while (row->nchoices < CHOICES && words[row->nchoices]) {
+		snprintf(row->choice[row->nchoices], sizeof(row->choice[0]), "%s",
+			words[row->nchoices]);
+		row->nchoices++;
+	}
+	return row;
+}
+
 static void add_header(struct qoo_sheet *sheet, const char *label) {
 	row_add(sheet, ROW_HEADER, "", label);
 }
@@ -170,7 +205,7 @@ static void add_sep(struct qoo_sheet *sheet) {
 
 static bool row_selectable(const struct sheet_row *row) {
 	return (row->kind == ROW_ITEM || row->kind == ROW_FIELD ||
-		row->kind == ROW_SNAP) && !row->disabled;
+		row->kind == ROW_SNAP || row->kind == ROW_CHOICE) && !row->disabled;
 }
 
 /* ---- what the rows say --------------------------------------------------- */
@@ -179,14 +214,17 @@ static bool is_lent(struct qoo_server *server, struct qoo_cursor *cursor) {
 	return qoo_grant_for_cursor(server, cursor->id) != NULL;
 }
 
-/* What a row of the window menu does, put as a command, is that something a
- * lent cursor may do? The control socket's own rules decide, so that the
- * menu is no way round them. (Anyone else may do all of it.) */
+/* What a row of the window menu does, may this cursor do that? For one that is
+ * lent the control socket's own rules decide, about the same thing put as a
+ * command, so that the menu is no way round them. */
 static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 		int action, uint32_t window, int b, const char *ref) {
 	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
-	if (!grant) {
-		return true;
+	if (action == ACT_WIN_LEVEL) {
+		return !grant && qoo_cursor_admin(cursor);
+	} else if (!grant) {
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, window);
+		return toplevel && qoo_may(cursor, toplevel, QOO_ALL);
 	}
 	char line[120];
 	switch (action) {
@@ -217,73 +255,100 @@ static bool qooer_removable(struct qoo_server *server, struct qoo_cursor *by,
 }
 
 static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
-		struct qoo_grant *grant) {
-	char id[48];
-	struct qoo_cursor *lent = qoo_cursor_by_id(server, grant->cursor);
-	snprintf(id, sizeof(id), "pause-%u", grant->cursor);
-	struct sheet_row *row = add_item(sheet, id, "Paused", ACT_Q_PAUSE);
-	row->a = grant->cursor;
+		struct qoo_grant *grant, struct qoo_cursor *lent) {
+	struct sheet_row *row = add_item(sheet, "pause", "Paused", ACT_Q_PAUSE);
+	row->a = lent->who->id;
 	row->check = grant->paused;
 	row->stay = true;
-	if (grant->own_cursor && lent && !grant->guest) {
-		snprintf(id, sizeof(id), "screen-%u", grant->cursor);
-		row = add_item(sheet, id, "Kept to", ACT_Q_SCREEN);
-		row->a = grant->cursor;
+	if (grant->own_cursor && !grant->guest &&
+			wl_list_length(&server->outputs) > 1) {
+		row = add_item(sheet, "screen", "Kept to", ACT_Q_SCREEN);
+		row->a = lent->who->id;
 		row->stay = true;
 		snprintf(row->value, sizeof(row->value), "%s",
 			lent->fence ? lent->fence->wlr_output->name : "Any screen");
 	}
-	if (grant->own_cursor && !grant->view && !grant->guest) {
-		snprintf(id, sizeof(id), "windows-%u", grant->cursor);
-		row = add_item(sheet, id, "Use every window", ACT_Q_WINDOWS);
-		row->a = grant->cursor;
-		row->check = grant->all_windows;
-		row->stay = true;
-		snprintf(row->value, sizeof(row->value), "%s", grant->all_windows ? "" :
-			"only what it opens");
-	}
-	snprintf(id, sizeof(id), "end-%u", grant->cursor);
-	row = add_item(sheet, id, grant->guest ? "Show them out" : "End the loan", ACT_Q_END);
-	row->a = grant->cursor;
+	row = add_item(sheet, "end", grant->guest ? "Show them out" : "End the loan",
+		ACT_Q_END);
+	row->a = lent->who->id;
 	row->danger = true;
 }
 
-/* Which agents may use a window, or (with none) the windows on a desktop:
- * every one, and each that has a cursor now. */
-static void add_let_rows(struct qoo_sheet *sheet, struct qoo_server *server,
-		struct qoo_toplevel *toplevel, const struct qoo_let *let) {
-	int action = toplevel ? ACT_WIN_LET : ACT_DESK_LET;
-	add_header(sheet, toplevel ? "Agents that can use it" :
-		"Agents in all its windows");
-	struct sheet_row *row = add_item(sheet, "let-all", "Every agent", action);
-	row->check = let->all;
-	row->stay = true;
-	struct qoo_grant *grant;
-	wl_list_for_each(grant, &server->grants, link) {
-		struct qoo_cursor *cursor = qoo_cursor_by_id(server, grant->cursor);
-		if (!cursor || !grant->own_cursor || grant->view || grant->guest) {
+/* ---- who may do what ------------------------------------------------------ */
+
+static const char *const level_words[] = {"Nothing", "Box", "Look", "Type", "All", NULL};
+
+/* A row that says how much somebody may do, and lets that be said: `level` it
+ * is now, `said` in so many words or because of something else. */
+static struct sheet_row *add_level(struct qoo_sheet *sheet, const char *id,
+		const char *label, int action, enum qoo_level level, bool said) {
+	struct sheet_row *row = add_choice(sheet, id, label, action, level_words);
+	row->levels = true;
+	row->pick = (int)level - 1;
+	row->implied = !said;
+	return row;
+}
+
+static void who_is(struct sheet_row *row, struct qoo_person *who) {
+	row->a = who->id;
+	row->swatch = true;
+	row->agent = who->agent;
+	memcpy(row->color, who->color, sizeof(row->color));
+	/* (Of one who only looks, no more can be said.) */
+	for (int level = who->most + 1; level <= QOO_ALL; level++) {
+		row->not |= 1u << (level - 1);
+	}
+}
+
+/* Is there anything to say about them: are they here, or known by name? */
+static bool is_somebody(struct qoo_person *who) {
+	return who->stays || qoo_person_cursor(who) || qoo_audience_of(who);
+}
+
+/* In words, why somebody may do with a window what they may. */
+static const char *why_words(enum qoo_why why) {
+	return why == QOO_WHY_OPENED ? "opened it" : why == QOO_WHY_ADMIN ? "an admin" :
+		why == QOO_WHY_WINDOW_ALL ? "as for everyone" : why == QOO_WHY_DESKTOP ||
+		why == QOO_WHY_DESKTOP_ALL ? "as on this desktop" :
+		why == QOO_WHY_PERSON ? "as everywhere" : "";
+}
+
+/* Everybody, and then one by one: what they may do with a window or, with none,
+ * with what is on a desktop. */
+static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_person *by, struct qoo_toplevel *toplevel, struct qoo_output *output,
+		int desktop) {
+	int action = toplevel ? ACT_WIN_LEVEL : ACT_DESK_LEVEL;
+	const struct qoo_access *access = toplevel ? &toplevel->access :
+		&output->desktop_access[desktop], *around = toplevel ?
+		qoo_desktop_access(toplevel->output, toplevel->desktop) : NULL;
+	add_header(sheet, toplevel ? "Who can use it" : "Who can use what is on it");
+	enum qoo_level usual = around && around->everyone ? around->everyone :
+		qoo_level_chosen(server, false);
+	struct sheet_row *row = add_level(sheet, "who-everyone", "Everyone", action,
+		access->everyone ? access->everyone : usual, access->everyone != QOO_UNSAID);
+	row->window = toplevel ? toplevel->id : 0;
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who == by || !is_somebody(who)) {
 			continue;
 		}
 		char id[48];
-		snprintf(id, sizeof(id), "let-%u", cursor->id);
-		row = add_item(sheet, id, cursor->name, action);
-		row->b = (int)cursor->id;
-		row->stay = true;
-		row->swatch = true;
-		memcpy(row->color, cursor->color, sizeof(row->color));
-		bool given = false;
-		for (int i = 0; i < QOO_MAX_LET; i++) {
-			given = given || let->grants[i] == grant->id;
+		enum qoo_why why;
+		enum qoo_level said = qoo_access_said(access, who->id);
+		enum qoo_level level = toplevel ? qoo_level_of(who, toplevel, &why) :
+			qoo_level_on(who, output, desktop, &why);
+		snprintf(id, sizeof(id), "who-%u", who->id);
+		row = add_level(sheet, id, who->name, action, level, said != QOO_UNSAID);
+		who_is(row, who);
+		row->window = toplevel ? toplevel->id : 0;
+		if (who->seat) {
+			/* (There is one picture on the main screen, for all who are at it.
+			 * Off a desktop they can be kept.) */
+			row->not |= 1u << (QOO_BOX - 1) | (toplevel ? 1u << (QOO_NOTHING - 1) : 0);
 		}
-		/* (What it may do for another reason is not taken away here.) */
-		enum qoo_may may = toplevel ? qoo_grant_may(grant, toplevel) :
-			grant->all_windows ? QOO_MAY_ALL : QOO_MAY_NOT;
-		const char *why = may == QOO_MAY_ALL ? "may use every window" :
-			may == QOO_MAY_STARTED ? "it opened it" :
-			may == QOO_MAY_DESKTOP ? "may use all on this desktop" : "";
-		row->check = given || let->all || may != QOO_MAY_NOT;
-		row->disabled = !given && row->check;
-		snprintf(row->value, sizeof(row->value), "%s", given ? "" : why);
+		snprintf(row->value, sizeof(row->value), "%s", said ? "" :
+			!toplevel && why == QOO_WHY_DESKTOP_ALL ? "as for everyone" : why_words(why));
 	}
 }
 
@@ -306,71 +371,8 @@ static void desktop_called(struct qoo_output *output, int d, char *text,
 	}
 }
 
-/* Which desktops a qooer can use, in words. */
-static void kept_to(struct qoo_cursor *about, struct qoo_output *output,
-		char *text, size_t size) {
-	if (!output || !qoo_cursor_kept(about, output)) {
-		snprintf(text, size, "All of them");
-		return;
-	}
-	size_t n = (size_t)snprintf(text, size, "Only ");
-	bool first = true;
-	for (int d = 0; d < output->ndesktops && n < size; d++) {
-		if (qoo_desktop_open_to(output, d, about)) {
-			char name[48];
-			desktop_called(output, d, name, sizeof(name), false);
-			n += (size_t)snprintf(text + n, size - n, "%s%s", first ? "" : ", ", name);
-			first = false;
-		}
-	}
-}
-
-/* The others who look at this desktop, for the menu of a window (what they
- * see of it) or of the desktop itself. */
-static void say_seen(struct sheet_row *row, struct qoo_server *server,
-		uint32_t audience, uint32_t window) {
-	const char *sight = qoo_audience_sight(server, audience, window);
-	snprintf(row->value, sizeof(row->value), "%s",
-		!strcmp(sight, "hidden") ? "Nothing" :
-		!strcmp(sight, "box") ? "A grey box" :
-		!strcmp(sight, "use") ? "Can use it" : "All of it");
-	row->stay = true;
-}
-
-static void add_seen_rows(struct qoo_sheet *sheet, struct qoo_output *output,
-		int desktop, uint32_t window) {
-	uint32_t audience = 0;
-	const char *name;
-	bool first = true;
-	while (output && qoo_audience_next(output, desktop, &audience, &name)) {
-		if (first) {
-			add_header(sheet, window ? "What others see of it" : "Others who look at it");
-			first = false;
-		}
-		char id[48], label[96];
-		if (!window) {
-			/* (All those that nothing was said about, now or later.) */
-			snprintf(id, sizeof(id), "seen-rest-%u", audience);
-			snprintf(label, sizeof(label), "%s sees by default", name);
-			struct sheet_row *rest = add_item(sheet, id, label, ACT_SEEN_REST);
-			rest->b = (int)audience;
-			say_seen(rest, output->server, audience, 0);
-		}
-		snprintf(id, sizeof(id), "seen-%u", audience);
-		snprintf(label, sizeof(label), window ? "%s" : "End %s's view", name);
-		struct sheet_row *row = add_item(sheet, id, label,
-			window ? ACT_WIN_SEEN : ACT_SEEN_END);
-		row->b = (int)audience;
-		if (window) {
-			say_seen(row, output->server, audience, window);
-		} else {
-			row->danger = true;
-		}
-	}
-}
-
 static bool build_desktop_menu(struct qoo_sheet *sheet,
-		struct qoo_server *server) {
+		struct qoo_server *server, struct qoo_cursor *by) {
 	struct qoo_output *output = qoo_output_by_name(server, sheet->output);
 	int d = sheet->desktop;
 	if (!output || d < 0 || d >= output->ndesktops) {
@@ -408,49 +410,24 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 		row->danger = true;
 		row->disabled = output->ndesktops <= 1;
 	}
-	/* Who may use it: tick and untick. (Not yourself off the one you are
-	 * looking at, and nobody off their last.) */
-	if (qoo_cursor_count(server) > 1) {
-		add_header(sheet, "Who can be on it");
-		struct qoo_cursor *about, *by = sheet->launcher->cursor;
-		wl_list_for_each(about, &server->cursors, link) {
-			if (about->guest) {
-				continue; // (see below, with the others who look at it)
-			}
-			char id[48], label[96];
-			snprintf(id, sizeof(id), "open-%u", about->id);
-			snprintf(label, sizeof(label), "%s%s", about->name,
-				about == by ? "  (you)" : "");
-			row = add_item(sheet, id, label, ACT_Q_OPEN);
-			row->a = about->id;
-			row->stay = true;
-			row->check = qoo_desktop_open_to(output, d, about);
-			row->swatch = true;
-			memcpy(row->color, about->color, sizeof(row->color));
-			row->disabled = about == by && d == output->desktop;
-		}
-	}
 	/* (One made for a full-screen window: what goes for that window.) */
 	struct qoo_toplevel *owner =
 		qoo_toplevel_by_id(server, output->desktop_owner[d]);
-	add_let_rows(sheet, server, owner, owner ? &owner->let : &output->desktop_let[d]);
-	int seen = sheet->nrows;
-	add_seen_rows(sheet, output, d, 0);
-	int seen_end = sheet->nrows;
+	bool admin = qoo_cursor_admin(by);
+	if (admin && (owner || !output->desktop_owner[d])) {
+		add_who_rows(sheet, server, by->who, owner, output, d);
+	}
 	add_sep(sheet);
-	add_item(sheet, "share", "Share this screen with an agent…", ACT_OPEN_AGENTS);
+	if (admin) {
+		add_item(sheet, "share", "Lend a cursor to an agent…", ACT_OPEN_AGENTS);
+	}
 	row = add_item(sheet, "settings", "Desktop settings…", ACT_OPEN_SETTINGS);
-	row->b = PAGE_DESKTOPS;
 	for (int i = 0; i < sheet->nrows; i++) {
-		snprintf(sheet->rows[i].ref, sizeof(sheet->rows[i].ref), "%s", sheet->output);
-		if (sheet->rows[i].action == ACT_DESK_LET) {
-			sheet->rows[i].a = (uint32_t)sheet->rows[i].b; // (the cursor)
-		}
-		if (sheet->rows[i].action == ACT_WIN_LET) {
-			sheet->rows[i].a = output->desktop_owner[d]; // (and b is the cursor)
-		} else if (sheet->rows[i].action != ACT_OPEN_SETTINGS &&
-				(i < seen || i >= seen_end)) {
-			sheet->rows[i].b = d;
+		row = &sheet->rows[i];
+		snprintf(row->ref, sizeof(row->ref), "%s", sheet->output);
+		row->b = row->action == ACT_OPEN_SETTINGS ? PAGE_DESKTOPS : d;
+		if (row->action == ACT_WIN_FULL) {
+			row->window = row->a;
 		}
 	}
 	return true;
@@ -475,9 +452,8 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by) {
 			struct qoo_toplevel *window = row->action == ACT_WIN_SEND_DESK ?
 				qoo_toplevel_by_id(output->server, row->a) : NULL;
 			bool here = window ? window->output == output : !strcmp(row->ref, screen) &&
-				((row->action >= ACT_DESK_GO && row->action <= ACT_DESK_LET) ||
-				row->action == ACT_Q_OPEN || row->action == ACT_Q_ONLY ||
-				row->action == ACT_Q_KEEP);
+				((row->action >= ACT_DESK_GO && row->action <= ACT_DESK_LEVEL) ||
+				row->action == ACT_Q_DESK || row->action == ACT_Q_ONLY);
 			if (!here || row->b < index) {
 				continue;
 			} else if (by < 0 && row->b == index) {
@@ -498,13 +474,18 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 	}
 	snprintf(sheet->title, sizeof(sheet->title), "%s", qoo_toplevel_title(toplevel));
 	struct sheet_row *row;
-	if (!toplevel->fullscreen) {
+	/* (On an infinite desktop there is no screen to fill, and no side of it to
+	 * be put against. What it is all the same can be undone.) */
+	bool plane = qoo_toplevel_on_plane(toplevel);
+	if (!toplevel->fullscreen && (!plane || toplevel->tile == QOO_TILE_MAXIMIZED)) {
 		add_item(sheet, "maximize", toplevel->tile == QOO_TILE_MAXIMIZED ?
 			"Restore" : "Maximize", ACT_WIN_MAX);
 	}
-	row = add_item(sheet, "fullscreen", "Full screen", ACT_WIN_FULL);
-	row->check = toplevel->fullscreen;
-	if (!toplevel->fullscreen) {
+	if (!plane || toplevel->fullscreen) {
+		row = add_item(sheet, "fullscreen", "Full screen", ACT_WIN_FULL);
+		row->check = toplevel->fullscreen;
+	}
+	if (!toplevel->fullscreen && !plane) {
 		row = row_add(sheet, ROW_SNAP, "snap", "");
 		row->action = ACT_WIN_TILE;
 		row->b = -1;
@@ -514,12 +495,16 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 			}
 		}
 	}
-	add_sep(sheet);
-	row = add_item(sheet, "on-top", "Keep on top", ACT_WIN_TOP);
-	row->check = toplevel->on_top;
-	row = add_item(sheet, "every-desktop", "On every desktop", ACT_WIN_STICKY);
-	row->check = toplevel->sticky;
-	row->disabled = toplevel->fullscreen;
+	if (!plane || toplevel->on_top) {
+		add_sep(sheet);
+		row = add_item(sheet, "on-top", "Keep on top", ACT_WIN_TOP);
+		row->check = toplevel->on_top;
+	}
+	if (toplevel->sticky) {
+		row = add_item(sheet, "every-desktop", "On every desktop", ACT_WIN_STICKY);
+		row->check = true;
+		row->disabled = toplevel->fullscreen;
+	}
 	struct qoo_output *output = toplevel->output;
 	if (output && !toplevel->sticky && !toplevel->fullscreen) {
 		add_sep(sheet);
@@ -550,10 +535,8 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 			snprintf(row->ref, sizeof(row->ref), "%s", other->wlr_output->name);
 		}
 	}
-	if (!is_lent(server, by)) { // (an agent does not open things to itself)
-		add_let_rows(sheet, server, toplevel, &toplevel->let);
-		add_seen_rows(sheet, output, toplevel->sticky ? -1 : toplevel->desktop,
-			toplevel->id);
+	if (!is_lent(server, by) && qoo_cursor_admin(by)) { // (an agent opens nothing to itself)
+		add_who_rows(sheet, server, by->who, toplevel, NULL, 0);
 	}
 	add_sep(sheet);
 	add_item(sheet, "minimize", "Minimize", ACT_WIN_MIN);
@@ -561,8 +544,10 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 	row->danger = true;
 	for (int i = 0; i < sheet->nrows; i++) {
 		row = &sheet->rows[i];
-		row->a = toplevel->id;
-		if (row->action != ACT_NONE &&
+		if (row->action != ACT_WIN_LEVEL) { // (those are about somebody as well)
+			row->a = row->window = toplevel->id;
+		}
+		if (row->action != ACT_NONE && row->action != ACT_WIN_LEVEL &&
 				!may_do(server, by, row->action, row->a, row->b, row->ref)) {
 			row->disabled = true;
 		}
@@ -570,79 +555,150 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 	return true;
 }
 
+/* What there is to say about somebody in a word or two: where they are, what
+ * they are here for. */
+static void about_words(struct qoo_person *who, char *text, size_t size) {
+	struct qoo_cursor *cursor = qoo_person_cursor(who);
+	struct qoo_grant *grant = cursor ?
+		qoo_grant_for_cursor(who->server, cursor->id) : NULL;
+	struct qoo_output *at = NULL;
+	int on = cursor ? qoo_cursor_desktop(cursor, &at) : 0;
+	char where[48] = "";
+	if (at) {
+		desktop_called(at, on, where, sizeof(where), true);
+	}
+	const char *how = grant && grant->paused ? "paused" : who->admin ? "admin" :
+		who->agent ? grant && grant->view ? "looks only" : "" :
+		qoo_audience_of(who) ? "own screen" : cursor && !qoo_cursor_has_devices(cursor) ?
+		"no mouse or keyboard" : "";
+	const char *from = grant && who->agent ? strstr(grant->label, " @ ") : NULL;
+	snprintf(text, size, "%s%s%s%s%s", !cursor && !qoo_audience_of(who) ? "Not here now" :
+		where, where[0] && how[0] ? "  ·  " : "", how, from ? "  ·  from " : "",
+		from ? from + 3 : "");
+}
+
 static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
-	struct qoo_cursor *about = qoo_cursor_by_id(server, sheet->qooer);
-	if (!about) {
+	struct qoo_person *who = qoo_person_by_id(server, sheet->qooer);
+	if (!who || !is_somebody(who)) {
 		return false;
 	}
-	struct qoo_grant *grant = qoo_grant_for_cursor(server, about->id);
-	if (grant) {
-		snprintf(sheet->title, sizeof(sheet->title), grant->guest ?
-			"Qooer %s  ·  a guest" : "Qooer %s  ·  lent to %s", about->name,
-			grant->label);
-	} else {
-		snprintf(sheet->title, sizeof(sheet->title), "Qooer %s%s", about->name,
-			about == by ? "  ·  you" : "");
+	struct qoo_cursor *about = qoo_person_cursor(who);
+	struct qoo_grant *grant = about ? qoo_grant_for_cursor(server, about->id) : NULL;
+	bool admin = qoo_cursor_admin(by), self = about == by;
+	snprintf(sheet->title, sizeof(sheet->title), "%s%s", who->name, self ? "  ·  you" :
+		who->agent ? "  ·  agent" : who->outside ? "  ·  a guest" : "");
+	struct sheet_row *row;
+	if (about && (admin || self)) {
+		row = add_item(sheet, "rename", "Rename…", ACT_Q_RENAME);
+		row->a = who->id;
+		row = add_item(sheet, "colour", "Change colour", ACT_Q_COLOR);
+		row->a = who->id;
+		row->stay = true;
+		row->swatch = true;
+		memcpy(row->color, who->color, sizeof(row->color));
 	}
-	struct sheet_row *row = add_item(sheet, "rename", "Rename…", ACT_Q_RENAME);
-	row->a = about->id;
-	row = add_item(sheet, "colour", "Change colour", ACT_Q_COLOR);
-	row->a = about->id;
-	row->stay = true;
-	row->swatch = true;
-	memcpy(row->color, about->color, sizeof(row->color));
-	/* Where it is, and where it may go. */
+	/* Where they are, and where they may go. */
 	struct qoo_output *at = NULL;
-	int on = qoo_cursor_desktop(about, &at);
-	if (at && !about->guest) { // (a guest is where they look)
-		char name[48], line[160], id[48];
+	int on = about ? qoo_cursor_desktop(about, &at) : 0;
+	char name[48], line[160], id[48];
+	if (at && !qoo_cursor_here(about) && !who->outside &&
+			qoo_desktop_open_to(at, on, by)) {
 		desktop_called(at, on, name, sizeof(name), false);
-		snprintf(line, sizeof(line), "Desktops it can use  \xc2\xb7  it is on %s", name);
-		add_header(sheet, line);
-		if (!qoo_cursor_here(about) && qoo_desktop_open_to(at, on, by)) {
-			snprintf(line, sizeof(line), "Go to %s, where it is", name);
-			row = add_item(sheet, "go", line, ACT_DESK_GO);
-			row->b = on;
-			snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
-		}
-		for (int d = 0; d < at->ndesktops; d++) {
-			desktop_called(at, d, name, sizeof(name), true);
-			snprintf(id, sizeof(id), "desk-%d", d + 1);
-			row = add_item(sheet, id, name, ACT_Q_OPEN);
-			row->a = about->id;
-			row->b = d;
+		snprintf(line, sizeof(line), "Go to %s, where %s", name,
+			who->agent ? "it is" : "they are");
+		row = add_item(sheet, "go", line, ACT_DESK_GO);
+		row->b = on;
+		snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
+	}
+	if (admin && !self) {
+		add_header(sheet, who->agent ? "What it may do" : "What they may do");
+		if (!who->agent && !who->outside) {
+			row = add_item(sheet, "admin", "Admin: everything, for everybody", ACT_Q_ADMIN);
+			row->a = who->id;
 			row->stay = true;
-			row->check = qoo_desktop_open_to(at, d, about);
-			color_of(row, at->desktop_color[d]);
-			row->disabled = about == by && d == at->desktop;
-			snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
+			row->check = who->admin;
 		}
+		if (!who->admin) {
+			row = add_level(sheet, "level", "Everywhere", ACT_Q_LEVEL,
+				who->level > who->most ? who->most : who->level, true);
+			who_is(row, who);
+			row->swatch = row->agent = false;
+			if (who->seat) {
+				row->not |= 1u << (QOO_BOX - 1);
+			}
+			if (who->level < QOO_USE && who->most >= QOO_USE && !who->outside) {
+				row = add_item(sheet, "opens", "Open apps, and use those", ACT_Q_OPENS);
+				row->a = who->id;
+				row->stay = true;
+				row->check = who->opens;
+			}
+		}
+	}
+	struct qoo_output *output = at ? at : by ? qoo_cursor_output(by) : NULL;
+	if (admin && !self && output && !who->outside) {
+		add_header(sheet, "On each desktop");
+		for (int d = 0; d < output->ndesktops; d++) {
+			if (output->desktop_owner[d]) {
+				continue; // (that goes with the one its window came from)
+			}
+			enum qoo_why why;
+			enum qoo_level level = qoo_level_on(who, output, d, &why);
+			bool said = qoo_access_said(&output->desktop_access[d], who->id) != QOO_UNSAID;
+			desktop_called(output, d, name, sizeof(name), true);
+			snprintf(id, sizeof(id), "desk-%d", d + 1);
+			row = add_level(sheet, id, name, ACT_Q_DESK, level, said);
+			who_is(row, who);
+			row->agent = false;
+			row->b = d;
+			if (who->seat) {
+				row->not |= 1u << (QOO_BOX - 1);
+			}
+			color_of(row, output->desktop_color[d]);
+			snprintf(row->value, sizeof(row->value), "%s%s%s", at && d == on ?
+				who->agent ? "it is here" : "they are here" : "",
+				at && d == on && !said ? "  ·  " : "", said ? "" :
+				why == QOO_WHY_DESKTOP_ALL ? "as for everyone" : why_words(why));
+			snprintf(row->ref, sizeof(row->ref), "%s", output->wlr_output->name);
+		}
+	}
+	if (admin && !self && at && !who->outside) {
 		desktop_called(at, on, name, sizeof(name), false);
-		snprintf(line, sizeof(line), "Only %s", name);
+		snprintf(line, sizeof(line), "Keep %s to %s", who->agent ? "it" : "them", name);
 		row = add_item(sheet, "only", line, ACT_Q_ONLY);
-		row->a = about->id;
+		row->a = who->id;
 		row->b = on;
 		row->stay = true;
 		snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
-		row = add_item(sheet, "all", "All of them", ACT_Q_ONLY);
-		row->a = about->id;
-		row->b = -1;
-		row->stay = true;
-		row->disabled = !qoo_cursor_kept(about, at);
-		snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
+		if (qoo_cursor_kept(about, at)) {
+			row = add_item(sheet, "all", "Let them onto all of them", ACT_Q_ONLY);
+			if (who->agent) {
+				snprintf(row->label, sizeof(row->label), "Let it onto all of them");
+			}
+			row->a = who->id;
+			row->b = -1;
+			row->stay = true;
+			snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
+		}
 	}
-	if (grant) {
-		add_sep(sheet);
-		add_grant_rows(sheet, server, grant);
-	} else if (qooer_removable(server, by, about)) {
-		add_sep(sheet);
+	add_sep(sheet);
+	if (grant && admin) {
+		add_grant_rows(sheet, server, grant, about);
+	} else if (about && admin && qooer_removable(server, by, about)) {
 		row = add_item(sheet, "remove", "Remove", ACT_Q_REMOVE);
-		row->a = about->id;
+		row->a = who->id;
+		row->danger = true;
+	} else if (admin && !about && who->stays && !qoo_audience_of(who)) {
+		row = add_item(sheet, "forget", "Forget them", ACT_Q_FORGET);
+		row->a = who->id;
+		row->danger = true;
+	} else if (admin && !about && qoo_audience_of(who)) {
+		row = add_item(sheet, "end", "End their view", ACT_Q_END);
+		row->a = who->id;
 		row->danger = true;
 	}
 	add_sep(sheet);
-	row = add_item(sheet, "settings", "Qooer settings…", ACT_OPEN_SETTINGS);
+	row = add_item(sheet, "settings", "All qooers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_QOOERS;
 	return true;
 }
@@ -966,11 +1022,10 @@ static void build_windows(struct qoo_sheet *sheet, struct qoo_server *server) {
 		"to a corner for a quarter, to the top to fill it. %s+Left and Right "
 		"take a half; from a half, %s+Up and Down take a quarter.", mod, mod);
 	add_text(sheet, line);
+	add_text(sheet, "None of that is on an infinite desktop: there is no screen "
+		"to fill there.");
 	add_header(sheet, "Pinning");
-	snprintf(line, sizeof(line), "%s+P keeps a window on top of the others. "
-		"%s+Shift+P shows it on every desktop of its screen. Both are in the "
-		"menu you get by right-clicking a title bar or a window's button in "
-		"the bar.", mod, mod);
+	snprintf(line, sizeof(line), "%s+P keeps a window on top of the others.", mod);
 	add_text(sheet, line);
 	add_header(sheet, "Also");
 	snprintf(line, sizeof(line), "%s+Shift+F full screen  ·  %s+F maximize  ·  "
@@ -979,66 +1034,91 @@ static void build_windows(struct qoo_sheet *sheet, struct qoo_server *server) {
 	add_text(sheet, line);
 }
 
+/* One row for somebody: who they are, where, and how much they may do. The rest
+ * is behind "More…". */
+static void add_person(struct qoo_sheet *sheet, struct qoo_person *who,
+		struct qoo_cursor *by, bool admin) {
+	char id[48], label[80];
+	bool self = by->who == who;
+	snprintf(id, sizeof(id), "person-%u", who->id);
+	snprintf(label, sizeof(label), "%s%s", who->name, self ? "  (you)" : "");
+	bool set = admin && !self && !who->admin;
+	struct sheet_row *row;
+	if (set) {
+		row = add_level(sheet, id, label, ACT_Q_LEVEL,
+			who->level > who->most ? who->most : who->level, true);
+	} else {
+		row = row_add(sheet, ROW_CHOICE, id, label);
+		row->action = ACT_Q_MORE;
+	}
+	who_is(row, who);
+	if (who->seat) {
+		row->not |= 1u << (QOO_BOX - 1);
+	}
+	about_words(who, row->value, sizeof(row->value));
+	if (admin || self) {
+		snprintf(row->tail, sizeof(row->tail), "More…");
+		row->tail_action = ACT_Q_MORE;
+		row->plain_tail = true;
+	}
+}
+
+static void add_loans(struct qoo_sheet *sheet, struct qoo_server *server);
+static void build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
+	struct qoo_cursor *by);
+
 static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
-	add_text(sheet, "A qooer is one pointer with its own keyboard, its own "
-		"window in focus and its own clipboard: a person at the desk, someone "
-		"watching from a browser, or a program you lent one to.");
-	struct qoo_cursor *about;
-	wl_list_for_each(about, &server->cursors, link) {
-		char id[48], label[96];
-		struct qoo_grant *grant = qoo_grant_for_cursor(server, about->id);
-		add_sep(sheet);
-		snprintf(id, sizeof(id), "name-%u", about->id);
-		snprintf(label, sizeof(label), "Qooer %u%s", about->id,
-			about == by ? "  (you)" : "");
-		struct sheet_row *row = add_field(sheet, id, label, about->name, "",
-			ACT_Q_NAME_SET);
-		row->a = about->id;
-		row->swatch = true;
-		memcpy(row->color, about->color, sizeof(row->color));
-		if (qooer_removable(server, by, about)) {
-			snprintf(row->tail, sizeof(row->tail), "Remove");
-			row->tail_action = ACT_Q_REMOVE;
-		}
-		snprintf(id, sizeof(id), "colour-%u", about->id);
-		row = add_item(sheet, id, "Colour", ACT_Q_COLOR);
-		row->a = about->id;
-		row->swatch = true;
-		memcpy(row->color, about->color, sizeof(row->color));
-		struct qoo_output *at = NULL;
-		int on = qoo_cursor_desktop(about, &at);
-		if (at && !about->guest) {
-			char where[48];
-			desktop_called(at, on, where, sizeof(where), false);
-			snprintf(id, sizeof(id), "desktops-%u", about->id);
-			snprintf(label, sizeof(label), "Desktops it can use  \xc2\xb7  it is on %s", where);
-			struct sheet_row *keep = add_item(sheet, id, label, ACT_Q_KEEP);
-			keep->a = about->id;
-			keep->b = on;
-			snprintf(keep->ref, sizeof(keep->ref), "%s", at->wlr_output->name);
-			kept_to(about, at, keep->value, sizeof(keep->value));
-		}
-		if (grant) {
-			snprintf(row->value, sizeof(row->value), grant->guest ? "a guest" :
-				"lent to %.180s (%s)", grant->label, grant->view ? "may look" :
-				"may act");
-			add_grant_rows(sheet, server, grant);
-		} else {
-			snprintf(row->value, sizeof(row->value), "%s",
-				qoo_cursor_has_devices(about) ? "has a mouse or keyboard" :
-				"nothing plugged into it");
+	bool admin = qoo_cursor_admin(by);
+	struct qoo_person *who;
+	struct sheet_row *row;
+	if (admin) {
+		row = add_item(sheet, "lend", "Lend a cursor to an agent…", ACT_LEND);
+		row->button = true;
+	}
+	add_header(sheet, "Here now");
+	bool away = false;
+	wl_list_for_each(who, &server->people, link) {
+		bool here = qoo_person_cursor(who) || qoo_audience_of(who);
+		away = away || (who->stays && !here);
+		if (here) {
+			add_person(sheet, who, by, admin);
 		}
 	}
+	if (admin) {
+		add_loans(sheet, server);
+	}
+	if (away && admin) {
+		add_header(sheet, "Been here");
+		wl_list_for_each(who, &server->people, link) {
+			if (who->stays && !qoo_person_cursor(who) && !qoo_audience_of(who)) {
+				add_person(sheet, who, by, admin);
+			}
+		}
+	}
+	if (!admin) {
+		add_text(sheet, "What each may do is for an admin to say.");
+		return;
+	}
+	add_header(sheet, "What somebody new may do");
+	row = add_level(sheet, "new-people", "People", ACT_NEW_LEVEL,
+		qoo_level_chosen(server, false), true);
+	row->b = 0;
+	static const char *const agents[] = {"Own apps", "Type", "All", NULL};
+	row = add_choice(sheet, "new-agents", "Agents", ACT_NEW_LEVEL, agents);
+	row->b = 1;
+	enum qoo_level level = qoo_level_chosen(server, true);
+	row->pick = level == QOO_ALL ? 2 : level == QOO_USE ? 1 : 0;
+	add_text(sheet, "Nothing: it is not there for them. Box: a grey box, and not what is "
+		"in it. Look: they see it. Type: they click and type in it. All: they move, "
+		"resize and close it too. For one window, right-click its title; for a "
+		"whole desktop, right-click that in the bar. What is said of a window or a "
+		"desktop comes before this.");
 	add_sep(sheet);
-	add_item(sheet, "add", "+  New qooer", ACT_Q_ADD);
-	char line[480];
-	snprintf(line, sizeof(line), "To give a new qooer a mouse or keyboard, hold "
-		"%s and press its number on that keyboard, or click with that mouse "
-		"while holding it. A qooer is on one desktop at a time and is only "
-		"seen there. Click “Desktops it can use” to keep one to the "
-		"desktop it is on, or right-click its name in the bar to pick them "
-		"one by one.", mod_name(server));
+	add_item(sheet, "add", "+  A qooer for another mouse or keyboard", ACT_Q_ADD);
+	char line[320];
+	snprintf(line, sizeof(line), "Then hold %s and press its number on that keyboard, "
+		"or click with that mouse while holding it.", mod_name(server));
 	add_text(sheet, line);
 }
 
@@ -1548,6 +1628,12 @@ void qoo_agent_stop(struct qoo_server *server) {
 	agent_handle_reap(server);
 }
 
+/* Is the next one lent to do things, and not only to look? */
+static bool lend_acts(struct qoo_server *server) {
+	const char *value = qoo_setting_get(server, "agent.control");
+	return !value || !value[0] || !strcmp(value, "on");
+}
+
 /*
  * Start the adapter for an install: for the task named, or with none, when
  * it lists the tasks there are and waits to be told a number. It is run as
@@ -1583,12 +1669,12 @@ static void install_start(struct qoo_server *server, struct qoo_install *install
 		argv[argc++] = "-screen";
 		argv[argc++] = screen;
 	}
-	value = qoo_setting_get(server, "agent.control");
-	if (value && !strcmp(value, "on")) {
+	if (lend_acts(server)) {
 		argv[argc++] = "-control";
 	}
 	argv[argc] = NULL;
 	install_log_path(server, install, log, sizeof(log));
+	unlink(log); // (one that was just told to stop may still be saying so there)
 
 	int input[2];
 	if (pipe2(input, O_CLOEXEC) != 0) {
@@ -1615,6 +1701,8 @@ static void install_start(struct qoo_server *server, struct qoo_install *install
 	close(input[0]);
 	install->pid = pid;
 	install->in = input[1];
+	install->chosen = task && task[0];
+	install->allowed = false;
 }
 
 /* The last thing an install's adapter said, for the page. */
@@ -1697,56 +1785,200 @@ static int install_tasks(struct qoo_server *server, struct qoo_install *install,
 	return count;
 }
 
-static void build_agents(struct qoo_sheet *sheet, struct qoo_server *server) {
+/* Has it listed its tasks, and is it waiting to be told which? */
+static bool install_waits(struct qoo_server *server, struct qoo_install *install) {
+	char last[200];
+	if (install->chosen || !install_running(server, install)) {
+		return false;
+	}
+	install_last_line(server, install, last, sizeof(last));
+	return !strncmp(last, "Task number", 11);
+}
+
+/* What was chosen on the page of an install that nothing was lent to after all:
+ * its adapter is not left waiting. */
+static void lend_leave(struct qoo_server *server) {
+	for (int i = 0; i < server->ninstalls; i++) {
+		struct qoo_install *install = &server->installs[i];
+		if (install->pid > 0 && !install->chosen) {
+			install_stop(server, install, true);
+		}
+	}
+}
+
+/* A question whether to lend a cursor has come from this program. Is it the one
+ * that was just told to, on the page that says all that the question would? Then
+ * it has been answered. (Once: should it ask again, somebody is asked.) */
+bool qoo_lend_expected(struct qoo_server *server, pid_t pid, bool view,
+		enum qoo_apart apart, enum qoo_level level) {
+	for (int i = 0; pid > 0 && i < server->ninstalls; i++) {
+		struct qoo_install *install = &server->installs[i];
+		if (install->pid == pid && install->allowed) {
+			install->allowed = false;
+			return qoo_now_msec() - install->allowed_at < LEND_MS &&
+				view == !lend_acts(server) && apart == qoo_apart_chosen(server) &&
+				level == qoo_level_chosen(server, true);
+		}
+	}
+	return false;
+}
+
+/* What is lent, or about to be, by way of an install: what its adapter says. */
+static void add_loans(struct qoo_sheet *sheet, struct qoo_server *server) {
+	installs_load(server);
+	bool first = true;
+	for (int i = 0; i < server->ninstalls; i++) {
+		struct qoo_install *install = &server->installs[i];
+		char last[200], id[48], line[160];
+		install_last_line(server, install, last, sizeof(last));
+		bool running = install_running(server, install);
+		struct qoo_grant *grant;
+		bool here = false;
+		wl_list_for_each(grant, &server->grants, link) {
+			here = here || (running && grant->pid == install->pid);
+		}
+		if (!install->chosen || here || (!running && !last[0])) {
+			continue; // (once it is here it is listed as everybody is)
+		}
+		if (first) {
+			add_header(sheet, "Being lent");
+			first = false;
+		}
+		snprintf(id, sizeof(id), "loan-%d", i + 1);
+		snprintf(line, sizeof(line), "%s  ·  %s", install->task, install->name);
+		struct sheet_row *row = row_add(sheet, ROW_CHOICE, id, line);
+		row->a = install->id;
+		row->action = ACT_NONE;
+		snprintf(row->value, sizeof(row->value), "%.200s", last[0] ? last :
+			"asking the server");
+		snprintf(row->tail, sizeof(row->tail), running ? "End it" : "Clear");
+		row->tail_action = ACT_INSTALL_STOP;
+	}
+}
+
+/* What the next one is lent with. */
+static void add_lend_options(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_cursor *by) {
+	static const char *const may[] = {"Look", "Own apps", "Type", "All", NULL};
+	static const char *const says[] = {"It looks at what is there, and does nothing.",
+		"It opens apps and works in those. Yours it can only look at.",
+		"It clicks and types in every window, and opens apps of its own.",
+		"It clicks and types in every window, moves, resizes and closes them, and "
+		"opens apps of its own."};
+	enum qoo_level level = qoo_level_chosen(server, true);
+	struct sheet_row *row = add_choice(sheet, "lend-may", "It may", ACT_LEND_MAY, may);
+	row->pick = !lend_acts(server) ? 0 : level == QOO_ALL ? 3 : level == QOO_USE ? 2 : 1;
+	snprintf(row->value, sizeof(row->value), "%s", row->pick == 0 ? "look, not touch" :
+		row->pick == 1 ? "yours only to look at" : row->pick == 2 ? "click and type anywhere" :
+		"everything you can");
+	const char *told = says[row->pick];
+	bool acts = row->pick > 0;
+
+	struct qoo_output *output = qoo_cursor_output(by);
+	char here[16] = "This one";
+	if (output && output->desktop_names[output->desktop][0]) {
+		qoo_text_copy(here, sizeof(here), output->desktop_names[output->desktop]);
+	}
+	const char *const where[] = {"All of them", here, NULL};
+	row = add_choice(sheet, "lend-desktop", "Desktops", ACT_LEND_DESKTOP, where);
+	row->pick = !strcmp(setting_or_env(server, "agent.desktop", NULL), "on");
+	snprintf(row->value, sizeof(row->value), "%s", row->pick ?
+		"it stays on that one, whatever you look at" : "it goes where its work is");
+
+	if (wl_list_length(&server->outputs) > 1) {
+		const char *names[CHOICES + 1] = {"Any"};
+		int n = 1, pick = 0;
+		const char *kept = setting_or_env(server, "agent.screen", NULL);
+		wl_list_for_each_reverse(output, &server->outputs, link) {
+			if (n < CHOICES) {
+				pick = !strcmp(kept, output->wlr_output->name) ? n : pick;
+				names[n++] = output->wlr_output->name;
+			}
+		}
+		row = add_choice(sheet, "lend-screen", "Screens", ACT_LEND_SCREEN, names);
+		row->pick = pick;
+	}
+	if (acts) {
+		static const char *const run[] = {"As you", "In a container", NULL};
+		bool docker = qoo_program_exists("docker");
+		row = add_choice(sheet, "lend-apart", "Its programs run", ACT_LEND_APART, run);
+		row->pick = qoo_apart_chosen(server) == QOO_APART_BOX;
+		row->not = docker ? 0 : 2;
+		snprintf(row->value, sizeof(row->value), "%s", row->pick ?
+			"without your files or a network" : docker ? "with your files and network" :
+			"a container needs Docker, which is not here");
+	}
+	row = add_field(sheet, "lend-name", "Shown there as",
+		setting_or_env(server, "agent.name", NULL), "Qoo", ACT_LEND_NAME);
+	snprintf(row->ref, sizeof(row->ref), "agent.name");
+	add_text(sheet, told);
+}
+
+/* Lending, a step at a time: where to, then which task and with what. */
+static void build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_cursor *by) {
 	installs_load(server);
 	installs_poll(server);
-	add_text(sheet, "An agent is a program you lend a qooer to. It gets a "
-		"pointer of its own, so it works beside you and never takes yours, "
-		"and qoo asks you first, with a question to press Allow on. A "
-		"loan to a Controlplaine task is to every terminal in that task.");
-	char program[600], line[320], id[48];
+	char program[600], line[480], id[48];
 	bool found = agent_program(server, program, sizeof(program));
 	struct sheet_row *row;
+	struct qoo_install *to = install_by_id(server, sheet->install);
 
-	add_header(sheet, "When lending");
-	row = add_item(sheet, "agent.control", "Let it click and type", ACT_SET_FLAG);
-	snprintf(row->ref, sizeof(row->ref), "agent.control");
-	bool control = !strcmp(setting_or_env(server, "agent.control", NULL), "on");
-	row->check = control;
-	snprintf(row->value, sizeof(row->value), "%s", control ? "it may act" : "it may only look");
-	row = add_item(sheet, "agent.desktop", "Keep it to the desktop that is showing",
-		ACT_SET_FLAG);
-	snprintf(row->ref, sizeof(row->ref), "agent.desktop");
-	row->check = !strcmp(setting_or_env(server, "agent.desktop", NULL), "on");
-	snprintf(row->value, sizeof(row->value), "%s", row->check ?
-		"it stays on that one" : "it may use them all");
-	row = add_item(sheet, "agent.windows", "Let it use every window", ACT_SET_TO);
-	snprintf(row->ref, sizeof(row->ref), "agent.windows");
-	row->check = qoo_access_chosen(server);
-	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "own" : "all");
-	snprintf(row->value, sizeof(row->value), "%s", row->check ? "yours too" :
-		"only what it opens");
-	row = add_item(sheet, "agent.apart", "Keep programs it starts in a container",
-		ACT_SET_TO);
-	snprintf(row->ref, sizeof(row->ref), "agent.apart");
-	enum qoo_apart apart = qoo_apart_chosen(server);
-	row->check = apart == QOO_APART_BOX;
-	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "door" : "on");
-	snprintf(row->value, sizeof(row->value), "%s", !row->check ?
-		"they run as you, with your files" : !qoo_program_exists("docker") ?
-		"needs Docker, which is not here" : "without your files or a network");
-	row = add_item(sheet, "agent.screen", "Share", ACT_AGENT_SCREEN);
-	const char *screen = setting_or_env(server, "agent.screen", NULL);
-	snprintf(row->value, sizeof(row->value), "%s", screen[0] ? screen : "All screens");
-	row = add_field(sheet, "agent.name", "Shown there as",
-		setting_or_env(server, "agent.name", NULL), "Qoo", ACT_SET_KEY);
-	snprintf(row->ref, sizeof(row->ref), "agent.name");
-	add_text(sheet, "To let an agent use a window of yours, right-click the "
-		"window's title; for all that is on a desktop, right-click the desktop "
-		"in the bar.");
-	add_text(sheet, "These apply the next time you lend: to change a loan, "
-		"disconnect it and lend again. Closing qoo ends every loan.");
+	if (to) {
+		row = add_item(sheet, "back", "‹  Another install", ACT_LEND_BACK);
+		snprintf(line, sizeof(line), "Which task at %s", to->name);
+		add_header(sheet, line);
+		char tasks[AGENT_TASKS][96], last[200];
+		int numbers[AGENT_TASKS], ntasks = 0;
+		bool running = install_running(server, to), picked = false;
+		install_last_line(server, to, last, sizeof(last));
+		if (install_waits(server, to)) {
+			ntasks = install_tasks(server, to, tasks, numbers);
+		}
+		for (int t = 0; t < ntasks; t++) {
+			snprintf(id, sizeof(id), "task-%d", t + 1);
+			row = add_item(sheet, id, tasks[t], ACT_LEND_TASK);
+			row->a = to->id;
+			row->b = numbers[t];
+			bool this = !strcmp(tasks[t], sheet->task);
+			row->mark = this ? 2 : 1;
+			picked = picked || this;
+			snprintf(row->value, sizeof(row->value), "%s",
+				!strcmp(tasks[t], to->task) ? "last time" : "");
+		}
+		if (ntasks == 0) {
+			snprintf(line, sizeof(line), running && !last[0] ?
+				"Asking it for its tasks…" : running ? "It says: %s" :
+				last[0] ? "It is not connected. It last said: %s" :
+				"It is not connected.", last);
+			row = row_add(sheet, ROW_TEXT, "lend-note", line);
+			if (!running) {
+				row = add_item(sheet, "lend-again", "Ask it again", ACT_INSTALL_LEND);
+				row->a = to->id;
+				row->button = true;
+				row->disabled = !found;
+			}
+		} else {
+			add_text(sheet, "A loan to a task is to every terminal in that task.");
+		}
+		add_header(sheet, "What it is lent");
+		add_lend_options(sheet, server, by);
+		if (picked) {
+			snprintf(line, sizeof(line), "Lend to %s", sheet->task);
+		} else {
+			snprintf(line, sizeof(line), "Choose a task above");
+		}
+		row = add_item(sheet, "lend-go", line, ACT_LEND_GO);
+		row->a = to->id;
+		row->button = true;
+		row->disabled = !picked;
+		return;
+	}
 
+	add_item(sheet, "back", "‹  All qooers", ACT_LEND_BACK);
+	add_text(sheet, "An agent gets a pointer of its own. It works beside you and never "
+		"takes yours, and you can pause it or end the loan at any time, from the bar. "
+		"Where does it run?");
 	add_header(sheet, "Controlplaine installs");
 	if (!found) {
 		snprintf(line, sizeof(line), "%.80s is not installed here. In "
@@ -1756,55 +1988,23 @@ static void build_agents(struct qoo_sheet *sheet, struct qoo_server *server) {
 	}
 	for (int i = 0; i < server->ninstalls; i++) {
 		struct qoo_install *install = &server->installs[i];
-		bool running = install_running(server, install);
-		char last[200];
-		install_last_line(server, install, last, sizeof(last));
+		bool lent = install_running(server, install) && install->chosen;
 		snprintf(id, sizeof(id), "install-%d", i + 1);
 		row = add_field(sheet, id, install->name, install->url, "https://…",
 			ACT_INSTALL_URL);
 		row->a = install->id;
 		snprintf(row->tail, sizeof(row->tail), "Remove");
 		row->tail_action = ACT_INSTALL_REMOVE;
-
-		char tasks[AGENT_TASKS][96];
-		int numbers[AGENT_TASKS];
-		int ntasks = running && !strncmp(last, "Task number", 11) ?
-			install_tasks(server, install, tasks, numbers) : 0;
-		if (ntasks > 0) {
-			/* It has listed its tasks and is waiting to be told which. */
-			for (int t = 0; t < ntasks; t++) {
-				snprintf(id, sizeof(id), "task-%d-%d", i + 1, t + 1);
-				row = add_item(sheet, id, tasks[t], ACT_INSTALL_TASK);
-				row->a = install->id;
-				row->b = numbers[t];
-				snprintf(row->value, sizeof(row->value), "%s%s",
-					!strcmp(tasks[t], install->task) ? "last time · " : "",
-					control ? "lend to click and type" : "lend to look only");
-			}
-			snprintf(id, sizeof(id), "stop-%d", i + 1);
-			row = add_item(sheet, id, "Cancel", ACT_INSTALL_STOP);
-			row->a = install->id;
-		} else if (running) {
-			snprintf(id, sizeof(id), "stop-%d", i + 1);
-			row = add_item(sheet, id, "Disconnect", ACT_INSTALL_STOP);
-			row->a = install->id;
-			row->button = true;
-			snprintf(row->value, sizeof(row->value), "%.200s",
-				install->task[0] ? install->task : "running");
-			snprintf(line, sizeof(line), "It says: %s",
-				last[0] ? last : "nothing yet; asking the server.");
-			add_text(sheet, line);
+		snprintf(id, sizeof(id), "lend-%d", i + 1);
+		if (lent) {
+			snprintf(line, sizeof(line), "Lent to %s", install->task);
 		} else {
-			snprintf(id, sizeof(id), "lend-%d", i + 1);
-			row = add_item(sheet, id, "Lend this desktop to a task…", ACT_INSTALL_LEND);
-			row->a = install->id;
-			row->disabled = !found;
-			snprintf(row->value, sizeof(row->value), "asks it for its tasks");
-			if (last[0]) {
-				snprintf(line, sizeof(line), "It last said: %s", last);
-				add_text(sheet, line);
-			}
+			snprintf(line, sizeof(line), "Lend to a task at %s…", install->name);
 		}
+		row = add_item(sheet, id, line, lent ? ACT_NONE : ACT_INSTALL_LEND);
+		row->a = install->id;
+		row->button = !lent;
+		row->disabled = !found || lent;
 		add_sep(sheet);
 	}
 	if (server->ninstalls < QOO_MAX_INSTALLS) {
@@ -1855,30 +2055,7 @@ static void build_agents(struct qoo_sheet *sheet, struct qoo_server *server) {
 		}
 	}
 	if (server->install_note[0]) {
-		row = row_add(sheet, ROW_TEXT, "note", server->install_note);
-	}
-
-	add_header(sheet, "Lent right now");
-	struct qoo_grant *grant;
-	bool any = false;
-	wl_list_for_each(grant, &server->grants, link) {
-		struct qoo_cursor *lent = qoo_cursor_by_id(server, grant->cursor);
-		snprintf(id, sizeof(id), "lent-%u", grant->cursor);
-		snprintf(line, sizeof(line), "%.200s", grant->label);
-		row = add_item(sheet, id, line, ACT_NONE);
-		row->disabled = true;
-		snprintf(row->value, sizeof(row->value), "qooer %.30s, %s",
-			lent ? lent->name : "?", grant->view ? "may look" : "may act");
-		if (lent) {
-			row->swatch = true;
-			memcpy(row->color, lent->color, sizeof(row->color));
-		}
-		add_grant_rows(sheet, server, grant);
-		add_sep(sheet);
-		any = true;
-	}
-	if (!any) {
-		add_text(sheet, "Nothing is lent.");
+		row_add(sheet, ROW_TEXT, "note", server->install_note);
 	}
 }
 
@@ -1925,17 +2102,28 @@ static bool sheet_rebuild(struct qoo_launcher *launcher) {
 	bool ok = true;
 	if (sheet->kind == SHEET_SETTINGS) {
 		snprintf(sheet->title, sizeof(sheet->title), "Settings");
+		/* (How qoo is set up is an admin's to say. Who is here anybody can
+		 * see, and what they are called themselves is theirs.) */
+		if (!qoo_cursor_admin(cursor) && sheet->page != PAGE_ABOUT) {
+			sheet->page = PAGE_QOOERS;
+			sheet->lend = false;
+		}
 		switch (sheet->page) {
 		case PAGE_DESKTOPS: build_desktops(sheet, server); break;
 		case PAGE_WINDOWS: build_windows(sheet, server); break;
-		case PAGE_QOOERS: build_qooers(sheet, server, cursor); break;
-		case PAGE_AGENTS: build_agents(sheet, server); break;
+		case PAGE_QOOERS:
+			if (sheet->lend) {
+				build_lend(sheet, server, cursor);
+			} else {
+				build_qooers(sheet, server, cursor);
+			}
+			break;
 		case PAGE_ABOUT: build_about(sheet); break;
 		case PAGE_LOOK: build_look(sheet, server); break;
 		default: build_general(sheet, server); break;
 		}
 	} else if (sheet->menu == MENU_DESKTOP) {
-		ok = build_desktop_menu(sheet, server);
+		ok = build_desktop_menu(sheet, server, cursor);
 	} else if (sheet->menu == MENU_WINDOW) {
 		ok = build_window_menu(sheet, server, cursor);
 	} else if (sheet->menu == MENU_QOOER) {
@@ -1981,6 +2169,9 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 		sheet->ch = h - sheet->cy - 12;
 	} else {
 		w = sheet->kind == SHEET_PROMPT ? PROMPT_WIDTH : MENU_WIDTH;
+		for (int i = 0; i < sheet->nrows; i++) {
+			w = sheet->rows[i].kind == ROW_CHOICE ? MENU_WIDE : w;
+		}
 		sheet->cx = PAD;
 		sheet->cy = PAD + (sheet->title[0] ? TITLE_H : 0);
 		sheet->cw = w - 2 * PAD;
@@ -2005,6 +2196,9 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 			break;
 		case ROW_SNAP:
 			row->h = SNAP_H;
+			break;
+		case ROW_CHOICE:
+			row->h = sheet->kind == SHEET_SETTINGS ? CHOICE_H : CHOICE_TALL;
 			break;
 		default:
 			row->h = ITEM_H;
@@ -2039,6 +2233,113 @@ static void snap_cell_box(const struct qoo_sheet *sheet, int cell, int *x, int *
 	*y = (SNAP_H - SNAP_CELL_H) / 2;
 }
 
+/* Where one of the things to choose from is within its row: at the right, or in
+ * a menu, which is narrow, across it and under the name. */
+static void choice_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
+		int cell, struct wlr_box *box) {
+	bool wide = sheet->kind == SHEET_SETTINGS;
+	int room = wide ? 300 : sheet->cw - 24;
+	int w = room / (row->nchoices > 0 ? row->nchoices : 1);
+	int left = wide ? sheet->cw - 12 - room - (row->tail[0] ? TAIL_W + 4 : 0) : 12;
+	*box = (struct wlr_box){left + cell * w, wide ? (row->h - CHOICE_CELL_H) / 2 :
+		row->h - CHOICE_CELL_H - 7, w, CHOICE_CELL_H};
+}
+
+/* "agent", small, after a name. */
+static double draw_tag(cairo_t *cr, double x, double middle, const float *color) {
+	int tw, th;
+	qoo_text_size("Sans 8", "agent", 0, &tw, &th);
+	qoo_rounded_rect(cr, x, middle - th / 2.0 - 1, tw + 10, th + 2, (th + 2) / 2.0);
+	cairo_set_source_rgba(cr, color[0], color[1], color[2], 0.26);
+	cairo_fill(cr);
+	qoo_text_draw(cr, "Sans 8", "agent", x + 5, middle - th / 2.0, tw + 2, text_color);
+	return tw + 10;
+}
+
+static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
+		double x, double y) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	struct sheet_row *row = &sheet->rows[index];
+	const float *owner = launcher->cursor->color;
+	bool wide = sheet->kind == SHEET_SETTINGS, selected = index == sheet->selected;
+	struct wlr_box first;
+	choice_box(sheet, row, 0, &first);
+	double lx = x + 12;
+	int right = row->nchoices ? first.x : sheet->cw - 12 - (row->tail[0] ? TAIL_W : 0);
+	int room = (wide ? right - 12 : sheet->cw - 24) - 4, tw, th;
+	if (selected) {
+		qoo_rounded_rect(cr, x + 2, y + 1, sheet->cw - 4, row->h - 2, 7);
+		cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], 0.10);
+		cairo_fill(cr);
+	}
+	/* The name, and what goes with it: under it, or in a menu beside it. */
+	qoo_text_size(FONT, "Ag", 0, &tw, &th);
+	double top = wide ? (row->value[0] ? y + 5 : y + (row->h - th) / 2.0) : y + 5;
+	if (row->swatch) {
+		cairo_arc(cr, lx + 6, top + th / 2.0, 5.5, 0, 2 * M_PI);
+		cairo_set_source_rgb(cr, row->color[0], row->color[1], row->color[2]);
+		cairo_fill(cr);
+		lx += 20;
+		room -= 20;
+	}
+	int tag = row->agent ? 48 : 0;
+	int value_w = 0;
+	if (!wide && row->value[0]) {
+		qoo_text_size("Sans 9", row->value, room / 2, &value_w, NULL);
+	}
+	double end = lx + qoo_text_draw(cr, FONT, row->label, lx, top,
+		room - tag - value_w - (value_w ? 10 : 0), text_color);
+	if (row->agent) {
+		draw_tag(cr, end + 8, top + th / 2.0 + 1, row->color);
+	}
+	if (row->value[0] && wide) {
+		qoo_text_draw(cr, "Sans 9", row->value, lx, top + th + 1, room, dim_color);
+	} else if (row->value[0]) {
+		qoo_text_draw(cr, "Sans 9", row->value, x + sheet->cw - 12 - value_w, top + 2,
+			value_w + 2, dim_color);
+	}
+	if (row->nchoices > 0) {
+		qoo_rounded_rect(cr, x + first.x, y + first.y, first.width * row->nchoices,
+			first.height, 6);
+		cairo_set_source_rgba(cr, 0, 0, 0, 0.28);
+		cairo_fill(cr);
+	}
+	for (int cell = 0; cell < row->nchoices; cell++) {
+		struct wlr_box box;
+		choice_box(sheet, row, cell, &box);
+		bool on = cell == row->pick, never = row->not & (1u << cell);
+		bool at = selected && cell == row->cell && !never;
+		if (on || at) {
+			qoo_rounded_rect(cr, x + box.x + 1.5, y + box.y + 1.5, box.width - 3,
+				box.height - 3, 5);
+			if (on && !row->implied) {
+				cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], at ? 0.80 : 0.62);
+				cairo_fill(cr);
+			} else {
+				cairo_set_source_rgba(cr, 1, 1, 1, at ? 0.16 : 0.06);
+				cairo_fill_preserve(cr);
+				/* (It follows from something else, and nobody said so here.) */
+				cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], on ? 0.75 : 0);
+				cairo_set_line_width(cr, 1);
+				cairo_stroke(cr);
+			}
+		}
+		qoo_text_size("Sans 9", row->choice[cell], box.width - 4, &tw, &th);
+		qoo_text_draw(cr, "Sans 9", row->choice[cell], x + box.x + (box.width - tw) / 2.0,
+			y + box.y + (box.height - th) / 2.0, box.width - 4, never ? faint_color :
+			on ? text_color : dim_color);
+	}
+	if (row->tail[0]) {
+		double bx = x + sheet->cw - 8 - TAIL_W;
+		qoo_rounded_rect(cr, bx, y + (row->h - 26) / 2.0, TAIL_W, 26, 6);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
+		cairo_fill(cr);
+		qoo_text_size(FONT_SMALL, row->tail, 0, &tw, &th);
+		qoo_text_draw(cr, FONT_SMALL, row->tail, bx + (TAIL_W - tw) / 2.0,
+			y + (row->h - th) / 2.0, TAIL_W, row->plain_tail ? text_color : danger_color);
+	}
+}
+
 static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		double x, double y) {
 	struct qoo_sheet *sheet = launcher->sheet;
@@ -2057,6 +2358,10 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	if (row->kind == ROW_TEXT) {
 		qoo_text_block(cr, FONT_SMALL, row->label, x + 12, y + 4, w - 24, 12,
 			dim_color);
+		return;
+	}
+	if (row->kind == ROW_CHOICE) {
+		draw_choice(cr, launcher, index, x, y);
 		return;
 	}
 	if (row->kind == ROW_SEP) {
@@ -2109,6 +2414,19 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		cairo_set_source_rgb(cr, row->color[0], row->color[1], row->color[2]);
 		cairo_fill(cr);
 		lx += 20;
+	}
+	if (row->mark) {
+		cairo_new_path(cr);
+		cairo_arc(cr, lx + 7, y + row->h / 2.0, 6, 0, 2 * M_PI);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.45);
+		cairo_set_line_width(cr, 1.3);
+		cairo_stroke(cr);
+		if (row->mark == 2) {
+			cairo_arc(cr, lx + 7, y + row->h / 2.0, 3.4, 0, 2 * M_PI);
+			cairo_set_source_rgb(cr, owner[0], owner[1], owner[2]);
+			cairo_fill(cr);
+		}
+		lx += 24;
 	}
 	double right = x + w - 12;
 	if (row->tail[0]) {
@@ -2229,7 +2547,8 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 		qoo_text_size(FONT_TITLE, "Ag", 0, &tw, &th);
 		qoo_text_draw(cr, FONT_TITLE, sheet->title, 20, (46 - th) / 2.0 + 2,
 			SIDEBAR_W - 20, text_color);
-		qoo_text_draw(cr, FONT_TITLE, page_names[sheet->page], sheet->cx + 12,
+		qoo_text_draw(cr, FONT_TITLE, sheet->page == PAGE_QOOERS && sheet->lend ?
+			"Lend to an agent" : page_names[sheet->page], sheet->cx + 12,
 			(46 - th) / 2.0 + 2, sheet->cw - 120, text_color);
 		qoo_text_size(FONT_SMALL, "Esc closes", 0, &tw, &th);
 		qoo_text_draw(cr, FONT_SMALL, "Esc closes", w - tw - 20, (46 - th) / 2.0 + 2,
@@ -2290,6 +2609,16 @@ static void sheet_prompt(struct qoo_cursor *cursor, const char *title,
 static struct qoo_sheet *sheet_open(struct qoo_cursor *cursor,
 	enum sheet_kind kind);
 
+/* What an adapter is told when it is started has changed: another one is, and
+ * lists the tasks again. The one that was chosen still is, if it is there. */
+static void lend_afresh(struct qoo_server *server, struct qoo_sheet *sheet) {
+	struct qoo_install *install = install_by_id(server, sheet->install);
+	if (install && !install->chosen && install_running(server, install)) {
+		install_stop(server, install, true);
+		install_start(server, install, NULL);
+	}
+}
+
 /* Do what a row is for. Returns false if the sheet is gone as a result. */
 static bool sheet_run(struct qoo_launcher *launcher, int action,
 		const struct sheet_row *from) {
@@ -2301,23 +2630,41 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	struct qoo_output *output = row.ref[0] ? qoo_output_by_name(server, row.ref) :
 		NULL;
 	struct qoo_toplevel *window = NULL;
+	struct qoo_person *who = NULL;
 	struct qoo_cursor *about = NULL;
-	if (action >= ACT_WIN_MAX && action <= ACT_WIN_SEEN) {
-		window = qoo_toplevel_by_id(server, row.a);
+	bool admin = qoo_cursor_admin(cursor);
+	if (action >= ACT_WIN_MAX && action <= ACT_WIN_SEND_SCREEN) {
+		window = qoo_toplevel_by_id(server, row.window);
 		/* (Asked again: things may have moved since the menu was made.) */
 		if (!window || !window->mapped ||
-				!may_do(server, cursor, action, row.a, row.b, row.ref)) {
+				!may_do(server, cursor, action, row.window, row.b, row.ref)) {
 			action = ACT_NONE;
 		}
 	} else if (action >= ACT_Q_RENAME && action <= ACT_Q_END) {
-		about = qoo_cursor_by_id(server, row.a);
-		if (!about) {
+		who = qoo_person_by_id(server, row.a);
+		about = who ? qoo_person_cursor(who) : NULL;
+		bool own = action == ACT_Q_RENAME || action == ACT_Q_NAME_SET ||
+			action == ACT_Q_COLOR || action == ACT_Q_MORE;
+		if (!who || (own && action != ACT_Q_MORE && !about) ||
+				!(admin || (own && about == cursor))) {
 			action = ACT_NONE;
 		}
+	} else if (!admin && action != ACT_DESK_GO && action != ACT_OPEN_SETTINGS &&
+			action != ACT_LAUNCHER && action != ACT_NONE) {
+		action = ACT_NONE; // (the rest is about how qoo is set up)
+	}
+	/* What was chosen, of what there is to choose from. Pressed again, it is
+	 * taken back, and what they may do is as it would be. */
+	bool chose = row.cell >= 0 && row.cell < row.nchoices && !(row.not & (1u << row.cell));
+	enum qoo_level level = !chose || (row.cell == row.pick && !row.implied) ?
+		QOO_UNSAID : (enum qoo_level)(row.cell + 1);
+	if (row.kind == ROW_CHOICE && action != ACT_NONE && action != row.tail_action && !chose) {
+		action = ACT_NONE;
 	}
 	struct qoo_grant *grant = about ? qoo_grant_for_cursor(server, about->id) : NULL;
-	struct qoo_install *install = action >= ACT_INSTALL_URL &&
-		action <= ACT_INSTALL_STOP ? install_by_id(server, row.a) : NULL;
+	struct qoo_install *install = (action >= ACT_INSTALL_URL &&
+		action <= ACT_INSTALL_STOP) || action == ACT_LEND_GO ?
+		install_by_id(server, row.a) : NULL;
 	char text[300];
 
 	switch (action) {
@@ -2333,13 +2680,15 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 		return false;
 	case ACT_Q_RENAME:
-		snprintf(text, sizeof(text), "Name for qooer %u", about->id);
+		snprintf(text, sizeof(text), "Name for %s", about->name);
 		row.action = ACT_Q_NAME_SET;
 		sheet_prompt(cursor, text, about->name, "",
 			"Enter to keep it. Empty goes back to the number.", &row);
 		return false;
+	case ACT_Q_MORE:
+		qoo_menu_qooer(cursor, who);
+		return false;
 	case ACT_OPEN_AGENTS:
-		qoo_setting_set(server, "agent.screen", output ? row.ref : NULL);
 		qoo_settings_open(cursor, "agents");
 		return false;
 	case ACT_OPEN_SETTINGS:
@@ -2405,20 +2754,20 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_DESK_FIT:
 		qoo_plane_toggle(cursor, false);
 		break;
-	case ACT_DESK_LET:
-	case ACT_WIN_LET: {
-		/* (For the cursor the row is about; with none, for every agent.) */
-		uint32_t who = action == ACT_WIN_LET ? (uint32_t)row.b : row.a;
-		struct qoo_grant *to = who ? qoo_grant_for_cursor(server, who) : NULL;
-		if (is_lent(server, cursor) || (who && !to)) {
-			break;
-		} else if (action == ACT_WIN_LET) {
-			qoo_window_let(window, to, row.check != 1);
-		} else if (output) {
-			qoo_desktop_let(output, row.b, to, row.check != 1);
+	case ACT_DESK_LEVEL:
+		if (output) {
+			struct qoo_person *of = row.a ? qoo_person_by_id(server, row.a) : NULL;
+			if ((of || !row.a) && !qoo_desktop_say(output, row.b, of, level)) {
+				qoo_notify_show(server, cursor, "That was not done", "It is the last "
+					"desktop they may be on. Let them onto another one first.");
+			}
 		}
 		break;
-	}
+	case ACT_WIN_LEVEL:
+		if (!row.a || qoo_person_by_id(server, row.a)) {
+			qoo_window_say(window, row.a, level);
+		}
+		break;
 
 	case ACT_WIN_MAX:
 		qoo_toplevel_toggle_maximize(window);
@@ -2453,16 +2802,6 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			qoo_toplevel_send_to_output(window, output);
 		}
 		break;
-	case ACT_WIN_SEEN:
-		qoo_audience_turn(server, (uint32_t)row.b, window->id);
-		break;
-	case ACT_SEEN_REST:
-		qoo_audience_turn(server, (uint32_t)row.b, 0);
-		break;
-	case ACT_SEEN_END:
-		qoo_audience_close(server, (uint32_t)row.b);
-		break;
-
 	case ACT_Q_NAME_SET:
 		qoo_cursor_set_name(about, row.value);
 		break;
@@ -2470,11 +2809,14 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_cursor_next_color(about);
 		break;
 	case ACT_Q_REMOVE:
-		if (qooer_removable(server, cursor, about)) {
-			uint32_t id = about->id;
+		if (about && qooer_removable(server, cursor, about)) {
+			uint32_t seat = who->seat;
 			qoo_cursor_destroy(about);
-			qoo_desktop_forget_cursor(server, id);
+			qoo_person_removed(server, seat);
 		}
+		break;
+	case ACT_Q_FORGET:
+		qoo_person_forget(who);
 		break;
 	case ACT_Q_PAUSE:
 		if (grant) {
@@ -2496,35 +2838,98 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			qoo_grant_set_fence(server, grant, next);
 		}
 		break;
-	case ACT_Q_OPEN:
-		if (output) {
-			qoo_desktop_set_open(output, row.b, about,
-				!qoo_desktop_open_to(output, row.b, about));
+	case ACT_Q_LEVEL:
+		if (level) { // (there is nothing for it to follow from)
+			qoo_person_level(who, level);
+		}
+		break;
+	case ACT_Q_OPENS:
+		who->opens = !who->opens;
+		break;
+	case ACT_Q_ADMIN:
+		qoo_person_admin(who, !who->admin);
+		break;
+	case ACT_Q_DESK:
+		if (output && !qoo_desktop_say(output, row.b, who, level)) {
+			qoo_notify_show(server, cursor, "That was not done", "It is the last "
+				"desktop they may be on. Let them onto another one first.");
 		}
 		break;
 	case ACT_Q_ONLY:
-	case ACT_Q_KEEP:
-		if (output) {
-			int to = action == ACT_Q_KEEP && qoo_cursor_kept(about, output) ? -1 : row.b;
+		if (output && about) {
 			/* "Only that desktop" means no other screen's either. */
-			if (qoo_desktop_keep_to(about, output, to) && to >= 0 && grant &&
+			if (qoo_desktop_keep_to(about, output, row.b) && row.b >= 0 && grant &&
 					grant->own_cursor) {
 				qoo_grant_set_fence(server, grant, output);
 			}
 		}
 		break;
-	case ACT_Q_WINDOWS:
-		if (grant && grant->own_cursor) {
-			qoo_grant_set_all_windows(server, grant, !grant->all_windows);
-		}
-		break;
 	case ACT_Q_END:
 		if (grant) {
 			qoo_grant_revoke(server, grant);
+		} else {
+			qoo_audience_close(server, qoo_audience_of(who));
 		}
 		break;
+	case ACT_NEW_LEVEL:
+		if (chose && row.b) {
+			qoo_setting_set(server, "agent.windows",
+				row.cell == 2 ? "all" : row.cell == 1 ? "use" : "own");
+		} else if (chose) {
+			qoo_setting_set(server, "people.level",
+				qoo_level_name((enum qoo_level)(row.cell + 1)));
+		}
+		break;
+
+	case ACT_LEND:
+		sheet->lend = true;
+		sheet->install = 0;
+		sheet->scroll = 0;
+		sheet->selected = -1;
+		break;
+	case ACT_LEND_BACK:
+		lend_leave(server);
+		sheet->lend = sheet->install != 0;
+		sheet->install = 0;
+		sheet->task[0] = '\0';
+		sheet->scroll = 0;
+		sheet->selected = -1;
+		break;
+	case ACT_LEND_TASK:
+		snprintf(sheet->task, sizeof(sheet->task), "%.95s", row.label);
+		break;
+	case ACT_LEND_MAY: {
+		bool acted = lend_acts(server);
+		qoo_setting_set(server, "agent.control", row.cell > 0 ? "on" : "off");
+		if (row.cell > 0) {
+			qoo_setting_set(server, "agent.windows", row.cell == 3 ? "all" :
+				row.cell == 2 ? "use" : "own");
+		}
+		if (acted != lend_acts(server)) {
+			lend_afresh(server, sheet);
+		}
+		break;
+	}
+	case ACT_LEND_DESKTOP:
+		qoo_setting_set(server, "agent.desktop", row.cell == 1 ? "on" : NULL);
+		break;
+	case ACT_LEND_SCREEN:
+		qoo_setting_set(server, "agent.screen", row.cell > 0 ? row.choice[row.cell] : NULL);
+		lend_afresh(server, sheet);
+		break;
+	case ACT_LEND_APART:
+		qoo_setting_set(server, "agent.apart", row.cell == 1 ? "on" : "door");
+		break;
+	case ACT_LEND_NAME: {
+		const char *now = qoo_setting_get(server, "agent.name");
+		if (strcmp(now ? now : "", row.value)) {
+			qoo_setting_set(server, "agent.name", row.value);
+			lend_afresh(server, sheet);
+		}
+		break;
+	}
 	case ACT_Q_ADD:
-		qoo_cursor_create(server, NULL, true);
+		qoo_cursor_create(server, NULL, NULL, true);
 		break;
 
 	case ACT_SET_MOD:
@@ -2580,21 +2985,6 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_setting_set(server, row.ref, now && !strcmp(now, "on") ? NULL : "on");
 		break;
 	}
-	case ACT_AGENT_SCREEN: {
-		const char *now = qoo_setting_get(server, "agent.screen");
-		struct qoo_output *next = NULL, *each;
-		bool after = !now || !now[0] || !qoo_output_by_name(server, now);
-		wl_list_for_each(each, &server->outputs, link) {
-			if (after) {
-				next = each;
-				break;
-			}
-			after = !strcmp(each->wlr_output->name, now);
-		}
-		qoo_setting_set(server, "agent.screen",
-			next ? next->wlr_output->name : NULL);
-		break;
-	}
 	case ACT_INSTALL_URL:
 		if (install && !clean_url(text, sizeof(text), row.value)) {
 			snprintf(server->install_note, sizeof(server->install_note),
@@ -2623,24 +3013,44 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	case ACT_INSTALL_LEND:
 		if (install) {
+			if (sheet->install != install->id) {
+				/* (What it was last lent to is offered, and not more than that.) */
+				snprintf(sheet->task, sizeof(sheet->task), "%s", install->task);
+				sheet->scroll = 0;
+				sheet->selected = -1;
+			}
+			sheet->install = install->id;
 			install_start(server, install, NULL);
 		}
 		break;
-	case ACT_INSTALL_TASK:
-		if (install) {
-			/* Its number in the list the adapter printed, to that same
-			 * adapter, which knows exactly which task that was. The name is
-			 * kept only to mark it in the list next time: a name is never
-			 * handed to a new adapter in place of a choice. */
-			snprintf(text, sizeof(text), "%d\n", row.b);
-			install_say(install, text);
-			snprintf(install->task, sizeof(install->task), "%.95s", row.label);
-			installs_save(server);
+	case ACT_LEND_GO: {
+		/* Its number in the list the adapter printed, to that same adapter,
+		 * which knows exactly which task that was: the one on the button. */
+		char tasks[AGENT_TASKS][96];
+		int numbers[AGENT_TASKS];
+		int n = install && install_waits(server, install) ?
+			install_tasks(server, install, tasks, numbers) : 0;
+		for (int t = 0; t < n; t++) {
+			if (!strcmp(tasks[t], sheet->task)) {
+				snprintf(text, sizeof(text), "%d\n", numbers[t]);
+				install_say(install, text);
+				install->chosen = install->allowed = true;
+				install->allowed_at = qoo_now_msec();
+				snprintf(install->task, sizeof(install->task), "%.95s", tasks[t]);
+				installs_save(server);
+				sheet->lend = false;
+				sheet->install = 0;
+				sheet->scroll = 0;
+				sheet->selected = -1;
+				break;
+			}
 		}
 		break;
+	}
 	case ACT_INSTALL_STOP:
 		if (install) {
 			install_stop(server, install, false);
+			install->chosen = false;
 		}
 		break;
 	case ACT_INSTALL_DRAFT:
@@ -2742,6 +3152,11 @@ static void sheet_step(struct qoo_launcher *launcher, int by) {
 static void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	sheet->page = (page % PAGE_COUNT + PAGE_COUNT) % PAGE_COUNT;
+	if (sheet->install) {
+		lend_leave(launcher->cursor->server);
+	}
+	sheet->lend = false;
+	sheet->install = 0;
 	npictures = -1;
 	sheet->scroll = 0;
 	sheet->selected = -1;
@@ -2782,6 +3197,15 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		if (row && row->kind == ROW_SNAP) {
 			row->b = ((row->b < 0 ? 0 : row->b) +
 				(sym == XKB_KEY_Right ? 1 : SNAP_CELLS - 1)) % SNAP_CELLS;
+		} else if (row && row->kind == ROW_CHOICE && row->nchoices > 0) {
+			int by = sym == XKB_KEY_Right ? 1 : -1;
+			int cell = (row->cell >= 0 ? row->cell : row->pick) + by;
+			while (cell >= 0 && cell < row->nchoices && (row->not & (1u << cell))) {
+				cell += by;
+			}
+			if (cell >= 0 && cell < row->nchoices) {
+				row->cell = cell;
+			}
 		} else if (sheet->kind == SHEET_SETTINGS && !field) {
 			sheet_set_page(launcher, sheet->page + (sym == XKB_KEY_Right ? 1 : -1));
 			return true;
@@ -2794,7 +3218,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	case XKB_KEY_Delete:
 		/* (Not from a box being typed in, where it would be meant for the
 		 * text: "Remove" is a click there.) */
-		if (row && row->tail_action && !field) {
+		if (row && row->tail_action && !row->plain_tail && !field) {
 			return sheet_run(launcher, row->tail_action, row);
 		}
 		return true;
@@ -2893,6 +3317,21 @@ static int snap_cell_at(struct qoo_sheet *sheet, struct sheet_row *row, double x
 	return -1;
 }
 
+static int choice_at(struct qoo_sheet *sheet, struct sheet_row *row, double x,
+		double y) {
+	for (int cell = 0; cell < row->nchoices; cell++) {
+		struct wlr_box box;
+		choice_box(sheet, row, cell, &box);
+		box.y -= 5; // (a little more to hit than there is to see)
+		box.height += 10;
+		if (wlr_box_contains_point(&box, x - sheet->cx,
+				y - sheet->cy + sheet->scroll - row->y)) {
+			return cell;
+		}
+	}
+	return -1;
+}
+
 void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	double x = lx - launcher->x, y = ly - launcher->y;
@@ -2921,6 +3360,11 @@ void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 		int cell = snap_cell_at(sheet, row, x, y);
 		if (cell >= 0) {
 			row->b = cell;
+			sheet_run(launcher, row->action, row);
+		}
+	} else if (row->kind == ROW_CHOICE) {
+		row->cell = choice_at(sheet, row, x, y);
+		if (row->cell >= 0) {
 			sheet_run(launcher, row->action, row);
 		}
 	} else if (row->kind == ROW_FIELD) {
@@ -2954,6 +3398,10 @@ void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 				sheet->rows[index].b = cell;
 				changed = true;
 			}
+		} else if (sheet->rows[index].kind == ROW_CHOICE) {
+			int cell = choice_at(sheet, &sheet->rows[index], x, y);
+			changed = changed || cell != sheet->rows[index].cell;
+			sheet->rows[index].cell = cell;
 		}
 	}
 	if (changed) {
@@ -2988,6 +3436,9 @@ void qoo_sheet_leave(struct qoo_cursor *cursor) {
 }
 
 void qoo_sheet_free(struct qoo_sheet *sheet) {
+	if (sheet->install) {
+		lend_leave(sheet->launcher->cursor->server);
+	}
 	if (sheet->timer) {
 		wl_event_source_remove(sheet->timer);
 	}
@@ -3085,7 +3536,7 @@ void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	}
 }
 
-void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_cursor *about) {
+void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about) {
 	if (is_lent(cursor->server, cursor)) {
 		return;
 	}
@@ -3145,6 +3596,10 @@ void qoo_settings_open(struct qoo_cursor *cursor, const char *page) {
 			sheet->page = p;
 		}
 	}
+	if (page && !strcmp(page, "agents")) { // (which is a step on that of the qooers)
+		sheet->page = PAGE_QOOERS;
+		sheet->lend = true;
+	}
 	sheet->timer = wl_event_loop_add_timer(server->loop, sheet_handle_timer, sheet);
 	wl_event_source_timer_update(sheet->timer, 1500);
 	sheet_finish(cursor, sheet);
@@ -3156,7 +3611,7 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	static const char *const kinds[] = {"menu", "prompt", "settings"};
 	static const char *const rows[] = {"header", "text", "separator", "item",
-		"field", "snap"};
+		"field", "snap", "choice"};
 	fprintf(out, "{\"cursor\":%u,\"kind\":\"%s\",\"x\":%d,\"y\":%d,\"width\":%d,"
 		"\"height\":%d,\"selected\":%d,\"title\":", launcher->cursor->id,
 		kinds[sheet->kind], launcher->x, launcher->y, launcher->width,
@@ -3193,6 +3648,30 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 				"\"height\":%d}", row->tail,
 				launcher->x + sheet->cx + sheet->cw - 8 - TAIL_W, launcher->y + y,
 				TAIL_W, row->h);
+		}
+		if (row->agent) {
+			fputs(",\"agent\":true", out);
+		}
+		if (row->mark) {
+			fprintf(out, ",\"on\":%s", row->mark == 2 ? "true" : "false");
+		}
+		if (row->nchoices > 0) {
+			fputs(",\"pick\":", out);
+			qoo_json_string(out, row->pick < 0 ? "" : row->levels ?
+				qoo_level_name((enum qoo_level)(row->pick + 1)) : row->choice[row->pick]);
+			fprintf(out, ",\"said\":%s,\"cells\":[", row->implied ? "false" : "true");
+			for (int cell = 0; cell < row->nchoices; cell++) {
+				struct wlr_box box;
+				choice_box(sheet, row, cell, &box);
+				fprintf(out, "%s{\"name\":", cell ? "," : "");
+				qoo_json_string(out, row->levels ?
+					qoo_level_name((enum qoo_level)(cell + 1)) : row->choice[cell]);
+				fprintf(out, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,"
+					"\"enabled\":%s}", launcher->x + sheet->cx + box.x,
+					launcher->y + y + box.y, box.width, box.height,
+					row->not & (1u << cell) ? "false" : "true");
+			}
+			fputc(']', out);
 		}
 		if (row->kind == ROW_SNAP) {
 			fputs(",\"cells\":[", out);

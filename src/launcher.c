@@ -426,7 +426,7 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 }
 
 void qoo_launcher_open(struct qoo_cursor *cursor) {
-	if (cursor->launcher || cursor->server->locked) {
+	if (cursor->launcher || cursor->server->locked || !qoo_may_open(cursor)) {
 		return;
 	}
 	struct qoo_server *server = cursor->server;

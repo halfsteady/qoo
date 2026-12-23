@@ -29,12 +29,17 @@ static const float palette[][3] = {
 static void cursor_restyled(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
 	char key[32], value[64];
+	/* (An agent's label says what it is there for: that stays.) */
+	qoo_person_like(cursor->who, cursor->who->agent ? NULL : cursor->name,
+		cursor->color);
 	snprintf(key, sizeof(key), "qooer.%u", cursor->id);
 	snprintf(value, sizeof(value), "%s|#%02x%02x%02x", cursor->name,
 		(unsigned)(cursor->color[0] * 255 + 0.5f),
 		(unsigned)(cursor->color[1] * 255 + 0.5f),
 		(unsigned)(cursor->color[2] * 255 + 0.5f));
-	qoo_setting_set(server, key, value);
+	if (!cursor->who->stays) { // (they are remembered by name)
+		qoo_setting_set(server, key, value);
+	}
 	if (cursor->snap_rect) {
 		wlr_scene_node_destroy(&cursor->snap_rect->node); // (made again, tinted)
 		cursor->snap_rect = NULL;
@@ -670,7 +675,16 @@ bool qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 	wlr_output_layout_closest_point(cursor->server->output_layout,
 		cursor->fence ? cursor->fence->wlr_output : NULL, lx, ly, &lx, &ly);
 	cursor_hit_test(cursor, lx, ly, &hit);
-	return hit.part == QOO_HIT_BARRED;
+	return hit.part == QOO_HIT_BARRED || (hit.toplevel && hit.part != QOO_HIT_SURFACE &&
+		!qoo_may(cursor, hit.toplevel, QOO_ALL)); // (its frame moves it, or closes it)
+}
+
+/* Is it at a screen that shows a desktop which is closed to it? (Not one that is
+ * a program's, or in a picture of somebody's own: those go elsewhere.) */
+static bool turned_away(struct qoo_cursor *cursor) {
+	struct qoo_output *output = qoo_cursor_output(cursor);
+	return output && !cursor->guest && !qoo_cursor_roams(cursor) &&
+		!qoo_desktop_open_to(output, output->desktop, cursor);
 }
 
 /* Work out what is under the cursor and deliver enter/motion to it. */
@@ -697,10 +711,15 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		}
 		cursor_show_image(cursor);
 	}
-	if (live != cursor->shown) {
-		cursor_set_shown(cursor, live);
+	bool away = !live && turned_away(cursor);
+	if ((live || away) != cursor->shown) {
+		cursor_set_shown(cursor, live || away);
 	}
 	cursor_update_tag(cursor);
+	if (away) {
+		qoo_panel_hover(cursor);
+		qoo_cursor_set_shape(cursor, QOO_SHAPE_NOT_ALLOWED);
+	}
 	if (!live) {
 		return;
 	}
@@ -758,7 +777,8 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 			sx = hit.sx;
 			sy = hit.sy;
 		} else if (hit.part == QOO_HIT_BORDER) {
-			shape = qoo_shape_for_edges(hit.edges);
+			shape = qoo_may(cursor, hit.toplevel, QOO_ALL) ?
+				qoo_shape_for_edges(hit.edges) : QOO_SHAPE_ARROW;
 		} else if (hit.part == QOO_HIT_BARRED) {
 			shape = QOO_SHAPE_NOT_ALLOWED;
 		} else if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner == cursor) {
@@ -809,7 +829,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel, enum qoo_cursor_mode mode,
 		uint32_t edges) {
-	if (cursor->guest) {
+	if (cursor->guest || !qoo_may(cursor, toplevel, QOO_ALL)) {
 		return; // (to use a window is not to move it)
 	}
 	/* One cursor per window at a time for move/resize. */
@@ -1026,7 +1046,7 @@ static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
 		cursor->forwarded[cursor->nforwarded++] = button;
 		cs->pressed_at = qoo_now_msec();
 		qoo_cseat_acted(cs, cursor);
-		cs->guests = cursor->guest != 0;
+		qoo_cseat_by(cs, cursor);
 		hands_on(cursor, cs);
 		wlr_seat_pointer_notify_button(cs->seat, time, button,
 			WL_POINTER_BUTTON_STATE_PRESSED);
@@ -1074,6 +1094,12 @@ void qoo_cursor_drop_buttons(struct qoo_cursor *cursor) {
 	qoo_cursor_release_buttons(cursor);
 }
 
+/* On an infinite desktop there is no screen to fill. (What was filled before it
+ * was one can be let go of.) */
+static bool fills_nothing(struct qoo_toplevel *toplevel) {
+	return qoo_toplevel_on_plane(toplevel) && toplevel->tile == QOO_TILE_NONE;
+}
+
 void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		uint32_t button, enum wl_pointer_button_state state) {
 	struct qoo_server *server = cursor->server;
@@ -1091,7 +1117,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 			struct qoo_cseat *cs = cursor->pointer_cseat;
 			if (cs && cs->pointer_owner == cursor) {
 				qoo_cseat_acted(cs, cursor);
-				cs->guests = cursor->guest != 0;
+				qoo_cseat_by(cs, cursor);
 				hands_on(cursor, cs);
 				wlr_seat_pointer_notify_button(cs->seat, time, button, state);
 			}
@@ -1107,7 +1133,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	}
 
 	qoo_cursor_arrive(cursor);
-	if (!qoo_cursor_live(cursor)) {
+	if (!qoo_cursor_live(cursor) && !turned_away(cursor)) {
 		return; // not on the desktop that is showing: nothing there is its to press
 	}
 	if (cursor->buttons_down++ == 0) {
@@ -1128,6 +1154,13 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
 	struct qoo_hit hit;
 	cursor_hit_test(cursor, lx, ly, &hit);
+	if (turned_away(cursor)) {
+		/* What is showing is closed to them. They can turn to another. */
+		if (hit.part == QOO_HIT_PANEL) {
+			qoo_panel_click(cursor, button, lx, ly);
+		}
+		return;
+	}
 
 	/* The shell first: launchers, notifications, the panel. */
 	if (hit.part == QOO_HIT_LAUNCHER) {
@@ -1197,7 +1230,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		/* Double-click on the empty desktop: a terminal for this cursor.
 		 * (A mouse-only way in, for when shortcuts are out of reach.) */
 		if (button == BTN_LEFT && cursor->desktop_click_time != 0 && same_spot &&
-				time - cursor->desktop_click_time < 400) {
+				time - cursor->desktop_click_time < 400 && qoo_may_open(cursor)) {
 			cursor->desktop_click_time = 0;
 			qoo_spawn(server, cursor, server->terminal_cmd);
 		} else if (button == BTN_LEFT) {
@@ -1211,6 +1244,9 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	cursor->desktop_click_time = 0;
 	/* Clicking a window focuses it for this cursor, and only this cursor. */
 	cursor_take(cursor, hit.toplevel);
+	if (hit.part != QOO_HIT_SURFACE && !qoo_may(cursor, hit.toplevel, QOO_ALL)) {
+		return; // (what its frame does is not theirs to do)
+	}
 
 	if (mods & server->mod) {
 		if (button == BTN_LEFT) {
@@ -1234,7 +1270,8 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		cursor->title_click_time = time;
 		if (hit.control == QOO_CONTROL_CLOSE) {
 			wlr_xdg_toplevel_send_close(hit.toplevel->xdg_toplevel);
-		} else if (hit.control == QOO_CONTROL_MAXIMIZE || again) {
+		} else if (hit.control == QOO_CONTROL_MAXIMIZE ||
+				(again && !fills_nothing(hit.toplevel))) {
 			qoo_toplevel_toggle_maximize(hit.toplevel); // also on double-click
 		} else if (hit.control == QOO_CONTROL_MINIMIZE) {
 			qoo_toplevel_set_minimized(hit.toplevel, true);
@@ -1437,8 +1474,16 @@ static void cursor_handle_pinch_end(struct wl_listener *listener, void *data) {
 
 /* ---- lifecycle --------------------------------------------------------- */
 
+/* The colour that the n-th of them has, from 1. */
+void qoo_cursor_palette(uint32_t n, float color[4]) {
+	const float *rgb = palette[(n - 1) % (sizeof(palette) / sizeof(palette[0]))];
+	memcpy(color, rgb, 3 * sizeof(*color));
+	color[3] = 1.0f;
+}
+
+/* (`who` it is for; NULL: whoever comes to the main screen next.) */
 struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
-		const char *name, bool persistent) {
+		struct qoo_person *who, const char *name, bool persistent) {
 	struct qoo_cursor *cursor = calloc(1, sizeof(*cursor));
 	cursor->server = server;
 	cursor->persistent = persistent;
@@ -1457,16 +1502,11 @@ struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 	} else {
 		snprintf(cursor->name, sizeof(cursor->name), "%u", id);
 	}
-	size_t ncolors = sizeof(palette) / sizeof(palette[0]);
-	const float *rgb = palette[(id - 1) % ncolors];
-	cursor->color[0] = rgb[0];
-	cursor->color[1] = rgb[1];
-	cursor->color[2] = rgb[2];
-	cursor->color[3] = 1.0f;
+	qoo_cursor_palette(id, cursor->color);
 	/* What this one was called and coloured last time, if it was changed. */
 	char key[32];
 	snprintf(key, sizeof(key), "qooer.%u", id);
-	const char *saved = qoo_setting_get(server, key);
+	const char *saved = who && !who->agent ? NULL : qoo_setting_get(server, key);
 	if (saved) {
 		const char *bar = strchr(saved, '|');
 		unsigned r, g, b;
@@ -1480,6 +1520,12 @@ struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 			memcpy(cursor->name, saved, len);
 			cursor->name[len] = '\0';
 		}
+	}
+	cursor->who = who ? who : qoo_person_at(server, id);
+	if (who && who->stays) {
+		memcpy(cursor->color, who->color, sizeof(cursor->color)); // (theirs already)
+	} else {
+		qoo_person_like(cursor->who, who ? NULL : cursor->name, cursor->color);
 	}
 
 	cursor->wlr_cursor = wlr_cursor_create();
@@ -1636,7 +1682,9 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 		wlr_scene_node_destroy(&cursor->snap_rect->node);
 	}
 	cursor_drop_images(cursor);
+	struct qoo_person *who = cursor->who;
 	free(cursor);
+	qoo_person_gone(who);
 	qoo_views_sync(server); // (a desktop kept going for it alone can stop)
 	qoo_panel_update(server);
 }

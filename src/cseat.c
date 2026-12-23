@@ -147,6 +147,14 @@ void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 }
 
 /* Whose doing is it, if anybody has just done something there? */
+/* Somebody has clicked or typed there: what the app does next is theirs. */
+void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	struct qoo_toplevel *in = cursor->focus && cursor->focus->cseat == cs ?
+		cursor->focus : NULL;
+	cs->guests = cursor->guest != 0;
+	cs->user = in ? !qoo_may(cursor, in, QOO_ALL) : cs->guests;
+}
+
 struct qoo_cursor *qoo_cseat_actor(struct qoo_cseat *cs) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &cs->server->cursors, link) {

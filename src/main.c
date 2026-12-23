@@ -97,6 +97,7 @@ int main(int argc, char *argv[]) {
 		wlr_log(WLR_ERROR, "failed to create backend");
 		return 1;
 	}
+	qoo_people_init(&server);
 	qoo_desktop_init(&server);
 	server.renderer = wlr_renderer_autocreate(server.backend);
 	if (!server.renderer) {
@@ -169,7 +170,7 @@ int main(int argc, char *argv[]) {
 	}
 
 	/* Cursor 1 always exists. */
-	struct qoo_cursor *first = qoo_cursor_create(&server, NULL, true);
+	struct qoo_cursor *first = qoo_cursor_create(&server, NULL, NULL, true);
 
 	setenv("WAYLAND_DISPLAY", socket, true);
 	if (!qoo_ipc_init(&server, socket)) {

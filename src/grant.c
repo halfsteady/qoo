@@ -81,9 +81,10 @@ struct qoo_grant *qoo_grant_for_cursor(struct qoo_server *server,
 	return NULL;
 }
 
-/* Share `cursor`, or with none a new cursor made for the purpose. */
+/* Share `cursor`, or with none a new cursor made for the purpose: that is an
+ * agent's, or if that is said, somebody's whom qoo knows already. */
 struct qoo_grant *qoo_grant_create(struct qoo_server *server,
-		struct qoo_cursor *cursor, const char *label, bool view) {
+		struct qoo_cursor *cursor, struct qoo_person *who, const char *label, bool view) {
 	if (cursor && qoo_grant_for_cursor(server, cursor->id)) {
 		return NULL; // one share per cursor
 	}
@@ -109,9 +110,15 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 			*at = '\0';
 		}
 		qoo_text_copy(name, sizeof(name), whole);
-		cursor = qoo_cursor_create(server, name, true);
+		if (!who) {
+			who = qoo_person_new(server, name);
+			who->agent = true;
+			who->level = qoo_level_chosen(server, true);
+			who->most = view ? QOO_SEE : QOO_ALL;
+			who->opens = !view; // (its own apps it may use, whatever else)
+		}
+		cursor = qoo_cursor_create(server, who, name, true);
 		grant->own_cursor = true;
-		qoo_desktop_forget_cursor(server, cursor->id); // (a new one: nothing left over)
 	} else {
 		/* What a person had open (Settings, say) is not lent along. */
 		qoo_launcher_close(cursor);
@@ -119,7 +126,6 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 	grant->id = ++server->next_grant_id;
 	grant->revision = 1;
 	grant->view = view;
-	grant->all_windows = !grant->own_cursor || qoo_access_chosen(server);
 	grant->apart = qoo_apart_chosen(server);
 	qoo_apart_folder(server, grant);
 	grant->cursor = cursor->id;
@@ -142,13 +148,17 @@ void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant) {
 	wlr_log(WLR_INFO, "share %u (\"%s\") ended", grant->id, grant->label);
 	wl_list_remove(&grant->link);
 	qoo_door_over(server, grant->id);
-	qoo_access_forget(server, grant->id);
+	bool agents = grant->own_cursor;
 	free(grant);
 	if (remove) {
-		uint32_t id = cursor->id;
-		qoo_cursor_destroy(cursor);
-		qoo_desktop_forget_cursor(server, id);
-	} else if (cursor && cursor->fence) {
+		qoo_cursor_destroy(cursor); // (and whoever it stood for)
+	} else if (cursor && agents) {
+		/* The only one there is. It is for whoever comes to the desk now. */
+		struct qoo_person *who = cursor->who;
+		cursor->who = qoo_person_at(server, cursor->id);
+		qoo_person_gone(who);
+	}
+	if (!remove && cursor && cursor->fence) {
 		cursor->fence = NULL; // its own again: the whole desktop
 		wlr_cursor_map_to_output(cursor->wlr_cursor, NULL);
 	}
@@ -274,7 +284,6 @@ void qoo_grant_cursor_gone(struct qoo_server *server, uint32_t cursor) {
 	if (grant) {
 		wl_list_remove(&grant->link);
 		qoo_door_over(server, grant->id);
-		qoo_access_forget(server, grant->id);
 		free(grant);
 	}
 }
@@ -301,7 +310,12 @@ void qoo_grant_write(struct qoo_server *server, FILE *out,
 		return;
 	}
 	if (!grant->view) {
-		fprintf(out, ",\"windows\":\"%s\"", grant->all_windows ? "all" : "own");
+		/* (In the words of before there was more to it than that; then all.) */
+		fprintf(out, ",\"windows\":\"%s\"", !cursor || !qoo_held(cursor) ? "all" : "own");
+	}
+	if (cursor) {
+		fprintf(out, ",\"person\":%u,\"level\":\"%s\"", cursor->who->id,
+			qoo_level_name(cursor->who->admin ? QOO_ALL : cursor->who->level));
 	}
 	qoo_apart_write(server, out, grant);
 	fputc('}', out);
@@ -428,7 +442,8 @@ void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size) {
  * cursor's click does not count, and leaving it alone refuses.
  */
 bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
-		struct qoo_output *screen, enum qoo_apart apart, bool all_windows) {
+		struct qoo_output *screen, enum qoo_apart apart, enum qoo_level level,
+		pid_t pid, bool answered) {
 	struct qoo_ask *ask = &server->ask;
 	if (ask->state == QOO_ASK_PENDING || server->locked) {
 		return false;
@@ -459,14 +474,16 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
 			"It can use: %s.\n"
 			"Its programs: %s.\n"
 			"Leave this alone to refuse.",
-			ask->label, where, all_windows ? "every window it can see" :
+			ask->label, where, level >= QOO_ALL ? "every window it can see" :
+			level == QOO_USE ? "every window it can see, by clicking and typing in it" :
 			"the windows it opens, and those you open to it",
 			apart == QOO_APART_BOX ? "in a container, without your files or a network" :
 			"run as you, with your files and network");
 	}
-	uint32_t toast = qoo_notify_ask(server, view ? "Let an agent watch this desktop?" :
-		"Lend a cursor to an agent?", body, 45000);
-	if (!toast) {
+	/* (Somebody has just said yes to this one, where it said the same.) */
+	uint32_t toast = answered ? 0 : qoo_notify_ask(server, view ?
+		"Let an agent watch this desktop?" : "Lend a cursor to an agent?", body, 45000);
+	if (!toast && !answered) {
 		return false;
 	}
 	ask->id++;
@@ -475,9 +492,13 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
 	ask->grant = 0;
 	ask->view = view;
 	ask->apart = apart;
-	ask->all_windows = all_windows;
+	ask->level = level;
 	ask->asker = server->ipc_current;
+	ask->pid = pid;
 	ask->collected = false;
+	if (answered) {
+		qoo_grant_ask_answer(server, 0, true);
+	}
 	return true;
 }
 
@@ -510,10 +531,11 @@ void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow)
 		struct qoo_output *screen = ask->screen[0] ?
 			qoo_output_by_name(server, ask->screen) : NULL;
 		struct qoo_grant *grant = ask->screen[0] && !screen ? NULL :
-			qoo_grant_create(server, NULL, ask->label, ask->view);
+			qoo_grant_create(server, NULL, NULL, ask->label, ask->view);
 		if (grant) {
 			grant->apart = ask->apart; // (as the question said)
-			grant->all_windows = ask->all_windows;
+			grant->pid = ask->pid;
+			qoo_cursor_by_id(server, grant->cursor)->who->level = ask->level;
 		}
 		if (grant && screen) {
 			qoo_grant_set_fence(server, grant, screen);
@@ -668,13 +690,26 @@ static bool one_of(const char *word, const char *const *list) {
 	return false;
 }
 
-/* Somebody else's window: it may be looked at, and that is all. */
+/* What this share may do with that window: look at it, go to it to click and
+ * type there, and whatever is done to the window itself, each more than the
+ * one before. */
 static const char *check_window(struct qoo_server *server, struct qoo_cursor *self,
 		char *const *word) {
-	const char *window = strcmp(word[0], "shot") ? command_window(word) : NULL;
+	const char *window = command_window(word);
 	struct qoo_toplevel *toplevel = window ?
 		qoo_toplevel_by_id(server, (uint32_t)atoi(window)) : NULL;
-	return toplevel && !qoo_may_use(self, toplevel) ? QOO_NOT_ITS : NULL;
+	if (!toplevel) {
+		return NULL;
+	}
+	enum qoo_level level = qoo_level_of(self->who, toplevel, NULL);
+	if (level == QOO_NOTHING) {
+		return "there is no such window"; // (it is not told that there is one)
+	} else if (!strcmp(word[0], "shot")) {
+		return level < QOO_SEE ? "that window is not this share's to see" : NULL;
+	} else if (level < QOO_USE) {
+		return QOO_NOT_ITS;
+	}
+	return level < QOO_ALL && strcmp(word[0], "focus") ? QOO_NOT_TO_MOVE : NULL;
 }
 
 /* `word` is the command and what follows it, "" where there is no more. */

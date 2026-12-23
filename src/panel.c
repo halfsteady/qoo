@@ -11,6 +11,7 @@
  */
 #include <math.h>
 #include <linux/input-event-codes.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -616,6 +617,12 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		struct qoo_grant *grant = qoo_grant_for_cursor(server, about->id);
 		struct qoo_output *at = NULL;
 		int on = qoo_cursor_desktop(about, &at);
+		static const char *const may[] = {"", "see nothing", "see boxes, and not what is "
+			"in them", "look", "click and type in every window", "do everything"};
+		const char *does = about->who->admin ? "do everything, and say who may do what" :
+			about->who->level < QOO_USE && about->who->opens ?
+			"look, and use what they open" : may[about->who->level < about->who->most ?
+			about->who->level : about->who->most];
 		char where[40] = "";
 		if (at) {
 			qoo_desktop_label(at, on, where, sizeof(where));
@@ -626,11 +633,11 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 				"and type in the windows you let them use%s",
 				grant->paused ? " (paused now)" : "");
 		} else if (grant) {
-			SAY("\nLent to %s\nIt may %s%s", grant->label,
-				grant->view ? "look, not touch" : grant->all_windows ?
-				"click and type in every window" : "click and type in its own windows, "
-				"and those open to it",
-				grant->paused ? " (paused now)" : "");
+			SAY("\nAn agent, lent to %s\nIt may %s%s", grant->label, grant->view ?
+				"look, not touch" : about->who->level < QOO_USE && about->who->opens ?
+				"look, and use what it opens" : does, grant->paused ? " (paused now)" : "");
+		} else if (about != cursor) {
+			SAY("\nThey may %s", does);
 		}
 		if (at) {
 			SAY("\nOn %s%s%s", at->desktop_names[on][0] || at->desktop_owner[on] ?
@@ -689,15 +696,11 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			}
 		}
 		char names[200];
-		struct qoo_let *let = qoo_desktop_let_of(output, d);
-		names[0] = '\0';
-		if (let) {
-			qoo_let_names(server, let, names, sizeof(names));
-		}
+		qoo_access_words(server, qoo_desktop_access(output, d), names, sizeof(names));
 		if (names[0]) {
-			SAY("\nIts windows are open to %s", names);
+			SAY("\nWhat is on it: %s", names);
 		}
-		SAY("\nRight-click to rename, colour or share it, or to %s",
+		SAY("\nRight-click to rename or colour it, to say who may use it, or to %s",
 			output->planes[d].on ? "give it edges again" : "make it infinite");
 	} else if (cursor->hover_kind == PANEL_WINDOW) {
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, cursor->hover_id);
@@ -709,9 +712,10 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			SAY("\nStarted by %.60s", toplevel->started_by);
 		}
 		char names[200];
-		qoo_let_names(server, &toplevel->let, names, sizeof(names));
+		qoo_access_words(server, &toplevel->access, names, sizeof(names));
 		if (names[0]) {
-			SAY("\nOpen to %s", names);
+			names[0] = (char)toupper((unsigned char)names[0]);
+			SAY("\n%s", names);
 		}
 		struct qoo_cursor *in;
 		bool first = true;
@@ -1076,7 +1080,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 		} else if (item->kind == PANEL_CURSOR && button == BTN_RIGHT) {
 			struct qoo_cursor *about = qoo_cursor_by_id(server, item->id);
 			if (about) {
-				qoo_menu_qooer(cursor, about);
+				qoo_menu_qooer(cursor, about->who);
 			}
 			return;
 		} else if (item->kind == PANEL_DESKTOP && button == BTN_RIGHT) {
@@ -1094,7 +1098,8 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			 * a program can do with a lent cursor, for itself or another. A
 			 * person whose own cursor is lent, with their mouse, can.) */
 			struct qoo_grant *grant = qoo_grant_for_cursor(server, item->id);
-			if (!grant || (qoo_grant_for_cursor(server, cursor->id) &&
+			if (!grant || !qoo_cursor_admin(cursor) ||
+					(qoo_grant_for_cursor(server, cursor->id) &&
 					server->ipc_current)) {
 				break;
 			}
@@ -1124,15 +1129,18 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			if (!toplevel || !qoo_may_use(cursor, toplevel)) {
 				return;
 			}
+			bool own = qoo_may(cursor, toplevel, QOO_ALL);
 			if (button == BTN_MIDDLE) {
-				wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+				if (own) {
+					wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+				}
 			} else if (button != BTN_LEFT) {
 				return;
 			} else if (cursor->focus == toplevel && panel_is_frontmost(toplevel)) {
 				/* Clicking the button of the window I am already in, and
 				 * can see, tucks it away, unless someone else is working
 				 * in it too. */
-				if (qoo_toplevel_focus_count(toplevel) == 1) {
+				if (qoo_toplevel_focus_count(toplevel) == 1 && own) {
 					qoo_toplevel_set_minimized(toplevel, true);
 				}
 			} else {

@@ -1,0 +1,401 @@
+/*
+ * Qooers: everybody who is here, or has been.
+ *
+ * A qooer is a person, or an agent (a program that was lent a cursor, which is
+ * the same thing with a label on it). They have a name, a colour, and what they
+ * may do (access.c). Whoever sits at the main screen is an admin until an admin
+ * says otherwise: they may do everything, and say what the others may.
+ *
+ * One who has come in by a screen of their own is known by their name from then
+ * on, and what was said of them is still so when they come again. There is no
+ * sign-in: a name is only a name. Those at the main screen are known by the
+ * number of their cursor, and an agent lasts as long as its loan.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "qoo.h"
+
+struct qoo_person *qoo_person_by_id(struct qoo_server *server, uint32_t id) {
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who->id == id) {
+			return who;
+		}
+	}
+	return NULL;
+}
+
+/* One who is known by name. */
+struct qoo_person *qoo_person_by_name(struct qoo_server *server, const char *name) {
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who->stays && !strcmp(who->name, name)) {
+			return who;
+		}
+	}
+	return NULL;
+}
+
+/* A name as it can be shown and kept: one line, and none of the signs that the
+ * settings are written with. */
+void qoo_person_clean(char *to, size_t size, const char *from) {
+	char plain[128];
+	qoo_text_copy(plain, sizeof(plain), from);
+	size_t n = 0;
+	for (const char *p = plain; *p; p++) {
+		if (!strchr("|,=\"\\", *p) && !(*p == ' ' && (n == 0 || plain[n - 1] == ' '))) {
+			plain[n++] = *p;
+		}
+	}
+	plain[n - (n > 0 && plain[n - 1] == ' ')] = '\0';
+	qoo_text_copy(to, size, plain); // (which cuts no letter in two)
+}
+
+/* What those who come may do, as chosen in Settings: agents, or people. */
+enum qoo_level qoo_level_chosen(struct qoo_server *server, bool agent) {
+	if (agent) {
+		/* ("own": the windows it opens are its own, and the others to see.) */
+		const char *how = qoo_setting_get(server, "agent.windows");
+		how = how && how[0] ? how : getenv("QOO_AGENT_WINDOWS");
+		return !how ? QOO_ALL : !strcmp(how, "own") ? QOO_SEE :
+			!strcmp(how, "use") ? QOO_USE : QOO_ALL;
+	}
+	const char *how = qoo_setting_get(server, "people.level");
+	int level = how ? qoo_level_by_name(how) : -1;
+	return level > QOO_UNSAID ? (enum qoo_level)level : QOO_ALL;
+}
+
+struct qoo_person *qoo_person_new(struct qoo_server *server, const char *name) {
+	struct qoo_person *who = calloc(1, sizeof(*who));
+	who->server = server;
+	who->id = ++server->next_person_id;
+	snprintf(who->name, sizeof(who->name), "%s", name);
+	qoo_cursor_palette(who->id, who->color);
+	who->level = QOO_ALL;
+	who->most = QOO_ALL;
+	wl_list_insert(server->people.prev, &who->link);
+	return who;
+}
+
+/* Whoever has the cursor with that number at the main screen. It is the same
+ * one each time, as far as can be told: what was said of number 2 is so for the
+ * next one who is given it. */
+struct qoo_person *qoo_person_at(struct qoo_server *server, uint32_t seat) {
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who->seat == seat) {
+			return who;
+		}
+	}
+	char name[16];
+	snprintf(name, sizeof(name), "%u", seat);
+	who = qoo_person_new(server, name);
+	who->seat = seat;
+	who->admin = true;
+	return who;
+}
+
+/* Their cursor has gone, or their loan, or their picture. */
+void qoo_person_gone(struct qoo_person *who) {
+	if (who && !who->stays && !who->seat && !qoo_person_cursor(who) &&
+			!qoo_audience_of(who)) {
+		qoo_access_forget(who->server, who->id);
+		wl_list_remove(&who->link);
+		free(who->had);
+		free(who);
+	}
+}
+
+/* Taken away by somebody, who meant it: the next one who is given that number
+ * at the main screen is somebody else. (One whose mouse was pulled out may
+ * come again, and is still who they were.) */
+void qoo_person_removed(struct qoo_server *server, uint32_t seat) {
+	struct qoo_person *who, *next;
+	wl_list_for_each_safe(who, next, &server->people, link) {
+		if (seat && who->seat == seat && !qoo_person_cursor(who)) {
+			who->seat = 0;
+			qoo_person_gone(who);
+			struct qoo_output *output;
+			wl_list_for_each(output, &server->outputs, link) {
+				qoo_desktops_save(output);
+			}
+			return;
+		}
+	}
+}
+
+/* The cursor somebody has now, if they are here. */
+struct qoo_cursor *qoo_person_cursor(struct qoo_person *who) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &who->server->cursors, link) {
+		if (cursor->who == who) {
+			return cursor;
+		}
+	}
+	return NULL;
+}
+
+/* ---- those who are known by name ------------------------------------------ */
+
+static void people_save(struct qoo_server *server) {
+	char key[32], value[160];
+	int n = 0;
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who->stays && n < QOO_MAX_PEOPLE) {
+			snprintf(key, sizeof(key), "person.%d", ++n);
+			snprintf(value, sizeof(value), "%s|%s|#%02x%02x%02x", who->name,
+				qoo_level_name(who->level), (int)(who->color[0] * 255),
+				(int)(who->color[1] * 255), (int)(who->color[2] * 255));
+			qoo_setting_set(server, key, value);
+		}
+	}
+	for (snprintf(key, sizeof(key), "person.%d", ++n); qoo_setting_get(server, key);
+			snprintf(key, sizeof(key), "person.%d", ++n)) {
+		qoo_setting_set(server, key, NULL);
+	}
+}
+
+static void people_load(struct qoo_server *server) {
+	for (int n = 1; n <= QOO_MAX_PEOPLE; n++) {
+		char key[32], name[64];
+		snprintf(key, sizeof(key), "person.%d", n);
+		const char *saved = qoo_setting_get(server, key);
+		const char *bar = saved ? strchr(saved, '|') : NULL;
+		if (!bar) {
+			break;
+		}
+		char level[16] = "";
+		unsigned r = 128, g = 128, b = 128;
+		snprintf(name, sizeof(name), "%.*s", (int)(bar - saved), saved);
+		sscanf(bar + 1, "%15[a-z]|#%2x%2x%2x", level, &r, &g, &b);
+		if (name[0] && !qoo_person_by_name(server, name)) {
+			struct qoo_person *who = qoo_person_new(server, name);
+			who->color[0] = r / 255.0f;
+			who->color[1] = g / 255.0f;
+			who->color[2] = b / 255.0f;
+			int at = qoo_level_by_name(level);
+			who->level = at > QOO_UNSAID ? (enum qoo_level)at : QOO_ALL;
+			who->stays = true;
+		}
+	}
+}
+
+/* Somebody with that name: the one who was here, or a new one. NULL: that is
+ * no name, or there are too many. */
+struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name) {
+	char clean[sizeof(((struct qoo_person *)0)->name)];
+	qoo_person_clean(clean, sizeof(clean), name);
+	struct qoo_person *who = clean[0] ? qoo_person_by_name(server, clean) : NULL;
+	if (who || !clean[0]) {
+		return who;
+	}
+	int n = 0;
+	wl_list_for_each(who, &server->people, link) {
+		n += who->stays;
+	}
+	if (n >= QOO_MAX_PEOPLE) {
+		return NULL;
+	}
+	who = qoo_person_new(server, clean);
+	who->level = qoo_level_chosen(server, false);
+	who->stays = true;
+	people_save(server);
+	return who;
+}
+
+/* Forget somebody who is not here. */
+bool qoo_person_forget(struct qoo_person *who) {
+	struct qoo_server *server = who->server;
+	if (!who->stays || qoo_person_cursor(who) || qoo_audience_of(who)) {
+		return false;
+	}
+	who->stays = false;
+	qoo_person_gone(who);
+	people_save(server);
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		qoo_desktops_save(output);
+	}
+	qoo_panel_update(server);
+	return true;
+}
+
+/* ---- what they may do ----------------------------------------------------- */
+
+void qoo_person_level(struct qoo_person *who, enum qoo_level level) {
+	qoo_access_before(who->server);
+	who->level = level;
+	people_save(who->server);
+	qoo_access_after(who->server);
+}
+
+/* Make somebody an admin, or not one. There is always one left: false, when
+ * this is the last. */
+bool qoo_person_admin(struct qoo_person *who, bool admin) {
+	int others = 0;
+	struct qoo_person *other;
+	wl_list_for_each(other, &who->server->people, link) {
+		others += other != who && other->admin && qoo_person_cursor(other);
+	}
+	if (!admin && who->admin && others == 0) {
+		return false;
+	}
+	qoo_access_before(who->server);
+	who->admin = admin && !who->agent;
+	qoo_access_after(who->server);
+	return who->admin == admin;
+}
+
+/* Is it an admin's? (None at all: that is the control socket, or qoo.) */
+bool qoo_cursor_admin(struct qoo_cursor *cursor) {
+	return !cursor || !cursor->who || cursor->who->admin;
+}
+
+/* They have another name or colour from now on, wherever that is shown. */
+void qoo_person_like(struct qoo_person *who, const char *name, const float color[4]) {
+	if (name) {
+		qoo_text_copy(who->name, sizeof(who->name), name);
+	}
+	memcpy(who->color, color, sizeof(who->color));
+	if (who->stays) {
+		people_save(who->server);
+	}
+}
+
+/* ---- the control socket ---------------------------------------------------- */
+
+static void write_person(struct qoo_person *who, FILE *out) {
+	struct qoo_cursor *cursor = qoo_person_cursor(who);
+	struct qoo_grant *grant = cursor ? qoo_grant_for_cursor(who->server, cursor->id) : NULL;
+	fprintf(out, "{\"id\":%u,\"name\":", who->id);
+	qoo_json_string(out, who->name);
+	fprintf(out, ",\"color\":\"#%02x%02x%02x\",\"agent\":%s,\"admin\":%s,"
+		"\"level\":\"%s\",\"most\":\"%s\",\"opens\":%s,\"known\":%s,\"audience\":", (int)(who->color[0] * 255),
+		(int)(who->color[1] * 255), (int)(who->color[2] * 255),
+		who->agent ? "true" : "false", who->admin ? "true" : "false",
+		qoo_level_name(who->level), qoo_level_name(who->most),
+		who->opens ? "true" : "false",
+		who->stays ? "true" : "false");
+	uint32_t audience = qoo_audience_of(who);
+	fprintf(out, audience ? "%u" : "null", audience);
+	if (!cursor) {
+		fputs(",\"here\":false,\"cursor\":null}", out);
+		return;
+	}
+	struct qoo_output *output = NULL;
+	int desktop = qoo_cursor_desktop(cursor, &output);
+	fprintf(out, ",\"here\":true,\"cursor\":%u,\"share\":", cursor->id);
+	fprintf(out, grant ? "%u" : "null", grant ? grant->id : 0);
+	fputs(",\"output\":", out);
+	if (output) {
+		char name[48];
+		qoo_desktop_label(output, desktop, name, sizeof(name));
+		qoo_json_string(out, output->wlr_output->name);
+		fprintf(out, ",\"desktop\":%d,\"desktop_name\":", desktop + 1);
+		qoo_json_string(out, name);
+		fputc('}', out);
+	} else {
+		fputs("null,\"desktop\":null}", out);
+	}
+}
+
+void qoo_people_write(struct qoo_server *server, FILE *out) {
+	fputs("{\"ok\":true,\"people\":[", out);
+	struct qoo_person *who;
+	bool first = true;
+	wl_list_for_each(who, &server->people, link) {
+		if (who->seat && !qoo_person_cursor(who)) {
+			continue; // (a number, and nobody who has it)
+		}
+		fputs(first ? "" : ",", out);
+		first = false;
+		write_person(who, out);
+	}
+	fputs("]}", out);
+}
+
+#define USAGE "usage: person new NAME | person ID|everyone window WINDOW LEVEL | " \
+	"person ID|everyone desktop OUTPUT N LEVEL | person ID level LEVEL | " \
+	"person ID admin on|off | person ID opens on|off | person ID forget  (LEVEL: nothing, box, see, use, " \
+	"all, or default)"
+
+/* Why not, or NULL when it is done and answered. */
+const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out) {
+	char *which = qoo_next_word(&rest);
+	struct qoo_person *who = NULL;
+	if (!strcmp(which, "new")) {
+		who = qoo_person_known(server, rest);
+		if (!who) {
+			return "say what they are called, in letters (or there are too many already)";
+		}
+		fputs("{\"ok\":true,\"person\":", out);
+		write_person(who, out);
+		fputc('}', out);
+		return NULL;
+	}
+	bool all = !strcmp(which, "everyone");
+	who = all ? NULL : qoo_person_by_id(server, (uint32_t)strtoul(which, NULL, 10));
+	if (!all && !who) {
+		return which[0] ? "there is nobody with that number (see people)" : USAGE;
+	}
+	uint32_t id = who ? who->id : 0;
+	char *what = qoo_next_word(&rest);
+	if (!strcmp(what, "window")) {
+		struct qoo_toplevel *toplevel =
+			qoo_toplevel_by_id(server, (uint32_t)atoi(qoo_next_word(&rest)));
+		int level = qoo_level_by_name(qoo_next_word(&rest));
+		if (!toplevel || !toplevel->mapped) {
+			return "no such window";
+		} else if (level < 0) {
+			return USAGE;
+		} else if (!qoo_window_say(toplevel, id, (enum qoo_level)level)) {
+			return "something was said of too many there already";
+		}
+	} else if (!strcmp(what, "desktop")) {
+		struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
+		int desktop = atoi(qoo_next_word(&rest)) - 1;
+		int level = qoo_level_by_name(qoo_next_word(&rest));
+		if (!output || desktop < 0 || desktop >= output->ndesktops || level < 0) {
+			return output && level >= 0 ? "no such desktop" : USAGE;
+		} else if (!qoo_desktop_say(output, desktop, who, (enum qoo_level)level)) {
+			return "that cannot be: it is the last one left to them, or one that goes "
+				"with another";
+		}
+	} else if (who && !strcmp(what, "level")) {
+		int level = qoo_level_by_name(qoo_next_word(&rest));
+		if (level <= QOO_UNSAID) {
+			return USAGE;
+		}
+		qoo_person_level(who, (enum qoo_level)level);
+	} else if (who && !strcmp(what, "admin")) {
+		char *how = qoo_next_word(&rest);
+		if (strcmp(how, "on") && strcmp(how, "off")) {
+			return USAGE;
+		} else if (!qoo_person_admin(who, !strcmp(how, "on"))) {
+			return who->agent ? "an agent is never an admin" :
+				"there has to be one admin here";
+		}
+	} else if (who && !strcmp(what, "opens")) {
+		char *how = qoo_next_word(&rest);
+		if (strcmp(how, "on") && strcmp(how, "off")) {
+			return USAGE;
+		}
+		who->opens = !strcmp(how, "on");
+	} else if (who && !strcmp(what, "forget")) {
+		if (!qoo_person_forget(who)) {
+			return "they are here, or are not known by name";
+		}
+	} else {
+		return USAGE;
+	}
+	fputs("{\"ok\":true}", out);
+	return NULL;
+}
+
+void qoo_people_init(struct qoo_server *server) {
+	wl_list_init(&server->people);
+	people_load(server);
+}

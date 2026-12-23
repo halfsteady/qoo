@@ -46,7 +46,7 @@ struct qoo_device *qoo_device_by_id(struct qoo_server *server, uint32_t id) {
 
 static struct qoo_cursor *first_cursor(struct qoo_server *server) {
 	struct qoo_cursor *cursor = qoo_cursor_first(server);
-	return cursor ? cursor : qoo_cursor_create(server, NULL, true);
+	return cursor ? cursor : qoo_cursor_create(server, NULL, NULL, true);
 }
 
 static bool cursor_has_kind(struct qoo_cursor *cursor, enum qoo_device_kind kind) {
@@ -82,7 +82,7 @@ static struct qoo_cursor *pick_cursor_for_pointer(struct qoo_device *device) {
 	if (server->shared_pointer || !cursor_has_kind(cursor, QOO_DEVICE_POINTER)) {
 		return cursor;
 	}
-	return qoo_cursor_create(server, NULL, false);
+	return qoo_cursor_create(server, NULL, NULL, false);
 }
 
 static struct qoo_cursor *pick_cursor_for_keyboard(struct qoo_device *device) {
@@ -125,7 +125,7 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	}
 	if (cursor && !device->synthetic && qoo_grant_dedicated(device->server, cursor)) {
 		/* Never onto a cursor that is a program's: a new one instead. */
-		cursor = qoo_cursor_create(device->server, NULL, false);
+		cursor = qoo_cursor_create(device->server, NULL, NULL, false);
 	}
 	struct qoo_cursor *old = device->cursor;
 	if (old == cursor || !cursor) {
@@ -340,12 +340,18 @@ static void cycle_focus(struct qoo_cursor *cursor) {
 
 static struct qoo_cursor *cursor_for_slot(struct qoo_server *server, uint32_t n) {
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, n);
-	return cursor ? cursor : qoo_cursor_create(server, NULL, false);
+	return cursor ? cursor : qoo_cursor_create(server, NULL, NULL, false);
 }
 
 /* A cursor made to be lent to a program is the program's alone. */
 static bool takes_devices(struct qoo_cursor *cursor) {
 	return !qoo_grant_dedicated(cursor->server, cursor);
+}
+
+/* The window it is in, if that is its to move about and to close. */
+static struct qoo_toplevel *in_hand(struct qoo_cursor *cursor) {
+	return cursor && cursor->focus && qoo_may(cursor, cursor->focus, QOO_ALL) ?
+		cursor->focus : NULL;
 }
 
 static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
@@ -394,6 +400,10 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		return false;
 	}
 	bool shift = mods & WLR_MODIFIER_SHIFT;
+	/* The window these keys are about: the one it is in, if that is its to move
+	 * about and to close, and not only to type in. */
+	struct qoo_toplevel *window = in_hand(cursor);
+	bool plane = window && qoo_toplevel_on_plane(window);
 
 	xkb_layout_index_t layout = xkb_state_key_get_layout(kb->xkb_state, xkb_code);
 	nsyms = xkb_keymap_key_get_syms_by_level(kb->keymap, xkb_code, layout, 0,
@@ -429,7 +439,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			return false;
 		}
 		if (output) {
-			qoo_desktop_go(output, target, cursor, shift);
+			qoo_desktop_go(output, target, cursor, shift && in_hand(cursor));
 		}
 		return true;
 	}
@@ -470,9 +480,8 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			return true;
 		}
 		if (sym == XKB_KEY_f) {
-			if (cursor->focus) {
-				qoo_toplevel_set_fullscreen(cursor->focus,
-					!cursor->focus->fullscreen, lent);
+			if (window) {
+				qoo_toplevel_set_fullscreen(window, !window->fullscreen, lent);
 			}
 			return true;
 		}
@@ -482,8 +491,8 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			return true;
 		}
 		if (sym == XKB_KEY_p) {
-			if (cursor->focus && !(lent && qoo_cursor_restricted(cursor))) {
-				qoo_toplevel_set_sticky(cursor->focus, !cursor->focus->sticky);
+			if (window && window->sticky) {
+				qoo_toplevel_set_sticky(window, false);
 			}
 			return true;
 		}
@@ -501,8 +510,8 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			sym == XKB_KEY_Up ? WLR_DIRECTION_UP :
 			sym == XKB_KEY_Down ? WLR_DIRECTION_DOWN : 0;
 		if (direction) {
-			if (cursor->focus && !(lent && qoo_cursor_restricted(cursor))) {
-				qoo_toplevel_send_direction(cursor->focus, direction);
+			if (window && !(lent && qoo_cursor_restricted(cursor))) {
+				qoo_toplevel_send_direction(window, direction);
 			}
 			return true;
 		}
@@ -531,7 +540,9 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	}
 	switch (sym) {
 	case XKB_KEY_Return:
-		qoo_spawn(server, cursor, server->terminal_cmd);
+		if (qoo_may_open(cursor)) {
+			qoo_spawn(server, cursor, server->terminal_cmd);
+		}
 		return true;
 	case XKB_KEY_comma:
 		qoo_settings_open(cursor, NULL);
@@ -542,8 +553,8 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		}
 		return true;
 	case XKB_KEY_q:
-		if (cursor->focus) {
-			wlr_xdg_toplevel_send_close(cursor->focus->xdg_toplevel);
+		if (window) {
+			wlr_xdg_toplevel_send_close(window->xdg_toplevel);
 		}
 		return true;
 	case XKB_KEY_Tab:
@@ -559,47 +570,52 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		qoo_launcher_toggle(cursor);
 		return true;
 	case XKB_KEY_p:
-		if (cursor->focus) {
-			qoo_toplevel_set_on_top(cursor->focus, !cursor->focus->on_top);
+		if (window) {
+			qoo_toplevel_set_on_top(window, !window->on_top);
 		}
 		return true;
 	case XKB_KEY_f:
 	case XKB_KEY_Up:
-		if (cursor->focus) {
+		/* (No screen to fill or to halve on an infinite desktop.) */
+		if (window && plane) {
+			qoo_toplevel_set_tile(window, QOO_TILE_NONE);
+		} else if (window) {
 			/* From a half, Up takes the top quarter. */
 			enum qoo_tile step = sym == XKB_KEY_Up ?
-				qoo_tile_step(cursor->focus->tile, 0, -1) : cursor->focus->tile;
-			if (step != cursor->focus->tile) {
-				qoo_toplevel_set_tile(cursor->focus, step);
+				qoo_tile_step(window->tile, 0, -1) : window->tile;
+			if (step != window->tile) {
+				qoo_toplevel_set_tile(window, step);
 			} else {
-				qoo_toplevel_toggle_maximize(cursor->focus);
+				qoo_toplevel_toggle_maximize(window);
 			}
 		}
 		return true;
 	case XKB_KEY_Left:
 	case XKB_KEY_Right:
-		if (cursor->focus) {
+		if (window && plane) {
+			qoo_toplevel_set_tile(window, QOO_TILE_NONE);
+		} else if (window) {
 			enum qoo_tile side = sym == XKB_KEY_Left ? QOO_TILE_LEFT : QOO_TILE_RIGHT;
-			enum qoo_tile step = qoo_tile_step(cursor->focus->tile,
+			enum qoo_tile step = qoo_tile_step(window->tile,
 				sym == XKB_KEY_Left ? -1 : 1, 0);
-			qoo_toplevel_set_tile(cursor->focus,
-				step != cursor->focus->tile ? step :
-				cursor->focus->tile == side ? QOO_TILE_NONE : side);
+			qoo_toplevel_set_tile(window,
+				step != window->tile ? step :
+				window->tile == side ? QOO_TILE_NONE : side);
 		}
 		return true;
 	case XKB_KEY_Down:
 	case XKB_KEY_m:
-		if (!cursor->focus) {
+		if (!window) {
 			return true;
 		}
 		if (sym == XKB_KEY_Down &&
-				qoo_tile_step(cursor->focus->tile, 0, 1) != cursor->focus->tile) {
-			qoo_toplevel_set_tile(cursor->focus,
-				qoo_tile_step(cursor->focus->tile, 0, 1));
-		} else if (sym == XKB_KEY_Down && cursor->focus->tile != QOO_TILE_NONE) {
-			qoo_toplevel_set_tile(cursor->focus, QOO_TILE_NONE);
+				qoo_tile_step(window->tile, 0, 1) != window->tile) {
+			qoo_toplevel_set_tile(window,
+				qoo_tile_step(window->tile, 0, 1));
+		} else if (sym == XKB_KEY_Down && window->tile != QOO_TILE_NONE) {
+			qoo_toplevel_set_tile(window, QOO_TILE_NONE);
 		} else {
-			qoo_toplevel_set_minimized(cursor->focus, true);
+			qoo_toplevel_set_minimized(window, true);
 		}
 		return true;
 	default:
@@ -743,7 +759,7 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 		if (!actor || actor == cursor || key_acts(kb, event->keycode)) {
 			qoo_cseat_acted(cs, cursor);
 		}
-		cs->guests = cursor->guest != 0;
+		qoo_cseat_by(cs, cursor);
 	}
 	if (cs->keyboard_owner != cursor) {
 		/* Another cursor typed in this app last; take the app's keyboard. */

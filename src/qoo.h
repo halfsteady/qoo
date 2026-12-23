@@ -61,8 +61,8 @@
 #define QOO_MAX_SWALLOWED_KEYS 8
 #define QOO_SPAWN_TABLE 64
 #define QOO_MAX_DESKTOPS 12
-#define QOO_MAX_BARRED 32
-#define QOO_MAX_LET 16
+#define QOO_MAX_ACCESS 32
+#define QOO_MAX_PEOPLE 32
 #define QOO_GONE_SCREENS 8
 #define QOO_SCREENSHOT_DEFAULT "mkdir -p \"$HOME/Pictures\" && " \
 	"grim \"$HOME/Pictures/qoo-$(date +%Y%m%d-%H%M%S).png\""
@@ -110,6 +110,9 @@ struct qoo_install {
 	char cpi[72];    // who it said it was when it was added ("": not asked)
 	pid_t pid;       // its adapter, while one is running
 	int in;          // what that adapter listens to (0: none)
+	bool chosen;     // it has been told which task
+	bool allowed;    // and that is a yes to what it asks next, for a while
+	uint32_t allowed_at;
 };
 
 struct qoo_kv {
@@ -177,20 +180,54 @@ enum qoo_apart {
 	QOO_APART_BOX,  // ... and a container that holds nothing else
 };
 
-/* The agents that a window, or what is on a desktop, has been opened to
- * (access.c): by loan, 0 for nobody in that place. */
-struct qoo_let {
-	bool all; // every one there is and will be
-	uint32_t grants[QOO_MAX_LET];
+/* How much somebody may do with a window, each more than the one before
+ * (access.c). */
+enum qoo_level {
+	QOO_UNSAID,  // nothing was said: as in general
+	QOO_NOTHING, // it is not there, for them
+	QOO_BOX,     // something is there
+	QOO_SEE,
+	QOO_USE,     // click and type in it
+	QOO_ALL,     // move, resize and close it too
 };
 
-/* May a loan's cursor use a window, and why? */
-enum qoo_may {
-	QOO_MAY_NOT,
-	QOO_MAY_ALL,     // it may use any
-	QOO_MAY_STARTED, // it was opened for it
-	QOO_MAY_WINDOW,  // the window has been opened to it
-	QOO_MAY_DESKTOP, // the desktop it is on has
+/* What was said of a window, or of what is on a desktop: for everybody, and
+ * for some by name (0: nobody in that place). */
+struct qoo_access {
+	enum qoo_level everyone;
+	struct {
+		uint32_t who;
+		enum qoo_level level;
+	} of[QOO_MAX_ACCESS];
+};
+
+/* Why somebody may do what they may. */
+enum qoo_why {
+	QOO_WHY_WINDOW,      // it was said of them, of this window
+	QOO_WHY_OPENED,      // they opened it
+	QOO_WHY_ADMIN,
+	QOO_WHY_WINDOW_ALL,  // it was said of this window, for everybody
+	QOO_WHY_DESKTOP,     // of them, on this desktop
+	QOO_WHY_DESKTOP_ALL, // of this desktop, for everybody
+	QOO_WHY_PERSON,      // it is what they may do in general
+};
+
+/* Somebody who is here, or was: a person or an agent (people.c). */
+struct qoo_person {
+	struct wl_list link;
+	struct qoo_server *server;
+	uint32_t id;
+	char name[40];
+	float color[4];
+	bool agent;  // a program, that was lent a cursor
+	bool admin;  // may do everything, and say what others may
+	bool stays;  // known by name: what was said of them outlasts their visit
+	uint32_t seat; // at the main screen, by the number of their cursor
+	bool outside;  // what is open to everybody is not open to them
+	enum qoo_level level; // in general
+	enum qoo_level most;  // and never more than this
+	bool opens; // may open apps, even where they may otherwise only look
+	struct qoo_had *had; // what they may do, before something was said (access.c)
 };
 
 struct qoo_grant {
@@ -202,12 +239,12 @@ struct qoo_grant {
 	bool own_cursor;  // the cursor was made for this share and ends with it
 	bool paused;
 	bool view;         // it may look, and nothing else
-	bool all_windows;  // it may use every window, not only what it opens
 	uint32_t guest;    // the audience whose guest it stands for, if it does (guest.c)
 	enum qoo_apart apart;
 	char folder[96];  // ... and where they find their files (door.c)
 	uint32_t revision; // goes up when it is paused or resumed, kept to a
 	                   // screen, or kept off a desktop or a window it had
+	pid_t pid;                 // the program that asked for it, if one did
 };
 
 /* Someone at the desk is being asked whether to lend a cursor (grant.c). */
@@ -219,11 +256,12 @@ struct qoo_ask {
 	uint32_t grant; // the share that came of it
 	bool view;      // asking only to look
 	enum qoo_apart apart;
-	bool all_windows;
+	enum qoo_level level; // what it may do with the windows
 	void *asker;    // the connection that asked, while it is still there
 	bool collected; // the asker has been told the answer was yes
 	char label[64];
 	char screen[32]; // the one screen it is to be kept to, if any
+	pid_t pid;
 };
 
 /* The pointer images qoo draws (pointer.c). */
@@ -314,6 +352,8 @@ struct qoo_server {
 	struct wlr_backend *view_backend;
 	struct wl_listener view_new_output;
 	struct wlr_output **view_making;
+	struct wl_list people; // qoo_person.link: whoever is here, or was
+	uint32_t next_person_id;
 	struct wl_list audiences; // qoo_audience.link: other people's pictures
 	uint32_t next_audience_id;
 	bool audience_coming; // a client is being let in by an audience's own door
@@ -479,10 +519,9 @@ struct qoo_output {
 	uint32_t desktop_color[QOO_MAX_DESKTOPS]; // 0: none; else 0xff000000 | rgb
 	struct qoo_plane_state planes[QOO_MAX_DESKTOPS]; // the infinite ones
 	struct qoo_plane *plane; // what is drawn of the one showing
-	/* The cursors kept off each desktop, by id (0: nobody in that place). */
-	uint32_t desktop_barred[QOO_MAX_DESKTOPS][QOO_MAX_BARRED];
-	/* The agents that may use whatever window is on each (access.c). */
-	struct qoo_let desktop_let[QOO_MAX_DESKTOPS];
+	/* Who may do what with whatever is on each (access.c). For whom it is
+	 * nothing, they are kept off it. */
+	struct qoo_access desktop_access[QOO_MAX_DESKTOPS];
 	bool covered;          // a full-screen window is on top: no panel, no bars
 	bool full_top;         // (...unless a pointer at the top edge is asking for it)
 	bool peek;
@@ -505,6 +544,7 @@ struct qoo_cursor {
 	struct qoo_server *server;
 	uint32_t id;
 	uint32_t serial; // (the number above goes to another when this one has gone)
+	struct qoo_person *who; // whose it is: never none
 	char name[32];
 	float color[4];
 	bool persistent; // survives having no devices (cursor 1, control-socket cursors)
@@ -640,6 +680,7 @@ struct qoo_cseat {
 	/* The cursor that last did something there that can open a window. */
 	uint32_t acted_by, acted_at;
 	bool guests; // the last to do anything at all there was a guest
+	bool user;   // ... or anybody who may click and type in it, and no more
 	struct wlr_data_source *offered_clip; // real source behind the current selection proxy
 
 	struct wl_listener client_destroy;
@@ -666,7 +707,8 @@ struct qoo_toplevel {
 	/* The loan it was opened for (0: a person's), and whom that was to. */
 	uint32_t loan;
 	char started_by[64];
-	struct qoo_let let; // the agents it has been opened to besides
+	uint32_t opened_by;       // the person or agent whose own it is, by that
+	struct qoo_access access; // and what was said of it
 
 	/* tree is the outer frame; surface_tree holds the client's content. */
 	struct wlr_scene_tree *tree;
@@ -676,6 +718,7 @@ struct qoo_toplevel {
 	struct wlr_scene_buffer *title;
 	struct wlr_scene_tree *chips;
 	struct wlr_scene_buffer *controls; // minimize / maximize / close
+	bool controls_plane;               // (without the middle one)
 	int content_w, content_h; // size the frame was last laid out for
 	/* The sides that stay put while it is resized from the others, and the
 	 * request whose answer will be the last to go by them. */
@@ -1052,7 +1095,7 @@ struct qoo_grant *qoo_grant_by_token(struct qoo_server *server,
 struct qoo_grant *qoo_grant_for_cursor(struct qoo_server *server,
 	uint32_t cursor);
 struct qoo_grant *qoo_grant_create(struct qoo_server *server,
-	struct qoo_cursor *cursor, const char *label, bool view);
+	struct qoo_cursor *cursor, struct qoo_person *who, const char *label, bool view);
 void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant);
 void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 	bool paused);
@@ -1065,27 +1108,61 @@ void qoo_grant_mark(struct qoo_server *server, struct qoo_grant *grant, char *ma
 	size_t size);
 struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark);
 
-/* access.c: the windows an agent may use */
+
+/* access.c: who may do what with which window */
 #define QOO_NOT_ITS "that window is not this share's to use: it may use the ones " \
 	"it opens, and those a person has opened to it (with a right click on the " \
 	"window's title, or on a desktop in the bar)"
-enum qoo_may qoo_grant_may(struct qoo_grant *grant, struct qoo_toplevel *toplevel);
+#define QOO_NOT_TO_MOVE "this share may click and type in that window, and not move, " \
+	"resize or close it"
+const char *qoo_level_name(enum qoo_level level);
+int qoo_level_by_name(const char *name);
+enum qoo_level qoo_access_said(const struct qoo_access *access, uint32_t who);
+bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level level);
+bool qoo_access_none(const struct qoo_access *access);
+struct qoo_access *qoo_desktop_access(struct qoo_output *output, int desktop);
+enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
+	int desktop, enum qoo_why *why);
+enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *toplevel,
+	enum qoo_why *why);
+bool qoo_may(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
+	enum qoo_level level);
 bool qoo_may_use(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+bool qoo_may_open(struct qoo_cursor *cursor);
 bool qoo_may_use_layer(struct qoo_cursor *cursor, struct qoo_layer *layer);
 bool qoo_held(struct qoo_cursor *cursor);
-struct qoo_let *qoo_desktop_let_of(struct qoo_output *output, int desktop);
 void qoo_access_sweep(struct qoo_server *server);
-void qoo_access_forget(struct qoo_server *server, uint32_t grant);
-bool qoo_access_chosen(struct qoo_server *server);
-bool qoo_window_let(struct qoo_toplevel *toplevel, struct qoo_grant *grant, bool on);
-bool qoo_desktop_let(struct qoo_output *output, int desktop, struct qoo_grant *grant,
-	bool on);
-void qoo_grant_set_all_windows(struct qoo_server *server, struct qoo_grant *grant,
-	bool all);
-bool qoo_let_none(const struct qoo_let *let);
-void qoo_let_write(struct qoo_server *server, FILE *out, const struct qoo_let *let);
-void qoo_let_names(struct qoo_server *server, const struct qoo_let *let, char *text,
-	size_t size);
+void qoo_access_before(struct qoo_server *server);
+void qoo_access_after(struct qoo_server *server);
+bool qoo_window_say(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
+void qoo_access_forget(struct qoo_server *server, uint32_t who);
+void qoo_access_write(FILE *out, const struct qoo_access *access);
+void qoo_access_cursors(struct qoo_server *server, FILE *out,
+	const struct qoo_access *access, bool open);
+void qoo_desktop_access_save(struct qoo_output *output);
+void qoo_desktop_access_load(struct qoo_output *output);
+void qoo_access_words(struct qoo_server *server, const struct qoo_access *access,
+	char *text, size_t size);
+
+/* people.c: whoever is here, or was */
+void qoo_people_init(struct qoo_server *server);
+struct qoo_person *qoo_person_by_id(struct qoo_server *server, uint32_t id);
+struct qoo_person *qoo_person_by_name(struct qoo_server *server, const char *name);
+struct qoo_person *qoo_person_new(struct qoo_server *server, const char *name);
+struct qoo_person *qoo_person_at(struct qoo_server *server, uint32_t seat);
+struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name);
+void qoo_person_gone(struct qoo_person *who);
+void qoo_person_removed(struct qoo_server *server, uint32_t seat);
+bool qoo_person_forget(struct qoo_person *who);
+void qoo_person_clean(char *to, size_t size, const char *from);
+struct qoo_cursor *qoo_person_cursor(struct qoo_person *who);
+enum qoo_level qoo_level_chosen(struct qoo_server *server, bool agent);
+void qoo_person_level(struct qoo_person *who, enum qoo_level level);
+bool qoo_person_admin(struct qoo_person *who, bool admin);
+bool qoo_cursor_admin(struct qoo_cursor *cursor);
+void qoo_person_like(struct qoo_person *who, const char *name, const float color[4]);
+void qoo_people_write(struct qoo_server *server, FILE *out);
+const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out);
 
 void qoo_grant_narrowed(struct qoo_server *server, uint32_t cursor);
 void qoo_grant_output_gone(struct qoo_output *output);
@@ -1105,7 +1182,8 @@ void qoo_frame_token(struct qoo_output *output, char *token, size_t size);
 bool qoo_frame_current(struct qoo_server *server, const char *token);
 void qoo_focus_token(struct qoo_cursor *cursor, char *token, size_t size);
 bool qoo_grant_ask(struct qoo_server *server, const char *label, bool view,
-	struct qoo_output *screen, enum qoo_apart apart, bool all_windows);
+	struct qoo_output *screen, enum qoo_apart apart, enum qoo_level level,
+	pid_t pid, bool answered);
 void qoo_grant_ask_gone(struct qoo_server *server, void *asker);
 void qoo_grant_ask_write(struct qoo_server *server, FILE *out);
 void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow);
@@ -1153,8 +1231,9 @@ bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client
 void qoo_audience_touch(struct qoo_server *server);
 bool qoo_audience_next(struct qoo_output *output, int desktop, uint32_t *id,
 	const char **name);
-const char *qoo_audience_sight(struct qoo_server *server, uint32_t id, uint32_t window);
-void qoo_audience_turn(struct qoo_server *server, uint32_t id, uint32_t window);
+struct qoo_person *qoo_audience_person(struct qoo_server *server, uint32_t id);
+uint32_t qoo_audience_of(struct qoo_person *who);
+void qoo_audience_settle(struct qoo_server *server, struct qoo_person *who, bool less);
 void qoo_audience_close(struct qoo_server *server, uint32_t id);
 void qoo_audience_drawn(struct qoo_server *server, struct wlr_surface *surface);
 void qoo_audience_repaint(struct qoo_server *server);
@@ -1179,7 +1258,7 @@ void qoo_audience_among(struct qoo_server *server, uint32_t id,
 	struct qoo_toplevel *toplevel, double px, double py, double *x, double *y);
 void qoo_audience_at(struct qoo_server *server, uint32_t id, double px, double py,
 	struct qoo_hit *hit);
-bool qoo_audience_uses(struct qoo_server *server, uint32_t id,
+bool qoo_audience_has(struct qoo_server *server, uint32_t id,
 	struct qoo_toplevel *toplevel);
 void qoo_audience_pointer(struct qoo_cursor *cursor);
 void qoo_audience_pointer_gone(struct qoo_server *server, uint32_t id);
@@ -1203,7 +1282,6 @@ struct wlr_output *qoo_view_output(struct qoo_server *server, int width, int hei
 void qoo_views_sync(struct qoo_server *server);
 void qoo_views_renumber(struct qoo_output *output, int index, int by);
 void qoo_audiences_lost(struct qoo_server *server);
-void qoo_audience_closed(struct qoo_toplevel *toplevel);
 void qoo_views_repaint(struct qoo_server *server);
 void qoo_views_covered(struct qoo_server *server);
 struct qoo_shadow *qoo_view_of(struct qoo_output *output, int desktop);
@@ -1230,6 +1308,7 @@ struct qoo_launch *qoo_launch_by_number(struct qoo_server *server, uint32_t numb
 void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_cseat_drop_keys(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 struct qoo_cursor *qoo_cseat_actor(struct qoo_cseat *cs);
+void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 bool qoo_app_has_window(struct qoo_server *server, const char *id, const char *wm_class);
 void qoo_cursor_put(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
@@ -1263,7 +1342,8 @@ void *qoo_seat_group(struct wlr_seat *seat, struct wl_client *client);
 
 /* cursor.c */
 struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
-	const char *name, bool persistent);
+	struct qoo_person *who, const char *name, bool persistent);
+void qoo_cursor_palette(uint32_t n, float color[4]);
 void qoo_cursor_destroy(struct qoo_cursor *cursor);
 void qoo_cursor_release_buttons(struct qoo_cursor *cursor);
 struct qoo_cursor *qoo_cursor_by_id(struct qoo_server *server, uint32_t id);
@@ -1364,7 +1444,8 @@ bool qoo_cursor_kept(struct qoo_cursor *cursor, struct qoo_output *output);
 bool qoo_cursor_restricted(struct qoo_cursor *cursor);
 bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
-void qoo_desktop_forget_cursor(struct qoo_server *server, uint32_t id);
+bool qoo_desktop_say(struct qoo_output *output, int desktop, struct qoo_person *who,
+	enum qoo_level level);
 void qoo_desktop_set_color(struct qoo_output *output, int desktop, uint32_t color);
 void qoo_desktop_next_color(struct qoo_output *output, int desktop);
 bool qoo_cursor_here(struct qoo_cursor *cursor);
@@ -1378,7 +1459,9 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by);
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
-void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_cursor *about);
+void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about);
+bool qoo_lend_expected(struct qoo_server *server, pid_t pid, bool view,
+	enum qoo_apart apart, enum qoo_level level);
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output);
 void qoo_menu_quit(struct qoo_cursor *cursor);
 void qoo_settings_open(struct qoo_cursor *cursor, const char *page);

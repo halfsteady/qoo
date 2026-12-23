@@ -60,8 +60,7 @@ void qoo_guest_place(struct qoo_cursor *cursor) {
 	struct qoo_output *output = NULL, *at = NULL;
 	int desktop = 0;
 	if (!grant || grant->paused ||
-			!qoo_audience_place(server, cursor->guest, &output, &desktop) ||
-			!qoo_desktop_open_to(output, desktop, cursor)) {
+			!qoo_audience_place(server, cursor->guest, &output, &desktop)) {
 		return;
 	}
 	double x, y;
@@ -226,7 +225,8 @@ void qoo_guest_take(struct qoo_device *device, uint32_t audience,
 	struct qoo_cursor *cursor = cursor_of(server, audience);
 	if (!cursor) {
 		struct qoo_grant *grant = qoo_grant_create(server, NULL,
-			qoo_audience_name(server, audience), false);
+			qoo_audience_person(server, audience), qoo_audience_name(server, audience),
+			false);
 		cursor = grant ? qoo_cursor_by_id(server, grant->cursor) : NULL;
 		if (cursor) {
 			int width = 1, height = 1;
