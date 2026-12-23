@@ -41,6 +41,7 @@ struct own_view {
 struct near {
 	uint32_t id;     // 0: none
 	uint32_t parent; // where to go on when it is closed, or 0
+	uint32_t then;   // the one that is next, when it need not stay any more; 0: as it is
 	double top;      // how far down in it the picture begins, if it is higher
 	double at;       // and where in it they pressed last: that stays in sight
 	bool pressed;    // since it was put in its place

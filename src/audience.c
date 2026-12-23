@@ -1260,11 +1260,22 @@ void qoo_audience_pointer_gone(struct qoo_server *server, uint32_t id) {
 	"audience ID view home|fit|X Y ZOOM | audience ID see"
 
 /* "1280x800": as big as a screen can be. */
+/* A number of up to five digits, and what comes after it. */
+static bool size_part(const char **at, char after, int *value) {
+	int digits = (int)strspn(*at, "0123456789");
+	if (digits < 1 || digits > 5 || (*at)[digits] != after) {
+		return false;
+	}
+	*value = atoi(*at);
+	*at += digits + (after != '\0');
+	return true;
+}
+
 static bool size_of(const char *word, int *width, int *height, int *dense) {
-	char at, rest;
 	*dense = 1;
-	int n = sscanf(word, "%dx%d%c%d%c", width, height, &at, dense, &rest);
-	return (n == 2 || (n == 4 && at == '@')) && *dense >= 1 && *dense <= 3 &&
+	return size_part(&word, 'x', width) && (strchr(word, '@') ?
+		size_part(&word, '@', height) && size_part(&word, '\0', dense) :
+		size_part(&word, '\0', height)) && *dense >= 1 && *dense <= 3 &&
 		*width >= 320 && *width <= 7680 / *dense &&
 		*height >= 240 && *height <= 4320 / *dense;
 }

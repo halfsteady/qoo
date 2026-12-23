@@ -206,24 +206,13 @@ void qoo_own_glass(struct qoo_audience *audience, const struct wlr_box *box,
  * does everybody else's picture. */
 
 #define STILL_MS 400 // a second press lands where the first one did
+#define NONE UINT32_MAX // (of near.then: they go back to where they looked from)
 
 static bool can_be_near(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
 	/* (On an infinite desktop, one that is on every desktop is on the glass.) */
 	return toplevel && audience->cursor && !audience->server->locked &&
 		qoo_audience_sees(audience, toplevel) && qoo_may_use(audience->cursor, toplevel) &&
 		!(toplevel->sticky && infinite(audience));
-}
-
-static struct qoo_toplevel *parent_of(struct qoo_toplevel *toplevel) {
-	struct wlr_xdg_toplevel *parent = toplevel->xdg_toplevel->parent, *other;
-	struct qoo_toplevel *each;
-	wl_list_for_each(each, &toplevel->server->toplevels, link) {
-		other = each->xdg_toplevel;
-		if (parent && other == parent) {
-			return each;
-		}
-	}
-	return NULL;
 }
 
 /* `y`: how far down the desktop they point, in the picture they have. */
@@ -241,9 +230,10 @@ static void near_to(struct qoo_audience *audience, struct qoo_toplevel *toplevel
 /* Where that is looked at from. */
 static void near_place(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
 	struct near *near = &audience->near;
-	struct qoo_toplevel *parent = parent_of(toplevel);
+	struct qoo_toplevel *parent = qoo_toplevel_parent(toplevel);
 	struct wlr_box frame;
 	near->parent = parent ? parent->id : 0;
+	near->then = 0;
 	qoo_audience_frame(audience, toplevel, &frame);
 	double wide = 2 * half_w(audience), high = 2 * half_h(audience);
 	double zoom = wide / fmax(frame.width, 1), whole = high / fmax(frame.height, 1);
@@ -275,9 +265,13 @@ static void near_place(struct qoo_audience *audience, struct qoo_toplevel *tople
 }
 
 /* Which one it is by now: the one it was, or what that belonged to when it has been
- * closed; but another when they are in that. NULL: none. (What they type is always
- * for a window that they see.) */
+ * closed; but another when they have gone to that. NULL: none. (What they type is
+ * always for a window that they see.) */
 static struct qoo_toplevel *near_next(struct qoo_audience *audience) {
+	if (audience->near.then) {
+		struct qoo_toplevel *then = qoo_toplevel_by_id(audience->server, audience->near.then);
+		return can_be_near(audience, then) ? then : NULL;
+	}
 	struct qoo_toplevel *focus = audience->cursor->focus,
 		*toplevel = qoo_toplevel_by_id(audience->server, audience->near.id);
 	if (!can_be_near(audience, toplevel)) {
@@ -527,13 +521,35 @@ static int near_settled(void *data) {
 	return 0;
 }
 
-/* What their keys are for when that window goes, if it was brought up to them: what
- * they see next. NULL: that is not for here to say. */
-struct qoo_toplevel *qoo_own_after(struct qoo_cursor *cursor, struct qoo_toplevel *gone) {
+/* What their keys are for when that window goes, if it is brought up to them or was
+ * about to be: what it belonged to, or the one that is there still. NULL: that is not
+ * for here to say, and (`lost`) there is none that they have asked for. */
+struct qoo_toplevel *qoo_own_after(struct qoo_cursor *cursor, struct qoo_toplevel *gone,
+		bool *lost) {
 	struct qoo_audience *audience = own_of(cursor);
-	struct qoo_toplevel *parent = audience && audience->near.id == gone->id ?
-		qoo_toplevel_by_id(cursor->server, audience->near.parent) : NULL;
-	return can_be_near(audience, parent) ? parent : NULL;
+	struct near *near = audience ? &audience->near : NULL;
+	*lost = false;
+	if (!near || !near->id || (gone->id != near->id && gone->id != near->then)) {
+		return NULL;
+	}
+	struct qoo_toplevel *parent = qoo_toplevel_parent(gone);
+	if (!parent && gone->id == near->id) {
+		parent = qoo_toplevel_by_id(cursor->server, near->parent);
+	}
+	if (can_be_near(audience, parent)) {
+		return parent;
+	}
+	struct qoo_toplevel *still = qoo_toplevel_by_id(cursor->server, near->id);
+	*lost = still == gone || !can_be_near(audience, still);
+	return *lost ? NULL : still;
+}
+
+/* Then they are in whatever was there, and are to see where that is. */
+void qoo_own_lost(struct qoo_cursor *cursor) {
+	struct qoo_audience *audience = own_of(cursor);
+	if (audience) {
+		audience->near.then = NONE;
+	}
 }
 
 /* Does it lie over all the rest for them: it, and what belongs to it? Whatever the
@@ -579,6 +595,9 @@ void qoo_own_pressed(struct qoo_cursor *cursor, bool down) {
 /* They are in another window now. */
 void qoo_own_focused(struct qoo_cursor *cursor) {
 	struct qoo_audience *audience = own_of(cursor);
+	if (audience && audience->near.id) {
+		audience->near.then = cursor->focus ? cursor->focus->id : 0;
+	}
 	if (audience && audience->near.id && !audience->near.still) {
 		if (!audience->near.timer) {
 			audience->near.timer = wl_event_loop_add_timer(cursor->server->loop,

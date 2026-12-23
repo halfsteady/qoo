@@ -354,7 +354,7 @@ void qoo_views_covered(struct qoo_server *server) {
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
 			if (qoo_toplevel_view(toplevel) == shadow &&
-					qoo_toplevel_visible(toplevel) && !toplevel->on_top) {
+					qoo_toplevel_visible(toplevel) && !qoo_toplevel_over(toplevel)) {
 				full = toplevel->fullscreen;
 				break;
 			}

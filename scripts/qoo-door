@@ -594,6 +594,8 @@ class Door:
                 if one == screen.size or (await self.qoo.cmd("audience", screen.id, "size", "%dx%d@%d" % one)).get("ok"):
                     screen.size = one
                     break
+                if size != wish():
+                    break  # (something else is wished by now: that, and not this less sharp)
 
     # ---- a viewer
 

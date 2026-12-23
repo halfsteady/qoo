@@ -49,7 +49,7 @@ struct qoo_toplevel *qoo_desktop_full(struct qoo_output *output, int desktop) {
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &output->server->toplevels, link) {
 		if (on_desktop(toplevel, output, desktop) && !toplevel->minimized &&
-				!toplevel->on_top) {
+				!qoo_toplevel_over(toplevel)) {
 			return toplevel->fullscreen ? toplevel : NULL; // (the one in front)
 		}
 	}

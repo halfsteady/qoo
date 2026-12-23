@@ -614,7 +614,6 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 	qoo_cursor_glass(cursor, &x, &y);
 	qoo_plane_point_for(cursor, cursor->grabbed, x, y, &x, &y);
 	qoo_toplevel_frame_box(cursor->grabbed, &box);
-	int was = box.y;
 	box.x = (int)floor(x - cursor->grab_x);
 	box.y = (int)floor(y - cursor->grab_y);
 	/* A title bar must never slide under the panel, out of reach. (On an infinite
@@ -622,9 +621,12 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 	 * to be seen: it is not to jump.) */
 	struct wlr_box area;
 	qoo_plane_area_for(cursor, cursor->grabbed, true, &area);
-	if (area.height > 0 && box.y < area.y) {
-		bool above = was < area.y && qoo_toplevel_on_plane(cursor->grabbed);
-		box.y = !above ? area.y : box.y < was ? was : box.y;
+	if (area.height > 0) {
+		bool there = cursor->grab_above && qoo_toplevel_on_plane(cursor->grabbed) &&
+			(cursor->own || qoo_output_at(cursor->server, cursor->wlr_cursor->x,
+			cursor->wlr_cursor->y) == cursor->grabbed->output);
+		int least = there && cursor->grab_box.y < area.y ? cursor->grab_box.y : area.y;
+		box.y = box.y < least ? least : box.y;
 	}
 	wlr_scene_node_set_position(&cursor->grabbed->tree->node, box.x, box.y);
 	qoo_arrange_changed_by(cursor);
@@ -936,6 +938,10 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 		}
 		cursor->grab_x = hold_x - box.x;
 		cursor->grab_y = hold_y - box.y;
+		cursor->grab_box = box;
+		struct wlr_box area;
+		qoo_plane_area_for(cursor, toplevel, true, &area);
+		cursor->grab_above = box.y < area.y;
 		qoo_cursor_set_shape(cursor, QOO_SHAPE_GRABBING);
 		if (late) {
 			cursor_process_move(cursor); // (catch up with the pointer now)
@@ -1015,7 +1021,8 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	}
 	/* Fall back to the topmost window on the same screen that nobody else
 	 * is using. (One they do not see would have their keys unseen.) */
-	struct qoo_toplevel *next = cursor->own ? qoo_own_after(cursor, toplevel) : NULL,
+	bool lost = false;
+	struct qoo_toplevel *next = cursor->own ? qoo_own_after(cursor, toplevel, &lost) : NULL,
 		*candidate;
 	/* (A guest's keys go where they have clicked, and nowhere else.) */
 	wl_list_for_each(candidate, &cursor->server->toplevels, link) {
@@ -1041,6 +1048,9 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	if (next) {
 		/* Not raised: losing a window must not rearrange anyone's screen. */
 		qoo_cursor_set_focus_quiet(cursor, next);
+	}
+	if (lost) {
+		qoo_own_lost(cursor);
 	}
 }
 

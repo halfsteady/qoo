@@ -9990,15 +9990,16 @@ def test_as_sharp_as_there_is_memory_for(s):
     wait_for(lambda: now() == [(400, 700, 1)], "a small one")
     kim = Own(s, "Kim", "1000x700")
     first = lambda: next((x["width"], x["dense"]) for x in s.cmd("audiences")["audiences"] if x["name"] == "SIZE")
-    alex.s.send(1, b"size 400x700@3")
-    wait_for(lambda: first() in ((400, 1), (400, 2)), "one that is less sharp")
+    alex.s.send(1, b"size 401x700@3")
+    wait_for(lambda: first() in ((401, 1), (401, 2)), "one that is less sharp")
     s.cmd("audience", kim.id, "end")
     time.sleep(0.2)
-    alex.s.send(1, b"size 400x700@3")
-    wait_for(lambda: first() == (400, 3), "a sharp one")
+    alex.s.send(1, b"size 401x700@3")
+    wait_for(lambda: first() == (401, 3), "a sharp one")
     alex.s.send(1, b"size 1440x800@2")
     wait_for(lambda: now() == [(1440, 800, 1)], "one that is only large")
-    for size in ("715827883x240@3", "99999999999x240", "320x2147483647@3", "7681x240", "2561x240@3", "320x1441@3"):
+    for size in ("715827883x240@3", "99999999999x240", "320x2147483647@3", "7681x240", "2561x240@3", "320x1441@3",
+                 "4294967616x240", "320x240@", "320x240@2x", "x240", "320x240x2"):
         assert not s.q.cmd("audience", "new", f"screen={size}", "Much")["ok"], size
     refused = Browser(port, "screen=own&name=Robin&width=1440&height=800&scale=x")
     assert "How big" in refused.reason()
@@ -10089,6 +10090,16 @@ def test_a_screen_is_fitted_one_at_a_time(s):
         assert asked == ["800x600@3"] * 2 and screen.size == (800, 600, 3), asked
         await it.fit(screen)
         assert len(asked) == 2, asked
+        # Whoever wished it is gone while it is refused: it is not made less sharp
+        # for them first.
+        no.append("700x500@3")
+        asked.clear()
+        screen.wishes = {"g": (700, 500, 3), "h": (640, 480, 1)}
+        it.fit(screen)
+        await asyncio.sleep(0.01)
+        del screen.wishes["g"]
+        await it.fit(screen)
+        assert asked == ["700x500@3", "640x480@1"] and screen.size == (640, 480, 1), asked
 
     asyncio.run(look())
     s.alive()
@@ -12694,6 +12705,35 @@ def test_what_is_near_goes_with_them(s):
     time.sleep(0.2)
     assert in_picture(alex, "main") == was
     wait_for(lambda: near() == main and in_picture(alex, "main")[2] > 350, "the one it came from")
+    # Two, one after the other, and it is what both came from.
+    for name, of in (("first", "main"), ("second", "first")):
+        app.new(name, of)
+    second = next(n for n, w in s.windows().items() if w["title"] == "second")
+    s.cmd("focus", alex.cursor, second)
+    wait_for(lambda: near() == second and in_picture(alex, "second")[2] > 350, "the last one")
+    time.sleep(0.5)
+    alex.cmd("move", *alex.spot("second", 60, 60))
+    alex.cmd("button", "left", "down")
+    app.do("hide", "second")
+    app.do("hide", "first")
+    assert s.cursors()[alex.cursor]["focus"] == main, s.cursors()[alex.cursor]
+    alex.cmd("button", "left", "up")
+    wait_for(lambda: near() == main and in_picture(alex, "main")[2] > 350, "what both came from")
+    # What they go to while they press is the next, whichever goes away meanwhile.
+    for turn in (("focus", "gone"), ("gone", "focus")):
+        s.cmd("focus", 1, a)
+        s.cmd("focus", alex.cursor, a)
+        wait_for(lambda: near() == a and wide("one"), "the first")
+        time.sleep(0.5)
+        alex.cmd("move", *alex.spot("one", 60, 60))
+        alex.cmd("button", "left", "down")
+        for what in turn:
+            s.cmd("focus", alex.cursor, b) if what == "focus" else s.cmd("minimize", a)
+        alex.cmd("button", "left", "up")
+        wait_for(lambda: near() == b and wide("two"), f"the one they went to: {turn}", timeout=2)
+    s.cmd("focus", 1, a)
+    s.cmd("focus", alex.cursor, main)
+    wait_for(lambda: near() == main, "it to be that again")
     # Closed, put away, on another desktop, not theirs to use, locked: it is over.
     os.kill(s.windows()[main]["pid"], signal.SIGTERM)
     wait_for(lambda: main not in s.windows(), "it to go")
@@ -12747,7 +12787,71 @@ def test_a_dialog_stays_in_front(s):
     # One that stays on top is above both; and it is not above that.
     s.cmd("pin", b, "top")
     s.cmd("focus", 1, ids["letter"])
-    assert (order() if first[0] == "sure" else order()[::-1]) == ["over", "asks", "letter"], order()
+    order = lambda: [w["title"] for w in s.cmd("windows")["windows"]][::1 if first[0] == "sure" else -1]
+    assert order() == ["over", "asks", "letter"], order()
+    # In front already, there is nothing new: what a program has seen is still so.
+    frame = lambda: s.cmd("shot", "cursor", 1)["frame"]
+    was = frame()
+    s.cmd("focus", 1, ids["letter"])
+    assert frame() == was
+    s.cmd("pin", b, "top", "off")
+    assert frame() != was
+    for who in (ids["letter"], b):
+        was = frame()
+        s.cmd("focus", 1, who)
+        assert frame() != was, who
+    # With the window it belongs to it stays on top, and before that.
+    s.cmd("pin", ids["letter"], "top")
+    c = s.spawn_window(1, "foot -T third -w 700x600 sh -c 'sleep 1000'")["id"]
+    for who in (c, b, ids["letter"], c, ids["asks"], ids["letter"]):
+        s.cmd("focus", 1, who)
+        assert order()[:2] == ["asks", "letter"], (who, order())
+    s.cmd("move", 1, 40, 880)
+    assert near(s.pixel("dialog", x + 40, y + 40), (0x22, 0x22, 0xcc), 6), s.pixel("dialog", x + 40, y + 40)
+    app.do("plain", "asks")
+    s.cmd("click", 1, x + 40, y + 40)
+    wait_for(lambda: app.heard("button") == ["button asks down", "button asks up"], f"it to be pressed: {app.said()[-9:]}")
+    # What opens when whoever asked for it is gone has nobody in it, and is not put
+    # over what is pinned either.
+    two, three = [s.cmd("cursor-new", n)["cursor"]["id"] for n in ("Robin", "Kim")]
+    s.cmd("move", three, 60, 880)
+    s.cmd("spawn", two, text="sleep 1; exec foot -T late -w 1590x850 sh -c 'sleep 1000'")
+    time.sleep(0.3)
+    s.cmd("cursor-remove", two)
+    wait_for(lambda: "late" in order(), "the late one")
+    late = next(w for w in s.windows().values() if w["title"] == "late")
+    assert not late["focused_by"], late
+    settled(s)
+    assert order()[:2] == ["asks", "letter"], order()
+    s.cmd("move", 1, 40, 880)
+    assert near(s.pixel("dialog", x + 40, y + 40), (0x33, 0x66, 0x99), 6), s.pixel("dialog", x + 40, y + 40)
+    # A new one comes before it too, and one that comes from that; and there may be
+    # many of them.
+    s.cmd("focus", 1, c)
+    app.new("again", "letter")
+    app.new("sure", "again")
+    s.cmd("focus", 1, ids["letter"])
+    assert order()[:4] in (["sure", "again", "asks", "letter"], ["asks", "sure", "again", "letter"]), order()
+    s.cmd("pin", ids["letter"], "top", "off")
+    s.cmd("focus", 1, c)
+    assert order()[0] == "third" and order()[-1] in ("over", "letter"), order()
+    for n in range(18):
+        app.new(f"no{n}", "letter")
+    s.cmd("focus", 1, c)
+    s.cmd("focus", 1, ids["letter"])
+    assert order().index("letter") == 21 and order()[22] == "third", order()
+    # One that is on another desktop stays where it is there: somebody is at it.
+    s.cmd("send", ids["asks"], "desktop", 2)
+    s.cmd("send", b, "desktop", 2)
+    alex = Own(s, "Alex", "1000x700")
+    alex.cmd("desktop", 2)
+    s.cmd("focus", alex.cursor, b)
+    there = lambda: [w["title"] for w in alex.see()["windows"]]
+    was = there()
+    assert sorted(was) == ["asks", "over"]
+    s.cmd("focus", 1, c)
+    s.cmd("focus", 1, ids["letter"])
+    assert there() == was
     s.alive()
 
 
@@ -12950,7 +13054,7 @@ def test_what_is_near_is_moved_from_where_it_is(s):
     alex.cmd("move", 310, 140)
     alex.cmd("button", "left", "up")
     alex.cmd("key", "alt", "up")
-    assert y <= frame(a)[1] < y + 15, (y, frame(a))
+    assert frame(a)[1] == y, (y, frame(a))  # (back to where it was, and no further)
     s.cmd("audience", alex.id, "size", "390x750")
     alex.cmd("move", 195, 392)
     c = s.spawn_window(alex.cursor, "foot -T new -w 300x200 sh -c 'sleep 1000'")["id"]
@@ -12958,6 +13062,30 @@ def test_what_is_near_is_moved_from_where_it_is(s):
     x, y, w, h = frame(c)
     middle = (x + w / 2 - before["x"], y + h / 2 - before["y"])
     assert -20 <= middle[0] <= 170 and -20 <= middle[1] <= 170, (middle, before, frame(c))
+    s.alive()
+
+
+def test_carried_to_a_screen_with_edges(s):
+    """The title of a window is out of sight on an infinite desktop. Carried to a
+    screen with edges, in one go, it is to be reached there."""
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    s.cmd("move", 1, 500, 450)
+    a = s.spawn_window(1, "foot -T one -w 600x500 sh -c 'sleep 1000'")["id"]
+    other = s.cmd("output-add", "1280x720")["name"]
+    s.cmd("focus", 1, a)
+    look(s, 1, "pan", 0, s.windows()[a]["y"] + 150)
+    x, y, w, h = (s.windows()[a][k] for k in ("x", "y", "width", "height"))
+    assert y < -50, y
+    s.cmd("key", 1, "alt", "down")
+    s.cmd("move", 1, x + 300, y + 300)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, x + 310, y + 300)
+    assert s.windows()[a]["y"] == y, s.windows()[a]
+    s.cmd("move", 1, 2200, 250)
+    s.cmd("button", 1, "left", "up")
+    s.cmd("key", 1, "alt", "up")
+    now = s.windows()[a]
+    assert now["output"] == other and now["y"] >= 34, now
     s.alive()
 
 
@@ -13304,7 +13432,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

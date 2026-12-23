@@ -672,6 +672,7 @@ struct qoo_cursor {
 	struct qoo_toplevel *grabbed;
 	double grab_x, grab_y;
 	struct wlr_box grab_box;
+	bool grab_above; // its title was out of sight then, above what was to be seen
 	uint32_t resize_edges;
 	/* While dragging a window against a screen edge: where it would land. */
 	enum qoo_tile snap;
@@ -1378,7 +1379,9 @@ void qoo_own_moved(struct qoo_cursor *cursor);
 void qoo_own_snap(struct qoo_cursor *cursor, const struct wlr_box *area);
 void qoo_own_area(struct qoo_cursor *cursor, bool now, struct wlr_box *area);
 void qoo_own_spot(struct qoo_cursor *cursor, double *x, double *y);
-struct qoo_toplevel *qoo_own_after(struct qoo_cursor *cursor, struct qoo_toplevel *gone);
+struct qoo_toplevel *qoo_own_after(struct qoo_cursor *cursor, struct qoo_toplevel *gone,
+	bool *lost);
+void qoo_own_lost(struct qoo_cursor *cursor);
 bool qoo_own_in_view(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_forget(struct qoo_output *output, int desktop);
 void qoo_own_pan(struct qoo_cursor *cursor, double dx, double dy);
@@ -1558,6 +1561,8 @@ void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel);
 void qoo_toplevel_redraw(struct qoo_toplevel *toplevel);
 void qoo_toplevel_raise(struct qoo_toplevel *toplevel);
 bool qoo_toplevel_belongs(struct qoo_toplevel *toplevel, struct qoo_toplevel *to);
+bool qoo_toplevel_over(struct qoo_toplevel *toplevel);
+struct qoo_toplevel *qoo_toplevel_parent(struct qoo_toplevel *toplevel);
 void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
 void qoo_toplevel_resize(struct qoo_toplevel *toplevel, const struct wlr_box *box,
 	uint32_t edges);
