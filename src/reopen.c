@@ -353,7 +353,7 @@ void qoo_reopen_terminal(struct qoo_cursor *cursor) {
 	started(cursor, qoo_spawn(cursor->server, cursor, cursor->server->terminal_cmd), TERMINAL);
 }
 
-uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, bool again) {
+uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, bool several) {
 	struct qoo_server *server = cursor->server;
 	pid_t pid;
 	if (app->terminal) {
@@ -363,9 +363,9 @@ uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, 
 	} else {
 		/* Ask for a new window if possible. An existing instance may otherwise
 		 * open a tab in a window that belongs to someone else. (Or do nothing at
-		 * all, if it is being started this moment, "again".) */
+		 * all: of "several" that are started at once, whichever comes second.) */
 		bool another = app->new_window &&
-			(again || qoo_app_has_window(server, app->id, app->wm_class));
+			(several || qoo_app_has_window(server, app->id, app->wm_class));
 		char names[160];
 		snprintf(names, sizeof(names), "%s %s", app->id ? app->id : "",
 			app->wm_class ? app->wm_class : "");
@@ -452,11 +452,11 @@ static int offered(struct qoo_cursor *c, bool answer, bool open) {
 			if (!app_ok(app) || strcmp(o->place.id, name_of(app))) continue;
 			count++;
 			if (answer) {
-				bool again = false;
-				for (int k = 0; k < i; k++) {
-					again |= r->offers[k].launch && !strcmp(r->offers[k].place.id, o->place.id);
+				bool several = false;
+				for (int k = 0; k < r->count; k++) {
+					several |= k != i && !strcmp(r->offers[k].place.id, o->place.id);
 				}
-				if (open) o->launch = qoo_reopen_start(c, app, again);
+				if (open) o->launch = qoo_reopen_start(c, app, several);
 				if (!o->launch) o->place.id[0] = '\0';
 			}
 			break;

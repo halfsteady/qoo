@@ -4194,19 +4194,22 @@ def test_reopen_two_of_one_and_terminals(s):
 
 def test_reopen_windows_of_one_program(s):
     """Many apps are one program however often they are started, and it does not say which
-    start a window came of. Two people have three windows of it, and get them back."""
+    start a window came of. Two people have three windows of it, and get them back.
+    (Started plainly when it runs, it only comes forward. That start may be the later one.)"""
     home = Reopening(s)
     own = os.path.join(s.dir, "one.sock")
     program = os.path.join(s.dir, "scribble")
     with open(program, "w") as f:
         f.write(f"""#!/bin/sh
+[ "$1" = new ] || {{ sleep 0.4; [ ! -S {own} ] || exit 0; }}
 (flock 9; [ -S {own} ] || {{ foot --server={own} 9>&- & until [ -S {own} ]; do sleep 0.05; done; }}) 9>{own}.lock
 unset XDG_ACTIVATION_TOKEN DESKTOP_STARTUP_ID
 exec footclient -s {own} -a scribble sleep 60
 """)
     os.chmod(program, 0o755)
     with open(os.path.join(home.apps, "scribble.desktop"), "w") as f:
-        f.write(f"[Desktop Entry]\nType=Application\nName=scribble\nExec={program}\n")
+        f.write(f"[Desktop Entry]\nType=Application\nName=scribble\nExec={program}\n"
+                f"Actions=new-window;\n\n[Desktop Action new-window]\nName=New Window\nExec={program} new\n")
 
     def places(q, alex):
         return sorted((w["opened_by"] == alex.who, w["desktop"], w["x"], w["y"]) for w in q.windows().values())
