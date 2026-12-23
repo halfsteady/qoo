@@ -1181,7 +1181,7 @@ static bool may_be_told(struct qoo_cursor *cursor) {
 /* What was open before a restart: the first thing they see after it (qoo_reopen_ask), or
  * from Apps. What has been opened since stays where it is, and says so. */
 static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
-	int mine = 0, all = 0, shown = 0, hidden = 0;
+	int mine = 0, all = 0, hidden = 0;
 	bool told = may_be_told(cursor);
 	if (!sheet->back) {
 		sheet->back = calloc(SHEET_MAX_ROWS / 2, sizeof(*sheet->back));
@@ -1200,11 +1200,6 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 	bool named = name[strspn(name, "0123456789")] != '\0';
 	snprintf(sheet->title, sizeof(sheet->title), !sheet->returned ? "Open again" :
 		named ? "Welcome back, %s" : "Welcome back", name);
-	/* (As many as there is room for, with the buttons under them.) */
-	struct wlr_box *area = &sheet->launcher->area;
-	int high = area->width < NARROW ? ITEM_TALL : CARD_ROW;
-	int room = (area->height - CARD_TITLE - 100) / high;
-	int most = room < 3 ? 3 : room;
 	for (int i = 0, desk = -1; i < sheet->nback; i++) {
 		struct qoo_back *b = &sheet->back[i];
 		char id[48];
@@ -1212,14 +1207,10 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 			hidden += !b->done;
 			continue;
 		}
-		if (shown >= most) {
-			break;
-		}
 		if (b->at != desk) {
 			desk = b->at;
 			add_sep(sheet);
 			row_add(sheet, ROW_HEADER, "", b->desktop)->back = i + 1;
-			most -= sheet->nrows > 1; // (its name takes room too)
 		}
 		snprintf(id, sizeof(id), "window-%d", i + 1);
 		struct sheet_row *row = add_item(sheet, id, b->name, ACT_BACK_ONE);
@@ -1227,14 +1218,11 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		row->disabled = b->done;
 		snprintf(row->value, sizeof(row->value), "%s", b->done ? "Opened" : b->whose);
 		memcpy(row->color, b->color, sizeof(row->color));
-		shown++;
 	}
 	add_sep(sheet);
-	int more = sheet->nback - shown - hidden;
-	if (more > 0 || hidden) {
+	if (hidden) {
 		char line[80];
-		snprintf(line, sizeof(line), more > 0 ? "And %d more" : "And %d that others had open",
-			more > 0 ? more + hidden : hidden);
+		snprintf(line, sizeof(line), "And %d that others had open", hidden);
 		add_text(sheet, line);
 	}
 	/* (The same buttons for as long as it is open: none is to move under a hand.) */
@@ -3040,6 +3028,11 @@ static void lay_buttons(const struct qoo_sheet *sheet, struct sheet_row *row) {
 	}
 }
 
+/* The buttons of a card stay at the foot of it, whatever is scrolled behind them. */
+static int foot_height(const struct qoo_sheet *sheet) {
+	return sheet->nrows && sheet->rows[sheet->nrows - 1].foot ? CARD_FOOT : 0;
+}
+
 static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct qoo_cursor *cursor = launcher->cursor;
@@ -3103,7 +3096,7 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 			int left = sheet->rows[from].y + row->h + 6 - y;
 			row->h = row->foot ? CARD_FOOT : row->kind == ROW_HEADER ? 26 :
 				row->kind == ROW_ITEM ? area.width < NARROW ? ITEM_TALL : CARD_ROW :
-				(left > 4 ? left : 4) + (last ? 15 : 17);
+				(left > 4 ? left : 4) + (last ? 5 : 17);
 			if (row->foot) {
 				lay_buttons(sheet, row);
 			}
@@ -3170,6 +3163,9 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 	int max_scroll = sheet->content_h - sheet->ch;
 	if (sheet->scroll > max_scroll) sheet->scroll = max_scroll;
 	if (sheet->scroll < 0) sheet->scroll = 0;
+	if (foot_height(sheet)) {
+		sheet->rows[sheet->nrows - 1].y = sheet->scroll + sheet->ch - CARD_FOOT;
+	}
 	*width = w;
 	*height = h;
 }
@@ -3355,6 +3351,12 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	card_picture(sheet, &pw, &ph);
 	double lx = x + 8 + pw + 14, right = x + sheet->cw - 14;
 	if (row->foot) {
+		cairo_set_source_rgb(cr, 0.12, 0.13, 0.16); // (over what is scrolled behind it)
+		cairo_rectangle(cr, x, y - 1, sheet->cw, row->h + 1);
+		cairo_fill(cr);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
+		cairo_rectangle(cr, x + 8, y - 1, sheet->cw - 16, 1);
+		cairo_fill(cr);
 		for (int cell = 0; cell < row->nchoices; cell++) {
 			struct wlr_box box;
 			choice_box(sheet, row, cell, &box);
@@ -3376,6 +3378,9 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		return;
 	}
 	if (row->kind == ROW_SEP) {
+		if (index == sheet->nrows - 2) {
+			return; // (the buttons have a line of their own)
+		}
 		cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
 		cairo_rectangle(cr, x + 8, y + row->h - 9, sheet->cw - 16, 1);
 		cairo_fill(cr);
@@ -3761,7 +3766,7 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 	}
 	cairo_restore(cr);
 	if (sheet->content_h > sheet->ch) {
-		double track = sheet->ch - 8;
+		double track = sheet->ch - foot_height(sheet) - 8;
 		double bar = track * sheet->ch / sheet->content_h;
 		double at = (track - bar) * sheet->scroll / (sheet->content_h - sheet->ch);
 		qoo_rounded_rect(cr, w - 9, sheet->cy + 4 + at, 4, bar, 2);
@@ -4522,10 +4527,13 @@ static void sheet_show(struct qoo_launcher *launcher, int index) {
 			sheet->scroll = top;
 		}
 	}
-	if (row->y < sheet->scroll) {
+	int high = sheet->ch - foot_height(sheet);
+	if (row->foot) {
+		return;
+	} else if (row->y < sheet->scroll) {
 		sheet->scroll = row->y;
-	} else if (row->y + row->h > sheet->scroll + sheet->ch) {
-		sheet->scroll = row->y + row->h - sheet->ch;
+	} else if (row->y + row->h > sheet->scroll + high) {
+		sheet->scroll = row->y + row->h - high;
 	}
 }
 
@@ -4708,6 +4716,9 @@ static int sheet_row_at(struct qoo_launcher *launcher, double x, double y) {
 		return -1;
 	}
 	int at = (int)y - sheet->cy + sheet->scroll;
+	if (foot_height(sheet) && at >= sheet->rows[sheet->nrows - 1].y) {
+		return sheet->nrows - 1;
+	}
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];
 		if (at >= row->y && at < row->y + row->h) {
@@ -5389,7 +5400,8 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];
 		int y = sheet->cy + row->y - sheet->scroll;
-		bool visible = y >= sheet->cy && y + row->h <= sheet->cy + sheet->ch;
+		bool visible = y >= sheet->cy && y + row->h <= sheet->cy + sheet->ch -
+			(row->foot ? 0 : foot_height(sheet));
 		fprintf(out, "%s{\"kind\":\"%s\",\"id\":", i ? "," : "", rows[row->kind]);
 		qoo_json_string(out, row->id);
 		fputs(",\"label\":", out);

@@ -4460,6 +4460,28 @@ def test_reopen_asks(s):
         assert theirs["opened_by"] == alex.who and theirs["desktop"] == 2, theirs
         home.offer(q, 0)
     assert read(home.state) == kept
+    # Many of them, on a phone that is held sideways: the buttons are there all the same.
+    with open(home.state, "w") as f:
+        f.write("".join(f"c:1|HEADLESS-1|{desk}|{40 * n} 60 500 380 0 0|scribble\n" for desk in (1, 2, 3)
+                        for n in range(6)) + kept)
+    with home.session("many", asks=True) as q:
+        robin = Own(q, "Robin", "700x330")
+        q.cmd("person", robin.who, "admin", "on")
+        robin.cmd("move", 5, 300)
+        menu, last = sheet(q, robin.cursor), sheet_row(q, "window-21", robin.cursor)
+        foot = sheet_row(q, "answer", robin.cursor)
+        assert foot["visible"] and not last["visible"] and foot["y"] + foot["height"] <= 330, menu
+        assert [cell["name"] for cell in foot["cells"]] == ["Not now", "Open all (21)"], foot
+        time.sleep(0.6)
+        for _ in range(21):
+            robin.cmd("key", "Down")
+        last = sheet_row(q, "window-21", robin.cursor)
+        assert last["visible"] and last["y"] + last["height"] <= foot["y"], (last, foot)
+        assert sheet_row(q, "answer", robin.cursor)["y"] == foot["y"]
+        pick(q, "answer", "Not now", robin.cursor)
+        assert not sheet(q, robin.cursor) and not q.windows()
+    with open(home.state, "w") as f:
+        f.write(kept)
     with home.session("told", asks=True) as q:
         # Somebody at the main screen may not see everything: it is not said there what others had.
         q.cmd("cursor-new")
