@@ -583,13 +583,17 @@ class Door:
 
     async def resized(self, screen):
         """As big as the window of the first who came: with two at it, it does
-        not go back and forth. (The other has it made to fit by their browser.)"""
-        wish = lambda: next(iter(screen.wishes.values()), screen.size)
-        while screen.size != (size := wish()):  # (which may be another by then)
-            if (await self.made(size, lambda size: ("audience", screen.id, "size", size))).get("ok"):
-                screen.size = size
-            elif size == wish():
-                return  # (it is not to be had, and nothing else is wished)
+        not go back and forth. (The other has it made to fit by their browser.) What
+        is not to be had is tried again the next time somebody says how big theirs
+        is: there may be the memory for it by then."""
+        wish, tried = lambda: next(iter(screen.wishes.values()), screen.size), None
+        while (size := wish()) not in (screen.size, tried):  # (which may be another by then)
+            tried = size
+            for dense in range(size[2], 0, -1):
+                one = (*size[:2], dense)
+                if one == screen.size or (await self.qoo.cmd("audience", screen.id, "size", "%dx%d@%d" % one)).get("ok"):
+                    screen.size = one
+                    break
 
     # ---- a viewer
 

@@ -9848,8 +9848,21 @@ def test_as_sharp_as_there_is_memory_for(s):
     assert s.cmd("audiences")["audiences"][0]["name"] == "SIZE"
     alex.s.send(1, b"size 390x700@3")
     wait_for(lambda: now() == [(390, 700, 3)], "one there is room for")
+    # Somebody else comes, and there is less; and when they are gone, there is more.
+    alex.s.send(1, b"size 400x700")
+    wait_for(lambda: now() == [(400, 700, 1)], "a small one")
+    kim = Own(s, "Kim", "1000x700")
+    first = lambda: next((x["width"], x["dense"]) for x in s.cmd("audiences")["audiences"] if x["name"] == "SIZE")
+    alex.s.send(1, b"size 400x700@3")
+    wait_for(lambda: first() in ((400, 1), (400, 2)), "one that is less sharp")
+    s.cmd("audience", kim.id, "end")
+    time.sleep(0.2)
+    alex.s.send(1, b"size 400x700@3")
+    wait_for(lambda: first() == (400, 3), "a sharp one")
     alex.s.send(1, b"size 1440x800@2")
     wait_for(lambda: now() == [(1440, 800, 1)], "one that is only large")
+    for size in ("715827883x240@3", "99999999999x240", "320x2147483647@3", "7681x240", "2561x240@3", "320x1441@3"):
+        assert not s.q.cmd("audience", "new", f"screen={size}", "Much")["ok"], size
     refused = Browser(port, "screen=own&name=Robin&width=1440&height=800&scale=x")
     assert "How big" in refused.reason()
     alex.close()
@@ -9882,7 +9895,7 @@ def test_a_screen_is_fitted_one_at_a_time(s):
     one request after another, never two at once, and ends as big as the window of
     the first who is still there."""
     door = script("qoo-door")
-    asked, busy = [], []
+    asked, busy, no = [], [], ["3840x2160@1", "800x600@3"]
 
     class Slow:
         async def cmd(self, *words):
@@ -9893,7 +9906,7 @@ def test_a_screen_is_fitted_one_at_a_time(s):
             busy.clear()
             if words[-1] == "666x666@1":
                 raise ConnectionError("gone")
-            return {"ok": words[-1] not in ("3840x2160@1", "800x600@3")}
+            return {"ok": words[-1] not in no}
 
     async def look():
         it = door.Door.__new__(door.Door)
@@ -9929,7 +9942,16 @@ def test_a_screen_is_fitted_one_at_a_time(s):
         await asyncio.sleep(0.01)
         del screen.wishes["e"]
         await it.fit(screen)
-        assert asked == ["3840x2160@1"] * 2 + ["800x600@3", "800x600@2"] and screen.size == (800, 600, 3), asked
+        assert asked == ["3840x2160@1"] * 2 + ["800x600@3", "800x600@2"] and screen.size == (800, 600, 2), asked
+        # Said once more, it is tried once more; and what they have is not made anew.
+        asked.clear()
+        await it.fit(screen)
+        assert asked == ["800x600@3"] and screen.size == (800, 600, 2), asked
+        no.remove("800x600@3")
+        await it.fit(screen)
+        assert asked == ["800x600@3"] * 2 and screen.size == (800, 600, 3), asked
+        await it.fit(screen)
+        assert len(asked) == 2, asked
 
     asyncio.run(look())
     s.alive()
@@ -12290,6 +12312,33 @@ def test_a_thin_frame_is_beside_what_is_in_it(s):
     s.alive()
 
 
+def test_a_thin_frame_at_the_edge(s):
+    """A window that is as big as the screen, shown small: all of it is there, up to
+    the first and the last column and line of the picture."""
+    s.cmd("output", "HEADLESS-1", "mode", "2560x1600")
+    s.cmd("move", 1, 1200, 800)
+    a = s.spawn_window(1, "foot -T full -o cursor.blink=no -o colors.background=20a040 -o colors-dark.background=20a040 "
+                          "sh -c 'printf \"\\033[?25l\"; sleep 1000'")["id"]
+    s.cmd("tile", a, "maximized")
+    wait_for(lambda: s.windows()[a]["width"] == 2560, "it to be as big as the screen")
+    s.cmd("move", 1, 2559, 1599)
+    for size in ("320x240", "800x240"):  # (as wide as the picture; and as high)
+        alex = Own(s, "Alex", size)
+        alex.cmd("move", 5, 5)
+        time.sleep(0.5)
+        picture, zoom = alex.picture(), alex.see()["zoom"]
+        assert zoom < 1 / 6, zoom  # (the frame is thinner than half a point then)
+        x, y, w, h = in_picture(alex, "full")
+        x, y, r, b = max(x, 0), max(y, 34), min(x + w, picture.width) - 1, min(y + h, picture.height) - 1
+        assert (x, r) == (0, 319) if size == "320x240" else (y, b) == (34, 239), (x, y, r, b)
+        green = lambda x, y: near(picture.getpixel((x, y)), (0x20, 0xa0, 0x40), 20)
+        for px, py in ((x, (y + b) // 2), (r, (y + b) // 2), ((x + r) // 2, b)):
+            at_edge = px in (0, picture.width - 1) or py == picture.height - 1
+            assert green(px, py) or not at_edge, (size, zoom, px, py, picture.getpixel((px, py)))
+        s.cmd("audience", alex.id, "end")
+    s.alive()
+
+
 def in_picture(one, title):
     """Where that window is in somebody's picture, in points of theirs."""
     w = next(w for w in one.see()["windows"] if w.get("title") == title)
@@ -13088,7 +13137,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

@@ -1264,9 +1264,9 @@ static bool size_of(const char *word, int *width, int *height, int *dense) {
 	char at, rest;
 	*dense = 1;
 	int n = sscanf(word, "%dx%d%c%d%c", width, height, &at, dense, &rest);
-	return (n == 2 || (n == 4 && at == '@')) && *width >= 320 &&
-		*height >= 240 && *dense >= 1 && *dense <= 3 && *width * *dense <= 7680 &&
-		*height * *dense <= 4320;
+	return (n == 2 || (n == 4 && at == '@')) && *dense >= 1 && *dense <= 3 &&
+		*width >= 320 && *width <= 7680 / *dense &&
+		*height >= 240 && *height <= 4320 / *dense;
 }
 #define SIZES "a screen is from 320x240 to 7680x4320, or WIDTHxHEIGHT@2 (or @3) with as " \
 	"many times that in points"
