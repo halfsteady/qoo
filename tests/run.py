@@ -8,6 +8,8 @@ actually received. Screenshots land in tests/out/.
 import asyncio
 import contextlib
 import fcntl
+import gc
+import glob
 import importlib.machinery
 import importlib.util
 import json
@@ -3998,6 +4000,61 @@ def test_typing_text(s):
     s.alive()
 
 
+def test_typed_for_where_it_began(s):
+    """A text for the launcher that has a Return in it starts an app. What comes after
+    that is not for the window behind it: it stops there, and says how far it came."""
+    a = os.path.join(s.dir, "a.txt")
+    s.cmd("move", 1, 500, 400)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    before = set(s.windows())
+    assert agent.cmd("spawn", cid, text=f"foot -T editor -e sh -c 'cat > {a}'")["ok"]
+    editor = wait_for(lambda: set(s.windows()) - before, "its editor").pop()
+    time.sleep(0.4)
+    # (Also when it is so long that it goes in several stretches.)
+    for ahead, n in (("", 5), ("\\b" * 150, 155)):
+        agent.cmd("focus", cid, editor)
+        assert agent.cmd("launcher", cid, "open")["ok"]
+        ref, before = agent.cmd("me")["focus_ref"], set(s.windows())
+        reply = agent.raw(f"guard focus={ref} type {cid} {ahead}foot\\nh\u00e9llo")
+        assert not reply["ok"] and (reply["code"], reply["dispatched"], reply["typed"]) == ("stale_ref", True, n), reply
+        wait_for(lambda: set(s.windows()) - before, "the app")
+        time.sleep(0.3)
+        assert read(a) == "", read(a)
+    # With nothing after it, all of it was typed.
+    assert agent.cmd("launcher", cid, "open")["ok"] and agent.raw(f"type {cid} foot\\n")["ok"]
+    agent.cmd("focus", cid, editor)
+    assert agent.raw(f"type {cid} h\u00e9llo\\n")["ok"]
+    expect_file(a, "h\u00e9llo\n")
+    s.alive()
+
+
+def test_a_press_on_somebody_elses_launcher(s):
+    """Nothing happens where somebody else has a launcher or a menu open. Whoever clicks
+    there is told so, and is where they were."""
+    s.cmd("move", 1, 500, 400)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    agent.cmd("move", cid, 1500, 100)
+    s.cmd("launcher", 1, "open")
+    menu = s.cmd("launcher", 1)["launcher"]
+    x, y = menu["x"] + menu["width"] // 2, menu["y"] + menu["height"] // 2
+    where = lambda: (s.cursors()[cid]["x"], s.cursors()[cid]["y"])
+    was = where()
+
+    def tried():
+        return [agent.raw(f"guard frame={agent.cmd('shot', 'cursor', cid)['frame']} {words}") for words in (
+            f"click {cid} {x} {y}", f"drag {cid} {x} {y} {x + 50} {y + 20}", f"scroll-at {cid} {x} {y} 1")]
+    for reply in tried():
+        assert not reply["ok"] and reply["code"] == "busy" and not reply["dispatched"], reply
+    assert where() == was and s.cmd("launcher", 1)["launcher"]
+    s.cmd("launcher", 1, "close")
+    time.sleep(0.3)
+    told = tried()
+    assert all(reply["ok"] for reply in told) and where() != was, told
+    s.alive()
+
+
 def test_nothing_is_left_held(s):
     """A program that goes, or is paused, with a key down or a button held
     leaves neither behind."""
@@ -7412,6 +7469,71 @@ def test_the_only_screen_stays_on(s):
     assert s.outputs()["HEADLESS-2"]["enabled"]
 
 
+def test_a_picture_of_a_desktop_by_itself(s):
+    """Two agents work on desktops out of sight, and a person on the screen. What one of
+    them does makes nobody else's picture out of date, unless something comes to be
+    there, or goes from there."""
+    s.cmd("move", 1, 300, 300)
+    (one, first), (two, second) = lend(s, "one"), lend(s, "two")
+    at = {first: one["cursor"], second: two["cursor"]}
+    for desktop, agent in ((2, first), (3, second)):
+        agent.cmd("desktop", at[agent], desktop)
+        agent.cmd("move", at[agent], 900, 500)
+
+    def opened(agent, cursor, title):
+        before = set(s.windows())
+        assert agent.cmd("spawn", cursor, text=f"foot -T {title} -W 30x8 -e cat")["ok"]
+        new = wait_for(lambda: set(s.windows()) - before, title).pop()
+        time.sleep(0.3)
+        return new
+    look = lambda agent: agent.cmd("shot", "cursor", at[agent])["frame"]
+    good = lambda agent, frame: agent.raw(f"guard frame={frame} click {at[agent]} 1300 700")["ok"]
+    a = opened(first, at[first], "a")
+    opened(second, at[second], "aside")
+    frame = look(first)
+    assert ".d2-" in frame, frame
+    # The other one opens its launcher and a window, moves that and closes it; and so
+    # does the person.
+    for agent, cursor in ((second, at[second]), (s, 1)):
+        agent.cmd("launcher", cursor, "open")
+        agent.cmd("launcher", cursor, "close")
+        w = opened(agent, cursor, "w")
+        agent.cmd("tile", w, "left")
+        agent.cmd("minimize", w)
+        agent.cmd("focus", cursor, w)
+        agent.cmd("close", w)
+        wait_for(lambda: w not in s.windows(), "it to be closed")
+        time.sleep(0.2)
+        assert good(first, frame), (agent is s, frame, look(first))
+    # Something comes to it, from another one out of sight and from the screen; and goes.
+    for agent, cursor in ((second, at[second]), (s, 1)):
+        w = opened(agent, cursor, "w")
+        frame, theirs = look(first), look(second)
+        s.cmd("send", w, "desktop", 2)
+        assert not good(first, frame) and good(second, theirs) == (agent is s)
+        frame, theirs = look(first), look(second)
+        s.cmd("send", w, "desktop", 3)
+        assert not good(first, frame) and not good(second, theirs)
+        s.cmd("close", w)
+        wait_for(lambda: w not in s.windows(), "it to be closed")
+    # Its own, as ever.
+    for change in (lambda: first.cmd("tile", a, "left"), lambda: first.cmd("minimize", a),
+                   lambda: s.cmd("desktop-add", "HEADLESS-1")):
+        time.sleep(0.4)  # (until its program has done what it was last asked)
+        frame = look(first)
+        assert good(first, frame)
+        frame = look(first)
+        change()
+        assert not good(first, frame), frame
+    # The numbers are not used again: not for one that is put away, and is back.
+    first.cmd("desktop", at[first], 4)
+    frame = look(first)
+    first.cmd("desktop", at[first], 5)  # (nothing is on either)
+    first.cmd("desktop", at[first], 4)
+    assert not good(first, frame) and good(first, look(first))
+    s.alive()
+
+
 def test_an_agent_whose_desktop_goes(s):
     """An agent is kept to one desktop, and that desktop is removed. It has
     nowhere to be then: it is not let in anywhere else."""
@@ -8226,8 +8348,10 @@ def test_keys_stay_out_of_another_windows_menu(s):
     app.listen()
     reply = agent.raw(f"type {cid} xyz")
     assert not reply["ok"] and reply["code"] == "busy" and not reply["dispatched"], reply
-    agent.raw(f"key {cid} Return")
-    agent.raw(f"key {cid} ctrl+a")
+    for combo in ("Return", "ctrl+a"):  # (nor is it told that all is well)
+        reply = agent.raw(f"key {cid} {combo}")
+        assert not reply["ok"] and reply["code"] == "busy" and not reply["dispatched"], (combo, reply)
+    assert agent.raw(f"key {cid} ctrl")["ok"]
     time.sleep(0.3)
     assert not app.heard("key"), app.heard("key")
     s.type(1, "q")  # (the person's own do go to it)
@@ -10730,6 +10854,110 @@ def test_the_door_when_qoo_does_not_answer(s):
         os.kill(s.proc.pid, signal.SIGCONT)
     come().viewer()
     s.alive()
+
+
+def test_a_picture_that_does_not_come(s):
+    """What is to send the picture is there, and sends nothing, or only what it says to
+    everybody. Whoever waits is told so, and takes up no place; nor does what they came
+    for stay behind. If it ends with something of theirs unread, that is its end, and not
+    qoo's."""
+    how, stub = os.path.join(s.dir, "how"), os.path.join(s.dir, "stub")
+    with open(stub, "w") as f:
+        f.write(f"""#!/usr/bin/env python3
+import os, signal, socket, sys, time
+signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+how = open({how!r}).read()
+line = socket.socket(socket.AF_UNIX)
+if how == "nowhere":
+    time.sleep(60)
+line.bind(sys.argv[sys.argv.index("-u") + 1])
+line.listen()
+viewer = line.accept()[0]
+if how != "silent":
+    viewer.sendall(b"RFB 003.008\\n")
+if how == "rude":
+    viewer.sendall(bytes(100))
+    viewer.recv(1000)
+    viewer.recv(1000, socket.MSG_PEEK)
+    viewer.close()
+time.sleep(60)
+""")
+    os.chmod(stub, 0o755)
+    door, port = the_door(s, "--stay", "30", "--most", "1", "--slow", "2", "--wayvnc", stub)
+    folder = lambda: glob.glob(os.path.join(tempfile.gettempdir(), "qoo-door-*", "[0-9]*"))
+    for query in ("screen=own&name=Alex&width=600&height=400", "screen=main"):
+        for said in ("silent", "greets", "nowhere"):
+            with open(how, "w") as f:
+                f.write(said)
+            began = time.monotonic()
+            one = Browser(port, query)  # (there is room for one)
+            assert "too long" in one.reason() and one.code == 1013, (said, one.why)
+            assert 1 < time.monotonic() - began < 5, said
+            left = lambda: (started_by(door), [x["id"] for x in s.cmd("audiences")["audiences"]], folder())
+            wait_for(lambda: not any(left()) or time.monotonic() - began > 6, "all of it to be gone")
+            assert not any(left()), (query, said, left())
+        with open(how, "w") as f:
+            f.write("rude")
+        one = Browser(port, query)
+        one.send(2, bytes(12))
+        while not one.message()[1].endswith(bytes(100)):
+            pass
+        for _ in range(5):
+            one.send(2, bytes(3000))
+        assert "stopped" in one.reason() and one.code == 1012, (one.code, one.why)
+        wait_for(lambda: not started_by(door), "it to be gone")
+        for screen in s.cmd("audiences")["audiences"]:  # (somebody saw it, so it would stay a while)
+            s.cmd("audience", screen["id"], "end")
+    s.alive()
+
+
+def test_who_has_gone_from_the_main_screen(s):
+    """The door asks now and then whether somebody may still be at the main screen. When
+    they go, so does the question; and what becomes of it is nobody's trouble."""
+    module, asked, lost = script("qoo-door", "scripts"), [], []
+    module.LOOK_AGAIN = 0.05
+
+    class Slow(module.Qoo):
+        def __init__(self):
+            self.turn, self.now = asyncio.Lock(), asyncio.Event()
+
+        async def ask(self, line):
+            asked.append(line)
+            try:
+                await self.now.wait()
+                raise ConnectionError("qoo has stopped")
+            finally:
+                self.turn.release()
+
+    async def main(*, held):
+        asyncio.get_running_loop().set_exception_handler(lambda loop, what: lost.append(what["message"]))
+        door = object.__new__(module.Door)
+        door.qoo, door.options = Slow(), types.SimpleNamespace(main="X", display="")
+        door.at_once = lambda *words: asyncio.sleep(0, {})
+
+        async def show(*_):
+            await door.qoo.now.wait()
+        door.show = show
+        web = types.SimpleNamespace(closed=True, close=lambda *_: asyncio.sleep(0))
+        if held:
+            await door.qoo.turn.acquire()
+        there = asyncio.ensure_future(door.main(web, None, {"id": 7, "admin": True}))
+        await asyncio.sleep(0.2)
+        if held:  # (they go while others have their turn)
+            there.cancel()
+            await asyncio.gather(there, return_exceptions=True)
+            door.qoo.turn.release()
+        else:     # (the picture and the answer end in the same moment)
+            door.qoo.now.set()
+            await asyncio.gather(there, return_exceptions=True)
+        await asyncio.sleep(0.1)
+        assert not door.qoo.turn.locked()
+        gc.collect()
+        await asyncio.sleep(0)
+    asyncio.run(main(held=True))
+    assert not asked and not lost, (asked, lost)
+    asyncio.run(main(held=False))
+    assert asked == ["people"] and not lost, (asked, lost)
 
 
 def test_a_screen_that_does_not_get_its_size(s):
@@ -13833,6 +14061,23 @@ def test_the_keys_go_to_what_is_in_front(s):
     s.alive()
 
 
+def test_a_free_window_they_may_use(s):
+    """Somebody comes to a desktop where the window in front is one they may only look
+    at. They are given the next one to type in, and not none."""
+    s.cmd("move", 1, 600, 400)
+    app = Told(s, 1)
+    ids = {name: app.new(name) for name in ("theirs", "front")}
+    for name in ids:
+        s.cmd("send", ids[name], "desktop", 2)
+    alex = Own(s, "Alex", "1000x700")
+    level(s, alex.cursor, "window", ids["front"], "see")
+    assert [w["title"] for w in s.cmd("windows")["windows"]][0] == "front"
+    assert s.cursors()[alex.cursor]["focus"] is None
+    alex.cmd("desktop", 2)
+    assert s.cursors()[alex.cursor]["focus"] == ids["theirs"], s.cursors()[alex.cursor]
+    s.alive()
+
+
 def test_in_front_where_it_is_drawn(s):
     """What the list has in front is drawn in front: a window that comes back, one that
     is somebody's dialog from now on, and the dialog of a dialog that is elsewhere."""
@@ -14258,7 +14503,7 @@ TESTS = [
     test_two_screens,
     test_desktops,
     test_qooers_stay_on_their_desktop,
-    test_a_program_works_out_of_sight,
+    test_a_program_works_out_of_sight, test_a_picture_of_a_desktop_by_itself,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
     test_picking_an_app_an_agent_has_running,
@@ -14270,7 +14515,7 @@ TESTS = [
     test_shared_cursor,
     test_share_kept_to_one_screen,
     test_control_socket_takes_anything,
-    test_typing_text,
+    test_typing_text, test_typed_for_where_it_began, test_a_press_on_somebody_elses_launcher,
     test_nothing_is_left_held,
     test_a_share_cannot_get_round_its_limits,
     test_a_picture_stops_with_its_share,
@@ -14370,9 +14615,10 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_in_front_where_it_is_drawn,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
-         test_the_door_when_qoo_does_not_answer, test_a_screen_that_does_not_get_its_size,
+         test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
+         test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,

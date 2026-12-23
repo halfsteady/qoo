@@ -336,6 +336,7 @@ struct qoo_shadow {
 	struct qoo_output *output; // the screen whose desktop it is
 	int desktop;
 	int slot;
+	uint32_t arrange; // which of those changes was the last one here
 	int dx, dy; // from where things would be on the screen to where they are drawn
 	bool wanted, covered;
 	struct wlr_output *wlr_output; // shown to nobody
@@ -397,7 +398,7 @@ struct qoo_server {
 	bool audience_coming; // a client is being let in by an audience's own door
 	struct wl_list shadows; // qoo_shadow.link
 	bool views_syncing, views_again;
-	uint32_t view_arrange; // counts changes to what is where out of sight
+	uint32_t view_arrange; // counts changes to what is where out of sight, all of them
 	int desktops;                 // how many a screen starts with
 	struct qoo_kv *kv;            // settings chosen while running (config.c)
 	int nkv;
@@ -615,6 +616,7 @@ struct qoo_cursor {
 	uint64_t focus_seq, key_seq, pointer_seq;
 	double scrolled; // over its launcher, short of a whole row so far
 	uint32_t focus_gen; // counts changes to where this cursor's keys go
+	uint32_t unheard;   // ... and those an app did not get, for a menu in another window
 	/* A lent cursor may be kept to one screen: it cannot leave it, and the
 	 * windows on other screens are not its to see, click or type in. */
 	struct qoo_output *fence;
@@ -1183,6 +1185,8 @@ struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark)
 #define QOO_NOT_ITS "that window is not this qooer's to use: it may use the ones " \
 	"it opens, and those a person has opened to it (with a right click on the " \
 	"window's title, on a desktop in the bar, or on its own name there)"
+#define QOO_OTHERS_MENU "somebody else's launcher or menu is open there, and a click on it does " \
+	"nothing: wait for it to close, or use another place"
 #define QOO_NOT_TO_MOVE "this qooer may click and type in that window, and not move, " \
 	"resize or close it"
 struct qoo_grant *qoo_lent(struct qoo_cursor *cursor);
@@ -1272,6 +1276,8 @@ void qoo_arrange_changed(struct qoo_server *server, struct qoo_output *output);
 void qoo_arrange_changed_by(struct qoo_cursor *cursor);
 void qoo_arrange_changed_of(struct qoo_toplevel *toplevel);
 void qoo_arrange_changed_screens(struct qoo_server *server);
+void qoo_view_changed(struct qoo_shadow *view);
+void qoo_views_changed(struct qoo_server *server);
 void qoo_frame_token_for(struct qoo_output *output, struct qoo_shadow *view,
 	char *token, size_t size);
 void qoo_frame_token(struct qoo_output *output, char *token, size_t size);
@@ -1518,6 +1524,7 @@ struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
 struct qoo_cursor *qoo_cursor_most_recent(struct qoo_server *server);
 const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly);
 bool qoo_cursor_unheard(struct qoo_cursor *cursor);
+bool qoo_cursor_kept_from(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 int qoo_cursor_count(struct qoo_server *server);
 struct qoo_cursor *qoo_cursor_first(struct qoo_server *server);
 void qoo_vkbd_init(struct qoo_server *server);
@@ -1559,10 +1566,10 @@ pid_t qoo_spawn_app(struct qoo_server *server, struct qoo_cursor *cursor,
 	const char *cmd, const char *names);
 struct wlr_keyboard *qoo_cursor_synth_keyboard(struct qoo_cursor *cursor);
 size_t qoo_synth_type(struct qoo_cursor *cursor, const char *utf8, int max,
-	bool *ok);
+	bool *ok, bool *aside);
 void qoo_synth_release(struct qoo_cursor *cursor);
 bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo,
-	int action /* 0 press+release, 1 down, 2 up */);
+	int action /* 0 press+release, 1 down, 2 up */, bool *unheard);
 uint32_t qoo_now_msec(void);
 
 /* toplevel.c */

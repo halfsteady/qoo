@@ -288,7 +288,8 @@ void qoo_cursor_redraw(struct qoo_cursor *cursor) {
 /* A cursor is kept to one screen, or a program's cursor off a desktop: the
  * windows there are not for it, not even one its own program has opened. Nor
  * is one that is somebody else's, unless it has been opened to it. */
-static bool kept_from(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+bool qoo_cursor_kept_from(struct qoo_cursor *cursor,
+		struct qoo_toplevel *toplevel) {
 	return !qoo_may_use(cursor, toplevel) ||
 		(cursor->fence && toplevel->output != cursor->fence) ||
 		(qoo_cursor_roams(cursor) && toplevel->output &&
@@ -302,7 +303,7 @@ void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
 	if (old == toplevel) {
 		return;
 	}
-	if (toplevel && kept_from(cursor, toplevel)) {
+	if (toplevel && qoo_cursor_kept_from(cursor, toplevel)) {
 		return;
 	}
 	cursor->focus = toplevel;
@@ -328,7 +329,7 @@ static void cursor_take(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel
 		qoo_cursor_set_focus_quiet(cursor, toplevel);
 		return; // (what is in front is not theirs to say)
 	}
-	if (toplevel && kept_from(cursor, toplevel)) {
+	if (toplevel && qoo_cursor_kept_from(cursor, toplevel)) {
 		return;
 	}
 	if (toplevel && qoo_cursor_roams(cursor)) {
@@ -725,9 +726,6 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 /* Why what is there is not for this cursor to press; NULL: it is. */
 const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 	struct qoo_hit hit;
-	if (cursor->launcher) {
-		return NULL; // (a press anywhere only puts that away)
-	}
 	if (cursor->own) {
 		double x = cursor->guest_x, y = cursor->guest_y;
 		cursor->guest_x = lx;
@@ -739,6 +737,11 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 		wlr_output_layout_closest_point(cursor->server->output_layout,
 			cursor->fence ? cursor->fence->wlr_output : NULL, lx, ly, &lx, &ly);
 		cursor_hit_test(cursor, lx, ly, &hit);
+	}
+	if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner != cursor) {
+		return QOO_OTHERS_MENU; // (that is theirs alone)
+	} else if (cursor->launcher) {
+		return NULL; // (a press anywhere only puts that away)
 	}
 	return hit.part == QOO_HIT_BARRED ? QOO_NOT_ITS :
 		hit.toplevel && hit.part != QOO_HIT_SURFACE &&

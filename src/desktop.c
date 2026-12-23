@@ -26,14 +26,36 @@ bool qoo_toplevel_on_current(struct qoo_toplevel *toplevel) {
 		toplevel->desktop == toplevel->output->desktop;
 }
 
+/* A window came to be drawn there, or was: on a desktop out of sight, or else on
+ * one of the screens. */
+static void changed_at(struct qoo_server *server, struct wlr_scene_tree *there) {
+	struct qoo_shadow *view;
+	wl_list_for_each(view, &server->shadows, link) {
+		if (view->windows == there) {
+			qoo_view_changed(view);
+			return;
+		}
+	}
+	qoo_arrange_changed_screens(server);
+}
+
 void qoo_toplevel_update_visibility(struct qoo_toplevel *toplevel) {
-	bool was = toplevel->tree->node.enabled;
+	struct wlr_scene_node *node = &toplevel->tree->node;
+	struct wlr_scene_tree *from = node->parent;
+	bool was = node->enabled;
 	bool moved = qoo_toplevel_apply_view(toplevel);
 	if (moved) {
 		qoo_toplevel_restack(toplevel->server);
 	}
-	if (moved || was != toplevel->tree->node.enabled) {
-		qoo_arrange_changed(toplevel->server, NULL); // (it came or went somewhere)
+	if (moved || was != node->enabled) {
+		/* (Where it neither was nor is, a picture is as good as before.) */
+		if (was) {
+			changed_at(toplevel->server, from);
+		}
+		if (node->enabled) {
+			changed_at(toplevel->server, node->parent);
+		}
+		qoo_audience_touch(toplevel->server);
 	} else {
 		qoo_arrange_changed_of(toplevel);
 	}
@@ -84,9 +106,10 @@ static void update_pointers(struct qoo_server *server) {
 	}
 }
 
-/* The topmost window on a desktop of a screen that no cursor is typing in. */
+/* The topmost window on a desktop of a screen that no cursor is typing in, of
+ * those that this one may be in. */
 static struct qoo_toplevel *free_window_on(struct qoo_output *output,
-		int desktop) {
+		int desktop, struct qoo_cursor *cursor) {
 	struct qoo_toplevel *order[wl_list_length(&output->server->toplevels) + 1];
 	int n = qoo_toplevels_in_order(output->server, order);
 	for (int i = 0; i < n; i++) {
@@ -94,7 +117,8 @@ static struct qoo_toplevel *free_window_on(struct qoo_output *output,
 		if (toplevel->output == output && qoo_toplevel_visible(toplevel) &&
 				(toplevel->desktop == desktop ||
 					(toplevel->sticky && desktop == output->desktop)) &&
-				qoo_toplevel_focus_count(toplevel) == 0) {
+				qoo_toplevel_focus_count(toplevel) == 0 &&
+				!qoo_cursor_kept_from(cursor, toplevel)) {
 			return toplevel;
 		}
 	}
@@ -282,7 +306,7 @@ void qoo_cursor_arrive(struct qoo_cursor *cursor) {
 	cursor->away_output = NULL;
 	qoo_cursor_update_pointer(cursor, qoo_now_msec()); // (shows it; its window back)
 	if (!cursor->focus && output) {
-		struct qoo_toplevel *toplevel = free_window_on(output, output->desktop);
+		struct qoo_toplevel *toplevel = free_window_on(output, output->desktop, cursor);
 		if (toplevel) {
 			qoo_cursor_set_focus_quiet(cursor, toplevel);
 		}
@@ -431,7 +455,7 @@ static void desktop_switch(struct qoo_output *output, int desktop,
 				!qoo_cursor_here(cursor)) {
 			continue;
 		}
-		toplevel = free_window_on(output, desktop);
+		toplevel = free_window_on(output, desktop, cursor);
 		if (toplevel) {
 			qoo_cursor_set_focus_quiet(cursor, toplevel);
 		}
@@ -482,7 +506,7 @@ static void cursor_go(struct qoo_cursor *cursor, struct qoo_output *output,
 		qoo_cursor_park(cursor);
 	}
 	carry(cursor, output, desktop);
-	server->view_arrange++; // (what it saw is not where it is now)
+	qoo_views_changed(server); // (what it saw is not where it is now)
 	qoo_arrange_changed(server, output);
 	qoo_views_sync(server);
 	if (with) {
@@ -493,7 +517,7 @@ static void cursor_go(struct qoo_cursor *cursor, struct qoo_output *output,
 		qoo_cursor_unpark(cursor);
 	}
 	if (!cursor->focus) {
-		struct qoo_toplevel *toplevel = free_window_on(output, desktop);
+		struct qoo_toplevel *toplevel = free_window_on(output, desktop, cursor);
 		if (toplevel) {
 			qoo_cursor_set_focus_quiet(cursor, toplevel);
 		}
@@ -1473,6 +1497,7 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	}
 	qoo_views_sync(server);
 	qoo_panel_update(server);
+	qoo_arrange_changed(server, NULL); // (the bars have one more to press)
 	return index;
 }
 
@@ -1561,6 +1586,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	qoo_desktop_drop_strays(server);
 	update_pointers(server);
 	qoo_panel_update(server);
+	qoo_arrange_changed(server, NULL);
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_output *at = NULL;
 		int on = qoo_cursor_desktop(cursor, &at);

@@ -51,6 +51,7 @@ struct ipc_client {
 	/* A long text on its way to an app, a stretch at a time. */
 	struct wl_event_source *type_timer;
 	uint32_t type_cursor, type_serial, type_gen;
+	int typed; // characters of it, so far
 	uint32_t type_theirs; // (as in arg_typist)
 	/* What is on a clipboard, being read; or put there, in several pieces. */
 	struct qoo_clip_read *clip;
@@ -98,12 +99,19 @@ static void reply_denied(FILE *out, const char *message) {
 	fputs(",\"code\":\"denied\",\"dispatched\":false}", out);
 }
 
+/* It could be done, and not at this moment. */
+static void reply_busy(FILE *out, const char *message) {
+	fputs("{\"ok\":false,\"error\":", out);
+	qoo_json_string(out, message);
+	fputs(",\"code\":\"busy\",\"dispatched\":false}", out);
+}
+
 /* A press is refused, rather than coming to nothing, on what is not this
  * cursor's to use. */
 static bool barred(struct qoo_cursor *cursor, double x, double y, FILE *out) {
 	const char *why = qoo_cursor_barred(cursor, x, y);
 	if (why) {
-		reply_denied(out, why);
+		(!strcmp(why, QOO_OTHERS_MENU) ? reply_busy : reply_denied)(out, why);
 	}
 	return why != NULL;
 }
@@ -382,6 +390,22 @@ static bool arg_optional(char **rest, double *value, FILE *out) {
 
 #define MENU_OPEN "a menu is open in another window of that app, and has its keys"
 #define UNTYPABLE "some of that is not text that can be typed"
+
+static int characters(const char *text, size_t bytes) {
+	int n = 0;
+	for (size_t i = 0; i < bytes; i++) {
+		n += (text[i] & 0xc0) != 0x80;
+	}
+	return n;
+}
+
+/* What became of a text that was not typed to its end. */
+static void typing_cut(char *reply, size_t size, const char *code, int typed) {
+	snprintf(reply, size, "{\"ok\":false,\"error\":\"the typing was cut short%s\","
+		"\"code\":\"%s\",\"dispatched\":true,\"typed\":%d}",
+		!strcmp(code, "stale_ref") ? ": the keys go somewhere else now" :
+		!strcmp(code, "busy") ? ": " MENU_OPEN : "", code, typed);
+}
 
 static int ipc_drag_step(void *data);
 static int ipc_type_step(void *data);
@@ -896,7 +920,12 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		char *combo = qoo_next_word(&rest);
 		char *action = qoo_next_word(&rest);
 		int mode = !strcmp(action, "down") ? 1 : !strcmp(action, "up") ? 2 : 0;
-		if (qoo_synth_combo(cursor, combo, mode)) {
+		bool unheard;
+		if (qoo_synth_combo(cursor, combo, mode, &unheard)) {
+			if (unheard) {
+				reply_busy(out, MENU_OPEN);
+				return;
+			}
 			fputs("{\"ok\":true}", out);
 		} else {
 			reply_error(out, "unknown key");
@@ -958,20 +987,25 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			reply_denied(out, "this cursor is in no window, and its keys go nowhere: "
 				"focus one it may use, or open one");
 			return;
-		} else if ((theirs || server->ipc_cursor) && qoo_cursor_unheard(cursor)) {
-			fputs("{\"ok\":false,\"error\":\"" MENU_OPEN "\",\"code\":\"busy\","
-				"\"dispatched\":false}", out);
+		} else if (qoo_cursor_unheard(cursor)) {
+			reply_busy(out, MENU_OPEN);
 			return;
 		}
-		bool ok = true;
-		size_t typed = qoo_synth_type(cursor, rest, TYPE_STRETCH, &ok);
+		bool ok = true, aside;
+		size_t typed = qoo_synth_type(cursor, rest, TYPE_STRETCH, &ok, &aside);
 		struct ipc_client *client = server->ipc_current;
-		if (rest[typed] && (client->type_text = strdup(rest + typed))) {
+		if (rest[typed] && aside) {
+			char reply[240];
+			typing_cut(reply, sizeof(reply), "stale_ref", characters(rest, typed));
+			fputs(reply, out);
+			return;
+		} else if (rest[typed] && (client->type_text = strdup(rest + typed))) {
 			/* ipc_type_step does the rest, and answers. */
 			client->type_cursor = cursor->id;
 			client->type_serial = cursor->serial;
 			client->type_theirs = theirs;
 			client->type_gen = cursor->focus_gen;
+			client->typed = characters(rest, typed);
 			client->type_at = 0;
 			client->type_ok = ok;
 			client->type_timer =
@@ -1995,19 +2029,21 @@ static int ipc_type_step(void *data) {
 	}
 	if (!code) {
 		const char *rest = client->type_text + client->type_at;
-		client->type_at += qoo_synth_type(cursor, rest, TYPE_STRETCH, &client->type_ok);
-		client->type_gen = cursor->focus_gen;
-		if (client->type_text[client->type_at]) {
+		bool aside;
+		size_t typed = qoo_synth_type(cursor, rest, TYPE_STRETCH, &client->type_ok, &aside);
+		client->type_at += typed;
+		client->typed += characters(rest, typed);
+		if (rest[typed] && aside) {
+			code = "stale_ref";
+		} else if (rest[typed]) {
 			wl_event_source_timer_update(client->type_timer, TYPE_STEP_MS);
 			return 0;
 		}
 	}
 	char reply[240];
 	if (code) {
-		snprintf(reply, sizeof(reply), "{\"ok\":false,\"error\":\"the typing was "
-			"cut short%s\",\"code\":\"%s\",\"dispatched\":true}\n",
-			!strcmp(code, "stale_ref") ? ": the keys go somewhere else now" :
-			!strcmp(code, "busy") ? ": " MENU_OPEN : "", code);
+		typing_cut(reply, sizeof(reply) - 1, code, client->typed);
+		strcat(reply, "\n");
 	} else {
 		snprintf(reply, sizeof(reply), "%s", client->type_ok ? "{\"ok\":true}\n" :
 			"{\"ok\":false,\"error\":\"" UNTYPABLE "\"}\n");

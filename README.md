@@ -145,11 +145,14 @@ shows, and `me` gives a `focus_ref` for where the cursor's keys go. Put
 either in front of an action, `guard frame=… focus=… type 3 hello`, and it
 is refused (`"code": "stale_ref"`) if a window, launcher or notification
 has moved since the picture, or if its keys now go somewhere else, say
-because its window closed. Every refusal carries a `code`: `denied`,
-`paused`, `ended`, `locked`, `away` or `stale_ref`, and says whether
-anything had been done: `"dispatched": false` when it was refused at the
-outset, `true` for a drag that was stopped half way (look again before
-doing anything else). Pausing a share, keeping it to a screen, or closing a
+because its window closed. What happens on another desktop does not count.
+Every refusal carries a `code`: `denied`, `paused`, `ended`, `locked`,
+`away`, `stale_ref` or `busy` (somebody's launcher or menu is in the way
+just now), and says whether anything had been done: `"dispatched": false`
+when it was refused at the outset, `true` for a drag that was stopped half
+way (look again before doing anything else). A text stops where its keys
+would go somewhere else, say after a Return in the launcher: `"typed"` is
+how many characters of it were typed. Pausing a share, keeping it to a screen, or closing a
 desktop to it puts everything it saw before out of date as well. A picture
 that is still being made or sent at that moment, or when the share ends or
 the screen is locked, stops there: the answer says `"ok": false` and why.

@@ -1141,7 +1141,10 @@ static void view_set(struct qoo_output *output, int desktop, struct spot to, int
 	bool resized = p->zoom != to.zoom;
 	p->zoom = to.zoom;
 	if (!showing) {
-		output->server->view_arrange++;
+		struct qoo_shadow *view = qoo_view_of(output, desktop);
+		if (view) {
+			qoo_view_changed(view);
+		}
 		pointers_update(output);
 		return;
 	}

@@ -254,6 +254,7 @@ static struct qoo_shadow *shadow_create(struct qoo_output *output, int desktop) 
 	shadow->server = server;
 	shadow->output = output;
 	shadow->desktop = desktop;
+	qoo_view_changed(shadow); // (a picture of it from before is not of this one)
 	for (bool taken = true; taken; shadow->slot += taken) {
 		taken = false;
 		wl_list_for_each(other, &server->shadows, link) {

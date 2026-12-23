@@ -756,6 +756,7 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 	}
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		if (qoo_cursor_unheard(cursor)) {
+			cursor->unheard++;
 			if (device->nswallowed < QOO_MAX_SWALLOWED_KEYS) {
 				device->swallowed[device->nswallowed++] = event->keycode;
 			}
@@ -1121,10 +1122,11 @@ static struct xkb_keymap *keymap_of(const xkb_keysym_t *syms, int count) {
  * Returns how many bytes of it that was. What the keyboard has no key for
  * (an accented letter, a dash, an emoji) is typed on a keyboard made for the
  * purpose, which the app is told about and which is put away again after.
- * *ok turns false if some of it is not text at all.
+ * *ok turns false if some of it is not text at all. It ends early where what was
+ * typed so far has the rest go somewhere else (Return, in the launcher): *aside.
  */
 size_t qoo_synth_type(struct qoo_cursor *cursor, const char *utf8, int max,
-		bool *ok) {
+		bool *ok, bool *aside) {
 	struct wlr_keyboard *kb = qoo_cursor_synth_keyboard(cursor);
 	const unsigned char *start = (const unsigned char *)utf8, *p = start;
 	xkb_keysym_t syms[PRINTING_KEYS]; // the different ones among them
@@ -1161,17 +1163,21 @@ size_t qoo_synth_type(struct qoo_cursor *cursor, const char *utf8, int max,
 		wlr_keyboard_set_keymap(kb, made);
 		xkb_keymap_unref(made);
 	}
-	for (p = start; p < end;) {
+	bool locked = cursor->server->locked;
+	uint32_t gen = cursor->focus_gen;
+	*aside = false;
+	for (p = start; p < end && !*aside;) {
 		int32_t ch = next_char(&p);
 		if (ch < 0 || !synth_tap(kb, keysym_for_char((uint32_t)ch))) {
 			*ok = false;
 		}
+		*aside = gen != cursor->focus_gen || locked != cursor->server->locked;
 	}
 	if (usual) {
 		wlr_keyboard_set_keymap(kb, usual);
 		xkb_keymap_unref(usual);
 	}
-	return (size_t)(end - start);
+	return (size_t)(p - start);
 }
 
 /* Let go of every key a program is holding down as this cursor. */
@@ -1182,11 +1188,15 @@ void qoo_synth_release(struct qoo_cursor *cursor) {
 	}
 }
 
-/* Press a key combination such as "ctrl+shift+c", "Return" or "alt+Tab". */
-bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo, int action) {
+/* Press a key combination such as "ctrl+shift+c", "Return" or "alt+Tab". *unheard: it
+ * was for an app that does not get it now. */
+bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo, int action,
+		bool *unheard) {
 	struct wlr_keyboard *kb = qoo_cursor_synth_keyboard(cursor);
 	xkb_keycode_t codes[8];
 	int ncodes = 0;
+	xkb_keysym_t last = XKB_KEY_NoSymbol;
+	*unheard = false;
 
 	char buf[128];
 	snprintf(buf, sizeof(buf), "%s", combo);
@@ -1221,12 +1231,20 @@ bool qoo_synth_combo(struct qoo_cursor *cursor, const char *combo, int action) {
 			}
 		}
 		codes[ncodes++] = code;
+		last = sym;
 	}
 	if (ncodes == 0) {
 		return false;
 	}
 	if (action == 0 || action == 1) {
-		for (int i = 0; i < ncodes; i++) synth_key(kb, codes[i], true);
+		for (int i = 0; i < ncodes; i++) {
+			uint32_t before = cursor->unheard;
+			synth_key(kb, codes[i], true);
+			/* (What counts is the key. One that only goes with others may be for the
+			 * shell, which sees when it is let go of.) */
+			*unheard = cursor->unheard != before &&
+				!(last >= XKB_KEY_Shift_L && last <= XKB_KEY_Hyper_R);
+		}
 	}
 	if (action == 0 || action == 2) {
 		for (int i = ncodes - 1; i >= 0; i--) synth_key(kb, codes[i], false);

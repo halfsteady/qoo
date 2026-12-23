@@ -366,6 +366,19 @@ uint32_t qoo_epoch(struct qoo_server *server) {
  * action is refused if either no longer holds.
  */
 
+/* Something is not where it was on a desktop that is kept going out of sight. (No
+ * number is used twice, so also not for one that is put away and is back.) */
+void qoo_view_changed(struct qoo_shadow *view) {
+	view->arrange = ++view->server->view_arrange;
+}
+
+void qoo_views_changed(struct qoo_server *server) {
+	struct qoo_shadow *view;
+	wl_list_for_each(view, &server->shadows, link) {
+		qoo_view_changed(view);
+	}
+}
+
 /* Something on this screen (every screen, with none given) is no longer
  * where a picture of it shows it: a window, a launcher, a notification. */
 void qoo_arrange_changed(struct qoo_server *server, struct qoo_output *output) {
@@ -377,7 +390,7 @@ void qoo_arrange_changed(struct qoo_server *server, struct qoo_output *output) {
 	}
 	qoo_arrange_changed_screens(server);
 	qoo_audience_touch(server);
-	server->view_arrange++; // (and on the desktops out of sight)
+	qoo_views_changed(server); // (and on the desktops out of sight)
 }
 
 /* Something of the shell's changed on the screens: what is out of sight,
@@ -393,16 +406,18 @@ void qoo_arrange_changed_screens(struct qoo_server *server) {
 /* A cursor changed something where it is (a menu of its own, a window it
  * is dragging): that is the screens, or the desktops out of sight. */
 void qoo_arrange_changed_by(struct qoo_cursor *cursor) {
-	if (qoo_cursor_view(cursor)) {
-		cursor->server->view_arrange++;
+	struct qoo_shadow *view = qoo_cursor_view(cursor);
+	if (view) {
+		qoo_view_changed(view);
 	} else {
 		qoo_arrange_changed_screens(cursor->server);
 	}
 }
 
 void qoo_arrange_changed_of(struct qoo_toplevel *toplevel) {
-	if (qoo_toplevel_view(toplevel)) {
-		toplevel->server->view_arrange++;
+	struct qoo_shadow *view = qoo_toplevel_view(toplevel);
+	if (view) {
+		qoo_view_changed(view);
 		qoo_audience_touch(toplevel->server);
 	} else if (toplevel->output) {
 		qoo_arrange_changed(toplevel->server, toplevel->output);
@@ -419,7 +434,7 @@ void qoo_frame_token_for(struct qoo_output *output, struct qoo_shadow *view,
 		/* (Letters, digits and ._:- only, as for a screen: programs check.) */
 		snprintf(token, size, "F%08x-%s.d%d-%u-%u", qoo_epoch(output->server),
 			output->wlr_output->name, view->desktop + 1,
-			output->server->view_arrange, output->server->token_rev);
+			view->arrange, output->server->token_rev);
 		return;
 	}
 	snprintf(token, size, "F%08x-%s-%u-%u", qoo_epoch(output->server),
