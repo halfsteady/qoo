@@ -21,6 +21,7 @@ import tempfile
 import termios
 import time
 import traceback
+import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "tests", "out")
@@ -9411,6 +9412,16 @@ def test_each_gets_their_own_answer(s):
             await asyncio.sleep(0.01 * n)
             gone.cancel()
             assert (await qoo.cmd("second", n))["to"] == f"second {n}"
+
+        # Who left, came back and has just left again has all the time there is:
+        # the end of the first time does not count.
+        screen = door.Screen({"id": 7, "socket": "", "width": 800, "height": 600})
+        here = types.SimpleNamespace(turn=asyncio.Lock(), screens={3: screen}, qoo=qoo)
+        screen.left = 2
+        await door.Door.gone(here, 3, screen, 1)
+        assert here.screens == {3: screen}
+        await door.Door.gone(here, 3, screen, 2)
+        assert not here.screens
 
         # (A browser that never reads: much has been sent to it already.)
         async def deaf(reader, writer):

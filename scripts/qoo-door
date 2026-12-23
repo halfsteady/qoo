@@ -200,6 +200,7 @@ class Screen:
         self.size = audience["width"], audience["height"]
         self.ours = True    # (and not one that somebody made otherwise)
         self.viewers = 0
+        self.left = 0       # how often there was nobody at it any more
         self.end = None
 
 
@@ -413,13 +414,15 @@ class Door:
         finally:
             screen.viewers -= 1
             if not screen.viewers:
+                screen.left += 1
                 screen.end = asyncio.get_running_loop().call_later(
-                    self.options.stay, lambda: asyncio.ensure_future(self.gone(who, screen)))
+                    self.options.stay, lambda left=screen.left: asyncio.ensure_future(self.gone(who, screen, left)))
 
-    async def gone(self, who, screen):
-        """They have not come back."""
+    async def gone(self, who, screen, left):
+        """They have not come back. (Unless they did, and have just left again:
+        then it is not for this one to say.)"""
         async with self.turn:
-            if not screen.viewers and self.screens.get(who) is screen:
+            if not screen.viewers and screen.left == left and self.screens.get(who) is screen:
                 del self.screens[who]
                 if screen.ours:
                     await self.qoo.cmd("audience", screen.id, "end")
