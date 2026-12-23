@@ -220,6 +220,8 @@ async function run(page, phone) {
   await click('#main');
   await visible('#state.live');
   assert.equal(sockets[2].url(), 'wss://qoo.invalid/ws?screen=main');
+  await visible('#touch');
+  await visible('#clipboard');
   await page.setViewportSize({ width: 700, height: 540 });
   await page.evaluate(() => {
     old.target.append(document.createElement('canvas'));
@@ -228,7 +230,8 @@ async function run(page, phone) {
   assert.equal(await page.locator('canvas').count(), 1);
   await page.mouse.move(1, 1);
   await visible('#handle');
-  assert(await page.isHidden('#quick-clipboard'));
+  await visible('#quick');
+  await visible('#quick-clipboard');
   assert.equal(frames.length, 2, 'No stale or main-screen resizes');
   await click('#handle');
   if (await page.evaluate(() => document.fullscreenEnabled)) {
@@ -355,7 +358,7 @@ async function run(page, phone) {
   await page.tap('#done');
   await page.tap('#quick');
   assert(await page.evaluate(() => document.activeElement.id === 'typing'));
-  assert.match(await page.innerText('#feedback'), /Tap a text field in the app, then Type/);
+  assert.match(await page.innerText('#feedback'), /Select a text field in the remote app, then choose Type/);
   assert(await checkTip());
   await keyboardViewport(page, frames);
   const beforeTyping = frames.length;
@@ -367,7 +370,7 @@ async function run(page, phone) {
     return !accepted && document.activeElement === field && !document.body.innerText.includes('discard this sample');
   });
   assert(await paste());
-  assert.equal(await page.innerText('#feedback'), 'Use Clipboard to send text, then paste in the app.');
+  assert.equal(await page.innerText('#feedback'), 'Use Clipboard to send text, then paste in the remote app.');
   await page.keyboard.insertText('Hi! é ß € 中文 🙂');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter');
@@ -467,15 +470,27 @@ async function run(page, phone) {
   await visible('#main');
   await click('#main');
   await visible('#state.live');
-  assert(await page.isHidden('#clipboard'));
+  await visible('#clipboard');
+  const mainStart = frames.length;
+  const mainReply = data => sockets.at(-1).send(JSON.stringify(data));
   assert.equal(await page.innerText('#state'), 'Main, shared');
   assert(await page.isHidden('#feedback'));
   await page.mouse.move(1, 1);
   await visible('#shared');
   assert.equal(await page.innerText('#shared'), 'Main, shared');
+  await page.tap('#quick-clipboard');
+  await page.fill('#outgoing', 'one\n二');
+  await page.tap('#send');
+  await mainReply({ to: 'clip', ok: true });
+  await visible('text=Sent. Paste in the remote app.');
+  await page.tap('#get');
+  await mainReply({ to: 'copy', ok: true, text: 'from main 🍵' });
+  await visible('#incoming');
+  assert.equal(await page.inputValue('#incoming'), 'from main 🍵');
+  await page.tap('#done');
   await page.tap('#quick');
   assert(await paste());
-  assert(await page.isHidden('#feedback'), 'No clipboard advice on the shared screen');
+  assert.match(await page.innerText('#feedback'), /Use Clipboard/);
   await tapKey('#ctrl');
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 420 });
@@ -486,18 +501,26 @@ async function run(page, phone) {
     if (process.env.QOO_PREVIEW) await page.screenshot({ path: path.join(process.env.QOO_PREVIEW, 'qoo-keys-' + width + '.png') });
   }
   await tapKey('#ctrl');
-  await page.keyboard.insertText('Hi!');
+  await page.keyboard.insertText('Hi! é 中文 🙂');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Enter');
-  const shift = down => [0xffe1, 'ShiftLeft', down];
+  await tapKey('#ctrl');
+  await page.keyboard.insertText('c');
+  await tapKey('[data-key=Escape]');
+  await tapKey('[data-key=Tab]');
+  await tapKey('[data-key=ArrowRight]');
   assert.deepEqual(await page.evaluate(() => view.keys), [
-    shift(true), [72], shift(false), [105], shift(true), [33], shift(false),
-    [0xff08, 'Backspace'], [0xff0d, 'Enter']
+    control(true), [99, undefined], control(false), [0xff1b, 'Escape'], [0xff09, 'Tab'], [0xff53, 'ArrowRight']
   ]);
+  await mainReply({ to: 'type', ok: false, error: 'Choose a window.' });
+  await visible('text=Choose a window.');
   await tapKey('#ctrl');
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
   assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'false');
   await visible('#cover');
+  assert.deepEqual(frames.slice(mainStart), [
+    [4, 'clip one\n二'], [4, 'copy'], [4, 'type Hi! é 中文 🙂'], [4, 'type \b'], [4, 'type \n']
+  ], 'Main accepts clipboard and committed edits without away or size');
   await page.tap('#cancel');
   await visible('#lobby');
   assert.equal(await page.locator('canvas').count(), 0);
@@ -507,12 +530,12 @@ async function run(page, phone) {
   await sockets.at(-1).close({ code: 1012 });
   await visible('#retry:enabled');
   assert.equal(await page.innerText('#retry'), 'Resume main screen');
-  await adminPhone(page, base);
+  await adminPhone(page, base, sockets, frames);
   assert.deepEqual(failures, []);
   console.log('PASS layouts, presence, returning names, name descriptions, keyboard focus, approval announcements, sign-in, approval, removal, main availability, names, refusal, reconnect, wake checks, away, connection replacement, stream restart, drag release, resize, display density, keyboard viewport, Unicode, clipboard, touch typing, extra keys, shared labels, first-use tips, late events, controls and cleanup');
 }
 
-async function adminPhone(page, base) {
+async function adminPhone(page, base, sockets, frames) {
   const you = { login: 'alex@example.com', name: 'Alex', color: '#2eb79c', state: 'in', owner: true, admin: true };
   const people = [{ name: 'Sam', color: '#ffb878', desktop: 'Studio', admin: true },
     { name: 'Jo', color: '#72d8ff', desktop: 'Main' }];
@@ -532,20 +555,57 @@ async function adminPhone(page, base) {
   await page.mouse.move(1, 1);
   await page.locator('#shared').waitFor();
   assert.equal(await page.innerText('#shared'), 'Admin · main screen');
-  await page.setViewportSize({ width: 320, height: 420 });
-  assert.equal(await page.innerText('#shared'), 'Admin');
-  await page.tap('#quick');
-  for (const width of [320, 390]) {
+  const checkToolbar = async (id, label, buttons) => {
+    assert.equal(await page.innerText(label), 'Admin');
+    assert(await page.evaluate(({ id, label, buttons }) => {
+      const bar = document.querySelector(id).getBoundingClientRect();
+      return getComputedStyle(document.querySelector(label)).color === 'rgb(245, 196, 97)' &&
+        bar.left >= 6 && bar.right <= innerWidth - 6 && bar.bottom <= innerHeight && bar.height < 70 &&
+        [label, ...buttons].every(selector => {
+          const el = document.querySelector(selector);
+          const box = el.getBoundingClientRect();
+          return box.width >= 40 && box.left >= bar.left && box.right <= bar.right &&
+            el.scrollWidth <= el.clientWidth && el.contains(document.elementFromPoint(
+              box.left + box.width / 2, box.top + box.height / 2));
+        });
+    }, { id, label, buttons }), id + ' fits at ' + page.viewportSize().width);
+  };
+  const widths = [320, 360, 361, 375, 390];
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 420 });
-    assert.equal(await page.innerText('#state'), 'Admin');
-    assert(await page.evaluate(() => {
-      const label = document.getElementById('state');
-      const bar = document.getElementById('bar').getBoundingClientRect();
-      return getComputedStyle(label).color === 'rgb(245, 196, 97)' && label.offsetWidth > 40 &&
-        bar.left >= 0 && bar.right <= innerWidth && bar.height < 70;
-    }));
+    await checkToolbar('#compact', '#shared', ['#quick', '#quick-clipboard', '#handle']);
+  }
+  await preview('compact');
+  const start = frames.length;
+  const reply = data => sockets.at(-1).send(JSON.stringify(data));
+  await page.tap('#quick-clipboard');
+  await page.fill('#outgoing', 'sample');
+  await page.tap('#send');
+  await reply({ to: 'clip', ok: false, error: 'Locked for sending.' });
+  await page.locator('#sent:text-is("Locked for sending.")').waitFor();
+  await page.tap('#get');
+  await reply({ to: 'copy', ok: false, error: 'Locked for copying.' });
+  await page.locator('#received:text-is("Locked for copying.")').waitFor();
+  assert(await page.isHidden('#incoming'));
+  await page.tap('#done');
+  await page.tap('#handle');
+  await page.setViewportSize({ width: 320, height: 420 });
+  await checkToolbar('#bar', '#state', ['#touch', '#clipboard', '#full', '#leave']);
+  await preview('expanded');
+  await page.tap('#typing');
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 420 });
+    await checkToolbar('#bar', '#state', ['#touch', '#clipboard', '#full', '#leave']);
+    if (width === 320) await preview('narrow');
   }
   await preview('phone');
+  await page.keyboard.insertText('à文');
+  await page.tap('#clipboard');
+  await page.tap('#get');
+  await reply({ to: 'copy', ok: true, text: 'unlocked' });
+  await page.locator('#incoming').waitFor();
+  assert.equal(await page.inputValue('#incoming'), 'unlocked');
+  assert.deepEqual(frames.slice(start).map(([, data]) => data), ['clip sample', 'copy', 'type à文', 'copy']);
 }
 
 async function displayDensity(browser, base, serve) {
