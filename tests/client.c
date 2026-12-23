@@ -766,9 +766,9 @@ static void obey(struct wl_display *display, char *line) {
 	for (char *at = strtok(line, " "); at && count < 8; at = strtok(NULL, " ")) {
 		word[count++] = at;
 	}
-	/* The FIFO can be ready before the Wayland socket. Dispatch any new
-	 * clipboard offer before deciding what there is to paste. */
-	if (!strcmp(word[0], "paste") || !strcmp(word[0], "take")) {
+	/* The FIFO can be ready before the Wayland socket. Dispatch the latest
+	 * input serial for a popup grab, or the clipboard offer for a paste. */
+	if (!strcmp(word[0], "menu") || !strcmp(word[0], "paste") || !strcmp(word[0], "take")) {
 		wl_display_roundtrip(display);
 	}
 	struct surface *it = by_name(word[1]);
