@@ -88,7 +88,14 @@ async function refresh() {
     if (!response.ok) throw Error();
     const data = await response.json();
     if (data.ok !== true || !Array.isArray(data.people)) throw Error();
-    if (poll === current) showPeople(data.people.filter(p => typeof p?.name === 'string'));
+    if (poll === current) {
+      const main = data.main !== false;
+      $('main').hidden = !main;
+      $('title').textContent = main ? 'Choose a screen' : 'Open your screen';
+      $('intro').textContent = main ? 'Open your own view or join everyone on the main screen.'
+        : 'Choose a name to open your own view of the workspace.';
+      showPeople(data.people.filter(p => typeof p?.name === 'string'));
+    }
   } catch {
     if (poll === current) showPeople([], 'The list is unavailable right now.');
   } finally {
@@ -141,6 +148,25 @@ $('full').onclick = async () => {
   collapseLater();
 };
 
+// Watch the browser's viewport, never the canvas whose resolution we change.
+// The first observation catches resizes during the noVNC handshake.
+function watchSize(session, mount, openingSize) {
+  let last = openingSize;
+  session.observer = new ResizeObserver(() => {
+    if (active !== session) return;
+    clearTimeout(session.resizeTimer);
+    session.resizeTimer = setTimeout(() => {
+      if (active !== session || session.socket.readyState !== WebSocket.OPEN) return;
+      const width = mount.clientWidth, height = mount.clientHeight;
+      const size = width + 'x' + height;
+      if (!width || !height || size === last) return;
+      session.socket.send('size ' + size);
+      last = size;
+    }, 300);
+  });
+  session.observer.observe(mount);
+}
+
 // Detach the whole mount first. A late frame or disconnect from the previous
 // noVNC instance can only touch the old, detached subtree.
 function stop() {
@@ -151,6 +177,8 @@ function stop() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (!session) return;
   clearTimeout(session.deadline);
+  clearTimeout(session.resizeTimer);
+  session.observer?.disconnect();
   try { session.rfb?.disconnect(); } catch { /* A failed viewer may already be detached. */ }
   session.socket?.close();
 }
@@ -180,10 +208,13 @@ async function openScreen(choice) {
     const url = new URL('/ws', location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('screen', choice.screen);
+    let openingSize;
     if (choice.screen === 'own') {
+      const width = mount.clientWidth, height = mount.clientHeight;
+      openingSize = width + 'x' + height;
       url.searchParams.set('name', choice.name);
-      url.searchParams.set('width', mount.clientWidth);
-      url.searchParams.set('height', mount.clientHeight);
+      url.searchParams.set('width', width);
+      url.searchParams.set('height', height);
     }
     // Keep the raw socket's close reason. noVNC's disconnect event reports
     // only whether shutdown was clean.
@@ -194,9 +225,10 @@ async function openScreen(choice) {
     rfb.resizeSession = false;
     rfb.background = '#090f1d';
     rfb.addEventListener('connect', () => {
-      if (active !== session) return;
+      if (active !== session || session.live) return;
       clearTimeout(session.deadline);
       session.live = true;
+      if (choice.screen === 'own') watchSize(session, mount, openingSize);
       $('state').textContent = 'Connected';
       $('state').classList.add('live');
       rfb.focus();
@@ -225,7 +257,7 @@ field.oninput = () => {
 };
 $('join').onsubmit = event => {
   event.preventDefault();
-  const name = field.value.trim();
+  const name = field.value.normalize('NFC').trim();
   if (!name || Array.from(name).length > 40) {
     $('name-error').hidden = false;
     field.setAttribute('aria-invalid', 'true');
