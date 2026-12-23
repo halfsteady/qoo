@@ -285,6 +285,7 @@ bool qoo_lock(struct qoo_server *server) {
 	lock->caps = cursor_caps(server);
 	qoo_lock_layout(server);
 	lock_resync(server);
+	qoo_audiences_locked(server);
 	wlr_log(WLR_INFO, "screen locked");
 	return true;
 }

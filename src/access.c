@@ -17,7 +17,8 @@
  * with the window it belongs to. Somebody who only looks (a loan "to look
  * only") never gets further than seeing. And there are outsiders: those who
  * were let in to see something in particular. What is opened for everybody is
- * not opened to them, though what is closed to everybody is.
+ * not opened to them, though what is closed to everybody is; and so it is with a
+ * dialog, which can show a good deal more than its window (all files there are).
  *
  * It goes by the person, and not by what they are called or by the number of
  * their cursor, which the next one may be given: a new loan starts afresh.
@@ -299,7 +300,7 @@ enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *topleve
 		enum qoo_why *why) {
 	enum qoo_why spare;
 	why = why ? why : &spare;
-	enum qoo_level level = QOO_UNSAID, all = QOO_UNSAID;
+	enum qoo_level level = QOO_UNSAID, all = QOO_UNSAID, most = QOO_ALL;
 	int depth = 0;
 	for (struct qoo_toplevel *at = toplevel; at && depth < 16;
 			at = qoo_toplevel_parent(at), depth++) {
@@ -309,19 +310,23 @@ enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *topleve
 			level = QOO_ALL;
 			*why = QOO_WHY_OPENED;
 		}
-		if (level) {
+		if (level && (at == toplevel || !who->outside)) {
 			return at_most(who, level);
 		}
+		most = level && level < most ? level : most; // (what its window is not, it is not)
 		all = all ? all : for_all(who, at->access.everyone);
-	}
-	if (all) {
-		*why = QOO_WHY_WINDOW_ALL;
-		return at_most(who, all);
 	}
 	/* (One that is on every desktop is not on any of them; and one that is
 	 * here because its screen has gone was not put here by anybody.) */
 	bool loose = toplevel->sticky || toplevel->home.screen[0];
-	return qoo_level_on(who, loose ? NULL : toplevel->output, toplevel->desktop, why);
+	*why = QOO_WHY_WINDOW_ALL;
+	level = all ? at_most(who, all) :
+		qoo_level_on(who, loose ? NULL : toplevel->output, toplevel->desktop, why);
+	if (level > most) {
+		*why = QOO_WHY_WINDOW;
+		level = most;
+	}
+	return level;
 }
 
 bool qoo_may(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,

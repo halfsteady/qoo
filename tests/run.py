@@ -3792,11 +3792,24 @@ def test_share_kept_to_one_screen(s):
     assert refused(agent.cmd("type", cid, text="not mine\n"))
     time.sleep(0.3)
     assert read(a) == ""
+    # Nor to look at: in its pictures there is a grey place, and beside it what it may see.
+    grey, over, beside = (0x33, 0x38, 0x45), (1680, w["y"] + 120), (2700, 600)
+    desk = s.cmd("shot", "screen", own)
+    assert shot_pixel(desk, *over) != grey
+    for what in (("screen", own), ("cursor", cid)):
+        shot = agent.cmd("shot", *what)
+        assert shot_pixel(shot, *over) == grey and shot_pixel(shot, *beside) == shot_pixel(desk, *beside), what
 
     # Whoever is at the desk can let it go anywhere, or keep it in again.
     revision = agent.cmd("me")["revision"]
     s.cmd("share-screen", share["id"], "any")
     assert s.cursors()[cid]["shared"]["screen"] is None and agent.cmd("me")["screen"] is None
+    assert shot_pixel(agent.cmd("shot", "screen", own), *over) != grey
+    s.cmd("desktop-open", "HEADLESS-1", 1, cid, "off")  # (that window's desktop)
+    assert shot_pixel(agent.cmd("shot", "screen", own), *over) == grey
+    s.cmd("desktop-open", "HEADLESS-1", 1, cid, "on")
+    assert shot_pixel(agent.cmd("shot", "screen", own), *over) != grey
+    revision = agent.cmd("me")["revision"] - 1
     assert agent.cmd("move", cid, 500, 400)["ok"] and s.cursors()[cid]["output"] == "HEADLESS-1"
     assert len(agent.cmd("outputs")["outputs"]) == 2
     s.cmd("share-screen", share["id"], own)
@@ -5250,6 +5263,46 @@ def test_a_guest_changes_nothing_at_the_desk(s):
 test_a_guest_changes_nothing_at_the_desk.config = "fullscreen = window\n"
 
 
+def test_a_guest_and_a_dialog(s):
+    """A dialog of a window that a guest may use is a window of its own: they see of it
+    what was said of all the others, and it is not theirs to use before that is said."""
+    s.cmd("move", 1, 300, 200)
+    app = Told(s, 1)
+    main = app.new("letter")
+    guest = Guest(s, "Robin")
+    guest.may(main)
+    sees = lambda: {w.get("title", "a box"): w for w in s.cmd("audience", guest.id, "see")["windows"]}
+    for others in ("hidden", "box", "shown"):
+        s.cmd("audience", guest.id, "window", "others", others)
+        name = f"dialog-{others}"
+        dialog = app.new(name, "letter")
+        time.sleep(0.3)
+        assert set(sees()) == {"letter"} | {"hidden": set(), "box": {"a box"}, "shown": {name}}[others], (others, sees())
+        # They click where it is, and type: nothing of that gets there.
+        w, letter, told = s.windows()[dialog], s.windows()[main], s.cmd("audience", guest.id, "see")
+        there = guest.spot("letter", w["x"] - letter["x"] + 40, w["y"] - letter["y"] + 60)
+        app.listen()
+        guest.viewer.click(*there)
+        guest.viewer.type("x")
+        time.sleep(0.4)
+        assert s.cursors()[guest.cursor]["focus"] != dialog and not [
+            line for line in app.heard("button", "key") if name in line], (others, app.heard("button", "key"))
+        if others == "shown":
+            guest.may(dialog)
+            guest.click(name)
+            wait_for(lambda: s.cursors()[guest.cursor]["focus"] == dialog, "them to be in it")
+        app.do("hide", name)
+        wait_for(lambda: dialog not in s.windows(), "it to go")
+    # But of a window that is not there for them, neither is a dialog.
+    s.cmd("audience", guest.id, "window", main, "hidden")
+    dialog = app.new("last", "letter")
+    time.sleep(0.3)
+    assert not sees(), sees()
+    guest.may(dialog, "shown")
+    assert set(sees()) == {"last"}
+    s.alive()
+
+
 def test_a_guest_uses_what_they_may(s):
     """A guest clicks and types in the windows they may use, where these are
     in their own picture, whatever a screen shows there and whoever else is
@@ -5569,10 +5622,32 @@ def test_a_strict_guest_is_shown_out(s):
     bea.come()
     bea.click("list")
     assert bea.focus() is None
+    # So is less of all the others, if there is one; and a lock. (More is not.)
+    other = s.spawn_window(1, "foot -T other -W 50x12 -e cat")["id"]
+    for word, out in (("box", False), ("shown", False), ("box", True), ("hidden", True)):
+        was = bea.now()["socket"]
+        s.cmd("audience", bea.id, "window", "others", word)
+        if out:
+            wait_for(lambda: bea.server.poll() is not None, f"them to be shown out for {word}")
+            assert bea.now()["guest"] is None and bea.now()["socket"] != was
+            bea.come()
+        else:
+            time.sleep(0.4)
+            assert bea.server.poll() is None and bea.now()["socket"] == was, word
+        assert len(s.cmd("audience", bea.id, "see")["windows"]) == (1 if word == "hidden" else 2), word
+    was = bea.now()["socket"]
+    s.cmd("lock")
+    wait_for(lambda: bea.server.poll() is not None, "them to be shown out by the lock")
+    assert bea.now()["guest"] is None and bea.now()["socket"] != was
+    bea.come()
+    assert bea.server.poll() is None and s.cmd("locked")["locked"]
     keeper.sock.close()
     del keeper, bea.by
     wait_for(lambda: s.cmd("audiences")["audiences"] == [] and list(s.cursors()) == [1], "it to end")
     s.alive()
+
+
+test_a_strict_guest_is_shown_out.env = {"QOO_LOCK_PASSWORD": "pw"}
 
 
 def test_a_guest_is_nobody_at_the_desk(s):
@@ -8941,6 +9016,16 @@ def test_what_came_of_what_an_agent_started(s):
         assert 2.6 < told[1] - when < 4.5, (what, told[1] - when)
         assert gone(agent.raw(f"launched {cid} {name}")), what
 
+    # Nor is it named to somebody who is let do less with it by then, or see less of it.
+    for word in ("box", "nothing"):
+        name, token, _ = start()
+        window = app.new("secret", "-", token)
+        level(s, cid, "window", window, word)
+        reply = agent.raw(f"launched {cid} {name}")
+        assert gone(reply), reply
+        assert "secret" not in json.dumps(agent.cmd("windows")), word
+        app.do("hide", "secret")
+
     # Whoever it is not of hears the same as when there is no such thing.
     s.cmd("desktop-open", "HEADLESS-1", 3, cid, "on")
     name, token, _ = start()
@@ -8971,7 +9056,16 @@ def test_what_came_of_what_an_agent_started(s):
     assert [agent.cmd("spawn", cid, text="true")["launch"] for _ in range(16)][15] is None
     s.cmd("share-pause", one["id"], "on")
     s.cmd("share-pause", one["id"], "off")
-    assert agent.cmd("spawn", cid, text="true")["launch"]
+    # Nor is there anything to ask about when it has been let do something else since.
+    out = screen_name(s)
+    for words in (("share-screen", one["id"], out), ("share-screen", one["id"], "any"),
+                  ("desktop-open", out, 4, cid, "off"), ("desktop-open", out, 4, cid, "on")):
+        name, token, _ = start()
+        s.cmd(*words)
+        app.new("since", "-", token)
+        reply = agent.raw(f"launched {cid} {name}")
+        assert gone(reply), (words, reply)
+        app.do("hide", "since")
     s.alive()
 test_what_came_of_what_an_agent_started.env = {"QOO_LAUNCHED_MS": "3000"}
 
@@ -11855,6 +11949,24 @@ def test_a_line_that_is_asked_about(s):
     s.alive()
 
 
+def test_a_door_without_the_main_screen(s):
+    """With --no-main there are only screens of their own there: the main one is not
+    offered, and not given to who asks for it all the same."""
+    door = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"), "--listen",
+                             "127.0.0.1:0", "--no-main"], env=s.env, text=True, stdout=subprocess.PIPE, stderr=s.log)
+    s.helpers.append(door)
+    port = int(door.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
+    told = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/here", timeout=10).read())
+    assert told["ok"] and told["main"] is False, told
+    for asked in ("screen=main", "screen=main&name=Sam", "", "screen=Main"):
+        one = Browser(port, asked)
+        assert one.recv(65536) == b"" and "no such screen" in one.why, (asked, one.why)
+    assert not started_by(door) and set(s.cursors()) == {1}
+    sam = Browser(port, "screen=own&name=Sam&width=1000&height=700").viewer()
+    assert (sam.width, sam.height) == (1000, 700)
+    s.alive()
+
+
 def test_words_by_the_door(s):
     """Somebody with a screen of their own types any letter there is, and copies and
     pastes between that and the machine their browser is on. It is their own
@@ -12002,6 +12114,7 @@ def test_signing_in_at_the_door(s):
     tailscale(os.path.join(s.dir, "tailscaled"), {
         "127.0.0.2": machine("127.0.0.2", 7, "me@example.com", "Sam"),
         "127.0.0.3": machine("127.0.0.3", 8, "alex@example.com", "Alex\n|x"),
+        "127.0.0.8": machine("127.0.0.8", 8, "alex@example.com", "A phone"),
         "127.0.0.4": machine("127.0.0.4", 7, "me@example.com", Tags=["tag:server"])})
     inside = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"), "--gate", door,
                                "--stay", "1"], env=s.env, text=True, stdout=subprocess.PIPE, stderr=s.log)
@@ -12088,9 +12201,21 @@ gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.
     there.viewer()
     s.cmd("person", names["Alexx"]["id"], "admin", "off")
     assert "for admins" in there.reason()
-    # Shown out: at once, and not in again.
+    # Another device of theirs, whatever it says it is called: one person, one screen.
+    phone = "127.0.0.8"
+    assert here(phone)["you"]["name"] == "Alexx" and here(phone)["you"]["state"] == "in"
+    before = s.cmd("audiences")["audiences"]
+    second = own(phone).viewer()
+    now = s.cmd("audiences")["audiences"]
+    assert len([p for p in s.cmd("people")["people"] if p.get("login") == "alex@example.com"]) == 1
+    assert [a["id"] for a in now] == [a["id"] for a in before] and len(now) == 2, now
+    s.cmd("desktop", next(c["id"] for c in s.cursors().values() if c["name"] == "Alexx"), 2)
+    # Shown out: at once, with all they have, and not in again. Nobody else is.
     s.cmd("person", names["Alexx"]["id"], "enter", "off")
-    assert "closed" in their.s.reason()
+    assert "closed" in their.s.reason() and "closed" in second.s.reason()
+    assert "not let in here" in own(phone).reason()
+    assert [a["id"] for a in s.cmd("audiences")["audiences"]] == [a["id"] for a in now if a["name"] == "Sam"]
+    mine.frame()  # (which is still sent)
     assert "not let in here" in own(alex).reason() and here(alex)["people"] == [] and not questions()
     # Who is gone without a word is gone, and not only once they have been silent
     # for a minute.
@@ -12282,7 +12407,7 @@ elif what == "image":
     print("" if is_there("old-image") else 2)
 elif what == "ps":
     asked = next(w for w in words if w.startswith("name=^"))[6:]
-    print(*[n for n in os.listdir(box("")) if (n == asked[:-1] if asked[-1] == "$" else n.startswith(asked))], sep="\\n")
+    print(*[n for n in os.listdir(box("")) if ("a" in words[0] or not is_there("stopped")) and (n == asked[:-1] if asked[-1] == "$" else n.startswith(asked))], sep="\\n")
 elif what == "inspect":
     print("true" if "Running" in words[1] else open(box(words[2])).read())
 elif what == "exec":
@@ -12444,6 +12569,23 @@ def test_serving_a_session(s):
         assert not good and word in said and "goes on as it was" in said, said
         assert pid() == first and at.left() == there, at.left()
         undo()
+    # Nor does it end for ports that somebody else has: others than its own, or its own
+    # after its viewer has stopped.
+    for n in (0, 180):
+        with socket.create_server(("127.0.0.1", at.port + 1 + n)):
+            good, said = at.do("host.sh", QOO_HOST_PORT=str(at.port + 1))
+        assert not good and f"port {at.port + 1 + n} of 127.0.0.1 cannot be had" in said, said
+        assert "goes on as it was" in said and pid() == first and at.left() == there, (said, at.left())
+    at.says("stopped")
+    with socket.create_server(("127.0.0.1", at.port)):
+        good, said = at.do("host.sh")
+    assert not good and "cannot be had" in said and pid() == first and at.left() == there, (said, at.left())
+    # What it still has itself is no other program's: the gate goes on without its viewer.
+    os.unlink(f"{at.fake}/containers/{name}")
+    good, said = at.do("host.sh")
+    assert good and pid() != first and at.left() == there, (said, at.left())
+    first = pid()
+    os.unlink(at.fake + "/stopped")
     # Started again, it is another one, at the same ports.
     good, said = at.do("host.sh")
     assert good and pid() != first and at.left() == there, (said, at.left())
@@ -13920,6 +14062,42 @@ def in_picture(one, title):
     w = next(w for w in one.see()["windows"] if w.get("title") == title)
     return w["x"], w["y"], w["width"], w["height"]
 
+def test_how_many_there_are_is_not_told(s):
+    """A window that is not there for somebody makes no difference in their bar: not in how
+    many are listed or counted, nor at the name of its desktop."""
+    from PIL import ImageChops
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1)
+    phone, wide = Own(s, "Ben", "390x700"), Own(s, "Ana", "1000x700")
+    for n in range(9):
+        app.new(f"w{n}")
+    for one in (phone, wide):
+        one.cmd("move", 200, 650)
+
+    def bar(one):
+        """(Without the clock.)"""
+        time.sleep(0.3)
+        p = one.picture()
+        return p.crop((0, 0, p.width - (150 if one is wide else 60), 36 * one.dense))
+
+    def told(one):
+        return [(i["kind"], i["id"], i["x"], i["width"]) for i in s.cmd("panel", one.cursor)["items"] if i["kind"] != "clock"]
+    before = {one: (bar(one), told(one), len(one.see()["windows"])) for one in (phone, wide)}
+    assert any(i[0] == "windows" for i in before[phone][1]) and any(i[0] == "windows" for i in before[wide][1]), before
+    hidden, other = app.new("hidden"), app.new("elsewhere")
+    s.cmd("send", other, "desktop", 2)
+    for w in (hidden, other):
+        s.cmd("person", "everyone", "window", w, "nothing")
+    for one in (phone, wide):
+        picture, items, count = before[one]
+        assert told(one) == items and len(one.see()["windows"]) == count
+        assert not ImageChops.difference(picture, bar(one)).getbbox(), one.told
+        s.cmd("person", one.who, "window", hidden, "see")  # (and this is how it would be)
+        assert len(one.see()["windows"]) == count + 1
+        assert ImageChops.difference(picture, bar(one)).getbbox(), "one more is not counted"
+    s.alive()
+
+
 def test_a_window_as_wide_as_a_phone(s):
     """A desktop on a phone is small. One window can be brought up to its width: only
     the picture of whoever wants that is another. And back it is as it was."""
@@ -15159,7 +15337,7 @@ TESTS = [
     test_a_guests_film_does_not_keep_it_open,
     test_a_guests_screen_goes,
     test_a_guest_changes_nothing_at_the_desk,
-    test_a_guest_uses_what_they_may,
+    test_a_guest_and_a_dialog, test_a_guest_uses_what_they_may,
     test_a_guest_points_at_what_they_see,
     test_a_guest_is_stopped_at_once,
     test_a_strict_guest_is_shown_out,
@@ -15243,11 +15421,11 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,
-         test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door,
+         test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_a_door_without_the_main_screen,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

@@ -1471,6 +1471,7 @@ struct wlr_output *qoo_view_output(struct qoo_server *server, int width, int hei
 void qoo_views_sync(struct qoo_server *server);
 void qoo_views_renumber(struct qoo_output *output, int index, int by);
 void qoo_audiences_lost(struct qoo_server *server);
+void qoo_audiences_locked(struct qoo_server *server);
 void qoo_views_repaint(struct qoo_server *server);
 void qoo_views_covered(struct qoo_server *server);
 struct qoo_shadow *qoo_view_of(struct qoo_output *output, int desktop);

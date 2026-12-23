@@ -226,6 +226,13 @@ static void window_parts(struct qoo_toplevel *toplevel, pixman_region32_t *regio
 	wlr_scene_node_for_each_buffer(&toplevel->tree->node, part_buffer, &parts);
 }
 
+/* May it see that window at all? (Not one of a screen or a desktop that it is kept
+ * off, either: it can be over the edge of that, and be here.) */
+static bool sees(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	return qoo_may(cursor, toplevel, QOO_SEE) &&
+		qoo_level_told(cursor, toplevel) >= QOO_SEE;
+}
+
 /* What there is on this screen (or on that desktop out of sight) that `cursor`
  * is not to see, in layout coordinates: windows, except where another one that
  * it may see covers them, and wherever else they are called by name. */
@@ -239,7 +246,7 @@ static void not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 				qoo_toplevel_view(toplevel) != view) {
 			continue;
 		}
-		if (!qoo_may(cursor, toplevel, QOO_SEE)) {
+		if (!sees(cursor, toplevel)) {
 			window_parts(toplevel, hidden, false);
 			any = true;
 		} else if (any) {
@@ -266,7 +273,7 @@ static void not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 bool qoo_hides_any(struct qoo_cursor *cursor) {
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &cursor->server->toplevels, link) {
-		if (toplevel->mapped && !qoo_may(cursor, toplevel, QOO_SEE)) {
+		if (toplevel->mapped && !sees(cursor, toplevel)) {
 			return true;
 		}
 	}

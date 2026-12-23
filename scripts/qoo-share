@@ -115,6 +115,11 @@ if [ -n "$SIGNIN" ]; then
 fi
 # (One of this session at that port makes room for the new one.)
 OLD=$(docker ps -aq --filter "name=^$PREFIX-$PORT\$")
+OLD_GATE=$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT
+gate_runs() {
+	pid=$(cat "$OLD_GATE/pid" 2>/dev/null) && grep -qF -- "$OLD_GATE/on" "/proc/$pid/cmdline" 2>/dev/null
+}
+# Can these be had, within so many seconds? If not, it says why.
 ports() {
 	python3 -c '
 import socket, sys, time
@@ -130,11 +135,17 @@ for at in sys.argv[2:]:
             except OSError as error:
                 if time.time() > until:
                     sys.exit(f"port {port} of {host} cannot be had: {error.strerror}")
-        time.sleep(0.1)' "$1" "127.0.0.1:$PORT" "127.0.0.1:$WEB" \
-		${TS:+"$TS:$WEB"} $([ -z "$TS" ] || [ -n "$SIGNIN" ] || echo "$TS:$PORT") 2>&1
+        time.sleep(0.1)' "$@" 2>&1
 }
-# (Of one that has just been stopped, they are free in a moment.)
-[ -n "$OLD" ] || WRONG=$(ports $([ -n "$CHECK" ] && echo 0.5 || echo 5)) || fail "$WRONG (another program has it? --port takes others)"
+VNC_AT="127.0.0.1:$PORT $([ -z "$TS" ] || [ -n "$SIGNIN" ] || echo "$TS:$PORT")"
+WEB_AT="127.0.0.1:$WEB ${TS:+$TS:$WEB}"
+# (Of one that has just been stopped, they are free in a moment. While it runs they
+# are its own. If only its viewer has ended, the gate still has its port.)
+if [ -z "$(docker ps -q --filter "name=^$PREFIX-$PORT\$")" ]; then
+	! gate_runs || WEB_AT=
+	WRONG=$(ports $([ -n "$CHECK" ] && echo 0.5 || echo 5) $VNC_AT $WEB_AT) ||
+		fail "$WRONG (another program has it? --port takes others)"
+fi
 [ -z "$CHECK" ] || exit 0
 
 # What was begun and came to nothing is taken away again, however it ended.
@@ -153,13 +164,13 @@ undo() {
 trap undo EXIT
 trap 'exit 1' HUP INT TERM
 
-if [ -n "$OLD" ]; then
+if [ -n "$OLD" ] || gate_runs; then
 	# (A virtual screen that is shared again stays, and goes with this one.)
 	KEPT=$(docker inspect -f '{{index .Config.Labels "qoo.screen"}}' "$OLD" 2>/dev/null || true)
 	[ "$KEPT" = "$SCREEN" ] || KEPT=
-	end "$OLD" "$SCREEN"
-	rm -rf "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT"
-	WRONG=$(ports 5) || fail "$WRONG"
+	[ -z "$OLD" ] || end "$OLD" "$SCREEN"
+	rm -rf "$OLD_GATE"
+	WRONG=$(ports 5 $VNC_AT "127.0.0.1:$WEB" ${TS:+"$TS:$WEB"}) || fail "$WRONG"
 fi
 if [ -z "$SCREEN" ]; then
 	SCREEN=$(qooctl output-add "$SIZE" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p')
@@ -197,7 +208,7 @@ print(json.load(sys.stdin)["Self"].get("DNSName", "").rstrip("."))' 2>/dev/null 
 		# are and passes them on. The VNC port is not one of theirs: who comes by
 		# that says nothing of who they are, and has it all. (So it is on a
 		# network that no other container is on, too.)
-		GATE=$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT
+		GATE=$OLD_GATE
 		LISTEN="--gate $GATE/door"
 		mkdir -p -m 700 "$GATE"
 		rm -f "$GATE/on" "$GATE/door"
@@ -207,6 +218,7 @@ print(json.load(sys.stdin)["Self"].get("DNSName", "").rstrip("."))' 2>/dev/null 
 			--while "$SOCKET" ${QOO_TAILSCALED:+--tailscaled "$QOO_TAILSCALED"} \
 			>"$GATE/log" 2>&1 </dev/null &
 		GATE_PID=$!
+		echo "$GATE_PID" >"$GATE/pid"
 		for i in $(seq 80); do
 			[ "$(grep -c http: "$GATE/log")" = 2 ] && break
 			kill -0 "$GATE_PID" 2>/dev/null || i=80

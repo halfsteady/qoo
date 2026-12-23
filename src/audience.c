@@ -18,7 +18,8 @@
  * nobody put them there, and not because somebody remembered to take them
  * out. (A frame on the screen has the colours of whoever is in that window:
  * they would see somebody turn to one that is hidden.) The menus of a window
- * go with it. A dialog is a window like any other: hidden, until shown.
+ * go with it. A dialog is a window like any other: hidden, until shown. (To
+ * somebody with a screen of their own it goes with its window: access.c.)
  *
  * It knows windows by numbers of its own, counted
  * from the ones it was let see, so that there are no gaps to wonder about.
@@ -882,6 +883,17 @@ void qoo_audiences_lost(struct qoo_server *server) {
 	wl_list_for_each(audience, &server->audiences, link) {
 		if (audience->lost) {
 			audience->lost = false;
+			settle(audience, true);
+		}
+	}
+}
+
+/* The screen has just been locked, and there is nothing to see for anybody. Of a
+ * strict one, nobody is still being sent what there was. */
+void qoo_audiences_locked(struct qoo_server *server) {
+	struct qoo_audience *audience;
+	wl_list_for_each(audience, &server->audiences, link) {
+		if (audience->strict) {
 			settle(audience, true);
 		}
 	}

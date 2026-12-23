@@ -253,7 +253,8 @@ What is hidden leaves no trace in either. The bar, notifications and pointers
 are not in it at all, and the frames are plain, so that they do not say who
 is in which window. The menus of a shown window go with it; a dialog is a
 window of its own, and like any that opens later is what you chose for all the
-others: hidden, unless you said something else. When a command is answered,
+others: hidden, unless you said something else. (No more than its window is,
+though.) When a command is answered,
 what it says is what there is to see. (A viewer on a slow line may still get
 the picture from just before; see `new-strict` below.)
 
@@ -262,7 +263,7 @@ screen there, and nothing else of qoo, and has to go when the audience ends.
 No number and no socket is used twice. With `new-bound` in place of `new` an
 audience ends with the connection that asked for it, so a program that looks
 after them leaves none behind. `new-strict` is that, and whoever watches is
-disconnected each time they are to see less. The audience goes on, with what
+disconnected each time they are to see less, also when the screen is locked. The audience goes on, with what
 you chose for it, and has another `"socket"` in `audiences`.
 
     WAYLAND_DISPLAY=/run/user/1000/qoo-wayland-0-audience-5f3a91c2-1-0 wayvnc -d 127.0.0.1 5910
