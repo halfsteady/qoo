@@ -888,16 +888,20 @@ def test_copy_outlives_its_source(s):
     wait_for(lambda: app.heard("asked-for"), "the first copy")
     assert "let-go old" not in app.heard("let-go")
     s.click_window(1, w, 80, 80)
-    app.do("copy", "from", "last", "text/plain,text/html,PRIVATE")
-    wait_for(lambda: "asked-for text/html" in app.heard("asked-for"), "both parts")
-    assert app.heard("asked-for") == ["asked-for text/plain", "asked-for text/html"]
+    app.do("copy", "from", "last", "text/plain,text/html,PRIVATE,application/pdf,image/png,"
+           "text/uri-list,x-special/gnome-copied-files,text/html,UTF8_STRING")
+    wait_for(lambda: "asked-for x-special/gnome-copied-files" in app.heard("asked-for"), "file lists")
+    assert app.heard("asked-for") == ["asked-for UTF8_STRING", "asked-for text/html",
+                                     "asked-for text/uri-list", "asked-for x-special/gnome-copied-files"]
     s.cmd("focus", 1, dest)
     s.cmd("key", 1, "a")
     assert "let-go last" not in app.heard("let-go")
     os.kill(s.windows()[w]["pid"], signal.SIGTERM)
     wait_for(lambda: w not in s.windows(), "the source to exit")
     other.do("env", "WAYLAND_DISPLAY")  # dispatch the replacement offer
-    for kind, value in (("text/plain", "last"), ("text/html", "html last"), ("PRIVATE", "nothing")):
+    for kind, value in (("text/plain", "last"), ("text/html", "html last"), ("PRIVATE", "nothing"),
+                        ("application/pdf", "nothing"), ("image/png", "nothing"),
+                        ("text/uri-list", "last"), ("x-special/gnome-copied-files", "last")):
         other.do("paste", "to", kind)
         assert other.heard("pasted") == ["pasted " + value]
     s.cmd("clip", 1, "set", text="")
@@ -939,6 +943,45 @@ def test_not_everything_is_read_of_each_copy(s):
     for kind in ("text/plain", "application/x-doc", "text/html"):
         other.do("paste", "to", kind)
         assert len(other.heard("pasted")) == 1 and "words" in other.heard("pasted")[0], (kind, other.heard("pasted"))
+    s.alive()
+
+
+def test_copy_while_the_first_never_answers(s):
+    """An app that does not say what it has copied holds up neither a paste nor the next
+    copy. If it goes in the middle, what had been read by then is there and nothing half."""
+    s.cmd("move", 1, 1100, 500)
+    target = Told(s, 1)
+    dest = target.new("to")
+    s.cmd("move", 1, 320, 300)
+    app = Told(s, 1)
+    w = app.new("from")
+    s.cmd("focus", 1, w)
+    s.cmd("key", 1, "ctrl+c")
+    start = time.monotonic()
+    app.do("copy", "from", "native", "text/plain,text/html", "stall")
+    wait_for(lambda: app.heard("stalled"), "the unanswered request")
+    s.cmd("focus", 1, dest)
+    s.cmd("key", 1, "a")
+    target.do("paste", "to")
+    assert target.heard("pasted") == ["pasted native"]
+    assert "asked-for text/html" not in app.heard("asked-for")
+    s.cmd("focus", 1, w)
+    s.cmd("key", 1, "ctrl+c")
+    app.do("copy", "from", "replacement")
+    wait_for(lambda: app.heard("asked-for"), "the replacement to be read")
+    app.do("rest", "from", "-late")
+    assert app.heard("nobody") == ["nobody reads"]
+    assert time.monotonic() - start < 2.5  # shorter than KEEP_MS
+    s.cmd("key", 1, "ctrl+c")
+    app.do("copy", "from", "next", "text/plain,text/html", "stall-html")
+    wait_for(lambda: app.heard("stalled") == ["stalled text/html"], "text done, HTML pending")
+    os.kill(s.windows()[w]["pid"], signal.SIGTERM)
+    wait_for(lambda: w not in s.windows(), "the writer to go away during the transfer")
+    assert s.cmd("clip", 1)["text"] == "next"
+    s.cmd("focus", 1, dest)
+    s.cmd("key", 1, "a")
+    target.do("paste", "to", "text/html")
+    assert target.heard("pasted") == ["pasted nothing"]
     s.alive()
 
 
@@ -18360,6 +18403,7 @@ TESTS = [
     test_primary, test_an_agents_program_and_what_is_selected, test_middle_click_in_terminals, test_middle_click_in_one_editor,
     test_copy_then_close_the_editor, test_copy_outlives_its_source, test_what_is_not_saved,
     test_not_everything_is_read_of_each_copy, test_no_extra_read_through_a_door,
+    test_copy_while_the_first_never_answers,
     test_what_is_held_of_a_copy, test_a_copy_that_cannot_be_held, test_the_app_copies_later,
     test_an_agent_and_a_late_copy, test_a_terminal_copies_when_it_is_done,
     test_gtk_app,

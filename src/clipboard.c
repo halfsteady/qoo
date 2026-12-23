@@ -1142,7 +1142,7 @@ static void keep_end(struct qoo_cursor *cursor) {
 static void keep_settle(struct qoo_cursor *cursor) {
 	struct qoo_clip_keep *keep = cursor->clip_keep;
 	struct qoo_cseat *from = cursor->clip_from, *cs;
-	if (!keep || !keep->done || !keep->into || !from || !from->keyboard_owner ||
+	if (!keep || keep->few || !keep->done || !keep->into || !from || !from->keyboard_owner ||
 			from->keyboard_owner == cursor) {
 		return;
 	}

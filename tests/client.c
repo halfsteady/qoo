@@ -512,6 +512,16 @@ static void source_target(void *data, struct wl_data_source *source,
 static void source_send(void *data, struct wl_data_source *source,
 		const char *type, int32_t fd) {
 	say("asked-for %s", type);
+	if (!strcmp(copy_how, "stall") && held < 0) {
+		held = fd; // never answer this request, still serve the next
+		say("stalled %s", type);
+		return;
+	}
+	if (!strcmp(copy_how, "stall-html") && !strcmp(type, "text/html")) {
+		held = fd;
+		say("stalled %s", type);
+		return;
+	}
 	if (!strcmp(copy_how, "once")) {
 		usleep(300000); // (see the test)
 	}
