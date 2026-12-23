@@ -251,9 +251,16 @@ async def check(chosen):
     for host, _ in chosen.listen:
         (await listen(host, 0, brought_by(host))).close()
     try:
-        await asyncio.wait_for(ask(chosen.tailscaled, "status?peers=false"), 4)
-    except (Nobody, OSError, ValueError, asyncio.TimeoutError):
-        raise OSError("Tailscale does not answer") from None
+        told = await asyncio.wait_for(ask(chosen.tailscaled, "status?peers=false"), 4)
+        if told.get("BackendState", "Running") != "Running":
+            raise OSError("Tailscale is not connected (tailscale status)")
+        me = told["Self"]
+        there = me["UserID"] and me["TailscaleIPs"]  # (all that is asked of it later)
+    except (Nobody, ConnectionError, FileNotFoundError, KeyError, TypeError, AttributeError, ValueError,
+            asyncio.TimeoutError):
+        there = None
+    if not there:
+        raise OSError("Tailscale does not answer")
 
 
 def address(text):
