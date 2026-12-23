@@ -621,10 +621,16 @@ static void toplevel_layout(struct qoo_toplevel *toplevel) {
 	}
 }
 
-void qoo_toplevel_raise(struct qoo_toplevel *toplevel) {
-	if (!toplevel->mapped) {
-		return;
+/* Is it a dialog of that one, or of one that is? */
+bool qoo_toplevel_belongs(struct qoo_toplevel *toplevel, struct qoo_toplevel *to) {
+	struct wlr_xdg_toplevel *each = toplevel->xdg_toplevel->parent;
+	while (each && each != to->xdg_toplevel) {
+		each = each->parent;
 	}
+	return each != NULL;
+}
+
+static void raise_one(struct qoo_toplevel *toplevel) {
 	/* Windows pinned on top stay above the ones that are not. */
 	struct qoo_server *server = toplevel->server;
 	struct wl_list *after = &server->toplevels;
@@ -655,6 +661,32 @@ void qoo_toplevel_raise(struct qoo_toplevel *toplevel) {
 	wl_list_remove(&toplevel->link);
 	wl_list_insert(after, &toplevel->link);
 	qoo_covered_update(server);
+}
+
+#define DIALOGS 16
+
+/* Put a window in front, and its dialogs before it: what an app asks is not to be
+ * lost behind the window that waits for the answer. */
+void qoo_toplevel_raise(struct qoo_toplevel *toplevel) {
+	if (!toplevel->mapped) {
+		return;
+	}
+	struct qoo_toplevel *other, *over[DIALOGS + 1] = {toplevel}; // (the lowest first)
+	int n = 1, in_place = 0;
+	wl_list_for_each_reverse(other, &toplevel->server->toplevels, link) {
+		if (n <= DIALOGS && other->mapped && qoo_toplevel_belongs(other, toplevel)) {
+			over[n++] = other;
+		}
+	}
+	wl_list_for_each(other, &toplevel->server->toplevels, link) {
+		if (in_place == n || other != over[n - 1 - in_place]) {
+			break;
+		}
+		in_place++;
+	}
+	for (int i = 0; i < n && (n == 1 || in_place < n); i++) {
+		raise_one(over[i]);
+	}
 }
 
 /* Keep a window above the ones that are not pinned, or stop. */

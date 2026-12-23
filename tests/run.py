@@ -12496,6 +12496,45 @@ def test_what_is_near_goes_with_them(s):
         assert near() == 0 and abs(alex.see()["zoom"] - whole) < 0.001, what
     s.alive()
 
+def test_a_dialog_stays_in_front(s):
+    """What an app asks is before the window it asks it for, also when that is
+    clicked, and when something else was in front of both."""
+    s.cmd("move", 1, 700, 450)
+    app = Told(s, 1)
+    app.new("letter")
+    app.do("spot", "letter", 0, 0, 300, 200, "cc2222")
+    app.new("asks", "letter")
+    app.do("spot", "asks", 0, 0, 300, 200, "2222cc")
+    app.new("sure", "asks")
+    ids = {w["title"]: n for n, w in s.windows().items()}
+    order = lambda: [w["title"] for w in s.cmd("windows")["windows"]]
+    front = lambda: [t for t in order() if t in ("letter", "asks", "sure")]
+    first = front()
+    assert set(first) == {"letter", "asks", "sure"}
+    ends = first if first[0] == "sure" else first[::-1]
+    assert ends == ["sure", "asks", "letter"], first
+    b = s.spawn_window(1, "foot -T over -w 600x500 sh -c 'sleep 1000'")["id"]
+    s.cmd("focus", 1, ids["letter"])
+    assert s.cursors()[1]["focus"] == ids["letter"] and front() == first, front()
+    where = order().index("over")
+    assert where == (3 if first[0] == "sure" else 0), order()
+    x, y, w, h = (s.windows()[ids["asks"]][k] for k in ("x", "y", "width", "height"))
+    l = s.windows()[ids["letter"]]
+    s.cmd("close", ids["sure"])
+    app.do("hide", "sure")
+    assert l["x"] < x + 40 < l["x"] + l["width"] and l["y"] < y + 40 < l["y"] + l["height"], (l, x, y)
+    s.cmd("move", 1, 40, 880)
+    s.cmd("click", 1, l["x"] + 8, l["y"] + 8)
+    s.cmd("move", 1, 40, 880)
+    assert s.cursors()[1]["focus"] == ids["letter"]
+    assert near(s.pixel("dialog", x + 40, y + 40), (0x22, 0x22, 0xcc), 6), s.pixel("dialog", x + 40, y + 40)
+    # One that stays on top is above both; and it is not above that.
+    s.cmd("pin", b, "top")
+    s.cmd("focus", 1, ids["letter"])
+    assert (order() if first[0] == "sure" else order()[::-1]) == ["over", "asks", "letter"], order()
+    s.alive()
+
+
 def watched(s, one):
     """A viewer at somebody's screen, that only gets what is sent."""
     Guest.port += 1
@@ -12597,7 +12636,9 @@ def test_near_and_the_desktop_it_is_on(s):
         one.cmd("view", "near", a)
     assert wide(alex, "one", 390) and wide(robin, "one", 700)
     for infinite in ("on", "off", "on"):
-        alex.cmd("button", "left", "down") if infinite == "off" else None
+        if infinite == "off":  # (while they press, and it was carried off besides)
+            alex.cmd("button", "left", "down")
+            put(s, a, 600, 500)
         s.cmd("desktop-infinite", "HEADLESS-1", 1, infinite)
         for one, w in ((alex, 390), (robin, 700)):
             assert near(one) == a and wide(one, "one", w), (infinite, one.see())
@@ -12666,7 +12707,16 @@ def test_what_is_near_is_moved_from_where_it_is(s):
     alex.cmd("move", px + 13, py)
     alex.cmd("button", "left", "up")
     now = frame(a)
-    assert abs(now[0] - x - 13 / alex.see()["zoom"]) <= 2 and now[1:] == (y, w, h), (x, y, now)
+    z = alex.see()["zoom"]
+    assert abs(now[0] - x - 13 / z) <= 2 and now[1:] == (y, w, h), (x, y, now)
+    time.sleep(0.5)
+    px, py = alex.spot("one", 300, 14)
+    alex.cmd("move", px, py)
+    alex.cmd("button", "left", "down")
+    alex.cmd("move", px, py - 20)
+    alex.cmd("button", "left", "up")
+    assert abs(y - frame(a)[1] - 20 / z) <= 2, (y, frame(a))
+    time.sleep(0.5)
     # One of which the title is out of sight does not jump to where it would be.
     s.cmd("audience", alex.id, "size", "750x240")
     alex.cmd("move", 300, 200)
@@ -12742,6 +12792,20 @@ def test_what_does_not_fit_beside_a_keyboard(s):
     alex.cmd("view", "back")
     s.cmd("audience", alex.id, "size", "750x390")
     assert abs(alex.see()["zoom"] - 356 / 866) < 0.005, alex.see()["zoom"]
+    # From another one near it, pressed at its top: that is what there is of it.
+    c = s.spawn_window(1, "foot -T short -w 500x110 sh -c 'sleep 1000'")["id"]
+    put(s, a, 300, 230)
+    put(s, c, 300, 60)
+    s.cmd("move", 1, 1580, 880)
+    s.cmd("focus", alex.cursor, c)
+    alex.cmd("view", "near", c)
+    x, y, w, h = in_picture(alex, "tall")
+    assert 200 < y < 380, (x, y, w, h)
+    alex.cmd("click", 300, y + 8)
+    wait_for(lambda: s.cmd("view", alex.cursor)["near"] == a, "it to be that")
+    assert abs(in_picture(alex, "tall")[1] - 34) <= 1, in_picture(alex, "tall")
+    s.cmd("close", c)
+    alex.cmd("view", "back")
     # One of which there is not much too much is there as a whole.
     b = s.spawn_window(1, "foot -T low -w 600x330 sh -c 'sleep 1000'")["id"]
     alex.cmd("view", "near", b)
@@ -13024,7 +13088,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

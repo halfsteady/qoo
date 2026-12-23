@@ -398,7 +398,8 @@ is open, like *Apps* or a name you are typing, stays open when the phone is turn
 
 *Fit*, where the clock would be, makes the window you are in as wide as the phone,
 and *Back* returns to where you were. The window itself stays as it is, and nobody
-else sees any of it. Go to another window and that one is fitted. Of one that is
+else sees any of it. It is before all others for you then, also when somebody puts
+one over it. Go to another window and that one is fitted. Of one that is
 higher than the screen then, press near the top or the bottom of what you see to get
 to the rest. On a wider screen of your own it is in the window's menu.
 

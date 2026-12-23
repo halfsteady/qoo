@@ -541,11 +541,7 @@ struct qoo_toplevel *qoo_own_after(struct qoo_cursor *cursor, struct qoo_topleve
 bool qoo_own_lifts(struct qoo_audience *audience, struct qoo_toplevel *toplevel) {
 	struct qoo_toplevel *near = audience->near.id ?
 		qoo_toplevel_by_id(audience->server, audience->near.id) : NULL;
-	struct wlr_xdg_toplevel *each = near ? toplevel->xdg_toplevel : NULL;
-	while (each && each != near->xdg_toplevel) {
-		each = each->parent;
-	}
-	return each != NULL;
+	return near && (toplevel == near || qoo_toplevel_belongs(toplevel, near));
 }
 
 /* They press, or have let go: the picture stays as it is meanwhile, and, where it

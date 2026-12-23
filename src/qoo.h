@@ -1556,6 +1556,7 @@ bool qoo_hit_test(struct qoo_server *server, struct qoo_shadow *view,
 void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel);
 void qoo_toplevel_redraw(struct qoo_toplevel *toplevel);
 void qoo_toplevel_raise(struct qoo_toplevel *toplevel);
+bool qoo_toplevel_belongs(struct qoo_toplevel *toplevel, struct qoo_toplevel *to);
 void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
 void qoo_toplevel_resize(struct qoo_toplevel *toplevel, const struct wlr_box *box,
 	uint32_t edges);
