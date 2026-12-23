@@ -10,9 +10,17 @@ When the name appears in the participant list, the page warns that it is in use.
 
 **Join the main screen** uses only `screen=main`. It appears when a successful presence reply allows it. Older gateways omit `main` and keep the option available. A reply with `"main": false` hides the option.
 
-Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. After noVNC connects, an own screen sends a text message such as `size 960x640` on that socket 300 ms after the last viewport change. The main screen only scales locally. Binary data stays with noVNC. There is no browser clipboard integration. A refusal or a 20-second connection timeout removes the viewer. Reconnection requires a click.
+Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. Binary data stays with noVNC. There is no browser clipboard integration. A refusal or a 20-second connection timeout removes the viewer. Reconnection requires a click.
 
-Names are unverified and appear in the own-screen request URL. The gateway can associate multiple viewers with the same named screen. They share its resolution, so a resize on one device affects the others. Use only with trusted participants. The gateway controls admission and must validate requests independently of the form.
+Names are unverified and appear in the own-screen request URL. People who open the same name can share a screen. Use only with trusted participants. The gateway controls admission and must validate requests independently of the form.
+
+## Screen size
+
+After noVNC connects, each viewer of a named screen sends a text message such as `size 960x640` on the same socket 300 ms after the last viewport change. The first viewer’s window sets the screen resolution. Other browsers scale the picture to fit their windows. The gateway remembers each viewer’s latest requested size.
+
+For example, if you open a screen on a laptop and then join it on a phone, rotating the phone leaves the laptop’s layout alone. When the laptop disconnects, the gateway applies the phone’s latest size. With more viewers, the next one in connection order sets the resolution.
+
+The main screen always scales locally. Its viewers send no size requests.
 
 ## Touch typing trial
 
