@@ -330,6 +330,7 @@ struct qoo_install {
 	pid_t pid;       // its adapter, while one is running
 	int in;          // what that adapter listens to (0: none)
 	bool chosen;     // it has been told which task
+	bool came;       // and that came here (it can have ended since)
 	bool allowed;    // and that is a yes to what it asks next, for a while
 	uint32_t allowed_at;
 	struct qoo_terms terms; // and to what
@@ -1859,6 +1860,7 @@ void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, bool wi
 #define QOO_LISTED_MAX 160 // as many windows as a list has room for
 void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about);
 bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *terms);
+void qoo_loan_came(struct qoo_server *server, pid_t pid);
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output);
 void qoo_menu_quit(struct qoo_cursor *cursor);
 void qoo_settings_open(struct qoo_cursor *cursor, const char *page);

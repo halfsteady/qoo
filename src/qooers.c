@@ -547,6 +547,9 @@ static int add_windows(struct qoo_qooers *app, struct qoo_person *who, int x, in
 		if (window->output) {
 			desktop_name(app, window->output, window->desktop, name, sizeof(name));
 		}
+		if (opened == who && !said) {
+			opened = NULL; // (what they may do with it says so)
+		}
 		snprintf(note, sizeof(note), "%s%s%.60s%s", name, opened ? "  ·  " : "",
 			!opened ? "" : opened == app->launcher->cursor->who ? "you" : called(opened),
 			opened ? " opened it" : "");
@@ -741,14 +744,14 @@ static void build_invite(struct qoo_qooers *app, struct qoo_server *server) {
 	const char *address = server->address;
 	bool signs = address[0] ? server->address_signs : qoo_people_owned(server);
 	const char *const steps[][2] = {
-		{"1.  They open this in a browser",
-			"The address you have come in by yourself. A phone will do."},
+		{address[0] ? "1.  They open this in a browser" : "1.  Send them the link you use yourself",
+			"They open it in a browser."},
 		{signs ? "2.  They are signed in to Tailscale" : "2.  They say what they are called", signs ?
 			"Somebody who is not on your tailnet: share this machine with them, in Tailscale’s "
 			"admin console under Machines." : "And have a screen of their own at once. Anybody who "
 			"can reach the address can do that."},
-		{signs ? "3.  You let them in" : "3.  You say what they may do", signs ? qoo_signin_open(server) ?
-			"They come in at once, as it says under Somebody new." : "They are at the top of the list "
+		{!signs ? "3.  You say what they may do" : qoo_signin_open(server) ? "3.  They come in at once" :
+			"3.  You let them in", signs && !qoo_signin_open(server) ? "They are at the top of the list "
 			"here, under Want to come in, and a question comes up on the admin screen." :
 			"They are in the list here. What they may do at first is under Somebody new."},
 	};
@@ -867,9 +870,8 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		}
 		y += h + GAP;
 	}
-	add_text(app, PANE_PAGE, "Press a square to change it. One with a frame was chosen for that "
-		"desktop; the others follow from what is said in general. Admins may do everything, and of the "
-		"owner and the main screen that cannot be changed.", x, y + 6, w);
+	add_text(app, PANE_PAGE, "Press a square to change it. One with a frame was chosen for just that "
+		"desktop; the others follow from the first column.", x, y + 6, w);
 	app->full[PANE_PAGE] += 16;
 }
 

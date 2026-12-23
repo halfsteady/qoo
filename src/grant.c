@@ -642,6 +642,7 @@ void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow)
 		if (grant) {
 			grant->apart = terms->apart; // (as the question said)
 			grant->pid = ask->pid;
+			qoo_loan_came(server, ask->pid);
 			qoo_person_lent(qoo_cursor_by_id(server, grant->cursor)->who, terms->level,
 				terms->view);
 		}

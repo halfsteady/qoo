@@ -14470,7 +14470,9 @@ for text in how.splitlines():
     reply = cmd(text)
     print(json.dumps(reply), file=open({s.dir + '/reply'!r}, "a"), flush=True)
 print("\\nlent", flush=True)
-sys.stdin.read()
+import time
+while not os.path.exists({s.dir + '/leave'!r}):
+    time.sleep(0.05)
 """)
     os.chmod(adapter, 0o755)
     s.cmd("set", "agent.command", text=adapter)
@@ -14502,8 +14504,16 @@ sys.stdin.read()
     # It is in the list as itself, with where it came from.
     row = qooers(s)[f"person-{person(s, first['share']['cursor'])}"]
     assert row["label"] == "demo/main" and "from Studio" in row["value"], row
-    assert not [r for r in sheet(s)["rows"] if r["id"].startswith("loan-")]
+    coming = lambda: [r for r in sheet(s)["rows"] if r["id"].startswith(("loan-", "drop-"))]
+    assert not coming()
     s.screenshot("lent")
+    # Ended, it is not one that failed to come: it is ending, and then there is nothing of it.
+    s.cmd("unshare", first["share"]["id"])
+    wait_for(lambda: any("ending" in (r["value"] + r["label"]) for r in coming()), "it to be ending")
+    with open(os.path.join(s.dir, "leave"), "w"):
+        pass
+    wait_for(lambda: not coming(), "nothing of it to be left")
+    os.unlink(os.path.join(s.dir, "leave"))
     over()
     # Something else than what the page said is a question like any other.
     s.cmd("set", "agent.windows", "own")
@@ -18720,7 +18730,7 @@ def test_the_qooers_app_about_who_is_here(s):
     # Their window is in it as theirs; mine once something is said of it.
     foot = s.spawn_window(alex.cursor, "foot -T Notes")["id"]
     wait_for(lambda: f"win-{foot}" in ids(), "their window")
-    assert "theirs" in ids()[f"win-{foot}"]["label"] and "Alex opened it" in ids()[f"title-{foot}"]["value"], ids()
+    assert "theirs" in ids()[f"win-{foot}"]["label"] and "opened it" not in ids()[f"title-{foot}"]["value"], ids()
     assert ids()[f"title-{foot}"]["label"] == "Notes" and f"win-{mine}" not in ids()
     s.cmd("person", alex.who, "window", mine, "box")
     wait_for(lambda: ids().get(f"win-{mine}", {}).get("label") == "Box", "what was said of mine")
@@ -18967,6 +18977,7 @@ def test_inviting_somebody(s):
     qooers(s)
     click_row(s, "invite")
     assert {"step-1", "step-2", "step-3"} <= set(ids()) and "address" not in ids() and "copy" not in ids()
+    assert "the link you use" in ids()["step-1"]["label"]
     assert "called" in ids()["step-2"]["label"]  # (nobody signs in here)
     for wrong in ("ftp://desk/", "desk:6082", "javascript:alert(1)", "http://" + "x" * 250, "http://d\u202eesk/"):
         assert not s.q.cmd("address", wrong)["ok"], wrong
@@ -18994,6 +19005,8 @@ def test_inviting_somebody(s):
     assert row["value"] == long and row["height"] > 1.5 * ids()["address"]["height"], row
     wait_for(lambda: "Tailscale" in ids()["step-2"]["label"], "how it is now")
     assert "Tailscale" in ids()["step-2"]["label"] and "let them in" in ids()["step-3"]["label"]
+    s.cmd("set", "people.new", "in")
+    wait_for(lambda: "at once" in ids()["step-3"]["label"], "that nobody is asked")
     click_row(s, "invite")
     assert "step-1" not in ids()
     assert s.cmd("address", "none")["address"] == ""

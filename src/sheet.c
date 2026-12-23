@@ -2307,7 +2307,7 @@ static void install_start(struct qoo_server *server, struct qoo_install *install
 	close(input[0]);
 	install->pid = pid;
 	install->in = input[1];
-	install->chosen = install->allowed = false;
+	install->chosen = install->allowed = install->came = false;
 	qoo_log_watch(server);
 }
 
@@ -2441,6 +2441,16 @@ bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *term
 	return false;
 }
 
+/* What this program was told to lend is here. Should it be gone later, then it has ended:
+ * it did not fail to come. */
+void qoo_loan_came(struct qoo_server *server, pid_t pid) {
+	for (int i = 0; pid > 0 && i < server->ninstalls; i++) {
+		if (server->installs[i].pid == pid) {
+			server->installs[i].came = true;
+		}
+	}
+}
+
 /* What is being lent and has not come yet, or will not: for the list of who is here. */
 int qoo_loans_begun(struct qoo_server *server, struct qoo_loan *loans, int most) {
 	installs_load(server);
@@ -2455,7 +2465,7 @@ int qoo_loans_begun(struct qoo_server *server, struct qoo_loan *loans, int most)
 		wl_list_for_each(grant, &server->grants, link) {
 			here = here || (running && grant->pid == install->pid);
 		}
-		if (!install->chosen || here || (!running && !last[0])) {
+		if (!install->chosen || here || (!running && (install->came || !last[0]))) {
 			continue; // (once it is here it is listed as everybody is)
 		}
 		struct qoo_loan *loan = &loans[n++];
@@ -2463,7 +2473,8 @@ int qoo_loans_begun(struct qoo_server *server, struct qoo_loan *loans, int most)
 		loan->install = install->id;
 		loan->pid = running ? install->pid : 0;
 		snprintf(loan->what, sizeof(loan->what), "%s  ·  %s", install->task, install->name);
-		qoo_text_copy(loan->says, sizeof(loan->says), last[0] ? last : "asking the server");
+		qoo_text_copy(loan->says, sizeof(loan->says), install->came ? "ending" :
+			last[0] ? last : "asking the server");
 	}
 	return n;
 }
@@ -4471,6 +4482,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 				snprintf(text, sizeof(text), "%d\n", numbers[t]);
 				install_say(install, text);
 				install->chosen = install->allowed = true;
+				install->came = false;
 				install->allowed_at = qoo_now_msec();
 				install->terms = *terms;
 				snprintf(install->task, sizeof(install->task), "%.95s", tasks[t]);
