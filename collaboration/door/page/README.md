@@ -12,6 +12,12 @@ Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. 
 
 Names are unverified and appear in the own-screen request URL. The gateway can associate multiple viewers with the same named screen. They share its resolution, so a resize on one device affects the others. Use only with trusted participants. The gateway controls admission and must validate requests independently of the form.
 
+## Touch typing trial
+
+On a touch device, tap a text field in the remote app, then tap **Type** in the bottom controls. The small field opens the device keyboard. It forwards committed text, Backspace and Enter through [noVNC’s sendKey method](https://novnc.com/noVNC/docs/API.html). It clears after each edit and ignores paste and drop. Tap the remote screen to return focus to the canvas. Hardware typing with the canvas focused keeps the normal noVNC behavior.
+
+The field supplies explicit Shift presses for Latin capitals A–Z and shifted punctuation on a US layout. Other layouts, Caps Lock, suggestions and input methods may behave differently. The browser check verifies the events sent to a simulated viewer. To check the actual result, use a disposable editor on a phone, type `Hi!`, then a lowercase letter and a digit. Check for missing or duplicate characters and make sure Shift has been released.
+
 ## Optional browser check
 
 With Node.js, Playwright Core (tested with 1.66.1) and Chromium available, run from the repository root. Set `CHROME` to the browser executable if it is outside Playwright's browser cache.

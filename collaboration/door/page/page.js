@@ -175,6 +175,51 @@ $('full').onclick = async () => {
   collapseLater();
 };
 
+// A phone keyboard commits text to an editable element. Only this explicit
+// field translates text to keysyms. The canvas keeps noVNC's keyboard path.
+function touchKeyboard(session) {
+  if (!navigator.maxTouchPoints) return;
+  const input = $('typing');
+  const { rfb } = session;
+  const ready = () => active === session && session.live && document.activeElement === input;
+  function text(value) {
+    if (!ready()) return;
+    for (const char of value.normalize('NFC')) {
+      const n = char.codePointAt(0);
+      if (n < 32 || n === 127) continue;
+      // Explicit Shift for the US layout used in the demo. A symbol by
+      // itself can arrive as the corresponding unshifted physical key.
+      const shifted = /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(char);
+      if (shifted) rfb.sendKey(0xffe1, 'ShiftLeft', true);
+      try {
+        rfb.sendKey(n <= 255 ? n : 0x01000000 + n);
+      } finally {
+        if (shifted) rfb.sendKey(0xffe1, 'ShiftLeft', false);
+      }
+    }
+  }
+  // A space gives the native keyboard something to delete on Backspace.
+  const reset = () => {
+    input.value = ready() ? ' ' : '';
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
+  input.onfocus = reset;
+  input.onblur = () => { input.value = ''; };
+  input.onpaste = input.ondrop = event => event.preventDefault();
+  input.addEventListener('compositionend', event => {
+    if (event.data) text(event.data);
+    reset();
+  });
+  input.oninput = event => {
+    if (event.isComposing || !ready()) return;
+    if (event.inputType === 'insertText' && event.data) text(event.data);
+    else if (event.inputType === 'insertLineBreak') rfb.sendKey(0xff0d, 'Enter');
+    else if (event.inputType === 'deleteContentBackward') rfb.sendKey(0xff08, 'Backspace');
+    reset();
+  };
+  $('touch').hidden = false;
+}
+
 // Watch the browser's viewport, never the canvas whose resolution we change.
 // The first observation catches resizes during the noVNC handshake.
 function watchSize(session, mount, openingSize) {
@@ -201,6 +246,9 @@ function stop() {
   active = null;
   clearTimeout(hideTimer);
   $('display').replaceChildren();
+  $('touch').hidden = true;
+  $('typing').value = '';
+  $('typing').replaceWith($('typing').cloneNode(false));
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (!session) return;
   clearTimeout(session.deadline);
@@ -255,6 +303,7 @@ async function openScreen(choice) {
       if (active !== session || session.live) return;
       clearTimeout(session.deadline);
       session.live = true;
+      touchKeyboard(session);
       if (choice.screen === 'own') watchSize(session, mount, openingSize);
       $('state').textContent = 'Connected';
       $('state').classList.add('live');
