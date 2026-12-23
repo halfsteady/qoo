@@ -910,6 +910,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			y += at_y;
 		}
 		qoo_cursor_warp(cursor, x, y, now);
+		qoo_reopen_ask(cursor);
 		write_place(out, cursor);
 	} else if (!strcmp(cmd, "button")) {
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);

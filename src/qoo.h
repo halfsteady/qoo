@@ -239,6 +239,8 @@ struct qoo_person {
 	struct qoo_history *history; // recent notifications, only while known here
 	char was_on[32];     // the screen whose desktop their own screen was at
 	int was_at;          // last, and which one that was: where they come back to
+	bool back_asked;     // whether to open again what was open: once in a session
+	bool back_passed;    // and they want to hear no more of what others had open
 };
 
 /* Something a share has started, until it has asked what became of it (launched.c). */
@@ -1034,8 +1036,9 @@ struct qoo_app;
 void qoo_reopen_init(struct qoo_server *server);
 void qoo_reopen_finish(struct qoo_server *server);
 void qoo_reopen_changed(struct qoo_server *server);
-int qoo_reopen_count(struct qoo_cursor *cursor);
-void qoo_reopen_answer(struct qoo_cursor *cursor, bool open);
+int qoo_reopen_count(struct qoo_cursor *cursor, bool all);
+void qoo_reopen_answer(struct qoo_cursor *cursor, bool all, bool open);
+void qoo_reopen_ask(struct qoo_cursor *cursor);
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, bool several);
 void qoo_reopen_terminal(struct qoo_cursor *cursor);
 #define QOO_REOPEN_MS 30000 // that long an app may take to come (as its token may)

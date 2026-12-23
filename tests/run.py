@@ -4035,10 +4035,12 @@ class Reopening:
                     f"Exec=foot -a {app_id or name} -T {title} sleep 60\n")
 
     @contextlib.contextmanager
-    def session(self, name, crash=False, **options):
+    def session(self, name, crash=False, asks=False, **options):
         q = Session(f"{self.name}-{name}", env={**self.env, **options})
         try:
-            q.cmd("move", 1, 400, 300)
+            if not asks:
+                q.cmd("move", 1, 400, 300)
+                q.cmd("launcher", 1, "close")
             yield q
             q.alive()
             if crash:
@@ -4050,6 +4052,7 @@ class Reopening:
     @staticmethod
     def launch(q, name, cursor=1):
         before = set(q.windows())
+        q.cmd("launcher", cursor, "close")  # (they may be asked about the last time)
         q.cmd("launcher", cursor, "open")
         q.type(cursor, name)
         results = sheet(q, cursor)["results"]
@@ -4060,12 +4063,15 @@ class Reopening:
         return w
 
     @staticmethod
-    def offer(q, count, cursor=1):
+    def offer(q, count, cursor=1, everything=0):
+        """What Apps offers them: how much of their own and, for an admin, of everybody's."""
+        q.cmd("launcher", cursor, "close")
         menu = q.cmd("launcher", cursor, "open")["launcher"]
         offers = [r for r in menu["results"] if r.startswith("Open again")]
-        if count:
-            label = f"Open again what was open ({count})"
-            assert offers == [label] and menu["results"][0] == label and menu["selected"] == 0, menu
+        if count or everything:
+            labels = [f"Open again {'mine' if everything else 'what was open'} ({count})"] if count else []
+            labels += [f"Open again everything ({everything})"] if everything else []
+            assert offers == labels == menu["results"][:len(labels)] and menu["selected"] == 0, menu
         else:
             assert not offers, menu
             q.cmd("launcher", cursor, "close")
@@ -4231,7 +4237,7 @@ exec footclient -s {own} -a scribble sleep 60
         os.unlink(own)
     with home.session("second") as q:
         alex = Own(q, "Alex A")
-        home.offer(q, 2)
+        home.offer(q, 2, everything=3)
         q.cmd("key", 1, "Return")
         wait_for(lambda: len(q.windows()) == 2, "two of them")
         home.offer(q, 1, alex.cursor)
@@ -4304,7 +4310,7 @@ def test_reopen_somebody_forgotten(s):
 
 
 def test_reopen_people(s):
-    """A person can come back with another cursor and another screen. Admins also get the main screen."""
+    """A person can come back with another cursor and another screen. Admins can have everybody's."""
     home = Reopening(s)
     with home.session("first") as q:
         home.launch(q, "scribble")
@@ -4326,16 +4332,12 @@ def test_reopen_people(s):
         guest = Guest(q)
         assert guest.cursor and q.cmd("launcher", guest.cursor, "open")["launcher"] is None
         q.cmd("person", robin.who, "admin", "on")
-        home.offer(q, 1)
-        home.offer(q, 1, robin.cursor)
-        robin.cmd("key", "Return")
-        titled(q, "SCRIBBLE_MARKER")
-        # The same offer was selected here. A key on its way must not
-        # launch the next app in the list in its place.
-        assert not any(r.startswith("Open again") for r in sheet(q)["results"])
+        home.offer(q, 0, robin.cursor, everything=3)
+        q.cmd("launcher", robin.cursor, "close")
+        home.offer(q, 1, everything=3)
         q.cmd("key", 1, "Return")
-        assert sheet(q) and len(q.windows()) == 1
-        home.offer(q, 0)
+        titled(q, "SCRIBBLE_MARKER")
+        home.offer(q, 0, everything=2)
         alex = Own(q, "Alex A", "640x480")
         alex.cmd("desktop", 1)
         level(q, alex.cursor, "desktop", screen_name(q), 2, "nothing")
@@ -4347,6 +4349,100 @@ def test_reopen_people(s):
         theirs = [w for w in q.windows().values() if w["opened_by"] == alex.who]
         assert sorted((w["title"], w["desktop"]) for w in theirs) == [
             ("NOTEBOOK_MARKER", 2), ("SCRIBBLE_MARKER", 2)], theirs
+
+
+def test_reopen_asks(s):
+    """Whoever comes back after a restart is asked once, about their own. An admin can have
+    everything back, and what somebody else had open is still theirs."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "scribble")
+        home.launch(q, "notebook")
+        alex = Own(q, "Alex")
+        alex.cmd("desktop", 2)
+        home.launch(q, "colours", alex.cursor)
+
+    def asked(q, cursor=1):
+        menu = sheet(q, cursor)
+        return menu and menu.get("title") == "Welcome back" and [
+            row["id"] for row in menu["rows"] if row["id"]]
+
+    kept = read(home.state)
+    with home.session("own", asks=True) as q:
+        assert not sheet(q)
+        q.cmd("move", 1, 500, 400)
+        assert asked(q) == ["mine", "all", "later"], sheet(q)
+        assert "3 windows" in sheet(q)["rows"][0]["label"], sheet(q)
+        box = sheet_row(q, "mine")
+        # Enter that was on its way is not an answer; nor is a press (see below).
+        q.cmd("key", 1, "Return")
+        assert asked(q) and not q.windows()
+        time.sleep(0.6)
+        click_row(q, "mine")
+        wait_for(lambda: len(q.windows()) == 2, "their own two")
+        settled(q)
+        assert sorted(w["title"] for w in q.windows().values()) == ["NOTEBOOK_MARKER", "SCRIBBLE_MARKER"]
+        q.cmd("move", 1, 600, 500)
+        assert not sheet(q)
+        home.offer(q, 0, everything=1)
+        q.cmd("launcher", 1, "close")
+        # Alex is no admin, and is asked about the one that is theirs. They come by a phone,
+        # where the first thing is a tap: it goes there and presses, all at once.
+        alex = Own(q, "Alex", "390x750")
+        phone = watched(q, alex)
+        assert not sheet(q, alex.cursor)
+        phone.pointer(60, 640, 1)
+        phone.pointer(60, 640, 0)
+        wait_for(lambda: asked(q, alex.cursor) == ["mine", "later"], "the question")
+        time.sleep(0.6)
+        assert asked(q, alex.cursor)
+        later = sheet_row(q, "later", alex.cursor)
+        for pressed in (1, 0):
+            phone.pointer(later["x"] + 30, later["y"] + later["height"] // 2, pressed)
+        wait_for(lambda: not sheet(q, alex.cursor), "an answer by a tap")
+        phone.close()
+        assert not sheet(q, alex.cursor)
+        alex.cmd("move", 320, 300)
+        assert not sheet(q, alex.cursor)
+        home.offer(q, 1, alex.cursor)
+    assert read(home.state) == kept
+    with home.session("everything", asks=True) as q:
+        q.cmd("move", 1, 20, 700)
+        q.cmd("button", 1, "left")
+        assert asked(q) == ["mine", "all", "later"], sheet(q)
+        robin = Own(q, "Robin")
+        robin.cmd("move", 300, 300)
+        assert not sheet(q, robin.cursor)  # (they had nothing open)
+        alex = Own(q, "Alex")
+        alex.cmd("move", 300, 300)
+        assert asked(q, alex.cursor)
+        time.sleep(0.6)
+        click_row(q, "all")
+        wait_for(lambda: len(q.windows()) == 3, "everything")
+        settled(q)
+        assert not sheet(q, alex.cursor)  # (there is nothing left to ask)
+        theirs = next(w for w in q.windows().values() if w["title"] == "COLOURS_MARKER")
+        assert theirs["opened_by"] == alex.who and theirs["desktop"] == 2, theirs
+        home.offer(q, 0)
+    assert read(home.state) == kept
+    with home.session("passed", asks=True) as q:
+        # An admin may pass over everything, but not for the others.
+        q.cmd("move", 1, 500, 400)
+        q.cmd("key", 1, "Escape")
+        home.offer(q, 2, everything=3)
+        q.cmd("key", 1, "Down")
+        q.cmd("key", 1, "Delete")
+        home.offer(q, 0)
+        home.offer(q, 1, Own(q, "Alex").cursor)
+        q.cmd("sheet", 1, "settings", "general")
+        assert sheet_row(q, "reopen")["pick"] == "Ask", sheet_row(q, "reopen")
+        pick(q, "reopen", "In Apps")
+        assert q.cmd("settings")["settings"]["reopen"] == "apps"
+    with home.session("apps", asks=True) as q:
+        alex = Own(q, "Alex")
+        alex.cmd("move", 300, 300)
+        assert not sheet(q, alex.cursor)
+        home.offer(q, 1, alex.cursor)
 
 
 def test_reopen_signed_in(s):
@@ -4363,13 +4459,13 @@ def test_reopen_signed_in(s):
     saved = read(home.state)
     assert "a:ts:7|" in saved and "example.com" not in saved and "Sam" not in saved, saved
     with home.session("another") as q:
-        home.offer(q, 0)
+        home.offer(q, 0, everything=1)
         home.launch(q, "colours", Own(q, "Robin").cursor)
     with home.session("again") as q:
         cursor = sign_in(q, "new@example.com")
-        home.offer(q, 1, cursor)
+        home.offer(q, 1, cursor, everything=2)
         q.cmd("key", cursor, "Delete")
-        home.offer(q, 0, cursor)
+        home.offer(q, 0, cursor, everything=1)
         assert not q.windows()
         robin = Own(q, "Robin")
         home.offer(q, 1, robin.cursor)
@@ -4394,9 +4490,9 @@ def test_reopen_setting_and_lock(s):
         q.cmd("key", 1, "Escape")
         q.cmd("sheet", 1, "settings", "general")
         row = sheet_row(q, "reopen")
-        assert row["label"] == "Offer to open again what was open" and row["on"], row
-        click_row(q, "reopen")
-        assert not sheet_row(q, "reopen")["on"]
+        assert row["label"] == "Open again what was open" and row["pick"] == "Ask", row
+        pick(q, "reopen", "Off")
+        assert sheet_row(q, "reopen")["pick"] == "Off"
         q.cmd("sheet", 1, "close")
         home.offer(q, 0)
         home.launch(q, "notebook")
@@ -19888,7 +19984,7 @@ TESTS = [
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
-    test_reopen_people, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
+    test_reopen_people, test_reopen_asks, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
     test_reopen_windows_of_one_program,

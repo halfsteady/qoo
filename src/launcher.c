@@ -92,6 +92,19 @@ static void popup_counts(struct qoo_launcher *launcher, bool there) {
 	}
 }
 
+/* How many apps the row at `index` would open again. (0: it is not about that, or there
+ * are none any more.) */
+static int offer_count(const struct qoo_launcher *launcher, int index) {
+	int row = index >= 0 && index < launcher->nresults ? launcher->results[index] : 0;
+	return row == LAUNCHER_REOPEN ? launcher->reopen :
+		row == LAUNCHER_REOPEN_ALL ? launcher->reopen_all : 0;
+}
+
+static bool offers(const struct qoo_launcher *launcher, int index) {
+	return launcher->results[index] == LAUNCHER_REOPEN ||
+		launcher->results[index] == LAUNCHER_REOPEN_ALL;
+}
+
 static uint64_t mix(uint64_t sum, const void *of, size_t size) {
 	const unsigned char *bytes = of;
 	for (size_t i = 0; i < size; i++) {
@@ -109,7 +122,7 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 	} else {
 		for (int i = 0; i < visible_rows(launcher); i++) {
 			int at = launcher->scroll + i;
-			int row = at < launcher->nresults ? launcher->results[at] : LAUNCHER_REOPEN - 1;
+			int row = at < launcher->nresults ? launcher->results[at] : LAUNCHER_REOPEN_ALL - 1;
 			does = mix(does, &row, sizeof(row));
 			if (row == LAUNCHER_WINDOW) {
 				const struct qoo_found *f = &launcher->found[at - launcher->first_window];
@@ -118,8 +131,9 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 				does = mix(does, &f->gone, sizeof(f->gone));
 			} else if (row == LAUNCHER_RUN) {
 				does = mix(does, launcher->query, strlen(launcher->query));
-			} else if (row == LAUNCHER_REOPEN) {
-				does = mix(does, &launcher->reopen, sizeof(launcher->reopen));
+			} else if (row == LAUNCHER_REOPEN || row == LAUNCHER_REOPEN_ALL) {
+				int count = offer_count(launcher, at);
+				does = mix(does, &count, sizeof(count));
 			}
 		}
 	}
@@ -227,8 +241,13 @@ static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w
 	return true;
 }
 
-static void reopen_label(int count, char *label, size_t size) {
-	snprintf(label, size, "Open again what was open (%d)", count);
+static void offer_label(const struct qoo_launcher *launcher, int index, char *label,
+		size_t size) {
+	bool all = launcher->results[index] == LAUNCHER_REOPEN_ALL;
+	bool both = index + 1 < launcher->nresults &&
+		launcher->results[index + 1] == LAUNCHER_REOPEN_ALL;
+	snprintf(label, size, "Open again %s (%d)", all ? "everything" : both ? "mine" :
+		"what was open", offer_count(launcher, index));
 }
 
 /* The windows in the list as they are now: called something else, or on another desktop.
@@ -237,10 +256,12 @@ static void reopen_label(int count, char *label, size_t size) {
 static bool found_follow(struct qoo_launcher *launcher) {
 	/* Somebody may already have opened the apps from another cursor. The
 	 * offer is only ever there with an empty search, when no windows are listed. */
-	if (launcher->nresults && launcher->results[0] == LAUNCHER_REOPEN) {
-		int count = qoo_reopen_count(launcher->cursor);
-		if (count == launcher->reopen) return false;
+	if (launcher->nresults && offers(launcher, 0)) {
+		int count = qoo_reopen_count(launcher->cursor, false);
+		int all = qoo_reopen_count(launcher->cursor, true);
+		if (count == launcher->reopen && all == launcher->reopen_all) return false;
 		launcher->reopen = count;
+		launcher->reopen_all = all;
 		return true;
 	}
 	bool changed = false;
@@ -356,16 +377,16 @@ static void launcher_render(struct qoo_launcher *launcher) {
 			break;
 		}
 		double ry = y + row * LAUNCHER_ROW;
-		if (launcher->results[index] == LAUNCHER_REOPEN && !launcher->reopen) continue;
+		if (offers(launcher, index) && !offer_count(launcher, index)) continue;
 		if (index == launcher->selected) {
 			qoo_rounded_rect(cr, 8, ry + 3, w - 16, LAUNCHER_ROW - 6, 8);
 			cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
 				cursor->color[2], 0.28);
 			cairo_fill(cr);
 		}
-		if (launcher->results[index] == LAUNCHER_REOPEN) {
+		if (offers(launcher, index)) {
 			char line[64];
-			reopen_label(launcher->reopen, line, sizeof(line));
+			offer_label(launcher, index, line, sizeof(line));
 			th = qoo_text_block(NULL, "Sans 11", line, 0, 0, w - 72, 2, NULL);
 			qoo_text_block(cr, "Sans 11", line, 20, ry + (LAUNCHER_ROW - th) / 2.0,
 				w - 72, 2, text_color);
@@ -486,12 +507,19 @@ static void launcher_refilter(struct qoo_launcher *launcher) {
 		launcher->first_window = at + (run_first ? 1 : 0);
 	}
 	launcher->nresults = apps + n;
-	launcher->reopen = !launcher->query[0] && !launcher->find_only ?
-		qoo_reopen_count(launcher->cursor) : 0;
-	if (launcher->reopen) {
-		memmove(rows + 1, rows, (size_t)launcher->nresults * sizeof(*rows));
-		rows[0] = LAUNCHER_REOPEN;
-		launcher->nresults++;
+	bool offer = !launcher->query[0] && !launcher->find_only;
+	launcher->reopen = offer ? qoo_reopen_count(launcher->cursor, false) : 0;
+	launcher->reopen_all = offer ? qoo_reopen_count(launcher->cursor, true) : 0;
+	int above[2], more = 0;
+	if (launcher->reopen) above[more++] = LAUNCHER_REOPEN;
+	if (launcher->reopen_all > launcher->reopen) above[more++] = LAUNCHER_REOPEN_ALL;
+	if (more) {
+		if (launcher->nresults > LAUNCHER_MAX_RESULTS - more) {
+			launcher->nresults = LAUNCHER_MAX_RESULTS - more;
+		}
+		memmove(rows + more, rows, (size_t)launcher->nresults * sizeof(*rows));
+		memcpy(rows, above, (size_t)more * sizeof(*rows));
+		launcher->nresults += more;
 	} else if (launcher->runnable || (typed && !launcher->find_only && !launcher->nresults)) {
 		int run = run_first ? 0 : launcher->nresults;
 		memmove(rows + run + 1, rows + run, (size_t)(launcher->nresults - run) * sizeof(*rows));
@@ -539,6 +567,12 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	qoo_panel_update(cursor->server);
 }
 
+static void offer_forget(struct qoo_launcher *launcher, int index) {
+	qoo_reopen_answer(launcher->cursor, launcher->results[index] == LAUNCHER_REOPEN_ALL,
+		false);
+	launcher_refilter(launcher);
+}
+
 /* Do what is picked. False if it closed as a result. */
 static bool launcher_activate(struct qoo_launcher *launcher) {
 	struct qoo_cursor *cursor = launcher->cursor;
@@ -558,12 +592,13 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 	}
 	if (!launcher->nresults || launcher->find_only || !qoo_may_open(cursor)) {
 		return true;
-	} else if (launcher->results[launcher->selected] == LAUNCHER_REOPEN) {
-		if (found_follow(launcher) || !launcher->reopen) {
+	} else if (offers(launcher, launcher->selected)) {
+		if (found_follow(launcher) || !offer_count(launcher, launcher->selected)) {
 			launcher_render(launcher);
 			return true;
 		}
-		qoo_reopen_answer(cursor, true);
+		qoo_reopen_answer(cursor, launcher->results[launcher->selected] ==
+			LAUNCHER_REOPEN_ALL, true);
 	} else if (launcher->results[launcher->selected] == LAUNCHER_RUN) {
 		if (!launcher->runnable) {
 			return true; // (the row says so: nothing would come of it)
@@ -604,9 +639,8 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	case XKB_KEY_KP_Enter:
 		return launcher_activate(launcher);
 	case XKB_KEY_Delete:
-		if (launcher->reopen && launcher->selected == 0) {
-			qoo_reopen_answer(launcher->cursor, false);
-			launcher_refilter(launcher);
+		if (offer_count(launcher, launcher->selected)) {
+			offer_forget(launcher, launcher->selected);
 		}
 		break;
 	case XKB_KEY_Page_Down:
@@ -802,20 +836,25 @@ static void launcher_put(struct qoo_launcher *launcher, int x, int y) {
 	launcher_render(launcher);
 }
 
+/* The apps that this one's cursor may open. */
+void qoo_launcher_load_apps(struct qoo_launcher *launcher) {
+	struct qoo_cursor *cursor = launcher->cursor;
+	struct qoo_grant *grant = qoo_lent(cursor);
+	launcher->contained = grant && grant->apart == QOO_APART_BOX;
+	launcher->apps = qoo_apps_load(cursor->server, !grant,
+		!grant && (!cursor->own || qoo_cursor_admin(cursor)), launcher->contained);
+}
+
 void qoo_launcher_open(struct qoo_cursor *cursor) {
 	if (cursor->launcher || cursor->server->locked || (cursor->guest && !cursor->own)) {
 		return;
 	}
-	struct qoo_server *server = cursor->server;
 	struct qoo_launcher *launcher = qoo_popup_create(cursor);
 	if (!launcher) {
 		return;
 	}
-	struct qoo_grant *grant = qoo_lent(cursor);
 	launcher->find_only = !qoo_may_open(cursor);
-	launcher->contained = grant && grant->apart == QOO_APART_BOX;
-	launcher->apps = qoo_apps_load(server, !grant,
-		!grant && (!cursor->own || qoo_cursor_admin(cursor)), launcher->contained);
+	qoo_launcher_load_apps(launcher);
 	launcher_refilter(launcher);
 
 	/* Open where the cursor is, kept fully on its screen. */
@@ -945,9 +984,8 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 	int index = launcher_row_at(launcher, ly);
 	if (index >= 0) {
 		launcher->selected = index;
-		if (index == 0 && launcher->reopen && lx >= launcher->x + launcher->width - 50) {
-			qoo_reopen_answer(owner, false);
-			launcher_refilter(launcher);
+		if (offer_count(launcher, index) && lx >= launcher->x + launcher->width - 50) {
+			offer_forget(launcher, index);
 			launcher_render(launcher);
 		} else {
 			launcher_activate(launcher);
@@ -1015,15 +1053,15 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 		if (launcher->results[i] == LAUNCHER_WINDOW) {
 			continue;
 		}
-		if (launcher->results[i] == LAUNCHER_REOPEN && !launcher->reopen) continue;
+		if (offers(launcher, i) && !offer_count(launcher, i)) continue;
 		if (launcher->results[i] == LAUNCHER_RUN) {
 			run = i;
 		} else if (apps++ < 21) {
 			fputs(first ? "" : ",", out);
 			first = false;
-			if (launcher->results[i] == LAUNCHER_REOPEN) {
+			if (offers(launcher, i)) {
 				char line[64];
-				reopen_label(launcher->reopen, line, sizeof(line));
+				offer_label(launcher, i, line, sizeof(line));
 				qoo_json_string(out, line);
 			} else {
 				qoo_json_string(out, launcher->apps->apps[launcher->results[i]].name);

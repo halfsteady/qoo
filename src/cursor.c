@@ -1317,6 +1317,9 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		cursor_guest_press(cursor, time, button);
 		return;
 	}
+	if (qoo_sheet_settles(cursor)) {
+		return;
+	}
 	double lx, ly;
 	qoo_cursor_glass(cursor, &lx, &ly);
 	struct qoo_hit hit;
@@ -1588,6 +1591,7 @@ static void cursor_handle_motion(struct wl_listener *listener, void *data) {
 		event->delta_y);
 	qoo_cursor_arrive(cursor);
 	qoo_cursor_update_pointer(cursor, event->time_msec);
+	qoo_reopen_ask(cursor);
 }
 
 static void cursor_handle_motion_absolute(struct wl_listener *listener,
@@ -1600,6 +1604,7 @@ static void cursor_handle_motion_absolute(struct wl_listener *listener,
 		event->x, event->y);
 	qoo_cursor_arrive(cursor);
 	qoo_cursor_update_pointer(cursor, event->time_msec);
+	qoo_reopen_ask(cursor);
 }
 
 static void cursor_handle_button(struct wl_listener *listener, void *data) {

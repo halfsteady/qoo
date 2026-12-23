@@ -913,7 +913,7 @@ that clicked. To use a third-party bar instead of the built-in panel:
 the cursor that opened it.
 
 - *General* has the shortcut key, terminal, screenshot command, when to
-  lock, and **Offer to open again what was open**.
+  lock, and whether to **open again what was open** after a restart.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.
@@ -934,17 +934,20 @@ What you choose takes effect at once and is kept in `~/.config/qoo/settings`
 (or `$QOO_SETTINGS`), a file qoo writes. `qooctl set terminal kitty` does the
 same from a script, and `qooctl settings` lists what has been set.
 
-After a restart, the first row in **Apps** offers to open your apps again
-on their desktops, in their old places where they fit. Choose the row to
-open them or its × to forget the offer. You can also open them one at a
-time. Two windows of an app are two. An admin can reopen the main screen’s
-apps too. What comes back inside each app is up to that app.
+After a restart, qoo asks whoever comes back whether to open their apps
+again, on their desktops and in their old places where they fit. It asks
+once, when you first move the pointer. Until you decide, the same offer is
+the first row in **Apps**; its × forgets it. You can also open them one at a
+time. Two windows of an app are two. An admin can open just their own or
+everything, and what somebody else had open is still theirs. What comes
+back inside each app is up to that app.
 
-This is on by default. Every few seconds, if anything changed, qoo saves
+In *Settings → General* you can choose *Ask*, *In Apps* (it is there, and
+nobody is asked) or *Off*. Every few seconds, if anything changed, qoo saves
 the person, desktop, position and app ID in `settings.reopen` beside the
 settings file. Only apps picked from the launcher by their desktop entry
 and terminals are saved. Commands, file names, window titles and the apps of agents
-and guests are left out. Turning the setting off clears the list.
+and guests are left out. *Off* clears the list.
 
 Your own file is `~/.config/qoo/config` (or `$QOO_CONFIG`), read at startup:
 

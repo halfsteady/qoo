@@ -161,6 +161,7 @@ static void pointed(struct qoo_device *device, double x, double y, uint32_t time
 	cursor->guest_x = fmax(0, fmin(width - 1, x));
 	cursor->guest_y = fmax(0, fmin(height - 1, y));
 	qoo_cursor_update_pointer(cursor, time);
+	qoo_reopen_ask(cursor);
 }
 
 static void handle_motion(struct wl_listener *listener, void *data) {
