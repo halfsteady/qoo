@@ -9655,6 +9655,7 @@ def test_somebody_who_signs_in(s):
     assert (alex["name"], alex["admin"], alex["entry"]) == ("Sam 2", False, "asked"), alex
     assert not screen(alex["id"])["ok"] and "alex@example.com" in questions()[0]["body"]
     put = questions()[0]["id"]
+    assert [b["text"] for b in questions()[0]["buttons"]] == ["Keep out", "Let Sam 2 in"]
     assert signed("ts:8", "alex@example.com", "Another")["id"] == alex["id"]
     assert [n["id"] for n in questions()] == [put]  # (and it is not put again so soon)
     answer(s, 1, questions()[0])
@@ -9676,7 +9677,20 @@ def test_somebody_who_signs_in(s):
     # The same login, by another provider: somebody else, and it is said so.
     twin = signed("ts:88", "alex@example.com", "Sam 2")
     assert (twin["name"], twin["entry"]) == ("Sam 2 2", "asked") and "NOT the one" in questions()[0]["body"], twin
+    # Put away with the other button, it is no answer. Nor is one by somebody who
+    # is no admin.
+    note = questions()[0]
+    time.sleep(0.6)
+    s.cmd("move", 1, note["x"] + 40, note["y"] + 20)
+    s.cmd("button", 1, "right")
+    assert not questions() and person_of(twin["id"])["entry"] == "asked"
     s.cmd("person", twin["id"], "enter", "off")
+    jan, guest = signed("ts:89", "jan@example.com", "Jan"), s.new_cursor("Guest")
+    s.cmd("person", person(s, guest), "admin", "off")
+    answer(s, guest, questions()[0])
+    assert person_of(jan["id"])["entry"] == "asked" and questions()
+    s.cmd("cursor-remove", guest)
+    s.cmd("person", jan["id"], "enter", "off")
     assert not questions()
     # However many ask, there is room for the next, and nobody else is forgotten
     # for them; a question goes with whoever is.
@@ -9784,6 +9798,9 @@ def test_permissions_on_a_small_screen(s):
     assert sheet_row(s, f"person-{robin}", alex.cursor)["tail"]["at"], sheet_row(s, f"person-{robin}", alex.cursor)
     s.cmd("key", alex.cursor, "Return")
     menu = wait_for(lambda: (lambda m: m if m and m["title"] == "Robin" else None)(sheet(s, alex.cursor)), "their menu")
+    s.cmd("sheet", alex.cursor, "settings", "qooers")  # (and it closes without a key)
+    alex.cmd("click", page["x"] + page["width"] - 40, page["y"] + 22)
+    wait_for(lambda: not sheet(s, alex.cursor), "Settings to close")
     assert menu["x"] >= 0 and menu["x"] + menu["width"] <= 390 and menu["y"] + menu["height"] <= 750, menu
     assert level() == "all"
     s.alive()
@@ -9809,7 +9826,8 @@ def test_kept_to_a_desktop_and_let_go(s):
     click_row(s, "only")
     assert rows() == ["all", "nothing", "nothing", "nothing"]
     assert (kept(), said()) == (f"n:Alex={out}:1", "|n:Alex=see|n:Alex=nothing|"), (kept(), said())
-    click_row(s, "only")  # (twice is as good as once)
+    row = sheet_row(s, "only")  # (it is so, and is not to be done twice)
+    assert row["label"].startswith("Kept to") and not row["enabled"], row
     s.cmd("desktop-add", out)  # (nor are they let onto a new one)
     s.cmd("sheet", 1, "person", alex.who)
     assert sheet_row(s, "desk-5")["pick"] == "nothing" and "for now" in sheet_row(s, "desk-5")["value"]

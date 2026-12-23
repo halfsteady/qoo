@@ -709,6 +709,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		add_text(sheet, who->login);
 	}
 	/* Where they are, and where they may go. */
+	int screens = wl_list_length(&server->outputs);
 	struct qoo_output *at = NULL;
 	int on = about ? qoo_cursor_desktop(about, &at) : 0;
 	char name[48], line[160], id[48];
@@ -728,8 +729,9 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->check = who->entry == QOO_ENTRY_IN;
 	}
 	if (admin && !self) {
-		add_header(sheet, who->agent ? "What it may do" : "What they may do");
-		if (!who->agent && !who->outside) {
+		add_header(sheet, who->agent ? "What it may do" : who->entry == QOO_ENTRY_IN ?
+			"What they may do" : "What they may do once they are let in");
+		if (!who->agent && !who->outside && who->entry == QOO_ENTRY_IN) {
 			row = add_item(sheet, "admin", "Admin: may do and change everything",
 				ACT_Q_ADMIN);
 			row->a = who->id;
@@ -755,9 +757,18 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->b = on;
 		row->stay = true;
 		snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
+		int kept = 0;
+		for (int i = 0; i < who->nkeeps; i++) {
+			kept += __builtin_popcount(who->keep[i].on);
+		}
+		if (kept == 1) { // (which is so already, and is not to be done again)
+			snprintf(row->label, sizeof(row->label), "Kept to %s%s%s for now", name,
+				screens > 1 ? " of " : "", screens > 1 ? at->wlr_output->name : "");
+			row->disabled = true;
+		}
 		if (who->nkeeps) {
-			row = add_item(sheet, "all", who->agent ? "No longer: let it onto the others again" :
-				"No longer: let them onto the others again", ACT_Q_ONLY);
+			row = add_item(sheet, "all", who->agent ? "Let it onto the others again" :
+				"Let them onto the others again", ACT_Q_ONLY);
 			row->a = who->id;
 			row->b = -1;
 			row->stay = true;
@@ -766,7 +777,6 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	}
 	/* (The screen they are at first; the others after it.) */
 	struct qoo_output *first = at ? at : by ? qoo_cursor_output(by) : NULL, *output;
-	int screens = wl_list_length(&server->outputs);
 	for (int s = -1; admin && !self && !who->outside && s < screens; s++) {
 		int nth = 0;
 		struct qoo_output *one;
@@ -1257,7 +1267,7 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 	}
 	bool away = false, asked = false;
 	wl_list_for_each(who, &server->people, link) {
-		static const char *const words[] = {"Let in", "Keep out", NULL};
+		static const char *const words[] = {"Keep out", "Let in", NULL};
 		if (!admin || who->entry != QOO_ENTRY_ASKED) {
 			continue;
 		} else if (!asked) {
@@ -2932,9 +2942,17 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 		qoo_text_draw(cr, FONT_TITLE, sheet->page == PAGE_QOOERS && sheet->lend ?
 			"Lend to an agent" : page_names[sheet->page], sheet->narrow ? 100 :
 			sheet->cx + 12, (46 - th) / 2.0 + 2, w - 220, text_color);
-		qoo_text_size(FONT_SMALL, "Esc closes", 0, &tw, &th);
-		qoo_text_draw(cr, FONT_SMALL, "Esc closes", w - tw - 20, (46 - th) / 2.0 + 2,
-			0, faint_color);
+		/* (Either can be pressed. Where there is little room, there may well be
+		 * no key for it.) */
+		const char *close = sheet->narrow ? "Close" : "Esc closes";
+		qoo_text_size(FONT_SMALL, close, 0, &tw, &th);
+		if (sheet->narrow) {
+			qoo_rounded_rect(cr, w - tw - 36, 8, tw + 26, 32, 6);
+			cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
+			cairo_fill(cr);
+		}
+		qoo_text_draw(cr, FONT_SMALL, close, w - tw - (sheet->narrow ? 23 : 20),
+			(46 - th) / 2.0 + (sheet->narrow ? 1 : 2), 0, sheet->narrow ? text_color : faint_color);
 		cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
 		if (sheet->narrow) {
 			cairo_rectangle(cr, 12, sheet->cy - 5, w - 24, 1);
@@ -3293,7 +3311,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		if (row.check >= 0) {
 			qoo_person_enter(who, who->entry == QOO_ENTRY_IN ? QOO_ENTRY_OUT : QOO_ENTRY_IN);
 		} else if (chose) {
-			qoo_person_enter(who, row.cell == 0 ? QOO_ENTRY_IN : QOO_ENTRY_OUT);
+			qoo_person_enter(who, row.cell == 1 ? QOO_ENTRY_IN : QOO_ENTRY_OUT);
 		}
 		break;
 
@@ -3795,6 +3813,10 @@ void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 		return;
 	}
 	struct qoo_sheet *sheet = launcher->sheet;
+	if (sheet->kind == SHEET_SETTINGS && y < 44 && x > launcher->width - 90) {
+		qoo_launcher_close(cursor);
+		return;
+	}
 	int page = sheet_page_at(sheet, x, y);
 	if (page >= 0) {
 		sheet_set_page(launcher, page);

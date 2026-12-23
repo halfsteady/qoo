@@ -910,7 +910,8 @@ void qoo_lock_set_after(struct qoo_server *server, double minutes);
 
 /* notify.c: notifications */
 void qoo_notify_init(struct qoo_server *server);
-uint32_t qoo_notify_ask(struct qoo_server *server, const char *summary,
+uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
+	const char *no, const char *yes, const char *summary,
 	const char *body, int timeout_ms);
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 	const char *summary, const char *body);

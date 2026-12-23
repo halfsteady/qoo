@@ -41,7 +41,9 @@ struct toast {
 	float color[4];
 	bool has_color;
 	bool default_action;
-	bool question; // qoo's own (qoo_notify_ask): with buttons to answer it
+	bool question; // qoo's own (qoo_notify_ask): with buttons to answer it,
+	char *about;   // whom it is about (or NULL), whose letter it has,
+	char no[24], yes[24]; // and what is on the buttons
 	uint32_t there_since; // when it came to where it is
 	int timeout_ms; // 0: stays until dismissed
 	struct qoo_output *output;
@@ -134,7 +136,8 @@ static void toast_render(struct toast *toast) {
 	}
 	cairo_fill(cr);
 
-	qoo_icon_draw(cr, toast->icon, has_app ? toast->app : toast->summary,
+	qoo_icon_draw(cr, toast->icon, has_app ? toast->app :
+		toast->about ? toast->about : toast->summary,
 		pad + 4, pad, icon);
 
 	const float dim[4] = {0.62f, 0.65f, 0.72f, 1.0f};
@@ -154,7 +157,7 @@ static void toast_render(struct toast *toast) {
 	toast->box.height = height;
 	for (int i = 0; toast->question && i < 2; i++) {
 		struct wlr_box box = question_button(toast, i);
-		const char *label = i ? "Allow" : "Refuse";
+		const char *label = i ? toast->yes : toast->no;
 		int th;
 		qoo_rounded_rect(cr, box.x + 0.5, box.y + 0.5, box.width - 1,
 			box.height - 1, 7);
@@ -282,6 +285,7 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	free(toast->icon);
 	free(toast->summary);
 	free(toast->body);
+	free(toast->about);
 	free(toast);
 	qoo_grant_ask_closed(notify->server, id);
 	notify_emit_closed(bus, id, reason);
@@ -432,12 +436,24 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	return toast->id;
 }
 
-/* A notification that asks something of whoever is at the desk, and stays
- * up for a given time. */
-uint32_t qoo_notify_ask(struct qoo_server *server, const char *summary,
+/* A notification that asks something of whoever is at the desk, about somebody
+ * if `about` is a name, and stays up for a given time. */
+uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
+		const char *no, const char *yes, const char *summary,
 		const char *body, int timeout_ms) {
-	return server->notify ? notify_show(server->notify, NULL, NULL, 0, "", "",
-		summary, body, timeout_ms, false, true) : 0;
+	if (!server->notify) {
+		return 0;
+	}
+	uint32_t id = notify_show(server->notify, NULL, NULL, 0, "", "",
+		summary, body, timeout_ms, false, true);
+	struct toast *toast = toast_by_id(server->notify, id);
+	if (toast) {
+		toast->about = about ? strdup(about) : NULL;
+		snprintf(toast->no, sizeof(toast->no), "%s", no);
+		snprintf(toast->yes, sizeof(toast->yes), "%s", yes);
+		toast_render(toast);
+	}
+	return id;
 }
 
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
@@ -465,21 +481,25 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 		return;
 	}
 	if (toast->question) {
-		bool answered = button == BTN_RIGHT, allow = false;
+		bool pressed = false, allow = false;
 		for (int i = 0; button == BTN_LEFT && i < 2; i++) {
 			struct wlr_box box = question_button(toast, i);
 			if (wlr_box_contains_point(&box, lx - toast->box.x, ly - toast->box.y)) {
-				answered = true;
+				pressed = true;
 				allow = i == 1;
 			}
 		}
-		/* (A lent cursor does not get to answer for the person.) */
-		if (!answered || qoo_grant_for_cursor(cursor->server, cursor->id) ||
+		/* (A lent cursor does not get to answer for the person; nor does
+		 * somebody who has no say in who may do what.) */
+		if ((!pressed && button != BTN_RIGHT) || !qoo_cursor_admin(cursor) ||
+				qoo_grant_for_cursor(cursor->server, cursor->id) ||
 				qoo_now_msec() - toast->there_since < QUESTION_SETTLE_MS) {
 			return;
 		}
 		qoo_grant_ask_answer(cursor->server, id, allow);
-		qoo_signin_answer(cursor->server, id, allow);
+		if (pressed) { // (else it is only put away, and they go on waiting)
+			qoo_signin_answer(cursor->server, id, allow);
+		}
 	} else if (button == BTN_LEFT && toast->default_action) {
 		notify_emit_action(toast->bus, id);
 	}
@@ -554,10 +574,12 @@ void qoo_notify_describe(struct qoo_server *server, FILE *out) {
 				toast->box.x, toast->box.y, toast->box.width, toast->box.height);
 			for (int i = 0; toast->question && i < 2; i++) {
 				struct wlr_box box = question_button(toast, i);
-				fprintf(out, "%s{\"id\":\"%s\",\"x\":%d,\"y\":%d,\"width\":%d,"
-					"\"height\":%d}%s", i ? "," : ",\"buttons\":[",
-					i ? "allow" : "refuse", toast->box.x + box.x,
-					toast->box.y + box.y, box.width, box.height, i ? "]" : "");
+				fprintf(out, "%s{\"id\":\"%s\",\"text\":", i ? "," : ",\"buttons\":[",
+					i ? "allow" : "refuse");
+				qoo_json_string(out, i ? toast->yes : toast->no);
+				fprintf(out, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}%s",
+					toast->box.x + box.x, toast->box.y + box.y, box.width, box.height,
+					i ? "]" : "");
 			}
 			fputc('}', out);
 		}

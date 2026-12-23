@@ -459,8 +459,8 @@ As it comes, everybody may do **all**. To say something else:
   *Look*. Who is on a desktop that is closed to them is taken to one that is not,
   and somebody with a screen of their own waits there if there is none;
 - for a while: *Keep them to* the desktop they are on, in their menu: off all
-  others, of every screen, also ones that are added later. *No longer* is beside
-  it then, and what was said of the others before is so again;
+  others, of every screen, also ones that are added later. *Let them onto the
+  others again* is below it then, and what was said of those before is so again;
 - for a **window**: right-click its title, for everybody or one of them.
 
 What is nearest counts: a window before its desktop, and that before what is

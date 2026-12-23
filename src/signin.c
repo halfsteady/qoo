@@ -132,15 +132,20 @@ static void ask(struct qoo_person *who) {
 	char summary[96], body[480];
 	enum qoo_level level = who->level;
 	snprintf(summary, sizeof(summary), "Let %s in?", who->name);
-	snprintf(body, sizeof(body), "%s\n%sThey get a screen of their own, and may %s. "
-		"(Settings, Qooers)\nUntil you answer, they wait.", who->login, same,
-		level >= QOO_USE ? "use every window and open apps, with your files" :
-		who->opens ? "look, and open apps, with your files" :
-		level == QOO_SEE ? "look" : "not see what is in the windows");
+	snprintf(body, sizeof(body), "%s\n%s%s can %s. You can change this in Settings, under "
+		"Qooers.\nUntil you answer, they wait.", who->login, same, who->name,
+		level >= QOO_ALL ? "control every window and open apps, with access to your files" :
+		level == QOO_USE ? "click and type in every window and open apps, with access to "
+		"your files" : who->opens ? "look at every window, and open apps, with access to "
+		"your files" : level == QOO_SEE ? "look at every window, and do nothing else" :
+		"see which screen this is, but nothing of what is in the windows");
+	/* (What is on the button says whom it is for: there may be two of these.) */
+	char yes[24];
+	snprintf(yes, sizeof(yes), strlen(who->name) > 14 ? "Let them in" : "Let %s in", who->name);
 	if (who->asked) {
 		qoo_notify_dismiss(server, who->asked);
 	}
-	who->asked = qoo_notify_ask(server, summary, body, ASK_MS);
+	who->asked = qoo_notify_ask(server, who->name, "Keep out", yes, summary, body, ASK_MS);
 	who->asked_at = now;
 }
 

@@ -501,7 +501,7 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label,
 			"run as you, with your files and network");
 	}
 	/* (Somebody has just said yes to this one, where it said the same.) */
-	uint32_t toast = answered ? 0 : qoo_notify_ask(server, view ?
+	uint32_t toast = answered ? 0 : qoo_notify_ask(server, NULL, "Refuse", "Allow", view ?
 		"Let an agent watch this desktop?" : "Lend a cursor to an agent?", body, 45000);
 	if (!toast && !answered) {
 		return false;

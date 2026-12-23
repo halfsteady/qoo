@@ -723,13 +723,20 @@ static void sides(struct qoo_audience *audience, bool on) {
 /* Why there is nothing to see. */
 static void notice(struct qoo_audience *audience) {
 	static const char *const says[] = {"", "Locked. Type the password and press Enter.",
-		"No desktop is open to you now. When one is, it will be here."};
+		"No desktop is open to you now. An admin can open one for you: it will be here "
+		"then, by itself."};
 	const float white[4] = {0.92f, 0.93f, 0.95f, 1};
 	int now = audience->server->locked ? 1 : qoo_own_waits(audience) ? 2 : 0;
 	if (now && now != audience->noticed) {
-		struct wlr_buffer *text = qoo_draw_text(says[now], "Sans 13", white, NULL,
-			audience->width - 24, 0, 0);
-		if (text) {
+		int w, h, room = audience->width - 48;
+		qoo_text_size("Sans 13", says[now], 0, &w, &h);
+		w = w < room ? w : room;
+		h = qoo_text_block(NULL, "Sans 13", says[now], 0, 0, w, 6, NULL);
+		struct wlr_buffer *text = NULL;
+		cairo_t *cr = w > 0 ? qoo_canvas_begin(w, h, &text) : NULL;
+		if (cr) {
+			qoo_text_block(cr, "Sans 13", says[now], 0, 0, w, 6, white);
+			qoo_canvas_end(cr);
 			qoo_scene_set_buffer(audience->notice, text);
 			wlr_buffer_drop(text);
 		}
