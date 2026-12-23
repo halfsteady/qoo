@@ -4,7 +4,9 @@ Serve `index.html` at the gateway root with `page.css` and `page.js` beside it. 
 
 The page refreshes `GET /api/here` every five seconds while the chooser is visible. Each row in `people` can display a name, six-digit hex pointer colour, admin and agent badges, and an optional desktop. A failed refresh clears the list. Only a successful reply can reveal the name form. The appearance preference uses local storage when available.
 
-Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. The page handles text replies before noVNC receives the binary data. A refusal or a 20-second connection timeout removes the viewer. Reconnection requires a click.
+The page shows a window tip on personal screens narrower than 640 CSS pixels and a typing tip the first time **Type** gets focus. Taps pass through the tips. Errors take priority. Two local flags remember which tips appeared, without recording an account or the text you entered. If storage is blocked, the page remembers until you reload.
+
+Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. The page handles text replies before noVNC receives the binary data. A refusal or a 20-second connection timeout removes the viewer.
 
 ## With Tailscale sign-in
 
@@ -18,11 +20,11 @@ When the gateway replies with `"signin": true`, it supplies the identity for thi
 | `in` | Their name, pointer colour, the participant list and **Open my screen**. Admins also see **Join the main screen** when the gateway offers it. |
 | `out` | Access denied, with no screen controls |
 
-Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. Opening a personal screen sends only `screen=own`, `width` and `height`. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
+Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. The first connection to a personal screen sends only `screen=own`, `width`, `height` and `scale`. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
 
 ## Without sign-in
 
-**Open my screen** sends a name and the opening viewport dimensions in CSS pixels. The form normalizes names to NFC, collapses repeated spaces and removes leading and trailing spaces. It checks the gateway's 39-byte UTF-8 limit and reserved characters as you type.
+**Open my screen** sends a name, the opening viewport dimensions in CSS pixels and the display density. The form normalizes names to NFC, collapses repeated spaces and removes leading and trailing spaces. It checks the gateway's 39-byte UTF-8 limit and reserved characters as you type.
 
 When the name appears in the participant list, the page warns that it is in use. If it matches the last personal screen successfully connected in this browser, the page shows a quiet reminder instead. Refused attempts and visits to the main screen leave that record alone. Both messages are advisory. Shared browsers, names and stale lists cannot establish who is connected.
 
@@ -38,17 +40,29 @@ The page asks the existing connection for a fresh numbered `here` reply and chec
 
 If the connection is uncertain, a new connection requires a click and another access check. A different login, sign-in mode or loss of access takes you back to the chooser. The main screen also requires continued permission to join it. Personal screens have a `visit` value kept only in memory. If that value changes after a resume, select a window before typing. The page never replays earlier text or clipboard operations.
 
+For a personal screen the gateway also returns a connection key in its `here` reply. This page keeps the key in memory and sends it as `again` on its next WebSocket request for that screen. The gateway can then retire the previous connection immediately. Each new connection gets a fresh key. Leaving the screen discards it.
+
+Close code 1012 means the screen survived a stopped picture stream. If the viewer was live for at least three seconds and is still visible and active, Qoo checks access and reopens the stream automatically. **Leave** cancels recovery. A quick repeat failure or a loss while hidden requires a click to resume.
+
 ## Screen size
 
-After noVNC connects, each viewer of a named screen sends a text message such as `size 960x640` on the same socket 300 ms after the last viewport change. The first viewer’s window sets the screen resolution. Other browsers scale the picture to fit their windows. The gateway remembers each viewer’s latest requested size.
+On phones the page asks the browser to resize the layout when the keyboard opens. If only the visible area shrinks, the picture and controls follow that area's height and vertical offset together. Pinch zoom leaves the screen size alone. The viewer always measures the container holding the picture.
 
-For example, if you open a screen on a laptop and then join it on a phone, rotating the phone leaves the laptop’s layout alone. When the laptop disconnects, the gateway applies the phone’s latest size. With more viewers, the next one in connection order sets the resolution.
+For a personal screen, the page sends `window.devicePixelRatio` separately from the CSS dimensions. A 390 × 750 viewport on a high-density phone might open with `width=390&height=750&scale=2.625`. The gateway chooses the rendering density subject to its pixel and memory limits. noVNC fits the resulting picture to the viewport.
+
+After noVNC connects, a change in size or display density sends a message such as `size 390x750@3` on the same socket after 300 ms of quiet. Use the matching gateway with support for the `@scale` suffix. The first viewer’s window sets the screen resolution. Other browsers scale the picture to fit their windows. The gateway remembers each viewer’s latest requested size.
+
+For example, if you open a screen on a phone and then join it on a laptop, the phone sets the size. Hiding the phone page sends `away` and lets the laptop set the size. Once the phone passes the wake checks it sends its size again, even if unchanged, and goes behind the laptop in the queue.
 
 The main screen always scales locally. Its viewers send no size requests.
 
 ## Typing and clipboard
 
-On a personal screen, focus a field in the remote app and choose **Type** in the bottom controls. The field sends each committed edit as one `type` message, up to 2,000 Unicode code points. Enter and Backspace travel in the same order as the text. The field clears after each edit and ignores paste and drop. Select the remote screen again to return to ordinary noVNC keyboard input.
+The toolbar identifies the current view as **My screen** or **Main, shared**. The shared label stays visible when the toolbar collapses. Everyone watching the main screen can see what you do there.
+
+On a personal screen, focus a field in the remote app and choose **Type** in the bottom controls. The field sends each committed edit as one `type` message, up to 2,000 Unicode code points. Enter and Backspace travel in the same order as the text. The field clears after each edit and ignores drops. Trying to paste shows a reminder to use **Clipboard** and keeps the typing field focused. Select the remote screen again to return to ordinary noVNC keyboard input.
+
+While **Type** has focus, tap **Esc**, **Tab** or an arrow to send that key. Tap **Ctrl** and then a single key, for example **C**. Ctrl lights up until you use it, tap it again, leave the field or hide the page. A multi-character input method commit cancels Ctrl and keeps the text together.
 
 **Clipboard** is available only on personal screens. Paste up to 262,144 code points into the panel and choose **Send to screen** (`clip`). Then paste in the remote app. To go the other way, copy in the app, choose **Get from screen** (`copy`) and copy the selected result by hand. The page never reads or writes the device clipboard automatically. Closing the panel clears both fields and discards any pending result. Only one read can be pending, even across panel openings.
 

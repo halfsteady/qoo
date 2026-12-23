@@ -128,7 +128,7 @@ function entry(next, title, intro, main = false) {
   if (manual && mode !== 'manual') field.value = read('name') || '';
   if (!manual) field.value = '';
   field.disabled = !manual;
-  $('manual').hidden = $('note').hidden = !manual;
+  $('manual').hidden = !manual;
   $('identity').hidden = next !== 'in';
   if (next !== 'in') $('identity').replaceChildren();
   $('join').hidden = $('theme').hidden = $('roster').hidden = !admitted;
@@ -162,9 +162,9 @@ function present(data) {
     return entry('new', 'Request access', 'You are signed in as ' + you.login + '.');
   }
   const main = signed ? data.main === true && you.admin === true : data.main !== false;
+  const intro = 'You share windows. On your own screen, you can switch desktops and zoom without changing anyone else’s view.';
   entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your screen',
-    main ? 'Open your own view or join everyone on the main screen.'
-      : signed ? 'Open your own view of the workspace.' : 'Choose a name to open your own view of the workspace.', main);
+    intro + (main ? ' Join the main screen to point at exactly what’s there.' : ''), main);
   if (signed) $('identity').replaceChildren(pointer(you.color), label('bdi', you.name));
   showPeople(data.people.filter(p => typeof p?.name === 'string'));
 }
@@ -279,12 +279,33 @@ $('full').onclick = async () => {
   collapseLater();
 };
 
-let feedbackTimer;
-function feedback(message) {
+let feedbackTimer, showingTip = false;
+function feedback(message, tip = false) {
   clearTimeout(feedbackTimer);
+  showingTip = tip;
   $('feedback').textContent = message;
   $('feedback').hidden = !message;
   if (message) feedbackTimer = setTimeout(() => feedback(''), 5000);
+}
+
+// Only remember which instructions appeared. Blocked storage still gives
+// each tip once during this page's lifetime. Errors always take precedence.
+const seenTips = new Set();
+function tip(message, once) {
+  if (!$('feedback').hidden && !showingTip) return;
+  if (once) {
+    if (seenTips.has(once) || read(once)) return;
+    seenTips.add(once);
+    save(once, '1');
+  }
+  feedback(message, true);
+}
+
+function narrowTip(width) {
+  // Match PANEL_NARROW in src/panel.c. Fit depends on the selected window.
+  if (width > 0 && width < 640 && document.activeElement !== $('typing')) {
+    tip('Tap the grid to open an app, or the window count or icon to pick one. Tap Fit when it appears.', 'seenWindowsTip');
+  }
 }
 
 // Each opening has a fresh token. A slow reply can unlock its button but
@@ -349,6 +370,13 @@ function textReply(session, reply) {
   } else $('received').textContent = 'The screen clipboard is empty.';
 }
 
+const keysyms = {
+  Escape: 0xff1b, Tab: 0xff09, ArrowLeft: 0xff51, ArrowUp: 0xff52,
+  ArrowRight: 0xff53, ArrowDown: 0xff54, Enter: 0xff0d, Backspace: 0xff08
+};
+// Prevent the buttons taking focus from the editable field on a tap.
+$('keys').onpointerdown = $('keys').onmousedown = event => event.preventDefault();
+
 // The dedicated field sends committed text on personal screens. The canvas
 // keeps noVNC’s keyboard path and the main screen only accepts keys.
 function touchKeyboard(session) {
@@ -356,8 +384,36 @@ function touchKeyboard(session) {
   const input = $('typing');
   const { rfb } = session;
   const ready = () => active === session && session.live && !session.paused && document.activeElement === input;
+  let ctrl = false;
+  function arm(on) {
+    ctrl = on;
+    $('ctrl').setAttribute('aria-pressed', String(on));
+  }
+  // Ctrl stays local until the next key, then travels as a complete chord.
+  function key(symbol, code) {
+    if (!ready()) return;
+    if (!ctrl) return rfb.sendKey(symbol, code);
+    arm(false);
+    rfb.sendKey(0xffe3, 'ControlLeft', true);
+    try { rfb.sendKey(symbol, code); }
+    finally { rfb.sendKey(0xffe3, 'ControlLeft', false); }
+  }
+  $('keys').onclick = event => {
+    if (!ready()) return;
+    if (event.target === $('ctrl')) return arm(!ctrl);
+    const code = event.target.dataset.key;
+    if (code) key(keysyms[code], code);
+  };
   function text(value) {
     if (!ready() || !value) return;
+    if (ctrl) {
+      // Never split a multi-character IME commit or joined emoji into keys.
+      if ([...value].length === 1) {
+        const n = /^[A-Z]$/.test(value) ? value.toLowerCase().codePointAt(0) : value.codePointAt(0);
+        return key(n <= 255 ? n : 0x01000000 + n);
+      }
+      arm(false);
+    }
     if (session.own) {
       if ([...value].length > 2000) return feedback('Type up to 2,000 characters at once.');
       session.socket.send('type ' + value);
@@ -382,10 +438,27 @@ function touchKeyboard(session) {
     input.value = ready() ? ' ' : '';
     input.setSelectionRange(input.value.length, input.value.length);
   };
-  input.onfocus = reset;
+  input.onfocus = () => {
+    reset();
+    $('keys').hidden = false;
+    tip('Tap a text field in the app, then Type. Your words go straight into the app.', 'seenTypeTip');
+  };
   let committed;
-  input.onblur = () => { committed = null; input.value = ''; };
-  input.onpaste = input.ondrop = event => event.preventDefault();
+  input.onblur = () => {
+    arm(false);
+    committed = null;
+    input.value = '';
+    $('keys').hidden = true;
+  };
+  input.ondrop = event => event.preventDefault();
+  function rejectPaste(event) {
+    event.preventDefault();
+    if (session.own && ready()) tip('Use Clipboard to send text, then paste in the app.');
+  }
+  input.onpaste = rejectPaste;
+  input.onbeforeinput = event => {
+    if (event.inputType === 'insertFromPaste') rejectPaste(event);
+  };
   input.addEventListener('compositionend', event => {
     if (!ready()) return;
     text(event.data);
@@ -396,13 +469,14 @@ function touchKeyboard(session) {
   });
   input.oninput = event => {
     if (event.isComposing || !ready()) return;
-    if (event.inputType === 'insertText' && event.data !== committed) text(event.data);
+    if (event.inputType === 'insertFromPaste') rejectPaste(event);
+    else if (event.inputType === 'insertText' && event.data !== committed) text(event.data);
     else if (event.inputType === 'insertLineBreak') {
-      if (session.own) text('\n');
-      else rfb.sendKey(0xff0d, 'Enter');
+      if (session.own && !ctrl) text('\n');
+      else key(keysyms.Enter, 'Enter');
     } else if (event.inputType === 'deleteContentBackward') {
-      if (session.own) text('\b');
-      else rfb.sendKey(0xff08, 'Backspace');
+      if (session.own && !ctrl) text('\b');
+      else key(keysyms.Backspace, 'Backspace');
     }
     committed = null;
     reset();
@@ -410,23 +484,88 @@ function touchKeyboard(session) {
   $('touch').hidden = false;
 }
 
-// Watch the browser's viewport, never the canvas whose resolution we change.
-// The first observation catches resizes during the noVNC handshake.
+// Some browsers resize the layout for the keyboard. Others only shrink and
+// pan the visual viewport. In both cases watchSize measures the final mount.
+function fitScreen() {
+  const viewport = window.visualViewport;
+  if (!active || (viewport && viewport.scale !== 1)) return;
+  const screen = $('screen');
+  const layout = document.documentElement.clientHeight;
+  const overlay = viewport && viewport.height > 0 && Math.round(viewport.height) < layout;
+  const keyboard = overlay || layout < (active.beforeKeyboard || 0);
+  const restored = !keyboard && screen.classList.contains('keyboard');
+  screen.classList.toggle('keyboard', keyboard);
+  screen.style.setProperty('--view-height', overlay ? viewport.height + 'px' : '');
+  screen.style.setProperty('--view-top', overlay ? viewport.offsetTop + 'px' : '');
+  if (restored) window.scrollTo(0, 0);
+}
+$('screen').addEventListener('focusin', event => {
+  if (active && navigator.maxTouchPoints && event.target.tagName === 'TEXTAREA' && !$('screen').classList.contains('keyboard')) {
+    active.beforeKeyboard = document.documentElement.clientHeight;
+  }
+});
+$('screen').addEventListener('focusout', event => {
+  if (active && event.target.tagName === 'TEXTAREA') active.beforeKeyboard = 0;
+});
+window.visualViewport?.addEventListener('resize', fitScreen);
+window.visualViewport?.addEventListener('scroll', fitScreen);
+window.addEventListener('resize', fitScreen);
+
+// The gateway chooses the actual picture density. Both the opening request
+// and subsequent changes use CSS dimensions, independent of the framebuffer.
+function density() {
+  const ratio = String(window.devicePixelRatio);
+  return /^\d{1,2}(\.\d{1,20})?$/.test(ratio) && Number(ratio) > 0 ? ratio : '1';
+}
+
+function screenSize(mount) {
+  const width = mount.clientWidth, height = mount.clientHeight, scale = density();
+  return { width, height, scale, wire: width + 'x' + height + '@' + scale };
+}
+
 function watchSize(session, mount, openingSize) {
-  let last = openingSize;
-  session.observer = new ResizeObserver(() => {
+  let last = openingSize.wire, query, scale, timer;
+  function sendSize() {
+    if (active !== session || session.paused || session.socket.readyState !== WebSocket.OPEN) return;
+    const { width, height, wire } = screenSize(mount);
+    narrowTip(width);
+    if (!width || !height || wire === last) return;
+    session.socket.send('size ' + wire);
+    last = wire;
+  }
+  function schedule() {
     if (active !== session) return;
-    clearTimeout(session.resizeTimer);
-    session.resizeTimer = setTimeout(() => {
-      if (active !== session || session.socket.readyState !== WebSocket.OPEN) return;
-      const width = mount.clientWidth, height = mount.clientHeight;
-      const size = width + 'x' + height;
-      if (!width || !height || size === last) return;
-      session.socket.send('size ' + size);
-      last = size;
-    }, 300);
-  });
-  session.observer.observe(mount);
+    clearTimeout(timer);
+    timer = setTimeout(sendSize, 300);
+  }
+  function checkDensity() {
+    if (active !== session || session.paused || scale === density()) return;
+    if (query) query.onchange = null;
+    scale = density();
+    query = matchMedia('(resolution: ' + scale + 'dppx)');
+    query.onchange = checkDensity;
+    schedule();
+  }
+  const observer = new ResizeObserver(schedule);
+  observer.observe(mount);
+  checkDensity();
+  // Chromium can change the ratio without delivering a media query event.
+  // Check only the ratio here, with no layout read or network traffic at rest.
+  const fallback = setInterval(checkDensity, 2000);
+  // A hidden viewer drops out of the size queue. Only rejoin after both
+  // wake checks succeed, even when the viewport is exactly as it was.
+  session.away = () => {
+    if (last === null || session.socket.readyState !== WebSocket.OPEN) return;
+    session.socket.send('away');
+    last = null;
+  };
+  session.remeasure = sendSize;
+  session.stopWatching = () => {
+    clearInterval(fallback);
+    clearTimeout(timer);
+    query.onchange = null;
+    observer.disconnect();
+  };
 }
 
 // Track only currently held input. Release through the same canvas before
@@ -441,7 +580,8 @@ function heldInput(mount) {
   mount.addEventListener('keyup', event => keys.delete(event.code), true);
   for (const type of ['mousedown', 'mousemove', 'mouseup']) {
     mount.addEventListener(type, event => {
-      drag = event.buttons ? { clientX: event.clientX, clientY: event.clientY } : null;
+      if (event.buttons) drag = { clientX: event.clientX, clientY: event.clientY };
+      else if (type === 'mouseup') drag = null;
     }, true);
   }
   for (const type of ['gesturestart', 'gesturemove', 'gestureend']) {
@@ -454,7 +594,13 @@ function heldInput(mount) {
     const canvas = mount.querySelector('canvas');
     for (const key of keys.values()) canvas?.dispatchEvent(new KeyboardEvent('keyup', key));
     keys.clear();
-    if (drag) canvas?.dispatchEvent(new MouseEvent('mouseup', { ...drag, buttons: 0 }));
+    if (drag) {
+      // The canvas releases the remote button and consumes the event.
+      // noVNC's page-wide capture layer also needs its own mouseup.
+      const up = { ...drag, buttons: 0 };
+      canvas?.dispatchEvent(new MouseEvent('mouseup', up));
+      window.dispatchEvent(new MouseEvent('mouseup', up));
+    }
     drag = null;
   };
 }
@@ -475,6 +621,13 @@ function cancelCheck(session) {
   session.check = null;
 }
 
+function cover(visible) {
+  $('display').inert = visible;
+  $('controls').hidden = visible;
+  $('cover').hidden = !visible;
+  if (visible) $('cancel').focus();
+}
+
 function suspend(session) {
   cancelCheck(session);
   session.id = null;
@@ -485,10 +638,12 @@ function suspend(session) {
   $('typing').blur();
   session.release();
   session.rfb.viewOnly = true;
-  $('display').inert = true;
-  $('controls').hidden = true;
-  $('cover').hidden = false;
-  $('cancel').focus();
+  cover(true);
+}
+
+function hideScreen(session) {
+  suspend(session);
+  session.away?.();
 }
 
 function askHere(session) {
@@ -500,6 +655,7 @@ function hereReply(session, reply) {
   if (!session.id || reply.id !== session.id || reply.ok !== true || reply.screen !== previous.screen) return;
   if (session.own && (typeof reply.visit !== 'string' || !reply.visit)) return;
   session.id = null;
+  if (session.own && typeof reply.key === 'string') previous.key = reply.key;
   if (session.check) {
     session.check.answer = reply;
     verify(session);
@@ -518,10 +674,10 @@ function verify(session) {
   if (session.own) previous.visit = check.answer.visit;
   cancelCheck(session);
   session.paused = false;
+  fitScreen();
+  session.remeasure?.();
   session.rfb.viewOnly = false;
-  $('display').inert = false;
-  $('controls').hidden = false;
-  $('cover').hidden = true;
+  cover(false);
   controls(true);
   session.rfb.focus();
   collapseLater();
@@ -541,26 +697,30 @@ function wake(session) {
   });
 }
 
-function stop() {
+function stop({ keepFullscreen = false } = {}) {
   const session = active;
   active = null;
+  session?.release();
+  $('screen').classList.remove('keyboard');
+  $('screen').style.removeProperty('--view-height');
+  $('screen').style.removeProperty('--view-top');
   clearTimeout(hideTimer);
-  $('cover').hidden = true;
-  $('display').inert = false;
-  $('controls').hidden = false;
+  cover(false);
   clearTransfer();
   feedback('');
   $('clipboard').hidden = true;
   $('display').replaceChildren();
+  $('typing').blur();
+  $('keys').onclick = null;
   $('touch').hidden = true;
   $('typing').value = '';
   $('typing').replaceWith($('typing').cloneNode(false));
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (!keepFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (!session) return;
+  session.restartCheck?.abort();
   cancelCheck(session);
   clearTimeout(session.deadline);
-  clearTimeout(session.resizeTimer);
-  session.observer?.disconnect();
+  session.stopWatching?.();
   try { session.rfb?.disconnect(); } catch { /* A failed viewer may already be detached. */ }
   session.socket?.close();
 }
@@ -605,12 +765,19 @@ function interrupted(session, data, reason, needsAccess = false) {
 function lost(session, reason, code) {
   if (active !== session) return;
   const message = reason || 'The connection to qoo was lost.';
-  if (code === 1008 || (!session.live && (mode === 'in' || previous.resuming))) {
+  if (code === 1008 || (!session.live && !session.restarting && (mode === 'in' || previous.resuming))) {
     notice(message);
     leave();
     return;
   }
-  if (session.live) {
+  // 1012 is the gateway's explicit signal that the screen survived the
+  // picture sender. A short-lived replacement must not start a retry loop.
+  if (code === 1012 && session.live && !session.paused && !document.hidden &&
+      performance.now() - session.connectedAt >= 3000) {
+    stop({ keepFullscreen: true });
+    return openScreen(previous, true);
+  }
+  if (session.live || session.restarting) {
     const accessNow = session.check?.data;
     return interrupted(session, accessNow, message, !accessNow);
   }
@@ -623,31 +790,40 @@ function lost(session, reason, code) {
   $('retry').focus();
 }
 
-async function openScreen(choice) {
+async function openScreen(choice, restarting = false) {
   if (active) return;
   notice('');
   previous = choice;
   choice.login = login;
-  const session = active = { live: false, own: choice.screen === 'own' };
+  const session = active = { live: false, own: choice.screen === 'own', restarting };
   show('screen');
+  if (restarting) cover(true);
+  fitScreen();
   $('state').textContent = 'Connecting…';
   $('state').classList.remove('live');
+  $('state').classList.toggle('shared', !session.own);
+  $('shared').hidden = session.own;
   controls(true);
   const mount = document.createElement('div');
   session.release = heldInput(mount);
   $('display').append(mount);
   session.deadline = setTimeout(() => lost(session, 'The screen took too long to open.'), 20000);
   try {
+    if (restarting) {
+      session.restartCheck = new AbortController();
+      const data = await access(session.restartCheck.signal);
+      if (active !== session) return;
+      if (!allowed(choice, data)) return resetAccess();
+    }
     const { default: RFB } = await import('/novnc/core/rfb.js');
     if (active !== session) return;
     const url = socketURL(choice.screen);
     let openingSize;
     if (choice.screen === 'own') {
-      const width = mount.clientWidth, height = mount.clientHeight;
-      openingSize = width + 'x' + height;
+      openingSize = screenSize(mount);
       if (choice.name) url.searchParams.set('name', choice.name);
-      url.searchParams.set('width', width);
-      url.searchParams.set('height', height);
+      for (const key of ['width', 'height', 'scale']) url.searchParams.set(key, openingSize[key]);
+      if (choice.key) url.searchParams.set('again', choice.key);
     }
     // Keep the raw socket's close reason. noVNC's disconnect event reports
     // only whether shutdown was clean.
@@ -672,6 +848,9 @@ async function openScreen(choice) {
       if (active !== session || session.live) return;
       clearTimeout(session.deadline);
       session.live = true;
+      session.connectedAt = performance.now();
+      session.restarting = false;
+      delete choice.key; // The new line gets its own key in the next here reply.
       touchKeyboard(session);
       if (choice.screen === 'own') {
         $('clipboard').hidden = false;
@@ -680,11 +859,13 @@ async function openScreen(choice) {
         if (choice.name) save('lastConnectedName', choice.name);
         watchSize(session, mount, openingSize);
       }
-      $('state').textContent = 'Connected';
+      $('state').textContent = session.own ? 'My screen' : 'Main, shared';
       $('state').classList.add('live');
       askHere(session);
-      if (document.hidden) return suspend(session);
+      if (document.hidden) return hideScreen(session);
+      cover(false);
       rfb.focus();
+      if (session.own) narrowTip(mount.clientWidth);
       collapseLater();
     });
     rfb.addEventListener('credentialsrequired', () => lost(session, 'This screen requires credentials.'));
@@ -739,7 +920,8 @@ window.addEventListener('pagehide', () => {
     asking.socket.close();
     asking = null;
   }
-  if (active?.live) return suspend(active);
+  if (active?.live) return hideScreen(active);
+  if (active?.restarting) return interrupted(active);
   if (active) lost(active, 'The screen closed when you left this page.');
   stopPolling();
   if (mode !== 'manual' && !$('lobby').hidden) {
@@ -750,8 +932,9 @@ window.addEventListener('pagehide', () => {
   }
 });
 function visibility() {
+  if (active?.restarting && document.hidden) return interrupted(active);
   if (active?.live) {
-    if (document.hidden) suspend(active);
+    if (document.hidden) hideScreen(active);
     else wake(active);
   } else if (!$('lost').hidden) {
     checkResume(false);
