@@ -2082,6 +2082,11 @@ echo eof > {said}.end
     page("about")
     headers = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "header"]
     assert headers[0].startswith("qoo ") and any(h.startswith("0.1.0") for h in headers), headers
+    said = [r["label"] for r in sheet(s)["rows"] if r["kind"] == "text"]
+    assert not any("*" in line or "`" in line or line.startswith("  -") for line in said), said
+    with open(os.path.join(ROOT, "CHANGELOG.md")) as f:
+        news = [part.count("\n- ") for part in f.read().split("\n## ")[1:]]
+    assert [int(line.split()[1]) for line in said if line.startswith("…and ")] == [n - 12 for n in news if n > 12], news
 
     # Left and Right turn the pages; a second cursor has its own.
     s.cmd("key", 1, "Right")

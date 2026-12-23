@@ -2629,30 +2629,53 @@ static void build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 	}
 }
 
+/* The list of what is new in one version ends here. */
+static void about_more(struct qoo_sheet *sheet, int left_out) {
+	if (left_out > 0) {
+		char line[80];
+		snprintf(line, sizeof(line), "…and %d more, in CHANGELOG.md", left_out);
+		add_text(sheet, line);
+	}
+}
+
+#define ABOUT_NEWS 12 // of each version, the first of what is new
+
 static void build_about(struct qoo_sheet *sheet) {
 	add_header(sheet, "qoo " QOO_VERSION);
 	add_text(sheet, "A Wayland compositor where every cursor has its own focus.");
 	char line[600];
 	const char *p = qoo_changelog;
+	int listed = 0;
 	while (*p) {
 		const char *end = strchr(p, '\n');
 		size_t len = end ? (size_t)(end - p) : strlen(p);
 		if (len >= sizeof(line)) {
 			len = sizeof(line) - 1;
 		}
-		memcpy(line, p, len);
-		line[len] = '\0';
+		size_t n = 0;
+		for (size_t i = 0; i < len; i++) {
+			if (p[i] != '*' && p[i] != '`') { // (here they would only be in the way)
+				line[n++] = p[i];
+			}
+		}
+		line[n] = '\0';
 		p = end ? end + 1 : p + strlen(p);
 		if (!strncmp(line, "## ", 3)) {
+			about_more(sheet, listed - ABOUT_NEWS);
+			listed = 0;
 			add_header(sheet, line + 3);
 		} else if (!strncmp(line, "- ", 2)) {
+			if (++listed > ABOUT_NEWS) {
+				continue;
+			}
 			char bullet[620];
 			snprintf(bullet, sizeof(bullet), "•  %s", line + 2);
 			add_text(sheet, bullet);
-		} else if (line[0] && line[0] != '#') {
-			add_text(sheet, line);
+		} else if (line[0] && line[0] != '#' && listed <= ABOUT_NEWS) {
+			add_text(sheet, line); // (it goes with the one before)
 		}
 	}
+	about_more(sheet, listed - ABOUT_NEWS);
 }
 
 /* Make the rows again from how things are now. False: what it was about
