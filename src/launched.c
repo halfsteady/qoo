@@ -130,6 +130,9 @@ static bool recent(const struct qoo_window_request *request, uint64_t now) {
 	return request->name[0] && (request->toast || now - request->finished < 60000);
 }
 
+/* After so many that came to nothing within a minute, it leaves its person alone. */
+#define MOST_REFUSED 3
+
 /* What somebody else has written stays on its own line, in its own quotation marks,
  * and the way round it is read. */
 static void one_line(char *to, size_t size, const char *from) {
@@ -156,19 +159,24 @@ const char *qoo_window_ask(struct qoo_server *server, struct qoo_grant *grant,
 		const char **why_not) {
 	struct qoo_window_request *slot = NULL;
 	uint64_t now = now_ms();
+	int refused = 0;
 	for (int i = 0; i < QOO_RECEIPTS; i++) {
 		struct qoo_window_request *r = &grant->requests[i];
-		if (!recent(r, now) || (r->collected && r->allowed)) {
+		if (!recent(r, now) || (r->collected && (r->allowed || r->withdrawn))) {
 			slot = r;
 		} else if (r->toast) {
 			*why_not = "you have asked for a window already, and there is no answer yet";
 			return NULL;
-		} else if (!r->allowed && r->window == window->id) {
+		} else if (!r->allowed && !r->withdrawn && r->window == window->id) {
 			*why_not = "that was refused, or not answered: ask again in a minute, if at all";
 			return NULL;
 		}
+		refused += recent(r, now) && !r->allowed && !r->withdrawn;
 	}
-	if (!slot) {
+	if (refused >= MOST_REFUSED) {
+		*why_not = "nothing that you asked for in the last minute was allowed: do without";
+		return NULL;
+	} else if (!slot) {
 		*why_not = "you have asked for a great many windows: ask again in a minute";
 		return NULL;
 	}
@@ -251,6 +259,7 @@ void qoo_window_cancel(struct qoo_server *server, uint32_t id, uint32_t window) 
 		for (int i = 0; i < QOO_RECEIPTS; i++) {
 			struct qoo_window_request *r = &grant->requests[i];
 			if (r->toast && (!window || window == r->window)) {
+				r->withdrawn = true;
 				qoo_notify_dismiss(server, r->toast);
 				return;
 			}

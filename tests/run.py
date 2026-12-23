@@ -12309,11 +12309,21 @@ def test_nothing_is_allowed_by_a_question_going_away(s):
     assert not questions() and refused(agent.cmd("ask-window", c), "paused")
     s.cmd("share-pause", share["id"], "off")
     assert refused(result(name), "stale_ref")
+    # (Nobody has said no to that: it can ask again.)
+    name = ask(c)
+    answer(s, 1, questions()[0], "refuse")
+    assert result(name)["state"] == "refused" and "refused" in agent.cmd("ask-window", c)["error"]
     name = ask(d)
     level(s, cid, "window", d, "nothing")
     answer(s, 1, questions()[0])
     assert refused(result(name), "stale_ref")
     assert all(w["id"] != d for w in agent.cmd("windows")["windows"])
+    # Three times no is enough for a while, whatever else it would like. Not for another one.
+    e = app.new("five")
+    told = agent.cmd("ask-window", e)
+    assert refused(told, "busy") and "do without" in told["error"] and not questions(), told
+    _, second = lend(s, "Robin")
+    assert second.cmd("ask-window", e)["state"] == "pending"
     s.alive()
 
 

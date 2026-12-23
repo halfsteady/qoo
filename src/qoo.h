@@ -263,6 +263,7 @@ struct qoo_window_request {
 	enum qoo_level from, to;
 	uint64_t finished; // when it was answered
 	bool allowed, collected;
+	bool withdrawn; // it went by itself: nobody has said no
 };
 
 struct qoo_grant {

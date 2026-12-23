@@ -233,7 +233,8 @@ called, what the agent could do then, and what it says for itself (at most 120 b
   windows of their own. It can be changed in the window's menu, like everything that was
   said of it there.
 - No answer is a no. After one, that window cannot be asked for again for a minute
-  (`busy`). It is `busy` too while the person is being asked something else.
+  (`busy`), and after three of them no window can. It is `busy` too while the person is
+  being asked something else.
 - If the share is paused, the screen is locked or the window closes, the question goes, and
   nothing is allowed by it.
 
