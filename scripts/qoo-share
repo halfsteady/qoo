@@ -102,7 +102,9 @@ if [ -n "$DOOR" ]; then
 	SELF=$(dirname "$(readlink -f "$0")")
 	PAGE=$SELF/../collaboration/door/page
 	[ -d "$PAGE" ] || PAGE=$SELF/../share/qoo/door
-	[ -f "$SELF/qoo-door" ] && [ -f "$PAGE/index.html" ] || fail "qoo-door is not here"
+	for one in "$SELF/qoo-door" "$PAGE/index.html" "$PAGE/page.js" "$PAGE/page.css"; do
+		[ -f "$one" ] || fail "qoo-door is not here, or not all of it: there is no $one"
+	done
 	[ "${VIEWER:-0}" -ge 2 ] 2>/dev/null ||
 		fail "the image $IMAGE is from before this version of qoo (./dev image makes it anew)"
 fi
@@ -247,6 +249,10 @@ for i in $(seq 50); do
 done
 [ -n "$READY" ] ||
 	fail "the viewer for $SCREEN did not start (is that a screen? see qooctl outputs)"
+if [ -n "$GATE_PID" ] && ! kill -0 "$GATE_PID" 2>/dev/null; then
+	READY=
+	fail "nobody can be let in any more: $(tail -1 "$GATE/log")"
+fi
 AT="$HOST:$PORT   (no password)"
 [ -z "$SIGNIN" ] || AT="localhost:$PORT   (from this machine only: no password)"
 cat <<MSG

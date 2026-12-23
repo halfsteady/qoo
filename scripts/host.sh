@@ -95,14 +95,20 @@ stop && BEFORE=" (the one that ran before is stopped)"
 QOO_HEADLESS_SIZE="${QOO_HEADLESS_SIZE:-1600x900}" QOO_DEFAULT_MOD=alt \
 	XDG_RUNTIME_DIR=$RUNTIME setsid sh scripts/hw.sh --headless >> "$LOG" 2>&1 < /dev/null &
 echo $! > "$PIDFILE"
-for i in $(seq "${QOO_HOST_WAIT:-200}"); do
+# (By the clock, and not by how often: one that hangs takes a while to be asked.)
+UP=
+UNTIL=$(($(date +%s) + ${QOO_HOST_WAIT:-20}))
+while [ -z "$UP" ] && running; do
 	WD=$(display)
-	[ -n "$WD" ] && answers "$WD" && break
-	running || break
-	sleep 0.1
+	if [ -n "$WD" ] && answers "$WD"; then
+		UP=1
+	elif [ "$(date +%s)" -ge "$UNTIL" ]; then
+		break
+	else
+		sleep 0.1
+	fi
 done
-WD=$(display)
-if [ -z "$WD" ] || ! running || ! answers "$WD"; then
+if [ -z "$UP" ] || ! running; then
 	echo "qoo failed to start on this machine$BEFORE:"; tail -20 "$LOG"
 	stop || true # (or it might still come, with nothing that knows of it)
 	exit 1

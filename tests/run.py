@@ -10581,7 +10581,7 @@ class Asked:
             line.close()
 
 
-def tailscale(path, known, me=7):
+def tailscale(path, known, me=7, status=None):
     """Something that answers as Tailscale does on a machine: `known` is who has
     which address."""
     http = lambda told: b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps(told).encode()
@@ -10589,7 +10589,7 @@ def tailscale(path, known, me=7):
     def answer(said):
         what = said.split(" ")[1]
         if what.startswith("/localapi/v0/status"):
-            return http({"Self": {"UserID": me, "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"]}})
+            return http(status if status is not None else {"Self": {"UserID": me, "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"]}})
         host = urllib.parse.unquote(what.split("addr=")[1]).rpartition(":")[0].strip("[]")
         return http(known[host]) if host in known else b"HTTP/1.0 404 Not Found\r\n\r\nno match"
     return Asked(path, answer)
@@ -11905,7 +11905,7 @@ class Serving:
     Tailscale and qoo are only said to be there."""
 
     DOCKER = """#!/usr/bin/env python3
-import os, sys
+import os, sys, time
 fake, (what, *words) = os.environ["FAKE"], sys.argv[1:]
 box = lambda name: os.path.join(fake, "containers", name)
 net = lambda name: os.path.join(fake, "nets", name)
@@ -11935,6 +11935,10 @@ elif what == "network":
 elif what == "run":
     if is_there("no-run"):
         sys.exit("docker: there is no room")
+    if is_there("no-gate"):  # (it ends while this one starts)
+        gate = next(w.split(":")[0] for w in words if "/qoo-gate-" in w)
+        os.unlink(gate + "/on")
+        time.sleep(1)
     open(os.path.join(fake, "run"), "w").write(" ".join(words))
     label = next(w for w in words if w.startswith("qoo.screen="))
     open(box(words[words.index("--name") + 1]), "w").write(label[11:])
@@ -11967,7 +11971,7 @@ rm -f "$XDG_RUNTIME_DIR/qoo-wayland-7.sock"
                            (tools + "/hostname", "#!/bin/sh\necho here\n"),
                            (self.top + "/dist/bin/qooctl", self.QOOCTL), (self.top + "/scripts/hw.sh", self.HW),
                            (self.top + "/dev", "#!/bin/sh\necho bundled\n"),
-                           (self.top + "/collaboration/door/page/index.html", "")):
+                           *((f"{self.top}/collaboration/door/page/{n}", "") for n in ("index.html", "page.js", "page.css"))):
             with open(path, "w") as f:
                 f.write(text)
             os.chmod(path, 0o755)
@@ -12049,7 +12053,17 @@ def test_serving_a_session(s):
         """(A socket that nobody listens at any more.)"""
         with socket.socket(socket.AF_UNIX) as one:
             one.bind(at.run + "/ts")
+
+    def otherwise(status):
+        """(One that answers, and is of no use.)"""
+        return lambda: os.rename(at.run + "/ts", at.run + "/away") or tailscale(at.run + "/ts", {}, status=status)
+    back = lambda: os.rename(at.run + "/away", at.run + "/ts")
+    script = at.top + "/collaboration/door/page/page.js"
     for what, undo, word in (
+            (otherwise({}), back, "Tailscale does not answer"), (otherwise({"Self": {}}), back, "Tailscale does not answer"),
+            (otherwise({"BackendState": "NeedsLogin", "Self": {"UserID": 7, "TailscaleIPs": []}}), back,
+             "Tailscale is not connected"),
+            (lambda: os.unlink(script), lambda: open(script, "w").close(), "not all of it: there is no "),
             (lambda: at.says("address"), lambda: at.says("address", "127.0.0.2"), "Tailscale has no address"),
             (lambda: os.rename(at.run + "/ts", at.run + "/away"), lambda: os.rename(at.run + "/away", at.run + "/ts"),
              "Tailscale does not run"),
@@ -12081,19 +12095,19 @@ def test_serving_a_session(s):
             good, said = at.do("host.sh")
         assert not good and f"port {at.port + n} of 127.0.0.1 cannot be had" in said and at.left() == nothing, (said, at.left())
     # It takes too long: then it does not come after all, with nobody to stop it.
-    at.says("slow", "1.5")
-    good, said = at.do("host.sh", QOO_HOST_WAIT="3")
+    at.says("slow", "2.5")
+    good, said = at.do("host.sh", QOO_HOST_WAIT="1")
     assert not good and "failed to start" in said and at.left() == nothing, (said, at.left())
-    time.sleep(1.6)
+    time.sleep(2.6)
     assert at.left() == nothing and not os.path.exists(at.run + "/up"), at.left()
     at.says("slow", "0")
     # One that says it runs, and does not answer, is not there; and one that does not
     # when it is to end is ended.
     at.says("hangs")
     began = time.monotonic()
-    good, said = at.do("host.sh", QOO_HOST_WAIT="1")
+    good, said = at.do("host.sh", QOO_HOST_WAIT="6")
     assert not good and "failed to start on this machine:" in said and at.left() == nothing, (said, at.left())
-    assert time.monotonic() - began < 30
+    assert time.monotonic() - began < 25  # (by the clock, and not six times as long as it takes to ask)
     os.unlink(at.fake + "/hangs")
     assert at.do("host.sh")[0]
     at.says("hangs")
@@ -12105,6 +12119,10 @@ def test_serving_a_session(s):
     good, said = at.do("host.sh")
     assert not good and "nobody can come to it" in said and at.left() == ([], [], [], ["hw.sh"]), (said, at.left())
     os.unlink(at.fake + "/no-run")
+    at.says("no-gate")
+    good, said = at.do("host.sh")
+    assert not good and "nobody can be let in any more" in said and at.left() == ([], [], [], ["hw.sh"]), (said, at.left())
+    os.unlink(at.fake + "/no-gate")
     # A screen that is made to be shared, and shared again as it is, and otherwise.
     display = {"WAYLAND_DISPLAY": "wayland-7", "QOO_SOCKET": "", "PATH": f"{at.top}/dist/bin:{at.env['PATH']}"}
     share = lambda *words: at.do("qoo-share", "--port", str(at.port), *words, **display)
