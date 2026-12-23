@@ -1502,6 +1502,8 @@ bool qoo_own_near_can(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_near_set(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_own_pressed(struct qoo_cursor *cursor, bool down);
 void qoo_own_focused(struct qoo_cursor *cursor);
+bool qoo_own_can_step(struct qoo_cursor *cursor, int by);
+void qoo_own_reset(struct qoo_cursor *cursor, bool all);
 void qoo_own_step(struct qoo_cursor *cursor, int by, bool here);
 void qoo_own_toggle(struct qoo_cursor *cursor, bool here);
 bool qoo_own_nudge(struct qoo_cursor *cursor, int dx, int dy);
@@ -1754,6 +1756,7 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by);
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+void qoo_menu_zoom(struct qoo_cursor *cursor, struct qoo_output *output, int x, int y);
 void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, bool windows,
 	int x, int y);
 #define QOO_LISTED_MAX 160 // as many windows as a list has room for

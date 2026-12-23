@@ -1057,6 +1057,8 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 	} else if (cursor->hover_kind == PANEL_OVERVIEW) {
 		SAY("All desktops\n%s+Ctrl+Up, or three fingers up on a touchpad",
 			server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");
+	} else if (cursor->hover_kind == PANEL_ZOOM && cursor->own) {
+		SAY("Zoom in or out, go to 100%% or show all\nOnly your view changes");
 	} else if (cursor->hover_kind == PANEL_ZOOM) {
 		const char *mod = server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super";
 		SAY("How big things are on this desktop\nClick to see all of it, or to go "
@@ -1770,7 +1772,10 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			}
 			return; // (and so have they here)
 		} else if (item->kind == PANEL_ZOOM) {
-			if (button == BTN_LEFT) {
+			if (cursor->own && button == BTN_LEFT) {
+				qoo_menu_zoom(cursor, panel->output, item->box.x,
+					item->box.y + item->box.height + 4);
+			} else if (button == BTN_LEFT) {
 				qoo_plane_toggle(cursor, false);
 			} else if (button == BTN_RIGHT) {
 				qoo_menu_desktop(cursor, panel->output, panel_desktop(panel));

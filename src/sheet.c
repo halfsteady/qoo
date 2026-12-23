@@ -59,7 +59,7 @@ static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 
 enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
 enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT,
-	MENU_DESKTOPS, MENU_WINDOWS };
+	MENU_DESKTOPS, MENU_WINDOWS, MENU_ZOOM };
 enum page {
 	PAGE_GENERAL, PAGE_LOOK, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
 	PAGE_ABOUT, PAGE_COUNT,
@@ -77,6 +77,7 @@ enum action {
 	ACT_DESK_GO, ACT_DESK_RENAME, ACT_DESK_NAME_SET, ACT_DESK_ADD,
 	ACT_DESK_REMOVE, ACT_DESK_COLOR, ACT_DESK_INFINITE, ACT_DESK_ALL_INFINITE,
 	ACT_DESK_FIT, ACT_DESK_LEVEL,
+	ACT_ZOOM_IN, ACT_ZOOM_OUT, ACT_ZOOM_RESET, ACT_ZOOM_ALL,
 	ACT_WIN_NEAR, ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
@@ -158,6 +159,7 @@ struct qoo_sheet {
 	struct wl_event_source *timer;
 	/* What it is about. */
 	char output[40];
+	uint32_t zoom_screen;
 	int desktop;
 	uint32_t window, qooer;
 };
@@ -481,6 +483,34 @@ static bool before_them(struct qoo_cursor *by, struct qoo_output *output, int d)
 		d == output->desktop;
 }
 
+/* The percentage belongs to one view. Check again at the press, in case
+ * the bar has not yet caught up with a change of screen or desktop. */
+static bool zoom_here(const struct qoo_sheet *sheet, struct qoo_cursor *by) {
+	if (!by || !by->own || by->server->locked || sheet->kind != SHEET_MENU ||
+			sheet->menu != MENU_ZOOM || sheet->launcher->cursor != by) {
+		return false;
+	}
+	struct qoo_output *output = screen_of(by->server, sheet->output);
+	int d = sheet->desktop;
+	return output && !output->going && output->serial == sheet->zoom_screen &&
+		qoo_plane_on(output, d) && before_them(by, output, d) &&
+		qoo_desktop_open_to(output, d, by);
+}
+
+static bool build_zoom(struct qoo_sheet *sheet, struct qoo_cursor *by) {
+	if (!zoom_here(sheet, by)) {
+		return false;
+	}
+	struct sheet_row *in = add_item(sheet, "zoom-in", "Zoom in", ACT_ZOOM_IN);
+	struct sheet_row *out = add_item(sheet, "zoom-out", "Zoom out", ACT_ZOOM_OUT);
+	in->stay = out->stay = true;
+	in->disabled = !qoo_own_can_step(by, 1);
+	out->disabled = !qoo_own_can_step(by, -1);
+	add_item(sheet, "zoom-reset", "100%", ACT_ZOOM_RESET);
+	add_item(sheet, "zoom-all", "Show all", ACT_ZOOM_ALL);
+	return true;
+}
+
 static bool build_desktop_menu(struct qoo_sheet *sheet,
 		struct qoo_server *server, struct qoo_cursor *by) {
 	struct qoo_output *output = screen_of(server, sheet->output);
@@ -651,8 +681,12 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by) {
 		terms_renumber(&sheet->terms, output, index, by);
 		const char *screen = output->wlr_output->name;
 		if (!strcmp(sheet->output, screen) && sheet->desktop >= index) {
-			sheet->desktop = by < 0 && sheet->desktop == index ? -1 :
-				sheet->desktop + by;
+			if (sheet->kind == SHEET_MENU && sheet->menu == MENU_ZOOM) {
+				sheet->desktop = -1; // the bar will close it on the next redraw
+			} else {
+				sheet->desktop = by < 0 && sheet->desktop == index ? -1 :
+					sheet->desktop + by;
+			}
 		}
 		for (int i = 0; i < sheet->nrows; i++) {
 			struct sheet_row *row = &sheet->rows[i];
@@ -2596,6 +2630,8 @@ static bool sheet_rebuild(struct qoo_launcher *launcher) {
 		case PAGE_LOOK: build_look(sheet, server); break;
 		default: build_general(sheet, server); break;
 		}
+	} else if (sheet->menu == MENU_ZOOM) {
+		ok = build_zoom(sheet, cursor);
 	} else if (sheet->menu == MENU_DESKTOP) {
 		ok = build_desktop_menu(sheet, server, cursor);
 	} else if (sheet->menu == MENU_WINDOW) {
@@ -3234,7 +3270,12 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	struct qoo_person *who = NULL;
 	struct qoo_cursor *about = NULL;
 	bool admin = qoo_cursor_admin(cursor);
-	if (action >= ACT_WIN_NEAR && action <= ACT_WIN_SEND_SCREEN) {
+	if (action >= ACT_ZOOM_IN && action <= ACT_ZOOM_ALL) {
+		if (!zoom_here(sheet, cursor)) {
+			qoo_launcher_close(cursor);
+			return false;
+		}
+	} else if (action >= ACT_WIN_NEAR && action <= ACT_WIN_SEND_SCREEN) {
 		window = qoo_toplevel_by_id(server, row.window);
 		/* (Asked again: things may have moved since the menu was made.) */
 		if (!window || !window->mapped ||
@@ -3377,6 +3418,18 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	case ACT_DESK_ALL_INFINITE:
 		qoo_plane_set_all(server, !qoo_plane_everywhere(server));
+		break;
+	case ACT_ZOOM_IN:
+	case ACT_ZOOM_OUT: {
+		int by = action == ACT_ZOOM_IN ? 1 : -1;
+		if (qoo_own_can_step(cursor, by)) {
+			qoo_own_step(cursor, by, false);
+		}
+		break;
+	}
+	case ACT_ZOOM_RESET:
+	case ACT_ZOOM_ALL:
+		qoo_own_reset(cursor, action == ACT_ZOOM_ALL);
 		break;
 	case ACT_DESK_FIT:
 		qoo_plane_toggle(cursor, false);
@@ -4146,6 +4199,9 @@ void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
 /* Is what it says for `reader` to know? (Not of a window they do not see, or of a
  * desktop that is closed to them, be it the menu of that or a list it is in.) */
 bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
+	if (sheet->kind == SHEET_MENU && sheet->menu == MENU_ZOOM) {
+		return zoom_here(sheet, reader);
+	}
 	if (sheet->kind == SHEET_MENU && sheet->launcher->cursor != reader &&
 			(sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_DESKTOP)) {
 		struct qoo_output *output = screen_of(reader->server, sheet->output);
@@ -4189,7 +4245,8 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 	} else if (sheet->menu == MENU_DESKTOP) {
 		struct qoo_output *output = screen_of(launcher->cursor->server, sheet->output);
 		there = output && sheet->desktop >= 0 && sheet->desktop < output->ndesktops;
-	} else if (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_WINDOWS) {
+	} else if (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_WINDOWS ||
+			sheet->menu == MENU_ZOOM) {
 		uint64_t drawn = sheet->drawn;
 		int selected = sheet->selected, scroll = sheet->scroll;
 		there = sheet_rebuild(launcher);
@@ -4321,6 +4378,22 @@ void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	if (sheet) {
 		sheet->menu = MENU_DESKTOP;
 		sheet->desktop = desktop;
+		snprintf(sheet->output, sizeof(sheet->output), "%s", output->wlr_output->name);
+		sheet_finish(cursor, sheet);
+	}
+}
+
+void qoo_menu_zoom(struct qoo_cursor *cursor, struct qoo_output *output, int x, int y) {
+	if (!cursor->own || !output) {
+		return;
+	}
+	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
+	if (sheet) {
+		sheet->menu = MENU_ZOOM;
+		sheet->ax = x;
+		sheet->ay = y;
+		sheet->zoom_screen = output->serial;
+		sheet->desktop = qoo_cursor_desktop(cursor, NULL);
 		snprintf(sheet->output, sizeof(sheet->output), "%s", output->wlr_output->name);
 		sheet_finish(cursor, sheet);
 	}

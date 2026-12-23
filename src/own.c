@@ -632,9 +632,46 @@ void qoo_own_pan(struct qoo_cursor *cursor, double dx, double dy) {
 	}
 }
 
+static double least_zoom(struct qoo_audience *audience) {
+	double x, y;
+	return fmin(0.25, whole(audience, &x, &y));
+}
+
+bool qoo_own_can_step(struct qoo_cursor *cursor, int by) {
+	struct qoo_audience *audience = roomy(cursor);
+	return audience && (by > 0 ? audience->zoom < ZOOM_MOST :
+		audience->zoom > least_zoom(audience));
+}
+
+/* As big as things are, with the window they are in before them. */
+static void full(struct qoo_audience *audience, struct qoo_cursor *cursor) {
+	double x = audience->x, y = audience->y;
+	if (cursor->focus && qoo_audience_sees(audience, cursor->focus) &&
+			qoo_toplevel_on_plane(cursor->focus)) {
+		struct wlr_box frame;
+		qoo_audience_frame(audience, cursor->focus, &frame);
+		x = frame.x + frame.width / 2.0;
+		y = frame.y + frame.height / 2.0;
+	}
+	look(audience, x, y, 1);
+}
+
+/* They have said which. (Either way a window is not fitted to their screen any more, also
+ * if that was at 100%.) */
+void qoo_own_reset(struct qoo_cursor *cursor, bool all) {
+	struct qoo_audience *audience = roomy(cursor);
+	if (audience) {
+		if (all) {
+			fit(audience);
+		} else {
+			full(audience, cursor);
+		}
+		moved(cursor);
+	}
+}
+
 static void zoom_at(struct qoo_audience *audience, double zoom, double px, double py) {
-	double x, y, least = fmin(0.25, whole(audience, &x, &y));
-	zoom = within(zoom, least, ZOOM_MOST);
+	zoom = within(zoom, least_zoom(audience), ZOOM_MOST);
 	zoom = fabs(zoom - 1) < 0.03 ? 1 : zoom;
 	if (zoom != audience->zoom) {
 		look(audience,
@@ -677,14 +714,10 @@ void qoo_own_toggle(struct qoo_cursor *cursor, bool here) {
 	}
 	if (audience->zoom == 1) {
 		fit(audience);
-	} else if (here || !cursor->focus || !qoo_audience_sees(audience, cursor->focus) ||
-			!qoo_toplevel_on_plane(cursor->focus)) {
-		zoom_at(audience, 1, here ? cursor->guest_x : audience->mx,
-			here ? cursor->guest_y : audience->my);
+	} else if (here) {
+		zoom_at(audience, 1, cursor->guest_x, cursor->guest_y);
 	} else {
-		struct wlr_box frame;
-		qoo_audience_frame(audience, cursor->focus, &frame);
-		look(audience, frame.x + frame.width / 2.0, frame.y + frame.height / 2.0, 1);
+		full(audience, cursor);
 	}
 	moved(cursor);
 }
@@ -847,7 +880,7 @@ const char *qoo_own_command(struct qoo_cursor *cursor, const char *what, char *r
 	} else if (!strcmp(what, "fit")) {
 		fit(audience);
 	} else if (!strcmp(what, "reset")) {
-		zoom_at(audience, 1, audience->mx, audience->my);
+		look(audience, audience->x, audience->y, 1);
 	} else if (!strcmp(what, "to")) {
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(cursor->server,
 			(uint32_t)atoi(qoo_next_word(&rest)));

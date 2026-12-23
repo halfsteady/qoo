@@ -14,6 +14,7 @@
 - Fixed: a dialog that a guest's window opens is not theirs to use, or to see, until that is said of it. It went with its window, as it does for people with a screen of their own; but a dialog to open a file shows a guest all the files there are.
 - Whoever watches an audience that is `new-strict` is disconnected by the lock screen, too.
 - Fixed: two people in one app each paste what they have copied themselves. An app that had copied something for one of them pasted that for the other, too. And what an app is slow to copy goes to whoever asked for it, not to the one who has clicked there since.
+- On an infinite desktop the percentage in the bar of a screen of one's own opens a small menu: *Zoom in*, *Zoom out*, *100%* and *Show all*. On a phone there was no other way to go nearer by steps. 100% shows the window you are in.
 - **Find a window by its name.** *Apps* finds open windows too, by title or app, on every desktop that is open to you: Enter goes there, on a screen of your own without taking anybody along. An app's name or a command does what it did.
 - An agent does not see what somebody types into their *Apps*, nor how much was found: that menu is a grey box in its pictures, it cannot press there, and typing in it does not send the agent to look again.
 - Fixed: what a desktop is called that is closed to an agent was left out of what the agent is told, but was in its pictures: in the bar, beside a pointer, and in a menu or a list that somebody had open. It is grey there now, and so is a list that counts windows it does not know of.

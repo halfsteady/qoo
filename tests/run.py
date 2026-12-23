@@ -11637,6 +11637,7 @@ def test_an_infinite_desktop_on_ones_own_screen(s):
     robin.cmd("click", *robin.item("window", a))
     assert near(robin.pixel(*robin.spot("foot", 80, 250)), RED)
     robin.cmd("click", *robin.item("zoom"))
+    click_row(s, "zoom-all", robin.cursor)
     assert view(robin)["zoom"] == 1
     # The people at the main screen move about, and nothing moves for these.
     there, where = view(robin), robin.spot("foot", 0, 0)
@@ -11665,6 +11666,114 @@ def test_an_infinite_desktop_on_ones_own_screen(s):
 
 def view_of(s, one):
     return s.cmd("view", one.cursor)["view"]
+
+
+def test_the_percentage_on_ones_own_screen(s):
+    """The percentage opens four choices. Only the person who taps sees a change."""
+    out = screen_name(s)
+    alex = Own(s, "Alex", "320x240@3")
+    c = alex.cursor
+    s.cmd("person", alex.who, "admin", "off")
+    assert ("zoom", 0) not in items(s, c)
+    s.cmd("desktop-name", out, 1, "Downloads and work in progress")
+    for _ in range(8):
+        s.cmd("desktop-add", out)
+    s.cmd("desktop-infinite", out, 1, "on")
+    robin = Own(s, "Robin")
+    main, other = infinite(s), view_of(s, robin)
+
+    def menu():
+        alex.cmd("click", *alex.item("zoom"))
+        rows = sheet(s, c)["rows"]
+        assert [r["label"] for r in rows] == ["Zoom in", "Zoom out", "100%", "Show all"]
+        assert all(r["visible"] for r in rows)
+        return sheet(s, c)
+
+    def choose(which):
+        click_row(s, "zoom-" + which, c)
+
+    def zoom():
+        return view_of(s, alex)["zoom"]
+
+    def near():
+        return alex.cmd("view")["near"]
+
+    for width, height, scale in ((320, 240, "@3"), (390, 750, ""), (1440, 900, "")):
+        s.cmd("audience", alex.id, "size", f"{width}x{height}{scale}")
+        before = view_of(s, alex)
+        m = menu()
+        assert m["x"] >= 0 and m["x"] + m["width"] <= width
+        assert m["y"] >= 34 and m["y"] + m["height"] <= height
+        if width == 320:
+            assert [r["height"] for r in m["rows"]] == [40] * 4
+        alex.cmd("key", "Escape")
+        assert not sheet(s, c) and view_of(s, alex) == before
+
+    alex.cmd("view", "reset")
+    menu()
+    alex.cmd("key", "Down")
+    alex.cmd("key", "Return")
+    assert zoom() == 1.25
+    for which, limit in (("in", 2), ("out", 0.25)):
+        first = sheet_row(s, "zoom-" + which, c)
+        for _ in range(16):
+            row = sheet_row(s, "zoom-" + which, c)
+            assert (row["x"], row["y"]) == (first["x"], first["y"])
+            if not row["enabled"]:
+                break
+            choose(which)
+        assert not row["enabled"] and zoom() == limit, (row, zoom())
+    choose("reset")
+    assert not sheet(s, c) and zoom() == 1
+    assert infinite(s) == main and view_of(s, robin) == other
+
+    # Fit a window at exactly 100%. Reset must still take it out of Fit.
+    s.cmd("move", 1, 450, 350)
+    w = s.spawn_window(1, "foot -T notes -w 600x300 sh -c 'sleep 1000'")["id"]
+    alex.cmd("focus", w)
+    alex.cmd("view", "reset")
+    width = in_picture(alex, "notes")[2]
+    s.cmd("audience", alex.id, "size", f"{width}x750")
+    alex.cmd("view", "near", w)
+    assert near() == w and zoom() == 1
+    menu()
+    alex.cmd("key", "Escape")
+    assert near() == w
+    for _ in range(2):
+        menu()
+        choose("reset")
+        assert not sheet(s, c) and zoom() == 1 and not near()
+    # From far off, 100% is where the window is that they are in.
+    alex.cmd("view", "pan", 3000, 0)
+    menu()
+    choose("all")
+    menu()
+    choose("reset")
+    x, y, wide, high = in_picture(alex, "notes")
+    assert zoom() == 1 and abs(x + wide / 2 - width / 2) <= 2, (x, wide, width)
+
+    s.cmd("audience", alex.id, "size", "390x750")
+    alex.cmd("view", "near", w)
+    for _ in range(2):
+        menu()
+        choose("all")
+        assert not sheet(s, c) and not near() and zoom() < 1
+        x, y, wide, high = in_picture(alex, "notes")
+        assert x >= 0 and y >= 34 and x + wide <= 390 and y + high <= 750
+    right_click(s, c, *alex.item("zoom"))
+    assert sheet_row(s, "fit", c)
+    alex.cmd("key", "Escape")
+    menu()
+    s.cmd("desktop-infinite", out, 1, "off")
+    wait_for(lambda: not sheet(s, c) and ("zoom", 0) not in items(s, c), "zoom to go")
+    s.cmd("desktop-remove", out, 12)  # room for the insertion before the second one
+    s.cmd("desktop-infinite", out, 2, "on")
+    alex.cmd("desktop", 2)
+    menu()
+    s.cmd("desktop-add", out, 1)
+    wait_for(lambda: not sheet(s, c), "the desktop to be renumbered")
+    assert alex.desktop() == 3
+    s.alive()
 
 
 def test_no_key_goes_out_of_sight(s):
@@ -17693,6 +17802,7 @@ TESTS = [
     test_a_screen_of_ones_own,
     test_windows_on_a_screen_of_ones_own,
     test_an_infinite_desktop_on_ones_own_screen,
+    test_the_percentage_on_ones_own_screen,
     test_no_key_goes_out_of_sight, test_an_infinite_desktop_becomes_ordinary_in_use,
     test_the_screen_goes_with_a_pin_on_it, test_a_pin_on_an_infinite_screen_of_ones_own, test_desktops_go_while_somebody_is_away_or_moving,
     test_what_is_carried_in_the_overview_is_closed, test_an_infinite_desktop_when_ones_screen_turns,

@@ -714,7 +714,10 @@ mean well: somebody who may open a terminal has one as you.
   `Mod+Shift`+arrows; a window held against the edge of the screen takes the
   view along. **Zoom** with `Mod`+wheel, `Mod+plus` and `Mod+minus`, or by
   pinching, from 200% down to where everything fits; `Mod+0` shows
-  everything, and again goes back to 100%. Windows can be clicked, typed in,
+  everything, and again goes back to 100%. On a screen of your own, tap
+  the percentage in the bar. **Zoom in** and **Zoom out** stay open for
+  another tap. **100%** and **Show all** leave the close view of a window
+  and close the menu. Only your view changes. Windows can be clicked, typed in,
   moved and resized at any size. A **map** in the corner shows where the
   windows are and what you see of them: click or drag in it to go there. It
   goes away by itself at 100% (*Map in the corner* in Settings → Desktops
