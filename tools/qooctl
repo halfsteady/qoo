@@ -83,8 +83,9 @@ Every command prints one line of JSON. Examples:
     qooctl tips                         what each pointer is on in the bar, and what
                                         the bar says about it
     qooctl address http://desk:6082/    where others can come in with a browser, to be
-                                        shown under Qooers, Invite (qoo-share says it;
-                                        none: nowhere)
+                                        shown under Qooers, Invite (then "signin", if
+                                        they sign in there; none: nowhere. qoo-share
+                                        says it by itself)
     qooctl set terminal kitty           change a setting now and keep it (no value:
                                         forget it); the names are the config file's
     qooctl settings                     what has been set that way

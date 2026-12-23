@@ -18057,6 +18057,7 @@ echo "$QOO_SOCKET $*" >> "$FAKE/qooctl.log"
 [ ! -e "$FAKE/hangs" ] || exec sleep 100
 [ ! -e "$FAKE/not-now" ] || exit 1
 case "$1" in
+address) [ -z "$2" ] || echo "$2" > "$FAKE/said"; echo "{\\"address\\": \\"$(cat "$FAKE/said" 2>/dev/null)\\"}" ;;
 output-add) n=$(ls "$FAKE/screens" | wc -l); echo > "$FAKE/screens/HEADLESS-$((9 - n))"
 	echo "{\\"ok\\": true, \\"name\\": \\"HEADLESS-$((9 - n))\\"}" ;;
 output-remove) [ -e "$FAKE/stays" ] || rm -f "$FAKE/screens/$2" ;;
@@ -18262,7 +18263,7 @@ def test_serving_a_session(s):
     assert f"-p 127.0.0.1:{at.port}:5900" in ran and "127.0.0.2:" not in ran and f"--network {net}" in ran, ran
     assert f"QOO_SOCKET={at.run}/qoo-wayland-7.sock" in ran and "/another/one" not in ran + at.told("qooctl.log"), ran
     # qoo is told where others can come in: by a name, if they find it by that.
-    assert f" address http://127.0.0.2:{at.port + 180}/\n" in at.told("qooctl.log"), at.told("qooctl.log")
+    assert f" address http://127.0.0.2:{at.port + 180}/ signin\n" in at.told("qooctl.log"), at.told("qooctl.log")
     # What is missing for a new one leaves the one there is alone.
     first, index = pid(), at.top + "/collaboration/door/page/index.html"
 
@@ -18329,10 +18330,14 @@ def test_serving_a_session(s):
         first = pid()
         good, said = at.do("host.sh")
         assert good and pid() != first and at.left() == there, (said, at.left())
-        assert at.told("qooctl.log").count(f" address http://{called}:{at.port + 180}/\n") > (called[0] == "1"), at.told("qooctl.log")
+        assert at.told("qooctl.log").count(f" address http://{called}:{at.port + 180}/ signin\n") > (called[0] == "1"), at.told("qooctl.log")
         assert "--name here.tail.example --name here " in at.told("run")
     os.unlink(at.fake + "/status")
+    # A screen at another port changes nothing about that; and once it has ended, nobody can come there.
+    here = f"http://here.tail.example:{at.port + 180}/\n"
+    assert at.told("said") == here
     assert at.do("host.sh", "stop")[0]
+    assert at.told("said") == "none\n", at.told("qooctl.log")
     wait_for(lambda: at.left() == nothing, "all of it to end")
     # Without a sign-in, that is what it says.
     good, said = at.do("host.sh", QOO_HOST_SIGNIN="off")
@@ -18798,15 +18803,27 @@ def test_the_qooers_app_is_for_admins(s):
     assert not {"qooers", "lend"} & {r["id"] for r in told["rows"]}, told
     assert "admin" not in [i["kind"] for i in robin.cmd("panel")["items"]]
     s.cmd("sheet", robin.cursor, "close")
-    # What somebody else has open on a desktop is a window without anything in it.
+    # Nor is it in their picture.
     s.cmd("person", alex.who, "admin", "on")
+    s.cmd("move", alex.cursor, 5, 755)
+    time.sleep(0.4)
     before = robin.picture()
     s.cmd("sheet", alex.cursor, "qooers", robin.who)
-    s.cmd("move", alex.cursor, 5, 5)
     time.sleep(0.4)
-    assert robin.picture().crop((200, 100, 1000, 600)).getcolors(4) == before.crop((200, 100, 1000, 600)).getcolors(4) or \
-        not [1 for a, b in zip(robin.picture().crop((200, 100, 1000, 600)).getdata(),
-                               before.crop((200, 100, 1000, 600)).getdata()) if a != b]
+    spot = (300, 100, 900, 600)
+    assert robin.picture().crop(spot).tobytes() == before.crop(spot).tobytes()
+    assert alex.picture().crop(spot).tobytes() != before.crop(spot).tobytes()
+    # On the screen that everybody looks at, an agent sees that there is something, and no more.
+    share, agent = lend(s, "windows=all", "helper")
+    s.cmd("sheet", 1, "qooers", robin.who)
+    page = sheet(s)
+    middle = (page["x"] + 20, page["y"] + 60, page["x"] + page["width"] - 20, page["y"] + page["height"] - 20)
+    seen = lambda: shot_image(agent.cmd("shot", "cursor", share["cursor"])).crop(middle)
+    wait_for(lambda: len(seen().getcolors(9) or range(9)) == 1, "nothing of it to be there")
+    s.cmd("sheet", 1, "qooers", "table")
+    time.sleep(0.4)
+    assert len(seen().getcolors(9)) == 1
+    s.cmd("sheet", 1, "close")
     # It says what is so now, and goes when it is not theirs to see.
     row = next(r for r in sheet(s, alex.cursor)["rows"] if r["id"] == "level-nothing")
     s.cmd("person", alex.who, "admin", "off")
@@ -18874,6 +18891,75 @@ echo; echo "no such luck"; exit 1
     s.alive()
 
 
+def test_the_qooers_app_when_people_go(s):
+    """Somebody who goes while their page is open does not make room for somebody else
+    there: what was about to be pressed is not done to another."""
+    ids = lambda c=1: {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+    people = lambda: {p["name"]: p for p in s.cmd("people")["people"]}
+    signed = lambda *words: s.cmd("person", "signed", *words)["person"]["id"]
+    robin = Own(s, "Robin")
+    share, _ = lend(s, "helper")
+    who = person(s, share["cursor"])
+    # With the keys at the end of a loan that somebody else has just ended.
+    s.cmd("move", 1, 5, 890)
+    s.cmd("sheet", 1, "qooers", who)
+    for _ in range(40):
+        if sheet(s)["at"] == "door":
+            break
+        s.cmd("key", 1, "Tab")
+    assert sheet(s)["at"] == "door"
+    s.cmd("unshare", share["id"])
+    wait_for(lambda: "gone" in ids(), "the page to say so")
+    assert sheet(s)["person"] == 0 and "door" not in ids() and "helper has gone" in ids()["gone"]["label"], ids()
+    s.cmd("key", 1, "Return")
+    assert robin.now() and "gone" in ids()
+    # With the keys from a name to what they may do, and back to somebody after another page.
+    for _ in range(40):
+        if sheet(s)["at"] == f"person-{robin.who}":
+            break
+        s.cmd("key", 1, "Tab")
+    s.cmd("key", 1, "Return")
+    assert (sheet(s)["person"], sheet(s)["at"]) == (robin.who, "level-all")
+    # Two want to come in, and the first gives up: whoever is about to let them in lets in nobody.
+    signed("owner", "ts:7", "sam@example.com", "Sam")
+    one, two = signed("ts:8", "alex@example.com", "Alex"), signed("ts:9", "kim@example.com", "Kim")
+    row = wait_for(lambda: ids().get(f"in-{one}"), "the first of them")
+    x, y = row["x"] + 10, row["y"] + 10
+    s.cmd("move", 1, x, y)
+    s.cmd("person", one, "forget")
+    wait_for(lambda: ids().get(f"in-{two}", {}).get("y") == row["y"], "the other to be in that place")
+    s.cmd("button", 1, "left")
+    assert people()["Kim"]["entry"] == "asked"
+    time.sleep(0.6)
+    s.cmd("button", 1, "left")
+    assert people()["Kim"]["entry"] == "in"
+    s.alive()
+
+
+def test_the_table_of_qooers_keeps_its_headings(s):
+    """With more names than there is room for, what each column is stays in sight."""
+    alex = Own(s, "Alex", "390x750")
+    s.cmd("person", alex.who, "admin", "on")
+    for n in range(14):
+        s.cmd("person", "new", text=f"Guest {n}")
+    c = alex.cursor
+    for size in ("390x750", "750x330", "1000x700"):
+        s.cmd("audience", alex.id, "size", size)
+        s.cmd("sheet", c, "qooers", "table")
+        ids = lambda: {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+        was = ids()
+        for _ in range(12):
+            alex.cmd("key", "Page_Down")
+        now = ids()
+        page = sheet(s, c)
+        assert now["column-1"]["visible"] and now["column-1"]["y"] == was["column-1"]["y"] >= page["y"] + 40, size
+        assert ("after" in now) == (size != "1000x700") and now.get("after", {"visible": True})["visible"], size
+        assert now["cell-0-1"]["visible"] and now["cell-0-1"]["y"] > now["column-1"]["y"] and not now[f"row-{alex.who}"]["visible"], size
+        # What is out of sight under them is not pressed through them.
+        s.cmd("click", c, now["column-1"]["x"] + 5, now["column-1"]["y"] + 5)
+        assert "pick-title" not in ids(), size
+
+
 def test_inviting_somebody(s):
     """How somebody else comes in is said in three steps, with the address if whoever
     opened that has said so: qoo itself does not know of it."""
@@ -18888,14 +18974,25 @@ def test_inviting_somebody(s):
     share, agent = lend(s, "helper")
     assert not agent.cmd("address")["ok"] and not agent.cmd("address", "http://elsewhere.example/")["ok"]
     assert s.cmd("address")["address"] == "http://desk.example:6082/"
-    wait_for(lambda: ids().get("address", {}).get("label") == "http://desk.example:6082/", "the address")
+    wait_for(lambda: ids().get("address", {}).get("value") == "http://desk.example:6082/", "the address")
     click_row(s, "copy")
     assert s.cmd("clip", 1)["text"] == "http://desk.example:6082/" and "Copied" in ids()["copy"]["label"]
     s.cmd("address", "http://other.example:6082/")  # (then that is not what was copied)
-    wait_for(lambda: ids()["address"]["label"] == "http://other.example:6082/" and ids()["copy"]["label"] == "Copy it", "the new one")
+    wait_for(lambda: ids()["address"]["value"] == "http://other.example:6082/" and ids()["copy"]["label"] == "Copy it", "the new one")
+    # (Who has signed in once does not say that they do now: whoever opened it does.)
     s.cmd("person", "signed", "owner", "ts:7", "sam@example.com", "Sam")
     s.cmd("sheet", 1, "qooers")
     click_row(s, "invite")
+    assert "called" in ids()["step-2"]["label"]
+    long = "http://a-machine-with-a-long-name.tail0123456.ts.net:6082/"
+    assert s.cmd("address", long, "signin")["signin"] is True
+    alex = Own(s, "Alex", "390x750")
+    s.cmd("person", alex.who, "admin", "on")
+    s.cmd("sheet", alex.cursor, "qooers")
+    click_row(s, "invite", alex.cursor)
+    row = sheet_row(s, "address", alex.cursor)
+    assert row["value"] == long and row["height"] > 1.5 * ids()["address"]["height"], row
+    wait_for(lambda: "Tailscale" in ids()["step-2"]["label"], "how it is now")
     assert "Tailscale" in ids()["step-2"]["label"] and "let them in" in ids()["step-3"]["label"]
     click_row(s, "invite")
     assert "step-1" not in ids()
@@ -18939,11 +19036,9 @@ def test_permissions_on_a_small_screen(s):
             break
         alex.cmd("key", "Tab")
     alex.cmd("key", "Return")
-    for _ in range(20):
-        if sheet(s, c)["at"] == "level-use":
-            break
-        alex.cmd("key", "Tab")
-    assert sheet_row(s, "level-use", c)["visible"]
+    assert sheet(s, c)["at"] == "level-all"  # (what they may do now)
+    alex.cmd("key", "Left")
+    assert sheet(s, c)["at"] == "level-use" and sheet_row(s, "level-use", c)["visible"]
     alex.cmd("key", "Return")
     assert level() == "use" and chosen_of(s, "level-", c) == ["use"]
     s.cmd("person", robin, "level", "all")
@@ -22100,7 +22195,8 @@ TESTS = [
     test_what_somebody_may_on_their_own_screen, test_why_a_click_does_nothing,
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
-    test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app, test_inviting_somebody,
+    test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
+    test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
     test_a_copy_starts_in_its_place,

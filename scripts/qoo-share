@@ -61,11 +61,19 @@ gone() {
 	case $there in *"\"$1\""*) return 1 ;; esac
 }
 
+# (If it was there that others could come in, they cannot any more.)
+unsaid() {
+	case $(timeout 5 qooctl address 2>/dev/null) in
+	*":$(($1 + 180))/\""*) timeout 5 qooctl address none >/dev/null 2>&1 || true ;;
+	esac
+}
+
 # End the one at that port. The virtual screens that were made for it go with it, but
 # for one that is to be kept ($2).
 end() {
 	added=$(added_for "$1")
 	docker rm -f "$PREFIX-$1" >/dev/null 2>&1 || true
+	unsaid "$1"
 	left=
 	for one in $added; do
 		[ "$one" != "${2:-}" ] && gone "$one" || left="$left $one"
@@ -84,7 +92,6 @@ if [ "${1:-}" = stop ]; then
 	# (What says who comes ends when its file does.)
 	rm -rf "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY"-*
 	docker network rm "$PREFIX-net" >/dev/null 2>&1 || true
-	timeout 5 qooctl address none >/dev/null 2>&1 || true
 	echo "no screens are shared now"
 	exit 0
 fi
@@ -319,7 +326,7 @@ if [ -n "$GATE_PID" ] && ! kill -0 "$GATE_PID" 2>/dev/null; then
 	fail "nobody can be let in any more: $(tail -1 "$GATE/log")"
 fi
 # (For whoever wants to invite somebody. A qoo from before that is told nothing.)
-[ -z "$DOOR" ] || timeout 5 qooctl address "http://${CALLED:-$HOST}:$WEB/" >/dev/null 2>&1 || true
+[ -z "$DOOR" ] || timeout 5 qooctl address "http://${CALLED:-$HOST}:$WEB/" ${SIGNIN:+signin} >/dev/null 2>&1 || true
 AT="$HOST:$PORT   (no password)"
 [ -z "$SIGNIN" ] || AT="localhost:$PORT   (from this machine only: no password)"
 cat <<MSG

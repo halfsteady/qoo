@@ -39,7 +39,7 @@ enum tab { TAB_PEOPLE, TAB_TABLE, TAB_NEW, TABS };
 static const char *const tab_names[TABS] = {"People", "Who may what", "Somebody new"};
 static const char *const tab_ids[TABS] = {"people", "table", "new"};
 
-enum pane { PANE_FRAME, PANE_LIST, PANE_PAGE, PANE_PICK, PANES };
+enum pane { PANE_FRAME, PANE_LIST, PANE_TOP, PANE_PAGE, PANE_PICK, PANES };
 
 enum look { LOOK_TAB, LOOK_CLOSE, LOOK_HEAD, LOOK_TITLE, LOOK_TEXT, LOOK_LINE, LOOK_PERSON,
 	LOOK_FACE, LOOK_BUTTON, LOOK_CHIP, LOOK_CARD, LOOK_PICTURE, LOOK_SWITCH, LOOK_WINDOW,
@@ -72,13 +72,15 @@ struct qoo_qooers {
 	struct qoo_launcher *launcher;
 	struct wl_event_source *timer;
 	enum tab tab;
-	uint32_t who;  // whom the page is about
+	uint32_t who;  // whom the page is about (0: nobody, `left` has gone)
+	char left[48]; // and what they were called
 	bool page;     // and that is what there is to see, where there is room for just one
 	bool invite;   // or how somebody new comes here
 	struct piece *pieces;
 	int n, room;
 	char lit[48];  // the piece that is pointed at,
 	bool keys;     // or that the keys are at
+	uint32_t moved; // when something else came to be where the pointer is
 	struct wlr_box view[PANES];
 	int scroll[PANES], full[PANES];
 	int w, h, ax, ay;
@@ -710,6 +712,20 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 	app->full[PANE_PAGE] += 18;
 }
 
+/* They were here a moment ago. */
+static void build_gone(struct qoo_qooers *app) {
+	int x = app->narrow ? EDGE : 26, w = app->view[PANE_PAGE].width - 2 * x, y = app->narrow ? 12 : 20;
+	if (app->narrow) {
+		add_button(app, PANE_PAGE, DO_BACK, "back", "‹  All", QUIET, x, y, button_width(app, "‹  All"));
+		y += button_height(app) + 14;
+	}
+	char line[96];
+	snprintf(line, sizeof(line), "%s has gone", app->left);
+	struct piece *p = add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "gone", line, x, y, w, 28);
+	p->n = 1;
+	add_text(app, PANE_PAGE, "Choose somebody in the list to see what they may do.", x, y + 34, w);
+}
+
 /* How somebody comes here who has not been yet. */
 static void build_invite(struct qoo_qooers *app, struct qoo_server *server) {
 	int x = app->narrow ? EDGE : 26, w = app->view[PANE_PAGE].width - 2 * x, y = app->narrow ? 12 : 20;
@@ -723,7 +739,7 @@ static void build_invite(struct qoo_qooers *app, struct qoo_server *server) {
 	p->n = 1;
 	y += 40;
 	const char *address = server->address;
-	bool signs = qoo_people_owned(server);
+	bool signs = address[0] ? server->address_signs : qoo_people_owned(server);
 	const char *const steps[][2] = {
 		{"1.  They open this in a browser",
 			"The address you have come in by yourself. A phone will do."},
@@ -741,7 +757,11 @@ static void build_invite(struct qoo_qooers *app, struct qoo_server *server) {
 		snprintf(id, sizeof(id), "step-%d", i + 1);
 		add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, id, steps[i][0], x, y, w, 24);
 		if (i == 0 && address[0]) {
-			add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "address", address, x + 22, y + 28, w - 22, 24);
+			int h = qoo_text_block(NULL, FONT, address, 0, 0, w - 22, 6, NULL);
+			p = add(app, PANE_PAGE, LOOK_TEXT, DO_NOTHING, "address", "", x + 22, y + 30, w - 22, h);
+			qoo_text_copy(p->note, sizeof(p->note), address);
+			p->on = true;
+			y += h - 18;
 			const char *copy = strcmp(app->copied, address) ? "Copy it" : "Copied, here in qoo";
 			p = add_button(app, PANE_PAGE, DO_COPY, "copy", copy, PLAIN, x + 22, y + 58,
 				button_width(app, copy));
@@ -766,13 +786,16 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 	if (app->first > n - app->columns) app->first = n - app->columns;
 	if (app->first < 0) app->first = 0;
 	int each = (w - names) / (app->columns + 1) - GAP;
+	/* What each column is stays where it is, however far down the names go. */
+	struct wlr_box *page = &app->view[PANE_PAGE], *top = &app->view[PANE_TOP];
+	*top = *page;
 	if (n > app->columns) { // (the others are to the left and right of those)
 		int bw = app->touch ? 46 : 38;
-		struct piece *p = add_button(app, PANE_PAGE, DO_COLUMNS, "before", "‹", QUIET,
+		struct piece *p = add_button(app, PANE_TOP, DO_COLUMNS, "before", "‹", QUIET,
 			x + w - 2 * bw - GAP, y, bw);
 		p->desktop = -1;
 		p->off = app->first == 0;
-		p = add_button(app, PANE_PAGE, DO_COLUMNS, "after", "›", QUIET, x + w - bw, y, bw);
+		p = add_button(app, PANE_TOP, DO_COLUMNS, "after", "›", QUIET, x + w - bw, y, bw);
 		p->desktop = 1;
 		p->off = app->first + app->columns >= n;
 		char line[80];
@@ -782,22 +805,25 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		} else {
 			snprintf(line, sizeof(line), "Desktop %d of %d", app->first + 1, n);
 		}
-		p = add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "which", line, x, y,
+		p = add(app, PANE_TOP, LOOK_TITLE, DO_NOTHING, "which", line, x, y,
 			w - 2 * bw - 2 * GAP, button_height(app));
 		p->n = 2;
 		y += button_height(app) + GAP;
 	}
-	add(app, PANE_PAGE, LOOK_HEAD, DO_NOTHING, "column-0", app->narrow ? "General" : "In general",
+	add(app, PANE_TOP, LOOK_HEAD, DO_NOTHING, "column-0", app->narrow ? "General" : "In general",
 		x + names + GAP, y, each, 22);
 	for (int c = 0; c < app->columns && c < n; c++) {
 		char id[48], name[96];
 		const struct place *at = &all[app->first + c];
 		desktop_name(app, at->output, at->desktop, name, sizeof(name));
 		snprintf(id, sizeof(id), "column-%d", app->first + c + 1);
-		add(app, PANE_PAGE, LOOK_HEAD, DO_NOTHING, id, name, x + names + GAP + (c + 1) * (each + GAP),
+		add(app, PANE_TOP, LOOK_HEAD, DO_NOTHING, id, name, x + names + GAP + (c + 1) * (each + GAP),
 			y, each, 22);
 	}
-	y += 28;
+	top->height = app->full[PANE_TOP] = y + 26;
+	page->y += top->height;
+	page->height -= top->height;
+	y = 2;
 	int h = app->touch ? 48 : 42;
 	struct wl_list *link = server->people.next;
 	bool last = false;
@@ -1004,11 +1030,16 @@ static bool build(struct qoo_qooers *app) {
 	app->w = area.width - 16 < MOST_W ? area.width - 16 : MOST_W;
 	app->h = area.height - 16 < MOST_H ? area.height - 16 : MOST_H;
 	app->narrow = app->w < NARROW;
-	/* Whoever it is about may have gone. Then it is about somebody else. */
+	/* Whoever it is about may have gone. Then it says that, and not what somebody else may
+	 * do: a click or a key that was on its way was not meant for them. */
 	struct qoo_person *who = qoo_person_by_id(server, app->who), *each;
-	if (!who || who->entry == QOO_ENTRY_ASKED || (!is_here(who) && !who->stays)) {
-		app->page = app->page && app->invite;
+	if (who && who->entry != QOO_ENTRY_ASKED && (is_here(who) || who->stays)) {
+		snprintf(app->left, sizeof(app->left), "%s", called(who));
+	} else if (app->left[0]) {
 		app->typing = false;
+		app->who = 0;
+		who = NULL;
+	} else {
 		who = NULL;
 		wl_list_for_each(each, &server->people, link) {
 			if (is_here(each) && (!who || (who == by->who || qoo_person_head(who)))) {
@@ -1067,8 +1098,10 @@ static bool build(struct qoo_qooers *app) {
 		if (!app->narrow || app->page) {
 			if (app->invite) {
 				build_invite(app, server);
-			} else {
+			} else if (who) {
 				build_page(app, who);
+			} else {
+				build_gone(app);
 			}
 		}
 	}
@@ -1303,7 +1336,8 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		return;
 	}
 	case LOOK_TEXT:
-		qoo_text_block(cr, FONT_SMALL, p->note, b->x, b->y, b->width, 8, dim_color);
+		qoo_text_block(cr, p->on ? FONT : FONT_SMALL, p->note, b->x, b->y, b->width, 8,
+			p->on ? text_color : dim_color);
 		return;
 	case LOOK_LINE:
 		fill(cr, b, 0, 1, 1, 1, 0.08);
@@ -1512,7 +1546,7 @@ void qoo_qooers_render(struct qoo_launcher *launcher) {
 			}
 		}
 		cairo_restore(cr);
-		if (pane != PANE_FRAME && app->full[pane] > view->height) {
+		if (pane != PANE_FRAME && pane != PANE_TOP && app->full[pane] > view->height) {
 			double bar = (double)(view->height - 8) * view->height / app->full[pane];
 			double at = (view->height - 8 - bar) * app->scroll[pane] / (app->full[pane] - view->height);
 			qoo_rounded_rect(cr, view->x + view->width - 7, view->y + 4 + at, 4, bar, 2);
@@ -1616,6 +1650,7 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 	struct qoo_cursor *by = launcher->cursor;
 	struct qoo_server *server = by->server;
 	struct piece p = *from;
+	bool keys = app->keys;
 	if (!qoo_cursor_admin(by) || p.does == DO_CLOSE) {
 		qoo_launcher_close(by);
 		return false;
@@ -1632,6 +1667,9 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 	bool change = who && can_change(app, who);
 	switch (p.does) {
 	case DO_TAB:
+		if (!app->who) {
+			app->left[0] = '\0';
+		}
 		app->tab = p.n;
 		app->page = app->invite = false;
 		app->scroll[PANE_PAGE] = 0;
@@ -1773,7 +1811,20 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 	default:
 		break;
 	}
-	return by->launcher == launcher && anew(launcher);
+	if (by->launcher != launcher || !anew(launcher)) {
+		return false;
+	}
+	app->moved = 0; // (what is where now is by their own doing)
+	if (keys && p.does == DO_PERSON) { // (what they may do is what one is there for)
+		for (int i = 0; i < app->n; i++) {
+			if (app->pieces[i].does == DO_LEVEL && app->pieces[i].on) {
+				snprintf(app->lit, sizeof(app->lit), "%s", app->pieces[i].id);
+				show(app);
+				return anew(launcher);
+			}
+		}
+	}
+	return true;
 }
 
 /* The next one in that direction, as it is on the screen. */
@@ -1806,7 +1857,12 @@ static void step(struct qoo_qooers *app, int dx, int dy) {
 		double off = dx ? fmax(0, fmax(from.y - (y + p->box.height), y - (from.y + from.height))) :
 			fmax(0, fmax(from.x - (x + p->box.width), x - (from.x + from.width)));
 		double beside = dx ? fabs(y - from.y) : fabs(x - from.x);
-		double far = ahead + 4 * off + 0.2 * beside;
+		double far = ahead + 4 * off + 0.2 * beside + (off > 0 ? 300 : 0); // (what is in line comes first)
+		/* (Sideways there is only what is in line, or the other half of the app.) */
+		if (dx && off > 0 && !((was->pane == PANE_LIST && p->pane == PANE_PAGE) ||
+				(was->pane == PANE_PAGE && p->pane == PANE_LIST))) {
+			continue;
+		}
 		if (ahead > 4 && (!best || far < least)) {
 			best = p;
 			least = far;
@@ -1916,7 +1972,11 @@ void qoo_qooers_click(struct qoo_launcher *launcher, double lx, double ly) {
 	struct qoo_qooers *app = launcher->qooers;
 	const struct piece *p = piece_at(launcher, lx, ly);
 	app->keys = false;
-	if (p) {
+	/* (What they were about to press has just made way for something else.) */
+	if (p && app->moved && qoo_now_msec() - app->moved < 500 && p->does != DO_PERSON &&
+			p->does != DO_TAB && p->does != DO_BACK && p->does != DO_CLOSE) {
+		return;
+	} else if (p) {
 		snprintf(app->lit, sizeof(app->lit), "%s", p->id);
 		run(launcher, p);
 		return;
@@ -1958,7 +2018,9 @@ void qoo_qooers_scroll(struct qoo_launcher *launcher, int rows) {
 	app->scroll[pane] += rows * 32;
 	clamp(app);
 	if (app->scroll[pane] != was) {
-		qoo_qooers_motion(launcher, x + launcher->x, y);
+		const struct piece *p = piece_at(launcher, x + launcher->x, y);
+		snprintf(app->lit, sizeof(app->lit), "%s", p ? p->id : "");
+		app->keys = false;
 		anew(launcher);
 	}
 }
@@ -1969,10 +2031,21 @@ void qoo_qooers_scroll(struct qoo_launcher *launcher, int rows) {
 void qoo_qooers_follow(struct qoo_launcher *launcher) {
 	struct qoo_qooers *app = launcher->qooers;
 	uint64_t drawn = app->drawn;
+	double x, y;
+	qoo_cursor_glass(launcher->cursor, &x, &y);
+	const struct piece *p = piece_at(launcher, x, y);
+	char was[sizeof(p->id)] = "";
+	if (p) {
+		snprintf(was, sizeof(was), "%s", p->id);
+	}
 	if (!build(app)) {
 		qoo_launcher_close(launcher->cursor);
 	} else if (app->drawn != drawn) {
-		if (!piece_named(app, app->lit)) {
+		if (!app->keys) {
+			p = piece_at(launcher, x, y);
+			snprintf(app->lit, sizeof(app->lit), "%s", p ? p->id : "");
+			app->moved = strcmp(app->lit, was) ? qoo_now_msec() : app->moved;
+		} else if (!piece_named(app, app->lit)) {
 			app->lit[0] = '\0';
 		}
 		qoo_qooers_render(launcher);

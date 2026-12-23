@@ -680,7 +680,7 @@ the main screen, behind *Admin* in the bar:
   it; one with a frame was chosen for that desktop.
 - *Somebody new*: whether they are asked about, and what new people and agents may do.
 
-On a phone the list comes first, and somebody's page after it. Who is no admin finds
+On a phone held upright the list comes first, and somebody's page after it. Who is no admin finds
 who is here, and their own name and colour, in *Settings → Who is here*.
 
 What somebody may not see is not named to them either: a desktop that is

@@ -581,7 +581,8 @@ struct qoo_server {
 	bool shared_pointer;                  // policy: every mouse drives cursor 1
 	uint32_t mod;                         // WLR_MODIFIER_* used for compositor bindings
 	const char *terminal_cmd;
-	char address[200]; // where others can come in, if whoever opened that has said so
+	char address[200];  // where others can come in, if whoever opened that has said so
+	bool address_signs; // and they sign in there
 	const char *screenshot_cmd;
 
 	uint64_t seq; // activity clock: bumped on every focus/key/pointer event
