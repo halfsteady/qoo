@@ -96,6 +96,21 @@ if [ -n "$TAILNET" ]; then
 fi
 [ -z "$SIGNIN" ] || [ -S "${QOO_TAILSCALED:-/var/run/tailscale/tailscaled.sock}" ] ||
 	fail "Tailscale does not run here in a way that it can be asked who somebody is"
+VIEWER=$(docker image inspect -f '{{index .Config.Labels "qoo.viewer"}}' "$IMAGE" 2>/dev/null) ||
+	fail "there is no image $IMAGE on this machine (./dev image makes it)"
+if [ -n "$DOOR" ]; then
+	SELF=$(dirname "$(readlink -f "$0")")
+	PAGE=$SELF/../collaboration/door/page
+	[ -d "$PAGE" ] || PAGE=$SELF/../share/qoo/door
+	[ -f "$SELF/qoo-door" ] && [ -f "$PAGE/index.html" ] || fail "qoo-door is not here"
+	[ "${VIEWER:-0}" -ge 2 ] 2>/dev/null ||
+		fail "the image $IMAGE is from before this version of qoo (./dev image makes it anew)"
+fi
+if [ -n "$SIGNIN" ]; then
+	WRONG=$(python3 -B "$SELF/qoo-gate" --check --listen "$TS:$WEB" --door "" \
+		${QOO_TAILSCALED:+--tailscaled "$QOO_TAILSCALED"} 2>&1) ||
+		fail "nobody could be let in: $(printf '%s\n' "$WRONG" | tail -1)"
+fi
 # (One of this session at that port makes room for the new one.)
 OLD=$(docker ps -aq --filter "name=^$PREFIX-$PORT\$")
 ports() {
@@ -116,7 +131,8 @@ for at in sys.argv[2:]:
         time.sleep(0.1)' "$1" "127.0.0.1:$PORT" "127.0.0.1:$WEB" \
 		${TS:+"$TS:$WEB"} $([ -z "$TS" ] || [ -n "$SIGNIN" ] || echo "$TS:$PORT") 2>&1
 }
-[ -n "$OLD" ] || WRONG=$(ports 0.5) || fail "$WRONG (another program has it? --port takes others)"
+# (Of one that has just been stopped, they are free in a moment.)
+[ -n "$OLD" ] || WRONG=$(ports $([ -n "$CHECK" ] && echo 0.5 || echo 5)) || fail "$WRONG (another program has it? --port takes others)"
 [ -z "$CHECK" ] || exit 0
 
 # What was begun and came to nothing is taken away again, however it ended.
@@ -165,10 +181,6 @@ WHERE="/vnc.html?autoconnect=1&resize=scale"
 set -- -v "$RUNTIME/$WAYLAND_DISPLAY:/qoo/wayland" \
 	-e WAYLAND_DISPLAY=/qoo/wayland -e XDG_RUNTIME_DIR=/tmp
 if [ -n "$DOOR" ]; then
-	SELF=$(dirname "$(readlink -f "$0")")
-	PAGE=$SELF/../collaboration/door/page
-	[ -d "$PAGE" ] || PAGE=$SELF/../share/qoo/door
-	[ -f "$SELF/qoo-door" ] && [ -f "$PAGE/index.html" ] || fail "qoo-door is not here"
 	NAMES="--name $(hostname | tr 'A-Z' 'a-z')"
 	if [ -n "$TAILNET" ]; then
 		# (It answers to the names this machine has there, and to no others.)

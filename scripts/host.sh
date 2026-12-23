@@ -33,15 +33,20 @@ display() {
 share() {
 	at=$1; shift
 	WAYLAND_DISPLAY=$at QOO_SOCKET=$RUNTIME/qoo-$at.sock XDG_RUNTIME_DIR=$RUNTIME \
-		PATH=$D/bin:$PATH sh scripts/qoo-share "$@"
+		PATH=$D/bin:$PATH $LIMIT sh scripts/qoo-share "$@"
+}
+LIMIT=
+
+answers() {
+	QOO_SOCKET=$RUNTIME/qoo-$1.sock timeout 5 "$D/bin/qooctl" outputs >/dev/null 2>&1
 }
 
 stop() {
 	running || { rm -f "$PIDFILE"; return 1; }
 	WD=$(display)
 	if [ -n "$WD" ]; then
-		share "$WD" stop >/dev/null 2>&1 || true
-		QOO_SOCKET=$RUNTIME/qoo-$WD.sock "$D/bin/qooctl" quit >/dev/null 2>&1 || true
+		(LIMIT="timeout 60"; share "$WD" stop) >/dev/null 2>&1 || true
+		QOO_SOCKET=$RUNTIME/qoo-$WD.sock timeout 5 "$D/bin/qooctl" quit >/dev/null 2>&1 || true
 		for i in $(seq 30); do
 			running || break
 			sleep 0.1
@@ -83,20 +88,22 @@ if ! share "${WD:-none}" --check --door --tailnet $SIGNIN --port "$PORT"; then
 		echo "Nothing was started. (QOO_HOST_PORT=5912 takes other ports, for one.)"
 	exit 1
 fi
-stop || true
+BEFORE=
+stop && BEFORE=" (the one that ran before is stopped)"
 
 : > "$LOG"
 QOO_HEADLESS_SIZE="${QOO_HEADLESS_SIZE:-1600x900}" QOO_DEFAULT_MOD=alt \
 	XDG_RUNTIME_DIR=$RUNTIME setsid sh scripts/hw.sh --headless >> "$LOG" 2>&1 < /dev/null &
 echo $! > "$PIDFILE"
 for i in $(seq "${QOO_HOST_WAIT:-200}"); do
-	[ -n "$(display)" ] && break
+	WD=$(display)
+	[ -n "$WD" ] && answers "$WD" && break
 	running || break
 	sleep 0.1
 done
 WD=$(display)
-if [ -z "$WD" ] || ! running; then
-	echo "qoo failed to start on this machine:"; tail -20 "$LOG"
+if [ -z "$WD" ] || ! running || ! answers "$WD"; then
+	echo "qoo failed to start on this machine$BEFORE:"; tail -20 "$LOG"
 	stop || true # (or it might still come, with nothing that knows of it)
 	exit 1
 fi

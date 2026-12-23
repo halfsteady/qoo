@@ -11470,6 +11470,10 @@ net = lambda name: os.path.join(fake, "nets", name)
 is_there = lambda name: os.path.exists(os.path.join(fake, name))
 if what == "info":
     sys.exit(is_there("no-docker"))
+elif what == "image":
+    if is_there("no-image"):
+        sys.exit("Error: No such image")
+    print("" if is_there("old-image") else 2)
 elif what == "ps":
     asked = next(w for w in words if w.startswith("name=^"))[6:]
     print(*[n for n in os.listdir(box("")) if (n == asked[:-1] if asked[-1] == "$" else n.startswith(asked))], sep="\\n")
@@ -11495,6 +11499,7 @@ elif what == "run":
 """
     QOOCTL = """#!/bin/sh
 echo "$QOO_SOCKET $*" >> "$FAKE/qooctl.log"
+[ ! -e "$FAKE/hangs" ] || exec sleep 100
 case "$1" in
 output-add) echo '{"ok": true, "name": "HEADLESS-9"}' ;;
 quit) rm -f "$XDG_RUNTIME_DIR/up" ;;
@@ -11525,8 +11530,7 @@ rm -f "$XDG_RUNTIME_DIR/qoo-wayland-7.sock"
                 f.write(text)
             os.chmod(path, 0o755)
         self.says("address", "127.0.0.2")
-        self.asked = socket.socket(socket.AF_UNIX)  # (Tailscale's own)
-        self.asked.bind(self.run + "/ts")
+        self.asked = tailscale(self.run + "/ts", {})
         self.port = next(p for p in range(24000, 25000, 7) if all(self.free(p + n) for n in (0, 180)))
         self.env = {**os.environ, "FAKE": self.fake, "XDG_RUNTIME_DIR": self.run, "QOO_TAILSCALED": self.run + "/ts",
                     "PATH": f"{tools}:{os.environ['PATH']}", "QOO_HOST_PORT": str(self.port), "QOO_SOCKET": "/another/one"}
@@ -11597,11 +11601,23 @@ def test_serving_a_session(s):
     assert f"-p 127.0.0.1:{at.port}:5900" in ran and "127.0.0.2:" not in ran and f"--network {net}" in ran, ran
     assert f"QOO_SOCKET={at.run}/qoo-wayland-7.sock" in ran and "/another/one" not in ran + at.told("qooctl.log"), ran
     # What is missing for a new one leaves the one there is alone.
-    first = pid()
+    first, index = pid(), at.top + "/collaboration/door/page/index.html"
+
+    def dead():
+        """(A socket that nobody listens at any more.)"""
+        with socket.socket(socket.AF_UNIX) as one:
+            one.bind(at.run + "/ts")
     for what, undo, word in (
             (lambda: at.says("address"), lambda: at.says("address", "127.0.0.2"), "Tailscale has no address"),
             (lambda: os.rename(at.run + "/ts", at.run + "/away"), lambda: os.rename(at.run + "/away", at.run + "/ts"),
              "Tailscale does not run"),
+            (lambda: os.rename(at.run + "/ts", at.run + "/away") or dead(), lambda: os.rename(at.run + "/away", at.run + "/ts"),
+             "nobody could be let in: qoo-gate: Tailscale does not answer"),
+            (lambda: at.says("address", "192.0.2.77"), lambda: at.says("address", "127.0.0.2"),
+             "does not have the address 192.0.2.77"),
+            (lambda: at.says("no-image"), lambda: os.unlink(at.fake + "/no-image"), "there is no image qoo-dev"),
+            (lambda: at.says("old-image"), lambda: os.unlink(at.fake + "/old-image"), "from before this version"),
+            (lambda: os.unlink(index), lambda: open(index, "w").close(), "qoo-door is not here"),
             (lambda: at.says("no-docker"), lambda: os.unlink(at.fake + "/no-docker"), "Docker")):
         what()
         good, said = at.do("host.sh")
@@ -11629,6 +11645,19 @@ def test_serving_a_session(s):
     time.sleep(1.6)
     assert at.left() == nothing and not os.path.exists(at.run + "/up"), at.left()
     at.says("slow", "0")
+    # One that says it runs, and does not answer, is not there; and one that does not
+    # when it is to end is ended.
+    at.says("hangs")
+    began = time.monotonic()
+    good, said = at.do("host.sh", QOO_HOST_WAIT="1")
+    assert not good and "failed to start on this machine:" in said and at.left() == nothing, (said, at.left())
+    assert time.monotonic() - began < 30
+    os.unlink(at.fake + "/hangs")
+    assert at.do("host.sh")[0]
+    at.says("hangs")
+    good, said = at.do("host.sh", QOO_HOST_WAIT="1")
+    assert not good and "(the one that ran before is stopped):" in said and at.left() == nothing, (said, at.left())
+    os.unlink(at.fake + "/hangs")
     # The viewer does not start: qoo runs, how to go on is said, the rest is gone.
     at.says("no-run")
     good, said = at.do("host.sh")

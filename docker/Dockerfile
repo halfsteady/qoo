@@ -49,4 +49,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends libjpeg-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=neatvnc /usr/local/lib/libneatvnc.so.0.0.0 /usr/local/lib/
 RUN ldconfig && ldd /usr/bin/wayvnc | grep -q /usr/local/lib/libneatvnc.so.0
+# (qoo-share asks for this: one more when it needs something that was not there.)
+LABEL qoo.viewer=2
 WORKDIR /src
