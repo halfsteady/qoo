@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include "shell.h"
@@ -108,9 +109,14 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 	} else {
 		for (int i = 0; i < visible_rows(launcher); i++) {
 			int at = launcher->scroll + i;
-			int row = at < launcher->nresults ? launcher->results[at] : LAUNCHER_RUN - 1;
+			int row = at < launcher->nresults ? launcher->results[at] : LAUNCHER_WINDOW - 1;
 			does = mix(does, &row, sizeof(row));
-			if (row == LAUNCHER_RUN) {
+			if (row == LAUNCHER_WINDOW) {
+				const struct qoo_found *f = &launcher->found[at - launcher->first_window];
+				does = mix(does, &f->id, sizeof(f->id));
+				does = mix(does, &f->opening, sizeof(f->opening));
+				does = mix(does, &f->gone, sizeof(f->gone));
+			} else if (row == LAUNCHER_RUN) {
 				does = mix(does, launcher->query, strlen(launcher->query));
 			}
 		}
@@ -122,11 +128,156 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 	popup_counts(launcher, true);
 }
 
+/* Was anything said of it, or of the window it belongs to? */
+static bool said_of(struct qoo_toplevel *window) {
+	for (int depth = 0; window && depth < 16; depth++, window = qoo_toplevel_parent(window)) {
+		if (!qoo_access_none(&window->access)) {
+			return true;
+		}
+	}
+	return window != NULL;
+}
+
+/* A launcher on a monitor is before everybody who looks at that, whoever opened it.
+ * May they all read there what this window is called? They can already if it is on the
+ * desktop that is showing; or else if nothing was said of it or of its desktop, and
+ * nobody whose place is at the main screen (`seat`: the cursor they have there) is kept
+ * from it. */
+static bool public_here(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
+	struct qoo_output *output = window->output;
+	if (output == qoo_cursor_output(cursor) && !window->minimized &&
+			qoo_toplevel_on_current(window)) {
+		return true;
+	}
+	int desktop = window->desktop;
+	uint32_t id = output->desktop_owner[desktop];
+	struct qoo_toplevel *owner = id ? qoo_toplevel_by_id(cursor->server, id) : NULL;
+	struct qoo_access *access = qoo_desktop_access(output, desktop);
+	if (!access || !qoo_access_none(access) || said_of(window) ||
+			(id && (!owner || said_of(owner)))) {
+		return false;
+	}
+	struct qoo_person *who;
+	wl_list_for_each(who, &cursor->server->people, link) {
+		if (who->seat && (qoo_level_on(who, output, desktop, NULL) < QOO_SEE ||
+				qoo_level_of(who, window, NULL) < QOO_SEE ||
+				(owner && qoo_level_of(who, owner, NULL) < QOO_SEE))) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* May it be among what `cursor` finds? What they see, on any desktop that is open to
+ * them; put away, only if they can bring it back. (Asked before anything of it is read
+ * or counted, and again when it is chosen.) */
+bool qoo_may_find(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
+	if (!cursor || cursor->server->locked || (cursor->guest && !cursor->own) || !window ||
+			!window->mapped || !window->output || window->output->going ||
+			wlr_box_empty(&window->output->box) || window->desktop < 0 ||
+			window->desktop >= window->output->ndesktops || !qoo_sees(cursor, window) ||
+			(window->minimized && !qoo_may_use(cursor, window))) {
+		return false;
+	}
+	return cursor->own || public_here(cursor, window);
+}
+
+/* What an app is called, in this launcher's list: one for a container has none of what
+ * is installed outside of that. */
+static const struct qoo_app *window_app(struct qoo_launcher *launcher, const char *id) {
+	for (int pass = 0; id && id[0] && pass < 3; pass++) {
+		for (int i = 0; i < launcher->apps->count; i++) {
+			const struct qoo_app *app = &launcher->apps->apps[i];
+			const char *key = pass == 1 ? app->wm_class : app->id;
+			if (pass == 2 && key) {
+				const char *dot = strrchr(key, '.');
+				key = dot ? dot + 1 : NULL;
+			}
+			if (key && !strcasecmp(key, id)) {
+				return app;
+			}
+		}
+	}
+	return NULL;
+}
+
+/* What is said of that window, as it is now. False if it is not there for them. */
+static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w,
+		struct qoo_found *f) {
+	struct qoo_cursor *cursor = launcher->cursor;
+	*f = (struct qoo_found){0};
+	if (!qoo_may_find(cursor, w)) {
+		return false;
+	}
+	f->id = w->id;
+	f->opening = w->opening;
+	f->minimized = w->minimized;
+	f->usable = qoo_may_use(cursor, w);
+	qoo_text_copy(f->title, sizeof(f->title), qoo_toplevel_title(w));
+	const char *id = w->xdg_toplevel->app_id;
+	const struct qoo_app *app = window_app(launcher, id);
+	qoo_text_copy(f->app, sizeof(f->app), app ? app->name : id ? id : "");
+	f->icon = app ? app->icon : NULL;
+	char label[160];
+	qoo_button_label(w->output, w->desktop, cursor->own ? cursor : NULL, label, sizeof(label));
+	bool number = label[strspn(label, "0123456789")] == '\0'; // (it has no name)
+	snprintf(f->desktop, sizeof(f->desktop), "%s%s", number ? "Desktop " : "", label);
+	return true;
+}
+
+/* The windows in the list as they are now: called something else, or on another desktop.
+ * Each stays in its row, so that nothing else gets under a click or an Enter that is on
+ * its way; and one that has gone leaves it empty. Has anything changed? */
+static bool found_follow(struct qoo_launcher *launcher) {
+	bool changed = false;
+	for (int i = 0; i < launcher->nfound; i++) {
+		struct qoo_found *f = &launcher->found[i], now;
+		if (f->gone) {
+			continue;
+		}
+		struct qoo_toplevel *w = qoo_toplevel_by_id(launcher->cursor->server, f->id);
+		if (!found_describe(launcher, w, &now) || now.opening != f->opening) {
+			now = (struct qoo_found){.id = f->id, .opening = f->opening, .gone = true};
+		}
+		if (now.gone || now.minimized != f->minimized || now.usable != f->usable ||
+				strcmp(now.title, f->title) || strcmp(now.app, f->app) ||
+				strcmp(now.desktop, f->desktop)) {
+			*f = now;
+			changed = true;
+		}
+	}
+	return changed;
+}
+
+/* The windows whose title or app has what was typed in it, the one in front first. */
+static void found_search(struct qoo_launcher *launcher) {
+	char word[sizeof(launcher->query)];
+	const char *from = launcher->query + strspn(launcher->query, " ");
+	size_t n = strlen(from);
+	while (n > 0 && from[n - 1] == ' ') {
+		n--;
+	}
+	snprintf(word, sizeof(word), "%.*s", (int)n, from);
+	launcher->nfound = 0;
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &launcher->cursor->server->toplevels, link) {
+		struct qoo_found *f = &launcher->found[launcher->nfound];
+		if (!word[0] || launcher->nfound == LAUNCHER_WINDOWS) {
+			return;
+		}
+		if (found_describe(launcher, w, f) &&
+				(strcasestr(f->title, word) || strcasestr(f->app, word))) {
+			launcher->nfound++;
+		}
+	}
+}
+
 static void launcher_render(struct qoo_launcher *launcher) {
 	if (launcher->sheet) {
 		qoo_sheet_render(launcher);
 		return;
 	}
+	found_follow(launcher);
 	struct qoo_cursor *cursor = launcher->cursor;
 	int rows = visible_rows(launcher);
 	launcher->height = LAUNCHER_SEARCH + rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
@@ -135,6 +286,7 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	cairo_t *cr = qoo_canvas_begin_at(qoo_own_dense(cursor), launcher->width,
 		launcher->height, &buffer);
 	if (!cr) {
+		wlr_scene_node_set_enabled(&launcher->node->node, false);
 		return;
 	}
 	int w = launcher->width, h = launcher->height;
@@ -165,7 +317,8 @@ static void launcher_render(struct qoo_launcher *launcher) {
 		cairo_restore(cr);
 		tx += tw - shift;
 	} else {
-		qoo_text_draw(cr, "Sans 13", "Search apps, or type a command", tx + 6,
+		qoo_text_draw(cr, "Sans 13", launcher->find_only ? "Search open windows" :
+			"Search windows and apps, or type a command", tx + 6,
 			ty, w - 40, dim_color);
 	}
 	cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
@@ -178,6 +331,11 @@ static void launcher_render(struct qoo_launcher *launcher) {
 
 	/* Results. */
 	double y = LAUNCHER_PAD + LAUNCHER_SEARCH;
+	double icon_size = 28, ix = 18, name_x = ix + icon_size + 12;
+	if (launcher->find_only && !launcher->nresults) {
+		qoo_text_draw(cr, "Sans 10", launcher->query[0] ? "No open window has that in its name" :
+			"Type what a window or its app is called", 20, y + 12, w - 40, dim_color);
+	}
 	for (int row = 0; row < rows && launcher->nresults > 0; row++) {
 		int index = launcher->scroll + row;
 		if (index >= launcher->nresults) {
@@ -189,6 +347,23 @@ static void launcher_render(struct qoo_launcher *launcher) {
 			cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
 				cursor->color[2], 0.28);
 			cairo_fill(cr);
+		}
+		if (launcher->results[index] == LAUNCHER_WINDOW) {
+			const struct qoo_found *f = &launcher->found[index - launcher->first_window];
+			if (f->gone) {
+				qoo_text_draw(cr, "Sans 11", "This window is not there any more", name_x,
+					ry + 12, w - (int)name_x - 20, dim_color);
+				continue;
+			}
+			char detail[360];
+			snprintf(detail, sizeof(detail), "Open%s%s · %s%s%s", f->app[0] ? " · " : "",
+				f->app, f->desktop, f->minimized ? " · put away" : "",
+				f->usable ? "" : " · view only");
+			qoo_icon_draw(cr, f->icon, f->app[0] ? f->app : f->title, ix,
+				ry + (LAUNCHER_ROW - icon_size) / 2, icon_size);
+			qoo_text_draw(cr, "Sans 11", f->title, name_x, ry + 4, w - (int)name_x - 20, text_color);
+			qoo_text_draw(cr, "Sans 9", detail, name_x, ry + 23, w - (int)name_x - 20, dim_color);
+			continue;
 		}
 		if (launcher->results[index] == LAUNCHER_RUN) {
 			char line[192];
@@ -204,10 +379,8 @@ static void launcher_render(struct qoo_launcher *launcher) {
 			continue;
 		}
 		struct qoo_app *app = &launcher->apps->apps[launcher->results[index]];
-		double icon_size = 28, ix = 18, iy = ry + (LAUNCHER_ROW - icon_size) / 2;
-		qoo_icon_draw(cr, app->icon, app->name, ix, iy, icon_size);
+		qoo_icon_draw(cr, app->icon, app->name, ix, ry + (LAUNCHER_ROW - icon_size) / 2, icon_size);
 		qoo_text_size("Sans 11", app->name, 0, &tw, &th);
-		double name_x = ix + icon_size + 12;
 		int name_w = qoo_text_draw(cr, "Sans 11", app->name, name_x,
 			ry + (LAUNCHER_ROW - th) / 2.0, w - (int)name_x - 20, text_color);
 		if (app->detail && app->detail[0]) {
@@ -228,6 +401,7 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	}
 	qoo_canvas_end(cr);
 	qoo_scene_set_buffer(launcher->node, buffer);
+	wlr_scene_node_set_enabled(&launcher->node->node, true);
 	wlr_buffer_drop(buffer);
 	qoo_popup_changed(launcher);
 }
@@ -261,21 +435,34 @@ static bool command_runs(const char *command) {
  * name and no app's ("top" is not meant to find "Lock screen: cover the
  * desktop"). Where nothing matches at all, the row says so. */
 static void launcher_refilter(struct qoo_launcher *launcher) {
-	int score = 0;
-	launcher->nresults = qoo_apps_filter(launcher->apps, launcher->query,
-		launcher->results, LAUNCHER_MAX_RESULTS - 1, &score);
-	launcher->runnable = launcher->query[strspn(launcher->query, " ")] &&
+	launcher->first_window = -1;
+	launcher->selected = launcher->scroll = 0;
+	bool typed = launcher->query[strspn(launcher->query, " ")] != 0;
+	found_search(launcher);
+	int score = 0, n = launcher->nfound;
+	int *rows = launcher->results;
+	int apps = launcher->find_only ? 0 : qoo_apps_filter(launcher->apps, launcher->query,
+		rows, LAUNCHER_MAX_RESULTS - n - 1, &score);
+	launcher->runnable = typed && !launcher->find_only &&
 		(launcher->contained || command_runs(launcher->query));
-	if (launcher->runnable || (launcher->nresults == 0 &&
-			launcher->query[strspn(launcher->query, " ")])) {
-		int at = launcher->runnable && score < 60 ? 0 : launcher->nresults;
-		memmove(launcher->results + at + 1, launcher->results + at,
-			(size_t)(launcher->nresults - at) * sizeof(launcher->results[0]));
-		launcher->results[at] = LAUNCHER_RUN;
+	/* (What the start of an app's name, or a command, does on Enter does not depend on
+	 * what is open: the windows are under those. Anything else is about a window first.) */
+	bool run_first = launcher->runnable && score < 60;
+	int at = score >= 80 || run_first ? apps : 0;
+	if (n) {
+		memmove(rows + at + n, rows + at, (size_t)(apps - at) * sizeof(*rows));
+		for (int i = 0; i < n; i++) {
+			rows[at + i] = LAUNCHER_WINDOW;
+		}
+		launcher->first_window = at + (run_first ? 1 : 0);
+	}
+	launcher->nresults = apps + n;
+	if (launcher->runnable || (typed && !launcher->find_only && !launcher->nresults)) {
+		int run = run_first ? 0 : launcher->nresults;
+		memmove(rows + run + 1, rows + run, (size_t)(launcher->nresults - run) * sizeof(*rows));
+		rows[run] = LAUNCHER_RUN;
 		launcher->nresults++;
 	}
-	launcher->selected = 0;
-	launcher->scroll = 0;
 }
 
 static void launcher_select(struct qoo_launcher *launcher, int index) {
@@ -321,7 +508,20 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 static bool launcher_activate(struct qoo_launcher *launcher) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_server *server = cursor->server;
-	if (launcher->nresults == 0) {
+	if (launcher->nresults && launcher->results[launcher->selected] == LAUNCHER_WINDOW) {
+		if (found_follow(launcher)) {
+			launcher_render(launcher);
+		}
+		struct qoo_found *f = &launcher->found[launcher->selected - launcher->first_window];
+		struct qoo_toplevel *w = f->gone ? NULL : qoo_toplevel_by_id(server, f->id);
+		if (!w) {
+			return true; // (there is nothing to go to)
+		}
+		qoo_launcher_close(cursor);
+		qoo_desktop_visit(cursor, w);
+		return false;
+	}
+	if (!launcher->nresults || launcher->find_only || !qoo_may_open(cursor)) {
 		return true;
 	} else if (launcher->results[launcher->selected] == LAUNCHER_RUN) {
 		if (!launcher->runnable) {
@@ -567,7 +767,7 @@ static void launcher_put(struct qoo_launcher *launcher, int x, int y) {
 }
 
 void qoo_launcher_open(struct qoo_cursor *cursor) {
-	if (cursor->launcher || cursor->server->locked || !qoo_may_open(cursor)) {
+	if (cursor->launcher || cursor->server->locked || (cursor->guest && !cursor->own)) {
 		return;
 	}
 	struct qoo_server *server = cursor->server;
@@ -576,6 +776,7 @@ void qoo_launcher_open(struct qoo_cursor *cursor) {
 		return;
 	}
 	struct qoo_grant *grant = qoo_lent(cursor);
+	launcher->find_only = !qoo_may_open(cursor);
 	launcher->contained = grant && grant->apart == QOO_APART_BOX;
 	launcher->apps = qoo_apps_load(server, !grant,
 		!grant && (!cursor->own || qoo_cursor_admin(cursor)), launcher->contained);
@@ -621,6 +822,8 @@ void qoo_launcher_obey(struct qoo_cursor *cursor) {
 	if (cursor->launcher && cursor->launcher->sheet &&
 			!qoo_sheet_shows(cursor->launcher->sheet, cursor)) {
 		qoo_launcher_close(cursor);
+	} else if (cursor->launcher && found_follow(cursor->launcher)) {
+		launcher_render(cursor->launcher);
 	}
 }
 
@@ -628,6 +831,8 @@ void qoo_launcher_obey(struct qoo_cursor *cursor) {
 void qoo_launcher_follow(struct qoo_cursor *cursor) {
 	if (cursor->launcher && cursor->launcher->sheet) {
 		qoo_sheet_follow(cursor->launcher);
+	} else if (cursor->launcher && found_follow(cursor->launcher)) {
+		launcher_render(cursor->launcher);
 	}
 }
 
@@ -737,19 +942,40 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 		qoo_sheet_describe(launcher, out);
 		return;
 	}
+	if (found_follow(launcher)) {
+		launcher_render(launcher);
+	}
 	fprintf(out, "{\"cursor\":%u,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,"
 		"\"row_height\":%d,\"first_row_y\":%d,\"selected\":%d,\"query\":",
 		cursor->id, launcher->x, launcher->y, launcher->width, launcher->height,
 		LAUNCHER_ROW, launcher->y + LAUNCHER_PAD + LAUNCHER_SEARCH,
 		launcher->selected);
 	qoo_json_string(out, launcher->query);
+	fprintf(out, ",\"first_window\":%d,\"windows\":[", launcher->first_window);
+	for (int i = 0; i < launcher->nfound; i++) {
+		const struct qoo_found *f = &launcher->found[i];
+		fputs(i ? ",{\"title\":" : "{\"title\":", out);
+		qoo_json_string(out, f->title);
+		fputs(",\"app\":", out);
+		qoo_json_string(out, f->app);
+		fputs(",\"desktop\":", out);
+		qoo_json_string(out, f->desktop);
+		fprintf(out, ",\"minimized\":%s,\"usable\":%s,\"gone\":%s}",
+			f->minimized ? "true" : "false", f->usable ? "true" : "false",
+			f->gone ? "true" : "false");
+	}
+	fputc(']', out);
 	int run = -1;
 	bool first = true;
+	int apps = 0;
 	fputs(",\"results\":[", out);
 	for (int i = 0; i < launcher->nresults; i++) {
+		if (launcher->results[i] == LAUNCHER_WINDOW) {
+			continue;
+		}
 		if (launcher->results[i] == LAUNCHER_RUN) {
 			run = i;
-		} else if (i <= 20) {
+		} else if (apps++ < 21) {
 			fputs(first ? "" : ",", out);
 			first = false;
 			qoo_json_string(out, launcher->apps->apps[launcher->results[i]].name);

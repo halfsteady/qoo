@@ -956,6 +956,25 @@ which counts where nobody has chosen; `./dev host` proposes Alt that way.
 `Mod` is **Super** on real hardware and **Alt** in the demo (`QOO_MOD=super|alt`).
 A shortcut acts for the cursor whose keyboard pressed it.
 
+**Finding a window.** Type part of what it or its app is called into *Apps*: up to
+five open windows are among what is found, each with its app and its desktop, and
+**Enter** goes there. What starts an app goes on doing that: the start of an app's
+name, or of a word in it, keeps the apps first, and so does a command. `foot` opens
+a terminal; `invoice` goes to the invoice that is open.
+
+On a screen of your own you find what you may see on any desktop that is open to
+you, and only your view moves. *View only* is one you can look at and not type
+into; *put away* is one that comes back when you go there. Whoever may open no
+apps where they are can still search with the shortcut. *Apps* on a monitor is
+before everybody who looks at that: what is not on the desktop that is showing
+is found there only if nothing was said of who may see it, or its desktop. While
+the list is open a row stays with its window, also when that is called something
+else; if it is closed the row is empty, and does nothing.
+
+In `qooctl launcher CURSOR`, `windows` has them (`gone` for an empty row) and
+`results` the apps. `first_window` is the row of the first of them (−1: there is
+none); it, `selected` and `run_row` count all rows from zero.
+
 | | |
 |---|---|
 | `Mod+Space` or `Mod+D`, or right-click the desktop | my launcher |

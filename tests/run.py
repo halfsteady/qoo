@@ -15566,6 +15566,211 @@ def test_what_is_open_stays_when_the_screen_turns(s):
     s.alive()
 
 
+def find_rows(s, cursor, text, by=None):
+    control = by or s
+    control.cmd("launcher", cursor, "close")
+    assert control.cmd("launcher", cursor, "open")["launcher"]["windows"] == []
+    assert control.cmd("type", cursor, text=text)["ok"]
+    return control.cmd("launcher", cursor)["launcher"]
+
+
+def test_find_a_window_or_start_an_app(s):
+    """Enter keeps its old meaning for an app word or a leading command."""
+    s.cmd("move", 1, 450, 350)
+    out = screen_name(s)
+    apps = os.path.join(s.dir, ".local", "share", "applications")
+    os.makedirs(apps, exist_ok=True)
+    with open(os.path.join(apps, "org.example.ink.desktop"), "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Sketch Inkpad\n"
+                "Exec=foot -a org.example.ink -T fresh sleep 60\n")
+    editor = Told(s, 1, "org.example.ink")
+    w = editor.new("invoice")
+    editor.new("topaz")
+    menu = find_rows(s, 1, "top")
+    assert menu["run_row"] == menu["selected"] == 0 and menu["first_window"] > 0, menu
+    assert menu["windows"][0]["title"] == "topaz"
+    menu = find_rows(s, 1, "inkpad")
+    assert menu["selected"] == 0 and menu["results"][0] == "Sketch Inkpad", menu
+    assert menu["first_window"] > 0 and {r["title"] for r in menu["windows"]} == {"invoice", "topaz"}
+    s.cmd("key", 1, "Return")
+    fresh = titled(s, "fresh")["id"]
+    assert fresh != w
+
+    s.cmd("output-add", "1280x720", "SIDE")
+    s.cmd("desktop-name", "SIDE", 2, "Sketches")
+    s.cmd("send", w, "screen", "SIDE")
+    s.cmd("send", w, "desktop", 2)
+    s.cmd("minimize", w)
+    before = set(s.windows())
+    menu = find_rows(s, 1, "INVOICE")
+    assert menu["selected"] == menu["first_window"] == 0, menu
+    assert menu["windows"] == [{"title": "invoice", "app": "Sketch Inkpad",
+                                "desktop": "Sketches", "minimized": True, "usable": True,
+                                "gone": False}], menu
+    s.cmd("key", 1, "Return")
+    assert s.cursors()[1]["focus"] == w and not s.windows()[w]["minimized"]
+    assert s.cursors()[1]["output"] == "SIDE" and s.cursors()[1]["desktop"] == 2
+    assert set(s.windows()) == before
+    menu = find_rows(s, 1, "topaz")
+    assert menu["first_window"] == 0, menu
+    s.cmd("click", 1, menu["x"] + 24, menu["first_row_y"] + 14)
+    assert s.cursors()[1]["output"] == out and s.cursors()[1]["focus"] == titled(s, "topaz")["id"]
+    share, agent = lend(s, "windows=all", f"screen={out}", "limited")
+    assert not find_rows(s, share["cursor"], "invoice", agent)["windows"]
+
+
+def test_find_what_can_be_said_in_public(s):
+    """The main launcher, a guest's separate picture, and the control socket."""
+    out = screen_name(s)
+    s.cmd("move", 1, 700, 400)
+    editor = Told(s, 1, "publiceditor")
+    editor.new("casepublic")
+    closed = editor.new("casepayroll")
+    s.cmd("send", closed, "desktop", 2)
+    s.cmd("desktop-name", out, 2, "Payroll")
+    restricted = editor.new("caseletter")
+    alex = Own(s, "Alex")
+    s.cmd("person", alex.who, "admin", "off")
+    level(s, "Alex", "desktop", out, 2, "nothing")
+    level(s, "Alex", "window", restricted, "use")
+    Told(s, alex.cursor, "theirs").new("casetheirs")  # (opened there, on a desktop of everybody's)
+    guest = Guest(s)
+    before = steady(s, guest.id)
+    names = lambda menu: {row["title"] for row in menu["windows"]}
+    # What the screen shows already can be found on it, whatever was said of it.
+    assert names(find_rows(s, 1, "case")) == {"casepublic", "caseletter", "casetheirs"}
+    s.cmd("send", restricted, "desktop", 3)
+    menu = find_rows(s, 1, "case")
+    assert names(menu) == {"casepublic", "casetheirs"}, menu
+    for secret in ("caseletter", "casepayroll", "Payroll"):
+        assert secret not in json.dumps(menu)
+    assert steady(s, guest.id) == before
+    # Nor is it if somebody whose place is there is kept from it.
+    s.cmd("person", alex.who, "window", restricted, "default")
+    assert names(find_rows(s, 1, "case")) == {"casepublic", "caseletter", "casetheirs"}
+    kim = s.cmd("cursor-new", "Kim")["cursor"]["id"]
+    s.cmd("person", kim, "admin", "off")
+    level(s, kim, "level", "box")
+    assert names(find_rows(s, 1, "case")) == {"casepublic", "casetheirs"}
+    level(s, kim, "level", "use")
+    assert steady(s, guest.id) == before
+    s.cmd("launcher", 1, "close")
+    own = find_rows(s, alex.cursor, "case")["windows"]
+    assert {r["title"] for r in own} == {"casepublic", "caseletter", "casetheirs"}, own
+    assert steady(s, guest.id) == before
+
+
+def test_find_only_what_i_can_see(s):
+    """Boxes and hidden matches change no row, count, height or choice."""
+    out = screen_name(s)
+    s.cmd("move", 1, 600, 400)
+    app = Told(s, 1, "privatemarker")
+    w = app.new("needlework")
+    s.cmd("send", w, "desktop", 3)
+    alex = Own(s, "Alex")
+    s.cmd("person", alex.who, "admin", "off")
+    level(s, "Alex", "desktop", out, 2, "nothing")
+    level(s, "Alex", "window", w, "see")
+    level(s, "Alex", "level", "see")
+    level(s, "Alex", "opens", "off")
+    alex.cmd("key", "alt+space")
+    alex.cmd("type", "foot")
+    limited = sheet(s, alex.cursor)
+    assert limited and not limited["results"] and limited["run_row"] == -1, limited
+    first = find_rows(s, alex.cursor, "needle")
+    assert first["windows"] == [{"title": "needlework", "app": "privatemarker",
+                                 "desktop": "Desktop 3", "minimized": False, "usable": False,
+                                 "gone": False}], first
+    absent = find_rows(s, alex.cursor, "needlesecret")
+    assert not absent["windows"] and absent["first_window"] == -1
+    hidden = []
+    for i in range(7):
+        hidden.append(app.new(f"needlesecret{i}"))
+        level(s, "Alex", "window", hidden[-1], "box" if i % 2 else "nothing")
+    assert find_rows(s, alex.cursor, "needlesecret") == absent
+    assert find_rows(s, alex.cursor, "needle") == first
+    alex.cmd("key", "Return")
+    assert alex.desktop() == 3 and s.cursors()[alex.cursor]["focus"] != w
+    assert s.cmd("desktops")["screens"][0]["current"] == 1
+    s.cmd("minimize", w)
+    assert not find_rows(s, alex.cursor, "needle")["windows"]
+    level(s, "Alex", "window", w, "use")
+    assert find_rows(s, alex.cursor, "needle")["windows"][0]["minimized"]
+    alex.cmd("key", "Return")
+    assert s.cursors()[alex.cursor]["focus"] == w and not s.windows()[w]["minimized"]
+    for item in hidden:
+        level(s, "Alex", "window", item, "see")
+    assert len(find_rows(s, alex.cursor, "needle")["windows"]) == 5
+
+
+def test_what_was_found_changes(s):
+    """While the list is open each row stays with its window, whatever that is called by
+    now and wherever it is. One that is gone, or not for them any more, says nothing, and
+    Enter there does nothing: no other row gets under it."""
+    out = screen_name(s)
+    s.cmd("move", 1, 600, 400)
+    app = Told(s, 1)
+    target, other = app.new("statement"), app.new("statement-May")
+    s.cmd("send", target, "desktop", 3)
+    share, agent = lend(s, "windows=all", "helper")
+    c = share["cursor"]
+    rows = lambda by=s, cursor=1: [(w["title"], w["desktop"], w["gone"])
+                                   for w in by.cmd("launcher", cursor)["launcher"]["windows"]]
+    find_rows(s, c, "statement", agent)
+    assert rows(agent, c) == [("statement-May", "Desktop 1", False), ("statement", "Desktop 3", False)]
+    agent.cmd("key", c, "Down")
+    s.cmd("desktop-open", out, 3, c, "off")
+    assert rows(agent, c) == [("statement-May", "Desktop 1", False), ("", "", True)]
+    before = s.cursors()[c]["focus"]
+    agent.cmd("key", c, "Return")
+    assert s.cursors()[c]["focus"] == before and s.cursors()[c]["launcher"]
+    assert len(find_rows(s, c, "statement", agent)["windows"]) == 1
+    s.cmd("desktop-open", out, 3, c, "on")
+    find_rows(s, c, "statement", agent)
+    agent.cmd("key", c, "Down")
+    assert agent.cmd("key", c, "Return")["ok"]
+    assert s.cursors()[c]["focus"] == target and s.cursors()[c]["desktop"] == 3
+    assert s.cmd("desktops")["screens"][0]["current"] == 1
+    # It is called something else, and is on another desktop, when Enter comes.
+    height = find_rows(s, 1, " statement ")["height"]
+    order = [w[0] for w in rows()]
+    if order[1] == "statement":
+        s.cmd("key", 1, "Down")
+    app.do("call", "statement", "working...")
+    titled(s, "working...")
+    s.cmd("send", target, "desktop", 2)
+    assert ("working...", "Desktop 2", False) in rows() and len(rows()) == 2, rows()
+    menu = sheet(s)
+    assert menu["height"] == height and menu["windows"][menu["selected"]]["title"] == "working...", (height, menu)
+    s.cmd("key", 1, "Return")
+    assert s.cursors()[1]["focus"] == target and s.cursors()[1]["desktop"] == 2
+    # One that is closed takes nothing with it.
+    find_rows(s, 1, "statement")
+    app.do("hide", "statement-May")
+    wait_for(lambda: rows() == [("", "", True)], "the row to be empty")
+    s.cmd("key", 1, "Return")
+    assert s.cursors()[1]["launcher"] and s.cursors()[1]["focus"] == target
+    s.alive()
+
+
+def test_find_on_an_infinite_desktop(s):
+    """An independent view moves to the match without taking anybody else along."""
+    s.cmd("move", 1, 600, 400)
+    out = screen_name(s)
+    s.cmd("desktop-infinite", out, 1, "on")
+    w = Told(s, 1).new("findme")
+    alex, robin = Own(s, "Alex", "1000x700"), Own(s, "Robin")
+    main, other = infinite(s), view_of(s, robin)
+    alex.cmd("view", "pan", 5000, 0)
+    at, left = s.windows()[w], lambda: view_of(s, alex)["x"] - 500
+    assert left() > at["x"] + 100, (left(), at)  # (it goes over the edge, to the left)
+    assert find_rows(s, alex.cursor, "findme")["first_window"] == 0
+    alex.cmd("key", "Return")
+    wait_for(lambda: left() < at["x"], "all of it to be in their view")
+    assert s.cursors()[alex.cursor]["focus"] == w
+    assert infinite(s) == main and view_of(s, robin) == other
+
+
 def test_what_is_closed_is_not_told(s):
     """Of a desktop that is not for them, and of a window that is not there for
     them, somebody who is no admin finds no name: not in the bar, in what it says
@@ -17209,6 +17414,8 @@ TESTS = [
     test_a_window_on_every_infinite_desktop,
     test_each_gets_their_own_answer,
     test_waiting_for_a_desktop,
+    test_find_a_window_or_start_an_app, test_find_what_can_be_said_in_public,
+    test_find_only_what_i_can_see, test_what_was_found_changes, test_find_on_an_infinite_desktop,
     test_what_is_closed_is_not_told,
     test_the_bar_says_if_there_are_apps, test_a_bar_with_little_room, test_a_main_screen_with_little_room,
     test_a_bar_has_a_way_to_everything, test_a_list_goes_on_being_of_what_there_is,

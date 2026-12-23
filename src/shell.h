@@ -109,6 +109,16 @@ void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
  */
 #define LAUNCHER_MAX_RESULTS 256
 #define LAUNCHER_RUN (-1) // the row that runs what was typed, as a command
+#define LAUNCHER_WINDOW (-2)
+#define LAUNCHER_WINDOWS 5
+struct qoo_found { // a window that is open, among what was searched for
+	uint32_t id, opening;
+	bool gone; // or not for them any more: the row stays, and says nothing of it
+	bool minimized, usable;
+	char title[256], app[128], desktop[176];
+	const char *icon; // of that app, in the launcher's list
+};
+
 struct qoo_sheet;
 struct qoo_launcher {
 	struct qoo_cursor *cursor;
@@ -120,7 +130,10 @@ struct qoo_launcher {
 
 	char query[128];
 	struct qoo_app_list *apps;
-	int results[LAUNCHER_MAX_RESULTS]; // an app, or LAUNCHER_RUN
+	struct qoo_found found[LAUNCHER_WINDOWS];
+	int nfound, first_window;
+	bool find_only; // they may open no apps where they are
+	int results[LAUNCHER_MAX_RESULTS]; // app indices, LAUNCHER_WINDOW or LAUNCHER_RUN
 	int nresults;
 	bool runnable; // what is typed names a program there is
 	bool contained; // it runs in a container, with what is in that
@@ -136,6 +149,10 @@ struct qoo_launcher {
 	xkb_keysym_t repeat_sym;
 	char repeat_text[8];
 };
+bool qoo_may_find(struct qoo_cursor *cursor, struct qoo_toplevel *window);
+void qoo_button_label(struct qoo_output *output, int desktop, struct qoo_cursor *own,
+	char *label, size_t size);
+void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window);
 int qoo_popup_private_height(struct qoo_launcher *launcher, struct qoo_cursor *reader);
 struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor);
 void qoo_launcher_fade(struct qoo_launcher *launcher, struct wlr_scene_buffer *tag);

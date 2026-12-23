@@ -210,15 +210,22 @@ static void draw_more(cairo_t *cr, double x, double y) {
 	cairo_stroke(cr);
 }
 
+/* What a desktop is called in the bar: of somebody's own screen, or of a monitor. */
+void qoo_button_label(struct qoo_output *output, int desktop, struct qoo_cursor *own,
+		char *label, size_t size) {
+	if (own && output->desktop_owner[desktop]) { // (if they may know its app)
+		qoo_desktop_words(output, desktop, own, label, size, true);
+	} else {
+		qoo_desktop_label(output, desktop, label, size);
+	}
+}
+
 /* What is on the button of a desktop, and how wide that is, with no more than
  * `most` for its name. */
 static int desktop_button(struct qoo_panel *panel, int d, int most, char *label,
 		size_t size, int *text_width) {
 	struct qoo_output *output = panel->output;
-	qoo_desktop_label(output, d, label, size);
-	if (panel->own && output->desktop_owner[d]) { // (if they may know its app)
-		qoo_desktop_words(output, d, panel->own, label, size, true);
-	}
+	qoo_button_label(output, d, panel->own, label, size);
 	qoo_text_size(PANEL_FONT, label, 0, text_width, NULL);
 	/* A number gets a square; a name gets the room it needs. */
 	int width = output->desktop_names[d][0] || output->desktop_owner[d] ?

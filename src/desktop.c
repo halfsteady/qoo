@@ -509,12 +509,13 @@ static void desktop_switch(struct qoo_output *output, int desktop,
  * looking at that desktop it is kept going out of sight, and the cursor works
  * there. */
 static void cursor_go(struct qoo_cursor *cursor, struct qoo_output *output,
-		int desktop, bool take) {
+		int desktop, bool take, bool visit) {
 	struct qoo_server *server = output->server;
 	struct qoo_output *at = NULL;
 	int on = qoo_cursor_desktop(cursor, &at);
 	if (desktop < 0 || desktop >= output->ndesktops ||
-			(at != output && (!cursor->own || wlr_box_empty(&output->box))) ||
+			(at != output && ((!cursor->own && !visit) || wlr_box_empty(&output->box))) ||
+			(visit && cursor->fence && cursor->fence != output) ||
 			(at == output && on == desktop) ||
 			!qoo_desktop_open_to(output, desktop, cursor)) {
 		return;
@@ -567,7 +568,7 @@ static void cursor_go(struct qoo_cursor *cursor, struct qoo_output *output,
 void qoo_desktop_go(struct qoo_output *output, int desktop,
 		struct qoo_cursor *by, bool take) {
 	if (by && qoo_cursor_roams(by)) {
-		cursor_go(by, output, desktop, take);
+		cursor_go(by, output, desktop, take, false);
 		return;
 	}
 	if (by && by->away && desktop == output->desktop &&
@@ -595,6 +596,36 @@ void qoo_desktop_go(struct qoo_output *output, int desktop,
 	}
 	desktop_switch(output, desktop, by);
 	qoo_desktop_drop_strays(output->server);
+}
+
+/* A permitted search result gives a roaming cursor a specific destination
+ * on another screen. Go straight there without visiting its front desktop. */
+void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
+	if (!qoo_may_find(cursor, window)) {
+		return;
+	}
+	struct qoo_output *out = window->output;
+	if (qoo_cursor_roams(cursor)) {
+		cursor_go(cursor, out, window->desktop, false, true);
+		if (!qoo_toplevel_with(window, cursor)) {
+			return;
+		}
+	} else {
+		qoo_desktop_go(out, window->desktop, cursor, false);
+		if (qoo_cursor_output(cursor) != out && qoo_toplevel_on_current(window)) {
+			qoo_cursor_warp(cursor, out->box.x + out->box.width / 2.0,
+				out->box.y + out->box.height / 2.0, qoo_now_msec());
+		}
+	}
+	if (!qoo_may_find(cursor, window)) {
+		return;
+	}
+	if (qoo_may_use(cursor, window)) {
+		qoo_cursor_set_focus(cursor, window);
+	} else {
+		/* Looking gives no keys to the window and does not restack it. */
+		qoo_plane_reveal(cursor, window);
+	}
 }
 
 /* Put a window on another desktop of its screen, without following it. */
