@@ -511,6 +511,7 @@ static void source_target(void *data, struct wl_data_source *source,
 }
 static void source_send(void *data, struct wl_data_source *source,
 		const char *type, int32_t fd) {
+	say("asked-for %s", type);
 	if (!strcmp(copy_how, "once")) {
 		usleep(300000); // (see the test)
 	}
@@ -809,6 +810,7 @@ static void obey(struct wl_display *display, char *line) {
 		}
 		if (child > 0) waitpid(child, NULL, 0);
 	} else if (!strcmp(word[0], "copy") && clipboard) {
+		wl_display_roundtrip(display); // include the latest key or button
 		copy(word[2], word[3], word[4], last_serial);
 	} else if (!strcmp(word[0], "select") && primary) {
 		wl_display_roundtrip(display); // (as below: the click may not be here yet)

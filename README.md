@@ -1059,11 +1059,17 @@ that, in the compositor:
   `new-window` action of its desktop file, or, for the few apps that have
   none (Mousepad is one), in the way `src/apps.c` lists. An app started
   some other way, by a command typed in a terminal, say, does as it likes.
-- **Clipboard** is per cursor: what you copy follows you into whichever app
-  you paste in next, and never replaces what someone else copied. That holds
-  inside one app too: once somebody else types in the app you copied from, qoo
-  keeps your copy (up to 8 MB of it) and they paste their own. An app that is
-  slow to copy still copies for whoever asked it to.
+- **Clipboard** is per cursor. What you copy follows you into the next app.
+  When you copy or cut with a standard shortcut or a click, qoo asks the
+  app for a copy in the background: the text, a web page's formatting, a
+  list of files, or a picture if there is no text. Even after the app
+  closes you can paste what qoo received in full. It reads for up to three seconds
+  and keeps up to 8 MiB in memory until you copy again or clear it.
+  An agent's cursor and programs started through an agent's door skip
+  this extra read. When somebody else types in the same app, qoo can
+  still hold separate copies for each of you. If an app marks a copy with
+  `x-kde-passwordManagerHint`, qoo never saves it and gives it up when
+  another person takes over the keyboard there.
 - **Middle-click paste** follows the cursor that selected the text. In
   apps that support Wayland primary selection, select in one window and
   press the middle button in another. Moving over somebody else's selection

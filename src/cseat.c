@@ -118,7 +118,7 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	uint32_t before = wl_display_get_serial(server->display);
 	wlr_seat_keyboard_notify_enter(cs->seat, owner_surface, keys, nkeys,
 		&kb->modifiers);
-	qoo_cseat_told(cs, owner, before);
+	qoo_cseat_told(cs, owner, before, QOO_COPY_OTHER);
 }
 
 static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
@@ -167,7 +167,8 @@ void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 
 /* The app has just been told of something this cursor did. Which serials it got with
  * that is not said by all of what tells it: they are those since `before`. */
-void qoo_cseat_told(struct qoo_cseat *cs, struct qoo_cursor *cursor, uint32_t before) {
+void qoo_cseat_told(struct qoo_cseat *cs, struct qoo_cursor *cursor,
+		uint32_t before, enum qoo_copy_input input) {
 	uint32_t now = wl_display_get_serial(cs->server->display);
 	if (now == before) {
 		return; // (it was not told)
@@ -180,6 +181,17 @@ void qoo_cseat_told(struct qoo_cseat *cs, struct qoo_cursor *cursor, uint32_t be
 		told->first = before + 1;
 		told->who = cursor->serial;
 		told->clip = cursor->clip_generation;
+		told->copy_first = before + 1;
+		told->copy_last = before; // empty
+	}
+	/* Some apps use the press serial, others the last release of the chord.
+	 * Keep the original grouping for attribution and late replies. */
+	if (input == QOO_COPY_POSSIBLE) {
+		told->copy_first = before + 1;
+		told->copy_last = now;
+	} else if (input == QOO_COPY_RELEASE && told->copy_first != told->copy_last + 1 &&
+			told->copy_last == told->last) {
+		told->copy_last = now;
 	}
 	told->last = now;
 	told->at = qoo_now_msec();

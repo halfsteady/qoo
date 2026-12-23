@@ -758,7 +758,7 @@ struct qoo_cursor {
 	struct qoo_cseat *clip_from; // the app it was copied in
 	uint32_t clip_grant, clip_window; // only an attributable offer, or that loan's set
 	uint64_t clip_generation;
-	struct qoo_clip_keep *clip_keep; // somebody else is in that app: read, to be held here
+	struct qoo_clip_keep *clip_keep; // a bounded read of what the app offers
 
 	struct qoo_primary *primary;
 	uint64_t primary_generation;
@@ -779,6 +779,7 @@ struct qoo_cursor {
 #define QOO_TOLD 16
 struct qoo_told {
 	uint32_t first, last, at; // (and when the last one was)
+	uint32_t copy_first, copy_last; // latest copy gesture in this run, including releases
 	uint32_t who;             // the serial of the cursor
 	uint64_t clip;            // which of its clipboards that one had then
 };
@@ -1832,7 +1833,9 @@ void qoo_primary_obey(struct qoo_cursor *by);
 
 /* clipboard.c */
 struct qoo_cursor *qoo_cseat_user(struct qoo_cseat *cs);
-void qoo_cseat_told(struct qoo_cseat *cs, struct qoo_cursor *cursor, uint32_t before);
+enum qoo_copy_input { QOO_COPY_OTHER, QOO_COPY_POSSIBLE, QOO_COPY_RELEASE };
+void qoo_cseat_told(struct qoo_cseat *cs, struct qoo_cursor *cursor,
+	uint32_t before, enum qoo_copy_input input);
 void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 	uint32_t serial);
 void qoo_clip_offer(struct qoo_cseat *cs, struct qoo_cursor *cursor);

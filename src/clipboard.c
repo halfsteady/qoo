@@ -148,21 +148,32 @@ static void clip_tell(struct qoo_cseat *cs) {
 	qoo_clip_offer(cs, cs->keyboard_owner);
 }
 
-static void keep_start(struct qoo_cursor *cursor);
+static void keep_start(struct qoo_cursor *cursor, bool persist);
+static struct wlr_data_source *keep_saved(struct qoo_cursor *cursor);
 static void keep_end(struct qoo_cursor *cursor);
 
 static void clip_handle_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, clip_destroy);
 	struct wlr_data_source *gone = cursor->clip;
+	struct qoo_cseat *from = cursor->clip_from;
+	struct wlr_data_source *saved = keep_saved(cursor);
 	keep_end(cursor);
 	wl_list_remove(&cursor->clip_destroy.link);
-	cursor->clip = NULL;
+	cursor->clip = saved;
+	if (saved) {
+		wl_signal_add(&saved->events.destroy, &cursor->clip_destroy);
+	}
 	cursor->clip_from = NULL;
 	cursor->clip_grant = cursor->clip_window = 0;
 	struct qoo_cseat *cs;
 	wl_list_for_each(cs, &cursor->server->cseats, link) {
 		if (cs->offered_clip == gone) {
 			cs->offered_clip = NULL;
+			/* Replace only existing offers. An agent's program needs a fresh
+			 * paste, and the old source may itself be disconnecting. */
+			if (saved && cs != from && !cs->door && cs->keyboard_owner == cursor) {
+				clip_show(cs, saved);
+			}
 		}
 	}
 }
@@ -171,6 +182,7 @@ static void clip_handle_destroy(struct wl_listener *listener, void *data) {
 void qoo_clip_drop(struct qoo_cursor *cursor) {
 	if (cursor->clip) {
 		struct wlr_data_source *old = cursor->clip;
+		keep_end(cursor); // replacement, clear or teardown must win
 		clip_handle_destroy(&cursor->clip_destroy, NULL);
 		wlr_data_source_destroy(old);
 	}
@@ -199,7 +211,7 @@ static void clip_take(struct qoo_cursor *cursor, struct wlr_data_source *source,
 	wl_list_for_each(here, &cursor->server->cursors, link) {
 		if (source && from && here != cursor && (here->pointer_cseat == from ||
 				qoo_cursor_typing_target(here, NULL) == from)) {
-			keep_start(cursor);
+			keep_start(cursor, false);
 			break;
 		}
 	}
@@ -344,12 +356,20 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 	}
 	/* (An answer for one is not one for whoever did something there after them.) */
 	if (!told || told == &cs->told[(cs->ntold - 1) % QOO_TOLD]) {
-		if (source) {
+		if (cursor->clip) {
 			clip_origin(cursor, cs);
 		}
 		cs->copy_grant = 0;
 	}
 	if (told) {
+		/* Wait for an actual offer in answer to a copy key or button.
+		 * By the time a client closes it may be too late to ask. */
+		if (cursor->clip && !cs->door && !cs->server->locked &&
+				cursor->who && !cursor->who->agent && !qoo_lent(cursor) &&
+				(int32_t)(serial - told->copy_first) >= 0 &&
+				(int32_t)(told->copy_last - serial) >= 0) {
+			keep_start(cursor, true);
+		}
 		told->clip = cursor->clip_generation; // (there may be more to come of it)
 	}
 }
@@ -1066,7 +1086,7 @@ void qoo_primary_request(struct qoo_cseat *cs, struct wlr_primary_selection_sour
 	}
 }
 
-/* ---- one app, more than one person ---------------------------------------- */
+/* ---- keep a copy for a change of hands or the end of the app --------------- */
 
 #define KEEP_MS 3000 // how long an app may take over all of it
 #define KEEP_BYTES PASTE_BYTES
@@ -1075,7 +1095,8 @@ struct qoo_clip_keep {
 	struct qoo_cursor *cursor;
 	struct text_source *into; // what has been read of it (NULL: there was nothing)
 	size_t size;
-	bool text_asked, done;
+	bool text_asked, done, persist;
+	bool few;    // only what is worth asking for each time something is copied
 	size_t next; // of the types that are offered
 
 	const char *type; // the one being read
@@ -1148,19 +1169,24 @@ static void keep_settle(struct qoo_cursor *cursor) {
 	clip_tell(from);
 }
 
+/* Take only complete parts. The source and its list of types may
+ * already be going away, so record each part's names at EOF. */
+static struct wlr_data_source *keep_saved(struct qoo_cursor *cursor) {
+	struct qoo_clip_keep *keep = cursor->clip_keep;
+	if (!keep || !keep->persist || !keep->into || !keep->into->base.mime_types.size) {
+		return NULL;
+	}
+	struct wlr_data_source *saved = &keep->into->base;
+	keep->into = NULL;
+	return saved;
+}
+
 static void keep_done(struct qoo_clip_keep *keep) {
 	keep_shut(keep);
 	keep->done = true;
 	wl_event_source_timer_update(keep->timer, 0);
 	struct text_source *into = keep->into;
-	bool any = false;
-	char **mime;
-	wl_array_for_each(mime, &keep->cursor->clip->mime_types) {
-		if (text_as(into, *mime)) {
-			any = add_type(&into->base, *mime) || any;
-		}
-	}
-	if (!any) {
+	if (!into->base.mime_types.size) {
 		keep->into = NULL; // (the app stays the one who has it)
 		wlr_data_source_destroy(&into->base);
 	}
@@ -1187,8 +1213,21 @@ static bool keep_ask(struct qoo_clip_keep *keep, const char *type) {
 	return true;
 }
 
-/* One after the other: the text, and what else there is. What has no name of the kind
- * that says what it is (text/html, image/png) is between the parts of one program. */
+/* What has no name of the kind that says what it is (text/html, image/png) is between the
+ * parts of one program. And an app can have many, and draw up each only when it is asked:
+ * not all of them for every copy, only in case the app goes. */
+static bool keep_wants(const struct qoo_clip_keep *keep, const char *name) {
+	for (int i = 0; i < keep->into->nparts; i++) {
+		if (!strcmp(keep->into->parts[i].type, name)) {
+			return false;
+		}
+	}
+	return strchr(name, '/') && !is_text(name) && (!keep->few || !strcmp(name, "text/html") ||
+		!strcmp(name, "text/uri-list") || !strcmp(name, "x-special/gnome-copied-files") ||
+		(!strcmp(name, "image/png") && !text_type(keep->cursor->clip)));
+}
+
+/* One after the other: the text, and what else there is. */
 static void keep_next(struct qoo_clip_keep *keep) {
 	keep_shut(keep);
 	struct wlr_data_source *clip = keep->cursor->clip;
@@ -1201,7 +1240,7 @@ static void keep_next(struct qoo_clip_keep *keep) {
 	size_t n = clip->mime_types.size / sizeof(*types);
 	while (!type && keep->next < n && keep->into->nparts < KEEP_PARTS) {
 		const char *name = types[keep->next++];
-		type = strchr(name, '/') && !is_text(name) ? name : NULL;
+		type = keep_wants(keep, name) ? name : NULL;
 	}
 	if (!type || !keep_ask(keep, type)) {
 		keep_done(keep);
@@ -1238,10 +1277,15 @@ static int keep_step(int fd, uint32_t mask, void *data) {
 		if (is_text(keep->type)) {
 			into->text = part;
 			keep->part = NULL;
+			char **mime;
+			wl_array_for_each(mime, &keep->cursor->clip->mime_types) {
+				if (is_text(*mime)) add_type(&into->base, *mime);
+			}
 		} else {
 			char *type = strdup(keep->type);
 			if (type) {
 				into->parts[into->nparts++] = (struct part){type, part};
+				add_type(&into->base, type);
 				keep->part = NULL;
 			}
 		}
@@ -1253,20 +1297,62 @@ static int keep_step(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
-static void keep_start(struct qoo_cursor *cursor) {
-	struct qoo_clip_keep *keep = calloc(1, sizeof(*keep));
+static struct text_source *keep_room(struct qoo_server *server) {
 	struct text_source *into = calloc(1, sizeof(*into));
+	if (into) {
+		wlr_data_source_init(&into->base, &text_impl);
+		into->server = server;
+	}
+	return into;
+}
+
+static void keep_start(struct qoo_cursor *cursor, bool persist) {
+	if (cursor->clip_keep) {
+		struct qoo_clip_keep *keep = cursor->clip_keep;
+		keep->persist = keep->persist || persist;
+		if (persist || !keep->few) {
+			return;
+		}
+		/* Somebody else is coming: now the rest of it too. */
+		if (!keep->into && !(keep->into = keep_room(cursor->server))) {
+			return;
+		}
+		keep->few = false;
+		keep->next = 0;
+		wl_event_source_timer_update(keep->timer, KEEP_MS);
+		if (keep->done) {
+			keep->done = false;
+			keep_next(keep);
+		}
+		return;
+	}
+	char **type;
+	wl_array_for_each(type, &cursor->clip->mime_types) {
+		if (!strcasecmp(*type, "x-kde-passwordManagerHint")) {
+			/* Never request even the hint's value. When another person
+			 * takes the keyboard, give up the app's local copy too. */
+			struct qoo_cseat *from = cursor->clip_from;
+			if (from->keyboard_owner && from->keyboard_owner != cursor) {
+				qoo_clip_drop(cursor);
+				clip_tell(from);
+			}
+			return;
+		}
+	}
+	struct qoo_clip_keep *keep = calloc(1, sizeof(*keep));
+	struct text_source *into = keep_room(cursor->server);
 	struct wl_event_source *timer = keep && into ? wl_event_loop_add_timer(
 		cursor->server->loop, keep_late, keep) : NULL;
 	if (!timer) {
 		free(keep);
-		free(into);
+		if (into) {
+			wlr_data_source_destroy(&into->base);
+		}
 		return;
 	}
-	wlr_data_source_init(&into->base, &text_impl);
-	into->server = cursor->server;
 	keep->cursor = cursor;
 	keep->into = into;
+	keep->persist = keep->few = persist;
 	keep->timer = timer;
 	keep->fd = -1;
 	cursor->clip_keep = keep;
@@ -1281,9 +1367,7 @@ void qoo_clip_others(struct qoo_cseat *cs, struct qoo_cursor *here) {
 	wl_list_for_each(cursor, &cs->server->cursors, link) {
 		if (here && cursor != here && cursor->clip_from == cs && cursor->clip &&
 				cursor->clip->impl != &text_impl) {
-			if (!cursor->clip_keep) {
-				keep_start(cursor);
-			}
+			keep_start(cursor, false);
 			keep_settle(cursor);
 		}
 	}

@@ -1188,7 +1188,7 @@ static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
 		uint32_t before = wl_display_get_serial(cs->server->display);
 		wlr_seat_pointer_notify_button(cs->seat, time, button,
 			WL_POINTER_BUTTON_STATE_PRESSED);
-		qoo_cseat_told(cs, cursor, before);
+		qoo_cseat_told(cs, cursor, before, QOO_COPY_POSSIBLE); // e.g. a menu item
 	}
 }
 
@@ -1265,7 +1265,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 				hands_on(cursor, cs);
 				uint32_t before = wl_display_get_serial(cs->server->display);
 				wlr_seat_pointer_notify_button(cs->seat, time, button, state);
-				qoo_cseat_told(cs, cursor, before);
+				qoo_cseat_told(cs, cursor, before, QOO_COPY_RELEASE);
 			}
 			break;
 		}

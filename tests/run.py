@@ -846,9 +846,176 @@ def test_middle_click_in_one_editor(s):
     s.alive()
 
 
+def test_copy_then_close_the_editor(s):
+    """Only one cursor ever goes into the editor. Paste in a terminal after it exits."""
+    path, out = (os.path.join(s.dir, name) for name in ("source.txt", "pasted"))
+    with open(path, "w") as f:
+        f.write("afterwards")
+    s.cmd("move", 1, 380, 320)
+    w = s.spawn_window(1, f"mousepad --disable-server {path}")["id"]
+    time.sleep(0.8)
+    s.click_window(1, w, 200, 150)
+    s.cmd("key", 1, "ctrl+a")
+    s.cmd("key", 1, "ctrl+c")
+    # Do not read the clipboard here. No paste or change of hands starts the save.
+    time.sleep(0.4)
+    s.cmd("close", w)
+    wait_for(lambda: w not in s.windows(), "the editor to close")
+    dest = s.terminal(1, out)
+    wait_for(lambda: os.path.exists(out), "the terminal")
+    s.click_window(1, dest["id"], 100, 100)
+    s.cmd("key", 1, "ctrl+shift+v")
+    time.sleep(0.2)
+    s.type(1, "\n")
+    wait_for(lambda: read(out).strip() == "afterwards", "a real paste")
+    s.alive()
+
+
+def test_copy_outlives_its_source(s):
+    """Keep the last copy, with its formats, even in a target already typing."""
+    s.cmd("move", 1, 1100, 500)
+    other = Told(s, 1)
+    dest = other.new("to")
+    s.cmd("move", 1, 320, 300)
+    app = Told(s, 1)
+    w = app.new("from")
+    s.cmd("focus", 1, w)
+    s.cmd("key", 1, "a")
+    app.do("copy", "from", "incidental")
+    assert not app.heard("asked-for")
+    s.cmd("key", 1, "ctrl+c")
+    app.do("copy", "from", "old")
+    wait_for(lambda: app.heard("asked-for"), "the first copy")
+    assert "let-go old" not in app.heard("let-go")
+    s.click_window(1, w, 80, 80)
+    app.do("copy", "from", "last", "text/plain,text/html,PRIVATE")
+    wait_for(lambda: "asked-for text/html" in app.heard("asked-for"), "both parts")
+    assert app.heard("asked-for") == ["asked-for text/plain", "asked-for text/html"]
+    s.cmd("focus", 1, dest)
+    s.cmd("key", 1, "a")
+    assert "let-go last" not in app.heard("let-go")
+    os.kill(s.windows()[w]["pid"], signal.SIGTERM)
+    wait_for(lambda: w not in s.windows(), "the source to exit")
+    other.do("env", "WAYLAND_DISPLAY")  # dispatch the replacement offer
+    for kind, value in (("text/plain", "last"), ("text/html", "html last"), ("PRIVATE", "nothing")):
+        other.do("paste", "to", kind)
+        assert other.heard("pasted") == ["pasted " + value]
+    s.cmd("clip", 1, "set", text="")
+    assert not s.q.cmd("clip", 1)["ok"]
+    s.alive()
+
+
+def test_not_everything_is_read_of_each_copy(s):
+    """Of each copy only what is most used, in case the app goes. The rest when somebody
+    else comes there, and nothing twice."""
+    s.cmd("move", 1, 350, 300)
+    app = Told(s, 1)
+    w = app.new("from")
+    two = s.new_cursor("Alex")
+    s.cmd("move", two, 1500, 800)
+    s.cmd("focus", 1, w)
+
+    def asked(kinds, words="words"):
+        s.cmd("key", 1, "ctrl+c")
+        app.do("copy", "from", words, kinds)
+        time.sleep(0.4)
+        return [line.split()[1] for line in app.heard("asked-for")]
+
+    assert asked("image/png,application/x-doc,image/svg") == ["image/png"]
+    assert asked("application/x-doc,image/svg") == []
+    assert asked("text/html,image/png,application/x-doc,text/plain") == ["text/plain", "text/html"]
+    app.listen()
+    s.cmd("move", two, *inside(s, w, 60, 60))
+    wait_for(lambda: len(app.heard("asked-for")) == 2, "the rest of it")
+    assert [line.split()[1] for line in app.heard("asked-for")] == ["image/png", "application/x-doc"]
+    # They type there: it is held, and the first has all of it once the app has gone.
+    s.cmd("button", two, "left")
+    s.cmd("key", two, "a")
+    wait_for(lambda: "let-go words" in app.heard("let-go"), "the app to be told")
+    s.cmd("move", 1, 1100, 500)
+    other = Told(s, 1)
+    b = other.new("to")
+    s.click_window(1, b)
+    for kind in ("text/plain", "application/x-doc", "text/html"):
+        other.do("paste", "to", kind)
+        assert len(other.heard("pasted")) == 1 and "words" in other.heard("pasted")[0], (kind, other.heard("pasted"))
+    s.alive()
+
+
+def test_what_is_not_saved(s):
+    """Clear, replacement and withdrawal during a read. Nothing hinted is requested."""
+    s.cmd("move", 1, 350, 300)
+    app = Told(s, 1)
+    w = app.new("from")
+    s.cmd("focus", 1, w)
+    empty = lambda: not s.q.cmd("clip", 1)["ok"]
+    s.cmd("key", 1, "ctrl+c")
+    app.do("remember", "from")
+    app.do("later", "from", "first")
+    wait_for(lambda: app.heard("asked-for"), "the app to be asked")
+    app.do("later", "from")
+    assert empty()
+    for replace in (True, False):
+        app.do("slowly", "from")
+        s.cmd("key", 1, "ctrl+c")
+        app.do("copy", "from", "half")
+        wait_for(lambda: app.heard("sending"), "a read in progress")
+        if replace:
+            s.cmd("clip", 1, "set", text="instead")
+        else:
+            app.do("withdraw", "from")
+        app.do("rest", "from", "-late")
+        assert app.heard("nobody") == ["nobody reads"]
+        if replace:
+            assert s.cmd("clip", 1)["text"] == "instead"
+        else:
+            assert empty()
+    app.do("quickly", "from")
+    two = s.new_cursor("Alex")
+    s.cmd("move", two, 1500, 800)
+    s.cmd("clip", two, "set", text="other")
+    s.cmd("focus", 1, w)
+    s.cmd("key", 1, "ctrl+c")
+    app.do("copy", "from", "marked", "text/plain,x-kde-passwordManagerHint")
+    s.cmd("move", two, *inside(s, w, 60, 60))
+    time.sleep(0.2)
+    assert not app.heard("asked-for", "let-go")
+    s.cmd("button", two, "left")
+    wait_for(lambda: "let-go marked" in app.heard("let-go"), "the native copy to be dropped")
+    assert not app.heard("asked-for") and empty()
+    app.do("paste", "from")
+    assert app.heard("pasted") == ["pasted other"]
+    s.alive()
+
+
+def test_no_extra_read_through_a_door(s):
+    """A person's copy in an agent's app and the agent's in an ordinary app."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1)
+    w = app.new("ordinary")
+    share, agent = lend(s, "windows=all", "claude")
+    cid = share["cursor"]
+    s.cmd("move", cid, 1200, 500)
+    its = Told(s, cid, "its", agent)
+    a = its.new("its")
+    # Each cursor leaves its own app before the other goes there.
+    s.cmd("move", cid, 1550, 850)
+    s.cmd("move", 1, 50, 850)
+    s.cmd("focus", 1, a)
+    assert agent.cmd("focus", cid, w)["ok"]
+    s.cmd("key", 1, "ctrl+c")
+    its.do("copy", "its", "person")
+    assert agent.cmd("key", cid, "ctrl+c")["ok"]
+    app.do("copy", "ordinary", "agent")
+    assert not its.heard("asked-for") and not app.heard("asked-for")
+    assert s.cmd("clip", 1)["text"] == "person"
+    assert agent.cmd("clip", cid)["text"] == "agent"
+    s.alive()
+
+
 def test_what_is_held_of_a_copy(s):
-    """What one has copied in an app is held by qoo as soon as somebody else types there:
-    all of it, also when the app has gone, and only then."""
+    """When somebody else types in the same app, qoo takes over the native copy.
+    Before that happens the app remains its owner."""
     two = s.new_cursor("Alex")
     s.cmd("move", 1, 300, 200)
     app, other = Told(s, 1), Told(s, two)
@@ -18191,6 +18358,8 @@ TESTS = [
     test_one_vnc_server_many_viewers,
     test_each_cursor_has_its_own_clipboard, test_two_people_copy_in_one_app,
     test_primary, test_an_agents_program_and_what_is_selected, test_middle_click_in_terminals, test_middle_click_in_one_editor,
+    test_copy_then_close_the_editor, test_copy_outlives_its_source, test_what_is_not_saved,
+    test_not_everything_is_read_of_each_copy, test_no_extra_read_through_a_door,
     test_what_is_held_of_a_copy, test_a_copy_that_cannot_be_held, test_the_app_copies_later,
     test_an_agent_and_a_late_copy, test_a_terminal_copies_when_it_is_done,
     test_gtk_app,

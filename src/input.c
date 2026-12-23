@@ -644,6 +644,16 @@ static bool key_acts(struct wlr_keyboard *kb, uint32_t keycode) {
 		(sym >= XKB_KEY_F1 && sym <= XKB_KEY_F35);
 }
 
+static bool copy_key(struct wlr_keyboard *kb, uint32_t keycode) {
+	xkb_keysym_t sym = xkb_keysym_to_lower(
+		xkb_state_key_get_one_sym(kb->xkb_state, keycode + 8));
+	uint32_t mods = wlr_keyboard_get_modifiers(kb);
+	return sym == XKB_KEY_XF86Copy || sym == XKB_KEY_XF86Cut ||
+		((mods & WLR_MODIFIER_CTRL) &&
+		 (sym == XKB_KEY_c || sym == XKB_KEY_x || sym == XKB_KEY_Insert)) ||
+		((mods & WLR_MODIFIER_SHIFT) && sym == XKB_KEY_Delete);
+}
+
 static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 		struct wlr_keyboard_key_event *event);
 
@@ -796,7 +806,8 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 	uint32_t before = wl_display_get_serial(cs->server->display);
 	wlr_seat_keyboard_notify_key(cs->seat, event->time_msec, event->keycode,
 		event->state);
-	qoo_cseat_told(cs, cursor, before);
+	qoo_cseat_told(cs, cursor, before, event->state == WL_KEYBOARD_KEY_STATE_RELEASED ?
+		QOO_COPY_RELEASE : copy_key(kb, event->keycode) ? QOO_COPY_POSSIBLE : QOO_COPY_OTHER);
 }
 
 static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) {
