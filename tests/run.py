@@ -3445,10 +3445,13 @@ def test_shared_cursor(s):
     assert refused(reply, "stale_ref") and s.cursors()[cid]["x"] == 520, reply
     frame = agent.cmd("shot", "cursor", cid)["frame"]
     assert agent.cmd("guard", f"frame={frame}", "move", cid, 530, 420)["ok"]
+    size = lambda: (s.windows()[win]["width"], s.windows()[win]["height"])
+    before = size()
     s.cmd("tile", mine["id"], "left")  # a window moves
-    wait_for(lambda: s.windows()[win]["x"] == 0, "the window to tile")
+    wait_for(lambda: s.windows()[win]["x"] == 0 and size() != before, "the window to tile")
     assert refused(agent.cmd("guard", f"frame={frame}", "button", cid, "left"), "stale_ref")
     s.cmd("tile", mine["id"], "none")
+    wait_for(lambda: size() == before, "it to be as it was")  # (it takes its time for that)
     assert refused(agent.cmd("guard", "frame=F00000000-HEADLESS-1-0", "move", cid, 1, 1), "stale_ref")
 
     # The same for typing: guarded by where its keys went when it looked.
@@ -3466,8 +3469,9 @@ def test_shared_cursor(s):
     assert agent.cmd("launcher", cid, "close")["launcher"] is None
     assert agent.cmd("launcher", 1, "open")["ok"] is False and s.q.cmd("launcher", 1, "close")["ok"]
     key = agent.cmd("me")["focus_ref"]
-    assert agent.cmd("guard", f"frame={agent.cmd('shot', 'cursor', cid)['frame']}", f"focus={key}",
-                     "type", cid, text="both\n")["ok"]
+    told = agent.cmd("guard", f"frame={agent.cmd('shot', 'cursor', cid)['frame']}", f"focus={key}",
+                     "type", cid, text="both\n")
+    assert told["ok"], told
     # Its window closes under it; its keys fall to the other window, and a
     # guarded line meant for the first is not typed there.
     s.cmd("window-open", other, cid, "on")
