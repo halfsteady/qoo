@@ -9,8 +9,9 @@
 #
 # Browser port 6082, VNC port 5902 (QOO_HOST_PORT=5902 moves both; the
 # browser port is 180 higher). Listens on localhost and on this machine's
-# Tailscale address. There is no password: anyone on your tailnet who opens
-# it has a terminal as you.
+# Tailscale address, where Tailscale says who somebody is: you are an admin, and
+# anybody else is asked about on the main screen. (QOO_HOST_SIGNIN=off does
+# without: then anyone on your tailnet who opens it has a terminal as you.)
 set -e
 cd "$(dirname "$0")/.."
 D=$PWD/dist
@@ -79,16 +80,17 @@ if [ -z "$WD" ] || ! running; then
 fi
 
 if ! WAYLAND_DISPLAY=$WD XDG_RUNTIME_DIR=$RUNTIME PATH=$D/bin:$PATH \
-		sh scripts/qoo-share --door --tailnet --port "$PORT" HEADLESS-1; then
+		sh scripts/qoo-share --door --tailnet $([ "${QOO_HOST_SIGNIN:-on}" = on ] || echo --no-signin) \
+		--port "$PORT" HEADLESS-1; then
 	echo "(qoo is running, but its screen could not be served; see above)"
 	exit 1
 fi
 cat <<MSG
 
 This is qoo running on the machine itself: the launcher has the apps that
-are installed here, and they see your real files. In a browser everybody says
-who they are, and has a screen of their own or joins the main one. Every VNC
-viewer that connects gets its own cursor on the main one. Shortcuts use Alt,
+are installed here, and they see your real files. In a browser everybody has a
+screen of their own, and an admin can join the main one. Every VNC viewer that
+connects gets its own cursor on the main one. Shortcuts use Alt,
 unless Settings or QOO_MOD say otherwise.
 
   QOO_SOCKET=$RUNTIME/qoo-$WD.sock tools/qooctl cursors    inspect / drive it

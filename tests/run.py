@@ -5,6 +5,7 @@ Each test starts a fresh headless compositor, drives cursors through the
 control socket exactly as an agent would, and checks what the applications
 actually received. Screenshots land in tests/out/.
 """
+import asyncio
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -19,17 +20,26 @@ import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 import traceback
 import types
+import urllib.parse
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "tests", "out")
 
-_loader = importlib.machinery.SourceFileLoader("qooctl", os.path.join(ROOT, "tools", "qooctl"))
-_spec = importlib.util.spec_from_loader("qooctl", _loader)
-qooctl = importlib.util.module_from_spec(_spec)
-_loader.exec_module(qooctl)
+
+def script(name, folder="scripts"):
+    """One of our programs that has no .py to its name, as a module."""
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), os.path.join(ROOT, folder, name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+qooctl = script("qooctl", "tools")
 
 
 def wait_for(predicate, what, timeout=10.0):
@@ -8759,8 +8769,8 @@ class Browser:
     """What a page does at the one address (scripts/qoo-door): it opens a
     WebSocket there, and speaks VNC over it. To Vnc it is a socket."""
 
-    def __init__(self, port, query, **headers):
-        self.line = socket.create_connection(("127.0.0.1", port), timeout=10)
+    def __init__(self, port, query, come_from="127.0.0.1", **headers):
+        self.line = socket.create_connection(("127.0.0.1", port), timeout=10, source_address=(come_from, 0))
         said = {"Host": f"127.0.0.1:{port}", "Origin": f"http://127.0.0.1:{port}", "Upgrade": "websocket",
                 "Connection": "Upgrade", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Protocol": "binary",
                 "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
@@ -9356,12 +9366,7 @@ def test_a_screen_is_fitted_one_at_a_time(s):
     """Three look at one screen, and qoo takes its time: it is made another size
     one request after another, never two at once, and ends as big as the window of
     the first who is still there."""
-    import asyncio
-    import importlib.machinery
-    import importlib.util
-    loader = importlib.machinery.SourceFileLoader("door", os.path.join(ROOT, "scripts", "qoo-door"))
-    door = importlib.util.module_from_spec(importlib.util.spec_from_loader("door", loader))
-    loader.exec_module(door)
+    door = script("qoo-door")
     asked, busy = [], []
 
     class Slow:
@@ -9373,7 +9378,7 @@ def test_a_screen_is_fitted_one_at_a_time(s):
             busy.clear()
             if words[-1] == "666x666":
                 raise ConnectionError("gone")
-            return {"ok": True}
+            return {"ok": words[-1] != "3840x2160"}
 
     async def look():
         it = door.Door.__new__(door.Door)
@@ -9399,9 +9404,314 @@ def test_a_screen_is_fitted_one_at_a_time(s):
             screen.wishes = {"d": (640, 480)}
         await it.fit(screen)
         assert screen.size == (640, 480)
+        # One that is refused is not asked for again; but another that was wished
+        # meanwhile is seen to.
+        asked.clear()
+        screen.wishes = {"e": (3840, 2160), "f": (800, 600)}
+        await it.fit(screen)
+        assert asked == ["3840x2160"] and screen.size == (640, 480), asked
+        it.fit(screen)
+        await asyncio.sleep(0.01)
+        del screen.wishes["e"]
+        await it.fit(screen)
+        assert asked == ["3840x2160"] * 2 + ["800x600"] and screen.size == (800, 600), asked
 
     asyncio.run(look())
     s.alive()
+
+
+class Asked:
+    """Something that is asked at a socket, one line or one request at a time."""
+
+    def __init__(self, path, answer):
+        self.said, self.answer = [], answer
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.bind(path)
+        self.socket.listen(16)
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            line, _ = self.socket.accept()
+            line.settimeout(5)
+            try:
+                said = line.recv(4096).decode()
+                self.said.append(said)
+                line.sendall(self.answer(said))
+            except OSError:
+                pass
+            line.close()
+
+
+def tailscale(path, known, me=7):
+    """Something that answers as Tailscale does on a machine: `known` is who has
+    which address."""
+    http = lambda told: b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps(told).encode()
+
+    def answer(said):
+        what = said.split(" ")[1]
+        if what.startswith("/localapi/v0/status"):
+            return http({"Self": {"UserID": me, "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"]}})
+        host = urllib.parse.unquote(what.split("addr=")[1]).rpartition(":")[0].strip("[]")
+        return http(known[host]) if host in known else b"HTTP/1.0 404 Not Found\r\n\r\nno match"
+    return Asked(path, answer)
+
+
+def machine(host, number, login, name="", **node):
+    return {"Node": {"Addresses": [host + ("/128" if ":" in host else "/32")], **node},
+            "UserProfile": {"ID": number, "LoginName": login, "DisplayName": name}}
+
+
+def test_who_is_at_the_other_end(s):
+    """scripts/qoo-gate knows whose machine an address is, as Tailscale has it;
+    and that it is nobody's if that is not certain."""
+    gate = script("qoo-gate")
+    known = {host: machine(host, *who) for host, who in {
+        "100.64.0.2": (7, "me@example.com", "Sam"), "fd7a:115c:a1e0::2": (7, "me@example.com", "Sam"),
+        "100.64.0.3": (8, "me@example.com"), "100.64.0.1": (7, "me@example.com"), "192.0.2.1": (7, "me@example.com"),
+        "100.64.0.7": (9, "tagged-devices"), "100.64.0.10": (0, "me@example.com"),
+        "100.64.0.11": ("7", "me@example.com"), "100.64.0.12": (True, "me@example.com")}.items()}
+    known["100.64.0.4"] = machine("100.64.0.4", 7, "me@example.com", Tags=["tag:server"])
+    known["100.64.0.5"] = machine("100.64.0.6", 7, "me@example.com")
+    known["100.64.0.8"] = {"Node": {"Addresses": ["100.64.0.8/32"]}}
+    path = os.path.join(s.dir, "tailscaled")
+    asked = tailscale(path, known)
+    tell = lambda host: asyncio.run(gate.who_is(path, host, 5))
+    me = {"account": "ts:7", "login": "me@example.com", "name": "Sam", "owner": True}
+    assert tell("100.64.0.2") == tell("::ffff:100.64.0.2") == tell("fd7a:115c:a1e0::2") == me
+    # The same login, and yet somebody else.
+    assert tell("100.64.0.3") == {"account": "ts:8", "login": "me@example.com", "name": "", "owner": False}
+    # This machine, one with a tag, one that passes on what is another's, those that
+    # are no person's, one that is not all told, and those from elsewhere.
+    for host in ("100.64.0.1", "fd7a:115c:a1e0::1", "100.64.0.4", "100.64.0.5", "100.64.0.7", "100.64.0.8", "100.64.0.9",
+                 "100.64.0.10", "100.64.0.11", "100.64.0.12", "192.0.2.1", "127.0.0.1", "172.17.0.1", "::1", "", "x"):
+        told = tell(host)
+        assert told["account"] is None and told["why"], (host, told)
+    assert not any("192.0.2" in said or "127.0.0.1" in said for said in asked.said)
+    assert asyncio.run(gate.who_is(os.path.join(s.dir, "none"), "100.64.0.2", 5))["account"] is None
+    # An address has to be of an interface here, to be sure where it comes in.
+    try:
+        assert gate.brought_by("127.0.0.1") is None and not gate.brought_by("100.64.0.1")
+    except OSError as error:
+        assert "does not have the address" in str(error)
+    wrong = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-gate"), "--tailscaled", path,
+                            "--listen", "100.64.0.1:0", "--door", path], capture_output=True, text=True, timeout=20)
+    assert wrong.returncode and "does not have the address" in wrong.stderr, wrong
+    s.alive()
+
+
+def test_signing_in_at_the_door(s):
+    """With a sign-in, the page is told who somebody is by where they come from.
+    What they say themselves counts for nothing."""
+    door, alive = os.path.join(s.dir, "door"), os.path.join(s.dir, "on")
+    open(alive, "w").close()
+    tailscale(os.path.join(s.dir, "tailscaled"), {
+        "127.0.0.2": machine("127.0.0.2", 7, "me@example.com", "Sam"),
+        "127.0.0.3": machine("127.0.0.3", 8, "alex@example.com", "Alex\n|x"),
+        "127.0.0.4": machine("127.0.0.4", 7, "me@example.com", Tags=["tag:server"])})
+    inside = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"), "--gate", door,
+                               "--stay", "1"], env=s.env, text=True, stdout=subprocess.PIPE, stderr=s.log)
+    s.helpers.append(inside)
+    assert inside.stdout.readline().strip() == f"qoo-door: {door}" and os.stat(door).st_mode & 0o077 == 0
+    # (Here everybody comes from an address of this machine, so those have to do.)
+    server = subprocess.Popen([sys.executable, "-B", "-c", """
+import importlib.machinery, importlib.util, ipaddress, sys
+loader = importlib.machinery.SourceFileLoader("gate", sys.argv.pop(1))
+gate = importlib.util.module_from_spec(importlib.util.spec_from_loader("gate", loader))
+loader.exec_module(gate)
+gate.THEIRS.append(ipaddress.ip_network("127.0.0.0/8"))
+gate.brought_by = lambda host: ("lo", len(open(sys.argv[-1]).read()))
+gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.1:0", "--door", door,
+                               "--tailscaled", os.path.join(s.dir, "tailscaled"), "--while", alive],
+                              text=True, stdout=subprocess.PIPE, stderr=s.log)
+    s.helpers.append(server)
+    port = int(server.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
+
+    def here(come_from, before=b""):
+        line = socket.create_connection(("127.0.0.1", port), timeout=10, source_address=(come_from, 0))
+        line.sendall(before)
+        line.sendall(f"GET /api/here HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nTailscale-User-Login: me@example.com\r\n"
+                     "X-Forwarded-For: 127.0.0.2\r\n\r\n".encode())
+        said = b""
+        while more := line.recv(65536):
+            said += more
+        return json.loads(said.partition(b"\r\n\r\n")[2])
+
+    me, alex = "127.0.0.2", "127.0.0.3"
+    own = lambda come_from, **more: Browser(port, "screen=own&name=Sam&width=1000&height=700", come_from=come_from, **more)
+    main = lambda come_from: Browser(port, "screen=main", come_from=come_from)
+    questions = lambda: [n for n in s.notifications() if n["summary"].startswith("Let ")]
+    # Nobody in particular: told nothing, and let in nowhere.
+    for nobody in ("127.0.0.4", "127.0.0.5", "127.0.0.6"):
+        assert here(nobody) == {"ok": True, "signin": True, "main": False, "you": None, "people": []}
+        for way in (own, main):
+            assert "cannot be told who you are" in way(nobody).reason()
+    # Somebody who writes such a line themselves: it is no first line any more.
+    line = json.dumps({"account": "ts:7", "login": "me@example.com", "name": "Sam", "owner": True}).encode() + b"\n"
+    try:
+        assert "you" not in here(alex, line)
+    except ValueError:
+        pass  # (it was told that this is not understood)
+    # The owner is in, and may have the main screen.
+    told = here(me)
+    assert (told["you"]["name"], told["you"]["state"], told["you"]["admin"], told["main"]) == ("Sam", "in", True, True), told
+    assert not any(p.get("login") for p in s.cmd("people")["people"])  # (looking at the page is not coming in)
+    mine = own(me).viewer()
+    assert (mine.width, mine.height) == (1000, 700)
+    # Somebody new: told nothing but who they are. By coming to the door they ask.
+    told = here(alex)
+    assert told["you"] == {"login": "alex@example.com", "state": "new", "admin": False, "name": "Alex|x", "color": None}
+    assert told["people"] == [] and told["main"] is False and not questions()
+    assert "not been let in yet" in own(alex).reason()
+    note = wait_for(questions, "the question")[0]
+    assert "Let Alexx in?" == note["summary"] and here(alex)["you"]["state"] == "asked", note
+    assert Browser(port, "screen=ask", come_from=alex).reason() == ""
+    assert "not been let in yet" in main(alex).reason() and len(questions()) == 1
+    answer(s, 1, note)
+    wait_for(lambda: here(alex)["you"]["state"] == "in", "them to be let in")
+    their = own(alex).viewer()
+    names = {p["name"]: p for p in s.cmd("people")["people"]}
+    assert names["Alexx"]["login"] == "alex@example.com" and names["Alexx"]["audience"], names  # (and not Sam's)
+    wait_for(lambda: {"Sam", "Alexx"} <= {p["name"] for p in here(alex)["people"]}, "them all to be told")
+    assert "alex@" not in json.dumps(here(me)["people"]) and "ts:" not in json.dumps(here(me))
+    # The main screen is for admins; and for as long as they are one.
+    there = main(alex)
+    assert there.recv(65536) == b"" and "for admins" in there.why  # (not a moment of it)
+    assert here(alex)["main"] is False
+    s.cmd("person", names["Alexx"]["id"], "admin", "on")
+    assert here(alex)["main"] is True
+    there = main(alex)
+    there.viewer()
+    s.cmd("person", names["Alexx"]["id"], "admin", "off")
+    assert "for admins" in there.reason()
+    # Shown out: at once, and not in again.
+    s.cmd("person", names["Alexx"]["id"], "enter", "off")
+    assert "closed" in their.s.reason()
+    assert "not let in here" in own(alex).reason() and here(alex)["people"] == [] and not questions()
+    # Who is gone without a word is gone, and not only once they have been silent
+    # for a minute.
+    s.cmd("person", names["Alexx"]["id"], "enter", "on")
+    their = own(alex)
+    their.viewer()
+    is_here = lambda: next(p for p in s.cmd("people")["people"] if p["name"] == "Alexx")["audience"]
+    assert is_here()
+    their.line.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    their.close()
+    wait_for(lambda: not is_here(), "their screen to end", timeout=8)
+    # Tailscale is started anew, and its interface is another one: open again there.
+    def listens():
+        with open("/proc/net/tcp") as file:
+            return [line.split()[9] for line in file if line.split()[1:4:2] == [f"0100007F:{port:04X}", "0A"]]
+    was = listens()
+    with open(alive, "a") as file:
+        file.write("x")
+    wait_for(lambda: len(was) == len(listens()) == 1 and listens() != was, "it to listen anew")
+    assert here(me)["you"]["state"] == "in"
+    # A good deal at once arrives whole; and it all ends with its file.
+    page = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/page.js"), timeout=10).read()
+    with open(os.path.join(ROOT, "collaboration", "door", "page", "page.js"), "rb") as file:
+        assert page == file.read()
+    os.unlink(alive)
+    assert server.wait(8) == 0
+    s.alive()
+
+
+def test_somebody_who_signs_in(s):
+    """Who has proved who they are is that person wherever they come from and
+    whatever they are called. Somebody new is asked about first; nobody gets what
+    is theirs by using their name; and shown out, they are out."""
+    settings = lambda: s.cmd("settings")["settings"]
+    signed = lambda *words: s.cmd("person", "signed", *words)["person"]
+    person_of = lambda who: next(p for p in s.cmd("people")["people"] if p["id"] == who)
+    questions = lambda: [n for n in s.notifications() if n["summary"].startswith("Let ")]
+    screen = lambda who: s.q.cmd("audience", "new", f"person={who}", "screen=1200x760")
+    # The owner is an admin, at once.
+    owner = signed("owner", "ts:7", "me@example.com", "Sam")
+    assert (owner["name"], owner["admin"], owner["entry"], owner["login"]) == ("Sam", True, "in", "me@example.com")
+    assert not questions() and screen(owner["id"])["ok"]
+    # Somebody new: a question, and nothing for them until it is answered.
+    alex = signed("ts:8", "alex@example.com", "Sam")  # (that name is taken)
+    assert (alex["name"], alex["admin"], alex["entry"]) == ("Sam 2", False, "asked"), alex
+    assert not screen(alex["id"])["ok"] and "alex@example.com" in questions()[0]["body"]
+    assert signed("ts:8", "alex@example.com", "Another")["id"] == alex["id"] and len(questions()) == 1
+    answer(s, 1, questions()[0])
+    wait_for(lambda: person_of(alex["id"])["entry"] == "in", "them to be let in")
+    told = screen(alex["id"])["audience"]
+    assert told["person"] == alex["id"] and not questions()
+    # What is kept: who they are, with what was said of them.
+    s.cmd("person", alex["id"], "level", "see")
+    assert "Sam 2|see|" in str(settings()) and "|account=ts:8|login=alex@example.com" in str(settings())
+    assert any(v.endswith("|account=ts:7|login=me@example.com|admin") for v in settings().values()), settings()
+    # By that name, but without having proved it: nothing of theirs.
+    for name in ("Sam", "Sam 2"):
+        no = s.q.cmd("audience", "new", "screen=1200x760", name)
+        assert not no["ok"] and "signs in" in no["error"], no
+    for who in (0, 999, person(s, 1)):
+        assert not screen(who)["ok"]
+    no = s.q.cmd("audience", "new", "screen=1200x760", f"person={owner['id']}")  # (typed as a name)
+    assert not no["ok"] and "cannot be used" in no["error"], no
+    # The same login, by another provider: somebody else, and it is said so.
+    twin = signed("ts:88", "alex@example.com", "Sam 2")
+    assert (twin["name"], twin["entry"]) == ("Sam 2 2", "asked") and "NOT the one" in questions()[0]["body"], twin
+    s.cmd("person", twin["id"], "enter", "off")
+    assert not questions()
+    # In Settings: the one who wants to come in, and what is done with others.
+    kim = signed("ts:9", "kim@example.com", "Kim")
+    s.cmd("sheet", 1, "settings", "qooers")
+    assert sheet_row(s, f"enter-{kim['id']}")["value"] == "kim@example.com"
+    pick(s, f"enter-{kim['id']}", "Keep out")
+    assert person_of(kim["id"])["entry"] == "out" and not questions()
+    assert signed("ts:9", "kim@example.com", "Kim")["entry"] == "out" and not questions()  # (and is not asked about)
+    s.cmd("sheet", 1, "settings", "qooers")
+    assert "not let in" in sheet_row(s, f"person-{kim['id']}")["value"]
+    # Shown out: their screen goes with it, and they are no admin any more.
+    s.cmd("person", alex["id"], "admin", "on")
+    s.cmd("sheet", 1, "person", alex["id"])
+    assert sheet_row(s, "enter")["on"]
+    click_row(s, "enter")
+    who = person_of(alex["id"])
+    assert (who["entry"], who["admin"], who["audience"]) == ("out", False, None), who
+    assert not screen(alex["id"])["ok"]
+    # With this, somebody new comes in at once.
+    s.cmd("sheet", 1, "settings", "qooers")
+    pick(s, "new-entry", "Let them in")
+    assert s.cmd("people")["new"] == "in" and signed("ts:10", "jo@example.com", "Jo")["entry"] == "in"
+    # What is no login is refused; and an agent has no say in any of it.
+    for wrong in ("", "ts:1", "ts|1 a@b c", "ts:1 a|b c", "ts=1 a@b x", "ts:1 a=b x", "x" * 40 + " a@b y",
+                  "ts:1 " + "x" * 64 + " y", "ts:1 é@example.com z"):
+        assert not s.q.raw("person signed " + wrong)["ok"], wrong
+    share, agent = lend(s, "windows=all", "claude")
+    assert not agent.cmd("person", "signed", "owner", "ts:66", "eve@example.com", "Eve")["ok"]
+    assert not agent.cmd("person", kim["id"], "enter", "on")["ok"]
+    assert "example.com" not in json.dumps(agent.cmd("people")), "their logins are none of its business"
+    s.alive()
+
+
+def test_who_signed_in_is_known_again(s):
+    """After a restart they are who they were, by their login. A line that was
+    damaged makes nobody an admin."""
+    people = {p["name"]: p for p in s.cmd("people")["people"]}
+    assert [(n, people[n]["admin"], people[n]["entry"], people[n]["login"], people[n]["opens"]) for n in
+            ("Sam", "Alex", "Kim", "Robin", "Jo", "Twin")] == [
+        ("Sam", True, "in", "me@example.com", False), ("Alex", False, "in", "alex@example.com", True),
+        ("Kim", False, "out", "kim@example.com", False), ("Robin", False, "in", None, False),
+        ("Jo", False, "asked", "jo@example.com", False), ("Twin", False, "in", None, False)], people
+    s.cmd("cursor-color", Own(s, "Robin").cursor, "#123456")  # (it is written anew)
+    lines = [v for k, v in s.cmd("settings")["settings"].items() if k.startswith("person.")]
+    assert "Alex|see|#102030|opens|account=ts:8|login=alex@example.com" in lines and \
+        "Kim|all|#102030|account=ts:9|login=kim@example.com|out" in lines, lines
+    assert s.cmd("person", "signed", "ts:8", "alex@new.example", "Whoever")["person"]["name"] == "Alex"
+    lines = [v for k, v in s.cmd("settings")["settings"].items() if k.startswith("person.")]
+    assert "Alex|see|#102030|opens|account=ts:8|login=alex@new.example" in lines, lines
+    s.alive()
+
+
+test_who_signed_in_is_known_again.settings = (
+    "person.1=Sam|all|#102030|account=ts:7|login=me@example.com|admin\n"
+    "person.2=Alex|see|#102030|login=alex@example.com|account=ts:8|opens\n"
+    "person.3=Kim|all|#102030|admin|account=ts:9|login=kim@example.com|out\nperson.4=Robin|all|#102030|admin|login=me@example.com\n"
+    "person.5=Jo|all|#102030|asked|account=ts:10|login=jo@example.com\n"
+    "person.6=Twin|all|#102030|account=ts:7|login=me@example.com|admin\n")
 
 
 def test_permissions_on_a_small_screen(s):
@@ -9822,10 +10132,7 @@ def test_each_gets_their_own_answer(s):
     """scripts/qoo-door has one line to qoo for everybody. Somebody goes while
     theirs is being answered: the next one does not get that answer. And one who
     has stopped reading does not hold up the watch over whether they are there."""
-    import asyncio
-    loader = importlib.machinery.SourceFileLoader("qoo_door", os.path.join(ROOT, "scripts", "qoo-door"))
-    door = importlib.util.module_from_spec(importlib.util.spec_from_loader("qoo_door", loader))
-    loader.exec_module(door)
+    door = script("qoo-door")
     door.PING, door.SILENT = 0.1, 0.5
     path = os.path.join(s.dir, "door-test.sock")
 
@@ -10191,6 +10498,8 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
+    test_who_is_at_the_other_end, test_signing_in_at_the_door,
+    test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
     test_kept_by_settings_that_are_damaged, test_an_agent_that_is_off_a_desktop, test_whoever_is_known_is_not_forgotten_for_another,

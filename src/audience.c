@@ -1179,7 +1179,8 @@ void qoo_audience_pointer_gone(struct qoo_server *server, uint32_t id) {
 /* ---- being told ------------------------------------------------------------- */
 
 #define USAGE "usage: audience new|new-bound|new-strict [input=on] OUTPUT DESKTOP [NAME] | " \
-	"audience new|new-bound screen=WIDTHxHEIGHT NAME | audience ID size WIDTHxHEIGHT | " \
+	"audience new|new-bound screen=WIDTHxHEIGHT NAME | " \
+	"audience new|new-bound person=ID screen=WIDTHxHEIGHT | audience ID size WIDTHxHEIGHT | " \
 	"audience ID end | " \
 	"audience ID window WINDOW|others hidden|box|shown|use | " \
 	"audience ID view home|fit|X Y ZOOM | audience ID see"
@@ -1194,21 +1195,31 @@ static bool size_of(const char *word, int *width, int *height) {
 /* A screen of their own for somebody who is known by that name from then on. If
  * they have one it is that one: they have come in twice. */
 static const char *own_screen(struct qoo_server *server, bool bound, const char *size,
-		const char *name, FILE *out) {
+		const char *signed_as, const char *name, FILE *out) {
 	int width, height;
 	if (!size_of(size, &width, &height)) {
 		return "a screen is from 320x240 to 7680x4320";
 	}
-	/* (Two that differ only in what cannot be kept are not to be one person.) */
-	char clean[sizeof(((struct qoo_person *)0)->name)];
-	qoo_person_clean(clean, sizeof(clean), name);
-	if (!clean[0] || strcmp(clean, name)) {
-		return "That name cannot be used. A name has up to 39 letters (fewer if they are "
-			"not plain ones), and none of | , = \" \\";
-	}
-	struct qoo_person *who = qoo_person_known(server, name);
-	if (!who) {
-		return "too many people are known here: one has to be forgotten first (see people)";
+	struct qoo_person *who;
+	if (signed_as) { // (who has proved to be that: see signin.c)
+		who = qoo_person_by_id(server, (uint32_t)strtoul(signed_as, NULL, 10));
+		if (!who || !who->account[0] || who->entry != QOO_ENTRY_IN) {
+			return "they have not been let in";
+		}
+	} else {
+		/* (Two that differ only in what cannot be kept are not to be one person.) */
+		char clean[sizeof(who->name)];
+		qoo_person_clean(clean, sizeof(clean), name);
+		if (!clean[0] || strcmp(clean, name)) {
+			return "That name cannot be used. A name has up to 39 letters (fewer if they are "
+				"not plain ones), and none of | , = \" \\";
+		}
+		who = qoo_person_known(server, name);
+		if (!who) {
+			return "too many people are known here: one has to be forgotten first (see people)";
+		} else if (who->account[0]) {
+			return "That name is somebody's who signs in. Choose another one.";
+		}
 	}
 	struct qoo_audience *audience = qoo_audience_by_id(server, qoo_audience_of(who));
 	bool there = audience != NULL;
@@ -1260,9 +1271,14 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 	bool strict = !strcmp(which, "new-strict");
 	if (strict || !strcmp(which, "new") || !strcmp(which, "new-bound")) {
 		char *word = qoo_next_word(&rest);
+		/* (Before the size, and so never what somebody typed as their name.) */
+		const char *signed_as = !strncmp(word, "person=", 7) ? word + 7 : NULL;
+		word = signed_as ? qoo_next_word(&rest) : word;
 		if (!strncmp(word, "screen=", 7)) {
 			while (*rest == ' ') rest++;
-			return own_screen(server, which[3], word + 7, rest, out);
+			return own_screen(server, which[3], word + 7, signed_as, rest, out);
+		} else if (signed_as) {
+			return USAGE;
 		}
 		bool input = !strcmp(word, "input=on");
 		if (input || !strcmp(word, "input=off")) {

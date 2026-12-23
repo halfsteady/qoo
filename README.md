@@ -74,11 +74,13 @@ the machine with no screen at all and serves it to a browser (port 6082)
 or a VNC viewer (5902), the way the demo is served. The difference from the
 demo is that nothing is in a container: the launcher has the apps installed
 on the machine, a browser included, and they see your real files. In a
-browser it is `http://<this-machine>:6082/`, where everybody says what they
-are called and has **a screen of their own**, or joins the main one (see 5
-below). It listens on localhost and on the machine's Tailscale address,
-without a password, so anyone on your tailnet who opens it has a terminal as
-you. `./dev host stop` ends it.
+browser it is `http://<this-machine>:6082/`, where everybody has **a screen of
+their own**, or, as an admin, joins the main one (see 5 below). It listens on
+the machine's Tailscale address, and Tailscale says who somebody is: you come
+in as an admin, and anybody else is asked about on the main screen first.
+Whoever you let in may do everything until you say otherwise, which includes a
+terminal as you. `./dev host stop` ends it. (`QOO_HOST_SIGNIN=off ./dev host`
+does without a sign-in: then anyone on your tailnet has all of that.)
 
 Only one monitor, and you want a second screen, or someone else wants to
 work beside you? From a terminal inside qoo:
@@ -86,6 +88,7 @@ work beside you? From a terminal inside qoo:
     qoo-share                 # adds a virtual screen and prints its address
     qoo-share --tailnet       # ...reachable from your other machines too
     qoo-share --door HDMI-A-1 # everybody with a screen of their own (see 5 below)
+    qoo-share --door --tailnet HDMI-A-1 # ...who sign in through Tailscale
     qoo-share stop
 
 The virtual screen sits to the right of the real one. Open the address in a
@@ -390,14 +393,36 @@ own screens there is no view of all desktops at once, no map and no
 notifications yet, and what is copied in the browser's machine is not to be
 pasted there.
 
-**There is no sign-in.** A name is what somebody says it is; what you say
-about "Alex" goes for whoever calls themselves that, and two who say the same
-name share one screen, which is as big as the window of the first of them. (A
-name has up to 39 letters, fewer if they are not plain ones.) And whoever can
-open the main screen has the run of the session (`qoo-door --no-main` leaves
-it out). So listen only where everybody who can reach it may do that. It does
-turn away other web pages, and answers to its own names only, so that no page
-somebody here has open can reach in through their browser.
+**Signing in** is by Tailscale: `./dev host`, and `qoo-share --door --tailnet`,
+ask it whose machine a connection comes from. Nobody types a password, and
+nobody can say they are somebody else.
+
+- You, whose machine this is, are let in at once and are an admin.
+- Somebody new is asked about on the main screen: *Let Alex in?* Until that is
+  answered they wait, and see nothing. *Settings → Qooers* has the same, to
+  answer later, and *May come in* in somebody's menu shows them out again. There
+  you also choose that somebody new comes in at once.
+- What you say of somebody goes with their Tailscale account, whatever they are
+  called and whichever device they come from. Two devices of one person share one
+  screen.
+- The main screen is for admins.
+- A machine with a tag, or one that is not on your tailnet, is nobody's, and is
+  not let in. Nor is a browser on this machine itself: any program here could
+  be behind that. (It has the VNC port, which is for this machine only.)
+
+It is as good as Tailscale's word: whoever is at an unlocked laptop of yours is
+you. And an agent that runs on this machine as you is not kept out by any of it.
+
+**Without that, a name is what somebody says it is** (`qoo-door` by itself,
+`qoo-share --no-signin`): what you say about "Alex" goes for whoever calls
+themselves that, and two who say the same name share one screen, which is as big
+as the window of the first of them. (A name has up to 39 letters, fewer if they
+are not plain ones.) And whoever can open the main screen has the run of the
+session (`qoo-door --no-main` leaves it out). So listen only where everybody who
+can reach it may do that.
+
+Either way it turns away other web pages, and answers to its own names only, so
+that no page somebody here has open can reach in through their browser.
 
 A program can do the same over the control socket, and put its own way in
 before it. The screen is an *audience* (above) that has everything a screen has:
@@ -944,6 +969,7 @@ from an SSH session.
     tests/run.py     end-to-end tests; screenshots in tests/out/
     scripts/         demo, agent, bundle and real-hardware launchers
     scripts/qoo-door the one address: a web server that gives everybody a screen
+    scripts/qoo-gate the way in to it from other machines, which knows who comes
     collaboration/   the page it serves
 
 ## Licence

@@ -1,0 +1,215 @@
+/* Who somebody is, when that is more than a name they typed.
+ *
+ * The page people come in by (scripts/qoo-door) can be told whose machine is at the
+ * other end (scripts/qoo-gate). That is an account, such as "ts:123", and a login,
+ * such as "alex@example.com". A person here is tied to the account: what they may do
+ * is so wherever they come from and whatever they are called, and nobody else gets
+ * it by using their name. The login is there to be read. It decides nothing: two
+ * accounts can have the same one.
+ *
+ * Somebody new is asked about first, unless Settings say that they may come in. */
+#include "qoo.h"
+
+#define ASK_MS 120000    // how long the question stays up
+#define ASK_AGAIN 60000  // and how soon after it was put they can put it again
+
+static const char *const entry_names[] = {"in", "asked", "out"};
+
+struct qoo_person *qoo_person_by_account(struct qoo_server *server,
+		const char *account) {
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (account[0] && !strcmp(who->account, account)) {
+			return who;
+		}
+	}
+	return NULL;
+}
+
+/* One word, of signs that the settings can keep. */
+static bool word_ok(const char *word, size_t size) {
+	size_t n = strlen(word);
+	for (const char *p = word; *p; p++) {
+		if (*p <= ' ' || *p > '~' || strchr("|,=\"\\", *p)) {
+			return false;
+		}
+	}
+	return n > 0 && n < size;
+}
+
+/* May somebody new come in at once, or is that asked first? */
+bool qoo_signin_open(struct qoo_server *server) {
+	const char *how = qoo_setting_get(server, "people.new");
+	return how && !strcmp(how, "in");
+}
+
+/* What is kept of it with the person: "|account=ts:123|login=alex@example.com|admin|
+ * out". (An
+ * admin only if it is certain who that is.) */
+void qoo_signin_save(struct qoo_person *who, char *text, size_t size) {
+	text[0] = '\0';
+	if (who->account[0]) {
+		snprintf(text, size, "|account=%s|login=%s%s%s%s", who->account, who->login, who->admin ? "|admin" : "",
+			who->entry != QOO_ENTRY_IN ? "|" : "",
+			who->entry != QOO_ENTRY_IN ? entry_names[who->entry] : "");
+	}
+}
+
+/* One of those words. (Read in any order: what goes with an account counts once
+ * that is known, see qoo_signin_loaded.) */
+void qoo_signin_load(struct qoo_person *who, const char *word) {
+	if (!strncmp(word, "account=", 8)) {
+		if (word_ok(word + 8, sizeof(who->account)) &&
+				!qoo_person_by_account(who->server, word + 8)) {
+			snprintf(who->account, sizeof(who->account), "%s", word + 8);
+		}
+	} else if (!strncmp(word, "login=", 6)) {
+		if (word_ok(word + 6, sizeof(who->login))) {
+			snprintf(who->login, sizeof(who->login), "%s", word + 6);
+		}
+	} else if (!strcmp(word, "admin")) {
+		who->admin = true;
+	} else if (!strcmp(word, "asked")) {
+		who->entry = QOO_ENTRY_ASKED;
+	} else if (!strcmp(word, "out")) {
+		who->entry = QOO_ENTRY_OUT;
+	}
+}
+
+void qoo_signin_loaded(struct qoo_person *who) {
+	who->admin = who->admin && who->account[0] && who->entry == QOO_ENTRY_IN;
+	if (!who->account[0]) {
+		who->login[0] = '\0';
+	}
+}
+
+void qoo_signin_write(struct qoo_person *who, FILE *out) {
+	const char *words[] = {"account", who->account, "login", who->login};
+	for (int i = 0; i < 4; i += 2) {
+		fprintf(out, ",\"%s\":", words[i]);
+		if (words[i + 1][0]) {
+			qoo_json_string(out, words[i + 1]);
+		} else {
+			fputs("null", out);
+		}
+	}
+	fprintf(out, ",\"entry\":\"%s\"", entry_names[who->entry]);
+}
+
+/* A name that nobody has: theirs, or with a number after it. */
+static void name_for(struct qoo_server *server, const char *login, const char *name,
+		char *to, size_t size) {
+	char clean[sizeof(((struct qoo_person *)0)->name)], local[64];
+	qoo_person_clean(clean, sizeof(clean), name);
+	if (!clean[0]) {
+		snprintf(local, sizeof(local), "%.*s", (int)strcspn(login, "@"), login);
+		qoo_person_clean(clean, sizeof(clean), local[0] ? local : "Somebody");
+	}
+	snprintf(to, size, "%s", clean);
+	for (int n = 2; n < 100 && qoo_person_by_name(server, to); n++) {
+		char most[sizeof(clean) - 4];
+		qoo_text_copy(most, sizeof(most), clean); // (which cuts no letter in two)
+		snprintf(to, size, "%s %d", most, n);
+	}
+}
+
+/* Put the question to whoever is at the main screen. */
+static void ask(struct qoo_person *who) {
+	struct qoo_server *server = who->server;
+	uint32_t now = qoo_now_msec();
+	if (server->locked || (who->asked_at && now - who->asked_at < ASK_AGAIN)) {
+		return; // (it is in Settings all the while)
+	}
+	/* (Somebody else can have the same login, from another provider.) */
+	struct qoo_person *other;
+	const char *same = "";
+	wl_list_for_each(other, &server->people, link) {
+		if (other != who && other->account[0] && !strcmp(other->login, who->login)) {
+			same = "This is NOT the one who is known here by that: it is another account.\n";
+		}
+	}
+	char summary[96], body[480];
+	enum qoo_level level = who->level;
+	snprintf(summary, sizeof(summary), "Let %s in?", who->name);
+	snprintf(body, sizeof(body), "%s\n%sThey get a screen of their own, and may %s. "
+		"(Settings, Qooers)\nUntil you answer, they wait.", who->login, same,
+		level >= QOO_USE ? "use every window and open apps, with your files" :
+		who->opens ? "look, and open apps, with your files" :
+		level == QOO_SEE ? "look" : "not see what is in the windows");
+	if (who->asked) {
+		qoo_notify_dismiss(server, who->asked);
+	}
+	who->asked = qoo_notify_ask(server, summary, body, ASK_MS);
+	who->asked_at = now;
+}
+
+/* They may come in, or are asked about, or may not: then they are shown out. */
+void qoo_person_enter(struct qoo_person *who, enum qoo_entry entry) {
+	struct qoo_server *server = who->server;
+	uint32_t asked = who->asked;
+	who->entry = entry;
+	who->asked = 0;
+	if (asked) {
+		qoo_notify_dismiss(server, asked);
+	}
+	if (entry != QOO_ENTRY_IN) {
+		if (who->admin) {
+			qoo_person_admin(who, false);
+		}
+		qoo_audience_close(server, qoo_audience_of(who));
+	}
+	qoo_people_save(server);
+	qoo_panel_update(server);
+}
+
+/* Somebody at the main screen has answered. */
+void qoo_signin_answer(struct qoo_server *server, uint32_t toast, bool allow) {
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (toast && who->asked == toast) {
+			who->asked = 0; // (it puts itself away)
+			qoo_person_enter(who, allow ? QOO_ENTRY_IN : QOO_ENTRY_OUT);
+			return;
+		}
+	}
+}
+
+/* "signed [owner] ACCOUNT LOGIN NAME": somebody who has proved to be that is at the door.
+ * NULL, and why. The owner of this machine is an admin, and is not asked about. */
+struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
+		const char **why) {
+	char *account = qoo_next_word(&rest);
+	bool owner = !strcmp(account, "owner");
+	account = owner ? qoo_next_word(&rest) : account;
+	char *login = qoo_next_word(&rest);
+	if (!word_ok(account, sizeof(((struct qoo_person *)0)->account)) ||
+			!word_ok(login, sizeof(((struct qoo_person *)0)->login))) {
+		*why = "usage: person signed [owner] ACCOUNT LOGIN NAME";
+		return NULL;
+	}
+	struct qoo_person *who = qoo_person_by_account(server, account);
+	if (!who) {
+		char name[sizeof(who->name)];
+		name_for(server, login, rest, name, sizeof(name));
+		who = qoo_person_known(server, name);
+		if (!who) {
+			*why = "too many people are known here: one has to be forgotten first";
+			return NULL;
+		}
+		snprintf(who->account, sizeof(who->account), "%s", account);
+		snprintf(who->login, sizeof(who->login), "%s", login);
+		who->entry = owner || qoo_signin_open(server) ? QOO_ENTRY_IN : QOO_ENTRY_ASKED;
+		qoo_people_save(server);
+		qoo_panel_update(server);
+	} else if (strcmp(who->login, login)) { // (they have another address now)
+		snprintf(who->login, sizeof(who->login), "%s", login);
+		qoo_people_save(server);
+	}
+	if (owner && (who->entry != QOO_ENTRY_IN || !who->admin)) {
+		qoo_person_enter(who, QOO_ENTRY_IN);
+		qoo_person_admin(who, true);
+	} else if (who->entry == QOO_ENTRY_ASKED) {
+		ask(who);
+	}
+	return who;
+}

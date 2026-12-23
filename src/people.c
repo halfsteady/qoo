@@ -17,8 +17,6 @@
 
 #include "qoo.h"
 
-static void people_save(struct qoo_server *server);
-
 struct qoo_person *qoo_person_by_id(struct qoo_server *server, uint32_t id) {
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
@@ -116,7 +114,7 @@ void qoo_person_gone(struct qoo_person *who) {
 		/* (The last of those who are known: the first has been gone longest.) */
 		wl_list_remove(&who->link);
 		wl_list_insert(who->server->people.prev, &who->link);
-		people_save(who->server);
+		qoo_people_save(who->server);
 	}
 	if (who && !who->stays && !who->seat && !qoo_person_cursor(who) &&
 			!qoo_audience_of(who)) {
@@ -159,17 +157,18 @@ struct qoo_cursor *qoo_person_cursor(struct qoo_person *who) {
 
 /* ---- those who are known by name ------------------------------------------ */
 
-static void people_save(struct qoo_server *server) {
-	char key[32], value[160];
+void qoo_people_save(struct qoo_server *server) {
+	char key[32], value[320], more[160];
 	int n = 0;
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
 		if (who->stays && n < QOO_MAX_PEOPLE) {
 			snprintf(key, sizeof(key), "person.%d", ++n);
-			snprintf(value, sizeof(value), "%s|%s|#%02x%02x%02x%s", who->name,
+			qoo_signin_save(who, more, sizeof(more));
+			snprintf(value, sizeof(value), "%s|%s|#%02x%02x%02x%s%s", who->name,
 				qoo_level_name(who->level), (int)(who->color[0] * 255),
 				(int)(who->color[1] * 255), (int)(who->color[2] * 255),
-				who->opens ? "|opens" : "");
+				who->opens ? "|opens" : "", more);
 			qoo_setting_set(server, key, value);
 		}
 	}
@@ -201,7 +200,16 @@ static void people_load(struct qoo_server *server) {
 			who->level = at > QOO_UNSAID ? (enum qoo_level)at : QOO_ALL;
 			const char *more = strchr(bar + 1, '|');
 			more = more ? strchr(more + 1, '|') : NULL;
-			who->opens = more && !strcmp(more, "|opens");
+			while (more) {
+				char word[80];
+				const char *next = strchr(++more, '|');
+				snprintf(word, sizeof(word), "%.*s", next ? (int)(next - more) :
+					(int)strlen(more), more);
+				who->opens = who->opens || !strcmp(word, "opens");
+				qoo_signin_load(who, word);
+				more = next;
+			}
+			qoo_signin_loaded(who);
 			who->stays = true;
 		}
 	}
@@ -230,7 +238,8 @@ static bool make_room(struct qoo_server *server) {
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
 		if (who->level == qoo_level_chosen(server, false) && !who->opens &&
-				!who->admin && qoo_person_exceptions(who) == 0 && !who->nkeeps &&
+				!who->admin && !who->account[0] && qoo_person_exceptions(who) == 0 &&
+				!who->nkeeps &&
 				!qoo_access_saved(server, who->name) && qoo_person_forget(who)) {
 			return true;
 		}
@@ -257,7 +266,7 @@ struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name)
 	who = qoo_person_new(server, clean);
 	who->level = qoo_level_chosen(server, false);
 	who->stays = true;
-	people_save(server);
+	qoo_people_save(server);
 	return who;
 }
 
@@ -271,7 +280,7 @@ bool qoo_person_forget(struct qoo_person *who) {
 	snprintf(name, sizeof(name), "%s", who->name);
 	who->stays = false;
 	qoo_person_gone(who);
-	people_save(server);
+	qoo_people_save(server);
 	qoo_access_renamed(server, name, NULL);
 	qoo_kept_save(server);
 	qoo_panel_update(server);
@@ -285,7 +294,7 @@ void qoo_person_level(struct qoo_person *who, enum qoo_level level, bool opens) 
 	qoo_access_before(who->server);
 	who->level = level;
 	who->opens = opens;
-	people_save(who->server);
+	qoo_people_save(who->server);
 	qoo_access_after(who->server);
 }
 
@@ -310,6 +319,9 @@ bool qoo_person_admin(struct qoo_person *who, bool admin) {
 	qoo_access_before(who->server);
 	who->admin = admin && !who->agent;
 	qoo_access_after(who->server);
+	if (who->account[0]) { // (of anybody else it is not certain, the next time)
+		qoo_people_save(who->server);
+	}
 	return who->admin == admin;
 }
 
@@ -327,7 +339,7 @@ void qoo_person_like(struct qoo_person *who, const char *name, const float color
 	}
 	memcpy(who->color, color, sizeof(who->color));
 	if (who->stays) {
-		people_save(who->server);
+		qoo_people_save(who->server);
 		if (strcmp(was, who->name)) { // (what was said of them is kept by name)
 			qoo_access_renamed(who->server, was, who->name);
 			qoo_kept_save(who->server);
@@ -362,6 +374,7 @@ static void write_person(struct qoo_person *who, FILE *out) {
 		fputs(open[0] == ':' ? ":[]" : "]", out);
 	}
 	fputs(who->nkeeps ? "}" : "null", out);
+	qoo_signin_write(who, out);
 	fputs(",\"audience\":", out);
 	uint32_t audience = qoo_audience_of(who);
 	fprintf(out, audience ? "%u" : "null", audience);
@@ -399,7 +412,8 @@ static void write_person(struct qoo_person *who, FILE *out) {
 }
 
 void qoo_people_write(struct qoo_server *server, FILE *out) {
-	fputs("{\"ok\":true,\"people\":[", out);
+	fprintf(out, "{\"ok\":true,\"new\":\"%s\",\"people\":[",
+		qoo_signin_open(server) ? "in" : "ask");
 	struct qoo_person *who;
 	bool first = true;
 	wl_list_for_each(who, &server->people, link) {
@@ -413,19 +427,21 @@ void qoo_people_write(struct qoo_server *server, FILE *out) {
 	fputs("]}", out);
 }
 
-#define USAGE "usage: person new NAME | person ID|everyone window WINDOW LEVEL | " \
+#define USAGE "usage: person new NAME | person signed [owner] ACCOUNT LOGIN NAME | person ID|everyone window WINDOW LEVEL | " \
 	"person ID|everyone desktop OUTPUT N LEVEL | person ID level LEVEL | " \
-	"person ID admin on|off | person ID opens on|off | person ID forget  (LEVEL: nothing, box, see, use, " \
+	"person ID admin on|off | person ID opens on|off | person ID enter on|off | person ID forget  (LEVEL: nothing, box, see, use, " \
 	"all, or default)"
 
 /* Why not, or NULL when it is done and answered. */
 const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out) {
 	char *which = qoo_next_word(&rest);
 	struct qoo_person *who = NULL;
-	if (!strcmp(which, "new")) {
-		who = qoo_person_known(server, rest);
+	if (!strcmp(which, "new") || !strcmp(which, "signed")) {
+		const char *why = "say what they are called, in letters (or there are too many already)";
+		who = which[0] == 's' ? qoo_person_signed(server, rest, &why) :
+			qoo_person_known(server, rest);
 		if (!who) {
-			return "say what they are called, in letters (or there are too many already)";
+			return why;
 		}
 		fputs("{\"ok\":true,\"person\":", out);
 		write_person(who, out);
@@ -474,6 +490,14 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 			return who->agent ? "an agent is never an admin" :
 				"there has to be one admin here";
 		}
+	} else if (who && !strcmp(what, "enter")) {
+		char *how = qoo_next_word(&rest);
+		if (strcmp(how, "on") && strcmp(how, "off")) {
+			return USAGE;
+		} else if (!who->account[0]) {
+			return "that is for somebody who signs in";
+		}
+		qoo_person_enter(who, !strcmp(how, "on") ? QOO_ENTRY_IN : QOO_ENTRY_OUT);
 	} else if (who && !strcmp(what, "opens")) {
 		char *how = qoo_next_word(&rest);
 		if (strcmp(how, "on") && strcmp(how, "off")) {

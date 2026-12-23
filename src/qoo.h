@@ -208,6 +208,13 @@ struct qoo_keep {
 	uint32_t on;
 };
 
+/* Somebody who signs in: may they come in, or is that still to be said? */
+enum qoo_entry {
+	QOO_ENTRY_IN,
+	QOO_ENTRY_ASKED,
+	QOO_ENTRY_OUT,
+};
+
 struct qoo_person {
 	struct wl_list link;
 	struct qoo_server *server;
@@ -219,6 +226,10 @@ struct qoo_person {
 	bool stays;  // known by name: what was said of them outlasts their visit
 	uint32_t seat; // at the main screen, by the number of their cursor
 	bool outside;  // what is open to everybody is not open to them
+	char account[40];     // who they are, if that was proved (signin.c); or ""
+	char login[64];       // and what that is called, to be read by people
+	enum qoo_entry entry; // and whether they may come in
+	uint32_t asked, asked_at; // the notification that asks about it, and since when
 	enum qoo_level level; // in general
 	enum qoo_level most;  // and never more than this
 	bool opens; // may open apps even where they may only look, and use those
@@ -1196,6 +1207,20 @@ void qoo_access_words(struct qoo_server *server, const struct qoo_access *access
 
 /* people.c: whoever is here, or was */
 void qoo_people_init(struct qoo_server *server);
+void qoo_people_save(struct qoo_server *server);
+
+/* Those who have proved who they are (signin.c). */
+struct qoo_person *qoo_person_by_account(struct qoo_server *server,
+	const char *account);
+struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
+	const char **why);
+void qoo_person_enter(struct qoo_person *who, enum qoo_entry entry);
+bool qoo_signin_open(struct qoo_server *server);
+void qoo_signin_answer(struct qoo_server *server, uint32_t toast, bool allow);
+void qoo_signin_save(struct qoo_person *who, char *text, size_t size);
+void qoo_signin_load(struct qoo_person *who, const char *word);
+void qoo_signin_loaded(struct qoo_person *who);
+void qoo_signin_write(struct qoo_person *who, FILE *out);
 struct qoo_person *qoo_person_by_id(struct qoo_server *server, uint32_t id);
 struct qoo_person *qoo_person_by_name(struct qoo_server *server, const char *name);
 struct qoo_person *qoo_person_new(struct qoo_server *server, const char *name);

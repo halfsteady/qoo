@@ -79,8 +79,8 @@ enum action {
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
 	ACT_Q_SCREEN, ACT_Q_LEVEL, ACT_Q_OPENS, ACT_Q_ADMIN, ACT_Q_DESK, ACT_Q_ONLY,
-	ACT_Q_MORE, ACT_Q_FORGET, ACT_Q_END, ACT_Q_ADD,
-	ACT_NEW_LEVEL, ACT_LEND, ACT_LEND_BACK, ACT_LEND_TASK, ACT_LEND_MAY,
+	ACT_Q_MORE, ACT_Q_FORGET, ACT_Q_ENTER, ACT_Q_END, ACT_Q_ADD,
+	ACT_NEW_LEVEL, ACT_NEW_ENTRY, ACT_LEND, ACT_LEND_BACK, ACT_LEND_TASK, ACT_LEND_MAY,
 	ACT_LEND_DESKTOP, ACT_LEND_SCREEN, ACT_LEND_APART, ACT_LEND_NAME, ACT_LEND_KEEP,
 	ACT_LEND_GO,
 	ACT_OPEN_SETTINGS, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER, ACT_QUIT,
@@ -367,7 +367,7 @@ static struct sheet_row *add_usual(struct qoo_sheet *sheet, const char *id,
 
 /* Is there anything to say about them: are they here, or known by name? */
 static bool is_somebody(struct qoo_person *who) {
-	return who->stays || qoo_person_cursor(who) || qoo_audience_of(who);
+	return (who->stays && who->entry == QOO_ENTRY_IN) || qoo_person_cursor(who) || qoo_audience_of(who);
 }
 
 /* In words, why somebody may do with a window what they may. */
@@ -676,8 +676,8 @@ static void about_words(struct qoo_person *who, struct qoo_cursor *by, const cha
 		"no mouse or keyboard" : "";
 	const char *from = grant && who->agent ? strstr(grant->label, " @ ") : NULL;
 	/* (The end of it may be cut off: what tells the least is there.) */
-	snprintf(text, size, "%s%s%s%s%s%s%s%s%s%s", !cursor && !qoo_audience_of(who) ?
-		"Not here now" : where, screen ? " of " : "", screen ? screen : "",
+	snprintf(text, size, "%s%s%s%s%s%s%s%s%s%s", who->entry == QOO_ENTRY_OUT ?
+		"Is not let in" : !cursor && !qoo_audience_of(who) ? "Not here now" : where, screen ? " of " : "", screen ? screen : "",
 		where[0] && how[0] ? "  ·  " : "", how,
 		who->nkeeps ? "  ·  kept there" : "", more,
 		from ? "  ·  from " : "", from ? from + 3 : "",
@@ -687,7 +687,7 @@ static void about_words(struct qoo_person *who, struct qoo_cursor *by, const cha
 static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
 	struct qoo_person *who = qoo_person_by_id(server, sheet->qooer);
-	if (!who || !is_somebody(who)) {
+	if (!who || (!who->stays && !is_somebody(who))) {
 		return false;
 	}
 	struct qoo_cursor *about = qoo_person_cursor(who);
@@ -705,6 +705,9 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->swatch = true;
 		memcpy(row->color, who->color, sizeof(row->color));
 	}
+	if (who->account[0] && (admin || self)) {
+		add_text(sheet, who->login);
+	}
 	/* Where they are, and where they may go. */
 	struct qoo_output *at = NULL;
 	int on = about ? qoo_cursor_desktop(about, &at) : 0;
@@ -717,6 +720,12 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		row = add_item(sheet, "go", line, ACT_DESK_GO);
 		row->b = on;
 		snprintf(row->ref, sizeof(row->ref), "%s", at->wlr_output->name);
+	}
+	if (admin && !self && who->account[0]) {
+		row = add_item(sheet, "enter", "May come in", ACT_Q_ENTER);
+		row->a = who->id;
+		row->stay = true;
+		row->check = who->entry == QOO_ENTRY_IN;
 	}
 	if (admin && !self) {
 		add_header(sheet, who->agent ? "What it may do" : "What they may do");
@@ -1246,11 +1255,26 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 		row = add_item(sheet, "lend", "Lend a cursor to an agent…", ACT_LEND);
 		row->button = true;
 	}
+	bool away = false, asked = false;
+	wl_list_for_each(who, &server->people, link) {
+		static const char *const words[] = {"Let in", "Keep out", NULL};
+		if (!admin || who->entry != QOO_ENTRY_ASKED) {
+			continue;
+		} else if (!asked) {
+			add_header(sheet, "Want to come in");
+			asked = true;
+		}
+		char id[48];
+		snprintf(id, sizeof(id), "enter-%u", who->id);
+		row = add_choice(sheet, id, who->name, ACT_Q_ENTER, words);
+		who_is(row, who);
+		row->pick = -1;
+		snprintf(row->value, sizeof(row->value), "%s", who->login);
+	}
 	add_header(sheet, "Here now");
-	bool away = false;
 	wl_list_for_each(who, &server->people, link) {
 		bool here = qoo_person_cursor(who) || qoo_audience_of(who);
-		away = away || (who->stays && !here);
+		away = away || (who->stays && !here && who->entry != QOO_ENTRY_ASKED);
 		if (here) {
 			add_person(sheet, who, by, admin);
 		}
@@ -1262,7 +1286,10 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 		add_text(sheet, "What each may do is for an admin to say.");
 		return;
 	}
+	static const char *const entry_words[] = {"Ask me first", "Let them in", NULL};
 	add_header(sheet, "What somebody new may do");
+	row = add_choice(sheet, "new-entry", "Somebody who signs in", ACT_NEW_ENTRY, entry_words);
+	row->pick = qoo_signin_open(server);
 	row = add_level(sheet, "new-people", "People", ACT_NEW_LEVEL,
 		qoo_level_chosen(server, false), true);
 	row->b = 0;
@@ -1283,7 +1310,8 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 	if (away) {
 		add_header(sheet, "Been here");
 		wl_list_for_each(who, &server->people, link) {
-			if (who->stays && !qoo_person_cursor(who) && !qoo_audience_of(who)) {
+			if (who->stays && !qoo_person_cursor(who) && !qoo_audience_of(who) &&
+					who->entry != QOO_ENTRY_ASKED) {
 				add_person(sheet, who, by, admin);
 			}
 		}
@@ -3253,6 +3281,19 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		} else if (chose) {
 			qoo_setting_set(server, "people.level",
 				qoo_level_name((enum qoo_level)(row.cell + 1)));
+		}
+		break;
+
+	case ACT_NEW_ENTRY:
+		if (chose) {
+			qoo_setting_set(server, "people.new", row.cell == 1 ? "in" : "ask");
+		}
+		break;
+	case ACT_Q_ENTER:
+		if (row.check >= 0) {
+			qoo_person_enter(who, who->entry == QOO_ENTRY_IN ? QOO_ENTRY_OUT : QOO_ENTRY_IN);
+		} else if (chose) {
+			qoo_person_enter(who, row.cell == 0 ? QOO_ENTRY_IN : QOO_ENTRY_OUT);
 		}
 		break;
 

@@ -10,6 +10,7 @@
 #   qoo-share --port 5905 ...    VNC port (the browser port is 180 higher)
 #   qoo-share --door ...         in a browser, ask who they are: they have a
 #                                screen of their own, or join this one (qoo-door)
+#   qoo-share --no-signin ...    with --door and --tailnet: take their word for it
 #   qoo-share stop               stop sharing everything
 #
 # A virtual screen is how one person works on this machine's monitor while
@@ -17,6 +18,8 @@
 #
 # There is no password. By default only this machine itself can connect
 # (reach it through an SSH tunnel); --tailnet opens it to your tailnet.
+# With --door as well, Tailscale says who somebody is: you are an admin, anybody
+# else is asked about first, and the VNC port stays with this machine.
 set -e
 [ -n "$WAYLAND_DISPLAY" ] || { echo "qoo-share: run this inside a qoo session" >&2; exit 1; }
 RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
@@ -31,23 +34,28 @@ if [ "${1:-}" = stop ]; then
 		docker rm -f "$id" >/dev/null 2>&1 || true
 		[ -z "$added" ] || qooctl output-remove "$added" >/dev/null 2>&1 || true
 	done
+	# (What says who comes ends when its file does.)
+	rm -f "$RUNTIME/qoo-gate-$WAYLAND_DISPLAY"-*/on
+	docker network rm "$PREFIX-net" >/dev/null 2>&1 || true
 	echo "no screens are shared now"
 	exit 0
 fi
 
-SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR=
+SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR= SIGNIN=1
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--new) SIZE=${2:?--new wants WIDTHxHEIGHT}; shift ;;
 	--port) PORT=${2:?--port wants a number}; shift ;;
 	--tailnet) TAILNET=1 ;;
 	--door) DOOR=1 ;;
-	-h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	--no-signin) SIGNIN= ;;
+	-h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	-*) echo "qoo-share: unknown option $1" >&2; exit 1 ;;
 	*) SCREEN=$1 ;;
 	esac
 	shift
 done
+[ -n "$DOOR" ] && [ -n "$TAILNET" ] || SIGNIN=
 
 if [ -z "$PORT" ]; then
 	# The first VNC port from 5900 that is free, along with its browser port.
@@ -74,10 +82,12 @@ fi
 fail() {
 	echo "qoo-share: $1" >&2
 	[ -n "$ADDED" ] && qooctl output-remove "$ADDED" >/dev/null 2>&1
+	[ -z "${GATE:-}" ] || rm -f "$GATE/on"
 	exit 1
 }
 
-PORTS="-p 127.0.0.1:$PORT:5900 -p 127.0.0.1:$WEB:6080"
+VNC="-p 127.0.0.1:$PORT:5900"
+PORTS="$VNC -p 127.0.0.1:$WEB:6080"
 HOST=localhost
 if [ -n "$TAILNET" ]; then
 	TS=$(tailscale ip -4 2>/dev/null | head -1 || true)
@@ -106,11 +116,37 @@ import json, sys
 print(json.load(sys.stdin)["Self"].get("DNSName", "").rstrip("."))' 2>/dev/null || true)
 		[ -z "$FULL" ] || NAMES="$NAMES --name $FULL --name ${FULL%%.*}"
 	fi
+	LISTEN="--listen 0.0.0.0:6080"
+	if [ -n "$SIGNIN" ]; then
+		# People come to qoo-gate, outside of the container, which knows who they
+		# are and passes them on. The VNC port is not one of theirs: who comes by
+		# that says nothing of who they are, and has it all. (So it is on a
+		# network that no other container is on, too.)
+		GATE=$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT
+		LISTEN="--gate $GATE/door"
+		mkdir -p -m 700 "$GATE"
+		rm -f "$GATE/on" "$GATE/door"
+		: >"$GATE/on"
+		setsid python3 -B "$SELF/qoo-gate" --listen "$TS:$WEB" --listen "127.0.0.1:$WEB" \
+			--door "$GATE/door" --while "$GATE/on" \
+			--while "${QOO_SOCKET:-$RUNTIME/qoo-$WAYLAND_DISPLAY.sock}" \
+			>"$GATE/log" 2>&1 </dev/null &
+		for i in $(seq 80); do
+			[ "$(grep -c http: "$GATE/log")" = 2 ] && break
+			kill -0 $! 2>/dev/null || i=80
+			[ "$i" != 80 ] || fail "nobody can be let in: $(tail -1 "$GATE/log") (--no-signin does without)"
+			sleep 0.1
+		done
+		docker network inspect "$PREFIX-net" >/dev/null 2>&1 ||
+			docker network create -o com.docker.network.bridge.enable_icc=false \
+				"$PREFIX-net" >/dev/null || fail "could not make a network for it"
+		PORTS="$VNC --network $PREFIX-net -v $GATE:$GATE"
+	fi
 	SERVE='wayvnc -S /tmp/wayvnc.ctl -o "$SCREEN" -f 60 -t 0.0.0.0 5900 &
-		exec python3 -B /door/qoo-door --listen 0.0.0.0:6080 --page /door/page --main "$SCREEN" $NAMES'
+		exec python3 -B /door/qoo-door $LISTEN --page /door/page --main "$SCREEN" $NAMES'
 	WHERE=/
 	set -- -v "$RUNTIME:$RUNTIME:ro" -v "$SELF/qoo-door:/door/qoo-door:ro" \
-		-v "$(readlink -f "$PAGE"):/door/page:ro" -e NAMES="$NAMES" \
+		-v "$(readlink -f "$PAGE"):/door/page:ro" -e NAMES="$NAMES" -e LISTEN="$LISTEN" \
 		-e WAYLAND_DISPLAY="$WAYLAND_DISPLAY" -e XDG_RUNTIME_DIR="$RUNTIME" \
 		-e QOO_SOCKET="${QOO_SOCKET:-$RUNTIME/qoo-$WAYLAND_DISPLAY.sock}" \
 		--read-only --tmpfs /tmp:mode=1777 --cap-drop ALL \
@@ -128,11 +164,13 @@ sleep 1
 if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" != true ]; then
 	fail "the viewer for $SCREEN did not start (is that a screen? see qooctl outputs)"
 fi
+AT="$HOST:$PORT   (no password)"
+[ -z "$SIGNIN" ] || AT="localhost:$PORT   (from this machine only: no password)"
 cat <<MSG
 $SCREEN is shared.
 
   Browser:     http://$HOST:$WEB$WHERE
-  VNC viewer:  $HOST:$PORT   (no password)
+  VNC viewer:  $AT
 
   qoo-share stop    stop sharing
 MSG

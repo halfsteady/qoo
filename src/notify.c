@@ -479,6 +479,7 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 			return;
 		}
 		qoo_grant_ask_answer(cursor->server, id, allow);
+		qoo_signin_answer(cursor->server, id, allow);
 	} else if (button == BTN_LEFT && toast->default_action) {
 		notify_emit_action(toast->bus, id);
 	}

@@ -13,10 +13,16 @@ their own there. No port for each of them, and nothing to install.
     qoo-door --main HEADLESS-2       which screen the main one is (or: the first)
     qoo-door --stay 60               how many seconds a screen waits for whoever
                                      had it to come back (a page that is reloaded)
+    qoo-door --gate SOCKET           listen there, for qoo-gate, which says of each
+                                     connection who it is from
 
-THERE IS NO SIGN-IN. A name is what somebody says it is, and whoever can open
-the main screen has the run of the session. Listen only where everybody who can
-reach it may do that.
+With --gate somebody new is asked about at the main screen before they come in,
+and that screen is for admins only. Nobody says what they are called: they have
+the name they are known by.
+
+WITHOUT IT THERE IS NO SIGN-IN. A name is what somebody says it is, and whoever
+can open the main screen has the run of the session. Listen only where everybody
+who can reach it may do that.
 
 It needs wayvnc and noVNC, and talks to qoo at its control socket (QOO_SOCKET,
 or the one there is).
@@ -45,6 +51,7 @@ HEAD_MOST = 16 * 1024          # of a request
 FRAME_MOST = 4 * 1024 * 1024   # of what a browser sends in one go
 PIECE = 64 * 1024
 PING, SILENT = 20, 65          # seconds: asking whether they are there; giving up
+LOOK_AGAIN = 3                 # ... and whether somebody may still be at the main screen
 NAME_MOST = 39                 # bytes of a name, which is what qoo keeps of one
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".js": "text/javascript; charset=utf-8"}
@@ -220,14 +227,53 @@ class Door:
         self.folder = tempfile.mkdtemp(prefix="qoo-door-")
         self.count = 0
 
+    # ---- who they are
+
+    async def meet_from_gate(self, reader, writer):
+        """The first line says whose machine is at the other end. (It is not theirs:
+        qoo-gate has written it before anything that they sent.)"""
+        visitor = {"account": None}
+        try:
+            told = json.loads(await asyncio.wait_for(reader.readline(), 10))
+            if all(isinstance(told[key], str) for key in ("account", "login", "name")):
+                visitor = {**told, "owner": told.get("owner") is True}
+        except (OSError, ValueError, TypeError, KeyError, asyncio.TimeoutError):
+            pass  # (then they are nobody)
+        await self.meet(reader, writer, visitor)
+
+    async def known(self, visitor):
+        """What qoo knows of them, and whether they may come in: "in", "asked",
+        "out", or "new"."""
+        told = await self.qoo.cmd("people")
+        one = next((one for one in told.get("people", []) if one.get("account") == visitor["account"]), None)
+        if visitor["owner"] or (not one and told.get("new") == "in"):
+            return one, "in"
+        return one, one["entry"] if one else "new"
+
+    async def signed(self, visitor):
+        """They are at the door, and it is said so at the main screen if they have
+        not been let in."""
+        if not visitor["account"]:
+            raise Refused("It cannot be told who you are. Come from a device that is signed in to Tailscale.")
+        told = await self.qoo.cmd("person", "signed", *(["owner"] if visitor["owner"] else []),
+                                  visitor["account"], visitor["login"], self.plain(visitor["name"]))
+        if not told.get("ok"):
+            raise Refused(told.get("error", "You could not be let in."))
+        return told["person"]
+
+    @staticmethod
+    def plain(name):
+        return re.sub(r"[\x00-\x1f\x7f]", "", name)
+
     # ---- requests
 
-    async def meet(self, reader, writer):
+    async def meet(self, reader, writer, visitor=None):
+        """A connection; with a sign-in, that of `visitor`."""
         try:
             try:
                 head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
                 method, target, headers = self.understand(head)
-                await self.answer(reader, writer, method, target, headers)
+                await self.answer(reader, writer, visitor, method, target, headers)
             except Refused as why:
                 await self.reply(writer, why.code, "text/plain; charset=utf-8", str(why).encode() + b"\n")
         except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError):
@@ -269,7 +315,7 @@ class Door:
             if name != "localhost" and name not in self.options.name:
                 raise Refused("this is not known by that name here (see qoo-door --name)", 421) from None
 
-    async def answer(self, reader, writer, method, target, headers):
+    async def answer(self, reader, writer, visitor, method, target, headers):
         if method not in ("GET", "HEAD"):
             raise Refused("there is nothing to send here", 405)
         try:
@@ -278,11 +324,11 @@ class Door:
             raise Refused("that was not understood") from None
         path = unquote(parts.path)
         if path == "/ws":
-            await self.come_in(reader, writer, parts.query, headers)
+            await self.come_in(reader, writer, visitor, parts.query, headers)
         elif path == "/vnc.html":  # (where the main screen was to be had before)
             await self.reply(writer, 302, "text/plain", b"", method, "/")
         elif path == "/api/here":
-            body = json.dumps(await self.who_is_here()).encode()
+            body = json.dumps(await self.who_is_here(visitor)).encode()
             await self.reply(writer, 200, "application/json", body, method)
         else:
             await self.reply(writer, 200, *self.file(path), method)
@@ -310,8 +356,23 @@ class Door:
         writer.write("\r\n".join(head).encode() + b"\r\n\r\n" + (b"" if method == "HEAD" else body))
         await asyncio.wait_for(writer.drain(), 20)
 
-    async def who_is_here(self):
-        """Everybody, and the desktop each of them is on."""
+    async def who_is_here(self, visitor):
+        """Everybody, and the desktop each of them is on; and with a sign-in who
+        it is that asks. (Who is not in is told nothing of the others.)"""
+        if not visitor:
+            return await self.everybody()
+        answer = {"ok": True, "signin": True, "main": False, "you": None, "people": []}
+        if visitor["account"]:
+            one, state = await self.known(visitor)
+            admin = state == "in" and bool(visitor["owner"] or (one and one["admin"]))
+            answer["you"] = {"login": visitor["login"], "state": state, "admin": admin,
+                             "name": one["name"] if one else self.plain(visitor["name"]) or visitor["login"],
+                             "color": one["color"] if one else None}
+            if state == "in":
+                answer.update(people=(await self.everybody())["people"], main=admin and not self.options.no_main)
+        return answer
+
+    async def everybody(self):
         when, answer = self.here
         if answer is None or time.monotonic() - when > 1:
             people = (await self.qoo.cmd("people")).get("people", [])
@@ -328,7 +389,7 @@ class Door:
 
     # ---- coming in
 
-    async def come_in(self, reader, writer, query, headers):
+    async def come_in(self, reader, writer, visitor, query, headers):
         """A WebSocket, with a VNC server for them alone behind it."""
         key = headers.get("sec-websocket-key", "")
         try:
@@ -362,10 +423,16 @@ class Door:
             return
         self.inside += 1
         try:
-            if asked.get("screen") == "own":
-                await self.own(web, asked)
+            who = await self.signed(visitor) if visitor else None
+            if who and asked.get("screen") == "ask":  # (that is all they came for)
+                await web.close("")
+            elif who and who["entry"] != "in":
+                raise Refused("You are not let in here." if who["entry"] == "out" else
+                              "You have not been let in yet.")
+            elif asked.get("screen") == "own":
+                await self.own(web, asked, who)
             elif asked.get("screen") == "main" and not self.options.no_main:
-                await self.main(web)
+                await self.main(web, who)
             else:
                 raise Refused("There is no such screen here.")
         except Refused as why:
@@ -378,24 +445,36 @@ class Door:
         finally:
             self.inside -= 1
 
-    async def main(self, web):
+    async def main(self, web, who):
+        if who and not who["admin"]:
+            raise Refused("The main screen is for admins.")
         output = self.options.main
         if not output:
             screens = (await self.qoo.cmd("desktops")).get("screens", [])
             if not screens:
                 raise Refused("There is no screen now.")
             output = screens[0]["output"]
-        await self.show(web, self.options.display, ["-t", "-o", output], None)
+        shown = asyncio.ensure_future(self.show(web, self.options.display, ["-t", "-o", output], None))
+        try:
+            while not (await asyncio.wait([shown], timeout=LOOK_AGAIN if who else None))[0]:
+                people = (await self.qoo.cmd("people")).get("people", [])
+                if not any(one["id"] == who["id"] and one["admin"] and one["entry"] == "in" for one in people):
+                    raise Refused("The main screen is for admins.")
+            shown.result()
+        finally:
+            shown.cancel()
+            await asyncio.gather(shown, return_exceptions=True)
         await web.close("The main screen is not shown any more.")
 
-    async def own(self, web, asked):
+    async def own(self, web, asked, who):
         name = re.sub(" +", " ", unicodedata.normalize("NFC", asked.get("name", ""))).strip(" ")
-        if not 1 <= len(name.encode()) <= NAME_MOST:
+        if not who and not 1 <= len(name.encode()) <= NAME_MOST:
             raise Refused("That name is too long: up to 39 letters, or fewer if they are not plain ones." if name else
                           "Say what you are called.")
         size = self.size(asked.get("width", ""), asked.get("height", ""))
         async with self.turn:
-            told = await self.qoo.cmd("audience", "new-bound", "screen=%dx%d" % size, name)
+            told = await self.qoo.cmd("audience", "new-bound", *(
+                [f"person={who['id']}", "screen=%dx%d" % size] if who else ["screen=%dx%d" % size, name]))
             if not told.get("ok"):
                 raise Refused(told.get("error", "It could not be opened."))
             who = told["audience"]["person"]
@@ -452,9 +531,10 @@ class Door:
         not go back and forth. (The other has it made to fit by their browser.)"""
         wish = lambda: next(iter(screen.wishes.values()), screen.size)
         while screen.size != (size := wish()):  # (which may be another by then)
-            if not (await self.qoo.cmd("audience", screen.id, "size", "%dx%d" % size)).get("ok"):
-                return
-            screen.size = size
+            if (await self.qoo.cmd("audience", screen.id, "size", "%dx%d" % size)).get("ok"):
+                screen.size = size
+            elif size == wish():
+                return  # (it is not to be had, and nothing else is wished)
 
     # ---- a viewer
 
@@ -555,6 +635,7 @@ def options(argv):
     parser.add_argument("--name", type=str.lower, action="append", default=[], help=argparse.SUPPRESS)
     parser.add_argument("--no-main", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--main", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--gate", help=argparse.SUPPRESS)
     parser.add_argument("--stay", type=float, default=60, help=argparse.SUPPRESS)
     parser.add_argument("--most", type=int, default=24, help=argparse.SUPPRESS)
     # (As it is here, or as it was packed: see scripts/bundle.sh.)
@@ -563,7 +644,9 @@ def options(argv):
     parser.add_argument("--novnc", default="/usr/share/novnc", help=argparse.SUPPRESS)
     parser.add_argument("--wayvnc", default="wayvnc", help=argparse.SUPPRESS)
     chosen = parser.parse_args(argv)
-    chosen.listen = chosen.listen or [("127.0.0.1", 6100)]
+    chosen.listen = chosen.listen or ([] if chosen.gate else [("127.0.0.1", 6100)])
+    if chosen.gate and chosen.listen:
+        sys.exit("qoo-door: with --gate there is no other way in (qoo-gate has --listen)")
     for what, where in (("the page", os.path.join(chosen.page, "index.html")),
                         ("noVNC", os.path.join(chosen.novnc, "core", "rfb.js"))):
         if not os.path.exists(where):
@@ -591,6 +674,13 @@ async def run(chosen):
             listening.append(server)
             at = server.sockets[0].getsockname()
             print(f"qoo-door: http://{'[%s]' % at[0] if ':' in at[0] else at[0]}:{at[1]}/", flush=True)
+
+        if chosen.gate:
+            os.umask(0o177)
+            server = await asyncio.start_unix_server(door.meet_from_gate, chosen.gate, limit=HEAD_MOST)
+            os.umask(0o077)
+            listening.append(server)
+            print(f"qoo-door: {chosen.gate}", flush=True)
 
         async def with_qoo():
             while (await qoo.cmd("cursors")).get("ok"):
