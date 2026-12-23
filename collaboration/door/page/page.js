@@ -1,6 +1,8 @@
 const $ = id => document.getElementById(id);
 const svgNS = 'http://www.w3.org/2000/svg';
 const field = $('name');
+const encoder = new TextEncoder();
+let namesHere = new Set();
 let active = null;
 let previous = null;
 let pollTimer, poll, hideTimer;
@@ -64,7 +66,32 @@ function person(row) {
   return li;
 }
 
+// Match the gateway before comparing names, counting bytes or saving one.
+function screenName(value) {
+  return value.normalize('NFC').replace(/ +/g, ' ').replace(/^ | $/g, '');
+}
+
+function checkName() {
+  const name = screenName(field.value);
+  let message = '';
+  if (!name.trim()) message = 'Enter a name.';
+  else if (/[|,="\\]/.test(name)) message = 'Names can’t contain | , = " or \\';
+  else if (/[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(name)) {
+    message = 'Remove invisible formatting characters from your name.';
+  } else if (encoder.encode(name).length > 39) {
+    message = 'Shorten your name to 39 bytes. Some letters and emoji use more than one byte.';
+  }
+  const error = $('name-error');
+  if (error.textContent !== message) error.textContent = message;
+  error.hidden = !message;
+  field.setAttribute('aria-invalid', String(!!message));
+  $('name-warning').hidden = !!message || !namesHere.has(name);
+  return message ? '' : name;
+}
+
 function showPeople(rows, status) {
+  namesHere = new Set(rows.map(row => screenName(row.name)));
+  if (field.value) checkName();
   $('count').hidden = !!status;
   $('count').textContent = rows.length;
   $('list-status').hidden = rows.length > 0;
@@ -251,16 +278,12 @@ $('leave').onclick = $('back').onclick = leave;
 $('retry').onclick = () => openScreen(previous);
 $('main').onclick = () => openScreen({ screen: 'main' });
 field.value = read('name') || '';
-field.oninput = () => {
-  $('name-error').hidden = true;
-  field.removeAttribute('aria-invalid');
-};
+if (field.value) checkName();
+field.oninput = checkName;
 $('join').onsubmit = event => {
   event.preventDefault();
-  const name = field.value.normalize('NFC').trim();
-  if (!name || Array.from(name).length > 40) {
-    $('name-error').hidden = false;
-    field.setAttribute('aria-invalid', 'true');
+  const name = checkName();
+  if (!name) {
     field.focus();
     return;
   }

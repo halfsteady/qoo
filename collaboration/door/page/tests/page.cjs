@@ -83,20 +83,39 @@ async function run(page) {
   }
   people = [{ name: '<svg onload=alert(1)>', color: 'invalid', desktop: '<img src=no>' },
     { name: 'x'.repeat(40), color: '#345abc', agent: true, desktop: 'Y'.repeat(80) },
-    { name: 'Kai', desktop: null }];
+    { name: 'Zoë Park', desktop: null }];
   await page.setViewportSize({ width: 320, height: 660 });
   await visit();
   assert.equal(await page.locator('#people img,#people svg[onload]').count(), 0);
   assert.equal(await page.locator('.who').first().innerText(), people[0].name);
   assert(await page.evaluate(() => document.querySelector('#people').scrollWidth <= document.querySelector('#people').clientWidth));
-  for (const value of ['   ', 'a'.repeat(41)]) {
+  assert.equal(await page.locator('.place').last().textContent(), '');
+  assert.equal(await page.locator('.place').last().locator('svg').count(), 0);
+  await page.fill('#name', '  Zoe\u0308   Park ');
+  await visible('#name-warning');
+  assert.equal(sockets.length, 0);
+  const roster = people;
+  people = [];
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('#name-warning').waitFor({ state: 'hidden' });
+  people = roster;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await visible('#name-warning');
+  await page.fill('#name', 'Zoë Parks');
+  assert(await page.isHidden('#name-warning'));
+  for (const value of ['   ', 'a'.repeat(40), '🐚'.repeat(10), 'x\u200by',
+    ...Array.from('|,="\\', symbol => 'x' + symbol + 'y')]) {
     await page.fill('#name', value);
-    await click('#join button');
     await visible('#name-error');
+    await click('#join button');
     assert.equal(sockets.length, 0);
   }
+  for (const value of ['a'.repeat(39), 'e\u0301'.repeat(19) + 'x']) {
+    await page.fill('#name', value);
+    assert(await page.isHidden('#name-error'));
+  }
   const name = 'Zoë + / & 🐚';
-  await page.fill('#name', '  ' + name.normalize('NFD') + ' ');
+  await page.fill('#name', '  ' + name.normalize('NFD').replaceAll(' ', '   ') + ' ');
   await click('#join button');
   await visible('#lost');
   assert.equal(await page.innerText('#reason'), 'Too many screens <b>now</b>');
@@ -174,10 +193,11 @@ async function run(page) {
   await page.emulateMedia({ colorScheme: 'dark' });
   await visit();
   assert.equal(await page.getAttribute('html', 'data-theme'), 'dark');
-  await page.fill('#name', '🐚'.repeat(40));
+  const limit = '🐚'.repeat(9) + 'abc';
+  await page.fill('#name', limit);
   await click('#join button');
   await visible('#state.live');
-  assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), '🐚'.repeat(40));
+  assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
   await page.waitForTimeout(450);
   assert.equal(frames.length, 2, 'No redundant opening size');
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));

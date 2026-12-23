@@ -4,7 +4,9 @@ Serve `index.html` at the gateway root with `page.css` and `page.js` beside it. 
 
 The page refreshes `GET /api/here` every five seconds while the chooser is visible. Each row in `people` can display a name, six-digit hex pointer colour, admin and agent badges, and an optional desktop. A failed refresh clears the list. The display name and appearance preference use local storage when available.
 
-**Open my screen** sends a trimmed, NFC-normalized name (1–40 Unicode code points) and the opening viewport dimensions in CSS pixels. **Join the main screen** uses only `screen=main`. It appears when a successful presence reply allows it. Older gateways omit `main` and keep the option available. A reply with `"main": false` hides the option.
+**Open my screen** sends a name and the opening viewport dimensions in CSS pixels. The form normalizes names to NFC, collapses repeated spaces and removes leading and trailing spaces. It checks the gateway's 39-byte UTF-8 limit and reserved characters as you type. A match in the current participant list warns that someone is already using that name. The warning is advisory. The list can be stale or unavailable, and a returning name can still have permissions even if nobody is connected.
+
+**Join the main screen** uses only `screen=main`. It appears when a successful presence reply allows it. Older gateways omit `main` and keep the option available. A reply with `"main": false` hides the option.
 
 Each attempt opens one same-origin `/ws` WebSocket with the binary subprotocol. After noVNC connects, an own screen sends a text message such as `size 960x640` on that socket 300 ms after the last viewport change. The main screen only scales locally. Binary data stays with noVNC. There is no browser clipboard integration. A refusal or a 20-second connection timeout removes the viewer. Reconnection requires a click.
 
