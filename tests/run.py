@@ -9125,7 +9125,7 @@ class Browser:
         while not self.over:
             first, data = self.message()
             if first & 15 == 8:
-                self.why = data[2:].decode()
+                self.code, self.why = struct.unpack(">H", data[:2])[0], data[2:].decode()
                 return b""
             elif first & 15 == 9:
                 self.send(10, data)
@@ -10803,6 +10803,65 @@ def test_one_of_two_tabs_is_closed(s):
     s.alive()
 
 
+def test_whose_size_it_is(s):
+    """Somebody has their screen on two devices. The first that is looked at says how
+    big it is, and the other makes the best of it. One that is put away has no say, and
+    is behind the other when it comes back; one that only came by another way is not."""
+    door, port = the_door(s, "--stay", "3")
+    come = lambda size, more="": Browser(port, f"screen=own&name=Alex&{size}{more}")
+    now = lambda: [(x["width"], x["height"], x["dense"]) for x in s.cmd("audiences")["audiences"]]
+
+    def is_(size, what):
+        wait_for(lambda: now() == [size], f"{what}: {now()}")
+        time.sleep(0.2)
+        assert now() == [size], (what, now())
+
+    def key(one):
+        one.send(1, b"here 1")
+        while (said := one.message())[0] != 1:
+            pass
+        return json.loads(said[1])["key"]
+    desk = come("width=1200&height=700")
+    is_((1200, 700, 1), "the first")
+    phone = come("width=390&height=750&scale=3")
+    is_((1200, 700, 1), "the first still")
+    phone.send(1, b"size 750x390@3")
+    is_((1200, 700, 1), "nor is it another when that is turned")
+    desk.send(1, b"away")
+    is_((750, 390, 3), "the one that is left")
+    desk.send(1, b"size 1100x650")
+    is_((750, 390, 3), "and it stays so")
+    phone.send(1, b"away")
+    is_((1100, 650, 1), "the other again")
+    desk.send(1, b"away")
+    is_((1100, 650, 1), "nobody: as it was")
+    phone.send(1, b"size 390x750@3")
+    is_((390, 750, 3), "the first to be back")
+    desk.send(1, b"size 1200x700")
+    # Its line is dead, and nobody knows yet. It is the same page, and turned meanwhile.
+    was = key(phone)
+    assert was != key(desk) and re.fullmatch(r"[0-9a-f]{24}", was)
+    again = come("width=750&height=390&scale=3", "&again=" + was)
+    is_((750, 390, 3), "the same page")
+    wait_for(lambda: len(started_by(door)) == 2, "the old line to be done with")
+    with contextlib.suppress(OSError):  # (whatever it says now)
+        phone.send(1, b"size 320x240")
+        phone.send(1, b"away")
+    is_((750, 390, 3), "and not of the old line")
+    assert key(again) != was
+    other = come("width=500&height=500", "&again=" + was)  # (that is nobody's any more)
+    is_((750, 390, 3), "of the one that was first")
+    other.close()
+    wait_for(lambda: len(started_by(door)) == 2, "that one to be done with")
+    # The program that sends the picture has ended: that is no reason to leave.
+    os.kill(max(started_by(door)), signal.SIGKILL)
+    assert "stopped" in again.reason() and again.code == 1012, (again.why, again.code)
+    is_((1200, 700, 1), "of the one that is left")
+    s.cmd("audience", s.cmd("audiences")["audiences"][0]["id"], "end")
+    assert "closed at the main screen" in desk.reason() and desk.code == 1000
+    s.alive()
+
+
 def test_a_line_that_is_asked_about(s):
     """A page that was away (a phone in a pocket) asks whether there is anybody at
     the other end. It hears so at once, and whether this is the screen it had."""
@@ -10823,7 +10882,9 @@ def test_a_line_that_is_asked_about(s):
         who.send(1, f"here {number}".strip().encode())
         told = answer(who)
         assert told.pop("id", "") == number, told
+        assert keys.setdefault(told.pop("key", who), who) is who  # (theirs alone)
         return told
+    keys = {}
 
     assert here(main) == here(main, "7a") == {"to": "here", "ok": True, "screen": "main"}
     alex, robin = come(), come("Robin")
@@ -14083,7 +14144,7 @@ TESTS = [
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
     test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_in_front_where_it_is_drawn,
-         test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
+         test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,

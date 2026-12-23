@@ -29,11 +29,17 @@ screen of somebody's own:
                       three points of their screen are one of those, each way.
                       It is made as sharp as that if it is no larger than
                       --points then; also ...&scale=3, when they come in.)
+    away              nobody looks at this page now (it is in a pocket, or behind
+                      another). It says its size again when somebody does.
     type TEXT         type that where they are, whatever letters it has
     clip TEXT         put that on their clipboard
     copy              what is on it? (these three are answered, in JSON:
                       {"to": "copy", "ok": true, "text": "..."}, or an "error";
                       a copy may take a while, and nothing waits for it)
+
+Of several pages at one screen the first decides how big it is, and the others show
+that as large as they can. When it goes, or is away, it is the next one's turn; and
+if it comes back it is behind those who stayed.
 
 And for any screen:
 
@@ -41,8 +47,13 @@ And for any screen:
                       else is going on: {"to": "here", "id": "N", "ok": true,
                       "screen": "main"}; or "own", and then "visit": "..." as well,
                       which is another one if that is not the screen they had
-                      before. (N: up to 32 letters and digits, to tell the answer
+                      before, and "key": "...", which is this page's alone. If it
+                      comes in again with that (&again=KEY) while its old line is
+                      not known to be dead, it takes the place of that. (N: up to 32 letters and digits, to tell the answer
                       from one to an earlier question.)
+
+A line that ends with 1012 is not the end of it: what sends the picture has
+stopped, and the page can come in again at once.
 
 WITHOUT IT THERE IS NO SIGN-IN. A name is what somebody says it is, and whoever
 can open the main screen has the run of the session. Listen only where everybody
@@ -81,6 +92,7 @@ SAID_MOST = 4 * 1024 * 1024    # of what they sent, waiting for its turn ...
 SAID_FIRST = 64 * 1024         # ... and before their screen is there
 PING, SILENT = 20, 65          # seconds: asking whether they are there; giving up
 SLOW, STUCK = 15, 20           # ... for qoo to let somebody in; for what they send to be taken
+STOPPED = "The picture has stopped. Open it again."
 LOOK_AGAIN = 3                 # ... and whether somebody may still be at the main screen
 NAME_MOST = 39                 # bytes of a name, which is what qoo keeps of one
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -175,6 +187,8 @@ class Web:
         self.closed = False
         self.at = None      # which screen, once they are at it
         self.asked = None   # ... and what they asked before that
+        self.key = os.urandom(12).hex()
+        self.over = asyncio.Event()  # somebody else has their place
 
     async def send(self, kind, data=b""):
         if self.closed:
@@ -288,6 +302,7 @@ class Screen:
         self.viewers = 0
         self.seen = False   # by anybody, yet
         self.wishes = {}    # how big it is to be, by those who look at it
+        self.pages = set()  # they, and those that are away
         self.fit = None
         self.words = asyncio.Lock()  # one of them types or copies at a time
         self.left = 0       # how often there was nobody at it any more
@@ -505,7 +520,8 @@ class Door:
             return
         self.inside += 1
         tasks = [asyncio.ensure_future(one) for one in (
-            self.let_in(web, said, visitor, asked), self.from_browser(web, said), self.watch(web))]
+            self.let_in(web, said, visitor, asked), self.from_browser(web, said), self.watch(web),
+            web.over.wait())]
         try:
             # (Whoever goes while they are still being let in is gone.)
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -570,6 +586,9 @@ class Door:
         finally:
             shown.cancel()
             await asyncio.gather(shown, return_exceptions=True)
+        told = {} if web.closed else await self.qoo.cmd("desktops")
+        if any(one["output"] == output for one in told.get("screens", [])):
+            await web.close(STOPPED, 1012)
         await web.close("The main screen is not shown any more.")
 
     async def own(self, web, said, asked, who):
@@ -588,18 +607,35 @@ class Door:
             opening.add_done_callback(self.not_wanted)
             raise
         try:
-            screen.wishes[web] = size
+            self.joins(screen, web, size, asked.get("again"))
             await asyncio.shield(self.fit(screen))
             await self.show(web, said, screen.socket, [], screen)
         finally:
+            screen.pages.discard(web)
             screen.wishes.pop(web, None)
             if screen.wishes:  # (whoever stays has it as big as they need)
                 self.fit(screen)
             self.leaves(who, screen)
         if not web.closed:  # (they are still there, and are told why it ended)
             there = {one["id"] for one in (await self.qoo.cmd("audiences")).get("audiences", [])}
-            await web.close("The connection was lost." if screen.id in there else
-                            "Your screen was closed at the main screen.")
+            if screen.id in there:
+                await web.close(STOPPED, 1012)
+            await web.close("Your screen was closed at the main screen.")
+
+    @staticmethod
+    def joins(screen, web, size, key):
+        """One more looks at it: the last in line, unless it was there before by a line
+        that is dead (a phone that has gone from one network to another)."""
+        old = next((one for one in screen.pages if one.key == key), None)
+        if old in screen.wishes:
+            screen.wishes = {web if one is old else one: size if one is old else wish
+                             for one, wish in screen.wishes.items()}
+        else:
+            screen.wishes[web] = size
+        screen.pages.add(web)
+        if old:
+            screen.pages.discard(old)
+            old.over.set()
 
     async def opened(self, size, name, who, there):
         async with self.turn:
@@ -715,7 +751,7 @@ class Door:
             web.at = {"screen": "main"}
             if screen:
                 screen.seen = True
-                web.at = {"screen": "own", "visit": screen.visit}
+                web.at = {"screen": "own", "visit": screen.visit, "key": web.key}
             if web.asked:
                 await self.is_here(web, web.asked)
             tasks += [asyncio.ensure_future(one) for one in (
@@ -791,6 +827,10 @@ class Door:
                     height, _, scale = size[1].partition("@")
                     screen.wishes[web] = self.size(size[0], height, scale)
                     await asyncio.shield(self.fit(screen))
+                elif what == "away" and not words:
+                    screen.wishes.pop(web, None)
+                    if screen.wishes:
+                        await asyncio.shield(self.fit(screen))
                 elif what in ("type", "clip"):
                     async with screen.words:
                         await self.tell(web, what, self.text(screen, what, words))
