@@ -217,6 +217,26 @@ it is, `"state": "matched", "window": 41`, or after ten seconds `"unconfirmed"`.
   with `"launch": null, "tracking": "unavailable"`. What the person at the desk
   starts has no name either.
 
+An agent that may not do something with a window can ask for it, instead of sending its
+person elsewhere to change that: `ask-window 41 use To fill in the address`. Whoever is at
+the main screen, and may decide that, is asked on the desktop, with what the window is
+called, what the agent could do then, and what it says for itself (at most 120 bytes).
+
+- It asks to `see` it, to `use` it (to click and type in it as well; also if it says
+  nothing), or for `all` of it (to move, resize and close it as well). It can be any window
+  that `windows` tells it of, also one that is only a box there. An agent that only watches
+  can ask to see one, and no more.
+- The answer is a name for the question, at once: `"request": "W…", "state": "pending"`.
+  `window-answer W…` waits for what is said and says so once: `"state": "allowed"` or
+  `"refused"`. It is kept for a minute.
+- A yes is for that window as it is open now, and until the share ends; dialogs of it are
+  windows of their own. It can be changed in the window's menu, like everything that was
+  said of it there.
+- No answer is a no. After one, that window cannot be asked for again for a minute
+  (`busy`). It is `busy` too while the person is being asked something else.
+- If the share is paused, the screen is locked or the window closes, the question goes, and
+  nothing is allowed by it.
+
 To know what came of a click there need not be a picture. With `after MS` before a
 command that does something (and after a `guard`, if there is one), the answer also says
 what is different when that has come to rest, or when so many milliseconds are over,

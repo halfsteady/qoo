@@ -156,6 +156,7 @@ void qoo_grant_revoke(struct qoo_server *server, struct qoo_grant *grant) {
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, grant->cursor);
 	bool remove = grant->own_cursor && cursor &&
 		(cursor->guest || qoo_cursor_count(server) > 1);
+	qoo_window_cancel(server, grant->id, 0);
 	wlr_log(WLR_INFO, "share %u (\"%s\") ended", grant->id, grant->label);
 	wl_list_remove(&grant->link);
 	qoo_door_over(server, grant->id);
@@ -190,6 +191,9 @@ void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 		bool paused) {
 	grant->paused = paused;
 	grant->revision++; // what it saw before no longer counts
+	if (paused) {
+		qoo_window_cancel(server, grant->id, 0);
+	}
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, grant->cursor);
 	if (grant->guest) {
 		qoo_audience_set_paused(server, grant->guest, paused);
@@ -302,6 +306,7 @@ void qoo_grant_output_gone(struct qoo_output *output) {
 void qoo_grant_cursor_gone(struct qoo_server *server, uint32_t cursor) {
 	struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor);
 	if (grant) {
+		qoo_window_cancel(server, grant->id, 0);
 		wl_list_remove(&grant->link);
 		qoo_door_over(server, grant->id);
 		free(grant);
@@ -812,6 +817,13 @@ static const char *check_window(struct qoo_server *server, struct qoo_cursor *se
 static const char *check_words(struct qoo_server *server,
 		struct qoo_grant *grant, char *const *word) {
 	struct qoo_cursor *self = qoo_cursor_by_id(server, grant->cursor);
+	/* The request checks the same visibility as windows, including a box.
+	 * An answer belongs to this share alone. Neither command acts on the window. */
+	if (!strcmp(word[0], "ask-window") || !strcmp(word[0], "window-answer")) {
+		return self && grant->own_cursor && !grant->guest && self->who &&
+			self->who->agent && !self->who->stays && !self->who->seat ? NULL :
+			"only an agent with its own cursor may ask for a window";
+	}
 	const char *why = NULL;
 	if (self && self->fence) {
 		why = check_fence(server, self->fence, word);

@@ -183,7 +183,7 @@ struct qoo_access {
 	enum qoo_level everyone;
 	struct {
 		uint32_t who;
-		enum qoo_level level;
+		enum qoo_level level, inherited; // what applies here and to dialogs
 	} of[QOO_MAX_ACCESS];
 };
 
@@ -255,6 +255,16 @@ enum qoo_launched {
 	QOO_LAUNCH_UNKNOWN, QOO_LAUNCH_WAITING, QOO_LAUNCH_MATCHED, QOO_LAUNCH_UNCONFIRMED,
 };
 
+/* An agent has asked for one window, as it was opened then. (A refusal is kept for a
+ * minute, also when it has heard it.) */
+struct qoo_window_request {
+	char name[48];
+	uint32_t window, opening, toast, revision, locks;
+	enum qoo_level from, to;
+	uint64_t finished; // when it was answered
+	bool allowed, collected;
+};
+
 struct qoo_grant {
 	struct wl_list link;
 	uint32_t id;
@@ -273,6 +283,8 @@ struct qoo_grant {
 	pid_t pid;                 // the program that asked for it, if one did
 	struct qoo_receipt receipts[QOO_RECEIPTS];
 	uint32_t launched;         // how many of those there have been
+	struct qoo_window_request requests[QOO_RECEIPTS];
+	uint32_t requested;
 };
 
 /* What an agent is lent: as is usual, or as was chosen for one loan. */
@@ -418,6 +430,7 @@ struct qoo_server {
 	struct wl_list shadows; // qoo_shadow.link
 	bool views_syncing, views_again;
 	uint32_t view_arrange; // counts changes to what is where out of sight, all of them
+	uint32_t outputs_made; // how many screens there have been
 	int desktops;                 // how many a screen starts with
 	struct qoo_kv *kv;            // settings chosen while running (config.c)
 	int nkv;
@@ -596,6 +609,7 @@ struct qoo_output {
 	uint32_t bar;             // ... and to what is where in its bar
 	struct wlr_scene_buffer *wallpaper;
 	uint64_t wallpaper_id;    // which background that is
+	uint32_t serial;          // no other has had it
 	bool going;               // it is being taken away: nothing starts on it
 	struct qoo_slide *slide;  // it is turning from one desktop to another
 	struct qoo_overview *overview; // all its desktops are being looked at
@@ -962,6 +976,9 @@ void qoo_notify_init(struct qoo_server *server);
 uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
 	const char *no, const char *yes, const char *summary,
 	const char *body, int timeout_ms);
+uint32_t qoo_notify_window(struct qoo_server *server, const char *who, const char *summary,
+	const char *body);
+void qoo_notify_private(struct qoo_server *server, pixman_region32_t *hidden);
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 	const char *summary, const char *body);
 const char *qoo_notify_add_bus(struct qoo_server *server, const char *path);
@@ -1265,6 +1282,7 @@ void qoo_access_sweep(struct qoo_server *server);
 void qoo_access_before(struct qoo_server *server);
 void qoo_access_after(struct qoo_server *server);
 bool qoo_window_say(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
+bool qoo_window_allow_one(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
 void qoo_access_forget(struct qoo_server *server, uint32_t who);
 void qoo_access_write(FILE *out, const struct qoo_access *access);
 void qoo_access_cursors(struct qoo_server *server, FILE *out,
@@ -1512,6 +1530,13 @@ bool qoo_toplevel_showing(struct qoo_toplevel *toplevel);
 void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch);
 struct qoo_launch *qoo_launch_by_number(struct qoo_server *server, uint32_t number);
 enum qoo_level qoo_level_told(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+const char *qoo_window_ask(struct qoo_server *server, struct qoo_grant *grant,
+	struct qoo_toplevel *window, enum qoo_level to, const char *reason,
+	const char **why_not);
+struct qoo_window_request *qoo_window_result(struct qoo_server *server,
+	struct qoo_grant *grant, const char *name);
+void qoo_window_answer(struct qoo_server *server, uint32_t toast, bool allow);
+void qoo_window_cancel(struct qoo_server *server, uint32_t grant, uint32_t window);
 void qoo_launched_write(struct qoo_server *server, struct qoo_grant *grant,
 	uint32_t before, FILE *out);
 bool qoo_launched_awaits(struct qoo_server *server, uint32_t launch);

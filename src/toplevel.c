@@ -1774,6 +1774,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 
 static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	struct qoo_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
+	qoo_window_cancel(toplevel->server, 0, toplevel->id);
 	qoo_arrange_changed_of(toplevel);
 	struct qoo_server *server = toplevel->server;
 

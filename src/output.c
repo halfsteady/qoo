@@ -608,6 +608,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = calloc(1, sizeof(*output));
 	output->wlr_output = wlr_output;
 	output->server = server;
+	output->serial = ++server->outputs_made;
 	wlr_output->data = output;
 	qoo_desktop_output_init(output);
 	output->frame.notify = output_frame;

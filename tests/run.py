@@ -5883,9 +5883,21 @@ def test_a_question_has_time_to_be_read(s):
     time.sleep(1.2)
     assert state() == "pending", state()
     wait_for(lambda: state() == "denied", "time to read it, but no answer", timeout=4)
+    # Nor is the time that the screen is locked; and it does not begin anew by that.
+    s.cmd("share", "ask", "windows=own", "apart=off", "Claude")
+    assert question()["visible"]
+    time.sleep(1)
+    s.cmd("lock")
+    time.sleep(1.5)
+    s.type(1, "pw\n")
+    began = time.monotonic()
+    wait_for(lambda: question() and question()["visible"], "it to be back")
+    assert state() == "pending", state()
+    wait_for(lambda: state() == "denied", "the rest of its time", timeout=4)
+    assert 0.4 < time.monotonic() - began < 1.7, time.monotonic() - began
 
 
-test_a_question_has_time_to_be_read.env = {"QOO_QUESTION_MS": "2000"}
+test_a_question_has_time_to_be_read.env = {"QOO_QUESTION_MS": "2000", "QOO_LOCK_PASSWORD": "pw"}
 
 
 def test_a_notification_changes_one_picture(s):
@@ -9641,6 +9653,17 @@ def test_what_is_different_afterwards(s):
     there_and_back = lambda: (s.cmd("focus", cid, other), s.cmd("focus", cid, letter))
     reply, took = then(there_and_back, 400, "key", cid, "h")
     assert reply["after"]["state"] == "unchanged" and reply["after"]["focus_ref"] == agent.cmd("me")["focus_ref"] != ref, reply
+    # Also where the click itself took them elsewhere: that they are back is nothing new, and
+    # what it was for comes later.
+    def back_and_then():
+        s.cmd("focus", cid, letter)
+        time.sleep(0.3)
+        write("new", "at-length")
+    agent.cmd("focus", cid, letter)
+    reply, took = then(back_and_then, 2000, "click", cid, *place(other))
+    assert ids(reply["after"]["appeared"]) == [titled(s, "at-length")["id"]], (reply, took)
+    app.do("hide", "at-length")
+    agent.cmd("focus", cid, letter)
     # On another desktop there is that, and where it is.
     reply, took = then(lambda: s.cmd("desktop", cid, 4), 2000, "key", cid, "i")
     assert reply["after"] == {"state": "changed", "ms": reply["after"]["ms"], "output": screen_name(s), "desktop": 4}, reply
@@ -9694,6 +9717,10 @@ def test_what_is_different_afterwards(s):
     reply, took = then(lambda: s.cmd("share-pause", share["id"], "on"), 2000, "key", cid, "d")
     assert reply == {"ok": True, "after": {"state": "unknown"}} and took < 1, (reply, took)
     s.cmd("share-pause", share["id"], "off")
+    reply, took = then(lambda: s.cmd("lock"), 2000, "key", cid, "d")
+    assert reply == {"ok": True, "after": {"state": "unknown"}} and took < 1, (reply, took)
+    s.type(1, "pw\n")
+    wait_for(lambda: agent.cmd("me")["ok"] and not agent.cmd("me")["locked"], "it to be unlocked")
     # And one that hangs up while it waits is no trouble to anybody.
     line = qooctl.Qoo(s.env["QOO_SOCKET"])
     line.raw("as " + share["token"])
@@ -9710,7 +9737,14 @@ def test_what_is_different_afterwards(s):
     assert second.cmd("me")["ok"] and time.monotonic() - began < 0.2
     assert json.loads(agent.file.readline())["after"]["state"] == "unchanged"
     assert json.loads(agent.file.readline())["cursor"]["id"] == cid
+    agent.file.write(f"after 0 key {cid} f\nme\n".encode())
+    agent.file.flush()
+    assert json.loads(agent.file.readline())["after"]["state"] == "unchanged"
+    assert json.loads(agent.file.readline())["cursor"]["id"] == cid
     s.alive()
+
+
+test_what_is_different_afterwards.env = {"QOO_LOCK_PASSWORD": "pw"}
 
 
 def test_what_came_of_what_an_agent_picked(s):
@@ -12188,6 +12222,205 @@ def test_the_door_when_qoo_does_not_answer(s):
         os.kill(s.proc.pid, signal.SIGCONT)
     come().viewer()
     s.alive()
+
+
+def test_an_agent_asks_for_a_window(s):
+    """Only the agent that asked, and only the access the person chose."""
+    app = Told(s, 1)
+    a, b = app.new("notes"), app.new("other")
+    share, agent = lend(s, "Robin")
+    _, second = lend(s, "Alex")
+    cid = share["cursor"]
+    assert refused(s.q.raw(f"ask-window {a}"))
+    level(s, cid, "window", a, "nothing")
+    missing = agent.cmd("ask-window", 999999)
+    assert refused(missing) and agent.cmd("ask-window", a) == missing
+    assert not any(n.get("buttons") for n in s.notifications())
+    level(s, cid, "window", a, "box")
+    assert not agent.cmd("ask-window", a, "see", "a" * 121)["ok"]
+    assert "usage" in agent.raw(f"ask-window {a} Read it")["error"]
+    told = agent.raw(f"ask-window {a} see Read <b>notes</b>” \u202e“now")
+    assert told["state"] == "pending" and "notes" not in str(told)
+    ticket = told["request"]
+    note = next(n for n in s.notifications() if n.get("buttons"))
+    assert note["summary"] == "Let an agent see a window?" and note["body"].split("\n") == [
+        "“Robin” wants to see “notes”. It could not click or type there.",
+        "That is for this window only, until it closes or the share ends.", "Leave this alone to refuse.",
+        'It says: “Read <b>notes</b> "      " now”'], note
+    for by in (agent, second):
+        assert refused(by.cmd("ask-window", b), "busy")
+        image = shot_image(by.cmd("shot", "screen", "HEADLESS-1"))
+        assert image.getpixel(middle(note)) == (51, 56, 69)
+    assert refused(second.cmd("window-answer", ticket), "stale_ref")
+    answer(s, 1, note)
+    assert agent.cmd("window-answer", ticket)["state"] == "allowed"
+    assert refused(agent.cmd("window-answer", ticket), "stale_ref")
+    assert refused(agent.cmd("focus", cid, a))
+    assert any(w["title"] == "notes" for w in agent.cmd("windows")["windows"])
+    ticket = agent.cmd("ask-window", a)["request"]
+    agent.sock.sendall(f"window-answer {ticket}\n".encode())
+    note = next(n for n in s.notifications() if n.get("buttons"))
+    assert note["summary"] == "Let an agent use a window?" and "wants to click and type in “notes”." in note["body"], note
+    assert "It says" not in note["body"], note
+    answer(s, 1, note)
+    assert json.loads(agent.file.readline())["state"] == "allowed"
+    assert agent.cmd("focus", cid, a)["ok"] and refused(agent.cmd("minimize", a))
+    assert refused(agent.cmd("focus", cid, b))
+    assert not next(w for w in second.cmd("windows")["windows"] if w["id"] == a)["usable"]
+    ticket = agent.cmd("ask-window", a, "all")["request"]
+    answer(s, 1, next(n for n in s.notifications() if n.get("buttons")))
+    assert agent.cmd("window-answer", ticket)["state"] == "allowed"
+    child = app.new("dialog", "notes")
+    assert next(w for w in agent.cmd("windows")["windows"] if w["id"] == child)["box"]
+    assert refused(agent.cmd("focus", cid, child))
+    assert agent.cmd("minimize", a)["ok"]
+    s.cmd("unshare", share["id"])
+    again, later = lend(s, "Robin")
+    assert refused(later.cmd("focus", again["cursor"], a))
+    s.alive()
+
+
+def test_nothing_is_allowed_by_a_question_going_away(s):
+    """A refused, expired, withdrawn or out-of-date request gives nothing."""
+    app = Told(s, 1)
+    a, b, c, d = [app.new(name) for name in ("one", "two", "three", "four")]
+    share, agent = lend(s, "Alex")
+    cid = share["cursor"]
+    questions = lambda: [n for n in s.notifications() if n.get("buttons")]
+    ask = lambda w: agent.cmd("ask-window", w)["request"]
+    result = lambda name: agent.cmd("window-answer", name)
+    s.cmd("share", "ask", "Another")
+    loan = questions()[0]
+    assert refused(agent.cmd("ask-window", a), "busy") and questions() == [loan]
+    answer(s, 1, loan, "refuse")
+    name = ask(a)
+    answer(s, 1, questions()[0], "refuse")
+    assert result(name)["state"] == "refused"
+    assert refused(agent.cmd("ask-window", a, "all"), "busy")
+    assert refused(agent.cmd("focus", cid, a))
+    name = ask(b)
+    app.do("hide", "two")
+    wait_for(lambda: b not in s.windows() and not questions(), "the question to go")
+    app.do("show", "two")
+    assert titled(s, "two")["id"] == b
+    assert result(name)["state"] == "refused" and refused(agent.cmd("focus", cid, b))
+    name = ask(c)
+    s.cmd("share-pause", share["id"], "on")
+    assert not questions() and refused(agent.cmd("ask-window", c), "paused")
+    s.cmd("share-pause", share["id"], "off")
+    assert refused(result(name), "stale_ref")
+    name = ask(d)
+    level(s, cid, "window", d, "nothing")
+    answer(s, 1, questions()[0])
+    assert refused(result(name), "stale_ref")
+    assert all(w["id"] != d for w in agent.cmd("windows")["windows"])
+    s.alive()
+
+
+def test_who_can_ask_for_a_window(s):
+    a = Told(s, 1).new("only")
+    def connection(share):
+        agent = qooctl.Qoo(s.env["QOO_SOCKET"])
+        assert agent.raw("as " + share["token"])["ok"]
+        return agent
+    # (A program that has a person's own cursor would be asking for that person.)
+    two = s.new_cursor("Kim")
+    s.cmd("person", person(s, two), "level", "see")
+    borrowed = s.cmd("share", two, "borrowed")["share"]
+    told = connection(borrowed).cmd("ask-window", a)
+    assert refused(told) and "its own cursor" in told["error"], told
+    s.cmd("unshare", borrowed["id"])
+    share = s.cmd("share", "new-view", "looking")["share"]
+    agent = connection(share)
+    level(s, share["cursor"], "window", a, "box")
+    assert refused(agent.cmd("ask-window", a, "use"))
+    name = agent.cmd("ask-window", a, "see")["request"]
+    note = next(n for n in s.notifications() if n.get("buttons"))
+    s.cmd("share", "ask", "Another")
+    assert note in s.notifications()
+    answer(s, 1, note)
+    assert agent.cmd("window-answer", name)["state"] == "allowed"
+    assert refused(agent.cmd("focus", share["cursor"], a))
+    answer(s, 1, next(n for n in s.notifications() if n.get("buttons")), "refuse")
+    s.alive()
+
+
+def test_a_window_question_among_others(s):
+    """Somebody signs in while an agent asks for a window: each question has its own answer,
+    and is there until it has one. It is asked where a person is, not where an agent last
+    was; and nobody answers it who has no say in that."""
+    a, b = "HEADLESS-1", s.cmd("output-add", "390x600")["name"]
+    window = Told(s, 1).new("letter")
+    questions = lambda: [n for n in s.notifications() if n.get("buttons")]
+    guest = s.new_cursor("Kim")
+    s.cmd("person", person(s, guest), "admin", "off")
+    s.cmd("move", guest, 300, 700)
+    s.cmd("move", 1, 1700, 500)
+    share, agent = lend(s, "Robin")
+    cid = share["cursor"]
+    agent.cmd("move", cid, 500, 500)
+    name = agent.raw(f"ask-window {window} use {'Because of this and that. ' * 4}")["request"]
+    [first] = questions()
+    assert first["output"] == b and first["visible"], first
+    s.cmd("person", "signed", "ts:21", "kit@example.com", "Kit")
+    first, second = questions()
+    assert "Robin" in first["body"] and "Kit" in second["summary"] + second["body"], (first, second)
+    # (On a screen as small as this there is room for one: the other waits for its turn.)
+    assert first["visible"] and first["y"] + first["height"] <= 600, first
+    answer(s, guest, first)
+    assert len(questions()) == 2 and refused(agent.cmd("focus", cid, window), "denied")
+    answer(s, cid, first, conn=agent)
+    assert len(questions()) == 2 and refused(agent.cmd("focus", cid, window), "denied")
+    answer(s, 1, first)
+    assert agent.cmd("window-answer", name)["state"] == "allowed" and agent.cmd("focus", cid, window)["ok"]
+    entry = lambda: next(p for p in s.cmd("people")["people"] if p["name"] == "Kit")["entry"]
+    assert entry() == "asked", entry()
+    second = wait_for(lambda: next((q for q in questions() if q["visible"]), None), "its turn")
+    answer(s, 1, second)
+    assert entry() == "in" and not questions()
+    # What it is kept from by its screen, it is not told of: nor can it ask for that.
+    s.cmd("unshare", share["id"])
+    share, agent = lend(s, "screen=" + b, "Robin")
+    assert refused(agent.cmd("ask-window", window)) and agent.cmd("ask-window", window) == agent.cmd("ask-window", 999)
+    assert not questions()
+    s.alive()
+
+
+def test_a_window_question_times_out(s):
+    """With no answer it is a no."""
+    a = Told(s, 1).new("stays")
+    share, agent = lend(s, "Alex")
+    name = agent.cmd("ask-window", a)["request"]
+    assert agent.cmd("window-answer", name)["state"] == "refused"
+    assert refused(agent.cmd("focus", share["cursor"], a))
+    assert refused(agent.cmd("ask-window", a), "busy")
+    s.alive()
+
+
+test_a_window_question_times_out.env = {"QOO_QUESTION_MS": "300"}
+
+
+def test_a_window_question_ends_with_the_loan_or_lock(s):
+    a = Told(s, 1).new("stays")
+    questions = lambda: [n for n in s.notifications() if n.get("buttons")]
+    for how in ("unshare", "lock"):
+        share, agent = lend(s, "Alex")
+        name = agent.cmd("ask-window", a)["request"]
+        assert questions()
+        if how == "unshare":
+            s.cmd("unshare", share["id"])
+            assert refused(agent.cmd("window-answer", name), "ended")
+        else:
+            s.cmd("lock")
+            assert refused(agent.cmd("ask-window", a), "locked")
+            s.type(1, "pw\n")
+            assert refused(agent.cmd("window-answer", name), "stale_ref")
+        assert not questions()
+    s.alive()
+
+
+test_a_window_question_ends_with_the_loan_or_lock.env = {"QOO_LOCK_PASSWORD": "pw"}
+
 
 
 def test_answers_and_who_they_are_for(s):
@@ -16245,6 +16478,9 @@ TESTS = [
     test_a_notification_waits_its_turn, test_a_question_has_time_to_be_read,
     test_a_notification_changes_one_picture,
     test_nobody_else_answers_the_question,
+    test_an_agent_asks_for_a_window, test_nothing_is_allowed_by_a_question_going_away,
+    test_a_window_question_among_others, test_a_window_question_times_out, test_a_window_question_ends_with_the_loan_or_lock,
+    test_who_can_ask_for_a_window,
     test_apps_cannot_stop_the_desktop,
     test_launcher_runs_commands,
     test_settings_page_is_careful,

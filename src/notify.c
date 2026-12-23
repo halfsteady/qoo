@@ -43,6 +43,7 @@ struct toast {
 	bool has_color;
 	bool default_action;
 	bool question; // qoo's own (qoo_notify_ask): with buttons to answer it,
+	bool window_request; // ... for a window: what that is called is not for everybody
 	char *about;   // whom it is about (or NULL), whose letter it has,
 	char no[24], yes[24]; // and what is on the buttons
 	uint32_t there_since; // when it came to where it is, as big as it is
@@ -348,6 +349,7 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	struct qoo_notify *notify = toast->notify;
 	struct notify_bus *bus = toast->bus;
 	uint32_t id = toast->id;
+	bool window_request = toast->window_request;
 	if (toast->node->node.enabled) {
 		changed_at(toast, &toast->there);
 	}
@@ -360,6 +362,9 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	free(toast->body);
 	free(toast->about);
 	free(toast);
+	if (window_request) {
+		qoo_window_answer(notify->server, id, false);
+	}
 	qoo_grant_ask_closed(notify->server, id);
 	qoo_signin_closed(notify->server, id);
 	notify_emit_closed(bus, id, reason);
@@ -454,6 +459,23 @@ static void notify_make_room(struct qoo_notify *notify, struct notify_bus *bus,
 	}
 }
 
+/* Who was the last to do something at the main screen: a person who can answer, if there
+ * is one, and not an agent that has just clicked on another screen. */
+static struct qoo_cursor *at_the_desk(struct qoo_server *server) {
+	struct qoo_cursor *cursor, *best = NULL;
+	uint64_t last = 0;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		uint64_t seq = cursor->key_seq > cursor->pointer_seq ?
+			cursor->key_seq : cursor->pointer_seq;
+		if (!cursor->guest && qoo_cursor_admin(cursor) && (!best || seq > last) &&
+				!qoo_grant_for_cursor(server, cursor->id)) {
+			best = cursor;
+			last = seq;
+		}
+	}
+	return best ? best : qoo_cursor_most_recent(server);
+}
+
 /*
  * Show a notification (or replace the one with id `replaces`, if that came
  * from the same bus: nobody rewrites another's, and least of all qoo's own
@@ -483,7 +505,14 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 		wlr_scene_node_set_enabled(&toast->node->node, false);
 		toast->timer = wl_event_loop_add_timer(server->loop, toast_expire, toast);
 		/* (A question does not wait behind whatever else is up.) */
-		wl_list_insert(question ? &notify->toasts : notify->toasts.prev, &toast->link);
+		struct wl_list *after = question ? &notify->toasts : notify->toasts.prev;
+		if (question && !wl_list_empty(&notify->toasts)) {
+			struct toast *first = wl_container_of(after->next, first, link);
+			if (first->window_request) {
+				after = &first->link;
+			}
+		}
+		wl_list_insert(after, &toast->link);
 	} else {
 		free(toast->app);
 		free(toast->icon);
@@ -514,7 +543,7 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	if (cursor) {
 		memcpy(toast->color, cursor->color, sizeof(toast->color));
 	} else {
-		cursor = qoo_cursor_most_recent(server);
+		cursor = at_the_desk(server);
 	}
 	struct wlr_output *wlr_output = cursor ? wlr_output_layout_output_at(
 		server->output_layout, cursor->wlr_cursor->x, cursor->wlr_cursor->y) : NULL;
@@ -542,6 +571,45 @@ uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
 		toast_render(toast);
 	}
 	return id;
+}
+
+/* An agent asks for a window. That takes no other question's place. */
+uint32_t qoo_notify_window(struct qoo_server *server, const char *who, const char *summary,
+		const char *body) {
+	struct qoo_notify *notify = server->notify;
+	if (!notify || wl_list_length(&notify->toasts) >= TOAST_MOST) {
+		return 0;
+	}
+	struct toast *toast;
+	wl_list_for_each(toast, &notify->toasts, link) {
+		if (toast->question) {
+			return 0;
+		}
+	}
+	const char *wait = getenv("QOO_QUESTION_MS");
+	int ms = wait ? atoi(wait) : 0;
+	uint32_t id = qoo_notify_ask(server, who, "Refuse", "Allow",
+		summary, body, ms > 0 ? ms : 45000);
+	toast = toast_by_id(notify, id);
+	if (toast) {
+		toast->window_request = true;
+	}
+	return toast ? id : 0;
+}
+
+/* What a window is called, that an agent may only know is there, is in no picture for
+ * it: not in the question about it either. */
+void qoo_notify_private(struct qoo_server *server, pixman_region32_t *hidden) {
+	if (!server->notify) {
+		return;
+	}
+	struct toast *toast;
+	wl_list_for_each(toast, &server->notify->toasts, link) {
+		if (toast->window_request && toast->node->node.enabled) {
+			struct wlr_box b = toast->there;
+			pixman_region32_union_rect(hidden, hidden, b.x, b.y, b.width, b.height);
+		}
+	}
 }
 
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
@@ -584,7 +652,14 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 				qoo_now_msec() - toast->there_since < QUESTION_SETTLE_MS) {
 			return;
 		}
-		qoo_grant_ask_answer(cursor->server, id, allow);
+		if (toast->window_request) {
+			if (cursor->guest || cursor->own || cursor->server->locked) {
+				return;
+			}
+			qoo_window_answer(cursor->server, id, allow);
+		} else {
+			qoo_grant_ask_answer(cursor->server, id, allow);
+		}
 		if (pressed) { // (else it is only put away, and they go on waiting)
 			qoo_signin_answer(cursor->server, id, allow);
 		}

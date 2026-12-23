@@ -124,6 +124,140 @@ void qoo_launched_window(struct qoo_toplevel *toplevel, uint32_t launch) {
 	}
 }
 
+/* Asking the person at the desk for more of one window. The receipt is the
+ * share's, even if the connection that asked has gone away. */
+static bool recent(const struct qoo_window_request *request, uint64_t now) {
+	return request->name[0] && (request->toast || now - request->finished < 60000);
+}
+
+/* What somebody else has written stays on its own line, in its own quotation marks,
+ * and the way round it is read. */
+static void one_line(char *to, size_t size, const char *from) {
+	qoo_text_copy(to, size, from);
+	unsigned char *s = (unsigned char *)to;
+	for (; *s; s++) {
+		if (*s < 32 || *s == 127) {
+			*s = ' ';
+		} else if (s[0] == 0xc2 && s[1] >= 0x80 && s[1] <= 0x9f) {
+			memset(s, ' ', 2);
+		} else if (s[0] == 0xe2 && s[1] == 0x80 && s[2] >= 0x9c && s[2] <= 0x9f) {
+			memcpy(s, " \" ", 3);
+		} else if (s[0] == 0xe2 && ((s[1] == 0x80 && s[2] >= 0x8b && s[2] <= 0x8f) ||
+				(s[1] == 0x80 && s[2] >= 0xa8 && s[2] <= 0xae) ||
+				(s[1] == 0x81 && s[2] >= 0xa0 && s[2] <= 0xaf))) {
+			memset(s, ' ', 3);
+		}
+	}
+}
+
+/* Returns the name of the question, or NULL and why there is none. */
+const char *qoo_window_ask(struct qoo_server *server, struct qoo_grant *grant,
+		struct qoo_toplevel *window, enum qoo_level to, const char *reason,
+		const char **why_not) {
+	struct qoo_window_request *slot = NULL;
+	uint64_t now = now_ms();
+	for (int i = 0; i < QOO_RECEIPTS; i++) {
+		struct qoo_window_request *r = &grant->requests[i];
+		if (!recent(r, now) || (r->collected && r->allowed)) {
+			slot = r;
+		} else if (r->toast) {
+			*why_not = "you have asked for a window already, and there is no answer yet";
+			return NULL;
+		} else if (!r->allowed && r->window == window->id) {
+			*why_not = "that was refused, or not answered: ask again in a minute, if at all";
+			return NULL;
+		}
+	}
+	if (!slot) {
+		*why_not = "you have asked for a great many windows: ask again in a minute";
+		return NULL;
+	}
+	char agent[64], title[80], why[121], body[768], wants[200];
+	one_line(agent, sizeof(agent), grant->label);
+	one_line(title, sizeof(title), qoo_toplevel_title(window));
+	one_line(why, sizeof(why), reason);
+	enum qoo_level from = qoo_level_told(server->ipc_cursor, window);
+	snprintf(wants, sizeof(wants), to == QOO_SEE ? "see “%s”. It could not click or type there" :
+		from == QOO_USE ? "move, resize and close “%s”" :
+		to == QOO_USE && from == QOO_SEE ? "click and type in “%s”" :
+		to == QOO_USE ? "see “%s”, and to click and type in it" :
+		from == QOO_SEE ? "click and type in “%s”, and to move, resize and close it" :
+		"see “%s”, to click and type in it, and to move, resize and close it", title);
+	/* (What it says for itself comes last: that pushes nothing out of sight.) */
+	snprintf(body, sizeof(body), "“%s” wants to %s.\n"
+		"That is for this window only, until it closes or the share ends.\n"
+		"Leave this alone to refuse.%s%s%s", agent, wants,
+		why[0] ? "\nIt says: “" : "", why, why[0] ? "”" : "");
+	uint32_t toast = qoo_notify_window(server, agent, to == QOO_SEE ?
+		"Let an agent see a window?" : "Let an agent use a window?", body);
+	if (!toast) {
+		*why_not = "the person at the desk is being asked something else: ask again soon";
+		return NULL;
+	}
+	*slot = (struct qoo_window_request){
+		.window = window->id, .opening = window->opening, .toast = toast,
+		.revision = grant->revision, .locks = server->locks,
+		.from = from, .to = to,
+	};
+	snprintf(slot->name, sizeof(slot->name), "W%08x-%u-%u",
+		qoo_epoch(server), grant->id, ++grant->requested);
+	return slot->name;
+}
+
+struct qoo_window_request *qoo_window_result(struct qoo_server *server,
+		struct qoo_grant *grant, const char *name) {
+	uint64_t now = now_ms();
+	for (int i = 0; i < QOO_RECEIPTS; i++) {
+		struct qoo_window_request *r = &grant->requests[i];
+		if (recent(r, now) && !r->collected && r->revision == grant->revision &&
+				r->locks == server->locks && !strcmp(r->name, name)) {
+			return r;
+		}
+	}
+	return NULL;
+}
+
+void qoo_window_answer(struct qoo_server *server, uint32_t toast, bool allow) {
+	struct qoo_grant *grant;
+	wl_list_for_each(grant, &server->grants, link) {
+		for (int i = 0; i < QOO_RECEIPTS; i++) {
+			struct qoo_window_request *r = &grant->requests[i];
+			if (!toast || r->toast != toast) {
+				continue;
+			}
+			r->toast = 0;
+			r->finished = now_ms();
+			struct qoo_cursor *cursor = qoo_cursor_by_id(server, grant->cursor);
+			struct qoo_toplevel *w = qoo_toplevel_by_id(server, r->window);
+			if (allow && !server->locked && !grant->paused && cursor && cursor->who &&
+					w && w->mapped && w->opening == r->opening &&
+					grant->revision == r->revision && server->locks == r->locks &&
+					qoo_level_told(cursor, w) == r->from && r->from >= QOO_BOX &&
+					r->to > r->from && r->to <= cursor->who->most) {
+				r->allowed = qoo_window_allow_one(w, cursor->who->id, r->to);
+			}
+			return;
+		}
+	}
+}
+
+/* At most one such question is up. A zero means any share or any window. */
+void qoo_window_cancel(struct qoo_server *server, uint32_t id, uint32_t window) {
+	struct qoo_grant *grant;
+	wl_list_for_each(grant, &server->grants, link) {
+		if (id && id != grant->id) {
+			continue;
+		}
+		for (int i = 0; i < QOO_RECEIPTS; i++) {
+			struct qoo_window_request *r = &grant->requests[i];
+			if (r->toast && (!window || window == r->window)) {
+				qoo_notify_dismiss(server, r->toast);
+				return;
+			}
+		}
+	}
+}
+
 /* Which window came of what it calls by that name? Once that has been said, or it is
  * too late, there is nothing by that name. */
 enum qoo_launched qoo_launched_look(struct qoo_server *server, struct qoo_grant *grant,

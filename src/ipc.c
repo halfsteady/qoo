@@ -69,6 +69,7 @@ struct ipc_client {
 	int drag_step;
 	/* It wants to know what is different when it is done, and that is its answer
 	 * till then. */
+	bool after_asked;
 	struct qoo_after *after;
 	struct wl_event_source *after_timer;
 	char *after_reply;
@@ -1119,6 +1120,70 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		pid_t pid = qoo_spawn(server, cursor, rest);
 		fprintf(out, "{\"ok\":%s,\"pid\":%d}", pid > 0 ? "true" : "false", (int)pid);
+	} else if (!strcmp(cmd, "ask-window") || !strcmp(cmd, "window-answer")) {
+		/* ask-window ID [see|use|all [REASON]]: an agent would like to do more with a
+		 * window than it may, and the person at the desk is asked. The answer to that
+		 * is a name for the question. window-answer NAME: what was said? It is heard
+		 * once, and waited for. */
+		struct ipc_client *client = server->ipc_current;
+		struct qoo_cursor *cursor = server->ipc_cursor;
+		struct qoo_grant *grant = cursor && client ?
+			qoo_grant_by_id(server, client->grant) : NULL;
+		if (!grant) {
+			reply_denied(out, "only an agent with its own cursor may ask for a window");
+			return;
+		}
+		char *name = qoo_next_word(&rest);
+		if (!strcmp(cmd, "window-answer")) {
+			struct qoo_window_request *r = qoo_window_result(server, grant, name);
+			if (!r || *rest) {
+				reply_stale(out, "request", "no such request any more", false);
+			} else if (r->toast) {
+				client->wait = LAUNCHED_MS;
+			} else {
+				fprintf(out, "{\"ok\":true,\"request\":\"%s\",\"state\":\"%s\"}",
+					r->name, r->allowed ? "allowed" : "refused");
+				r->collected = true;
+			}
+			return;
+		}
+		unsigned long id = strtoul(name, NULL, 10);
+		struct qoo_toplevel *w = id && id <= UINT32_MAX &&
+			strspn(name, "0123456789") == strlen(name) ?
+			qoo_toplevel_by_id(server, (uint32_t)id) : NULL;
+		enum qoo_level from = w && w->mapped ? qoo_level_told(cursor, w) : QOO_NOTHING;
+		if (from < QOO_BOX) {
+			reply_denied(out, "there is no such window");
+			return;
+		}
+		char *word = qoo_next_word(&rest);
+		enum qoo_level to = QOO_SEE;
+		while (to <= QOO_ALL && strcmp(word, qoo_level_name(to))) {
+			to++;
+		}
+		if (!word[0]) {
+			to = QOO_USE;
+		} else if (to > QOO_ALL) {
+			reply_error(out, "usage: ask-window ID [see|use|all [REASON]]");
+			return;
+		}
+		while (*rest == ' ') rest++;
+		if (to <= from || to > cursor->who->most || (grant->view && to > QOO_SEE)) {
+			reply_denied(out, to <= from ? "you may do that already" :
+				"that is more than this share can have");
+			return;
+		}
+		if (strlen(rest) > 120) {
+			reply_error(out, "the reason is too long: 120 bytes at most");
+			return;
+		}
+		const char *why = NULL;
+		const char *request = qoo_window_ask(server, grant, w, to, rest, &why);
+		if (!request) {
+			reply_busy(out, why);
+		} else {
+			fprintf(out, "{\"ok\":true,\"request\":\"%s\",\"state\":\"pending\"}", request);
+		}
 	} else if (!strcmp(cmd, "launched")) {
 		/* launched CURSOR LAUNCH: which window came of what a share has started?
 		 * It is asked once, and answered when that is known, or is not going to be. */
@@ -1850,8 +1915,8 @@ static void ipc_send(struct ipc_client *client, const char *reply, size_t size) 
 static void ipc_run_line(struct ipc_client *client, char *line);
 static bool ipc_client_run(struct ipc_client *client);
 static const char *ipc_stopped(struct ipc_client *client, struct qoo_cursor *cursor);
-static void ipc_after_say(struct ipc_client *client, struct qoo_grant *grant,
-	struct qoo_cursor *cursor);
+static void ipc_after_say(struct ipc_client *client, const char *answer,
+	struct qoo_grant *grant, struct qoo_cursor *cursor);
 
 /* It has done something, and that is a while ago: is anything different? */
 static int ipc_after_look(void *data) {
@@ -1865,21 +1930,27 @@ static int ipc_after_look(void *data) {
 		wl_event_source_timer_update(client->after_timer, wait);
 		return 0;
 	}
-	ipc_after_say(client, grant, known ? cursor : NULL);
+	ipc_after_say(client, client->after_reply, grant, known ? cursor : NULL);
 	ipc_client_run(client);
 	return 0;
 }
 
-/* The answer that was kept, and what is different (NULL: that is not for it to know). */
-static void ipc_after_say(struct ipc_client *client, struct qoo_grant *grant,
-		struct qoo_cursor *cursor) {
+/* That answer, and what is different (NULL: that is not for it to know, or there was no
+ * memory for that). */
+static void ipc_after_say(struct ipc_client *client, const char *answer,
+		struct qoo_grant *grant, struct qoo_cursor *cursor) {
 	struct qoo_server *server = client->server;
 	char *reply = NULL;
 	size_t size = 0;
 	FILE *out = open_memstream(&reply, &size);
-	fwrite(client->after_reply, 1, strcspn(client->after_reply, "\n") - 1, out);
+	if (!out) {
+		ipc_send(client, answer, strlen(answer));
+		ipc_after_end(client);
+		return;
+	}
+	fwrite(answer, 1, strcspn(answer, "\n") - 1, out);
 	fputs(",\"after\":", out);
-	if (cursor) {
+	if (cursor && client->after) {
 		server->token_rev = grant->revision;
 		qoo_after_write(client->after, cursor, out);
 		server->token_rev = 0;
@@ -1895,27 +1966,31 @@ static void ipc_after_say(struct ipc_client *client, struct qoo_grant *grant,
 
 /* That is its answer, now or, if it was done and there is more to be said, soon. */
 static void ipc_reply(struct ipc_client *client, const char *reply, size_t size) {
-	struct qoo_grant *grant = client->after ?
+	struct qoo_grant *grant = client->after_asked ?
 		qoo_grant_by_id(client->server, client->grant) : NULL;
 	struct qoo_cursor *cursor = grant ?
 		qoo_cursor_by_id(client->server, grant->cursor) : NULL;
 	static const char done[] = "{\"ok\":true";
+	client->after_asked = false;
 	if (!cursor || strncmp(reply, done, sizeof(done) - 1) || ipc_stopped(client, cursor)) {
 		ipc_after_end(client);
 		ipc_send(client, reply, size);
 		return;
 	}
-	client->after_reply = strdup(reply);
-	int wait = qoo_after_done(client->after, cursor);
-	if (wait <= 0) {
-		ipc_after_say(client, grant, cursor);
-		return;
+	int wait = client->after ? qoo_after_done(client->after, cursor) : 0;
+	if (wait > 0) {
+		client->after_reply = strdup(reply);
+		if (!client->after_timer) {
+			client->after_timer = wl_event_loop_add_timer(client->server->loop,
+				ipc_after_look, client);
+		}
+		if (client->after_reply && client->after_timer &&
+				!wl_event_source_timer_update(client->after_timer, wait)) {
+			return;
+		}
+		cursor = NULL; // (there is no waiting for it)
 	}
-	if (!client->after_timer) {
-		client->after_timer = wl_event_loop_add_timer(client->server->loop,
-			ipc_after_look, client);
-	}
-	wl_event_source_timer_update(client->after_timer, wait);
+	ipc_after_say(client, reply, grant, cursor);
 }
 
 /* "after MS COMMAND", for what does something: takes the first two words off, and
@@ -2092,6 +2167,7 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 				grant->revision, client->bound ? "true" : "false");
 		} else {
 			uint32_t before = server->launches;
+			client->after_asked = after >= 0;
 			client->after = after >= 0 ? qoo_after_begin(cursor, after,
 				is_input(line)) : NULL;
 			handle_command(server, line, out);

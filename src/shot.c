@@ -258,6 +258,9 @@ static void not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 		}
 	}
 	qoo_panel_not_for(cursor, output, view, hidden);
+	if (!view) {
+		qoo_notify_private(server, hidden);
+	}
 	struct qoo_cursor *other;
 	wl_list_for_each(other, &server->cursors, link) {
 		struct qoo_launcher *launcher = other->launcher;

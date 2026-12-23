@@ -30,7 +30,7 @@ struct look {
 	struct seen *windows;
 	int n;
 	int desktop;
-	struct qoo_output *output; // (only to compare)
+	uint32_t output; // the screen it is on, by its serial
 	uint32_t focus, focus_gen;
 	uint32_t types; // the window that the keys go to: none while a menu has them
 	const char *keys_to; // a constant
@@ -70,8 +70,10 @@ static bool is_here(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 static void look(struct qoo_cursor *cursor, struct look *look) {
 	struct qoo_toplevel *toplevel;
 	free(look->windows);
+	struct qoo_output *output = NULL;
 	*look = (struct look){.keys_to = qoo_cursor_keys_to(cursor)};
-	look->desktop = qoo_cursor_desktop(cursor, &look->output);
+	look->desktop = qoo_cursor_desktop(cursor, &output);
+	look->output = output ? output->serial : 0;
 	look->focus = cursor->focus &&
 		qoo_level_told(cursor, cursor->focus) >= QOO_SEE ? cursor->focus->id : 0;
 	look->focus_gen = cursor->focus_gen;
@@ -136,10 +138,14 @@ struct qoo_after *qoo_after_begin(struct qoo_cursor *cursor, int ms, bool input)
 }
 
 /* It is over when something is different and has stayed as it is from one look to the
- * next (what came and went again is none of what is waited for), or when the time is. */
+ * next (what came and went again is none of what is waited for), or when the time is.
+ * (Where the keys went by the click itself is set aside; and if they are back where they
+ * were before it, nothing is different either.) */
 static int time_left(struct qoo_after *after, bool still) {
 	uint64_t at = now_ms(), left = at < after->until ? after->until - at : 0;
-	if (!left || after->last.failed || (still && !same(&after->from, &after->last))) {
+	if (!left || after->before.failed || after->last.failed ||
+			(still && !same(&after->from, &after->last) &&
+			!same(&after->before, &after->last))) {
 		return 0;
 	}
 	return left < LOOK_MS ? (int)left : LOOK_MS;
