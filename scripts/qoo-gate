@@ -245,6 +245,17 @@ async def run(chosen):
     await asyncio.gather(*mine, return_exceptions=True)
 
 
+async def check(chosen):
+    """Could it be done: is this address ours to listen at, and does Tailscale answer?
+    (At no port, and nobody can come: what is there now may have the one it is for.)"""
+    for host, _ in chosen.listen:
+        (await listen(host, 0, brought_by(host))).close()
+    try:
+        await asyncio.wait_for(ask(chosen.tailscaled, "status?peers=false"), 4)
+    except (Nobody, OSError, ValueError, asyncio.TimeoutError):
+        raise OSError("Tailscale does not answer") from None
+
+
 def address(text):
     host, _, port = text.rpartition(":")
     try:
@@ -260,11 +271,12 @@ def main():
     parser.add_argument("--door", required=True, help=argparse.SUPPRESS)
     parser.add_argument("--while", dest="watch", action="append", default=[], help=argparse.SUPPRESS)
     parser.add_argument("--tailscaled", default="/var/run/tailscale/tailscaled.sock", help=argparse.SUPPRESS)
+    parser.add_argument("--check", action="store_true", help=argparse.SUPPRESS)
     chosen = parser.parse_args()
     if not os.path.exists(chosen.tailscaled):
         sys.exit("qoo-gate: Tailscale is not running here")
     try:
-        asyncio.run(run(chosen))
+        asyncio.run((check if chosen.check else run)(chosen))
     except OSError as error:
         sys.exit(f"qoo-gate: {error}")
 

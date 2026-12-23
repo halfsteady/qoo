@@ -82,8 +82,10 @@ the machine's Tailscale address, and Tailscale says who somebody is: you come
 in as an admin, and anybody else is asked about on the main screen first.
 Whoever you let in may do everything until you say otherwise, which includes a
 terminal as you. `./dev host stop` ends it. Typed again, `./dev host` starts a new
-one, and what was open in the old one closes; if something is in the way of that,
-it says so and leaves the old one running. (`QOO_HOST_SIGNIN=off ./dev host` does
+one, and what was open in the old one closes. It looks first whether all is there
+that the new one takes (Docker and its image, Tailscale, the ports): if not, it
+says so and leaves the old one running. After an update of qoo, `./dev image`
+comes before it. (`QOO_HOST_SIGNIN=off ./dev host` does
 without a sign-in: then anyone on your tailnet has all of that, by the VNC port
 too. With one, that port is for this machine only.)
 
