@@ -32,10 +32,12 @@ screen of somebody's own:
 
 And for any screen:
 
-    here              is this line still alive? It is answered at once, whatever
-                      else is going on: {"to": "here", "ok": true}, and for a
-                      screen of their own "visit": "..." as well, which is
-                      another one if that is not the screen they had before
+    here [N]          is this line still alive? It is answered at once, whatever
+                      else is going on: {"to": "here", "id": "N", "ok": true,
+                      "screen": "main"}; or "own", and then "visit": "..." as well,
+                      which is another one if that is not the screen they had
+                      before. (N: up to 32 letters and digits, to tell the answer
+                      from one to an earlier question.)
 
 WITHOUT IT THERE IS NO SIGN-IN. A name is what somebody says it is, and whoever
 can open the main screen has the run of the session. Listen only where everybody
@@ -620,9 +622,11 @@ class Door:
         something of theirs takes its time, for that ends with it. A page that comes
         back (a phone was in a pocket) asks whether there is anybody at this end."""
         while (said := await web.read()) is not None:
-            if said == (Web.TEXT, b"here"):
-                visit = {"visit": screen.visit} if screen else {}
-                await web.send(Web.TEXT, json.dumps({"to": "here", "ok": True, **visit}).encode())
+            asked = said[0] == Web.TEXT and re.fullmatch(rb"here(?: ([A-Za-z0-9]{1,32}))?", said[1])
+            if asked:
+                told = {"id": asked[1].decode()} if asked[1] else {}
+                told.update({"screen": "own", "visit": screen.visit} if screen else {"screen": "main"})
+                await web.send(Web.TEXT, json.dumps({"to": "here", "ok": True, **told}).encode())
             else:
                 await todo.put(said)
 

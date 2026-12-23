@@ -10204,14 +10204,17 @@ def test_a_line_that_is_asked_about(s):
             if kind == 1:
                 return json.loads(data)
 
-    def here(who):
-        who.send(1, b"here")
-        return answer(who)
+    def here(who, number=""):
+        who.send(1, f"here {number}".strip().encode())
+        told = answer(who)
+        assert told.pop("id", "") == number, told
+        return told
 
-    assert here(main) == {"to": "here", "ok": True}
+    assert here(main) == here(main, "7a") == {"to": "here", "ok": True, "screen": "main"}
     alex, robin = come(), come("Robin")
     first = here(alex)
-    assert first["ok"] and first["to"] == "here" and first["visit"] and here(alex) == first
+    assert first["ok"] and first["to"] == "here" and first["screen"] == "own" and first["visit"]
+    assert here(alex) == here(alex, "x" * 32) == first
     assert here(robin)["visit"] != first["visit"]
     second = come()  # (another device of theirs: the same screen)
     assert here(second) == first
@@ -10238,8 +10241,9 @@ def test_a_line_that_is_asked_about(s):
     alex = come()
     assert here(alex)["visit"] not in (first["visit"], here(robin)["visit"])
     # Nothing else is taken for it.
-    for text in (b"here ", b"here now", b"HERE", b" here"):
+    for text in (b"here ", b"here now then", b"HERE", b" here", b"here " + b"x" * 33, b"here \xff", b"here 1\n"):
         alex.send(1, text)
+    assert here(alex, "last")["ok"]  # (which is the first that is answered)
     alex.send(2, b"here")
     s.alive()
 
