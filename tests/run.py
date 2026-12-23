@@ -8152,6 +8152,234 @@ def drag_over(s, src, a, dst, b, expect=True, cursor=1, at=None):
         assert not dst.heard("over", "ready-copy"), dst.said()
 
 
+ICON = (241, 27, 197)
+SECOND_ICON = (29, 239, 177)
+
+
+def drag_picture(s, at, color=ICON, showing=True):
+    """The app's 72x32 icon starts eight points above and left of the tip."""
+    x, y = at
+    shot = s.cmd("shot", "screen", "HEADLESS-1")
+    pixel = lambda dx, dy: shot_pixel(shot, x + dx, y + dy)
+    if showing:
+        assert near(pixel(60, 5), color, 3), (at, pixel(60, 5))
+        assert near(pixel(48, -5), color, 3)
+        assert not near(pixel(68, 5), color, 3)
+        assert not near(pixel(48, -12), color, 3)
+    else:
+        assert not near(pixel(60, 5), color, 3), at
+
+
+def has_icon(image):
+    return any(rgb == ICON for _, rgb in image.getcolors(image.width * image.height))
+
+
+def test_drag_icon_follows_and_is_private(s):
+    """An icon can show its source's text even over a fully visible window."""
+    src, a, dst, b = drag_pair(s)
+    s.cmd("move", 1, 1500, 850)
+    share, agent = lend(s, "windows=all", "watcher")
+    cid = share["cursor"]
+    s.cmd("move", cid, 1550, 850)
+    alex = Own(s, "Alex", "1200x760")
+    alex.cmd("move", 30, 700)
+    src.do("icon", "from", "f11bc5")
+    drag_over(s, src, a, dst, b)
+    start = inside(s, b, 80, 80)
+    drag_picture(s, start)
+    x, y = inside(s, b, 175, 125)
+    s.cmd("move", 1, x, y)
+    drag_picture(s, start, showing=False)
+    drag_picture(s, (x, y))
+    # An input-bearing child outside the root travels with it.
+    src.do("part", "extra", "drag-icon", 88, 0, 18, 24, "1defb1")
+    grey = (0x33, 0x38, 0x45)
+
+    def check(first, second):
+        for kind, which in (("cursor", cid), ("window", b)):
+            shot = agent.cmd("shot", kind, which)
+            assert near(shot_pixel(shot, x + 56, y + 5), first, 3)
+            assert near(shot_pixel(shot, x + 90, y + 5), second, 3)
+            assert not near(shot_pixel(shot, x + 73, y + 5), grey, 3)
+
+    check(ICON, SECOND_ICON)
+    assert has_icon(alex.picture())
+    for access in ("box", "nothing", "see"):
+        level(s, cid, "window", a, access)
+        level(s, "Alex", "window", a, access)
+        if access == "see":
+            check(ICON, SECOND_ICON)
+        else:
+            check(grey, grey)
+        assert has_icon(alex.picture()) == (access == "see")
+        drag_picture(s, (x, y))
+    # The root covers the pointer. The child covers it too. Neither is a target.
+    src.do("part", "at-tip", "drag-icon", 0, 0, 20, 20, "1defb1")
+    s.cmd("move", 1, x + 1, y)
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: src.heard("finished"), "the real drop through the icon")
+    assert dst.heard("received") == ["received carried"]
+    drag_picture(s, (x + 1, y), showing=False)
+    assert not has_icon(alex.picture())
+    s.alive()
+
+
+def test_drag_icon_over_an_agents_work(s):
+    """Something is carried across the window an agent works in. As with a pointer that
+    passes, its picture stays good, its click lands, and nothing changed by it."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1, "sender")
+    a = app.new("from")
+    share, agent = lend(s, "helper")
+    cid = share["cursor"]
+    agent.cmd("move", cid, 1100, 300)
+    its = Told(s, cid, "agent", agent)
+    w = its.new("its")
+    agent.cmd("focus", cid, w)
+    agent.cmd("move", cid, *inside(s, w, 20, 180))  # (it would be over what is carried)
+    s.cmd("click", 1, *inside(s, a, 80, 80))  # (that window comes to the front by it)
+    app.do("icon", "from", "f11bc5")
+    time.sleep(0.4)
+    frame = agent.cmd("shot", "cursor", cid)["frame"]
+    drag_over(s, app, a, its, w, expect=False)
+    x, y = inside(s, w, 80, 80)
+    drag_picture(s, (x, y))
+    its.listen()
+    done = agent.raw(f"guard frame={frame} after 300 click {cid} {x + 30} {y + 5}")
+    assert done["ok"] and done["after"]["state"] == "unchanged", done
+    wait_for(lambda: its.heard("button") == ["button its down", "button its up"], "its click")
+    # And while it is still on its way there.
+    frame = agent.cmd("shot", "cursor", cid)["frame"]
+    stop = threading.Event()
+
+    def carry():
+        for i in range(200):
+            if stop.wait(0.01):
+                return
+            s.cmd("move", 1, x - i % 40, y + i % 20)
+    going = threading.Thread(target=carry)
+    going.start()
+    try:
+        done = agent.raw(f"guard frame={frame} after 300 key {cid} a")
+        assert done["ok"] and done["after"]["state"] == "unchanged", done
+    finally:
+        stop.set()
+        going.join()
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: app.heard("cancelled"), "it to be let go of")
+    s.alive()
+
+
+def test_drag_icon_on_a_scaled_plane(s):
+    """Scale belongs to the output. Desktop zoom never changes the icon's logical size."""
+    s.cmd("move", 1, 200, 220)
+    src = Told(s, 1)
+    a = src.new("from")
+    s.cmd("move", 1, 600, 220)
+    dst = Told(s, 1)
+    b = dst.new("to")
+    for zoom in (1, 0.5):
+        if zoom != 1:
+            s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+            s.cmd("view", 1, "zoom", zoom)
+            wait_for(lambda: abs(s.windows()[a]["scale"] - zoom) < 0.01, "the desk to shrink")
+        src.do("icon", "from", "f11bc5")
+        drag_over(s, src, a, dst, b)
+        pos = inside(s, b, 80, 80)
+        drag_picture(s, pos)
+        src.do("no-icon", "drag-icon")
+        drag_picture(s, pos, showing=False)
+        s.cmd("button", 1, "left", "up")
+        wait_for(lambda: src.heard("finished"), "dropping after the icon surface has gone")
+    s.alive()
+
+
+test_drag_icon_on_a_scaled_plane.config = "output * scale 2\n"
+
+
+def test_drag_icon_in_a_private_view(s):
+    s.cmd("move", 1, 700, 350)
+    app = Told(s, 1)
+    app.new("mine")
+    s.cmd("move", 1, 1500, 850)
+    alex = Own(s, "Alex", "850x600@2")
+    app.do("icon", "mine", "f11bc5")
+    app.do("carry", "mine")
+    x, y = alex.spot("mine", 100, 100)
+    alex.cmd("move", x, y)
+    alex.cmd("button", "left", "down")
+    wait_for(lambda: app.heard("button"), "the press on Alex's screen")
+    alex.cmd("move", 400, 300)
+    wait_for(lambda: near(alex.pixel(460, 305), ICON, 3), "the icon at Alex's pointer")
+    assert not near(alex.pixel(468, 305), ICON, 3)
+    alex.cmd("desktop", 2)
+    wait_for(lambda: app.heard("cancelled"), "leaving the desktop")
+    assert not has_icon(alex.picture())
+    alex.cmd("desktop", 1)
+    assert not has_icon(alex.picture())
+    s.alive()
+
+
+def test_drag_icon_for_a_guest(s):
+    s.cmd("move", 1, 650, 350)
+    app = Told(s, 1)
+    w = app.new("mine")
+    s.cmd("move", 1, 1500, 850)
+    guest = Guest(s)
+    guest.may(w)
+    view = lambda: shot_image(s.cmd("shot", "audience", guest.id))
+    app.do("icon", "mine", "f11bc5")
+    app.do("carry", "mine")
+    x, y = guest.spot("mine", 100, 100)
+    guest.viewer.pointer(x, y)
+    guest.viewer.pointer(x, y, 1)
+    wait_for(lambda: app.heard("button"), "the guest's press")
+    guest.viewer.pointer(700, 450, 1)
+    wait_for(lambda: near(view().getpixel((760, 455)), ICON, 3), "the guest's own icon")
+    guest.may(w, "box")
+    wait_for(lambda: not has_icon(view()), "no icon of a window shown as a box")
+    guest.viewer.pointer(700, 450)
+    s.alive()
+
+
+def test_drag_icon_cursor_removed(s):
+    src, a, dst, b = drag_pair(s)
+    s.cmd("move", 1, 1500, 850)
+    s.cmd("focus", 1, "none")
+    two = s.new_cursor("Alex")
+    src.do("icon", "from", "f11bc5")
+    drag_over(s, src, a, dst, b, cursor=two)
+    pos = inside(s, b, 80, 80)
+    drag_picture(s, pos)
+    s.cmd("cursor-remove", two)
+    wait_for(lambda: src.heard("cancelled"), "the cursor to go")
+    drag_picture(s, pos, showing=False)
+    s.alive()
+
+
+def test_drag_icon_on_a_background_desktop(s):
+    share, agent = lend(s, "helper")
+    cid = share["cursor"]
+    assert agent.cmd("desktop", cid, 2)["ok"]
+    agent.cmd("move", cid, 500, 300)
+    app = Told(s, cid, agent=agent)
+    a = app.new("mine")
+    app.do("icon", "mine", "f11bc5")
+    app.do("carry", "mine")
+    x, y = inside(s, a, 80, 80)
+    agent.cmd("move", cid, x, y)
+    agent.cmd("button", cid, "left", "down")
+    wait_for(lambda: app.heard("button"), "the press on the other desktop")
+    agent.cmd("move", cid, 800, 450)
+    shot = lambda: agent.cmd("shot", "cursor", cid)
+    wait_for(lambda: near(shot_pixel(shot(), 860, 455), ICON, 3), "the icon in the background")
+    assert not has_icon(shot_image(s.cmd("shot", "screen", "HEADLESS-1")))
+    agent.cmd("button", cid, "left", "up")
+    wait_for(lambda: app.heard("cancelled"), "the drag to end over the wallpaper")
+    assert not has_icon(shot_image(shot()))
+    s.alive()
+
+
 def test_drag_to_another_app(s):
     """Use real data devices. Check both button lists again after leaving each grab."""
     src, a, dst, b = drag_pair(s)
@@ -8267,11 +8495,17 @@ def test_a_drop_and_either_app_gone(s):
         return app, app.new(name)
 
     src, a, dst, b = drag_pair(s)
+    src.do("icon", "from", "f11bc5")
+    pos = inside(s, b, 80, 80)
     drag_over(s, src, a, dst, b)
+    drag_picture(s, pos)
     end(b)
-    s.cmd("move", 1, 800, 850)
+    drag_picture(s, pos)
+    s.cmd("move", 1, 800, 800)
     assert not src.heard("cancelled", "performed")  # (it is in their hand yet)
+    drag_picture(s, (800, 800))
     s.cmd("button", 1, "left", "up")
+    drag_picture(s, (800, 800), showing=False)
     wait_for(lambda: src.heard("cancelled"), "nothing to drop it on")
     clicks(src, a, "from")
 
@@ -8352,23 +8586,35 @@ def test_two_drags_at_once(s):
     last = Told(s, two)
     d = last.new("last")
     last.do("drops", "last", "read")
+    src.do("icon", "from", "f11bc5")
+    other.do("icon", "also", "1defb1")
+    first, second = inside(s, b, 80, 80), inside(s, d, 80, 80)
     drag_over(s, src, a, dst, b)
     drag_over(s, other, c, last, d, cursor=two)
+    drag_picture(s, first)
+    drag_picture(s, second, SECOND_ICON)
     s.cmd("key", 1, "Escape")
     s.cmd("button", 1, "left", "up")
     wait_for(lambda: src.heard("cancelled"), "only the first to let go")
     assert not last.heard("out") and not dst.heard("dropped")
+    drag_picture(s, first, showing=False)
+    drag_picture(s, second, SECOND_ICON)
     s.cmd("button", two, "left", "up")
     wait_for(lambda: other.heard("finished"), "Alex to drop")
     assert last.heard("received") == ["received carried"]
+    drag_picture(s, second, SECOND_ICON, showing=False)
     s.alive()
 
 
 def test_drag_loses_its_source(s):
     src, a, dst, b = drag_pair(s)
+    src.do("icon", "from", "f11bc5")
+    pos = inside(s, b, 80, 80)
     drag_over(s, src, a, dst, b)
+    drag_picture(s, pos)
     os.kill(s.windows()[a]["pid"], signal.SIGTERM)
     wait_for(lambda: a not in s.windows() and dst.heard("out"), "the source to disappear")
+    drag_picture(s, pos, showing=False)
     s.cmd("button", 1, "left", "up")
     s.cmd("click", 1, *inside(s, b, 80, 80))
     wait_for(lambda: dst.heard("button") == ["button to down", "button to up"], "the next click")
@@ -8378,11 +8624,15 @@ def test_drag_loses_its_source(s):
 
 def test_drag_and_lock(s):
     src, a, dst, b = drag_pair(s)
+    src.do("icon", "from", "f11bc5")
+    pos = inside(s, b, 80, 80)
     drag_over(s, src, a, dst, b)
+    drag_picture(s, pos)
     s.cmd("lock")
     wait_for(lambda: src.heard("cancelled") and dst.heard("out"), "lock to end both grabs")
     s.cmd("button", 1, "left", "up")
     s.type(1, "open sesame\n")
+    drag_picture(s, pos, showing=False)
     s.cmd("click", 1, *inside(s, b, 80, 80))
     wait_for(lambda: dst.heard("button") == ["button to down", "button to up"], "after unlock")
     assert not dst.heard("dropped", "received")
@@ -18743,6 +18993,10 @@ TESTS = [
     test_an_agent_and_a_late_copy, test_a_terminal_copies_when_it_is_done,
     test_gtk_app,
     test_bindings_act_for_their_own_cursor,
+    test_drag_icon_follows_and_is_private, test_drag_icon_over_an_agents_work,
+    test_drag_icon_on_a_scaled_plane,
+    test_drag_icon_in_a_private_view, test_drag_icon_for_a_guest, test_drag_icon_cursor_removed,
+    test_drag_icon_on_a_background_desktop,
     test_drag_to_another_app, test_drag_on_other_screens, test_a_drop_and_what_opens, test_a_drop_and_either_app_gone,
     test_drag_text_between_editors, test_two_drags_at_once, test_drag_loses_its_source,
     test_drag_and_lock, test_drag_needs_both_apps,

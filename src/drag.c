@@ -275,9 +275,50 @@ void qoo_drag_disconnect(struct qoo_cseat *cs) {
 	if (cs->outgoing) wlr_data_source_destroy(&cs->outgoing->proxy);
 }
 
+/* Only the original drag has a picture. The scene helper tracks the
+ * surface, its subsurfaces and each new attach offset. The tree is in
+ * screen coordinates, outside all the layers used for hit testing. */
+void qoo_drag_icon_move(struct qoo_cursor *by) {
+	struct qoo_cseat *cs = by->pointer_cseat;
+	if (!cs || cs->pointer_owner != by || !cs->drag_icon) return;
+	struct wlr_scene_node *node = &cs->drag_icon->node;
+	struct qoo_shadow *view = qoo_cursor_view(by);
+	wlr_scene_node_set_position(node, (int)by->wlr_cursor->x + (view ? view->dx : 0),
+		(int)by->wlr_cursor->y + (view ? view->dy : 0));
+	wlr_scene_node_set_enabled(node, by->shown && qoo_cursor_live(by) &&
+		!by->server->locked && cs->drag_window && cs->drag_window->mapped &&
+		(!by->guest || qoo_guest_heard(by)));
+}
+
+static void icon_gone(struct wl_listener *listener, void *data) {
+	struct qoo_cseat *cs = wl_container_of(listener, cs, icon_gone);
+	wl_list_remove(&cs->icon_gone.link);
+	wl_list_remove(&cs->icon_commit.link);
+	cs->drag_icon = NULL;
+	qoo_audience_touch(cs->server);
+}
+
+static void icon_commit(struct wl_listener *listener, void *data) {
+	struct qoo_cseat *cs = wl_container_of(listener, cs, icon_commit);
+	qoo_audience_touch(cs->server);
+}
+
+static void icon_begin(struct qoo_cseat *cs, struct wlr_drag_icon *icon) {
+	if (!icon || !cs->drag_window || !cs->pointer_owner) return;
+	cs->drag_icon = wlr_scene_drag_icon_create(cs->server->layer_drags, icon);
+	if (!cs->drag_icon) return;
+	cs->icon_gone.notify = icon_gone;
+	wl_signal_add(&cs->drag_icon->node.events.destroy, &cs->icon_gone);
+	cs->icon_commit.notify = icon_commit;
+	wl_signal_add(&icon->surface->events.commit, &cs->icon_commit);
+	qoo_drag_icon_move(cs->pointer_owner);
+	qoo_audience_touch(cs->server);
+}
+
 static void ended(struct wl_listener *listener, void *data) {
 	struct qoo_cseat *cs = wl_container_of(listener, cs, drag_end);
 	wl_list_remove(&cs->drag_end.link);
+	if (cs->drag_icon) wlr_scene_node_destroy(&cs->drag_icon->node);
 	cs->drag_window = NULL;
 	if (cs->outgoing && !cs->outgoing->dropped) {
 		wlr_data_source_destroy(&cs->outgoing->proxy);
@@ -301,4 +342,5 @@ void qoo_drag_start(struct qoo_cseat *cs, struct wlr_seat_request_start_drag_eve
 	cs->drag_end.notify = ended;
 	wl_signal_add(&event->drag->events.destroy, &cs->drag_end);
 	wlr_seat_start_pointer_drag(cs->seat, event->drag, event->serial);
+	icon_begin(cs, event->drag->icon);
 }

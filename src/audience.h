@@ -32,6 +32,7 @@ struct other { // somebody else's pointer, with their name
 	uint32_t id;
 	struct wlr_scene_buffer *image, *tag;
 	struct shown drawn, named;
+	struct qoo_mirror *carried;
 };
 
 struct own_view {
@@ -93,6 +94,8 @@ struct qoo_audience {
 	struct wlr_scene_rect *ground;
 	struct wlr_scene_buffer *wallpaper;
 	struct wlr_scene_tree *windows;
+	struct wlr_scene_tree *icons;
+	struct qoo_mirror *carried;
 	struct wlr_scene_buffer *pointer; // their own, if they have one
 	struct shown pointer_shown;
 	struct item *item; // from the back to the front
@@ -132,6 +135,8 @@ struct qoo_audience {
 
 /* audience.c */
 bool qoo_audience_sees(struct qoo_audience *audience, struct qoo_toplevel *toplevel);
+void qoo_audience_icon(struct qoo_audience *audience, struct qoo_cursor *by,
+	struct qoo_mirror **copy, double x, double y);
 void qoo_audience_refresh(struct qoo_audience *audience);
 struct wlr_box qoo_audience_spot_of(struct qoo_audience *audience, const struct item *item);
 void qoo_audience_frame(struct qoo_audience *audience, struct qoo_toplevel *toplevel,

@@ -997,6 +997,7 @@ static void show(struct qoo_audience *audience, struct wlr_scene_buffer *node,
 }
 
 static void other_drop(struct other *other) {
+	qoo_mirror_destroy(other->carried);
 	wlr_scene_node_destroy(&other->image->node);
 	wlr_scene_node_destroy(&other->tag->node);
 	wlr_buffer_unlock(other->drawn.fine);
@@ -1045,6 +1046,7 @@ void qoo_own_people(struct qoo_audience *audience) {
 		y += (int)gone_y - at->box.y;
 		x = audience->mx + (x - audience->x) * audience->zoom;
 		y = audience->my + (y - audience->y) * audience->zoom;
+		qoo_audience_icon(audience, cursor, &other->carried, x, y);
 		show(audience, other->image, &other->drawn, cursor->images[shape],
 			x - cursor->hot[shape][0], y - cursor->hot[shape][1]);
 		show(audience, other->tag, &other->named, cursor->label, x + 14, y + 26);
@@ -1054,6 +1056,7 @@ void qoo_own_people(struct qoo_audience *audience) {
 		other_drop(&audience->other[--audience->nother]);
 	}
 	int shape = qoo_cursor_drawn(own);
+	qoo_audience_icon(audience, own, &audience->carried, own->guest_x, own->guest_y);
 	show(audience, audience->pointer, &audience->pointer_shown, own->images[shape],
 		own->guest_x - own->hot[shape][0], own->guest_y - own->hot[shape][1]);
 }
@@ -1176,6 +1179,7 @@ bool qoo_own_begin(struct qoo_audience *audience) {
 		cursor->color[2] * 0.22f, 0.22f};
 	audience->snap = wlr_scene_rect_create(audience->over, 0, 0, tint);
 	wlr_scene_node_set_enabled(&audience->snap->node, false);
+	wlr_scene_node_reparent(&audience->icons->node, audience->over);
 	audience->people = wlr_scene_tree_create(audience->over);
 	audience->cursor = cursor;
 	grant->guest = cursor->guest = audience->id;

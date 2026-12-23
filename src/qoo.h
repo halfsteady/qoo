@@ -483,6 +483,7 @@ struct qoo_server {
 	struct wlr_scene_tree *layer_stage; // copies on the move, and the overview
 	struct wlr_scene_tree *layer_popups;
 	struct wlr_scene_tree *layer_toasts;
+	struct wlr_scene_tree *layer_drags; // above windows, below the lock, pointers and names
 	struct wlr_scene_tree *layer_lock;
 	struct wlr_scene_tree *layer_overlay;
 
@@ -821,6 +822,8 @@ struct qoo_cseat {
 
 	/* A native grab on this seat, and at most one foreign offer per direction. */
 	struct qoo_toplevel *drag_window;
+	struct wlr_scene_tree *drag_icon;
+	struct wl_listener icon_gone, icon_commit;
 	uint32_t drag_grant, drag_revision;
 	struct wl_listener drag_end;
 	struct qoo_drop *outgoing, *incoming;
@@ -1828,6 +1831,7 @@ bool qoo_idle_inhibited(struct qoo_server *server);
 
 /* drag.c */
 void qoo_drag_start(struct qoo_cseat *cs, struct wlr_seat_request_start_drag_event *event);
+void qoo_drag_icon_move(struct qoo_cursor *by);
 bool qoo_drag_motion(struct qoo_cursor *by, struct qoo_cseat *to,
 	struct wlr_surface *surface, double sx, double sy, uint32_t time);
 void qoo_drag_release(struct qoo_cursor *by, struct qoo_hit *hit, uint32_t time, uint32_t button);

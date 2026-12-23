@@ -218,6 +218,7 @@ void qoo_cursor_tags_fade(struct qoo_server *server) {
 }
 
 static void cursor_update_tag(struct qoo_cursor *cursor) {
+	qoo_drag_icon_move(cursor);
 	if (!wl_list_empty(&cursor->server->audiences)) {
 		qoo_own_moved(cursor);
 	}

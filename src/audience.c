@@ -293,6 +293,28 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 	return made;
 }
 
+/* A box or an absent window never lends its contents to a pointer.
+ * Recheck the current permission as well as the last picture, since
+ * people can move between two refreshes of the windows. */
+void qoo_audience_icon(struct qoo_audience *audience, struct qoo_cursor *by,
+		struct qoo_mirror **copy, double x, double y) {
+	struct qoo_cseat *cs = by ? by->pointer_cseat : NULL;
+	struct qoo_toplevel *w = cs ? cs->drag_window : NULL;
+	if (cs && cs->pointer_owner == by && cs->drag_icon && cs->drag_icon->node.enabled &&
+			!audience->server->locked && !audience->paused && w && sees(audience, w) &&
+			look_of(audience, w) == QOO_SEE) {
+		for (int i = 0; i < audience->nitem; i++) {
+			struct item *item = &audience->item[i];
+			if (item->id != w->id || item->sight != QOO_SEE) continue;
+			*copy = qoo_mirror_keep(*copy, audience->icons, &cs->drag_icon->node, 1);
+			qoo_mirror_place(*copy, x, y, 1, 1, 1, NULL);
+			return;
+		}
+	}
+	qoo_mirror_destroy(*copy);
+	*copy = NULL;
+}
+
 /* Make the picture what it should be, as things are. */
 static void refresh(struct qoo_audience *audience) {
 	struct qoo_server *server = audience->server;
@@ -304,6 +326,7 @@ static void refresh(struct qoo_audience *audience) {
 	wlr_scene_node_set_enabled(&audience->wallpaper->node, !dark);
 	if (dark) {
 		items_clear(audience);
+		qoo_audience_icon(audience, NULL, &audience->carried, 0, 0);
 		if (audience->own) {
 			qoo_own_drawn(audience, true);
 		}
@@ -374,6 +397,12 @@ static void refresh(struct qoo_audience *audience) {
 	free(old);
 	if (audience->own) {
 		qoo_own_drawn(audience, false);
+	} else {
+		struct qoo_grant *g = qoo_guest_grant(server, audience->id);
+		struct qoo_cursor *by = g ? qoo_cursor_by_id(server, g->cursor) : NULL;
+		if (!audience->pointer->node.enabled || (by && by->guest != audience->id)) by = NULL;
+		qoo_audience_icon(audience, by, &audience->carried,
+			by ? by->guest_x : 0, by ? by->guest_y : 0);
 	}
 }
 
@@ -750,6 +779,7 @@ static void audience_end(struct qoo_audience *audience) {
 	if (audience->own) {
 		qoo_own_end(audience);
 	}
+	qoo_mirror_destroy(audience->carried);
 	wl_list_remove(&audience->link);
 	items_clear(audience);
 	if (audience->timer) {
@@ -825,6 +855,7 @@ static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 	audience->ground = wlr_scene_rect_create(root, audience->width, audience->height, dark);
 	audience->wallpaper = wlr_scene_buffer_create(root, NULL);
 	audience->windows = wlr_scene_tree_create(root);
+	audience->icons = wlr_scene_tree_create(root);
 	audience->pointer = wlr_scene_buffer_create(root, NULL);
 	wlr_scene_node_set_enabled(&audience->pointer->node, false);
 	audience->scene_output =
@@ -1270,6 +1301,8 @@ void qoo_audience_pointer(struct qoo_cursor *cursor) {
 		qoo_scene_set_buffer(audience->pointer, image);
 		audience->pointer_shown.number = qoo_buffer_number(image);
 	}
+	qoo_audience_icon(audience, image ? cursor : NULL, &audience->carried,
+		cursor->guest_x, cursor->guest_y);
 	wlr_scene_node_set_enabled(&audience->pointer->node, image != NULL);
 	wlr_scene_node_set_position(&audience->pointer->node,
 		(int)cursor->guest_x - cursor->hot[shape][0],
@@ -1280,6 +1313,7 @@ void qoo_audience_pointer(struct qoo_cursor *cursor) {
 void qoo_audience_pointer_gone(struct qoo_server *server, uint32_t id) {
 	struct qoo_audience *audience = qoo_audience_by_id(server, id);
 	if (audience && audience->pointer) {
+		qoo_audience_icon(audience, NULL, &audience->carried, 0, 0);
 		wlr_scene_buffer_set_buffer(audience->pointer, NULL);
 		wlr_scene_node_set_enabled(&audience->pointer->node, false);
 		audience->pointer_shown.number = 0;

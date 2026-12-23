@@ -54,6 +54,8 @@ struct surface {
 	struct surface *next;
 	char name[64], opens_by_key[64], opens_by_click[64];
 	bool carried; // from the next press on
+	uint32_t icon; // colour of the next drag icon, or zero
+	int attach_x, attach_y;
 	bool hiding;  // what it is asked until that is through is about nothing any more
 	struct wl_surface *wl;
 	struct xdg_surface *xdg;
@@ -238,7 +240,8 @@ static void paint(struct surface *surface, int scale, int dots, bool clear) {
 	wl_buffer_add_listener(buffer, &buffer_listener, NULL);
 	wl_shm_pool_destroy(pool);
 	close(fd);
-	wl_surface_attach(surface->wl, buffer, 0, 0);
+	wl_surface_attach(surface->wl, buffer, surface->attach_x, surface->attach_y);
+	surface->attach_x = surface->attach_y = 0;
 	wl_surface_set_buffer_scale(surface->wl, scale);
 	if (dots < 0) { // (only the last of the spots)
 		struct spot *spot = &surface->spot[surface->nspot - 1];
@@ -655,7 +658,14 @@ static void carry(struct surface *from, uint32_t serial) {
 	wl_data_source_add_listener(source, &source_listener, strdup("carried"));
 	wl_data_source_offer(source, "text/plain");
 	wl_data_source_set_actions(source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
-	wl_data_device_start_drag(clipboard, source, from->wl, NULL, serial);
+	struct surface *icon = from->icon ? surface_new("drag-icon", 72, 32) : NULL;
+	wl_data_device_start_drag(clipboard, source, from->wl, icon ? icon->wl : NULL, serial);
+	if (icon) {
+		icon->color = from->icon;
+		icon->attach_x = icon->attach_y = -8;
+		draw(icon);
+		from->icon = 0;
+	}
 	carrying = source;
 }
 
@@ -836,6 +846,11 @@ static void obey(struct wl_display *display, char *line) {
 		wl_data_offer_finish(carried);
 		wl_data_offer_destroy(carried);
 		carried = NULL;
+	} else if (!strcmp(word[0], "icon")) {
+		it->icon = color_of(word[2]);
+	} else if (!strcmp(word[0], "no-icon") && it->wl) {
+		wl_surface_destroy(it->wl);
+		it->wl = NULL;
 	} else if (!strcmp(word[0], "carry") && clipboards) {
 		it->carried = true;
 	} else if (!strcmp(word[0], "awake") && idle) { // (as a film does)

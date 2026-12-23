@@ -257,6 +257,18 @@ static void not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 			pixman_region32_fini(&over);
 		}
 	}
+	/* Icons travel over other windows. Nothing in the window stack
+	 * can cover them. Include every part, even beyond the source's
+	 * output, and undo only the offset of the screen being read. */
+	struct qoo_map glass = {view ? -view->dx : 0, view ? -view->dy : 0, 1};
+	struct parts icon = {.region = hidden, .map = &glass};
+	struct qoo_cseat *cs;
+	wl_list_for_each(cs, &server->cseats, link) {
+		if (cs->drag_icon && (!cs->drag_window || !cs->drag_window->mapped ||
+				!qoo_sees(cursor, cs->drag_window))) {
+			wlr_scene_node_for_each_buffer(&cs->drag_icon->node, part_buffer, &icon);
+		}
+	}
 	qoo_panel_not_for(cursor, output, view, hidden);
 	if (!view) {
 		qoo_notify_private(server, hidden);

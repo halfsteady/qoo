@@ -718,6 +718,7 @@ void qoo_output_init(struct qoo_server *server) {
 	server->layer_toasts = wlr_scene_tree_create(root);
 	server->layer_shell_tree[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] =
 		wlr_scene_tree_create(root);
+	server->layer_drags = wlr_scene_tree_create(root);
 	server->layer_lock = wlr_scene_tree_create(root);
 	server->layer_overlay = wlr_scene_tree_create(root);
 	qoo_view_init(server);
