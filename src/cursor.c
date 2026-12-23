@@ -1202,8 +1202,15 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	struct qoo_hit hit;
 	cursor_hit_test(cursor, lx, ly, &hit);
 	if (turned_away(cursor)) {
-		/* What is showing is closed to them. They can turn to another. */
-		if (hit.part == QOO_HIT_PANEL) {
+		/* What is showing is closed to them. They can turn to another.
+		 * (The bar may have the others in a list.) */
+		if (hit.part == QOO_HIT_LAUNCHER) {
+			if (hit.launcher_owner == cursor && button == BTN_LEFT) {
+				qoo_launcher_click(cursor, lx, ly);
+			}
+		} else if (cursor->launcher) {
+			qoo_launcher_close(cursor);
+		} else if (hit.part == QOO_HIT_PANEL) {
 			qoo_panel_click(cursor, button, lx, ly);
 		}
 		return;

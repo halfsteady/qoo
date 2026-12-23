@@ -31,6 +31,7 @@
 #define PAD 8
 #define TITLE_H 34
 #define ITEM_H 32
+#define ITEM_TALL 40 // on a narrow screen, which is likely to be touched
 #define FIELD_H 38
 #define LABEL_H 18 // the name of a field, or what is said of somebody, above it
 #define SNAP_H 44
@@ -57,7 +58,8 @@ static const float faint_color[4] = {0.42f, 0.45f, 0.50f, 1.0f};
 static const float danger_color[4] = {1.00f, 0.50f, 0.47f, 1.0f};
 
 enum sheet_kind { SHEET_MENU, SHEET_PROMPT, SHEET_SETTINGS };
-enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT };
+enum menu_kind { MENU_DESKTOP, MENU_WINDOW, MENU_QOOER, MENU_PANEL, MENU_QUIT,
+	MENU_DESKTOPS, MENU_WINDOWS };
 enum page {
 	PAGE_GENERAL, PAGE_LOOK, PAGE_DESKTOPS, PAGE_WINDOWS, PAGE_QOOERS,
 	PAGE_ABOUT, PAGE_COUNT,
@@ -89,6 +91,7 @@ enum action {
 	ACT_INSTALL_URL, ACT_INSTALL_REMOVE, ACT_INSTALL_LEND,
 	ACT_INSTALL_STOP, ACT_INSTALL_DRAFT, ACT_INSTALL_ADD,
 	ACT_INSTALL_FIND, ACT_INSTALL_SUGGEST,
+	ACT_LIST_WINDOW, ACT_LIST_MENU, ACT_LIST_DESKTOP,
 };
 
 static const enum qoo_tile snap_cells[] = {QOO_TILE_LEFT, QOO_TILE_RIGHT,
@@ -125,6 +128,7 @@ struct sheet_row {
 	unsigned not;     // the ones that cannot be chosen, by bit
 	char never[48];   // and why
 	uint32_t window;  // the window it is about, where `a` is somebody
+	char app[64];     // the app whose picture is before it
 	float color[3];
 	int y, h;         // where it is among the rows
 };
@@ -149,6 +153,7 @@ struct qoo_sheet {
 	char task[96];      // to which of its tasks,
 	bool drafted;       // and on these terms, which are not yet anything else's
 	struct qoo_terms terms;
+	int here;       // which row of a list is the one they are at
 	uint64_t drawn; // stands for what the rows said when last made
 	struct wl_event_source *timer;
 	/* What it is about. */
@@ -518,6 +523,80 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	return true;
 }
 
+/* What the bar has no room for (panel.c): the desktops of a screen, */
+static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_cursor *by) {
+	struct qoo_output *output = qoo_output_by_name(server, sheet->output);
+	if (!output) {
+		return false;
+	}
+	int here = -1;
+	struct sheet_row *row;
+	for (int d = 0; d < output->ndesktops; d++) {
+		if (!qoo_desktop_open_to(output, d, by)) {
+			continue;
+		}
+		char id[48], label[160];
+		int windows = 0;
+		struct qoo_toplevel *toplevel;
+		wl_list_for_each(toplevel, &server->toplevels, link) {
+			windows += toplevel->mapped && toplevel->output == output &&
+				toplevel->desktop == d && qoo_may(by, toplevel, QOO_BOX);
+		}
+		snprintf(id, sizeof(id), "desktop-%d", d + 1);
+		qoo_desktop_words(output, d, by, label, sizeof(label), true);
+		here = before_them(by, output, d) ? sheet->nrows : here;
+		row = add_item(sheet, id, label, ACT_DESK_GO);
+		row->b = d;
+		color_of(row, output->desktop_color[d]);
+		snprintf(row->value, sizeof(row->value), windows == 1 ? "%d window" :
+			windows ? "%d windows" : "empty", windows);
+	}
+	if (here >= 0 && !is_lent(server, by)) {
+		add_sep(sheet);
+		row = add_item(sheet, "this", "More for this desktop…", ACT_LIST_DESKTOP);
+		row->b = sheet->rows[here].b;
+	}
+	if (qoo_cursor_admin(by) && !is_lent(server, by)) {
+		row = add_item(sheet, "add", "New desktop", ACT_DESK_ADD);
+		row->b = output->ndesktops - 1;
+		row->disabled = output->ndesktops >= QOO_MAX_DESKTOPS;
+	}
+	for (int i = 0; i < sheet->nrows; i++) {
+		snprintf(sheet->rows[i].ref, sizeof(sheet->rows[i].ref), "%s", sheet->output);
+	}
+	sheet->here = here;
+	return sheet->nrows > 0;
+}
+
+/* and the windows on the one that they have before them. */
+static bool build_window_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
+	struct qoo_toplevel *windows[64];
+	int n = qoo_panel_list(by, windows, 64);
+	sheet->here = -1;
+	for (int i = 0; i < n; i++) {
+		char id[48];
+		snprintf(id, sizeof(id), "window-%u", windows[i]->id);
+		sheet->here = by->focus == windows[i] ? sheet->nrows : sheet->here;
+		struct sheet_row *row = add_item(sheet, id, qoo_toplevel_title(windows[i]),
+			ACT_LIST_WINDOW);
+		const char *app_id = windows[i]->xdg_toplevel->app_id;
+		row->window = windows[i]->id;
+		row->disabled = !qoo_may_use(by, windows[i]);
+		snprintf(row->app, sizeof(row->app), "%s", app_id && app_id[0] ? app_id : "?");
+		if (row->disabled) {
+			snprintf(row->value, sizeof(row->value), "view only");
+			continue;
+		} else if (windows[i]->minimized) {
+			snprintf(row->value, sizeof(row->value), "minimized");
+		}
+		snprintf(row->tail, sizeof(row->tail), "More");
+		row->tail_action = ACT_LIST_MENU;
+		row->plain_tail = true;
+	}
+	return n > 0;
+}
+
 static void terms_renumber(struct qoo_terms *terms, struct qoo_output *output,
 		int index, int by) {
 	if (terms->desktop >= index && !strcmp(terms->screen, output->wlr_output->name)) {
@@ -549,6 +628,7 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by) {
 				qoo_toplevel_by_id(output->server, row->a) : NULL;
 			bool here = window ? window->output == output : !strcmp(row->ref, screen) &&
 				((row->action >= ACT_DESK_GO && row->action <= ACT_DESK_LEVEL) ||
+				row->action == ACT_LIST_DESKTOP ||
 				row->action == ACT_Q_DESK || row->action == ACT_Q_ONLY);
 			if (!here || row->b < index) {
 				continue;
@@ -2449,6 +2529,10 @@ static bool sheet_rebuild(struct qoo_launcher *launcher) {
 		ok = build_qooer_menu(sheet, server, cursor);
 	} else if (sheet->menu == MENU_QUIT) {
 		ok = build_quit_menu(sheet, server);
+	} else if (sheet->menu == MENU_DESKTOPS) {
+		ok = build_desktop_list(sheet, server, cursor);
+	} else if (sheet->menu == MENU_WINDOWS) {
+		ok = build_window_list(sheet, cursor);
 	} else {
 		ok = build_panel_menu(sheet, server, cursor);
 	}
@@ -2530,7 +2614,7 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 	} else {
 		w = sheet->kind == SHEET_PROMPT ? PROMPT_WIDTH : MENU_WIDTH;
 		for (int i = 0; i < sheet->nrows; i++) {
-			w = sheet->rows[i].kind == ROW_CHOICE ? MENU_WIDE : w;
+			w = sheet->rows[i].kind == ROW_CHOICE || sheet->rows[i].app[0] ? MENU_WIDE : w;
 		}
 		w = w > area.width - 16 ? area.width - 16 : w;
 		sheet->cx = PAD;
@@ -2564,7 +2648,7 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 			lay_choices(sheet, row);
 			break;
 		default:
-			row->h = ITEM_H;
+			row->h = area.width < NARROW ? ITEM_TALL : ITEM_H;
 			break;
 		}
 		y += row->h;
@@ -2804,6 +2888,14 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		cairo_set_source_rgb(cr, row->color[0], row->color[1], row->color[2]);
 		cairo_fill(cr);
 		lx += 20;
+	}
+	if (row->app[0]) {
+		cairo_push_group(cr);
+		qoo_icon_draw(cr, qoo_icon_for_app_id(launcher->cursor->server, row->app),
+			row->label, lx, y + (row->h - 20) / 2.0, 20);
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, row->disabled ? 0.45 : 1);
+		lx += 30;
 	}
 	if (row->mark) {
 		cairo_new_path(cr);
@@ -3058,8 +3150,13 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 				!(admin || (own && about == cursor))) {
 			action = ACT_NONE;
 		}
+	} else if (action == ACT_LIST_WINDOW || action == ACT_LIST_MENU) {
+		window = qoo_toplevel_by_id(server, row.window);
+		if (!window || !window->mapped || !qoo_may_use(cursor, window)) {
+			action = ACT_NONE;
+		}
 	} else if (!admin && action != ACT_DESK_GO && action != ACT_OPEN_SETTINGS &&
-			action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_NONE) {
+			action != ACT_LIST_DESKTOP && action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_NONE) {
 		action = ACT_NONE; // (the rest is about how qoo is set up)
 	}
 	/* What was chosen, of what there is to choose from. Pressed again, it is
@@ -3098,6 +3195,19 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		return false;
 	case ACT_Q_MORE:
 		qoo_menu_qooer(cursor, who);
+		return false;
+	case ACT_LIST_WINDOW:
+		qoo_launcher_close(cursor);
+		qoo_cursor_set_focus(cursor, window); // (restores and raises)
+		return false;
+	case ACT_LIST_MENU:
+		qoo_menu_window(cursor, window);
+		return false;
+	case ACT_LIST_DESKTOP:
+		qoo_launcher_close(cursor);
+		if (output && row.b < output->ndesktops) {
+			qoo_menu_desktop(cursor, output, row.b);
+		}
 		return false;
 	case ACT_OPEN_AGENTS:
 		settings_open(cursor, "agents", output, row.b); // (to that desktop, for a start)
@@ -3895,9 +4005,33 @@ void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
 	}
 }
 
-/* The window it is the menu of; 0: of something else. */
-uint32_t qoo_sheet_window(const struct qoo_sheet *sheet) {
-	return sheet->kind == SHEET_MENU && sheet->menu == MENU_WINDOW ? sheet->window : 0;
+/* Is what it says for `reader` to know? (Not of a window they do not see, be it
+ * the menu of that or a list it is in.) */
+bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
+	bool list = sheet->kind == SHEET_MENU && sheet->menu == MENU_WINDOWS;
+	if (!list && (sheet->kind != SHEET_MENU || sheet->menu != MENU_WINDOW)) {
+		return true;
+	}
+	for (int i = 0; i < (list ? sheet->nrows : 1); i++) {
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(reader->server,
+			list ? sheet->rows[i].window : sheet->window);
+		if (toplevel && !qoo_may(reader, toplevel, QOO_SEE)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* The screen it is on has another size: it is put, and laid out, as there is
+ * room now. What was typed in it stays. */
+void qoo_sheet_refit(struct qoo_launcher *launcher) {
+	int width, height;
+	launcher->sheet->placed = false;
+	sheet_layout(launcher, &width, &height);
+	if (launcher->sheet->selected >= 0) {
+		sheet_show(launcher, launcher->sheet->selected);
+	}
+	qoo_sheet_render(launcher);
 }
 
 /* Where its cursor was when it was opened. */
@@ -4006,6 +4140,29 @@ void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 		snprintf(sheet->output, sizeof(sheet->output), "%s", output->wlr_output->name);
 		sheet_finish(cursor, sheet);
 	}
+}
+
+/* What the bar has no room for: the desktops of a screen, or (NULL) the windows.
+ * It hangs from its button. */
+void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, int x, int y) {
+	struct qoo_sheet *sheet = sheet_open(cursor, SHEET_MENU);
+	if (!sheet) {
+		return;
+	}
+	sheet->menu = output ? MENU_DESKTOPS : MENU_WINDOWS;
+	if (output) {
+		snprintf(sheet->output, sizeof(sheet->output), "%s", output->wlr_output->name);
+	}
+	sheet->ax = x;
+	sheet->ay = y;
+	if (!sheet_rebuild(sheet->launcher)) {
+		qoo_launcher_close(cursor);
+		return;
+	}
+	if (sheet->here >= 0 && row_selectable(&sheet->rows[sheet->here])) {
+		sheet->selected = sheet->here; // (where the keys start from)
+	}
+	qoo_sheet_render(sheet->launcher);
 }
 
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {

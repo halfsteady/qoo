@@ -659,6 +659,7 @@ static void server_layout_change(struct wl_listener *listener, void *data) {
 	wl_list_for_each(cursor, &server->cursors, link) {
 		wlr_cursor_warp_closest(cursor->wlr_cursor, NULL, cursor->wlr_cursor->x,
 			cursor->wlr_cursor->y);
+		qoo_launcher_refit(cursor);
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());
 	}
 	qoo_views_sync(server); // (desktops out of sight are as big as their screens)

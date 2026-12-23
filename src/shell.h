@@ -108,6 +108,8 @@ struct qoo_launcher {
 	struct qoo_cursor *cursor;
 	struct wlr_scene_buffer *node;
 	int x, y, width, height;
+	int rows; // of apps, that there is room for
+	struct wlr_box area; // what it was fitted into
 	struct qoo_sheet *sheet;
 
 	char query[128];
@@ -140,7 +142,8 @@ void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows);
 void qoo_sheet_free(struct qoo_sheet *sheet);
 void qoo_sheet_leave(struct qoo_cursor *cursor);
 void qoo_sheet_opened_at(struct qoo_sheet *sheet, double *x, double *y);
-uint32_t qoo_sheet_window(const struct qoo_sheet *sheet);
+bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader);
+void qoo_sheet_refit(struct qoo_launcher *launcher);
 void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out);
 
 #endif

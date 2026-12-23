@@ -937,10 +937,10 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height) {
 	audience->mx = width / 2.0;
 	audience->my = bar + (height - bar) / 2.0;
 	if (cursor) {
-		qoo_launcher_close(cursor);
 		cursor->guest_x = fmin(cursor->guest_x, width - 1);
 		cursor->guest_y = fmin(cursor->guest_y, height - 1);
 		qoo_panel_own(cursor, audience->over, width);
+		qoo_launcher_refit(cursor);
 	}
 	qoo_own_aim(audience);
 	if (cursor && audience->output && infinite(audience)) {

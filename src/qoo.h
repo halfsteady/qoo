@@ -1112,6 +1112,7 @@ void qoo_panel_own(struct qoo_cursor *cursor, struct wlr_scene_tree *parent, int
 void qoo_panel_own_end(struct qoo_cursor *cursor);
 void qoo_panel_not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 	struct qoo_shadow *view, pixman_region32_t *hidden);
+int qoo_panel_list(struct qoo_cursor *cursor, struct qoo_toplevel **out, int max);
 void qoo_panel_tips_drop(struct qoo_output *output);
 bool qoo_panel_contains(struct qoo_server *server, struct qoo_shadow *view,
 	double lx, double ly);
@@ -1419,6 +1420,8 @@ bool qoo_toplevel_in_reach(struct qoo_toplevel *toplevel,
 void qoo_panel_view_layout(struct qoo_shadow *shadow);
 void qoo_panel_view_destroy(struct qoo_shadow *shadow);
 void qoo_launcher_replace(struct qoo_cursor *cursor);
+void qoo_launcher_refit(struct qoo_cursor *cursor);
+void qoo_launcher_obey(struct qoo_cursor *cursor);
 struct wlr_buffer *qoo_wallpaper_draw(struct qoo_server *server, int width,
 	int height);
 bool qoo_toplevel_apply_view(struct qoo_toplevel *toplevel);
@@ -1583,6 +1586,7 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by);
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, int x, int y);
 void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about);
 bool qoo_lend_terms(struct qoo_server *server, pid_t pid, struct qoo_terms *terms);
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output);

@@ -23,7 +23,16 @@ static const float dim_color[4] = {0.60f, 0.62f, 0.67f, 1.0f};
 
 static int visible_rows(struct qoo_launcher *launcher) {
 	int rows = launcher->nresults > 0 ? launcher->nresults : 1;
-	return rows > LAUNCHER_ROWS ? LAUNCHER_ROWS : rows;
+	return rows > launcher->rows ? launcher->rows : rows;
+}
+
+/* As wide, and with as many rows, as there is room for. */
+static void launcher_fit(struct qoo_launcher *launcher) {
+	int width = launcher->area.width - 16;
+	int rows = (launcher->area.height - 16 - LAUNCHER_SEARCH - 2 * LAUNCHER_PAD) /
+		LAUNCHER_ROW;
+	launcher->width = width <= 0 || width > LAUNCHER_WIDTH ? LAUNCHER_WIDTH : width;
+	launcher->rows = width <= 0 || rows > LAUNCHER_ROWS ? LAUNCHER_ROWS : rows < 1 ? 1 : rows;
 }
 
 static void launcher_render(struct qoo_launcher *launcher) {
@@ -33,7 +42,6 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	}
 	struct qoo_cursor *cursor = launcher->cursor;
 	int rows = visible_rows(launcher);
-	launcher->width = LAUNCHER_WIDTH;
 	launcher->height = LAUNCHER_SEARCH + rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
 
 	struct wlr_buffer *buffer;
@@ -122,6 +130,14 @@ static void launcher_render(struct qoo_launcher *launcher) {
 			}
 		}
 	}
+	if (launcher->nresults > rows) { // which part of them this is
+		double all = rows * LAUNCHER_ROW - 8, part = all * rows / launcher->nresults;
+		part = part < 24 ? 24 : part;
+		qoo_rounded_rect(cr, w - 7, y + 4 + (all - part) * launcher->scroll /
+			(launcher->nresults - rows), 3, part, 1.5);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.28);
+		cairo_fill(cr);
+	}
 	qoo_canvas_end(cr);
 	qoo_scene_set_buffer(launcher->node, buffer);
 	wlr_buffer_drop(buffer);
@@ -182,8 +198,8 @@ static void launcher_select(struct qoo_launcher *launcher, int index) {
 	launcher->selected = index;
 	if (index < launcher->scroll) {
 		launcher->scroll = index;
-	} else if (index >= launcher->scroll + LAUNCHER_ROWS) {
-		launcher->scroll = index - LAUNCHER_ROWS + 1;
+	} else if (index >= launcher->scroll + launcher->rows) {
+		launcher->scroll = index - launcher->rows + 1;
 	}
 }
 
@@ -271,13 +287,13 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	case XKB_KEY_Page_Down:
 	case XKB_KEY_End:
 		launcher_select(launcher, sym == XKB_KEY_End || launcher->selected +
-			LAUNCHER_ROWS >= launcher->nresults ? launcher->nresults - 1 :
-			launcher->selected + LAUNCHER_ROWS);
+			launcher->rows >= launcher->nresults ? launcher->nresults - 1 :
+			launcher->selected + launcher->rows);
 		break;
 	case XKB_KEY_Page_Up:
 	case XKB_KEY_Home:
 		launcher_select(launcher, sym == XKB_KEY_Home ||
-			launcher->selected < LAUNCHER_ROWS ? 0 : launcher->selected - LAUNCHER_ROWS);
+			launcher->selected < launcher->rows ? 0 : launcher->selected - launcher->rows);
 		break;
 	case XKB_KEY_Down:
 	case XKB_KEY_Tab:
@@ -378,6 +394,10 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 	launcher->node = wlr_scene_buffer_create(cursor->glass ? cursor->glass :
 		server->layer_popups, NULL);
 	cursor->launcher = launcher;
+	launcher->rows = LAUNCHER_ROWS;
+	double x, y;
+	qoo_cursor_glass(cursor, &x, &y);
+	qoo_cursor_glass_area(cursor, x, y, &launcher->area);
 	if (!qoo_cursor_view(cursor) && !cursor->glass) {
 		qoo_fade_in(qoo_cursor_output(cursor), launcher->node);
 	}
@@ -441,6 +461,23 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	qoo_arrange_changed_by(cursor);
 }
 
+/* The app list with its corner at (x, y), kept fully on its screen even when it
+ * is as long as it gets. */
+static void launcher_put(struct qoo_launcher *launcher, int x, int y) {
+	struct wlr_box *area = &launcher->area;
+	int height = LAUNCHER_SEARCH + launcher->rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
+	if (area->width > 0) {
+		if (x + launcher->width > area->x + area->width - 8) x = area->x + area->width - 8 - launcher->width;
+		if (y + height > area->y + area->height - 8) y = area->y + area->height - 8 - height;
+		if (x < area->x + 8) x = area->x + 8;
+		if (y < area->y + 8) y = area->y + 8;
+	}
+	launcher->x = x;
+	launcher->y = y;
+	launcher_place_node(launcher);
+	launcher_render(launcher);
+}
+
 void qoo_launcher_open(struct qoo_cursor *cursor) {
 	if (cursor->launcher || cursor->server->locked || !qoo_may_open(cursor)) {
 		return;
@@ -457,23 +494,46 @@ void qoo_launcher_open(struct qoo_cursor *cursor) {
 	launcher_refilter(launcher);
 
 	/* Open where the cursor is, kept fully on its screen. */
-	struct wlr_box area;
+	launcher_fit(launcher);
 	double at_x, at_y;
 	qoo_cursor_glass(cursor, &at_x, &at_y);
-	qoo_cursor_glass_area(cursor, at_x, at_y, &area);
-	int full_height = LAUNCHER_SEARCH + LAUNCHER_ROWS * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
-	int x = (int)at_x - LAUNCHER_WIDTH / 2;
-	int y = (int)at_y - LAUNCHER_SEARCH / 2;
-	if (area.width > 0) {
-		if (x + LAUNCHER_WIDTH > area.x + area.width - 8) x = area.x + area.width - 8 - LAUNCHER_WIDTH;
-		if (y + full_height > area.y + area.height - 8) y = area.y + area.height - 8 - full_height;
-		if (x < area.x + 8) x = area.x + 8;
-		if (y < area.y + 8) y = area.y + 8;
+	launcher_put(launcher, (int)at_x - launcher->width / 2,
+		(int)at_y - LAUNCHER_SEARCH / 2);
+}
+
+/* The screen that it is on may have another size now. It stays open: a phone was
+ * turned, or its keyboard has come up for what is typed here. */
+void qoo_launcher_refit(struct qoo_cursor *cursor) {
+	struct qoo_launcher *launcher = cursor->launcher;
+	struct wlr_box area;
+	if (!launcher) {
+		return;
 	}
-	launcher->x = x;
-	launcher->y = y;
-	launcher_place_node(launcher);
-	launcher_render(launcher);
+	int middle = launcher->x + launcher->width / 2;
+	qoo_cursor_glass_area(cursor, middle, launcher->y, &area); // (its pointer may be on another)
+	if (wlr_box_equal(&area, &launcher->area)) {
+		return;
+	}
+	launcher->area = area;
+	if (launcher->sheet) {
+		qoo_sheet_refit(launcher);
+		return;
+	}
+	launcher_fit(launcher);
+	launcher_select(launcher, launcher->selected); // (which is still in sight)
+	int last = launcher->nresults - launcher->rows;
+	if (launcher->scroll > last) {
+		launcher->scroll = last < 0 ? 0 : last;
+	}
+	launcher_put(launcher, middle - launcher->width / 2, launcher->y);
+}
+
+/* They may no longer see a window: a menu that has its name closes. */
+void qoo_launcher_obey(struct qoo_cursor *cursor) {
+	if (cursor->launcher && cursor->launcher->sheet &&
+			!qoo_sheet_shows(cursor->launcher->sheet, cursor)) {
+		qoo_launcher_close(cursor);
+	}
 }
 
 void qoo_launcher_toggle(struct qoo_cursor *cursor) {
@@ -540,7 +600,7 @@ void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 		qoo_sheet_scroll(launcher, rows * 2);
 		return;
 	}
-	int max = launcher->nresults - LAUNCHER_ROWS;
+	int max = launcher->nresults - launcher->rows;
 	int scroll = launcher->scroll + rows;
 	if (scroll > max) scroll = max;
 	if (scroll < 0) scroll = 0;
@@ -549,8 +609,8 @@ void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 		/* (Enter is for a row that can be seen.) */
 		if (launcher->selected < scroll) {
 			launcher->selected = scroll;
-		} else if (launcher->selected >= scroll + LAUNCHER_ROWS) {
-			launcher->selected = scroll + LAUNCHER_ROWS - 1;
+		} else if (launcher->selected >= scroll + launcher->rows) {
+			launcher->selected = scroll + launcher->rows - 1;
 		}
 		launcher_render(launcher);
 	}

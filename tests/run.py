@@ -11168,6 +11168,250 @@ def test_waiting_for_a_desktop(s):
     s.alive()
 
 
+def items(s, cursor=None):
+    """What is in the bar: of a screen of somebody's own, or the main one."""
+    return [(i["kind"], i["id"]) for i in s.cmd("panel", *([cursor] if cursor else []))["items"]]
+
+
+def test_a_bar_with_little_room(s):
+    """On a phone there is no room for a button for each window and desktop: there
+    is a list of them, in which all are, and a menu for the window they are in.
+    With a little more room, only what has no button is in a list."""
+    out = screen_name(s)
+    for n, name in enumerate(("Main", "Workshop", "Mail", "Payroll"), 1):
+        s.cmd("desktop-name", out, n, name)
+    ids = []
+    for n in range(7):
+        s.cmd("move", 1, 300 + 150 * n, 300 + 40 * n)
+        ids.append(s.spawn_window(1, f"foot -T 'number {n}' -w 400x300")["id"])
+    s.cmd("minimize", ids[5])
+    alex = Own(s, "Alex", "390x750")
+    s.cmd("person", alex.who, "admin", "off")
+    s.cmd("person", alex.who, "window", ids[1], "nothing")
+    s.cmd("person", alex.who, "window", ids[2], "see")
+    s.cmd("person", alex.who, "desktop", out, 4, "nothing")
+    assert items(s, alex.cursor) == [("apps", 0), ("desktops", 1), ("clock", 0), ("windows", 0)]
+
+    def inside(told, w=390, h=750):
+        assert told["x"] >= 0 and told["x"] + told["width"] <= w and told["y"] >= 34 and \
+            told["y"] + told["height"] <= h, told
+        assert all(r["height"] >= 40 for r in told["rows"] if r["kind"] == "item"), told
+        return told
+
+    def click(row_id, tail=False):
+        row = sheet_row(s, row_id, alex.cursor)
+        row = row["tail"] if tail else row
+        alex.cmd("click", row["x"] + 20, row["y"] + row["height"] // 2)
+    # All of them, the last one first, and not what is not for them to see.
+    alex.cmd("click", *alex.item("windows"))
+    told = inside(sheet(s, alex.cursor))
+    assert [r["id"] for r in told["rows"]] == [f"window-{ids[n]}" for n in (6, 5, 4, 3, 2, 0)], told
+    assert [r["label"] for r in told["rows"]] == [f"number {n}" for n in (6, 5, 4, 3, 2, 0)], told
+    assert [(r["value"], r["enabled"], "tail" in r) for r in told["rows"]] == [("", True, True),
+        ("minimized", True, True), ("", True, True), ("", True, True), ("view only", False, False),
+        ("", True, True)], told
+    click(f"window-{ids[2]}")  # (that does nothing)
+    assert sheet(s, alex.cursor) and not s.cursors()[alex.cursor]["focus"]
+    # One that was put away comes back, in front, and is the one they are in.
+    click(f"window-{ids[5]}")
+    assert not sheet(s, alex.cursor) and s.cursors()[alex.cursor]["focus"] == ids[5]
+    assert not s.windows()[ids[5]]["minimized"]
+    assert items(s, alex.cursor)[2:] == [("clock", 0), ("menu", ids[5]), ("windows", 0)]
+    # Its menu; and that of another one, from the list.
+    alex.cmd("click", *alex.item("menu", ids[5]))
+    assert inside(sheet(s, alex.cursor))["title"] == "number 5"
+    s.cmd("sheet", alex.cursor, "close")
+    alex.cmd("click", *alex.item("windows"))
+    told = sheet(s, alex.cursor)
+    assert told["rows"][told["selected"]]["id"] == f"window-{ids[5]}", told
+    click(f"window-{ids[6]}", tail=True)
+    assert inside(sheet(s, alex.cursor))["title"] == "number 6"
+    s.cmd("sheet", alex.cursor, "close")
+    # What they may no longer do by the time they choose it is not done.
+    alex.cmd("click", *alex.item("windows"))
+    s.cmd("person", alex.who, "window", ids[6], "see")
+    click(f"window-{ids[6]}", tail=True)
+    assert not sheet(s, alex.cursor), sheet(s, alex.cursor)
+    alex.cmd("click", *alex.item("windows"))
+    click(f"window-{ids[6]}")
+    assert s.cursors()[alex.cursor]["focus"] == ids[5]
+    # And one that is no longer for them to see does not stay there with its name.
+    for opened in ("list", "menu"):
+        s.cmd("person", alex.who, "window", ids[6], "all")
+        s.cmd("sheet", alex.cursor, "close")
+        alex.cmd("click", *alex.item("windows"))
+        click(f"window-{ids[6]}", tail=True) if opened == "menu" else None
+        assert sheet(s, alex.cursor)["title"] == ("number 6" if opened == "menu" else "")
+        s.cmd("person", alex.who, "window", ids[4], "see")  # (that is another's business)
+        assert sheet(s, alex.cursor), opened
+        s.cmd("person", alex.who, "window", ids[6], "nothing")
+        wait_for(lambda: not sheet(s, alex.cursor), f"the {opened} to close")
+    s.cmd("person", alex.who, "window", ids[6], "see")
+    # The desktops: the ones that are for them.
+    alex.cmd("click", *alex.item("desktops", 1))
+    told = inside(sheet(s, alex.cursor))
+    assert [(r["id"], r["label"], r["value"]) for r in told["rows"] if r["id"]] == [
+        ("desktop-1", "Main", "6 windows"), ("desktop-2", "Workshop", "empty"),
+        ("desktop-3", "Mail", "empty"), ("this", "More for this desktop…", "")], told
+    assert "Payroll" not in json.dumps(told) and told["selected"] == 0
+    s.cmd("key", alex.cursor, "Down")
+    s.cmd("key", alex.cursor, "Return")
+    assert alex.desktop() == 2 and not sheet(s, alex.cursor)
+    assert items(s, alex.cursor) == [("apps", 0), ("desktops", 2), ("clock", 0)]
+    alex.cmd("click", *alex.item("desktops", 2))
+    click("this")
+    assert "Workshop" in sheet(s, alex.cursor)["title"]
+    s.cmd("sheet", alex.cursor, "close")
+    # An admin can make one more there.
+    s.cmd("person", alex.who, "admin", "on")
+    alex.cmd("click", *alex.item("desktops", 2))
+    click("add")
+    assert alex.desktop() == 5 == len(s.cmd("desktops")["screens"][0]["names"])
+    # With more room, as many as fit have a button. The list has all of them.
+    alex.cmd("desktop", 1)
+    s.cmd("audience", alex.id, "size", "700x500")
+    kinds = [k for k, _ in items(s, alex.cursor)]
+    shown = [i for k, i in items(s, alex.cursor) if k == "window"]
+    assert kinds.count("desktop") == 4 and "windows" in kinds and shown == ids[:len(shown)] and len(shown) < 7, kinds
+    boxes = sorted((i["x"], i["x"] + i["width"]) for i in alex.cmd("panel")["items"])
+    assert all(a[1] <= b[0] for a, b in zip(boxes, boxes[1:])) and boxes[-1][1] <= 700, boxes
+    alex.cmd("click", *alex.item("windows"))
+    assert len(sheet(s, alex.cursor)["rows"]) == 6  # (what was said of a window stays)
+    s.cmd("sheet", alex.cursor, "close")
+    s.cmd("audience", alex.id, "size", "1500x800")
+    assert not [k for k, _ in items(s, alex.cursor) if k in ("windows", "desktops", "menu")]
+    # Names that would take the bar are in a list, and then the windows have room.
+    for n in range(1, 6):
+        s.cmd("desktop-name", out, n, f"A desktop with a name {n}")
+    s.cmd("audience", alex.id, "size", "800x600")
+    assert ("desktops", 1) in items(s, alex.cursor) and "window" in [k for k, _ in items(s, alex.cursor)]
+    s.alive()
+
+
+def test_a_main_screen_with_little_room(s):
+    """The lists are on the main screen too, if it is a phone's: also for one who
+    is at a desktop that is closed to them, and wants another. A program that
+    takes pictures does not get names from them that are not for it."""
+    out = screen_name(s)
+    s.cmd("move", 1, 700, 300)
+    a = s.spawn_window(1, "foot -T letter")["id"]
+    b = s.spawn_window(1, "foot -T salaries")["id"]
+    s.cmd("output", out, "mode", "500x900")
+    assert [k for k, _ in items(s)] == ["apps", "desktops", "clock", "windows"], items(s)
+
+    def press(kind):
+        i = next(i for i in s.cmd("panel")["items"] if i["kind"] == kind)
+        s.cmd("click", 1, i["x"] + i["width"] // 2, i["y"] + 15)
+    press("windows")
+    told = sheet(s)
+    assert [r["id"] for r in told["rows"]] == [f"window-{b}", f"window-{a}"], told
+    # (What a program may see of it: all, or nothing of the list.)
+    share, agent = lend(s, "windows=all", "claude", "view")
+    spot = told["x"] + 60, told["y"] + 20
+    area = lambda: shot_image(agent.cmd("shot", "cursor", share["cursor"])).convert("RGB").crop(
+        (told["x"] + 20, told["y"] + 8, told["x"] + 200, told["y"] + told["height"] - 8)).getcolors(9999)
+    assert len(area()) > 5
+    s.cmd("person", person(s, share["cursor"]), "window", b, "nothing")
+    press("windows") if not sheet(s) else None
+    assert sheet(s) and len(area()) == 1, area()
+    s.cmd("unshare", share["id"])
+    s.cmd("sheet", 1, "close")
+    # Nor does it find them in a list of its own.
+    share, agent = lend(s, "windows=all", "claude")
+    s.cmd("person", person(s, share["cursor"]), "window", b, "nothing")
+    i = next(i for i in agent.cmd("panel")["items"] if i["kind"] == "windows")
+    agent.cmd("click", share["cursor"], i["x"] + 20, i["y"] + 15)
+    told = sheet(s, share["cursor"])
+    assert [r["label"] for r in told["rows"]] == ["letter"], told
+    s.cmd("unshare", share["id"])
+    s.cmd("focus", 1, a)
+    assert s.cursors()[1]["focus"] == a
+    # At a desktop that is closed to them there is still a way to another.
+    two = s.cmd("cursor-new", "Robin")["cursor"]["id"]
+    s.cmd("desktop-open", out, 2, 1, "off")
+    s.cmd("desktop", two, 2)
+    current = lambda: s.cmd("desktops")["screens"][0]["current"]
+    assert current() == 2
+    for wanted in (False, True):
+        press("desktops")
+        assert [r["id"] for r in sheet(s)["rows"] if r["id"].startswith("desktop")] == \
+            ["desktop-1", "desktop-3", "desktop-4"], sheet(s)
+        row = sheet_row(s, "desktop-3")
+        s.cmd("click", 1, *((row["x"] + 20, row["y"] + 15) if wanted else (250, 800)))
+        assert not sheet(s) and current() == (3 if wanted else 2)
+    s.alive()
+
+
+def test_what_is_open_stays_when_the_screen_turns(s):
+    """Somebody looks for an app, or types a name, and turns their phone, or its
+    keyboard comes up: what they had open is still there, all of it on the screen,
+    with what they typed."""
+    alex = Own(s, "Alex", "390x750")
+    turn = lambda w, h: s.cmd("audience", alex.id, "size", f"{w}x{h}")
+    now = lambda: s.cmd("launcher", alex.cursor)["launcher"]
+
+    def inside(w, h):
+        told = now()
+        assert told and told["x"] >= 8 and told["x"] + told["width"] <= w - 8 and \
+            told["y"] >= 34 + 8 and told["y"] + told["height"] <= h - 8, (w, h, told)
+        return told
+    alex.cmd("click", *alex.item("apps"))
+    told = inside(390, 750)
+    assert told["width"] == 374, told
+    s.cmd("type", alex.cursor, "e")
+    for _ in range(3):
+        s.cmd("key", alex.cursor, "Down")
+    told = now()
+    assert told["query"] == "e" and told["selected"] == 3 and len(told["results"]) > 3, told
+    picked = told["results"][3]
+    for w, h in ((750, 390), (390, 330), (390, 240), (1200, 800), (390, 750)):
+        turn(w, h)
+        told = inside(w, h)
+        assert told["query"] == "e" and told["results"][told["selected"]] == picked, (w, h, told)
+        rows = (told["height"] - (told["first_row_y"] - told["y"]) - 6) // told["row_height"]
+        assert rows >= 1 and (rows == min(8, len(told["results"])) or h < 500), (w, h, told)
+    # With room for all of them again, the first one is at the top.
+    alex.cmd("move", told["x"] + 60, told["first_row_y"] + 10)
+    assert now()["selected"] == 0, now()
+    alex.cmd("move", told["x"] + 60, told["first_row_y"] + 3 * 44 + 10)
+    # What is picked can be seen, and is what a click is on, however few there are.
+    turn(390, 250)
+    told = inside(390, 250)
+    rows = (told["height"] - (told["first_row_y"] - told["y"]) - 6) // told["row_height"]
+    assert rows == 3 and told["selected"] == 3, told
+    alex.cmd("move", told["x"] + 60, told["first_row_y"] + 10)
+    assert now()["selected"] == 1, now()  # (it goes on from the second)
+    s.cmd("key", alex.cursor, "End")
+    assert now()["selected"] == len(told["results"]) - 1 or len(told["results"]) > 20
+    s.cmd("key", alex.cursor, "Home")
+    s.cmd("key", alex.cursor, "Next")
+    assert now()["selected"] == 3, now()
+    s.cmd("launcher", alex.cursor, "close")
+    # A name that is being typed.
+    s.cmd("person", alex.who, "admin", "on")
+    turn(390, 750)
+    s.cmd("sheet", alex.cursor, "desktop", screen_name(s), 1)
+    row = sheet_row(s, "rename", alex.cursor)
+    alex.cmd("click", row["x"] + 20, row["y"] + 15)
+    s.cmd("type", alex.cursor, "Letters")
+    turn(750, 390)
+    turn(390, 330)
+    told = now()
+    assert told["kind"] == "prompt" and told["rows"][0]["value"] == "Letters", told
+    assert told["x"] >= 8 and told["x"] + told["width"] <= 382 and told["y"] + told["height"] <= 322, told
+    s.cmd("key", alex.cursor, "Return")
+    assert s.cmd("desktops")["screens"][0]["names"][0] == "Letters"
+    # On the main screen it is the same.
+    s.cmd("move", 1, 1200, 700)
+    s.cmd("launcher", 1, "open")
+    s.cmd("type", 1, "e")
+    s.cmd("output", screen_name(s), "mode", "600x480")
+    told = s.cmd("launcher", 1)["launcher"]
+    assert told and told["query"] == "e" and told["x"] >= 8 and told["x"] + told["width"] <= 592 and \
+        told["y"] >= 42 and told["y"] + told["height"] <= 472, told
+    s.alive()
+
+
 def test_what_is_closed_is_not_told(s):
     """Of a desktop that is not for them, and of a window that is not there for
     them, somebody who is no admin finds no name: not in the bar, in what it says
@@ -11469,6 +11713,8 @@ TESTS = [
     test_each_gets_their_own_answer,
     test_waiting_for_a_desktop,
     test_what_is_closed_is_not_told,
+    test_a_bar_with_little_room, test_a_main_screen_with_little_room,
+    test_what_is_open_stays_when_the_screen_turns,
     test_a_name_that_can_be_kept,
     test_a_screen_of_ones_own_by_the_door,
     test_one_address,

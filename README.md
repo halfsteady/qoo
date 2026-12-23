@@ -385,6 +385,10 @@ wayvnc and noVNC:
 
 On a phone or a tablet, *Type* at the bottom opens its keyboard for the window you
 are in. (Letters, digits and signs of an American keyboard; others do not arrive.)
+The bar has two lists there: tap the name of the desktop for all of them, and the
+name of the window for all windows on it, the ones opened last first. *More* beside
+one, or **…** for the one you are in, is its menu, with *Close* and *Maximize*. What
+is open, like *Apps* or a name you are typing, stays open when the phone is turned.
 
 A page that is reloaded, or a laptop that was shut for a moment, finds its
 screen as it was. Who comes back later starts on the desktop they were on, and
@@ -591,7 +595,9 @@ mean well: somebody who may open a terminal has one as you.
   window's button in the panel (snap, full screen, pin, move to another
   desktop or screen, minimize, close); on a qooer's pill (rename, colour,
   pause or end a loan); and on the empty part of the panel (new desktop,
-  Settings, lock). A menu belongs to the cursor that opened it, in that
+  Settings, lock). Windows that have no room for a button are in a list at
+  the end of the others (**+3**), and so are the desktops, if their names
+  would take half of the panel. A menu belongs to the cursor that opened it, in that
   cursor's colour, and works from the keyboard too: arrows, Enter, Escape.
 
   ![Two menus open at once, one in each cursor's colour](docs/menus.png)

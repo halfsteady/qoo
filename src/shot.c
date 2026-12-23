@@ -253,9 +253,8 @@ static void not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 	struct qoo_cursor *other;
 	wl_list_for_each(other, &server->cursors, link) {
 		struct qoo_launcher *launcher = other->launcher;
-		toplevel = launcher && launcher->sheet && qoo_cursor_view(other) == view ?
-			qoo_toplevel_by_id(server, qoo_sheet_window(launcher->sheet)) : NULL;
-		if (toplevel && !qoo_may(cursor, toplevel, QOO_SEE)) {
+		if (launcher && launcher->sheet && qoo_cursor_view(other) == view &&
+				!qoo_sheet_shows(launcher->sheet, cursor)) {
 			pixman_region32_union_rect(hidden, hidden, launcher->x, launcher->y,
 				(unsigned)launcher->width, (unsigned)launcher->height);
 		}
