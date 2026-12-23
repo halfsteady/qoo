@@ -474,6 +474,12 @@ struct qoo_cursor *qoo_cursor_most_recent(struct qoo_server *server) {
 
 /* ---- pointer routing --------------------------------------------------- */
 
+/* Is something in their hand that an app has let them take out of it? */
+static bool carries(struct qoo_cursor *cursor) {
+	struct qoo_cseat *cs = cursor->pointer_cseat;
+	return cs && cs->pointer_owner == cursor && cs->seat->drag;
+}
+
 /* Stop driving whatever client seat this cursor's pointer was in. */
 void qoo_cursor_leave_cseat(struct qoo_cursor *cursor) {
 	struct qoo_cseat *cs = cursor->pointer_cseat;
@@ -790,8 +796,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 	struct wlr_surface *surface = NULL;
 	double sx = 0, sy = 0;
 	enum qoo_shape shape = QOO_SHAPE_ARROW; // where no app says otherwise
-	bool dragging = cursor->pointer_cseat && cursor->pointer_cseat->seat->drag &&
-		cursor->pointer_cseat->pointer_owner == cursor;
+	bool dragging = carries(cursor);
 	bool grabbing = cursor->grab_surface && cursor->buttons_down > 0 &&
 		!dragging && !server->locked;
 	if (grabbing && cursor->guest) {
@@ -1133,9 +1138,14 @@ static void cursor_guest_press(struct qoo_cursor *cursor, uint32_t time,
 	}
 }
 
-/* Let go of every button this cursor holds (it is being stopped). */
+/* Let go of every button this cursor holds (it is being stopped, or is somewhere else
+ * from now on). What it carries goes nowhere: that was not for this to say. */
 void qoo_cursor_release_buttons(struct qoo_cursor *cursor) {
 	uint32_t now = qoo_now_msec();
+	qoo_overview_let_go(cursor);
+	if (carries(cursor)) {
+		wlr_seat_pointer_notify_clear_focus(cursor->pointer_cseat->seat);
+	}
 	while (cursor->nforwarded > 0) {
 		qoo_cursor_button(cursor, now, cursor->forwarded[0],
 			WL_POINTER_BUTTON_STATE_RELEASED);
@@ -1204,8 +1214,8 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		qoo_cursor_glass(cursor, &cursor->press_x, &cursor->press_y);
 		qoo_own_pressed(cursor, true);
 	}
-	if (cursor->mode != QOO_MODE_PASSTHROUGH) {
-		return;
+	if (cursor->mode != QOO_MODE_PASSTHROUGH || carries(cursor)) {
+		return; // (that is to be let go of first)
 	}
 
 	if (server->locked) {
@@ -1666,6 +1676,7 @@ struct qoo_cursor *qoo_cursor_create(struct qoo_server *server,
 }
 
 void qoo_cursor_destroy(struct qoo_cursor *cursor) {
+	qoo_overview_let_go(cursor); // (the next one may be known by the same number)
 	struct qoo_server *server = cursor->server;
 	wlr_log(WLR_INFO, "cursor %u (%s) removed", cursor->id, cursor->name);
 

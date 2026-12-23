@@ -1082,6 +1082,7 @@ void qoo_overview_motion(struct qoo_cursor *cursor, double lx, double ly);
 void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 	double ly);
 void qoo_overview_release(struct qoo_cursor *cursor);
+void qoo_overview_let_go(struct qoo_cursor *cursor);
 void qoo_overview_scroll(struct qoo_cursor *cursor, double delta);
 void qoo_overview_key(struct qoo_cursor *cursor, xkb_keysym_t sym, bool shift);
 void qoo_overview_describe(struct qoo_server *server, FILE *out);

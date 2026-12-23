@@ -446,17 +446,36 @@ static void color_of(struct sheet_row *row, uint32_t rgb) {
 	row->color[2] = (rgb & 0xff) / 255.0f;
 }
 
+/* The screen that is called that, if it is on. */
+static struct qoo_output *screen_of(struct qoo_server *server, const char *name) {
+	struct qoo_output *output = qoo_output_by_name(server, name);
+	return output && !wlr_box_empty(&output->box) ? output : NULL;
+}
+
+/* The one that a list or menu hangs from. Somebody with a screen of their own has
+ * another before them when they have been moved to that. */
+static struct qoo_output *hangs_from(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_cursor *by) {
+	struct qoo_output *output = screen_of(server, sheet->output), *at = NULL;
+	if (by && by->own) {
+		qoo_cursor_desktop(by, &at);
+		return at == output ? output : NULL;
+	}
+	return output;
+}
+
 /* Is that desktop the one that whoever asks has before them? (Somebody with a
- * screen of their own may be on another than the main screen shows.) */
+ * screen of their own, or a program that is kept to a desktop, may be on another
+ * than the main screen shows.) */
 static bool before_them(struct qoo_cursor *by, struct qoo_output *output, int d) {
 	struct qoo_output *at = NULL;
-	return by && by->own ? qoo_cursor_desktop(by, &at) == d && at == output :
+	return by && (by->own || qoo_cursor_view(by)) ? qoo_cursor_desktop(by, &at) == d && at == output :
 		d == output->desktop;
 }
 
 static bool build_desktop_menu(struct qoo_sheet *sheet,
 		struct qoo_server *server, struct qoo_cursor *by) {
-	struct qoo_output *output = qoo_output_by_name(server, sheet->output);
+	struct qoo_output *output = screen_of(server, sheet->output);
 	int d = sheet->desktop;
 	if (!output || d < 0 || d >= output->ndesktops) {
 		return false;
@@ -528,7 +547,7 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 /* What the bar has no room for (panel.c): the desktops of a screen, */
 static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
-	struct qoo_output *output = qoo_output_by_name(server, sheet->output);
+	struct qoo_output *output = hangs_from(sheet, server, by);
 	if (!output) {
 		return false;
 	}
@@ -575,9 +594,8 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 static bool build_window_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	struct qoo_toplevel *windows[QOO_LISTED_MAX];
 	/* (Of the bar it hangs from, wherever their pointer has gone since.) */
-	struct qoo_output *output = by->own ? NULL :
-		qoo_output_by_name(by->server, sheet->output);
-	int n = by->own || output ? qoo_panel_list(by, output, windows, QOO_LISTED_MAX) : 0;
+	struct qoo_output *output = hangs_from(sheet, by->server, by);
+	int n = output ? qoo_panel_list(by, output, windows, QOO_LISTED_MAX) : 0;
 	sheet->here = -1;
 	for (int i = 0; i < n; i++) {
 		char id[48];
@@ -4086,7 +4104,7 @@ void qoo_sheet_follow(struct qoo_launcher *launcher) {
 		struct qoo_toplevel *window = qoo_toplevel_by_id(launcher->cursor->server, sheet->window);
 		there = window && window->mapped;
 	} else if (sheet->menu == MENU_DESKTOP) {
-		struct qoo_output *output = qoo_output_by_name(launcher->cursor->server, sheet->output);
+		struct qoo_output *output = screen_of(launcher->cursor->server, sheet->output);
 		there = output && sheet->desktop >= 0 && sheet->desktop < output->ndesktops;
 	} else if (sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_WINDOWS) {
 		uint64_t drawn = sheet->drawn;

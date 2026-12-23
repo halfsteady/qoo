@@ -1171,6 +1171,21 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 	}
 }
 
+/* Whoever carries a window there does not do so any more, and has not let go of it
+ * anywhere: it stays where it was. */
+void qoo_overview_let_go(struct qoo_cursor *cursor) {
+	struct qoo_output *output;
+	wl_list_for_each(output, &cursor->server->outputs, link) {
+		struct qoo_overview *ov = output->overview;
+		if (ov && ov->drag_window && ov->drag_cursor == cursor->id) {
+			ov->drag_window = 0;
+			ov->dragging = false;
+			ov->hot = -1;
+			overview_place(ov);
+		}
+	}
+}
+
 void qoo_overview_release(struct qoo_cursor *cursor) {
 	struct qoo_output *output;
 	wl_list_for_each(output, &cursor->server->outputs, link) {
@@ -1182,7 +1197,12 @@ void qoo_overview_release(struct qoo_cursor *cursor) {
 		bool carried = ov->dragging;
 		ov->drag_window = 0;
 		ov->dragging = false;
-		if (!carried) {
+		/* (It may have been closed in their hand, or somebody has sent it to another
+		 * screen. Or it is they who have gone to one.) */
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(ov->server, id);
+		bool here = toplevel && toplevel->mapped && toplevel->output == output &&
+			qoo_cursor_output(cursor) == output;
+		if (!carried && here) {
 			overview_pick(ov, cursor, id);
 			return;
 		}
@@ -1191,9 +1211,7 @@ void qoo_overview_release(struct qoo_cursor *cursor) {
 			&over);
 		int to = part == OV_DESKTOP || part == OV_CROSS ? (int)over :
 			part == OV_PLUS ? ov->ndesktops : -1;
-		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(ov->server, id);
-		bool goes = toplevel && toplevel->mapped && !toplevel->sticky &&
-			!toplevel->fullscreen; // (it may have been closed in their hand)
+		bool goes = here && carried && !toplevel->sticky && !toplevel->fullscreen;
 		if (goes && to == ov->ndesktops && !wlr_box_empty(&ov->plus_box)) {
 			to = qoo_desktop_insert(output, output->ndesktops, "", 0);
 		}

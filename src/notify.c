@@ -44,7 +44,8 @@ struct toast {
 	bool question; // qoo's own (qoo_notify_ask): with buttons to answer it,
 	char *about;   // whom it is about (or NULL), whose letter it has,
 	char no[24], yes[24]; // and what is on the buttons
-	uint32_t there_since; // when it came to where it is
+	uint32_t there_since; // when it came to where it is, as big as it is
+	struct wlr_box there;
 	int timeout_ms; // 0: stays until dismissed
 	struct qoo_output *output;
 	struct wl_event_source *timer;
@@ -220,13 +221,15 @@ static void notify_layout(struct qoo_notify *notify) {
 			bool fits = area.width > 0 && shown < TOAST_VISIBLE &&
 				y + toast->box.height <= area.y + area.height;
 			if (fits) {
-				int x = area.x + area.width - toast->box.width - TOAST_MARGIN;
-				if (!toast->node->node.enabled || toast->box.x != x ||
-						toast->box.y != y) {
-					toast->there_since = qoo_now_msec();
-				}
-				toast->box.x = x;
+				toast->box.x = area.x + area.width - toast->box.width - TOAST_MARGIN;
 				toast->box.y = y;
+				/* (Made narrower, a question has one answer where the other was: what
+				 * is on its way to that is no answer.) */
+				if (!toast->node->node.enabled ||
+						!wlr_box_equal(&toast->box, &toast->there)) {
+					toast->there_since = qoo_now_msec();
+					toast->there = toast->box;
+				}
 				wlr_scene_node_set_position(&toast->node->node, toast->box.x,
 					toast->box.y);
 				y += toast->box.height + TOAST_GAP;

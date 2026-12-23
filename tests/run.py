@@ -6108,6 +6108,143 @@ def test_a_question_there_is_no_room_for(s):
 test_a_question_there_is_no_room_for.env = {"QOO_QUESTION_MS": "3000"}
 
 
+def test_a_question_that_moves_under_a_click(s):
+    """The screen gets narrower while somebody is about to refuse, and Allow is where
+    Refuse was: that click is no answer. Nor is a question forgotten that is asked
+    where there is no room to show it."""
+    out = screen_name(s)
+    s.cmd("output", out, "mode", "384x600")
+    question = lambda: next((n for n in s.notifications() if n.get("buttons")), None)
+    state = lambda: s.cmd("share", "asked")["request"]["state"]
+    s.cmd("share", "ask", "windows=own", "apart=off", "Claude")
+    before = wait_for(question, "the question")
+    old = next(b for b in before["buttons"] if b["id"] == "refuse")
+    time.sleep(0.7)
+    s.cmd("output", out, "mode", "340x600")
+    new = next(b for b in question()["buttons"] if b["id"] == "allow")
+    x = (max(old["x"], new["x"]) + min(old["x"] + old["width"], new["x"] + new["width"])) // 2
+    y = (max(old["y"], new["y"]) + min(old["y"] + old["height"], new["y"] + new["height"])) // 2
+    assert old["x"] < x < old["x"] + old["width"] and new["x"] < x < new["x"] + new["width"], (old, new)
+    assert old["y"] < y < old["y"] + old["height"] and new["y"] < y < new["y"] + new["height"], (old, new)
+    s.cmd("click", 1, x, y)
+    assert state() == "pending"
+    time.sleep(0.6)
+    s.cmd("click", 1, x, y)
+    assert state() == "allowed"
+    s.alive()
+
+
+def test_what_is_in_a_hand_that_is_gone(s):
+    """Somebody carries a window about the overview, and is not there any more, or has
+    to let go: it stays where it was, and is in nobody else's hand."""
+    a, b = [s.terminal(1, os.path.join(s.dir, f"{n}.txt"))["id"] for n in "ab"]
+    s.cmd("move", 1, 1500, 850)
+    overview(s, 1, "on")
+    settled(s)
+    view = overview(s)
+    at = lambda n: middle({w["id"]: w for w in overview(s)["windows"]}[n])
+
+    def carried(cursor, conn):
+        conn.cmd("move", cursor, *at(a))
+        conn.cmd("button", cursor, "left", "down")
+        conn.cmd("move", cursor, *middle(view["desktops"][1]))
+    # Their cursor is gone, and the next is known by the same number.
+    two = s.cmd("cursor-new", "Robin")["cursor"]["id"]
+    carried(two, s)
+    s.cmd("cursor-remove", two)
+    settled(s)
+    again = s.cmd("cursor-new", "Kim")["cursor"]["id"]
+    assert again == two
+    s.cmd("move", two, *middle(view["desktops"][2]))
+    s.cmd("move", two, *middle(view["new"]))
+    s.cmd("button", two, "left", "up")
+    assert s.windows()[a]["desktop"] == 1 and len(overview(s)["desktops"]) == 4, s.windows()[a]
+    # A program carries it for them, and ends halfway: that is not letting go
+    # somewhere.
+    other = qooctl.Qoo(s.env["QOO_SOCKET"])
+    from_, to = at(a), middle(view["desktops"][1])
+    other.sock.sendall(f"drag {two} {from_[0]} {from_[1]} {to[0]} {to[1]}\n".encode())
+    wait_for(lambda: s.cursors()[two]["y"] < 300, "it to be on the way")
+    other.sock.close()
+    other.file.close()
+    time.sleep(0.3)
+    assert s.windows()[a]["desktop"] == 1, s.windows()[a]
+    settled(s)
+    # And somebody else can carry it now.
+    s.cmd("drag", 1, *at(a), *middle(view["desktops"][3]))
+    assert s.windows()[a]["desktop"] == 4, overview(s)
+    # Another sends it to another screen, while they have it in their hand.
+    settled(s)
+    other = s.cmd("output-add", "1280x720")["name"]
+    overview(s, 1, "on") if not overview(s)["open"] else None
+    settled(s)
+    view = overview(s)
+    s.cmd("move", 1, *at(b))
+    s.cmd("button", 1, "left", "down")
+    s.cmd("move", 1, *middle(view["desktops"][2]))
+    s.cmd("send", b, "screen", other)
+    where = s.windows()[b]["output"], s.windows()[b]["desktop"]
+    assert where[0] == other, where
+    s.cmd("button", 1, "left", "up")
+    assert (s.windows()[b]["output"], s.windows()[b]["desktop"]) == where, s.windows()[b]
+    s.alive()
+
+
+def test_a_drag_that_is_broken_off(s):
+    """Something is in somebody's hand, over a window that would take it. They go to
+    another desktop by the keys: it was not let go of there. And another button
+    meanwhile does nothing at all."""
+    s.cmd("move", 1, 300, 300)
+    app = Told(s, 1)
+    app.new("one")
+    s.cmd("move", 1, 1300, 300)
+    app.new("two")
+    s.cmd("move", 1, 800, 300)
+    c = s.spawn_window(1, "foot -T between -w 200x200 sh -c 'sleep 100'")["id"]
+    s.cmd("move", 1, 1580, 880)
+    alex = Own(s, "Alex", "1000x700")
+
+    def carry():
+        app.do("carry", "one")
+        x, y = alex.spot("one", 100, 100)
+        alex.cmd("move", x, y)
+        alex.cmd("button", "left", "down")
+        wait_for(lambda: app.heard("button"), "it to be pressed")
+        for step in range(40):
+            alex.cmd("move", x + step % 20, y + 2)
+            if app.heard("over"):
+                break
+            time.sleep(0.05)
+        assert app.heard("over") == ["over one"], app.said()
+    carry()
+    alex.cmd("move", *alex.spot("two", 100, 100))
+    wait_for(lambda: app.heard("over")[-1] == "over two", "it to be over the other")
+    alex.cmd("desktop", 2)
+    wait_for(lambda: app.heard("cancelled"), f"it to be over: {app.said()}")
+    assert not app.heard("dropped"), app.said()
+    alex.cmd("desktop", 1)
+    # Another button, over the desktop and somebody else's window.
+    carry()
+    focus = s.cursors()[alex.cursor]["focus"]
+    for place in ((500, 650), alex.spot("between", 100, 100), alex.spot("between", 100, 10)):
+        alex.cmd("move", *place)
+        alex.cmd("button", "right", "down")
+        alex.cmd("button", "right", "up")
+        assert not alex.cmd("launcher")["launcher"] and not sheet(s, alex.cursor), place
+        assert s.cursors()[alex.cursor]["focus"] == focus != c, place
+    alex.cmd("button", "right", "down")
+    alex.cmd("move", *alex.spot("two", 100, 100))
+    wait_for(lambda: app.heard("over")[-1] == "over two", "it to be over the other")
+    assert not app.heard("dropped", "cancelled")
+    alex.cmd("button", "left", "up")
+    wait_for(lambda: app.heard("finished"), f"it to be dropped: {app.said()}")
+    alex.cmd("button", "right", "up")
+    app.do("plain", "two")
+    alex.cmd("click", *alex.spot("two", 100, 100))
+    wait_for(lambda: app.heard("button") == ["button two down", "button two up"], f"an ordinary click: {app.said()}")
+    s.alive()
+
+
 def test_a_drag_across_a_gap(s):
     """Something is dragged from one window of an app to another, over the desktop
     between them and somebody else's window: it is still in their hand there."""
@@ -11892,6 +12029,36 @@ def test_a_list_is_of_the_bar_it_hangs_from(s):
     s.cmd("move", 1, 100, 400)
     s.cmd("output-remove", other)
     wait_for(lambda: not sheet(s), "the menu to close")
+    # Nor is there one of a screen that is off; and somebody with a screen of their
+    # own, who was on that, has another before them now.
+    other = s.cmd("output-add", "500x600")["name"]
+    alex = Own(s, "Alex", "390x700")
+    alex.cmd("desktop", 1, other) if alex.now()["output"] != other else None
+    for kind in ("menu", "list"):
+        s.cmd("output", other, "on")
+        s.cmd("move", 1, 700, 300)
+        s.cmd("click", 1, *panel_item(s, "desktops", 1, other), *(["right"] if kind == "menu" else []))
+        assert sheet(s)["rows"], kind
+        s.cmd("move", 1, 100, 400)
+        s.cmd("output", other, "off")
+        wait_for(lambda: not sheet(s), f"the {kind} to close")
+    s.alive()
+
+
+def test_a_list_begins_where_they_are(s):
+    """A program works on a desktop that is not showing. The list of desktops in its
+    bar begins at that one, and not at the one the main screen has."""
+    s.cmd("output", screen_name(s), "mode", "500x600")
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    agent.cmd("desktop", cid, 2)
+    assert s.cmd("desktops")["screens"][0]["current"] == 1
+    items = agent.cmd("panel", cid)["items"]
+    i = next(i for i in items if i["kind"] == "desktops")
+    assert i["id"] == 2, items
+    agent.cmd("click", cid, i["x"] + 10, i["y"] + 15)
+    told = sheet(s, cid)
+    assert told["rows"][told["selected"]]["id"] == "desktop-2", told
     s.alive()
 
 
@@ -13137,7 +13304,7 @@ TESTS = [
     test_pictures_that_were_thrown_away,
     test_permissions_on_a_small_screen,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
-    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
+    test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_line_that_is_asked_about, test_words_by_the_door,
     test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
