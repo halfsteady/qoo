@@ -137,6 +137,7 @@ void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows);
 void qoo_sheet_free(struct qoo_sheet *sheet);
 void qoo_sheet_leave(struct qoo_cursor *cursor);
 void qoo_sheet_opened_at(struct qoo_sheet *sheet, double *x, double *y);
+uint32_t qoo_sheet_window(const struct qoo_sheet *sheet);
 void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out);
 
 #endif

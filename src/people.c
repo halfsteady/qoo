@@ -45,6 +45,17 @@ void qoo_person_clean(char *to, size_t size, const char *from) {
 	qoo_text_copy(plain, sizeof(plain), from);
 	size_t n = 0;
 	for (const char *p = plain; *p; p++) {
+		/* (Nor what cannot be seen, or turns the rest around: U+200B to F,
+		 * U+2028 to E, U+2060 to F, U+FEFF. A name is not to look like
+		 * somebody else's.) */
+		unsigned char b = (unsigned char)p[0], c = b ? (unsigned char)p[1] : 0,
+			d = c ? (unsigned char)p[2] : 0;
+		if ((b == 0xe2 && c == 0x80 && ((d >= 0x8b && d <= 0x8f) || (d >= 0xa8 && d <= 0xae))) ||
+				(b == 0xe2 && c == 0x81 && d >= 0xa0 && d <= 0xaf) ||
+				(b == 0xef && c == 0xbb && d == 0xbf)) {
+			p += 2;
+			continue;
+		}
 		if (!strchr("|,=\"\\", *p) && !(*p == ' ' && (n == 0 || plain[n - 1] == ' '))) {
 			plain[n++] = *p;
 		}

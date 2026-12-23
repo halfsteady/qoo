@@ -8190,6 +8190,403 @@ def test_a_right_is_for_where_a_person_put_it(s):
 test_a_right_is_for_where_a_person_put_it.env = {"WLR_HEADLESS_OUTPUTS": "2"}
 
 
+def refused(reply, code="denied"):
+    return reply["ok"] is False and reply.get("code") == code
+
+
+def level(s, cursor, *words):
+    """Say what whoever has that cursor may do: `window ID see`, `level use`..."""
+    who = "everyone" if cursor == "everyone" else person(s, cursor)
+    return s.cmd("person", who, *words)
+
+
+def test_everybody_may_do_everything(s):
+    """As it comes: whoever joins, and an agent that is lent a cursor, may use,
+    move and close every window, until somebody says otherwise."""
+    typed = os.path.join(s.dir, "typed")
+    mine = s.terminal(1, typed)["id"]
+    s.cmd("move", 1, 1500, 850)
+    share, agent = lend(s, "claude")
+    cid = share["cursor"]
+    assert (share["level"], share["windows"]) == ("all", "all"), share
+    assert agent.cmd("focus", cid, mine)["ok"] and agent.cmd("type", cid, text="hello\n")["ok"]
+    expect_file(typed, "hello\n")
+    was = s.windows()[mine]
+    assert agent.cmd("drag", cid, was["x"] + 100, was["y"] + 10, was["x"] + 150, was["y"] + 40)["ok"]
+    assert (s.windows()[mine]["x"], s.windows()[mine]["y"]) == (was["x"] + 50, was["y"] + 30)
+    known = s.cmd("person", "new", text="Alex Moreau")["person"]
+    assert (known["level"], known["admin"], known["here"]) == ("all", False, False), known
+    s.cmd("sheet", 1, "settings", "qooers")
+    assert sheet_row(s, "new-people")["pick"] == "all" and sheet_row(s, "new-agents")["pick"] == "All"
+    s.cmd("sheet", 1, "close")
+    assert agent.cmd("close", mine)["ok"]
+    wait_for(lambda: mine not in s.windows(), "it to be closed")
+    s.alive()
+
+
+test_everybody_may_do_everything.env = {"QOO_AGENT_WINDOWS": None}
+
+
+def test_how_much_of_a_window(s):
+    """Nothing, a box, a look, typing, all of it: what each of those is, in
+    what an agent is told, in the pictures it takes and in what it can do."""
+    s.cmd("move", 1, 500, 300)
+    app = Told(s, 1)
+    front = red_terminal(s, 1)
+    put(s, front, 700, 500)
+    s.cmd("move", 1, 300, 200)
+    mine = app.new("letter")
+    box = s.windows()[mine]
+    s.cmd("move", 1, 1500, 850)
+    share, agent = lend(s, "windows=all", "claude")
+    cid = share["cursor"]
+    inside = box["x"] + 60, box["y"] + 80
+    bar = panel_item(s, "window", mine)
+    grey = (0x33, 0x38, 0x45)
+
+    def told():
+        return next((w for w in agent.cmd("windows")["windows"] if w["id"] == mine), None)
+
+    def picture(*at):
+        return shot_pixel(agent.cmd("shot", "cursor", cid), *at)
+    shown = picture(*inside)
+    assert grey not in (shown, picture(*bar)) and told()["title"] == "letter"
+
+    # Type: in it, and not with its frame.
+    level(s, cid, "window", mine, "use")
+    app.listen()
+    assert agent.cmd("click", cid, *inside)["ok"] and s.cursors()[cid]["focus"] == mine
+    wait_for(lambda: app.heard("button"), "the click")
+    for words in (("close", mine), ("minimize", mine), ("tile", mine, "left"), ("send", mine, "desktop", 2),
+                  ("fullscreen", mine, "on")):
+        reply = agent.cmd(*words)
+        assert refused(reply, "denied") and "move" in reply["error"], (words, reply)
+    level(s, cid, "window", front, "use")
+    red = s.windows()[front]  # (this one has a frame that qoo draws)
+    for words in (("drag", cid, red["x"] + 100, red["y"] + 10, red["x"] + 200, red["y"] + 90),
+                  ("click", cid, red["x"] + red["width"] - 18, red["y"] + 12)):
+        reply = agent.cmd(*words)
+        assert refused(reply, "denied") and "not move" in reply["error"], (words, reply)
+    assert s.windows()[front]["x"] == red["x"]
+    agent.cmd("key", cid, "alt+q")
+    agent.cmd("key", cid, "alt+m")
+    agent.cmd("key", cid, "alt+shift+f")
+    time.sleep(0.2)
+    now = s.windows()[mine]
+    assert [now[k] for k in ("x", "y", "minimized", "fullscreen", "tile")] == \
+        [box[k] for k in ("x", "y", "minimized", "fullscreen", "tile")], now
+
+    # Look: it is in the pictures, and that is all.
+    level(s, cid, "window", mine, "see")
+    assert s.cursors()[cid]["focus"] != mine and not told()["usable"]
+    assert refused(agent.cmd("focus", cid, mine), "denied") and refused(agent.cmd("click", cid, *inside), "denied")
+    agent.cmd("move", cid, 1300, 800)  # (its pointer was there)
+    assert picture(*inside) == shown and picture(*bar) != grey
+
+    # A box: where it is, and not what it is called or what is in it.
+    level(s, cid, "window", mine, "box")
+    seen = told()
+    assert "letter" not in json.dumps(seen) and (seen["x"], seen["y"]) == (box["x"], box["y"]), seen
+    assert "letter" not in json.dumps(agent.cmd("panel")) + json.dumps(agent.cmd("desktops"))
+    assert picture(*inside) == picture(box["x"] + 200, box["y"] + 10) == picture(*bar) == grey
+    assert agent.cmd("shot", "window", mine)["ok"] is False
+    # What is over it is there to be seen, and hides nothing of itself.
+    s.cmd("focus", 1, front)
+    put(s, front, box["x"] + 30, box["y"] + 60)
+    over = box["x"] + 200, box["y"] + 200
+    wait_for(lambda: picture(*over)[0] > 120 > picture(*over)[1], "the red one over it")
+    assert picture(box["x"] + 10, box["y"] + 200) == grey
+    # (Its own menu says what it is called.)
+    s.cmd("move", 1, 1200, 200)
+    s.cmd("sheet", 1, "window", mine)
+    menu = sheet(s)
+    assert picture(menu["x"] + 30, menu["y"] + 20) == grey
+    s.cmd("sheet", 1, "close")
+    s.cmd("move", 1, *bar)
+    tip = lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == 1)
+    wait_for(lambda: tip()["showing"], "the note about it")
+    assert picture(bar[0], 60) == grey
+    s.cmd("move", 1, 1500, 850)
+
+    # Nothing: it is not there.
+    level(s, cid, "window", mine, "nothing")
+    assert told() is None and picture(box["x"] + 10, box["y"] + 200) == grey
+    assert "no such window" in agent.cmd("focus", cid, mine)["error"]
+    # Nobody else was meant: the person sees and uses it.
+    assert min(s.pixel("person", box["x"] + 10, box["y"] + 200)) >= 0 and \
+        s.pixel("person", box["x"] + 10, box["y"] + 200)[:3] != grey
+
+    # And back; what it opens itself is always its own.
+    level(s, cid, "window", mine, "default")
+    assert told()["usable"]
+    level(s, cid, "level", "nothing")
+    assert told() is None and not agent.cmd("spawn", cid, text="foot -T its")["ok"]
+    level(s, cid, "level", "box")
+    assert "letter" not in json.dumps(told())
+    known = set(s.windows())
+    assert agent.cmd("spawn", cid, text="foot -T its")["ok"]
+    its = wait_for(lambda: set(s.windows()) - known, "its window").pop()
+    assert usable(agent) == {its, front}  # (that one it was let use by name)
+    s.alive()
+
+
+def test_what_is_said_of_whom(s):
+    """For everyone, or one by one; for a window, a desktop or everywhere. The
+    nearest counts, and what is said of one before what is said of all."""
+    out = screen_name(s)
+    a = s.spawn_window(1, "foot -T a")["id"]
+    s.cmd("move", 1, 1500, 850)
+    share, one = lend(s, "windows=all", "one")
+    other, two = lend(s, "windows=all", "two")
+    first, second = share["cursor"], other["cursor"]
+    can = lambda: (a in usable(one), a in usable(two))
+    assert can() == (True, True)
+    level(s, "everyone", "desktop", out, 1, "see")
+    assert can() == (False, False)
+    level(s, first, "desktop", out, 1, "use")
+    assert can() == (True, False)
+    level(s, "everyone", "window", a, "all")
+    assert can() == (True, True)
+    level(s, second, "window", a, "see")
+    assert can() == (True, False)
+    level(s, "everyone", "desktop", out, 1, "default")
+    level(s, first, "desktop", out, 1, "default")
+    level(s, "everyone", "window", a, "default")
+    level(s, second, "window", a, "default")
+    level(s, second, "level", "box")
+    assert can() == (True, False)
+    # A person at the main screen is an admin, whom none of that is about.
+    level(s, "everyone", "window", a, "see")
+    s.cmd("focus", 1, a)
+    assert s.cursors()[1]["focus"] == a and can() == (False, False)
+    for words in (("0", "level", "all"), ("99", "level", "all"), ("everyone", "level", "all"), ("everyone",),
+                  (person(s, first), "level", "some"), (person(s, first), "level", "default"),
+                  (person(s, first), "admin", "on"), (person(s, 1), "admin", "off"), (person(s, first), "forget"),
+                  (person(s, first), "window", 999, "see"), (person(s, first), "desktop", out, 9, "see"),
+                  (person(s, first), "desktop", "nowhere", 1, "see"), (person(s, first), "opens", "perhaps")):
+        assert s.q.cmd("person", *words)["ok"] is False, words
+    # None of this is for a program to say.
+    assert refused(one.cmd("person", person(s, first), "level", "all"), "denied")
+    assert one.cmd("people")["ok"] is False
+    s.alive()
+
+
+def test_somebody_who_is_no_admin(s):
+    """A second person at the main screen is held to what was said of them: with
+    the mouse, in the menus, in the settings and with the keys."""
+    s.cmd("move", 1, 400, 300)
+    a = s.spawn_window(1, "foot -T mine")["id"]
+    box = s.windows()[a]
+    two = s.new_cursor("Alex")
+    who = person(s, two)
+    s.cmd("person", who, "admin", "off")
+    s.cmd("person", who, "level", "use")
+    title = box["x"] + 100, box["y"] + 12
+    s.cmd("click", two, box["x"] + 60, box["y"] + 90)
+    assert s.cursors()[two]["focus"] == a
+    s.q.cmd("drag", two, *title, title[0] + 100, title[1] + 80)
+    for chord in ("alt+q", "alt+m", "alt+f", "alt+Left"):
+        s.cmd("key", two, chord)
+    s.cmd("move", two, *title)
+    assert "not move" in s.q.cmd("button", two, "right")["error"]
+    time.sleep(0.2)
+    now = s.windows()[a]
+    assert (now["x"], now["y"], now["width"], now["minimized"]) == (box["x"], box["y"], box["width"], False), now
+    assert not s.cursors()[two]["launcher"]
+    # Settings: who is here, and nothing to say about them but their own name.
+    s.cmd("sheet", two, "settings", "general")
+    page = sheet(s, two)
+    assert page["page"] == "qooers" and not [r for r in page["rows"] if r.get("cells")], page
+    assert "tail" in sheet_row(s, f"person-{who}", two) and "tail" not in sheet_row(s, f"person-{person(s, 1)}", two)
+    click_row(s, f"person-{who}", two, part="tail")
+    assert {r["id"] for r in sheet(s, two)["rows"] if r["kind"] == "item"} == {"rename", "colour", "settings"}
+    s.cmd("sheet", two, "close")
+    # The one who may says how much, in that one's menu.
+    s.cmd("sheet", 1, "person", who)
+    s.screenshot("person")
+    pick(s, "level", "see")
+    wait_for(lambda: s.cursors()[two]["focus"] is None, "it to be put out of the window")
+    s.q.cmd("click", two, box["x"] + 60, box["y"] + 90)
+    before = set(s.windows())
+    s.cmd("key", two, "alt+Return")
+    s.cmd("key", two, "alt+space")
+    s.cmd("sheet", 1, "person", who)
+    time.sleep(0.3)
+    assert s.cursors()[two]["focus"] is None and set(s.windows()) == before and not s.cursors()[two]["launcher"]
+    pick(s, "level", "all")
+    s.cmd("drag", two, *title, title[0] + 100, title[1] + 80)
+    wait_for(lambda: (s.windows()[a]["x"], s.windows()[a]["y"]) == (box["x"] + 100, box["y"] + 80), "it to be moved")
+    s.alive()
+
+
+def test_nobody_is_stuck_on_a_closed_desktop(s):
+    """Kept off the desktop they are on, somebody at the main screen goes to
+    another; where others stay, they have the bar to leave by."""
+    out = screen_name(s)
+    s.cmd("move", 1, 400, 300)
+    a = s.spawn_window(1, "foot -T mine")["id"]
+    box = s.windows()[a]
+    two = s.new_cursor("Alex")
+    who = person(s, two)
+    s.cmd("person", who, "admin", "off")
+    s.cmd("move", two, 900, 600)
+    s.cmd("person", who, "desktop", out, 1, "nothing")
+    assert s.cmd("desktops")["screens"][0]["current"] == 1  # (the other one is on it still)
+    # Nothing on it is theirs to touch...
+    s.q.cmd("click", two, box["x"] + 60, box["y"] + 90)
+    assert s.cursors()[two]["focus"] is None
+    # ...and the way out is.
+    s.cmd("click", two, *panel_item(s, "desktop", 2))
+    assert s.cmd("desktops")["screens"][0]["current"] == 2 and s.cursors()[two]["here"]
+    s.cmd("click", two, *panel_item(s, "desktop", 1))
+    assert s.cmd("desktops")["screens"][0]["current"] == 2
+    s.cmd("person", who, "desktop", out, 1, "default")
+    # Alone there: the screen turns.
+    s.cmd("person", who, "admin", "on")
+    s.cmd("person", person(s, 1), "admin", "off")
+    for cursor in (1, two):
+        s.cmd("desktop", cursor, 2)
+    s.cmd("cursor-remove", two)
+    other = s.new_cursor("Admin")
+    s.cmd("cursor-remove", other)
+    s.cmd("person", person(s, 1), "desktop", out, 2, "nothing")
+    wait_for(lambda: s.cmd("desktops")["screens"][0]["current"] != 2, "the screen to turn")
+    assert s.cursors()[1]["here"]
+    # Never the last one they have.
+    for d in (3, 4):
+        s.cmd("person", person(s, 1), "desktop", out, d, "nothing")
+    assert s.q.cmd("person", person(s, 1), "desktop", out, 1, "nothing")["ok"] is False
+    s.alive()
+
+
+def test_people_are_known_by_name(s):
+    """What was said of somebody is so the next time; a name is one line, and
+    whoever is forgotten is somebody new."""
+    who = {p["name"]: p for p in s.cmd("people")["people"]}
+    assert set(who) == {"1", "Alex", "Robin"}, who
+    assert (who["Alex"]["level"], who["Alex"]["color"], who["Alex"]["known"]) == ("see", "#102030", True)
+    assert who["Robin"]["level"] == "all" and not who["Robin"]["here"]
+    settings = lambda: s.cmd("settings")["settings"]
+    odd = s.cmd("person", "new", text="  Sam | the, \"first\"=  \u202e\ufeff")["person"]
+    assert odd["name"] == "Sam the first" and settings()["person.3"].startswith("Sam the first|all|#")
+    assert s.cmd("person", "new", text="Alex")["person"]["id"] == who["Alex"]["id"]
+    s.cmd("person", odd["id"], "level", "box")
+    s.cmd("person", who["Alex"]["id"], "desktop", screen_name(s), 2, "nothing")
+    assert settings()["person.3"].startswith("Sam the first|box|")
+    assert settings()["desktop_access." + screen_name(s)] == "*=see|n:Alex=nothing||"
+    s.cmd("sheet", 1, "settings", "qooers")
+    assert sheet_row(s, f"person-{odd['id']}")["pick"] == "box"
+    click_row(s, f"person-{who['Alex']['id']}", part="tail")
+    click_row(s, "forget")
+    assert "Alex" not in {p["name"] for p in s.cmd("people")["people"]}
+    assert settings()["person.1"].startswith("Robin|") and "person.3" not in settings()
+    assert settings()["desktop_access." + screen_name(s)] == "*=see|||"
+    assert s.cmd("person", "new", text="Alex")["person"]["level"] == "all"
+    assert s.q.cmd("person", "new", text=" | ")["ok"] is False
+    for n in range(40):
+        s.q.cmd("person", "new", text=f"Number {n}")
+    assert len([p for p in s.cmd("people")["people"] if p["known"]]) == 32
+    assert s.q.cmd("person", "new", text="One more")["ok"] is False
+    s.alive()
+
+
+test_people_are_known_by_name.settings = (
+    "desktops.HEADLESS-1=|||\ndesktop_access.HEADLESS-1=*=see|||\n"
+    "person.1=Alex|see|#102030\nperson.2=Robin|what|\n")
+
+
+def test_what_was_closed_before_is_closed(s):
+    """Settings from before there were people: a cursor that was kept off a
+    desktop still is."""
+    two = s.new_cursor("two")
+    assert desktops_of(s, "closed") == [[], [two], [], []]
+    s.cmd("person", person(s, two), "desktop", screen_name(s), 3, "nothing")
+    settings = s.cmd("settings")["settings"]
+    assert settings["desktop_access.HEADLESS-1"] == "|c:2=nothing|c:2=nothing|" and \
+        "desktop_closed.HEADLESS-1" not in settings, settings
+    s.alive()
+
+
+test_what_was_closed_before_is_closed.settings = (
+    "desktops.HEADLESS-1=|||\ndesktop_closed.HEADLESS-1=|2||\nqooer.2=two|#34c759\n")
+
+
+def test_lending_says_yes_once(s):
+    """Pressing Lend, beside what is lent, is the answer to the question the
+    adapter then asks: that one, for just that, and no other."""
+    adapter = os.path.join(s.dir, "adapter")
+    with open(adapter, "w") as f:
+        f.write(f"""#!{sys.executable}
+import json, os, socket, sys
+print("Choose a task on x\\n  1  demo/main\\nTask number (Enter to cancel) ", end="", flush=True)
+if not sys.stdin.readline().strip().isdigit():
+    sys.exit(1)
+line = socket.socket(socket.AF_UNIX)
+line.connect(os.environ["QOO_SOCKET"])
+wire = line.makefile("rw")
+def cmd(text):
+    wire.write(text + "\\n"); wire.flush()
+    return json.loads(wire.readline())
+how = open({s.dir + '/how'!r}).read()
+for text in how.splitlines():
+    reply = cmd(text)
+    print(json.dumps(reply), file=open({s.dir + '/reply'!r}, "a"), flush=True)
+print("\\nlent", flush=True)
+sys.stdin.read()
+""")
+    os.chmod(adapter, 0o755)
+    s.cmd("set", "agent.command", text=adapter)
+
+    def ask(*how):
+        for name in ("how", "reply"):
+            with open(os.path.join(s.dir, name), "w") as f:
+                f.write("\n".join(how) + "\n" if name == "how" else "")
+        s.cmd("sheet", 1, "settings", "agents")
+        click_row(s, "lend-1")
+        click_row(s, "task-1")
+        click_row(s, "lend-go")
+        wait_for(lambda: len(read(os.path.join(s.dir, "reply")).splitlines()) == len(how), "its questions")
+        return [json.loads(line).get("request", {}) for line in read(os.path.join(s.dir, "reply")).splitlines()]
+
+    def over():
+        for share in s.cmd("shares")["shares"]:
+            s.cmd("unshare", share["id"])
+        for n in s.notifications():
+            s.cmd("dismiss", n["id"])
+        s.cmd("sheet", 1, "settings", "qooers")
+        for row in sheet(s)["rows"]:
+            if row["id"].startswith("loan-"):
+                click_row(s, row["id"], part="tail")
+        wait_for(lambda: not subprocess.run(["pgrep", "-f", adapter], capture_output=True).stdout, "it to end")
+        s.cmd("sheet", 1, "close")
+    first, again = ask("share ask demo/main @ Studio", "share ask another")
+    assert first["state"] == "allowed" and first["share"]["level"] == "all" and first["share"]["token"], first
+    assert again["state"] == "pending" and len(s.notifications()) == 1, again
+    # It is in the list as itself, with where it came from.
+    s.cmd("sheet", 1, "settings", "qooers")
+    row = sheet_row(s, f"person-{person(s, first['share']['cursor'])}")
+    assert row["label"] == "demo/main" and "from Studio" in row["value"] and row["agent"], row
+    assert not [r for r in sheet(s)["rows"] if r["id"].startswith("loan-")]
+    s.screenshot("lent")
+    over()
+    # Something else than what the page said is a question like any other.
+    s.cmd("set", "agent.windows", "own")
+    for how in ("share ask windows=all demo", "share ask-view demo", "share ask apart=on demo"):
+        reply = ask(how)[0]
+        assert reply["state"] == "pending" and not s.cmd("shares")["shares"], (how, reply)
+        over()
+    # And so is one from somebody else while the page is open.
+    s.cmd("sheet", 1, "settings", "agents")
+    click_row(s, "lend-1")
+    click_row(s, "task-1")
+    assert qooctl.Qoo(s.env["QOO_SOCKET"]).cmd("share", "ask", "other")["request"]["state"] == "pending"
+    s.cmd("sheet", 1, "close")
+    s.alive()
+
+
+test_lending_says_yes_once.env = {"QOO_AGENT_WINDOWS": None}
+
+
 def test_programs_get_ordinary_signals(s):
     """However qoo itself was started (a script starts it in the background,
     which means: ignore Ctrl+C), what is started in it is not told to."""
@@ -8339,6 +8736,14 @@ TESTS = [
     test_an_agent_presses_no_notification_of_a_persons,
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
+    test_everybody_may_do_everything,
+    test_how_much_of_a_window,
+    test_what_is_said_of_whom,
+    test_somebody_who_is_no_admin,
+    test_nobody_is_stuck_on_a_closed_desktop,
+    test_people_are_known_by_name,
+    test_what_was_closed_before_is_closed,
+    test_lending_says_yes_once,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
 ]

@@ -3421,6 +3421,11 @@ void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
 	}
 }
 
+/* The window it is the menu of; 0: of something else. */
+uint32_t qoo_sheet_window(const struct qoo_sheet *sheet) {
+	return sheet->kind == SHEET_MENU && sheet->menu == MENU_WINDOW ? sheet->window : 0;
+}
+
 /* Where its cursor was when it was opened. */
 void qoo_sheet_opened_at(struct qoo_sheet *sheet, double *x, double *y) {
 	*x = sheet->ax;

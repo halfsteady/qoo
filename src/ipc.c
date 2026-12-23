@@ -305,11 +305,11 @@ static struct qoo_person *still_open(struct qoo_server *server,
 /* A press is refused, rather than coming to nothing, on what is not this
  * cursor's to use. */
 static bool barred(struct qoo_cursor *cursor, double x, double y, FILE *out) {
-	if (!qoo_cursor_barred(cursor, x, y)) {
-		return false;
+	const char *why = qoo_cursor_barred(cursor, x, y);
+	if (why) {
+		reply_denied(out, why);
 	}
-	reply_denied(out, QOO_NOT_ITS);
-	return true;
+	return why != NULL;
 }
 
 /* A place, or an amount: a plain number. */
@@ -634,8 +634,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		struct ipc_client *client = server->ipc_current;
 		if (!view && server->ipc_cursor && (qoo_overview_open_on(output) ||
-				(qoo_cursor_restricted(server->ipc_cursor) &&
-				qoo_panel_previews(output)))) {
+				((qoo_cursor_restricted(server->ipc_cursor) ||
+				qoo_hides_any(server->ipc_cursor)) && qoo_panel_previews(output)))) {
 			/* (All desktops are on it, the ones closed to this share too.) */
 			fputs("{\"ok\":false,\"error\":\"somebody is looking through the "
 				"desktops of that screen; it can be seen again when they are done\","
@@ -651,7 +651,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		struct wlr_box taken;
 		int width, height;
-		client->shot = qoo_shot(output, view, crop, path, &taken, &width, &height,
+		client->shot = qoo_shot(output, view, server->ipc_cursor, crop, path, &taken, &width, &height,
 			ipc_shot_done, client);
 		if (!client->shot) {
 			reply_error(out, "could not take the picture");

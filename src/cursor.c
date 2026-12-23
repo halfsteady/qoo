@@ -666,17 +666,18 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 	}
 }
 
-/* Is what is there not for this cursor to press? */
-bool qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
+/* Why what is there is not for this cursor to press; NULL: it is. */
+const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 	struct qoo_hit hit;
 	if (cursor->launcher) {
-		return false; // (a press anywhere only puts that away)
+		return NULL; // (a press anywhere only puts that away)
 	}
 	wlr_output_layout_closest_point(cursor->server->output_layout,
 		cursor->fence ? cursor->fence->wlr_output : NULL, lx, ly, &lx, &ly);
 	cursor_hit_test(cursor, lx, ly, &hit);
-	return hit.part == QOO_HIT_BARRED || (hit.toplevel && hit.part != QOO_HIT_SURFACE &&
-		!qoo_may(cursor, hit.toplevel, QOO_ALL)); // (its frame moves it, or closes it)
+	return hit.part == QOO_HIT_BARRED ? QOO_NOT_ITS :
+		hit.toplevel && hit.part != QOO_HIT_SURFACE &&
+		!qoo_may(cursor, hit.toplevel, QOO_ALL) ? QOO_NOT_TO_MOVE : NULL; // (its frame)
 }
 
 /* Is it at a screen that shows a desktop which is closed to it? (Not one that is

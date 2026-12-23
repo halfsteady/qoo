@@ -770,6 +770,45 @@ void qoo_panel_output_destroy(struct qoo_output *output) {
 	output->panel = NULL;
 }
 
+static bool names_hidden(struct qoo_cursor *cursor, enum panel_item_kind kind,
+		uint32_t id) {
+	struct qoo_server *server = cursor->server;
+	struct qoo_cursor *about = kind == PANEL_CURSOR ? qoo_cursor_by_id(server, id) : NULL;
+	struct qoo_toplevel *toplevel = kind == PANEL_WINDOW ?
+		qoo_toplevel_by_id(server, id) : about ? about->focus : NULL;
+	return toplevel && !qoo_may(cursor, toplevel, QOO_SEE);
+}
+
+/* Where this screen's bar, and the notes under it, say what the windows are
+ * called that `cursor` is not to see. */
+void qoo_panel_not_for(struct qoo_cursor *cursor, struct qoo_output *output,
+		struct qoo_shadow *view, pixman_region32_t *hidden) {
+	struct qoo_panel *panel = view ? view->panel : output->panel;
+	for (int i = 0; panel && i < panel->nitems; i++) {
+		struct panel_item *item = &panel->items[i];
+		if (item->kind == PANEL_WINDOW && names_hidden(cursor, item->kind, item->id)) {
+			pixman_region32_union_rect(hidden, hidden, item->box.x, item->box.y,
+				(unsigned)item->box.width, (unsigned)item->box.height);
+		}
+	}
+	struct qoo_cursor *other;
+	wl_list_for_each(other, &cursor->server->cursors, link) {
+		if (view || !other->tip || other->hover_output != output ||
+				!names_hidden(cursor, other->hover_kind, other->hover_id)) {
+			continue;
+		}
+		int width = other->tip->dst_width, height = other->tip->dst_height;
+		if (other->tip->buffer && width <= 0) {
+			width = other->tip->buffer->width;
+			height = other->tip->buffer->height;
+		}
+		if (width > 0 && height > 0) {
+			pixman_region32_union_rect(hidden, hidden, other->tip->node.x,
+				other->tip->node.y, (unsigned)width, (unsigned)height);
+		}
+	}
+}
+
 /* Is a desktop being shown in small on this screen? */
 bool qoo_panel_previews(struct qoo_output *output) {
 	struct qoo_cursor *cursor;

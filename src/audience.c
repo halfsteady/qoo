@@ -872,7 +872,7 @@ struct qoo_shot_job *qoo_audience_shot(struct qoo_audience *audience,
 	}
 	struct wlr_box all = {0, 0, audience->width, audience->height}, taken;
 	return qoo_shot_of(audience->server, audience->wlr_output, audience->shown, &all,
-		NULL, path, &taken, width, height, done, data);
+		NULL, NULL, path, &taken, width, height, done, data);
 }
 
 /* ---- the control socket ---------------------------------------------------- */

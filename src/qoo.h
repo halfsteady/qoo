@@ -1054,6 +1054,8 @@ void qoo_panel_output_destroy(struct qoo_output *output);
 void qoo_panel_covered(struct qoo_output *output);
 bool qoo_panel_button_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
 bool qoo_panel_previews(struct qoo_output *output);
+void qoo_panel_not_for(struct qoo_cursor *cursor, struct qoo_output *output,
+	struct qoo_shadow *view, pixman_region32_t *hidden);
 void qoo_panel_tips_drop(struct qoo_output *output);
 bool qoo_panel_contains(struct qoo_server *server, struct qoo_shadow *view,
 	double lx, double ly);
@@ -1110,10 +1112,10 @@ struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark)
 
 
 /* access.c: who may do what with which window */
-#define QOO_NOT_ITS "that window is not this share's to use: it may use the ones " \
+#define QOO_NOT_ITS "that window is not this qooer's to use: it may use the ones " \
 	"it opens, and those a person has opened to it (with a right click on the " \
-	"window's title, or on a desktop in the bar)"
-#define QOO_NOT_TO_MOVE "this share may click and type in that window, and not move, " \
+	"window's title, on a desktop in the bar, or on its own name there)"
+#define QOO_NOT_TO_MOVE "this qooer may click and type in that window, and not move, " \
 	"resize or close it"
 const char *qoo_level_name(enum qoo_level level);
 int qoo_level_by_name(const char *name);
@@ -1213,12 +1215,15 @@ struct qoo_shot_job;
 typedef void (*qoo_shot_done)(void *data, bool ok, const char *base64,
 	size_t size);
 struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view,
+	struct qoo_cursor *cursor,
 	const struct wlr_box *crop, const char *path, struct wlr_box *taken,
 	int *width, int *height, qoo_shot_done done, void *data);
 struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *on,
 	struct wlr_buffer *shown, const struct wlr_box *box, const struct wlr_box *crop,
+	const pixman_region32_t *hidden,
 	const char *path, struct wlr_box *taken, int *width, int *height,
 	qoo_shot_done done, void *data);
+bool qoo_hides_any(struct qoo_cursor *cursor);
 void qoo_shot_forget(struct qoo_shot_job *job);
 
 /* audience.c: a desktop as somebody else sees it, who may not see it all */
@@ -1362,7 +1367,7 @@ void qoo_cursor_set_layer_focus(struct qoo_cursor *cursor,
 struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
 	struct wlr_surface **surface);
 struct qoo_cursor *qoo_cursor_most_recent(struct qoo_server *server);
-bool qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly);
+const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly);
 bool qoo_cursor_unheard(struct qoo_cursor *cursor);
 int qoo_cursor_count(struct qoo_server *server);
 struct qoo_cursor *qoo_cursor_first(struct qoo_server *server);
