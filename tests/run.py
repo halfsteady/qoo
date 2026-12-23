@@ -10735,7 +10735,7 @@ def test_one_address(s):
 
     # What there is to be had, and nothing else.
     status, page, headers = get("/")
-    assert status == 200 and b"Open my screen" in page and "script-src 'self'" in headers["Content-Security-Policy"]
+    assert status == 200 and b"Open my view" in page and "script-src 'self'" in headers["Content-Security-Policy"]
     assert get("/novnc/core/rfb.js")[0] == 200 and get("/page.js")[2]["Content-Type"].startswith("text/javascript")
     for path in ("/README.md", "/../README.md", "/%2e%2e/README.md", "/novnc/core/../../../../etc/passwd",
                  "/novnc/core/%2e%2e/%2e%2e/vnc.html", "/novnc/vnc.html", "/novnc/core/", "//etc/passwd"):
