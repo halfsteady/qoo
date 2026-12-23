@@ -79,16 +79,17 @@ if [ -z "$WD" ] || ! running; then
 fi
 
 if ! WAYLAND_DISPLAY=$WD XDG_RUNTIME_DIR=$RUNTIME PATH=$D/bin:$PATH \
-		sh scripts/qoo-share --tailnet --port "$PORT" HEADLESS-1; then
+		sh scripts/qoo-share --door --tailnet --port "$PORT" HEADLESS-1; then
 	echo "(qoo is running, but its screen could not be served; see above)"
 	exit 1
 fi
 cat <<MSG
 
 This is qoo running on the machine itself: the launcher has the apps that
-are installed here, and they see your real files. Every browser tab or VNC
-viewer that connects gets its own cursor. Shortcuts use Alt, unless Settings
-or QOO_MOD say otherwise.
+are installed here, and they see your real files. In a browser everybody says
+who they are, and has a screen of their own or joins the main one. Every VNC
+viewer that connects gets its own cursor on the main one. Shortcuts use Alt,
+unless Settings or QOO_MOD say otherwise.
 
   QOO_SOCKET=$RUNTIME/qoo-$WD.sock tools/qooctl cursors    inspect / drive it
   ./dev host stop                                          stop

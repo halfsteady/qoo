@@ -29,7 +29,8 @@ Every command prints one line of JSON. Examples:
     qooctl fullscreen 5 [on|off]        the whole screen, no frame or panel (no word: toggle)
     qooctl launcher 2 open              open | close | toggle cursor 2's launcher;
                                         with no action, just describe it
-    qooctl panel                        where the panel's buttons are
+    qooctl panel [2]                    where the panel's buttons are (or: of the one on
+                                        the screen of cursor 2's own)
     qooctl notify 2 'Done' 'All good'   show a notification for cursor 2 (0: nobody's)
     qooctl notifications                list the notifications on screen
     qooctl dismiss 7                    put notification 7 away
@@ -91,13 +92,25 @@ Every command prints one line of JSON. Examples:
                                         acts as that cursor and nothing else)
     qooctl share ask claude             ...after asking whoever is at the desk
     qooctl share ask-view claude        ask to let it watch only: pictures, no input
-    qooctl share new windows=all claude ...which may use every window (own: only the
-                                        ones it opens, as Settings has it)
+    qooctl share new windows=own claude ...which may use the windows it opens, and only
+                                        look at the others (use: click and type in
+                                        them; all: everything; else as Settings has it)
     qooctl share-windows 1 all          the same for a share there is (or: own)
-    qooctl window-open 5 2 on           let the agent with cursor 2 use window 5
-                                        ("all": every agent; off: not any more)
-    qooctl desktop-use HEADLESS-1 2 all on
-                                        ...use whatever window is on desktop 2
+    qooctl people                       everybody, people and agents, and what they may do
+    qooctl person 3 level see           what person 3 may do everywhere: nothing, box
+                                        (a grey one), see, use (click and type), all
+                                        (move, resize and close too)
+    qooctl person 3 desktop HEADLESS-1 2 nothing
+                                        ...on that desktop ("everyone" for the 3:
+                                        everybody; "default": nothing in particular)
+    qooctl person 3 window 5 use        ...with that window
+    qooctl person 3 admin on            may do everything, and say what others may
+    qooctl person 3 opens on            may open apps, even if they may only look
+    qooctl person new Alex              somebody who is expected; "person 3 forget"
+    qooctl audience new screen=1600x900 Alex
+                                        a screen of their own for Alex (see README);
+                                        then "audience 1 size 1280x720", "audience 1 end"
+    qooctl audiences                    who has one, or a picture of a desktop
     qooctl share new apart=on claude    ...whose programs run in a container, without
                                         your files or a network (off: as if you had
                                         started them yourself)

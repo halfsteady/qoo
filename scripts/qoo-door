@@ -190,6 +190,10 @@ class Door:
         self.options, self.qoo = options, qoo
         self.screens = {}   # by the number of the person
         self.turn = asyncio.Lock()  # of making one, or taking it away
+        self.page = {}
+        for path, name in PAGE.items():
+            with open(os.path.join(options.page, name), "rb") as file:
+                self.page[path] = TYPES[os.path.splitext(name)[1]], file.read()
         self.inside = 0
         self.here = (0, None)
         self.folder = tempfile.mkdtemp(prefix="qoo-door-")
@@ -247,6 +251,8 @@ class Door:
         path = unquote(parts.path)
         if path == "/ws":
             await self.come_in(reader, writer, parts.query, headers)
+        elif path == "/vnc.html":  # (where the main screen was to be had before)
+            await self.reply(writer, 302, "text/plain", b"", method, "/")
         elif path == "/api/here":
             body = json.dumps(await self.who_is_here()).encode()
             await self.reply(writer, 200, "application/json", body, method)
@@ -254,8 +260,8 @@ class Door:
             await self.reply(writer, 200, *self.file(path), method)
 
     def file(self, path):
-        if path in PAGE:
-            where = os.path.join(self.options.page, PAGE[path])
+        if path in self.page:
+            return self.page[path]
         elif re.fullmatch(r"/novnc/(core|vendor)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\.js", path):
             where = os.path.join(self.options.novnc, path[len("/novnc/"):])
         else:
@@ -266,12 +272,13 @@ class Door:
         except OSError:
             raise Refused("there is no such thing here", 404) from None
 
-    async def reply(self, writer, code, kind, body, method="GET"):
-        words = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+    async def reply(self, writer, code, kind, body, method="GET", to=None):
+        words = {200: "OK", 302: "Found", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
                  421: "Misdirected Request", 503: "Service Unavailable"}
         head = [f"HTTP/1.1 {code} {words.get(code, 'Error')}", f"Content-Type: {kind}",
                 f"Content-Length: {len(body)}", "Cache-Control: no-cache", "Connection: close"]
         head += [f"{name}: {value}" for name, value in SAFE.items()]
+        head += [f"Location: {to}"] if to else []
         writer.write("\r\n".join(head).encode() + b"\r\n\r\n" + (b"" if method == "HEAD" else body))
         await writer.drain()
 
@@ -495,8 +502,9 @@ def options(argv):
     parser.add_argument("--main", default="", help=argparse.SUPPRESS)
     parser.add_argument("--stay", type=float, default=60, help=argparse.SUPPRESS)
     parser.add_argument("--most", type=int, default=24, help=argparse.SUPPRESS)
-    parser.add_argument("--page", default=os.path.join(HERE, "..", "collaboration", "door", "page"),
-                        help=argparse.SUPPRESS)
+    # (As it is here, or as it was packed: see scripts/bundle.sh.)
+    pages = [os.path.join(HERE, "..", *where) for where in (("collaboration", "door", "page"), ("share", "qoo", "door"))]
+    parser.add_argument("--page", default=next(filter(os.path.isdir, pages), pages[0]), help=argparse.SUPPRESS)
     parser.add_argument("--novnc", default="/usr/share/novnc", help=argparse.SUPPRESS)
     parser.add_argument("--wayvnc", default="wayvnc", help=argparse.SUPPRESS)
     chosen = parser.parse_args(argv)

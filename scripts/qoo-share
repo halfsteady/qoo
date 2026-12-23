@@ -8,6 +8,8 @@
 #   qoo-share HDMI-A-1           share an existing screen (see: qooctl outputs)
 #   qoo-share --tailnet ...      also listen on this machine's Tailscale address
 #   qoo-share --port 5905 ...    VNC port (the browser port is 180 higher)
+#   qoo-share --door ...         in a browser, ask who they are: they have a
+#                                screen of their own, or join this one (qoo-door)
 #   qoo-share stop               stop sharing everything
 #
 # A virtual screen is how one person works on this machine's monitor while
@@ -33,13 +35,14 @@ if [ "${1:-}" = stop ]; then
 	exit 0
 fi
 
-SCREEN= SIZE=1920x1080 PORT= TAILNET=
+SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--new) SIZE=${2:?--new wants WIDTHxHEIGHT}; shift ;;
 	--port) PORT=${2:?--port wants a number}; shift ;;
 	--tailnet) TAILNET=1 ;;
-	-h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	--door) DOOR=1 ;;
+	-h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	-*) echo "qoo-share: unknown option $1" >&2; exit 1 ;;
 	*) SCREEN=$1 ;;
 	esac
@@ -83,15 +86,43 @@ if [ -n "$TAILNET" ]; then
 	HOST=$TS
 fi
 
+# What the container is given, and what it does. The door talks to qoo itself,
+# and goes to the sockets of the screens that it has made for people.
+SERVE='websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/dev/null 2>&1 &
+	exec wayvnc -o "$SCREEN" -f 60 -t 0.0.0.0 5900'
+WHERE="/vnc.html?autoconnect=1&resize=scale"
+set -- -v "$RUNTIME/$WAYLAND_DISPLAY:/qoo/wayland" \
+	-e WAYLAND_DISPLAY=/qoo/wayland -e XDG_RUNTIME_DIR=/tmp
+if [ -n "$DOOR" ]; then
+	SELF=$(dirname "$(readlink -f "$0")")
+	PAGE=$SELF/../collaboration/door/page
+	[ -d "$PAGE" ] || PAGE=$SELF/../share/qoo/door
+	[ -f "$SELF/qoo-door" ] && [ -f "$PAGE/index.html" ] || fail "qoo-door is not here"
+	NAMES="--name $(hostname | tr 'A-Z' 'a-z')"
+	if [ -n "$TAILNET" ]; then
+		# (It answers to the names this machine has there, and to no others.)
+		FULL=$(tailscale status --self --peers=false --json 2>/dev/null | python3 -c '
+import json, sys
+print(json.load(sys.stdin)["Self"].get("DNSName", "").rstrip("."))' 2>/dev/null || true)
+		[ -z "$FULL" ] || NAMES="$NAMES --name $FULL --name ${FULL%%.*}"
+	fi
+	SERVE='wayvnc -S /tmp/wayvnc.ctl -o "$SCREEN" -f 60 -t 0.0.0.0 5900 &
+		exec python3 -B /door/qoo-door --listen 0.0.0.0:6080 --page /door/page --main "$SCREEN" $NAMES'
+	WHERE=/
+	set -- -v "$RUNTIME:$RUNTIME:ro" -v "$SELF/qoo-door:/door/qoo-door:ro" \
+		-v "$(readlink -f "$PAGE"):/door/page:ro" -e NAMES="$NAMES" \
+		-e WAYLAND_DISPLAY="$WAYLAND_DISPLAY" -e XDG_RUNTIME_DIR="$RUNTIME" \
+		-e QOO_SOCKET="${QOO_SOCKET:-$RUNTIME/qoo-$WAYLAND_DISPLAY.sock}" \
+		--read-only --tmpfs /tmp:mode=1777 --cap-drop ALL \
+		--security-opt no-new-privileges
+fi
+
 NAME=$PREFIX-$PORT
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 # shellcheck disable=SC2086
-docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" $PORTS \
-	-v "$RUNTIME/$WAYLAND_DISPLAY:/qoo/wayland" \
-	-e WAYLAND_DISPLAY=/qoo/wayland -e XDG_RUNTIME_DIR=/tmp -e HOME=/tmp \
-	-e SCREEN="$SCREEN" --label qoo.screen="$ADDED" \
-	"$IMAGE" sh -c 'websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/dev/null 2>&1 &
-		exec wayvnc -o "$SCREEN" -f 60 -t 0.0.0.0 5900' >/dev/null ||
+docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" $PORTS "$@" \
+	-e HOME=/tmp -e SCREEN="$SCREEN" --label qoo.screen="$ADDED" \
+	"$IMAGE" sh -c "$SERVE" >/dev/null ||
 	fail "could not start the viewer's container"
 sleep 1
 if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" != true ]; then
@@ -100,7 +131,7 @@ fi
 cat <<MSG
 $SCREEN is shared.
 
-  Browser:     http://$HOST:$WEB/vnc.html?autoconnect=1&resize=scale
+  Browser:     http://$HOST:$WEB$WHERE
   VNC viewer:  $HOST:$PORT   (no password)
 
   qoo-share stop    stop sharing

@@ -8697,6 +8697,7 @@ def test_one_address(s):
                  "/novnc/core/%2e%2e/%2e%2e/vnc.html", "/novnc/vnc.html", "/novnc/core/", "//etc/passwd"):
         assert fetch(path) == 404, path
     assert get("/", method="POST")[0] == 405
+    assert get("/vnc.html?autoconnect=1")[1] == page  # (where it was before)
     # By its own names only.
     assert get("/", "qoo.example")[0] == get("/", f"localhost:{port}")[0] == 200
     assert get("/", "elsewhere.example")[0] == get("/api/here", f"elsewhere.example:{port}")[0] == 421
@@ -8771,6 +8772,8 @@ def test_one_address(s):
                        ("screen=own&name=" + 41 * "x" + "&width=800&height=600", "called"),
                        ("screen=own&name=a%0Aquit&width=800&height=600", "name")):
         assert why in Browser(port, query).reason(), query
+    serving = lambda: open(f"/proc/{server.pid}/task/{server.pid}/children").read().split()
+    wait_for(lambda: len(serving()) == 2, "those who left to be done with")
     more = [Browser(port, "screen=own&name=Sam&width=800&height=600") for _ in range(2)]
     for one in more:
         one.viewer()

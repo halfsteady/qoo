@@ -15,7 +15,7 @@ the cursor focused on them.*
 Everything builds and runs in a container; the machine needs only Docker.
 
     ./dev image        # once: build the container image
-    ./dev test         # 29 end-to-end tests, headless
+    ./dev test         # end-to-end tests, headless
 
 ### 1. From another computer (browser or VNC)
 
@@ -73,16 +73,19 @@ No screen free, or you are somewhere else? `./dev host` runs that bundle on
 the machine with no screen at all and serves it to a browser (port 6082)
 or a VNC viewer (5902), the way the demo is served. The difference from the
 demo is that nothing is in a container: the launcher has the apps installed
-on the machine, a browser included, and they see your real files. It
-listens on localhost and on the machine's Tailscale address, without a
-password, so anyone on your tailnet who opens it has a terminal as you.
-`./dev host stop` ends it.
+on the machine, a browser included, and they see your real files. In a
+browser it is `http://<this-machine>:6082/`, where everybody says what they
+are called and has **a screen of their own**, or joins the main one (see 5
+below). It listens on localhost and on the machine's Tailscale address,
+without a password, so anyone on your tailnet who opens it has a terminal as
+you. `./dev host stop` ends it.
 
 Only one monitor, and you want a second screen, or someone else wants to
-work beside you on a desktop of their own? From a terminal inside qoo:
+work beside you? From a terminal inside qoo:
 
     qoo-share                 # adds a virtual screen and prints its address
     qoo-share --tailnet       # ...reachable from your other machines too
+    qoo-share --door HDMI-A-1 # everybody with a screen of their own (see 5 below)
     qoo-share stop
 
 The virtual screen sits to the right of the real one. Open the address in a
@@ -269,21 +272,19 @@ it** (everything it asks is refused until you click again), **middle-click
 to end the loan**, right-click for a menu with both and the screen it is
 kept to; `qooctl shares`, `share-pause`, `unshare` do the same.
 
-**Settings → Agents** does this without a terminal, for Controlplaine. You
-add each Controlplaine **install** you use once: type its address (and a
-name, or it takes the one the install gives itself), or press *Find the
-installs this machine's Controlplaine knows* and pick from those. The one
-on this machine is there to start with. *Lend this desktop to a task…* then
-asks that install which tasks it has, there and then, and lists them, with
-the one you lent to last time marked; pick one, and qoo puts the usual
-question on the desktop before anything is lent. A loan is to a task, which
-means to every terminal in it. Each install has its own connection, so the
-desktop can be lent to tasks on several at once, and *Disconnect* ends one.
-Under *When lending* you say whether it may click and type or only look,
-whether it gets every screen or one, and whether it is kept to the desktop
-that is showing when you lend; right-clicking a desktop and
-choosing *Share this screen with an agent…* opens the page with that screen
-filled in.
+**Settings → Qooers → *Lend a cursor to an agent…*** does this without a
+terminal, for Controlplaine. You add each Controlplaine **install** you use
+once: type its address (and a name, or it takes the one the install gives
+itself), or have qoo find the ones this machine's Controlplaine knows and pick
+from those. The one on this machine is there to start with. Choose one, and it
+is asked which tasks it has, there and then, with the one you lent to last time
+marked. Pick a task, see what the loan will be (what it may do, on which
+desktops, how its programs run), and press *Lend*: that is the question and the
+answer in one, and nothing more is asked. What you chose is what the next loan
+starts from. A loan is to a task, which means to every terminal in it. Each
+install has its own connection, so there can be loans to several at once. The
+agent is then in the list of qooers, with everybody else, and is ended there or
+from its pill.
 
 Behind the page is Controlplaine's bridge, `controlplaine-qoo`, which qoo
 starts once per install (`-server`, `-name`, `-screen`, `-control` as
@@ -297,43 +298,26 @@ is, or it is not added), and `GET /api/federation/peers` of the one on
 this machine to find the others. An address is `https://`, or `http://`
 for this machine only.
 
-**It uses its own windows, and yours when you say so.** A lent cursor clicks
-and types in the windows it has opened. The others it sees, as anyone at the
-desk would, but a click there does nothing, and it cannot close or move them.
-Notifications for you, and the bars and launchers of other programs, are not
-its to press either. A window of its that fills the screen does so on a desktop
-of its own, without turning yours to it. To let it use more, right-click:
+**What it may do is what anybody may**, and is said in the same places: see
+*Who may do what* below. As it comes, an agent may do everything; choose *Own
+apps* for new agents (Settings → Qooers, or *It may* when you lend) and it works
+in the windows it opens, and only looks at yours. Whatever it may do, some
+things stay a person's: notifications for you, the bars and launchers of other
+programs, qoo's settings, and what anybody may do. A window of its that fills
+the screen does so on a desktop of its own, without turning yours to it.
 
-- a **window**'s title: *Agents that can use it*, every agent or the ones you
-  pick (`qooctl window-open 5 2 on` lets the agent with cursor 2 use window 5;
-  `all` in place of the 2, every agent);
-- a **desktop** in the bar: the same for whatever window is on it, now or
-  later (`qooctl desktop-use HEADLESS-1 2 all on`), for as long as it is there;
-- the agent's **pill**: *Use every window*, as before there was such a limit
-  (`qooctl share-windows 1 all`; `qooctl share new windows=all claude`; for
-  every loan from now on, Settings → Agents).
-
-Untick it and that right ends there and then, in the middle of a word if need
-be. The agent is out of the window once nothing else lets it in: a window can
-be open to it by itself, by its desktop and by *Use every window*, and the
-switch in the window's menu stays on, and says why, while one of the others
-does. What one agent was given ends with its loan. A desktop goes for the
-windows on it: send a window there, or remove the desktop it was on so that it
-ends up there, and it is open too.
-
-A window it opens in an app of yours is open to it in the same way, and can be
-closed to it. In an app that it started, what you open from inside one of its
-windows is its; start that app yourself, and the window you get is yours. When
-the two of you are in one app, a window that opens goes to whoever has just
-clicked there or pressed a key such as Enter or Ctrl+N. A window's title, or
-its button in the bar, says who it is open to and who started it. If you lend
-your own cursor (`qooctl share 1 ...`) none of this applies: whose click it is
-cannot be told.
+A window it opens in an app of yours is its own as well. In an app that it
+started, what you open from inside one of its windows is its; start that app
+yourself, and the window you get is yours. When the two of you are in one app, a
+window that opens goes to whoever has just clicked there or pressed a key such
+as Enter or Ctrl+N. A window's title, or its button in the bar, says who started
+it. If you lend your own cursor (`qooctl share 1 ...`) none of this applies:
+whose click it is cannot be told.
 
 To keep it from even seeing what is yours, **keep it to a desktop**:
-right-click its pill in the panel and untick the desktops it should not
-use, or choose *Only this desktop* (`qooctl desktop-open HEADLESS-1 2 3 off`
-keeps cursor 3 off desktop 2). It is then told nothing about the windows on
+right-click its pill in the panel and choose *Nothing* for the desktops it
+should not use, or *Keep it to* the one it is on (`qooctl desktop-open
+HEADLESS-1 2 3 off` keeps cursor 3 off desktop 2). It is then told nothing about the windows on
 the others and cannot go there or send a window there; on the ones it may
 use it works whether you are looking or not. Or **keep it to one screen**,
 which need not be one you look at:
@@ -358,16 +342,15 @@ pictures of the screen, type nothing for others and put nothing over the
 desktop. What you have copied reaches one when you paste there with the
 keyboard, not by your clicking on it.
 
-So the limit to its own windows stops an agent from getting into yours by
+So a limit to some windows stops an agent from getting into the others by
 accident. It is **not a wall** against one that means to: a program that runs as
 you can find its way to your other windows, and to anything else that you can.
 A terminal of yours that you open to an agent is the same: what it types there
 runs as you. And any app is opened to it whole: its other files, and what you
 last copied in that same app.
 
-To shut in what it starts from then on, tick *Keep programs it starts in a
-container* in Settings → Agents, or say so for one loan: `qooctl share new
-apart=on claude`. That runs in a container of its own, made when it first needs
+To shut in what it starts, choose *In a container* when you lend, or `qooctl
+share new apart=on claude`. That runs in a container of its own, made when it first needs
 one. In there are the apps of the `qoo-dev` image, a folder that is this loan's
 (`qooctl shares` says where it is; it is kept, and `qooctl share new apart=on
 folder=site claude` gives a loan one that you name and can give again), and the
@@ -380,6 +363,83 @@ Ending a loan takes the agent's cursor away at once, and stops nothing it has
 started. The windows it opened stay until you close them, and a program without
 a window may go on running; its files stay where they are. Only a container
 ends with all that is in it, soon after the last window from it has closed.
+
+### 5. Everybody with a screen of their own
+
+One address, and whoever opens it in a browser says what they are called and
+has a screen: the same desktops and windows as everybody, with a bar of their
+own. They go to another desktop, and nobody else's screen turns. On an infinite
+one each looks from where they like, as near as they like. On the same desktop
+they see each other's pointers and can work in the same windows. Or they choose
+*Join the main screen* and have a cursor on that one, beside whoever is there.
+
+`./dev host` serves it. By hand, from inside a session on a machine that has
+wayvnc and noVNC:
+
+    qoo-door                          # http://127.0.0.1:6100, for this machine only
+    qoo-door --listen 192.0.2.7:6100  # `qoo-door --help` has the rest
+
+A page that is reloaded, or a laptop that was shut for a moment, finds its
+screen as it was. Who comes back later starts on the desktop they were on, and
+the windows they had are still there: windows belong to the desktops. On the
+own screens there is no view of all desktops at once, no map and no
+notifications yet, and what is copied in the browser's machine is not to be
+pasted there.
+
+**There is no sign-in.** A name is what somebody says it is; what you say about
+"Alex" goes for whoever calls themselves that. And whoever can open the main
+screen has the run of the session (`qoo-door --no-main` leaves it out). So
+listen only where everybody who can reach it may do that. It does turn away
+other web pages, and answers to its own names only, so that no page somebody
+here has open can reach in through their browser.
+
+A program can do the same over the control socket, and put its own way in
+before it. The screen is an *audience* (above) that has everything a screen has:
+
+    qooctl audience new screen=1600x900 Alex     # → its "socket", its "cursor"
+    qooctl audience 1 size 1280x720
+    qooctl panel 2 ; qooctl move 2 100 12        # (of theirs: places are in their picture)
+
+### Who may do what
+
+Whoever is here is a **qooer**: people at the main screen, people with one of
+their own, agents (which have that written beside their name, and are the same
+otherwise). Whoever sits at the main screen is an **admin**: they may do
+everything, and say what the others may. For all others there is one ladder:
+
+| | |
+|---|---|
+| *Nothing* | it is not there for them: no window, no name, no picture |
+| *Box* | a grey box where it is, and nothing of what is in it |
+| *Look* | they see it |
+| *Type* | they click, scroll and type in it |
+| *All* | they move, resize, minimize and close it too |
+
+As it comes, everybody may do **all**. To say something else:
+
+- in general: **Settings → Qooers**, or right-click somebody's pill. There you
+  also say what somebody new may do, and make somebody an admin;
+- on a **desktop**: right-click it in the bar, for everybody or one of them. A
+  desktop of somebody's own is one where the others may do *Nothing*, or only
+  *Look*. Who is on a desktop that is closed to them is taken to one that is not;
+- for a **window**: right-click its title, for everybody or one of them.
+
+What is nearest counts: a window before its desktop, and that before what is
+said in general; somebody by name before everybody. What somebody has opened is
+theirs to use, unless something else is said of them in that very window. Take
+something away and it is so at once, in the middle of a word if need be.
+
+    qooctl people                                  # everybody, and what they may do
+    qooctl person everyone window 5 look           # nothing, box, see, use, all; default
+    qooctl person 3 desktop HEADLESS-1 2 nothing
+    qooctl person 3 level see ; qooctl person 3 admin on
+
+What was said of people is remembered by their name, and of desktops by their
+place; of a window, for as long as it is there. As with agents, this keeps
+things tidy between people who mean well: somebody who may open a terminal has
+one as you.
+
+![Everybody in Settings, people and agents, each with what they may do](docs/people.png)
 
 ## The desktop
 
@@ -397,7 +457,7 @@ ends with all that is in it, soon after the last window from it has closed.
   name it, add one after it or take it away (its windows move to the one
   before); a named desktop shows its name instead of its number, and the
   names are remembered for each screen. The same menu gives a desktop a
-  **colour**, and lists **who can use it**.
+  **colour**, and says **who may do what** there.
 - **Point at a desktop** in the panel and, after a moment, it is shown in
   small under the pointer, live, with its windows where they are; one that a
   full-screen app covers is shown covered, and says so.
@@ -437,10 +497,12 @@ ends with all that is in it, soon after the last window from it has closed.
   all of them (Settings → Desktops), and it is remembered. Untick it and the
   windows are all put back on the screen. What is different there: windows
   do not snap at the edges (the keys for halves and quarters still work, and
-  mean a part of what you see), one pinned to every desktop stays where it
-  is on the glass, and one that goes full screen gets a desktop of its own.
-  People at the same screen share the view; a cursor lent to a program
-  cannot move it, only that of an infinite desktop nobody is looking at.
+  mean a part of what you see), there is nothing to maximize to, and no pinning
+  or full screen in a window's menu. (An app that fills the screen by itself, a
+  video say, gets a desktop of its own.) People at the same screen share the
+  view, and somebody with a screen of their own has their own; a cursor lent to
+  a program cannot move yours, only that of an infinite desktop nobody is
+  looking at.
 
   ![An infinite desktop seen from further away, with the map in the corner](docs/infinite.png)
 
@@ -550,7 +612,8 @@ each panel lists only what is on the desktop its screen is showing.*
 - **Qooers.** That is what qoo calls whoever is behind a cursor: a person at
   the desk, someone watching from a browser, a program you lent one to.
   Each has a name and a colour, which you can change (right-click its pill,
-  or Settings) and which are remembered.
+  or Settings) and which are remembered. What each may do is in *Who may do
+  what*, above.
 - **Background**: one of eight generated styles (`backdrop = ocean`), or a
   picture, PNG or JPEG, scaled to cover each screen (`wallpaper =
   ~/Pictures/hills.jpg`). Both are in Settings → Appearance, which lists
@@ -797,12 +860,13 @@ art: <https://blinry.org/multi-seat-wayland/>.
 - **Infinite desktops** seen from closer by than 100% are enlarged pictures:
   apps are not asked to draw themselves sharper. Where everything lies on one
   is kept while qoo runs, like the windows themselves.
-- **A person's desktop needs a screen.** Two people at one monitor (or
-  two viewers of one VNC share) see the same desktop; for a desktop of
-  their own, the second person needs a second screen, real or virtual.
-  Programs do not: a lent cursor works on desktops that are out of sight.
-  Those have the panel but not notifications or other apps' bars, and a
+- **Two people at one monitor** (or two viewers of one VNC share) see the same
+  desktop. For another one, the second person comes in by a browser and has a
+  screen of their own. Desktops that are only seen on those, or only used by a
+  lent cursor, have the panel but not notifications or other apps' bars, and a
   window dragged there cannot be dropped onto another desktop.
+- **On a phone or a tablet**, capitals and signs that need Shift arrive without
+  it when they are typed on the screen's keyboard.
 - **Icons**: PNG only, so apps that ship only an SVG icon get a lettered tile.
 - **GPU rendering on this machine**: `./dev hw` renders in software because
   the host has no graphics drivers installed. Fine for a demo at 1080p.
@@ -851,6 +915,10 @@ from an SSH session.
     src/apps.c       installed apps (.desktop files), search, icons
     src/audience.c   a desktop as somebody else sees it
     src/guest.c      the pointer and keys of somebody who may use windows there
+    src/own.c        a screen of somebody's own: where they look from, its bar
+    src/people.c     qooers: who is here, who has been, what they are called
+    src/access.c     who may do what with which window
+    src/door.c       the socket (or container) that an agent's programs run behind
     src/wallpaper.c  desktop background
     src/ipc.c        control socket
     src/draw.c       text, canvases
@@ -858,6 +926,8 @@ from an SSH session.
     tools/qooctl     control-socket client (also a Python module)
     tests/run.py     end-to-end tests; screenshots in tests/out/
     scripts/         demo, agent, bundle and real-hardware launchers
+    scripts/qoo-door the one address: a web server that gives everybody a screen
+    collaboration/   the page it serves
 
 ## Licence
 
