@@ -40,6 +40,8 @@ If the connection is uncertain, a new connection requires a click and another ac
 
 ## Screen size
 
+On phones the page asks the browser to resize the layout when the keyboard opens. If only the visible area shrinks, the picture and controls follow that area's height and vertical offset together. Pinch zoom leaves the screen size alone. The viewer always measures the container holding the picture.
+
 After noVNC connects, each viewer of a named screen sends a text message such as `size 960x640` on the same socket 300 ms after the last viewport change. The first viewer’s window sets the screen resolution. Other browsers scale the picture to fit their windows. The gateway remembers each viewer’s latest requested size.
 
 For example, if you open a screen on a laptop and then join it on a phone, rotating the phone leaves the laptop’s layout alone. When the laptop disconnects, the gateway applies the phone’s latest size. With more viewers, the next one in connection order sets the resolution.
