@@ -1319,6 +1319,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		if (!strcmp(cmd, "minimize")) {
+			if (*qoo_next_word(&rest)) {
+				reply_error(out, "minimize WINDOW (focus CURSOR WINDOW brings it back)");
+				return;
+			}
 			qoo_toplevel_set_minimized(toplevel, true);
 		} else {
 			qoo_toplevel_set_tile(toplevel, qoo_tile_by_name(qoo_next_word(&rest)));
