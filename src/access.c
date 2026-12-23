@@ -81,28 +81,41 @@ bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level leve
 }
 
 /* Keep somebody off for now, or no longer: then what was said of them before is
- * so again. False: there are too many already. */
-bool qoo_access_keep_off(struct qoo_access *access, uint32_t who, bool off) {
-	enum qoo_level was = QOO_UNSAID;
-	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
-		if (who && access->of[i].who == who) {
-			if (access->of[i].level == QOO_NOTHING && off) {
-				return true;
-			}
-			was = off ? access->of[i].level : access->of[i].kept ? access->of[i].was :
-				access->of[i].level == QOO_NOTHING ? QOO_UNSAID : access->of[i].level;
-		}
+ * so again. (There is to be room.) */
+void qoo_access_keep_off(struct qoo_access *access, uint32_t who, bool off) {
+	bool kept = qoo_access_kept_off(access, who);
+	enum qoo_level was = qoo_access_said(access, who);
+	for (int i = 0; kept && i < QOO_MAX_ACCESS; i++) {
+		was = access->of[i].who == who ? access->of[i].was : was;
 	}
-	if (!qoo_access_say(access, who, off ? QOO_NOTHING : was)) {
-		return false;
+	if (kept == off || !who) {
+		return;
 	}
+	qoo_access_say(access, who, off ? QOO_NOTHING : was);
 	for (int i = 0; off && i < QOO_MAX_ACCESS; i++) {
 		if (access->of[i].who == who) {
-			access->of[i].kept = was != QOO_UNSAID;
+			access->of[i].kept = true;
 			access->of[i].was = was;
 		}
 	}
-	return true;
+}
+
+/* Is somebody off this one only because they are kept to another? */
+bool qoo_access_kept_off(const struct qoo_access *access, uint32_t who) {
+	bool kept = false;
+	for (int i = 0; who && i < QOO_MAX_ACCESS; i++) {
+		kept = kept || (access->of[i].who == who && access->of[i].kept);
+	}
+	return kept;
+}
+
+/* Can something be said of them here, or are there too many already? */
+bool qoo_access_room(const struct qoo_access *access, uint32_t who) {
+	bool room = !who;
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		room = room || !access->of[i].who || access->of[i].who == who;
+	}
+	return room;
 }
 
 bool qoo_access_none(const struct qoo_access *access) {
@@ -418,6 +431,52 @@ void qoo_desktop_access_save(struct qoo_output *output) {
 	qoo_setting_set(server, key, NULL);
 }
 
+/* Somebody who is known by name is called something else from now on, or (NULL)
+ * is not known any more. So it is in what is remembered of the desktops, and of
+ * those of screens that are not here just now. */
+void qoo_access_renamed(struct qoo_server *server, const char *was, const char *name) {
+	static const char desktops[] = "desktop_access.";
+	char its[64];
+	int n = snprintf(its, sizeof(its), "n:%s=", was);
+	for (int i = 0; i < server->nkv; i++) {
+		char key[96], *text = NULL, *said;
+		size_t size;
+		if (strncmp(server->kv[i].key, desktops, sizeof(desktops) - 1) ||
+				!strstr(server->kv[i].value, its)) {
+			continue;
+		}
+		snprintf(key, sizeof(key), "%s", server->kv[i].key);
+		char *copy = strdup(server->kv[i].value), *rest = copy, *row;
+		FILE *out = copy ? open_memstream(&text, &size) : NULL;
+		bool any = false, changed = false;
+		for (int d = 0; out && (row = strsep(&rest, "|")); d++) {
+			fputs(d ? "|" : "", out);
+			bool first = true;
+			while ((said = strsep(&row, ","))) {
+				bool this = !strncmp(said, its, (size_t)n);
+				changed = changed || this;
+				if (!said[0] || (this && !name)) {
+					continue;
+				}
+				fputs(first ? "" : ",", out);
+				if (this) {
+					fprintf(out, "n:%s=%s", name, said + n);
+				} else {
+					fputs(said, out);
+				}
+				first = false;
+				any = true;
+			}
+		}
+		if (out && fclose(out) == 0 && text && changed) {
+			qoo_setting_set(server, key, any ? text : NULL);
+			i = -1; // (they are in another order now)
+		}
+		free(text);
+		free(copy);
+	}
+}
+
 static void load_one(struct qoo_output *output, int desktop, char *said, bool old) {
 	struct qoo_server *server = output->server;
 	char *is = strchr(said, '='), *was = is ? strchr(is, '<') : NULL;
@@ -436,7 +495,7 @@ static void load_one(struct qoo_output *output, int desktop, char *said, bool ol
 	if (level > QOO_UNSAID && (who || !strcmp(said, "*"))) {
 		struct qoo_access *access = &output->desktop_access[desktop];
 		int before = was && who ? qoo_level_by_name(was) : -1;
-		if (before >= 0) {
+		if (before >= 0 && qoo_access_room(access, who->id)) {
 			qoo_access_say(access, who->id, (enum qoo_level)before);
 			qoo_access_keep_off(access, who->id, true);
 		} else {

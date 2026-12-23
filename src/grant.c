@@ -114,14 +114,15 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 	qoo_text_copy(grant->label, sizeof(grant->label),
 		label && *label ? label : "shared");
 	if (!cursor) {
-		/* Its name on the screen is short: "task @ somewhere" is the task. */
-		char whole[sizeof(grant->label)], name[32];
-		snprintf(whole, sizeof(whole), "%s", grant->label);
-		char *at = strstr(whole, " @ ");
+		/* An agent's name on the screen is short: "task @ somewhere" is the
+		 * task. Anybody else is called what they are called. */
+		char whole[sizeof(grant->label)], name[sizeof(cursor->name)];
+		snprintf(whole, sizeof(whole), "%s", who ? who->name : grant->label);
+		char *at = who ? NULL : strstr(whole, " @ ");
 		if (at && at > whole) {
 			*at = '\0';
 		}
-		qoo_text_copy(name, sizeof(name), whole);
+		qoo_text_copy(name, who ? sizeof(name) : 32, whole);
 		if (!who) {
 			who = qoo_person_new(server, name);
 			who->agent = true;
@@ -223,6 +224,7 @@ void qoo_grant_set_fence(struct qoo_server *server, struct qoo_grant *grant,
 		return;
 	}
 	cursor->fence = output;
+	grant->fence_kept = false;
 	grant->revision++; // what it saw before may not be its to act on now
 	qoo_cursor_keep_on(cursor, output);
 	if (output && cursor->away && cursor->away_output != output) {

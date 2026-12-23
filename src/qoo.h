@@ -184,8 +184,8 @@ struct qoo_access {
 	struct {
 		uint32_t who;
 		enum qoo_level level;
-		/* They are kept to other desktops for now, and off this one: what was
-		 * said of them before, and is so again after. */
+		/* They are kept to another desktop for now, and off this one: what was
+		 * said of them before (or nothing), and is so again after. */
 		bool kept;
 		enum qoo_level was;
 	} of[QOO_MAX_ACCESS];
@@ -231,6 +231,7 @@ struct qoo_grant {
 	bool own_cursor;  // the cursor was made for this share and ends with it
 	bool paused;
 	bool view;         // it may look, and nothing else
+	bool fence_kept;   // it is kept to a screen only for as long as to a desktop
 	uint32_t guest;    // the audience whose guest it stands for, if it does (guest.c)
 	enum qoo_apart apart;
 	char folder[96];  // ... and where they find their files (door.c)
@@ -562,7 +563,7 @@ struct qoo_cursor {
 	uint32_t id;
 	uint32_t serial; // (the number above goes to another when this one has gone)
 	struct qoo_person *who; // whose it is: never none
-	char name[32];
+	char name[40]; // (as long as theirs can be)
 	float color[4];
 	bool persistent; // survives having no devices (cursor 1, control-socket cursors)
 
@@ -1153,7 +1154,10 @@ const char *qoo_level_name(enum qoo_level level);
 int qoo_level_by_name(const char *name);
 enum qoo_level qoo_access_said(const struct qoo_access *access, uint32_t who);
 bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level level);
-bool qoo_access_keep_off(struct qoo_access *access, uint32_t who, bool off);
+bool qoo_access_room(const struct qoo_access *access, uint32_t who);
+void qoo_access_keep_off(struct qoo_access *access, uint32_t who, bool off);
+bool qoo_access_kept_off(const struct qoo_access *access, uint32_t who);
+void qoo_access_renamed(struct qoo_server *server, const char *was, const char *name);
 bool qoo_access_none(const struct qoo_access *access);
 struct qoo_access *qoo_desktop_access(struct qoo_output *output, int desktop);
 enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
@@ -1511,6 +1515,7 @@ bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 	struct qoo_cursor *cursor, bool open);
 bool qoo_cursor_kept(struct qoo_cursor *cursor, struct qoo_output *output);
+bool qoo_person_kept(struct qoo_person *who);
 bool qoo_cursor_restricted(struct qoo_cursor *cursor);
 bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);

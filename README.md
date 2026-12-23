@@ -277,15 +277,15 @@ terminal, for Controlplaine. You add each Controlplaine **install** you use
 once: type its address (and a name, or it takes the one the install gives
 itself), or have qoo find the ones this machine's Controlplaine knows and pick
 from those. The one on this machine is there to start with. Choose one, and it
-is asked which tasks it has, there and then, with the one you lent to last time
-marked. Pick a task, say what goes for this loan (what it may do, on which
-desktops, how its programs run), and press *Lend*: that is the question and the
-answer in one, and nothing more is asked. What you choose there is for that loan;
-*Offer these permissions next time too* makes it where the next one starts. A
-loan is to a task, which means to every terminal in it. Each
-install has its own connection, so there can be loans to several at once. The
-agent is then in the list of qooers, with everybody else, and is ended there or
-from its pill.
+is asked which tasks it has, there and then, with the one you lent to last
+time marked. Pick a task, say what goes for this loan (what it may do, on
+which desktops, how its programs run), and press *Lend*: that is the question
+and the answer in one, and nothing more is asked. What you choose there is for
+that loan; *Save as the usual permissions* makes it where the next one starts.
+From the menu of a desktop, it is that desktop that is offered. A loan is to a
+task, which means to every terminal in it. Each install has its own
+connection, so there can be loans to several at once. The agent is then in the
+list of qooers, with everybody else, and is ended there or from its pill.
 
 Behind the page is Controlplaine's bridge, `controlplaine-qoo`, which qoo
 starts once per install (`-server`, `-name`, `-screen`, `-control` as
@@ -387,13 +387,14 @@ own screens there is no view of all desktops at once, no map and no
 notifications yet, and what is copied in the browser's machine is not to be
 pasted there.
 
-**There is no sign-in.** A name is what somebody says it is; what you say about
-"Alex" goes for whoever calls themselves that, and two who say the same name share
-one screen. (A name has up to 39 letters, fewer if they are not plain ones.) And whoever can open the main
-screen has the run of the session (`qoo-door --no-main` leaves it out). So
-listen only where everybody who can reach it may do that. It does turn away
-other web pages, and answers to its own names only, so that no page somebody
-here has open can reach in through their browser.
+**There is no sign-in.** A name is what somebody says it is; what you say
+about "Alex" goes for whoever calls themselves that, and two who say the same
+name share one screen, which is as big as the window of the first of them. (A
+name has up to 39 letters, fewer if they are not plain ones.) And whoever can
+open the main screen has the run of the session (`qoo-door --no-main` leaves
+it out). So listen only where everybody who can reach it may do that. It does
+turn away other web pages, and answers to its own names only, so that no page
+somebody here has open can reach in through their browser.
 
 A program can do the same over the control socket, and put its own way in
 before it. The screen is an *audience* (above) that has everything a screen has:
@@ -429,6 +430,8 @@ As it comes, everybody may do **all**. To say something else:
   desktop of somebody's own is one where the others may do *Nothing*, or only
   *Look*. Who is on a desktop that is closed to them is taken to one that is not,
   and somebody with a screen of their own waits there if there is none;
+- for a while: *Keep them to* the desktop they are on, in their menu. *No longer*
+  is beside it then, and what was said of the others before is so again;
 - for a **window**: right-click its title, for everybody or one of them.
 
 What is nearest counts: a window before its desktop, and that before what is
@@ -442,12 +445,12 @@ something away and it is so at once, in the middle of a word if need be.
     qooctl person 3 desktop HEADLESS-1 2 nothing
     qooctl person 3 level see ; qooctl person 3 admin on
 
-What somebody may not see is not named to them either: a desktop that is closed
-to them is "another desktop", and a window that is not there for them is not
-counted. What was said of people is remembered by their name, and of desktops by their
-place; of a window, for as long as it is there. As with agents, this keeps
-things tidy between people who mean well: somebody who may open a terminal has
-one as you.
+What somebody may not see is not named to them either: a desktop that is
+closed to them is "another desktop", and a window that is not there for them
+is not counted. What was said of people is remembered by their name (and goes
+with them to another one), and of desktops by their place; of a window, for as
+long as it is there. As with agents, this keeps things tidy between people who
+mean well: somebody who may open a terminal has one as you.
 
 ![Everybody in Settings, people and agents, each with what they may do](docs/people.png)
 

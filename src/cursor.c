@@ -26,11 +26,11 @@ static const float palette[][3] = {
 };
 
 /* A cursor's name or colour has changed: show it everywhere, and keep it. */
-static void cursor_restyled(struct qoo_cursor *cursor) {
+static void cursor_restyled(struct qoo_cursor *cursor, bool named) {
 	struct qoo_server *server = cursor->server;
 	char key[32], value[64];
 	/* (An agent's label says what it is there for: that stays.) */
-	qoo_person_like(cursor->who, cursor->who->agent ? NULL : cursor->name,
+	qoo_person_like(cursor->who, named && !cursor->who->agent ? cursor->name : NULL,
 		cursor->color);
 	snprintf(key, sizeof(key), "qooer.%u", cursor->id);
 	snprintf(value, sizeof(value), "%s|#%02x%02x%02x", cursor->name,
@@ -67,7 +67,7 @@ bool qoo_cursor_set_name(struct qoo_cursor *cursor, const char *name) {
 		return false; // (what was said of the one would be so for the other)
 	}
 	snprintf(cursor->name, sizeof(cursor->name), "%s", clean);
-	cursor_restyled(cursor);
+	cursor_restyled(cursor, true);
 	return true;
 }
 
@@ -75,7 +75,7 @@ void qoo_cursor_set_color(struct qoo_cursor *cursor, const float rgb[3]) {
 	cursor->color[0] = rgb[0];
 	cursor->color[1] = rgb[1];
 	cursor->color[2] = rgb[2];
-	cursor_restyled(cursor);
+	cursor_restyled(cursor, false);
 }
 
 /* The colour after this one, of the ones cursors are given. */

@@ -213,6 +213,7 @@ int qoo_person_exceptions(struct qoo_person *who) {
 	wl_list_for_each(output, &who->server->outputs, link) {
 		for (int d = 0; d < output->ndesktops; d++) {
 			n += !output->desktop_owner[d] &&
+				!qoo_access_kept_off(&output->desktop_access[d], who->id) &&
 				qoo_access_said(&output->desktop_access[d], who->id) != QOO_UNSAID;
 		}
 	}
@@ -229,7 +230,8 @@ static bool make_room(struct qoo_server *server) {
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
 		if (who->level == qoo_level_chosen(server, false) && !who->opens &&
-				!who->admin && qoo_person_exceptions(who) == 0 && qoo_person_forget(who)) {
+				!who->admin && qoo_person_exceptions(who) == 0 && !qoo_person_kept(who) &&
+				qoo_person_forget(who)) {
 			return true;
 		}
 	}
@@ -265,13 +267,12 @@ bool qoo_person_forget(struct qoo_person *who) {
 	if (!who->stays || qoo_person_cursor(who) || qoo_audience_of(who)) {
 		return false;
 	}
+	char name[sizeof(who->name)];
+	snprintf(name, sizeof(name), "%s", who->name);
 	who->stays = false;
 	qoo_person_gone(who);
 	people_save(server);
-	struct qoo_output *output;
-	wl_list_for_each(output, &server->outputs, link) {
-		qoo_desktops_save(output);
-	}
+	qoo_access_renamed(server, name, NULL);
 	qoo_panel_update(server);
 	return true;
 }
@@ -318,12 +319,17 @@ bool qoo_cursor_admin(struct qoo_cursor *cursor) {
 
 /* They have another name or colour from now on, wherever that is shown. */
 void qoo_person_like(struct qoo_person *who, const char *name, const float color[4]) {
+	char was[sizeof(who->name)];
+	snprintf(was, sizeof(was), "%s", who->name);
 	if (name) {
 		qoo_text_copy(who->name, sizeof(who->name), name);
 	}
 	memcpy(who->color, color, sizeof(who->color));
 	if (who->stays) {
 		people_save(who->server);
+		if (strcmp(was, who->name)) { // (what was said of them is kept by name)
+			qoo_access_renamed(who->server, was, who->name);
+		}
 	}
 }
 
@@ -354,10 +360,14 @@ static void write_person(struct qoo_person *who, FILE *out) {
 	if (output) {
 		char name[48];
 		qoo_desktop_label(output, desktop, name, sizeof(name));
-		/* (Is that a desktop that whoever comes in next may be on?) */
+		/* (Is that a desktop that whoever comes in next may be on, whoever
+		 * that is? Not if somebody is kept off it by name: it may be them.) */
 		struct qoo_access *access = qoo_desktop_access(output, desktop);
 		bool open = !output->desktop_owner[desktop] && (access && access->everyone ?
 			access->everyone : qoo_level_chosen(who->server, false)) > QOO_NOTHING;
+		for (int i = 0; access && i < QOO_MAX_ACCESS; i++) {
+			open = open && !(access->of[i].who && access->of[i].level == QOO_NOTHING);
+		}
 		fprintf(out, ",\"desktop_open\":%s", open ? "true" : "false");
 		fputs(",\"output\":", out);
 		qoo_json_string(out, output->wlr_output->name);

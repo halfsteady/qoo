@@ -236,7 +236,8 @@ static void panel_render(struct qoo_panel *panel) {
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
 			if (toplevel->output == panel->output && toplevel->desktop >= 0 &&
-					toplevel->desktop < QOO_MAX_DESKTOPS) {
+					toplevel->desktop < QOO_MAX_DESKTOPS &&
+					(!panel->own || qoo_may(panel->own, toplevel, QOO_BOX))) {
 				occupied[toplevel->desktop] = true;
 			}
 		}
