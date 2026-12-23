@@ -1188,6 +1188,40 @@ static bool may_be_told(struct qoo_cursor *cursor) {
 	return true;
 }
 
+/* Where it was has a new name or number, or has become infinite, while they look at it.
+ * The rows stay in the order that they have, and what has been opened goes with what was
+ * on the same desktop. */
+static void back_follow(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
+	struct qoo_back *now = calloc(SHEET_MAX_ROWS / 2, sizeof(*now));
+	int count = now ? qoo_reopen_list(cursor, now, SHEET_MAX_ROWS / 2) : 0;
+	for (int from = 0, to; from < sheet->nback; from = to) {
+		const struct qoo_back *there = NULL;
+		int at = sheet->back[from].at;
+		for (to = from; to < sheet->nback && sheet->back[to].at == at; to++) {
+			struct qoo_back *b = &sheet->back[to];
+			for (int i = 0; i < count; i++) {
+				if (now[i].offer == b->offer && !strcmp(now[i].id, b->id)) {
+					*b = now[i];
+					there = b;
+					break;
+				}
+			}
+			b->done = there != b;
+		}
+		for (int i = from; i < to; i++) {
+			struct qoo_back *b = &sheet->back[i];
+			if (!there) {
+				b->at = -2 - from; // (all opened: its number may be another's by now)
+			} else if (b->done) {
+				b->at = there->at;
+				b->plane = there->plane;
+				memcpy(b->desktop, there->desktop, sizeof(b->desktop));
+			}
+		}
+	}
+	free(now);
+}
+
 /* What was open before a restart: the first thing they see after it (qoo_reopen_ask), or
  * from Apps. What has been opened since stays where it is, and says so. */
 static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
@@ -1195,11 +1229,13 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 	bool told = may_be_told(cursor);
 	if (!sheet->back) {
 		sheet->back = calloc(SHEET_MAX_ROWS / 2, sizeof(*sheet->back));
-		sheet->nback = qoo_reopen_list(cursor, sheet->back, SHEET_MAX_ROWS / 2);
+		sheet->nback = sheet->back ? qoo_reopen_list(cursor, sheet->back,
+			SHEET_MAX_ROWS / 2) : 0;
+	} else {
+		back_follow(sheet, cursor);
 	}
 	for (int i = 0; i < sheet->nback; i++) {
 		struct qoo_back *b = &sheet->back[i];
-		b->done = !qoo_reopen_offers(cursor, b);
 		all += !b->done;
 		mine += !b->done && b->mine;
 	}
@@ -2975,6 +3011,12 @@ static bool sheet_rebuild(struct qoo_launcher *launcher) {
 	}
 	sheet->drawn = mixed(0xcbf29ce484222325u, sheet->rows,
 		(size_t)sheet->nrows * sizeof(sheet->rows[0]));
+	for (int i = 0; i < sheet->nback; i++) { // (and the pictures of the desktops)
+		const struct qoo_back *b = &sheet->back[i];
+		sheet->drawn = mixed(sheet->drawn, &b->box, sizeof(b->box));
+		sheet->drawn = mixed(sheet->drawn, &b->screen, sizeof(b->screen));
+		sheet->drawn = mixed(sheet->drawn, &b->plane, sizeof(b->plane));
+	}
 	sheet->selected = -1;
 	sheet->hover = -1;
 	for (int i = 0; i < sheet->nrows && keep[0]; i++) {

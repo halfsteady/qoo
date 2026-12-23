@@ -4706,6 +4706,46 @@ def test_reopen_asks(s):
         home.offer(q, 1, alex.cursor)
 
 
+def test_reopen_card_follows(s):
+    """The desktops change while somebody looks at what was open: the card says where
+    everything is by now, and its rows stay in the order that they were in."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        out = screen_name(q)
+        for desktop, name in ((1, "Main"), (2, "Work"), (3, "Play")):
+            q.cmd("desktop-name", out, desktop, name)
+        for app, desktop in (("scribble", 1), ("notebook", 2), ("colours", 2), ("scribble", 3)):
+            w = home.launch(q, app)
+            q.cmd("send", w, "desktop", desktop)
+    with home.session("again", asks=True) as q:
+        q.cmd("move", 1, 500, 400)
+        desks = lambda: home.card(q)[0]
+        ids = lambda: [row["id"] for row in sheet(q)["rows"] if row["id"].startswith("window-")]
+        assert desks() == {"Main": [("scribble", "You")], "Work": [("colours", "You"), ("notebook", "You")],
+                           "Play": [("scribble", "You")]}
+        order = ids()
+        q.cmd("desktop-name", out, 2, "Sketches")
+        assert list(desks()) == ["Main", "Sketches", "Play"], desks()
+        # What has been opened goes with what else was there.
+        time.sleep(0.6)
+        click_row(q, "window-2")
+        assert titled(q, "COLOURS_MARKER")["desktop"] == 2
+        settled(q)
+        q.cmd("desktop-name", out, 2, "Work")
+        assert desks()["Work"] == [("colours", "Opened"), ("notebook", "You")], desks()
+        # A desktop of which everything has been opened keeps the name it had, and is not
+        # taken for the one that has its number now.
+        click_row(q, "window-1")
+        titled(q, "SCRIBBLE_MARKER")
+        settled(q)
+        q.cmd("desktop-remove", out, 1)
+        assert desks() == {"Main": [("scribble", "Opened")], "Work": [("colours", "Opened"), ("notebook", "You")],
+                           "Play": [("scribble", "You")]}, desks()
+        assert ids() == order
+        q.cmd("key", 1, "Escape")
+        assert not sheet(q)
+
+
 def test_reopen_signed_in(s):
     """The offer survives another person's session and follows the account when the login changes."""
     home = Reopening(s)
@@ -20508,7 +20548,7 @@ TESTS = [
     test_reopen_everything_on_an_infinite_desktop,
     test_reopen_infinite_tile, test_reopen_infinite_tile_picture, test_reopen_infinite_old_file,
     test_reopen_infinite_fullscreen, test_reopen_infinite_near,
-    test_reopen_people, test_reopen_asks, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
+    test_reopen_people, test_reopen_asks, test_reopen_card_follows, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
     test_reopen_windows_of_one_program,
