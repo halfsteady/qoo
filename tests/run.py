@@ -137,18 +137,19 @@ class Vnc:
             return r, g, b
         return pixel, pointers
 
-    def follow(self, quiet=0.4):
+    def follow(self, quiet=0.4, below=0):
         """Go on with the picture there was, as a viewer does that stays: only what
-        is sent anew is put into it. Returns how many points that were, when
-        nothing more has come for a while. (The picture is in self.seen.)"""
+        is sent anew is put into it. Returns how many points that were, from the
+        row `below` on, when nothing more has come for a while. (The picture is in
+        self.seen.)"""
         whole = not hasattr(self, "seen")
         if whole:
             self.seen = bytearray(self.width * self.height * 4)
             self.s.sendall(struct.pack("!BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
             self.s.sendall(struct.pack("!BxHi", 2, 1, 0))
             self.s.sendall(struct.pack("!BBHHHH", 3, 0, 0, 0, self.width, self.height))
-        area = 0
-        while select.select([self.s], [], [], quiet if area or not whole else 5)[0]:
+        area, any_came = 0, False
+        while select.select([self.s], [], [], quiet if any_came or not whole else 5)[0]:
             assert self._read(1)[0] == 0, "expected a framebuffer update"
             self._read(1)
             for _ in range(struct.unpack("!H", self._read(2))[0]):
@@ -158,7 +159,8 @@ class Vnc:
                 for row in range(h):
                     at = ((y + row) * self.width + x) * 4
                     self.seen[at:at + w * 4] = data[row * w * 4:(row + 1) * w * 4]
-                area += w * h
+                area += w * max(0, y + h - max(y, below))
+                any_came = True
             self.s.sendall(struct.pack("!BBHHHH", 3, 1, 0, 0, self.width, self.height))
         return area
 
@@ -9854,9 +9856,14 @@ def test_only_what_is_new_is_sent(s):
     viewer.follow()
 
     def same(what):
-        area = viewer.follow()
-        got = Image.frombuffer("RGB", (1000, 700), bytes(viewer.seen), "raw", "BGRX", 0, 1)
-        off = ImageChops.difference(got, alex.picture()).point(lambda v: 255 if v > 2 else 0).getbbox()
+        # (Not counting the bar, whose clock goes on; it is sent in rows of 64.)
+        area = viewer.follow(below=64)
+        for _ in range(2):  # (or has it gone on just now? What is wrong stays wrong.)
+            got = Image.frombuffer("RGB", (1000, 700), bytes(viewer.seen), "raw", "BGRX", 0, 1)
+            off = ImageChops.difference(got, alex.picture()).point(lambda v: 255 if v > 2 else 0).getbbox()
+            if not off:
+                break
+            viewer.follow()
         if off:
             got.save(os.path.join(OUT, "sent.png"))
             alex.picture().save(os.path.join(OUT, "there.png"))
