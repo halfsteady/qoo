@@ -74,6 +74,7 @@ int main(int argc, char *argv[]) {
 
 	struct qoo_server server = {0};
 	server.ipc_fd = -1;
+	wl_list_init(&server.pastes);
 	qoo_config_load(&server); // fills in environment variables not already set
 	const char *mod = getenv("QOO_MOD");
 	server.mod = mod && !strcmp(mod, "alt") ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;

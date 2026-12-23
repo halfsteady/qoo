@@ -56,6 +56,7 @@ struct ipc_client {
 	/* What is on a clipboard, being read; or put there, in several pieces. */
 	struct qoo_clip_read *clip;
 	char *clip_text;
+	size_t clip_size, clip_capacity;
 	uint32_t clip_serial; // (of the cursor it is for)
 	uint32_t clip_theirs;
 	char *type_text;
@@ -1015,9 +1016,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		char *what = qoo_next_word(&rest);
 		if (!what[0]) {
 			client->clip_theirs = theirs;
-			client->clip = qoo_clip_read(cursor, ipc_clip_done, client);
+			const char *why = NULL;
+			client->clip = qoo_clip_read(cursor, ipc_clip_done, client, &why);
 			if (!client->clip) {
-				reply_error(out, "there is no text on that clipboard");
+				reply_error(out, why);
 			}
 			return;
 		} else if (strcmp(what, "set") && strcmp(what, "more")) {
@@ -1028,21 +1030,45 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (client->clip_serial != cursor->serial) {
 			free(client->clip_text);
 			client->clip_text = NULL;
+			client->clip_size = client->clip_capacity = 0;
 			client->clip_serial = cursor->serial;
 		}
-		size_t had = client->clip_text ? strlen(client->clip_text) : 0, n = strlen(rest);
-		if (had + n > QOO_CLIP_MOST) {
-			free(client->clip_text);
-			client->clip_text = NULL;
-			reply_error(out, "that is too much text");
-			return;
+		size_t had = client->clip_size, n = strlen(rest);
+		const char *error = NULL;
+		if (n > QOO_CLIP_MOST - had) {
+			error = "that is too much text";
+		} else if (had + n + 1 > client->clip_capacity) {
+			size_t more = client->clip_capacity ? client->clip_capacity : 4096;
+			while (more < had + n + 1) {
+				more *= 2;
+			}
+			if (more > QOO_CLIP_MOST + 1) {
+				more = QOO_CLIP_MOST + 1;
+			}
+			char *text = realloc(client->clip_text, more);
+			if (!text) {
+				error = "out of memory";
+			} else {
+				client->clip_text = text;
+				client->clip_capacity = more;
+			}
 		}
-		client->clip_text = realloc(client->clip_text, had + n + 1);
-		memcpy(client->clip_text + had, rest, n + 1);
-		if (!strcmp(what, "set")) {
-			qoo_clip_set(cursor, client->clip_text);
+		bool set = !strcmp(what, "set");
+		if (!error) {
+			memcpy(client->clip_text + had, rest, n + 1);
+			client->clip_size += n;
+			if (set && !qoo_clip_set(cursor, client->clip_text)) {
+				error = "out of memory";
+			}
+		}
+		if (set || error) {
 			free(client->clip_text);
 			client->clip_text = NULL;
+			client->clip_size = client->clip_capacity = 0;
+		}
+		if (error) {
+			reply_error(out, error);
+			return;
 		}
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "type")) {

@@ -12046,16 +12046,20 @@ def test_text_from_outside(s):
     told = json.loads(late.file.readline())
     assert not told["ok"] and "does not answer" in told["error"] and time.monotonic() - began < 9, told
     os.kill(app, signal.SIGCONT)
-    s.cmd("clip", two, "set", text="y" * 1500)
-    for _ in range(300):
-        s.cmd("clip", two, "more", text="y" * 1500)
+    late.file.close(), late.sock.close()
+    receiver = Told(s, two)
+    receiver.new("reader")
+    for _ in range(60):
+        s.cmd("clip", two, "more", text="y" * 7500)
     s.cmd("clip", two, "set", text="y")
-    s.click_window(two, win_b, 300, 200)
-    s.cmd("key", two, "ctrl+shift+v")
-    os.kill(app, signal.SIGSTOP)
-    late.file.close(); late.sock.close()
+    before = files()
+    receiver.do("take", "reader")
+    assert receiver.heard("taking") == ["taking 1"] and files() > before
+    receiver.do("waiting", "reader")
+    assert receiver.heard("pipe") == ["pipe 1 open"]
     wait_for(lambda: files() <= before, "it to be let go", timeout=12)
-    os.kill(app, signal.SIGCONT)
+    receiver.do("waiting", "reader")
+    assert receiver.heard("pipe") == ["pipe 1 closed"]
     # What an agent may do, this is not.
     share, agent = lend(s, "windows=all", "claude")
     assert not agent.cmd("clip", 1)["ok"] and not agent.cmd("clip", share["cursor"], "set", text="x")["ok"]
@@ -12064,15 +12068,73 @@ def test_text_from_outside(s):
     s.alive()
 
 
+def test_text_at_the_end_of_a_pipe(s):
+    """What the app offered, to its last byte, even when it exits at once."""
+    app = Told(s, 1)
+    app.new("writer")
+
+    def copied(words, how):
+        s.cmd("key", 1, "a")
+        app.do("copy", "writer", words, "text/plain;charset=UTF-8", how)
+        return s.q.cmd("clip", 1)
+    assert copied("plain", "nul") == {"ok": True, "text": "plain"}
+    assert copied("half", "inside") == {"ok": False, "error": "this is not text"}
+    one = 1024 * 1024
+    assert copied(str(one), "many")["text"] == "x" * one
+    assert "too much" in copied(str(one + 1), "many")["error"]
+    assert copied("complete", "once") == {"ok": True, "text": "complete"}
+    wait_for(lambda: not s.windows(), "the app to exit")
+    assert not s.q.cmd("clip", 1)["ok"]
+    s.alive()
+
+
+def test_text_that_keeps_coming(s):
+    """The total time still runs out when another byte keeps coming."""
+    app = Told(s, 1)
+    app.new("writer")
+    s.cmd("key", 1, "a")
+    app.do("copy", "writer", "first", "text/plain", "drip")
+    start = time.monotonic()
+    answer = s.q.cmd("clip", 1)
+    assert not answer["ok"] and "does not answer" in answer["error"], answer
+    assert 0.4 < time.monotonic() - start < 2
+    s.alive()
+
+
+test_text_that_keeps_coming.env = {"QOO_CLIP_MS": "600"}
+
+
+def test_many_pastes_in_progress(s):
+    """Nine different MiB, with readers at two cursors. Only the oldest goes."""
+    two = s.new_cursor()
+    left, right = Told(s, 1), Told(s, two)
+    left.new("left")
+    right.new("right")
+    for n in range(9):
+        who, app, title = (two, right, "right") if n % 2 else (1, left, "left")
+        piece = chr(65 + n) * 8000
+        for _ in range(131):
+            s.cmd("clip", who, "more", text=piece)
+        s.cmd("clip", who, "set", text=piece[:1024 * 1024 - 131 * 8000])
+        app.do("take", title)
+        assert app.heard("taking") == [f"taking {n // 2 + 1}"]
+    for app, title, count in ((left, "left", 5), (right, "right", 4)):
+        app.do("waiting", title)
+        assert app.heard("pipe") == [
+            f"pipe {n} " + ("closed" if app is left and n == 1 else "open")
+            for n in range(1, count + 1)]
+    s.alive()
+
+
+
 def test_text_that_is_cut_short(s):
-    """Half of what was copied is never said to be all of it; and what somebody does
-    from outside ends when they are paused, or gone, also in the middle."""
+    """Withdrawing an offer with its pipe still open ends the read, as does
+    going away or pausing the share."""
     alex = Own(s, "Alex")
     share = alex.now()["guest"]["share"]
     app = Told(s, alex.cursor)
     app.new("app")
     app.do("slowly", "app")
-    pid = next(w["pid"] for w in s.windows().values() if w["title"] == "app")
     s.cmd("key", alex.cursor, "a")  # (an app may copy only after something was done in it)
     files = lambda: len(os.listdir(f"/proc/{s.proc.pid}/fd"))
 
@@ -12101,20 +12163,26 @@ def test_text_that_is_cut_short(s):
     line = ask()
     s.cmd("key", alex.cursor, "a")
     app.do("copy", "app", "other")
-    app.do("rest", "app", "-whole")
     answer = told(line)
     assert not answer["ok"] and "not there any more" in answer["error"], answer
+    app.do("rest", "app", "-whole")
+    assert "nobody reads" in app.said()
     line = ask()
     s.cmd("share-pause", share, "on")
     app.do("rest", "app", "-whole")
     answer = told(line)
     assert not answer["ok"] and "nothing they do counts" in answer["error"], answer
     s.cmd("share-pause", share, "off")
-    # The app dies over it.
+    # Withdrawal while the writer is still there is a failure. Process
+    # death alone may close the pipe first, the same as an ordinary EOF.
     line = ask()
-    os.kill(pid, signal.SIGKILL)
+    start = time.monotonic()
+    app.do("withdraw", "app")
     answer = told(line)
     assert not answer["ok"] and "not there any more" in answer["error"], answer
+    assert time.monotonic() - start < 2
+    app.do("rest", "app", "-late")
+    assert "nobody reads" in app.heard("nobody")
     # Typing stops with a pause, and does not go on after it.
     typed = os.path.join(s.dir, "typed.txt")
     s.terminal(alex.cursor, typed)
@@ -13494,7 +13562,10 @@ echo "$QOO_SOCKET $*" >> "$FAKE/qooctl.log"
 [ ! -e "$FAKE/hangs" ] || exec sleep 100
 [ ! -e "$FAKE/not-now" ] || exit 1
 case "$1" in
-output-add) echo '{"ok": true, "name": "HEADLESS-9"}' ;;
+output-add) n=$(ls "$FAKE/screens" | wc -l); echo > "$FAKE/screens/HEADLESS-$((9 - n))"
+	echo "{\\"ok\\": true, \\"name\\": \\"HEADLESS-$((9 - n))\\"}" ;;
+output-remove) [ -e "$FAKE/stays" ] || rm -f "$FAKE/screens/$2" ;;
+outputs) for one in $(ls "$FAKE/screens"); do echo "{\\"name\\": \\"$one\\"}"; done ;;
 quit) rm -f "$XDG_RUNTIME_DIR/up" ;;
 esac
 """
@@ -13509,7 +13580,7 @@ rm -f "$XDG_RUNTIME_DIR/qoo-wayland-7.sock"
     def __init__(self, s):
         self.top = tempfile.mkdtemp(prefix="serving-", dir=s.dir)
         self.fake, self.run, tools = (os.path.join(self.top, n) for n in ("fake", "run", "tools"))
-        for d in ("fake/containers", "fake/nets", "run", "tools", "scripts", "dist/bin", "collaboration/door/page"):
+        for d in ("fake/containers", "fake/nets", "fake/screens", "run", "tools", "scripts", "dist/bin", "collaboration/door/page"):
             os.makedirs(os.path.join(self.top, d))
         for name in ("host.sh", "qoo-share", "qoo-gate", "qoo-door"):
             shutil.copy(os.path.join(ROOT, "scripts", name), os.path.join(self.top, "scripts", name))
@@ -13740,6 +13811,20 @@ def test_serving_a_session(s):
     os.unlink(at.fake + "/not-now")
     assert at.do("qoo-share", "stop", **display)[0] and removed() == before + 7 and not notes()
     before += 2
+    # It is not to be taken away just now: it is known until it is, whatever comes to nothing.
+    screens, noted = lambda: sorted(os.listdir(at.fake + "/screens")), lambda: sorted(
+        line.split()[0] for n in notes() for line in open(f"{at.run}/{n}"))
+    assert share()[0] and screens() == noted() == ["HEADLESS-9"]
+    at.says("stays")
+    assert share()[0] and screens() == noted() == ["HEADLESS-8", "HEADLESS-9"]
+    at.says("no-run")
+    assert not share()[0] and screens() == noted() == ["HEADLESS-7", "HEADLESS-8", "HEADLESS-9"]
+    os.unlink(at.fake + "/stays")
+    assert not share("HEADLESS-8")[0] and screens() == noted() == ["HEADLESS-8"]
+    os.unlink(at.fake + "/no-run")
+    assert share("HEADLESS-8")[0] and screens() == noted() == ["HEADLESS-8"]
+    assert at.do("qoo-share", "stop", **display)[0] and screens() == noted() == []
+    before = removed() - 5
     assert share()[0]
     os.replace(at.run + "/qoo-wayland-7.sock", at.run + "/away")
     open(at.run + "/qoo-wayland-7.sock", "w").close()
@@ -13774,9 +13859,10 @@ def test_a_log_that_grows(s):
     s.cmd("spawn", 1, text="n=0; while sleep 0.05; do n=$((n+1)); echo tick $n.; done")
     wait_for(lambda: "tick 3." in said(), "it to say something")
     begin = said()[:200]
-    s.cmd("spawn", 1, text="yes 'all is as it was' | head -c 6000000; echo; echo that is all")
-    whole = lambda text: "that is all" in text and "is left out" in text and len(text) < 200000 and text
-    text = wait_for(lambda: whole(said()), "it to be cut")
+    s.cmd("spawn", 1, text="yes 'all is as it was' | head -c 6000000")
+    wait_for(lambda: "is left out" in said() and os.path.getsize(path) < 100000, "it to be cut")
+    s.cmd("spawn", 1, text="echo that is all")  # (what is said just while it is cut may be lost)
+    text = wait_for(lambda: "that is all" in said() and said(), "what is said after that")
     assert text.startswith(begin) and "qoo running: WAYLAND_DISPLAY=wayland-0" in text and "\0" not in text
     assert text.count("is left out") == 1 and text.index("is left out") < text.index("that is all"), text[-300:]
     last = int(re.findall(r"tick (\d+)\.", text)[-1])
@@ -16568,6 +16654,7 @@ TESTS = [
     test_no_key_goes_out_of_sight, test_an_infinite_desktop_becomes_ordinary_in_use,
     test_the_screen_goes_with_a_pin_on_it, test_a_pin_on_an_infinite_screen_of_ones_own, test_desktops_go_while_somebody_is_away_or_moving,
     test_what_is_carried_in_the_overview_is_closed, test_an_infinite_desktop_when_ones_screen_turns,
+    test_text_at_the_end_of_a_pipe, test_text_that_keeps_coming, test_many_pastes_in_progress,
     test_what_somebody_may_on_their_own_screen,
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,

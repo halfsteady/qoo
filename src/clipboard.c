@@ -16,8 +16,10 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include "qoo.h"
@@ -59,13 +61,32 @@ static void proxy_handle_real_destroy(struct wl_listener *listener, void *data) 
 	wlr_data_source_destroy(&proxy->base);
 }
 
+static bool add_type(struct wlr_data_source *source, const char *name) {
+	char *copy = strdup(name);
+	if (!copy) {
+		return false;
+	}
+	char **slot = wl_array_add(&source->mime_types, sizeof(*slot));
+	if (!slot) {
+		free(copy);
+		return false;
+	}
+	*slot = copy;
+	return true;
+}
+
 static struct qoo_clip_proxy *proxy_create(struct wlr_data_source *real) {
 	struct qoo_clip_proxy *proxy = calloc(1, sizeof(*proxy));
+	if (!proxy) {
+		return NULL;
+	}
 	wlr_data_source_init(&proxy->base, &proxy_impl);
 	char **mime;
 	wl_array_for_each(mime, &real->mime_types) {
-		char **slot = wl_array_add(&proxy->base.mime_types, sizeof(*slot));
-		*slot = strdup(*mime);
+		if (!add_type(&proxy->base, *mime)) {
+			wlr_data_source_destroy(&proxy->base);
+			return NULL;
+		}
 	}
 	proxy->real = real;
 	proxy->real_destroy.notify = proxy_handle_real_destroy;
@@ -77,14 +98,11 @@ static void clip_show(struct qoo_cseat *cs, struct wlr_data_source *real) {
 	if (cs->offered_clip == real && (real || !cs->seat->selection_source)) {
 		return;
 	}
-	cs->offered_clip = real;
-	uint32_t serial = wl_display_next_serial(cs->server->display);
-	if (real) {
-		struct qoo_clip_proxy *proxy = proxy_create(real);
-		wlr_seat_set_selection(cs->seat, &proxy->base, serial);
-	} else {
-		wlr_seat_set_selection(cs->seat, NULL, serial);
-	}
+	struct qoo_clip_proxy *proxy = real ? proxy_create(real) : NULL;
+	/* Even if there is no room for this offer, take the previous one away. */
+	cs->offered_clip = proxy ? real : NULL;
+	wlr_seat_set_selection(cs->seat, proxy ? &proxy->base : NULL,
+		wl_display_next_serial(cs->server->display));
 }
 
 /* Make this client's selection mirror the given cursor's clipboard. */
@@ -107,6 +125,7 @@ static void clip_handle_destroy(struct wl_listener *listener, void *data) {
 	struct wlr_data_source *gone = cursor->clip;
 	wl_list_remove(&cursor->clip_destroy.link);
 	cursor->clip = NULL;
+	cursor->clip_from = NULL;
 	struct qoo_cseat *cs;
 	wl_list_for_each(cs, &cursor->server->cseats, link) {
 		if (cs->offered_clip == gone) {
@@ -162,7 +181,7 @@ void qoo_clip_request(struct qoo_cseat *cs, struct wlr_data_source *source,
 
 #define SLOW_MS 5000 // how long an app may take none of it, or say nothing
 #define MOST_MS 15000 // and how long for all of it, if it is to be read here
-#define OVER_MS 20 // (an app that has just gone may be noticed after what it wrote)
+#define PASTE_BYTES (8 * 1024 * 1024)
 #define PIECE 65536
 
 /* What text is called, as apps ask for it: the best first. */
@@ -170,18 +189,20 @@ static const char *const text_types[] = {"text/plain;charset=utf-8", "UTF8_STRIN
 	"text/plain", "TEXT", "STRING"};
 
 struct text { // (it may be on its way to an app when something else is copied)
-	int used;
+	int used, sending;
 	size_t size;
 	char words[];
 };
 
 struct text_source {
 	struct wlr_data_source base;
-	struct wl_event_loop *loop;
+	struct qoo_server *server;
 	struct text *text;
 };
 
 struct sending {
+	struct wl_list link;
+	struct qoo_server *server;
 	struct text *text;
 	size_t at;
 	int fd;
@@ -195,6 +216,12 @@ static void text_drop(struct text *text) {
 }
 
 static void sending_end(struct sending *sending) {
+	if (sending->server) {
+		wl_list_remove(&sending->link);
+		if (--sending->text->sending == 0) {
+			sending->server->paste_bytes -= sending->text->size;
+		}
+	}
 	if (sending->ready) {
 		wl_event_source_remove(sending->ready);
 	}
@@ -220,7 +247,10 @@ static int sending_step(int fd, uint32_t mask, void *data) {
 	}
 	if (n > 0) {
 		sending->at += (size_t)n;
-		wl_event_source_timer_update(sending->timer, SLOW_MS);
+		if (wl_event_source_timer_update(sending->timer, SLOW_MS) < 0) {
+			sending_end(sending);
+			return 0;
+		}
 	}
 	if (sending->at == text->size || (n <= 0 && errno != EAGAIN && errno != EINTR)) {
 		sending_end(sending); // (it has all of it, or wants no more)
@@ -232,7 +262,7 @@ static void text_send(struct wlr_data_source *base, const char *mime_type, int32
 	struct text_source *source = wl_container_of(base, source, base);
 	struct sending *sending = calloc(1, sizeof(*sending));
 	int flags = fcntl(fd, F_GETFL);
-	if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+	if (!sending || flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
 		free(sending);
 		close(fd);
 		return;
@@ -240,14 +270,26 @@ static void text_send(struct wlr_data_source *base, const char *mime_type, int32
 	sending->fd = fd;
 	sending->text = source->text;
 	sending->text->used++;
-	sending->ready = wl_event_loop_add_fd(source->loop, fd, WL_EVENT_WRITABLE,
+	struct qoo_server *server = source->server;
+	sending->ready = wl_event_loop_add_fd(server->loop, fd, WL_EVENT_WRITABLE,
 		sending_step, sending);
-	sending->timer = wl_event_loop_add_timer(source->loop, sending_late, sending);
-	if (!sending->ready || !sending->timer) { // (that is no pipe: a file, say)
+	sending->timer = wl_event_loop_add_timer(server->loop, sending_late, sending);
+	if (!sending->ready || !sending->timer ||
+			wl_event_source_timer_update(sending->timer, SLOW_MS) < 0) {
 		sending_end(sending);
 		return;
 	}
-	wl_event_source_timer_update(sending->timer, SLOW_MS);
+	/* Several requests can be reading the same bytes. Count those once.
+	 * Let the oldest go first, however many cursors are pasting. */
+	sending->server = server;
+	wl_list_insert(server->pastes.prev, &sending->link);
+	if (sending->text->sending++ == 0) {
+		server->paste_bytes += sending->text->size;
+	}
+	while (server->paste_bytes > PASTE_BYTES) {
+		struct sending *first = wl_container_of(server->pastes.next, first, link);
+		sending_end(first);
+	}
 }
 
 static void text_destroy(struct wlr_data_source *base) {
@@ -262,42 +304,63 @@ static const struct wlr_data_source_impl text_impl = {
 };
 
 /* Put text on a cursor's clipboard, as if it had been copied there. */
-void qoo_clip_set(struct qoo_cursor *cursor, const char *words) {
+bool qoo_clip_set(struct qoo_cursor *cursor, const char *words) {
 	size_t size = strlen(words);
 	if (size == 0) {
 		clip_take(cursor, NULL, NULL);
-		return;
+		return true;
 	}
 	struct text_source *source = calloc(1, sizeof(*source));
-	wlr_data_source_init(&source->base, &text_impl);
-	source->loop = cursor->server->loop;
+	if (!source) {
+		return false;
+	}
+	source->server = cursor->server;
 	source->text = malloc(sizeof(*source->text) + size);
+	if (!source->text) {
+		free(source);
+		return false;
+	}
+	wlr_data_source_init(&source->base, &text_impl);
 	source->text->used = 1;
+	source->text->sending = 0;
 	source->text->size = size;
 	memcpy(source->text->words, words, size);
 	for (size_t i = 0; i < sizeof(text_types) / sizeof(text_types[0]); i++) {
-		char **slot = wl_array_add(&source->base.mime_types, sizeof(*slot));
-		*slot = strdup(text_types[i]);
+		if (!add_type(&source->base, text_types[i])) {
+			wlr_data_source_destroy(&source->base);
+			return false;
+		}
 	}
 	clip_take(cursor, &source->base, NULL);
+	return true;
 }
 
 struct qoo_clip_read {
 	int fd;
 	char *words;
-	size_t size;
+	size_t size, capacity;
 	struct wl_event_source *ready, *timer;
-	uint32_t since;
-	bool over, gone; // all there is has been read; what it is from is no more
+	uint32_t since, limit;
+	bool gone;
 	struct wl_listener source_destroy;
 	qoo_clip_done done;
 	void *data;
 };
 
-/* The app has gone, or something else was copied: what has come may be half of it. */
+/* A writer may close and exit before we read even its first byte.
+ * With the pipe already closed, read it to EOF. With a writer still
+ * attached, finish outside this signal without waiting for it. */
 static void read_source_gone(struct wl_listener *listener, void *data) {
 	struct qoo_clip_read *read = wl_container_of(listener, read, source_destroy);
-	read->gone = true;
+	struct pollfd pipe = {.fd = read->fd, .events = POLLIN};
+	int result;
+	do {
+		result = poll(&pipe, 1, 0);
+	} while (result < 0 && errno == EINTR);
+	if (result <= 0 || !(pipe.revents & POLLHUP)) {
+		read->gone = true;
+		wl_event_source_timer_update(read->timer, 1);
+	}
 	wl_list_remove(&read->source_destroy.link);
 	wl_list_init(&read->source_destroy.link);
 }
@@ -317,60 +380,118 @@ void qoo_clip_read_end(struct qoo_clip_read *read) {
 }
 
 static void read_done(struct qoo_clip_read *read, const char *why) {
-	read->words[read->size] = '\0';
+	if (!why) {
+		if (read->size && !read->words[read->size - 1]) {
+			read->size--;
+		}
+		if (memchr(read->words, 0, read->size)) {
+			why = "this is not text";
+		}
+		read->words[read->size] = '\0';
+	}
 	read->done(read->data, why ? NULL : read->words, why);
 	qoo_clip_read_end(read);
 }
 
 static int read_late(void *data) {
 	struct qoo_clip_read *read = data;
-	read_done(read, !read->over ? "the app it was copied in does not answer" :
-		read->gone ? "what was copied is not there any more" : NULL);
+	read_done(read, read->gone ? "what was copied is not there any more" :
+		"the app it was copied in does not answer");
 	return 0;
 }
 
 static int read_step(int fd, uint32_t mask, void *data) {
 	struct qoo_clip_read *job = data;
-	job->words = realloc(job->words, job->size + PIECE + 1);
-	ssize_t n = read(fd, job->words + job->size, PIECE);
-	if (n > 0) {
-		job->size += (size_t)n;
-		uint32_t took = qoo_now_msec() - job->since;
-		wl_event_source_timer_update(job->timer, took + SLOW_MS < MOST_MS ? SLOW_MS :
-			took < MOST_MS ? (int)(MOST_MS - took) : 1);
+	uint32_t took = qoo_now_msec() - job->since;
+	if (job->gone || took >= job->limit) {
+		return read_late(job);
 	}
-	if (job->size > QOO_CLIP_MOST) {
-		read_done(job, "that is too much text");
-	} else if (n == 0) {
-		job->over = true;
-		wl_event_source_remove(job->ready); // (or it says so without end)
-		job->ready = NULL;
-		wl_event_source_timer_update(job->timer, OVER_MS);
-	} else if (n < 0 && errno != EAGAIN && errno != EINTR) {
+	if (job->size == job->capacity && job->capacity < QOO_CLIP_MOST + 1) {
+		size_t more = job->capacity ? 2 * job->capacity : 4096;
+		if (more > QOO_CLIP_MOST + 1) {
+			more = QOO_CLIP_MOST + 1;
+		}
+		char *words = realloc(job->words, more);
+		if (!words) {
+			read_done(job, "out of memory");
+			return 0;
+		}
+		job->capacity = more;
+		job->words = words;
+	}
+	/* At the limit a single trailing NUL is still allowed. Check for EOF
+	 * with one byte outside the buffer when even that place is taken. */
+	size_t room = job->capacity - job->size;
+	char extra;
+	ssize_t n = room ? read(fd, job->words + job->size, room > PIECE ? PIECE : room) :
+		read(fd, &extra, 1);
+	if (n == 0) {
+		/* When the last read filled the buffer, the growth above has made
+		 * room for the terminator, or the last byte is itself a NUL. */
+		read_done(job, NULL);
+	} else if (n > 0) {
+		if (!room) {
+			read_done(job, "this is not text");
+			return 0;
+		}
+		job->size += (size_t)n;
+		if (job->size > QOO_CLIP_MOST && job->words[job->size - 1]) {
+			read_done(job, "that is too much text");
+			return 0;
+		}
+		took = qoo_now_msec() - job->since;
+		if (took >= job->limit) {
+			return read_late(job);
+		}
+		uint32_t left = job->limit - took;
+		if (wl_event_source_timer_update(job->timer, left < SLOW_MS ?
+				(int)left : SLOW_MS) < 0) {
+			read_done(job, "could not wait for the text");
+		}
+	} else if (errno != EAGAIN && errno != EINTR) {
 		read_done(job, "it could not be read");
 	}
 	return 0;
 }
 
-/* Read the text on a cursor's clipboard; `done` gets it, or why not. NULL: there is
- * none (and `done` is not called). */
+/* NULL means it did not start: why says why, and done is not called. */
 struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
-		void *data) {
+		void *data, const char **why) {
 	const char *type = NULL;
 	for (size_t i = 0; cursor->clip && !type && i < sizeof(text_types) / sizeof(text_types[0]); i++) {
 		char **mime;
 		wl_array_for_each(mime, &cursor->clip->mime_types) {
-			type = !strcmp(*mime, text_types[i]) ? text_types[i] : type;
+			if (!strcasecmp(*mime, text_types[i])) {
+				type = *mime; // ask for the spelling that was offered
+				break;
+			}
 		}
 	}
 	int ends[2];
-	if (!type || pipe2(ends, O_CLOEXEC) != 0) {
+	if (!type) {
+		*why = "there is no text on that clipboard";
 		return NULL;
 	}
-	fcntl(ends[0], F_SETFL, O_NONBLOCK); // (ours only: an app may not expect it)
+	*why = "could not start reading the clipboard";
+	if (pipe2(ends, O_CLOEXEC) != 0) {
+		return NULL;
+	}
+	if (fcntl(ends[0], F_SETFL, O_NONBLOCK) < 0) { // (ours only)
+		close(ends[0]);
+		close(ends[1]);
+		return NULL;
+	}
 	struct qoo_clip_read *read = calloc(1, sizeof(*read));
+	if (!read) {
+		*why = "out of memory";
+		close(ends[0]);
+		close(ends[1]);
+		return NULL;
+	}
 	read->fd = ends[0];
-	read->words = calloc(1, 1);
+	const char *wait = getenv("QOO_CLIP_MS"); // shorter in the tests
+	int ms = wait ? atoi(wait) : 0;
+	read->limit = ms > 0 && ms < MOST_MS ? ms : MOST_MS;
 	read->done = done;
 	read->data = data;
 	read->since = qoo_now_msec();
@@ -379,12 +500,12 @@ struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done don
 	read->ready = wl_event_loop_add_fd(cursor->server->loop, ends[0], WL_EVENT_READABLE,
 		read_step, read);
 	read->timer = wl_event_loop_add_timer(cursor->server->loop, read_late, read);
-	if (!read->ready || !read->timer) { // (too much is open)
+	if (!read->ready || !read->timer || wl_event_source_timer_update(read->timer,
+			read->limit < SLOW_MS ? (int)read->limit : SLOW_MS) < 0) {
 		close(ends[1]);
 		qoo_clip_read_end(read);
 		return NULL;
 	}
-	wl_event_source_timer_update(read->timer, SLOW_MS);
 	wlr_data_source_send(cursor->clip, type, ends[1]); // (which closes that end)
 	return read;
 }

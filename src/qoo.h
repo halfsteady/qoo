@@ -540,6 +540,8 @@ struct qoo_server {
 	struct wl_listener request_set_shape;
 
 	struct wl_list cursors; // qoo_cursor.link
+	struct wl_list pastes; // text which is still on its way to an app
+	size_t paste_bytes;
 	struct wl_list cseats;  // qoo_cseat.link
 	struct wl_client *seat_for_client; // set only while a cseat's global is being created
 	struct wl_listener client_created;
@@ -1780,9 +1782,9 @@ void qoo_clip_drop(struct qoo_cursor *cursor);
 #define QOO_CLIP_MOST (1024 * 1024) // of text, to or from outside
 struct qoo_clip_read;
 typedef void (*qoo_clip_done)(void *data, const char *words, const char *why);
-void qoo_clip_set(struct qoo_cursor *cursor, const char *words);
+bool qoo_clip_set(struct qoo_cursor *cursor, const char *words);
 struct qoo_clip_read *qoo_clip_read(struct qoo_cursor *cursor, qoo_clip_done done,
-	void *data);
+	void *data, const char **why);
 void qoo_clip_read_end(struct qoo_clip_read *read);
 
 /* ipc.c */

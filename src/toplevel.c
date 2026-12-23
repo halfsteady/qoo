@@ -822,10 +822,13 @@ static bool order_put(struct qoo_server *server, struct qoo_toplevel *first) {
 		}
 	}
 	/* (And where one hangs over the edge of its screen, onto one of the next.) */
+	int was[count + 1];
+	for (int i = 0; i < n; i++) {
+		was[i] = place_in(order[i], old, n);
+	}
 	for (int i = 0; i < n; i++) {
 		for (int k = i + 1; k < n; k++) {
-			if (hangs_over(order[i], order[k], &over) &&
-					place_in(order[i], old, n) > place_in(order[k], old, n)) {
+			if (was[i] > was[k] && hangs_over(order[i], order[k], &over)) {
 				qoo_arrange_changed_at(server, &over);
 			}
 		}

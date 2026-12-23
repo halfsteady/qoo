@@ -413,6 +413,9 @@ static const struct wl_seat_listener seat_listener = {seat_capabilities, seat_na
 /* The clipboard: "copy WINDOW TEXT", and "paste WINDOW" says what comes. After
  * "slowly WINDOW" whoever asks for it gets no end of it before "rest WINDOW TEXT". */
 static bool slowly;
+static char copy_how[32];
+static struct wl_data_source *offering;
+static int taken[12], ntaken;
 static struct surface *over; // what is dragged now
 static struct wl_data_offer *carried; // that
 static struct wl_data_source *carrying; // and where it comes from
@@ -422,8 +425,24 @@ static void source_target(void *data, struct wl_data_source *source,
 }
 static void source_send(void *data, struct wl_data_source *source,
 		const char *type, int32_t fd) {
-	if (write(fd, data, strlen(data)) < 0) {
+	if (!strcmp(copy_how, "many")) {
+		char piece[4096];
+		memset(piece, 'x', sizeof(piece));
+		for (int left = atoi(data); left > 0;) {
+			ssize_t n = write(fd, piece, left > 4096 ? 4096 : left);
+			if (n <= 0) break;
+			left -= (int)n;
+		}
+	} else if (write(fd, data, strlen(data)) < 0) {
 		say("cannot send");
+	}
+	if (!strcmp(copy_how, "nul") || !strcmp(copy_how, "inside")) {
+		if (write(fd, "\0X", !strcmp(copy_how, "nul") ? 1 : 2) < 0) say("closed");
+	} else if (!strcmp(copy_how, "drip")) {
+		for (int i = 0; i < 100; i++) {
+			usleep(30000);
+			if (write(fd, "x", 1) != 1) break;
+		}
 	}
 	if (slowly) {
 		held = fd;
@@ -431,6 +450,7 @@ static void source_send(void *data, struct wl_data_source *source,
 		return;
 	}
 	close(fd);
+	if (!strcmp(copy_how, "once")) _exit(0);
 }
 static void source_cancelled(void *data, struct wl_data_source *source) {
 	if (source == carrying) { // (and not what was copied, once something else is)
@@ -510,12 +530,31 @@ static void carry(struct surface *from, uint32_t serial) {
 	carrying = source;
 }
 
-static void copy(const char *text) {
+static void copy(const char *text, const char *mime, const char *how) {
 	struct wl_data_source *source =
 		wl_data_device_manager_create_data_source(clipboards);
 	wl_data_source_add_listener(source, &source_listener, strdup(text));
-	wl_data_source_offer(source, "text/plain");
+	offering = source;
+	snprintf(copy_how, sizeof(copy_how), "%s", how);
+	wl_data_source_offer(source, *mime ? mime : "text/plain");
 	wl_data_device_set_selection(clipboard, source, last_serial);
+}
+
+/* Ask for a paste, check it has started, then do not read any of it. */
+static void take(struct wl_display *display) {
+	int ends[2];
+	if (!copied || ntaken == 12 || pipe(ends) < 0) return;
+	fcntl(ends[0], F_SETPIPE_SZ, 4096);
+	wl_data_offer_receive(copied, "text/plain", ends[1]);
+	close(ends[1]);
+	wl_display_flush(display);
+	struct pollfd fd = {ends[0], POLLIN, 0};
+	if (poll(&fd, 1, 1500) > 0 && (fd.revents & POLLIN)) {
+		taken[ntaken++] = ends[0];
+		say("taking %d", ntaken);
+	} else {
+		close(ends[0]);
+	}
 }
 
 static void paste(struct wl_display *display) {
@@ -652,7 +691,18 @@ static void obey(struct wl_display *display, char *line) {
 		zwp_idle_inhibit_manager_v1_create_inhibitor(idle, it->wl);
 		wl_surface_commit(it->wl);
 	} else if (!strcmp(word[0], "copy") && clipboard) {
-		copy(word[2]);
+		copy(word[2], word[3], word[4]);
+	} else if (!strcmp(word[0], "withdraw") && offering) {
+		wl_data_source_destroy(offering); // still holding the write end
+		offering = NULL;
+	} else if (!strcmp(word[0], "take")) {
+		take(display);
+	} else if (!strcmp(word[0], "waiting")) {
+		for (int i = 0; i < ntaken; i++) {
+			struct pollfd fd = {taken[i], 0, 0};
+			poll(&fd, 1, 0);
+			say("pipe %d %s", i + 1, fd.revents & POLLHUP ? "closed" : "open");
+		}
 	} else if (!strcmp(word[0], "slowly")) {
 		slowly = true;
 	} else if (!strcmp(word[0], "rest") && held >= 0) {

@@ -31,34 +31,47 @@ IMAGE=${QOO_APP_IMAGE:-qoo-dev}
 PREFIX=qoo-share-$WAYLAND_DISPLAY
 SOCKET=${QOO_SOCKET:-$RUNTIME/qoo-$WAYLAND_DISPLAY.sock}
 
-# Which virtual screen was added to be shared at that port. It is written down, with
-# which qoo it was a screen of: the container can have ended by itself. (Its label says
-# it as well, for one from before that was so.)
-this_qoo() {
-	stat -c %i.%y "$SOCKET" 2>/dev/null | tr -d ' ' || true
-}
+# Which virtual screens were made to be shared at that port, and are there still. They
+# are written down, each with which qoo it is a screen of: the container can have ended by
+# itself, and that qoo too. (Its label says it as well, for one from before that was so.)
+QOO=$(stat -c %i.%.9Y "$SOCKET" 2>/dev/null || true)
 added_for() {
 	if [ -f "$RUNTIME/$PREFIX-$1.screen" ]; then
-		read -r one of <"$RUNTIME/$PREFIX-$1.screen" || true
-		[ -z "$of" ] || [ "$of" != "$(this_qoo)" ] || echo "$one"
+		[ -z "$QOO" ] || while read -r one of; do
+			[ "$of" != "$QOO" ] || printf '%s ' "$one"
+		done <"$RUNTIME/$PREFIX-$1.screen"
 	else
 		docker inspect -f '{{index .Config.Labels "qoo.screen"}}' "$PREFIX-$1" 2>/dev/null || true
 	fi
 }
+written() {
+	port=$1
+	shift
+	if [ $# = 0 ] || [ -z "$QOO" ]; then
+		rm -f "$RUNTIME/$PREFIX-$port.screen"
+	else
+		printf "%s $QOO\n" "$@" >"$RUNTIME/$PREFIX-$port.screen"
+	fi
+}
+# Take one away. (What was on it moves to one that is left.) Is it gone? If qoo does not
+# say so, it is not.
+gone() {
+	qooctl output-remove "$1" >/dev/null 2>&1 || true
+	there=$(qooctl outputs 2>/dev/null) || return 1
+	case $there in *"\"$1\""*) return 1 ;; esac
+}
 
-# End the one at that port. A virtual screen that was added for it goes with it,
-# unless it is to be kept ($2). (What was on it moves to one that is left.) It is
-# written down for as long as it is there, or qoo does not say that it is not.
+# End the one at that port. The virtual screens that were made for it go with it, but
+# for one that is to be kept ($2).
 end() {
 	added=$(added_for "$1")
 	docker rm -f "$PREFIX-$1" >/dev/null 2>&1 || true
-	if [ -n "$added" ]; then
-		[ "$added" != "${2:-}" ] || return 0
-		qooctl output-remove "$added" >/dev/null 2>&1 || true
-		left=$(qooctl outputs 2>/dev/null) || return 0
-		case $left in *"\"$added\""*) return 0 ;; esac
-	fi
-	rm -f "$RUNTIME/$PREFIX-$1.screen"
+	left=
+	for one in $added; do
+		[ "$one" != "${2:-}" ] && gone "$one" || left="$left $one"
+	done
+	# shellcheck disable=SC2086
+	written "$1" $left
 }
 
 if [ "${1:-}" = stop ]; then
@@ -190,27 +203,27 @@ undo() {
 	fi
 	[ -z "$GATE" ] || rm -rf "$GATE"
 	[ -z "$NET" ] || docker network rm "$NET" >/dev/null 2>&1 || true
-	[ -z "$ADDED" ] || qooctl output-remove "$ADDED" >/dev/null 2>&1 || true
-	[ -z "$ADDED" ] || rm -f "$RUNTIME/$PREFIX-$PORT.screen"
+	# shellcheck disable=SC2046
+	if [ -n "$ADDED" ] && gone "$ADDED"; then
+		written "$PORT" $(added_for "$PORT" | sed "s/$ADDED //")
+	fi
 }
 trap undo EXIT
 trap 'exit 1' HUP INT TERM
 
 if [ -n "$OLD" ] || gate_runs || [ -f "$RUNTIME/$PREFIX-$PORT.screen" ]; then
 	# (A virtual screen that is shared again stays, and goes with this one.)
-	KEPT=$(added_for "$PORT")
-	[ "$KEPT" = "$SCREEN" ] || KEPT=
-	[ -z "$KEPT" ] || echo "$KEPT $(this_qoo)" >"$RUNTIME/$PREFIX-$PORT.screen"
+	case " $(added_for "$PORT") " in *" $SCREEN "*) KEPT=$SCREEN ;; esac
 	end "$PORT" "$SCREEN"
 	rm -rf "$OLD_GATE"
 	WRONG=$(ports 5 $VNC_AT $WEB_AT) || fail "$WRONG"
 fi
 if [ -z "$SCREEN" ]; then
-	QOO=$(this_qoo)
 	SCREEN=$(qooctl output-add "$SIZE" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p')
 	[ -n "$SCREEN" ] || fail "could not add a virtual screen"
 	ADDED=$SCREEN
-	echo "$ADDED $QOO" >"$RUNTIME/$PREFIX-$PORT.screen"
+	# shellcheck disable=SC2046
+	written "$PORT" $(added_for "$PORT") "$ADDED"
 	echo "added virtual screen $SCREEN ($SIZE)"
 fi
 VNC="-p 127.0.0.1:$PORT:5900"

@@ -41,7 +41,7 @@ static bool all_read(int file, char *to, size_t size, off_t at) {
 static void all_written(int file, const char *from, size_t size) {
 	while (size > 0) {
 		ssize_t n = write(file, from, size);
-		if (n < 0 && errno != EINTR) {
+		if (n == 0 || (n < 0 && errno != EINTR)) {
 			return; // (there is no room for that much? Then there is some now)
 		} else if (n > 0) {
 			from += n, size -= (size_t)n;
