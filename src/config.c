@@ -302,7 +302,8 @@ static const char *setting_env(const char *key) {
 /* Is there a setting of this name? (Besides those with a variable, there are
  * families of them: a screen's desktops, how to lend, and so on.) */
 bool qoo_setting_known(const char *key) {
-	if (!strcmp(key, "reopen") || !strcmp(key, "sleep_after")) {
+	if (!strcmp(key, "reopen") || !strcmp(key, "sleep_after") || !strcmp(key, "widgets") ||
+			!strcmp(key, "widgets_ask")) {
 		return true;
 	}
 	if (qoo_desktop_setting_screen(key)) return true;

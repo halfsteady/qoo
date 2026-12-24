@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Widgets on the desktop.** A clock, a to-do list, the weather, the news, a drawing for several people, and more than twenty others. Right-click the desktop and choose *Add a widget…*. If the one you want is not there, say what it should do: it is made in some seconds, and you try it before you keep it, have it changed, or dismiss it. Everybody on that desktop can use a widget at the same time, with the rights they have there. They stay in place on infinite desktops and are there again after a restart. Nothing of this is there until `./dev widgets bundle` was used once: see `widgets/README.md`.
 - **Find people by name.** From ten people on, *Qooers* has a field to find them, in the list and in *Who may what*: just type. *New…* stays at the foot of the list, however long it is, and a line above the table says what counts more.
 - **Windows of a Mac, an alpha.** Apps that are shared on a Mac can be windows in qoo. *Mac windows* in Apps shows them and waits until something is shared there; the apps then join it in Apps, with their icons. Nothing of this is there until `./dev mac setup` was used once: see `mac/README.md`. Looking works. Typing and clicking is being tried, in TextEdit only.
 - **Long lists in Qooers keep their place.** Paging, renaming somebody, or going to somebody and back leaves the list where it was, also when others come in meanwhile. Names that begin alike show their end, long names of desktops take a second line, and the field for a new name shows what is typed last.

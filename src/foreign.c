@@ -109,6 +109,10 @@ void qoo_foreign_sync(struct qoo_server *server) {
 		if (!toplevel->mapped) {
 			continue;
 		}
+		if (toplevel->widget) {
+			qoo_foreign_unmap(toplevel);
+			continue;
+		}
 		if (!toplevel->foreign) {
 			foreign_map(toplevel);
 			if (!toplevel->foreign) {

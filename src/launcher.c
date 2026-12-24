@@ -592,6 +592,10 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 		} else if (app->builtin == QOO_APP_QOOERS) {
 			qoo_qooers_open(cursor, NULL, 0);
 			return false;
+		} else if (app->builtin == QOO_APP_WIDGETS) {
+			qoo_launcher_close(cursor);
+			qoo_widgets_open(cursor, NULL, 0);
+			return false;
 		} else if (app->builtin == QOO_APP_LOCK) {
 			qoo_launcher_close(cursor);
 			qoo_lock(server);

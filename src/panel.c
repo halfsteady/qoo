@@ -125,7 +125,8 @@ static bool panel_has(struct qoo_panel *panel, struct qoo_toplevel *toplevel) {
 		on = panel->view ? qoo_toplevel_view(toplevel) == panel->view :
 			qoo_toplevel_on_current(toplevel);
 	}
-	return toplevel->mapped && on && (toplevel->output == at || !toplevel->output);
+	return toplevel->mapped && !toplevel->widget && on &&
+		(toplevel->output == at || !toplevel->output);
 }
 
 static int panel_windows(struct qoo_panel *panel, struct qoo_toplevel **out,
@@ -452,7 +453,7 @@ static void panel_render(struct qoo_panel *panel) {
 		bool occupied[QOO_MAX_DESKTOPS] = {false};
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
-			if (toplevel->output == panel->output && toplevel->desktop >= 0 &&
+			if (!toplevel->widget && toplevel->output == panel->output && toplevel->desktop >= 0 &&
 					toplevel->desktop < QOO_MAX_DESKTOPS &&
 					(!panel->own || qoo_may(panel->own, toplevel, QOO_BOX))) {
 				occupied[toplevel->desktop] = true;
@@ -1195,7 +1196,7 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		qoo_desktop_words(output, d, cursor, label, sizeof(label), true);
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
-			windows += toplevel->mapped && toplevel->output == output &&
+			windows += toplevel->mapped && !toplevel->widget && toplevel->output == output &&
 				toplevel->desktop == d && qoo_may(cursor, toplevel, QOO_BOX);
 		}
 		SAY("%s", label);

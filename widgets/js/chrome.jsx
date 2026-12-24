@@ -1,0 +1,143 @@
+// What is around a widget while something is to be decided about it. qoo's own, and apart
+// from the widget: it cannot draw here, or press anything. `now` comes from the hub.
+export const widget = { name: "Around a widget" };
+
+const PLATE = "#14161c";
+
+function Bar({ now, height, children, tall }) {
+  return (
+    <Box left={0} right={0} top={height - now.below + 8} h={now.below - 8}>
+      <Col self="stretch" bg={PLATE} border="white/14" radius={14} px={7} py={tall ? 10 : 6} gap={8} justify={tall ? "start" : "center"}>{children}</Col>
+    </Box>
+  );
+}
+const Line = ({ children, ...p }) => <Row align="center" gap={6} {...p}>{children}</Row>;
+
+function Dots() {
+  const [n, setN] = useState(0);
+  useInterval(() => setN((n + 1) % 3), 320);
+  return <Row gap={5} align="center">{[0, 1, 2].map((i) => <Box key={i} w={6} h={6} radius={3} bg={i === n ? "accent" : "text/25"} />)}</Row>;
+}
+
+function useSeconds() {
+  const start = useRef(Date.now()), [n, setN] = useState(0);
+  useInterval(() => setN(Math.round((Date.now() - start.current) / 1000)), 1000);
+  return n;
+}
+
+function Making({ now, width, height }) {
+  const seconds = useSeconds();
+  return (
+    <Col left={0} top={0} w={width} h={height} bg={PLATE + "/97"} border="accent/45" radius={18} p={18} gap={10}>
+      <Row gap={10} align="center"><Icon name="sparkles" size={18} color="accent" /><Text weight="semibold" lines={1} flex={1}>{now.step}</Text><Dots /></Row>
+      <Text color="dim" lines={3}>{now.text}</Text>
+      <Spacer />
+      {now.lines > 0 && <Col gap={5} h={height > 200 ? 58 : 34} clip>
+        {Array.from({ length: height > 200 ? 5 : 3 }, (_, i) => {
+          const k = now.lines + i; // (as many lines as it has, and no two the same)
+          return <Box key={i} h={6} radius={3} w={24 + ((k * 37) % 60) + "%"} ml={(k * 13) % 3 * 12} bg={i ? "text/9" : "accent/50"} />;
+        })}
+      </Col>}
+      <Row align="center"><Text size="sm" color="faint" flex={1} tabular lines={1}>{now.lines ? now.lines + " lines" : seconds > 1 ? seconds + " s" : " "}</Text>
+        <Button size="sm" kind="quiet" onClick={() => hub({ op: "stop" })}>Stop</Button></Row>
+    </Col>
+  );
+}
+
+function Ask({ now, height, first = "" }) {
+  const [text, setText] = useState(first);
+  const go = (t) => { if (t.trim()) hub({ op: "ask", text: t }); };
+  return (
+    <Bar now={now} height={height} tall>
+      <Field focus value={text} onChange={setText} onSubmit={go} placeholder="What should be different?" h={36} minH={36} />
+      <Line><Button size="sm" kind="quiet" onClick={() => hub({ op: "back" })}>Back</Button><Spacer />
+        <Button size="sm" kind="primary" icon="arrow-up" disabled={!text.trim()} onClick={() => go(text)}>Change it</Button></Line>
+    </Bar>
+  );
+}
+
+function Setting({ f, value, set }) {
+  const [text, setText] = useState(value === undefined || value === null ? "" : String(value));
+  const put = (t) => { setText(t); if (f.type !== "number") set(t); else if (t.trim() !== "" && Number.isFinite(Number(t))) set(Number(t)); };
+  if (f.type === "boolean") return <Switch h={42} value={!!value} onChange={set}>{f.label}</Switch>;
+  return (
+    <Col gap={4}>
+      <Text size="sm" color="dim" lines={1}>{f.label}</Text>
+      {f.type === "choice" && f.options ? <Choice size="sm" options={f.options} value={value} onChange={set} />
+        : f.type === "color" ? <Row gap={6}>{["#6b9eff", "#4cc2ff", "#3ccf91", "#ffb347", "#ff6b6b", "#ff85bd", "#b38cff", "#f4d35e"].map((c) =>
+          <Box key={c} w={24} h={24} radius={12} bg={c} border={value === c ? "white" : undefined} borderW={2} onClick={() => set(c)} />)}</Row>
+        : <Field h={30} minH={30} value={text} onChange={put} />}
+    </Col>
+  );
+}
+
+function Settings({ now, height }) {
+  const [values, setValues] = useState(now.values ?? {});
+  return (
+    <Bar now={now} height={height} tall>
+      <Scroll flex={1} gap={10} px={5}>
+        {now.fields.length === 0 && <Text color="dim">There is nothing to set. Ask for a change instead.</Text>}
+        {now.fields.map((f) => <Setting key={f.key} f={f} value={values[f.key] ?? f.value} set={(value) => { setValues((v) => ({ ...v, [f.key]: value })); hub({ op: "set", key: f.key, value }); }} />)}
+      </Scroll>
+      <Line><Button size="sm" kind="quiet" icon="sparkles" onClick={() => hub({ op: "change" })}>Change…</Button><Spacer /><Button size="sm" kind="primary" onClick={() => hub({ op: "back" })}>Done</Button></Line>
+    </Bar>
+  );
+}
+
+function Said({ now, height, icon = "check", text, children }) {
+  useEffect(() => { const t = setTimeout(() => hub({ op: "done" }), 8000); return () => clearTimeout(t); }, [text]);
+  return <Bar now={now} height={height}><Line pl={6}><Icon name={icon} size={16} color={icon === "check" ? "good" : "warn"} /><Text flex={1} lines={1} weight="medium">{text}</Text>{children}</Line></Bar>;
+}
+
+export default function Chrome({ settings, width, height }) {
+  const now = settings.now;
+  if (!now) return null;
+  switch (now.state) {
+    case "making":
+      return <Making now={now} width={width} height={height} />;
+    case "changing":
+      return <Bar now={now} height={height}><Line pl={6}><Dots /><Text flex={1} lines={1} color="dim">{now.step === "Writing" ? "Changing it" : now.step}: {now.text}</Text>
+        <Button size="sm" kind="quiet" onClick={() => hub({ op: "stop" })}>Stop</Button></Line></Bar>;
+    case "trial":
+      return <Bar now={now} height={height}><Line>
+        <Button size="sm" kind="primary" icon="check" onClick={() => hub({ op: "keep" })}>Keep it</Button>
+        <Button size="sm" icon="sparkles" onClick={() => hub({ op: "change" })}>Change…</Button>
+        <Spacer />
+        {now.hosts.length > 0 && <Box tip={"Reads from " + now.hosts.join(", ")} w={24} h={24} align="center" justify="center" radius={8} onHover={() => {}}><Icon name="globe" size={15} color="faint" /></Box>}
+        {now.undo && <Button size="sm" kind="quiet" icon="undo-2" tip="As it was before the last change" onClick={() => hub({ op: "undo" })} />}
+        <Button size="sm" kind="quiet" onClick={() => hub({ op: "dismiss" })}>{now.change ? "Put it back" : "Dismiss"}</Button>
+      </Line></Bar>;
+    case "ask":
+      return <Ask now={now} height={height} />;
+    case "kept":
+      return <Said now={now} height={height} text="Kept"><Button size="sm" icon="bookmark" onClick={() => hub({ op: "save" })}>Save</Button><Button size="sm" icon="share-2" onClick={() => hub({ op: "share" })}>Share…</Button></Said>;
+    case "saved":
+      return <Said now={now} height={height} text="Saved to your widgets"><Button size="sm" kind="quiet" onClick={() => hub({ op: "done" })}>Done</Button></Said>;
+    case "said":
+      return <Said now={now} height={height} text={now.text} icon={now.bad ? "circle-alert" : "check"} />;
+    case "share":
+      return <Bar now={now} height={height} tall><Text px={5} size="sm" color="dim" lines={1}>What it is, without what is in it.</Text>
+        <Line><Button size="sm" kind="primary" icon="copy" onClick={() => hub({ op: "share-copy" })}>Copy</Button><Button size="sm" icon="file-down" onClick={() => hub({ op: "share-file" })}>As a file</Button><Spacer />
+          <Button size="sm" kind="quiet" onClick={() => hub({ op: "done" })}>Done</Button></Line></Bar>;
+    case "settings":
+      return <Settings now={now} height={height} />;
+    case "versions":
+      return <Bar now={now} height={height} tall><Scroll flex={1} gap={2}>
+        {now.asks.map((a) => <Row key={a.version} h={36} px={8} gap={8} align="center" radius={8} bg={a.version === now.now ? "text/10" : undefined} onClick={() => hub({ op: "version", version: a.version })}>
+          <Text flex={1} lines={1}>{a.text}</Text><Text size="xs" color="faint">{a.by ? a.by + ", " : ""}{format.ago(a.at * 1000)}</Text></Row>)}
+      </Scroll><Line><Spacer /><Button size="sm" kind="quiet" onClick={() => hub({ op: "done" })}>Done</Button></Line></Bar>;
+    case "failed":
+    case "broken": {
+      const broken = now.state === "broken", body = <>
+        <Row gap={10} align="center"><Icon name="circle-alert" size={18} color="warn" /><Text weight="semibold" flex={1} lines={1}>{broken ? "It stopped working" : "That did not work out"}</Text></Row>
+        {(broken || now.new) && <Text color="dim" size="sm" lines={4}>{now.why}</Text>}
+        <Spacer />
+        <Row gap={8}><Button size="sm" kind="primary" icon={broken ? "wrench" : "rotate-cw"} onClick={() => hub({ op: broken ? "fix" : "again" })}>{broken ? "Fix it" : "Try again"}</Button>
+          <Spacer /><Button size="sm" kind="quiet" onClick={() => hub({ op: broken ? "remove" : "dismiss" })}>{broken ? "Remove" : "Dismiss"}</Button></Row></>;
+      if (now.below) return <Bar now={now} height={height}><Line pl={6} tip={now.why}><Icon name="circle-alert" size={16} color="warn" /><Text flex={1} lines={1}>{now.why}</Text>
+        <Button size="sm" onClick={() => hub({ op: "again" })}>Try again</Button><Button size="sm" kind="quiet" onClick={() => hub({ op: "dismiss" })}>Leave it</Button></Line></Bar>;
+      return <Col left={0} top={0} w={width} h={height} bg={PLATE + "/97"} border="warn/40" radius={18} p={18} gap={10}>{body}</Col>;
+    }
+  }
+  return null;
+}

@@ -86,7 +86,8 @@ enum action {
 	ACT_ZOOM_IN, ACT_ZOOM_OUT, ACT_ZOOM_RESET, ACT_ZOOM_ALL,
 	ACT_NOTICES, ACT_NOTICE, ACT_CLEAR_NOTICES,
 	ACT_WIN_NEAR, ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
-	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
+	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIDGET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
+	ACT_WIDGET_ADD,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
 	ACT_Q_SCREEN, ACT_Q_LEVEL, ACT_Q_OPENS, ACT_Q_ADMIN, ACT_Q_DESK, ACT_Q_ONLY,
 	ACT_Q_MORE, ACT_Q_FORGET, ACT_Q_ENTER, ACT_Q_END,
@@ -284,6 +285,7 @@ static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 			qoo_output_by_name(server, ref) : toplevel ? toplevel->output : NULL;
 		/* (Nor is anything put where they may not be themselves.) */
 		return toplevel && qoo_may(cursor, toplevel, QOO_ALL) &&
+			(action != ACT_WIN_STICKY || toplevel->sticky || !qoo_cursor_restricted(cursor)) &&
 			(action != ACT_WIN_SEND_DESK || qoo_desktop_open_to(to, b, cursor)) &&
 			(action != ACT_WIN_SEND_SCREEN || !to ||
 			qoo_desktop_open_to(to, to->desktop, cursor));
@@ -296,6 +298,7 @@ static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 	case ACT_WIN_TOP: snprintf(line, sizeof(line), "pin %u top", window); break;
 	case ACT_WIN_STICKY: snprintf(line, sizeof(line), "pin %u desktops", window); break;
 	case ACT_WIN_MIN: snprintf(line, sizeof(line), "minimize %u", window); break;
+	case ACT_WIDGET: // (what it does itself, and is asked to as whoever chose it)
 	case ACT_WIN_CLOSE: snprintf(line, sizeof(line), "close %u", window); break;
 	case ACT_WIN_SEND_DESK:
 		snprintf(line, sizeof(line), "send %u desktop %d", window, b + 1);
@@ -602,6 +605,65 @@ static int notice_draw(cairo_t *cr, struct qoo_sheet *sheet, struct sheet_row *r
 	return h;
 }
 
+/* The widgets on a desktop: they have no name in the bar, and one can be under a window. */
+static void add_widget_rows(struct qoo_sheet *sheet, struct qoo_server *server,
+		struct qoo_cursor *by, struct qoo_output *output, int desktop) {
+	bool any = false;
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
+		if (!toplevel->widget || !toplevel->mapped || toplevel->output != output ||
+				(toplevel->desktop != desktop && !toplevel->sticky) || !qoo_sees(by, toplevel)) {
+			continue;
+		}
+		if (!any) {
+			add_header(sheet, "Widgets here");
+		}
+		any = true;
+		char id[48];
+		snprintf(id, sizeof(id), "widget-%u", toplevel->id);
+		struct sheet_row *row = add_item(sheet, id, qoo_toplevel_title(toplevel), ACT_LIST_MENU);
+		row->window = toplevel->id;
+		row->disabled = !qoo_may_use(by, toplevel);
+	}
+	if (qoo_widgets_there(server) && !is_lent(server, by) && by &&
+			qoo_may_open_on(by->who, output, desktop)) {
+		if (!any) {
+			add_sep(sheet);
+		}
+		add_item(sheet, "widget-add", "Add a widget…", ACT_WIDGET_ADD);
+	}
+}
+
+/* What can be done with a widget, besides what goes for any window: what it says itself. */
+static void add_widget_items(struct qoo_sheet *sheet, struct qoo_toplevel *toplevel) {
+	const char *menu = qoo_widget_menu(toplevel);
+	char *copy = menu ? strdup(menu) : NULL, *rest = copy, *line;
+	bool any = false;
+	for (int most = 24; most > 0 && (line = strsep(&rest, "\n")); most--) { // (qoo's own have to fit)
+		char *label = strchr(line, '=');
+		if (!label || !label[1]) {
+			continue;
+		}
+		*label++ = '\0';
+		char id[48];
+		snprintf(id, sizeof(id), "do-%s", line);
+		struct sheet_row *row = add_item(sheet, id, label, ACT_WIDGET);
+		snprintf(row->ref, sizeof(row->ref), "%s", line);
+		any = true;
+	}
+	free(copy);
+	if (any) {
+		add_sep(sheet);
+	}
+	add_item(sheet, "every-desktop", "On every desktop", ACT_WIN_STICKY)->check =
+		toplevel->sticky;
+	add_item(sheet, "on-top", "Above the windows", ACT_WIN_TOP)->check = toplevel->on_top;
+	if (!toplevel->hands) {
+		struct sheet_row *row = add_item(sheet, "do-window", "A window again", ACT_WIDGET);
+		snprintf(row->ref, sizeof(row->ref), "window");
+	}
+}
+
 static bool build_desktop_menu(struct qoo_sheet *sheet,
 		struct qoo_server *server, struct qoo_cursor *by) {
 	struct qoo_output *output = screen_of(server, sheet->output);
@@ -656,6 +718,7 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	if (admin && (owner || !output->desktop_owner[d])) {
 		add_who_rows(sheet, server, by->who, owner, output, d);
 	}
+	add_widget_rows(sheet, server, by, output, d);
 	add_sep(sheet);
 	if (admin) {
 		add_item(sheet, "share", "Lend a cursor to an agent…", ACT_OPEN_AGENTS);
@@ -690,7 +753,7 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 		int windows = 0;
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
-			windows += toplevel->mapped && toplevel->output == output &&
+			windows += toplevel->mapped && !toplevel->widget && toplevel->output == output &&
 				toplevel->desktop == d && qoo_may(by, toplevel, QOO_BOX);
 		}
 		snprintf(id, sizeof(id), "desktop-%d", d + 1);
@@ -787,7 +850,7 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by) {
 				qoo_toplevel_by_id(output->server, row->a) : NULL;
 			bool here = window ? window->output == output : !strcmp(row->ref, screen) &&
 				((row->action >= ACT_DESK_GO && row->action <= ACT_DESK_LEVEL) ||
-				row->action == ACT_LIST_DESKTOP ||
+				row->action == ACT_LIST_DESKTOP || row->action == ACT_WIDGET_ADD ||
 				row->action == ACT_Q_DESK || row->action == ACT_Q_ONLY);
 			if (!here || row->b < index) {
 				continue;
@@ -831,14 +894,19 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 	if (by && by->own) { // (the rest is no matter of their own screen)
 		add_header(sheet, "For everyone who sees it");
 	}
-	if (!toplevel->fullscreen && (!plane || toplevel->tile == QOO_TILE_MAXIMIZED)) {
+	if (toplevel->widget) {
+		add_widget_items(sheet, toplevel);
+	}
+	if (!toplevel->widget && !toplevel->fullscreen && (!plane || toplevel->tile == QOO_TILE_MAXIMIZED)) {
 		add_item(sheet, "maximize", toplevel->tile == QOO_TILE_MAXIMIZED ?
 			"Restore" : "Maximize", ACT_WIN_MAX);
 	}
-	add_item(sheet, "fullscreen", toplevel->fullscreen ? "Leave full screen" :
-		qoo_toplevel_full_apart(toplevel) ? "Full screen, on its own desktop" :
-		"Full screen", ACT_WIN_FULL);
-	if (!toplevel->fullscreen && !plane) {
+	if (!toplevel->widget) {
+		add_item(sheet, "fullscreen", toplevel->fullscreen ? "Leave full screen" :
+			qoo_toplevel_full_apart(toplevel) ? "Full screen, on its own desktop" :
+			"Full screen", ACT_WIN_FULL);
+	}
+	if (!toplevel->widget && !toplevel->fullscreen && !plane) {
 		row = row_add(sheet, ROW_SNAP, "snap", "");
 		row->action = ACT_WIN_TILE;
 		row->b = -1;
@@ -848,12 +916,12 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 			}
 		}
 	}
-	if (!plane || toplevel->on_top) {
+	if (!toplevel->widget && (!plane || toplevel->on_top)) {
 		add_sep(sheet);
 		row = add_item(sheet, "on-top", "Keep on top", ACT_WIN_TOP);
 		row->check = toplevel->on_top;
 	}
-	if (toplevel->sticky) {
+	if (toplevel->sticky && !toplevel->widget) {
 		row = add_item(sheet, "every-desktop", "On every desktop", ACT_WIN_STICKY);
 		row->check = true;
 		row->disabled = toplevel->fullscreen;
@@ -892,8 +960,13 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 		add_who_rows(sheet, server, by->who, toplevel, NULL, 0);
 	}
 	add_sep(sheet);
-	add_item(sheet, "minimize", "Minimize", ACT_WIN_MIN);
-	row = add_item(sheet, "close", "Close", ACT_WIN_CLOSE);
+	if (!toplevel->widget) {
+		add_item(sheet, "minimize", "Minimize", ACT_WIN_MIN);
+		row = add_item(sheet, "close", "Close", ACT_WIN_CLOSE);
+	} else {
+		row = add_item(sheet, "remove", "Remove", ACT_WIDGET);
+		snprintf(row->ref, sizeof(row->ref), "remove");
+	}
 	row->danger = true;
 	for (int i = 0; i < sheet->nrows; i++) {
 		row = &sheet->rows[i];
@@ -1167,7 +1240,7 @@ static int open_windows(struct qoo_server *server) {
 	int count = 0;
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
-		count += toplevel->mapped;
+		count += toplevel->mapped && !toplevel->widget; // (those come back)
 	}
 	return count;
 }
@@ -4026,7 +4099,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		action = ACT_NONE; // (that screen has been turned off)
 	} else if (!admin && action != ACT_DESK_GO && action != ACT_OPEN_SETTINGS && action != ACT_OPEN_QOOERS &&
 			action != ACT_LIST_DESKTOP && action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_BACK &&
-			action != ACT_BACK_ONE && action != ACT_NONE) {
+			action != ACT_BACK_ONE && action != ACT_WIDGET_ADD && action != ACT_NONE) {
 		action = ACT_NONE; // (the rest is about how qoo is set up)
 	}
 	/* What was chosen, of what there is to choose from. Pressed again, it is
@@ -4077,6 +4150,12 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_launcher_close(cursor);
 		if (output && row.b < output->ndesktops) {
 			qoo_menu_desktop(cursor, output, row.b);
+		}
+		return false;
+	case ACT_WIDGET_ADD:
+		qoo_launcher_close(cursor);
+		if (output && row.b < output->ndesktops) {
+			qoo_widgets_open(cursor, output, row.b);
 		}
 		return false;
 	case ACT_OPEN_AGENTS:
@@ -4215,6 +4294,13 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	case ACT_WIN_CLOSE:
 		wlr_xdg_toplevel_send_close(window->xdg_toplevel);
+		break;
+	case ACT_WIDGET:
+		if (!strcmp(row.ref, "window")) {
+			qoo_widget_set(window, false, NULL);
+		} else {
+			qoo_widget_chosen(window, cursor, row.ref);
+		}
 		break;
 	case ACT_WIN_SEND_DESK:
 		qoo_toplevel_send_to_desktop(window, row.b);

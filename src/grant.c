@@ -212,6 +212,7 @@ void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 	} else if (cursor) {
 		qoo_sleep_schedule(qoo_cursor_output(cursor));
 	}
+	qoo_widgets_again(server);
 	qoo_panel_update(server);
 }
 
@@ -395,6 +396,7 @@ void qoo_views_changed(struct qoo_server *server) {
 /* Something on this screen (every screen, with none given) is no longer
  * where a picture of it shows it: a window, a launcher, a notification. */
 void qoo_arrange_changed(struct qoo_server *server, struct qoo_output *output) {
+	qoo_widgets_look(server);
 	if (output) {
 		output->arrange++;
 		qoo_plane_touch(output);
@@ -429,6 +431,7 @@ void qoo_arrange_changed_at(struct qoo_server *server, const struct wlr_box *box
 }
 
 void qoo_arrange_changed_of(struct qoo_toplevel *toplevel) {
+	qoo_widget_moved(toplevel);
 	struct qoo_shadow *view = qoo_toplevel_view(toplevel);
 	if (view) {
 		qoo_view_changed(view);
@@ -709,7 +712,7 @@ void qoo_grant_ask_write(struct qoo_server *server, FILE *out) {
 /* The window a command is about, by where its number is: NULL if it is not
  * about one. */
 static const char *command_window(char *const *word) {
-	static const char *const about[] = {"close", "minimize", "tile",
+	static const char *const about[] = {"close", "minimize", "tile", "place",
 		"fullscreen", "pin", "send", NULL};
 	for (int i = 0; about[i]; i++) {
 		if (!strcmp(word[0], about[i])) {
@@ -873,7 +876,7 @@ static const char *check_words(struct qoo_server *server,
 	}
 	/* Looking around, and handling windows the way anyone at the desk can. */
 	static const char *const plain[] = {"windows", "desktops", "outputs",
-		"panel", "close", "minimize", "tile", "fullscreen", "pin", "send", NULL};
+		"panel", "close", "minimize", "tile", "place", "fullscreen", "pin", "send", NULL};
 	if (one_of(word[0], plain)) {
 		return NULL;
 	}

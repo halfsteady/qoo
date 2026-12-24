@@ -20,13 +20,13 @@ static const float color_titlebar_active[4] = {0.21f, 0.22f, 0.27f, 1.0f};
 static const float color_title[4] = {0.92f, 0.93f, 0.95f, 1.0f};
 static const float color_title_dim[4] = {0.60f, 0.62f, 0.66f, 1.0f};
 
-/* A full-screen window has no frame at all. */
+/* A full-screen window has no frame at all, and a widget neither. */
 static int titlebar_height(struct qoo_toplevel *toplevel) {
-	return toplevel->ssd && !toplevel->fullscreen ? QOO_TITLEBAR : 0;
+	return toplevel->ssd && !toplevel->fullscreen && !toplevel->widget ? QOO_TITLEBAR : 0;
 }
 
 static int border_width(struct qoo_toplevel *toplevel) {
-	return toplevel->fullscreen ? 0 : QOO_BORDER;
+	return toplevel->fullscreen || toplevel->widget ? 0 : QOO_BORDER;
 }
 
 int qoo_toplevel_border(struct qoo_toplevel *toplevel) {
@@ -554,6 +554,7 @@ void qoo_toplevel_refresh_focus(struct qoo_toplevel *toplevel) {
 	part_color(toplevel, toplevel->titlebar,
 		count > 0 ? color_titlebar_active : color_titlebar);
 	toplevel_render_title(toplevel, count > 0 ? count * 14 + 2 : 0);
+	qoo_widget_focused(toplevel);
 
 	if (toplevel->xdg_toplevel->base->initialized) {
 		wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, count > 0);
@@ -724,7 +725,8 @@ static void stack(struct qoo_toplevel **order, int i) {
 }
 
 /* Every window where it belongs: `first` (may be NULL) in front, with its dialogs;
- * above it the ones that are pinned on top, with theirs; and the others as they were.
+ * above it the ones that are pinned on top, with theirs; and the others as they were, the
+ * widgets last.
  * `old`, `order`: as they are in the list, and as they are to be. */
 static int in_order(struct qoo_server *server, struct qoo_toplevel *first,
 		struct qoo_toplevel **old, struct qoo_toplevel **order) {
@@ -742,12 +744,12 @@ static int in_order(struct qoo_server *server, struct qoo_toplevel *first,
 			raised[n++] = old[i];
 		}
 	}
-	bool over[count + 1];
+	int over[count + 1];
 	for (int i = 0; i < n; i++) {
-		over[i] = qoo_toplevel_over(raised[i]);
+		over[i] = qoo_toplevel_over(raised[i]) ? 1 : raised[i]->widget ? -1 : 0;
 	}
 	n = 0;
-	for (int above = 1; above >= 0; above--) {
+	for (int above = 1; above >= -1; above--) {
 		for (int i = 0; i < all; i++) {
 			if (over[i] == above) {
 				order[n++] = raised[i];
@@ -1014,7 +1016,7 @@ static void toplevel_send_tile_state(struct qoo_toplevel *toplevel) {
 /* Fill the screen, fill one half of it, or go back to floating. */
 void qoo_toplevel_set_tile(struct qoo_toplevel *toplevel, enum qoo_tile tile) {
 	if (!toplevel->mapped || toplevel->tile == tile || toplevel->fullscreen ||
-			toplevel_being_dragged(toplevel)) {
+			toplevel->widget || toplevel_being_dragged(toplevel)) {
 		return;
 	}
 	struct wlr_box box;
@@ -1177,7 +1179,7 @@ bool qoo_toplevel_full_apart(struct qoo_toplevel *toplevel) {
 void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen,
 		bool aside) {
 	struct qoo_server *server = toplevel->server;
-	if (!toplevel->mapped || toplevel->fullscreen == fullscreen ||
+	if (!toplevel->mapped || toplevel->fullscreen == fullscreen || toplevel->widget ||
 			toplevel_being_dragged(toplevel)) {
 		return;
 	}
@@ -1272,7 +1274,7 @@ void qoo_toplevel_float_for_drag(struct qoo_toplevel *toplevel, double lx) {
 /* Hide a window without closing it; its panel button brings it back. */
 void qoo_toplevel_set_minimized(struct qoo_toplevel *toplevel, bool minimized) {
 	struct qoo_server *server = toplevel->server;
-	if (!toplevel->mapped || toplevel->minimized == minimized) {
+	if (!toplevel->mapped || toplevel->minimized == minimized || toplevel->widget) {
 		return;
 	}
 	if (minimized) {
@@ -1712,14 +1714,14 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	/* Whose it is: the cursor that asked for it, if it said so (it may have
 	 * asked an app that someone else is running); or the app's own. */
 	struct qoo_launch *launch = qoo_launch_by_number(server, toplevel->asked_by);
-	struct qoo_cursor *owner = launch ?
-		qoo_cursor_by_id(server, launch->cursor_id) : NULL;
+	struct qoo_cursor *owner = launch ? qoo_cursor_by_id(server, launch->cursor_id) :
+		qoo_widget_asker(toplevel);
 	struct qoo_cursor *actor = qoo_cseat_actor(toplevel->cseat);
 	/* (An app that was running may have opened it for a launch it says nothing
 	 * of yet. The first window of a program is that program's own.) */
 	toplevel->asked = owner || !toplevel->cseat->had_window ||
 		(actor && !qoo_cursor_program(actor));
-	if (!owner) {
+	if (!owner && !toplevel->widget) {
 		owner = qoo_cseat_owner_cursor(toplevel->cseat);
 		opened_for(toplevel, owner, OPENED_THERE);
 		struct qoo_cursor *other = launched_elsewhere(toplevel, owner, &direct, &by_name);
@@ -1727,9 +1729,11 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 			owner = other;
 			opened_for(toplevel, other, OPENED_GUESS);
 		}
-	} else {
+	} else if (owner) {
 		opened_for(toplevel, owner, OPENED_LAUNCHED);
-		launch->used = true;
+		if (launch) {
+			launch->used = true;
+		}
 	}
 	toplevel->cseat->had_window = true;
 	uint32_t came_of = owner && launch ? launch->number : 0;
@@ -1797,6 +1801,10 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	int step = (int)(toplevel->id % 6) * 28;
 	int x = owner ? (int)lx - frame.width / 2 + step : area.x + 60 + step;
 	int y = owner ? (int)ly - frame.height / 2 + step : area.y + 60 + step;
+	if (toplevel->hands) { // (where widgets are found: a large one, and it opens by itself)
+		x = area.x + (area.width - frame.width) / 2;
+		y = area.y + (area.height - frame.height) / 2;
+	}
 	if (area.width > 0 && area.height > 0) {
 		if (x + frame.width > area.x + area.width) x = area.x + area.width - frame.width;
 		if (y + frame.height > area.y + area.height) y = area.y + area.height - frame.height;
@@ -1817,10 +1825,14 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	qoo_toplevel_restack(server); // (it is drawn where it was made, or was last)
 	qoo_toplevel_raise(toplevel);
 
-	bool placed = qoo_reopen_mapped(toplevel, owner, start, by_name);
+	bool placed = toplevel->widget ? qoo_widget_put(toplevel) :
+		qoo_reopen_mapped(toplevel, owner, start, by_name);
 	qoo_toplevel_refresh_focus(toplevel);
-	if (owner && !(start && start->orphan && placed)) focus_opened(owner, toplevel, placed);
-	if (!placed && toplevel->xdg_toplevel->requested.fullscreen && !users_doing(toplevel)) {
+	if (owner && !toplevel->widget && !(start && start->orphan && placed)) {
+		focus_opened(owner, toplevel, placed);
+	}
+	if (!placed && toplevel->xdg_toplevel->requested.fullscreen && !users_doing(toplevel) &&
+			!toplevel->hands) { // (one that came by the widgets' door does not ask for that)
 		qoo_toplevel_set_fullscreen(toplevel, true, owner ? qoo_cursor_roams(owner) :
 			agents_doing(toplevel));
 	}
@@ -1911,6 +1923,7 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 
 	qoo_drag_unmap(toplevel);
 	qoo_effect_close(toplevel);
+	qoo_widget_closed(toplevel, false);
 	toplevel->mapped = false;
 	toplevel->minimized = false;
 	toplevel->tile = QOO_TILE_NONE;
@@ -1955,6 +1968,7 @@ static void toplevel_handle_commit(struct wl_listener *listener, void *data) {
 	}
 	if (toplevel->mapped) {
 		toplevel_layout(toplevel);
+		qoo_widget_sized(toplevel);
 	}
 }
 
@@ -1995,6 +2009,7 @@ static void toplevel_handle_destroy(struct wl_listener *listener, void *data) {
 		}
 	}
 	qoo_audiences_forget(toplevel->server, toplevel->id);
+	qoo_widget_closed(toplevel, true);
 	toplevel_drop_decoration(toplevel);
 	qoo_foreign_unmap(toplevel);
 	qoo_effect_drop(toplevel);
@@ -2052,7 +2067,7 @@ static void toplevel_handle_request_maximize(struct wl_listener *listener,
 		return;
 	}
 	bool maximized = toplevel->tile == QOO_TILE_MAXIMIZED;
-	if (toplevel->mapped && !users_doing(toplevel) &&
+	if (toplevel->mapped && !users_doing(toplevel) && !toplevel->hands &&
 			toplevel->xdg_toplevel->requested.maximized != maximized) {
 		qoo_toplevel_toggle_maximize(toplevel);
 	}
@@ -2063,7 +2078,8 @@ static void toplevel_handle_request_minimize(struct wl_listener *listener,
 		void *data) {
 	struct qoo_toplevel *toplevel =
 		wl_container_of(listener, toplevel, request_minimize);
-	if (toplevel->xdg_toplevel->requested.minimized && !users_doing(toplevel)) {
+	if (toplevel->xdg_toplevel->requested.minimized && !users_doing(toplevel) &&
+			!toplevel->hands) {
 		qoo_toplevel_set_minimized(toplevel, true);
 	}
 }
@@ -2075,7 +2091,7 @@ static void toplevel_handle_request_fullscreen(struct wl_listener *listener,
 	if (!toplevel->xdg_toplevel->base->initialized) {
 		return;
 	}
-	if (toplevel->mapped && !users_doing(toplevel)) {
+	if (toplevel->mapped && !users_doing(toplevel) && !toplevel->hands) {
 		qoo_toplevel_set_fullscreen(toplevel,
 			toplevel->xdg_toplevel->requested.fullscreen, agents_doing(toplevel));
 	}

@@ -232,6 +232,7 @@ static void lock_resync(struct qoo_server *server) {
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());
 	}
+	qoo_widgets_again(server);
 	qoo_panel_update(server);
 }
 

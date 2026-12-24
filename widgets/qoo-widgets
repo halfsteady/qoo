@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""qoo-widgets — widgets on qoo's desktops.
+
+    qoo-widgets open [BY] [OUTPUT DESKTOP [X Y]] where they are found and asked for
+    qoo-widgets ask 'the weather in Oslo'        have one made, and try it
+    qoo-widgets change ID 'make it larger'       have it changed
+    qoo-widgets keep ID | dismiss ID             what was made or changed: stay, or go back
+    qoo-widgets add NAME                         one from the library
+    qoo-widgets list | library                   those on the desktops | those there are
+    qoo-widgets remove ID | back ID              take one away | bring it back
+    qoo-widgets source ID                        its file
+    qoo-widgets try FILE [ID]                    show a file as a widget (or as a change to
+                                                 that one): for those who write them
+    qoo-widgets check FILE [PICTURE.png]         run it out of sight: what is wrong with it?
+    qoo-widgets api                              how a widget is written
+    qoo-widgets serve [--kept]                   what runs them all (--kept: it ends at once
+                                                 if there are none)
+    qoo-widgets start [--kept]                   the same, and once more if something stops
+                                                 it: that is how qoo starts it
+"""
+import json
+import os
+import socket
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+
+
+def call(m, start=True):
+    from hub import hub
+    for n in range(40):
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.connect(hub.socket_path())
+            break
+        except OSError:
+            s.close()
+            if not start:
+                return {"ok": False, "error": "nothing is running (qoo-widgets serve)"}
+            if n == 0 and os.fork() == 0:
+                os.setsid()
+                log = os.open(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "qoo-widgets.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                os.dup2(os.open("/dev/null", os.O_RDONLY), 0)
+                os.dup2(log, 1)
+                os.dup2(log, 2)
+                os.execv(sys.executable, [sys.executable, os.path.realpath(__file__), "start"])
+            time.sleep(0.1)
+    else:
+        return {"ok": False, "error": "it did not start (see qoo-widgets.log in XDG_RUNTIME_DIR)"}
+    f = s.makefile("rwb")
+    f.write(json.dumps(m).encode() + b"\n")
+    f.flush()
+    return json.loads(f.readline() or '{"ok": false, "error": "it stopped"}')
+
+
+def main(argv):
+    what, rest = (argv[0] if argv else "help"), argv[1:]
+    place = None
+    by = int(os.environ.get("QOO_CURSOR") or 1) # (what qoo starts for somebody knows who that is)
+    if what == "start": # (a shell takes less room to wait in than this does)
+        os.execv("/bin/sh", ["sh", "-c", '"$@"; [ $? -le 128 ] || exec "$@"', "sh", sys.executable, os.path.realpath(__file__), "serve", *rest])
+    if what == "serve":
+        import asyncio
+        from hub import hub, library
+        if "--kept" not in rest or library.all_kept():
+            hub.under_a_lid([os.path.realpath(__file__), *argv])
+        return asyncio.run(hub.Hub().serve("--kept" in rest))
+    if what in ("help", "-h", "--help"):
+        print(__doc__)
+        return 0
+    if what == "api":
+        print(open(os.path.join(HERE, "API.md")).read())
+        return 0
+    if what == "open":
+        if len(rest) >= 3:
+            place = {"output": rest[1], "desktop": int(rest[2])}
+        if len(rest) >= 5:
+            place.update(x=int(float(rest[3])), y=int(float(rest[4])))
+        r = call({"op": "open", "by": int(rest[0]) if rest else by, "place": place})
+    elif what == "ask" and rest:
+        r = call({"op": "ask", "text": " ".join(rest), "by": by})
+    elif what == "change" and len(rest) > 1:
+        r = call({"op": "do", "id": rest[0], "what": "ask", "args": {"text": " ".join(rest[1:])}})
+    elif what in ("keep", "dismiss", "remove", "save", "duplicate") and rest:
+        r = call({"op": "do", "id": rest[0], "what": what})
+    elif what == "do" and len(rest) > 1: # ID WHAT [JSON]: any of the chrome's
+        r = call({"op": "do", "id": rest[0], "what": rest[1], "args": json.loads(rest[2]) if len(rest) > 2 else {}})
+    elif what in ("add", "back", "source") and rest:
+        r = call({"op": what, "id": rest[0], "by": by})
+        if what == "source" and r.get("ok"):
+            print(r["source"])
+            return 0
+    elif what == "try" and rest:
+        r = call({"op": "try", "source": open(rest[0]).read(), "by": by, **({"id": rest[1]} if len(rest) > 1 else {})})
+    elif what == "check" and rest:
+        r = call({"op": "check", "source": open(rest[0]).read(), "shot": os.path.abspath(rest[1]) if len(rest) > 1 else None})
+    elif what in ("list", "library", "quit"):
+        r = call({"op": what}, start=what != "quit")
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    print(json.dumps(r, ensure_ascii=False))
+    return 0 if r.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

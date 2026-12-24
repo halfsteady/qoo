@@ -276,7 +276,16 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 		toplevel->minimized ? "true" : "false", qoo_tile_name(toplevel->tile),
 		toplevel->fullscreen ? "true" : "false",
 		toplevel->on_top ? "true" : "false", toplevel->sticky ? "true" : "false");
+	if (toplevel->widget) {
+		fputs(",\"widget\":true", out);
+	}
 	if (!toplevel->server->ipc_cursor) { // (not a lent cursor's business)
+		char *where = qoo_widget_where(toplevel);
+		if (where) {
+			fputs(",\"kept\":", out);
+			qoo_json_string(out, where);
+			free(where);
+		}
 		fputs(",\"seen_by\":", out);
 		qoo_json_string(out, toplevel->seen_by);
 	}
@@ -1343,8 +1352,98 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			reply_error(out, "no such window");
 			return;
 		}
-		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+		if (toplevel->widget) {
+			qoo_widget_chosen(toplevel, server->ipc_cursor, "remove");
+		} else {
+			wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+		}
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "place")) {
+		/* place WINDOW X Y: with its corner there, by the numbers that windows gives. */
+		struct qoo_toplevel *toplevel =
+			qoo_toplevel_by_id(server, (uint32_t)atoi(qoo_next_word(&rest)));
+		double x, y;
+		if (!toplevel || !toplevel->mapped || !toplevel->output) {
+			reply_error(out, "no such window");
+			return;
+		} else if (!qoo_number(qoo_next_word(&rest), &x) || !qoo_number(qoo_next_word(&rest), &y)) {
+			reply_error(out, "usage: place WINDOW X Y");
+			return;
+		} else if (toplevel->fullscreen) {
+			reply_error(out, "that window is full screen");
+			return;
+		}
+		/* (Out of sight it could be anywhere; and one that is lent a cursor could not carry
+		 * it off its screen either.) */
+		if ((server->ipc_cursor || qoo_toplevel_view(toplevel)) &&
+				!wlr_box_contains_point(&toplevel->output->box, x, y)) {
+			reply_error(out, "that place is not on its screen");
+			return;
+		}
+		struct wlr_box box;
+		struct qoo_map map;
+		qoo_toplevel_set_tile(toplevel, QOO_TILE_NONE);
+		qoo_toplevel_frame_box(toplevel, &box);
+		qoo_toplevel_map(toplevel, &map);
+		wlr_scene_node_set_position(&toplevel->tree->node, (int)round((x - map.x) / map.zoom),
+			(int)round((y - map.y) / map.zoom));
+		qoo_toplevel_update_visibility(toplevel);
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "widget")) {
+		/* widget WINDOW on [KEPT] | off: lay a window on the desktop (where it was, by
+		 * what `windows` said of it then), or have it be one again.
+		 * widget WINDOW choose WHAT: as from its menu.
+		 * widget WINDOW above on|off: above the windows, while something is decided. */
+		struct qoo_toplevel *toplevel =
+			qoo_toplevel_by_id(server, (uint32_t)atoi(qoo_next_word(&rest)));
+		char *what = qoo_next_word(&rest);
+		if (!toplevel || !toplevel->mapped) {
+			reply_error(out, "no such window");
+			return;
+		} else if (!strcmp(what, "on") || !strcmp(what, "off")) {
+			if (toplevel->hands) {
+				reply_error(out, "that is for it to say");
+				return;
+			}
+			unescape(rest);
+			qoo_widget_set(toplevel, !strcmp(what, "on"), rest);
+		} else if (!strcmp(what, "choose") && toplevel->widget && rest[0]) {
+			qoo_widget_chosen(toplevel, NULL, qoo_next_word(&rest));
+		} else if (!strcmp(what, "above") && (!strcmp(rest, "on") || !strcmp(rest, "off"))) {
+			if (!qoo_widget_above(toplevel, !strcmp(rest, "on"))) {
+				reply_error(out, "that is no widget of the program that runs them");
+				return;
+			}
+		} else {
+			reply_error(out, "usage: widget WINDOW on|off, above on|off, or choose WHAT");
+			return;
+		}
+		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "widget-acted")) {
+		/* widget-acted PID CURSOR: has that one just pressed something in a window of the
+		 * widget that is this process? (0: was it chosen from its menu by `widget`?) Each
+		 * press is answered for once. And may they do everything with it? */
+		int pid = atoi(qoo_next_word(&rest));
+		uint32_t person = (uint32_t)strtoul(qoo_next_word(&rest), NULL, 10);
+		bool all, acted = qoo_widget_acted(server, pid, person, &all);
+		fprintf(out, "{\"ok\":true,\"acted\":%s,\"all\":%s}", acted ? "true" : "false",
+			all ? "true" : "false");
+	} else if (!strcmp(cmd, "widget-door")) {
+		/* widget-door [KEPT]: where the program that runs the widgets has them come in,
+		 * and a ticket for one of which this is known (see `restore` in the protocol). */
+		const char *door = qoo_widget_door();
+		if (!door) {
+			reply_error(out, "there is no door for widgets");
+			return;
+		}
+		fputs("{\"ok\":true,\"path\":", out);
+		qoo_json_string(out, door);
+		unescape(rest);
+		const char *ticket = rest[0] ? qoo_widget_ticket(rest) : NULL;
+		if (ticket) {
+			fprintf(out, ",\"ticket\":\"%s\"", ticket);
+		}
+		fputc('}', out);
 	} else if (!strcmp(cmd, "window-open")) {
 		/* window-open WINDOW all|CURSOR on|off: may every agent, or the one
 		 * with that cursor, use this window? */
@@ -2133,7 +2232,7 @@ static void ipc_reply(struct ipc_client *client, const char *reply, size_t size)
 static int after_ms(char **line) {
 	static const char *const doing[] = {"click", "button", "drag", "scroll", "scroll-at",
 		"key", "type", "focus", "spawn", "close", "minimize", "fullscreen", "tile",
-		"send", NULL};
+		"place", "send", NULL};
 	if (strncmp(*line, "after ", 6)) {
 		return -1;
 	}

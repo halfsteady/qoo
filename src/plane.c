@@ -753,7 +753,7 @@ static void map_draw(struct qoo_plane *plane, const struct wlr_box *view) {
 		cairo_set_source_rgba(cr, 0, 0, 0, 0.45);
 		cairo_set_line_width(cr, 1);
 		cairo_stroke(cr);
-		if (w > 20 && h > 18) {
+		if (w > 20 && h > 18 && !toplevel->widget) { // (those have none)
 			const char *app_id = toplevel->xdg_toplevel->app_id;
 			double size = fmin(16, fmin(w, h) - 4);
 			qoo_icon_draw(cr, qoo_icon_for_app_id(plane->server, app_id),

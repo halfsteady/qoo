@@ -718,6 +718,7 @@ struct qoo_cursor {
 
 	/* Pointer: the client seat this cursor is currently driving, if any. */
 	struct qoo_cseat *pointer_cseat;
+	struct qoo_toplevel *in; // or the widget it is in, that has no need of one
 	uint32_t buttons_down;
 	uint32_t forwarded[QOO_MAX_FORWARDED_BUTTONS];
 	int nforwarded;
@@ -843,6 +844,8 @@ struct qoo_cseat {
 	 * devices; it is not any app's seat and is not in server->cseats. */
 	bool transient;
 	struct qoo_door *door; // it came in by a share's own door, not the front
+	bool widget; // or by the widgets'
+	bool ticketed; // ... and has shown the one ticket that is for it
 
 	struct qoo_cursor *pointer_owner;
 	struct qoo_cursor *keyboard_owner;
@@ -903,6 +906,8 @@ struct qoo_toplevel {
 	struct qoo_access access; // and what was said of it
 	char reopen_id[128];
 	uint32_t reopened; // the launch that placed it, if any
+	bool widget;             // it lies on the desktop, below the windows (widget.c)
+	struct qoo_hands *hands; // several people are in it at once, each by themselves
 
 	struct wlr_box counted; // where it was when a picture of that was last made old
 
@@ -1405,6 +1410,10 @@ const char *qoo_level_name(enum qoo_level level);
 int qoo_level_by_name(const char *name);
 enum qoo_level qoo_access_said(const struct qoo_access *access, uint32_t who);
 bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level level);
+void qoo_person_key(FILE *out, struct qoo_person *who);
+struct qoo_person *qoo_person_of_key(struct qoo_server *server, const char *key);
+bool qoo_access_keep(struct qoo_server *server, FILE *out, const struct qoo_access *access);
+void qoo_access_kept(struct qoo_server *server, struct qoo_access *access, char *words);
 bool qoo_access_saved(struct qoo_server *server, const char *name);
 bool qoo_access_saved_at(struct qoo_server *server, uint32_t seat);
 bool qoo_kept_off(struct qoo_person *who, struct qoo_output *output, int desktop);
@@ -1743,6 +1752,44 @@ void qoo_buffer_size(struct wlr_buffer *buffer, int *width, int *height);
 uint32_t qoo_buffer_number(struct wlr_buffer *buffer);
 void qoo_scene_set_buffer(struct wlr_scene_buffer *node,
 	struct wlr_buffer *buffer);
+
+/* widget.c: windows that lie on the desktop */
+void qoo_widgets_init(struct qoo_server *server, struct wlr_compositor *compositor);
+void qoo_widgets_start(struct qoo_server *server);
+void qoo_widgets_finish(void);
+const char *qoo_widget_door(void);
+const char *qoo_widget_ticket(const char *kept);
+bool qoo_widget_acted(struct qoo_server *server, int pid, uint32_t person, bool *all);
+bool qoo_widget_above(struct qoo_toplevel *toplevel, bool on);
+void qoo_widgets_again(struct qoo_server *server);
+bool qoo_widget_coming(void);
+bool qoo_widget_lets(const struct wl_global *global);
+bool qoo_widget_global(const struct wl_global *global);
+struct qoo_toplevel *qoo_widget_of(struct wlr_surface *surface);
+void qoo_widget_motion(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel, double x,
+	double y);
+void qoo_widget_leave(struct qoo_cursor *cursor);
+void qoo_widget_button(struct qoo_cursor *cursor, uint32_t time, uint32_t button, bool down);
+void qoo_widget_scroll(struct qoo_cursor *cursor, enum wl_pointer_axis axis, double delta);
+bool qoo_widget_still(struct qoo_toplevel *toplevel);
+bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
+	const struct wlr_keyboard_key_event *event);
+void qoo_widget_focused(struct qoo_toplevel *toplevel);
+void qoo_widget_person(struct qoo_cursor *cursor, bool gone);
+struct qoo_cursor *qoo_widget_asker(struct qoo_toplevel *toplevel);
+bool qoo_widget_put(struct qoo_toplevel *toplevel);
+void qoo_widget_moved(struct qoo_toplevel *toplevel);
+void qoo_widget_sized(struct qoo_toplevel *toplevel);
+void qoo_widget_align(struct qoo_toplevel *toplevel, struct wlr_box *box);
+void qoo_widgets_look(struct qoo_server *server);
+void qoo_widget_set(struct qoo_toplevel *toplevel, bool on, const char *restore);
+char *qoo_widget_where(struct qoo_toplevel *toplevel);
+void qoo_widget_closed(struct qoo_toplevel *toplevel, bool gone);
+const char *qoo_widget_menu(struct qoo_toplevel *toplevel);
+void qoo_widget_chosen(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
+	const char *what);
+bool qoo_widgets_there(struct qoo_server *server);
+void qoo_widgets_open(struct qoo_cursor *cursor, struct qoo_output *output, int desktop);
 
 /* cseat.c */
 void qoo_cseat_init(struct qoo_server *server);

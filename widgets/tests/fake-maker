@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Stands in for `claude` in tests: answers with what is in the folder QOO_FAKE_ANSWERS, one
+file after the other (1, 2, …), a little at a time."""
+import json
+import os
+import sys
+import time
+
+folder = os.environ["QOO_FAKE_ANSWERS"]
+asked = json.loads(sys.stdin.readline())["message"]["content"]
+n = 1
+while True: # (several can be asked at the same time)
+    try:
+        with open(os.path.join(folder, f"asked{n}"), "x") as f:
+            f.write(asked)
+        break
+    except FileExistsError:
+        n += 1
+try:
+    with open(os.path.join(folder, str(n))) as f:
+        answer = f.read()
+except OSError:
+    print(json.dumps({"type": "result", "is_error": True, "result": "nothing was prepared"}), flush=True)
+    sys.exit()
+for at in range(0, len(answer), 200):
+    print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": answer[at:at + 200]}}}), flush=True)
+    time.sleep(float(os.environ.get("QOO_FAKE_PACE", "0.05")))
+print(json.dumps({"type": "result", "is_error": False, "result": answer}), flush=True)

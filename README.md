@@ -942,6 +942,16 @@ each panel lists only what is on the desktop its screen is showing.*
 The orange cursor has opened wdisplays; the bar along the bottom is waybar,
 listing qoo's windows.*
 
+### Widgets
+
+A clock, a to-do list, the news or a drawing can lie on the desktop itself, under the windows.
+Right-click the desktop and choose *Add a widget…*: take one that is there, or say what you
+want and it is made while you wait. Try it, have it changed, and keep it or dismiss it. Everybody
+on that desktop can use a widget at the same time, each with a pointer of their own.
+
+They are built apart from qoo: `./dev widgets bundle` puts them where qoo finds them at its next
+start. Making new ones uses the `claude` command. See [`widgets/README.md`](widgets/README.md).
+
 ### Using other people's desktop pieces
 
 qoo speaks the layer-shell protocol, so the bars, wallpaper tools and
@@ -1292,6 +1302,7 @@ from an SSH session.
     src/door.c       the socket (or container) that an agent's programs run behind
     src/wallpaper.c  desktop background
     src/ipc.c        control socket
+    src/widget.c     widgets: windows that lie on the desktop, and the door they come by
     src/draw.c       text, canvases
     src/buffers.c    memory for the pictures of screens
     src/text.c       JSON strings, and numbers and names from outside
@@ -1301,6 +1312,7 @@ from an SSH session.
     scripts/qoo-door the one address: a web server that gives everybody a screen
     scripts/qoo-gate the way in to it from other machines, which knows who comes
     collaboration/   the page it serves
+    widgets/         widgets: what runs them, the library, and what makes new ones
 
 ## Licence
 

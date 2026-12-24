@@ -1,0 +1,1747 @@
+#!/usr/bin/env python3
+"""Tests of the widgets, in a headless qoo.
+
+    python3 widgets/tests/run.py [NAME…]    (in the image that widgets/Dockerfile makes)
+
+They use the session of qoo's own tests (tests/run.py). What is made on request is made by
+fake-maker, which gives the answers a test has put ready.
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import run as qoo_tests  # noqa: E402
+from run import pick, sheet, sheet_row, click_row  # noqa: E402
+
+OUT = os.environ.get("OUT", "/out")
+FROM = os.environ.get("QOO_WIDGETS_FROM") or os.path.join(ROOT, "widgets") # (or a bundle's bin)
+qoo_tests.OUT = OUT
+
+
+def wait_for(there, what, timeout=6.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        found = there()
+        if found:
+            return found
+        time.sleep(0.03)
+    raise AssertionError(f"timed out waiting for {what() if callable(what) else what}")
+
+# Says what is done in it, and by whom: `store` is what the tests look at.
+HEARS = """
+export const widget = {name: "Hears", size: [300, 260], settings: {big: {label: "Big", value: false}}};
+export default function Hears() {
+  const [heard, setHeard] = useStore("heard", []);
+  const [text, setText] = useStore("text", "");
+  const note = (what) => setHeard((was) => [...was.slice(-300), what]);
+  return <Col p={16} gap={8}>
+    <Box h={40} bg="fill" r={8} onClick={(e) => note(["click", e.by.name, Math.round(e.x)])}><Text>Press</Text></Box>
+    <Box h={80} bg="fill" r={8} onDrag={(e) => note(["drag", e.by.name, e.phase, Math.round(e.dx), !!e.cancelled])} />
+    <Input value={text} placeholder="Type" onChange={setText} onSubmit={(t, e) => note(["enter", t])} />
+    <Text>{"heard " + heard.length}</Text>
+  </Col>;
+}
+"""
+
+
+class Session:
+    """A qoo with a hub beside it."""
+
+    def __init__(self, name, **kw):
+        os.environ["PATH"] = f"{FROM}:" + os.environ["PATH"].replace(f"{FROM}:", "") # (as it is installed)
+        self.s = qoo_tests.Session(name, **kw)
+        self.dir = self.s.dir
+        self.answers = os.path.join(self.dir, "answers")
+        os.makedirs(self.answers, exist_ok=True)
+        self.env = {**self.s.env, "QOO_WIDGETS_MAKER": f"{HERE}/fake-maker", "QOO_FAKE_ANSWERS": self.answers, "QOO_FAKE_PACE": "0.02",
+                    "QOO_WIDGETS_DATA": f"{self.dir}/data", "QOO_WIDGET_LOG": "1", "QOO_WIDGETS_WATCH": "1"}
+        self.log = os.path.join(OUT, f"hub-{name}.log")
+        open(self.log, "w").close()
+        self.hub = None
+        self.serve()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, *_):
+        if kind:
+            print(open(self.log).read()[-3000:])
+        self.stop()
+        self.s.cmd("quit")
+
+    def serve(self, *how):
+        self.hub = subprocess.Popen([f"{FROM}/qoo-widgets", "serve", *how], env=self.env, stderr=open(self.log, "a"))
+        if not how:
+            wait_for(lambda: self.run("list").get("ok"), "the hub")
+
+    def stop(self):
+        if self.hub.poll() is None:
+            self.run("quit")
+            self.hub.wait(6)
+
+    def run(self, *words):
+        r = subprocess.run([f"{FROM}/qoo-widgets", *map(str, words)], env=self.env, capture_output=True, text=True)
+        assert r.stdout.startswith("{"), r.stdout + r.stderr
+        return json.loads(r.stdout)
+
+    def call(self, **m):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(os.path.join(self.env["XDG_RUNTIME_DIR"], "qoo-widgets", f"{self.env['WAYLAND_DISPLAY']}.sock"))
+            s.sendall(json.dumps(m).encode() + b"\n")
+            return json.loads(s.makefile().readline())
+
+    def cmd(self, *words, **kw):
+        return self.s.cmd(*words, **kw)
+
+    def shot(self, name):
+        return self.cmd("shot", "screen", "HEADLESS-1", f"{OUT}/{name}.png")
+
+    def source(self, text, id=None):
+        path = os.path.join(self.dir, "one.jsx")
+        with open(path, "w") as f:
+            f.write(text)
+        r = self.run("try", path, *([id] if id else []))
+        assert r["ok"], r
+        return r["id"]
+
+    def kept(self, id):
+        """A widget that is there to stay, and its window."""
+        self.run("keep", id)
+        self.run("do", id, "done")
+        return self.window(id)
+
+    def window(self, id):
+        """(`raw`: what tests/raw.py shows.)"""
+        def there():
+            return next((w for w in self.cmd("windows")["windows"] if w["app_id"] == f"qoo.widget.{id}"), None)
+        return wait_for(there, f"the window of widget {id}")
+
+    def about(self, id):
+        with open(f"{self.dir}/data/on/{id}/about.json") as f:
+            return json.load(f)
+
+    def data(self, id):
+        try:
+            with open(f"{self.dir}/data/on/{id}/data.json") as f:
+                return json.load(f)
+        except OSError:
+            return {}
+
+    def heard(self, id, what=None):
+        return [h for h in self.data(id).get("heard", []) if what in (None, h[0])]
+
+    def at(self, window, x, y):
+        w = next(w for w in self.cmd("windows")["windows"] if w["id"] == window["id"])
+        return w["x"] + x, w["y"] + y
+
+
+def test_apart():
+    """No frame, below the windows, and in none of the places where windows are listed."""
+    with Session("apart") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        assert w["widget"] and (w["width"], w["height"]) == (300, 260), w
+        assert all(w[k] == w["content"][k] for k in ("x", "y", "width", "height")), w
+        assert "Hears" not in json.dumps(q.cmd("panel")), "it is in the bar"
+        term = q.s.terminal(1, f"{q.dir}/typed")
+        q.cmd("place", term["id"], w["x"] - 40, w["y"] - 60)
+        front = [x["id"] for x in q.cmd("windows")["windows"]]
+        assert front == [term["id"], w["id"]], front
+        # Clicked where the window does not cover it, it does not come above that.
+        q.cmd("place", term["id"], w["x"] + 100, w["y"] + 60)
+        q.cmd("move", 1, *q.at(w, 40, 30))
+        q.cmd("button", 1, "left")
+        wait_for(lambda: q.heard(id, "click"), "the click")
+        assert [x["id"] for x in q.cmd("windows")["windows"]] == [term["id"], w["id"]]
+        assert q.s.cursors()[1]["focus"] == w["id"], q.s.cursors()[1]
+        q.shot("apart")
+        # A new one is above them for as long as nobody has made up their mind.
+        new = q.source(HEARS.replace("Hears", "Second"))
+        n = q.window(new)
+        assert n["on_top"], n
+        q.shot("trial")
+        n = q.kept(new)
+        wait_for(lambda: not q.window(new)["on_top"], "it to go below")
+        gap = max(w["x"] - (n["x"] + n["width"]), n["x"] - (w["x"] + w["width"]), w["y"] - (n["y"] + 260), n["y"] - (w["y"] + w["height"]))
+        assert gap >= 16, ("it is over the other", w, n)
+        # Things that are done with windows and not with these.
+        q.cmd("minimize", w["id"])
+        q.cmd("tile", w["id"], "left")
+        q.cmd("fullscreen", w["id"])
+        now = q.window(id)
+        assert all(now[k] == w[k] for k in ("x", "y", "width", "height")) and not now["minimized"] and not now["fullscreen"], now
+
+
+def test_two_people():
+    with Session("people") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        two = q.s.new_cursor("Alex") if hasattr(q.s, "new_cursor") else q.cmd("cursor-new", "Alex")["cursor"]["id"]
+        # Both press at once, each their own.
+        q.cmd("move", 1, *q.at(w, 60, 90))
+        q.cmd("move", two, *q.at(w, 100, 100))
+        q.cmd("button", 1, "left", "down")
+        q.cmd("button", two, "left", "down")
+        q.cmd("move", 1, *q.at(w, 90, 90))
+        q.cmd("move", two, *q.at(w, 150, 100))
+        q.cmd("button", 1, "left", "up")
+        q.cmd("move", two, *q.at(w, 170, 100))
+        q.cmd("button", two, "left", "up")
+        drags = wait_for(lambda: (d := q.heard(id, "drag")) and sum(x[2] == "end" for x in d) == 2 and d, "both to have let go")
+        ends = {x[1]: x[3] for x in drags if x[2] == "end"}
+        assert ends["Alex"] == 70 and sorted(ends.values()) == [30, 70], drags
+        # And type in the same line, each at a place of their own.
+        for who, x in ((1, 40), (two, 260)):
+            q.cmd("move", who, *q.at(w, x, 162))
+            q.cmd("button", who, "left")
+        q.cmd("type", 1, text="mid")
+        wait_for(lambda: q.data(id).get("text") == "mid", "what one typed")
+        q.cmd("move", two, *q.at(w, 200, 162))
+        q.cmd("button", two, "left")
+        q.cmd("key", 1, "Home")
+        for a, b in zip("one ", " two"):
+            q.cmd("type", 1, text=a)
+            q.cmd("type", two, text=b)
+        wait_for(lambda: q.data(id).get("text") == "one mid two", lambda: f"both at once: {q.data(id)}")
+        q.shot("people")
+        # One goes in the middle of something: that ends, and is no click.
+        q.cmd("move", two, *q.at(w, 60, 90))
+        q.cmd("button", two, "left", "down")
+        q.cmd("move", two, *q.at(w, 80, 90))
+        q.cmd("cursor-remove", two)
+        wait_for(lambda: q.heard(id, "drag")[-1][1:] == ["Alex", "end", 20, True], lambda: f"what was taken away: {q.heard(id)[-3:]}")
+
+
+def test_carried():
+    """Taken hold of where nothing else is, it is moved; at its corner it is made larger; and
+    it is there again another time."""
+    with Session("carried") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        x, y = q.at(w, 200, 230)
+        q.cmd("move", 1, x, y)
+        q.cmd("button", 1, "left", "down")
+        time.sleep(0.2)
+        q.cmd("move", 1, x - 200, y + 100)
+        q.cmd("button", 1, "left", "up")
+        now = q.window(id)
+        assert (now["x"], now["y"]) == (w["x"] - 200, w["y"] + 100), (w, now)
+        x, y = q.at(w, 296, 256)
+        q.cmd("move", 1, x, y)
+        q.cmd("button", 1, "left", "down")
+        time.sleep(0.2)
+        q.cmd("move", 1, x + 60, y + 40)
+        q.cmd("button", 1, "left", "up")
+        wait_for(lambda: (q.window(id)["width"], q.window(id)["height"]) == (360, 300), lambda: f"its size: {q.window(id)}")
+        wait_for(lambda: q.about(id).get("size") == [360, 300], "that to be kept")
+        now = q.window(id)
+        wait_for(lambda: f"x={now['x']}\n" in q.about(id)["kept"] and f"y={now['y']}\n" in q.about(id)["kept"], "where it is to be kept")
+        q.stop()
+        wait_for(lambda: not q.cmd("windows")["windows"], "it to go")
+        q.serve("--kept")
+        again = q.window(id)
+        assert all(again[k] == now[k] for k in ("x", "y", "width", "height", "desktop")), (now, again)
+        assert q.s.cursors()[1]["focus"] != again["id"], "one that comes back asks for nobody's attention"
+
+
+def test_last_move():
+    """Taking a widget away before the usual save must keep its final position."""
+    with Session("last_move") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        wait_for(lambda: "x=" in q.about(id).get("kept", ""), "initial position")
+        q.cmd("place", w["id"], 137, 211)
+        assert q.call(op="do", id=id, what="remove", by=1)["ok"]
+        assert q.run("back", id)["ok"]
+        restored = q.window(id)
+        assert (restored["x"], restored["y"]) == (137, 211), restored
+
+
+def test_compositor_first():
+    """A new compositor may immediately reuse the socket name and the widget data."""
+    q = Session("compositor_first")
+    try:
+        ids = [q.call(op="add", id=kind, by=1)["id"] for kind in ("clock", "note")]
+        for id in ids:
+            q.window(id)
+        q.cmd("quit")
+        assert q.s.proc.wait(3) == 0
+        env = {k: v for k, v in q.env.items() if k not in ("WAYLAND_DISPLAY", "QOO_SOCKET")}
+        q.s.proc = subprocess.Popen(q.s.proc.args, env=env, stdout=q.s.log, stderr=q.s.log)
+        wait_for(lambda: os.path.exists(q.env["QOO_SOCKET"]), "replacement compositor")
+        q.s.q = qoo_tests.qooctl.Qoo(q.env["QOO_SOCKET"])
+        assert q.hub.wait(3) == 0
+        for id in ids:
+            q.window(id)
+        shown = sorted(w["app_id"] for w in q.cmd("windows")["windows"] if w["widget"])
+        assert shown == sorted("qoo.widget." + id for id in ids), shown
+        assert q.call(op="quit")["ok"]
+    finally:
+        q.stop()
+        q.s.close()
+
+
+def test_unplug():
+    """A second screen goes away and comes back while the widget stays in use."""
+    with Session("unplug") as q:
+        q.cmd("output-add", "2400x1080", "DOCK")
+        id = q.call(op="add", id="note", by=1, place={"output": "DOCK", "desktop": 1,
+                  "x": 1900, "y": 300})["id"]
+        original = q.window(id)
+        q.cmd("output-remove", "DOCK")
+        moved = q.window(id)
+        assert moved["output"] == "HEADLESS-1" and 0 <= moved["x"] < 1600, moved
+        q.cmd("output-add", "2400x1080", "DOCK")
+        again = q.window(id)
+        assert (again["output"], again["x"], again["y"]) == ("DOCK", original["x"], original["y"])
+
+
+def test_unplugged():
+    """Its screen is not there when it starts: it is where it can be reached, and goes home later."""
+    with Session("unplugged") as q:
+        q.cmd("output-add", "2400x1080", "DOCK")
+        id = q.call(op="add", id="note", by=1, place={"output": "DOCK", "desktop": 1, "x": 1900, "y": 960})["id"]
+        original = q.window(id)
+        kept = wait_for(lambda: (k := q.about(id).get("kept", "")) and "near" not in k and k, "where it is")
+        q.stop()
+        q.cmd("output-remove", "DOCK")
+        q.serve()
+        here = q.window(id)
+        assert here["output"] == "HEADLESS-1" and here["x"] + 80 <= 1600 and here["y"] + 20 <= 900, here
+        time.sleep(0.8)
+        assert q.about(id)["kept"] == kept, (kept, q.about(id)["kept"])
+        q.cmd("output-add", "2400x1080", "DOCK")
+        again = wait_for(lambda: (w := q.window(id))["output"] == "DOCK" and w, "it to go home")
+        assert (again["x"], again["y"]) == (original["x"], original["y"]), (original, again)
+        # A screen that is smaller now, and one that was put half under the panel: that stays.
+        for x, y, to in ((1400, 10, (1400, 10)), (5000, 300, (1520, 300))):
+            q.stop()
+            about = {**q.about(id), "kept": f"output=HEADLESS-1\ndesktop=1\nx={x}\ny={y}\n"}
+            with open(f"{q.dir}/data/on/{id}/about.json", "w") as f:
+                json.dump(about, f)
+            q.serve()
+            now = q.window(id)
+            assert (now["x"], now["y"]) == to, now
+
+
+def test_on_every():
+    """On every desktop, it is on the glass: an infinite one can go where it likes under it."""
+    with Session("on_every") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        id = q.source(HEARS)
+        w = q.kept(id)
+        q.cmd("place", w["id"], 650, 300)
+        q.cmd("pin", w["id"], "desktops", "on")
+        was = wait_for(lambda: "every=1" in (k := q.about(id)["kept"]) and k, lambda: q.about(id))
+        at = q.window(id)
+        note = q.window(q.call(op="add", id="note", by=1, place={"output": "HEADLESS-1", "desktop": 1, "x": 200, "y": 500})["id"])
+        q.cmd("move", 1, 1300, 700)
+        q.cmd("scroll", 1, 30)
+        wait_for(lambda: q.window(note["app_id"].rpartition(".")[2])["y"] != note["y"], "the desktop to move")
+        time.sleep(0.8)
+        now = q.window(id)
+        assert (now["x"], now["y"]) == (at["x"], at["y"]), (at, now)
+        assert q.about(id)["kept"] == was, (was, q.about(id)["kept"])
+        q.stop()
+        q.serve()
+        now = q.window(id)
+        assert (now["x"], now["y"]) == (at["x"], at["y"]), (at, now)
+
+
+def test_hub_killed():
+    """What runs them is stopped from outside: they go too, and once it comes back by itself."""
+    with Session("hub_killed") as q:
+        ids = [q.call(op="add", id=kind, by=1)["id"] for kind in ("clock", "note")]
+        before = {id: q.window(id)["pid"] for id in ids}
+        shown = lambda: sorted(w["app_id"] for w in q.cmd("windows")["windows"] if w["widget"])
+        q.hub.kill()
+        q.hub.wait()
+        wait_for(lambda: not shown(), lambda: f"them to go: {shown()}")
+        assert not any(os.path.exists(f"/proc/{pid}") for pid in before.values())
+        q.hub = subprocess.Popen([f"{FROM}/qoo-widgets", "start", "--kept"], env=q.env, stderr=open(q.log, "a"))
+        its = lambda: [int(p) for p in open(f"/proc/{q.hub.pid}/task/{q.hub.pid}/children").read().split()]
+        both = sorted(f"qoo.widget.{id}" for id in ids)
+        wait_for(lambda: shown() == both, "both to be there")
+        first = {q.window(id)["pid"] for id in ids}
+        os.kill(its()[0], 9)
+        wait_for(lambda: shown() == both and not first & {q.window(id)["pid"] for id in ids}, "both to be there again")
+        time.sleep(0.5)
+        assert shown() == both, shown()
+        q.hub.kill() # (once, and no more: this is the hub itself now)
+        q.hub.wait(3)
+        wait_for(lambda: not shown(), "them to go")
+
+
+def test_removed():
+    with Session("removed") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        q.cmd("close", w["id"])
+        wait_for(lambda: not q.cmd("windows")["windows"], "it to go")
+        assert not q.run("list")["widgets"]
+        assert q.run("back", id)["ok"]
+        q.window(id)
+        # One that does not listen is made to go.
+        w = q.window(id)
+        pid = w["pid"]
+        os.kill(pid, 19)
+        q.cmd("close", w["id"])
+        wait_for(lambda: not q.cmd("windows")["windows"], "one that is stuck to go", timeout=6)
+        os.kill(pid, 18)
+
+
+def test_infinite():
+    """On an infinite desktop it goes along, and the wheel over it is for the desktop."""
+    with Session("infinite") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        id = q.source(HEARS)
+        w = q.kept(id)
+        wait_for(lambda: "kept" in q.about(id) and "x=" in q.about(id)["kept"], "where it is")
+        was = q.about(id)["kept"]
+        q.cmd("move", 1, *q.at(w, 150, 230))
+        q.cmd("scroll", 1, 3)
+        now = wait_for(lambda: (n := q.window(id)) and n["y"] != w["y"] and n, "the desktop to scroll")
+        time.sleep(0.8)
+        assert q.about(id)["kept"] == was, (was, q.about(id)["kept"], now)
+        # Nearer by it is drawn finer.
+        q.shot("infinite")
+
+
+def test_rights():
+    """Who may not use it is not in it, whatever they were doing."""
+    with Session("rights") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        alex = q.s.new_cursor("Alex")
+        q.cmd("move", alex, *q.at(w, 60, 90))
+        q.cmd("button", alex, "left", "down")
+        q.cmd("move", alex, *q.at(w, 80, 90))
+        wait_for(lambda: q.heard(id, "drag"), "the drag")
+        # (Its menu, by the right button.)
+        q.cmd("move", 1, *q.at(w, 150, 235))
+        q.cmd("button", 1, "right")
+        rows = [r["id"] for r in wait_for(lambda: sheet(q.s), "its menu")["rows"]]
+        assert "do-change" in rows and "do-settings" in rows and "remove" in rows, rows
+        assert not {"minimize", "close", "fullscreen"} & set(rows), rows
+        q.shot("menu")
+        q.cmd("key", 1, "Escape")
+        person = next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == alex)
+        q.cmd("person", person, "admin", "off")
+        assert len(q.heard(id, "drag")) == 2, "it was theirs until then"
+        q.cmd("person", person, "window", w["id"], "see")
+        wait_for(lambda: q.heard(id, "drag")[-1][2:] == ["end", 20, True], lambda: q.heard(id)[-3:])
+        n = len(q.heard(id))
+        q.cmd("move", alex, *q.at(w, 60, 30))
+        for words in (("up",), ()):
+            try:
+                q.cmd("button", alex, "left", *words)
+            except AssertionError as e: # (qoo refuses it, too)
+                assert "not this qooer's to use" in str(e), e
+        time.sleep(0.3)
+        assert len(q.heard(id)) == n, q.heard(id)[-3:]
+        # That is said of it another time too.
+        wait_for(lambda: "limits=" in q.about(id)["kept"], lambda: q.about(id)["kept"])
+
+
+def test_from_its_menu():
+    with Session("menu") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        q.cmd("sheet", 1, "window", w["id"])
+        q.shot("menu2")
+        click_row(q.s, "do-settings")
+        wait_for(lambda: q.run("list")["widgets"][0]["state"] == "settings", "its settings")
+        wait_for(lambda: q.window(id)["height"] > w["height"], "room for them")
+        time.sleep(0.2)
+        q.shot("settings")
+        q.run("do", id, "done")
+        wait_for(lambda: q.window(id)["height"] == w["height"], "that to go")
+        q.cmd("sheet", 1, "window", w["id"])
+        click_row(q.s, "every-desktop")
+        wait_for(lambda: "every=1" in q.about(id)["kept"], "that to be kept")
+        q.cmd("sheet", 1, "desktop", "HEADLESS-1", 1)
+        rows = {r["id"]: r for r in sheet(q.s)["rows"]}
+        assert f"widget-{w['id']}" in rows and "widget-add" in rows, list(rows)
+        q.shot("desktop-menu")
+        click_row(q.s, f"widget-{w['id']}")
+        click_row(q.s, "remove")
+        wait_for(lambda: not q.cmd("windows")["windows"], "it to go")
+
+
+def test_any_window():
+    """An ordinary window can lie on the desktop too, and be one again."""
+    with Session("any") as q:
+        typed = f"{q.dir}/typed"
+        term = q.s.terminal(1, typed)
+        q.cmd("widget", term["id"], "on")
+        now = q.s.windows()[term["id"]]
+        assert now["widget"] and now["width"] == now["content"]["width"], (term, now)
+        assert not [i for i in json.loads(json.dumps(q.cmd("panel")).lower()).get("windows", []) if i], q.cmd("panel")
+        q.s.click_window(1, term["id"])
+        q.cmd("type", 1, text="still a terminal")
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: "still a terminal" in open(typed).read(), "what was typed")
+        q.cmd("widget", term["id"], "off")
+        now = q.s.windows()[term["id"]]
+        assert not now.get("widget") and now["width"] > now["content"]["width"], (term, now)
+
+
+def test_room():
+    """New ones come to their size after they are there: none is over another, or over the edge."""
+    with Session("room") as q:
+        place = {"output": "HEADLESS-1", "desktop": 1, "x": 700, "y": 500}
+        screen = q.cmd("outputs")["outputs"][0]
+        for i in range(4):
+            with open(f"{q.answers}/{i + 1}", "w") as f:
+                f.write(HEARS.replace("300, 260", f"{300 + 60 * i}, {200 + 40 * i}"))
+        for i in range(4):
+            q.call(op="ask", text=f"number {i}", place=place)
+        wait_for(lambda: all(w["state"] == "trial" for w in q.run("list")["widgets"]), lambda: q.run("list"), timeout=12)
+        time.sleep(0.4)
+        q.shot("room")
+        all_ = [q.window(w["id"]) for w in q.run("list")["widgets"]]
+        assert len(all_) == 4
+        for a in all_:
+            assert a["x"] >= 0 and a["x"] + a["width"] <= screen["width"] and a["y"] + a["height"] <= screen["height"], (a, screen)
+            for b in all_:
+                assert a is b or a["x"] + a["width"] <= b["x"] or b["x"] + b["width"] <= a["x"] or a["y"] + a["height"] <= b["y"] or b["y"] + b["height"] <= a["y"], (a, b)
+        # Once it was put somewhere it stays there, whatever becomes of its size.
+        one = all_[0]
+        q.cmd("place", one["id"], 40, 60)
+        q.run("keep", q.run("list")["widgets"][0]["id"])
+        time.sleep(0.4)
+        now = next(w for w in q.cmd("windows")["windows"] if w["id"] == one["id"])
+        assert (now["x"], now["y"]) == (40, 60), now
+
+
+def test_links():
+    """A part of a text that can be pressed by itself, and the rest of it that cannot."""
+    with Session("links") as q:
+        id = q.source("""
+export const widget = {name: "Links", size: [300, 200]};
+export default function Links() {
+  const [heard, setHeard] = useStore("heard", []);
+  const note = (what) => (e) => setHeard((was) => [...was, [what, e.by.name]]);
+  return <Col p={0} gap={0}><Text size={20} lineHeight={1.5}>{"one\\n"}<Text onClick={note("two")}>two two two</Text>{"\\n"}<Text onClick={note("three")}>three three</Text></Text></Col>;
+}
+""")
+        w = q.kept(id)
+        for y in (15, 45, 75):
+            q.cmd("move", 1, *q.at(w, 25, y))
+            q.cmd("button", 1, "left", "click")
+        wait_for(lambda: len(q.heard(id)) == 2, lambda: f"two of them to be pressed: {q.heard(id)}")
+        assert [h[0] for h in q.heard(id)] == ["two", "three"], q.heard(id)
+
+
+def test_page():
+    """A page in a browser: laid on the desktop, there again after a restart, gone when closed."""
+    os.environ["QOO_WIDGETS_BROWSER"] = f"{HERE}/fake-browser"
+    with Session("page") as q:
+        id = q.source("""
+export const widget = {name: "Site", size: [300, 200]};
+export default () => <Col><Button h={200} onClick={() => asPage("example.com/a?b=c")}>Go</Button></Col>;
+""")
+        w = q.kept(id)
+        q.cmd("place", w["id"], 420, 260)
+        wait_for(lambda: "x=420" in q.about(id).get("kept", ""), "where it is")
+        q.cmd("move", 1, *q.at(w, 150, 100))
+        q.cmd("button", 1, "left", "click")
+
+        def page():
+            return next((w for w in q.cmd("windows")["windows"] if w["app_id"].startswith("chrome-") and w.get("widget")), None)
+        p = wait_for(page, lambda: f"the page: {q.cmd('windows')}")
+        assert "https://example.com/a?b=c" in p["title"], p
+        assert (p["x"], p["y"]) == (420, 260), p
+        q.cmd("place", p["id"], 300, 200)
+        q.cmd("send", p["id"], "desktop", 2)
+        kept = wait_for(lambda: "desktop=2" in q.about(id)["kept"] and "x=300" in q.about(id)["kept"] and q.about(id)["kept"], lambda: f"that it was moved: {q.about(id)}", timeout=8)
+        q.stop()
+        wait_for(lambda: not q.cmd("windows")["windows"], "it to go with the hub")
+        q.serve()
+        p = wait_for(page, "it to come back")
+        assert p["desktop"] == 2 and p["kept"] == kept, (p, kept)
+        q.cmd("close", p["id"])
+        wait_for(lambda: not q.run("list")["widgets"], "it to be forgotten", timeout=8)
+
+
+def test_fast():
+    """Keys and presses that come faster than it is drawn: each finds what the one before it did."""
+    with Session("fast") as q:
+        id = q.source("""
+export const widget = {name: "Hears", size: [300, 260]};
+export default function Hears() {
+  const [heard, setHeard] = useStore("heard", []);
+  const [text, setText] = useState(""), [n, setN] = useState(0);
+  return <Col p={16} gap={8}>
+    <Box h={40} bg="fill" onClick={() => { setN(n + 1); setHeard([...heard, ["n", n + 1]]); }}><Text>{n}</Text></Box>
+    <Input value={text} placeholder="Type" onChange={setText} onSubmit={() => { setHeard([...heard, ["said", text]]); setText(""); }} />
+  </Col>;
+}
+""")
+        w = q.kept(id)
+        q.cmd("move", 1, *q.at(w, 150, 36))
+        for _ in range(12):
+            q.cmd("button", 1, "left")
+        wait_for(lambda: len(q.heard(id, "n")) == 12, lambda: q.heard(id))
+        assert [h[1] for h in q.heard(id, "n")] == list(range(1, 13)), q.heard(id)
+        q.cmd("click", 1, *q.at(w, 100, 82))
+        for i in range(8):
+            q.cmd("type", 1, text=f"number {i}")
+            q.cmd("key", 1, "Return")
+        wait_for(lambda: len(q.heard(id, "said")) == 8, lambda: q.heard(id))
+        assert [h[1] for h in q.heard(id, "said")] == [f"number {i}" for i in range(8)], q.heard(id)
+
+
+def use_library(called, names):
+    """Those that are for several people, used by two at the same time: each does what it is there for."""
+    with Session(called) as q:
+        other = q.s.new_cursor("Kim") if hasattr(q.s, "new_cursor") else q.cmd("cursor-new", "Kim")["cursor"]["id"]
+        both = 1, other
+        at = {}
+        for k, name in enumerate(names):
+            q.cmd("desktop", 1, 1 + k // 3)
+            id = q.call(op="add", id=name, by=1, place={"output": "HEADLESS-1", "desktop": 1 + k // 3, "x": 20 + 420 * (k % 3), "y": 60})["id"]
+            wait_for(lambda: q.window(id), name)
+            at[name] = id
+        time.sleep(0.5)
+
+        def go(name):
+            q.cmd("desktop", 1, 1 + names.index(name) // 3)
+            q.cmd("desktop", other, 1 + names.index(name) // 3)
+            return q.window(at[name])
+
+        def press(who, w, x, y):
+            q.cmd("click", who, *q.at(w, x, y))
+
+        def together(*words): # letter by letter, in turns
+            for i in range(max(map(len, words))):
+                for who, word in zip(both, words):
+                    if word[i:i + 1]:
+                        q.cmd("type", who, text=word[i])
+
+        def store(name, key, right):
+            wait_for(lambda: right(q.data(at[name]).get(key)), lambda: (name, q.data(at[name])))
+
+        if "draw" in names:
+            w = go("draw")
+            for who, y in zip(both, (90, 170)):
+                q.cmd("move", who, *q.at(w, 60, y))
+                q.cmd("button", who, "left", "down")
+            for x in range(80, 300, 20): # (over the words in the middle, too)
+                for who, y in zip(both, (90, 170)):
+                    q.cmd("move", who, *q.at(w, x, y))
+            for who in both:
+                q.cmd("button", who, "left", "up")
+            store("draw", "strokes", lambda all: all and len(all) == 2 and all[0]["by"] != all[1]["by"] and len(all[0]["p"]) > 10)
+            assert q.window(at["draw"])["x"] == w["x"], "it was carried"
+
+        for name, y, key, text in (("todo", 327, "items", "text"), ("poll", 265, "options", "text"), ("habits", 215, "habits", "name"), ("score", 245, "players", "name"),
+                                   ("calendar", 407, "days", None)):
+            if name not in names:
+                continue
+            w = go(name)
+            for who in both:
+                press(who, w, 110, y)
+            together("first one", "second")
+            time.sleep(0.15)
+            q.shot("each-" + name)
+            for who in both:
+                q.cmd("key", who, "Return")
+            if text:
+                store(name, key, lambda all: all and sorted(x[text] for x in all)[-2:] == ["first one", "second"])
+            else:
+                store(name, key, lambda days: days and sorted(x["text"] for x in next(iter(days.values()))) == ["first one", "second"])
+        if "board" in names:
+            w = go("board")
+            press(1, w, 173, 32)
+            time.sleep(0.2)
+            q.cmd("type", 1, text="a card")
+            q.cmd("key", 1, "Return")
+            store("board", "cards", lambda all: all and [c["text"] for c in all] == ["a card"])
+
+        for name, x, y in (("note", 100, 60), ("shapes", None, None), ("textpad", 100, 60)):
+            if name not in names:
+                continue
+            w = go(name)
+            x, y = x or w["width"] // 2, y or w["height"] // 2
+            press(1, w, x, y)
+            press(other, w, x, y)
+            together("one ", "two ")
+            wait_for(lambda: "one " in str(q.data(at[name])) and "two " in str(q.data(at[name])), lambda: (name, q.data(at[name])))
+        if "html" in names:
+            w = go("html")
+            press(1, w, 200, 150)
+            q.cmd("type", 1, text="<h1>Hello</h1><p>there</p>")
+            press(1, w, w["width"] - 45, w["height"] - 34)
+            store("html", "page", lambda page: page and page["html"].startswith("<h1>"))
+        for n in range((len(names) + 2) // 3):
+            q.cmd("desktop", 1, n + 1)
+            time.sleep(0.4)
+            q.shot(f"{called}-{n + 1}")
+
+
+def test_icons():
+    """Every icon that our own windows show is one there is. (One that is not is a circle.)"""
+    import glob
+    import re
+    names = set()
+    for path in glob.glob(f"{FROM}/js/*.jsx") + glob.glob(f"{FROM}/../share/qoo-widgets/*.jsx"):
+        with open(path) as f:
+            for one in re.findall(r'<Icon name=("[^"]*"|\{[^}]*\})|\bicon=("[^"]*"|\{[^}]*\})|\bicon: ("[^"]*")', f.read()):
+                names.update(re.findall(r'(?<!=== )"([a-z0-9-]+)"', "".join(one)))
+    names |= {"app-window", "panel-top", "house", "globe"} # (js/question.jsx has them in a table)
+    assert len(names) > 15, names
+    with Session("icons") as q:
+        check = lambda names: q.call(op="check", source='export const widget = {name: "Icons", size: [400, 400]};\nexport default () => <Col>%s</Col>;' % "".join(f'<Icon name="{n}" size={{8}} />' for n in names))
+        r = check(sorted(names))
+        assert not r["report"]["error"] and not [w for w in r["report"]["warnings"] if "icon" in w], r["report"]
+        assert [w for w in check(["no-such-icon-as-this"])["report"]["warnings"] if "icon" in w], "it would not say so"
+
+
+def test_library():
+    use_library("library", ["draw", "todo", "poll", "board", "score", "habits"])
+
+
+def test_library_more():
+    use_library("library_more", ["note", "shapes", "textpad", "html", "calendar"])
+
+
+def test_gallery_twice():
+    """Two opens by one cursor during startup share one gallery."""
+    with Session("gallery_twice") as q:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(os.path.join(q.s.runtime, "qoo-widgets", "wayland-0.sock"))
+            client.sendall(b'{"op":"open","by":1}\n' * 2)
+            answers = client.makefile()
+            assert all(json.loads(answers.readline())["ok"] for _ in range(2))
+        galleries = lambda: [w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"]
+        wait_for(galleries, "the gallery to open")
+        time.sleep(0.4)
+        assert len(galleries()) == 1, galleries()
+        other = q.s.new_cursor("Kim")
+        assert q.call(op="open", by=other)["ok"]
+        wait_for(lambda: len(galleries()) == 2, "one gallery each")
+        q.stop()
+        wait_for(lambda: not galleries(), "both galleries to close")
+
+
+def test_gallery_keyboard():
+    """Add a widget with the keyboard and leave no maker files behind."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as work, Session("gallery_keyboard", env={"TMPDIR": work}) as q:
+        with open(q.answers + "/1", "w") as f:
+            f.write(HEARS)
+        q.cmd("key", 1, "alt+space")
+        q.cmd("type", 1, text="widgets")
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: any(w["app_id"] == "qoo.widgets" for w in q.cmd("windows")["windows"]), "gallery")
+        q.cmd("type", 1, text="a test widget")
+        q.cmd("key", 1, "Return")
+        id = wait_for(lambda: q.run("list")["widgets"], "new widget")[0]["id"]
+        wait_for(lambda: q.window(id)["title"] == "Hears", "widget ready")
+        q.stop()
+        assert not any(name.startswith("qoo-widgets-") for name in os.listdir(work)), os.listdir(work)
+
+
+def test_board_drag():
+    """The card follows one drag across both column boundaries, in either direction."""
+    with Session("board_drag") as q:
+        id = q.call(op="add", id="board", by=1)["id"]
+        w = q.window(id)
+        other = q.s.new_cursor("Kim")
+        q.cmd("click", 1, *q.at(w, 173, 32))
+        q.cmd("type", 1, text="Check the doors")
+        q.cmd("key", 1, "Return")
+
+        def in_column(col):
+            wait_for(lambda: [c["col"] for c in q.data(id).get("cards", [])] == [col], lambda: q.data(id))
+
+        in_column(0)
+        for who, start, end, col in ((1, 80, 470, 2), (other, 470, 80, 0)):
+            q.cmd("move", who, *q.at(w, start, 74))
+            q.cmd("button", who, "left", "down")
+            q.cmd("move", who, *q.at(w, 275, 74))
+            time.sleep(0.2) # let it draw while passing through the middle column
+            q.cmd("move", who, *q.at(w, end, 74))
+            q.cmd("button", who, "left", "up")
+            in_column(col)
+
+
+def test_textpad_remove():
+    """Only the person who asked to remove a page can confirm it, on that page."""
+    with Session("textpad_remove") as q:
+        id = q.call(op="add", id="textpad", by=1)["id"]
+        w = q.window(id)
+        other = q.s.new_cursor("Kim")
+        plus, trash = q.at(w, 356, 23), q.at(w, 356, 379)
+        pages = lambda: [p["text"] for p in q.data(id).get("pages", [])]
+        q.cmd("click", 1, *q.at(w, 80, 90))
+        q.cmd("type", 1, text="One")
+        q.cmd("click", 1, *plus)
+        q.cmd("type", 1, text="Two")
+        wait_for(lambda: pages() == ["One", "Two"], pages)
+        q.cmd("click", 1, *trash)
+        q.cmd("click", 1, *q.at(w, 28, 23))
+        q.cmd("click", 1, *trash)
+        wait_for(lambda: q.data(id).get("at") == "first" or len(pages()) < 2, lambda: q.data(id))
+        assert pages() == ["One", "Two"], pages()
+        q.cmd("click", other, *trash)
+        q.cmd("click", other, *plus)
+        wait_for(lambda: "" in pages(), pages)
+        assert pages() == ["One", "Two", ""], pages()
+        q.cmd("click", other, *q.at(w, 28, 23))
+        q.cmd("click", other, *trash)
+        q.cmd("click", other, *trash)
+        wait_for(lambda: pages() == ["Two", ""], pages)
+
+
+def test_agents():
+    """An agent works in a widget as itself, where its share lets it; what widgets are run with is not for it."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("qooctl", os.path.join(ROOT, "tools", "qooctl"))
+    qooctl = importlib.util.module_from_spec(importlib.util.spec_from_loader("qooctl", loader))
+    loader.exec_module(qooctl)
+    with Session("agents") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        q.cmd("place", w["id"], 300, 200)
+
+        def lent(*how):
+            share = q.cmd("share", "new", *how)["share"]
+            agent = qooctl.Qoo(q.env["QOO_SOCKET"])
+            assert agent.raw("as " + share["token"])["ok"]
+            return share, agent
+        share, agent = lent("windows=all", "Robin")
+        cid = share["cursor"]
+        seen = next(x for x in agent.cmd("windows")["windows"] if x["id"] == w["id"])
+        assert seen["widget"] and "kept" not in seen, seen
+        assert agent.raw(f"click {cid} 450 236")["ok"]
+        wait_for(lambda: q.heard(id, "click"), "its press")
+        who = q.heard(id, "click")[0][1]
+        assert "Robin" in who, q.heard(id)
+        for line in ("widget-door", f"widget {w['id']} off", f"widget {w['id']} on", f"widget {w['id']} choose remove"):
+            assert agent.raw(line)["ok"] is False, line
+        assert q.cmd("windows")["windows"][0]["widget"]
+        # What it puts somewhere stays on the screen it is on.
+        for x, y in ((5000, 200), (-100000, -100000), (300, 2000)):
+            assert agent.raw(f"place {w['id']} {x} {y}")["ok"] is False, (x, y)
+        assert agent.raw(f"place {w['id']} 300 200")["ok"] and q.window(id)["x"] == 300
+        # Its share ends while it holds something there: that is taken from it, not let go.
+        agent.raw(f"move {cid} 400 300")
+        assert agent.raw(f"button {cid} left down")["ok"]
+        agent.raw(f"move {cid} 440 300")
+        wait_for(lambda: [h for h in q.heard(id, "drag") if h[2] == "move"], lambda: f"it to drag: {q.heard(id)}")
+        q.cmd("unshare", share["id"])
+        last = wait_for(lambda: (d := q.heard(id, "drag")) and d[-1][2] == "end" and d[-1], lambda: f"the end of it: {q.heard(id)}")
+        assert last[4] is True, last
+        # One that may only see it presses nothing.
+        share, agent = lent("windows=all", "Kim")
+        q.cmd("person", next(p["id"] for p in q.cmd("people")["people"] if p["name"] == "Kim"), "window", w["id"], "see")
+        before = len(q.heard(id))
+        agent.raw(f"click {share['cursor']} 450 236")
+        time.sleep(1.2)
+        assert len(q.heard(id)) == before, q.heard(id)[before:]
+
+
+def test_own_screens():
+    """Each at a screen of their own: what is asked for there comes up there, and all can use it at once."""
+    with Session("own") as q:
+        alex, robin = qoo_tests.Own(q.s, "Alex", "1600x900"), qoo_tests.Own(q.s, "Robin", "800x600")
+        alex.cmd("click", *alex.item("desktop", 2))
+        assert alex.desktop() == 2 and robin.desktop() == 1
+        # The place to ask, for Alex alone, by the right button; what is made comes where that was.
+        with open(q.answers + "/1", "w") as f:
+            f.write(HEARS)
+        alex.cmd("move", 1000, 500)
+        q.cmd("button", alex.cursor, "right")
+        list_ = wait_for(lambda: sheet(q.s, alex.cursor), "the list of apps")
+        alex.cmd("click", list_["x"] + 60, list_["first_row_y"] + (list_["results"].index("Widgets") - list_.get("scrolled", 0)) * list_["row_height"] + 20) \
+            if len(list_["results"]) * list_["row_height"] <= list_["height"] - 60 else (q.cmd("type", alex.cursor, text="widgets"), q.cmd("key", alex.cursor, "Return"))
+        wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"), None), "the gallery")
+        assert q.s.cursors()[alex.cursor]["focus"], "nobody can type in it"
+        q.cmd("type", alex.cursor, text="something")
+        q.cmd("key", alex.cursor, "Return")
+        w = wait_for(lambda: q.run("list")["widgets"], "one to be made")[0]
+        wait_for(lambda: chrome(q, w["id"]) == "trial", lambda: q.run("list"), timeout=8)
+        wait_for(lambda: q.window(w["id"])["title"] == "Hears", lambda: q.window(w["id"]))
+        n = q.window(w["id"])
+        seen = [x["title"] for x in alex.see()["windows"]]
+        assert n["desktop"] == 2 and "Hears" in seen and "Hears" not in [x["title"] for x in robin.see()["windows"]], (n, seen)
+        assert abs(n["x"] + n["width"] / 2 - 1000) < 400 and abs(n["y"] + n["height"] / 2 - 500) < 300, n
+        q.run("keep", w["id"])
+        q.run("do", w["id"], "done")
+        robin.cmd("click", *robin.item("desktop", 2))
+        for one in (alex, robin, alex):
+            one.cmd("click", *one.spot("Hears", 150, 36))
+        wait_for(lambda: len(q.heard(w["id"], "click")) == 3, lambda: q.heard(w["id"]))
+        assert [h[1] for h in q.heard(w["id"], "click")] == ["Alex", "Robin", "Alex"], q.heard(w["id"])
+        assert all(abs(h[2] - 134) <= 1 for h in q.heard(w["id"], "click")), q.heard(w["id"])
+        # Both type at the same time, each where they are.
+        for one in (alex, robin):
+            one.cmd("click", *one.spot("Hears", 100, 165))
+        q.cmd("type", alex.cursor, text="from alex")
+        q.cmd("type", robin.cursor, text="and robin ")
+        wait_for(lambda: len(q.data(w["id"]).get("text", "")) == 19, lambda: q.data(w["id"]))
+        # Taken by the empty part of it and carried, on a screen half as large.
+        was = q.window(w["id"])
+        robin.cmd("drag", *robin.spot("Hears", 150, 235), *robin.spot("Hears", 350, 135))
+        now = q.window(w["id"])
+        assert abs(now["x"] - was["x"] - 200) < 14 and abs(now["y"] - was["y"] + 100) < 14, (was, now)
+
+
+def chrome(q, id):
+    return next(w for w in q.run("list")["widgets"] if w["id"] == id)["state"]
+
+
+def test_changes():
+    """Changes one after the other: undone, put back, kept; earlier ones are there again; what was put in it stays."""
+    with Session("changes") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        q.cmd("move", 1, *q.at(w, 150, 35))
+        q.cmd("button", 1, "left", "click")
+        wait_for(lambda: q.heard(id, "click"), "a press")
+
+        def change(n, answer):
+            with open(f"{q.answers}/{n}", "w") as f:
+                f.write(answer)
+            q.call(op="do", id=id, what="ask", args={"text": f"change {n}"})
+            wait_for(lambda: chrome(q, id) in ("trial", "failed"), lambda: q.run("list"), timeout=8)
+        source = lambda: q.call(op="source", id=id)["source"]
+        change(1, "<<<<<<< FIND\n    <Box h={40}\n=======\n    <Box h={44}\n>>>>>>>")
+        assert "h={44}" in source() and q.about(id)["trial"] == {"base": 1, "before": None}, q.about(id)
+        change(2, "<<<<<<< FIND\n<Text>Press</Text>\n=======\n<Text>Push</Text>\n>>>>>>>")
+        assert "Push" in source() and "h={44}" in source() and q.about(id)["version"] == 3
+        q.call(op="do", id=id, what="undo") # the last one only
+        assert "Press" in source() and "h={44}" in source() and chrome(q, id) == "trial"
+        q.call(op="do", id=id, what="dismiss") # as it was when it was kept
+        assert "h={40}" in source() and chrome(q, id) is None and not q.about(id)["trial"], q.about(id)
+        # What does not run is put right, or never comes on the screen.
+        change(3, "<<<<<<< FIND\n<Text>Press</Text>\n=======\n<Text>{nothing.there}</Text>\n>>>>>>>")
+        assert chrome(q, id) == "failed" and "h={40}" in source(), (q.run("list"), source())
+        q.call(op="do", id=id, what="dismiss")
+        long_ = "\n".join(f"// {i} what is written here is long, and has \\t and \\\\ and é in it" for i in range(400))
+        q.call(op="try", id=id, source=source() + long_)
+        q.call(op="do", id=id, what="share-copy", by=1)
+        wait_for(lambda: q.cmd("clip", 1).get("text") == source(), "all of a long one on the clipboard")
+        assert len(source()) > 25000
+        q.call(op="do", id=id, what="dismiss")
+        with open(f"{q.answers}/6", "w") as f:
+            f.write("<<<<<<< FIND\n{nothing.there}\n=======\nPut right\n>>>>>>>")
+        change(5, "<<<<<<< FIND\n<Text>Press</Text>\n=======\n<Text>{nothing.there}</Text>\n>>>>>>>")
+        assert "Put right" in source() and chrome(q, id) == "trial", source()
+        q.call(op="do", id=id, what="keep")
+        q.call(op="do", id=id, what="version", args={"version": 2})
+        assert "h={44}" in source() and chrome(q, id) == "trial"
+        q.call(op="do", id=id, what="keep")
+        q.call(op="do", id=id, what="done")
+        assert len(q.heard(id, "click")) == 1 and "h={44}" in source()
+        # Kept for another time, and given away: what it is, and nothing that is in it.
+        q.call(op="do", id=id, what="save")
+        mine = [w for w in q.call(op="library")["widgets"] if w["mine"]]
+        assert len(mine) == 1 and mine[0]["name"] == "Hears", mine
+        assert not [f for f in os.listdir(os.path.dirname(mine[0]["file"])) if "data" in f], os.listdir(os.path.dirname(mine[0]["file"]))
+        q.call(op="do", id=id, what="share-copy", by=1)
+        time.sleep(0.2)
+        assert q.cmd("clip", 1).get("text") == source(), q.cmd("clip", 1)
+        # Pasted by somebody else, it is looked at before it is there.
+        q.run("open", 1, "HEADLESS-1", 1, 300, 300)
+        wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"), None), "the gallery")
+        q.cmd("key", 1, "ctrl+v")
+        q.cmd("key", 1, "Return")
+        time.sleep(1)
+        q.shot("brought")
+        assert len(q.run("list")["widgets"]) == 1
+
+
+def question(q, w=None):
+    """The window that asks whether a widget may have something."""
+    return next((x for x in q.cmd("windows")["windows"] if x["app_id"] == "qoo.widget.question"), None)
+
+
+def answer(q, yes, by=1):
+    w = wait_for(lambda: question(q), "a question")
+    time.sleep(1.2) # (it can have been read)
+    q.cmd("move", by, w["x"] + w["width"] - (45 if yes else 105), w["y"] + w["height"] - 26)
+    q.cmd("button", by, "left", "click")
+
+
+def asks(q, id):
+    return [a["name"] for w in q.run("list")["widgets"] if w["id"] == id for a in w["asks"]]
+
+
+def test_from_elsewhere():
+    """One that somebody shared asks before it reads anything; none reads from the network at home."""
+    import http.server
+    import threading
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        asked = []
+
+        def do_GET(self):
+            Page.asked.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"n": 7}')
+
+        def log_message(self, *_): pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with Session("elsewhere") as q:
+        id = q.source("""
+export const widget = {name: "Reads", size: [300, 200]};
+export default function Reads() {
+  const { data, error } = useFetch("http://127.0.0.1:%d/secret", { every: 60 });
+  const [heard, setHeard] = useStore("heard", []);
+  useEffect(() => { if (data || error) setHeard([["got", data?.n ?? error]]); }, [data, error]);
+  return <Col p={16}><Text>{data ? data.n : error}</Text></Col>;
+}
+""" % server.server_port)
+        w = q.kept(id)
+        wait_for(lambda: q.heard(id), "that it was refused")
+        assert "not been allowed" in q.heard(id)[0][1] and not Page.asked, (q.heard(id), Page.asked)
+        wait_for(lambda: question(q), lambda: q.run("list"))
+        time.sleep(0.3)
+        q.shot("question")
+        # It is under the widget, goes where that goes, and is no part of it: another process.
+        a = question(q)
+        assert a["pid"] != w["pid"] and a["widget"] and a["y"] >= w["y"] + w["height"] and abs(a["x"] - w["x"]) < 40, (w, a)
+        q.cmd("place", w["id"], 200, 500)
+        wait_for(lambda: (a := question(q)) and a["x"] < 500 and (a["y"] >= 700 or a["x"] >= 500 or a["y"] <= 500 - a["height"]), lambda: question(q))
+        # Who may only use the widget does not decide that.
+        alex = q.s.new_cursor("Alex")
+        person = next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == alex)
+        q.cmd("person", person, "admin", "off")
+        q.cmd("person", person, "window", w["id"], "use")
+        wait_for(lambda: "limits=" in q.about(id)["kept"], lambda: q.about(id))
+        q.cmd("place", w["id"], 240, 300)
+        wait_for(lambda: (a := question(q)) and "limits=" in a["kept"] and a, lambda: question(q))
+        time.sleep(0.3)
+        answer(q, True, alex)
+        time.sleep(0.5)
+        assert asks(q, id) and not Page.asked, "somebody answered who may not"
+        assert any("yours to decide" in n["summary"] for n in q.cmd("notifications")["notifications"]), q.cmd("notifications")
+        answer(q, True)
+        wait_for(lambda: q.heard(id) == [["got", 7]], lambda: q.heard(id))
+        wait_for(lambda: not question(q), "the question to go")
+        assert Page.asked == ["/secret"] and q.about(id)["home"] == ["127.0.0.1"], (Page.asked, q.about(id))
+
+
+KNOWS = """
+export const widget = {name: "Knows", size: [300, 200]};
+export default function Knows() {
+  const { people, desktops, windows } = useQoo();
+  const [seen, setSeen] = useStore("seen", null), [got, setGot] = useStore("got", []);
+  const { error } = useFetch(windows.length ? "https://" + windows[0].title.toLowerCase().replace(/[^a-z]/g, "") + ".example.org/" : null, { every: 10 });
+  useEffect(() => { if (people.length) setSeen({ people: people.map((p) => p.name), desktops: desktops.map((d) => [d.index, d.name, d.windows, d.here]), windows: windows.map((w) => w.title) }); }, [people, desktops, windows]);
+  useEffect(() => { if (error) setGot((g) => [...g, error]); }, [error]);
+  return <Text>{windows.length}</Text>;
+}
+"""
+
+
+def test_knows():
+    """What is open here, and who is here: told to one made here, asked for one that is not; and
+    what is kept from somebody is told to none. With it, each address is asked for."""
+    with Session("knows") as q:
+        term = q.s.terminal(1, f"{q.dir}/typed")
+        title = q.s.windows()[term["id"]]["title"]
+        q.cmd("place", term["id"], 1100, 560) # (one that is covered does nothing)
+        id = q.source(KNOWS)
+        w = q.kept(id)
+        seen = lambda: q.data(id).get("seen") or {}
+        wait_for(lambda: seen().get("windows") == [title], lambda: (seen(), title))
+        assert [d[0] for d in seen()["desktops"]] == [1, 2, 3, 4] and [d[3] for d in seen()["desktops"]] == [True, False, False, False], seen()
+        # Its address was asked for, and before anybody was asked to look that name up.
+        wait_for(lambda: q.data(id).get("got"), "an answer")
+        assert "not been allowed" in q.data(id)["got"][0], q.data(id)
+        assert q.about(id)["qoo"] is True and not q.about(id)["agreed"], q.about(id)
+        name = asks(q, id)
+        assert len(name) == 1 and name[0].endswith(".example.org"), name
+        time.sleep(0.4)
+        q.shot("knows")
+        answer(q, False)
+        wait_for(lambda: not question(q) and not asks(q, id), "that to be over")
+        assert q.about(id)["refused"], q.about(id)
+        # Somebody who may not see a window could read it here: it is not told any more. Nor who went.
+        alex = q.s.new_cursor("Alex")
+        wait_for(lambda: "Alex" in seen()["people"], seen)
+        person = next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == alex)
+        q.cmd("person", person, "admin", "off")
+        q.cmd("person", person, "window", term["id"], "box")
+        wait_for(lambda: seen()["windows"] == [], seen)
+        q.cmd("person", person, "desktop", "HEADLESS-1", 2, "nothing")
+        wait_for(lambda: [d[0] for d in seen()["desktops"]] == [1, 3, 4], seen)
+        q.cmd("cursor-remove", alex)
+        wait_for(lambda: "Alex" not in seen()["people"], seen)
+        # One from somewhere else is told nothing before a yes, and it is said before it is added.
+        with open(f"{q.dir}/other", "w") as f:
+            f.write(KNOWS)
+        q.run("remove", id)
+        r = q.call(op="check", source=KNOWS)
+        assert r["report"]["qoo"] is True, r
+        q.run("open", 1, "HEADLESS-1", 1, 300, 300)
+        wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"), None), "the gallery")
+        time.sleep(0.3)
+        q.cmd("clip", 1, "set", text=KNOWS)
+        q.cmd("key", 1, "ctrl+v")
+        time.sleep(0.5)
+        q.cmd("key", 1, "Return")
+        time.sleep(1.5)
+        q.shot("brought")
+        gallery = next(w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets")
+        q.cmd("move", 1, gallery["x"] + 440, gallery["y"] + 422)
+        q.cmd("button", 1, "left", "click")
+        id = wait_for(lambda: q.run("list")["widgets"], "it to be added")[0]["id"]
+        assert q.about(id)["shared"] and q.about(id)["qoo"] is True and not q.about(id)["agreed"], q.about(id) # (its address is none that is known here)
+        # (One of which that was not said: it is asked for, and told nothing until then.)
+        about = {k: v for k, v in q.about(id).items() if k != "qoo"}
+        q.stop()
+        with open(f"{q.dir}/data/on/{id}/about.json", "w") as f:
+            json.dump(about, f)
+        os.unlink(f"{q.dir}/data/on/{id}/data.json") if os.path.exists(f"{q.dir}/data/on/{id}/data.json") else None
+        q.serve()
+        wait_for(lambda: asks(q, id) == ["qoo"], lambda: q.run("list"))
+        time.sleep(1)
+        assert not q.data(id).get("seen"), q.data(id)
+        q.shot("asks-qoo")
+        answer(q, True)
+        wait_for(lambda: "people" in (q.data(id).get("seen") or {}), lambda: q.data(id))
+
+
+def test_page_asks():
+    """HTML as a real page: only what it names is before it, and what is at home is asked for."""
+    os.environ["QOO_WIDGETS_BROWSER"] = f"{HERE}/fake-browser"
+    with Session("page-asks") as q:
+        go = lambda html: q.source("""
+export const widget = {name: "Shows", size: [300, 200]};
+export default () => <Col><Button h={200} onClick={() => asPage(%s)}>Go</Button></Col>;
+""" % json.dumps(html))
+
+        def press(id):
+            w = q.kept(id)
+            q.cmd("move", 1, *q.at(w, 150, 100))
+            q.cmd("button", 1, "left", "click")
+        shown = lambda id: q.about(id).get("page")
+        file = lambda id: open(f"{q.dir}/data/on/{id}/page.html").read()
+        id = go('<p>Hello <a href="https://elsewhere.example/">there</a><script>fetch("//10.0.0.1/")</script>')
+        press(id)
+        wait_for(lambda: shown(id), "the page")
+        told = lambda id: open(f"{q.dir}/data/on/{id}/browser/told").read().split("\n") # (what the browser was started with)
+        wait_for(lambda: os.path.exists(f"{q.dir}/data/on/{id}/browser/told"), "a browser of its own")
+        assert "--proxy-server=http://127.0.0.1:9" in told(id) and "--proxy-bypass-list=<-loopback>" in told(id), told(id)
+        assert "default-src 'none'" in file(id) and "example" not in file(id).split("<title>")[0] and "10.0.0" not in file(id).split("<title>")[0], file(id)
+        id = go('<img src="http://127.0.0.1:8080/x.png"><script src="https://cdn.example/a.js"></script>')
+        press(id)
+        wait_for(lambda: asks(q, id) == ["page"], lambda: q.run("list"))
+        a = next(w for w in q.run("list")["widgets"] if w["id"] == id)["asks"][0]
+        assert a["home"] == ["127.0.0.1"] and a["hosts"] == ["127.0.0.1", "cdn.example"], a
+        assert not shown(id)
+        time.sleep(0.3)
+        q.shot("page-asks")
+        answer(q, True)
+        wait_for(lambda: shown(id), "the page, then")
+        assert "img-src data: blob: http://127.0.0.1:8080 https://cdn.example;" in file(id), file(id)
+        wait_for(lambda: os.path.exists(f"{q.dir}/data/on/{id}/browser/told"), "its browser")
+        assert "--proxy-bypass-list=<-loopback>;127.0.0.1:8080;cdn.example:443" in told(id), told(id)
+
+
+def test_broken_out():
+    """A widget's process that is no longer ours, at the hub: it gets nothing by saying that somebody allowed it."""
+    real = os.environ.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+    os.makedirs(OUT, exist_ok=True)
+    os.environ["QOO_WIDGET_BIN"] = os.path.join(OUT, "broken-widget")
+    with open(os.environ["QOO_WIDGET_BIN"], "w") as f: # (it is given nothing of what is around it)
+        f.write(f'#!/bin/sh\nQOO_WIDGET_REAL="{real}" exec python3 "{HERE}/raw.py" "$@"\n')
+    os.chmod(f.name, 0o755)
+    with Session("broken") as q:
+        id = q.source(HEARS)
+        w = q.window(id="raw")
+        q.run("keep", id)
+        q.run("do", id, "done")
+        with_ = q.about(id)
+        q.call(op="do", id=id, what="set", args={"key": "a", "value": 1})
+        about = q.about(id)
+        about["shared"] = True
+        q.stop()
+        with open(f"{q.dir}/data/on/{id}/about.json", "w") as f: # (as one that somebody shared)
+            json.dump(about, f)
+        q.serve()
+        wait_for(lambda: asks(q, id) == ["host evil.example"], lambda: q.run("list"))
+        w = q.window(id="raw")
+        n = len(q.run("list")["widgets"])
+        q.cmd("move", 1, *q.at(w, 100, 100))
+        q.cmd("button", 1, "left", "click")
+        wait_for(lambda: q.data(id).get("pressed"), "that it was pressed")
+        time.sleep(1)
+        now = q.about(id)
+        assert not now["agreed"] and not now.get("home") and asks(q, id) == ["host evil.example"], (now, asks(q, id))
+        # (To duplicate it is for it to ask: once for a press, and not two hundred times.)
+        assert len(q.run("list")["widgets"]) == n + 1, q.run("list")
+        q.run("remove", next(w["id"] for w in q.run("list")["widgets"] if w["id"] != id))
+        answer(q, True) # (somebody can, in the window that is ours)
+        wait_for(lambda: q.about(id)["agreed"] == ["evil.example"], lambda: q.about(id))
+
+
+def test_broken_out_in_qoo():
+    """The same at qoo: one surface, of a size, a widget and nothing else; and gone when it is told to go."""
+    sys.path.insert(0, HERE)
+    from raw import Raw, Gone
+    with Session("raw") as q:
+        door = q.cmd("widget-door")["path"]
+        ticket = lambda kept: "ticket=" + q.cmd("widget-door", text=kept)["ticket"]
+        its = lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widget.raw"), None)
+        gone = lambda: wait_for(lambda: not its(), its, timeout=5)
+
+        come = lambda said="near=1\n", **kw: Raw(door, ticket(said), **kw)
+
+        def refused(what, come=come):
+            try:
+                r = come()
+                what(r)
+                why = r.gone(2)
+            except Gone as e:
+                why = [x[1] for x in e.args[0] if x[0] == "error"]
+            assert why, "that was let through"
+            gone()
+            return why[0]
+        # Without a ticket it does not come in, nor with one that is not good, nor a second time.
+        nothing, once = lambda r: None, ticket("near=1\n")
+        assert "has a ticket" in refused(nothing, lambda: Raw(door))
+        assert "not good" in refused(nothing, lambda: Raw(door, "x=10\ny=20"))
+        assert "not good" in refused(nothing, lambda: Raw(door, "ticket=" + "0" * 32))
+        r = Raw(door, once)
+        wait_for(its, "it")
+        assert "not good" in refused(nothing, lambda: Raw(door, once)) if r.s.close() is None and gone() else 0
+        assert "not good" in refused(nothing, lambda: come(before=lambda r: r.said(r.widget, 1, "s", "x=10\ny=20")))
+        # What somebody may not do with it stays so, also when it closes its window and shows it again.
+        alex = q.s.new_cursor("Alex")
+        person = next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == alex)
+        q.cmd("person", person, "admin", "off")
+        r = come("x=10\ny=20\n")
+        w = wait_for(its, "it")
+        assert w["widget"] and not w["on_top"] and (w["x"], w["y"]) == (10, 20), w
+        q.cmd("person", person, "window", w["id"], "see")
+        limits = [l for l in its()["kept"].split("\n") if l.startswith("limits=")]
+        assert limits, its()
+        r.said(r.surface, 1, "uii", 0, 0, 0)
+        r.said(r.surface, 6, "")
+        gone()
+        r.take(0.2)
+        r.heard = [e for e in r.heard if e[0] != "xdg"]
+        r.said(r.toplevel, 3, "s", "qoo.widget.raw")
+        r.said(r.surface, 6, "")
+        r.draw((300, 200), r.wait(lambda: r.event("xdg", 0)))
+        assert limits[0] in wait_for(its, lambda: f"it again: {[e for e in r.heard if e[0] != 'wl_shm']}")["kept"].split("\n"), its()
+        w = its()
+        # Nor go over the whole screen, whatever it asks.
+        r.said(r.toplevel, 11, "u", 0)
+        r.said(r.toplevel, 9, "")
+        time.sleep(0.2)
+        w = its()
+        assert not w["fullscreen"] and w["tile"] == "none" and w["width"] == 300, w
+        # Above, once whoever runs it says so: but not nearly as large as the screen.
+        q.cmd("widget", w["id"], "above", "on")
+        assert its()["on_top"]
+        r.draw((300, 620))
+        wait_for(lambda: not its()["on_top"], its)
+        r.draw((300, 200))
+        wait_for(lambda: its()["on_top"], its)
+        q.cmd("widget", w["id"], "above", "off")
+        assert not its()["on_top"]
+        r.s.close()
+        gone()
+        r = Raw(door, ticket("above=1\nx=40\ny=40\n"))
+        assert wait_for(its, "it")["on_top"] and "\ntop=1" not in its()["kept"] and "above" not in its()["kept"] and its()["x"] == 40, its()
+        r.s.close()
+        gone()
+        r = Raw(door, ticket("kind=window\nby=1\n"), before=lambda r: r.said(r.toplevel, 11, "u", 0))
+        w = wait_for(its, "it")
+        assert not w.get("widget") and not w["fullscreen"], w
+        r.s.close()
+        gone()
+        # One surface; a picture of a size; and no window that is no widget.
+        assert "one surface" in refused(lambda r: r.said(r.compositor, 0, "u", r.new("second")))
+        assert "large" in refused(lambda r: r.draw((5000, 20)))
+        assert "large" in refused(lambda r: r.draw((4096, 4097)))
+        r = come()
+        assert "wl_subcompositor" not in r.globals
+        r.s.close()
+        gone()
+        # `remove`, and what it can do about it.
+        for how in ("nothing", "no widget any more", "another"):
+            r = come()
+            w = wait_for(its, "it")
+            began = time.monotonic()
+            q.cmd("close", w["id"])
+            assert r.wait(lambda: r.event("widget", 9)), "it was not told"
+            if how == "no widget any more":
+                r.said(r.widget, 0, "")
+                assert "still there" in r.gone(1)[0]
+            elif how == "another":
+                for o in (r.toplevel, r.xdg):
+                    if o == r.toplevel:
+                        r.said(r.surface, 1, "uii", 0, 0, 0)
+                        r.said(r.surface, 6, "")
+                        r.said(r.widget, 0, "")
+                    r.said(o, 0, "")
+                r.said(r.surface, 0, "")
+                gone()
+                try:
+                    r.show(ticket("near=1\n"))
+                    why = r.gone(1)
+                except Gone as e:
+                    why = [x[1] for x in e.args[0] if x[0] == "error"]
+                assert why and "one window" in why[0], why
+            else:
+                assert r.gone(5) is not None, "it stays"
+            assert time.monotonic() - began < 4.5
+            gone()
+        # What somebody has copied is read when they paste, and not because they pressed something.
+        r = come()
+        w = wait_for(its, "it")
+        q.cmd("clip", 1, "set", text="a secret")
+        q.cmd("move", 1, w["x"] + 50, w["y"] + 50)
+        q.cmd("button", 1, "left", "click")
+        q.cmd("key", 1, "a")
+        r.wait(lambda: r.event("widget", 7))
+        r.said(r.widget, 9, "u", 1)
+        r.take(0.3)
+        r.take(0.3)
+        assert not r.event("widget", 10), "it read what was copied"
+        r.said(r.widget, 6, "s", "look=Have a look")
+        r.take(0.2)
+        q.cmd("sheet", 1, "window", w["id"])
+        click_row(q.s, "do-look")
+        r.wait(lambda: r.event("widget", 9))
+        r.said(r.widget, 9, "u", 1)
+        r.take(0.3)
+        assert not r.event("widget", 10), "it read what was copied, for something chosen from its menu"
+        q.cmd("move", 1, w["x"] + 50, w["y"] + 50)
+        q.cmd("button", 1, "left", "click")
+        r.take(0.2)
+        r.heard = [e for e in r.heard if e[:2] != ("widget", 7)]
+        q.cmd("key", 1, "ctrl+v")
+        r.wait(lambda: r.event("widget", 7))
+        r.said(r.widget, 9, "u", 1)
+        r.wait(lambda: r.event("widget", 10))
+        assert os.pread(r.fds[-1], 100, 0) == b"a secret"
+        r.said(r.widget, 9, "u", 1)
+        r.take(0.3)
+        assert not r.event("widget", 10), "it read it a second time"
+
+
+def test_read_first():
+    """A yes counts once the question could be read: not the second half of a double click, nor one of many
+    presses in something else. And what is asked can be read, whatever the widget is called."""
+    with Session("read") as q:
+        with_ = lambda name, hosts: q.source("""
+export const widget = {name: "%s", size: [300, 200]};
+export default () => { %s; return <Text>a</Text>; }
+""" % (name, "; ".join(f'useFetch("http://{h}/")' for h in hosts)))
+        id = with_("Asks", ["127.0.0.1", "127.0.0.2", "127.0.0.3"])
+        q.kept(id)
+        wait_for(lambda: len(asks(q, id)) == 3, lambda: asks(q, id))
+        wait_for(lambda: question(q), "a question")
+        time.sleep(0.8) # (what was under the widget has gone, and it is where that was)
+        w = wait_for(lambda: question(q), "the question there")
+        q.cmd("move", 1, w["x"] + w["width"] - 45, w["y"] + w["height"] - 26)
+        # Somebody who goes on pressing says nothing with that, however long.
+        end = time.monotonic() + 2.5
+        while time.monotonic() < end:
+            q.cmd("button", 1, "left", "click")
+            time.sleep(0.15)
+        assert len(asks(q, id)) == 3, asks(q, id)
+        q.shot("too-soon")
+        time.sleep(1.2)
+        q.shot("read")
+        for _ in range(2):
+            q.cmd("button", 1, "left", "click")
+            time.sleep(0.08)
+        time.sleep(0.5)
+        assert len(asks(q, id)) == 2, asks(q, id)
+        assert len(q.about(id)["home"]) == 1, q.about(id)
+        q.run("remove", id)
+        # A name that would push it out of sight, or turn it around.
+        id = with_("Clock \\u202e\u202e" + "very " * 200 + "long", ["a" * 60 + "." + "b" * 60 + ".evil.example"])
+        q.kept(id)
+        about = {**q.about(id), "shared": True}
+        q.stop()
+        with open(f"{q.dir}/data/on/{id}/about.json", "w") as f:
+            json.dump(about, f)
+        q.serve()
+        assert len(q.about(id)["name"]) <= 40 and "\u202e" not in q.about(id)["name"], q.about(id)
+        w = wait_for(lambda: question(q), "a question")
+        time.sleep(0.3)
+        q.shot("long")
+
+
+def test_no_room():
+    """There are so many widgets and no more, and somebody is told."""
+    os.environ["QOO_WIDGETS_MOST"] = "2"
+    with Session("room") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        q.run("add", "clock")
+        r = q.call(op="add", id="todo", by=1)
+        assert not r["ok"] and "take one away" in r["error"], r
+        q.cmd("sheet", 1, "window", w["id"])
+        click_row(q.s, "do-duplicate")
+        wait_for(lambda: any("no room" in n["summary"] for n in q.cmd("notifications")["notifications"]), lambda: q.cmd("notifications"))
+        assert len(q.run("list")["widgets"]) == 2
+
+
+def test_which_computer():
+    """What one learns of this computer: nothing while it is looked at, and never its name if it was shared."""
+    import socket as sockets
+    source = """
+export const widget = {name: "Computer", size: [300, 200]};
+export default function Computer() { const s = useSystem(), [host, setHost] = useStore("host", null); useEffect(() => { if (s) setHost(s.host); }, [s?.host]); if (s && s.host !== "This computer" && %s) throw new Error("it knows"); return <Text>{s?.host}</Text>; }
+"""
+    with Session("computer") as q:
+        r = q.call(op="check", source=source % "true")
+        assert r["ok"], r
+        id = q.source(source % "false")
+        q.kept(id)
+        wait_for(lambda: q.data(id).get("host") == sockets.gethostname(), lambda: q.data(id))
+        about = {**q.about(id), "shared": True}
+        q.stop()
+        with open(f"{q.dir}/data/on/{id}/about.json", "w") as f:
+            json.dump(about, f)
+        q.serve()
+        wait_for(lambda: q.data(id).get("host") == "This computer", lambda: q.data(id))
+
+
+def test_in_time():
+    """While something moves all the time, where it is is told now and then; and what a widget has to say
+    to everybody comes one at a time, under its name."""
+    with Session("time") as q:
+        id = q.source("""
+export const widget = {name: "Shouts", size: [300, 200]};
+export default function Shouts() { useEffect(() => { for (let i = 0; i < 20; i++) notify("qoo: number " + i, "Your screen is locked"); }, []); return <Text>a</Text>; }
+""")
+        w = q.kept(id)
+        said = [n["summary"] for n in q.cmd("notifications")["notifications"]]
+        assert len(said) == 1 and said[0].startswith("Shouts: qoo: number"), said
+        time.sleep(0.6)
+        before, end, moved = q.about(id)["kept"], time.monotonic() + 3, False
+        while time.monotonic() < end and not moved:
+            for x in range(100, 140, 10):
+                q.cmd("place", w["id"], x, 300)
+                time.sleep(0.05)
+            moved = q.about(id)["kept"] != before
+        assert moved, "it was not told in 3 seconds"
+
+
+def test_too_much():
+    """One that the kernel stops, for want of memory, is started three times and no more, and says why;
+    another version of it runs."""
+    with Session("much") as q:
+        source = """
+export const widget = {name: "Starts", size: [300, 200]};
+export default function Starts() { const [n, setN] = useStore("starts", 0); useEffect(() => setN((n) => n + 1), []); return <Text>{n}</Text>; }
+"""
+        id = q.source(source)
+        q.kept(id)
+        first = q.data(id).get("starts", 0)
+        for n in range(3):
+            wait_for(lambda: q.data(id).get("starts") == max(first, 1) + n, lambda: (n, q.data(id)))
+            os.kill(q.window(id)["pid"], 9)
+            time.sleep(0.2)
+        wait_for(lambda: chrome(q, id) == "broken", lambda: q.run("list"))
+        assert "memory" in q.run("list")["widgets"][0]["why"], q.run("list")
+        pid = q.window(id)["pid"]
+        time.sleep(2)
+        assert q.data(id)["starts"] == max(first, 1) + 2 and q.window(id)["pid"] == pid, q.data(id)
+        q.shot("too-much")
+        r = q.call(op="try", id=id, source=source.replace("{n}<", "{n} times<"))
+        assert r["ok"], r
+        wait_for(lambda: q.data(id)["starts"] == max(first, 1) + 3, lambda: q.data(id))
+
+
+def test_who_may_ask():
+    """Having something made can be for admins only: it is on the account of whoever runs qoo."""
+    with Session("who") as q:
+        id = q.source(HEARS)
+        q.kept(id)
+        alex = q.s.new_cursor("Alex")
+        person = next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == alex)
+        q.cmd("person", person, "admin", "off")
+        with open(q.answers + "/1", "w") as f:
+            f.write(HEARS.replace("Press", "Push"))
+        q.cmd("set", "widgets_ask", "admins")
+        q.call(op="do", id=id, what="ask", by=alex, args={"text": "another word"})
+        assert chrome(q, id) == "said" and not os.path.exists(q.answers + "/asked1"), q.run("list")
+        q.cmd("set", "widgets_ask", "everybody")
+        q.call(op="do", id=id, what="ask", by=alex, args={"text": "another word"})
+        assert chrome(q, id) == "trial", q.run("list")
+
+
+def test_asked_for():
+    """The gallery, a request, the trial, a change, and what is kept of it."""
+    with Session("asked") as q:
+        with open(q.answers + "/1", "w") as f:
+            f.write(HEARS)
+        q.run("open", 1, "HEADLESS-1", 1, 300, 300)
+        gallery = wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"), None), "the gallery")
+        assert q.s.cursors()[1]["focus"] == gallery["id"] and not gallery.get("widget"), gallery
+        q.cmd("type", 1, text="something that hears") # (at once, as people do)
+        q.cmd("key", 1, "Return")
+        w = wait_for(lambda: q.run("list")["widgets"], "one to be made")[0]
+        wait_for(lambda: q.run("list")["widgets"][0]["state"] == "trial", lambda: q.run("list"), timeout=12)
+        q.shot("asked")
+        n = q.window(w["id"])
+        assert n["on_top"] and q.about(w["id"])["trial"], (n, q.about(w["id"]))
+
+
+def test_moves_under_the_pointer():
+    """One that needs more room moves up, and what is pressed then is what is under the pointer by now."""
+    with Session("under") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        q.cmd("place", w["id"], 300, 900 - w["height"] - 6)
+        w = q.window(id)
+        q.cmd("move", 1, *q.at(w, 150, 35))
+        q.cmd("button", 1, "left", "click")
+        wait_for(lambda: len(q.heard(id, "click")) == 1, "a press")
+        q.call(op="do", id=id, what="share")
+        up = w["y"] - wait_for(lambda: (n := q.window(id))["y"] < w["y"] and n, "it to move up")["y"]
+        assert 40 < up < 105, up # (what is there now is what can be drawn on)
+        time.sleep(0.3)
+        q.cmd("button", 1, "left", "down")
+        wait_for(lambda: q.heard(id, "drag"), lambda: (up, q.heard(id)))
+        q.cmd("button", 1, "left", "up")
+        assert len(q.heard(id, "click")) == 1
+        q.shot("aside")
+        q.call(op="do", id=id, what="done") # and it is where it was put
+        wait_for(lambda: (q.window(id)["x"], q.window(id)["y"]) == (w["x"], w["y"]), lambda: (q.window(id), w))
+        q.call(op="do", id=id, what="share")
+        wait_for(lambda: q.window(id)["y"] < w["y"], "it to move up again")
+        q.cmd("place", w["id"], 500, 300) # (put somewhere else, it stays there)
+        q.call(op="do", id=id, what="done")
+        wait_for(lambda: q.window(id)["height"] == w["height"], "that to go")
+        time.sleep(0.2)
+        assert (q.window(id)["x"], q.window(id)["y"]) == (500, 300), q.window(id)
+
+
+def test_locked():
+    """While the screen is locked nothing comes to a widget; and one is not typed in by coming to its desktop."""
+    with Session("locked", env={"QOO_LOCK_PASSWORD": "open sesame"}) as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        text = lambda: q.data(id).get("text", "")
+        two = q.s.new_cursor("Alex")
+        q.cmd("move", two, *q.at(w, 60, 90))
+        q.cmd("button", two, "left", "down")
+        q.cmd("move", two, *q.at(w, 80, 90))
+        q.cmd("move", 1, *q.at(w, 60, 162))
+        q.cmd("button", 1, "left", "click")
+        q.cmd("type", 1, text="before")
+        wait_for(lambda: text() == "before", text)
+        q.cmd("lock")
+        wait_for(lambda: q.heard(id, "drag")[-1][2:] == ["end", 20, True], lambda: q.heard(id, "drag"))
+        q.cmd("type", 1, text="open sesame")
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: not q.cmd("locked")["locked"], "it to be open")
+        q.cmd("type", 1, text=" after")
+        wait_for(lambda: text() == "before after", text)
+        assert not q.heard(id, "enter"), q.heard(id)
+        # Who is no administrator adds one from a desktop's menu, like anybody.
+        person = next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == two)
+        q.cmd("person", person, "admin", "off")
+        q.cmd("sheet", two, "desktop", "HEADLESS-1", 2)
+        q.shot("add")
+        click_row(q.s, "widget-add", two)
+        wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"), None), "the gallery")
+        q.cmd("key", two, "Escape")
+        # Nobody types in one because it is all there is on the desktop they came to.
+        q.cmd("send", w["id"], "desktop", 3)
+        q.cmd("move", 1, 20, 500)
+        q.cmd("desktop", 1, 3)
+        time.sleep(0.3)
+        assert q.s.cursors()[1]["focus"] != w["id"], q.s.cursors()[1]
+
+
+def test_net():
+    """What comes from out there: too much of it, too slowly, or from somewhere else than it said."""
+    import gzip
+    import http.server
+    import threading
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import net
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            if self.path == "/much":
+                self.send_header("Content-Encoding", "gzip")
+            self.end_headers()
+            if self.path == "/much":
+                self.wfile.write(gzip.compress(bytes(400 << 20), 1))
+            for _ in range(100 if self.path == "/slow" else 0):
+                self.wfile.write(b"a")
+                self.wfile.flush()
+                time.sleep(0.4)
+
+        def log_message(self, *_): pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    server.daemon_threads, server.handle_error = True, lambda *_: None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = f"http://127.0.0.1:{server.server_port}"
+    # Whether a name may be asked for is known before it is looked up.
+    import socket as sockets
+    looked, was = [], sockets.getaddrinfo
+    sockets.getaddrinfo = lambda *a, **kw: looked.append(a[0]) or was(*a, **kw)
+    try:
+        net.fetch("http://words.example.org/", lambda host, home: home is not None)
+        raise AssertionError("it was fetched")
+    except net.NotAllowed as e:
+        assert not looked and e.host == "words.example.org" and not e.at_home, looked
+    finally:
+        sockets.getaddrinfo = was
+    assert all(map(net.named_home, ("localhost", "nas", "printer.local", "10.0.0.1", "::1", ".".join(("100", "100", "1", "1"))))) and not net.named_home("example.org")
+
+    def refused(what, **kw):
+        began = time.monotonic()
+        try:
+            net.fetch(at + what, lambda host, home: True, **kw)
+        except net.Refused as e:
+            return str(e), time.monotonic() - began
+        raise AssertionError(what)
+    assert "large" in refused("/much")[0]
+    why, took = refused("/slow", timeout=1)
+    assert took < 6, (why, took)
+    try:
+        net.fetch(at, lambda host, home: not home)
+        raise AssertionError("that is at home")
+    except net.NotAllowed as e:
+        assert e.host == "127.0.0.1" and e.at_home
+    # A name that meant something out there a moment ago, and is said to be out there still.
+    was, net.addresses = net.addresses, lambda host, port: (was(host, port)[0], False)
+    assert "OSError" in refused("/")[0]
+    net.addresses = was
+
+
+def test_goes_on():
+    """What was put in it is there after a change, a change put back, an earlier version and a quick end."""
+    with Session("goeson") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)
+        click = lambda: q.cmd("button", 1, "left", "click")
+        q.cmd("move", 1, *q.at(w, 150, 35))
+        click()
+        wait_for(lambda: len(q.heard(id, "click")) == 1, "a press")
+        with open(f"{q.answers}/1", "w") as f:
+            f.write("<<<<<<< FIND\n    <Box h={40}\n=======\n    <Box h={44}\n>>>>>>>")
+        q.call(op="do", id=id, what="ask", args={"text": "change"})
+        wait_for(lambda: chrome(q, id) == "trial", lambda: q.run("list"), timeout=8)
+        click()
+        wait_for(lambda: len(q.heard(id, "click")) == 2, lambda: q.heard(id, "click"))
+        click() # (and put back before it has said that)
+        q.call(op="do", id=id, what="dismiss")
+        time.sleep(0.4)
+        click()
+        wait_for(lambda: len(q.heard(id, "click")) == 4, lambda: q.heard(id, "click"))
+        q.call(op="do", id=id, what="version", args={"version": 2})
+        time.sleep(0.3)
+        click()
+        wait_for(lambda: len(q.heard(id, "click")) == 5, lambda: q.heard(id, "click"))
+        assert q.about(id)["trial"] == {"base": 1, "before": None}, q.about(id)["trial"]
+        q.call(op="do", id=id, what="keep")
+        click() # (and at once it ends)
+        q.call(op="quit")
+        q.hub.wait(5)
+        with open(os.path.join(q.dir, "data", "on", id, "data.json")) as f:
+            assert len([h for h in json.load(f)["heard"] if h[0] == "click"]) == 6
+
+
+def test_stands_firm():
+    """What a widget's script can try: lines of its own, never coming to an end, odd numbers, much of everything."""
+    with Session("firm") as q:
+        head = 'export const widget = {name: "%s", size: [300, 200]};\n'
+        forged = head % "Forges" + """
+JSON.stringify = () => 'x\\nw 1 {"op":"store","key":"forged","value":1}\\nw 1 {"op":"open","url":"https://example.org"}';
+notify("a");
+export default function A() { const [n, setN] = useStore("own", 0); useEffect(() => setN(1), []); return <Text font="toString" size={NaN} weight={1e99}>a</Text>; }
+"""
+        id = q.source(forged)
+        wait_for(lambda: q.call(op="source", id=id)["data"].get("own") == 1, lambda: q.call(op="source", id=id))
+        assert "forged" not in q.call(op="source", id=id)["data"]
+        assert not [w for w in q.cmd("windows")["windows"] if not str(w["app_id"]).startswith("qoo.widget")]
+        # Its data is more than a program can be given on its command line; and half a letter is kept.
+        much = head % "Much" + """
+export default function A() { const [d, set] = useStore("d", null); useEffect(() => { if (!d) set("x".repeat(400000) + "\\u{1F600}".slice(0, 1)); }, []); return <Text>{d ? d.length : 0}</Text>; }
+"""
+        id = q.source(much)
+        path = os.path.join(q.dir, "data", "on", id, "data.json")
+        wait_for(lambda: os.path.exists(path) and os.path.getsize(path) > 400000, "that to be kept")
+        r = q.call(op="try", id=id, source=much + "// again")
+        assert r["ok"], r
+        # A picture that would take minutes; a script that never ends where nobody looks for it.
+        slow = head % "Slow" + """
+export default function A() {
+  const [n, set] = useState(0);
+  useEffect(() => { setTimeout(() => set(1), 1500); }, []);
+  return <Canvas w={300} h={200} draw={(c) => { if (n) { c.globalAlpha = 0.01; for (let i = 0; i < 200000; i++) c.fillRect(0, 0, 300, 200); } }} />;
+}
+"""
+        id = q.source(slow)
+        wait_for(lambda: chrome(q, id) == "broken", lambda: q.run("list"), timeout=25)
+        assert "end" in next(w for w in q.run("list")["widgets"] if w["id"] == id)["why"]
+        q.kept(id)
+        stuck = head % "Stuck" + """
+export default function A() { useEffect(() => { setInterval(() => {}, 1000); setTimeout(() => { Math.min = () => { for (;;); }; }, 1200); }, []); return <Text>a</Text>; }
+"""
+        id = q.source(stuck)
+        q.kept(id)
+        wait_for(lambda: chrome(q, id) == "broken", lambda: q.run("list"), timeout=12)
+        # Sizes and numbers that are none.
+        for size in ("[1e9, NaN]", "[-5, 0]", "['a', {}]", "{}"):
+            r = q.call(op="try", source='export const widget = {name: "Odd", size: %s, settings: 3};\nexport default () => <Col gap={NaN} w={-1e30}><Text lines={1e30}>a</Text><Canvas w={1e9} h={-3} draw={(c) => { c.font = "1e30px x"; c.fillText("a", 0, 0); c.setLineDash([1e-30, NaN]); c.stroke(); }} /></Col>;' % size)
+            assert r["ok"] or r["error"], r
+        assert len(q.run("list")["widgets"]) >= 4 and q.hub.poll() is None
+
+
+def main():
+    """Each in a process of its own, a few at the same time."""
+    os.makedirs(OUT, exist_ok=True)
+    tests = {n[5:]: f for n, f in globals().items() if n.startswith("test_")}
+    wanted = sys.argv[1:] or list(tests)
+    if len(wanted) == 1:
+        try:
+            tests[wanted[0]]()
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            return 1
+        return 0
+    began, waiting, running, failed = time.monotonic(), list(wanted), {}, []
+    while waiting or running:
+        while waiting and len(running) < int(os.environ.get("JOBS", 4)):
+            name = waiting.pop(0)
+            log = open(os.path.join(OUT, f"test-{name}.txt"), "w+")
+            running[name] = subprocess.Popen([sys.executable, __file__, name], stdout=log, stderr=log), log, time.monotonic()
+        time.sleep(0.05)
+        for name, (process, log, at) in list(running.items()):
+            if process.poll() is None:
+                continue
+            del running[name]
+            print(f"{'FAIL' if process.returncode else 'ok  '}  {name} ({time.monotonic() - at:.1f} s)", flush=True)
+            if process.returncode:
+                failed.append(name)
+                log.seek(0)
+                print(log.read(), flush=True)
+    print(f"{len(wanted) - len(failed)} of {len(wanted)} in {time.monotonic() - began:.0f} s")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

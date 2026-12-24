@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Stands in for a browser: a terminal that is called what was to be shown."""
+import os
+import sys
+
+with open(next(a[16:] for a in sys.argv if a.startswith("--user-data-dir=")) + "/told", "w") as f:
+    f.write("\n".join(sys.argv))
+url = next(a[6:] for a in sys.argv if a.startswith("--app="))
+os.execvp("foot", ["foot", "--app-id", "chrome-page", "--title", url, "--window-size-pixels", next(a[14:] for a in sys.argv if a.startswith("--window-size=")).replace(",", "x"), "sleep", "600"])

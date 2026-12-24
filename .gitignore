@@ -8,4 +8,5 @@ dist.old/
 qoo-demo.png
 build-mac*/
 dist-mac*/
+dist-widgets*/
 mac/tests/out/

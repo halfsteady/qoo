@@ -2,6 +2,7 @@
  * Installed applications, read from freedesktop .desktop files, plus the
  * search that the launcher runs over them.
  */
+#include <math.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -309,6 +310,14 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 		app->exec = strdup("");
 		app->icon = strdup("system-users");
 		app->builtin = QOO_APP_QOOERS;
+		if (qoo_widgets_there(server)) {
+			app = list_add(list);
+			app->name = strdup("Widgets");
+			app->detail = strdup("Add one to this desktop, or say what you would like");
+			app->exec = strdup("");
+			app->icon = strdup("qoo-widgets");
+			app->builtin = QOO_APP_WIDGETS;
+		}
 	}
 
 	if (ends) {
@@ -642,6 +651,10 @@ static struct known *known_app(struct qoo_server *server, const char *app_id) {
 			}
 		}
 	}
+	if (!strcmp(app_id, "qoo.widgets")) {
+		icon = "qoo-widgets"; // (our own: see below)
+		name = "Widgets";
+	}
 	if (!icon && !strchr(app_id, '/') && qoo_icon(app_id)) {
 		icon = app_id; // no launcher entry, but an icon of that name exists
 	}
@@ -684,9 +697,27 @@ const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id) {
 	return made;
 }
 
+/* Four tiles, one of them round: no theme has an icon for this. */
+static void draw_widgets_icon(cairo_t *cr, double x, double y, double size) {
+	static const double colors[4][3] = {{0.42, 0.62, 1}, {1, 0.72, 0.36}, {0.35, 0.84, 0.66},
+		{0.79, 0.61, 1}};
+	double gap = size * 0.1, tile = (size - gap) / 2 - size * 0.04, from = size * 0.04;
+	for (int i = 0; i < 4; i++) {
+		double tx = x + from + (i % 2) * (tile + gap), ty = y + from + (i / 2) * (tile + gap);
+		double r = i == 1 ? tile / 2 : tile * 0.28;
+		qoo_rounded_rect(cr, tx, ty, tile, tile, r);
+		cairo_set_source_rgb(cr, colors[i][0], colors[i][1], colors[i][2]);
+		cairo_fill(cr);
+	}
+}
+
 /* Draw an icon scaled into a square, or a lettered tile if there is none. */
 void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 		double x, double y, double size) {
+	if (icon && !strcmp(icon, "qoo-widgets")) {
+		draw_widgets_icon(cr, x, y, size);
+		return;
+	}
 	cairo_surface_t *surface = qoo_icon(icon);
 	if (!surface) {
 		qoo_draw_letter_tile(cr, fallback_name, x, y, size);

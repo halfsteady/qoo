@@ -1,0 +1,1625 @@
+"""The hub: it runs the widgets of one qoo and does for them what they cannot.
+
+A widget's process speaks to it over a pair of sockets it was started with, a line at a
+time (see src/window.c): `w` what the widget's own script says, with who was doing
+something in it at that moment; `c` what somebody pressed on the chrome around it, which no
+widget can say; `r` how it is doing."""
+import asyncio
+import base64
+import concurrent.futures
+import datetime
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.parse
+
+from . import feed, library, maker, net, page, qoo, system
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SAMPLE = 40 # (chars of a request that are shown)
+
+# What the process of a widget may ask for as somebody who pressed something around it. What it
+# wants to be allowed is not among them: that is asked by a process of its own (see Question).
+AROUND = {"keep", "undo", "done", "dismiss", "stop", "change", "back", "ask", "again", "fix", "settings", "set", "save", "share", "share-copy", "share-file",
+          "versions", "version", "again-size", "duplicate", "remove", "closed"}
+FREE = {"done", "set", "closed", "remove"} # (and these without anybody: they are about itself)
+MOST = int(os.environ.get("QOO_WIDGETS_MOST") or 60) # widgets, in all
+# How much one of them may use: a normal one is at 20 MB, all it draws in is less than 150.
+LID = ("--slice=qoo-widgets", "-p", "MemoryMax=512M", "-p", "MemorySwapMax=0", "-p", "TasksMax=32")
+# And how much this here may, whatever they send it. What it starts that is no widget of anybody's
+# (a browser, the maker) is not in with that.
+OWN_LID = ("-p", "MemoryMax=1G", "-p", "MemorySwapMax=0")
+SCOPE = ("systemd-run", "--user", "--scope", "--quiet", "--collect", "--no-ask-password")
+# To one that is only being tried out of sight qoo looks like this, whatever is open.
+SOMEWHERE = {"people": [{"name": "Sam", "color": "#6b9eff", "here": True, "agent": False, "desktop": 1}, {"name": "Robin", "color": "#3ccf91", "here": True, "agent": False, "desktop": 2}],
+             "desktops": [{"name": "Work", "index": 1, "windows": 2, "showing": True, "here": True}, {"name": "2", "index": 2, "windows": 0, "showing": False, "here": False}],
+             "windows": [{"id": 1, "title": "Notes", "app": "editor", "desktop": 1}, {"id": 2, "title": "Mail", "app": "mail", "desktop": 1}]}
+SOME = {"cpu": 0.34, "cores": [0.2, 0.6, 0.35, 0.8], "memory": {"used": 13.2e9, "total": 33.5e9}, "disk": {"used": 611e9, "total": 1000e9}, "net": {"down": 5.4e6, "up": 7.2e5},
+        "load": 2.1, "battery": {"level": 0.82, "charging": True}, "temperature": 54, "uptime": 273600, "host": "This computer"}
+
+
+TOO_MUCH = "The system stopped it, three times: most likely it takes more memory than a widget may have"
+
+
+async def lid():
+    """What is put before a program, for the kernel to stop it if it takes too much. What it can
+    say of itself (src/sandbox.c) does not count all there is. Nothing where there is no systemd."""
+    if not shutil.which("systemd-run") or os.environ.get("QOO_WIDGETS_LID") == "off":
+        return []
+    words = [*SCOPE, *LID, "--"]
+    quiet = {k: asyncio.subprocess.DEVNULL for k in ("stdin", "stdout", "stderr")}
+    try: # (and one on all of them together)
+        p = await asyncio.create_subprocess_exec("systemctl", "--user", "set-property", "--runtime", "qoo-widgets.slice", "MemoryMax=25%", **quiet)
+        await asyncio.wait_for(p.wait(), 3)
+        p = await asyncio.create_subprocess_exec(*words, "true", **quiet)
+        return words if await asyncio.wait_for(p.wait(), 3) == 0 else []
+    except (OSError, asyncio.TimeoutError):
+        return []
+
+
+def under_a_lid(argv):
+    """This program over again, as one that the kernel stops if it takes too much: what widgets say
+    and keep comes in here. It goes on as it is where that cannot be."""
+    if os.environ.pop("QOO_WIDGETS_SETTLED", None) or not shutil.which("systemd-run") or os.environ.get("QOO_WIDGETS_LID") == "off":
+        return
+    words = [*SCOPE, *OWN_LID, "--"]
+    try:
+        if subprocess.run([*words, "true"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3).returncode == 0:
+            os.execvpe(words[0], [*words, sys.executable, *argv], {**os.environ, "QOO_WIDGETS_SETTLED": "1"})
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+class Full(Exception):
+    """There is no room for one more."""
+
+
+def log(*words):
+    print(time.strftime("%H:%M:%S"), *words, file=sys.stderr, flush=True)
+
+
+def runtime():
+    return os.environ.get("QOO_WIDGET_BIN") or next(
+        (p for p in (os.path.join(HERE, "build", "qoo-widget"), os.path.join(HERE, "..", "..", "bin", "qoo-widget")) if os.path.exists(p)), "qoo-widget")
+
+
+def socket_path():
+    return os.environ.get("QOO_WIDGETS_SOCKET") or os.path.join(
+        os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "qoo-widgets", f"{os.environ.get('WAYLAND_DISPLAY', 'wayland-0')}.sock")
+
+
+def where(kept):
+    """What qoo said of where a widget is (see `kept` in protocol/qoo-widget-v1.xml)."""
+    said = dict(line.split("=", 1) for line in (kept or "").splitlines() if "=" in line)
+    return {**said, **{k: int(said[k]) for k in ("desktop", "x", "y") if re.fullmatch(r"-?\d+", said.get(k, ""))}}
+
+
+def words(said):
+    return "".join(f"{k}={v}\n" for k, v in said.items() if v is not None and "\n" not in str(v))
+
+
+def cpu(pid):
+    """Seconds of a processor that it has used."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            fields = f.read().rpartition(")")[2].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    except (OSError, IndexError, ValueError):
+        return 0
+
+
+class Runner:
+    """A process that draws one widget (or an app of ours), and the line to it."""
+
+    def __init__(self, hub, args, env=None):
+        self.hub, self.args, self.env = hub, args, env or {}
+        self.process = self.to = None
+        self.listens = set() # to "system", "qoo"
+        self.fetching = {}   # what it wants to be kept up to date: key → task
+        self.turns = asyncio.Semaphore(6) # (how much is fetched for it at a time)
+        self.pictures = 0
+        self.spent = self.hot = 0
+        self.raised = self.lifting = self.going = False
+        self.notice = self.noticed = None
+        self.odd = 0 # how often it asked for what is not for it to ask
+
+    async def start(self):
+        self.to, self.going, self.odd = None, False, 0
+        ours, theirs = socket.socketpair()
+        # Only what it needs: it is somebody's program.
+        keep = {k: v for k, v in os.environ.items() if k in (
+            "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "HOME", "LANG", "LC_ALL", "TZ", "PATH", "QOO_WIDGETS_JS", "QOO_WIDGETS_SHARE", "QOO_WIDGET_LOG",
+            "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "FONTCONFIG_FILE")}
+        if os.path.isdir(os.path.join(HERE, "js")): # (not in a bundle: those are with the rest)
+            keep.setdefault("QOO_WIDGETS_JS", os.path.join(HERE, "js"))
+        env = dict(self.env)
+        if "--check" not in self.args:
+            self.raised = self.is_above() # (as it is told; that can change while it starts)
+            door, ticket = await self.hub.door((env.get("QOO_WIDGET_KEPT") or "near=1\n") + ("above=1\n" if self.raised else ""))
+            if door: # (whose it is and who may use it is between qoo and us)
+                keep["WAYLAND_DISPLAY"], env["QOO_WIDGET_KEPT"] = door, f"ticket={ticket}"
+        try:
+            self.process = await asyncio.create_subprocess_exec(
+                *self.hub.lid, runtime(), "--hub", str(theirs.fileno()), *self.args, env={**keep, **env}, pass_fds=[theirs.fileno()],
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE if "--check" in self.args else asyncio.subprocess.DEVNULL)
+        finally:
+            theirs.close()
+        self.come, self.to = await asyncio.open_connection(sock=ours, limit=1 << 23)
+        self.reading = asyncio.ensure_future(self.read())
+
+    def send(self, line, more=b""):
+        if self.to and not self.to.is_closing():
+            self.to.write(line.encode() + b"\n" + more)
+
+    def tell(self, **what):
+        self.send(json.dumps(what))
+
+    async def read(self):
+        try:
+            async for line in self.come:
+                kind, _, rest = line.decode("utf-8", "replace").rstrip("\n").partition(" ")
+                try:
+                    if kind == "w":
+                        by, _, rest = rest.partition(" ")
+                        await self.said(int(by), json.loads(rest))
+                    elif kind == "c":
+                        by, _, rest = rest.partition(" ")
+                        m = json.loads(rest)
+                        if m.get("op") in ("image", "store", "fetch", "system", "qoo", "open"): # (our own apps ask for things too)
+                            await self.said(int(by), m)
+                        else:
+                            await self.really_pressed(int(by), m)
+                    elif kind == "r":
+                        await self.reported(json.loads(rest))
+                except Exception as e: # (whatever it says, or whatever comes of it: the next line counts)
+                    self.wonder(f"did not understand {rest[:120]!r} ({e!r})")
+        except (OSError, ValueError):
+            pass
+        self.stop_all()
+
+    def stop_all(self):
+        self.listens.clear()
+        for task in self.fetching.values():
+            task.cancel()
+        self.fetching.clear()
+
+    async def really(self, by, all_=False):
+        """Has that person just done something in it? The process says so, and it runs somebody's
+        program: qoo knows. (Under another compositor nobody does.) `all_`: and may they do more
+        than use it?"""
+        if not self.process:
+            return True
+        r = await self.hub.qoo.cmd("widget-acted", self.process.pid, by)
+        if all_ and r.get("acted") and not r.get("all", True):
+            await self.hub.qoo.cmd("notify", by, text="That is not yours to decide\nYou may use this widget, and not change it.")
+            return False
+        return r.get("acted", True)
+
+    around = AROUND # what somebody can press in it that is for us
+
+    async def really_pressed(self, by, m):
+        op = m.get("op")
+        if op == "chosen": # from its menu, which is qoo's
+            op = m.get("what")
+        if op not in self.around:
+            return self.wonder(f"{str(op)[:40]!r} is not for it to ask")
+        m = {**m, "op": op}
+        if op in ("done", "set"):
+            return await self.pressed(by, m)
+        if op in FREE: # (it goes: that is said once)
+            if self.going:
+                return
+            self.going = True
+        elif not await self.really(by, all_=True):
+            return self.wonder(f"nobody pressed {op}")
+        # (What comes of it can take a while, and something else is pressed meanwhile. But one press
+        # is good for one of these, so there are never more of them than somebody pressed.)
+        self.hub.soon(self.do(by, m))
+
+    async def do(self, by, m):
+        try:
+            await self.pressed(by, m)
+        except Full as e:
+            await self.hub.qoo.cmd("notify", by, text=f"There is no room for one more\n{e}")
+
+    def wonder(self, what):
+        """Now and then that is a press that was slow to come. All the time it is no accident."""
+        self.odd += 1
+        if self.odd <= 30:
+            log(f"{self}: {what}")
+        elif self.odd == 300 and self.process and self.process.returncode is None:
+            log(f"{self}: is stopped, for asking for so much that is not for it to ask")
+            self.resting = "It asked all the time for what is not for it to ask"
+            self.process.kill()
+
+    resting = None
+
+    def is_above(self):
+        return False
+
+    async def window(self):
+        """Its window, as qoo has it."""
+        for w in (await self.hub.qoo.cmd("windows")).get("windows", []):
+            if self.process and w.get("pid") == self.process.pid:
+                return w
+        return None
+
+    async def lift(self):
+        """Above the windows while somebody makes up their mind about it, and down again after."""
+        if self.lifting:
+            return
+        self.lifting = True
+        try:
+            for _ in range(40):
+                if self.raised == self.is_above():
+                    return
+                w, on = await self.window(), self.is_above()
+                if w:
+                    await self.hub.qoo.cmd("widget", w["id"], "above", "on" if on else "off")
+                    self.raised = on
+                else: # (it is only just coming)
+                    await asyncio.sleep(0.05)
+        finally:
+            self.lifting = False
+
+    # what a widget's own script may ask for
+
+    async def said(self, by, m):
+        op = m.get("op")
+        if op == "store":
+            self.stored(str(m["key"])[:200], m.get("value"), by)
+        elif op == "fetch":
+            key = str(m["key"])
+            every = float(m.get("every") or 0)
+            if key in self.fetching and not m.get("fresh"):
+                return
+            if len(self.fetching) > 40:
+                return self.tell(op="fetched", key=key, error="that is too many addresses for one widget")
+            if key in self.fetching:
+                self.fetching.pop(key).cancel()
+            self.fetching[key] = asyncio.ensure_future(self.keep_fetching(key, str(m["url"]), str(m.get("as")), max(every, 10) if every > 0 else 0, m.get("fresh")))
+        elif op == "image":
+            url = str(m["url"])
+            if self.pictures < 300 and all(" " <= c < "\x7f" or c > "\x9f" and not "\ud800" <= c <= "\udfff" for c in url):
+                self.pictures += 1
+                self.hub.soon(self.image(url))
+        elif op == "system" or op == "qoo" and self.may_know():
+            self.listens.add(op)
+            self.hub.listen(self, op)
+        elif op in ("open", "page", "goto") and not (by and await self.really(by)):
+            pass # (only for somebody who has just pressed something)
+        elif op == "open":
+            url = str(m["url"])
+            if urllib.parse.urlsplit(url).scheme in ("http", "https", "mailto") and self.may_open(url):
+                await self.hub.qoo.cmd("spawn", by, text="xdg-open " + shlex.quote(url))
+        elif op == "page": # (what it shows, as a browser shows it, in its place)
+            await self.as_page(by, str(m["what"])[:4 << 20])
+        elif op == "notify":
+            self.notify(str(m.get("title")).replace("\n", " ")[:80], str(m.get("text") or "")[:300])
+        elif op == "goto":
+            if m.get("desktop") is not None:
+                await self.hub.qoo.cmd("desktop", by, int(m["desktop"]))
+            elif m.get("window") is not None:
+                await self.hub.qoo.cmd("focus", by, int(m["window"]))
+
+    def allowed(self, host, at_home):
+        """(`at_home` None: may that name be looked up at all? See net.fetch.)"""
+        return not at_home
+
+    def may_know(self):
+        """...what is open here, and who there is?"""
+        return True
+
+    def may_open(self, url):
+        return True
+
+    def notify(self, title, text):
+        """One at a time, and not all the time; and under its own name, so that it cannot be taken
+        for qoo's or somebody's."""
+        self.notice = (title, text) # (of several the last one counts)
+        if not self.noticed:
+            self.noticed = self.hub.soon(self.keep_notifying())
+
+    async def keep_notifying(self):
+        while self.notice:
+            (title, text), self.notice = self.notice, None
+            await self.hub.qoo.cmd("notify", 0, text=f"{str((getattr(self, 'about', None) or {}).get('name') or 'A widget')[:40]}: {title}\n{text}")
+            await asyncio.sleep(10)
+        self.noticed = None
+
+    async def keep_fetching(self, key, url, how, every, fresh):
+        while True:
+            try:
+                async with self.turns:
+                    data = await self.hub.fetch(url, how, every, self.allowed, fresh)
+                self.tell(op="fetched", key=key, data=data)
+            except net.NotAllowed as e:
+                self.wants(e.host, e.at_home)
+                self.tell(op="fetched", key=key, error=f"{e.host} has not been allowed")
+            except (net.Refused, ValueError) as e:
+                self.tell(op="fetched", key=key, error=str(e)[:200])
+            if not every:
+                self.fetching.pop(key, None)
+                return
+            await asyncio.sleep(every)
+            fresh = False
+
+    async def image(self, url):
+        try:
+            if url.startswith("data:image/"):
+                data = base64.b64decode(url.partition(",")[2])
+            else:
+                async with self.turns:
+                    data = await self.hub.fetch(url, "bytes", 3600, self.allowed)
+        except (net.Refused, net.NotAllowed, ValueError):
+            data = b""
+        finally:
+            self.pictures -= 1
+        self.send(f"I {len(data)} {url}", data)
+
+    async def as_page(self, by, what): pass
+    def wants(self, host, at_home): pass
+    def stored(self, key, value, by): pass
+    async def pressed(self, by, m): pass
+    async def reported(self, m): pass
+
+    async def stop(self):
+        self.stop_all()
+        self.send("Q")
+        if self.process:
+            try:
+                await asyncio.wait_for(self.process.wait(), 1.5)
+            except asyncio.TimeoutError:
+                self.process.kill()
+                await self.process.wait()
+            if getattr(self, "reading", None): # (with what it said last)
+                await asyncio.wait({self.reading}, timeout=1)
+        if self.to:
+            self.to.close()
+
+
+class Check(Runner):
+    """Runs one for a moment, out of sight, to see whether it works."""
+
+    def __init__(self, hub, source, about, data, allowed=None, sample=False):
+        self.file = os.path.join(hub.scratch, f"check-{os.getpid()}-{id(self)}.jsx")
+        self.shot = self.file[:-4] + ".png"
+        library.write(self.file, source)
+        self.hosts = set()
+        self.may = allowed
+        self.begins = json.dumps({"store": data, "settings": about.get("settings", {}), "still": True, "sample": sample})
+        super().__init__(hub, ["--check", "--shot", self.shot, "--scale", "2", self.file])
+
+    async def said(self, by, m): # (nobody is there who could press anything)
+        if m.get("op") == "qoo": # (what is really open is for one that is there, and may know)
+            self.knows = True
+            self.tell(op="qoo", data=SOMEWHERE)
+        elif m.get("op") == "system": # (and how this computer is doing, too)
+            self.tell(op="system", data=SOME)
+        elif m.get("op") in ("fetch", "image"):
+            await super().said(0, m)
+
+    knows = False
+
+    def allowed(self, host, at_home):
+        if at_home is False: # (one in the network at home is never agreed to on the way: it is asked for)
+            self.hosts.add(host)
+        return self.may(host, at_home) if self.may else not at_home
+
+    async def run(self):
+        try:
+            await self.start()
+            self.send("S" + self.begins)
+            report = json.loads(await asyncio.wait_for(self.out(), 12))
+            if not isinstance(report, dict) or not {"error", "warnings", "layout", "needs"} <= set(report):
+                raise ValueError("that is no report")
+        except (asyncio.TimeoutError, ValueError):
+            report = {"error": "the system stopped it: most likely it takes more memory than a widget may have" if self.process.returncode == -9 else "it does not come to an end, or it stopped on the way", "warnings": [], "layout": []}
+        finally:
+            await self.stop()
+            picture = library.read(self.shot, 32 << 20)
+            for path in (self.shot, self.file):
+                if os.path.exists(path):
+                    os.unlink(path)
+        if picture:
+            report["picture"] = picture
+        report["hosts"], report["qoo"] = sorted(self.hosts), self.knows
+        return report
+
+    async def out(self):
+        all_ = b""
+        while part := await self.process.stdout.read(65536):
+            all_ += part
+            if len(all_) > 4 << 20:
+                raise ValueError("too much")
+        await self.process.wait()
+        return all_
+
+
+class Widget(Runner):
+    """One on a desktop."""
+
+    def __init__(self, hub, kept):
+        self.kept = kept
+        self.id = kept.id
+        self.busy = None    # being made or changed
+        self.asked = None   # what for
+        self.chrome = None
+        self.fell = []
+        self.saving = None
+        self.asks_for = {} # what it wants to be allowed: name → what there is to say of that
+        self.question = None
+        self.failing = False
+        self.resting = None # why it is not run any more, until it is another
+        self.gone = self.looking = self.shown = False
+        super().__init__(hub, [], {"QOO_WIDGET_ID": kept.id})
+
+    def __str__(self):
+        return f"{self.id} ({self.kept.about.get('name', 'new')})"
+
+    @property
+    def about(self):
+        return self.kept.about
+
+    async def run(self):
+        while not self.gone:
+            size = self.about.get("size")
+            self.env["QOO_WIDGET_TITLE"] = self.about.get("name", "Widget")
+            self.env["QOO_WIDGET_KEPT"] = self.about.get("kept") or ""
+            self.args = ["--size", f"{size[0]}x{size[1]}"] if size else []
+            await self.start()
+            self.send("S" + json.dumps({"store": self.kept.data, "settings": self.about["settings"]}))
+            source = self.kept.source()
+            if self.resting:
+                self.broken(self.resting)
+            else:
+                if source:
+                    self.load(source)
+                self.show(self.chrome)
+            await self.process.wait()
+            self.stop_all()
+            self.shown = False
+            if self.gone:
+                return
+            # It fell over. Again, but three times and no more. (Killed, and not by us: that is the kernel, see `lid`.)
+            killed = self.process.returncode == -9
+            self.fell = [t for t in self.fell if time.monotonic() - t < 60] + [time.monotonic()]
+            log(f"{self}: stopped by itself ({self.process.returncode})")
+            if len(self.fell) >= 3:
+                if self.resting:
+                    return log(f"{self}: left alone now")
+                self.resting = TOO_MUCH if killed else "It stopped by itself, three times"
+                self.fell = []
+            await asyncio.sleep(0.5 * len(self.fell))
+
+    def load(self, source, other=True):
+        self.stop_all() # (what the one before it wanted; this one asks for itself)
+        if other and self.asks_for:
+            self.asks_for.clear()
+            self.ask()
+        self.resting, self.failing = None, False
+        source = source.encode()
+        self.send(f"L {len(source)}", source)
+        self.offer()
+
+    def broken(self, why):
+        self.trouble, self.failing = why, True
+        self.show(None)
+
+    def is_above(self):
+        """While somebody is busy with it, it is where they can see it."""
+        return (self.chrome or {}).get("state") not in (None, "broken")
+
+    def show(self, chrome):
+        """What is around it now: None for nothing."""
+        if chrome is None and (self.resting or self.failing):
+            chrome = {"state": "broken", "why": (self.trouble or "").split("\n")[0], "below": 0, "wide": 260}
+        self.chrome = chrome
+        if not self.to: # (it is shown when it has started)
+            return
+        self.send("B" + json.dumps(chrome))
+        if self.raised != self.is_above():
+            self.hub.soon(self.lift())
+            if self.question:
+                self.hub.soon(self.question.lift())
+
+    def offer(self):
+        """What there is for it in the menu that qoo shows."""
+        items = ["change=Change it…"]
+        if self.fields():
+            items.append("settings=Settings…")
+        if len(self.about["asks"]) > 1 or self.about["version"] > 1:
+            items.append("versions=Earlier versions…")
+        items += ["duplicate=Duplicate", "save=Save to my widgets", "share=Share…"]
+        items = "\n".join(items).encode()
+        self.send(f"M {len(items)}", items)
+
+    # its data
+
+    def stored(self, key, value, by):
+        if value is None:
+            self.kept.data.pop(key, None)
+        else:
+            self.kept.data[key] = value
+        if len(json.dumps(self.kept.data)) > 8 << 20:
+            log(f"{self}: too much to keep")
+            if not self.chrome:
+                self.show({"state": "said", "text": "It is full: what is added now is not kept", "bad": True, "below": 52, "wide": 300})
+            return
+        if not self.saving:
+            self.saving = asyncio.get_running_loop().call_later(0.8, self.save_data)
+
+    def save_data(self):
+        if self.saving:
+            self.saving.cancel()
+        self.saving = None
+        try:
+            self.kept.save_data()
+        except OSError as e: # (a full disk can have room again)
+            log(f"{self}: cannot be kept now ({e})")
+            if not self.gone:
+                self.saving = asyncio.get_running_loop().call_later(20, self.save_data)
+
+    @property
+    def careful(self):
+        """One that was made here, for whoever asked, may look things up. What came from somebody
+        else asks for each address it did not say it needs; and so does any that knows what is
+        open here, and who there is: with an address it can tell that to somebody."""
+        return bool(self.about.get("shared") or self.about.get("qoo"))
+
+    def allowed(self, host, at_home):
+        """What is in the network at home is a thing of its own: a name that is out on the
+        internet today can be made to mean something in here tomorrow."""
+        home, agreed = host in self.about.get("home", []), host in self.about.get("agreed", [])
+        if at_home:
+            return home
+        if self.careful:
+            return agreed or home and at_home is None
+        if host in self.about.get("refused", []):
+            return False
+        if at_home is False:
+            self.hub.loop.call_soon_threadsafe(self.note_host, host) # (it can be a thread that asks)
+        return True
+
+    def may_know(self):
+        """(Once it knew, what it kept can be about that: it stays one that is careful.)"""
+        if self.about.get("qoo") is None:
+            if self.about.get("shared"):
+                self.wish("qoo", what="qoo")
+                return False
+            self.about["qoo"] = True
+            self.kept.save()
+        return self.about["qoo"]
+
+    def may_open(self, url):
+        if not self.about.get("qoo") or url.startswith("mailto:"):
+            return True
+        host = net.host_of(url)
+        if not self.allowed(host, None):
+            self.wants(host, net.named_home(host))
+            return False
+        return True
+
+    def note_host(self, host):
+        if host not in self.about["hosts"]:
+            self.about["hosts"].append(host)
+            self.kept.save()
+
+    def wants(self, host, at_home):
+        if host not in self.about.get("refused", []):
+            self.wish("host " + host, what="host", hosts=[host], home=[host] if at_home else [])
+
+    # what it has to be allowed first: somebody is asked, by a window beside it that is ours
+
+    def wish(self, name, **what):
+        if name not in self.asks_for or name == "page":
+            self.asks_for[name] = what
+            self.ask()
+
+    def ask(self):
+        if self.question:
+            self.question.put()
+        elif self.asks_for and self.shown and not self.gone and not self.busy:
+            self.question = Question(self)
+            self.hub.soon(self.question.run())
+
+    async def answered(self, name, yes):
+        asked = self.asks_for.pop(name, None)
+        if not asked:
+            return
+        about = self.about
+        if yes:
+            for host in asked.get("hosts", []):
+                for where_ in ("hosts", "agreed") + (("home",) if host in asked["home"] else ()):
+                    if host not in about.setdefault(where_, []):
+                        about[where_].append(host)
+            if asked["what"] == "qoo":
+                about["qoo"] = True
+        elif asked["what"] == "qoo":
+            about["qoo"] = False
+        elif asked["what"] == "host":
+            about.setdefault("refused", []).extend(asked["hosts"])
+        self.kept.save()
+        self.ask()
+        if yes and asked["what"] == "page":
+            await self.as_page(asked["by"], asked["page"], agreed=True)
+        elif yes:
+            self.load(self.kept.source(), other=False)
+
+    # being made
+
+    def words_now(self, text):
+        now = datetime.datetime.now().astimezone()
+        zone = os.path.realpath("/etc/localtime").partition("zoneinfo/")[2] or os.environ.get("TZ") or now.tzname()
+        return f"{text}\n\n(Today is {now:%A %-d %B %Y}; the time zone here is {zone}.)"
+
+    async def make(self, text, by):
+        """`text` is what they want: a new widget, or a change to this one."""
+        if self.busy:
+            return
+        source = self.kept.source()
+        self.asked = text
+        self.busy = asyncio.ensure_future(self.making(text, by, source))
+        try:
+            await self.busy
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.busy = None
+            self.ask()
+
+    async def making(self, text, by, source):
+        began = time.monotonic()
+        shown = {"state": "changing" if source else "making", "text": text, "step": "Thinking", "lines": 0}
+        if source:
+            shown.update(below=52, wide=300)
+        self.show(shown)
+        last = [0.0]
+
+        def progress(answer):
+            if time.monotonic() - last[0] > 0.15:
+                last[0] = time.monotonic()
+                self.show({**shown, "step": "Writing", "lines": answer.count("\n") + 1})
+        try:
+            if source:
+                asked = [f"- {a['text']}" for a in self.about["asks"][-6:]]
+                words = f"The file:\n\n{source}\n\n" + ("What was asked for so far:\n" + "\n".join(asked) + "\n\n" if asked else "") + f"The change they want now: {text}"
+            else:
+                words = f"They want a new widget: {text}"
+            answer = await self.hub.maker.ask(self.words_now(words), progress)
+            new = maker.apply(source, answer) if source else maker.clean(answer)
+            report = None
+            for attempt in range(3):
+                self.show({**shown, "step": "Trying it out" if not attempt else "Putting it right", "lines": new.count("\n")})
+                report = await Check(self.hub, new, self.about, self.kept.data, allowed=self.allowed).run()
+                if not report["error"] and "it is higher than its place" in " ".join(report["layout"]):
+                    new = grown(new, report["needs"])
+                if not report["error"]:
+                    break
+                if attempt == 2:
+                    raise maker.Failed("It did not work, twice. Say it in another way?")
+                log(f"{self}: {report['error'].splitlines()[0]}")
+                answer = await self.hub.maker.ask(f"The file:\n\n{new}\n\nIt was to be: {text}\n\nWhen it ran, this went wrong:\n{report['error']}\n" + "\n".join(report["warnings"]))
+                new = maker.apply(new, answer)
+        except (maker.Failed, OSError) as e:
+            log(f"{self}: {e}")
+            self.show({"state": "failed", "text": text, "why": str(e), "new": not source, "below": 52 if source else 0, "wide": 300})
+            return
+        # (Several changes in a row: `base` is what was kept, `before` what it was a moment ago.)
+        trial = self.about.get("trial")
+        self.about["trial"] = {"base": trial["base"] if trial else self.about["version"] or None, "before": self.about["version"] if trial and source else None}
+        for host in report["hosts"]:
+            if host not in self.about["hosts"] and not self.careful and not report["qoo"]:
+                self.about["hosts"].append(host)
+        self.about.pop("refused", None) # (it is another one: what it needs is asked again)
+        self.kept.add_version(new, text, by)
+        if not source:
+            self.about.pop("size", None)
+        self.kept.save()
+        self.load(new)
+        self.trial()
+        log(f"{self}: made in {time.monotonic() - began:.1f} s ({text[:SAMPLE]!r}); layout: {report['layout']} warnings: {report['warnings']}")
+
+    def trial(self):
+        trial = self.about["trial"]
+        self.show({"state": "trial", "change": trial["base"] is not None, "undo": bool(trial.get("before")), "hosts": self.about["hosts"], "below": 52,
+                   "wide": 300 + (44 if trial.get("before") else 0) + (28 if self.about["hosts"] else 0)})
+
+    # what is pressed around it
+
+    async def pressed(self, by, m):
+        op = m.get("op")
+        trial = self.about.get("trial")
+        if op in ("ask", "again", "fix", "change") and not await self.hub.may_have_made(by):
+            return self.show({"state": "said", "text": "Only an admin can have that made here", "bad": True, "below": 52, "wide": 300})
+        if op == "keep":
+            self.about["trial"] = None
+            self.kept.save()
+            self.show({"state": "kept", "below": 52, "wide": 300})
+        elif op == "undo" and trial and trial.get("before"):
+            self.about["version"], trial["before"] = trial["before"], None
+            if self.about["version"] == trial["base"]:
+                self.about["trial"] = None
+            self.kept.save()
+            self.load(self.kept.source())
+            self.trial() if self.about["trial"] else self.show(None)
+        elif op == "done":
+            self.show(None)
+        elif op == "dismiss":
+            if self.busy:
+                self.busy.cancel()
+            if trial and trial["base"] is not None: # as it was before the change
+                self.about["version"], self.about["trial"] = trial["base"], None
+                self.kept.save()
+                self.load(self.kept.source())
+                self.show(None)
+            elif self.kept.source() and not trial:
+                self.show(None)
+            else:
+                await self.hub.remove(self)
+        elif op == "stop":
+            if self.busy:
+                self.busy.cancel()
+            if not self.kept.source():
+                await self.hub.remove(self)
+            elif trial:
+                self.trial()
+            else:
+                self.show(None)
+        elif op == "change":
+            self.hub.soon(self.hub.maker.warm())
+            self.show({"state": "ask", "trial": bool(trial), "change": True, "below": 100, "wide": 320})
+        elif op == "back": # from asking, to what there was
+            self.trial() if trial else self.show(None)
+        elif op == "ask":
+            text = str(m.get("text", "")).strip()[:2000]
+            if text:
+                await self.make(text, await self.hub.name_of(by))
+        elif op == "again":
+            if self.asked:
+                await self.make(self.asked, await self.hub.name_of(by))
+        elif op == "fix":
+            await self.make("It stopped working: put it right. This went wrong:\n" + str(self.trouble or ""), await self.hub.name_of(by))
+        elif op == "settings":
+            fields = self.fields()
+            self.show({"state": "settings", "fields": fields, "values": self.about["settings"], "below": 62 + sum(74 if f["type"] == "text" and f.get("many") else 58 for f in fields), "wide": 300})
+        elif op == "set":
+            self.about["settings"][str(m["key"])] = m["value"]
+            self.kept.save()
+            self.tell(op="settings", value={m["key"]: m["value"]})
+        elif op == "save":
+            library.save_mine(self.kept.source(), self.about)
+            self.show({"state": "saved", "below": 52, "wide": 300})
+        elif op == "share":
+            self.show({"state": "share", "name": self.about["name"], "below": 76, "wide": 320})
+        elif op == "share-copy":
+            await self.hub.qoo.copy(by, self.kept.source())
+            self.show({"state": "said", "text": "Copied. Paste it wherever you like.", "below": 52, "wide": 300})
+        elif op == "share-file":
+            to = library.unused(os.path.join(os.path.expanduser("~/Downloads"), library.slug(self.about["name"])), ".widget.jsx", self.kept.source())
+            library.write(to, self.kept.source())
+            self.show({"state": "said", "text": f"In Downloads: {os.path.basename(to)}", "below": 52, "wide": 300})
+        elif op == "versions":
+            self.show({"state": "versions", "now": self.about["version"], "asks": self.about["asks"][-8:][::-1],
+                       "below": 62 + 40 * min(8, len(self.about["asks"])), "wide": 320})
+        elif op == "version":
+            wanted, now = int(m["version"]), self.about["version"]
+            if self.kept.source(wanted):
+                base = trial["base"] if trial else now # (what was kept is what it goes back to)
+                self.about["trial"] = {"base": base, "before": now if trial and wanted != now else None} if wanted != base else None
+                self.about["version"] = wanted
+                self.kept.save()
+                self.load(self.kept.source())
+                self.trial() if self.about["trial"] else self.show(None)
+        elif op == "again-size":
+            self.about.pop("size", None)
+            self.kept.save()
+            await self.restart()
+        elif op == "duplicate":
+            await self.hub.duplicate(self)
+        elif op == "remove":
+            await self.hub.remove(self)
+        elif op in ("allow", "refuse"): # (from outside: its own process cannot, see AROUND)
+            await self.answered(str(m.get("name") or next(iter(self.asks_for), "")), op == "allow")
+        elif op == "closed":
+            await self.hub.remove(self)
+
+    def fields(self):
+        """What can be set, from what it said of itself when it ran."""
+        fields = []
+        says = getattr(self, "says", None)
+        settings = says.get("settings") if isinstance(says, dict) else None
+        for key, s in (settings.items() if isinstance(settings, dict) else ()):
+            s = s if isinstance(s, dict) else {"value": s}
+            value = s.get("value", s.get("default"))
+            kind = s.get("type") or ("boolean" if isinstance(value, bool) else "number" if isinstance(value, (int, float)) else "choice" if s.get("options") else "text")
+            fields.append({"key": key, "label": s.get("label") or key, "type": kind, "value": value, "options": s.get("options"), "min": s.get("min"), "max": s.get("max"), "step": s.get("step")})
+        return fields
+
+    trouble = None
+
+    async def reported(self, m):
+        op, report = m.get("op"), m.get("report") or {}
+        if report.get("widget") and report["widget"] != getattr(self, "says", None):
+            self.says = report["widget"]
+            self.offer()
+        if op == "shown":
+            self.shown = True
+            self.hub.soon(self.lift())
+            self.ask()
+        if op == "failed":
+            self.trouble, self.failing = report.get("error"), True
+            log(f"{self}: {self.trouble}")
+            if not self.busy:
+                self.show(None)
+        elif op == "pong":
+            self.hot = 0
+        elif op in ("well", "loaded") and not report.get("error") and not self.resting:
+            self.failing = False
+            if not self.chrome or self.chrome.get("state") != "broken":
+                return
+            self.trial() if self.about.get("trial") else self.show(None)
+        elif op == "kept":
+            if not self.looking: # (it knows that there is something new; what it is qoo tells us)
+                self.looking = True
+                asyncio.ensure_future(self.look())
+        elif op == "size":
+            if not m.get("own"):
+                self.about["size"] = [m["w"], m["h"]]
+                self.kept.save()
+
+    async def look(self, final=False):
+        if not final:
+            await asyncio.sleep(0.1)
+            self.looking = False
+        w = await self.window()
+        if w and w.get("kept") and w["kept"] != self.about.get("kept") and (final or not self.gone):
+            self.about["kept"] = w["kept"]
+            self.kept.save()
+            if self.question and self.question.beside not in (None, self.question.place(w)):
+                self.question.send("Q") # (it comes again where the widget is now)
+
+    async def restart(self):
+        self.fell = []
+        self.send("Q")
+
+    async def as_page(self, by, what, agreed=False):
+        """It gives its place to the page itself: once what that reads from has been agreed to,
+        where it takes that. A browser has everything before it, the network at home too."""
+        if self.busy or self.about.get("trial"):
+            return
+        if not page.browser():
+            return self.show({"state": "said", "text": "There is no browser here that can do that", "bad": True, "below": 52, "wide": 300})
+        url = page.address(what)
+        places = [url] if url else page.named(what)
+        hosts, home = list(dict.fromkeys(net.host_of(p.replace("ws", "http", 1) if p.startswith("ws") else p) for p in places)), []
+        for host in hosts:
+            if self.allowed(host, None):
+                try:
+                    if (await self.hub.in_a_thread(net.addresses, host, 443))[1]:
+                        home.append(host)
+                except net.Refused:
+                    pass # (then there is nothing to be had from it either)
+            elif net.named_home(host):
+                home.append(host)
+        if self.careful and not agreed or not all(self.allowed(h, h in home) for h in hosts):
+            return self.wish("page", what="page", hosts=hosts, home=home, page=what, by=by, address=bool(url))
+        w = await self.window()
+        if w:
+            self.about["size"] = [w["width"], w["height"]]
+        await self.hub.to_page(self, what, places)
+
+    async def end(self):
+        self.gone = True
+        if not self.hub.over.is_set(): # removed or replaced before the delayed move notice arrived
+            await self.look(final=True)
+        if self.question:
+            await self.question.stop()
+        if self.noticed:
+            self.noticed.cancel()
+        if self.busy:
+            self.busy.cancel()
+        await self.stop()
+        if self.saving: # (what was in it when it went)
+            self.save_data()
+
+
+class Question(Runner):
+    """Whether a widget may have something. Whoever wants the answer is not the one who asks: this
+    is a small window beside it, with a script of ours in a process of its own, for whoever may do
+    everything with that widget."""
+    around = {"answer", "closed"}
+
+    def __init__(self, widget):
+        self.widget = widget
+        super().__init__(widget.hub, ["--app", "question"], {"QOO_WIDGET_ID": "question", "QOO_WIDGET_TITLE": "A question"})
+
+    def __str__(self):
+        return f"question of {self.widget}"
+
+    def is_above(self):
+        return self.widget.is_above()
+
+    beside = None # where it was put
+
+    def place(self, w):
+        """Under the widget, and of the same people: what may be done with it is as it is there."""
+        at = where(w.get("kept"))
+        return words({**at, "x": at.get("x", 0), "y": at.get("y", 0) + round(w["height"] / (w.get("scale") or 1)) + 16, "top": None, "near": 1})
+
+    async def run(self):
+        while self.widget.asks_for and not self.widget.gone:
+            w = await self.widget.window()
+            if w:
+                self.beside = self.env["QOO_WIDGET_KEPT"] = self.place(w)
+            self.asked, self.height = None, 0
+            self.put() # (to nobody yet: how high it has to be)
+            await self.start()
+            self.put()
+            await self.process.wait()
+            await asyncio.sleep(0.2)
+        self.widget.question = None
+        self.widget.ask() # (something may have come meanwhile)
+
+    def put(self):
+        """What there is to be asked now."""
+        name = next(iter(self.widget.asks_for), None)
+        if name is None:
+            return self.send("Q")
+        asked, about = self.widget.asks_for[name], self.widget.about
+        home = [net.shown(h) for h in asked.get("home", [])]
+        now = {"name": name, "widget": library.plain(about.get("name", "A widget")), "what": asked["what"], "knows": bool(about.get("qoo")), "address": bool(asked.get("address")), "home": home,
+               "places": [net.shown(h) for h in sorted(asked.get("hosts") or (about.get("agreed", []) if asked["what"] == "qoo" else []), key=lambda h: net.shown(h) not in home)]}
+        if not self.height:
+            self.height = self.high(now)
+            self.args = ["--app", "question", "--size", f"360x{self.height}"]
+        if self.high(now) != self.height:
+            return self.send("Q") # (it comes again, as large as it has to be for this one)
+        if now != self.asked:
+            self.asked, self.since = now, time.monotonic()
+        self.send("B" + json.dumps(now))
+
+    asked, since, height = None, 0, 0
+
+    @staticmethod
+    def high(now):
+        return 124 + 19 * min(len(now["places"]), 4)
+
+    async def reported(self, m):
+        if m.get("op") == "shown":
+            self.since = time.monotonic()
+
+    async def said(self, by, m): pass
+
+    async def pressed(self, by, m):
+        name = next(iter(self.widget.asks_for), None)
+        if m["op"] == "closed":
+            await self.widget.answered(name, False)
+        elif m.get("name") == name: # (and not one that came in its place just now)
+            if m.get("yes") is True and time.monotonic() - self.since < 0.7:
+                return log(f"{self}: that yes came before it could be read")
+            await self.widget.answered(name, m.get("yes") is True)
+
+
+class Page:
+    """One that is a page in a browser. It has nothing to say to us, and we nothing to it:
+    we start it, lay it where it goes, and write down where it is."""
+    busy = chrome = process = None
+    soon_gone = False
+
+    def __init__(self, hub, kept):
+        self.hub, self.kept, self.id, self.about = hub, kept, kept.id, kept.about
+        self.window, self.gone, self.listens = None, False, frozenset()
+
+    def __str__(self):
+        return f"{self.id} (page {self.about['page'].get('url') or 'pasted'})"
+
+    def load(self, source): pass
+    def trial(self): pass
+
+    async def pressed(self, by, m):
+        if m.get("op") in ("remove", "closed"):
+            await self.hub.remove(self)
+
+    async def windows(self):
+        return {w["id"]: w for w in (await self.hub.qoo.cmd("windows")).get("windows", [])}
+
+    async def run(self):
+        size = self.about.get("size") or [720, 520]
+        url = self.about["page"].get("url")
+        profile, places = os.path.join(library.home(), "browser"), None
+        if not url: # (what somebody pasted has a browser of its own, which reaches what it may and nothing else)
+            url, profile, places = "file://" + urllib.parse.quote(os.path.join(self.kept.dir, "page.html")), os.path.join(self.kept.dir, "browser"), self.about["page"].get("places", [])
+        if not page.browser():
+            return log(f"{self}: there is no browser for it")
+        for w in (await self.windows()).values(): # (it is still there, from before we were started again)
+            if w.get("kept") and w["kept"] == self.about.get("kept"):
+                self.window = w["id"]
+        if not self.window and not await self.start(url, size, profile, places):
+            if self.soon_gone:
+                await self.hub.remove(self)
+            return
+        self.about["page"]["shown"] = True
+        self.kept.save()
+        log(f"{self}: window {self.window}")
+        await self.follow()
+
+    async def start(self, url, size, profile, places):
+        async with self.hub.browsing: # (which window is whose can only be told one at a time)
+            before = await self.windows()
+            await page.start(url, size, profile, {**os.environ}, places, [*SCOPE, "--"] if self.hub.lid else [])
+            for _ in range(200):
+                await asyncio.sleep(0.1)
+                new = [w for id, w in (await self.windows()).items() if id not in before and str(w.get("app_id")).startswith(("chrome-", "chromium", "msedge-", "brave-", "vivaldi-", "lmnop"))]
+                if new or self.gone:
+                    break
+            else:
+                log(f"{self}: no window came")
+                if not self.about["page"].get("shown"): # (it never worked: it is not there to be tried for ever)
+                    await self.hub.qoo.cmd("notify", 0, text="The page did not open\nThe browser that was to show it did not come.")
+                    self.soon_gone = True
+                return False
+            if self.gone:
+                return False
+            self.window = new[0]["id"]
+            await self.hub.qoo.cmd("widget", self.window, "on", text=self.about.get("kept") or f"width={size[0]}\nheight={size[1]}\n")
+        return True
+
+    async def follow(self):
+        while not self.gone: # where it is, and whether it is there
+            await asyncio.sleep(2)
+            all_ = await self.windows()
+            w = all_.get(self.window)
+            if self.gone or not all_ and not os.path.exists(qoo.path()):
+                return
+            if not w or not w.get("widget"): # closed, or it is an ordinary window now
+                if (await self.hub.qoo.cmd("locked")).get("ok") is not False:
+                    self.window = None
+                    await self.hub.remove(self)
+                return
+            if w.get("kept") and w["kept"] != self.about.get("kept"):
+                self.about["kept"], self.about["size"] = w["kept"], [w["width"], w["height"]]
+                self.kept.save()
+
+    async def end(self):
+        self.gone = True
+        if self.window:
+            await self.hub.qoo.cmd("close", self.window)
+
+
+def grown(source, needs):
+    """The same, as high as it turned out to be."""
+    m = re.search(r"\bsize:\s*\[\s*(\d+)\s*,\s*(\d+)\s*\]", source)
+    if not m or needs > 1.7 * int(m.group(2)):
+        return source
+    return source[:m.start(2)] + str(int(needs + 0.99)) + source[m.end(2):]
+
+
+class Gallery(Runner):
+    """Where widgets are found, and asked for: an app of ours, one for each who opens it."""
+
+    def __init__(self, hub, by, place):
+        self.by, self.place = by, place
+        super().__init__(hub, ["--app", "gallery"], {"QOO_WIDGET_ID": "gallery", "QOO_WIDGET_TITLE": "Widgets", "QOO_WIDGET_KEPT": words({"by": by, "kind": "window"})})
+
+    def __str__(self):
+        return "gallery"
+
+    around = {"ask", "add", "add-link", "add-page", "forget", "closed"}
+
+    async def run(self):
+        try:
+            await self.start()
+            await self.fill()
+            self.hub.soon(self.hub.maker.warm())
+            await self.process.wait()
+        finally:
+            self.stop_all()
+            if self.hub.galleries.get(self.by) is self:
+                self.hub.galleries.pop(self.by)
+
+    async def fill(self, **more):
+        found = [{k: v for k, v in w.items() if k != "file"} for w in library.library(self.hub.built_in)]
+        self.send("B" + json.dumps({"state": "gallery", "widgets": found, "maker": self.hub.maker.there() and await self.hub.may_have_made(self.by), **more}))
+
+    async def image(self, url):
+        if url.startswith("preview:"): # (a picture of one, made when it is first wanted)
+            data = await self.hub.preview(url[8:])
+            return self.send(f"I {len(data)} {url}", data)
+        await super().image(url)
+
+    async def pressed(self, by, m):
+        op = m.get("op")
+        if op == "ask" and str(m.get("text", "")).strip():
+            text = str(m["text"]).strip()[:2000]
+            if re.fullmatch(r"https?://\S+", text) or "export default" in text:
+                return await self.bring(text)
+            if not await self.hub.may_have_made(by):
+                return await self.fill(trouble="Only an admin can have widgets made here")
+            self.send("Q")
+            await self.hub.ask(text, by, self.place)
+        elif op == "add":
+            self.send("Q")
+            await self.hub.add(m["id"], self.place, by=by)
+        elif op == "add-link" and self.brought:
+            self.send("Q")
+            await self.hub.add_source(self.brought["source"], self.place, {"from": "link", "shared": True, "link": self.brought.get("link"), "hosts": self.brought["hosts"], "agreed": self.brought["hosts"],
+                                                                              **({"qoo": True} if self.brought["qoo"] else {})}, by=by)
+        elif op == "add-page" and self.page:
+            self.send("Q")
+            await self.hub.add_page(self.page, self.place, by)
+        elif op == "forget" and str(m["id"]).startswith("mine/"):
+            for w in library.library(self.hub.built_in):
+                if w["mine"] and w["id"] == m["id"]:
+                    shutil.rmtree(os.path.dirname(w["file"]), ignore_errors=True)
+            await self.fill()
+        elif op == "closed":
+            self.send("Q")
+
+    brought = page = None
+
+    async def bring(self, text):
+        """One that somebody shared: looked at before it is added."""
+        link, asked = None, text
+        try:
+            if "export default" not in text:
+                link = raw_link(text)
+                data, kind = await self.hub.in_a_thread(net.fetch, link, lambda host, home: not home, 512 * 1024)
+                text = net.text_of(data, kind)
+            if "export default" not in text:
+                raise ValueError("there is no widget at that address")
+            report = await Check(self.hub, text, {}, {}).run()
+            if report["error"]:
+                raise ValueError("it does not run: " + report["error"].split("\n")[0])
+        except (net.Refused, net.NotAllowed, ValueError) as e:
+            self.page = page.address(asked) if link else None
+            if self.page: # (then it is the page itself they mean)
+                if not page.browser():
+                    return await self.fill(trouble="That is a page, not a widget, and there is no browser here (Chromium or one like it) to show it")
+                return await self.fill(page={"url": self.page, "host": net.host_of(self.page)})
+            return await self.fill(trouble=str(e)[:200])
+        self.brought = {"source": text, "link": link, "hosts": report["hosts"], "qoo": report["qoo"]}
+        url = "brought:" + hashlib.sha256(text.encode()).hexdigest()[:12]
+        self.send(f"I {len(report.get('picture', b''))} {url}", report.get("picture", b""))
+        await self.fill(brought={**library.meta(text), "hosts": report["hosts"], "qoo": report["qoo"], "picture": url, "link": link})
+
+
+def raw_link(url):
+    """The file itself, where the address is that of a page around it."""
+    m = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/blob/(.+)", url)
+    if m:
+        return f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}"
+    m = re.fullmatch(r"https://gist\.github\.com/([^/]+/[0-9a-f]+)/?", url)
+    if m:
+        return f"https://gist.githubusercontent.com/{m.group(1)}/raw"
+    return url
+
+
+class Hub:
+    def __init__(self):
+        self.qoo = qoo.Qoo()
+        self.widgets, self.galleries = {}, {}
+        self.built_in = os.path.join(HERE, "library")
+        with open(os.path.join(HERE, "API.md")) as f:
+            self.maker = maker.Maker(f.read(), log)
+        self.scratch = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "qoo-widgets")
+        os.makedirs(self.scratch, mode=0o700, exist_ok=True)
+        self.tasks = set()
+        self.cache = {} # url → (when, what, how much)
+        self.threads = concurrent.futures.ThreadPoolExecutor(24) # (for what waits for others)
+        self.fetches = {}
+        self.loops = {}
+        self.latest = {}
+        self.previews = {}
+        self.lid = []
+
+    def soon(self, work):
+        task = asyncio.ensure_future(work)
+        self.tasks.add(task)
+
+        def done(t):
+            self.tasks.discard(t)
+            if not t.cancelled() and t.exception():
+                log("trouble:", repr(t.exception()))
+        task.add_done_callback(done)
+        return task
+
+    def in_a_thread(self, what, *args):
+        return asyncio.get_running_loop().run_in_executor(self.threads, what, *args)
+
+    # what widgets share: one fetch of an address does for all who want it
+
+    async def fetch(self, url, how, every, allowed, fresh=False):
+        host = net.host_of(url)
+        if not allowed(host, None):
+            raise net.NotAllowed(host, net.named_home(host))
+        found = await self.in_a_thread(net.addresses, host, 443)
+        if not allowed(host, found[1]):
+            raise net.NotAllowed(host, found[1])
+        key = (url, how)
+        got = self.cache.get(key)
+        if got and not fresh and time.monotonic() - got[0] < max(every * 0.9, 8):
+            return got[1]
+        if key not in self.fetches:
+            self.fetches[key] = asyncio.ensure_future(self.fetch_now(url, how, allowed))
+            self.fetches[key].add_done_callback(lambda t: (self.fetches.pop(key, None), t.cancelled() or t.exception()))
+        what, size = await asyncio.shield(self.fetches[key])
+        now = time.monotonic()
+        self.cache.pop(key, None) # (so that the oldest is the first)
+        self.cache[key] = (now, what, size)
+        while len(self.cache) > 300 or sum(c[2] for c in self.cache.values()) > 32 << 20 or now - next(iter(self.cache.values()))[0] > 7200:
+            self.cache.pop(next(iter(self.cache)))
+        return what
+
+    async def fetch_now(self, url, how, allowed):
+        accept = {"json": "application/json, */*;q=0.5", "feed": "application/rss+xml, application/atom+xml, application/xml, */*;q=0.5"}.get(how, "*/*")
+        data, kind = await self.in_a_thread(net.fetch, url, allowed, net.MOST, 15, accept)
+        if how == "json":
+            try:
+                return json.loads(data), 4 * len(data) # (as it is kept it is larger)
+            except (ValueError, RecursionError):
+                raise ValueError("what came is no JSON") from None
+        if how == "feed":
+            return await self.in_a_thread(feed.parse, data, url), len(data) // 4
+        return (data if how == "bytes" else net.text_of(data, kind)), len(data)
+
+    def listen(self, runner, what):
+        if what in self.latest:
+            runner.tell(op=what, data=self.for_whom(runner, what))
+        if what not in self.loops:
+            self.loops[what] = self.soon(self.keep_telling(what))
+
+    async def keep_telling(self, what):
+        """For as long as somebody listens."""
+        sampler = system.System() if what == "system" else None
+        await asyncio.sleep(0.3)
+        while True:
+            who = [r for r in self.runners() if what in r.listens]
+            if not who:
+                self.loops.pop(what, None)
+                self.latest.pop(what, None)
+                return
+            before = self.latest.get(what)
+            self.latest[what] = sampler.sample() if sampler else await self.look_at_qoo()
+            if self.latest[what] != before:
+                for r in who:
+                    r.tell(op=what, data=self.for_whom(r, what))
+            await asyncio.sleep(2 if sampler else 3)
+
+    checks = ()
+
+    def runners(self):
+        return [*self.widgets.values(), *self.galleries.values(), *self.checks]
+
+    async def look_at_qoo(self):
+        people, desktops, windows = [await self.qoo.cmd(c) for c in ("people", "desktops", "windows")]
+        return {"people": people.get("people", []), "screens": desktops.get("screens", []), "windows": windows.get("windows", [])}
+
+    def for_whom(self, runner, what):
+        """A widget can be seen by everybody who may see its desktop: of others it only says
+        that they are there, not what is on them. And what is kept from somebody, or was opened to
+        somebody, by name, it does not say at all: whoever reads it here may be the one."""
+        all_ = self.latest[what]
+        if what == "system": # (one that somebody shared does not need to know which computer this is)
+            return {**all_, "host": SOME["host"]} if getattr(runner, "about", {}).get("shared") else all_
+        its = next((w for w in all_["windows"] if runner.process and w.get("pid") == runner.process.pid), {})
+        screen, on = its.get("output"), its.get("desktop")
+        desktops = []
+        if "access" not in its: # (or people read it who may not look at what is around it)
+            for s in all_["screens"]:
+                for i, name in enumerate(s["names"]) if s["output"] == screen else ():
+                    said = s["access"][i]
+                    if i + 1 == on or said["everyone"] == "default" and not said["people"] and not s["closed"][i]:
+                        desktops.append({"name": not s["made_for"][i] and name or str(i + 1), "index": i + 1, "windows": len(s["windows"][i]), "showing": s["current"] == i + 1, "here": i + 1 == on})
+        windows = [{"id": w["id"], "title": w.get("title"), "app": w.get("app_id"), "desktop": on} for w in all_["windows"]
+                   if desktops and w.get("output") == screen and w.get("desktop") == on and not w.get("widget") and "access" not in w]
+        people = [{"name": p.get("name"), "color": p.get("color"), "here": True, "agent": bool(p.get("agent")), "desktop": p.get("desktop") if p.get("output") == screen else None}
+                  for p in all_["people"] if p.get("here")]
+        return {"people": people, "desktops": desktops, "windows": windows}
+
+    async def may_have_made(self, by):
+        """What is made on request is made with the account of whoever runs qoo: that can be for
+        admins only (the setting widgets_ask). By nobody: that is from the control socket."""
+        if not by or ((await self.qoo.cmd("settings")).get("settings") or {}).get("widgets_ask") != "admins":
+            return True
+        return any(p.get("cursor") == by and p.get("admin") for p in (await self.qoo.cmd("people")).get("people", []))
+
+    async def name_of(self, by):
+        for c in (await self.qoo.cmd("cursors")).get("cursors", []):
+            if c.get("id") == by:
+                return c.get("name")
+        return None
+
+    async def preview(self, id):
+        for w in library.library(self.built_in):
+            if w["id"] != id:
+                continue
+            source = library.read(w["file"])
+            key = hashlib.sha256((source + str(os.stat(runtime()).st_mtime)).encode()).hexdigest()[:16]
+            path = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "qoo-widgets", key + ".png")
+            if not os.path.exists(path):
+                if key not in self.previews:
+                    async def make():
+                        async with self.few:
+                            report = await Check(self, source, {"settings": w.get("settings", {})}, {}, sample=True).run()
+                        if report.get("picture") and not report["error"]:
+                            library.write(path, report["picture"])
+                    self.previews[key] = asyncio.ensure_future(make())
+                await self.previews[key]
+                self.previews.pop(key, None)
+            try:
+                with open(path, "rb") as f:
+                    return f.read()
+            except OSError:
+                return b""
+        return b""
+
+    # widgets coming and going
+
+    def run(self, kept):
+        w = self.widgets[kept.id] = (Page if kept.about.get("page") else Widget)(self, kept)
+        self.soon(w.run())
+        return w
+
+    async def to_page(self, w, what, places):
+        url = page.address(what)
+        if not url:
+            library.write(os.path.join(w.kept.dir, "page.html"), page.wrap(what, places))
+        self.widgets.pop(w.id, None)
+        await w.end()
+        w.about["page"] = {"url": url, **({} if url else {"places": places})}
+        w.kept.save()
+        self.run(w.kept)
+
+    def room(self):
+        if len(self.widgets) >= MOST:
+            raise Full(f"There are {len(self.widgets)} widgets: take one away first.")
+
+    async def add_page(self, url, place, by):
+        """A page by itself, for which there never was a widget."""
+        self.room()
+        name = net.host_of(url).removeprefix("www.")
+        self.run(library.Kept.new({"name": name, "kept": self.at(place, by) + "width=720\nheight=520\n", "trial": None, "page": {"url": url}, "size": [720, 520]}))
+
+    async def ask(self, text, by, place=None):
+        self.room()
+        kept = library.Kept.new({"name": "New widget", "kept": self.at(place, by), "trial": {"base": None}})
+        w = self.run(kept)
+        self.soon(w.make(text, await self.name_of(by) if by else None))
+        return w
+
+    def at(self, place, by):
+        """Where a new one goes: about there, or else near whoever asks for it."""
+        return words({**({k: place[k] for k in ("output", "desktop", "x", "y") if k in place} if place else {}), "near": 1, "by": by or None})
+
+    async def add(self, id, place=None, settings=None, by=None):
+        for w in library.library(self.built_in):
+            if w["id"] == id:
+                return await self.add_source(library.read(w["file"]), place, by=by, about={
+                    "from": id, "settings": {**w.get("settings", {}), **(settings or {})}, **{k: w[k] for k in ("hosts", "home", "agreed", "qoo", "shared") if w.get(k)}})
+        raise KeyError(id)
+
+    async def add_source(self, source, place=None, about=None, trial=False, by=None):
+        self.room()
+        kept = library.Kept.new({"kept": self.at(place, by), "trial": {"base": None} if trial else None, **(about or {})})
+        kept.add_version(source)
+        w = self.run(kept)
+        if trial:
+            w.trial()
+        return w
+
+    async def duplicate(self, w):
+        self.room()
+        at = {**where(w.about.get("kept")), "near": 1}
+        kept = library.Kept.new({**{k: v for k, v in json.loads(json.dumps(w.about)).items() if k not in ("asks", "version", "trial")}, "kept": words(at), "trial": None})
+        kept.data = json.loads(json.dumps(w.kept.data))
+        kept.save_data()
+        kept.add_version(w.kept.source())
+        return self.run(kept)
+
+    async def remove(self, w):
+        self.widgets.pop(w.id, None)
+        await w.end()
+        w.kept.remove()
+
+    async def gallery(self, by, place):
+        current = self.galleries.get(by)
+        if current and (not current.process or current.process.returncode is None):
+            current.place = place
+            if current.process:
+                for w in (await self.qoo.cmd("windows")).get("windows", []):
+                    if w.get("pid") == current.process.pid:
+                        return await self.qoo.cmd("focus", by, w["id"])
+            return # the window is still opening
+        g = self.galleries[by] = Gallery(self, by, place)
+        self.soon(g.run())
+
+    # from outside: qoo-widgets, qoo's menu, agents
+
+    async def command(self, m):
+        op, id = m.get("op"), m.get("id")
+        w = self.widgets.get(id) if id else None
+        if id and op not in ("add", "back") and not w:
+            return {"ok": False, "error": f"there is no widget {id}"}
+        if op == "list":
+            return {"ok": True, "widgets": [{"id": w.id, "name": w.about.get("name"), "from": w.about.get("from"), "place": where(w.about.get("kept")),
+                                             "version": w.about["version"], "trial": bool(w.about.get("trial")), "busy": bool(w.busy),
+                                             "state": (w.chrome or {}).get("state"), "why": (w.chrome or {}).get("why"), "hosts": w.about["hosts"],
+                                             "asks": [{"name": n, **{k: v for k, v in a.items() if k != "page"}} for n, a in getattr(w, "asks_for", {}).items()]} for w in self.widgets.values()]}
+        if op == "library":
+            return {"ok": True, "widgets": library.library(self.built_in)}
+        if op == "open":
+            await self.gallery(int(m.get("by") or 1), m.get("place"))
+        elif op == "ask":
+            w = await self.ask(str(m["text"]), m.get("by"), m.get("place"))
+            return {"ok": True, "id": w.id}
+        elif op == "add":
+            try:
+                w = await self.add(id, m.get("place"), m.get("settings"), m.get("by"))
+            except KeyError:
+                return {"ok": False, "error": f"there is no {id} in the library"}
+            return {"ok": True, "id": w.id}
+        elif op == "try":
+            report = await Check(self, m["source"], w.about if w else {}, w.kept.data if w else {}, allowed=w.allowed if w else None).run()
+            report.pop("picture", None)
+            if report["error"]:
+                return {"ok": False, "error": report["error"], "report": report}
+            if w:
+                w.about["trial"] = w.about.get("trial") or {"base": w.about["version"]}
+                w.kept.add_version(m["source"], m.get("text"), m.get("name"))
+                w.load(m["source"])
+                w.trial()
+            else:
+                w = await self.add_source(m["source"], m.get("place"), {"hosts": report["hosts"]}, trial=True, by=m.get("by"))
+            return {"ok": True, "id": w.id, "report": report}
+        elif op == "check":
+            check = Check(self, m["source"], {}, m.get("data") or {}, sample=bool(m.get("sample")))
+            self.checks = (*self.checks, check)
+            report = await check.run()
+            self.checks = tuple(c for c in self.checks if c is not check)
+            if report.get("picture") and m.get("shot"):
+                library.write(m["shot"], report["picture"])
+            report.pop("picture", None)
+            return {"ok": not report["error"], "report": report}
+        elif op == "source":
+            return {"ok": True, "source": w.kept.source(), "data": w.kept.data, "about": w.about}
+        elif op == "back":
+            self.room()
+            kept = library.Kept.back(id)
+            if not kept:
+                return {"ok": False, "error": f"there is no {id} that was taken away"}
+            self.run(kept)
+        elif op == "do": # as if somebody had pressed it
+            await w.pressed(int(m.get("by") or 0), {**m.get("args", {}), "op": m["what"]})
+        elif op == "quit":
+            self.over.set()
+        else:
+            return {"ok": False, "error": f"no such thing as {op}"}
+        return {"ok": True}
+
+    async def client(self, come, to):
+        try:
+            async for line in come:
+                try:
+                    answer = await self.command(json.loads(line))
+                except Full as e:
+                    answer = {"ok": False, "error": str(e)}
+                except (ValueError, KeyError, TypeError) as e:
+                    answer = {"ok": False, "error": repr(e)}
+                to.write(json.dumps(answer).encode() + b"\n")
+                await to.drain()
+        except (OSError, ValueError):
+            pass
+        finally:
+            to.close()
+
+    async def door(self, kept):
+        """Where widgets come in to qoo, and a ticket for one with what is known of where it goes.
+        (None: this is another compositor, or an older qoo.)"""
+        r = await self.qoo.cmd("widget-door", text=kept or "near=1\n")
+        return r.get("path"), r.get("ticket")
+
+    async def serve(self, only_kept=False):
+        path = socket_path()
+        if only_kept and not library.all_kept():
+            return 0
+        only = open(path + ".lock", "w") # (two would write over each other what is kept)
+        for _ in range(60):
+            try:
+                fcntl.flock(only, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError: # there is one already, or it is about to end
+                try:
+                    _, to = await asyncio.open_unix_connection(path)
+                    to.close()
+                    log("there is one running already")
+                    return 1
+                except OSError:
+                    await asyncio.sleep(0.1)
+        else:
+            log("there is one that does not answer")
+            return 1
+        if os.path.exists(path):
+            os.unlink(path)
+        self.over, self.loop = asyncio.Event(), asyncio.get_running_loop()
+        self.few, self.browsing = asyncio.Semaphore(3), asyncio.Lock()
+        self.lid = await lid()
+        self.maker.before = [*SCOPE, "-p", "MemoryMax=2G", "--"] if self.lid else []
+        old = os.umask(0o177)
+        server = await asyncio.start_unix_server(self.client, path, limit=1 << 23)
+        os.umask(old)
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            asyncio.get_running_loop().add_signal_handler(s, self.over.set)
+        ours = {w["id"]: w["file"] for w in library.library(self.built_in) if not w["mine"]}
+        for kept in library.all_kept():
+            if kept.about.get("trial") and not kept.source() and not kept.about.get("page"): # it was still being made
+                kept.remove()
+                continue
+            if kept.about.get("from") in ours and not kept.about["asks"]: # as we made it: the way it is made now
+                source = library.read(ours[kept.about["from"]])
+                if source != kept.source():
+                    library.write(os.path.join(kept.dir, "versions", f"{kept.about['version']}.jsx"), source)
+            w = self.run(kept)
+            if kept.about.get("trial"):
+                w.trial()
+        log(f"{len(self.widgets)} widgets; listening on {path}")
+        self.soon(self.end_with_qoo())
+        self.soon(self.watch())
+        await self.over.wait()
+        server.close()
+        if self.maker.ready:
+            maker.stop(self.maker.ready)
+        await asyncio.gather(*[w.end() for w in self.widgets.values()], *[g.stop() for g in self.galleries.values()])
+        if os.path.exists(path):
+            os.unlink(path)
+        return 0
+
+    async def watch(self):
+        """One that does nothing but compute, and does not hear us any more, is stopped. (A script
+        is, by itself; a picture of a hundred thousand strokes is not.)"""
+        every = float(os.environ.get("QOO_WIDGETS_WATCH") or 5)
+        while True:
+            await asyncio.sleep(every)
+            for w in self.widgets.values():
+                if not w.process or w.process.returncode is not None:
+                    continue
+                before, w.spent = w.spent, cpu(w.process.pid)
+                if w.spent - before < 0.8 * every:
+                    w.hot = 0
+                    continue
+                w.hot += 1
+                if w.hot == 2:
+                    w.send("P")
+                elif w.hot >= 5:
+                    log(f"{w}: does not come to an end")
+                    w.resting = "It never came to an end with what it was doing"
+                    w.process.kill()
+
+    async def end_with_qoo(self):
+        """A replacement can have the same socket name. Stay with this connection."""
+        for _ in range(3):
+            try:
+                reader, writer = await asyncio.open_unix_connection(qoo.path())
+            except OSError:
+                # The command line can also start the hub before qoo is up.
+                await asyncio.sleep(4)
+                continue
+            try:
+                await reader.read(1)
+            except OSError:
+                pass
+            finally:
+                writer.close()
+            break
+        self.qoo.ended = True
+        self.over.set()
+

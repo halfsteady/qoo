@@ -76,6 +76,7 @@ enum qoo_app_builtin {
 	QOO_APP_LOCK,
 	QOO_APP_SETTINGS,
 	QOO_APP_QOOERS,
+	QOO_APP_WIDGETS,
 };
 
 struct qoo_app {
