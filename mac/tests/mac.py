@@ -785,6 +785,50 @@ def test_mac_says_why_not(s):
     assert "\033" not in said and "\007" not in said, repr(said)
 
 
+def test_mac_lets_one_type_later(s):
+    """Typing and clicking is switched on at the Mac, and off again: that is said,
+    the Mac hears where the keyboard is, and what it could not do before is said
+    anew."""
+    mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+    s.macs = [mac]
+    mac.input = 2
+    mac.app(1, "com.example.Notes", "Notes")
+    connect(s, mac)
+    w = opened(s, mac, 11, 1, title="A", w=300, h=200)
+    mac.answer = fakemac.UNSUPPORTED
+    s.click_window(1, w.here)
+    s.type(1, "a")
+    log = lambda: run.read(s.mac_log)
+    cannot, on, off = "cannot do everything", "lets you type and click", "was switched off at the Mac"
+    wait_for(lambda: cannot in log(), "a word about it")
+    assert "only for looking" in log() and on not in log() and off not in log(), log()
+    mac.heard.clear()
+    mac.input, mac.answer = 1, fakemac.PASSED_ON
+    mac.status()
+    wait_for(lambda: mac.said("focus", 11, on=1), "to hear where the keyboard is")
+    mac.status()
+    s.type(1, "b")
+    wait_for(lambda: mac.said("key", 11, text="b"), "a letter")
+    assert len(mac.said("focus")) == 1 and log().count(on) == 1 and log().count(cannot) == 1, log()
+    mac.answer = fakemac.UNSUPPORTED
+    s.type(1, "cd")
+    wait_for(lambda: log().count(cannot) == 2, "the same word again")
+    mac.input = 2
+    mac.status()
+    wait_for(lambda: off in log(), "a word about that")
+    assert len(mac.said("focus")) == 1, mac.said("focus")
+    # With the keyboard nowhere, and while the Mac is locked: nothing to say it about.
+    s.cmd("focus", 1, "none")
+    wait_for(lambda: mac.said("focus", 11, on=0), "the focus to go")
+    mac.heard.clear()
+    mac.input = 1
+    mac.status(1)
+    wait_for(lambda: "locked" in titles(s)[0], "the title")
+    mac.status(0)
+    wait_for(lambda: titles(s) == ["A"], "the title")
+    assert not mac.said("focus") and s.viewer.poll() is None, mac.heard
+
+
 def recorded():
     """What a real Mac's encoder made: name -> size, key picture or not, data."""
     pictures = {}

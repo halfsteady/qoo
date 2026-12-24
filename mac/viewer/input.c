@@ -634,6 +634,12 @@ void input_resume(struct input *input) {
 	}
 }
 
+void input_say_focus(struct input *input) {
+	if (input) {
+		send_focus(input, input->focus, true);
+	}
+}
+
 uint32_t input_press_serial(struct input *input) {
 	return input ? input->press_serial : 0;
 }

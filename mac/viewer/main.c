@@ -80,6 +80,11 @@ static void say_status(struct viewer *viewer, const struct wire_status *status) 
 	}
 	if (status->input == before.input) {
 		// (known)
+	} else if (status->input == WIRE_INPUT_ALLOWED) {
+		say("the Mac lets you type and click in its apps now");
+	} else if (status->input == WIRE_INPUT_NEVER && before.input == WIRE_INPUT_ALLOWED &&
+			viewer->told) {
+		say("typing and clicking from here was switched off at the Mac");
 	} else if (status->input == WIRE_INPUT_NEVER) {
 		fprintf(stderr, "qoo-mac: this is only for looking: the Mac's host does "
 			"not type or click\n");
@@ -127,13 +132,19 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		if (!wire_get_status(body, &status)) {
 			return false;
 		}
+		bool typing = status.input == WIRE_INPUT_ALLOWED &&
+			viewer->said.input != WIRE_INPUT_ALLOWED;
 		if (!viewer->lost) {
 			say_status(viewer, &status);
+			viewer->told = true;
 		}
 		viewer->blind = !status.capture;
 		clips_allowed(viewer, status.clipboard);
 		apps_trouble(viewer, status.session == 0 ? NULL :
 			status.session == 1 ? "the Mac is locked" : "the Mac is asleep");
+		if (typing && !status.session) {
+			apps_can_type(viewer);
+		}
 		return true;
 	}
 	case WIRE_APP: {

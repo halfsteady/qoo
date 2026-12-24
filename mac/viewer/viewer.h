@@ -83,6 +83,7 @@ struct viewer {
 	const char *trouble; // what is wrong with the Mac, for the titles; or NULL
 	bool blind;        // macOS does not let the host see any window yet
 	struct wire_status said; // of this, people have been told
+	bool told;         // (there has been one)
 	uint64_t pings, pongs;
 	uint32_t sequence; // of the last press, key or scroll
 	uint8_t clipboard; // enum wire_clipboard: what is switched on at the Mac
@@ -231,6 +232,8 @@ void apps_show_again(struct viewer *viewer);
 void apps_sweep(struct viewer *viewer, bool all);
 /* Say in every title what is wrong with the Mac, or NULL: nothing. */
 void apps_trouble(struct viewer *viewer, const char *trouble);
+/* Typing and clicking was switched on at the Mac: what went before counts no more. */
+void apps_can_type(struct viewer *viewer);
 
 /* reach.c */
 extern const struct link_handler host_handler; // (its `message` is main.c's)
@@ -295,6 +298,7 @@ bool input_types_in(struct input *input, const struct window *window); // to thi
  * again it is told nothing. */
 void input_pause(struct input *input);
 void input_resume(struct input *input);
+void input_say_focus(struct input *input); // (once more)
 void input_shape(struct input *input);
 /* The last press or key: what qoo wants to see before a menu may take the
  * clicks. 0: none. */
