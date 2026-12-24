@@ -214,6 +214,8 @@ function entry(next, title, intro, main = false, accounts = null) {
     if (accounts) {
       accountError(refusedName);
       $('account').focus();
+      // (Once the rest of the card is filled in, which moves it.)
+      requestAnimationFrame(() => $('create').scrollIntoView({ block: 'nearest' }));
     } else notice(refusedName);
     refusedName = '';
   }

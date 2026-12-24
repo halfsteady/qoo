@@ -151,6 +151,7 @@ async function accounts(page, phone) {
   await visible('#account:focus');
   assert.equal(await page.innerText('#account-error'), refuse);
   assert(await page.isHidden('#notice'));
+  await page.waitForFunction(() => document.querySelector('#account-error').getBoundingClientRect().bottom <= innerHeight);
   assert.equal(asked().get('new'), 'Sam');
   assert.equal(await page.inputValue('#account'), '  Sam ');
   refuse = '';
