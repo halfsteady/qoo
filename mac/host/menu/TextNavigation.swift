@@ -15,7 +15,7 @@ protocol TextLayout {
 
 struct TextKey: Sendable {
     enum Action: Sendable {
-        case insert(String), newline, erase(back: Bool), all
+        case insert(String), newline, tab, erase(back: Bool), all
         case left, right, up, down, home, end
     }
     let action: Action
@@ -33,6 +33,7 @@ struct TextKey: Sendable {
         } else {
             guard modifiers <= 1 else { return nil }
             switch code {
+            case 48 where !shift: action = .tab
             case 36, 76: action = .newline
             case 51, 117: action = .erase(back: code == 51)
             case 123: action = .left
@@ -87,6 +88,22 @@ extension TextLayout {
         return value.first?.isNewline == true ? last.location : end
     }
 
+    private func lineBox(_ r: NSRange) -> CGRect? {
+        guard let end = lineEnd(r) else { return nil }
+        if end == r.location { return rect(r) }
+        return rect(NSRange(location: r.location, length: end - r.location))
+    }
+
+    private func caretX(_ index: Int, line: NSRange) -> CGFloat? {
+        if let caret = rect(NSRange(location: index, length: 0)) { return caret.minX }
+        if index < NSMaxRange(line), let next = character(index), next.location == index,
+           let box = rect(next) { return box.minX }
+        if index > line.location, let prev = character(index - 1), NSMaxRange(prev) == index {
+            return rect(prev)?.maxX
+        }
+        return nil
+    }
+
     private func position(_ point: CGPoint, in lineRange: NSRange? = nil) -> Int? {
         guard let hit = glyph(at: point), valid(hit), hit.length > 0,
               let r = character(hit.location), hit == r, let box = rect(r), box.width > 0,
@@ -96,22 +113,29 @@ extension TextLayout {
     }
 
     func caret(at point: CGPoint) -> Int? {
+        if count == 0 { return 0 }
         guard let hit = glyph(at: point), valid(hit) else { return nil }
         if hit.length > 0 { return position(point) }
         // TextEdit returned 0+0 for *both* kinds of empty space. Never
         // treat that as a hit on the first character.
-        guard let last = line(count), (0...count).contains(last),
-              let tail = span(last), valid(tail), NSMaxRange(tail) == count,
-              let bottom = rect(tail) else { return nil }
+        guard var last = line(count), (0...count).contains(last),
+              var tail = span(last), valid(tail), NSMaxRange(tail) == count else { return nil }
+        if tail.length == 0, lineBox(tail) == nil, last > 0 {
+            last -= 1
+            guard let prior = span(last), valid(prior), NSMaxRange(prior) == count else { return nil }
+            tail = prior
+        }
+        guard let bottom = lineBox(tail) else { return nil }
         if point.y >= bottom.maxY { return count }
         var lo = 0, hi = last
         while lo <= hi {
             let mid = (lo + hi) / 2
-            guard let r = span(mid), let box = rect(r) else { return nil }
+            guard let r = span(mid), let box = lineBox(r) else { return nil }
             if point.y < box.minY { hi = mid - 1 }
             else if point.y >= box.maxY { lo = mid + 1 }
             else {
-                guard point.x >= box.maxX || r.length == 0 else { return nil }
+                if point.x <= box.minX { return r.location }
+                guard point.x >= box.maxX || r.length == 0 || lineEnd(r) == r.location else { return nil }
                 return lineEnd(r)
             }
         }
@@ -119,21 +143,27 @@ extension TextLayout {
     }
 
     private func vertical(_ index: Int, _ action: TextKey.Action) -> Int? {
+        if count == 0 { return 0 }
         guard let row = line(index), (0...count).contains(row),
               let r = span(row), valid(r), (r.location...NSMaxRange(r)).contains(index) else { return nil }
         let next: Int
         switch action {
         case .home: return r.location
         case .end: return lineEnd(r)
-        case .up: next = row - 1
-        case .down: next = row + 1
+        case .up:
+            if row == 0 { return 0 }
+            next = row - 1
+        case .down:
+            if line(count) == row { return count }
+            next = row + 1
         default: return nil
         }
-        guard (0...count).contains(next), let destination = span(next), let box = rect(destination),
-              let from = rect(NSRange(location: index, length: 0)) else { return nil }
-        if from.minX <= box.minX { return destination.location }
-        if from.minX >= box.maxX { return lineEnd(destination) }
-        return position(CGPoint(x: from.minX, y: box.midY), in: destination)
+        guard (0...count).contains(next), let destination = span(next), valid(destination) else { return nil }
+        if lineEnd(destination) == destination.location { return destination.location }
+        guard let box = lineBox(destination), let x = r.length == 0 ? box.minX : caretX(index, line: r) else { return nil }
+        if x <= box.minX { return destination.location }
+        if x >= box.maxX { return lineEnd(destination) }
+        return position(CGPoint(x: x, y: box.midY), in: destination)
     }
 
     func change(_ key: TextKey, selection r: NSRange, anchor: Int?, multiline: Bool) -> TextChange? {
@@ -145,18 +175,22 @@ extension TextLayout {
         switch key.action {
         case .insert(let text): return TextChange(selection: r, replacement: text)
         case .newline: return multiline ? TextChange(selection: r, replacement: "\n") : nil
+        case .tab: return multiline ? TextChange(selection: r, replacement: "\t") : nil
         case .all: return TextChange(selection: NSRange(location: 0, length: count), anchor: 0)
         case .erase(let back):
             if r.length > 0 { return TextChange(selection: r, replacement: "") }
+            if back ? end == 0 : end == count { return TextChange(selection: r) }
             guard let part = character(back ? r.location - 1 : end),
                   back ? NSMaxRange(part) == end : part.location == end else { return nil }
             return TextChange(selection: part, replacement: "")
         case .left:
             if !key.shift && r.length > 0 { destination = r.location }
+            else if moving == 0 { destination = 0 }
             else if let part = character(moving - 1), NSMaxRange(part) == moving { destination = part.location }
             else { return nil }
         case .right:
             if !key.shift && r.length > 0 { destination = end }
+            else if moving == count { destination = count }
             else if let part = character(moving), part.location == moving { destination = NSMaxRange(part) }
             else { return nil }
         case .up, .down, .home, .end:

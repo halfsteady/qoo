@@ -23,6 +23,7 @@ private struct Page: TextLayout {
     }
     func glyph(at p: CGPoint) -> NSRange? {
         let none = NSRange(location: 0, length: 0)
+        guard p.x >= 0 else { return none }
         guard let r = span(Int(p.y / 20)) else { return none }
         let i = r.location + Int(p.x / 10)
         guard NSLocationInRange(i, r), value.character(at: i) != 10 else { return none }
@@ -30,7 +31,9 @@ private struct Page: TextLayout {
     }
     func bounds(_ r: NSRange) -> CGRect? {
         guard let y = line(r.location) else { return nil }
-        return CGRect(x: (r.location - lines[y].location) * 10, y: y * 20, width: r.length * 10, height: 20)
+        if r.length == 0 { return .zero }
+        let width = value.character(at: NSMaxRange(r) - 1) == 10 ? 500 : r.length * 10
+        return CGRect(x: (r.location - lines[y].location) * 10, y: y * 20, width: width, height: 20)
     }
 }
 
@@ -45,6 +48,7 @@ private struct Page: TextLayout {
         precondition(page.caret(at: CGPoint(x: 18, y: 10)) == 2)
         precondition(page.caret(at: CGPoint(x: 100, y: 10)) == 4)
         precondition(page.caret(at: CGPoint(x: 100, y: 30)) == 7)
+        precondition(page.caret(at: CGPoint(x: -5, y: 30)) == 5)
         precondition(page.caret(at: CGPoint(x: 5, y: 70)) == page.count)
         precondition(key(115, 6)?.selection.location == 5 && key(119, 6)?.selection.location == 7)
         precondition(key(125, 3)?.selection.location == 7 && key(126, 6)?.selection.location == 1)
@@ -53,6 +57,20 @@ private struct Page: TextLayout {
         page.missing = true
         precondition(page.caret(at: CGPoint(x: 100, y: 0)) == nil && key(125, 3) == nil)
         print("PASS glyph halves, trailing whitespace, below last line, missing evidence and line navigation")
+        page = Page(value: "")
+        precondition(page.caret(at: CGPoint(x: 80, y: 80)) == 0)
+        page = Page(value: "ab\ncd\n")
+        precondition(page.caret(at: CGPoint(x: 80, y: 10)) == 2)
+        precondition(page.caret(at: CGPoint(x: 80, y: 50)) == 6)
+        precondition(key(126, 1)?.selection.location == 0 && key(125, 4)?.selection.location == 6)
+        precondition(key(126, 6)?.selection.location == 3)
+        precondition(key(125, 6)?.selection.location == 6)
+        for code: UInt16 in [51, 117, 123, 124] {
+            let index = code == 51 || code == 123 ? 0 : page.count
+            precondition(key(code, index) == TextChange(selection: NSRange(location: index, length: 0)))
+        }
+        precondition(key(48, 1)?.replacement == "\t" && TextKey(48, letter: 0, held: 1, text: "") == nil)
+        print("PASS empty document, stretched newline, missing caret rectangle, boundary no-ops and Tab")
         for unit in ["é", "e\u{301}", "👍🏽"] {
             page = Page(value: ("a" + unit + "b") as NSString)
             let len = unit.utf16.count
@@ -68,7 +86,7 @@ private struct Page: TextLayout {
         let newline = TextKey(36, letter: 0, held: 0, text: "")!
         let empty = NSRange(location: 0, length: 0)
         precondition(page.change(newline, selection: empty, anchor: nil, multiline: false) == nil)
-        precondition(key(36, 1)?.replacement == "\n" && key(51, 0) == nil)
+        precondition(key(36, 1)?.replacement == "\n" && key(51, 0)?.replacement == nil)
         precondition(TextKey(7, letter: 120, held: 8, text: "") == nil)
         precondition(TextKey(0, letter: 97, held: 8, text: "") != nil)
         print("PASS whole UTF-16 edits, shift direction, shortcut refusal and single-line Return refusal")
