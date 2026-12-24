@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Restart qoo.** *Quit qoo* in Apps has *Restart qoo*, which closes the windows and starts again with the newest build, without logging in at the machine. Browsers that were signed in come back by themselves once their access is checked again. It is there with `./dev hw` and with `scripts/qoo-at-login`, which starts qoo when somebody logs in at the machine, and serves it once the network is there, also after its address has changed.
+- **A Mac that is slow to answer no longer loses its windows.** Its app answers a viewer at once, pauses the pictures while a check takes long, and says so when it gives up. Before, it could stop answering everybody until it was opened again.
 - **Find people by name.** From ten people on, *Qooers* has a field to find them, in the list and in *Who may what*: just type. *New…* stays at the foot of the list, however long it is, and a line above the table says what counts more.
 - **Windows of a Mac, an alpha.** Apps that are shared on a Mac can be windows in qoo. *Mac windows* in Apps shows them and waits until something is shared there; the apps then join it in Apps, with their icons. Nothing of this is there until `./dev mac setup` was used once: see `mac/README.md`. Looking works. Typing and clicking is being tried, in TextEdit only.
 - **Long lists in Qooers keep their place.** Paging, renaming somebody, or going to somebody and back leaves the list where it was, also when others come in meanwhile. Names that begin alike show their end, long names of desktops take a second line, and the field for a new name shows what is typed last.
