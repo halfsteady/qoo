@@ -81,7 +81,7 @@ func diagnostic(_ text: String) {
         }
     }
 
-    private func flush() {
+    func flush() {
         while !queue.isEmpty {
             let n = queue[0].bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
             if n < 0 && errno == EINTR { continue }
@@ -157,6 +157,7 @@ extension WindowSession: DesktopSession {
     var makeSession: ((@escaping (Data) throws -> Void) throws -> any DesktopSession)?
     var screen = { ScreenState(CGSessionCopyCurrentDictionary() as? [String: Any]) }
     private var nextRefresh = 0.0
+    var greetingDeadline: ContinuousClock.Instant?
     private var capture: WindowCapture?
     private var finished = false
 
@@ -254,18 +255,35 @@ extension WindowSession: DesktopSession {
 
     private func read() {
         guard !finished else { return }
-        if makeSession != nil && !canShare() { return }
         var bytes = [UInt8](repeating: 0, count: 65536)
         let n = Darwin.read(socket ?? STDIN_FILENO, &bytes, bytes.count)
         if n < 0 && (errno == EINTR || errno == EAGAIN) { return }
+        if n < 0 { return stop("Viewer read failed") }
+        if n == 0 {
+            try? session.peer.finish()
+            return stop()
+        }
+        feed(Data(bytes.prefix(n)))
+    }
+
+    func feed(_ data: Data) {
+        guard !finished else { return }
+        if makeSession != nil && !canShare() { return }
         do {
-            if n == 0 { try session.peer.finish() }
-            else if n > 0 {
-                try session.peer.feed(Data(bytes.prefix(n))) { id, message in
-                    if case .hello(_, let name, _, _, _, _) = message { event?(.hello(name)) }
+            try session.peer.feed(data) { id, message in
+                if case .hello(_, let name, _, _, _, _) = message {
+                    if let deadline = greetingDeadline, .now >= deadline { throw VideoError("Viewer timeout") }
+                    try session.receive(id: id, message: message)
+                    if greetingDeadline != nil {
+                        greetingDeadline = nil
+                        nextRefresh = ProcessInfo.processInfo.systemUptime + 1
+                        output.flush()
+                    }
+                    if !session.peer.ended { event?(.hello(name)) }
+                } else {
                     try session.receive(id: id, message: message)
                 }
-            } else { return stop("Viewer read failed") }
+            }
             if session.peer.ended { stop() }
         } catch { stop("Local session error") }
     }
@@ -273,6 +291,7 @@ extension WindowSession: DesktopSession {
     private func tick() {
         output.check()
         guard !finished else { return }
+        if let deadline = greetingDeadline, .now >= deadline { return stop("Viewer greeting timed out") }
         if (capture != nil || makeSession != nil) && !canShare() { return }
         if session.peer.ended { return stop() }
         if ProcessInfo.processInfo.systemUptime - session.lastPing >= 8 {

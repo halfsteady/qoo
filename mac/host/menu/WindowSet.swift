@@ -115,9 +115,9 @@ struct ListedWindow {
         return InputWindow(id: id, number: number, owner: entry.owner, app: app, size: size, geometry: entry.session.geometry)
     }
 
-    func begin(scale: CGFloat) throws {
+    func begin(scale: CGFloat, capture: Bool? = nil) throws {
         self.scale = scale
-        try permissionChanged()
+        try permissionChanged(capture)
     }
 
     private func invalidateScan() {
@@ -126,8 +126,8 @@ struct ListedWindow {
         listing = nil
     }
 
-    private func permissionChanged() throws {
-        let authorized = source.authorized
+    private func permissionChanged(_ initial: Bool? = nil) throws {
+        let authorized = initial ?? source.authorized
         let changed = permission != authorized
         if changed {
             permission = authorized

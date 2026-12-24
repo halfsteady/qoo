@@ -8,9 +8,9 @@ final class Connection {
     private(set) var ended = false
     private let output: (Data) throws -> Void
 
-    init(output: @escaping (Data) throws -> Void) throws {
+    init(helloSent: Bool = false, output: @escaping (Data) throws -> Void) throws {
         self.output = output
-        try send(.hello("qoo-mac/1"))
+        if !helloSent { try send(.hello("qoo-mac/1")) }
     }
 
     // A window outside the wire's range stays local. Do not send pictures

@@ -160,12 +160,35 @@ extension SharedApp {
         enabled(app) && app.matches()
     }
 
-    private func instances(_ app: SharedApp) -> [NSRunningApplication] {
+    // Isolate potentially slow security, Launch Services and privacy
+    // checks. Bound calls that survive cancellation in a system API.
+    private var lookups = 0
+    func initialCatalog() async -> InitialCatalog? {
+        guard lookups < 2 else { return nil }
+        lookups += 1
+        defer { lookups -= 1 }
+        let choices = checked
+        let job = Task.detached(priority: .userInitiated) {
+            let capture = CGPreflightScreenCaptureAccess()
+            let apps = choices.filter { !Task.isCancelled && $0.matches() }
+            let running = Set(apps.filter { app in
+                !Task.isCancelled && Self.instances(app).contains {
+                    $0.bundleURL?.resolvingSymlinksInPath().path == app.path
+                }
+            })
+            return InitialCatalog(apps: apps, running: running, capture: capture)
+        }
+        let catalog = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+        guard !Task.isCancelled, checked == choices else { return nil }
+        return catalog
+    }
+
+    private nonisolated static func instances(_ app: SharedApp) -> [NSRunningApplication] {
         NSRunningApplication.runningApplications(withBundleIdentifier: app.bundle).filter { !$0.isTerminated }
     }
 
     func running(_ app: SharedApp) -> Bool {
-        instances(app).contains { $0.bundleURL?.resolvingSymlinksInPath().path == app.path }
+        Self.instances(app).contains { $0.bundleURL?.resolvingSymlinksInPath().path == app.path }
     }
 
     func validateForOpen(_ app: SharedApp) async -> Bool {
@@ -181,7 +204,7 @@ extension SharedApp {
 
     func open(_ app: SharedApp, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
         guard permits(app),
-              instances(app).allSatisfy({ $0.bundleURL?.resolvingSymlinksInPath().path == app.path })
+              Self.instances(app).allSatisfy({ $0.bundleURL?.resolvingSymlinksInPath().path == app.path })
         else { completion(false); return }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false

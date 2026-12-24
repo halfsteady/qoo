@@ -221,7 +221,7 @@ whether to create a window.
 ### Local window diagnostics
 
 In app mode the host writes changes to `~/.qoo-share/windows.log` on the
-Mac. Each entry includes the time in Unix seconds, the app bundle ID,
+Mac. Each window entry includes the time in Unix seconds, the app bundle ID,
 Mac window number, layer, size in points, on-screen flag, decision,
 Core Graphics sharing mode and Accessibility (AX) category.
 The host records only subscribed apps with verified owners. No window
@@ -233,6 +233,12 @@ input it records the action category (key, click or scroll), elapsed
 milliseconds and numeric result per dispatched action. Adjacent text
 or wheel actions may share one timing. No key codes, typed characters,
 cursor coordinates or selection contents are logged.
+
+During app startup, `viewer=preparing` marks the start of the app
+lookup, `viewer=catalog` its handoff to the server and `viewer=ready`
+a processed viewer greeting. A connection that ends during lookup may
+show `left`, `cancelled`, `expired` or `unavailable`. These markers contain
+no remote label or app data. They cannot confirm delivery at the viewer.
 
 A failed input action includes a fixed reason word. For example,
 `result=1 why=front` means TextEdit was in front on the Mac.
@@ -293,6 +299,24 @@ badge. A `gone` line repeats the last observed values.
    the selection. Start again on the Mac for each new connection.
 
 ### Connection and access
+
+In app mode the listener sends HELLO immediately after accepting a
+same-account connection. The menu shows **Checking shared apps** while
+the host checks Screen Recording access and verifies the app list on a
+background task. It can then show **Waiting for viewer greeting**.
+There is a four-second startup budget. The listener monitors disconnects
+and buffers up to 128 KiB while checking apps. Timeout, Stop or a changed
+selection retires that attempt. The next viewer does not need to wait for
+a late lookup to return. At most two system lookups can remain outstanding.
+While both are occupied, new connections close without sharing.
+
+The initial STATUS and APP messages precede the first PONG. A list
+request needs no ScreenCaptureKit window enumeration. After handoff,
+the main queue handles the socket. The listener can still shut down
+the socket at the greeting deadline if the main queue is stalled.
+If the menu responds, **Stop Sharing** cancels the session. Wait for
+**Not sharing** before restarting. A stalled main queue can still delay
+cleanup after handoff.
 
 The menu shows the verified local account and a program label supplied
 by the viewer. Anyone who can connect can choose that label. The relay

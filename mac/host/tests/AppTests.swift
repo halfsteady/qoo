@@ -12,6 +12,14 @@ import Foundation
     var hold = false
     var validating = false
     var valid = true
+    var pendingCatalog: CheckedContinuation<InitialCatalog?, Never>?
+    var blockCatalog = false
+    func initialCatalog() async -> InitialCatalog? {
+        if blockCatalog {
+            return await withCheckedContinuation { pendingCatalog = $0 }
+        }
+        return InitialCatalog(apps: allowed, running: live, capture: source?.authorized == true)
+    }
 
     func permits(_ app: SharedApp) -> Bool { allowed.contains(app) }
     func running(_ app: SharedApp) -> Bool { live.contains(app) }
@@ -173,6 +181,7 @@ extension MenuTests {
         try check(packets.contains(try Host.status(false, .viewOnly, 1, false).packet()))
         print("PASS OPEN checked after validation, slow check notice, stale IDs, failed signatures and lock")
 
+        try await startupChecks(folder: folder)
         let local = try Local(folder: folder)
         let host = Sharing()
         var state = ScreenState.available
@@ -281,5 +290,113 @@ extension MenuTests {
         try check(lines.count == 7)
         print("PASS local check without viewer or capture, timeout progress and no late or cancelled logs")
         print("PASS relisten after two disconnects, lock ends sharing, explicit restart and Stop")
+    }
+
+    static func startupChecks(folder: String) async throws {
+        let local = try Local(folder: folder)
+        let host = Sharing()
+        host.screen = { .available }
+        let apps = FakeApps()
+        apps.allowed = [SharedApp(bundle: "org.fixture.fake", name: "Fake", path: "/fake", requirement: Data([1]))]
+        var body = Body()
+        body.put(UInt32(0x514d4143))
+        body.put(UInt16(1))
+        body.put(UInt16(0))
+        try body.string("probe")
+        for v: Float in [0, 0, 1] { try body.float(v) }
+        body.byte(1)
+        body.byte(1)
+        var ping = Body()
+        ping.put(UInt64(42))
+        let request = try Packet(kind: 0x101, id: 0, body: body.data).framed() +
+            Packet(kind: 0x150, id: 0, body: ping.data).framed()
+        let greeting = try Host.hello("qoo-mac/1").packet().framed()
+
+        func connect() throws -> FileHandle {
+            let file = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
+            // Intentionally hold main until the worker sends HELLO.
+            var event = pollfd(fd: file.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            try check(poll(&event, 1, 1000) == 1)
+            try check(file.readData(ofLength: greeting.count) == greeting)
+            try file.write(contentsOf: request)
+            return file
+        }
+
+        func releaseCatalog() {
+            let late = InitialCatalog(apps: apps.allowed, running: [], capture: false)
+            apps.pendingCatalog?.resume(returning: late)
+            apps.pendingCatalog = nil
+        }
+
+        var lines = [String]()
+        apps.history = WindowHistory { lines.append($0) }
+        apps.blockCatalog = true
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        let first = try connect()
+        try await wait { apps.pendingCatalog != nil && host.phase == .preparing }
+        try check(!host.canEnableInput && host.viewer == nil)
+        try first.close()
+        try await wait { host.phase == .waiting }
+        apps.blockCatalog = false
+        let second = try connect()
+        try await wait { host.viewer == "probe" }
+        releaseCatalog()
+        var packets = [Packet](), framer = Framer()
+        try await wait {
+            var event = pollfd(fd: second.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            if poll(&event, 1, 0) == 1 {
+                let data = second.availableData
+                try? framer.feed(data) { packets.append($0); return true }
+            }
+            return packets.count >= 3
+        }
+        try check(packets.map(\.kind) == [3, 0x10, 0x50])
+        try check(packets.last == Host.pong(42).packet())
+        try check(host.viewer == "probe" && !host.allowInput)
+        try check(lines == ["viewer=preparing", "viewer=left", "viewer=preparing", "viewer=catalog", "viewer=ready"])
+        host.stop()
+        try await wait { host.phase == .idle }
+        try second.close()
+
+        host.startupTimeout = .milliseconds(400)
+        apps.blockCatalog = true
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        let stalled = try connect()
+        try await wait { apps.pendingCatalog != nil }
+        try await wait { host.phase == .waiting && host.problem != nil }
+        try check(lines.last == "viewer=expired")
+        try stalled.close()
+        releaseCatalog()
+        let revoked = try connect()
+        try await wait { apps.pendingCatalog != nil }
+        host.appsChanged()
+        try await wait { host.phase == .waiting }
+        releaseCatalog()
+        try revoked.close()
+        let stopped = try connect()
+        try await wait { apps.pendingCatalog != nil }
+        host.stop()
+        try await wait { host.phase == .idle }
+        try stopped.close()
+        releaseCatalog()
+        try check(host.viewer == nil && !host.allowInput)
+        try check(lines.last == "viewer=cancelled")
+
+        apps.blockCatalog = false
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        let silent = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
+        try await wait { host.phase == .connected }
+        try check(silent.readData(ofLength: greeting.count) == greeting)
+        // Hold main after handoff. Only the worker can shut the socket down.
+        var eof = pollfd(fd: silent.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        try check(poll(&eof, 1, 1500) == 1 && silent.readData(ofLength: 1).isEmpty)
+        try await wait { host.phase == .waiting }
+        try silent.close()
+        host.stop()
+        try await wait { host.phase == .idle }
+        print("PASS worker HELLO, stalled catalog EOF, reconnect, STATUS/APP/PONG order, deadline, revoke and Stop")
     }
 }

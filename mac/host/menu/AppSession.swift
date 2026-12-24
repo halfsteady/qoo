@@ -9,7 +9,14 @@ struct SharedApp: Codable, Hashable, Sendable {
     let requirement: Data
 }
 
+struct InitialCatalog: Sendable {
+    let apps: [SharedApp]
+    let running: Set<SharedApp>
+    let capture: Bool
+}
+
 @MainActor protocol AppAccess: AnyObject {
+    func initialCatalog() async -> InitialCatalog?
     var allowed: [SharedApp] { get }
     var history: WindowHistory { get }
     var source: (any WindowSource)? { get }
@@ -26,6 +33,7 @@ struct SharedApp: Codable, Hashable, Sendable {
     private let windows: WindowSet?
     private let available: () -> Bool
     private var greeted = false
+    private var initial: InitialCatalog?
     private(set) var lastPing = ProcessInfo.processInfo.systemUptime
     private var nextID: UInt32 = 0
     private var known = [UInt32: SharedApp]()
@@ -36,13 +44,15 @@ struct SharedApp: Codable, Hashable, Sendable {
     private var lastOpen = [UInt32: TimeInterval]()
 
     init(apps: any AppAccess, available: @escaping () -> Bool,
+         initial: InitialCatalog? = nil,
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          discard: @escaping (UInt32, Bool) -> Bool = { _, _ in false },
          inputStatus: @escaping () -> InputStatus = { .viewOnly }, driver: any DocumentDriver = TextEditDriver(),
          output: @escaping (Data) throws -> Void) throws {
         self.apps = apps
         self.available = available
-        let connection = try Connection(output: output)
+        self.initial = initial
+        let connection = try Connection(helloSent: initial != nil, output: output)
         peer = connection
         windows = apps.source.map { WindowSet(peer: connection, source: $0, history: apps.history,
                                               available: available, now: now, discard: discard,
@@ -63,7 +73,7 @@ struct SharedApp: Codable, Hashable, Sendable {
     func refresh() throws {
         guard greeted, !peer.ended else { return }
         try windows?.refreshInput()
-        let selected = apps.allowed
+        let selected = initial?.apps ?? apps.allowed
         for id in known.keys.sorted() {
             guard let app = known[id], !selected.contains(app) else { continue }
             try show(id, false)
@@ -81,7 +91,7 @@ struct SharedApp: Codable, Hashable, Sendable {
                 known[nextID] = app
             }
             let id = old ?? nextID
-            let live = apps.running(app)
+            let live = initial?.running.contains(app) ?? apps.running(app)
             if old == nil || live != running.contains(id) {
                 if live { running.insert(id) } else { running.remove(id) }
                 try peer.send(.app(app.bundle, app.name, live), id: id)
@@ -126,9 +136,10 @@ struct SharedApp: Codable, Hashable, Sendable {
         case .hello(_, _, _, _, let scale, let codecs):
             guard codecs.contains(1) else { return try end("H.264 required", code: 2) }
             greeted = true
-            if let windows { try windows.begin(scale: CGFloat(scale)) }
+            if let windows { try windows.begin(scale: CGFloat(scale), capture: initial?.capture) }
             else { try peer.send(.status(false, .viewOnly, 0, false)) }
             try refresh()
+            initial = nil
         case .ping(let token):
             lastPing = ProcessInfo.processInfo.systemUptime
             try peer.send(.pong(token))

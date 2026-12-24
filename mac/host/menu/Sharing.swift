@@ -10,6 +10,7 @@ import IOKit.pwr_mgt
         case idle = "Not sharing"
         case starting = "Starting…"
         case waiting = "Waiting for one viewer"
+        case preparing = "Viewer connected · Checking shared apps…"
         case connected = "Viewer connected"
         case choosing = "Choose a window on this Mac"
         case sharing = "Sharing one window"
@@ -35,7 +36,9 @@ import IOKit.pwr_mgt
 
     // Consent belongs to this connected viewer and is never persisted.
     func setAllowInput(_ on: Bool) {
-        allowInput = on && canEnableInput && trusted()
+        let permitted = on && canEnableInput && trusted()
+        guard permitted != allowInput else { return }
+        allowInput = permitted
         appsChanged()
     }
 
@@ -116,6 +119,9 @@ import IOKit.pwr_mgt
     }
 
     private var cancelWait: DispatchSemaphore?
+    var startupTimeout: Duration = .seconds(4)
+    private var startup: ViewerStart?
+    private var catalogTask: Task<Void, Never>?
 
     // Off on every launch. Only a viewer that completed HELLO qualifies.
     private(set) var keepAwake = false
@@ -167,11 +173,13 @@ import IOKit.pwr_mgt
 
     func appsChanged() {
         resetCheck()
-        if sharingApps { server?.appsChanged() }
+        if let startup { startup.cancel() }
+        else if sharingApps && server?.greetingDeadline != nil { server?.cancel() }
+        else if sharingApps { server?.appsChanged() }
         changed?()
     }
 
-    private func listen(_ folder: String?) {
+    private func listen(_ folder: String?, timeoutNotice: Bool = false) {
         if sharingApps && screen() != .available {
             apps = nil
             phase = .idle
@@ -181,12 +189,14 @@ import IOKit.pwr_mgt
         }
         let cancel = DispatchSemaphore(value: 0)
         cancelWait = cancel
-        problem = nil
+        let timeout = sharingApps ? startupTimeout : nil
+        problem = timeoutNotice ? "Viewer startup timed out. Waiting for another connection." : nil
         phase = .starting
         changed?()
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             do {
                 let local = try Local(folder: folder)
+                var expired = false
                 try local.withViewer(cancelled: { cancel.wait(timeout: .now()) == .success }) {
                     DispatchQueue.main.async {
                         guard self.phase == .starting else { return }
@@ -197,10 +207,21 @@ import IOKit.pwr_mgt
                     // The worker owns the socket and account lock until the
                     // last dispatch source retires. Never block the UI.
                     let done = DispatchSemaphore(value: 0)
-                    DispatchQueue.main.async { self.serve(fd, done: done) }
-                    done.wait()
+                    if let timeout {
+                        let start = ViewerStart(timeout: timeout)
+                        guard try start.greet(fd) else { return }
+                        DispatchQueue.main.async { self.prepare(fd, start: start, done: done) }
+                        switch start.wait(fd) {
+                        case .claimed: expired = start.awaitServer(fd, done: done)
+                        case .expired: expired = true; return
+                        case .disconnected, .cancelled: return
+                        }
+                    } else {
+                        DispatchQueue.main.async { self.serve(fd, done: done) }
+                        done.wait()
+                    }
                 }
-                DispatchQueue.main.async { self.finish(nil, folder: folder) }
+                DispatchQueue.main.async { [expired] in self.finish(nil, folder: folder, expired: expired) }
             } catch {
                 let message = String(describing: error)
                 DispatchQueue.main.async { self.finish(message, folder: folder) }
@@ -208,15 +229,42 @@ import IOKit.pwr_mgt
         }
     }
 
-    private func serve(_ fd: Int32, done: DispatchSemaphore) {
-        guard phase == .waiting else { done.signal(); return }
+    private func prepare(_ fd: Int32, start: ViewerStart, done: DispatchSemaphore) {
+        guard phase == .waiting, let apps else { return start.cancel() }
+        startup = start
+        guard screen() == .available else { return stop() }
+        apps.history.viewer(.preparing)
+        phase = .preparing
+        problem = nil
+        changed?()
+        catalogTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let result = await apps.initialCatalog()
+            guard let self, !Task.isCancelled, self.startup === start else { return }
+            guard let result else {
+                apps.history.viewer(.unavailable)
+                return start.cancel()
+            }
+            guard self.screen() == .available else { return self.stop() }
+            guard let prefix = start.claim() else { return }
+            apps.history.viewer(.catalog)
+            self.startup = nil
+            self.catalogTask = nil
+            self.serve(fd, done: done, initial: result, prefix: prefix, start: start)
+        }
+    }
+
+    private func serve(_ fd: Int32, done: DispatchSemaphore, initial: InitialCatalog? = nil,
+                       prefix: Data = Data(), start: ViewerStart? = nil) {
+        guard phase == (initial == nil ? .waiting : .preparing) else { done.signal(); return }
         let next = Server(socket: fd)
         server = next
         if let apps {
             let check = screen
             next.screen = check
+            next.greetingDeadline = start?.deadline
             next.makeSession = { [weak self, weak next] writer in
-                try AppSession(apps: apps, available: { check() == .available },
+                try AppSession(apps: apps, available: { check() == .available }, initial: initial,
                                discard: { [weak next] in next?.discard(window: $0, revoked: $1) ?? false },
                                inputStatus: { [weak self] in self?.inputStatus ?? .viewOnly },
                                output: writer)
@@ -225,7 +273,10 @@ import IOKit.pwr_mgt
         next.event = { [weak self] event in
             guard let self, self.phase != .stopping else { return }
             switch event {
-            case .hello(let name): self.viewer = Self.label(name)
+            case .hello(let name):
+                start?.markAnswered()
+                self.apps?.history.viewer(.ready)
+                self.viewer = Self.label(name)
             case .choosing: self.phase = .choosing
             case .inactive:
                 self.resetCheck()
@@ -251,6 +302,7 @@ import IOKit.pwr_mgt
         do {
             try next.start()
             phase = .connected
+            if !prefix.isEmpty { next.feed(prefix) }
             changed?()
         } catch {
             problem = "Cannot start viewer session"
@@ -268,12 +320,19 @@ import IOKit.pwr_mgt
         resetCheck()
         allowInput = false
         updateDisplay()
+        startup?.cancel()
+        catalogTask?.cancel()
         cancelWait?.signal()
         server?.cancel()
         changed?()
     }
 
-    private func finish(_ error: String?, folder: String?) {
+    private func finish(_ error: String?, folder: String?, expired: Bool = false) {
+        if expired { apps?.history.viewer(.expired) }
+        else if startup != nil { apps?.history.viewer(phase == .stopping ? .cancelled : .left) }
+        startup = nil
+        catalogTask?.cancel()
+        catalogTask = nil
         resetCheck()
         if let error, phase != .stopping { problem = error }
         allowInput = false
@@ -283,7 +342,7 @@ import IOKit.pwr_mgt
         server = nil
         cancelWait = nil
         if sharingApps && phase != .stopping && error == nil {
-            listen(folder)
+            listen(folder, timeoutNotice: expired)
             return
         }
         apps = nil

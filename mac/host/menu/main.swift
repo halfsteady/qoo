@@ -210,14 +210,15 @@ import UniformTypeIdentifiers
 
     private func update() {
         let idle = host.phase == .idle
-        let connected = [.connected, .choosing, .sharing].contains(host.phase)
+        let connected = [.preparing, .connected, .choosing, .sharing].contains(host.phase)
         let active = host.phase == .sharing || host.sharingApps
         let icon = active ? "rectangle.inset.filled.and.person.filled" : "macwindow"
         let button = item.button
         button?.image = NSImage(systemSymbolName: icon, accessibilityDescription: "Qoo Mac Host")
         button?.imagePosition = .imageLeading
         button?.title = active ? " Qoo · Sharing" : " Qoo"
-        if host.checkingTyping { button?.title = " Qoo · Sharing · Switch apps now" }
+        if host.phase == .preparing { button?.title = " Qoo · Sharing · Checking apps" }
+        else if host.checkingTyping { button?.title = " Qoo · Sharing · Switch apps now" }
         else if host.typingReport != nil { button?.title = " Qoo · Sharing · Check ready" }
         check.isHidden = !host.sharingApps
         check.isEnabled = host.canCheckTyping && !host.checkingTyping
@@ -225,7 +226,8 @@ import UniformTypeIdentifiers
         report.isHidden = host.typingReport == nil && !host.checkingTyping
         report.title = host.typingReport ?? "Click another app within three seconds and reopen this menu."
         button?.toolTip = "Qoo Mac Host — \(host.phase.rawValue)"
-        state.title = host.phase.rawValue
+        state.title = host.phase == .connected && host.viewer == nil
+            ? "Connected · Waiting for viewer greeting…" : host.phase.rawValue
         account.isHidden = !connected
         account.title = "Local account · \(NSUserName())"
         viewer.isHidden = host.viewer == nil
