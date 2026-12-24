@@ -59,6 +59,9 @@ ask again. The installer never grants access.
 
 ### Optional TextEdit input (under review)
 
+[Typing beyond TextEdit](typing-next.md) outlines future checks. This
+build still limits typing to TextEdit.
+
 The local **Allow typing and clicking from qoo** switch applies to the
 current viewer, including its agents. It is off on launch, disconnect
 and Stop Sharing. It requires a connected app viewer and existing
