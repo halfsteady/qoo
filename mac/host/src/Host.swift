@@ -43,6 +43,7 @@ enum Host {
     case hello(String), bye(UInt8, String), status(Bool, InputStatus, UInt8, Bool)
     case app(String, String, Bool), icon(Data), appGone, window(WindowDescription), windowGone
     case picture(Picture), ask(UInt8, UInt32), pointer(PointerShape)
+    case caret(Float, Float, Float, UInt32)
     case notice(UInt8, String), result(UInt32, UInt8), pong(UInt64)
 
     func packet(id: UInt32 = 0) throws -> Packet {
@@ -135,6 +136,13 @@ enum Host {
             kind = 0x26
             b.put(sequence)
             b.byte(result)
+        case let .caret(x, y, height, geometry):
+            guard geometry != 0, x >= 0, y >= 0, height >= 0 else { throw HostError.invalidMessage }
+            kind = 0x8020
+            try b.float(x)
+            try b.float(y)
+            try b.float(height)
+            b.put(geometry)
         case let .pong(value):
             kind = 0x50
             b.put(value)

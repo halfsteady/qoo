@@ -1,4 +1,5 @@
 /* The wire on its own: long messages in parts, and bodies made of anything. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,6 +112,7 @@ static unsigned read_all(struct wire_in in) {
 	struct wire_pointer pointer;
 	struct wire_notice_text notice;
 	struct wire_outcome outcome;
+	struct wire_caret caret;
 	if (wire_get_hello(in, &hello)) {
 		sum += touch(hello.program.text, hello.program.length);
 	}
@@ -141,6 +143,9 @@ static unsigned read_all(struct wire_in in) {
 	}
 	if (wire_get_result(in, &outcome)) {
 		CHECK(outcome.sequence && outcome.result < WIRE_RESULT_COUNT);
+	}
+	if (wire_get_caret(in, &caret)) {
+		CHECK(caret.height >= 0 && caret.height <= 32768 && !isnan(caret.x + caret.y));
 	}
 	return sum;
 }

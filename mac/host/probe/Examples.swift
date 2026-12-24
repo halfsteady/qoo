@@ -34,7 +34,8 @@ func checkExamples(path: String) throws {
         (11, .ask(1, 41)), (7, .pointer(.standard(9))),
         (7, .pointer(.custom(2, 1, 1, 0, 2, hex("0102030405060708")))),
         (11, .notice(1, "A dialog is open on the Mac")), (11, .result(41, 2)),
-        (0, .pong(1099511627781))
+        (0, .pong(1099511627781)),
+        (11, .caret(60.5, 40, 17, 3)), (11, .caret(0, 0, 0, 3))
     ]
     let file = try String(contentsOfFile: path, encoding: .utf8)
     var sent = 0, read = 0, rejected = 0

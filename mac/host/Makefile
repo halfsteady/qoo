@@ -109,7 +109,7 @@ host-app: build/QooMacHost menu/Info.plist
 	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(HOST_APP)"
 	codesign --verify --strict "$(HOST_APP)"
 
-build/menu-tests: $(MENU) tests/MenuTests.swift tests/AppTests.swift tests/WindowSetTests.swift Makefile
+build/menu-tests: $(MENU) tests/MenuTests.swift tests/AppTests.swift tests/WindowSetTests.swift tests/DocumentTests.swift tests/InputSessionTests.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 
@@ -118,6 +118,14 @@ check-menu: build/menu-tests build/QooMacHost
 	build/menu-tests
 
 # Headless only. Neither the menu host nor the supervised input probe links this.
+.PHONY: check-text-input
+check-text-input: build/text-tests
+	build/text-tests
+
+build/text-tests: menu/TextNavigation.swift tests/TextNavigationTests.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
 .PHONY: check-input-order
 check-input-order: build/input-order-tests
 	build/input-order-tests

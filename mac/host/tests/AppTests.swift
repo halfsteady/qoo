@@ -145,14 +145,37 @@ extension MenuTests {
         let host = Sharing()
         var state = ScreenState.available
         host.screen = { state }
+        var trusted = false
+        host.trusted = { trusted }
         host.start(folder: folder, apps: apps)
         try await wait { host.phase == .waiting }
         for _ in 0..<2 {
             let file = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
             try await wait { host.phase == .connected }
+            host.setAllowInput(true)
+            try check(!host.allowInput)
+            var body = Body()
+            body.put(UInt32(0x514d4143))
+            body.put(UInt16(1))
+            body.put(UInt16(0))
+            try body.string("viewer")
+            for v: Float in [0, 0, 1] { try body.float(v) }
+            body.byte(1)
+            body.byte(1)
+            try file.write(contentsOf: Packet(kind: 0x101, id: 0, body: body.data).framed())
+            try await wait { host.viewer == "viewer" }
+            trusted = false
+            host.setAllowInput(true)
+            try check(host.inputStatus == .viewOnly)
+            trusted = true
+            try check(host.inputStatus == .viewOnly)
+            host.setAllowInput(true)
+            try check(host.inputStatus == .allowed)
+            trusted = false
+            try check(host.inputStatus == .forbidden)
             try file.close()
             try await wait { host.phase == .waiting }
-            try check(host.sharingApps && host.viewer == nil)
+            try check(host.sharingApps && host.viewer == nil && !host.allowInput)
         }
         let file = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
         try await wait { host.phase == .connected }

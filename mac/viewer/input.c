@@ -375,7 +375,11 @@ static void let_go_keys(struct input *input) {
 /* What is typed goes elsewhere, or the window or the keyboard has gone. */
 static void let_go_keyboard(struct input *input) {
 	let_go_keys(input);
+	struct window *window = input->focus;
 	input->focus = NULL;
+	if (window) {
+		caret_update(window);
+	}
 	/* From here on nobody tells us what is held. */
 	if (input->state) {
 		xkb_state_update_mask(input->state, 0, 0, 0, 0, 0, 0);
@@ -393,6 +397,9 @@ static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t se
 		input->focus = window;
 		clip_tell(input->instance->clip);
 		send_focus(input, window, true);
+		if (window) {
+			caret_update(window);
+		}
 	}
 }
 
@@ -609,6 +616,10 @@ bool input_has_keys(struct input *input) {
 	return input && input->focus && input->focus->id;
 }
 
+bool input_types_in(struct input *input, const struct window *window) {
+	return input && input->focus == window;
+}
+
 void input_pause(struct input *input) {
 	if (input) {
 		send_leave(input);
@@ -620,6 +631,12 @@ void input_resume(struct input *input) {
 	if (input) {
 		send_focus(input, input->focus, true);
 		input->moved = input->over; // (it goes there before the next press)
+	}
+}
+
+void input_say_focus(struct input *input) {
+	if (input) {
+		send_focus(input, input->focus, true);
 	}
 }
 

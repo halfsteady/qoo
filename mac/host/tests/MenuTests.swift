@@ -33,6 +33,8 @@ import Foundation
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: folder) }
         let socket = folder.appendingPathComponent("s").path
+        try await documentChecks()
+        try await inputChecks()
         try await windowChecks()
         try await historyChecks(folder: folder)
         try await appChecks(folder: folder.path)
@@ -87,6 +89,8 @@ import Foundation
                 body.byte(1)
                 try file.write(contentsOf: Packet(kind: 0x101, id: 0, body: body.data).framed())
                 try await wait { host.viewer != nil }
+                host.setAllowInput(true)
+                try check(!host.allowInput)
                 try check(host.viewer == "qootest" && host.selection == nil)
                 try check(acquired == released + 1)
                 if round == 1 {

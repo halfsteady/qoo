@@ -12,8 +12,9 @@ Sharing requires macOS 15.2 or later and a graphical login. Choose a
 single window in the system picker or share checked apps. The picker
 requires no general Screen Recording grant. App mode checks existing
 Screen Recording access before looking up windows. Without access it
-can still list and open apps. Both modes are view only. The SSH relay
-stays separate.
+can still list and open apps. The picker is view only. App sharing starts
+view only and can allow limited TextEdit input for one connected viewer.
+The SSH relay stays separate.
 
 From the repository root on the Mac, `make -C mac/host host` builds
 `qoo-mac-host` (relay) and `qoo-mac-share` (command-line picker).
@@ -21,6 +22,41 @@ From the repository root on the Mac, `make -C mac/host host` builds
 `mac/host/build/Qoo Mac Host.app`, signed ad hoc by default. Its bundle
 identifier is `com.halfsteady.qoo.mac-host`. The two desktop hosts share
 the same socket and lock. Starting a second host leaves the first alone.
+
+### Optional TextEdit input (under review)
+
+The local **Allow typing and clicking from qoo** switch applies to the
+current viewer, including its agents. It is off on launch, disconnect
+and Stop Sharing. It requires a connected app viewer and existing
+Accessibility access for **Qoo Mac Host**. The viewer also needs a live
+shared window and Screen Recording access on the Mac. The switch covers
+**all** shared TextEdit documents, including new ones. For a supervised
+check, use only disposable documents. Leave it off for capture checks.
+
+After enabling, focus the document in the viewer. Keep another app in
+front on the Mac. The host rejects input when TextEdit is in front,
+the window is off screen or its identity is uncertain. An action can
+make a document main within background TextEdit. Focus messages alone
+never change the Mac window. No global keys, pointer events or activation
+are sent. Closing a window, pausing its stream, withdrawing permission
+or ending sharing drops pending work. An edit already delivered to the
+app cannot be recalled.
+
+The experiment covers typing, Return, Tab, character deletion, arrows,
+Home, End, Shift selection, Select All, clicking or dragging in text,
+vertical scrolling and checkboxes or radio buttons. Secure fields,
+ordinary buttons, menu controls, sheets and other apps stay view only.
+Use `make check-text-input` for the text planner. The menu test executable
+uses a simulated Accessibility tree and viewer. Real TextEdit behavior
+still needs a supervised check.
+
+A viewer supporting the optional CARET message can draw the insertion
+point even if the background app hides it. The host reports window-relative
+coordinates only after an action, and clears the indicator when focus
+leaves, the geometry changes or the position cannot be verified. Moving
+viewer focus leaves admitted edits addressed to their original document.
+If a click fails, the host drops text already waiting behind that click.
+Later keystrokes can use the existing focus.
 
 ### Share checked apps
 
@@ -94,8 +130,7 @@ sheet relationships in those processes. It links a sheet only when
 Accessibility identifies its parent and both windows match unique
 bounds in that process. Ambiguous matches and unsupported overlays stay
 local. Without this evidence, ordinary windows are listed independently.
-Helper-process dialogs, menus and popovers are unsupported. The host
-does not send input or change any Mac window. Concurrent stream capacity
+Helper-process dialogs, menus and popovers are unsupported. Concurrent stream capacity
 and real app window classification still need a live check.
 
 When Accessibility is already enabled, the host holds back new normal-layer
@@ -128,7 +163,11 @@ The host records only subscribed apps with verified owners. No window
 titles, contents, paths or images are logged. The log stays on the Mac.
 It is readable only by the login account, starts over at 256 KiB and
 may skip entries if the disk is busy. It also records lookups taking
-over half a second and five-second timeouts.
+over half a second and five-second timeouts. During optional TextEdit
+input it records the action category (key, click or scroll), elapsed
+milliseconds and numeric result per dispatched action. Adjacent text
+or wheel actions may share one timing. No key codes, typed characters,
+cursor coordinates or selection contents are logged.
 
 After opening and closing a second disposable document, look for its
 number in the log. A change from `taken` to `gone` means the window
@@ -350,7 +389,7 @@ no usable slice for that submission. Neither benchmark uses real windows.
 Run `make check-input-order` here to try the [input rules](../README.md#input)
 with a simulated event receiver. The test uses the viewer message types and
 checks the encoded RESULT for each sequence and window. Only this target
-builds `tests/order/`. The menu host stays view-only. The test needs no
+builds `tests/order/`. The model runs independently of the menu host. The test needs no
 desktop, permissions, connection or installed app.
 
 The fixture supplies one approved turn, a set of window IDs and the current
@@ -379,11 +418,19 @@ Choosing turns, authenticating the sender, validating live
 process and window identities, handling OS notifications and delivering real
 events still need separate work and supervised testing.
 
+The build 5 probe completed 37 AppKit groups in 53 seconds. Direct edits
+and whole-character navigation preserved focus in the other app. A
+pop-up took focus, stopping the run before SwiftUI. Empty-space clicks
+returned a zero-length range at the start even below the last line.
+Scroll bars lacked explicit bounds. The host treats these cases separately.
+SwiftUI fields and whether app menu items can handle shortcuts without
+taking focus remain open questions for a separate experiment.
+
 ## Local input experiment
 
 Qoo Input Probe is a separate local test app in `input/`. It has its own
 bundle identifier, `com.halfsteady.qoo.input-probe`. It neither replaces
-Qoo Probe nor adds input to the view-only host. No capture or network
+Qoo Probe nor controls the desktop host. No capture or network
 connection is involved.
 
 - `make check-input` in this directory compiles the app code and runs

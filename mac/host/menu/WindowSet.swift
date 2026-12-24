@@ -71,17 +71,44 @@ struct ListedWindow {
     private var expired = false
     private let grace: TimeInterval = 5
     private var permission: Bool?
+    private let inputStatus: () -> InputStatus
+    private var lastStatus: InputStatus?
+    private var input: InputQueue?
     var canCapture: Bool { permission == true }
     private var scale: CGFloat = 1
 
     init(peer: Connection, source: any WindowSource, history: WindowHistory, available: @escaping () -> Bool,
-         now: @escaping () -> TimeInterval, discard: @escaping (UInt32, Bool) -> Bool) {
+         now: @escaping () -> TimeInterval, discard: @escaping (UInt32, Bool) -> Bool,
+         inputStatus: @escaping () -> InputStatus = { .viewOnly }, driver: any DocumentDriver = TextEditDriver()) {
         self.peer = peer
         self.source = source
         self.history = history
         self.available = available
         self.now = now
         self.discard = discard
+        self.inputStatus = inputStatus
+        input = InputQueue(driver: driver, history: history, now: now, target: { [weak self] id in
+            self?.inputWindow(id)
+        }, caret: { [weak peer] window, box in
+            guard let peer, !peer.ended else { return }
+            let r = box ?? .zero
+            do {
+                try peer.send(.caret(Float(r.minX), Float(r.minY), Float(r.height), window.geometry), id: window.id)
+            } catch { peer.disconnect() }
+        }, reply: { [weak peer] id, sequence, result in
+            guard let peer, !peer.ended else { return }
+            do { try peer.send(.result(sequence, result.rawValue), id: id) }
+            catch { peer.disconnect() }
+        })
+    }
+
+    private func inputWindow(_ id: UInt32) -> InputWindow? {
+        guard !stopped, !peer.ended, permission == true, source.authorized, available(), inputStatus() == .allowed,
+              let (number, entry) = entries.first(where: { $0.value.id == id }),
+              !entry.session.ended, entry.route.parent == 0, entry.route.role == 0,
+              let size = entry.session.points, entry.session.pixels != nil,
+              let app = apps[entry.owner.app], InputWindow.eligible(app) else { return nil }
+        return InputWindow(id: id, number: number, owner: entry.owner, app: app, size: size, geometry: entry.session.geometry)
     }
 
     func begin(scale: CGFloat) throws {
@@ -97,13 +124,23 @@ struct ListedWindow {
 
     private func permissionChanged() throws {
         let authorized = source.authorized
-        guard permission != authorized else { return }
-        permission = authorized
-        invalidateScan()
-        failingSince = nil
-        expired = false
-        if !authorized { try removeAll() }
-        try peer.send(.status(authorized, .viewOnly, 0, false))
+        let changed = permission != authorized
+        if changed {
+            permission = authorized
+            invalidateScan()
+            failingSince = nil
+            expired = false
+            if !authorized { try removeAll() }
+        }
+        try refreshInput(force: changed)
+    }
+
+    func refreshInput(force: Bool = false) throws {
+        let status = permission == true && available() ? inputStatus() : .viewOnly
+        guard force || status != lastStatus else { return }
+        if status != .allowed { input?.cancel() }
+        lastStatus = status
+        try peer.send(.status(permission == true, status, 0, false))
     }
 
     func set(_ id: UInt32, _ app: SharedApp, shown: Bool) throws {
@@ -125,13 +162,25 @@ struct ListedWindow {
     }
 
     func receive(_ id: UInt32, _ message: Viewer) throws {
+        switch message {
+        case .key, .focus, .leave, .scroll, .motion, .button:
+            try permissionChanged()
+            if lastStatus != .allowed, case .button(_, let seq, _, _, _) = message {
+                try peer.send(.result(seq, 3), id: id)
+                return
+            }
+            input?.receive(id, message)
+            return
+        default: break
+        }
         guard let entry = entries.values.first(where: { $0.id == id }), !entry.session.ended else { return }
-        if case .live(false) = message { _ = discard(id, false) }
+        if case .live(false) = message { input?.cancel(id); _ = discard(id, false) }
         try entry.session.receive(id: id, message: message)
     }
 
     func stop() {
         stopped = true
+        input?.cancel()
         invalidateScan()
         for entry in entries.values {
             entry.session.retire()
@@ -148,6 +197,7 @@ struct ListedWindow {
 
     private func remove(_ number: UInt32, revoked: Bool = false) throws {
         guard let entry = entries.removeValue(forKey: number) else { return }
+        input?.gone(entry.id)
         retrying.remove(entry.id)
         pendingFailures.remove(entry.id)
         let active = !entry.session.ended
@@ -185,6 +235,7 @@ struct ListedWindow {
 
     func tick() throws {
         guard !stopped, !peer.ended else { return }
+        input?.tick()
         try permissionChanged()
         guard permission == true, !apps.isEmpty else { return }
         for entry in entries.values { entry.stream.checkTimeout() }
@@ -245,6 +296,7 @@ struct ListedWindow {
 
     private func streamFailed(_ number: UInt32, id: UInt32) {
         guard let entry = entries[number], entry.id == id, !entry.session.ended else { return }
+        input?.gone(id)
         entry.session.retire()
         entry.stream.stop()
         dropPictures(id, app: entry.owner.app)
@@ -319,7 +371,9 @@ struct ListedWindow {
                 missed.insert(row.owner.app)
                 continue
             }
+            session.onGeometryChange = { [weak self] in self?.input?.clearCaret(id) }
             session.onEnd = { [weak self, weak stream] in
+                self?.input?.gone(id)
                 stream?.stop()
                 self?.dropPictures(id, app: row.owner.app)
             }
