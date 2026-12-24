@@ -244,6 +244,35 @@ async function accounts(page, phone) {
   assert(await page.isHidden('#accounts'));
   assert.equal(sockets.length, before);
 
+  // A long account name leaves room for the desktop. Tab through a scrolling
+  // list without cutting off the focus ring or the reason a name was refused.
+  here.you = you;
+  here.yours = Array.from({ length: 40 }, (_, i) => ({
+    id: i.toString(16).padStart(16, '0'), name: i ? 'Desk ' + i : 'W'.repeat(39),
+    color: '#5590ae', here: !i, desktop: i ? null : 'Work'
+  }));
+  await poll();
+  await visible('#yours .place bdi');
+  assert(await page.locator('#yours .place bdi').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.focus('#accounts summary');
+  for (const row of here.yours) {
+    await page.keyboard.press('Tab');
+    const focused = await page.evaluate(() => {
+      const list = document.querySelector('#yours').getBoundingClientRect();
+      const button = document.activeElement.getBoundingClientRect();
+      if (button.top >= list.top + 5 && button.bottom <= list.bottom - 5) return document.activeElement.dataset.id;
+    });
+    assert.equal(focused, row.id);
+  }
+  await picture('many');
+  await page.keyboard.press('Tab');
+  await visible('#account:focus');
+  await page.keyboard.insertText('W'.repeat(40));
+  await page.keyboard.press('Enter');
+  await visible('#account-error');
+  await page.waitForFunction(() => document.querySelector('#account-error').getBoundingClientRect().bottom <= innerHeight);
+  await picture('too-long');
+
   assert.doesNotMatch(await stored(), /Coding|Music|Late|Outings|key-|aaaa|example/);
   assert.deepEqual(errors, []);
 }
