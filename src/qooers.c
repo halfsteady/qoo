@@ -82,11 +82,13 @@ struct qoo_qooers {
 	int n, room;
 	char lit[48];  // the piece that is pointed at,
 	bool keys;     // or that the keys are at
+	double key_x, key_y; // where the pointer was when they used the keys
 	uint32_t moved; // when something else came to be where the pointer is
 	struct wlr_box view[PANES];
 	int scroll[PANES], full[PANES];
 	int w, h, ax, ay;
 	bool touch, narrow, placed;
+	int table_scroll;
 	int first, columns; // of the table: where it begins, and how many there is room for
 	uint64_t drawn;
 	char copied[200]; // the address of this place, as it was then
@@ -1670,15 +1672,24 @@ static void show(struct qoo_qooers *app) {
 	}
 }
 
+/* A person can move between groups while the keys are still on them. */
+static void follow_keys(struct qoo_qooers *app) {
+	const struct piece *p = piece_named(app, app->lit);
+	if (!p) {
+		app->lit[0] = '\0';
+	} else if (app->keys && !app->typing && (p->box.y < app->scroll[p->pane] ||
+			p->box.y + p->box.height > app->scroll[p->pane] + app->view[p->pane].height)) {
+		show(app);
+	}
+}
+
 /* Made again, and drawn. False if it has closed as a result. */
 static bool anew(struct qoo_launcher *launcher) {
 	if (!build(launcher->qooers)) {
 		qoo_launcher_close(launcher->cursor);
 		return false;
 	}
-	if (!piece_named(launcher->qooers, launcher->qooers->lit)) {
-		launcher->qooers->lit[0] = '\0';
-	}
+	follow_keys(launcher->qooers);
 	qoo_qooers_render(launcher);
 	return true;
 }
@@ -1760,6 +1771,18 @@ static bool to_levels(struct qoo_launcher *launcher) {
 	return true;
 }
 
+static void back_to_list(struct qoo_qooers *app) {
+	if (app->keys) {
+		if (app->aside) {
+			strcpy(app->lit, app->aside == ASIDE_MAKE ? "new-named" : "invite");
+		} else {
+			snprintf(app->lit, sizeof(app->lit), "person-%u", app->who);
+		}
+	}
+	app->page = false;
+	app->aside = ASIDE_NONE;
+}
+
 /* Do what a piece is for. False if it has closed as a result. (What it does may have this
  * made again on the way, so it goes by a copy; and whoever has it open may be no admin by now.) */
 static bool run(struct qoo_launcher *launcher, const struct piece *from) {
@@ -1782,6 +1805,7 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 	struct qoo_cursor *about = who ? qoo_person_cursor(who) : NULL;
 	struct qoo_grant *grant = who ? lent_to(who) : NULL;
 	bool change = who && can_change(app, who);
+	if (app->tab == TAB_TABLE) app->table_scroll = app->scroll[PANE_PAGE];
 	switch (p.does) {
 	case DO_TAB:
 		if (!app->who) {
@@ -1790,11 +1814,10 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		app->tab = p.n;
 		app->page = false;
 		app->aside = ASIDE_NONE;
-		app->scroll[PANE_PAGE] = 0;
+		app->scroll[PANE_PAGE] = app->tab == TAB_TABLE ? app->table_scroll : 0;
 		break;
 	case DO_BACK:
-		app->page = false;
-		app->aside = ASIDE_NONE;
+		back_to_list(app);
 		break;
 	case DO_PERSON:
 		if (who) {
@@ -2003,9 +2026,36 @@ static void next(struct qoo_qooers *app, int by) {
 	}
 }
 
+/* Page through the pane in use. Keep the keys in the same column, near
+ * the same place on the screen, so the next arrow carries on from there. */
+static void page_by(struct qoo_qooers *app, int by) {
+	const struct piece *was = piece_named(app, app->lit), *best = NULL;
+	bool list = !app->view[PANE_PAGE].height || (was && was->pane == PANE_LIST);
+	enum pane pane = app->asks.does ? PANE_PICK : list ? PANE_LIST : PANE_PAGE;
+	int before = app->scroll[pane], h = app->view[pane].height;
+	app->scroll[pane] += by * (h > 60 ? h - 60 : h);
+	clamp(app);
+	if (app->scroll[pane] == before) return;
+	bool same = was && was->pane == pane;
+	int x = same ? was->box.x : 0, y = same ? was->box.y - before : 0, least = 0;
+	for (int i = 0; i < app->n; i++) {
+		const struct piece *p = &app->pieces[i];
+		int top = p->box.y - app->scroll[pane];
+		if (p->pane != pane || !in_reach(app, p) || top < 0 || top + p->box.height > h) continue;
+		if (!same && p->does != DO_PERSON) continue;
+		int distance = abs(top - y) + abs(p->box.x - x);
+		if (!best || distance < least) {
+			best = p;
+			least = distance;
+		}
+	}
+	snprintf(app->lit, sizeof(app->lit), "%s", best ? best->id : "");
+}
+
 /* One key. False if it has closed as a result. */
 bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char *text) {
 	struct qoo_qooers *app = launcher->qooers;
+	qoo_cursor_glass(launcher->cursor, &app->key_x, &app->key_y);
 	size_t len = strlen(app->text);
 	if (app->typing) {
 		bool enter = sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter;
@@ -2016,8 +2066,7 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 				(app->aside || to_levels(launcher));
 		} else if (enter || sym == XKB_KEY_Escape) {
 			name_done(app, enter);
-			app->page = app->page && !(app->aside && app->narrow);
-			app->aside = ASIDE_NONE;
+			if (app->aside) back_to_list(app);
 			return launcher->cursor->launcher == launcher && anew(launcher);
 		} else if (sym == XKB_KEY_BackSpace) {
 			while (len > 0 && ((unsigned char)app->text[len - 1] & 0xc0) == 0x80) {
@@ -2039,8 +2088,7 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 			snprintf(app->lit, sizeof(app->lit), "%s", app->asks.id);
 			app->asks.does = DO_NOTHING;
 		} else if (app->narrow && app->page) {
-			app->page = false;
-			app->aside = ASIDE_NONE;
+			back_to_list(app);
 		} else {
 			qoo_launcher_close(launcher->cursor);
 			return false;
@@ -2059,12 +2107,9 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 	case XKB_KEY_Tab: next(app, 1); break;
 	case XKB_KEY_ISO_Left_Tab: next(app, -1); break;
 	case XKB_KEY_Page_Down:
-	case XKB_KEY_Page_Up: {
-		enum pane pane = app->asks.does ? PANE_PICK : app->view[PANE_PAGE].height ? PANE_PAGE : PANE_LIST;
-		app->scroll[pane] += (sym == XKB_KEY_Page_Down ? 1 : -1) * (app->view[pane].height - 60);
-		app->lit[0] = '\0';
+	case XKB_KEY_Page_Up:
+		page_by(app, sym == XKB_KEY_Page_Down ? 1 : -1);
 		return anew(launcher);
-	}
 	default:
 		return true;
 	}
@@ -2122,6 +2167,8 @@ void qoo_qooers_click(struct qoo_launcher *launcher, double lx, double ly) {
 
 void qoo_qooers_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	struct qoo_qooers *app = launcher->qooers;
+	// A new screen also refreshes the pointer, even when it hasn't moved.
+	if (app->keys && lx == app->key_x && ly == app->key_y) return;
 	const struct piece *p = piece_at(launcher, lx, ly);
 	const char *id = p ? p->id : "";
 	if (strcmp(id, app->lit) || app->keys) {
@@ -2170,8 +2217,8 @@ void qoo_qooers_follow(struct qoo_launcher *launcher) {
 			p = piece_at(launcher, x, y);
 			snprintf(app->lit, sizeof(app->lit), "%s", p ? p->id : "");
 			app->moved = strcmp(app->lit, was) ? qoo_now_msec() : app->moved;
-		} else if (!piece_named(app, app->lit)) {
-			app->lit[0] = '\0';
+		} else {
+			follow_keys(app);
 		}
 		qoo_qooers_render(launcher);
 	}
