@@ -35,8 +35,8 @@ Tailscale, from your other devices:
 4. `./dev host stop` ends it. That closes the apps, and so does `./dev host` typed again:
    save your work first.
 
-It is this machine, and no container: the apps are those installed here, and they, and
-whoever you let in, have your real files. More about it is under 2 and 5.
+qoo runs on this machine. The launcher offers local apps and some that run in
+a container. Both can see your real files. More about it is under 2 and 5.
 
     ./dev test         # end-to-end tests, headless
 
@@ -75,16 +75,17 @@ cursor lives on the screen it is looking at.
 ### 2. On this machine's own screen, with real mice and keyboards
 
     ./dev bundle       # once: collect qoo and its libraries into ./dist
-    ./dev hw           # take over the screen; Ctrl+C here to stop
+    ./dev hw           # take over the screen
 
-Needs no root and no installed packages. It borrows the display and input
-devices from your console login, so you must be logged in on the machine's
-own text console, and that console must be the one on screen.
+Log in on the machine's own text console and keep that console on screen.
+qoo uses `loginctl` and logind to borrow the display and input devices from
+that login, without root. Quit with `Mod+Shift+E` on the attached keyboard
+or Ctrl+C in the terminal that started qoo.
 
-The compositor and the terminal run natively, finding the bundled libraries
-by themselves; nothing leaks into the environment, so apps installed on the
-machine run exactly as they would anywhere else. The launcher lists those
-apps (anything with a `.desktop` file), plus the dev container's
+The compositor and the terminal find their bundled libraries themselves.
+The standard bundle still uses the host's glibc, PAM and systemd libraries.
+The launcher adds the bundle to the program and app search paths and sets
+the font configuration. It lists local apps with a `.desktop` file, plus the dev container's
 file manager, text editor, image viewer and calculator. Those run from the
 container (`qoo-app thunar`) with your home directory mounted, so they show
 your real files and keep their settings in your real `~/.config`. Their
@@ -94,10 +95,9 @@ container hides which program sent them.
 
 No screen free, or you are somewhere else? `./dev host` runs that bundle on
 the machine with no screen at all and serves it to a browser (port 6082)
-or a VNC viewer (5902), the way the demo is served. The difference from the
-demo is that no app is in a container: the launcher has the apps installed
-on the machine, a browser included, and they see your real files. In a
-browser it is `http://<this-machine>:6082/`, where everybody has **a screen of
+or a VNC viewer (5902), the way the demo is served. You get the same mix
+of local and container apps as on the machine's own screen, with access to
+your real files. In a browser it is `http://<this-machine>:6082/`, where everybody has **a screen of
 their own**, or, as an admin, joins the main one (see 5 below). It listens on
 the machine's Tailscale address, and Tailscale says who somebody is: you come
 in as an admin, and anybody else is asked about on the main screen first.
@@ -895,16 +895,19 @@ each panel lists only what is on the desktop its screen is showing.*
   Messages addressed to a cursor alone stay with that person. Agents have
   only their own. Qoo skips questions, ambiguous senders and messages that
   arrive while locked. Earlier messages are checked again after unlock.
-- **Lock screen**: `Mod+L`, *Lock screen* in the launcher, `qooctl lock`, or
-  automatically after `lock_after` minutes without input. It covers every
-  screen and stops every cursor: no app hears a key or a click from anyone
+- **Lock the screen** with `Mod+L`, *Lock screen* in the launcher or
+  `qooctl lock`. Automatic locking is off by default. Set `lock_after` to a
+  positive number of idle minutes to enable it. Activity on a screen of
+  someone's own can also keep the session awake. The lock covers every
+  screen and stops every cursor. No app hears a key or a click from anyone
   until the password is typed, on any keyboard. The password is your login
   password, checked through PAM. (In the demo container there is no login
   password, so it is `qoo`; set `QOO_LOCK_PASSWORD` to choose another.)
-- **Displays**: resolution, scale (HiDPI, fractional too), rotation,
-  position, on/off. `qooctl outputs` lists them and `qooctl output HDMI-A-1
-  mode 2560x1440 scale 1.5` changes one; display-settings programs that speak
-  the wlr-output-management protocol work as well (`wlr-randr`, and the
+- **Displays** have their own resolution, scale (HiDPI, fractional too),
+  rotation and position. You can switch a display off as long as one stays
+  on. Use `qooctl outputs` to find the name for a command like
+  `qooctl output HDMI-A-1 mode 2560x1440 scale 1.5`. Display settings programs
+  that speak the wlr-output-management protocol work as well (`wlr-randr`, and the
   graphical *wdisplays*, which is in the launcher). The panel, title
   bars, launcher and cursors are redrawn sharp at the new scale. To make a
   setting stick, put it in the config file.
@@ -1203,13 +1206,12 @@ art: <https://blinry.org/multi-seat-wayland/>.
 - **On the main screen, from a phone or a tablet**, only what an American keyboard
   has can be typed. A screen of one's own takes everything.
 - **Icons**: PNG only, so apps that ship only an SVG icon get a lettered tile.
-- **GPU rendering on this machine**: `./dev hw` renders in software because
-  the host has no graphics drivers installed. Fine for a demo at 1080p.
-- **Real mice and keyboards are untested by the suite.** The tests drive
-  cursors through the control socket and through VNC viewers, which share
-  nearly all of the code path; `./dev hw` was verified to start, draw and exit
-  cleanly on a real screen, but no physical mouse was attached. Likewise two
-  real monitors: several screens are tested with virtual ones only.
+- **Software rendering** is the default for `./dev hw`. It uses Pixman
+  unless you set `WLR_RENDERER`.
+- **Hardware coverage.** qoo has run on a real monitor from a console login.
+  The automated tests drive cursors through the control socket and VNC,
+  with virtual screens. They do not exercise physical mice, keyboards or
+  multiple physical monitors.
 - Windows from apps that draw their own title bar (GTK) get a focus-coloured
   border only; qoo draws the title bar and its buttons for apps that allow it.
 - With screens of different scales, the shell is drawn for the densest one
