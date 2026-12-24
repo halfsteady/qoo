@@ -883,7 +883,8 @@ void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *l) {
 		struct qoo_cursor *c = qoo_cursor_by_id(w->server, l->cursor_id);
 		int desk = 0;
 		bool placed = starter && o->launch == l->number && l->reopen_id[0] &&
-			!w->server->locked && !(o->place.flags & STICKY) && (l->orphan || ready(c));
+			!w->server->locked && !w->fullscreen && !(o->place.flags & STICKY) &&
+			(l->orphan || ready(c));
 		struct qoo_output *out = placed ? destination(starter, c ? c->fence : NULL, o, &desk) : NULL;
 		if (!qoo_carry_desktop_limits(w->server, o->place.screen, o->place.desk,
 				whose(w->server, o), out, desk, &w->access)) {

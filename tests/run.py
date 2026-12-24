@@ -4453,13 +4453,38 @@ def test_reopen_screen_overrides(s):
         assert Own(q, "Kim").see()["windows"][0].get("box")
 
 
+def test_reopen_screen_usual(s):
+    """A manual launch and its siblings must not turn a person's usual level into a limit."""
+    home = Reopening(s)
+    with home.session("old") as q:
+        q.cmd("set", "people.level", "use")
+        robin = q.cmd("person", "new", text="Robin")["person"]
+        assert robin["level"] == "use"
+        home.launch(q, "notebook")
+        home.launch(q, "scribble")
+    rename_saved_screen(home, "HEADLESS-1", "OLD")
+    with open(home.env["QOO_SETTINGS"], "a") as f:
+        f.write("desktops.HEADLESS-1=Front|Back\n")
+    with home.session("new") as q:
+        home.offer(q, 2)
+        manual = home.launch(q, "notebook")
+        assert "access" not in q.windows()[manual], q.windows()
+        app = delayed_scribble(home, q, 1, app_id="scribble")
+        app.new("first")
+        app.new("sibling")
+        assert all("access" not in w for w in q.windows().values()), q.windows()
+        home.offer(q, 0)
+
+
 def test_reopen_screen_old_access(s):
     """An unreadable rule holds the offer back. Older seat numbers still work."""
     home = Reopening(s)
     with home.session("first") as q:
         home.launch(q, "notebook")
     rename_saved_screen(home, "HEADLESS-1", "OLD")
-    for name, rule in (("bad", "desktop_access.OLD=broken"), ("legacy", "desktop_closed.OLD=2")):
+    for name, rule in (("bad", "desktop_access.OLD=broken"),
+                       ("unknown", "desktop_access.OLD=n:Whoever=all"),
+                       ("legacy", "desktop_closed.OLD=2")):
         with open(home.env["QOO_SETTINGS"], "w") as f:
             f.write("desktops.HEADLESS-1=Front|Back\n" + rule + "\n")
         with home.session(name) as q:
@@ -4467,6 +4492,8 @@ def test_reopen_screen_old_access(s):
                 home.offer(q, 0)
                 continue
             home.offer(q, 1)
+            if name == "unknown":
+                continue  # The rule concerns nobody here. Keep the offer for the next run.
             home.back(q)
             w = titled(q, "NOTEBOOK_MARKER")
             seat = str(person(q, q.new_cursor("two")))
@@ -22534,6 +22561,7 @@ TESTS = [
     test_picking_a_running_app_opens_another_window,
     test_reopen_screen_round_trip, test_reopen_screen_limits,
     test_reopen_screen_overrides, test_reopen_screen_names, test_reopen_screen_old_access,
+    test_reopen_screen_usual,
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
     test_reopen_on_an_infinite_desktop, test_reopen_on_an_infinite_desktop_of_ones_own,
     test_reopen_everything_on_an_infinite_desktop,

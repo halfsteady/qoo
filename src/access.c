@@ -710,6 +710,12 @@ static bool load_one(struct qoo_server *server, struct qoo_access *access, char 
 	struct qoo_person *who = !strncmp(said, "n:", 2) ?
 		qoo_person_by_name(server, said + 2) :
 		seat > 0 ? qoo_person_at(server, seat) : NULL;
+	if (!who && !strncmp(said, "n:", 2) && said[2]) {
+		/* A valid row can outlive the person it was about. */
+		char name[sizeof(who->name)];
+		qoo_person_clean(name, sizeof(name), said + 2);
+		return !strcmp(name, said + 2);
+	}
 	return who && qoo_access_say(access, who->id, level);
 }
 
@@ -754,7 +760,9 @@ bool qoo_carry_desktop_limits(struct qoo_server *server, const char *screen, int
 	if (!read_desktops(server, screen, number, 1, &source)) return false;
 	struct qoo_access *dest = qoo_desktop_access(out, desk);
 	enum qoo_level usual = qoo_level_chosen(server, false);
-	enum qoo_level before = source.everyone ? source.everyone : usual;
+	/* With no known destination, carry only rules for the old
+	 * desktop. A person's usual access follows them already. */
+	enum qoo_level before = source.everyone ? source.everyone : out ? usual : QOO_ALL;
 	enum qoo_level after = dest && dest->everyone ? dest->everyone : out ? usual : QOO_ALL;
 	if (before < after) qoo_access_limit(limits, 0, before);
 	struct qoo_person *who;
@@ -770,7 +778,7 @@ bool qoo_carry_desktop_limits(struct qoo_server *server, const char *screen, int
 			}
 		}
 		enum qoo_level now = out ? qoo_level_on(who, out, desk, NULL) : QOO_ALL;
-		if (was >= now) continue;
+		if (was >= now || (!out && (why == QOO_WHY_PERSON || why == QOO_WHY_ADMIN))) continue;
 		uint32_t id = why == QOO_WHY_DESKTOP_ALL ? 0 : who->id;
 		if (!qoo_access_limit(limits, id, was)) return false;
 	}
