@@ -195,6 +195,108 @@ echo '{"outputs":[{"name":"Screen","enabled":true,"virtual":false}]}'
                     worker.terminate()
 
 
+def restart_windows(path, home):
+    """Drive the real login loop, including two restarts before anyone answers."""
+    import run as t
+
+    class Screen(t.Session):
+        def __init__(self):
+            self.q = t.qooctl.Qoo(str(path))
+
+    def restart():
+        old = path.stat()
+        start = CLOCK()
+        q.cmd("quit", "restart")
+        q.q.file.close()
+        q.q.sock.close()
+
+        def ready():
+            try:
+                new = path.stat()
+                return ((new.st_ino, new.st_mtime_ns) != (old.st_ino, old.st_mtime_ns)
+                        and command(path, "outputs")["ok"])
+            except (OSError, ValueError):
+                return False
+
+        wait(ready, "next display")
+        q.q = t.qooctl.Qoo(str(path))
+        return start
+
+    def people(first=False):
+        q.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
+        sam = q.cmd("person", "signed", "ts:8", "sam@example.invalid", "Sam")["person"]["id"]
+        if first:
+            q.cmd("person", sam, "enter", "on")
+            q.cmd("person", sam, "level", "all")
+            q.cmd("person", "named", "Studio")
+        return [q.cmd("audience", "new", f"person={p}", "screen=900x680")["audience"]
+                for p in (sam, t.person(q, "Studio"))]
+
+    def places():
+        return {w["title"]: (w["desktop"], w["x"], w["y"], w["width"], w["height"],
+                             w["every_desktop"], w["fullscreen"])
+                for w in q.windows().values()}
+
+    q = Screen()
+    wait(page, "first page")
+    sam, studio = people(True)
+    for name in ("cider", "graphs", "dates"):
+        home.entry(name, name.upper() + "_MARKER")
+    q.cmd("desktop-infinite", "HEADLESS-1", 2, "on")
+    pin = home.launch(q, "notebook")
+    t.put(q, pin, 174, 132)
+    q.cmd("pin", pin, "desktops", "on")
+    private = home.launch(q, "scribble")
+    q.cmd("person", sam["person"], "window", private, "nothing")
+    q.cmd("desktop", sam["cursor"], 2)
+    t.look(q, sam["cursor"], "pan", 370, 230)
+    home.launch(q, "colours", sam["cursor"])
+    home.launch(q, "graphs", sam["cursor"])
+    home.launch(q, "dates", studio["cursor"])
+    full = home.launch(q, "cider", studio["cursor"])
+    before = places()
+    q.cmd("fullscreen", full, "on")
+    t.settled(q)
+    assert q.windows()[full]["fullscreen"]
+
+    restart()
+    for _ in range(2):
+        start = restart()
+        q.cmd("move", 1, 302, 302)
+        assert home.card(q)[1] == ["Not now", "Only mine (2)", "Open everything (6)"]
+        print("restart to question after motion", round(CLOCK() - start, 3), flush=True)
+        wait(page, "page after restart")
+        sam, studio = people()
+        for who, desk, names in ((sam, 2, ["colours", "graphs"]), (studio, 1, ["cider", "dates"])):
+            c = who["cursor"]
+            q.cmd("move", c, 300, 300)
+            assert home.card(q, c)[0] == {f"Desktop {desk}": [(name, "You") for name in names]}
+    time.sleep(.6)
+    t.pick(q, "answer", "Only mine (2)")
+    for who in (sam, studio):
+        t.pick(q, "answer", "Open all (2)", who["cursor"])
+    wait(lambda: len(q.windows()) == 6, "all six windows")
+    t.settled(q)
+    assert places() == before, places()  # full screen returns in its original frame
+    for w in q.windows().values():
+        owner = (sam["person"] if w["app_id"] in ("colours", "graphs") else
+                 studio["person"] if w["app_id"] in ("cider", "dates") else t.person(q, 1))
+        assert w["opened_by"] == owner, w
+    q.cmd("desktop", sam["cursor"], 1)
+    titles = [w.get("title") for w in q.cmd("audience", sam["id"], "see")["windows"]]
+    assert "NOTEBOOK_MARKER" in titles and "SCRIBBLE_MARKER" not in titles, titles
+    for wid in q.windows():
+        q.cmd("close", wid)
+    wait(lambda: not q.windows(), "closed")
+    restart()
+    for c in (1, *(a["cursor"] for a in people())):
+        q.cmd("move", c, 300, 300)
+        assert not t.sheet(q, c), t.sheet(q, c)
+        home.offer(q, 0, c)
+    q.q.file.close()
+    q.q.sock.close()
+
+
 def run(case):
     with machine() as (box, runtime, env, login), contextlib.ExitStack() as stack:
         changes = os.open(box / "changes", os.O_RDWR | os.O_NONBLOCK)
@@ -221,6 +323,11 @@ def run(case):
             port.listen()
         if case == "settings":
             write(box / ".config/qoo/settings", "terminal = foot -T kept\ndesktops = 4\ntermi")
+        if case == "restart-windows":
+            import run as t
+            from types import SimpleNamespace
+            home = t.Reopening(SimpleNamespace(name=case, dir=box))
+            env.update({k: v for k, v in home.env.items() if v})
         if case == "swap":
             (box / "dist").rename(box / "dist.new")
             (box / "dist.old").mkdir()
@@ -270,6 +377,8 @@ def run(case):
             wait(lambda: up() or process.poll() is not None, "screen never started", 8)
             assert up(), (box / "console").read_text()
             print("screen", elapsed(), flush=True)
+            if case == "restart-windows":
+                return restart_windows(path, home)
             if case in ("late-address", "late-docker"):
                 time.sleep(.5)
                 write(box / "ip", "127.0.0.2\n")
@@ -404,7 +513,7 @@ def run(case):
 CASES = ("normal", "tty", "prompt", "restart", "restart-tty", "double", "late-docker",
          "leftover", "removing", "busy", "quit-busy", "late-address", "new-address", "quiet", "stop", "stop-retry", "stop-busy", "stalled",
          "reuse", "settings", "swap", "crash", "full", "full-runtime",
-         "restart-login", "restart-fail", "restart-twice", "dev-hw")
+         "restart-login", "restart-fail", "restart-twice", "restart-windows", "dev-hw")
 
 if __name__ == "__main__":
     for case in sys.argv[1:] or CASES:
