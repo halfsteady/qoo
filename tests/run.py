@@ -14943,11 +14943,24 @@ def test_a_box_is_a_box_for_their_own_windows(s):
     said("level", "all")
     s.cmd("person", "everyone", "desktop", out, 1, "box")
     assert not try_it() and pixel() == grey
-    # Their own apps all the same: that is a choice by itself.
+    # "Own apps" is said of them in general, so what is said of the desktop counts
+    # more, of everybody or of them; and where nothing is said of it, those are theirs.
+    said("level", "see")
     said("opens", "on")
+    assert not try_it() and pixel() == grey
+    s.cmd("person", "everyone", "desktop", out, 1, "default")
     assert try_it() and pixel() != grey
+    for rung in ("box", "see"):
+        said("desktop", out, 1, rung)
+        known = set(s.windows())
+        assert not try_it() and not alex.s.q.cmd("spawn", alex.cursor, "foot")["ok"], rung
+        assert set(s.windows()) == known
+    said("desktop", out, 1, "default")
+    assert try_it()
     said("opens", "off")
     assert not try_it()
+    said("level", "all")
+    s.cmd("person", "everyone", "desktop", out, 1, "box")
     # What is said of the window itself counts more, as ever.
     said("window", letter, "use")
     assert try_it()

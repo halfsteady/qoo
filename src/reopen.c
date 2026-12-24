@@ -622,7 +622,7 @@ static struct qoo_person *whose(struct qoo_server *server, const struct offer *o
 
 static bool available(struct qoo_output *out, int d, struct qoo_person *who) {
 	return qoo_desktop_open_to_person(out, d, who) &&
-		(who->opens || qoo_level_on(who, out, d, NULL) >= QOO_USE);
+		qoo_may_open_on(who, out, d);
 }
 
 static bool usable(struct qoo_output *out, int d, struct qoo_person *who,

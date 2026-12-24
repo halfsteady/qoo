@@ -673,9 +673,10 @@ As it comes, everybody may do **all**. To say something else:
 What is nearest counts: a window before its desktop, and that before what is
 said in general; somebody by name before everybody. What somebody has opened is
 theirs, all of it, where they may open apps. On a desktop where they may only look,
-or see boxes, that goes for their own windows too, unless they have *Own apps* or
-something else is said of them in that very window. Take
-something away and it is so at once, in the middle of a word if need be.
+or see boxes, that goes for their own windows too, unless something else is said
+of them in that very window. *Own apps* is said of somebody in general: it counts on
+every desktop of which nothing else was said. Take something away and it is so at
+once, in the middle of a word if need be.
 
     qooctl people                                  # everybody, and what they may do
     qooctl person everyone window 5 see            # nothing, box, see, use, all; default
