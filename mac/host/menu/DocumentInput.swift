@@ -44,8 +44,13 @@ struct DocumentRequest: Sendable {
     let deadline: ContinuousClock.Instant
 }
 
+struct DocumentResult: Sendable {
+    var anchor: SelectionAnchor?
+    var caret: CGRect?
+}
+
 protocol DocumentDriver: Sendable {
-    func perform(_ request: DocumentRequest, anchor: SelectionAnchor?) async throws -> SelectionAnchor?
+    func perform(_ request: DocumentRequest, anchor: SelectionAnchor?) async throws -> DocumentResult
 }
 
 struct VerticalBar {
@@ -113,11 +118,32 @@ extension DocumentTree {
               (goal - metrics.value) * (result - metrics.value) > 0 else { throw InputOutcome.unsupported }
     }
 
+    // Never turn a completed edit into a failure because its caret cannot
+    // be located or revealed. A scroll may change the coordinates.
+    private func caret(_ field: Node, anchor: Int?, reveal: Bool) throws -> CGRect? {
+        guard try current() == field, editable(field), let page = layout(field),
+              let r = selection(field), page.valid(r), let view = viewport(field)?.frame,
+              !view.isEmpty else { return nil }
+        let tip = anchor == NSMaxRange(r) ? r.location : NSMaxRange(r)
+        guard let box = page.caretBox(tip) else { return nil }
+        let delta = box.minY < view.minY ? box.minY - view.minY : max(0, box.maxY - view.maxY)
+        if reveal && delta != 0 {
+            guard try current() == field, selection(field) == r else { return nil }
+            try scroll(field, by: delta)
+            return try caret(field, anchor: anchor, reveal: false)
+        }
+        guard r.length == 0, box.minX >= view.minX, box.minX <= view.maxX else { return nil }
+        let y = max(view.minY, box.minY), bottom = min(view.maxY, box.maxY)
+        guard bottom > y, try current() == field, selection(field) == r else { return nil }
+        try validate()
+        return CGRect(x: box.minX, y: y, width: 0, height: bottom - y)
+    }
+
     // AXMain can settle asynchronously. Write exactly once, then wait only
     // for readback, on the driver's executor. Hit testing before this can
     // return a different TextEdit document covering our target.
     func apply(_ action: DocumentAction, anchor: SelectionAnchor?,
-               isolation: isolated (any Actor)? = #isolation) async throws -> SelectionAnchor? {
+               isolation: isolated (any Actor)? = #isolation) async throws -> DocumentResult {
         try validate()
         guard let main = mainWindow() else { throw InputOutcome.denied }
         if main != window {
@@ -133,7 +159,7 @@ extension DocumentTree {
         if case let .scroll(point, points) = action {
             let target = try text(at: point)
             try scroll(target, by: points)
-            return nil
+            return DocumentResult()
         }
         var clicked: Node?
         var toggle: Bool?
@@ -149,10 +175,10 @@ extension DocumentTree {
         if let clicked, let toggle, case let .click(start, end) = action {
             guard hit(start) == clicked, hit(end) == clicked, toggleState(clicked) == toggle else { throw InputOutcome.dropped }
             try validate()
-            if toggle && radio(clicked) { return nil }
+            if toggle && radio(clicked) { return DocumentResult() }
             try press(clicked)
             guard toggleState(clicked) == !toggle else { throw InputOutcome.unsupported }
-            return nil
+            return DocumentResult()
         }
         if let clicked, clicked != field {
             try validate()
@@ -189,8 +215,10 @@ extension DocumentTree {
         }
         if let replacement = change.replacement {
             try replace(field, replacement)
-            return nil
         }
-        return change.anchor.map { SelectionAnchor(selection: change.selection, index: $0) }
+        let saved = change.anchor.map { SelectionAnchor(selection: change.selection, index: $0) }
+        let reveal: Bool
+        if case .key = action { reveal = true } else { reveal = false }
+        return DocumentResult(anchor: saved, caret: try? caret(field, anchor: change.anchor, reveal: reveal))
     }
 }

@@ -4,11 +4,11 @@ private actor TestDriver: DocumentDriver {
     private(set) var effects = [UInt32]()
     var hold = false
     func pause() { hold = true }
-    func perform(_ request: DocumentRequest, anchor: SelectionAnchor?) async throws -> SelectionAnchor? {
+    func perform(_ request: DocumentRequest, anchor: SelectionAnchor?) async throws -> DocumentResult {
         if hold { try await Task.sleep(for: .seconds(5)) }
         try Task.checkCancellation()
         effects.append(request.target.id)
-        return nil
+        return DocumentResult()
     }
 }
 

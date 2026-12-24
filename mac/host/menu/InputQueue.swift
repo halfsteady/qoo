@@ -111,7 +111,7 @@ import CoreGraphics
                 var next: SelectionAnchor?
                 do {
                     try Task.checkCancellation()
-                    next = try await driver.perform(work.request, anchor: saved)
+                    next = try await driver.perform(work.request, anchor: saved).anchor
                 } catch let error as InputOutcome { result = error }
                 catch { result = .dropped }
                 guard let self else { return }

@@ -43,18 +43,18 @@ private final class FakeDocument: DocumentTree, TextLayout {
     }
     func replace(_ node: Int, _ text: String) { writes.append("edit") }
     var bar = true
-    var top: CGFloat = 0
+    var top: CGFloat = 0, textY: CGFloat = 0
     func viewport(_ node: Int) -> (frame: CGRect, document: Double)? {
         (CGRect(x: 0, y: top, width: 100, height: scroller.viewport), scroller.document)
     }
     func verticalBar(_ node: Int) -> (Int, VerticalBar)? { bar ? (12, scroller) : nil }
-    func setValue(_ bar: Int, _ next: Double) { writes.append("scroll"); if scrollMoves { value = next } }
+    func setValue(_ bar: Int, _ next: Double) { writes.append("scroll"); if scrollMoves { textY -= (next - value) * (scroller.document - scroller.viewport); value = next } }
     func barValue(_ bar: Int) -> Double? { value }
     let count = 6
     func string(_ r: NSRange) -> String? { ("abcdef" as NSString).substring(with: r) }
     func glyph(_ index: Int) -> NSRange? { NSRange(location: index, length: 1) }
     func glyph(at point: CGPoint) -> NSRange? { glyph(Int(point.x / 10)) }
-    func bounds(_ r: NSRange) -> CGRect? { CGRect(x: r.location * 10, y: 0, width: r.length * 10, height: 15) }
+    func bounds(_ r: NSRange) -> CGRect? { CGRect(x: r.location * 10, y: Int(textY.rounded()), width: r.length * 10, height: 15) }
     func line(_ index: Int) -> Int? { 0 }
     func span(_ line: Int) -> NSRange? { NSRange(location: 0, length: count) }
 }
@@ -131,6 +131,20 @@ extension MenuTests {
         tree.bar = true
         tree.main = 2
         try check(await outcome(scroll) == .passed && tree.writes == ["scroll", "scroll", "main"])
+        tree = FakeDocument()
+        tree.textY = 110
+        let revealed = try await tree.apply(key, anchor: nil)
+        try check(revealed.caret == CGRect(x: 10, y: 85, width: 0, height: 15))
+        try check(tree.writes == ["edit", "scroll"])
+        tree = FakeDocument()
+        tree.textY = -20
+        tree.scrollMoves = false
+        let missed = try await tree.apply(key, anchor: nil)
+        try check(missed.caret == nil && tree.writes == ["edit", "scroll"])
+        tree = FakeDocument()
+        let drag = try await tree.apply(.click(p, CGPoint(x: 45, y: 5)), anchor: nil)
+        try check(drag.caret == nil && tree.selected.length > 0)
+        print("PASS reveal caret, preserve successful edit if scroll fails, no caret on selection")
         print("PASS covered window, delayed focus, scroll limits, missing bar and movement readback")
     }
 }

@@ -94,12 +94,20 @@ extension TextLayout {
         return rect(NSRange(location: r.location, length: end - r.location))
     }
 
-    private func caretX(_ index: Int, line: NSRange) -> CGFloat? {
-        if let caret = rect(NSRange(location: index, length: 0)) { return caret.minX }
-        if index < NSMaxRange(line), let next = character(index), next.location == index,
-           let box = rect(next) { return box.minX }
-        if index > line.location, let prev = character(index - 1), NSMaxRange(prev) == index {
-            return rect(prev)?.maxX
+    func caretBox(_ index: Int) -> CGRect? {
+        guard (0...count).contains(index) else { return nil }
+        if let caret = rect(NSRange(location: index, length: 0)) {
+            return CGRect(x: caret.minX, y: caret.minY, width: 0, height: caret.height)
+        }
+        guard let row = line(index), (0...count).contains(row), let r = span(row),
+              valid(r), (r.location...NSMaxRange(r)).contains(index) else { return nil }
+        if index < NSMaxRange(r), let next = character(index), next.location == index,
+           let box = rect(next) {
+            return CGRect(x: box.minX, y: box.minY, width: 0, height: box.height)
+        }
+        if index > r.location, let prev = character(index - 1), NSMaxRange(prev) == index,
+           let box = rect(prev) {
+            return CGRect(x: box.maxX, y: box.minY, width: 0, height: box.height)
         }
         return nil
     }
@@ -160,7 +168,7 @@ extension TextLayout {
         }
         guard (0...count).contains(next), let destination = span(next), valid(destination) else { return nil }
         if lineEnd(destination) == destination.location { return destination.location }
-        guard let box = lineBox(destination), let x = r.length == 0 ? box.minX : caretX(index, line: r) else { return nil }
+        guard let box = lineBox(destination), let x = r.length == 0 ? box.minX : caretBox(index)?.minX else { return nil }
         if x <= box.minX { return destination.location }
         if x >= box.maxX { return lineEnd(destination) }
         return position(CGPoint(x: x, y: box.midY), in: destination)
