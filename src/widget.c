@@ -118,8 +118,22 @@ static struct { // (there is one qoo)
 	struct wl_list lids;
 } door = {.fd = -1};
 
-/* The one that somebody has just gone to, and is above the windows for that. */
-static struct { uint32_t id, by, since; struct wl_event_source *look; } shown;
+/* Each cursor may be visiting one widget. Only temporary raises are recorded. */
+struct visit {
+	struct wl_list link;
+	uint32_t id, by, screen, since;
+};
+static struct wl_list visits;
+static struct wl_event_source *visit_timer;
+static void visits_end(struct qoo_server *server, uint32_t by, uint32_t id);
+
+static bool visiting(uint32_t id) {
+	struct visit *v;
+	wl_list_for_each(v, &visits, link) {
+		if (v->id == id) return true;
+	}
+	return false;
+}
 
 /* ---- the door ------------------------------------------------------------- */
 
@@ -401,6 +415,7 @@ void qoo_widget_focused(struct qoo_toplevel *toplevel) {
 
 /* The screen is locked or open again, or somebody is paused or may go on. */
 void qoo_widgets_again(struct qoo_server *server) {
+	if (server->locked) visits_end(server, 0, 0);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_hands *hands = cursor->in ? cursor->in->hands : NULL;
@@ -494,6 +509,7 @@ static int hand_repeats(void *data) {
 void qoo_widget_person(struct qoo_cursor *cursor, bool gone) {
 	struct qoo_toplevel *toplevel;
 	if (gone) {
+		visits_end(cursor->server, cursor->id, 0);
 		qoo_widget_leave(cursor);
 	}
 	wl_list_for_each(toplevel, &cursor->server->toplevels, link) {
@@ -563,7 +579,7 @@ static char *kept_words(struct qoo_toplevel *toplevel, bool all) {
 		fputs("every=1\n", out);
 	}
 	if (toplevel->on_top && !(toplevel->hands && toplevel->hands->over) &&
-			toplevel->id != shown.id) {
+			!visiting(toplevel->id)) {
 		fputs("top=1\n", out);
 	}
 	struct qoo_person *owner = all ? qoo_person_by_id(toplevel->server, toplevel->opened_by) : NULL;
@@ -1135,47 +1151,70 @@ void qoo_widgets_look(struct qoo_server *server) {
 /* What somebody goes to is above the windows until they turn to something else: it can be
  * under all of them. */
 
-static void shown_end(struct qoo_server *server) {
-	struct qoo_toplevel *toplevel = shown.id ? qoo_toplevel_by_id(server, shown.id) : NULL;
-	shown.id = 0;
-	wl_event_source_timer_update(shown.look, 0);
-	if (toplevel && toplevel->on_top) {
-		qoo_toplevel_set_on_top(toplevel, false);
-		if (toplevel->hands) {
-			over_settle(toplevel);
-		}
-		qoo_widget_moved(toplevel);
+static void visit_end(struct qoo_server *server, struct visit *v) {
+	uint32_t id = v->id;
+	wl_list_remove(&v->link);
+	free(v);
+	if (wl_list_empty(&visits)) wl_event_source_timer_update(visit_timer, 0);
+	if (visiting(id)) return;
+	struct qoo_toplevel *w = qoo_toplevel_by_id(server, id);
+	if (w && w->on_top) {
+		qoo_toplevel_set_on_top(w, false);
+		if (w->hands) over_settle(w);
+		qoo_widget_moved(w);
+	}
+}
+
+static void visits_end(struct qoo_server *server, uint32_t by, uint32_t id) {
+	struct visit *v, *next;
+	wl_list_for_each_safe(v, next, &visits, link) {
+		if ((!by || v->by == by) && (!id || v->id == id)) visit_end(server, v);
 	}
 }
 
 static int shown_look(void *data) {
 	struct qoo_server *server = data;
-	struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, shown.id);
-	struct qoo_cursor *by = qoo_cursor_by_id(server, shown.by);
-	if (!toplevel || !toplevel->on_top) { // (or somebody has said themselves where it is to be)
-		shown.id = 0;
-	} else if (qoo_now_msec() - shown.since < SHOWN_MS || (by && by->focus == toplevel)) {
-		wl_event_source_timer_update(shown.look, 300);
-	} else {
-		shown_end(server);
+	struct visit *v, *next;
+	wl_list_for_each_safe(v, next, &visits, link) {
+		struct qoo_toplevel *w = qoo_toplevel_by_id(server, v->id);
+		struct qoo_cursor *by = qoo_cursor_by_id(server, v->by);
+		if (!w || !w->on_top || !by || !w->output || w->output->serial != v->screen ||
+				!qoo_toplevel_visible(w) || !qoo_may_find(by, w) ||
+				(qoo_now_msec() - v->since >= SHOWN_MS && by->focus != w)) {
+			visit_end(server, v);
+		}
 	}
+	if (!wl_list_empty(&visits)) wl_event_source_timer_update(visit_timer, 300);
 	return 0;
 }
 
+static struct visit *visit_by(struct qoo_cursor *by) {
+	struct visit *v;
+	wl_list_for_each(v, &visits, link) {
+		if (v->by == by->id) return v;
+	}
+	return NULL;
+}
+
 static void show_to(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
-	struct qoo_server *server = toplevel->server;
-	if (shown.id != toplevel->id) {
-		shown_end(server);
-	}
+	qoo_widget_past(by, toplevel);
 	/* (A large one is not put before everybody by who only looks at it.) */
-	if (!toplevel->on_top && (can_be_over(toplevel) || qoo_may(by, toplevel, QOO_ALL))) {
+	if (visit_timer && (!toplevel->on_top || visiting(toplevel->id)) &&
+			(can_be_over(toplevel) || qoo_may(by, toplevel, QOO_ALL))) {
+		struct visit *v = visit_by(by);
+		if (!v) {
+			v = calloc(1, sizeof(*v));
+			if (!v) return;
+			if (wl_list_empty(&visits)) wl_event_source_timer_update(visit_timer, 300);
+			wl_list_insert(&visits, &v->link);
+		}
+		v->id = toplevel->id;
+		v->by = by->id;
+		v->screen = toplevel->output->serial;
+		v->since = qoo_now_msec();
 		qoo_toplevel_set_on_top(toplevel, true);
-		shown.id = toplevel->id;
 	}
-	shown.by = by->id;
-	shown.since = qoo_now_msec();
-	wl_event_source_timer_update(shown.look, shown.id ? 300 : 0);
-	qoo_effect_open(toplevel); // (it comes up, so that one sees which it is)
+	qoo_effect_open(toplevel);
 }
 
 /* They have gone to where it is. */
@@ -1187,9 +1226,8 @@ void qoo_widget_visited(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 
 /* They press something. When that is something else, they have seen it. */
 void qoo_widget_past(struct qoo_cursor *by, struct qoo_toplevel *pressed) {
-	if (shown.id && shown.by == by->id && (!pressed || pressed->id != shown.id)) {
-		shown_end(by->server);
-	}
+	struct visit *v = visit_by(by);
+	if (v && (!pressed || v->id != pressed->id)) visit_end(by->server, v);
 }
 
 /* It comes to them: onto the desktop they are on, near where they point. */
@@ -1200,6 +1238,10 @@ static bool bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 			!qoo_desktop_open_to(to, desktop, by)) {
 		return false;
 	}
+	/* A deliberate move overrides the return to a missing screen, even
+	 * if its temporary desktop is already the destination. */
+	toplevel->home.screen[0] = '\0';
+	toplevel->nparked = 0;
 	qoo_toplevel_send_to_output(toplevel, to);
 	if (!toplevel->sticky) {
 		qoo_toplevel_send_to_desktop(toplevel, desktop);
@@ -1224,19 +1266,27 @@ static bool is_here(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 
 /* Those that this one can find, by the rules of the search in Apps: for a list of them. */
 static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *out) {
+	struct qoo_output *here = NULL;
+	qoo_cursor_desktop(by, &here);
 	struct qoo_toplevel *toplevel;
 	bool first = true;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (!toplevel->widget || !qoo_may_find(by, toplevel)) {
 			continue;
 		}
-		char where[176];
+		/* The gallery groups by this label. Two screens can both
+		 * have a Desktop 1, but only one of them is here. */
+		char where[176], place[256];
 		qoo_found_where(by, toplevel, where, sizeof(where));
+		bool away = toplevel->output != here;
+		if (away) {
+			snprintf(place, sizeof(place), "%s · %s", where, toplevel->output->wlr_output->name);
+		}
 		fprintf(out, "%s{\"window\":%u,\"pid\":%d,\"title\":", first ? "" : ",", toplevel->id,
 			(int)toplevel->cseat->pid);
 		qoo_json_string(out, qoo_toplevel_title(toplevel));
 		fputs(",\"where\":", out);
-		qoo_json_string(out, where);
+		qoo_json_string(out, away ? place : where);
 		fprintf(out, ",\"desktop\":%d,\"here\":%s,\"all\":%s}", toplevel->desktop + 1,
 			is_here(toplevel, by) ? "true" : "false",
 			qoo_may(by, toplevel, QOO_ALL) ? "true" : "false");
@@ -1532,6 +1582,7 @@ void qoo_widget_set(struct qoo_toplevel *toplevel, bool on, const char *restore)
 	if (toplevel->hands || toplevel->widget == on || !toplevel->mapped) {
 		return;
 	}
+	if (!on) visits_end(toplevel->server, 0, toplevel->id);
 	if (on) {
 		qoo_toplevel_set_fullscreen(toplevel, false, false);
 		qoo_toplevel_set_minimized(toplevel, false);
@@ -1589,6 +1640,7 @@ static void widget_resource_destroy(struct wl_resource *resource) {
 
 /* Its window has closed, or is gone altogether. */
 void qoo_widget_closed(struct qoo_toplevel *toplevel, bool gone) {
+	visits_end(toplevel->server, 0, toplevel->id);
 	struct qoo_hands *hands = toplevel->hands;
 	if (!hands) {
 		toplevel->widget = false;
@@ -1714,7 +1766,8 @@ void qoo_widgets_init(struct qoo_server *server, struct wlr_compositor *composit
 	door.global = wl_global_create(server->display, &qoo_widget_manager_v1_interface, 1,
 		server, manager_bind);
 	door.look = wl_event_loop_add_timer(server->loop, look, server);
-	shown.look = wl_event_loop_add_timer(server->loop, shown_look, server);
+	wl_list_init(&visits);
+	visit_timer = wl_event_loop_add_timer(server->loop, shown_look, server);
 	struct sockaddr_un addr = {.sun_family = AF_UNIX};
 	size_t stem = server->ipc_path ? strlen(server->ipc_path) : 0;
 	stem -= stem > 5 && !strcmp(server->ipc_path + stem - 5, ".sock") ? 5 : 0;

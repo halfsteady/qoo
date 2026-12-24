@@ -1024,6 +1024,106 @@ def test_history_numbers():
         assert len(now) == 1 and now[0]["n"] > was and now[0]["end"] == "trial", now
 
 
+def test_visits():
+    """Two people can be looking at different widgets, or at the same one."""
+    with Session("visits", env={"QOO_LOCK_PASSWORD": "open sesame"}) as q:
+        a, b = [q.window(q.call(op="add", id=name, by=1)["id"])["id"] for name in ("note", "clock")]
+        two = q.s.new_cursor("Kim")
+        top = lambda: {w["id"] for w in q.s.windows().values() if w["on_top"]}
+        q.cmd("widgets", 1, "visit", a)
+        q.cmd("widgets", two, "visit", b)
+        assert top() == {a, b}, top()
+        q.cmd("widgets", two, "visit", a)
+        assert top() == {a}, top()
+        q.cmd("click", 1, 1500, 800)
+        assert top() == {a}, top()
+        q.cmd("cursor-remove", two)
+        assert not top(), top()
+        q.cmd("widgets", 1, "visit", b)
+        q.cmd("lock")
+        assert not top(), top()
+        q.cmd("type", 1, text="open sesame\n")
+        wait_for(lambda: not q.cmd("locked")["locked"], "unlock")
+        assert not top(), top()
+        q.cmd("pin", b, "top", "on")
+        q.cmd("widgets", 1, "visit", b)
+        q.cmd("click", 1, 1500, 800)
+        assert top() == {b}, top()
+
+
+def test_visit_ends():
+    """Losing a screen or turning a widget back into a window ends a temporary raise."""
+    with Session("visit_ends") as q:
+        q.cmd("output-add", "1200x800", "DOCK")
+        place = {"output": "DOCK", "desktop": 1, "x": 100, "y": 100}
+        n = q.call(op="add", id="note", by=1, place=place)["id"]
+        w = q.window(n)["id"]
+        q.cmd("widgets", 1, "visit", w)
+        assert q.window(n)["on_top"]
+        q.cmd("output-remove", "DOCK")
+        wait_for(lambda: not q.window(n)["on_top"], "the visit to end on unplug", timeout=1)
+        q.cmd("widgets", 1, "visit", w)
+        q.cmd("close", w)
+        wait_for(lambda: w not in q.s.windows(), "the visited widget to close")
+        term = q.s.spawn_window(1, "foot -w 300x200")["id"]
+        q.cmd("widget", term, "on")
+        q.cmd("widgets", 1, "visit", term)
+        assert q.s.windows()[term]["on_top"]
+        q.cmd("widget", term, "off")
+        assert not q.s.windows()[term]["on_top"]
+
+
+def test_bring_from_another_screen():
+    """Bring overrides the return to an unplugged screen, even on the fallback desktop."""
+    with Session("bring_screens") as q:
+        q.cmd("output-add", "1200x800", "DOCK")
+        n = q.call(op="add", id="note", by=1)["id"]
+        w = q.window(n)["id"]
+        q.cmd("move", 1, 2130, 390)
+        q.cmd("widgets", 1, "bring", w)
+        assert q.window(n)["output"] == "DOCK", q.window(n)
+        q.cmd("output-remove", "DOCK")
+        q.cmd("move", 1, 450, 350)
+        q.cmd("widgets", 1, "bring", w)
+        at = q.window(n)
+        q.cmd("output-add", "1200x800", "DOCK")
+        assert at["output"] == q.window(n)["output"] == "HEADLESS-1", q.window(n)
+        alex = qoo_tests.Own(q.s, "Alex", "1100x760")
+        alex.cmd("desktop", 2)
+        alex.cmd("move", 460, 350)
+        q.cmd("widgets", alex.cursor, "bring", w)
+        assert q.window(n)["desktop"] == 2 and alex.see()["windows"], q.window(n)
+
+
+def test_bring_pinned():
+    """A pinned widget stays under the pointer however far the desktop has been panned."""
+    with Session("bring_pinned") as q:
+        n = q.call(op="add", id="note", by=1)["id"]
+        w = q.window(n)["id"]
+        q.cmd("pin", w, "desktops", "on")
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        alex = qoo_tests.Own(q.s, "Alex", "1600x900")
+        qoo_tests.look(q.s, alex.cursor, "pan", 4300, 800)
+        alex.cmd("move", 600, 360)
+        q.cmd("widgets", alex.cursor, "bring", w)
+        note, = alex.see()["windows"]
+        assert abs(note["x"] + note["width"] / 2 - 600) < 3, note
+        assert abs(note["y"] + note["height"] / 2 - 360) < 3, note
+
+
+def test_found_screen_names():
+    """The list groups widgets by location, even with the same desktop on two screens."""
+    with Session("found_screen_names") as q:
+        q.cmd("output-add", "1200x800", "DOCK")
+        for screen in ("HEADLESS-1", "DOCK"):
+            place = {"output": screen, "desktop": 1, "x": 120, "y": 120}
+            q.window(q.call(op="add", id="note", by=1, place=place)["id"])
+        for x, other in ((500, "DOCK"), (2100, "HEADLESS-1")):
+            q.cmd("move", 1, x, 400)
+            places = {w["here"]: w["where"] for w in q.cmd("widgets", 1)["widgets"]}
+            assert places[True] == "Desktop 1" and other in places[False], places
+
+
 def test_found_far_away():
     """On an infinite desktop: what is gone to is looked at, and what is brought comes to where they are looking."""
     with Session("found_far") as q:
