@@ -399,6 +399,82 @@ def test_mac_keys(s):
     wait_for(lambda: mac.said("focus", 11, on=0), "the focus to go")
 
 
+def test_mac_shows_where_one_types(s):
+    """The Mac says where the next letter goes, and a line is drawn there, over
+    the picture and only in the window that has the keyboard."""
+    line = 10, 122, 255
+    mac = start(s)
+    w = opened(s, mac, 11, 1, title="A", w=500, h=300, color=WHITE)
+    other = opened(s, mac, 12, 1, title="B", w=300, h=200, color=WHITE)
+    put(s, mac, w, 100, 100)
+    put(s, mac, other, 900, 100)
+    x, y, _, _ = content(s, w)
+    s.click_window(1, w.here)
+    s.cmd("move", 1, 5, 890)
+    mac.caret(w, 60.4, 40, 17)
+    colour(s, "there", x + 60, y + 48, line)
+    colour(s, "left-of-it", x + 57, y + 48, WHITE)
+    colour(s, "right-of-it", x + 63, y + 48, WHITE)
+    colour(s, "above-it", x + 60, y + 37, WHITE)
+    colour(s, "below-it", x + 60, y + 59, WHITE)
+    # It moves, stays where it is while the picture changes, and hides nothing.
+    mac.caret(w, 200, 80, 17)
+    colour(s, "moved", x + 200, y + 88, line)
+    colour(s, "left-behind", x + 60, y + 48, WHITE)
+    mac.change(w, color=GREEN)
+    colour(s, "another-picture", x + 100, y + 48, GREEN)
+    colour(s, "still-there", x + 200, y + 88, line)
+    mac.heard.clear()
+    s.cmd("move", 1, x + 200, y + 88)
+    s.cmd("button", 1, "left")
+    press = wait_for(lambda: mac.said("button", 11, down=1), "a click through it")[0]
+    assert (press["x"], press["y"]) == (200, 88), press
+    s.cmd("move", 1, 5, 890)
+    # At the very edge it is seen whole; outside of the window it is not.
+    mac.caret(w, 500, 283, 17)
+    colour(s, "at-the-edge", x + 499, y + 290, line)
+    mac.caret(w, 200, 290, 17)
+    colour(s, "not-at-the-edge", x + 499, y + 290, GREEN)
+    colour(s, "half-outside", x + 200, y + 295, GREEN)
+    # The keyboard goes elsewhere and comes back.
+    mac.caret(w, 200, 80, 17)
+    colour(s, "again", x + 200, y + 88, line)
+    s.cmd("focus", 1, other.here)
+    colour(s, "no-keyboard", x + 200, y + 88, GREEN)
+    s.cmd("focus", 1, w.here)
+    colour(s, "keyboard", x + 200, y + 88, line)
+    # In another size, told before the picture of that size is here.
+    old = w.geometry
+    mac.held_back = True
+    s.cmd("tile", w.here, "left")
+    wait_for(lambda: w.geometry > old and w.h > 700, "the Mac to have made it larger")
+    x, y, _, _ = content(s, w)
+    mac.caret(w, 30, 20, 17)
+    time.sleep(0.3)
+    assert not near(s.pixel("not-yet", x + 30, y + 28), line), "it is drawn on the old picture"
+    mac.held_back = False
+    mac.draw(w)
+    colour(s, "with-the-picture", x + 30, y + 28, line)
+    mac.caret(w)
+    colour(s, "gone", x + 30, y + 28, GREEN)
+    # The Mac is locked: what was there means nothing afterwards.
+    mac.caret(w, 30, 20, 17)
+    colour(s, "before-the-lock", x + 30, y + 28, line)
+    mac.status(1)
+    colour(s, "locked", x + 30, y + 28, grey(GREEN))
+    with mac.lock:
+        mac.status(0)
+        mac.draw(w)
+    colour(s, "after-the-lock", x + 30, y + 28, GREEN)
+    # About a window that has gone, and one that goes with its line.
+    mac.caret(w, 30, 20, 17)
+    colour(s, "last", x + 30, y + 28, line)
+    mac.gone(w)
+    mac.caret(w, 30, 20, 17)
+    wait_for(lambda: w.here not in s.windows(), "it to go")
+    assert s.viewer.poll() is None, run.read(s.mac_log)
+
+
 def test_mac_accents(s):
     """An accent and its letter are put together here: the Mac gets the
     result, and nothing of an accent that was given up."""
@@ -707,6 +783,50 @@ def test_mac_says_why_not(s):
     said = wait_for(lambda: "the dialog" in (t := run.read(s.mac_log)) and t, "the notice")
     assert said.count("Notes does not get your keys") == 1, said
     assert "\033" not in said and "\007" not in said, repr(said)
+
+
+def test_mac_lets_one_type_later(s):
+    """Typing and clicking is switched on at the Mac, and off again: that is said,
+    the Mac hears where the keyboard is, and what it could not do before is said
+    anew."""
+    mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+    s.macs = [mac]
+    mac.input = 2
+    mac.app(1, "com.example.Notes", "Notes")
+    connect(s, mac)
+    w = opened(s, mac, 11, 1, title="A", w=300, h=200)
+    mac.answer = fakemac.UNSUPPORTED
+    s.click_window(1, w.here)
+    s.type(1, "a")
+    log = lambda: run.read(s.mac_log)
+    cannot, on, off = "cannot do everything", "lets you type and click", "was switched off at the Mac"
+    wait_for(lambda: cannot in log(), "a word about it")
+    assert "only for looking" in log() and on not in log() and off not in log(), log()
+    mac.heard.clear()
+    mac.input, mac.answer = 1, fakemac.PASSED_ON
+    mac.status()
+    wait_for(lambda: mac.said("focus", 11, on=1), "to hear where the keyboard is")
+    mac.status()
+    s.type(1, "b")
+    wait_for(lambda: mac.said("key", 11, text="b"), "a letter")
+    assert len(mac.said("focus")) == 1 and log().count(on) == 1 and log().count(cannot) == 1, log()
+    mac.answer = fakemac.UNSUPPORTED
+    s.type(1, "cd")
+    wait_for(lambda: log().count(cannot) == 2, "the same word again")
+    mac.input = 2
+    mac.status()
+    wait_for(lambda: off in log(), "a word about that")
+    assert len(mac.said("focus")) == 1, mac.said("focus")
+    # With the keyboard nowhere, and while the Mac is locked: nothing to say it about.
+    s.cmd("focus", 1, "none")
+    wait_for(lambda: mac.said("focus", 11, on=0), "the focus to go")
+    mac.heard.clear()
+    mac.input = 1
+    mac.status(1)
+    wait_for(lambda: "locked" in titles(s)[0], "the title")
+    mac.status(0)
+    wait_for(lambda: titles(s) == ["A"], "the title")
+    assert not mac.said("focus") and s.viewer.poll() is None, mac.heard
 
 
 def recorded():

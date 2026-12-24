@@ -83,6 +83,7 @@ struct viewer {
 	const char *trouble; // what is wrong with the Mac, for the titles; or NULL
 	bool blind;        // macOS does not let the host see any window yet
 	struct wire_status said; // of this, people have been told
+	bool told;         // (there has been one)
 	uint64_t pings, pongs;
 	uint32_t sequence; // of the last press, key or scroll
 	uint8_t clipboard; // enum wire_clipboard: what is switched on at the Mac
@@ -192,6 +193,7 @@ struct window {
 	int failures;               // to get a picture, one after another
 	struct wl_event_source *retry;
 	uint8_t said;               // what we told people of it, once
+	struct caret *caret;        // NULL: the Mac has never said where it is
 };
 
 /* app.c */
@@ -230,6 +232,8 @@ void apps_show_again(struct viewer *viewer);
 void apps_sweep(struct viewer *viewer, bool all);
 /* Say in every title what is wrong with the Mac, or NULL: nothing. */
 void apps_trouble(struct viewer *viewer, const char *trouble);
+/* Typing and clicking was switched on at the Mac: what went before counts no more. */
+void apps_can_type(struct viewer *viewer);
 
 /* reach.c */
 extern const struct link_handler host_handler; // (its `message` is main.c's)
@@ -289,10 +293,12 @@ void input_forget(struct input *input, struct window *window);
 void input_lost(struct input *input);
 void input_found(struct input *input, struct window *window); // (after that)
 bool input_has_keys(struct input *input); // what is typed goes to one of its windows
+bool input_types_in(struct input *input, const struct window *window); // to this one
 /* The Mac is locked or asleep: it lets go of everything, and until it is in use
  * again it is told nothing. */
 void input_pause(struct input *input);
 void input_resume(struct input *input);
+void input_say_focus(struct input *input); // (once more)
 void input_shape(struct input *input);
 /* The last press or key: what qoo wants to see before a menu may take the
  * clicks. 0: none. */
@@ -301,6 +307,14 @@ uint32_t input_press_serial(struct input *input);
 uint32_t input_drag_serial(struct input *input, uint32_t sequence);
 /* qoo has taken over a drag: as far as the Mac goes, the button is up. */
 void input_drop_buttons(struct input *input);
+
+/* caret.c */
+void caret_told(struct window *window, const struct wire_caret *at);
+/* Put it where it belongs now, or away. True: that is seen with the next commit of
+ * the window's surface. */
+bool caret_place(struct window *window);
+void caret_update(struct window *window); // (that, and the commit)
+void caret_destroy(struct window *window);
 
 /* shape.c */
 void shape_told(struct instance *instance, const struct wire_pointer *pointer);

@@ -83,6 +83,8 @@ good("host", "pointer", 0x024, 7, shape=("B", 255), width=("H", 2), height=("H",
 good("host", "notice", 0x025, 11, what=("B", 1), text=("str", "A dialog is open on the Mac"))
 good("host", "result", 0x026, 11, sequence=("I", 41), result=("B", 2))
 good("host", "pong", 0x050, 0, value=("Q", 2 ** 40 + 5))
+good("host", "caret", 0x8020, 11, x=("f", 60.5), y=("f", 40), height=("f", 17), geometry=("I", 3))
+good("host", "caret", 0x8020, 11, x=("f", 0), y=("f", 0), height=("f", 0), geometry=("I", 3))
 
 good("viewer", "hello", 0x101, 0, **hello, width=("f", 1600), height=("f", 900), scale=("f", 2),
      codecs=("B", 1), codec=("B", 1))
@@ -136,6 +138,9 @@ bad("host", "picture-no-pixels", p(width=("H", 0)))
 bad("host", "picture-too-wide", p(width=("H", 16386)))
 bad("host", "picture-too-many-pixels", p(width=("H", 8000), height=("H", 8000)))
 bad("host", "picture-no-data", p(data=("bytes", b"")))
+bad("host", "caret-short", message(0x8020, 11, struct.pack("!fff", 60, 40, 17)))
+bad("host", "caret-height-nan", message(0x8020, 11, struct.pack("!fffI", 60, 40, nan, 3)))
+bad("host", "caret-height-negative", message(0x8020, 11, struct.pack("!fffI", 60, 40, -17, 3)))
 bad("host", "pointer-short", message(0x24, 7, struct.pack("!BHHHHf", 255, 2, 2, 0, 0, 1) + bytes(15)))
 bad("host", "pointer-hot-outside", message(0x24, 7, struct.pack("!BHHHHf", 255, 2, 1, 2, 0, 1) + bytes(8)))
 

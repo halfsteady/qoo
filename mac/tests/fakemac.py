@@ -17,7 +17,7 @@ import h264
 
 HELLO, BYE, STATUS, APP, APP_ICON, APP_GONE = 0x001, 0x002, 0x003, 0x010, 0x011, 0x012
 WINDOW, WINDOW_GONE, PICTURE, ASK, POINTER = 0x020, 0x021, 0x022, 0x023, 0x024
-NOTICE, RESULT, PONG = 0x025, 0x026, 0x050
+NOTICE, RESULT, PONG, CARET = 0x025, 0x026, 0x050, 0x8020
 CLIP, CLIP_GET = 0x030, 0x031
 NOTHING, TEXT, THERE = range(3)  # what can be pasted
 PASSED_ON, NO_TURN, OLD_PICTURE, UNSUPPORTED, DROPPED = range(5)
@@ -274,6 +274,9 @@ class FakeMac:
         for i in range(0, len(data), 4):
             data[i:i + 3] = bytes(c * data[i + 3] // 255 for c in data[i:i + 3])
         self._send(POINTER, instance, struct.pack("!BHHHHf", 255, *image.size, *hot, scale) + data)
+
+    def caret(self, w, x=0, y=0, height=0, geometry=None):
+        self._send(CARET, w.id, struct.pack("!fffI", x, y, height, geometry or w.geometry))
 
     def notice(self, text, id=0, what=1):
         self._send(NOTICE, id, bytes([what]) + string(text))

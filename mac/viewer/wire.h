@@ -40,6 +40,7 @@ enum wire_kind {
 	WIRE_CLIP_GET = 0x031,
 	WIRE_CLIP_DATA = 0x032,
 	WIRE_PONG = 0x050,
+	WIRE_CARET = 0x8020, // (with WIRE_MAY_SKIP: it is only nice to have)
 	/* from the viewer */
 	WIRE_V_HELLO = 0x101,
 	WIRE_V_BYE = 0x102,
@@ -212,6 +213,10 @@ struct wire_outcome {
 	uint32_t sequence;
 	uint8_t result;
 };
+struct wire_caret {
+	float x, y, height; // in the window; height 0: there is none to be seen
+	uint32_t geometry;
+};
 
 /* Each: false if the body is short or says something impossible. */
 bool wire_get_hello(struct wire_in in, struct wire_hello *out);
@@ -222,6 +227,7 @@ bool wire_get_picture(struct wire_in in, struct wire_picture *out);
 bool wire_get_pointer(struct wire_in in, struct wire_pointer *out);
 bool wire_get_notice(struct wire_in in, struct wire_notice_text *out);
 bool wire_get_result(struct wire_in in, struct wire_outcome *out);
+bool wire_get_caret(struct wire_in in, struct wire_caret *out);
 
 /* ---- writing ------------------------------------------------------------- */
 
