@@ -1,11 +1,14 @@
 import AppKit
 import UniformTypeIdentifiers
 
-@MainActor final class HostMenu: NSObject, NSApplicationDelegate {
+@MainActor final class HostMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let host = Sharing()
     private let library = AppLibrary()
     private let choices = NSMenu(title: "Apps")
     private let choose = NSMenuItem(title: "Apps", action: nil, keyEquivalent: "")
+    private let input = NSMenuItem(title: "Allow typing and clicking from qoo",
+                                   action: #selector(toggleInput), keyEquivalent: "")
+    private let hint = NSMenuItem()
     private let awake = NSMenuItem(title: "Keep Display Awake While Connected",
                                    action: #selector(toggleAwake), keyEquivalent: "")
     private let startApps = NSMenuItem(title: "Start App Sharing…", action: #selector(beginApps), keyEquivalent: "")
@@ -22,6 +25,7 @@ import UniformTypeIdentifiers
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         menu.autoenablesItems = false
+        menu.delegate = self
         for row in [state, account, viewer, selection, error] {
             row.isEnabled = false
             menu.addItem(row)
@@ -31,7 +35,8 @@ import UniformTypeIdentifiers
         menu.addItem(choose)
         choices.autoenablesItems = false
         rebuild()
-        for row in [awake, startApps, start, stop] {
+        hint.isEnabled = false
+        for row in [input, hint, awake, startApps, start, stop] {
             row.target = self
             menu.addItem(row)
         }
@@ -90,7 +95,7 @@ import UniformTypeIdentifiers
             alert.messageText = "Allow these apps?"
             let names = selected.map { Sharing.label($0.name) }.joined(separator: ", ")
             let when = host.sharingApps ? "now" : "when you start app sharing"
-            alert.informativeText = names + "\n\nViewers can open these apps and see all their windows, including new ones, " + when + ". This replaces any earlier choice for the same bundle."
+            alert.informativeText = names + "\n\nViewers can open these apps and see all their windows, including new ones, " + when + ". This replaces any earlier choice for the same bundle." + inputNotice
             alert.addButton(withTitle: "Allow These Apps")
             alert.addButton(withTitle: "Add Without Allowing")
             alert.addButton(withTitle: "Cancel")
@@ -130,11 +135,17 @@ import UniformTypeIdentifiers
         host.appsChanged()
     }
 
+    private var inputNotice: String {
+        host.inputStatus == .allowed
+            ? " The connected viewer can also edit shared TextEdit documents while TextEdit is in the background."
+            : " Typing and clicking in shared TextEdit documents require a separate switch on this Mac."
+    }
+
     private func confirm(_ apps: [SharedApp]) -> Bool {
         let alert = NSAlert()
         alert.messageText = "Share these apps and all their windows?"
         let names = apps.map { Sharing.label($0.name) }.joined(separator: ", ")
-        alert.informativeText = names + "\n\nViewers using this Mac account can list and open these apps. With Screen Recording access they can see all their windows, including ones opened later. Windows are view only. Sharing stays on after a viewer disconnects."
+        alert.informativeText = names + "\n\nViewers using this Mac account can list and open these apps. With Screen Recording access they can see all their windows, including ones opened later. Sharing stays on after a viewer disconnects." + inputNotice
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
@@ -161,6 +172,9 @@ import UniformTypeIdentifiers
         host.setKeepAwake(!host.keepAwake)
     }
 
+    @objc private func toggleInput() { host.setAllowInput(!host.allowInput) }
+    func menuWillOpen(_ menu: NSMenu) { update() }
+
     @objc private func begin() { host.start() }
     @objc private func end() { host.stop() }
 
@@ -179,7 +193,16 @@ import UniformTypeIdentifiers
         account.title = "Local account · \(NSUserName())"
         viewer.isHidden = host.viewer == nil
         viewer.title = "Viewer reports · \(host.viewer ?? "")"
-        selection.title = host.sharingApps ? "Checked apps · View only" : (host.selection ?? "No window shared")
+        input.isHidden = !host.sharingApps
+        hint.isHidden = input.isHidden
+        input.state = host.allowInput ? .on : .off
+        let trusted = host.sharingApps && host.trusted()
+        input.isEnabled = host.allowInput || (host.canEnableInput && trusted)
+        if !trusted { hint.title = "TextEdit only · Accessibility required for Qoo Mac Host" }
+        else if !host.canEnableInput { hint.title = "TextEdit only · Connect a viewer first" }
+        else { hint.title = "Background TextEdit documents only · Resets on disconnect" }
+        let scope = host.inputStatus == .allowed ? "TextEdit input enabled" : "Checked apps · View only"
+        selection.title = host.sharingApps ? scope : (host.selection ?? "No window shared")
         selection.isHidden = idle
         error.isHidden = host.problem == nil
         error.title = host.problem ?? ""

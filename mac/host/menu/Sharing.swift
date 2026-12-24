@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import IOKit.pwr_mgt
@@ -24,6 +25,20 @@ import IOKit.pwr_mgt
     private var apps: (any AppAccess)?
     var sharingApps: Bool { apps != nil }
     var screen = { ScreenState(CGSessionCopyCurrentDictionary() as? [String: Any]) }
+    var trusted = { AXIsProcessTrusted() }
+    private(set) var allowInput = false
+    var canEnableInput: Bool { sharingApps && phase == .connected && viewer != nil }
+    var inputStatus: InputStatus {
+        guard canEnableInput, allowInput else { return .viewOnly }
+        return trusted() ? .allowed : .forbidden
+    }
+
+    // Consent belongs to this connected viewer and is never persisted.
+    func setAllowInput(_ on: Bool) {
+        allowInput = on && canEnableInput && trusted()
+        appsChanged()
+    }
+
     private var cancelWait: DispatchSemaphore?
 
     // Off on every launch. Only a viewer that completed HELLO qualifies.
@@ -123,9 +138,10 @@ import IOKit.pwr_mgt
         if let apps {
             let check = screen
             next.screen = check
-            next.makeSession = { [weak next] writer in
+            next.makeSession = { [weak self, weak next] writer in
                 try AppSession(apps: apps, available: { check() == .available },
                                discard: { [weak next] in next?.discard(window: $0, revoked: $1) ?? false },
+                               inputStatus: { [weak self] in self?.inputStatus ?? .viewOnly },
                                output: writer)
             }
         }
@@ -135,6 +151,7 @@ import IOKit.pwr_mgt
             case .hello(let name): self.viewer = Self.label(name)
             case .choosing: self.phase = .choosing
             case .inactive:
+                self.allowInput = false
                 self.phase = .stopping
                 self.problem = "Mac session unavailable"
             case .sharing(let name, let id):
@@ -146,6 +163,7 @@ import IOKit.pwr_mgt
         }
         next.completed = { [weak self] code in
             if let self {
+                self.allowInput = false
                 self.viewer = nil
                 self.updateDisplay()
                 if code != 0, self.phase != .stopping { self.problem = "Viewer session ended" }
@@ -169,6 +187,7 @@ import IOKit.pwr_mgt
     func stop() {
         guard phase != .idle && phase != .stopping else { return }
         phase = .stopping
+        allowInput = false
         updateDisplay()
         cancelWait?.signal()
         server?.cancel()
@@ -177,6 +196,7 @@ import IOKit.pwr_mgt
 
     private func finish(_ error: String?, folder: String?) {
         if let error, phase != .stopping { problem = error }
+        allowInput = false
         viewer = nil
         updateDisplay()
         selection = nil
