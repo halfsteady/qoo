@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Windows of a Mac, an alpha.** Apps that are shared on a Mac can be windows in qoo. *Mac windows* in Apps shows them and waits until something is shared there; the apps then join it in Apps, with their icons. Nothing of this is there until `./dev mac setup` was used once: see `mac/README.md`. Looking works. Typing and clicking is being tried, in TextEdit only.
+- **Long lists in Qooers keep their place.** Paging, renaming somebody, or going to somebody and back leaves the list where it was, also when others come in meanwhile. Names that begin alike show their end, long names of desktops take a second line, and the field for a new name shows what is typed last.
 - **Change screens and keep your place.** A new main screen can take over the old one’s desktops and views. Apps from a missing screen are offered on the main screen and keep their limits. The Lend page shows the main screen if the usual one is missing.
 - **Limits on a window outlive a restart.** Whoever could only look at a window still can only look when it opens again. A window hidden from somebody stays hidden. Extra permissions end with the session.
 - **Accounts for this and that.** With a sign-in, whoever the machine belongs to can come in as somebody else: type a name, and there is an account with a screen and rights of its own, such as one for work that has only the desktops for that. *Qooers* says what each of them may do, and renames, makes and removes them. Nobody else can come in as one.
