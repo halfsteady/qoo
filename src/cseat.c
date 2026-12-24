@@ -1,7 +1,8 @@
 /*
  * Client seats: every Wayland client gets a wl_seat global that only it can
  * see. This is what lets several cursors hold keyboard focus at once without
- * any app having to understand multiple seats.
+ * any app having to understand multiple seats. A program that a lent cursor
+ * started does not see everything else there is, either (door.c).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,12 +11,23 @@
 
 #include "qoo.h"
 
-/* Hide every wl_seat global from every client except the one it was made for. */
+/* Hide every wl_seat global from every client except the one it was made for,
+ * nearly everything from those who are only to watch (audience.c), and what is
+ * not for them from those who came in by a door of their own (door.c). */
 static bool global_filter(const struct wl_client *client,
 		const struct wl_global *global, void *data) {
 	struct qoo_server *server = data;
+	if (!qoo_audience_lets(server, client, global)) {
+		return false;
+	}
 	if (wl_global_get_interface(global) != &wl_seat_interface) {
-		return true;
+		struct qoo_cseat *asking;
+		wl_list_for_each(asking, &server->cseats, link) {
+			if (asking->client == client) {
+				return !asking->door || qoo_door_lets(global);
+			}
+		}
+		return !server->door_coming; // (not one of them yet)
 	}
 	struct wlr_seat *seat = wl_global_get_user_data(global);
 	if (seat == NULL) {
@@ -48,6 +60,20 @@ struct qoo_cseat *qoo_cseat_for_surface(struct qoo_server *server,
 	return qoo_cseat_for_client(server, wl_resource_get_client(surface->resource));
 }
 
+/* A cursor is about to be out of this app with keys down on it. Somebody else
+ * may be in the same window: the app would then not hear that anything has
+ * changed, and go on with that key, for them. */
+void qoo_cseat_drop_keys(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	struct qoo_device *device;
+	wl_list_for_each(device, &cs->server->devices, link) {
+		if (device->cursor == cursor && device->keyboard &&
+				device->keyboard->num_keycodes > 0) {
+			wlr_seat_keyboard_notify_clear_focus(cs->seat);
+			return;
+		}
+	}
+}
+
 void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	struct qoo_server *server = cs->server;
 
@@ -69,7 +95,10 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 			owner_seq = seq;
 		}
 	}
+	if (owner && owner != cs->keyboard_owner) qoo_drag_busy(cs);
 	cs->keyboard_owner = owner;
+	qoo_clip_others(cs, owner);
+	qoo_primary_focus(cs, owner);
 	if (!owner) {
 		wlr_seat_keyboard_notify_clear_focus(cs->seat);
 		return;
@@ -83,12 +112,20 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	uint32_t keys[WLR_KEYBOARD_KEYS_CAP];
 	size_t nkeys = 0;
 	for (size_t i = 0; i < kb->num_keycodes; i++) {
-		if ((int)kb->keycodes[i] != skip_key) {
+		/* Nor a wake key that is still down when focus changes. */
+		struct qoo_device *device = owner->last_keyboard;
+		bool kept = false;
+		for (int j = 0; device && j < device->nswallowed; j++) {
+			kept |= device->swallowed[j] == kb->keycodes[i];
+		}
+		if (!kept && (int)kb->keycodes[i] != skip_key) {
 			keys[nkeys++] = kb->keycodes[i];
 		}
 	}
+	uint32_t before = wl_display_get_serial(server->display);
 	wlr_seat_keyboard_notify_enter(cs->seat, owner_surface, keys, nkeys,
 		&kb->modifiers);
+	qoo_cseat_told(cs, owner, before, QOO_COPY_OTHER);
 }
 
 static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
@@ -113,10 +150,79 @@ static void cseat_request_set_cursor(struct wl_listener *listener, void *data) {
 		event->hotspot_x, event->hotspot_y);
 }
 
-/* Who is using this app, for things it says someone asked for: whoever is
- * typing in it, or has just clicked in it. A pointer passing over it is no
- * request. */
+/* A cursor has pressed something in this app: what the app does next, such as
+ * opening a window, is likely its doing. */
+void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	cs->acted_by = cursor->serial;
+	cs->acted_at = qoo_now_msec();
+}
+
+/* Somebody has clicked or typed there: what the app does next is theirs. */
+void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	struct qoo_toplevel *in = cursor->focus && cursor->focus->cseat == cs ?
+		cursor->focus : NULL;
+	/* A selection arrives later and names a client, not a window. Remember
+	 * a direct action of this loan, never an action at the desk. */
+	struct qoo_grant *grant = cs->server->ipc_cursor == cursor ? qoo_lent(cursor) : NULL;
+	cs->copy_grant = grant && in ? grant->id : 0;
+	cs->copy_revision = grant ? grant->revision : 0;
+	cs->copy_locks = cs->server->locks;
+	cs->copy_window = in ? in->id : 0;
+	cs->guests = cursor->guest && !cursor->own;
+	cs->user = in ? !qoo_may(cursor, in, QOO_ALL) : cs->guests;
+}
+
+/* The app has just been told of something this cursor did. Which serials it got with
+ * that is not said by all of what tells it: they are those since `before`. */
+void qoo_cseat_told(struct qoo_cseat *cs, struct qoo_cursor *cursor,
+		uint32_t before, enum qoo_copy_input input) {
+	uint32_t now = wl_display_get_serial(cs->server->display);
+	if (now == before) {
+		return; // (it was not told)
+	}
+	qoo_primary_told(cs, cursor, before + 1, now);
+	struct qoo_told *told = &cs->told[(cs->ntold - 1) % QOO_TOLD];
+	if (cs->ntold == 0 || told->who != cursor->serial ||
+			told->clip != cursor->clip_generation) {
+		told = &cs->told[cs->ntold++ % QOO_TOLD];
+		told->first = before + 1;
+		told->who = cursor->serial;
+		told->clip = cursor->clip_generation;
+		told->copy_first = before + 1;
+		told->copy_last = before; // empty
+	}
+	/* Some apps use the press serial, others the last release of the chord.
+	 * Keep the original grouping for attribution and late replies. */
+	if (input == QOO_COPY_POSSIBLE) {
+		told->copy_first = before + 1;
+		told->copy_last = now;
+	} else if (input == QOO_COPY_RELEASE && told->copy_first != told->copy_last + 1 &&
+			told->copy_last == told->last) {
+		told->copy_last = now;
+	}
+	told->last = now;
+	told->at = qoo_now_msec();
+}
+
+/* Whose doing is it, if anybody has just done something there? */
+struct qoo_cursor *qoo_cseat_actor(struct qoo_cseat *cs) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &cs->server->cursors, link) {
+		if (cursor->serial == cs->acted_by) {
+			return qoo_now_msec() - cs->acted_at < 2000 ? cursor : NULL;
+		}
+	}
+	return NULL;
+}
+
+/* Who is using this app, for things it says someone asked for: whoever has
+ * just done something in it, or is typing in it. A pointer passing over it is
+ * no request. */
 struct qoo_cursor *qoo_cseat_user(struct qoo_cseat *cs) {
+	struct qoo_cursor *actor = qoo_cseat_actor(cs);
+	if (actor) {
+		return actor;
+	}
 	if (cs->keyboard_owner) {
 		return cs->keyboard_owner;
 	}
@@ -135,18 +241,15 @@ static void cseat_request_set_primary_selection(struct wl_listener *listener,
 	struct qoo_cseat *cs =
 		wl_container_of(listener, cs, request_set_primary_selection);
 	struct wlr_seat_request_set_primary_selection_event *event = data;
-	/* Primary selection (middle-click paste) stays inside the app for now. */
-	wlr_seat_set_primary_selection(cs->seat, event->source, event->serial);
+	qoo_primary_request(cs, event->source, event->serial);
 }
 
 static void cseat_request_start_drag(struct wl_listener *listener, void *data) {
 	struct qoo_cseat *cs = wl_container_of(listener, cs, request_start_drag);
 	struct wlr_seat_request_start_drag_event *event = data;
-	/* Drags work inside one app; dragging between apps needs a bridge that
-	 * does not exist yet. */
 	if (wlr_seat_validate_pointer_grab_serial(cs->seat, event->origin,
 			event->serial)) {
-		wlr_seat_start_pointer_drag(cs->seat, event->drag, event->serial);
+		qoo_drag_start(cs, event);
 	} else {
 		wlr_data_source_destroy(event->drag->source);
 	}
@@ -155,9 +258,14 @@ static void cseat_request_start_drag(struct wl_listener *listener, void *data) {
 static void cseat_client_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_cseat *cs = wl_container_of(listener, cs, client_destroy);
 	struct qoo_server *server = cs->server;
+	cs->going = true;
+	qoo_drag_disconnect(cs);
 
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->clip_from == cs) {
+			cursor->clip_from = NULL; // (what was copied there may be held here)
+		}
 		if (cursor->pointer_cseat == cs) {
 			cursor->pointer_cseat = NULL;
 			cursor->nforwarded = 0;
@@ -172,16 +280,23 @@ static void cseat_client_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&cs->request_start_drag.link);
 	wl_list_remove(&cs->link);
 	wlr_seat_destroy(cs->seat);
+	if (cs->door) {
+		qoo_door_left(cs->door);
+	}
 	free(cs);
 }
 
 static void server_client_created(struct wl_listener *listener, void *data) {
 	struct qoo_server *server = wl_container_of(listener, server, client_created);
 	struct wl_client *client = data;
+	if (server->audience_coming) {
+		return; // it only watches: it has no seat, and hears of none
+	}
 
 	struct qoo_cseat *cs = calloc(1, sizeof(*cs));
 	cs->server = server;
 	cs->client = client;
+	cs->door = server->door_coming;
 	wl_client_get_credentials(client, &cs->pid, NULL, NULL);
 
 	server->seat_for_client = client;
@@ -248,17 +363,8 @@ static void transient_handle_seat_destroy(struct wl_listener *listener,
 	wl_event_loop_add_idle(cs->server->loop, transient_free, cs);
 }
 
-static void server_create_transient_seat(struct wl_listener *listener,
-		void *data) {
-	struct qoo_server *server =
-		wl_container_of(listener, server, create_transient_seat);
-	struct wlr_transient_seat_v1 *transient = data;
-	struct wl_client *client = wl_resource_get_client(transient->resource);
-
-	static unsigned counter;
-	char name[32];
-	snprintf(name, sizeof(name), "viewer-%u", ++counter);
-
+static struct wlr_seat *handle_create(struct qoo_server *server,
+		struct wl_client *client, const char *name) {
 	struct qoo_cseat *cs = calloc(1, sizeof(*cs));
 	cs->server = server;
 	cs->client = client;
@@ -273,8 +379,41 @@ static void server_create_transient_seat(struct wl_listener *listener,
 	/* wlroots destroys the seat when the client lets go of it. */
 	cs->client_destroy.notify = transient_handle_seat_destroy;
 	wl_signal_add(&cs->seat->events.destroy, &cs->client_destroy);
+	return cs->seat;
+}
 
-	wlr_transient_seat_v1_ready(transient, cs->seat);
+static void server_create_transient_seat(struct wl_listener *listener,
+		void *data) {
+	struct qoo_server *server =
+		wl_container_of(listener, server, create_transient_seat);
+	struct wlr_transient_seat_v1 *transient = data;
+	static unsigned counter;
+	char name[32];
+	snprintf(name, sizeof(name), "viewer-%u", ++counter);
+	wlr_transient_seat_v1_ready(transient, handle_create(server,
+		wl_resource_get_client(transient->resource), name));
+}
+
+/* The same for a program that has come in by an audience's door, and has no
+ * seat of an app: something to make its pointer and keyboard on. It goes when
+ * the program does. */
+struct handle {
+	struct wlr_seat *seat;
+	struct wl_listener gone;
+};
+
+static void handle_gone(struct wl_listener *listener, void *data) {
+	struct handle *handle = wl_container_of(listener, handle, gone);
+	wl_list_remove(&handle->gone.link);
+	wlr_seat_destroy(handle->seat);
+	free(handle);
+}
+
+void qoo_cseat_handle(struct qoo_server *server, struct wl_client *client) {
+	struct handle *handle = calloc(1, sizeof(*handle));
+	handle->seat = handle_create(server, client, "seat0");
+	handle->gone.notify = handle_gone;
+	wl_client_add_destroy_late_listener(client, &handle->gone);
 }
 
 /* The grouping key for a virtual input device created on a seat. */

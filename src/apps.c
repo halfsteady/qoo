@@ -194,6 +194,7 @@ static void load_desktop_file(struct qoo_app_list *list, const char *path) {
 	fclose(f);
 
 	if (is_app && !hidden && name && name[0] && exec && exec[0] &&
+			(!list->contained || !strncmp(exec, "qoo-app ", 8)) &&
 			!list_has(list, name, exec)) {
 		struct qoo_app *app = list_add(list);
 		app->name = name;
@@ -265,8 +266,11 @@ static int compare_names(const void *a, const void *b) {
 }
 
 /* The apps a launcher offers. One opened by a cursor that is lent to a
- * program (not "session") leaves out what ends or locks the session. */
-struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session) {
+ * program (not "session") leaves out the settings, and what ends or locks the
+ * session ("ends", which is for whoever is there or has the say); and
+ * where what it starts runs in a container ("contained"), what is not there. */
+struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
+		bool ends, bool contained) {
 	struct qoo_app_list *list = calloc(1, sizeof(*list));
 
 	struct qoo_app *app = list_add(list);
@@ -280,9 +284,10 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session) {
 		(slash ? slash + 1 : program) : "utilities-terminal");
 	free(program);
 
+	list->contained = contained;
 	each_data_dir(load_dir_cb, list);
 
-	if (session && qoo_lock_available(server)) {
+	if (ends && qoo_lock_available(server)) {
 		app = list_add(list);
 		app->name = strdup("Lock screen");
 		app->detail = strdup("Cover the desktop until the password is typed");
@@ -298,9 +303,15 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session) {
 		app->exec = strdup("");
 		app->icon = strdup("preferences-system");
 		app->builtin = QOO_APP_SETTINGS;
+		app = list_add(list);
+		app->name = strdup("Qooers");
+		app->detail = strdup("Who is here, and what each of them may do");
+		app->exec = strdup("");
+		app->icon = strdup("system-users");
+		app->builtin = QOO_APP_QOOERS;
 	}
 
-	if (session) {
+	if (ends) {
 		app = list_add(list);
 		app->name = strdup("Quit qoo");
 		app->detail = strdup("End this session");
@@ -420,6 +431,32 @@ static int icon_count;
 #define ICON_CACHE_MOST 400
 #define ICON_FILE_MOST (4 * 1024 * 1024)
 #define ICON_SIDE_MOST 2048
+#define ICON_SIDE_KEPT 128 // (they are drawn a good deal smaller than that)
+
+/* What is kept of a large one: 400 of them are kept, and each could be 16 MB. */
+static cairo_surface_t *icon_kept(cairo_surface_t *surface) {
+	int w = cairo_image_surface_get_width(surface);
+	int h = cairo_image_surface_get_height(surface);
+	int to_w = w < ICON_SIDE_KEPT ? w : ICON_SIDE_KEPT;
+	int to_h = h < ICON_SIDE_KEPT ? h : ICON_SIDE_KEPT;
+	if (w == to_w && h == to_h) {
+		return surface;
+	}
+	cairo_surface_t *kept = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, to_w, to_h);
+	cairo_t *cr = cairo_create(kept);
+	cairo_scale(cr, (double)to_w / w, (double)to_h / h);
+	cairo_set_source_surface(cr, surface, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+	cairo_paint(cr);
+	bool good = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+	cairo_destroy(cr);
+	cairo_surface_destroy(surface);
+	if (!good) {
+		cairo_surface_destroy(kept);
+		return NULL;
+	}
+	return kept;
+}
 
 /* (Any app can name a file here, as its icon or its notification's, and it
  * is read while everyone waits. So: an ordinary file, not a pipe that never
@@ -447,7 +484,7 @@ static cairo_surface_t *icon_read(const char *path) {
 	}
 	cairo_surface_t *surface = cairo_image_surface_create_from_png(path);
 	if (cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
-		return surface;
+		return icon_kept(surface);
 	}
 	cairo_surface_destroy(surface);
 	return NULL;
@@ -570,7 +607,7 @@ static struct known *known_app(struct qoo_server *server, const char *app_id) {
 		}
 	}
 	const char *icon = NULL, *name = NULL;
-	struct qoo_app_list *list = qoo_apps_load(server, true);
+	struct qoo_app_list *list = qoo_apps_load(server, true, true, false);
 	for (int pass = 0; pass < 3 && !name; pass++) {
 		for (int i = 0; i < list->count && !name; i++) {
 			struct qoo_app *app = &list->apps[i];

@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/render/wlr_texture.h>
+#include <wlr/util/region.h>
 
 #include "shell.h"
 
@@ -46,7 +47,7 @@ bool qoo_anim_on(void) {
 /* Is there anything to be gained by moving things on this screen? */
 bool qoo_anim_can(struct qoo_output *output) {
 	return output && qoo_anim_on() && !output->going && !output->server->locked &&
-		output->wlr_output->enabled && !wlr_box_empty(&output->box);
+		qoo_output_enabled(output) && !wlr_box_empty(&output->box);
 }
 
 static void anim_free(struct qoo_anim *anim) {
@@ -238,13 +239,34 @@ struct mirror_item {
 	struct wlr_fbox src;
 	float color[4];
 	bool turned;
+	struct wlr_buffer *buffer; // what was copied, only to be compared
+	struct wlr_buffer *fine; // what is shown for it: held on to, or NULL (the same)
+	uint32_t seq; // and as of which commit
 };
 
 struct qoo_mirror {
 	struct wlr_scene_tree *tree;
+	uint64_t shape; // of what is copied, by which it can be kept
+	double scale;   // so many points there are where it is shown to one of what is copied
 	struct mirror_item *items;
 	int n, room;
+	bool partial;   // something is not in it, for want of memory
 };
+
+/* How often an app has drawn that; or which of qoo's own pictures it is. */
+static uint32_t commit_of(struct wlr_scene_buffer *buffer) {
+	struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(buffer);
+	return surface ? surface->surface->current.seq : qoo_buffer_number(buffer->buffer);
+}
+
+/* Which part of a picture is shown: of the finer one there may be of it. */
+static struct wlr_fbox part_of(struct wlr_scene_buffer *from, struct wlr_buffer *fine) {
+	struct wlr_fbox part = !wlr_fbox_empty(&from->src_box) ? from->src_box :
+		(struct wlr_fbox){0, 0, from->buffer->width, from->buffer->height};
+	double x = fine ? (double)fine->width / from->buffer->width : 1,
+		y = fine ? (double)fine->height / from->buffer->height : 1;
+	return (struct wlr_fbox){part.x * x, part.y * y, part.width * x, part.height * y};
+}
 
 /* `gone`: something in it that has just been switched off, and is wanted all
  * the same (what is in a window, as the window closes). */
@@ -285,15 +307,20 @@ static void mirror_add(struct qoo_mirror *mirror, struct wlr_scene_node *node,
 			side ? from->buffer->height : from->buffer->width;
 		item.h = from->dst_height > 0 ? from->dst_height :
 			side ? from->buffer->width : from->buffer->height;
-		item.src = !wlr_fbox_empty(&from->src_box) ? from->src_box :
-			(struct wlr_fbox){0, 0, from->buffer->width, from->buffer->height};
+		struct wlr_buffer *fine = qoo_buffer_fine(from->buffer, mirror->scale);
+		item.src = part_of(from, fine);
 		struct wlr_scene_buffer *copy =
-			wlr_scene_buffer_create(mirror->tree, from->buffer);
+			wlr_scene_buffer_create(mirror->tree, fine ? fine : from->buffer);
 		if (!copy) {
+			wlr_buffer_unlock(fine);
+			mirror->partial = true;
 			return;
 		}
+		item.fine = fine;
 		wlr_scene_buffer_set_transform(copy, from->transform);
 		item.node = &copy->node;
+		item.buffer = from->buffer;
+		item.seq = commit_of(from);
 	}
 	if (mirror->n == mirror->room) {
 		mirror->room = mirror->room ? mirror->room * 2 : 16;
@@ -306,9 +333,13 @@ static void mirror_add(struct qoo_mirror *mirror, struct wlr_scene_node *node,
 /* A copy of a node and what is in it, as it is now. Nothing shows until it
  * is placed. */
 static struct qoo_mirror *mirror_create(struct wlr_scene_tree *parent,
-		struct wlr_scene_node *of, struct wlr_scene_node *gone) {
+		struct wlr_scene_node *of, struct wlr_scene_node *gone, double scale) {
 	struct qoo_mirror *mirror = calloc(1, sizeof(*mirror));
+	mirror->scale = scale;
 	mirror->tree = wlr_scene_tree_create(parent);
+	/* Its pieces are born at (0, 0). Keep them out of the scene until
+	 * they are placed, or that corner is repainted and sent as well. */
+	wlr_scene_node_set_enabled(&mirror->tree->node, false);
 	mirror_add(mirror, of, 0, 0, gone);
 	/* (Borders go on top: made smaller, they are a line that what is beside
 	 * them would cover.) */
@@ -323,14 +354,43 @@ static struct qoo_mirror *mirror_create(struct wlr_scene_tree *parent,
 
 struct qoo_mirror *qoo_mirror_create(struct wlr_scene_tree *parent,
 		struct wlr_scene_node *of) {
-	return mirror_create(parent, of, NULL);
+	return mirror_create(parent, of, NULL, 1);
 }
 
 void qoo_mirror_destroy(struct qoo_mirror *mirror) {
 	if (mirror) {
 		wlr_scene_node_destroy(&mirror->tree->node);
+		for (int i = 0; i < mirror->n; i++) {
+			wlr_buffer_unlock(mirror->items[i].fine);
+		}
 		free(mirror->items);
 		free(mirror);
+	}
+}
+
+/* A line that is thinner than one unit stays a line, but not at the cost of
+ * what is beside it: the first letter of every line in a window that is shown
+ * small was behind its frame. It goes outside. (At an edge there is none on that
+ * side then, and all of what is in the window.) */
+static void line_place(struct wlr_box *box, const struct mirror_item *item, double x0,
+		double x1, double sx) {
+	bool left = item->x == 0;
+	if (box->width < 1) {
+		box->width = 1;
+		box->x -= left;
+	}
+	if (item->h <= 4 && item->w > item->h) {
+		/* (One from side to side has the corners. As thick as it is, so are
+		 * those at the sides: are they outside?) */
+		if (left && (int)round(x0 + item->h * sx) == box->x) {
+			box->x--;
+			box->width++;
+		}
+		box->width += (int)round(x1 - item->h * sx) == (int)round(x1);
+	}
+	if (box->height < 1) {
+		box->height = 1;
+		box->y -= item->y == 0;
 	}
 }
 
@@ -350,8 +410,7 @@ void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 		struct wlr_box box = {(int)round(x0), (int)round(y0), 0, 0};
 		box.width = (int)round(x1) - box.x;
 		box.height = (int)round(y1) - box.y;
-		if (box.width < 1) box.width = 1; // (a border stays a line)
-		if (box.height < 1) box.height = 1;
+		line_place(&box, item, x0, x1, sx);
 		bool seen = alpha > 0.004f &&
 			(!clip || wlr_box_intersection(&box, &box, clip));
 		wlr_scene_node_set_enabled(item->node, seen);
@@ -366,6 +425,7 @@ void qoo_mirror_place(struct qoo_mirror *mirror, double x, double y, double sx,
 			wlr_scene_node_set_position(item->node, box.x, box.y);
 		}
 	}
+	wlr_scene_node_set_enabled(&mirror->tree->node, true);
 }
 
 void qoo_mirror_raise(struct qoo_mirror *mirror) {
@@ -376,16 +436,23 @@ static uint64_t mix(uint64_t sum, uint64_t with) {
 	return (sum ^ with) * 0x100000001b3u;
 }
 
-/* A number that is another one as soon as a copy made now would look
- * different from one made before. */
-uint64_t qoo_mirror_sum(struct wlr_scene_node *node, uint64_t sum) {
+/* Which surface that is a picture of: another one may be in the same place in
+ * memory, as big as that was, and have drawn as often. */
+static uint64_t surface_of(struct wlr_scene_buffer *buffer) {
+	struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(buffer);
+	return surface ? qoo_surface_number(surface->surface) : 0;
+}
+
+/* `drawn`: also by what is drawn in it. Without, only by what there is, where, and
+ * how big: then a copy can stay, and have the new pictures put into it. */
+static uint64_t mirror_sum(struct wlr_scene_node *node, uint64_t sum, bool drawn) {
 	sum = mix(mix(sum, (uint64_t)(uint32_t)node->x << 32 | (uint32_t)node->y),
 		(uintptr_t)node);
 	if (node->type == WLR_SCENE_NODE_TREE) {
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
 			if (child->enabled) {
-				sum = qoo_mirror_sum(child, sum);
+				sum = mirror_sum(child, sum, drawn);
 			}
 		}
 	} else if (node->type == WLR_SCENE_NODE_RECT) {
@@ -396,13 +463,138 @@ uint64_t qoo_mirror_sum(struct wlr_scene_node *node, uint64_t sum) {
 		sum = mix(mix(sum, color[0] ^ (uint64_t)color[1] << 32), color[2] ^ color[3]);
 	} else {
 		struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
-		struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(buffer);
-		sum = mix(mix(sum, (uintptr_t)buffer->buffer),
-			surface ? surface->surface->current.seq : 0);
-		sum = mix(sum, (uint64_t)(uint32_t)buffer->dst_width << 32 |
+		sum = mix(mix(sum, surface_of(buffer)), (uint64_t)(uint32_t)buffer->dst_width << 32 |
 			(uint32_t)buffer->dst_height);
+		if (drawn) {
+			sum = mix(mix(sum, (uintptr_t)buffer->buffer), commit_of(buffer));
+		} else if (buffer->buffer) {
+			/* (One that can be seen through, after one that cannot: the scene
+			 * would not draw what is behind it.) */
+			sum = mix(sum, (uint64_t)(uint32_t)buffer->buffer->width << 32 |
+				(uint32_t)buffer->buffer->height);
+			sum = mix(sum, (uint64_t)buffer->transform << 1 |
+				buffer->WLR_PRIVATE.buffer_is_opaque);
+			double src[4] = {buffer->src_box.x, buffer->src_box.y,
+				buffer->src_box.width, buffer->src_box.height};
+			for (int i = 0; i < 4; i++) {
+				sum = mix(sum, (uint64_t)(int64_t)(src[i] * 256));
+			}
+		} else {
+			sum = mix(sum, 1);
+		}
 	}
 	return sum;
+}
+
+/* A number that is another one as soon as a copy made now would look
+ * different from one made before. */
+uint64_t qoo_mirror_sum(struct wlr_scene_node *node, uint64_t sum) {
+	return mirror_sum(node, sum, true);
+}
+
+/* Another picture for a copy, of the same size, that is new in `drawn` or (NULL)
+ * anywhere. Made bigger or smaller, a point has something of those beside it, also
+ * of one that is cut off. And the scene goes by whole points of what is shown:
+ * where that begins or ends within one, there is a line along the edge that it
+ * leaves out. */
+static void picture_put(struct wlr_scene_buffer *copy, struct wlr_buffer *buffer,
+		pixman_region32_t *drawn) {
+	const struct wlr_fbox *src = &copy->src_box;
+	int x = (int)src->x, y = (int)src->y, w = (int)src->width, h = (int)src->height;
+	bool within = x != src->x || y != src->y || w != src->width || h != src->height;
+	if (drawn && (within || w != copy->dst_width || h != copy->dst_height)) {
+		wlr_region_expand(drawn, drawn, 1);
+	}
+	if (within && copy->node.enabled) {
+		struct pixman_box32 all = {x, y, (int)ceil(src->x + src->width),
+			(int)ceil(src->y + src->height)};
+		struct pixman_box32 sides[2] = {{x + w, all.y1, all.x2, all.y2},
+			{all.x1, y + h, all.x2, all.y2}};
+		bool edge = !drawn || copy->transform != WL_OUTPUT_TRANSFORM_NORMAL;
+		for (int i = 0; i < 2 && !edge; i++) {
+			edge = sides[i].x2 > sides[i].x1 && sides[i].y2 > sides[i].y1 &&
+				pixman_region32_contains_rectangle(drawn, &sides[i]) != PIXMAN_REGION_OUT;
+		}
+		if (edge) {
+			wlr_scene_buffer_set_buffer(copy, NULL); // (then all of it is new)
+			drawn = NULL;
+		}
+	}
+	wlr_scene_buffer_set_buffer_with_damage(copy, buffer, drawn);
+}
+
+/* What was drawn since, put into a copy of the same shape: only that is painted
+ * and sent anew. (In the order of mirror_add.) */
+static void mirror_follow(struct qoo_mirror *mirror, struct wlr_scene_node *node, int *at) {
+	if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+			if (child->enabled) {
+				mirror_follow(mirror, child, at);
+			}
+		}
+		return;
+	} else if (node->type == WLR_SCENE_NODE_RECT) {
+		struct wlr_scene_rect *rect = wlr_scene_rect_from_node(node);
+		*at += rect->width > 0 && rect->height > 0;
+		return;
+	}
+	struct wlr_scene_buffer *from = wlr_scene_buffer_from_node(node);
+	if (!from->buffer) {
+		return;
+	}
+	struct mirror_item *item = &mirror->items[(*at)++];
+	uint32_t seq = commit_of(from);
+	struct wlr_buffer *fine = qoo_buffer_fine(from->buffer, mirror->scale);
+	if (item->buffer == from->buffer && item->seq == seq && item->fine == fine) {
+		wlr_buffer_unlock(fine);
+		return;
+	}
+	if (fine || item->fine) { // (one of qoo's own: small, and all of it is new)
+		struct wlr_scene_buffer *copy = wlr_scene_buffer_from_node(item->node);
+		item->src = part_of(from, fine);
+		wlr_scene_buffer_set_buffer(copy, NULL);
+		wlr_scene_buffer_set_source_box(copy, &item->src); // (until it is placed)
+		wlr_scene_buffer_set_buffer(copy, fine ? fine : from->buffer);
+		wlr_buffer_unlock(item->fine);
+		item->fine = fine;
+		item->buffer = from->buffer;
+		item->seq = seq;
+		return;
+	}
+	struct wlr_scene_surface *surface = wlr_scene_surface_try_from_buffer(from);
+	pixman_region32_t drawn;
+	pixman_region32_init(&drawn);
+	bool known = surface && qoo_surface_drawn(surface->surface, item->seq, &drawn);
+	picture_put(wlr_scene_buffer_from_node(item->node), from->buffer,
+		known ? &drawn : NULL);
+	pixman_region32_fini(&drawn);
+	item->buffer = from->buffer;
+	item->seq = seq;
+}
+
+/* A copy of what is in a tree, up to date: the one there was, if it can be. It is to
+ * be placed after this, and there are so many points for one of what it is of. */
+struct qoo_mirror *qoo_mirror_keep(struct qoo_mirror *was, struct wlr_scene_tree *parent,
+		struct wlr_scene_node *of, double scale) {
+	uint64_t shape = 0xcbf29ce484222325u;
+	struct wlr_scene_node *node;
+	wl_list_for_each(node, &wlr_scene_tree_from_node(of)->children, link) {
+		if (node->enabled) {
+			shape = mirror_sum(node, shape, false);
+		}
+	}
+	if (was && was->shape == shape && !was->partial) {
+		int at = 0;
+		was->scale = scale;
+		mirror_follow(was, of, &at);
+		return was;
+	}
+	/* (In this order: whoever asks sees by its address that it is another one.) */
+	struct qoo_mirror *mirror = mirror_create(parent, of, NULL, scale);
+	mirror->shape = shape;
+	qoo_mirror_destroy(was);
+	return mirror;
 }
 
 /* ---- a window that opens, closes or changes place ------------------------- */
@@ -530,6 +722,7 @@ static struct qoo_effect *effect_new(struct qoo_toplevel *toplevel,
 	struct qoo_output *output = toplevel->output;
 	qoo_effect_drop(toplevel);
 	if (!qoo_anim_can(output) || output->overview || output->slide ||
+			(qoo_plane_copying(output) && !toplevel->sticky) ||
 			!qoo_toplevel_on_current(toplevel) || !in_front(toplevel)) {
 		return NULL;
 	}
@@ -541,7 +734,7 @@ static struct qoo_effect *effect_new(struct qoo_toplevel *toplevel,
 	qoo_toplevel_frame_box(toplevel, &effect->frame);
 	effect->from = effect->to = effect->frame;
 	effect->mirror = mirror_create(effect->server->layer_stage,
-		&toplevel->tree->node, kind == EFFECT_CLOSE ? &toplevel->surface_tree->node : NULL);
+		&toplevel->tree->node, kind == EFFECT_CLOSE ? &toplevel->surface_tree->node : NULL, 1);
 	wl_list_insert(&effect->server->effects, &effect->link);
 	return effect;
 }
@@ -566,6 +759,7 @@ void qoo_effect_open(struct qoo_toplevel *toplevel) {
 
 /* It is about to go. */
 void qoo_effect_close(struct qoo_toplevel *toplevel) {
+	qoo_overview_unmap(toplevel);
 	struct qoo_effect *effect = !toplevel->minimized ?
 		effect_new(toplevel, EFFECT_CLOSE) : NULL;
 	if (effect) {
@@ -599,12 +793,21 @@ void qoo_effect_tuck(struct qoo_toplevel *toplevel, bool away) {
 
 /* It is going to be somewhere else, or another size: call this before, and
  * the other one after. */
-struct qoo_effect *qoo_effect_reshape(struct qoo_toplevel *toplevel) {
-	return qoo_toplevel_showing(toplevel) ?
-		effect_new(toplevel, EFFECT_RESHAPE) : NULL;
+void qoo_effect_reshape(struct qoo_toplevel *toplevel) {
+	if (qoo_toplevel_showing(toplevel)) {
+		effect_new(toplevel, EFFECT_RESHAPE);
+	}
 }
 
-void qoo_effect_reshape_to(struct qoo_effect *effect, const struct wlr_box *box) {
+void qoo_effect_reshape_to(struct qoo_toplevel *toplevel, const struct wlr_box *box) {
+	/* (If it is still there: what was done in between, such as switching
+	 * desktops, can have put an end to it.) */
+	struct qoo_effect *each, *effect = NULL;
+	wl_list_for_each(each, &toplevel->server->effects, link) {
+		if (each->toplevel == toplevel && each->kind == EFFECT_RESHAPE && !each->anim) {
+			effect = each;
+		}
+	}
 	if (effect) {
 		effect->to = *box;
 		effect->before = effect->mirror;
@@ -654,7 +857,7 @@ void qoo_fade_in(struct qoo_output *output, struct wlr_scene_buffer *node) {
 
 struct slide_item {
 	struct qoo_mirror *mirror;
-	int x, y;
+	double x, y, scale;
 	int at;     // -1: from the desktop on the left, 1: on the right
 	bool still; // (on every desktop, or behind them all)
 };
@@ -683,13 +886,13 @@ void qoo_stage_backdrop_back(struct qoo_output *output) {
 	}
 }
 
-static void slide_add(struct qoo_slide *slide, struct wlr_scene_node *of, int x,
-		int y, int at, bool still) {
+static void slide_add(struct qoo_slide *slide, struct wlr_scene_node *of, double x,
+		double y, double scale, int at, bool still) {
 	slide->items = realloc(slide->items,
 		(size_t)(slide->n + 1) * sizeof(*slide->items));
 	slide->items[slide->n++] = (struct slide_item){
-		.mirror = qoo_mirror_create(slide->tree, of), .x = x, .y = y, .at = at,
-		.still = still,
+		.mirror = qoo_mirror_create(slide->tree, of), .x = x, .y = y,
+		.scale = scale, .at = at, .still = still,
 	};
 }
 
@@ -698,7 +901,8 @@ static void slide_place(struct qoo_slide *slide) {
 	for (int i = 0; i < slide->n; i++) {
 		struct slide_item *item = &slide->items[i];
 		double off = item->still ? 0 : (item->at - slide->pos) * box->width;
-		qoo_mirror_place(item->mirror, item->x + off, item->y, 1, 1, 1, box);
+		qoo_mirror_place(item->mirror, item->x + off, item->y, item->scale,
+			item->scale, 1, box);
 	}
 }
 
@@ -716,7 +920,7 @@ static struct qoo_slide *slide_new(struct qoo_output *output, const int desktops
 			if (layer->output == output && layer->mapped && !layer->put_away &&
 					(int)layer->layer_surface->current.layer == pass) {
 				struct wlr_scene_node *node = &layer->scene->tree->node;
-				slide_add(slide, node, node->x, node->y, 0, true);
+				slide_add(slide, node, node->x, node->y, 1, 0, true);
 			}
 		}
 	}
@@ -728,9 +932,13 @@ static struct qoo_slide *slide_new(struct qoo_output *output, const int desktops
 		for (int i = 0; i < 3; i++) {
 			if (toplevel->sticky ? i == 1 : toplevel->desktop == desktops[i]) {
 				struct wlr_box frame;
+				struct qoo_map map = {0, 0, 1};
 				qoo_toplevel_frame_box(toplevel, &frame);
-				slide_add(slide, &toplevel->tree->node, frame.x, frame.y, i - 1,
-					toplevel->sticky);
+				if (qoo_toplevel_on_plane(toplevel)) {
+					qoo_plane_map(output, toplevel->desktop, &map);
+				}
+				slide_add(slide, &toplevel->tree->node, map.x + frame.x * map.zoom,
+					map.y + frame.y * map.zoom, map.zoom, i - 1, toplevel->sticky);
 			}
 		}
 	}
@@ -752,6 +960,7 @@ void qoo_slide_drop(struct qoo_output *output) {
 	wlr_scene_node_destroy(&slide->tree->node);
 	free(slide->items);
 	free(slide);
+	qoo_plane_touch(output); // (what was behind it is to be seen again)
 }
 
 static void slide_step(void *data, double t) {
@@ -776,7 +985,7 @@ static void slide_go(struct qoo_slide *slide, double to) {
 		slide_step, slide_done, slide);
 }
 
-static void effects_drop_on(struct qoo_output *output) {
+void qoo_effects_drop_on(struct qoo_output *output) {
 	struct qoo_effect *effect, *tmp;
 	wl_list_for_each_safe(effect, tmp, &output->server->effects, link) {
 		if (effect->output == output) {
@@ -792,7 +1001,7 @@ void qoo_slide(struct qoo_output *output, int from, int to) {
 	if (output->server->keep_still || !qoo_anim_can(output)) {
 		return;
 	}
-	effects_drop_on(output);
+	qoo_effects_drop_on(output);
 	if (slide && slide->held) {
 		slide_go(slide, side); // (pushed there by hand: on from where it is)
 		return;
@@ -818,7 +1027,7 @@ void qoo_slide_hold(struct qoo_output *output, double pos) {
 	}
 	if (!slide || !slide->held) {
 		qoo_anim_settle(output->server, output);
-		effects_drop_on(output);
+		qoo_effects_drop_on(output);
 		int d = output->desktop;
 		int desktops[3] = {d - 1, d, d + 1 < output->ndesktops ? d + 1 : -1};
 		slide = slide_new(output, desktops);
@@ -840,10 +1049,17 @@ void qoo_slide_return(struct qoo_output *output) {
 
 /* A screen is going, or is not what it was: nothing is moving on it. */
 void qoo_anim_output_gone(struct qoo_output *output) {
+	/* The held view or slide is dropped below. Its end event may come later. */
+	if (output->swiping) {
+		output->swiping->swipe.on = false;
+		output->swiping->swipe.output = NULL;
+		output->swiping = NULL;
+	}
 	qoo_panel_tips_drop(output);
 	qoo_overview_drop(output);
+	qoo_plane_settle(output);
 	qoo_anim_settle(output->server, output);
-	effects_drop_on(output);
+	qoo_effects_drop_on(output);
 }
 
 void qoo_anim_init(struct qoo_server *server) {

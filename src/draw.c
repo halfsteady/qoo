@@ -15,6 +15,14 @@ struct qoo_buffer {
 	struct wlr_buffer base;
 	cairo_surface_t *surface;
 	int width, height; // in layout units; the pixels are draw_scale times that
+	uint32_t number;   // no other has it: where one was in memory, another may be
+	/* What it was drawn with, when it can be drawn again with more points to it.
+	 * Those pictures are there for as long as somebody holds on to them. */
+	void (*draw)(cairo_t *cr, const void *with);
+	void *with;
+	struct qoo_buffer *fine[QOO_FINEST + 1]; // by how many points there are to one
+	struct qoo_buffer *of; // or it is one of those itself, of this
+	int times;
 };
 
 /* Everything the compositor draws itself is rendered at the scale of the
@@ -31,8 +39,17 @@ double qoo_draw_scale(void) {
 
 static void buffer_destroy(struct wlr_buffer *wlr_buffer) {
 	struct qoo_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	if (buffer->of) {
+		buffer->of->fine[buffer->times] = NULL;
+	}
+	for (int i = 0; i <= QOO_FINEST; i++) {
+		if (buffer->fine[i]) {
+			buffer->fine[i]->of = NULL;
+		}
+	}
 	wlr_buffer_finish(wlr_buffer);
 	cairo_surface_destroy(buffer->surface);
+	free(buffer->with);
 	free(buffer);
 }
 
@@ -65,6 +82,9 @@ static struct qoo_buffer *buffer_create(int width, int height) {
 		return NULL;
 	}
 	int pw = (int)ceil(width * draw_scale), ph = (int)ceil(height * draw_scale);
+	static uint32_t numbers;
+	numbers += numbers == UINT32_MAX ? 2 : 1; // (0 is that of no picture)
+	buffer->number = numbers;
 	buffer->width = width;
 	buffer->height = height;
 	buffer->surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw, ph);
@@ -90,6 +110,15 @@ void qoo_buffer_size(struct wlr_buffer *wlr_buffer, int *width, int *height) {
 	}
 }
 
+/* Which of our images it is. 0: none of ours. */
+uint32_t qoo_buffer_number(struct wlr_buffer *wlr_buffer) {
+	if (!wlr_buffer || wlr_buffer->impl != &buffer_impl) {
+		return 0;
+	}
+	struct qoo_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	return buffer->number;
+}
+
 /* Show one of our images in a scene node at its intended size. */
 void qoo_scene_set_buffer(struct wlr_scene_buffer *node,
 		struct wlr_buffer *buffer) {
@@ -109,6 +138,101 @@ void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
 	cairo_close_path(cr);
 }
 
+static void buffer_draw(struct qoo_buffer *buffer,
+		void (*draw)(cairo_t *cr, const void *with), const void *with) {
+	cairo_t *cr = cairo_create(buffer->surface);
+	draw(cr, with);
+	cairo_destroy(cr);
+	cairo_surface_flush(buffer->surface);
+}
+
+/* A picture that can be drawn again where there are more points for it. `with` is
+ * copied, and is all that `draw` goes by. */
+struct wlr_buffer *qoo_draw_with(int width, int height,
+		void (*draw)(cairo_t *cr, const void *with), const void *with, size_t size) {
+	struct qoo_buffer *buffer = buffer_create(width > 0 ? width : 1,
+		height > 0 ? height : 1);
+	if (!buffer) {
+		return NULL;
+	}
+	buffer_draw(buffer, draw, with);
+	buffer->with = malloc(size);
+	if (buffer->with) {
+		memcpy(buffer->with, with, size);
+		buffer->draw = draw;
+	}
+	return &buffer->base;
+}
+
+/* The same picture with so many points to one, for a screen that has them: let go of
+ * it with wlr_buffer_unlock(). NULL: there is none that would be sharper. */
+struct wlr_buffer *qoo_buffer_fine(struct wlr_buffer *wlr_buffer, double scale) {
+	if (!wlr_buffer || wlr_buffer->impl != &buffer_impl) {
+		return NULL;
+	}
+	struct qoo_buffer *buffer = wl_container_of(wlr_buffer, buffer, base);
+	int times = scale > QOO_FINEST ? QOO_FINEST : (int)ceil(scale - 0.1);
+	if (!buffer->draw || times * buffer->width <= wlr_buffer->width) {
+		return NULL;
+	}
+	struct qoo_buffer *fine = buffer->fine[times];
+	if (fine) {
+		return wlr_buffer_lock(&fine->base);
+	}
+	double was = draw_scale;
+	draw_scale = times;
+	fine = buffer_create(buffer->width, buffer->height);
+	if (fine) {
+		buffer_draw(fine, buffer->draw, buffer->with);
+	}
+	draw_scale = was;
+	if (!fine) {
+		return NULL;
+	}
+	fine->of = buffer;
+	fine->times = times;
+	buffer->fine[times] = fine;
+	wlr_buffer_lock(&fine->base);
+	wlr_buffer_drop(&fine->base); // (gone with the last who holds on to it)
+	return &fine->base;
+}
+
+struct text {
+	float fg[4], bg[4];
+	bool pill;
+	int max_width, pad_x, pad_y, width, height;
+	char words[]; // the font, and after it the text
+};
+
+static PangoLayout *text_lay(cairo_t *cr, const struct text *text) {
+	PangoLayout *layout = pango_cairo_create_layout(cr);
+	PangoFontDescription *desc = pango_font_description_from_string(text->words);
+	pango_layout_set_font_description(layout, desc);
+	pango_font_description_free(desc);
+	pango_layout_set_text(layout, text->words + strlen(text->words) + 1, -1);
+	if (text->max_width > 0) {
+		int inner = text->max_width - 2 * text->pad_x;
+		pango_layout_set_width(layout, (inner > 1 ? inner : 1) * PANGO_SCALE);
+		pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+	}
+	return layout;
+}
+
+static void text_draw(cairo_t *cr, const void *with) {
+	const struct text *text = with;
+	if (text->pill) {
+		double r = text->height / 2.0 < 6 ? text->height / 2.0 : 6;
+		qoo_rounded_rect(cr, 0, 0, text->width, text->height, r);
+		cairo_set_source_rgba(cr, text->bg[0], text->bg[1], text->bg[2], text->bg[3]);
+		cairo_fill(cr);
+	}
+	cairo_set_source_rgba(cr, text->fg[0], text->fg[1], text->fg[2], text->fg[3]);
+	cairo_move_to(cr, text->pad_x, text->pad_y);
+	PangoLayout *layout = text_lay(cr, text);
+	pango_cairo_show_layout(cr, layout);
+	g_object_unref(layout);
+}
+
 /*
  * Render one line of text. With bg set, the text sits on a rounded pill of
  * that colour. max_width (>0) ellipsizes. Returns a buffer the caller owns
@@ -117,45 +241,36 @@ void qoo_rounded_rect(cairo_t *cr, double x, double y, double w, double h,
 struct wlr_buffer *qoo_draw_text(const char *text, const char *font,
 		const float fg[4], const float *bg, int max_width, int pad_x,
 		int pad_y) {
-	cairo_surface_t *probe = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
-	cairo_t *probe_cr = cairo_create(probe);
-	PangoLayout *layout = pango_cairo_create_layout(probe_cr);
-	PangoFontDescription *desc = pango_font_description_from_string(font);
-	pango_layout_set_font_description(layout, desc);
-	pango_layout_set_text(layout, text, -1);
-	if (max_width > 0) {
-		int inner = max_width - 2 * pad_x;
-		pango_layout_set_width(layout, (inner > 1 ? inner : 1) * PANGO_SCALE);
-		pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+	size_t size = sizeof(struct text) + strlen(font) + strlen(text) + 2;
+	struct text *with = calloc(1, size);
+	if (!with) {
+		return NULL;
 	}
+	memcpy(with->fg, fg, sizeof(with->fg));
+	if (bg) {
+		memcpy(with->bg, bg, sizeof(with->bg));
+		with->pill = true;
+	}
+	with->max_width = max_width;
+	with->pad_x = pad_x;
+	with->pad_y = pad_y;
+	strcpy(with->words, font);
+	strcpy(with->words + strlen(font) + 1, text);
+
+	cairo_surface_t *probe = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+	cairo_t *cr = cairo_create(probe);
+	PangoLayout *layout = text_lay(cr, with);
 	int tw = 0, th = 0;
 	pango_layout_get_pixel_size(layout, &tw, &th);
-	int width = tw + 2 * pad_x, height = th + 2 * pad_y;
-	if (width < 1) width = 1;
-	if (height < 1) height = 1;
-
-	struct qoo_buffer *buffer = buffer_create(width, height);
-	if (buffer) {
-		cairo_t *cr = cairo_create(buffer->surface);
-		if (bg) {
-			double r = height / 2.0 < 6 ? height / 2.0 : 6;
-			qoo_rounded_rect(cr, 0, 0, width, height, r);
-			cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], bg[3]);
-			cairo_fill(cr);
-		}
-		cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], fg[3]);
-		cairo_move_to(cr, pad_x, pad_y);
-		pango_cairo_update_layout(cr, layout);
-		pango_cairo_show_layout(cr, layout);
-		cairo_destroy(cr);
-		cairo_surface_flush(buffer->surface);
-	}
-
-	pango_font_description_free(desc);
 	g_object_unref(layout);
-	cairo_destroy(probe_cr);
+	cairo_destroy(cr);
 	cairo_surface_destroy(probe);
-	return buffer ? &buffer->base : NULL;
+	with->width = tw + 2 * pad_x > 1 ? tw + 2 * pad_x : 1;
+	with->height = th + 2 * pad_y > 1 ? th + 2 * pad_y : 1;
+	struct wlr_buffer *buffer =
+		qoo_draw_with(with->width, with->height, text_draw, with, size);
+	free(with);
+	return buffer;
 }
 
 /* ---- free-form drawing (panel, launcher, wallpaper) ------------------- */
@@ -171,6 +286,16 @@ cairo_t *qoo_canvas_begin(int width, int height, struct wlr_buffer **buffer) {
 	}
 	*buffer = &qbuf->base;
 	return cairo_create(qbuf->surface);
+}
+
+/* The same for a screen that may be denser than the others (somebody's own). */
+cairo_t *qoo_canvas_begin_at(double scale, int width, int height,
+		struct wlr_buffer **buffer) {
+	double was = draw_scale;
+	draw_scale = scale > was ? scale : was;
+	cairo_t *cr = qoo_canvas_begin(width, height, buffer);
+	draw_scale = was;
+	return cr;
 }
 
 void qoo_canvas_end(cairo_t *cr) {
@@ -247,6 +372,18 @@ int qoo_text_block(cairo_t *cr, const char *font, const char *text, double x,
 	}
 	g_object_unref(layout);
 	return h;
+}
+
+/* 11 by 12: what an admin does, and what is theirs. */
+void qoo_draw_shield(cairo_t *cr, double x, double y) {
+	cairo_new_path(cr);
+	cairo_move_to(cr, x + 5.5, y);
+	cairo_curve_to(cr, x + 7.5, y + 1.6, x + 9.2, y + 2, x + 11, y + 2);
+	cairo_curve_to(cr, x + 11.2, y + 7.4, x + 9.4, y + 10.6, x + 5.5, y + 12.4);
+	cairo_curve_to(cr, x + 1.6, y + 10.6, x - 0.2, y + 7.4, x, y + 2);
+	cairo_curve_to(cr, x + 1.8, y + 2, x + 3.5, y + 1.6, x + 5.5, y);
+	cairo_close_path(cr);
+	cairo_fill(cr);
 }
 
 /* A rounded tile carrying the first letter of a name, tinted by the name:

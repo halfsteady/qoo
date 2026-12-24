@@ -110,6 +110,7 @@ void qoo_layer_arrange(struct qoo_output *output) {
 	if (!wlr_box_equal(&output->usable, &usable)) {
 		/* A bar appeared, went away or changed size. */
 		output->usable = usable;
+		qoo_plane_touch(output);
 		qoo_toplevel_reflow(server);
 		qoo_notify_relayout(server, false);
 	}
@@ -117,6 +118,24 @@ void qoo_layer_arrange(struct qoo_output *output) {
 
 /* Bars above the windows are put away while a full-screen window is on top
  * of their screen. */
+/* A picture shows it where it was, in front of what it was. */
+static void layer_counts(struct qoo_layer *layer) {
+	struct wlr_box now = {0};
+	int in = layer->layer_surface->current.layer;
+	if (layer->mapped && wlr_scene_node_coords(&layer->scene->tree->node, &now.x, &now.y)) {
+		now.width = layer->layer_surface->surface->current.width;
+		now.height = layer->layer_surface->surface->current.height;
+	} else {
+		now = (struct wlr_box){0};
+	}
+	bool other = in != layer->counted_in && !wlr_box_empty(&now); // (else it is in no picture)
+	if (other || !wlr_box_equal(&now, &layer->counted)) {
+		layer->counted = now;
+		layer->counted_in = in;
+		qoo_arrange_changed(layer->server, layer->output);
+	}
+}
+
 void qoo_layer_covered(struct qoo_output *output) {
 	struct qoo_layer *layer;
 	wl_list_for_each(layer, &output->server->layers, link) {
@@ -128,6 +147,7 @@ void qoo_layer_covered(struct qoo_output *output) {
 			ls->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP;
 		wlr_scene_node_set_enabled(&layer->scene->tree->node,
 			layer->mapped && !hidden && !layer->put_away);
+		layer_counts(layer);
 	}
 }
 
@@ -188,14 +208,27 @@ static void layer_update_pointers(struct qoo_server *server) {
 	}
 }
 
+static uint64_t last_did(struct qoo_cursor *cursor) {
+	return cursor->key_seq > cursor->pointer_seq ? cursor->key_seq : cursor->pointer_seq;
+}
+
 /* Whose program is it? Nobody's, if whoever started it has gone: it is not
  * then taken for the doing of someone else. */
 static struct qoo_cursor *layer_owner(struct qoo_server *server,
 		struct qoo_cseat *cs) {
 	struct qoo_cursor *owner = cs->keyboard_owner ? cs->keyboard_owner :
 		qoo_cursor_for_pid(server, cs->pid, cs);
-	return owner || qoo_pid_orphan(server, cs->pid) ? owner :
-		qoo_cursor_most_recent(server);
+	if (owner || qoo_pid_orphan(server, cs->pid)) {
+		return owner;
+	}
+	/* (Nobody's in particular: a person's, then, and not an agent's.) */
+	struct qoo_cursor *cursor, *last = NULL;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (!qoo_cursor_roams(cursor) && (!last || last_did(cursor) > last_did(last))) {
+			last = cursor;
+		}
+	}
+	return last;
 }
 
 /* A surface that insists on a keyboard gets one cursor's: that of whoever
@@ -256,8 +289,8 @@ void qoo_layer_cursor_gone(struct qoo_server *server, uint32_t id) {
 static void layer_handle_map(struct wl_listener *listener, void *data) {
 	struct qoo_layer *layer = wl_container_of(listener, layer, map);
 	layer->mapped = true;
-	qoo_arrange_changed_screens(layer->server);
 	qoo_layer_arrange(layer->output);
+	layer_counts(layer);
 	layer_claim_keyboard(layer);
 	layer_update_pointers(layer->server);
 }
@@ -265,7 +298,7 @@ static void layer_handle_map(struct wl_listener *listener, void *data) {
 static void layer_handle_unmap(struct wl_listener *listener, void *data) {
 	struct qoo_layer *layer = wl_container_of(listener, layer, unmap);
 	layer->mapped = false;
-	qoo_arrange_changed_screens(layer->server);
+	layer_counts(layer);
 	layer_drop_focus(layer);
 	qoo_layer_arrange(layer->output);
 	layer_update_pointers(layer->server);
@@ -281,6 +314,8 @@ static void layer_handle_commit(struct wl_listener *listener, void *data) {
 		wlr_scene_node_reparent(&layer->scene->tree->node,
 			layer->server->layer_shell_tree[ls->current.layer]);
 		qoo_layer_arrange(layer->output);
+	} else {
+		layer_counts(layer); // (what it draws may have another size)
 	}
 	if (layer->mapped && ls->current.keyboard_interactive ==
 			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {

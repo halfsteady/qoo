@@ -1,0 +1,912 @@
+/*
+ * Who may do what with which window.
+ *
+ * There is one ladder, for people and for agents: nothing, a grey box, see,
+ * use (click and type in it), all (move, resize and close it as well). It can
+ * be said for a person, for a desktop and for a window; for one of them by
+ * name, or for everybody. What is nearest to the window counts:
+ *
+ *   what was said of this person and this window
+ *   what they have opened themselves: all, where they may open apps
+ *   what was said of this window, for everybody
+ *   what was said of this person on this desktop
+ *   what was said of this desktop, for everybody
+ *   what this person may do in general
+ *
+ * So a box is a box, also of what they have opened there before that was said. If
+ * their own apps are to be theirs all the same, that is a choice of its own
+ * (`opens`). What comes of a window that they were let use, where they may open
+ * none, is theirs because that is said of it as it comes (toplevel.c).
+ *
+ * An admin may do everything, whatever was said: of everybody, or of them
+ * before they were one (which counts again once they are none, and until then
+ * nothing more can be said of them). A dialog goes
+ * with the window it belongs to. Somebody who only looks (a loan "to look
+ * only") never gets further than seeing. And there are outsiders: those who
+ * were let in to see something in particular. What is opened for everybody is
+ * not opened to them, though what is closed to everybody is; and so it is with a
+ * dialog, which can show a good deal more than its window (all files there are).
+ *
+ * It goes by the person, and not by what they are called or by the number of
+ * their cursor, which the next one may be given: a new loan starts afresh.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "qoo.h"
+
+static const char *const level_names[] = {"default", "nothing", "box", "see",
+	"use", "all", NULL};
+
+const char *qoo_level_name(enum qoo_level level) {
+	return level_names[level];
+}
+
+/* By its name; -1: it is none. */
+int qoo_level_by_name(const char *name) {
+	for (int i = 0; level_names[i]; i++) {
+		if (!strcmp(level_names[i], name)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* ---- what was said -------------------------------------------------------- */
+
+static enum qoo_level said(const struct qoo_access *access, uint32_t who, bool parent,
+		bool *limited) {
+	if (!who) {
+		return access->everyone;
+	}
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		if (access->of[i].who == who) {
+			if (limited) *limited = access->of[i].limited &&
+				(parent || access->of[i].level == access->of[i].inherited);
+			return parent ? access->of[i].inherited : access->of[i].level;
+		}
+	}
+	return QOO_UNSAID;
+}
+
+enum qoo_level qoo_access_said(const struct qoo_access *access, uint32_t who) {
+	return said(access, who, false, NULL);
+}
+
+/* Of everybody, with no `who`. False: there are too many already. */
+static bool say(struct qoo_access *access, uint32_t who, enum qoo_level level,
+		enum qoo_level inherited, bool limited) {
+	if (!who) {
+		access->everyone = level;
+		access->limited = limited;
+		return true;
+	}
+	int slot = -1;
+	for (int i = QOO_MAX_ACCESS - 1; i >= 0; i--) {
+		if (access->of[i].who == who) {
+			access->of[i].who = 0;
+		}
+		slot = access->of[i].who ? slot : i;
+	}
+	if (level != QOO_UNSAID && slot >= 0) {
+		access->of[slot].who = who;
+		access->of[slot].level = level;
+		access->of[slot].inherited = inherited;
+		access->of[slot].limited = limited;
+	}
+	return level == QOO_UNSAID || slot >= 0;
+}
+
+bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level level) {
+	return say(access, who, level, level, false);
+}
+
+bool qoo_access_limit(struct qoo_access *access, uint32_t who, enum qoo_level level) {
+	enum qoo_level was = qoo_access_said(access, who);
+	return (was && was <= level) || say(access, who, level, level, true);
+}
+
+/* A late activation can change who opened it. Remove what came from
+ * the first cursor, without lifting a limit from an earlier match. */
+void qoo_access_keep_limits(struct qoo_access *access) {
+	if (!access->limited) access->everyone = QOO_UNSAID;
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		if (!access->of[i].limited) access->of[i].who = 0;
+		else access->of[i].level = access->of[i].inherited;
+	}
+}
+
+bool qoo_access_none(const struct qoo_access *access) {
+	bool none = access->everyone == QOO_UNSAID;
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		none = none && !access->of[i].who;
+	}
+	return none;
+}
+
+/* Is anything said there that counts? What was said of somebody who is an admin by
+ * now does not, for as long as they are one. */
+bool qoo_access_counts(struct qoo_server *server, const struct qoo_access *access) {
+	bool any = access->everyone != QOO_UNSAID;
+	for (int i = 0; i < QOO_MAX_ACCESS && !any; i++) {
+		struct qoo_person *who = access->of[i].who ?
+			qoo_person_by_id(server, access->of[i].who) : NULL;
+		any = access->of[i].who && !(who && who->admin);
+	}
+	return any;
+}
+
+/* ---- what follows from it ------------------------------------------------- */
+
+/* What was said of a desktop. One that was made for a full-screen window goes
+ * with the desktop that window came from, the nearest ordinary one before it:
+ * NULL if there is none. */
+struct qoo_access *qoo_desktop_access(struct qoo_output *output, int desktop) {
+	if (!output || desktop < 0 || desktop >= output->ndesktops) {
+		return NULL;
+	}
+	while (desktop >= 0 && output->desktop_owner[desktop]) {
+		desktop--;
+	}
+	return desktop >= 0 ? &output->desktop_access[desktop] : NULL;
+}
+
+static enum qoo_level at_most(struct qoo_person *who, enum qoo_level level) {
+	return level > who->most ? who->most : level;
+}
+
+/* What was said for everybody, as far as that goes for them. */
+static enum qoo_level for_all(struct qoo_person *who, enum qoo_level level) {
+	return who->admin || (who->outside && level > who->level) ? QOO_UNSAID : level;
+}
+
+/* ---- kept to a desktop, for a while ----------------------------------------- */
+
+/* It is said once, of the person: these are where they may be, and all others are
+ * closed, whatever else is said of those; also ones that are not there yet, and
+ * those of a screen that is plugged in later. So there is nothing to put back
+ * when it is over. */
+
+/* Which of a screen's ordinary desktops that is, or goes with. */
+static int ordinary(struct qoo_output *output, int desktop) {
+	int n = -1;
+	for (int d = 0; d <= desktop && d < output->ndesktops; d++) {
+		n += !output->desktop_owner[d];
+	}
+	return n > 0 ? n : 0;
+}
+
+static struct qoo_keep *keep_on(struct qoo_person *who, const char *screen) {
+	for (int i = 0; i < who->nkeeps; i++) {
+		if (!strcmp(who->keep[i].screen, screen)) {
+			return &who->keep[i];
+		}
+	}
+	return NULL;
+}
+
+/* Is somebody off that one because they are being kept to another? */
+bool qoo_kept_off(struct qoo_person *who, struct qoo_output *output, int desktop) {
+	if (who->admin || !who->nkeeps || !output || desktop < 0) {
+		return false;
+	}
+	struct qoo_keep *keep = keep_on(who, output->wlr_output->name);
+	return !keep || !(keep->on & 1u << ordinary(output, desktop));
+}
+
+/* To that one (as well, if they are being kept to others already). */
+void qoo_kept_to(struct qoo_person *who, struct qoo_output *output, int desktop) {
+	struct qoo_keep *keep = keep_on(who, output->wlr_output->name);
+	if (!keep && who->nkeeps < QOO_MAX_KEEPS) {
+		keep = &who->keep[who->nkeeps++];
+		*keep = (struct qoo_keep){0};
+		snprintf(keep->screen, sizeof(keep->screen), "%s", output->wlr_output->name);
+	}
+	if (keep) { // (more screens than that: they are closed)
+		keep->on |= 1u << ordinary(output, desktop);
+	}
+	qoo_kept_save(who->server);
+}
+
+void qoo_kept_no_more(struct qoo_person *who) {
+	who->nkeeps = 0;
+	qoo_kept_save(who->server);
+}
+
+/* An ordinary desktop is put in at `index`, or taken away from there. */
+void qoo_kept_renumber(struct qoo_output *output, int index, int by) {
+	int at = 0;
+	for (int d = 0; d < index; d++) {
+		at += !output->desktop_owner[d];
+	}
+	struct qoo_person *who;
+	wl_list_for_each(who, &output->server->people, link) {
+		struct qoo_keep *keep = keep_on(who, output->wlr_output->name);
+		if (keep) {
+			uint32_t before = keep->on & ((1u << at) - 1);
+			keep->on = before | (by > 0 ? (keep->on & ~before) << 1 :
+				keep->on >> at >> 1 << at);
+		}
+	}
+	qoo_kept_save(output->server);
+}
+
+/* "n:Alex=HEADLESS-1:2|c:2=HEADLESS-1:1+3,HDMI-A-1:0", from 1; 0: none. */
+void qoo_kept_save(struct qoo_server *server) {
+	char *text = NULL;
+	size_t size;
+	FILE *out = open_memstream(&text, &size);
+	if (!out) {
+		return;
+	}
+	bool any = false;
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (!who->nkeeps || !(who->seat || who->stays)) {
+			continue;
+		}
+		fputs(any ? "|" : "", out);
+		if (who->seat) {
+			fprintf(out, "c:%u=", who->seat);
+		} else {
+			fprintf(out, "n:%s=", who->name);
+		}
+		for (int i = 0; i < who->nkeeps; i++) {
+			fprintf(out, "%s%s:", i ? "," : "", who->keep[i].screen);
+			const char *plus = "";
+			for (int d = 0; d < 32; d++) {
+				if (who->keep[i].on & 1u << d) {
+					fprintf(out, "%s%d", plus, d + 1);
+					plus = "+";
+				}
+			}
+			fputs(plus[0] ? "" : "0", out);
+		}
+		any = true;
+	}
+	const char *saved = qoo_setting_get(server, "kept");
+	if (fclose(out) == 0 && text && strcmp(saved ? saved : "", text)) {
+		qoo_setting_set(server, "kept", any ? text : NULL);
+	}
+	free(text);
+}
+
+/* All of it, or -1. */
+static int number(const char *text) {
+	size_t n = strspn(text, "0123456789");
+	return n > 0 && n < 4 && !text[n] ? atoi(text) : -1;
+}
+
+/* (What cannot be read there, in a file that was damaged or written by hand, lets
+ * nobody onto anything: they were being kept, and are, until it is said that they
+ * are no longer.) */
+void qoo_kept_load(struct qoo_server *server) {
+	const char *saved = qoo_setting_get(server, "kept");
+	char *copy = saved ? strdup(saved) : NULL, *rest = copy, *said;
+	while ((said = strsep(&rest, "|"))) {
+		char *screens = strchr(said, '='), *one;
+		if (screens) {
+			*screens++ = '\0';
+		}
+		int seat = !strncmp(said, "c:", 2) ? number(said + 2) : 0;
+		struct qoo_person *who = !strncmp(said, "n:", 2) ?
+			qoo_person_by_name(server, said + 2) :
+			seat > 0 ? qoo_person_at(server, (uint32_t)seat) : NULL;
+		while (who && (one = strsep(&screens, ","))) {
+			char *desktops = strrchr(one, ':');
+			if (!desktops || desktops == one || who->nkeeps >= QOO_MAX_KEEPS) {
+				continue;
+			}
+			*desktops++ = '\0';
+			struct qoo_keep *keep = &who->keep[who->nkeeps++];
+			*keep = (struct qoo_keep){0};
+			snprintf(keep->screen, sizeof(keep->screen), "%s", one);
+			for (char *n; (n = strsep(&desktops, "+"));) {
+				int d = number(n);
+				keep->on |= d > 0 && d <= QOO_MAX_DESKTOPS ? 1u << (d - 1) : 0;
+			}
+		}
+		if (who && !who->nkeeps) {
+			who->keep[who->nkeeps++] = (struct qoo_keep){.screen = "?"}; // (no screen's name)
+		}
+	}
+	free(copy);
+}
+
+/* ---- what they may do ------------------------------------------------------ */
+
+/* (By what was said, also of an admin: a window that opens elsewhere takes it along.) */
+static enum qoo_level desktop_level(struct qoo_person *who, const struct qoo_access *access,
+		enum qoo_why *why) {
+	enum qoo_level level = access ? qoo_access_said(access, who->id) : QOO_UNSAID;
+	*why = QOO_WHY_DESKTOP;
+	if (!level && who->admin) {
+		level = QOO_ALL;
+		*why = QOO_WHY_ADMIN;
+	}
+	if (!level && access) {
+		level = for_all(who, access->everyone);
+		*why = QOO_WHY_DESKTOP_ALL;
+	}
+	if (!level) {
+		level = who->level;
+		*why = QOO_WHY_PERSON;
+	}
+	return at_most(who, level);
+}
+
+/* What somebody may do with what is on a desktop, unless something else was
+ * said of a window there. */
+enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
+		int desktop, enum qoo_why *why) {
+	enum qoo_why spare;
+	why = why ? why : &spare;
+	if (who->admin) {
+		*why = QOO_WHY_ADMIN;
+		return at_most(who, QOO_ALL);
+	}
+	if (qoo_kept_off(who, output, desktop)) {
+		*why = QOO_WHY_KEPT;
+		return QOO_NOTHING;
+	}
+	return desktop_level(who, qoo_desktop_access(output, desktop), why);
+}
+
+/* The desktop whose word counts for a window. (One that is on every desktop is not on
+ * any of them; and one that is here because its screen has gone was not put here by
+ * anybody.) */
+static enum qoo_level level_around(struct qoo_person *who, struct qoo_toplevel *toplevel,
+		enum qoo_why *why) {
+	bool loose = toplevel->sticky || toplevel->home.screen[0];
+	return qoo_level_on(who, loose ? NULL : toplevel->output, toplevel->desktop, why);
+}
+
+/* Have they opened it, where that makes it theirs? */
+bool qoo_window_own(struct qoo_person *who, struct qoo_toplevel *toplevel) {
+	return toplevel->opened_by == who->id &&
+		(who->opens || level_around(who, toplevel, NULL) >= QOO_USE);
+}
+
+/* What somebody may do with a window, and why. */
+enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *toplevel,
+		enum qoo_why *why) {
+	enum qoo_why spare;
+	why = why ? why : &spare;
+	enum qoo_level level = QOO_UNSAID, all = QOO_UNSAID, most = QOO_ALL;
+	enum qoo_level ceiling = QOO_ALL;
+	int depth = 0;
+	if (who->admin) {
+		*why = QOO_WHY_ADMIN;
+		return at_most(who, QOO_ALL);
+	}
+	for (struct qoo_toplevel *at = toplevel; at && depth < 16;
+			at = qoo_toplevel_parent(at), depth++) {
+		bool limited = false;
+		level = said(&at->access, who->id, at != toplevel, &limited);
+		if (limited && level) {
+			if (level < most) most = level;
+			level = QOO_UNSAID;
+		}
+		*why = QOO_WHY_WINDOW;
+		if (!level && qoo_window_own(who, at)) {
+			level = QOO_ALL;
+			*why = QOO_WHY_OPENED;
+		}
+		if (level && (at == toplevel || !who->outside)) {
+			if (level > most) {
+				*why = QOO_WHY_WINDOW;
+				level = most;
+			}
+			return at_most(who, level);
+		}
+		most = level && level < most ? level : most; // (what its window is not, it is not)
+		if (!all) {
+			enum qoo_level everyone = for_all(who, at->access.everyone);
+			if (!at->access.limited) all = everyone;
+			else if (everyone && everyone < ceiling) ceiling = everyone;
+		}
+	}
+	*why = QOO_WHY_WINDOW_ALL;
+	level = all ? at_most(who, all) : level_around(who, toplevel, why);
+	if (level > ceiling) {
+		*why = QOO_WHY_WINDOW_ALL;
+		level = ceiling;
+	}
+	if (level > most) {
+		*why = QOO_WHY_WINDOW;
+		level = most;
+	}
+	return level;
+}
+
+/* Only ordinary windows, with no parent. A personal exception above
+ * the rule for everybody would be a grant, even on an open desktop. */
+void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits) {
+	if (qoo_access_none(&w->access)) return;
+	struct qoo_output *out = w->sticky || w->home.screen[0] ? NULL : w->output;
+	struct qoo_access *desk = qoo_desktop_access(out, w->desktop);
+	enum qoo_level usual = desk && desk->everyone ? desk->everyone :
+		qoo_level_chosen(w->server, false);
+	enum qoo_level all = w->access.everyone;
+	if (all && all < usual) qoo_access_limit(limits, 0, all);
+	struct qoo_person *who;
+	wl_list_for_each(who, &w->server->people, link) {
+		bool opened = qoo_window_own(who, w);
+		enum qoo_level base = opened ? at_most(who, QOO_ALL) :
+			qoo_level_on(who, out, w->desktop, NULL);
+		enum qoo_level group = opened ? QOO_UNSAID : for_all(who, all);
+		enum qoo_level level = said(&w->access, who->id, true, NULL);
+		if (group && group < base && !level) qoo_access_limit(limits, 0, group);
+		if (level && level < base && (!group || level < group)) {
+			qoo_access_limit(limits, who->id, level);
+		}
+	}
+}
+
+bool qoo_may(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
+		enum qoo_level level) {
+	/* (And of what is in a picture of their own, what is there.) */
+	return !cursor || ((!cursor->guest || cursor->own || qoo_audience_has(cursor->server,
+		cursor->guest, toplevel)) && qoo_level_of(cursor->who, toplevel, NULL) >= level);
+}
+
+bool qoo_may_use(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	return qoo_may(cursor, toplevel, QOO_USE);
+}
+
+/* May it open apps where it is? (One who may do no more than look opens
+ * nothing, unless they may use what they open themselves.) */
+bool qoo_may_open(struct qoo_cursor *cursor) {
+	if (!cursor || !cursor->who || cursor->who->opens) {
+		return true;
+	}
+	struct qoo_output *output = NULL;
+	int desktop = qoo_cursor_desktop(cursor, &output);
+	return qoo_level_on(cursor->who, output, desktop, NULL) >= QOO_USE;
+}
+
+/* Is there anything that is not this cursor's to use, as things are in
+ * general? (Notifications, and other programs' bars, go by that.) */
+bool qoo_held(struct qoo_cursor *cursor) {
+	return cursor && cursor->who && !cursor->who->admin &&
+		at_most(cursor->who, cursor->who->level) < QOO_USE;
+}
+
+/* A bar, a launcher, or whatever else another program shows around the windows
+ * or behind them. */
+bool qoo_may_use_layer(struct qoo_cursor *cursor, struct qoo_layer *layer) {
+	return !(cursor && cursor->guest) && // (nor is it in their picture)
+		(!qoo_held(cursor) || layer->lent_to == cursor->id);
+}
+
+/* ---- making it so --------------------------------------------------------- */
+
+/* Is it holding a button down on something that is not its to use? */
+static bool pressed_on_other(struct qoo_cursor *cursor) {
+	struct wlr_surface *surface = cursor->grab_surface;
+	if (!surface) {
+		return false;
+	}
+	struct qoo_toplevel *toplevel = qoo_toplevel_of_surface(surface);
+	struct wlr_layer_surface_v1 *layer =
+		wlr_layer_surface_v1_try_from_wlr_surface(wlr_surface_get_root_surface(surface));
+	return (toplevel && !qoo_may_use(cursor, toplevel)) || (layer && layer->data &&
+		!qoo_may_use_layer(cursor, layer->data));
+}
+
+/* Something may have been taken from somebody that they have in their hands. */
+void qoo_access_sweep(struct qoo_server *server) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		qoo_launcher_obey(cursor);
+		qoo_primary_obey(cursor);
+		struct qoo_toplevel *focus = cursor->focus;
+		struct qoo_layer *layer = cursor->layer_focus;
+		bool typing = focus && !qoo_may_use(cursor, focus);
+		bool in_layer = layer && !qoo_may_use_layer(cursor, layer);
+		bool holding = cursor->grabbed && !qoo_may(cursor, cursor->grabbed, QOO_ALL);
+		if (!typing && !in_layer && !holding && !pressed_on_other(cursor)) {
+			continue;
+		}
+		qoo_grant_narrowed(server, cursor->id); // (a drag or a text under way ends)
+		cursor->snap = QOO_TILE_NONE; // (what it was moving stays where it is)
+		qoo_cursor_end_interactive(cursor);
+		qoo_cursor_drop_buttons(cursor);
+		if (in_layer) {
+			qoo_synth_release(cursor);
+			qoo_cursor_set_layer_focus(cursor, NULL);
+		}
+		if (typing) {
+			qoo_synth_release(cursor);
+			qoo_cursor_forget_toplevel(cursor, focus);
+			qoo_toplevel_refresh_focus(focus);
+		}
+		qoo_cursor_update_pointer(cursor, qoo_now_msec());
+	}
+}
+
+/* What somebody may do with each window; of 0, in general. */
+struct qoo_had {
+	uint32_t window;
+	enum qoo_level level;
+};
+
+/* Something is about to be said: remember what everybody may do now. */
+void qoo_access_before(struct qoo_server *server) {
+	size_t n = (size_t)wl_list_length(&server->toplevels) + 2; // (the last: none)
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		free(who->had);
+		who->had = calloc(n, sizeof(*who->had));
+		who->had[0].level = at_most(who, who->admin ? QOO_ALL : who->level);
+		struct qoo_toplevel *toplevel;
+		int i = 1;
+		wl_list_for_each(toplevel, &server->toplevels, link) {
+			who->had[i++] = (struct qoo_had){toplevel->id,
+				qoo_level_of(who, toplevel, NULL)};
+		}
+	}
+}
+
+/* May they do less than before with anything? */
+static bool has_less(struct qoo_person *who) {
+	bool less = who->had && who->had[0].level >
+		at_most(who, who->admin ? QOO_ALL : who->level);
+	for (int i = 1; who->had && who->had[i].window; i++) {
+		struct qoo_toplevel *toplevel =
+			qoo_toplevel_by_id(who->server, who->had[i].window);
+		less = less || (toplevel && who->had[i].level > qoo_level_of(who, toplevel, NULL));
+	}
+	free(who->had);
+	who->had = NULL;
+	return less;
+}
+
+/* It was said: whatever follows from it is so when this is done. What those who
+ * may do less than before have seen till now no longer counts. */
+void qoo_access_after(struct qoo_server *server) {
+	qoo_desktops_obey(server);
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		struct qoo_cursor *cursor = qoo_person_cursor(who);
+		bool less = has_less(who);
+		if (less && cursor) {
+			qoo_grant_narrowed(server, cursor->id);
+		}
+		qoo_audience_settle(server, who, less);
+	}
+	qoo_access_sweep(server);
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		qoo_cursor_update_pointer(cursor, qoo_now_msec());
+	}
+	qoo_panel_update(server);
+}
+
+static bool window_say(struct qoo_toplevel *toplevel, uint32_t who,
+		enum qoo_level level, enum qoo_level inherited, bool limited) {
+	qoo_access_before(toplevel->server);
+	bool done = say(&toplevel->access, who, level, inherited, limited);
+	if (done && level == inherited) qoo_reopen_access_changed(toplevel);
+	qoo_access_after(toplevel->server);
+	qoo_toplevel_refresh_focus(toplevel); // (its title says so)
+	return done;
+}
+
+/* False: there are too many already, or they are an admin. */
+bool qoo_window_say(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level) {
+	struct qoo_person *of = who ? qoo_person_by_id(toplevel->server, who) : NULL;
+	return !(of && of->admin && level) && window_say(toplevel, who, level, level, false);
+}
+
+/* The question was about just this one. Leave even an earlier restriction
+ * on its dialogs in force, also for those that have yet to open. */
+bool qoo_window_allow_one(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level) {
+	bool limited = false;
+	enum qoo_level inherited = said(&toplevel->access, who, true, &limited);
+	return who && window_say(toplevel, who, level, inherited, limited);
+}
+
+/* Somebody has gone for good: their places are free for others. */
+void qoo_access_forget(struct qoo_server *server, uint32_t who) {
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		toplevel->opened_by = toplevel->opened_by == who ? 0 : toplevel->opened_by;
+		if (qoo_access_said(&toplevel->access, who)) {
+			qoo_access_say(&toplevel->access, who, QOO_UNSAID);
+			qoo_toplevel_refresh_focus(toplevel);
+		}
+	}
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		for (int d = 0; d < QOO_MAX_DESKTOPS; d++) {
+			qoo_access_say(&output->desktop_access[d], who, QOO_UNSAID);
+		}
+	}
+}
+
+/* ---- keeping it ------------------------------------------------------------ */
+
+/* What was said of a screen's ordinary desktops, for another run: "*=see",
+ * "c:2=nothing" for the one with that cursor at the main screen, "n:Name=use".
+ * (Not of agents, who come and go.) */
+void qoo_desktop_access_save(struct qoo_output *output) {
+	struct qoo_server *server = output->server;
+	char *value = NULL, key[96];
+	size_t size = 0;
+	FILE *out = open_memstream(&value, &size);
+	bool any = false, first = true;
+	for (int d = 0; d < output->ndesktops; d++) {
+		if (output->desktop_owner[d]) {
+			continue;
+		}
+		const struct qoo_access *access = &output->desktop_access[d];
+		fputs(first ? "" : "|", out);
+		first = false;
+		const char *comma = "";
+		if (access->everyone) {
+			fprintf(out, "*=%s", qoo_level_name(access->everyone));
+			comma = ",";
+			any = true;
+		}
+		for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+			struct qoo_person *who = access->of[i].who ?
+				qoo_person_by_id(server, access->of[i].who) : NULL;
+			if (!who || !(who->seat || who->stays)) {
+				continue;
+			}
+			fputs(comma, out);
+			if (who->seat) {
+				fprintf(out, "c:%u", who->seat);
+			} else {
+				fprintf(out, "n:%s", who->name);
+			}
+			fprintf(out, "=%s", qoo_level_name(access->of[i].level));
+			comma = ",";
+			any = true;
+		}
+	}
+	fclose(out);
+	snprintf(key, sizeof(key), "desktop_access.%s", output->wlr_output->name);
+	qoo_setting_set(server, key, any ? value : NULL);
+	free(value);
+	/* (What there was before.) */
+	snprintf(key, sizeof(key), "desktop_closed.%s", output->wlr_output->name);
+	qoo_setting_set(server, key, NULL);
+	snprintf(key, sizeof(key), "desktop_use.%s", output->wlr_output->name);
+	qoo_setting_set(server, key, NULL);
+}
+
+/* Is that one of those in what is kept under such a key? */
+static bool kept_there(struct qoo_server *server, const char *key, const char *its) {
+	size_t n = strlen(its);
+	for (int i = 0; i < server->nkv; i++) {
+		const char *value = server->kv[i].value, *at = value;
+		bool this = !strncmp(server->kv[i].key, key, strlen(key));
+		for (; this && (at = strstr(at, its)); at++) {
+			if ((at == value || at[-1] == '|' || at[-1] == ',') &&
+					(its[n - 1] == '=' || !at[n] || strchr("|,", at[n]))) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* Was something said of them by name on any desktop, also of a screen that is not
+ * here just now? */
+bool qoo_access_saved(struct qoo_server *server, const char *name) {
+	char its[64];
+	snprintf(its, sizeof(its), "n:%s=", name);
+	return kept_there(server, "desktop_access.", its);
+}
+
+/* Or of whoever has the cursor with that number at the main screen: or are they being
+ * kept to a desktop? */
+bool qoo_access_saved_at(struct qoo_server *server, uint32_t seat) {
+	char its[32];
+	snprintf(its, sizeof(its), "c:%u=", seat);
+	if (kept_there(server, "desktop_access.", its) || kept_there(server, "kept", its)) {
+		return true;
+	}
+	/* (As it was kept before there were people: "|2,3||".) */
+	snprintf(its, sizeof(its), "%u", seat);
+	return kept_there(server, "desktop_closed.", its);
+}
+
+/* Somebody who is known by name is called something else from now on, or (NULL)
+ * is not known any more. So it is in what is remembered of the desktops, and of
+ * those of screens that are not here just now. */
+void qoo_access_renamed(struct qoo_server *server, const char *was, const char *name) {
+	static const char desktops[] = "desktop_access.";
+	char its[64];
+	int n = snprintf(its, sizeof(its), "n:%s=", was);
+	for (int i = 0; i < server->nkv; i++) {
+		char key[96], *text = NULL, *said;
+		size_t size;
+		if (strncmp(server->kv[i].key, desktops, sizeof(desktops) - 1) ||
+				!strstr(server->kv[i].value, its)) {
+			continue;
+		}
+		snprintf(key, sizeof(key), "%s", server->kv[i].key);
+		char *copy = strdup(server->kv[i].value), *rest = copy, *row;
+		FILE *out = copy ? open_memstream(&text, &size) : NULL;
+		bool any = false, changed = false;
+		for (int d = 0; out && (row = strsep(&rest, "|")); d++) {
+			fputs(d ? "|" : "", out);
+			bool first = true;
+			while ((said = strsep(&row, ","))) {
+				bool this = !strncmp(said, its, (size_t)n);
+				changed = changed || this;
+				if (!said[0] || (this && !name)) {
+					continue;
+				}
+				fputs(first ? "" : ",", out);
+				if (this) {
+					fprintf(out, "n:%s=%s", name, said + n);
+				} else {
+					fputs(said, out);
+				}
+				first = false;
+				any = true;
+			}
+		}
+		if (out && fclose(out) == 0 && text && changed) {
+			qoo_setting_set(server, key, any ? text : NULL);
+			i = -1; // (they are in another order now)
+		}
+		free(text);
+		free(copy);
+	}
+}
+
+static bool load_one(struct qoo_server *server, struct qoo_access *access, char *said, bool old) {
+	char *is = strchr(said, '=');
+	int level = old ? QOO_NOTHING : is ? qoo_level_by_name(is + 1) : -1;
+	if (is) *is = '\0';
+	if (level <= QOO_UNSAID) return false;
+	if (!strcmp(said, "*")) return qoo_access_say(access, 0, level);
+	int seat = number(!old && !strncmp(said, "c:", 2) ? said + 2 : said);
+	struct qoo_person *who = !strncmp(said, "n:", 2) ?
+		qoo_person_by_name(server, said + 2) :
+		seat > 0 ? qoo_person_at(server, seat) : NULL;
+	if (!who && !strncmp(said, "n:", 2) && said[2]) {
+		/* A valid row can outlive the person it was about. */
+		char name[sizeof(who->name)];
+		qoo_person_clean(name, sizeof(name), said + 2);
+		return !strcmp(name, said + 2);
+	}
+	return who && qoo_access_say(access, who->id, level);
+}
+
+/* The same rules apply to a screen that is away. Read just the row
+ * needed for a returning window, or every row for an attached screen. */
+static bool read_desktops(struct qoo_server *server, const char *screen, int first,
+		int count, struct qoo_access *access) {
+	char key[96];
+	snprintf(key, sizeof(key), "desktop_access.%s", screen);
+	const char *saved = qoo_setting_get(server, key);
+	bool old = !saved;
+	if (old) {
+		snprintf(key, sizeof(key), "desktop_closed.%s", screen);
+		saved = qoo_setting_get(server, key);
+	}
+	if (!saved) return true;
+	char *copy = strdup(saved), *rest = copy, *row;
+	if (!copy) return false;
+	bool ok = true;
+	for (int d = 0; d < first + count && (row = strsep(&rest, "|")); d++) {
+		if (d < first) continue;
+		char *said;
+		while ((said = strsep(&row, ","))) {
+			if (*said && !load_one(server, &access[d - first], said, old)) ok = false;
+		}
+	}
+	free(copy);
+	return ok;
+}
+
+void qoo_desktop_access_load(struct qoo_output *output) {
+	memset(output->desktop_access, 0, sizeof(output->desktop_access));
+	read_desktops(output->server, output->wlr_output->name, 0,
+		output->ndesktops, output->desktop_access);
+}
+
+/* Keep the old desktop's restrictions with a window that must open
+ * elsewhere. Never extend a person's list of permitted screens. */
+bool qoo_carry_desktop_limits(struct qoo_server *server, const char *screen, int number,
+		struct qoo_person *owner, struct qoo_output *out, int desk, struct qoo_access *limits) {
+	struct qoo_access source = {0};
+	if (!read_desktops(server, screen, number, 1, &source)) return false;
+	struct qoo_access *dest = qoo_desktop_access(out, desk);
+	enum qoo_level usual = qoo_level_chosen(server, false);
+	/* With no known destination, carry only rules for the old
+	 * desktop. A person's usual access follows them already. */
+	enum qoo_level before = source.everyone ? source.everyone : out ? usual : QOO_ALL;
+	enum qoo_level after = dest && dest->everyone ? dest->everyone : out ? usual : QOO_ALL;
+	if (before < after) qoo_access_limit(limits, 0, before);
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who == owner) continue; // they opened it on the old desktop too
+		enum qoo_why why;
+		enum qoo_level was = desktop_level(who, &source, &why);
+		if (who->nkeeps) {
+			struct qoo_keep *keep = keep_on(who, screen);
+			if (!keep || !(keep->on & (1u << number))) {
+				was = QOO_NOTHING;
+				why = QOO_WHY_KEPT;
+			}
+		}
+		enum qoo_level now = out ? qoo_level_on(who, out, desk, NULL) : QOO_ALL;
+		if (was >= now || (!out && (why == QOO_WHY_PERSON || why == QOO_WHY_ADMIN))) continue;
+		uint32_t id = why == QOO_WHY_DESKTOP_ALL ? 0 : who->id;
+		if (!qoo_access_limit(limits, id, was)) return false;
+	}
+	return true;
+}
+
+/* ---- telling ---------------------------------------------------------------- */
+
+/* By cursor, for programs that go by those: the ones something is open to for
+ * use ("all" if that was said of everybody). */
+void qoo_access_cursors(struct qoo_server *server, FILE *out,
+		const struct qoo_access *access) {
+	if (access->everyone >= QOO_USE) {
+		fputs("\"all\"", out);
+		return;
+	}
+	bool first = true;
+	fputc('[', out);
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		struct qoo_person *who = access->of[i].who ?
+			qoo_person_by_id(server, access->of[i].who) : NULL;
+		struct qoo_cursor *cursor = who ? qoo_person_cursor(who) : NULL;
+		uint32_t id = cursor ? cursor->id : who ? who->seat : 0;
+		if (id && access->of[i].level >= QOO_USE) {
+			fprintf(out, "%s%u", first ? "" : ",", id);
+			first = false;
+		}
+	}
+	fputc(']', out);
+}
+
+/* {"everyone":"see","people":{"3":"use"}} */
+void qoo_access_write(FILE *out, const struct qoo_access *access) {
+	fputs("{\"everyone\":", out);
+	qoo_json_string(out, qoo_level_name(access->everyone));
+	fputs(",\"people\":{", out);
+	bool first = true;
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		if (access->of[i].who) {
+			fprintf(out, "%s\"%u\":\"%s\"", first ? "" : ",", access->of[i].who,
+				qoo_level_name(access->of[i].level));
+			first = false;
+		}
+	}
+	fputs("}}", out);
+}
+
+/* For a window's title: what is out of the ordinary. "" if nothing is, or if
+ * there is nothing (NULL) that it could be said of. */
+void qoo_access_words(struct qoo_server *server, const struct qoo_access *access,
+		char *text, size_t size) {
+	static const char *const words[] = {"", "nobody sees it", "a grey box to others",
+		"others can look", "others can use it", "everybody can do everything"};
+	if (!access) {
+		text[0] = '\0';
+		return;
+	}
+	size_t n = (size_t)snprintf(text, size, "%s", words[access->everyone]);
+	static const char *const one[] = {"", "not %s", "%s sees a box", "%s can look",
+		"%s can use it", "%s can do everything"};
+	for (int i = 0; i < QOO_MAX_ACCESS && n + 1 < size; i++) {
+		struct qoo_person *who = access->of[i].who ?
+			qoo_person_by_id(server, access->of[i].who) : NULL;
+		if (who && !who->admin) {
+			char said[96];
+			snprintf(said, sizeof(said), one[access->of[i].level], who->name);
+			n += (size_t)snprintf(text + n, size - n, "%s%s", n ? ", " : "", said);
+		}
+	}
+}

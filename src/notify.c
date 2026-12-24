@@ -18,32 +18,40 @@
 #include "qoo.h"
 #include "shell.h"
 
-#define TOAST_WIDTH 360
 #define TOAST_GAP 8
 #define TOAST_MARGIN 12
 #define TOAST_VISIBLE 4       // per screen; the rest wait their turn
 #define TOAST_DEFAULT_MS 6000
-#define TOAST_MOST 60         // kept at once; past that the oldest waiting one goes
+#define TOAST_MOST 60         // kept at once, across all screens
 
 /* A question has two buttons, and takes no click in its first moments where
  * it is: it may have come up under a pointer that was about to press on
  * something else. */
 #define QUESTION_LINES 14
-#define QUESTION_BUTTON_H 30
 #define QUESTION_SETTLE_MS 500
 
 struct toast {
 	struct wl_list link; // qoo_notify.toasts, oldest first
 	struct qoo_notify *notify;
 	uint32_t id;
+	uint64_t version;
 	char *app, *icon, *summary, *body;
 	uint32_t cursor_id;
+	uint32_t source; // cursor serial, as its number may be used again
 	float color[4];
 	bool has_color;
 	bool default_action;
-	bool question; // qoo's own (qoo_notify_ask): with buttons to answer it
-	uint32_t there_since; // when it came to where it is
+	bool question; // qoo's own (qoo_notify_ask): with buttons to answer it,
+	int button_h;
+	bool window_request; // ... for a window: what that is called is not for everybody
+	char *about;   // whom it is about (or NULL), whose letter it has,
+	char no[24], yes[24]; // and what is on the buttons
+	uint32_t there_since; // when it came to where it is, as big as it is
+	struct wlr_box there;
 	int timeout_ms; // 0: stays until dismissed
+	int unread_ms, reading_ms; // remaining time out of sight and in sight
+	uint32_t since;
+	bool reading;
 	struct qoo_output *output;
 	struct wl_event_source *timer;
 	struct wlr_scene_buffer *node;
@@ -73,6 +81,7 @@ struct qoo_notify {
 	struct wl_list toasts;
 	struct wl_list buses;
 	uint32_t next_id;
+	uint64_t version;
 };
 
 enum close_reason {
@@ -85,17 +94,31 @@ static void notify_layout(struct qoo_notify *notify);
 
 /* ---- drawing ----------------------------------------------------------- */
 
+static struct qoo_output *toast_output(struct toast *toast);
+
+/* As wide as they are, or as there is room for. */
+static int toast_width(struct toast *toast) {
+	struct qoo_output *output = toast_output(toast);
+	int room = output ? output->usable.width - 2 * TOAST_MARGIN : 0;
+	return room <= 0 || room > TOAST_WIDTH ? TOAST_WIDTH : room < 200 ? 200 : room;
+}
+
 /* Where a question's buttons are, from its corner: 0 to refuse, 1 to allow. */
 static struct wlr_box question_button(struct toast *toast, int which) {
-	const int pad = 12, gap = 8, width = (TOAST_WIDTH - 2 * pad - 4 - gap) / 2;
+	const int pad = 12, gap = 8, width = (toast->box.width - 2 * pad - 4 - gap) / 2;
 	return (struct wlr_box){pad + 4 + which * (width + gap),
-		toast->box.height - pad - QUESTION_BUTTON_H, width, QUESTION_BUTTON_H};
+		toast->box.height - pad - toast->button_h, width, toast->button_h};
+}
+
+static int button_height(struct toast *toast) {
+	struct qoo_output *output = toast_output(toast);
+	return output && qoo_phone_area(&output->usable) ? 40 : 30;
 }
 
 static void toast_render(struct toast *toast) {
 	const int pad = 12, icon = 32;
-	int text_x = pad + 4 + icon + 10;
-	int text_w = TOAST_WIDTH - text_x - pad;
+	int text_x = pad + 4 + icon + 10, wide = toast_width(toast);
+	int text_w = wide - text_x - pad;
 	bool has_app = toast->app && toast->app[0];
 	bool has_body = toast->body && toast->body[0];
 	/* (A question is shown whole: nothing that is being agreed to may be
@@ -110,15 +133,16 @@ static void toast_render(struct toast *toast) {
 		body_h = qoo_text_block(NULL, "Sans 9", toast->body, 0, 0, text_w, lines, NULL);
 	}
 	int text_h = app_h + (has_app ? 2 : 0) + summary_h + (has_body ? 3 + body_h : 0);
+	toast->button_h = toast->question ? button_height(toast) : 0;
 	int height = (text_h > icon ? text_h : icon) + 2 * pad +
-		(toast->question ? QUESTION_BUTTON_H + pad : 0);
+		(toast->question ? toast->button_h + pad : 0);
 
 	struct wlr_buffer *buffer;
-	cairo_t *cr = qoo_canvas_begin(TOAST_WIDTH, height, &buffer);
+	cairo_t *cr = qoo_canvas_begin(wide, height, &buffer);
 	if (!cr) {
 		return;
 	}
-	qoo_rounded_rect(cr, 0.5, 0.5, TOAST_WIDTH - 1, height - 1, 10);
+	qoo_rounded_rect(cr, 0.5, 0.5, wide - 1, height - 1, 10);
 	cairo_set_source_rgba(cr, 0.125, 0.135, 0.175, 0.97);
 	cairo_fill_preserve(cr);
 	cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
@@ -134,7 +158,8 @@ static void toast_render(struct toast *toast) {
 	}
 	cairo_fill(cr);
 
-	qoo_icon_draw(cr, toast->icon, has_app ? toast->app : toast->summary,
+	qoo_icon_draw(cr, toast->icon, has_app ? toast->app :
+		toast->about ? toast->about : toast->summary,
 		pad + 4, pad, icon);
 
 	const float dim[4] = {0.62f, 0.65f, 0.72f, 1.0f};
@@ -150,11 +175,11 @@ static void toast_render(struct toast *toast) {
 	if (has_body) {
 		qoo_text_block(cr, "Sans 9", toast->body, text_x, y, text_w, lines, soft);
 	}
-	toast->box.width = TOAST_WIDTH;
+	toast->box.width = wide;
 	toast->box.height = height;
 	for (int i = 0; toast->question && i < 2; i++) {
 		struct wlr_box box = question_button(toast, i);
-		const char *label = i ? "Allow" : "Refuse";
+		const char *label = i ? toast->yes : toast->no;
 		int th;
 		qoo_rounded_rect(cr, box.x + 0.5, box.y + 0.5, box.width - 1,
 			box.height - 1, 7);
@@ -179,7 +204,7 @@ static struct qoo_output *toast_output(struct toast *toast) {
 	struct qoo_server *server = toast->notify->server;
 	struct qoo_output *output, *last = NULL;
 	wl_list_for_each(output, &server->outputs, link) {
-		if (!output->wlr_output->enabled) {
+		if (!qoo_output_enabled(output)) {
 			continue;
 		}
 		if (output == toast->output) {
@@ -190,38 +215,95 @@ static struct qoo_output *toast_output(struct toast *toast) {
 	return last;
 }
 
+/* Give a question its whole reading time. Also give up after that much time
+ * out of sight in all, so one that never fits cannot hold up the next. */
+static void question_visible(struct toast *toast, bool visible) {
+	if (!toast->question || toast->timeout_ms <= 0 || visible == toast->reading) {
+		return;
+	}
+	uint32_t now = qoo_now_msec();
+	int *left = toast->reading ? &toast->reading_ms : &toast->unread_ms;
+	uint32_t used = now - toast->since;
+	if (used >= (uint32_t)*left) {
+		return; // the timer is due already
+	}
+	*left -= (int)used;
+	toast->reading = visible;
+	toast->since = now;
+	if (visible) {
+		toast->there_since = now;
+	}
+	wl_event_source_timer_update(toast->timer, visible ? toast->reading_ms : toast->unread_ms);
+}
+
+/* Count where it actually was, even if its cursor or screen has gone. */
+static void changed_at(struct toast *toast, const struct wlr_box *box) {
+	struct qoo_server *server = toast->notify->server;
+	struct qoo_output *output;
+	struct wlr_box part;
+	if (server->locked) {
+		return;
+	}
+	wl_list_for_each(output, &server->outputs, link) {
+		if (!output->going && wlr_box_intersection(&part, &output->box, box)) {
+			qoo_arrange_changed(server, output);
+		}
+	}
+}
+
 static void notify_layout(struct qoo_notify *notify) {
-	qoo_arrange_changed_screens(notify->server);
 	struct qoo_server *server = notify->server;
 	struct qoo_output *output;
+	struct toast *toast;
+	wl_list_for_each(toast, &notify->toasts, link) {
+		if (!toast_output(toast)) {
+			question_visible(toast, false);
+			wlr_scene_node_set_enabled(&toast->node->node, false);
+		}
+	}
 	wl_list_for_each(output, &server->outputs, link) {
 		struct wlr_box area = output->usable;
 		int y = area.y + TOAST_MARGIN, shown = 0;
-		struct toast *toast;
 		wl_list_for_each(toast, &notify->toasts, link) {
 			if (toast_output(toast) != output) {
 				continue;
 			}
+			if (toast->box.width != toast_width(toast) ||
+					(toast->question && toast->button_h != button_height(toast))) {
+				toast_render(toast); // (it is on another screen, or that has another size)
+			}
+			bool was = toast->node->node.enabled;
 			bool fits = area.width > 0 && shown < TOAST_VISIBLE &&
+				(!toast->question || area.width >= toast->box.width + 2 * TOAST_MARGIN) &&
 				y + toast->box.height <= area.y + area.height;
 			if (fits) {
-				int x = area.x + area.width - TOAST_WIDTH - TOAST_MARGIN;
-				if (!toast->node->node.enabled || toast->box.x != x ||
-						toast->box.y != y) {
-					toast->there_since = qoo_now_msec();
-				}
-				toast->box.x = x;
+				toast->box.x = area.x + area.width - toast->box.width - TOAST_MARGIN;
 				toast->box.y = y;
+				/* (Made narrower, a question has one answer where the other was: what
+				 * is on its way to that is no answer.) */
+				if (!was || !wlr_box_equal(&toast->box, &toast->there)) {
+					if (was) {
+						changed_at(toast, &toast->there);
+					}
+					changed_at(toast, &toast->box);
+					toast->there_since = qoo_now_msec();
+					toast->there = toast->box;
+				} else if (!toast->shown) {
+					changed_at(toast, &toast->box); // replaced in place
+				}
 				wlr_scene_node_set_position(&toast->node->node, toast->box.x,
 					toast->box.y);
 				y += toast->box.height + TOAST_GAP;
 				shown++;
-				if (!toast->shown && toast->timeout_ms > 0) {
+				if (!toast->shown && toast->timeout_ms > 0 && !toast->question) {
 					/* The clock starts when it can actually be read. */
 					wl_event_source_timer_update(toast->timer, toast->timeout_ms);
 				}
+			} else if (was) {
+				changed_at(toast, &toast->there);
 			}
-			if (fits && !toast->shown && !toast->node->node.enabled) {
+			question_visible(toast, fits && !server->locked);
+			if (fits && !toast->shown && !was) {
 				qoo_fade_in(output, toast->node);
 			}
 			toast->shown = toast->shown || fits;
@@ -275,6 +357,10 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	struct qoo_notify *notify = toast->notify;
 	struct notify_bus *bus = toast->bus;
 	uint32_t id = toast->id;
+	bool window_request = toast->window_request;
+	if (toast->node->node.enabled) {
+		changed_at(toast, &toast->there);
+	}
 	wl_list_remove(&toast->link);
 	wl_event_source_remove(toast->timer);
 	wlr_scene_node_destroy(&toast->node->node);
@@ -282,10 +368,16 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	free(toast->icon);
 	free(toast->summary);
 	free(toast->body);
+	free(toast->about);
 	free(toast);
+	if (window_request) {
+		qoo_window_answer(notify->server, id, false);
+	}
 	qoo_grant_ask_closed(notify->server, id);
+	qoo_signin_closed(notify->server, id);
 	notify_emit_closed(bus, id, reason);
 	notify_layout(notify);
+	qoo_notices_changed(notify->server);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &notify->server->cursors, link) {
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());
@@ -351,22 +443,349 @@ static char *clamped(const char *text, size_t most) {
 	return copy;
 }
 
-/* An app that sends them by the hundred does not get to keep them all: past
- * a limit the oldest that is still waiting to be seen makes room. */
-static void notify_make_room(struct qoo_notify *notify) {
+/* A person keeps their own copies. No client, cursor, window or output
+ * pointer outlives the event. An id can be replaced while still live. */
+struct notice_place {
+	uint32_t output;
+	int desktop;
+};
+
+struct notice_target {
+	bool gone;
+	struct qoo_toplevel *only;
+};
+
+struct notice {
+	uint64_t version;
+	uint32_t id, last_opening, agent;
+	uint64_t client;
+	time_t when;
+	struct notice_place *places;
+	int nplaces;
+	char text[2416]; // clamped app, summary and body, with separators
+};
+
+struct qoo_history {
+	int count;
+	uint64_t opened; // through this version, including an empty list
+	struct notice recent[QOO_RECENT]; // newest first
+};
+
+static bool personal(struct qoo_cursor *by) {
+	/* Lending an existing cursor does not lend its person's history. */
+	return by && !by->server->locked && (!by->guest || by->own) &&
+		(!qoo_lent(by) || by->who->agent);
+}
+
+void qoo_history_free(struct qoo_history *h) {
+	for (int i = 0; h && i < h->count; i++) {
+		free(h->recent[i].places);
+	}
+	free(h);
+}
+
+static bool allowed_here(struct qoo_cursor *by, const struct notice_place *place,
+		bool direct, bool act) {
+	struct qoo_output *out;
+	wl_list_for_each(out, &by->server->outputs, link) {
+		if (out->serial != place->output) {
+			continue;
+		}
+		int d = place->desktop;
+		if (out->going || wlr_box_empty(&out->box) || !qoo_desktop_named_to(out, d, by) ||
+				qoo_level_on(by->who, out, d, NULL) < (act ? QOO_USE : QOO_SEE)) {
+			return false;
+		}
+		/* A message to one cursor, with no window. On a shared monitor
+		 * keep the names of private desktops off other desktops too. */
+		if (direct && !by->own && (out != qoo_cursor_output(by) || d != out->desktop)) {
+			struct qoo_access *access = qoo_desktop_access(out, d);
+			if (!access || qoo_access_counts(by->server, access) || out->desktop_owner[d]) {
+				return false;
+			}
+			struct qoo_person *who;
+			wl_list_for_each(who, &by->server->people, link) {
+				if (who->seat && qoo_level_on(who, out, d, NULL) < QOO_SEE) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+	return false;
+}
+
+/* The sender identified a client. Every mapped window must be
+ * readable, even one that opened later. Only an opening that existed
+ * at arrival can keep the message alive or be visited from it. */
+static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
+		struct notice_target *target) {
+	if (!personal(by) || n->agent != (by->who->agent ? by->serial : 0)) {
+		return false;
+	}
+	for (int i = 0; i < n->nplaces; i++) {
+		if (!allowed_here(by, &n->places[i], !n->client, act)) return false;
+	}
+	if (!n->client) return true;
+	struct qoo_toplevel *w, *original = NULL;
+	int count = 0;
+	wl_list_for_each(w, &by->server->toplevels, link) {
+		if (!w->mapped || !w->cseat || w->cseat->notice_client != n->client) continue;
+		if (!qoo_may_find(by, w) || (act && !qoo_may_use(by, w)) ||
+				((w->loan || w->cseat->door) && w->opened_by != by->who->id)) {
+			return false;
+		}
+		count++;
+		if ((int32_t)(n->last_opening - w->opening) >= 0) original = w;
+	}
+	if (target) {
+		target->gone = !original;
+		target->only = count == 1 ? original : NULL;
+	}
+	return original != NULL;
+}
+
+static void forget_version(struct qoo_server *server, uint64_t version) {
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		struct qoo_history *h = who->history;
+		for (int i = 0; h && i < h->count; i++) {
+			if (h->recent[i].version == version) {
+				free(h->recent[i].places);
+				h->count--;
+				memmove(h->recent + i, h->recent + i + 1,
+					(size_t)(h->count - i) * sizeof(*h->recent));
+				h->recent[h->count] = (struct notice){0};
+				qoo_panel_notices(qoo_person_cursor(who));
+				break;
+			}
+		}
+	}
+}
+
+static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid) {
+	struct qoo_server *server = toast->notify->server;
+	if (toast->version) {
+		forget_version(server, toast->version);
+	}
+	toast->version = ++toast->notify->version;
+	struct qoo_cseat *client = NULL;
+	if (!personal(from) || (toast->bus && !qoo_notice_origin(server, pid, &client))) {
+		return;
+	}
+	struct notice n = {.version = toast->version, .id = toast->id,
+		.when = time(NULL), .last_opening = server->openings,
+		.agent = from->who->agent ? from->serial : 0};
+	struct qoo_toplevel *w;
+	struct qoo_output *out = NULL;
+	int d = qoo_cursor_desktop(from, &out);
+	if (!client && !out) return;
+	if (client && !client->notice_client) client->notice_client = n.version;
+	n.client = client ? client->notice_client : 0;
+	size_t limit = client ? (size_t)wl_list_length(&server->toplevels) : 1;
+	n.places = calloc(limit, sizeof(*n.places));
+	if (!n.places) return;
+	if (client) {
+		wl_list_for_each(w, &server->toplevels, link) {
+			if (!w->mapped || w->cseat != client) continue;
+			n.places[n.nplaces++] = (struct notice_place){
+				w->output ? w->output->serial : 0, w->desktop};
+		}
+	} else {
+		n.places[n.nplaces++] = (struct notice_place){out->serial, d};
+	}
+	snprintf(n.text, sizeof(n.text), "%s%s%s%s%s", toast->app,
+		toast->app[0] ? " · " : "", toast->summary, toast->body[0] ? "\n" : "", toast->body);
+	struct qoo_cursor *by;
+	wl_list_for_each(by, &server->cursors, link) {
+		if ((by != from && (!client || n.agent || by->who->agent)) ||
+				!readable(by, &n, false, NULL)) {
+			continue;
+		}
+		struct qoo_history *h = by->who->history;
+		if (!h) {
+			h = by->who->history = calloc(1, sizeof(*h));
+		}
+		if (!h || (h->count && h->recent[0].version == n.version)) {
+			continue;
+		}
+		size_t bytes = (size_t)n.nplaces * sizeof(*n.places);
+		struct notice_place *copy = malloc(bytes);
+		if (!copy) continue;
+		memcpy(copy, n.places, bytes);
+		if (h->count == QOO_RECENT) {
+			free(h->recent[h->count - 1].places);
+		} else {
+			h->count++;
+		}
+		memmove(h->recent + 1, h->recent, (size_t)(h->count - 1) * sizeof(n));
+		h->recent[0] = n;
+		h->recent[0].places = copy;
+		qoo_panel_notices(by);
+	}
+	free(n.places);
+}
+
+void qoo_notices_renumber(struct qoo_output *output, int index, int by) {
+	struct qoo_person *who;
+	wl_list_for_each(who, &output->server->people, link) {
+		struct qoo_history *h = who->history;
+		for (int i = 0; h && i < h->count; i++) {
+			struct notice *n = &h->recent[i];
+			for (int j = 0; j < n->nplaces; j++) {
+				struct notice_place *p = &n->places[j];
+				if (p->output == output->serial && p->desktop >= index) {
+					p->desktop = by < 0 && p->desktop == index ? -1 : p->desktop + by;
+				}
+			}
+		}
+	}
+}
+
+/* Live banners are on the shared screen. On a private screen the
+ * mark lasts until the person opens the list. */
+bool qoo_notice_dot(struct qoo_cursor *by) {
+	struct qoo_history *h = by && by->own && personal(by) ? by->who->history : NULL;
+	for (int i = 0; h && i < h->count; i++) {
+		const struct notice *n = &h->recent[i];
+		if (n->version <= h->opened) break;
+		if (readable(by, n, false, NULL)) return true;
+	}
+	return false;
+}
+
+int qoo_notice_open(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]) {
+	struct qoo_history *h = personal(by) ? by->who->history : NULL;
+	int count = 0;
+	for (int i = 0; h && i < h->count; i++) {
+		if (readable(by, &h->recent[i], false, NULL)) {
+			versions[count++] = h->recent[i].version;
+		}
+	}
+	if (h) {
+		h->opened = by->server->notify->version;
+		qoo_panel_notices(by);
+	}
+	return count;
+}
+
+static struct notice *notice_of(struct qoo_cursor *by, uint64_t version) {
+	struct qoo_history *h = personal(by) ? by->who->history : NULL;
+	for (int i = 0; h && i < h->count; i++) {
+		if (h->recent[i].version == version) {
+			return &h->recent[i];
+		}
+	}
+	return NULL;
+}
+
+void qoo_notice_time(struct qoo_cursor *by, uint64_t version, char *buf, size_t size) {
+	const struct notice *n = notice_of(by, version);
+	*buf = '\0';
+	if (!n || !readable(by, n, false, NULL)) return;
+	struct tm then, today;
+	time_t now = time(NULL);
+	if (!localtime_r(&n->when, &then) || !localtime_r(&now, &today)) return;
+	bool date = today.tm_year != then.tm_year || today.tm_yday != then.tm_yday;
+	const char *hours = getenv("QOO_CLOCK");
+	bool twelve = hours && !strcmp(hours, "12");
+	strftime(buf, size, date ? (twelve ? "%-d %b %-I:%M %p" : "%-d %b %H:%M") :
+		(twelve ? "%-I:%M %p" : "%H:%M"), &then);
+}
+
+/* Only an already open list has a row for a window that closed.
+ * Keep the place, reveal no old text and never follow a reused id. */
+static const char *notice_text(struct qoo_cursor *by, const struct notice *n,
+		enum qoo_notice_action *action, struct notice_target *target) {
+	if (action) *action = NOTICE_NONE;
+	if (!n || !readable(by, n, false, target)) {
+		if (target->gone && action) *action = NOTICE_GONE;
+		return target->gone ? "Window closed" : NULL;
+	}
+	if (action) {
+		struct toast *t = toast_by_id(by->server->notify, n->id);
+		if (!t || t->version != n->version) {
+			if (target->only) *action = NOTICE_VISIT;
+		} else if (t->cursor_id && !t->question && (target->only || t->default_action) &&
+				qoo_notify_may(by, t->id) && readable(by, n, true, NULL)) {
+			*action = NOTICE_CLICK;
+		}
+	}
+	return n->text;
+}
+
+const char *qoo_notice_read(struct qoo_cursor *by, uint64_t version,
+		enum qoo_notice_action *action) {
+	struct notice_target target = {0};
+	return notice_text(by, notice_of(by, version), action, &target);
+}
+
+void qoo_notice_press(struct qoo_cursor *by, uint64_t version,
+		enum qoo_notice_action expected) {
+	const struct notice *n = notice_of(by, version);
+	enum qoo_notice_action action;
+	struct notice_target target = {0};
+	if (!notice_text(by, n, &action, &target) || action != expected) {
+		return;
+	}
+	if (action == NOTICE_CLICK) {
+		qoo_notify_click(by, n->id, BTN_LEFT, 0, 0);
+	} else if (action == NOTICE_VISIT) {
+		/* readable checked this opening and qoo_may_find. Visit checks
+		 * again and gives no focus to someone who may only look. */
+		qoo_desktop_visit(by, target.only);
+	}
+}
+
+/* Leave messages that came after the list opened. */
+void qoo_notices_clear(struct qoo_cursor *by, uint64_t through) {
+	struct qoo_history *h = personal(by) ? by->who->history : NULL;
+	while (h && h->count && h->recent[h->count - 1].version <= through) {
+		free(h->recent[h->count - 1].places);
+		h->recent[--h->count] = (struct notice){0};
+	}
+}
+
+/* At the limit, a sender makes room in its own messages first, oldest
+ * waiting one first. For a new sender prefer one already seen. */
+static void notify_make_room(struct qoo_notify *notify, struct notify_bus *bus,
+		uint32_t source, const char *app) {
 	if (wl_list_length(&notify->toasts) < TOAST_MOST) {
 		return;
 	}
 	struct toast *toast, *oldest = NULL;
+	int best = -1;
 	wl_list_for_each(toast, &notify->toasts, link) {
-		if (!toast->question && (!oldest ||
-				(oldest->node->node.enabled && !toast->node->node.enabled))) {
+		if (toast->question) {
+			continue;
+		}
+		bool own = toast->source == source && toast->bus == bus && !strcmp(toast->app, app);
+		int score = own ? 2 + !toast->node->node.enabled : toast->shown;
+		if (score > best) {
 			oldest = toast;
+			best = score;
 		}
 	}
 	if (oldest) {
 		toast_destroy(oldest, CLOSE_EXPIRED);
 	}
+}
+
+/* Who was the last to do something at the main screen: a person who can answer, if there
+ * is one, and not an agent that has just clicked on another screen. */
+static struct qoo_cursor *at_the_desk(struct qoo_server *server) {
+	struct qoo_cursor *cursor, *best = NULL;
+	uint64_t last = 0;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		uint64_t seq = cursor->key_seq > cursor->pointer_seq ?
+			cursor->key_seq : cursor->pointer_seq;
+		if (!cursor->guest && qoo_cursor_admin(cursor) && (!best || seq > last) &&
+				!qoo_grant_for_cursor(server, cursor->id)) {
+			best = cursor;
+			last = seq;
+		}
+	}
+	return best ? best : qoo_cursor_most_recent(server);
 }
 
 /*
@@ -378,14 +797,16 @@ static void notify_make_room(struct qoo_notify *notify) {
 static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 		struct qoo_cursor *cursor, uint32_t replaces, const char *app,
 		const char *icon, const char *summary, const char *body, int timeout_ms,
-		bool default_action, bool question) {
+		bool default_action, bool question, pid_t pid) {
 	struct qoo_server *server = notify->server;
 	struct toast *toast = replaces && bus ? toast_by_id(notify, replaces) : NULL;
 	if (toast && toast->bus != bus) {
 		toast = NULL;
 	}
+	char *name = clamped(app, 100);
+	uint32_t source = cursor ? cursor->serial : 0;
 	if (!toast) {
-		notify_make_room(notify);
+		notify_make_room(notify, bus, source, name);
 		toast = calloc(1, sizeof(*toast));
 		toast->notify = notify;
 		toast->id = ++notify->next_id;
@@ -396,7 +817,14 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 		wlr_scene_node_set_enabled(&toast->node->node, false);
 		toast->timer = wl_event_loop_add_timer(server->loop, toast_expire, toast);
 		/* (A question does not wait behind whatever else is up.) */
-		wl_list_insert(question ? &notify->toasts : notify->toasts.prev, &toast->link);
+		struct wl_list *after = question ? &notify->toasts : notify->toasts.prev;
+		if (question && !wl_list_empty(&notify->toasts)) {
+			struct toast *first = wl_container_of(after->next, first, link);
+			if (first->window_request) {
+				after = &first->link;
+			}
+		}
+		wl_list_insert(after, &toast->link);
 	} else {
 		free(toast->app);
 		free(toast->icon);
@@ -404,7 +832,8 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 		free(toast->body);
 		toast->shown = false; // restart its clock
 	}
-	toast->app = clamped(app, 100);
+	toast->source = source;
+	toast->app = name;
 	toast->icon = clamped(icon, 1000);
 	char *full = clamped(summary && summary[0] ? summary : "Notification", 300);
 	toast->summary = question ? strdup(full) : plain_text(full);
@@ -416,13 +845,21 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	toast->question = question;
 	toast->bus = bus;
 	toast->timeout_ms = timeout_ms < 0 ? TOAST_DEFAULT_MS : timeout_ms;
-	wl_event_source_timer_update(toast->timer, 0);
+	if (question) {
+		toast->since = qoo_now_msec();
+		toast->unread_ms = toast->reading_ms = toast->timeout_ms;
+	}
+	wl_event_source_timer_update(toast->timer, question ? toast->timeout_ms : 0);
 	toast->has_color = cursor != NULL;
 	toast->cursor_id = cursor ? cursor->id : 0;
+	if (!question) {
+		remember(toast, cursor, pid);
+		qoo_notices_changed(server);
+	}
 	if (cursor) {
 		memcpy(toast->color, cursor->color, sizeof(toast->color));
 	} else {
-		cursor = qoo_cursor_most_recent(server);
+		cursor = at_the_desk(server);
 	}
 	struct wlr_output *wlr_output = cursor ? wlr_output_layout_output_at(
 		server->output_layout, cursor->wlr_cursor->x, cursor->wlr_cursor->y) : NULL;
@@ -432,18 +869,69 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	return toast->id;
 }
 
-/* A notification that asks something of whoever is at the desk, and stays
- * up for a given time. */
-uint32_t qoo_notify_ask(struct qoo_server *server, const char *summary,
+/* A notification that asks something of whoever is at the desk, about somebody
+ * if `about` is a name, and stays up for a given time. */
+uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
+		const char *no, const char *yes, const char *summary,
 		const char *body, int timeout_ms) {
-	return server->notify ? notify_show(server->notify, NULL, NULL, 0, "", "",
-		summary, body, timeout_ms, false, true) : 0;
+	if (!server->notify) {
+		return 0;
+	}
+	uint32_t id = notify_show(server->notify, NULL, NULL, 0, "", "",
+		summary, body, timeout_ms, false, true, 0);
+	struct toast *toast = toast_by_id(server->notify, id);
+	if (toast) {
+		toast->about = about ? strdup(about) : NULL;
+		snprintf(toast->no, sizeof(toast->no), "%s", no);
+		snprintf(toast->yes, sizeof(toast->yes), "%s", yes);
+		toast_render(toast);
+	}
+	return id;
+}
+
+/* An agent asks for a window. That takes no other question's place. */
+uint32_t qoo_notify_window(struct qoo_server *server, const char *who, const char *summary,
+		const char *body) {
+	struct qoo_notify *notify = server->notify;
+	if (!notify || wl_list_length(&notify->toasts) >= TOAST_MOST) {
+		return 0;
+	}
+	struct toast *toast;
+	wl_list_for_each(toast, &notify->toasts, link) {
+		if (toast->question) {
+			return 0;
+		}
+	}
+	const char *wait = getenv("QOO_QUESTION_MS");
+	int ms = wait ? atoi(wait) : 0;
+	uint32_t id = qoo_notify_ask(server, who, "Refuse", "Allow",
+		summary, body, ms > 0 ? ms : 45000);
+	toast = toast_by_id(notify, id);
+	if (toast) {
+		toast->window_request = true;
+	}
+	return toast ? id : 0;
+}
+
+/* What a window is called, that an agent may only know is there, is in no picture for
+ * it: not in the question about it either. */
+void qoo_notify_private(struct qoo_server *server, pixman_region32_t *hidden) {
+	if (!server->notify) {
+		return;
+	}
+	struct toast *toast;
+	wl_list_for_each(toast, &server->notify->toasts, link) {
+		if (toast->window_request && toast->node->node.enabled) {
+			struct wlr_box b = toast->there;
+			pixman_region32_union_rect(hidden, hidden, b.x, b.y, b.width, b.height);
+		}
+	}
 }
 
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 		const char *summary, const char *body) {
 	return server->notify ? notify_show(server->notify, NULL, cursor, 0, "", "",
-		summary, body, -1, false, false) : 0;
+		summary, body, -1, false, false, 0) : 0;
 }
 
 /* Put a notification away. */
@@ -465,24 +953,58 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 		return;
 	}
 	if (toast->question) {
-		bool answered = button == BTN_RIGHT, allow = false;
+		bool pressed = false, allow = false;
 		for (int i = 0; button == BTN_LEFT && i < 2; i++) {
 			struct wlr_box box = question_button(toast, i);
 			if (wlr_box_contains_point(&box, lx - toast->box.x, ly - toast->box.y)) {
-				answered = true;
+				pressed = true;
 				allow = i == 1;
 			}
 		}
-		/* (A lent cursor does not get to answer for the person.) */
-		if (!answered || qoo_grant_for_cursor(cursor->server, cursor->id) ||
+		/* (A lent cursor does not get to answer for the person; nor does
+		 * somebody who has no say in who may do what.) */
+		if ((!pressed && button != BTN_RIGHT) || !qoo_cursor_admin(cursor) ||
+				qoo_grant_for_cursor(cursor->server, cursor->id) ||
 				qoo_now_msec() - toast->there_since < QUESTION_SETTLE_MS) {
 			return;
 		}
-		qoo_grant_ask_answer(cursor->server, id, allow);
+		if (toast->window_request) {
+			if (cursor->guest || cursor->own || cursor->server->locked) {
+				return;
+			}
+			qoo_window_answer(cursor->server, id, allow);
+		} else {
+			qoo_grant_ask_answer(cursor->server, id, allow);
+		}
+		if (pressed) { // (else it is only put away, and they go on waiting)
+			qoo_signin_answer(cursor->server, id, allow);
+		}
 	} else if (button == BTN_LEFT && toast->default_action) {
 		notify_emit_action(toast->bus, id);
 	}
 	toast_destroy(toast, CLOSE_DISMISSED);
+}
+
+/* A cursor goes: its number may be another's next, and these are not. */
+void qoo_notify_forget_cursor(struct qoo_server *server, uint32_t cursor) {
+	struct toast *toast;
+	if (!server->notify) {
+		return;
+	}
+	wl_list_for_each(toast, &server->notify->toasts, link) {
+		if (toast->cursor_id == cursor) {
+			toast->cursor_id = 0;
+		}
+	}
+}
+
+/* May this cursor press it? An agent that is held to its own windows may not,
+ * but for what is said to it: the rest is the person's, and so are the apps
+ * that would act on it. */
+bool qoo_notify_may(struct qoo_cursor *cursor, uint32_t id) {
+	struct qoo_notify *notify = cursor->server->notify;
+	struct toast *toast = notify ? toast_by_id(notify, id) : NULL;
+	return !qoo_held(cursor) || (toast && toast->cursor_id == cursor->id);
 }
 
 /* The id of the notification under a point, or 0. */
@@ -531,10 +1053,12 @@ void qoo_notify_describe(struct qoo_server *server, FILE *out) {
 				toast->box.x, toast->box.y, toast->box.width, toast->box.height);
 			for (int i = 0; toast->question && i < 2; i++) {
 				struct wlr_box box = question_button(toast, i);
-				fprintf(out, "%s{\"id\":\"%s\",\"x\":%d,\"y\":%d,\"width\":%d,"
-					"\"height\":%d}%s", i ? "," : ",\"buttons\":[",
-					i ? "allow" : "refuse", toast->box.x + box.x,
-					toast->box.y + box.y, box.width, box.height, i ? "]" : "");
+				fprintf(out, "%s{\"id\":\"%s\",\"text\":", i ? "," : ",\"buttons\":[",
+					i ? "allow" : "refuse");
+				qoo_json_string(out, i ? toast->yes : toast->no);
+				fprintf(out, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}%s",
+					toast->box.x + box.x, toast->box.y + box.y, box.width, box.height,
+					i ? "]" : "");
 			}
 			fputc('}', out);
 		}
@@ -589,6 +1113,7 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 		return r;
 	}
 	uint8_t urgency = 1;
+	const char *image = NULL, *entry = NULL; // (its picture, and the app's .desktop file)
 	r = sd_bus_message_enter_container(m, 'a', "{sv}");
 	if (r < 0) {
 		return r;
@@ -601,6 +1126,11 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 		if (!strcmp(key, "urgency") &&
 				sd_bus_message_enter_container(m, 'v', "y") > 0) {
 			sd_bus_message_read(m, "y", &urgency);
+			sd_bus_message_exit_container(m);
+		} else if ((!strcmp(key, "image-path") || !strcmp(key, "image_path") ||
+				!strcmp(key, "desktop-entry")) &&
+				sd_bus_message_enter_container(m, 'v', "s") > 0) {
+			sd_bus_message_read(m, "s", key[0] == 'i' ? &image : &entry);
 			sd_bus_message_exit_container(m);
 		} else if ((r = sd_bus_message_skip(m, "v")) < 0) {
 			return r;
@@ -620,6 +1150,13 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 		timeout = 0; // critical: stays until dismissed
 	}
 
+	/* (Which of them there is, is up to the app, or to what it uses for this.) */
+	if (image && qoo_icon(image)) {
+		icon = image;
+	} else if (entry && entry[0] && !qoo_icon(icon)) {
+		icon = qoo_icon_for_app_id(server, entry);
+	}
+
 	/* Whose program is this? */
 	struct qoo_cursor *cursor = NULL;
 	sd_bus_creds *creds = NULL;
@@ -632,7 +1169,7 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 		sd_bus_creds_unref(creds);
 	}
 	uint32_t id = notify_show(notify, bus, cursor, replaces, app, icon, summary,
-		body, timeout, default_action, false);
+		body, timeout, default_action, false, pid);
 	return sd_bus_reply_method_return(m, "u", id);
 }
 

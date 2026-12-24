@@ -1,0 +1,1172 @@
+#!/usr/bin/env python3
+"""One address for a qoo session: come in with a web browser and have a screen.
+
+Whoever opens it says what they are called, and gets a screen of their own:
+the same desktops and windows as everybody, but they turn to another desktop
+and look about by themselves. Or they join the main screen, with a cursor of
+their own there. No port for each of them, and nothing to install.
+
+    qoo-door                         on this machine only: http://127.0.0.1:6100
+    qoo-door --listen 192.0.2.7:6100 [--listen ...]
+    qoo-door --name qoo.example.org  a name it may be called by, besides its number
+    qoo-door --no-main               only screens of their own
+    qoo-door --main HEADLESS-2       which screen the main one is (or: the first)
+    qoo-door --points 6              how large a picture may get by being sharp, in
+                                     millions of points (0: none is sharper)
+    qoo-door --stay 60               how many seconds a screen waits for whoever
+                                     had it to come back (a page that is reloaded)
+    qoo-door --gate SOCKET           listen there, for qoo-gate, which says of each
+                                     connection who it is from
+
+With --gate somebody new is asked about at the main screen before they come in,
+and that screen is only for whoever this machine belongs to. Nobody says what they are called: they have
+the name they are known by.
+
+A page speaks VNC to its screen, in binary messages. In words it can say, for a
+screen of somebody's own:
+
+    size 1280x720     their window is another size now. (size 390x750@3: and
+                      three points of their screen are one of those, each way.
+                      It is made as sharp as that if it is no larger than
+                      --points then; also ...&scale=3, when they come in.)
+    away              nobody looks at this page now (it is in a pocket, or behind
+                      another). It says its size again when somebody does.
+
+And for any screen:
+
+    type TEXT         type that where they are, whatever letters it has
+    clip TEXT         put that on their clipboard
+    copy              what is on it? (these three are answered, in JSON:
+                      {"to": "copy", "ok": true, "text": "..."}, or an "error";
+                      a copy may take a while, and nothing waits for it)
+    here [N]          is this line still alive? It is answered at once, whatever
+                      else is going on: {"to": "here", "id": "N", "ok": true,
+                      "screen": "main"}; or "own", and then "visit": "..." as well,
+                      which is another one if that is not the screen they had
+                      before, and "key": "...", which is this page's alone. If it
+                      comes in again with that (&again=KEY) while its old line is
+                      not known to be dead, it takes the place of that. (N: up to 32 letters and digits, to tell the answer
+                      from one to an earlier question.)
+
+Of several pages at one screen of somebody's own the first decides how big it is, and
+the others show that as large as they can. When it goes, or is away, it is the next
+one's turn; and if it comes back it is behind those who stayed.
+
+A line that ends with 1012 is not the end of it: what sends the picture has
+stopped, and the page can come in again at once.
+
+WITHOUT IT THERE IS NO SIGN-IN. A name is what somebody says it is, and whoever
+can open the main screen has the run of the session. Listen only where everybody
+who can reach it may do that.
+
+It needs wayvnc and noVNC, and talks to qoo at its control socket (QOO_SOCKET,
+or the one there is).
+"""
+import argparse
+import asyncio
+import base64
+import collections
+import contextlib
+import glob
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import struct
+import sys
+import tempfile
+import time
+import traceback
+import unicodedata
+import zlib
+from urllib.parse import parse_qs, unquote, urlsplit
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+HEAD_MOST = 16 * 1024          # of a request
+FRAME_MOST = 4 * 1024 * 1024   # of what a browser sends in one go
+PIECE = 64 * 1024
+TYPE_MOST, CLIP_MOST = 2000, 256 * 1024  # letters: typed at once, and copied
+SAID_MOST = FRAME_MOST + 65536 # of what they sent, waiting for its turn ...
+SAID_FIRST = 64 * 1024         # ... and before their screen is there
+PING, SILENT = 20, 65          # seconds: asking whether they are there; giving up
+SLOW, STUCK = 15, 20           # ... for qoo to let somebody in; for what they send to be taken
+STOPPED = "The picture has stopped. Open it again."
+NOT_THEIRS = "The main screen is only for whoever this machine belongs to."
+NAMED = "qoo:"                 # how the accounts begin that only have a name, and are the owner's
+GREETING = 12                  # bytes: what a VNC server says before it has heard anything. (More
+                               # than that is a sign of life, and need not be a picture yet.)
+LOOK_AGAIN = 3                 # ... and whether somebody may still be at the main screen
+NAME_MOST = 39                 # bytes of a name, which is what qoo keeps of one
+TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".js": "text/javascript; charset=utf-8"}
+PAGE = {"/": "index.html", "/index.html": "index.html", "/page.css": "page.css", "/page.js": "page.js"}
+SAFE = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                               "img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; "
+                               "form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
+
+class Refused(Exception):
+    """What they are told, and with which number."""
+
+    def __init__(self, why, code=400):
+        super().__init__(why)
+        self.code = code
+
+
+# ---- qoo ----------------------------------------------------------------------
+
+class Qoo:
+    """qoo's control socket. The screens that are made over it are there for as
+    long as it is open: if this program goes, so do they."""
+
+    async def open(self, path):
+        self.path = path
+        self.reader, self.writer = await asyncio.open_unix_connection(path, limit=8 * 1024 * 1024)
+        self.turn = asyncio.Lock()
+
+    @contextlib.asynccontextmanager
+    async def another(self):
+        """One more, for what may take its time: the others are not to wait for it."""
+        qoo = Qoo()
+        await qoo.open(self.path)
+        try:
+            yield qoo
+        finally:
+            qoo.writer.close()
+
+    async def cmd(self, *words):
+        line = " ".join(str(word) for word in words)
+        if re.search(r"[\x00-\x1f\x7f]", line):
+            raise Refused("that is no name")  # (it would be a command of its own)
+        await self.turn.acquire()  # (who goes before it is their turn has asked nothing)
+        return await whole(self.ask(line))
+
+    async def ask(self, line):
+        try:
+            self.writer.write(line.encode() + b"\n")
+            await self.writer.drain()
+            reply = await self.reader.readline()
+        finally:
+            self.turn.release()
+        if not reply:
+            raise ConnectionError("qoo has stopped")
+        return json.loads(reply)
+
+
+class Late(Exception):
+    """Whoever is at the door is not kept there for ever."""
+
+
+def whole(work):
+    """Something that is to be done to its end, though whoever wanted it may be
+    gone by then: half a question to qoo, and the next one would get its answer."""
+    task = asyncio.ensure_future(work)
+    task.add_done_callback(lambda done: done.cancelled() or done.exception())
+    return asyncio.shield(task)
+
+
+def socket_path():
+    if os.environ.get("QOO_SOCKET"):
+        return os.environ["QOO_SOCKET"]
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+    found = sorted(glob.glob(os.path.join(runtime, "qoo-*.sock")))
+    if len(found) != 1:
+        sys.exit("qoo-door: say which qoo, in QOO_SOCKET" if found else "qoo-door: is qoo running?")
+    return found[0]
+
+
+# ---- WebSocket (RFC 6455) -----------------------------------------------------
+
+def pack_picture(data):
+    """There is much the same in tile after tile even in JPEG. RFC 7692
+    leaves off the four bytes at the end of a sync flush."""
+    compressor = zlib.compressobj(1, wbits=-15)
+    packed = compressor.compress(data) + compressor.flush(zlib.Z_SYNC_FLUSH)
+    if (len(packed) - 4) * 10 <= len(data) * 9:
+        return packed[:-4]
+
+
+def unpack_message(data):
+    """Restore the flush and append an empty final block. That gives us
+    an end to check for even when the browser leaves its stream open."""
+    tail = b"\x00\x00\xff\xff\x01\x00\x00\xff\xff"
+    data += tail
+    stream = zlib.decompressobj(-15)
+    plain = stream.decompress(data, FRAME_MOST)
+    if stream.unconsumed_tail:
+        return None  # reached the limit with more to come
+    # A browser that already ended its stream appends an empty flush.
+    if not stream.eof or stream.unused_data not in (b"", b"\x00" + tail):
+        raise zlib.error("incomplete or trailing data")
+    return plain
+
+
+class Web:
+    """A browser at the other end of a WebSocket."""
+    TEXT, BINARY, CLOSE, HELLO, HELLO_BACK = 1, 2, 8, 9, 10
+
+    def __init__(self, reader, writer, deflate=False, direct=False):
+        self.reader, self.writer = reader, writer
+        self.deflate = deflate
+        self.fast = False
+        self.measure = 0 if direct else float("inf")  # the gate knows the line, we do not
+        self.came = self.heard = time.monotonic()
+        self.closed = False
+        self.at = None      # which screen, once they are at it
+        self.named = {}     # as which of the owner's accounts, if as one
+        self.asked = None   # ... and what they asked before that
+        self.shown = False  # has anything of it come to them
+        self.key = os.urandom(12).hex()
+        self.over = asyncio.Event()  # somebody else has their place
+        self.back = False   # ... or is coming in to have it
+
+    def worth_packing(self):
+        now = time.monotonic()
+        if now >= self.measure:
+            self.measure = now + 1
+            try:
+                line = self.writer.get_extra_info("socket")
+                info = line.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 72)
+                # Linux tcp_info.tcpi_rtt, in microseconds. Zero means unknown.
+                self.fast = 0 < struct.unpack_from("=I", info, 68)[0] < 2000
+            except (AttributeError, OSError, struct.error):
+                self.fast = False
+        return not self.fast
+
+    async def send(self, kind, data=b""):
+        # Only the picture, one piece at a time, away from the loop that
+        # serves the other viewers. The line may close while we wait.
+        if not self.closed and self.deflate and kind == self.BINARY and len(data) >= 1024 and self.worth_packing():
+            packed = await asyncio.to_thread(pack_picture, data)
+            if packed is not None:
+                kind |= 0x40
+                data = packed
+        if not self.closed:
+            await self.write(kind, data)
+
+    async def write(self, kind, data):
+        n = len(data)
+        head = bytes([0x80 | kind]) + (bytes([n]) if n < 126 else
+                                       struct.pack(">BH", 126, n) if n < 65536 else
+                                       struct.pack(">BQ", 127, n))
+        self.writer.write(head + data)
+        await self.writer.drain()
+
+    def ask(self):
+        """Are they there? What they say to that is heard like anything else."""
+        if not self.closed:
+            self.writer.write(bytes([0x80 | self.HELLO, 0]))
+
+    async def close(self, why="", code=1000):
+        """Say why (which the page shows), and hang up."""
+        if self.closed:
+            return
+        self.closed = True  # (nothing comes after it)
+        why = why.encode()[:120].decode(errors="ignore").encode()
+        try:
+            await asyncio.wait_for(self.write(self.CLOSE, struct.pack(">H", code) + why), 2)
+        except (OSError, asyncio.TimeoutError):
+            pass
+
+    async def read(self):
+        """What they say next, whole: (kind, data), or None when they are gone."""
+        kind, data, packed = None, bytearray(), False
+        while True:
+            try:
+                first, second = await self.reader.readexactly(2)
+                n = second & 127
+                if n == 126:
+                    n, = struct.unpack(">H", await self.reader.readexactly(2))
+                elif n == 127:
+                    n, = struct.unpack(">Q", await self.reader.readexactly(8))
+                what, last = first & 15, first & 0x80
+                # RSV1 belongs only on the first fragment of a data message.
+                # Only unpack input once they have been let in to a screen.
+                if self.deflate and self.at and what in (self.TEXT, self.BINARY):
+                    packed = bool(first & 0x40)
+                    first &= ~0x40
+                if first & 0x70 or not second & 0x80 or n + len(data) > FRAME_MOST or \
+                        (what >= 8 and (n > 125 or not last)) or \
+                        (what < 8 and (what == 0) != (kind is not None)) or what not in (0, 1, 2, 8, 9, 10):
+                    await self.close("that was not understood", 1002)
+                    return None
+                mask = await self.reader.readexactly(4)
+                piece = unmasked(await self.reader.readexactly(n), mask)
+            except (asyncio.IncompleteReadError, OSError):
+                return None
+            self.heard = time.monotonic()
+            if what == self.CLOSE:
+                await self.close()
+                return None
+            elif what == self.HELLO:
+                await self.send(self.HELLO_BACK, piece)
+            elif what < 8:
+                kind = what or kind
+                data += piece
+                if last:
+                    if packed:
+                        try:
+                            data = await asyncio.to_thread(unpack_message, data)
+                        except zlib.error:
+                            await self.close("that was not understood", 1002)
+                            return None
+                        if data is None:
+                            await self.close("that was too much", 1009)
+                            return None
+                    return kind, bytes(data)
+
+
+class Said:
+    """What a browser has sent and nobody has seen to yet, in the order it came. (So
+    much of it, and not so many pieces: a mouse alone sends a hundred a second.)"""
+    EACH = 200  # bytes, about, that one takes up with nothing in it
+
+    def __init__(self):
+        self.all, self.size = collections.deque(), 0
+        self.some = asyncio.Event()
+
+    def put(self, kind, data, most):
+        """False: that is more than is kept for anybody."""
+        if self.size + len(data) + self.EACH > most:
+            return False
+        if kind == Web.BINARY and self.all and self.all[-1][0] == kind:
+            self.all[-1][1].extend(data)
+        else:
+            self.all.append((kind, bytearray(data)))
+            self.size += self.EACH
+        self.size += len(data)
+        self.some.set()
+        return True
+
+    async def get(self):
+        while not self.all:
+            self.some.clear()
+            await self.some.wait()
+        kind, data = self.all.popleft()
+        self.size -= len(data) + self.EACH
+        return kind, bytes(data)
+
+
+def unmasked(data, mask):
+    n = len(data)
+    if not n:
+        return data
+    key = (mask * (n // 4 + 1))[:n]
+    return (int.from_bytes(data, "big") ^ int.from_bytes(key, "big")).to_bytes(n, "big")
+
+
+# ---- the door -----------------------------------------------------------------
+
+class Screen:
+    """Somebody's own: there for as long as they are, and a while longer."""
+
+    def __init__(self, audience):
+        self.id, self.socket = audience["id"], audience["socket"]
+        self.visit = os.urandom(6).hex()  # (its number may be another's, later)
+        self.size = audience["width"], audience["height"], audience["dense"]
+        self.ours = True    # (and not one that somebody made otherwise)
+        self.viewers = 0
+        self.seen = False   # by anybody, yet
+        self.wishes = {}    # how big it is to be, by those who look at it
+        self.pages = set()  # they, and those that are away
+        self.fit = None
+        self.words = asyncio.Lock()  # one of them types or copies at a time
+        self.left = 0       # how often there was nobody at it any more
+        self.end = None
+
+
+class Door:
+    def __init__(self, options, qoo):
+        self.options, self.qoo = options, qoo
+        self.screens = {}   # by the number of the person
+        self.turn = asyncio.Lock()  # of making one, or taking it away
+        self.page = {}
+        for path, name in PAGE.items():
+            with open(os.path.join(options.page, name), "rb") as file:
+                self.page[path] = TYPES[os.path.splitext(name)[1]], file.read()
+        self.inside = 0
+        self.here = (0, None)
+        self.folder = tempfile.mkdtemp(prefix="qoo-door-")
+        self.ending = set()
+        self.count = 0
+
+    # ---- who they are
+
+    async def meet_from_gate(self, reader, writer):
+        """The first line says whose machine is at the other end. (It is not theirs:
+        qoo-gate has written it before anything that they sent.)"""
+        visitor = {"account": None}
+        try:
+            told = json.loads(await asyncio.wait_for(reader.readline(), 10))
+            if all(isinstance(told[key], str) for key in ("account", "login", "name")):
+                visitor = {**told, "owner": told.get("owner") is True}
+        except (OSError, ValueError, TypeError, KeyError, asyncio.TimeoutError):
+            pass  # (then they are nobody)
+        await self.meet(reader, writer, visitor)
+
+    async def known(self, visitor):
+        """What qoo knows of them, and whether they may come in: "in", "asked",
+        "out", or "new"."""
+        told = await self.qoo.cmd("people")
+        one = next((one for one in told.get("people", []) if one.get("account") == visitor["account"]), None)
+        if visitor["owner"] or (not one and told.get("new") == "in"):
+            return one, "in"
+        return one, one["entry"] if one else "new"
+
+    async def signed(self, visitor):
+        """They are at the door, and it is said so at the main screen if they have
+        not been let in."""
+        if not visitor["account"]:
+            raise Refused("It cannot be told who you are. Come from a device that is signed in to Tailscale.")
+        told = await self.qoo.cmd("person", "signed", *(["owner"] if visitor["owner"] else []),
+                                  visitor["account"], visitor["login"], self.plain(visitor["name"]))
+        if not told.get("ok"):
+            raise Refused(told.get("error", "You could not be let in."))
+        return told["person"]
+
+    @staticmethod
+    def plain(name):
+        return re.sub(r"[\x00-\x1f\x7f]", "", name)
+
+    # ---- requests
+
+    async def meet(self, reader, writer, visitor=None):
+        """A connection; with a sign-in, that of `visitor`."""
+        try:
+            try:
+                head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
+                method, target, headers = self.understand(head)
+                await self.answer(reader, writer, visitor, method, target, headers)
+            except Refused as why:
+                await self.reply(writer, why.code, "text/plain; charset=utf-8", str(why).encode() + b"\n")
+        except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError):
+            pass  # (gone, or it is taking its time)
+        finally:
+            writer.close()
+            try:
+                await asyncio.wait_for(writer.wait_closed(), 5)
+            except (OSError, asyncio.TimeoutError):
+                writer.transport.abort()  # (it does not read what is left for it)
+
+    def understand(self, head):
+        lines = head.decode("latin-1").split("\r\n")
+        first = lines[0].split(" ")
+        if len(first) != 3 or not first[2].startswith("HTTP/1."):
+            raise Refused("that was not understood")
+        headers = {}
+        for line in lines[1:]:
+            name, colon, value = line.partition(":")
+            if colon:
+                name = name.strip().lower()
+                if name in headers and name in ("host", "origin", "sec-websocket-key"):
+                    raise Refused("that was not understood")
+                headers[name] = value.strip()
+        self.called(headers.get("host", ""))
+        return first[0], first[1], headers
+
+    def called(self, host):
+        """It answers to its number and to the names it was given. (To any
+        other, a page from elsewhere could have its own name lead here, and
+        then it would be as good as ours.)"""
+        try:
+            name = (urlsplit("//" + host).hostname or "").rstrip(".").lower()
+        except ValueError:
+            name = ""
+        try:
+            ipaddress.ip_address(name)
+        except ValueError:
+            if name != "localhost" and name not in self.options.name:
+                raise Refused("this is not known by that name here (see qoo-door --name)", 421) from None
+
+    async def answer(self, reader, writer, visitor, method, target, headers):
+        if method not in ("GET", "HEAD"):
+            raise Refused("there is nothing to send here", 405)
+        try:
+            parts = urlsplit(target)
+        except ValueError:
+            raise Refused("that was not understood") from None
+        path = unquote(parts.path)
+        if path == "/ws":
+            await self.come_in(reader, writer, visitor, parts.query, headers)
+        elif path == "/vnc.html":  # (where the main screen was to be had before)
+            await self.reply(writer, 302, "text/plain", b"", method, "/")
+        elif path == "/api/here":
+            try:
+                told = await asyncio.wait_for(self.who_is_here(visitor), self.options.slow)
+            except asyncio.TimeoutError:
+                raise Refused("It takes too long to answer. Try again in a moment.", 503) from None
+            body = json.dumps(told).encode()
+            await self.reply(writer, 200, "application/json", body, method)
+        else:
+            await self.reply(writer, 200, *self.file(path), method)
+
+    def file(self, path):
+        if path in self.page:
+            return self.page[path]
+        elif re.fullmatch(r"/novnc/(core|vendor)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\.js", path):
+            where = os.path.join(self.options.novnc, path[len("/novnc/"):])
+        else:
+            raise Refused("there is no such thing here", 404)
+        try:
+            with open(where, "rb") as file:
+                return TYPES[os.path.splitext(where)[1]], file.read()
+        except OSError:
+            raise Refused("there is no such thing here", 404) from None
+
+    async def reply(self, writer, code, kind, body, method="GET", to=None):
+        words = {200: "OK", 302: "Found", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+                 421: "Misdirected Request", 503: "Service Unavailable"}
+        head = [f"HTTP/1.1 {code} {words.get(code, 'Error')}", f"Content-Type: {kind}",
+                f"Content-Length: {len(body)}", "Cache-Control: no-cache", "Connection: close"]
+        head += [f"{name}: {value}" for name, value in SAFE.items()]
+        head += [f"Location: {to}"] if to else []
+        writer.write("\r\n".join(head).encode() + b"\r\n\r\n" + (b"" if method == "HEAD" else body))
+        await asyncio.wait_for(writer.drain(), 20)
+
+    async def who_is_here(self, visitor):
+        """Everybody, and the desktop each of them is on; and with a sign-in who
+        it is that asks. (Who is not in is told nothing of the others.)"""
+        if not visitor:
+            return await self.everybody()
+        answer = {"ok": True, "signin": True, "main": False, "you": None, "people": []}
+        if visitor["account"]:
+            one, state = await self.known(visitor)
+            admin = state == "in" and bool(visitor["owner"] or (one and one["admin"]))
+            answer["you"] = {"login": visitor["login"], "state": state, "admin": admin, "owner": visitor["owner"],
+                             "name": one["name"] if one else self.plain(visitor["name"]) or visitor["login"],
+                             "color": one["color"] if one else None}
+            if state == "in":
+                answer.update(people=(await self.everybody())["people"], main=visitor["owner"] and not self.options.no_main)
+            if visitor["owner"]:  # (nobody else is told that there is such a thing)
+                answer["yours"] = [
+                    {"id": one["account"][len(NAMED):], "name": one["name"], "color": one["color"], "here": one["here"],
+                     "desktop": self.desktop(one.get("desktop_name") or "")}
+                    for one in (await self.qoo.cmd("people")).get("people", []) if one["named"]]
+        return answer
+
+    async def everybody(self):
+        when, answer = self.here
+        if answer is None or time.monotonic() - when > 1:
+            people = (await self.qoo.cmd("people")).get("people", [])
+            answer = {"ok": True, "main": not self.options.no_main, "people": [
+                {"name": one.get("called") or one["name"], "color": one["color"], "admin": one["admin"], "agent": one["agent"],
+                 "desktop": self.desktop(one.get("desktop_name") or "") if one.get("desktop_open") else None}
+                for one in people if one["here"]]}
+            self.here = time.monotonic(), answer
+        return answer
+
+    @staticmethod
+    def desktop(name):
+        return f"Desktop {name}" if name.isdigit() else name or None
+
+    # ---- coming in
+
+    async def come_in(self, reader, writer, visitor, query, headers):
+        """A WebSocket, with a VNC server for them alone behind it."""
+        key = headers.get("sec-websocket-key", "")
+        try:
+            proper = len(base64.b64decode(key, validate=True)) == 16
+        except ValueError:
+            proper = False
+        if headers.get("upgrade", "").lower() != "websocket" or headers.get("sec-websocket-version") != "13" or \
+                not proper:
+            raise Refused("this is for a browser's WebSocket")
+        # Only from our own page: any page can open a WebSocket to anywhere, and
+        # a browser says which one it was.
+        try:
+            origin = urlsplit(headers.get("origin", ""))
+        except ValueError:
+            origin = urlsplit("")
+        if origin.scheme not in ("http", "https") or origin.netloc.lower() != headers["host"].lower():
+            raise Refused("not from another page", 403)
+        asked = {name: values[-1] for name, values in parse_qs(query, keep_blank_values=True).items()}
+        accept = base64.b64encode(hashlib.sha1(
+            (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        head = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade",
+                f"Sec-WebSocket-Accept: {accept}"]
+        if "binary" in [one.strip() for one in headers.get("sec-websocket-protocol", "").split(",")]:
+            head.append("Sec-WebSocket-Protocol: binary")
+        # Accept only the ordinary browser offers. Neither side needs to
+        # remember anything from a previous message to unpack the next.
+        offer = headers.get("sec-websocket-extensions", "")
+        deflate = (asked.get("screen") in ("main", "own")
+                   and (not visitor or (bool(visitor["account"]) and not visitor.get("near")))
+                   and offer in ("permessage-deflate", "permessage-deflate; client_max_window_bits"))
+        if deflate and visitor is None:
+            host = ipaddress.ip_address(writer.get_extra_info("peername")[0])
+            deflate = not (getattr(host, "ipv4_mapped", None) or host).is_loopback
+        if deflate:
+            head.append("Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover; "
+                        "client_no_context_takeover")
+        writer.write("\r\n".join(head).encode() + b"\r\n\r\n")
+        web, said = Web(reader, writer, deflate, direct=visitor is None), Said()
+        # (From here on what is wrong is said over the WebSocket: a page is not
+        # told what else a server says.)
+        # (Whoever comes back takes the place they had: their old line is dead, and
+        # goes when they are in. That is one for one.)
+        pages = [page for screen in self.screens.values() for page in screen.pages]
+        before = next((page for page in pages if page.key == asked.get("again") and not page.back), None)
+        if not before and self.inside - sum(page.back for page in pages) >= self.options.most:
+            await web.close("There are too many people here already.", 1013)
+            return
+        if before:
+            before.back = True
+        self.inside += 1
+        tasks = [asyncio.ensure_future(one) for one in (
+            self.let_in(web, said, visitor, asked), self.from_browser(web, said), self.watch(web),
+            web.over.wait())]
+        try:
+            # (Whoever goes while they are still being let in is gone.)
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in tasks:
+                if task.done():
+                    task.result()  # (or what went wrong with it)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await web.close("The connection was lost.")
+        except Refused as why:
+            await web.close(str(why), 1008)
+        except Late:
+            await web.close("It takes too long to open. Try again in a moment.", 1013)
+        except OSError:
+            await web.close("The connection to qoo was lost.", 1011)
+        except Exception:
+            traceback.print_exc()
+            await web.close("Something went wrong here.", 1011)
+        finally:
+            for task in tasks:
+                task.cancel()
+            try:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            finally:
+                self.inside -= 1
+                if before:
+                    before.back = False
+
+    async def let_in(self, web, said, visitor, asked):
+        who = await self.soon(web, self.signed(visitor)) if visitor else None
+        if who and asked.get("screen") == "ask":  # (that is all they came for)
+            await web.close("")
+        elif who and who["entry"] != "in":
+            raise Refused("You are not let in here." if who["entry"] == "out" else
+                          "You have not been let in yet.")
+        elif asked.get("screen") == "own":
+            await self.own(web, said, asked, who)
+        elif asked.get("screen") == "main" and not self.options.no_main:
+            await self.main(web, said, who)
+        else:
+            raise Refused("There is no such screen here.")
+
+    async def somebody_else(self, who, asked):
+        """One of the owner's accounts, by its number or a new one by its name: then it is
+        as if that one had come."""
+        if not who or not who["owner"]:
+            raise Refused("Only whoever this machine belongs to can come in as somebody else.")
+        if "new" in asked:
+            told = await self.qoo.cmd("person", "named", self.spelled(asked["new"]))
+            if not told.get("ok"):
+                raise Refused(told.get("error", "It could not be made."))
+            return told["person"]
+        for one in (await self.qoo.cmd("people")).get("people", []):
+            if one["named"] and one["account"] == NAMED + asked["as"]:
+                return one
+        raise Refused("That account is not there any more. Choose another one.")
+
+    @staticmethod
+    def spelled(name):
+        """A name that was typed, the way it is kept."""
+        name = re.sub(" +", " ", unicodedata.normalize("NFC", name)).strip(" ")
+        if not 1 <= len(name.encode()) <= NAME_MOST:
+            raise Refused("That name is too long: up to 39 letters, or fewer if they are not plain ones." if name else
+                          "Say what you are called.")
+        return name
+
+    async def soon(self, web, work):
+        """All of it together, until they are in, is not to take longer than that."""
+        try:
+            return await asyncio.wait_for(work, max(0, web.came + self.options.slow - time.monotonic()))
+        except asyncio.TimeoutError:
+            raise Late() from None
+
+    async def at_once(self, *words):
+        """What qoo says to that, if it says so at once: they are not kept for it."""
+        try:
+            return await asyncio.wait_for(self.qoo.cmd(*words), 2)
+        except asyncio.TimeoutError:
+            return {}
+
+    async def main(self, web, said, who):
+        if who and not who["owner"]:
+            raise Refused(NOT_THEIRS)
+        output = self.options.main
+        if not output:
+            screens = (await self.soon(web, self.qoo.cmd("desktops"))).get("screens", [])
+            if not screens:
+                raise Refused("There is no screen now.")
+            output = screens[0]["output"]
+        shown = asyncio.ensure_future(self.show(web, said, self.options.display, ["-t", "-o", output], None))
+        asked = None
+        try:
+            while not (await asyncio.wait([shown], timeout=LOOK_AGAIN if who else None))[0]:
+                asked = asyncio.ensure_future(self.qoo.cmd("people"))
+                if shown in (await asyncio.wait([asked, shown], return_when=asyncio.FIRST_COMPLETED))[0]:
+                    break
+                people = asked.result().get("people", [])
+                if not any(one["id"] == who["id"] and one["owner"] for one in people):
+                    raise Refused(NOT_THEIRS)
+            shown.result()
+        finally:
+            begun = [one for one in (shown, asked) if one]
+            for one in begun:
+                one.cancel()
+            await asyncio.gather(*begun, return_exceptions=True)
+        told = {} if web.closed else await self.at_once("desktops")
+        gone = "screens" in told and not any(one["output"] == output for one in told["screens"])
+        await web.close(*(("The main screen is not shown any more.",) if gone else (STOPPED, 1012)))
+
+    async def own(self, web, said, asked, who):
+        size = self.size(asked.get("width", ""), asked.get("height", ""), asked.get("scale", ""))
+        if "as" in asked or "new" in asked:
+            who = await self.soon(web, self.somebody_else(who, asked))
+            web.named = {"as": who["account"][len(NAMED):], "color": who["color"]}
+        name = "" if who else self.spelled(asked.get("name", ""))
+        # (Begun, it goes on to its end, and is undone if they have gone by then.)
+        begun = []
+        opening = asyncio.ensure_future(self.opened(size, name, who, begun))
+        try:
+            who, screen = await self.soon(web, asyncio.shield(opening))
+        except (Late, asyncio.CancelledError):
+            if begun:
+                opening.add_done_callback(self.not_wanted)
+            else:
+                opening.cancel()
+            raise
+        try:
+            self.joins(screen, web, size, asked.get("again"))
+            await self.soon(web, asyncio.shield(self.fit(screen)))
+            await self.show(web, said, screen.socket, [], screen)
+        finally:
+            screen.pages.discard(web)
+            screen.wishes.pop(web, None)
+            if screen.wishes:  # (whoever stays has it as big as they need)
+                self.fit(screen)
+            self.leaves(who, screen)
+        if not web.closed:  # (they are still there, and are told why it ended)
+            told = await self.at_once("audiences")
+            gone = "audiences" in told and not any(one["id"] == screen.id for one in told["audiences"])
+            await web.close(*(("Your screen was closed at the main screen.",) if gone else (STOPPED, 1012)))
+
+    @staticmethod
+    def joins(screen, web, size, key):
+        """One more looks at it: the last in line, unless it was there before by a line
+        that is dead (a phone that has gone from one network to another)."""
+        old = next((one for one in screen.pages if one.key == key), None)
+        if old in screen.wishes:
+            screen.wishes = {web if one is old else one: size if one is old else wish
+                             for one, wish in screen.wishes.items()}
+        else:
+            screen.wishes[web] = size
+        screen.pages.add(web)
+        if old:
+            screen.pages.discard(old)
+            old.over.set()
+
+    async def opened(self, size, name, who, begun):
+        async with self.turn:
+            begun.append(True)
+            told = await self.made(size, lambda size: ("audience", "new-bound", *(
+                [f"person={who['id']}", "screen=" + size] if who else ["screen=" + size, name])))
+            if not told.get("ok"):
+                raise Refused(told.get("error", "It could not be opened."))
+            who = told["audience"]["person"]
+            screen = self.screens.get(who)
+            if not screen or screen.id != told["audience"]["id"]:
+                screen = self.screens[who] = Screen(told["audience"])
+                screen.ours = not told["joined"]
+            screen.viewers += 1
+            if screen.end:
+                screen.end.cancel()
+                screen.end = None
+            return who, screen
+
+    def not_wanted(self, opening):
+        if not opening.cancelled() and not opening.exception():
+            self.leaves(*opening.result())
+
+    def leaves(self, who, screen):
+        """One fewer looks at it. With nobody left it is there for a while yet, unless
+        nobody ever saw it."""
+        screen.viewers -= 1
+        if not screen.viewers:
+            screen.left += 1
+            screen.end = asyncio.get_running_loop().call_later(
+                self.options.stay if screen.seen else 0,
+                lambda left=screen.left: asyncio.ensure_future(self.gone(who, screen, left)))
+
+    async def gone(self, who, screen, left):
+        """They have not come back. (Unless they did, and have just left again:
+        then it is not for this one to say.)"""
+        async with self.turn:
+            if not screen.viewers and screen.left == left and self.screens.get(who) is screen:
+                del self.screens[who]
+                if screen.ours:
+                    await self.qoo.cmd("audience", screen.id, "end")
+
+    def size(self, width, height, scale=""):
+        """As big as they say, and as sharp as their screen, if that is not too much
+        to draw and send. (A phone's picture was made small, and then blown up.)"""
+        if not re.fullmatch(r"[0-9]{1,5}", width) or not re.fullmatch(r"[0-9]{1,5}", height) or \
+                not re.fullmatch(r"([0-9]{1,2}(\.[0-9]{0,20})?)?", scale):
+            raise Refused("How big is it to be?")
+        width, height = max(320, min(3840, int(width))), max(240, min(2160, int(height)))
+        dense = max(1, min(3, round(float(scale or 1))))
+        while dense > 1 and width * height * dense ** 2 > self.options.points * 1e6:
+            dense -= 1
+        return width, height, dense
+
+    async def made(self, size, words):
+        """Of that size, and as sharp as there is memory for. (`words`: what is
+        asked of qoo, for a size.)"""
+        for dense in range(size[2], 0, -1):
+            told = await self.qoo.cmd(*words("%dx%d@%d" % (*size[:2], dense)))
+            if told.get("ok"):
+                break
+        return told
+
+    def fit(self, screen):
+        """One at a time: what is wished meanwhile is seen to by the one that is at
+        it. (It goes on to its end, whoever wanted it.)"""
+        if not screen.fit or screen.fit.done():
+            screen.fit = asyncio.ensure_future(self.resized(screen))
+            screen.fit.add_done_callback(lambda done: done.cancelled() or done.exception())
+        return screen.fit
+
+    async def resized(self, screen):
+        """As big as the window of the first who came: with two at it, it does
+        not go back and forth. (The other has it made to fit by their browser.) What
+        is not to be had is tried again the next time somebody says how big theirs
+        is: there may be the memory for it by then."""
+        wish, tried = lambda: next(iter(screen.wishes.values()), screen.size), None
+        while (size := wish()) not in (screen.size, tried):  # (which may be another by then)
+            tried = size
+            for dense in range(size[2], 0, -1):
+                one = (*size[:2], dense)
+                if one == screen.size or (await self.qoo.cmd("audience", screen.id, "size", "%dx%d@%d" % one)).get("ok"):
+                    screen.size = one
+                    break
+                if size != wish():
+                    break  # (something else is wished by now: that, and not this less sharp)
+
+    # ---- a viewer
+
+    async def show(self, web, said, display, words, screen):
+        """A VNC server for this one browser, until either of them goes."""
+        self.count += 1
+        at = os.path.join(self.folder, str(self.count))
+        whose, name = f"audience={screen.id}" if screen else "", "qoo-viewer-" + os.urandom(12).hex()
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.folder, "LANG": "C.UTF-8",
+               "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "WAYLAND_DISPLAY": display}
+        # At the main screen there are others, with cursors of their own: qoo knows
+        # which is this one's by the name of the line that its server has to qoo.
+        with contextlib.nullcontext() if screen else self.line(env, name) as line:
+            if line:
+                whose, env["WAYLAND_SOCKET"] = "viewer=" + name, str(line.fileno())
+            # -R: how big a screen is is not for a viewer to say to it.
+            server = await asyncio.create_subprocess_exec(
+                self.options.wayvnc, "-R", "-f", "60", "-S", at + ".ctl", *words, "-u", at, env=env,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                pass_fds=[line.fileno()] if line else [])
+        tasks, writer = [], None
+        try:
+            ended = asyncio.ensure_future(server.wait())
+            tasks.append(ended)
+            until = web.came + self.options.slow
+            while writer is None:
+                if ended.done():
+                    raise Refused("The screen could not be shown.")
+                elif time.monotonic() > until:
+                    raise Late()
+                try:
+                    reader, writer = await asyncio.open_unix_connection(at)
+                except OSError:
+                    await asyncio.sleep(0.02)
+            web.at = {"screen": "main"}
+            if screen:
+                web.at = {"screen": "own", "visit": screen.visit, "key": web.key, **web.named}
+            if web.asked:  # (who takes nothing of what is sent does not hold it up either)
+                await self.soon(web, self.is_here(web, web.asked))
+            tasks += [asyncio.ensure_future(one) for one in (
+                self.do(web, said, writer, screen, whose), self.to_browser(web, reader, screen))]
+            # (It may be there, and send nothing: that is no picture either.)
+            done, _ = await asyncio.wait(tasks, timeout=max(0, until - time.monotonic()),
+                                         return_when=asyncio.FIRST_COMPLETED)
+            if not done and not web.shown:
+                raise Late()
+            done = done or (await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED))[0]
+            for task in done:
+                task.result()  # (or what went wrong with it)
+        finally:
+            for task in tasks:
+                task.cancel()
+            # (To the end, also when this is broken off a second time.)
+            web.at = None
+            ending = asyncio.ensure_future(self.put_away(server, writer, (at, at + ".ctl")))
+            self.ending.add(ending)
+            ending.add_done_callback(self.ending.discard)
+            await asyncio.shield(ending)
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    @staticmethod
+    def line(env, name):
+        """A line to qoo for a program that is started, from an end with that name."""
+        line = socket.socket(socket.AF_UNIX)
+        try:
+            line.setblocking(False)  # (if qoo hangs, this is not to)
+            line.bind("\0" + name)
+            line.connect(os.path.join(env["XDG_RUNTIME_DIR"], env["WAYLAND_DISPLAY"]))
+        except OSError:
+            line.close()
+            raise Refused("The screen could not be shown.") from None
+        return line
+
+    async def put_away(self, server, writer, paths):
+        """A VNC server that nobody looks at any more, whatever it is at."""
+        if writer:
+            writer.close()
+        try:
+            with contextlib.suppress(ProcessLookupError):
+                if server.returncode is None:
+                    server.terminate()
+                    try:
+                        await asyncio.wait_for(server.wait(), 3)
+                    except asyncio.TimeoutError:
+                        server.kill()
+                        await server.wait()
+        finally:
+            for path in paths:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(path)
+
+    async def from_browser(self, web, said):
+        """What they send, until they are gone: which is to be noticed also while
+        something of theirs takes its time, for that ends with it. A page that comes
+        back (a phone was in a pocket) asks whether there is anybody at this end."""
+        while (one := await web.read()) is not None:
+            asked = one[0] == Web.TEXT and re.fullmatch(rb"here(?: ([A-Za-z0-9]{1,32}))?", one[1])
+            if asked and web.at:
+                await self.is_here(web, asked)
+            elif asked:
+                web.asked = asked  # (they are told when it is there)
+            else:
+                if not said.put(*one, SAID_MOST if web.at else SAID_FIRST):
+                    return  # (nobody takes it: what they do comes to nothing)
+
+    async def is_here(self, web, asked):
+        told = {"id": asked[1].decode()} if asked[1] else {}
+        await web.send(Web.TEXT, json.dumps({"to": "here", "ok": True, **told, **web.at}).encode())
+
+    async def do(self, web, said, writer, screen, whose):
+        """All of that, in the order it came."""
+        copying, turn = None, screen.words if screen else asyncio.Lock()
+        try:
+            while True:
+                kind, data = await said.get()
+                if kind == Web.BINARY:
+                    try:
+                        writer.write(data)
+                        await asyncio.wait_for(writer.drain(), self.options.stuck)
+                    except (asyncio.TimeoutError, OSError):
+                        return  # (it hangs, or has ended: they come in again, and get another)
+                    continue
+                # What is not for the VNC server is in words.
+                what, _, words = data.decode("utf-8", "replace").partition(" ")
+                size = words[:60].split("x")
+                if what in ("size", "away") and not screen:
+                    continue  # (the main one is as big as it is)
+                elif what == "size" and len(size) == 2:  # their window is another one now
+                    height, _, scale = size[1].partition("@")
+                    screen.wishes[web] = self.size(size[0], height, scale)
+                    await asyncio.shield(self.fit(screen))
+                elif what == "away" and not words:
+                    screen.wishes.pop(web, None)
+                    if screen.wishes:
+                        await asyncio.shield(self.fit(screen))
+                elif what in ("type", "clip"):
+                    async with turn:
+                        await self.tell(web, what, self.text(whose, what, words))
+                elif what == "copy" and (not copying or copying.done()):
+                    # (An app may be slow over it. Their mouse is not to wait for that.)
+                    copying = asyncio.ensure_future(self.tell(web, what, self.text(whose, what, "")))
+        finally:
+            if copying:
+                copying.cancel()
+                await asyncio.gather(copying, return_exceptions=True)
+
+    async def tell(self, web, what, doing):
+        await web.send(Web.TEXT, json.dumps({"to": what, **await doing}).encode())
+
+    async def text(self, whose, what, words):
+        """Text of theirs, whole, and not as keys of some keyboard: typed where they
+        are, or put on their clipboard; or what is on that. Of their own cursor's
+        only: that of the screen they have, or theirs at the main one. (Nothing they
+        send says whose.)"""
+        words = re.sub(r"\r\n?", "\n", words)
+        words = re.sub(r"[\x00-\x07\x0b-\x1f\x7f]" if what == "type" else r"[\x00-\x08\x0b-\x1f\x7f]", "", words)
+        if len(words) > (TYPE_MOST if what == "type" else CLIP_MOST):
+            return {"ok": False, "error": "That is too much text."}
+        piece, told = 2000, {"ok": True}
+        async with self.qoo.another() as qoo:
+            if what == "type" and words:
+                told = await qoo.cmd("type", whose, self.escaped(words))
+            elif what == "copy":
+                told = await qoo.cmd("clip", whose)
+            while what == "clip" and told.get("ok") and len(words) > piece:
+                told = await qoo.cmd("clip", whose, "more", self.escaped(words[:piece]))
+                words = words[piece:]
+            if what == "clip" and told.get("ok"):
+                told = await qoo.cmd("clip", whose, "set", self.escaped(words))
+        return {name: told[name] for name in ("ok", "error", "text") if name in told}
+
+    @staticmethod
+    def escaped(words):
+        """As qoo reads it: a command is one line."""
+        for sign, name in (("\\", "\\\\"), ("\n", "\\n"), ("\t", "\\t"), ("\b", "\\b")):
+            words = words.replace(sign, name)
+        return words
+
+    async def to_browser(self, web, reader, screen):
+        sent = 0
+        while True:
+            try:
+                data = await reader.read(PIECE)
+            except OSError:
+                return  # (it ended with something of theirs unread)
+            if not data:
+                return
+            try:
+                await asyncio.wait_for(web.send(Web.BINARY, data), SILENT)
+            except asyncio.TimeoutError:
+                return  # (they go on talking, and hear nothing)
+            sent += len(data)
+            if sent > GREETING and not web.shown:
+                web.shown = True
+                if screen:
+                    screen.seen = True
+
+    async def watch(self, web):
+        """A machine that was put to sleep does not say goodbye. (Nor does one
+        that has stopped reading: hence no waiting for this to be sent.)"""
+        while time.monotonic() - web.heard < SILENT:
+            await asyncio.sleep(PING)
+            web.ask()
+
+
+# ---- starting -----------------------------------------------------------------
+
+def address(text):
+    host, colon, port = text.rpartition(":")
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        number = int(port)
+    except ValueError:
+        raise argparse.ArgumentTypeError("an address and a port, such as 127.0.0.1:6100") from None
+    if not 0 <= number < 65536:
+        raise argparse.ArgumentTypeError("there is no such port")
+    return host.strip("[]"), number
+
+
+def options(argv):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     usage=argparse.SUPPRESS)
+    parser.add_argument("--listen", type=address, action="append", help=argparse.SUPPRESS)
+    parser.add_argument("--name", type=str.lower, action="append", default=[], help=argparse.SUPPRESS)
+    parser.add_argument("--no-main", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--main", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--gate", help=argparse.SUPPRESS)
+    parser.add_argument("--points", type=float, default=6, help=argparse.SUPPRESS)
+    parser.add_argument("--stay", type=float, default=60, help=argparse.SUPPRESS)
+    parser.add_argument("--slow", type=float, default=SLOW, help=argparse.SUPPRESS)
+    parser.add_argument("--stuck", type=float, default=STUCK, help=argparse.SUPPRESS)
+    parser.add_argument("--most", type=int, default=24, help=argparse.SUPPRESS)
+    # (As it is here, or as it was packed: see scripts/bundle.sh.)
+    pages = [os.path.join(HERE, "..", *where) for where in (("collaboration", "door", "page"), ("share", "qoo", "door"))]
+    parser.add_argument("--page", default=next(filter(os.path.isdir, pages), pages[0]), help=argparse.SUPPRESS)
+    parser.add_argument("--novnc", default="/usr/share/novnc", help=argparse.SUPPRESS)
+    parser.add_argument("--wayvnc", default="wayvnc", help=argparse.SUPPRESS)
+    chosen = parser.parse_args(argv)
+    chosen.listen = chosen.listen or ([] if chosen.gate else [("127.0.0.1", 6100)])
+    if chosen.gate and chosen.listen:
+        sys.exit("qoo-door: with --gate there is no other way in (qoo-gate has --listen)")
+    for what, where in (("the page", os.path.join(chosen.page, "index.html")),
+                        ("noVNC", os.path.join(chosen.novnc, "core", "rfb.js"))):
+        if not os.path.exists(where):
+            sys.exit(f"qoo-door: {what} is not there ({where})")
+    if not shutil.which(chosen.wayvnc):
+        sys.exit("qoo-door: wayvnc is not installed")
+    return chosen
+
+
+async def run(chosen):
+    path = socket_path()
+    # The Wayland socket has the name that the control socket is called after.
+    display = os.environ.get("WAYLAND_DISPLAY") or re.sub(r"^qoo-(.*)\.sock$", r"\1", os.path.basename(path))
+    chosen.display = os.path.join(os.path.dirname(path), display)
+    qoo, listening = Qoo(), []
+    await qoo.open(path)
+    door = Door(chosen, qoo)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(number, stop.set)
+    try:
+        for host, port in chosen.listen:
+            server = await asyncio.start_server(door.meet, host, port, limit=HEAD_MOST)
+            listening.append(server)
+            at = server.sockets[0].getsockname()
+            print(f"qoo-door: http://{'[%s]' % at[0] if ':' in at[0] else at[0]}:{at[1]}/", flush=True)
+
+        if chosen.gate:
+            os.umask(0o177)
+            server = await asyncio.start_unix_server(door.meet_from_gate, chosen.gate, limit=HEAD_MOST)
+            os.umask(0o077)
+            listening.append(server)
+            print(f"qoo-door: {chosen.gate}", flush=True)
+
+        async def with_qoo():
+            while (await qoo.cmd("cursors")).get("ok"):
+                await asyncio.sleep(2)
+        there = asyncio.ensure_future(with_qoo())
+        waiting = asyncio.ensure_future(stop.wait())
+        await asyncio.wait([there, waiting], return_when=asyncio.FIRST_COMPLETED)
+        if not stop.is_set():
+            print("qoo-door: qoo has stopped", file=sys.stderr)
+        for one in (there, waiting):
+            one.cancel()
+        await asyncio.gather(there, waiting, return_exceptions=True)
+    finally:
+        for server in listening:
+            server.close()
+        mine = asyncio.all_tasks() - {asyncio.current_task()} - door.ending
+        for task in mine:
+            task.cancel()
+        await asyncio.gather(*mine, return_exceptions=True)
+        await asyncio.gather(*door.ending, return_exceptions=True)
+        shutil.rmtree(door.folder, ignore_errors=True)
+    return 0 if stop.is_set() else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(asyncio.run(run(options(sys.argv[1:]))))
+    except (OSError, ConnectionError) as error:
+        sys.exit(f"qoo-door: {error}")

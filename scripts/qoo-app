@@ -10,7 +10,12 @@ set -e
 [ -n "$WAYLAND_DISPLAY" ] || { echo "qoo-app: run this inside a qoo session" >&2; exit 1; }
 [ $# -gt 0 ] || { echo "usage: qoo-app COMMAND [ARGS...]" >&2; exit 1; }
 RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-NAME=qoo-apps-$WAYLAND_DISPLAY
+# (Started by an agent, it has a way in of that agent's own, and the session's
+# name is told apart from it.)
+SESSION=$WAYLAND_DISPLAY DOOR=
+case "$WAYLAND_DISPLAY" in /*) SESSION=${QOO_SESSION:?} DOOR=$WAYLAND_DISPLAY ;; esac
+NAME=qoo-apps-$SESSION
+BUS_DIR=$RUNTIME/$NAME
 IMAGE=${QOO_APP_IMAGE:-qoo-dev}
 
 running() {
@@ -20,11 +25,10 @@ running() {
 if ! running; then
 	# The container's session bus lives where qoo can reach it too, so that
 	# notifications from these apps appear on the desktop.
-	BUS_DIR=$RUNTIME/$NAME
 	mkdir -p -m 700 "$BUS_DIR" "$RUNTIME/qoo-cursors"
 	rm -f "$BUS_DIR/bus"
 	docker run -d --rm --init --name "$NAME" -u "$(id -u):$(id -g)" \
-		-v "$RUNTIME/$WAYLAND_DISPLAY:/qoo/wayland" \
+		-v "$RUNTIME/$SESSION:/qoo/wayland" \
 		-v "$BUS_DIR:/tmp/run" \
 		-v "$RUNTIME/qoo-cursors:/usr/local/share/icons:ro" \
 		-v "$HOME:$HOME" -w "$HOME" \
@@ -41,11 +45,24 @@ if ! running; then
 		sleep 0.1
 	done
 	running || { echo "qoo-app: could not start the $IMAGE container" >&2; exit 1; }
-	qooctl notify-bus "$BUS_DIR/bus" >/dev/null 2>&1 || true
+	QOO_SOCKET=${QOO_SOCKET:-$RUNTIME/qoo-$SESSION.sock} \
+		qooctl notify-bus "$BUS_DIR/bus" >/dev/null 2>&1 || true
+fi
+
+# The agent's way in, put where the container finds it: a second name for the
+# same socket, in the folder the two share. Those of loans that are over go.
+INSIDE=/qoo/wayland
+if [ -n "$DOOR" ]; then
+	for old in "$BUS_DIR"/*-agent-*; do
+		[ -e "$RUNTIME/${old##*/}" ] || rm -f "$old"
+	done
+	ln -f "$DOOR" "$BUS_DIR/${DOOR##*/}"
+	INSIDE=/tmp/run/${DOOR##*/}
 fi
 
 # QOO_CURSOR and the token tell qoo which cursor the new window belongs to.
-exec docker exec -e QOO_CURSOR="${QOO_CURSOR:-}" \
+exec docker exec -e WAYLAND_DISPLAY="$INSIDE" -e QOO_CURSOR="${QOO_CURSOR:-}" \
+	-e QOO_BY="${QOO_BY:-}" -e QOO_LOAN="${QOO_LOAN:-}" \
 	-e XDG_ACTIVATION_TOKEN="${XDG_ACTIVATION_TOKEN:-}" \
 	-e DESKTOP_STARTUP_ID="${DESKTOP_STARTUP_ID:-}" \
 	-e XCURSOR_SIZE="${XCURSOR_SIZE:-24}" "$NAME" "$@"

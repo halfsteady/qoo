@@ -169,15 +169,16 @@ static void server_request_activate(struct wl_listener *listener, void *data) {
 	struct wlr_xdg_activation_v1_request_activate_event *event = data;
 	struct wlr_xdg_toplevel *xdg_toplevel =
 		wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
-	uint32_t launched_by = (uint32_t)(uintptr_t)event->token->data;
-	if (!xdg_toplevel || (!event->token->seat && !launched_by)) {
+	uint32_t number = (uint32_t)(uintptr_t)event->token->data;
+	if (!xdg_toplevel || (!event->token->seat && !number)) {
 		return; // not a window, or not the result of anyone's input
 	}
 	/* Whose doing it is: the cursor that launched something (the token is
 	 * one qoo gave out with the launch), or the one using the app that asks. */
-	struct qoo_cseat *cs = launched_by ? NULL :
+	struct qoo_cseat *cs = number ? NULL :
 		cseat_for_seat(server, event->token->seat);
-	struct qoo_cursor *cursor = launched_by ? qoo_cursor_by_id(server, launched_by) :
+	struct qoo_launch *launch = qoo_launch_by_number(server, number);
+	struct qoo_cursor *cursor = launch ? qoo_cursor_by_id(server, launch->cursor_id) :
 		cs ? qoo_cseat_user(cs) : NULL;
 	if (!cursor) {
 		return;
@@ -191,9 +192,9 @@ static void server_request_activate(struct wl_listener *listener, void *data) {
 	wlr_log(WLR_DEBUG, "window %u asked for by cursor %u (%s)", toplevel->id,
 		cursor->id, toplevel->mapped ? "open" : "not open yet");
 	if (!toplevel->mapped) {
-		toplevel->asked_by = launched_by; // (it is that cursor's when it opens)
-	} else if (launched_by) {
-		qoo_toplevel_claim(toplevel, cursor);
+		toplevel->asked_by = number; // (it is that launch's when it opens)
+	} else if (launch) {
+		qoo_toplevel_claim(toplevel, launch);
 	} else {
 		qoo_cursor_set_focus(cursor, toplevel);
 	}
@@ -202,31 +203,75 @@ static void server_request_activate(struct wl_listener *listener, void *data) {
 /* Is something (a video, a presentation) asking for the screen to stay on?
  * It counts while it can be seen, not from another desktop or from behind
  * the scenes. */
-bool qoo_idle_inhibited(struct qoo_server *server) {
+bool qoo_idle_inhibited(struct qoo_server *server, struct qoo_output *output) {
+	if (output && server->locked) {
+		return false; // the lock covers the apps
+	}
 	struct wlr_idle_inhibitor_v1 *inhibitor;
 	if (!server->idle_inhibit) {
 		return false;
 	}
 	wl_list_for_each(inhibitor, &server->idle_inhibit->inhibitors, link) {
+		if (inhibitor->data) {
+			continue; // (a guest's)
+		}
 		struct wlr_surface *surface =
 			wlr_surface_get_root_surface(inhibitor->surface);
 		if (!surface || !surface->mapped) {
 			continue;
 		}
+		bool visible = !output;
+		if (output) {
+			/* The scene tracks which screens actually see the surface,
+			 * including a window that straddles two screens. */
+			struct wlr_surface_output *on;
+			wl_list_for_each(on, &surface->current_outputs, link) {
+				if (on->output == output->wlr_output) {
+					visible = true;
+					break;
+				}
+			}
+		}
+		/* Locking concerns the whole session. On a zoomed desktop
+		 * the window itself may be hidden behind a copy. */
 		struct wlr_xdg_toplevel *xdg_toplevel =
 			wlr_xdg_toplevel_try_from_wlr_surface(surface);
 		if (!xdg_toplevel) {
-			return true; // (a bar, or a menu)
+			if (visible) {
+				return true; // (a bar, or a menu)
+			}
+			continue;
 		}
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
-			if (toplevel->xdg_toplevel == xdg_toplevel &&
-					qoo_toplevel_showing(toplevel)) {
+			if (toplevel->xdg_toplevel != xdg_toplevel ||
+					!qoo_toplevel_showing(toplevel)) {
+				continue;
+			}
+			if (visible) {
 				return true;
+			}
+			if (output == toplevel->output && qoo_plane_copying(output)) {
+				struct wlr_box box;
+				struct qoo_map map;
+				qoo_toplevel_frame_box(toplevel, &box);
+				qoo_toplevel_map(toplevel, &map);
+				qoo_map_box(&map, &box);
+				if (wlr_box_intersection(&box, &box, &output->box)) {
+					return true;
+				}
 			}
 		}
 	}
 	return false;
+}
+
+/* A film that a guest has started is not for whoever is at the desk. */
+static void server_new_inhibitor(struct wl_listener *listener, void *data) {
+	struct qoo_server *server = wl_container_of(listener, server, new_inhibitor);
+	struct wlr_idle_inhibitor_v1 *inhibitor = data;
+	struct qoo_cseat *cs = qoo_cseat_for_surface(server, inhibitor->surface);
+	inhibitor->data = cs && cs->guests ? cs : NULL; // (only that it is there)
 }
 
 void qoo_foreign_init(struct qoo_server *server) {
@@ -236,4 +281,7 @@ void qoo_foreign_init(struct qoo_server *server) {
 	wl_signal_add(&server->activation->events.request_activate,
 		&server->request_activate);
 	server->idle_inhibit = wlr_idle_inhibit_v1_create(server->display);
+	server->new_inhibitor.notify = server_new_inhibitor;
+	wl_signal_add(&server->idle_inhibit->events.new_inhibitor,
+		&server->new_inhibitor);
 }

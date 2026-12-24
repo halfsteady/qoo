@@ -8,6 +8,8 @@
  *   panel = on                   # or off
  *   pointers = separate          # or shared: every mouse drives cursor 1
  *   animations = on              # or off
+ *   infinite = off               # or on: desktops without edges
+ *   minimap = auto               # the map of one: or on (always), or off
  *   lock_after = 10              # minutes without input; 0 = never
  *   fullscreen = desktop         # a full-screen window gets a desktop of its
  *                                # own (or window: it stays where it is)
@@ -40,6 +42,8 @@ static const struct {
 	{"clock", "QOO_CLOCK"},
 	{"clock_date", "QOO_CLOCK_DATE"},
 	{"animations", "QOO_ANIMATIONS"},
+	{"infinite", "QOO_INFINITE"},
+	{"minimap", "QOO_MINIMAP"},
 	{"panel", "QOO_PANEL"},
 	{"pointers", "QOO_POINTERS"},
 	{"desktops", "QOO_DESKTOPS"},
@@ -142,7 +146,7 @@ static void config_line(struct qoo_server *server, const char *path, int number,
  * that qoo rewrites whole. On start they come before the config file and
  * after the environment.
  */
-static void settings_path(char *path, size_t size) {
+void qoo_settings_path(char *path, size_t size) {
 	const char *explicit_path = getenv("QOO_SETTINGS");
 	const char *config_home = getenv("XDG_CONFIG_HOME");
 	const char *home = getenv("HOME");
@@ -193,7 +197,7 @@ static void setting_store(struct qoo_server *server, const char *key,
 	server->nkv++;
 }
 
-static void setting_put(struct qoo_server *server, const char *key,
+void qoo_setting_put(struct qoo_server *server, const char *key,
 		const char *given) {
 	/* One line each: whatever would end it early becomes a space. */
 	char *value = given ? strdup(given) : NULL;
@@ -223,9 +227,9 @@ static void settings_unsaved(struct qoo_server *server, const char *path) {
 	}
 }
 
-static void settings_save(struct qoo_server *server) {
+void qoo_settings_save(struct qoo_server *server) {
 	char path[512], tmp[540], dir[512];
-	settings_path(path, sizeof(path));
+	qoo_settings_path(path, sizeof(path));
 	if (!path[0]) {
 		return;
 	}
@@ -254,6 +258,38 @@ static void settings_save(struct qoo_server *server) {
 	}
 }
 
+/* Per-connector settings. A person's list of permitted screens ("kept")
+ * and the screen chosen on the Lend page are separate choices. */
+static const char *const desktop_keys[] = {"desktop_access.", "desktop_closed.",
+	"desktops.", "desktop_colors.", "desktop_infinite.", NULL};
+
+const char *qoo_desktop_setting_screen(const char *key) {
+	for (int i = 0; desktop_keys[i]; i++) {
+		size_t n = strlen(desktop_keys[i]);
+		if (!strncmp(key, desktop_keys[i], n)) return key + n;
+	}
+	return NULL;
+}
+
+/* Write the copy together, leaving the original for when it comes back. */
+void qoo_copy_desktop_settings(struct qoo_output *out, const char *from) {
+	struct qoo_server *server = out->server;
+	int before = server->nkv;
+	for (int i = 0; desktop_keys[i]; i++) {
+		char key[96];
+		snprintf(key, sizeof(key), "%s%s", desktop_keys[i], from);
+		const char *value = qoo_setting_get(server, key);
+		if (value) {
+			snprintf(key, sizeof(key), "%s%s", desktop_keys[i], out->wlr_output->name);
+			qoo_setting_put(server, key, value);
+		}
+	}
+	if (before == server->nkv) return; // only the views were kept
+	qoo_settings_save(server);
+	qoo_desktop_output_init(out);
+	qoo_desktops_obey(server);
+}
+
 static const char *setting_env(const char *key) {
 	for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
 		if (!strcmp(key, settings[i].key)) {
@@ -266,8 +302,12 @@ static const char *setting_env(const char *key) {
 /* Is there a setting of this name? (Besides those with a variable, there are
  * families of them: a screen's desktops, how to lend, and so on.) */
 bool qoo_setting_known(const char *key) {
-	static const char *const families[] = {"agent.", "desktops.",
-		"desktop_colors.", "desktop_closed.", "installs"};
+	if (!strcmp(key, "reopen") || !strcmp(key, "sleep_after")) {
+		return true;
+	}
+	if (qoo_desktop_setting_screen(key)) return true;
+	static const char *const families[] = {"agent.", "desktop_use.",
+		"people.", "person.", "installs", "kept"};
 	for (size_t i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
 		if (!strncmp(key, families[i], strlen(families[i]))) {
 			return true;
@@ -301,8 +341,8 @@ static void settings_fill(void) {
 /* Change a setting now, and keep it. NULL forgets it. */
 void qoo_setting_set(struct qoo_server *server, const char *key,
 		const char *value) {
-	setting_put(server, key, value);
-	settings_save(server);
+	qoo_setting_put(server, key, value);
+	qoo_settings_save(server);
 	const char *env = setting_env(key);
 	if (env) {
 		char *expanded = value && !strcmp(key, "wallpaper") ?
@@ -330,6 +370,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		qoo_wallpaper_update(server);
 	} else if (!strcmp(key, "clock") || !strcmp(key, "clock_date")) {
 		qoo_panel_update(server);
+	} else if (!strcmp(key, "minimap")) {
+		qoo_plane_touch_all(server);
 	} else if (!strcmp(key, "cursor_size")) {
 		/* qoo's own pointers change now; an app picks its size up when it
 		 * starts. */
@@ -346,6 +388,10 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		}
 	} else if (!strcmp(key, "lock_after")) {
 		qoo_lock_set_after(server, value ? atof(value) : 0);
+	} else if (!strcmp(key, "sleep_after")) {
+		qoo_sleep_changed(server);
+	} else if (!strcmp(key, "reopen")) {
+		qoo_reopen_changed(server);
 	} else if (!strcmp(key, "fullscreen")) {
 		server->fullscreen_desktop = !value || strcmp(value, "window");
 	}
@@ -364,7 +410,7 @@ void qoo_settings_describe(struct qoo_server *server, FILE *out) {
 
 static void settings_load(struct qoo_server *server) {
 	char path[512];
-	settings_path(path, sizeof(path));
+	qoo_settings_path(path, sizeof(path));
 	FILE *file = path[0] ? fopen(path, "r") : NULL;
 	if (!file) {
 		return;
@@ -379,7 +425,7 @@ static void settings_load(struct qoo_server *server) {
 		}
 		*equals = '\0';
 		char *key = trim(text), *value = trim(equals + 1);
-		setting_put(server, key, value);
+		qoo_setting_put(server, key, value);
 		const char *env = setting_env(key);
 		if (env) {
 			char *expanded = !strcmp(key, "wallpaper") ? expand_home(value) :

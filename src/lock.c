@@ -223,6 +223,7 @@ void qoo_lock_layout(struct qoo_server *server) {
 
 /* The screens are covered or uncovered: make every app and cursor notice. */
 static void lock_resync(struct qoo_server *server) {
+	qoo_notify_relayout(server, false);
 	struct qoo_cseat *cs;
 	wl_list_for_each(cs, &server->cseats, link) {
 		qoo_cseat_sync_keyboard(cs, -1);
@@ -269,10 +270,14 @@ bool qoo_lock(struct qoo_server *server) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_launcher_close(cursor);
+		qoo_primary_drop(cursor);
 		qoo_cursor_end_interactive(cursor);
 		qoo_cursor_leave_cseat(cursor);
+		qoo_drag_forget(cursor);
 	}
 	server->locked = true;
+	server->locks++;
+	qoo_window_cancel(server, 0, 0);
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		qoo_anim_output_gone(output); // (nothing goes on behind it)
@@ -284,6 +289,7 @@ bool qoo_lock(struct qoo_server *server) {
 	lock->caps = cursor_caps(server);
 	qoo_lock_layout(server);
 	lock_resync(server);
+	qoo_audiences_locked(server);
 	wlr_log(WLR_INFO, "screen locked");
 	return true;
 }
@@ -495,13 +501,29 @@ void qoo_lock_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	lock_render(lock);
 }
 
+/* This changes when somebody at the desk does something. What a guest does
+ * (guest.c) is no reason to leave it open. */
+static uint64_t last_done(struct qoo_server *server) {
+	uint64_t seq = 0;
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &server->cursors, link) {
+		if (!cursor->guest || cursor->own) {
+			seq = cursor->focus_seq > seq ? cursor->focus_seq : seq;
+			seq = cursor->key_seq > seq ? cursor->key_seq : seq;
+			seq = cursor->pointer_seq > seq ? cursor->pointer_seq : seq;
+		}
+	}
+	return seq;
+}
+
 /* Every few seconds: keep the clock right, and lock an idle desktop. */
 static int lock_tick(void *data) {
 	struct qoo_lock *lock = data;
 	struct qoo_server *server = lock->server;
 	uint32_t now = qoo_now_msec();
-	if (server->seq != lock->seen_seq || qoo_idle_inhibited(server)) {
-		lock->seen_seq = server->seq;
+	uint64_t done = last_done(server);
+	if (done != lock->seen_seq || qoo_idle_inhibited(server, NULL)) {
+		lock->seen_seq = done;
 		lock->active_at = now;
 	}
 	if (server->locked) {

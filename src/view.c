@@ -16,8 +16,12 @@
  */
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 #include <wlr/backend/headless.h>
+#include <wlr/render/allocator.h>
+#include <wlr/render/swapchain.h>
 
+#include "audience.h"
 #include "qoo.h"
 
 /* Where the shadows are drawn: nowhere near a real screen, and apart. */
@@ -74,6 +78,9 @@ bool qoo_toplevel_with(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor)
  * what their screen shows; a program on the desktop it is on. */
 bool qoo_toplevel_in_reach(struct qoo_toplevel *toplevel,
 		struct qoo_cursor *cursor) {
+	if (!qoo_may_use(cursor, toplevel)) {
+		return false;
+	}
 	if (qoo_cursor_roams(cursor) || cursor->away) {
 		return qoo_toplevel_with(toplevel, cursor);
 	}
@@ -87,7 +94,16 @@ static void shadow_frame(struct wl_listener *listener, void *data) {
 	if (!shadow->scene_output) {
 		return;
 	}
-	wlr_scene_output_commit(shadow->scene_output, NULL);
+	/* Own screens draw from the surfaces. Only qoo_shot_ready needs the
+	 * shadow's pixels. An empty commit still arms the headless output's
+	 * frame timer, so an app that immediately asks for another frame waits
+	 * a refresh. Go by requests, not the damage left for the next shot. */
+	if (shadow->wlr_output->needs_frame) {
+		struct wlr_output_state state;
+		wlr_output_state_init(&state);
+		wlr_output_commit_state(shadow->wlr_output, &state);
+		wlr_output_state_finish(&state);
+	}
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(shadow->scene_output, &now);
@@ -127,7 +143,64 @@ static void view_new_output(struct wl_listener *listener, void *data) {
 		return;
 	}
 	wlr_output_init_render(wlr_output, server->allocator, server->renderer);
-	server->view_making->wlr_output = wlr_output;
+	*server->view_making = wlr_output;
+}
+
+/* The most that the pictures of a screen of this size take. */
+static double pictures(double width, double height) {
+	return width * height * 4 * WLR_SWAPCHAIN_CAP;
+}
+
+/* Is there room for the pictures of a screen of that size (`instead` of the
+ * one it has now, or NULL)? Whoever comes in by the door may ask for a large
+ * one: all of them together are not to take more than half of the computer's
+ * memory. (Or than QOO_PICTURE_MEMORY, in MB.) */
+bool qoo_view_room(struct qoo_server *server, int width, int height,
+		struct wlr_output *instead) {
+	if (!(server->allocator->buffer_caps & WLR_BUFFER_CAP_DATA_PTR)) {
+		return true; // (they are on the graphics card)
+	}
+	const char *said = getenv("QOO_PICTURE_MEMORY");
+	double most = said ? atof(said) * 1e6 :
+		(double)sysconf(_SC_PHYS_PAGES) * (double)sysconf(_SC_PAGESIZE) / 2;
+	double all = pictures(width, height); // (of the others too: what they may come to)
+	struct qoo_output *output;
+	struct qoo_shadow *shadow;
+	struct qoo_audience *audience;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->wlr_output != instead) {
+			all += pictures(output->wlr_output->width, output->wlr_output->height);
+		}
+	}
+	wl_list_for_each(shadow, &server->shadows, link) {
+		if (shadow->wlr_output) {
+			all += pictures(shadow->wlr_output->width, shadow->wlr_output->height);
+		}
+	}
+	wl_list_for_each(audience, &server->audiences, link) {
+		if (audience->wlr_output && audience->wlr_output != instead) {
+			all += pictures(audience->wlr_output->width, audience->wlr_output->height);
+		}
+	}
+	bool room = all <= most;
+	if (!room && !server->view_no_room) { // (once: it is asked again and again)
+		wlr_log(WLR_ERROR, "one more screen of %dx%d would be too much: the pictures of "
+			"all could take %.0f MB, of %.0f", width, height, all / 1e6, most / 1e6);
+	}
+	server->view_no_room = !room;
+	return room;
+}
+
+/* One more output that nothing displays, or NULL. */
+struct wlr_output *qoo_view_output(struct qoo_server *server, int width, int height) {
+	struct wlr_output *made = NULL;
+	if (server->view_backend && qoo_view_room(server, width, height, NULL)) {
+		server->view_making = &made;
+		wlr_headless_add_output(server->view_backend, width > 0 ? (unsigned)width : 1280,
+			height > 0 ? (unsigned)height : 720);
+		server->view_making = NULL;
+	}
+	return made;
 }
 
 static void shadow_wallpaper(struct qoo_shadow *shadow) {
@@ -190,17 +263,16 @@ static struct qoo_shadow *shadow_create(struct qoo_output *output, int desktop) 
 	shadow->server = server;
 	shadow->output = output;
 	shadow->desktop = desktop;
+	qoo_view_changed(shadow); // (a picture of it from before is not of this one)
+	shadow->serial = shadow->arrange;
 	for (bool taken = true; taken; shadow->slot += taken) {
 		taken = false;
 		wl_list_for_each(other, &server->shadows, link) {
 			taken = taken || other->slot == shadow->slot;
 		}
 	}
-	server->view_making = shadow;
-	wlr_headless_add_output(server->view_backend, output->wlr_output->width > 0 ?
-		(unsigned)output->wlr_output->width : 1280,
-		output->wlr_output->height > 0 ? (unsigned)output->wlr_output->height : 720);
-	server->view_making = NULL;
+	shadow->wlr_output = qoo_view_output(server, output->wlr_output->width,
+		output->wlr_output->height);
 	if (!shadow->wlr_output) {
 		free(shadow);
 		return NULL;
@@ -247,6 +319,18 @@ static void shadow_free(struct qoo_shadow *shadow) {
  * ones after it have another number now. (By 0: the screen has gone, and
  * all of them with it.) */
 void qoo_views_renumber(struct qoo_output *output, int index, int by) {
+	qoo_audience_renumber(output, index, by);
+	struct qoo_cursor *cursor; // (one that moves about one of them goes on)
+	wl_list_for_each(cursor, &output->server->cursors, link) {
+		if (by != 0 && cursor->mode == QOO_MODE_PAN && cursor->pan_output == output) {
+			if (by < 0 && cursor->pan_desktop == index) {
+				cursor->pan_desktop = -1; // (and is told so when it moves next)
+			} else if (cursor->pan_desktop > index ||
+					(by > 0 && cursor->pan_desktop == index)) {
+				cursor->pan_desktop += by;
+			}
+		}
+	}
 	struct qoo_shadow *shadow;
 	wl_list_for_each(shadow, &output->server->shadows, link) {
 		if (shadow->output != output) {
@@ -266,6 +350,7 @@ void qoo_views_renumber(struct qoo_output *output, int index, int by) {
 
 /* The background changed: the shadows have it too. */
 void qoo_views_repaint(struct qoo_server *server) {
+	qoo_audience_repaint(server);
 	struct qoo_shadow *shadow;
 	wl_list_for_each(shadow, &server->shadows, link) {
 		shadow_wallpaper(shadow);
@@ -280,7 +365,7 @@ void qoo_views_covered(struct qoo_server *server) {
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
 			if (qoo_toplevel_view(toplevel) == shadow &&
-					qoo_toplevel_visible(toplevel) && !toplevel->on_top) {
+					qoo_toplevel_visible(toplevel) && !qoo_toplevel_over(toplevel)) {
 				full = toplevel->fullscreen;
 				break;
 			}
@@ -328,14 +413,14 @@ static void views_sync_once(struct qoo_server *server) {
 		}
 	}
 	/* Every window is drawn where its desktop is. */
-	bool moved = false;
+	bool any = false, moved;
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
-		moved = qoo_toplevel_apply_view(toplevel) || moved;
+		qoo_toplevel_place(toplevel, &moved);
+		any = any || moved;
 	}
-	if (moved) {
+	if (any) {
 		qoo_toplevel_restack(server);
-		qoo_arrange_changed(server, NULL);
 	}
 	wl_list_for_each_safe(shadow, tmp, &dead, link) {
 		wl_list_remove(&shadow->link);
@@ -364,10 +449,15 @@ void qoo_views_sync(struct qoo_server *server) {
 		views_sync_once(server);
 	} while (server->views_again);
 	server->views_syncing = false;
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		qoo_sleep_schedule(output); // (a loan may have moved to a sleeping screen)
+	}
 }
 
 void qoo_view_init(struct qoo_server *server) {
 	wl_list_init(&server->shadows);
+	qoo_audience_init(server);
 	/* A backend of their own, so that they are never taken for screens. */
 	server->view_backend = wlr_headless_backend_create(server->loop);
 	if (!server->view_backend) {

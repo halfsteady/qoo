@@ -16,9 +16,11 @@ Every command prints one line of JSON. Examples:
     qooctl drag 2 400 300 600 420       press there, go to the second point, let go
     qooctl scroll-at 2 400 300 3        go there and scroll down three clicks
     qooctl type 2 'echo hello\\n'        type text as cursor 2
+    qooctl clip 2                       the text on its clipboard ("set TEXT": put it there)
     qooctl key 2 ctrl+c                 press a key combination
     qooctl focus 2 5                    focus window 5 for cursor 2 (or "none")
     qooctl spawn 2 foot                 launch a program; its window opens for cursor 2
+    qooctl launched 2 L…                (a share:) the window that came of what it launched
     qooctl attach 3 2                   make input device 3 drive cursor 2
     qooctl close 5                      ask window 5 to close
     qooctl minimize 5                   hide window 5 (focusing it brings it back)
@@ -29,7 +31,8 @@ Every command prints one line of JSON. Examples:
     qooctl fullscreen 5 [on|off]        the whole screen, no frame or panel (no word: toggle)
     qooctl launcher 2 open              open | close | toggle cursor 2's launcher;
                                         with no action, just describe it
-    qooctl panel                        where the panel's buttons are
+    qooctl panel [2]                    where the panel's buttons are (or: of the one on
+                                        the screen of cursor 2's own)
     qooctl notify 2 'Done' 'All good'   show a notification for cursor 2 (0: nobody's)
     qooctl notifications                list the notifications on screen
     qooctl dismiss 7                    put notification 7 away
@@ -63,14 +66,33 @@ Every command prints one line of JSON. Examples:
                                         its colour in the bar (or: next | none)
     qooctl desktop-open HEADLESS-1 2 3 off
                                         keep cursor 3 off desktop 2 (on: let it back)
+    qooctl desktop-infinite HEADLESS-1 2 on
+                                        make desktop 2 infinite, or not (off, toggle;
+                                        "all" for every desktop of that screen)
+    qooctl view 1                       what cursor 1 sees of the infinite desktop it is
+                                        on: how far it is from where it began, how big
+                                        things are, and where its map is
+    qooctl view 1 pan 400 0             move about (in points of the desktop)
+    qooctl view 1 zoom 0.5              how big things are (or: in | out; then X Y, the
+                                        point that stays put); also: fit | reset
+    qooctl view 1 to 5                  bring window 5 into view
+    qooctl view 3 near 5                window 5 as wide as the screen of their own that
+                                        qooer 3 has, only there; then: back
+    qooctl pinch 1 begin                two fingers on a touchpad: then
+                                        "pinch 1 by 0.8" ..., "pinch 1 end"
     qooctl tips                         what each pointer is on in the bar, and what
                                         the bar says about it
+    qooctl address http://desk:6082/    where others can come in with a browser, to be
+                                        shown under Qooers, Invite (then "signin", if
+                                        they sign in there; none: nowhere. qoo-share
+                                        says it by itself)
     qooctl set terminal kitty           change a setting now and keep it (no value:
                                         forget it); the names are the config file's
     qooctl settings                     what has been set that way
     qooctl cursor-name 2 Ann            what a cursor is called
     qooctl cursor-color 2 '#ff8800'     and its colour
-    qooctl sheet 2 settings [page]      open Settings for cursor 2; also: desktop
+    qooctl sheet 2 settings [page]      open Settings for cursor 2; also: qooers
+                                        [people | table | new | ID] | desktop
                                         OUTPUT N | window ID | qooer ID | panel OUTPUT
                                         (their right-click menus) | close
     qooctl send 5 screen HDMI-A-1       move window 5 to another screen
@@ -79,6 +101,32 @@ Every command prints one line of JSON. Examples:
                                         acts as that cursor and nothing else)
     qooctl share ask claude             ...after asking whoever is at the desk
     qooctl share ask-view claude        ask to let it watch only: pictures, no input
+    qooctl share new windows=own claude ...which may use the windows it opens, and only
+                                        look at the others (use: click and type in
+                                        them; all: everything; else as Settings has it)
+    qooctl share-windows 1 all          the same for a share there is (or: own)
+    qooctl people                       everybody, people and agents, and what they may do
+    qooctl person 3 level see           what person 3 may do everywhere: nothing, box
+                                        (a grey one), see, use (click and type), all
+                                        (move, resize and close too)
+    qooctl person 3 desktop HEADLESS-1 2 nothing
+                                        ...on that desktop ("everyone" for the 3:
+                                        everybody; "default": nothing in particular)
+    qooctl person 3 window 5 use        ...with that window
+    qooctl person 3 admin on            may do everything, and say what others may
+    qooctl person 3 opens on            may open apps, even if they may only look
+    qooctl person new Alex              somebody who is expected; "person 3 forget"
+    qooctl audience new screen=1600x900 Alex
+                                        a screen of their own for Alex (see README);
+                                        then "audience 1 size 1280x720", "audience 1 end"
+                                        (390x750@3: with three points for each, each way)
+    qooctl audiences                    who has one, or a picture of a desktop
+    qooctl share new apart=on claude    ...whose programs run in a container, without
+                                        your files or a network (off: as if you had
+                                        started them yourself)
+    qooctl share new apart=on folder=site claude
+                                        ...and find that folder of an earlier loan
+                                        there (else each has a new one)
     qooctl share new screen=HEADLESS-2 claude
                                         ...kept to one screen: it cannot leave it,
                                         or see or touch what is on the others
@@ -129,7 +177,7 @@ def answers(path):
 
 
 def escape(text):
-    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
+    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\b", "\\b")
 
 
 class Qoo:
@@ -183,6 +231,14 @@ def run(qoo, cmd, args):
         # (from the shell) are turned into escapes so they survive the line.
         text = " ".join(args[1:]).replace("\n", "\\n").replace("\t", "\\t")
         reply = qoo.raw(f"{cmd} {args[0]} {text}")
+    elif cmd == "clip" and args[1:2] == ["set"]:
+        text = " ".join(args[2:])
+        while len(text) > 2000:  # (a line to qoo is only so long)
+            reply = qoo.cmd("clip", args[0], "more", text=text[:2000])
+            if not reply.get("ok"):
+                return reply
+            text = text[2000:]
+        reply = qoo.cmd("clip", args[0], "set", text=text)
     elif cmd == "notify" and len(args) >= 2:
         text = escape(args[1])
         if len(args) > 2:

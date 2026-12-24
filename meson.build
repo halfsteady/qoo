@@ -50,8 +50,11 @@ protocol_xmls = {
   'xdg-shell': wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml',
   'cursor-shape-v1': wl_protocol_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
   'ext-image-copy-capture-v1': wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
+  'ext-image-capture-source-v1': wl_protocol_dir / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
+  'ext-foreign-toplevel-list-v1': wl_protocol_dir / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
   'wlr-layer-shell-unstable-v1': 'protocol/wlr-layer-shell-unstable-v1.xml',
   'wlr-output-management-unstable-v1': 'protocol/wlr-output-management-unstable-v1.xml',
+  'virtual-keyboard-unstable-v1': 'protocol/virtual-keyboard-unstable-v1.xml',
 }
 
 protocol_headers = []
@@ -61,6 +64,23 @@ foreach name, xml : protocol_xmls
     input: xml,
     output: name + '-protocol.h',
     command: [scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+  )
+endforeach
+
+# (This one qoo speaks itself, see src/vkbd.c.)
+vkbd_protocol_c = custom_target('virtual-keyboard-unstable-v1-protocol-c',
+  input: 'protocol/virtual-keyboard-unstable-v1.xml',
+  output: 'virtual-keyboard-unstable-v1-protocol.c',
+  command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
+# (And this, for the screens of their own that people have, see src/capture.c.)
+capture_protocol_c = []
+foreach name : ['ext-image-capture-source-v1', 'ext-foreign-toplevel-list-v1']
+  capture_protocol_c += custom_target(name + '-protocol-c',
+    input: protocol_xmls[name],
+    output: name + '-protocol.c',
+    command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
   )
 endforeach
 
@@ -76,21 +96,35 @@ executable('qoo',
   [
     'src/main.c',
     'src/output.c',
+    'src/sleep.c',
     'src/overview.c',
+    'src/plane.c',
     'src/cseat.c',
+    'src/drag.c',
     'src/cursor.c',
     'src/input.c',
     'src/toplevel.c',
     'src/clipboard.c',
+    'src/buffers.c',
     'src/draw.c',
     'src/text.c',
     'src/ipc.c',
     'src/anim.c',
     'src/apps.c',
+    'src/audience.c',
+    'src/capture.c',
+    'src/guest.c',
+    'src/own.c',
     'src/launcher.c',
     'src/panel.c',
+    'src/qooers.c',
     'src/sheet.c',
     'src/grant.c',
+    'src/launched.c',
+    'src/back.c',
+    'src/reopen.c',
+    'src/log.c',
+    'src/after.c',
     'src/pointer.c',
     'src/shot.c',
     'src/wallpaper.c',
@@ -99,9 +133,16 @@ executable('qoo',
     'src/notify.c',
     'src/config.c',
     'src/desktop.c',
+    'src/door.c',
+    'src/access.c',
+    'src/people.c',
+    'src/signin.c',
     'src/foreign.c',
     'src/view.c',
+    'src/vkbd.c',
     protocol_headers,
+    vkbd_protocol_c,
+    capture_protocol_c,
     changelog_h,
   ],
   dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, png, threads, m, sdbus, pam, jpeg],

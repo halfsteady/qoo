@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""The way in to qoo-door from other machines: says who it is that comes.
+
+    qoo-gate --listen 192.0.2.7:6082 --door SOCKET
+    qoo-gate --while PATH ...       end when that file is gone (or is another one)
+
+Whoever connects is passed on to qoo-door, which listens at that socket. Before
+anything of theirs goes a line of JSON, with whose machine it is that they come
+from, as Tailscale has it:
+
+    {"account": "ts:123", "login": "alex@example.com", "name": "Alex", "owner": false}
+    {"account": null, "why": "..."}
+
+This is a program of its own because the door is in a container. Out there it can
+be seen where a connection really comes from (in a container it often looks as if
+it came from this machine). And Tailscale's own socket is no thing to have in
+there: more can be done with it than to ask.
+
+What counts is the address a connection comes from. Tailscale lets nobody use one
+that is not theirs, so that is as good as their signing in; and only what comes in
+by Tailscale's own interface is taken. An address of this machine itself says
+nothing of who is at it: any program here has that. Nor does one of a machine that
+has a tag, and so belongs to nobody. Those are passed on as nobody.
+"""
+import argparse
+import asyncio
+import fcntl
+import ipaddress
+import json
+import os
+import signal
+import socket
+import struct
+import sys
+from urllib.parse import quote
+
+THEIRS = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
+MOST, MOST_EACH = 200, 50     # connections at once: all, and from one address
+SLOW = 70                     # seconds: how long somebody may take none of what is theirs
+PIECE = 256 * 1024
+SIOCGIFADDR = 0x8915
+
+
+class Nobody(Exception):
+    pass
+
+
+async def ask(path, what):
+    """Tailscale's own interface: HTTP, over a socket on this machine."""
+    reader, writer = await asyncio.open_unix_connection(path)
+    try:
+        writer.write(f"GET /localapi/v0/{what} HTTP/1.0\r\nHost: local-tailscaled.sock\r\n\r\n".encode())
+        await writer.drain()
+        head, _, body = (await reader.read(-1)).partition(b"\r\n\r\n")
+    finally:
+        writer.close()
+    if head.split(b" ")[1:2] != [b"200"]:
+        raise Nobody("Tailscale does not know that address")
+    return json.loads(body)
+
+
+async def owner_of(path, host, port):
+    """Whose machine has that address."""
+    host = ipaddress.ip_address(host)
+    host = getattr(host, "ipv4_mapped", None) or host
+    if not any(host in network for network in THEIRS):
+        raise Nobody("that address is not one of Tailscale's")
+    me = (await ask(path, "status?peers=false"))["Self"]
+    if str(host) in me["TailscaleIPs"]:
+        raise Nobody("that is this machine itself")
+    at = f"[{host}]:{port}" if host.version == 6 else f"{host}:{port}"
+    told = await ask(path, "whois?addr=" + quote(at, safe=""))
+    node, user = told["Node"], told["UserProfile"]
+    # (It also knows whose machine passes something on for others.)
+    if host not in [ipaddress.ip_interface(one).ip for one in node.get("Addresses") or []]:
+        raise Nobody("that address is not a machine's own")
+    # The number is who it is. Two can have the same login, by different providers.
+    number, login = user["ID"], user["LoginName"]
+    if node.get("Tags") or type(number) is not int or number <= 0 or "@" not in login:
+        raise Nobody("that machine is nobody's in particular")
+    return {"account": f"ts:{number}", "login": login, "name": user.get("DisplayName") or "",
+            "owner": not me.get("Tags") and number == me["UserID"]}
+
+
+async def who_is(path, host, port):
+    try:
+        return await asyncio.wait_for(owner_of(path, host, port), 4)
+    except Nobody as why:
+        return {"account": None, "why": str(why)}
+    except (OSError, KeyError, TypeError, ValueError, asyncio.TimeoutError):
+        return {"account": None, "why": "Tailscale does not answer"}
+
+
+def near(line):
+    """Only the gate has the browser's TCP connection. The door sees a local socket."""
+    try:
+        info = line.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 72)
+        # Linux tcp_info.tcpi_rtt, in microseconds. Zero means unknown.
+        return 0 < struct.unpack_from("=I", info, 68)[0] < 2000
+    except (AttributeError, OSError, struct.error):
+        return False
+
+
+class Gate:
+    def __init__(self, chosen):
+        self.chosen = chosen
+        self.inside = {}  # how many there are, by address
+
+    async def meet(self, reader, writer):
+        host, port = writer.get_extra_info("peername")[:2]
+        if self.inside.get(host, 0) >= MOST_EACH or sum(self.inside.values()) >= MOST:
+            writer.transport.abort()
+            return
+        self.inside[host] = self.inside.get(host, 0) + 1
+        there = None
+        try:
+            line = writer.get_extra_info("socket")
+            line.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            line.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, SLOW * 1000)
+            who = await who_is(self.chosen.tailscaled, host, port)
+            if near(line):
+                who["near"] = True
+            door, there = await asyncio.wait_for(asyncio.open_unix_connection(self.chosen.door), 5)
+            there.write(json.dumps(who).encode() + b"\n")
+            up = asyncio.ensure_future(self.pass_on(reader, there))
+            down = asyncio.ensure_future(self.pass_on(door, writer))
+            try:
+                await down  # (when the door has said all it had to, that is the end)
+            finally:
+                up.cancel()
+                await asyncio.gather(up, return_exceptions=True)
+        except (OSError, asyncio.TimeoutError):
+            pass  # (one of the two is gone)
+        finally:
+            self.inside[host] -= 1
+            if not self.inside[host]:
+                del self.inside[host]
+            for one in (writer, there):
+                if one:
+                    one.close()
+            try:
+                await asyncio.wait_for(writer.wait_closed(), 5)
+            except (OSError, asyncio.TimeoutError):
+                writer.transport.abort()  # (it does not read what is left for it)
+
+    @staticmethod
+    async def pass_on(reader, writer):
+        try:
+            while piece := await reader.read(PIECE):
+                writer.write(piece)
+                if writer.transport.get_write_buffer_size() > PIECE // 4:
+                    await asyncio.wait_for(writer.drain(), SLOW)
+        finally:
+            if not writer.is_closing():  # (however it ended: the other side is told)
+                writer.write_eof()
+
+
+def brought_by(host):
+    """The interface that has an address, and its number: what comes for that
+    address is to come in there. (None: from this machine itself.)"""
+    if ipaddress.ip_address(host).is_loopback:
+        return None
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asked:
+        for number, name in socket.if_nameindex():
+            try:
+                told = fcntl.ioctl(asked, SIOCGIFADDR, struct.pack("256s", name.encode()))
+            except OSError:
+                continue  # (it has none)
+            if socket.inet_ntoa(told[20:24]) == host:
+                return name, number
+    raise OSError(f"this machine does not have the address {host}")
+
+
+async def listen(host, port, interface):
+    line = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    line.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if interface:
+        # Only what comes in there: an address says who somebody is only if it was
+        # Tailscale that brought it.
+        line.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface[0].encode() + b"\0")
+    for left in reversed(range(20)):  # (one that is about to end may have it still)
+        try:
+            line.bind((host, port))
+            return line
+        except OSError:
+            if not left:
+                line.close()
+                raise
+            await asyncio.sleep(0.25)
+
+
+class Way:
+    """One address to come in by."""
+
+    def __init__(self, gate, host, port):
+        self.gate, self.host, self.port = gate, host, port
+        self.server = self.interface = None
+        self.lost = False
+
+    async def open(self):
+        interface = brought_by(self.host)
+        self.server = await asyncio.start_server(
+            self.gate.meet, sock=await listen(self.host, self.port, interface), limit=PIECE)
+        self.interface = interface
+        self.port = self.server.sockets[0].getsockname()[1]
+
+    async def look(self):
+        """Tailscale that was started anew has another interface, by the same name.
+        Nothing comes in by the one that was."""
+        try:
+            if not self.server or self.interface != brought_by(self.host):
+                self.close()
+                await self.open()
+                print(f"qoo-gate: http://{self.host}:{self.port}/ is there again", flush=True)
+            self.lost = False
+        except OSError as error:  # (it has none just now, or the port is taken: the next time)
+            if not self.lost:
+                print(f"qoo-gate: nobody can come by {self.host}:{self.port} now: {error} (if it has "
+                      "another address from now on, it has to be shared again)", flush=True)
+            self.lost = True
+
+    def close(self):
+        if self.server:
+            self.server.close()
+            self.server = None
+
+
+def number_of(path):
+    try:
+        return os.stat(path).st_ino
+    except OSError:
+        return None
+
+
+async def run(chosen):
+    stop = asyncio.Event()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(number, stop.set)
+    watched = {path: number_of(path) for path in chosen.watch}
+    gate = Gate(chosen)
+    ways = [Way(gate, host, port) for host, port in chosen.listen]
+    for way in ways:
+        await way.open()
+        print(f"qoo-gate: http://{way.host}:{way.port}/", flush=True)
+    while not stop.is_set() and all(was and number_of(path) == was for path, was in watched.items()):
+        try:
+            await asyncio.wait_for(stop.wait(), 0.5)
+        except asyncio.TimeoutError:
+            pass
+        for way in ways:
+            await way.look()
+    for way in ways:
+        way.close()
+    mine = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+    for task in mine:
+        task.cancel()
+    await asyncio.gather(*mine, return_exceptions=True)
+
+
+async def check(chosen):
+    """Could it be done: is this address ours to listen at, and does Tailscale answer?
+    (At no port, and nobody can come: what is there now may have the one it is for.)"""
+    for host, _ in chosen.listen:
+        (await listen(host, 0, brought_by(host))).close()
+    try:
+        told = await asyncio.wait_for(ask(chosen.tailscaled, "status?peers=false"), 4)
+        if told.get("BackendState", "Running") != "Running":
+            raise OSError("Tailscale is not connected (tailscale status)")
+        me = told["Self"]
+        there = me["UserID"] and me["TailscaleIPs"]  # (all that is asked of it later)
+    except (Nobody, ConnectionError, FileNotFoundError, KeyError, TypeError, AttributeError, ValueError,
+            asyncio.TimeoutError):
+        there = None
+    if not there:
+        raise OSError("Tailscale does not answer")
+
+
+def address(text):
+    host, _, port = text.rpartition(":")
+    try:
+        return str(ipaddress.IPv4Address(host)), int(port)
+    except ValueError:
+        raise argparse.ArgumentTypeError("an address and a port, such as 127.0.0.1:6082") from None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     usage=argparse.SUPPRESS)
+    parser.add_argument("--listen", type=address, action="append", required=True, help=argparse.SUPPRESS)
+    parser.add_argument("--door", required=True, help=argparse.SUPPRESS)
+    parser.add_argument("--while", dest="watch", action="append", default=[], help=argparse.SUPPRESS)
+    parser.add_argument("--tailscaled", default="/var/run/tailscale/tailscaled.sock", help=argparse.SUPPRESS)
+    parser.add_argument("--check", action="store_true", help=argparse.SUPPRESS)
+    chosen = parser.parse_args()
+    if not os.path.exists(chosen.tailscaled):
+        sys.exit("qoo-gate: Tailscale is not running here")
+    try:
+        asyncio.run((check if chosen.check else run)(chosen))
+    except OSError as error:
+        sys.exit(f"qoo-gate: {error}")
+
+
+if __name__ == "__main__":
+    main()

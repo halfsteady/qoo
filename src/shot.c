@@ -8,6 +8,7 @@
  * so that part is done on a thread: nobody else's pointer stops for it. */
 #include <drm_fourcc.h>
 #include <fcntl.h>
+#include <math.h>
 #include <png.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -19,12 +20,12 @@
 #include <wlr/render/wlr_texture.h>
 #include <wlr/util/transform.h>
 
-#include "qoo.h"
+#include "shell.h"
 
 struct qoo_shot_job {
 	/* What the thread works on. Nothing of the compositor's: it may not
 	 * touch that. */
-	uint32_t *pixels; // the whole screen, XRGB8888
+	uint32_t *pixels; // the part of the screen that is wanted, XRGB8888
 	/* Where in that the first pixel wanted is, and how far it is from one to
 	 * the next across and down. (The picture of a turned screen is turned;
 	 * what is handed out is the way up that people see it.) */
@@ -79,9 +80,10 @@ static bool encode(struct qoo_shot_job *job, struct bytes *bytes) {
 	}
 	png_set_write_fn(png, bytes, bytes_write, bytes_flush);
 	/* Windows are flat colour and text: the fast settings give nearly the
-	 * size of the slow ones, in a fraction of the time. */
-	png_set_compression_level(png, 2);
-	png_set_filter(png, 0, PNG_FILTER_SUB | PNG_FILTER_UP);
+	 * size of the slow ones, in a fraction of the time. (And to try two filters
+	 * for every line takes longer than it saves.) */
+	png_set_compression_level(png, 1);
+	png_set_filter(png, 0, PNG_FILTER_UP);
 	png_set_IHDR(png, info, (png_uint_32)job->width, (png_uint_32)job->height, 8,
 		PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
 		PNG_FILTER_TYPE_DEFAULT);
@@ -162,32 +164,174 @@ static int shot_finished(int fd, uint32_t mask, void *data) {
 	return 0;
 }
 
-/* The picture `output` is showing as of now, or the part of it inside `crop`
- * (layout coordinates), as a PNG: into the file at `path`, or with no path
- * as base64 text. *taken is the part pictured, in layout coordinates. `done`
- * is called with it once it is ready. NULL if there is no picture to take. */
-struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view,
-		const struct wlr_box *crop, const char *path, struct wlr_box *taken,
-		int *width, int *height, qoo_shot_done done, void *data) {
+/* ---- what is not for whoever asked ---------------------------------------- */
+
+struct parts {
+	pixman_region32_t *region;
+	const struct qoo_map *map;
+	int x, y;    // where the window is
+	bool solid;  // only what nothing can be seen through
+};
+
+static void part_add(struct parts *parts, struct wlr_box box, int grow) {
+	qoo_map_box(parts->map, &box);
+	box.x -= grow;
+	box.y -= grow;
+	box.width += 2 * grow;
+	box.height += 2 * grow;
+	if (box.width > 0 && box.height > 0) {
+		pixman_region32_union_rect(parts->region, parts->region, box.x, box.y,
+			(unsigned)box.width, (unsigned)box.height);
+	}
+}
+
+static void part_buffer(struct wlr_scene_buffer *buffer, int x, int y, void *data) {
+	struct parts *parts = data;
+	struct wlr_box box = {x, y, buffer->dst_width, buffer->dst_height};
+	if (box.width <= 0 && buffer->buffer) {
+		box.width = buffer->buffer->width;
+		box.height = buffer->buffer->height;
+	}
+	if (!parts->solid) {
+		part_add(parts, box, 1);
+		return;
+	}
+	struct wlr_scene_surface *shows = wlr_scene_surface_try_from_buffer(buffer);
+	if (!shows || buffer->opacity < 1) {
+		return;
+	}
+	int n = 0;
+	const pixman_box32_t *rects =
+		pixman_region32_rectangles(&shows->surface->opaque_region, &n);
+	for (int i = 0; i < n; i++) {
+		struct wlr_box solid, at = {x + rects[i].x1, y + rects[i].y1,
+			rects[i].x2 - rects[i].x1, rects[i].y2 - rects[i].y1};
+		if (wlr_box_intersection(&solid, &at, &box)) {
+			part_add(parts, solid, parts->map->zoom == 1 ? 0 : -1);
+		}
+	}
+}
+
+/* Everything a window draws: its frame, what is in it, and its menus. */
+static void window_parts(struct qoo_toplevel *toplevel, pixman_region32_t *region,
+		bool solid) {
+	struct qoo_map map;
+	qoo_toplevel_map(toplevel, &map);
+	struct parts parts = {.region = region, .map = &map, .solid = solid};
+	if (!solid) {
+		struct wlr_box frame;
+		qoo_toplevel_frame_box(toplevel, &frame);
+		part_add(&parts, frame, 1);
+	}
+	wlr_scene_node_for_each_buffer(&toplevel->tree->node, part_buffer, &parts);
+}
+
+/* May it see that window at all? (Not one of a screen or a desktop that it is kept
+ * off, either: it can be over the edge of that, and be here.) */
+bool qoo_sees(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	return qoo_may(cursor, toplevel, QOO_SEE) &&
+		qoo_level_told(cursor, toplevel) >= QOO_SEE;
+}
+
+/* What there is on this screen (or on that desktop out of sight) that `cursor`
+ * is not to see, in layout coordinates: windows, except where another one that
+ * it may see covers them, and wherever else they are called by name. */
+static void not_for(struct qoo_cursor *cursor, struct qoo_output *output,
+		struct qoo_shadow *view, pixman_region32_t *hidden) {
 	struct qoo_server *server = output->server;
-	if (wlr_box_empty(&output->box)) {
-		return NULL;
+	struct qoo_toplevel *toplevel;
+	bool any = false;
+	wl_list_for_each_reverse(toplevel, &server->toplevels, link) { // (from behind)
+		if (!toplevel->mapped || !qoo_toplevel_visible(toplevel) ||
+				qoo_toplevel_view(toplevel) != view) {
+			continue;
+		}
+		if (!qoo_sees(cursor, toplevel)) {
+			window_parts(toplevel, hidden, false);
+			any = true;
+		} else if (any) {
+			pixman_region32_t over;
+			pixman_region32_init(&over);
+			window_parts(toplevel, &over, true);
+			pixman_region32_subtract(hidden, hidden, &over);
+			pixman_region32_fini(&over);
+		}
 	}
+	/* Icons travel over other windows. Nothing in the window stack
+	 * can cover them. Include every part, even beyond the source's
+	 * output, and undo only the offset of the screen being read. */
+	struct qoo_map glass = {view ? -view->dx : 0, view ? -view->dy : 0, 1};
+	struct parts icon = {.region = hidden, .map = &glass};
+	struct qoo_cseat *cs;
+	wl_list_for_each(cs, &server->cseats, link) {
+		if (cs->drag_icon && (!cs->drag_window || !cs->drag_window->mapped ||
+				!qoo_sees(cursor, cs->drag_window))) {
+			wlr_scene_node_for_each_buffer(&cs->drag_icon->node, part_buffer, &icon);
+		}
+	}
+	qoo_panel_not_for(cursor, output, view, hidden);
+	if (!view) {
+		qoo_notify_private(server, hidden);
+	}
+	struct qoo_cursor *other;
+	wl_list_for_each(other, &server->cursors, link) {
+		struct qoo_launcher *launcher = other->launcher;
+		if (launcher && qoo_cursor_view(other) == view) {
+			int height = qoo_popup_private_height(launcher, cursor);
+			if (height > 0) {
+				pixman_region32_union_rect(hidden, hidden, launcher->x, launcher->y,
+					(unsigned)launcher->width, (unsigned)height);
+			}
+		}
+	}
+}
+
+/* Is any window of this server not this cursor's to see? */
+bool qoo_hides_any(struct qoo_cursor *cursor) {
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &cursor->server->toplevels, link) {
+		if (toplevel->mapped && !qoo_sees(cursor, toplevel)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Paint over that, in the picture as it was read: what there is of it in `want`
+ * (points of the screen, the first of which is at `origin`). */
+static void paint_over(struct qoo_shot_job *job, ptrdiff_t origin,
+		const struct wlr_box *box, double sx, double sy, const struct wlr_box *want,
+		const pixman_region32_t *hidden) {
+	int n = 0;
+	const pixman_box32_t *rects = pixman_region32_rectangles(hidden, &n);
+	for (int i = 0; i < n; i++) {
+		int x1 = (int)floor((rects[i].x1 - box->x) * sx), y1 = (int)floor((rects[i].y1 - box->y) * sy);
+		int x2 = (int)ceil((rects[i].x2 - box->x) * sx), y2 = (int)ceil((rects[i].y2 - box->y) * sy);
+		x1 = x1 < want->x ? want->x : x1;
+		y1 = y1 < want->y ? want->y : y1;
+		x2 = x2 > want->x + want->width ? want->x + want->width : x2;
+		y2 = y2 > want->y + want->height ? want->y + want->height : y2;
+		for (int y = y1; y < y2; y++) {
+			ptrdiff_t row = origin + y * job->down;
+			for (int x = x1; x < x2; x++) {
+				job->pixels[row + x * job->across] = 0xff333845; // (as a box is for a guest)
+			}
+		}
+	}
+}
+
+/* `shown`, which is what `on` shows at `box`, or the part of it inside
+ * `crop` (both in the same coordinates), without what is in `hidden`, as a PNG: into the file at `path`,
+ * or with no path as base64 text. *taken is the part pictured. `done` is
+ * called with it once it is ready. NULL if there is no picture to take. */
+struct qoo_shot_job *qoo_shot_of(struct qoo_server *server, struct wlr_output *on,
+		struct wlr_buffer *shown, const struct wlr_box *box,
+		const struct wlr_box *crop, const pixman_region32_t *hidden, const char *path,
+		struct wlr_box *taken, int *width, int *height, qoo_shot_done done, void *data) {
 	/* Which part: the whole screen, or what of `crop` is on it. */
-	struct wlr_box part = output->box;
-	if (crop && !wlr_box_intersection(&part, &output->box, crop)) {
-		return NULL;
-	}
-	/* Bring the picture up to date with anything that has just changed.
-	 * (With a view: the picture of that desktop, which is drawn out of
-	 * sight, in the place of the screen's.) */
-	struct wlr_scene_output *scene_output = view ? view->scene_output :
-		wlr_scene_get_scene_output(server->scene, output->wlr_output);
-	if (scene_output) {
-		wlr_scene_output_commit(scene_output, NULL);
-	}
-	struct wlr_buffer *shown = view ? view->shown : output->shown;
-	if (!shown) {
+	struct wlr_box part = *box;
+	if (!shown || wlr_box_empty(box) ||
+			(crop && !wlr_box_intersection(&part, box, crop))) {
 		return NULL;
 	}
 	struct wlr_texture *texture =
@@ -196,50 +340,61 @@ struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view
 		return NULL;
 	}
 	struct qoo_shot_job *job = calloc(1, sizeof(*job));
+	/* The screen the way it is seen: W x H pixels, and what is wanted of them. (No
+	 * more than that is read: a window is a small part of a screen, as a rule.) */
+	enum wl_output_transform turned = on->transform, back = wlr_output_transform_invert(turned);
 	int full_w = (int)texture->width, full_h = (int)texture->height;
+	int seen_w = turned & 1 ? full_h : full_w, seen_h = turned & 1 ? full_w : full_h;
+	double sx = (double)seen_w / box->width, sy = (double)seen_h / box->height;
+	struct wlr_box from, want = {(int)((part.x - box->x) * sx), (int)((part.y - box->y) * sy),
+		(int)(part.width * sx), (int)(part.height * sy)};
+	wlr_box_transform(&from, &want, back, seen_w, seen_h);
+	bool ok = job && want.width > 0 && want.height > 0 &&
+		want.x + want.width <= seen_w && want.y + want.height <= seen_h;
 	if (job) {
 		job->finished = -1;
-		job->pixels = malloc((size_t)full_w * (size_t)full_h * 4);
+		job->pixels = ok ? malloc((size_t)from.width * (size_t)from.height * 4) : NULL;
 	}
-	bool ok = job && job->pixels &&
+	ok = ok && job->pixels &&
 		wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
 			.data = job->pixels,
 			.format = DRM_FORMAT_XRGB8888,
-			.stride = (uint32_t)full_w * 4,
+			.stride = (uint32_t)from.width * 4,
+			.src_box = from,
 		});
 	wlr_texture_destroy(texture);
 	if (ok) {
-		/* The screen the way it is seen: W x H pixels. Where three of them
-		 * are in the picture says where all of them are. */
-		enum wl_output_transform turned = output->wlr_output->transform;
-		int seen_w = turned & 1 ? full_h : full_w, seen_h = turned & 1 ? full_w : full_h;
+		/* Where three points of the screen are in what was read says where all of
+		 * them are. */
 		ptrdiff_t at[3];
 		for (int i = 0; i < 3; i++) {
 			struct wlr_box dot = {i == 1, i == 2, 1, 1};
-			wlr_box_transform(&dot, &dot, wlr_output_transform_invert(turned),
-				seen_w, seen_h);
-			at[i] = (ptrdiff_t)dot.y * full_w + dot.x;
+			wlr_box_transform(&dot, &dot, back, seen_w, seen_h);
+			at[i] = (ptrdiff_t)(dot.y - from.y) * from.width + dot.x - from.x;
 		}
 		job->across = at[1] - at[0];
 		job->down = at[2] - at[0];
-		double sx = (double)seen_w / output->box.width;
-		double sy = (double)seen_h / output->box.height;
-		int x = (int)((part.x - output->box.x) * sx);
-		int y = (int)((part.y - output->box.y) * sy);
-		job->width = (int)(part.width * sx);
-		job->height = (int)(part.height * sy);
-		job->origin = at[0] + x * job->across + y * job->down;
+		if (hidden) {
+			paint_over(job, at[0], box, sx, sy, &want, hidden);
+		}
+		job->width = want.width;
+		job->height = want.height;
+		job->origin = at[0] + want.x * job->across + want.y * job->down;
 		job->path = path ? strdup(path) : NULL;
 		job->done = done;
 		job->data = data;
 		job->finished = eventfd(0, EFD_CLOEXEC);
-		ok = job->width > 0 && job->height > 0 && x + job->width <= seen_w &&
-			y + job->height <= seen_h && job->finished >= 0 &&
-			(!path || job->path) &&
-			pthread_create(&job->thread, NULL, shot_work, job) == 0;
+		ok = job->finished >= 0 && (!path || job->path);
+		/* (First whoever waits for it: else it would never be put away.) */
+		job->source = ok ? wl_event_loop_add_fd(server->loop, job->finished,
+			WL_EVENT_READABLE, shot_finished, job) : NULL;
+		ok = job->source && pthread_create(&job->thread, NULL, shot_work, job) == 0;
 	}
 	if (!ok) {
 		if (job) {
+			if (job->source) {
+				wl_event_source_remove(job->source);
+			}
 			if (job->finished >= 0) {
 				close(job->finished);
 			}
@@ -249,11 +404,50 @@ struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view
 		}
 		return NULL;
 	}
-	job->source = wl_event_loop_add_fd(server->loop, job->finished,
-		WL_EVENT_READABLE, shot_finished, job);
 	*taken = part;
 	*width = job->width;
 	*height = job->height;
+	return job;
+}
+
+/* Bring the picture up to date with anything that has just changed. False if that
+ * cannot be done at this moment (a monitor is still busy with the last one): what
+ * there is of it is from before, and is not to be taken for how things are. */
+bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view) {
+	struct qoo_server *server = output->server;
+	qoo_panel_flush(server);
+	struct wlr_scene_output *scene_output = view ? view->scene_output :
+		wlr_scene_get_scene_output(server->scene, output->wlr_output);
+	if (!scene_output || wlr_box_empty(&output->box)) {
+		return true; // (there is none, which is said elsewhere)
+	}
+	if (!view) {
+		qoo_plane_tick(output);
+		if (output->sleeping) {
+			return qoo_sleep_picture(output);
+		}
+	}
+	return wlr_scene_output_commit(scene_output, NULL);
+}
+
+/* The picture `output` is showing as of now (with a view: that desktop of it,
+ * which is drawn out of sight, in the place of the screen's), or the part of
+ * it inside `crop` (layout coordinates); as it is for `cursor`, if there is
+ * one: what that one may not see is a grey box. After qoo_shot_ready(). */
+struct qoo_shot_job *qoo_shot(struct qoo_output *output, struct qoo_shadow *view,
+		struct qoo_cursor *cursor,
+		const struct wlr_box *crop, const char *path, struct wlr_box *taken,
+		int *width, int *height, qoo_shot_done done, void *data) {
+	struct qoo_server *server = output->server;
+	pixman_region32_t hidden;
+	pixman_region32_init(&hidden);
+	if (cursor) {
+		not_for(cursor, output, view, &hidden);
+	}
+	struct qoo_shot_job *job = qoo_shot_of(server, output->wlr_output,
+		view ? view->shown : output->shown, &output->box, crop, &hidden, path, taken,
+		width, height, done, data);
+	pixman_region32_fini(&hidden);
 	return job;
 }
 

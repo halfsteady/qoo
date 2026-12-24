@@ -49,7 +49,7 @@ struct qoo_toplevel *qoo_desktop_full(struct qoo_output *output, int desktop) {
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &output->server->toplevels, link) {
 		if (on_desktop(toplevel, output, desktop) && !toplevel->minimized &&
-				!toplevel->on_top) {
+				!qoo_toplevel_over(toplevel)) {
 			return toplevel->fullscreen ? toplevel : NULL; // (the one in front)
 		}
 	}
@@ -60,7 +60,7 @@ struct qoo_toplevel *qoo_desktop_full(struct qoo_output *output, int desktop) {
 
 struct mini_window {
 	struct qoo_mirror *mirror;
-	int x, y; // from the corner of the screen
+	double x, y, scale; // from the corner of the screen
 };
 
 struct qoo_mini {
@@ -86,15 +86,24 @@ static uint64_t desktop_sum(struct qoo_output *output, int desktop) {
 			sum = qoo_mirror_sum(&toplevel->tree->node, sum);
 		}
 	}
+	/* (An infinite one can be seen from another distance.) */
+	struct qoo_map map;
+	uint64_t bits[3];
+	qoo_plane_map(output, desktop, &map);
+	memcpy(bits, &map, sizeof(bits));
+	for (int i = 0; i < 3; i++) {
+		sum = (sum ^ bits[i] ^ bits[i] >> 29) * 0x100000001b3u;
+	}
 	return sum;
 }
 
-static void mini_add(struct qoo_mini *mini, struct wlr_scene_node *of, int x, int y) {
+static void mini_add(struct qoo_mini *mini, struct wlr_scene_node *of, double x,
+		double y, double scale) {
 	mini->windows = realloc(mini->windows,
 		(size_t)(mini->n + 1) * sizeof(*mini->windows));
 	mini->windows[mini->n++] = (struct mini_window){
 		qoo_mirror_create(mini->tree, of), x - mini->output->box.x,
-		y - mini->output->box.y};
+		y - mini->output->box.y, scale};
 }
 
 static void mini_clear(struct qoo_mini *mini) {
@@ -114,7 +123,7 @@ static void mini_fill(struct qoo_mini *mini) {
 			if (layer->output == mini->output && layer->mapped && !layer->put_away &&
 					(int)layer->layer_surface->current.layer == pass) {
 				struct wlr_scene_node *node = &layer->scene->tree->node;
-				mini_add(mini, node, node->x, node->y);
+				mini_add(mini, node, node->x, node->y, 1);
 			}
 		}
 	}
@@ -124,9 +133,17 @@ static void mini_fill(struct qoo_mini *mini) {
 	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
 		if (on_desktop(toplevel, mini->output, mini->desktop) && !toplevel->minimized) {
 			struct wlr_box frame;
+			struct qoo_map map = {0, 0, 1};
 			qoo_toplevel_frame_box(toplevel, &frame);
-			mini_add(mini, &toplevel->tree->node, frame.x, frame.y);
+			if (qoo_toplevel_on_plane(toplevel)) {
+				qoo_plane_map(mini->output, mini->desktop, &map);
+			}
+			mini_add(mini, &toplevel->tree->node, map.x + frame.x * map.zoom,
+				map.y + frame.y * map.zoom, map.zoom);
 		}
+	}
+	if (qoo_plane_on(mini->output, mini->desktop)) {
+		wlr_scene_node_raise_to_top(&mini->band->node); // (they go under the panel)
 	}
 	mini->sum = desktop_sum(mini->output, mini->desktop);
 }
@@ -159,7 +176,8 @@ void qoo_mini_place(struct qoo_mini *mini, double x, double y, double alpha) {
 	for (int i = 0; i < mini->n; i++) {
 		struct mini_window *window = &mini->windows[i];
 		qoo_mirror_place(window->mirror, clip.x + window->x * scale,
-			clip.y + window->y * scale, scale, scale, alpha, &seen);
+			clip.y + window->y * scale, scale * window->scale, scale * window->scale,
+			alpha, &seen);
 	}
 }
 
@@ -211,7 +229,8 @@ struct ov_window {
 	uint32_t id;
 	int desktop;
 	bool minimized;
-	struct wlr_box frame; // where it is
+	struct wlr_box frame; // where it is among the others, and how big
+	struct wlr_box from;  // where it is seen
 	struct wlr_box slot;  // and where it goes here
 	struct qoo_mirror *mirror;
 	struct qoo_piece label;
@@ -254,10 +273,10 @@ struct qoo_overview {
 	uint32_t by;       // whoever opened it
 	uint32_t selected; // a window, for the keys and the ring
 	int hot;           // the desktop pointed at; ndesktops: the plus
-	uint32_t drag_cursor, drag_window;
+	uint32_t drag_cursor, drag_window, drag_opening;
+	int drag_desktop;  // the one it was on
 	double drag_x, drag_y, at_x, at_y;
 	bool dragging;
-	double scrolled;
 	uint32_t touched;
 	struct wl_event_source *timer;
 };
@@ -409,10 +428,16 @@ static struct ov_window *window_by_id(struct qoo_overview *ov, uint32_t id) {
 	return NULL;
 }
 
+/* Is that one of those that are there side by side? */
+static bool on_show(struct qoo_overview *ov, uint32_t id) {
+	struct ov_window *window = window_by_id(ov, id);
+	return window && window->desktop == ov->output->desktop;
+}
+
 /* Where a window is drawn now. */
 static void window_box(struct qoo_overview *ov, struct ov_window *window,
 		double *x, double *y, double *w, double *h, double *alpha) {
-	struct wlr_box *slot = &window->slot, *frame = &window->frame;
+	struct wlr_box *slot = &window->slot, *frame = &window->from;
 	double off = (window->desktop - ov->pos) * ov->output->box.width;
 	bool home = window->desktop == ov->output->desktop && !window->minimized;
 	double t = home ? ov->open : 1;
@@ -465,7 +490,7 @@ static void overview_place(struct qoo_overview *ov) {
 			o * (ov->hot == ov->ndesktops ? 1 : 0.65), screen);
 	}
 	bool crossed = ov->hot >= 0 && ov->hot < ov->ndesktops && !ov->dragging &&
-		ov->ndesktops > 1 && o > 0.9;
+		qoo_desktop_removable(ov->output, ov->hot) && o > 0.9;
 	qoo_piece_place(&ov->cross, crossed ? ov->desktops[ov->hot].box.x - 9 : 0,
 		crossed ? ov->desktops[ov->hot].box.y - 9 : 0, 1, crossed ? 1 : 0, screen);
 
@@ -583,6 +608,12 @@ static void windows_fill(struct qoo_overview *ov) {
 		qoo_toplevel_frame_box(toplevel, &window->frame);
 		window->frame.width = window->frame.width > 0 ? window->frame.width : 1;
 		window->frame.height = window->frame.height > 0 ? window->frame.height : 1;
+		window->from = window->frame;
+		if (qoo_toplevel_on_plane(toplevel)) {
+			struct qoo_map map;
+			qoo_plane_map(output, toplevel->desktop, &map);
+			qoo_map_box(&map, &window->from);
+		}
 		window->mirror = qoo_mirror_create(ov->spread, &toplevel->tree->node);
 	}
 	for (int d = 0; d < output->ndesktops; d++) {
@@ -735,7 +766,7 @@ static void overview_refresh(struct qoo_overview *ov) {
 	}
 	if (changed) {
 		windows_fill(ov);
-		if (!window_by_id(ov, ov->selected)) {
+		if (!on_show(ov, ov->selected)) {
 			overview_select(ov, qoo_cursor_by_id(ov->server, ov->by));
 		}
 		overview_place(ov);
@@ -759,11 +790,15 @@ static void overview_destroy(struct qoo_overview *ov) {
 		qoo_mini_destroy(ov->desktops[d].mini);
 	}
 	wlr_scene_node_destroy(&ov->tree->node); // (and all that is in it)
-	free(ov);
+	qoo_plane_touch(ov->output);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->scroll_overview == ov) {
+			cursor->scroll_overview = NULL;
+		}
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());
 	}
+	free(ov);
 	qoo_panel_update(server);
 }
 
@@ -825,10 +860,12 @@ static int overview_tick(void *data) {
 		struct qoo_cursor *cursor;
 		bool waiting = false;
 		wl_list_for_each(cursor, &server->cursors, link) {
-			waiting = waiting || (qoo_grant_for_cursor(server, cursor->id) &&
+			struct qoo_grant *grant = qoo_grant_for_cursor(server, cursor->id);
+			waiting = waiting || (grant && !grant->guest && // (who has their own picture)
 				qoo_cursor_output(cursor) == ov->output && !cursor->away);
 		}
-		if (waiting && qoo_now_msec() - ov->touched > IDLE_MS) {
+		const char *idle = getenv("QOO_OVERVIEW_IDLE_MS"); // (for the tests)
+		if (waiting && qoo_now_msec() - ov->touched > (idle ? (uint32_t)atoi(idle) : IDLE_MS)) {
 			qoo_overview_close(ov->output);
 			return 0;
 		}
@@ -990,11 +1027,11 @@ struct qoo_output *qoo_overview_at(struct qoo_cursor *cursor) {
 		!qoo_cursor_roams(cursor) && !cursor->away ? output : NULL;
 }
 
-enum ov_part { OV_NONE, OV_WINDOW, OV_DESKTOP, OV_CROSS, OV_PLUS };
+enum ov_part { OV_NONE, OV_WINDOW, OV_DESKTOP, OV_CROSS, OV_PLUS, OV_MOVING };
 
 static enum ov_part overview_hit(struct qoo_overview *ov, double lx, double ly,
 		uint32_t *id) {
-	if (ov->hot >= 0 && ov->hot < ov->ndesktops && ov->ndesktops > 1) {
+	if (ov->hot >= 0 && ov->hot < ov->ndesktops && qoo_desktop_removable(ov->output, ov->hot)) {
 		struct wlr_box *box = &ov->desktops[ov->hot].box;
 		if (hypot(lx - (box->x + 2), ly - (box->y + 2)) < 12) {
 			*id = (uint32_t)ov->hot;
@@ -1012,6 +1049,10 @@ static enum ov_part overview_hit(struct qoo_overview *ov, double lx, double ly,
 	if (wlr_box_contains_point(&ov->plus_box, lx, ly)) {
 		return OV_PLUS;
 	}
+	/* Below the strip the slots are only where the windows are going. */
+	if (ov->opening || ov->held || ov->turning || ov->pos != ov->output->desktop) {
+		return OV_MOVING;
+	}
 	for (int i = 0; i < ov->nwindows; i++) {
 		struct ov_window *window = &ov->windows[i];
 		struct wlr_box box = window->slot;
@@ -1028,6 +1069,11 @@ static enum ov_part overview_hit(struct qoo_overview *ov, double lx, double ly,
 void qoo_overview_motion(struct qoo_cursor *cursor, double lx, double ly) {
 	struct qoo_overview *ov = qoo_cursor_output(cursor)->overview;
 	uint32_t id = 0;
+	if (ov->dragging && ov->drag_cursor != cursor->id &&
+			qoo_cursor_by_id(ov->server, ov->drag_cursor)) {
+		ov->touched = qoo_now_msec();
+		return; // (somebody else has a window in their hand: where it goes is theirs)
+	}
 	enum ov_part part = overview_hit(ov, lx, ly, &id);
 	int hot = part == OV_DESKTOP || part == OV_CROSS ? (int)id :
 		part == OV_PLUS ? ov->ndesktops : -1;
@@ -1099,10 +1145,15 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 	}
 	struct qoo_toplevel *owner;
 	switch (part) {
+	case OV_MOVING:
+		break;
 	case OV_WINDOW:
 		/* (Whether it is picked or carried off is seen when it is let go.) */
-		if (!ov->drag_window || !qoo_cursor_by_id(ov->server, ov->drag_cursor)) {
+		if (toplevel && toplevel->mapped &&
+				(!ov->drag_window || !qoo_cursor_by_id(ov->server, ov->drag_cursor))) {
 			ov->drag_window = id;
+			ov->drag_opening = toplevel->opening;
+			ov->drag_desktop = toplevel->desktop;
 			ov->drag_cursor = cursor->id;
 			ov->drag_x = ov->at_x = lx;
 			ov->drag_y = ov->at_y = ly;
@@ -1118,7 +1169,7 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 	case OV_CROSS:
 		owner = qoo_toplevel_by_id(ov->server, output->desktop_owner[id]);
 		if (owner) {
-			qoo_toplevel_set_fullscreen(owner, false); // (its desktop goes by itself)
+			qoo_toplevel_set_fullscreen(owner, false, false); // (its desktop goes by itself)
 		} else {
 			qoo_desktop_remove(output, (int)id);
 		}
@@ -1129,6 +1180,50 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 	default:
 		qoo_overview_close(output);
 		break;
+	}
+}
+
+/* A desktop was put in at `index` (by +1) or taken out there (by -1): the one a window
+ * is carried from has another number now. (With that one gone, so is where it was: it
+ * is not carried any more.) */
+void qoo_overview_renumber(struct qoo_output *output, int index, int by) {
+	struct qoo_overview *ov = output->overview;
+	if (!ov || !ov->drag_window) {
+		return;
+	}
+	if (by < 0 && ov->drag_desktop == index) {
+		ov->drag_window = 0;
+		ov->dragging = false;
+	} else if (ov->drag_desktop > index || (by > 0 && ov->drag_desktop == index)) {
+		ov->drag_desktop += by;
+	}
+}
+
+/* Whoever carries a window there does not do so any more, and has not let go of it
+ * anywhere: it stays where it was. */
+void qoo_overview_let_go(struct qoo_cursor *cursor) {
+	struct qoo_output *output;
+	wl_list_for_each(output, &cursor->server->outputs, link) {
+		struct qoo_overview *ov = output->overview;
+		if (ov && ov->drag_window && ov->drag_cursor == cursor->id) {
+			ov->drag_window = 0;
+			ov->dragging = false;
+			ov->hot = -1;
+			overview_place(ov);
+		}
+	}
+}
+
+/* Even if it opens again before the button comes up. */
+void qoo_overview_unmap(struct qoo_toplevel *toplevel) {
+	struct qoo_output *output;
+	wl_list_for_each(output, &toplevel->server->outputs, link) {
+		struct qoo_overview *ov = output->overview;
+		if (ov && ov->drag_window == toplevel->id) {
+			ov->drag_window = 0;
+			ov->dragging = false;
+			ov->hot = -1;
+		}
 	}
 }
 
@@ -1143,17 +1238,26 @@ void qoo_overview_release(struct qoo_cursor *cursor) {
 		bool carried = ov->dragging;
 		ov->drag_window = 0;
 		ov->dragging = false;
-		if (!carried) {
+		/* (It may have been closed in their hand, or somebody has sent it to another
+		 * screen or desktop. Or it is they who have gone to one.) */
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(ov->server, id);
+		bool here = toplevel && toplevel->mapped && toplevel->output == output &&
+			toplevel->opening == ov->drag_opening &&
+			toplevel->desktop == ov->drag_desktop && qoo_cursor_output(cursor) == output;
+		if (!carried && here) {
 			overview_pick(ov, cursor, id);
 			return;
 		}
-		int to = ov->hot;
-		if (to == ov->ndesktops && !wlr_box_empty(&ov->plus_box)) {
+		uint32_t over = 0; // (where they are now, and not what was lit last)
+		enum ov_part part = overview_hit(ov, cursor->wlr_cursor->x, cursor->wlr_cursor->y,
+			&over);
+		int to = part == OV_DESKTOP || part == OV_CROSS ? (int)over :
+			part == OV_PLUS ? ov->ndesktops : -1;
+		bool goes = here && carried && !toplevel->sticky && !toplevel->fullscreen;
+		if (goes && to == ov->ndesktops && !wlr_box_empty(&ov->plus_box)) {
 			to = qoo_desktop_insert(output, output->ndesktops, "", 0);
 		}
-		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(ov->server, id);
-		if (toplevel && to >= 0 && !toplevel->sticky && !toplevel->fullscreen &&
-				qoo_desktop_open_to(output, to, cursor)) {
+		if (goes && to >= 0 && qoo_desktop_open_to(output, to, cursor)) {
 			qoo_toplevel_send_to_desktop(toplevel, to);
 		}
 		overview_refresh(ov);
@@ -1178,15 +1282,20 @@ void qoo_overview_scroll(struct qoo_cursor *cursor, double delta) {
 	struct qoo_output *output = qoo_cursor_output(cursor);
 	struct qoo_overview *ov = output->overview;
 	ov->touched = qoo_now_msec();
-	if (delta == 0 || (delta > 0) != (ov->scrolled > 0)) {
-		ov->scrolled = 0;
+	if (output->swiping) {
+		return;
 	}
-	ov->scrolled += delta;
+	if (cursor->scroll_overview != ov || delta == 0 ||
+			(delta > 0) != (cursor->overview_scroll > 0)) {
+		cursor->scroll_overview = ov;
+		cursor->overview_scroll = 0;
+	}
+	cursor->overview_scroll += delta;
 	/* (A touchpad has a good deal further to go: it sends a great many.) */
 	double way = fabs(delta) >= 15 ? 15 : 60;
-	if (fabs(ov->scrolled) >= way) {
-		int by = ov->scrolled > 0 ? 1 : -1;
-		ov->scrolled = 0;
+	if (fabs(cursor->overview_scroll) >= way) {
+		int by = cursor->overview_scroll > 0 ? 1 : -1;
+		cursor->overview_scroll = 0;
 		overview_turn(output, cursor, by);
 	}
 }
@@ -1254,7 +1363,7 @@ void qoo_overview_key(struct qoo_cursor *cursor, xkb_keysym_t sym, bool shift) {
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
 	case XKB_KEY_space:
-		overview_pick(ov, cursor, ov->selected);
+		overview_pick(ov, cursor, on_show(ov, ov->selected) ? ov->selected : 0);
 		break;
 	default:
 		if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
@@ -1277,9 +1386,16 @@ void qoo_swipe_begin(struct qoo_cursor *cursor, uint32_t fingers) {
 		qoo_swipe_end(cursor, true); // (its end never came)
 	}
 	memset(&cursor->swipe, 0, sizeof(cursor->swipe));
-	cursor->swipe.on = fingers >= 3 && !cursor->server->locked &&
+	struct qoo_output *output = qoo_cursor_output(cursor);
+	cursor->swipe.on = output && !output->going && !output->swiping &&
+		!(output->overview && output->overview->drag_window) &&
+		fingers >= 3 && !cursor->server->locked &&
 		!qoo_grant_dedicated(cursor->server, cursor) &&
 		cursor->mode == QOO_MODE_PASSTHROUGH;
+	if (cursor->swipe.on) {
+		cursor->swipe.output = output;
+		output->swiping = cursor;
+	}
 	cursor->swipe.time = qoo_now_msec();
 }
 
@@ -1294,8 +1410,12 @@ static double swipe_way(struct qoo_cursor *cursor, struct qoo_output *output) {
 }
 
 void qoo_swipe_update(struct qoo_cursor *cursor, double dx, double dy) {
-	struct qoo_output *output = qoo_cursor_output(cursor);
-	if (!cursor->swipe.on || !output || cursor->server->locked) {
+	struct qoo_output *output = cursor->swipe.output;
+	if (!output) {
+		return;
+	}
+	if (output != qoo_cursor_output(cursor) || cursor->server->locked) {
+		qoo_swipe_end(cursor, true);
 		return;
 	}
 	uint32_t now = qoo_now_msec(), since = now - cursor->swipe.time;
@@ -1354,11 +1474,14 @@ void qoo_swipe_update(struct qoo_cursor *cursor, double dx, double dy) {
 }
 
 void qoo_swipe_end(struct qoo_cursor *cursor, bool cancelled) {
-	struct qoo_output *output = qoo_cursor_output(cursor);
-	if (!cursor->swipe.on || !output) {
+	struct qoo_output *output = cursor->swipe.output;
+	if (!output) {
 		return;
 	}
 	cursor->swipe.on = false;
+	cursor->swipe.output = NULL;
+	output->swiping = NULL;
+	cancelled = cancelled || qoo_cursor_output(cursor) != output;
 	if (cursor->server->locked) {
 		return;
 	}

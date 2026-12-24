@@ -13,6 +13,13 @@ cp /src/build/qoo "$D/bin/qoo"
 cp /src/tools/qooctl "$D/bin/qooctl"
 cp /src/scripts/qoo-app "$D/bin/qoo-app"
 cp /src/scripts/qoo-share "$D/bin/qoo-share"
+cp /src/scripts/qoo-apart "$D/bin/qoo-apart"
+cp /src/scripts/qoo-door "$D/bin/qoo-door"
+cp /src/scripts/qoo-gate "$D/bin/qoo-gate"
+mkdir -p "$D/share/qoo/door"
+for file in index.html page.css page.js; do
+	cp "/src/collaboration/door/page/$file" "$D/share/qoo/door/"
+done
 for tool in foot grim; do
 	cp "$(command -v $tool)" "$D/bin/$tool"
 done

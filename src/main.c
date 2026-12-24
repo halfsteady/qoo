@@ -39,6 +39,8 @@ static void usage(const char *argv0) {
 		"  QOO_CLOCK=12|24           the panel's clock (default 24)\n"
 		"  QOO_CLOCK_DATE=off        the time without the date\n"
 		"  QOO_ANIMATIONS=off        nothing slides, grows or fades\n"
+		"  QOO_INFINITE=on           desktops are infinite unless told otherwise\n"
+		"  QOO_MINIMAP=on|off        the map of an infinite desktop: always, or never\n"
 		"  QOO_PANEL=off             no panel\n"
 		"  QOO_POINTERS=shared       every mouse drives cursor 1 (default: one cursor per mouse)\n"
 		"  QOO_DESKTOPS=N            desktops on each screen, 1 to 9 (default 4)\n"
@@ -70,8 +72,18 @@ int main(int argc, char *argv[]) {
 	}
 	wlr_log_init(verbosity, NULL);
 
+	/* These are asked for further down. But a library may start a thread before that (Pango
+	 * does, for the fonts), and one that does not hold them back is given them in our
+	 * place, and all of qoo dies of it. A thread starts with what is held back here. */
+	sigset_t ours;
+	sigemptyset(&ours);
+	sigaddset(&ours, SIGINT);
+	sigaddset(&ours, SIGTERM);
+	sigprocmask(SIG_BLOCK, &ours, NULL);
+
 	struct qoo_server server = {0};
 	server.ipc_fd = -1;
+	wl_list_init(&server.pastes);
 	qoo_config_load(&server); // fills in environment variables not already set
 	const char *mod = getenv("QOO_MOD");
 	server.mod = mod && !strcmp(mod, "alt") ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
@@ -95,6 +107,7 @@ int main(int argc, char *argv[]) {
 		wlr_log(WLR_ERROR, "failed to create backend");
 		return 1;
 	}
+	qoo_people_init(&server);
 	qoo_desktop_init(&server);
 	server.renderer = wlr_renderer_autocreate(server.backend);
 	if (!server.renderer) {
@@ -102,7 +115,7 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 	wlr_renderer_init_wl_display(server.renderer, server.display);
-	server.allocator = wlr_allocator_autocreate(server.backend, server.renderer);
+	server.allocator = qoo_allocator_create(server.backend, server.renderer);
 	if (!server.allocator) {
 		wlr_log(WLR_ERROR, "failed to create allocator");
 		return 1;
@@ -114,7 +127,8 @@ int main(int argc, char *argv[]) {
 	qoo_input_init(&server);
 	qoo_cseat_init(&server);
 
-	wlr_compositor_create(server.display, 6, server.renderer);
+	struct wlr_compositor *compositor =
+		wlr_compositor_create(server.display, 6, server.renderer);
 	wlr_subcompositor_create(server.display);
 	wlr_data_device_manager_create(server.display);
 	wlr_primary_selection_v1_device_manager_create(server.display);
@@ -123,12 +137,14 @@ int main(int argc, char *argv[]) {
 	wlr_fractional_scale_manager_v1_create(server.display, 1);
 
 	qoo_anim_init(&server);
+	qoo_plane_init(&server, compositor);
 	qoo_output_init(&server);
 	wlr_xdg_output_manager_v1_create(server.display, server.output_layout);
 	/* Screen capture: screenshots (grim) and remote viewing (wayvnc). */
 	wlr_screencopy_manager_v1_create(server.display);
 	wlr_ext_image_copy_capture_manager_v1_create(server.display, 1);
 	wlr_ext_output_image_capture_source_manager_v1_create(server.display, 1);
+	qoo_capture_init(&server);
 
 	qoo_toplevel_init(&server);
 	qoo_layer_init(&server);
@@ -165,7 +181,7 @@ int main(int argc, char *argv[]) {
 	}
 
 	/* Cursor 1 always exists. */
-	struct qoo_cursor *first = qoo_cursor_create(&server, NULL, true);
+	struct qoo_cursor *first = qoo_cursor_create(&server, NULL, NULL, true);
 
 	setenv("WAYLAND_DISPLAY", socket, true);
 	if (!qoo_ipc_init(&server, socket)) {
@@ -179,6 +195,7 @@ int main(int argc, char *argv[]) {
 	wl_event_loop_add_signal(server.loop, SIGTERM, handle_signal, &server);
 
 	qoo_notify_init(&server);
+	qoo_log_init(&server);
 
 	struct qoo_autostart *entry;
 	wl_list_for_each(entry, &server.autostart, link) {
@@ -191,12 +208,21 @@ int main(int argc, char *argv[]) {
 		}
 	}
 	unsetenv("QOO_STARTUP"); // (not for the programs qoo starts)
+	unsetenv("QOO_BY"); // (and these are about a qoo that this one may run in)
+	unsetenv("QOO_LOAN");
+	unsetenv("QOO_SESSION");
+	qoo_reopen_init(&server);
 
 	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
 		server.ipc_path ? server.ipc_path : "(none)");
+	qoo_sleep_init(&server);
 	wl_display_run(server.display);
+	qoo_sleep_finish(&server);
+	qoo_reopen_finish(&server);
 
 	qoo_agent_stop(&server);
+	qoo_audience_finish(&server);
+	qoo_door_finish(&server);
 	qoo_ipc_finish(&server);
 	wl_display_destroy_clients(server.display);
 	/* The display is never torn down (see below), so remove its socket by

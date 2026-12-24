@@ -1,4 +1,27 @@
 # Build, test and demo environment for qoo. The host needs only Docker.
+
+# What wayvnc draws on, newer than Ubuntu has it. 0.9.1 reads past the end of a picture
+# that got smaller while a viewer was still waiting for the one before, and wayvnc ends
+# by that: a phone that is turned. (Fixed in 0.9.2; Ubuntu's own can come back once it
+# is that.)
+FROM ubuntu:26.04 AS neatvnc
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential meson ninja-build pkg-config ca-certificates git \
+      libaml-dev libpixman-1-dev libturbojpeg0-dev zlib1g-dev libgnutls28-dev \
+      nettle-dev libgmp-dev libgbm-dev libdrm-dev \
+      libavcodec-dev libavfilter-dev libavutil-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN git init -q /neatvnc && cd /neatvnc \
+    && git fetch -q --depth 1 https://github.com/any1/neatvnc \
+         3295c11b934a83dbcb44beabf3f21a8b885a2d11 \
+    && git checkout -q FETCH_HEAD \
+    # (Else it is called after the commit as well, which is longer than wayvnc expects.)
+    && rm -rf .git \
+    && meson setup build --prefix /usr/local --libdir lib --buildtype release \
+         -Djpeg=enabled -Dtls=enabled -Dnettle=enabled -Dgbm=enabled -Dh264=enabled \
+    && ninja -C build install && strip /usr/local/lib/libneatvnc.so.0.0.0
+
 FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -24,4 +47,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
 # (libjpeg: a photograph as the desktop background.)
 RUN apt-get update && apt-get install -y --no-install-recommends libjpeg-dev \
     && rm -rf /var/lib/apt/lists/*
+COPY --from=neatvnc /usr/local/lib/libneatvnc.so.0.0.0 /usr/local/lib/
+RUN ldconfig && ldd /usr/bin/wayvnc | grep -q /usr/local/lib/libneatvnc.so.0
+# (qoo-share asks for this: one more when it needs something that was not there.)
+LABEL qoo.viewer=2
 WORKDIR /src

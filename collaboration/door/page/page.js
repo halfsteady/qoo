@@ -1,0 +1,1150 @@
+const $ = id => document.getElementById(id);
+const svgNS = 'http://www.w3.org/2000/svg';
+const field = $('name');
+const encoder = new TextEncoder();
+let namesHere = new Set();
+let active = null;
+let previous = null;
+let pollTimer, poll, hideTimer;
+let mode = 'checking';
+let login = null, question = 0;
+let asking = null, askAfter = 0;
+let yours = [], accountsShown = false, refusedName = '', returning = null;
+
+function read(key) {
+  try { return localStorage.getItem('qoo.' + key); } catch { return null; }
+}
+
+function save(key, value) {
+  try { localStorage.setItem('qoo.' + key, value); } catch { /* Storage is optional. */ }
+}
+
+const system = matchMedia('(prefers-color-scheme: dark)');
+function theme(mode) {
+  document.documentElement.dataset.theme = mode;
+  $('theme').querySelector('use').setAttribute('href', mode === 'dark' ? '#sun' : '#moon');
+  $('theme').ariaLabel = 'Use ' + (mode === 'dark' ? 'light' : 'dark') + ' theme';
+}
+const saved = read('theme');
+let followSystem = !['light', 'dark'].includes(saved);
+theme(followSystem ? (system.matches ? 'dark' : 'light') : saved);
+system.onchange = () => {
+  if (followSystem) theme(system.matches ? 'dark' : 'light');
+};
+$('theme').onclick = () => {
+  followSystem = false;
+  const mode = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  theme(mode);
+  save('theme', mode);
+};
+
+function label(tag, text, cls) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+function icon(id) {
+  const svg = document.createElementNS(svgNS, 'svg');
+  const use = document.createElementNS(svgNS, 'use');
+  use.setAttribute('href', '#' + id);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.append(use);
+  return svg;
+}
+
+function pointer(color) {
+  const cursor = icon('pointer');
+  cursor.style.color = typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) ? color : '#afccff';
+  return cursor;
+}
+
+function person(row) {
+  const li = document.createElement('li');
+  const who = label('span', '', 'who');
+  who.append(label('bdi', row.name));
+  if (row.admin === true) who.append(label('span', 'admin', 'badge'));
+  if (row.agent === true) who.append(label('span', 'agent', 'badge'));
+  const place = label('span', '', 'place');
+  if (typeof row.desktop === 'string' && row.desktop) {
+    place.append(icon('monitor'), label('bdi', row.desktop));
+  }
+  li.append(pointer(row.color), who, place);
+  return li;
+}
+
+// Match the gateway before comparing names, counting bytes or saving one.
+function screenName(value) {
+  return value.normalize('NFC').replace(/ +/g, ' ').replace(/^ | $/g, '');
+}
+
+function nameProblem(name) {
+  if (!name.trim()) return 'Enter a name.';
+  if (/[|,="\\]/.test(name)) return 'Names can’t contain | , = " or \\';
+  if (/[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(name)) {
+    return 'Remove invisible formatting characters from the name.';
+  }
+  if (encoder.encode(name).length > 39) {
+    return 'Shorten the name to 39 bytes. Some letters and emoji use more than one byte.';
+  }
+  return '';
+}
+
+function checkName() {
+  const name = screenName(field.value);
+  const message = nameProblem(name);
+  const error = $('name-error');
+  if (error.textContent !== message) error.textContent = message;
+  error.hidden = !message;
+  field.setAttribute('aria-invalid', String(!!message));
+  const listed = !message && namesHere.has(name);
+  const returning = listed && read('lastConnectedName') === name;
+  $('name-warning').hidden = !listed || returning;
+  $('name-return').hidden = !returning;
+  // Hidden descriptions are still read when referenced explicitly.
+  const visible = ['name-error', 'name-warning', 'name-return'].find(id => !$(id).hidden);
+  const description = visible ? visible + ' note' : 'note';
+  if (field.getAttribute('aria-describedby') !== description) field.setAttribute('aria-describedby', description);
+  return message ? '' : name;
+}
+
+function showPeople(rows, status) {
+  namesHere = new Set(rows.map(row => screenName(row.name)));
+  if (field.value) checkName();
+  $('count').hidden = !!status;
+  $('count').textContent = rows.length;
+  $('list-status').hidden = rows.length > 0;
+  $('list-status').textContent = status || (rows.length ? '' : 'Nobody else is here yet.');
+  $('people').replaceChildren(...rows.map(person));
+}
+
+// The owner's own accounts for this and that. Nobody else is sent any.
+function showAccounts(rows) {
+  const before = JSON.stringify(yours);
+  yours = rows || [];
+  $('accounts').hidden = !rows;
+  // Leave the list alone while nothing changes: somebody may be on a button of it.
+  if (JSON.stringify(yours) === before) return;
+  const focused = $('yours').contains(document.activeElement) && document.activeElement.dataset.id;
+  $('accounts-count').hidden = !yours.length;
+  $('accounts-count').textContent = yours.length;
+  $('yours').replaceChildren(...yours.map(row => {
+    const button = label('button', '');
+    button.dataset.id = row.id;
+    button.append(pointer(row.color), label('bdi', row.name));
+    if (row.here === true) {
+      const place = label('span', '', 'place');
+      place.append(icon('monitor'), label('bdi', row.desktop || 'Already open'));
+      button.append(place);
+    }
+    button.ariaLabel = 'Open as ' + row.name + (row.here !== true ? '' : row.desktop ? ', on ' + row.desktop : ', already open');
+    button.onclick = () => openAccount(row);
+    const li = document.createElement('li');
+    li.append(button);
+    return li;
+  }));
+  if (focused) ($('yours').querySelector(`[data-id="${focused}"]`) || $('accounts').firstElementChild).focus();
+  if (yours.length && !accountsShown) $('accounts').open = accountsShown = true;
+}
+
+function accountsOf(data) {
+  if (data.signin !== true || data.you?.state !== 'in' || data.you.owner !== true || !Array.isArray(data.yours)) return null;
+  return data.yours.filter(row => typeof row?.name === 'string' && /^[0-9a-f]{16}$/.test(row.id));
+}
+
+function accountError(message) {
+  $('account-error').textContent = message;
+  $('account-error').hidden = !message;
+  $('account').setAttribute('aria-invalid', String(!!message));
+  if (message) {
+    $('account').focus();
+    // A refusal can arrive before the rest of the card has settled.
+    requestAnimationFrame(() => $('create').scrollIntoView({ block: 'nearest' }));
+  }
+}
+
+// It may have been renamed in Qooers since.
+function nameAccount(choice, data) {
+  const row = choice.as && accountsOf(data)?.find(row => row.id === choice.as);
+  if (row) [choice.who, choice.color] = [row.name, row.color];
+  if (choice.who) document.title = 'qoo · ' + choice.who;
+}
+
+// Back from a screen the keyboard is where it was, unless somebody has moved on by
+// then or there is something to read first.
+function backToButton() {
+  const from = returning;
+  returning = null;
+  if (!from || !$('notice').hidden || document.activeElement !== document.body) return;
+  if (from.who) ($('yours').querySelector(`[data-id="${from.as}"]`) || $('accounts').firstElementChild).focus();
+  else if (from.screen === 'main') $('main').focus();
+  else $('join').lastElementChild.focus();
+}
+
+function openAccount(row) {
+  openScreen({ screen: 'own', as: row.id, who: row.name, color: row.color });
+}
+
+function stopPolling() {
+  clearTimeout(pollTimer);
+  poll?.abort();
+  poll = null;
+}
+
+function notice(text) {
+  $('notice').textContent = text;
+  $('notice').hidden = !text;
+}
+
+// Only an explicit reply from the gateway can reveal the old name form.
+function entry(next, title, intro, main = false, accounts = null) {
+  const manual = next === 'manual';
+  const admitted = manual || next === 'in';
+  const ask = next === 'new' || next === 'asked';
+  if (manual && mode !== 'manual') field.value = read('name') || '';
+  if (!manual) field.value = '';
+  field.disabled = !manual;
+  $('manual').hidden = !manual;
+  $('identity').hidden = next !== 'in';
+  if (next !== 'in') $('identity').replaceChildren();
+  $('join').hidden = $('theme').hidden = $('roster').hidden = !admitted;
+  if (main && ($('main').hidden || mode !== next)) {
+    $('main').classList.toggle('admin', !manual);
+    $('main').replaceChildren(icon(manual ? 'monitor' : 'shield'), manual ? 'Join the main screen' : 'Open the admin screen');
+    if (manual) $('main').removeAttribute('aria-describedby');
+    else $('main').setAttribute('aria-describedby', 'admin-note');
+  }
+  $('main').hidden = !main;
+  $('admin-note').hidden = !main || manual;
+  showAccounts(accounts);
+  if ($('title').textContent !== title) $('title').textContent = title;
+  if ($('intro').textContent !== intro) $('intro').textContent = intro;
+  // A new tab may already find a pending request. Its age is unknown.
+  if (next === 'asked' && !askAfter) askAfter = Date.now() + 60000;
+  if (admitted || next === 'out') askAfter = 0;
+  // (Not while checking: a name that was refused is still there to be changed.)
+  if (!accounts && next !== 'checking') $('account').value = '';
+  if ((admitted && ['asked', 'new'].includes(mode)) || (mode === 'out' && next !== 'out')) notice('');
+  const button = $('ask');
+  if (!ask && document.activeElement === button) $('title').focus();
+  button.hidden = !ask;
+  const disabled = String(Date.now() < askAfter);
+  if (button.ariaDisabled !== disabled) button.ariaDisabled = disabled;
+  const label = next === 'asked' ? 'Ask again' : 'Ask to come in';
+  if (button.textContent !== label) button.textContent = label;
+  // Why a new account could not be is said where its name is, if that is still there.
+  if (refusedName && next !== 'checking') {
+    if (accounts) accountError(refusedName);
+    else notice(refusedName);
+    refusedName = '';
+  }
+  // The heading already says “Access denied” on refusal.
+  if (mode !== next) {
+    $('access-status').textContent = mode === 'asked' && next === 'in' ?
+      'Access granted. Apps run on the host. Others may see what you open.' : '';
+  }
+  mode = next;
+}
+
+function offersMain(data) {
+  if (data.signin === true) return data.main === true && data.you?.owner === true;
+  return data.main !== false;
+}
+
+function present(data) {
+  const signed = data.signin === true;
+  if (!signed && data.signin !== undefined && data.signin !== false) throw Error();
+  const you = signed ? data.you : null;
+  if (signed && you !== null && (typeof you?.login !== 'string' || typeof you.name !== 'string' ||
+      !['new', 'asked', 'in', 'out'].includes(you.state))) throw Error();
+  login = you?.state === 'in' ? you.login : null;
+  if (signed && you?.state !== 'in') {
+    showPeople([], '');
+    if (!you) return entry('unknown', 'We couldn’t identify you',
+      'Open this page from a device signed in to Tailscale.');
+    if (you.state === 'out') return entry('out', 'Access denied', 'You don’t have access to this workspace.');
+    if (you.state === 'asked') return entry('asked', 'Waiting for approval',
+      'Keep this page open. Your request went to the main screen. This page will update automatically when you’re let in.');
+    return entry('new', 'Request access', 'You are signed in as ' + you.login + '.');
+  }
+  const main = offersMain(data);
+  let intro = 'Apps run on the host. Others may see what you open. Moving, editing or closing a window affects everyone who shares it. In your view, you can switch desktops and zoom independently.';
+  if (main) intro += signed ? ' Only the owner can open the admin screen.' : ' Join the main screen to share the same view.';
+  entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your view', intro, main, accountsOf(data));
+  if (signed) {
+    $('identity').replaceChildren(pointer(you.color), label('bdi', you.name));
+    if (you.admin === true && you.owner !== true) $('identity').append(label('span', 'admin', 'badge'));
+  }
+  showPeople(data.people.filter(p => typeof p?.name === 'string'));
+  if (signed) backToButton();
+}
+
+function socketURL(screen) {
+  const url = new URL('/ws', location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('screen', screen);
+  return url;
+}
+
+$('ask').onclick = () => {
+  if (asking || !['new', 'asked'].includes(mode) || $('ask').ariaDisabled === 'true' || Date.now() < askAfter) return;
+  stopPolling();
+  notice('');
+  $('ask').ariaDisabled = 'true';
+  $('ask').textContent = 'Sending request…';
+  askAfter = Date.now() + 60000;
+  const request = asking = {};
+  function finish(error) {
+    if (asking !== request) return;
+    clearTimeout(request.timer);
+    asking = null;
+    if (error) notice(error);
+    refresh();
+  }
+  const failure = 'The request could not be confirmed. Please try again in a minute.';
+  try {
+    const socket = request.socket = new WebSocket(socketURL('ask').href, 'binary');
+    socket.onclose = event => finish(event.code === 1000 ? '' : event.reason || failure);
+    request.timer = setTimeout(() => {
+      finish(failure);
+      socket.close();
+    }, 10000);
+  } catch { finish(failure); }
+};
+
+async function access(signal) {
+  const response = await fetch('/api/here', { cache: 'no-store', signal });
+  if (!response.ok) throw Error();
+  const data = await response.json();
+  if (data.ok !== true || !Array.isArray(data.people)) throw Error();
+  return data;
+}
+
+async function refresh() {
+  stopPolling();
+  if ($('lobby').hidden || document.hidden || asking) return;
+  const current = poll = new AbortController();
+  const deadline = setTimeout(() => current.abort(), 8000);
+  try {
+    const data = await access(current.signal);
+    if (poll === current) present(data);
+  } catch {
+    if (poll === current) {
+      if (mode !== 'manual') entry('checking', 'Can’t check access', 'We’ll try again in a few seconds.');
+      showPeople([], 'The list is unavailable right now.');
+    }
+  } finally {
+    clearTimeout(deadline);
+    if (poll === current) pollTimer = setTimeout(refresh, 5000);
+  }
+}
+
+function show(id) {
+  for (const panel of ['lobby', 'screen', 'lost']) $(panel).hidden = panel !== id;
+  document.title = 'qoo · ' + ({ lobby: 'Choose a screen', screen: 'Screen', lost: 'Disconnected' })[id];
+  if (id === 'lobby') refresh();
+  else stopPolling();
+}
+
+function controls(expanded) {
+  $('quick').hidden = expanded || $('touch').hidden;
+  $('quick-clipboard').hidden = expanded || $('clipboard').hidden;
+  $('handle').hidden = expanded;
+  $('handle').setAttribute('aria-expanded', String(expanded));
+  $('bar').hidden = !expanded;
+}
+$('quick').onclick = () => {
+  controls(true);
+  $('typing').focus();
+  collapseLater();
+};
+
+function collapseLater() {
+  clearTimeout(hideTimer);
+  if (!active?.live) return;
+  hideTimer = setTimeout(() => {
+    if ($('bar').matches(':focus-within, :hover')) return;
+    controls(false);
+  }, 3000);
+}
+$('handle').onclick = event => {
+  controls(true);
+  if (event.detail === 0) $('leave').focus();
+  collapseLater();
+};
+$('bar').onpointerleave = $('bar').onfocusout = collapseLater;
+
+function fullscreenLabel() {
+  const button = $('full');
+  button.hidden = !document.fullscreenEnabled;
+  button.title = button.ariaLabel = document.fullscreenElement ? 'Exit full screen in this browser' : 'Full screen in this browser';
+}
+document.addEventListener('fullscreenchange', fullscreenLabel);
+fullscreenLabel();
+$('full').onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await $('screen').requestFullscreen();
+  } catch { /* Some browsers restrict fullscreen to specific contexts. */ }
+  active?.rfb?.focus();
+  collapseLater();
+};
+
+let feedbackTimer, showingTip = false;
+function feedback(message, tip = false) {
+  clearTimeout(feedbackTimer);
+  showingTip = tip;
+  $('feedback').textContent = message;
+  $('feedback').hidden = !message;
+  if (message) feedbackTimer = setTimeout(() => feedback(''), 5000);
+}
+
+// Only remember which instructions appeared. Blocked storage still gives
+// each tip once during this page's lifetime. Errors always take precedence.
+const seenTips = new Set();
+function tip(message, once) {
+  if (!$('feedback').hidden && !showingTip) return;
+  if (once) {
+    if (seenTips.has(once) || read(once)) return;
+    seenTips.add(once);
+    save(once, '1');
+  }
+  feedback(message, true);
+}
+
+function windowTip(width) {
+  // Match PANEL_NARROW in src/panel.c. Fit depends on the selected window.
+  if (!width || document.activeElement === $('typing')) return;
+  if (width < 640) {
+    tip('Tap Apps or the grid to open an app. Tap the window count or icon to pick a window. Tap Fit when it appears.', 'seenWindowsTip');
+  } else {
+    tip('Choose a desktop in the top bar, or click someone’s name there to go to theirs.', 'seenDesktopTip');
+  }
+}
+
+// Each opening has a fresh token. A slow reply can unlock its button but
+// must never put an earlier clipboard into a newly opened panel.
+let panel = null;
+function clearTransfer() {
+  panel = null;
+  $('transfer').close();
+  $('outgoing').value = $('incoming').value = '';
+  updateSend();
+  $('incoming').hidden = true;
+  $('sent').textContent = $('received').textContent = '';
+}
+function updateSend() {
+  $('send').disabled = !panel || !!active?.clip || !$('outgoing').value;
+}
+$('outgoing').oninput = () => {
+  updateSend();
+  if (!active?.clip) $('sent').textContent = '';
+};
+$('quick-clipboard').onclick = $('clipboard').onclick = () => {
+  if (!active?.live || active.paused) return;
+  panel = {};
+  $('get').disabled = !!active.copy;
+  updateSend();
+  $('transfer').showModal();
+};
+$('done').onclick = clearTransfer;
+$('transfer').oncancel = clearTransfer;
+
+function transfer(command) {
+  if (!panel || !active?.live || active.paused || active[command]) return;
+  const send = command === 'clip';
+  if (send && !$('outgoing').value) return;
+  if (send && [...$('outgoing').value].length > 256 * 1024) {
+    $('sent').textContent = 'Send up to 262,144 characters at once.';
+    return;
+  }
+  active[command] = panel;
+  $(send ? 'send' : 'get').disabled = true;
+  $(send ? 'sent' : 'received').textContent = send ? 'Sending…' : 'Getting text…';
+  if (!send) {
+    $('incoming').hidden = true;
+    $('incoming').value = '';
+  }
+  active.socket.send(send ? 'clip ' + $('outgoing').value : 'copy');
+}
+$('send').onclick = () => transfer('clip');
+$('get').onclick = () => transfer('copy');
+
+function textReply(session, reply) {
+  const error = typeof reply.error === 'string' ? reply.error : 'The screen could not process the text.';
+  if (reply.to === 'type') {
+    if (reply.ok !== true) feedback(error);
+    return;
+  }
+  if (!['copy', 'clip'].includes(reply.to) || !session[reply.to]) return;
+  const send = reply.to === 'clip';
+  const target = session[reply.to];
+  session[reply.to] = null;
+  if (send) updateSend();
+  else $('get').disabled = false;
+  if (target !== panel) return;
+  if (reply.ok !== true) $(send ? 'sent' : 'received').textContent = error;
+  else if (send) $('sent').textContent = 'Sent. Paste in the remote app.';
+  else if (typeof reply.text === 'string' && reply.text) {
+    $('received').textContent = 'Copy the selected text to this device.';
+    $('incoming').hidden = false;
+    $('incoming').value = reply.text;
+    $('incoming').focus();
+    $('incoming').select();
+  } else $('received').textContent = 'The screen clipboard is empty.';
+}
+
+const keysyms = {
+  Escape: 0xff1b, Tab: 0xff09, ArrowLeft: 0xff51, ArrowUp: 0xff52,
+  ArrowRight: 0xff53, ArrowDown: 0xff54, Enter: 0xff0d, Backspace: 0xff08
+};
+// Prevent the buttons taking focus from the editable field on a tap.
+$('keys').onpointerdown = $('keys').onmousedown = event => event.preventDefault();
+
+// Type sends committed text on every screen. The canvas and shortcuts
+// keep noVNC's keyboard path.
+function typingControls(session) {
+  const input = $('typing');
+  const { rfb } = session;
+  const ready = () => active === session && session.live && !session.paused && document.activeElement === input;
+  let ctrl = false;
+  function arm(on) {
+    ctrl = on;
+    $('ctrl').setAttribute('aria-pressed', String(on));
+  }
+  // Ctrl stays local until the next key, then travels as a complete chord.
+  function key(symbol, code) {
+    if (!ready()) return;
+    if (!ctrl) return rfb.sendKey(symbol, code);
+    arm(false);
+    rfb.sendKey(0xffe3, 'ControlLeft', true);
+    try { rfb.sendKey(symbol, code); }
+    finally { rfb.sendKey(0xffe3, 'ControlLeft', false); }
+  }
+  $('keys').onclick = event => {
+    if (!ready()) return;
+    if (event.target === $('ctrl')) return arm(!ctrl);
+    const code = event.target.dataset.key;
+    if (code) key(keysyms[code], code);
+  };
+  function text(value) {
+    if (!ready() || !value) return;
+    if (ctrl) {
+      // Never split a multi-character IME commit or joined emoji into keys.
+      if ([...value].length === 1) {
+        const n = /^[A-Z]$/.test(value) ? value.toLowerCase().codePointAt(0) : value.codePointAt(0);
+        return key(n <= 255 ? n : 0x01000000 + n);
+      }
+      arm(false);
+    }
+    if ([...value].length > 2000) return feedback('Type up to 2,000 characters at once.');
+    session.socket.send('type ' + value);
+  }
+  // A space gives the native keyboard something to delete on Backspace.
+  const reset = () => {
+    input.value = ready() ? ' ' : '';
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
+  input.onfocus = () => {
+    reset();
+    $('keys').hidden = false;
+    tip('Select a text field in the remote app, then choose Type. Your words go straight into the app.', 'seenTypeTip');
+  };
+  let committed;
+  input.onblur = () => {
+    arm(false);
+    committed = null;
+    input.value = '';
+    $('keys').hidden = true;
+  };
+  input.ondrop = event => event.preventDefault();
+  function rejectPaste(event) {
+    event.preventDefault();
+    if (ready()) tip('Use Clipboard to send text, then paste in the remote app.');
+  }
+  input.onpaste = rejectPaste;
+  input.onbeforeinput = event => {
+    if (event.inputType === 'insertFromPaste') rejectPaste(event);
+  };
+  input.addEventListener('compositionend', event => {
+    if (!ready()) return;
+    text(event.data);
+    // Some keyboards follow compositionend with an insert for the same text.
+    committed = event.data;
+    setTimeout(() => { committed = null; }, 0);
+    reset();
+  });
+  input.oninput = event => {
+    if (event.isComposing || !ready()) return;
+    if (event.inputType === 'insertFromPaste') rejectPaste(event);
+    else if (event.inputType === 'insertText' && event.data !== committed) text(event.data);
+    else if (event.inputType === 'insertLineBreak') {
+      if (!ctrl) text('\n');
+      else key(keysyms.Enter, 'Enter');
+    } else if (event.inputType === 'deleteContentBackward') {
+      if (!ctrl) text('\b');
+      else key(keysyms.Backspace, 'Backspace');
+    }
+    committed = null;
+    reset();
+  };
+  $('touch').hidden = false;
+}
+
+// Some browsers resize the layout for the keyboard. Others only shrink and
+// pan the visual viewport. In both cases watchSize measures the final mount.
+function fitScreen() {
+  const viewport = window.visualViewport;
+  if (!active || (viewport && viewport.scale !== 1)) return;
+  const screen = $('screen');
+  const layout = document.documentElement.clientHeight;
+  const overlay = viewport && viewport.height > 0 && Math.round(viewport.height) < layout;
+  const keyboard = overlay || layout < (active.beforeKeyboard || 0);
+  const restored = !keyboard && screen.classList.contains('keyboard');
+  screen.classList.toggle('keyboard', keyboard);
+  screen.style.setProperty('--view-height', overlay ? viewport.height + 'px' : '');
+  screen.style.setProperty('--view-top', overlay ? viewport.offsetTop + 'px' : '');
+  if (restored) window.scrollTo(0, 0);
+}
+$('screen').addEventListener('focusin', event => {
+  if (active && navigator.maxTouchPoints && event.target.tagName === 'TEXTAREA' && !$('screen').classList.contains('keyboard')) {
+    active.beforeKeyboard = document.documentElement.clientHeight;
+  }
+});
+$('screen').addEventListener('focusout', event => {
+  if (active && event.target.tagName === 'TEXTAREA') active.beforeKeyboard = 0;
+});
+window.visualViewport?.addEventListener('resize', fitScreen);
+window.visualViewport?.addEventListener('scroll', fitScreen);
+window.addEventListener('resize', fitScreen);
+
+// The gateway chooses the actual picture density. Both the opening request
+// and subsequent changes use CSS dimensions, independent of the framebuffer.
+function density() {
+  const ratio = String(window.devicePixelRatio);
+  return /^\d{1,2}(\.\d{1,20})?$/.test(ratio) && Number(ratio) > 0 ? ratio : '1';
+}
+
+function screenSize(mount) {
+  const width = mount.clientWidth, height = mount.clientHeight, scale = density();
+  return { width, height, scale, wire: width + 'x' + height + '@' + scale };
+}
+
+function watchSize(session, mount, openingSize) {
+  let last = openingSize.wire, query, scale, timer;
+  function sendSize() {
+    if (active !== session || session.paused || session.socket.readyState !== WebSocket.OPEN) return;
+    const { width, height, wire } = screenSize(mount);
+    windowTip(width);
+    if (!width || !height || wire === last) return;
+    session.socket.send('size ' + wire);
+    last = wire;
+  }
+  function schedule() {
+    if (active !== session) return;
+    clearTimeout(timer);
+    timer = setTimeout(sendSize, 300);
+  }
+  function checkDensity() {
+    if (active !== session || session.paused || scale === density()) return;
+    if (query) query.onchange = null;
+    scale = density();
+    query = matchMedia('(resolution: ' + scale + 'dppx)');
+    query.onchange = checkDensity;
+    schedule();
+  }
+  const observer = new ResizeObserver(schedule);
+  observer.observe(mount);
+  checkDensity();
+  // Chromium can change the ratio without delivering a media query event.
+  // Check only the ratio here, with no layout read or network traffic at rest.
+  const fallback = setInterval(checkDensity, 2000);
+  // A hidden viewer drops out of the size queue. Only rejoin after both
+  // wake checks succeed, even when the viewport is exactly as it was.
+  session.away = () => {
+    if (last === null || session.socket.readyState !== WebSocket.OPEN) return;
+    session.socket.send('away');
+    last = null;
+  };
+  session.remeasure = sendSize;
+  session.stopWatching = () => {
+    clearInterval(fallback);
+    clearTimeout(timer);
+    query.onchange = null;
+    observer.disconnect();
+  };
+}
+
+// Track only currently held input. Release through the same canvas before
+// switching noVNC to view-only, including a drag started by a touch gesture.
+function heldInput(mount) {
+  const keys = new Map();
+  let drag;
+  mount.addEventListener('keydown', event => {
+    if (event.repeat && !keys.has(event.code)) event.stopImmediatePropagation();
+    else keys.set(event.code, { key: event.key, code: event.code, location: event.location });
+  }, true);
+  mount.addEventListener('keyup', event => keys.delete(event.code), true);
+  for (const type of ['mousedown', 'mousemove', 'mouseup']) {
+    mount.addEventListener(type, event => {
+      if (event.buttons) drag = { clientX: event.clientX, clientY: event.clientY };
+      else if (type === 'mouseup') drag = null;
+    }, true);
+  }
+  for (const type of ['gesturestart', 'gesturemove', 'gestureend']) {
+    mount.addEventListener(type, event => {
+      const { type: kind, clientX, clientY } = event.detail;
+      if (kind === 'drag' || kind === 'longpress') drag = type === 'gestureend' ? null : { clientX, clientY };
+    }, true);
+  }
+  return () => {
+    const canvas = mount.querySelector('canvas');
+    for (const key of keys.values()) canvas?.dispatchEvent(new KeyboardEvent('keyup', key));
+    keys.clear();
+    if (drag) {
+      // The canvas releases the remote button and consumes the event.
+      // noVNC's page-wide capture layer also needs its own mouseup.
+      const up = { ...drag, buttons: 0 };
+      canvas?.dispatchEvent(new MouseEvent('mouseup', up));
+      window.dispatchEvent(new MouseEvent('mouseup', up));
+    }
+    drag = null;
+  };
+}
+
+function allowed(choice, data) {
+  if (choice.login !== null) {
+    if (data.signin !== true || data.you?.state !== 'in' || data.you.login !== choice.login) return false;
+    if (choice.who) return data.you.owner === true;
+    return choice.screen === 'own' || offersMain(data);
+  }
+  return (data.signin === undefined || data.signin === false) &&
+    (choice.screen === 'own' || offersMain(data));
+}
+
+function cancelCheck(session) {
+  if (!session.check) return;
+  clearTimeout(session.check.timer);
+  session.check.controller.abort();
+  session.check = null;
+}
+
+function cover(visible) {
+  $('display').inert = visible;
+  $('controls').hidden = visible;
+  $('cover').hidden = !visible;
+  if (visible) $('cancel').focus();
+}
+
+function suspend(session) {
+  cancelCheck(session);
+  session.id = null;
+  if (session.paused) return;
+  session.paused = true;
+  clearTransfer();
+  feedback('');
+  $('typing').blur();
+  session.release();
+  session.rfb.viewOnly = true;
+  cover(true);
+}
+
+function hideScreen(session) {
+  suspend(session);
+  session.away?.();
+}
+
+function askHere(session) {
+  session.id = String(++question);
+  if (session.socket.readyState === WebSocket.OPEN) session.socket.send('here ' + session.id);
+}
+
+function hereReply(session, reply) {
+  if (!session.id || reply.id !== session.id || reply.ok !== true || reply.screen !== previous.screen) return;
+  if (session.own && (typeof reply.visit !== 'string' || !reply.visit)) return;
+  session.id = null;
+  if (session.own && typeof reply.key === 'string') previous.key = reply.key;
+  if (previous.create && typeof reply.as === 'string') {
+    previous.as = reply.as;
+    previous.color = reply.color;
+    delete previous.create;
+    showScreenLabel(session);
+  }
+  if (session.check) {
+    session.check.answer = reply;
+    verify(session);
+  } else if (session.own) {
+    if (previous.visit && previous.visit !== reply.visit) feedback('Select a window to type.');
+    previous.visit = reply.visit;
+  }
+}
+
+function verify(session) {
+  const check = session.check;
+  if (!check?.data) return;
+  if (!allowed(previous, check.data)) return resetAccess();
+  if (!check.answer) return;
+  if (previous.who) {
+    nameAccount(previous, check.data);
+    showScreenLabel(session);
+  }
+  const changed = session.own && previous.visit && previous.visit !== check.answer.visit;
+  if (changed && !check.replacement) return interrupted(session, check.data);
+  if (session.own) previous.visit = check.answer.visit;
+  cancelCheck(session);
+  session.paused = false;
+  fitScreen();
+  session.remeasure?.();
+  if (changed) feedback('Select a window to type.');
+  session.rfb.viewOnly = false;
+  cover(false);
+  controls(true);
+  session.rfb.focus();
+  collapseLater();
+}
+
+function wake(session, checkedAccess) {
+  suspend(session);
+  // A replacement already checked access before opening its socket. It
+  // still needs a fresh answer on that socket before it can accept input.
+  const check = session.check = {
+    controller: new AbortController(), data: checkedAccess, replacement: !!checkedAccess
+  };
+  check.timer = setTimeout(() => interrupted(session, check.data), 4500);
+  askHere(session);
+  if (checkedAccess) return;
+  access(check.controller.signal).then(data => {
+    if (session.check !== check) return;
+    check.data = data;
+    verify(session);
+  }, () => {
+    if (session.check === check) interrupted(session, null, accessFailure());
+  });
+}
+
+function stop({ keepFullscreen = false } = {}) {
+  const session = active;
+  active = null;
+  session?.release();
+  $('state').classList.remove('live');
+  $('screen').classList.remove('keyboard');
+  $('screen').style.removeProperty('--view-height');
+  $('screen').style.removeProperty('--view-top');
+  clearTimeout(hideTimer);
+  cover(false);
+  clearTransfer();
+  feedback('');
+  $('clipboard').hidden = true;
+  $('display').replaceChildren();
+  $('typing').blur();
+  $('keys').onclick = null;
+  $('touch').hidden = true;
+  $('typing').value = '';
+  $('typing').replaceWith($('typing').cloneNode(false));
+  if (!keepFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (!session) return;
+  session.openCheck?.abort();
+  cancelCheck(session);
+  clearTimeout(session.deadline);
+  session.stopWatching?.();
+  try { session.rfb?.disconnect(); } catch { /* A failed viewer may already be detached. */ }
+  session.socket?.close();
+}
+
+function accessFailure() {
+  return previous.screen === 'main' ? 'We couldn’t check access. Go back to screens to try again.' :
+    'We couldn’t check access. Check your connection and try again.';
+}
+
+// A missed answer does not tell us whether the old screen is still there.
+// Even a manual resume checks the account again before opening a new socket.
+async function checkResume(reopen) {
+  stopPolling();
+  if (!previous || document.hidden) return;
+  const current = poll = new AbortController();
+  const timer = setTimeout(() => current.abort(), 4500);
+  $('retry').disabled = true;
+  try {
+    const data = await access(current.signal);
+    if (poll !== current) return;
+    if (!allowed(previous, data)) return resetAccess();
+    if (reopen) return openScreen(previous, false, data);
+    $('retry').hidden = false;
+  } catch {
+    if (poll !== current) return;
+    $('reason').textContent = accessFailure();
+    $('retry').hidden = previous.screen !== 'own';
+  } finally {
+    clearTimeout(timer);
+    if (poll === current) $('retry').disabled = false;
+  }
+}
+
+function interrupted(session, data, reason, needsAccess = false) {
+  if (session !== active) return;
+  stop();
+  $('lost-title').textContent = 'Connection interrupted';
+  $('reason').textContent = reason || 'We couldn’t confirm the connection to your screen.';
+  $('retry').textContent = previous.who ? 'Resume as ' + previous.who : previous.screen === 'own' ? 'Resume my view' :
+    previous.login === null ? 'Resume main screen' : 'Resume admin screen';
+  $('retry').disabled = false;
+  $('retry').hidden = needsAccess || (!data && previous.screen === 'main');
+  show('lost');
+  if (data && !allowed(previous, data)) resetAccess();
+  else if (needsAccess && !document.hidden) checkResume(false);
+}
+
+function lost(session, reason, code) {
+  if (active !== session) return;
+  const message = reason || 'The connection to qoo was lost.';
+  if (code === 1008 || (!session.live && !session.restarting && (mode === 'in' || previous.resuming))) {
+    if (previous.create && mode === 'in') refusedName = message;
+    else notice(message);
+    leave();
+    return;
+  }
+  // 1012 means the screen survived the picture sender. Only personal
+  // screens can restart automatically, and never in a rapid retry loop.
+  if (code === 1012 && session.own && session.live && !session.paused && !document.hidden &&
+      performance.now() - session.connectedAt >= 3000) {
+    stop({ keepFullscreen: true });
+    return openScreen(previous, true);
+  }
+  if (session.live || session.restarting) {
+    const accessNow = session.check?.data;
+    return interrupted(session, accessNow, message, !accessNow);
+  }
+  stop();
+  $('lost-title').textContent = 'Screen disconnected';
+  $('retry').textContent = 'Reconnect';
+  $('retry').disabled = $('retry').hidden = false;
+  $('reason').textContent = message;
+  show('lost');
+  $('retry').focus();
+}
+
+function showScreenLabel(session) {
+  const admin = !session.own && previous.login !== null;
+  $('controls').classList.toggle('admin', admin);
+  if (previous.who) {
+    for (const node of [$('state'), $('shared')]) {
+      node.replaceChildren(pointer(previous.color), label('bdi', previous.who));
+      node.title = 'You are here as ' + previous.who;
+    }
+    return;
+  }
+  if (!admin) {
+    $('state').textContent = session.own ? 'My view · shared windows' : 'Main, shared';
+    $('shared').textContent = 'Main, shared';
+    return;
+  }
+  for (const node of [$('state'), $('shared')]) {
+    const shield = icon('shield');
+    shield.classList.add('screen-shield');
+    const text = label('span', 'Admin');
+    text.append(label('span', ' · main screen', 'screen-detail'));
+    node.replaceChildren(shield, text);
+  }
+}
+
+const viewer = () => import('/novnc/core/rfb.js');
+
+// The viewer loads many small modules. Give it a head start while the
+// owner types, without opening a screen or sending the name.
+$('account').addEventListener('input', function prepare() {
+  if (!this.value.trim() || navigator.connection?.saveData) return;
+  this.removeEventListener('input', prepare);
+  viewer().catch(() => {}); // openScreen handles errors when the viewer is needed.
+});
+
+async function openScreen(choice, restarting = false, checkedAccess) {
+  if (active) return;
+  notice('');
+  previous = choice;
+  choice.login = login;
+  const session = active = { live: false, own: choice.screen === 'own', restarting };
+  show('screen');
+  nameAccount(choice, checkedAccess || {});
+  const replacement = choice.connected;
+  if (replacement) cover(true);
+  fitScreen();
+  $('state').textContent = 'Connecting…';
+  $('controls').classList.remove('admin');
+  $('controls').classList.toggle('named', !!choice.who);
+  // (Whose screen it is stays readable, also on a phone.)
+  $('state').classList.toggle('shared', !session.own || !!choice.who);
+  $('shared').hidden = session.own && !choice.who;
+  $('shared').textContent = '';
+  for (const node of [$('state'), $('shared')]) node.removeAttribute('title');
+  controls(true);
+  const mount = document.createElement('div');
+  session.release = heldInput(mount);
+  $('display').append(mount);
+  session.deadline = setTimeout(() => lost(session, 'The screen took too long to open.'), 20000);
+  try {
+    if (restarting || (!session.own && !checkedAccess)) {
+      session.openCheck = new AbortController();
+      checkedAccess = await access(session.openCheck.signal);
+      if (active !== session) return;
+      if (!allowed(choice, checkedAccess)) return resetAccess();
+      nameAccount(choice, checkedAccess);
+    }
+    const { default: RFB } = await viewer();
+    if (active !== session) return;
+    const url = socketURL(choice.screen);
+    let openingSize;
+    if (choice.screen === 'own') {
+      openingSize = screenSize(mount);
+      if (choice.name) url.searchParams.set('name', choice.name);
+      // The first try may have made the account without getting as far as a picture.
+      if (choice.create && checkedAccess) {
+        choice.as = accountsOf(checkedAccess)?.find(row => screenName(row.name) === choice.create)?.id;
+        if (choice.as) delete choice.create;
+        // It was there, and nobody can say which it is now: not another one for it.
+        else if (choice.connected) return resetAccess();
+      }
+      if (choice.create) url.searchParams.set('new', choice.create);
+      else if (choice.as) url.searchParams.set('as', choice.as);
+      for (const key of ['width', 'height', 'scale']) url.searchParams.set(key, openingSize[key]);
+      if (choice.key) url.searchParams.set('again', choice.key);
+    }
+    // Keep the raw socket's close reason. noVNC's disconnect event reports
+    // only whether shutdown was clean.
+    const socket = session.socket = new WebSocket(url.href, 'binary');
+    // noVNC expects only binary frames. Claim gateway replies before it attaches.
+    socket.addEventListener('message', event => {
+      if (typeof event.data !== 'string') return;
+      event.stopImmediatePropagation();
+      if (session !== active || !session.live) return;
+      let reply;
+      try { reply = JSON.parse(event.data); } catch { return; }
+      if (reply?.to === 'here') hereReply(session, reply);
+      else if (reply && !session.paused) textReply(session, reply);
+      else if (session.paused && ['copy', 'clip'].includes(reply?.to)) session[reply.to] = null;
+    });
+    socket.addEventListener('close', event => lost(session, event.reason, event.code));
+    const rfb = session.rfb = new RFB(mount, socket);
+    if (replacement) rfb.viewOnly = true;
+    rfb.scaleViewport = true;
+    rfb.resizeSession = false;
+    rfb.background = '#090f1d';
+    rfb.addEventListener('connect', () => {
+      if (active !== session || session.live) return;
+      clearTimeout(session.deadline);
+      session.live = true;
+      choice.connected = true;
+      session.connectedAt = performance.now();
+      session.restarting = false;
+      delete choice.key; // The new line gets its own key in the next here reply.
+      typingControls(session);
+      $('clipboard').hidden = false;
+      if (choice.screen === 'own') {
+        // A saved form value can also be a refused attempt. Only remember a
+        // return hint after this viewer actually connected.
+        if (choice.name) save('lastConnectedName', choice.name);
+        if (choice.who) $('account').value = '';
+        watchSize(session, mount, openingSize);
+      }
+      showScreenLabel(session);
+      $('state').classList.add('live');
+      if (document.hidden) return hideScreen(session);
+      if (replacement) return wake(session, checkedAccess);
+      askHere(session);
+      cover(false);
+      rfb.focus();
+      if (session.own) windowTip(mount.clientWidth);
+      collapseLater();
+    });
+    rfb.addEventListener('credentialsrequired', () => lost(session, 'This screen requires credentials.'));
+    rfb.addEventListener('disconnect', () => lost(session));
+  } catch {
+    lost(session, 'The screen could not open. Check that qoo and its viewer are available.');
+  }
+}
+
+function resetAccess() {
+  stop();
+  previous = login = null;
+  entry('checking', 'Checking access…', '');
+  showPeople([], '');
+  show('lobby');
+}
+
+function leave() {
+  if (mode === 'in') {
+    returning = refusedName ? null : previous;
+    return resetAccess();
+  }
+  stop();
+  if (field.value) checkName();
+  show('lobby');
+  (previous?.screen === 'main' ? $('main') : field).focus();
+  previous = null;
+}
+$('cancel').onclick = $('leave').onclick = $('back').onclick = leave;
+$('retry').onclick = () => {
+  if (!previous) return;
+  previous.resuming = true;
+  checkResume(true);
+};
+$('main').onclick = () => {
+  if (!$('main').hidden) openScreen({ screen: 'main' });
+};
+field.oninput = checkName;
+$('account').oninput = () => accountError('');
+$('create').onsubmit = event => {
+  event.preventDefault();
+  if (mode !== 'in' || $('accounts').hidden) return;
+  const name = screenName($('account').value);
+  const problem = nameProblem(name);
+  if (problem) {
+    accountError(problem);
+    return;
+  }
+  const there = yours.find(row => screenName(row.name) === name);
+  if (there) openAccount(there);
+  else openScreen({ screen: 'own', create: name, who: name });
+};
+$('join').onsubmit = event => {
+  event.preventDefault();
+  if (mode === 'in') return openScreen({ screen: 'own' });
+  if (mode !== 'manual') return;
+  const name = checkName();
+  if (!name) {
+    field.focus();
+    return;
+  }
+  field.value = name;
+  save('name', name);
+  openScreen({ screen: 'own', name });
+};
+window.addEventListener('pagehide', () => {
+  if (asking) {
+    clearTimeout(asking.timer);
+    asking.socket.close();
+    asking = null;
+  }
+  if (active?.live) return hideScreen(active);
+  if (active?.restarting) return interrupted(active);
+  if (active) lost(active, 'The screen closed when you left this page.');
+  stopPolling();
+  if (mode !== 'manual' && !$('lobby').hidden) {
+    login = null;
+    entry('checking', 'Checking access…', '');
+    showPeople([], '');
+    notice('');
+  }
+});
+function visibility() {
+  if (active?.restarting && document.hidden) return interrupted(active);
+  if (active?.live) {
+    if (document.hidden) hideScreen(active);
+    else wake(active);
+  } else if (!$('lost').hidden) {
+    checkResume(false);
+  } else refresh();
+}
+document.addEventListener('visibilitychange', visibility);
+window.addEventListener('pageshow', event => { if (event.persisted) visibility(); });
+refresh();

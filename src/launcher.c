@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include "shell.h"
@@ -23,22 +24,290 @@ static const float dim_color[4] = {0.60f, 0.62f, 0.67f, 1.0f};
 
 static int visible_rows(struct qoo_launcher *launcher) {
 	int rows = launcher->nresults > 0 ? launcher->nresults : 1;
-	return rows > LAUNCHER_ROWS ? LAUNCHER_ROWS : rows;
+	return rows > launcher->rows ? launcher->rows : rows;
+}
+
+/* As wide, and with as many rows, as there is room for. */
+static void launcher_fit(struct qoo_launcher *launcher) {
+	int width = launcher->area.width - 16;
+	int rows = (launcher->area.height - 16 - LAUNCHER_SEARCH - 2 * LAUNCHER_PAD) /
+		LAUNCHER_ROW;
+	launcher->width = width <= 0 || width > LAUNCHER_WIDTH ? LAUNCHER_WIDTH : width;
+	launcher->rows = width <= 0 || rows > LAUNCHER_ROWS ? LAUNCHER_ROWS : rows < 1 ? 1 : rows;
+}
+
+/* The room it takes, however many rows there are of what was found. A window's menu,
+ * or a page, is as large as it is. */
+static int whole_height(const struct qoo_launcher *launcher) {
+	return launcher->sheet || launcher->qooers ? launcher->height :
+		LAUNCHER_SEARCH + launcher->rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
+}
+
+/* How much of it is to be covered in a picture for `reader` (0: nothing). What somebody
+ * types into theirs is not for others, nor how much was found: all the room it can take
+ * is covered. (On a screen of somebody's own it is not in the picture at all.) */
+int qoo_popup_private_height(struct qoo_launcher *launcher, struct qoo_cursor *reader) {
+	if (launcher->cursor->glass) {
+		return 0;
+	}
+	if (launcher->sheet) {
+		return qoo_sheet_shows(launcher->sheet, reader) ? 0 : launcher->height;
+	} else if (launcher->qooers) {
+		return qoo_qooers_shows(launcher->qooers, reader) ? 0 : launcher->height;
+	}
+	return reader == launcher->cursor ? 0 : whole_height(launcher);
+}
+
+/* It has come, gone, or is somewhere else: pictures of where it was, and of where it
+ * is, are old. (On a screen of somebody's own it is in no picture but theirs. And what
+ * is typed into it makes nobody else's old: they have none of it.) */
+static void popup_counts(struct qoo_launcher *launcher, bool there) {
+	struct wlr_box now = {0};
+	if (there && launcher->height > 0) {
+		now = (struct wlr_box){launcher->x, launcher->y, launcher->width, whole_height(launcher)};
+	}
+	struct qoo_cursor *cursor = launcher->cursor;
+	struct qoo_shadow *view = cursor->glass ? NULL : qoo_cursor_view(cursor);
+	uint32_t in = view ? view->serial : 0;
+	if (wlr_box_equal(&now, &launcher->drawn) && in == launcher->drawn_in) {
+		return;
+	}
+	struct wlr_box was = launcher->drawn;
+	uint32_t was_in = launcher->drawn_in;
+	launcher->drawn = now;
+	launcher->drawn_in = in;
+	if (cursor->glass) {
+		return;
+	}
+	/* (The desktop it was on may be on a screen by now, or not be drawn at all.) */
+	wl_list_for_each(view, &cursor->server->shadows, link) {
+		if ((view->serial == was_in && !wlr_box_empty(&was)) ||
+				(view->serial == in && !wlr_box_empty(&now))) {
+			qoo_view_changed(view);
+		}
+	}
+	if (!was_in) {
+		qoo_arrange_changed_at(cursor->server, &was);
+	}
+	if (!in) {
+		qoo_arrange_changed_at(cursor->server, &now);
+	}
+}
+
+static uint64_t mix(uint64_t sum, const void *of, size_t size) {
+	const unsigned char *bytes = of;
+	for (size_t i = 0; i < size; i++) {
+		sum = (sum ^ bytes[i]) * 0x100000001b3u;
+	}
+	return sum;
+}
+
+/* It was drawn anew. Does a click in it still do what it did? If not, that is noted
+ * for whoever goes by a picture of it. (Which row is lit makes no difference.) */
+void qoo_popup_changed(struct qoo_launcher *launcher) {
+	uint64_t does = 0xcbf29ce484222325u;
+	if (launcher->sheet) {
+		does = qoo_sheet_does(launcher->sheet);
+	} else if (launcher->qooers) {
+		does = qoo_qooers_does(launcher->qooers);
+	} else {
+		for (int i = 0; i < visible_rows(launcher); i++) {
+			int at = launcher->scroll + i;
+			int row = at < launcher->nresults ? launcher->results[at] : LAUNCHER_REOPEN - 1;
+			does = mix(does, &row, sizeof(row));
+			if (row == LAUNCHER_WINDOW) {
+				const struct qoo_found *f = &launcher->found[at - launcher->first_window];
+				does = mix(does, &f->id, sizeof(f->id));
+				does = mix(does, &f->opening, sizeof(f->opening));
+				does = mix(does, &f->gone, sizeof(f->gone));
+			} else if (row == LAUNCHER_RUN) {
+				does = mix(does, launcher->query, strlen(launcher->query));
+			} else if (row == LAUNCHER_REOPEN) {
+				does = mix(does, &launcher->reopen, sizeof(launcher->reopen));
+			}
+		}
+	}
+	if (does != launcher->does) {
+		launcher->does = does;
+		launcher->cursor->menu_gen++;
+	}
+	popup_counts(launcher, true);
+}
+
+/* Was anything said of it, or of the window it belongs to? */
+static bool said_of(struct qoo_toplevel *window) {
+	for (int depth = 0; window && depth < 16; depth++, window = qoo_toplevel_parent(window)) {
+		if (qoo_access_counts(window->server, &window->access)) {
+			return true;
+		}
+	}
+	return window != NULL;
+}
+
+/* A launcher on a monitor is before everybody who looks at that, whoever opened it.
+ * May they all read there what this window is called? They can already if it is on the
+ * desktop that is showing; or else if nothing was said of it or of its desktop, and
+ * nobody whose place is at the main screen (`seat`: the cursor they have there) is kept
+ * from it. */
+static bool public_here(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
+	struct qoo_output *output = window->output;
+	if (output == qoo_cursor_output(cursor) && !window->minimized &&
+			qoo_toplevel_on_current(window)) {
+		return true;
+	}
+	int desktop = window->desktop;
+	uint32_t id = output->desktop_owner[desktop];
+	struct qoo_toplevel *owner = id ? qoo_toplevel_by_id(cursor->server, id) : NULL;
+	struct qoo_access *access = qoo_desktop_access(output, desktop);
+	if (!access || qoo_access_counts(cursor->server, access) || said_of(window) ||
+			(id && (!owner || said_of(owner)))) {
+		return false;
+	}
+	struct qoo_person *who;
+	wl_list_for_each(who, &cursor->server->people, link) {
+		if (who->seat && (qoo_level_on(who, output, desktop, NULL) < QOO_SEE ||
+				qoo_level_of(who, window, NULL) < QOO_SEE ||
+				(owner && qoo_level_of(who, owner, NULL) < QOO_SEE))) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* May it be among what `cursor` finds? What they see, on any desktop that is open to
+ * them; put away, only if they can bring it back. (Asked before anything of it is read
+ * or counted, and again when it is chosen.) */
+bool qoo_may_find(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
+	if (!cursor || cursor->server->locked || (cursor->guest && !cursor->own) || !window ||
+			!window->mapped || !window->output || window->output->going ||
+			wlr_box_empty(&window->output->box) || window->desktop < 0 ||
+			window->desktop >= window->output->ndesktops || !qoo_sees(cursor, window) ||
+			(window->minimized && !qoo_may_use(cursor, window))) {
+		return false;
+	}
+	return cursor->own || public_here(cursor, window);
+}
+
+/* What an app is called, in this launcher's list: one for a container has none of what
+ * is installed outside of that. */
+static const struct qoo_app *window_app(struct qoo_launcher *launcher, const char *id) {
+	for (int pass = 0; id && id[0] && pass < 3; pass++) {
+		for (int i = 0; i < launcher->apps->count; i++) {
+			const struct qoo_app *app = &launcher->apps->apps[i];
+			const char *key = pass == 1 ? app->wm_class : app->id;
+			if (pass == 2 && key) {
+				const char *dot = strrchr(key, '.');
+				key = dot ? dot + 1 : NULL;
+			}
+			if (key && !strcasecmp(key, id)) {
+				return app;
+			}
+		}
+	}
+	return NULL;
+}
+
+/* What is said of that window, as it is now. False if it is not there for them. */
+static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w,
+		struct qoo_found *f) {
+	struct qoo_cursor *cursor = launcher->cursor;
+	*f = (struct qoo_found){0};
+	if (!qoo_may_find(cursor, w)) {
+		return false;
+	}
+	f->id = w->id;
+	f->opening = w->opening;
+	f->minimized = w->minimized;
+	f->usable = qoo_may_use(cursor, w);
+	qoo_text_copy(f->title, sizeof(f->title), qoo_toplevel_title(w));
+	const char *id = w->xdg_toplevel->app_id;
+	const struct qoo_app *app = window_app(launcher, id);
+	qoo_text_copy(f->app, sizeof(f->app), app ? app->name : id ? id : "");
+	f->icon = app ? app->icon : NULL;
+	char label[160];
+	qoo_button_label(w->output, w->desktop, cursor->own ? cursor : NULL, label, sizeof(label));
+	bool number = label[strspn(label, "0123456789")] == '\0'; // (it has no name)
+	snprintf(f->desktop, sizeof(f->desktop), "%s%s", number ? "Desktop " : "", label);
+	return true;
+}
+
+static void reopen_label(int count, char *label, size_t size) {
+	snprintf(label, size, "Open again what was open (%d)…", count);
+}
+
+/* The windows in the list as they are now: called something else, or on another desktop.
+ * Each stays in its row, so that nothing else gets under a click or an Enter that is on
+ * its way; and one that has gone leaves it empty. Has anything changed? */
+static bool found_follow(struct qoo_launcher *launcher) {
+	/* Somebody may already have opened the apps from another cursor. The
+	 * offer is only ever there with an empty search, when no windows are listed. */
+	if (launcher->nresults && launcher->results[0] == LAUNCHER_REOPEN) {
+		int count = qoo_reopen_count(launcher->cursor);
+		if (count == launcher->reopen) return false;
+		launcher->reopen = count;
+		return true;
+	}
+	bool changed = false;
+	for (int i = 0; i < launcher->nfound; i++) {
+		struct qoo_found *f = &launcher->found[i], now;
+		if (f->gone) {
+			continue;
+		}
+		struct qoo_toplevel *w = qoo_toplevel_by_id(launcher->cursor->server, f->id);
+		if (!found_describe(launcher, w, &now) || now.opening != f->opening) {
+			now = (struct qoo_found){.id = f->id, .opening = f->opening, .gone = true};
+		}
+		if (now.gone || now.minimized != f->minimized || now.usable != f->usable ||
+				strcmp(now.title, f->title) || strcmp(now.app, f->app) ||
+				strcmp(now.desktop, f->desktop)) {
+			*f = now;
+			changed = true;
+		}
+	}
+	return changed;
+}
+
+/* The windows whose title or app has what was typed in it, the one in front first. */
+static void found_search(struct qoo_launcher *launcher) {
+	char word[sizeof(launcher->query)];
+	const char *from = launcher->query + strspn(launcher->query, " ");
+	size_t n = strlen(from);
+	while (n > 0 && from[n - 1] == ' ') {
+		n--;
+	}
+	snprintf(word, sizeof(word), "%.*s", (int)n, from);
+	launcher->nfound = 0;
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &launcher->cursor->server->toplevels, link) {
+		struct qoo_found *f = &launcher->found[launcher->nfound];
+		if (!word[0] || launcher->nfound == LAUNCHER_WINDOWS) {
+			return;
+		}
+		if (found_describe(launcher, w, f) &&
+				(strcasestr(f->title, word) || strcasestr(f->app, word))) {
+			launcher->nfound++;
+		}
+	}
 }
 
 static void launcher_render(struct qoo_launcher *launcher) {
 	if (launcher->sheet) {
 		qoo_sheet_render(launcher);
 		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_render(launcher);
+		return;
 	}
+	found_follow(launcher);
 	struct qoo_cursor *cursor = launcher->cursor;
 	int rows = visible_rows(launcher);
-	launcher->width = LAUNCHER_WIDTH;
 	launcher->height = LAUNCHER_SEARCH + rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
 
 	struct wlr_buffer *buffer;
-	cairo_t *cr = qoo_canvas_begin(launcher->width, launcher->height, &buffer);
+	cairo_t *cr = qoo_canvas_begin_at(qoo_own_dense(cursor), launcher->width,
+		launcher->height, &buffer);
 	if (!cr) {
+		wlr_scene_node_set_enabled(&launcher->node->node, false);
 		return;
 	}
 	int w = launcher->width, h = launcher->height;
@@ -69,7 +338,8 @@ static void launcher_render(struct qoo_launcher *launcher) {
 		cairo_restore(cr);
 		tx += tw - shift;
 	} else {
-		qoo_text_draw(cr, "Sans 13", "Search apps, or type a command", tx + 6,
+		qoo_text_draw(cr, "Sans 13", launcher->find_only ? "Search open windows" :
+			"Search windows and apps, or type a command", tx + 6,
 			ty, w - 40, dim_color);
 	}
 	cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
@@ -82,17 +352,55 @@ static void launcher_render(struct qoo_launcher *launcher) {
 
 	/* Results. */
 	double y = LAUNCHER_PAD + LAUNCHER_SEARCH;
+	double icon_size = 28, ix = 18, name_x = ix + icon_size + 12;
+	if (launcher->find_only && !launcher->nresults) {
+		qoo_text_draw(cr, "Sans 10", launcher->query[0] ? "No open window has that in its name" :
+			!qoo_cursor_here(cursor) ? "This desktop is closed to you. Pick another one in the bar." :
+			"Type what a window or its app is called", 20, y + 12, w - 40, dim_color);
+	}
 	for (int row = 0; row < rows && launcher->nresults > 0; row++) {
 		int index = launcher->scroll + row;
 		if (index >= launcher->nresults) {
 			break;
 		}
 		double ry = y + row * LAUNCHER_ROW;
+		if (launcher->results[index] == LAUNCHER_REOPEN && !launcher->reopen) continue;
 		if (index == launcher->selected) {
 			qoo_rounded_rect(cr, 8, ry + 3, w - 16, LAUNCHER_ROW - 6, 8);
 			cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
 				cursor->color[2], 0.28);
 			cairo_fill(cr);
+		}
+		if (launcher->results[index] == LAUNCHER_REOPEN) {
+			char line[64];
+			reopen_label(launcher->reopen, line, sizeof(line));
+			th = qoo_text_block(NULL, "Sans 11", line, 0, 0, w - 72, 2, NULL);
+			qoo_text_block(cr, "Sans 11", line, 20, ry + (LAUNCHER_ROW - th) / 2.0,
+				w - 72, 2, text_color);
+			qoo_rounded_rect(cr, w - 43, ry + 8, 28, 28, 14);
+			cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
+			cairo_fill(cr);
+			qoo_text_size("Sans 14", "×", 0, &tw, &th);
+			qoo_text_draw(cr, "Sans 14", "×", w - 29 - tw / 2.0,
+				ry + (LAUNCHER_ROW - th) / 2.0, 0, text_color);
+			continue;
+		}
+		if (launcher->results[index] == LAUNCHER_WINDOW) {
+			const struct qoo_found *f = &launcher->found[index - launcher->first_window];
+			if (f->gone) {
+				qoo_text_draw(cr, "Sans 11", "This window is not there any more", name_x,
+					ry + 12, w - (int)name_x - 20, dim_color);
+				continue;
+			}
+			char detail[360];
+			snprintf(detail, sizeof(detail), "Open%s%s · %s%s%s", f->app[0] ? " · " : "",
+				f->app, f->desktop, f->minimized ? " · put away" : "",
+				f->usable ? "" : " · view only");
+			qoo_icon_draw(cr, f->icon, f->app[0] ? f->app : f->title, ix,
+				ry + (LAUNCHER_ROW - icon_size) / 2, icon_size);
+			qoo_text_draw(cr, "Sans 11", f->title, name_x, ry + 4, w - (int)name_x - 20, text_color);
+			qoo_text_draw(cr, "Sans 9", detail, name_x, ry + 23, w - (int)name_x - 20, dim_color);
+			continue;
 		}
 		if (launcher->results[index] == LAUNCHER_RUN) {
 			char line[192];
@@ -108,10 +416,8 @@ static void launcher_render(struct qoo_launcher *launcher) {
 			continue;
 		}
 		struct qoo_app *app = &launcher->apps->apps[launcher->results[index]];
-		double icon_size = 28, ix = 18, iy = ry + (LAUNCHER_ROW - icon_size) / 2;
-		qoo_icon_draw(cr, app->icon, app->name, ix, iy, icon_size);
+		qoo_icon_draw(cr, app->icon, app->name, ix, ry + (LAUNCHER_ROW - icon_size) / 2, icon_size);
 		qoo_text_size("Sans 11", app->name, 0, &tw, &th);
-		double name_x = ix + icon_size + 12;
 		int name_w = qoo_text_draw(cr, "Sans 11", app->name, name_x,
 			ry + (LAUNCHER_ROW - th) / 2.0, w - (int)name_x - 20, text_color);
 		if (app->detail && app->detail[0]) {
@@ -122,9 +428,19 @@ static void launcher_render(struct qoo_launcher *launcher) {
 			}
 		}
 	}
+	if (launcher->nresults > rows) { // which part of them this is
+		double all = rows * LAUNCHER_ROW - 8, part = all * rows / launcher->nresults;
+		part = part < 24 ? 24 : part;
+		qoo_rounded_rect(cr, w - 7, y + 4 + (all - part) * launcher->scroll /
+			(launcher->nresults - rows), 3, part, 1.5);
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.28);
+		cairo_fill(cr);
+	}
 	qoo_canvas_end(cr);
 	qoo_scene_set_buffer(launcher->node, buffer);
+	wlr_scene_node_set_enabled(&launcher->node->node, true);
 	wlr_buffer_drop(buffer);
+	qoo_popup_changed(launcher);
 }
 
 /* Would the shell find something to run in this? Where it is more than a
@@ -156,21 +472,40 @@ static bool command_runs(const char *command) {
  * name and no app's ("top" is not meant to find "Lock screen: cover the
  * desktop"). Where nothing matches at all, the row says so. */
 static void launcher_refilter(struct qoo_launcher *launcher) {
-	int score = 0;
-	launcher->nresults = qoo_apps_filter(launcher->apps, launcher->query,
-		launcher->results, LAUNCHER_MAX_RESULTS - 1, &score);
-	launcher->runnable = launcher->query[strspn(launcher->query, " ")] &&
-		command_runs(launcher->query);
-	if (launcher->runnable || (launcher->nresults == 0 &&
-			launcher->query[strspn(launcher->query, " ")])) {
-		int at = launcher->runnable && score < 60 ? 0 : launcher->nresults;
-		memmove(launcher->results + at + 1, launcher->results + at,
-			(size_t)(launcher->nresults - at) * sizeof(launcher->results[0]));
-		launcher->results[at] = LAUNCHER_RUN;
+	launcher->first_window = -1;
+	launcher->selected = launcher->scroll = 0;
+	bool typed = launcher->query[strspn(launcher->query, " ")] != 0;
+	found_search(launcher);
+	int score = 0, n = launcher->nfound;
+	int *rows = launcher->results;
+	int apps = launcher->find_only ? 0 : qoo_apps_filter(launcher->apps, launcher->query,
+		rows, LAUNCHER_MAX_RESULTS - n - 1, &score);
+	launcher->runnable = typed && !launcher->find_only &&
+		(launcher->contained || command_runs(launcher->query));
+	/* (What the start of an app's name, or a command, does on Enter does not depend on
+	 * what is open: the windows are under those. Anything else is about a window first.) */
+	bool run_first = launcher->runnable && score < 60;
+	int at = score >= 80 || run_first ? apps : 0;
+	if (n) {
+		memmove(rows + at + n, rows + at, (size_t)(apps - at) * sizeof(*rows));
+		for (int i = 0; i < n; i++) {
+			rows[at + i] = LAUNCHER_WINDOW;
+		}
+		launcher->first_window = at + (run_first ? 1 : 0);
+	}
+	launcher->nresults = apps + n;
+	launcher->reopen = !launcher->query[0] && !launcher->find_only ?
+		qoo_reopen_count(launcher->cursor) : 0;
+	if (launcher->reopen) {
+		memmove(rows + 1, rows, (size_t)launcher->nresults * sizeof(*rows));
+		rows[0] = LAUNCHER_REOPEN;
+		launcher->nresults++;
+	} else if (launcher->runnable || (typed && !launcher->find_only && !launcher->nresults)) {
+		int run = run_first ? 0 : launcher->nresults;
+		memmove(rows + run + 1, rows + run, (size_t)(launcher->nresults - run) * sizeof(*rows));
+		rows[run] = LAUNCHER_RUN;
 		launcher->nresults++;
 	}
-	launcher->selected = 0;
-	launcher->scroll = 0;
 }
 
 static void launcher_select(struct qoo_launcher *launcher, int index) {
@@ -182,8 +517,8 @@ static void launcher_select(struct qoo_launcher *launcher, int index) {
 	launcher->selected = index;
 	if (index < launcher->scroll) {
 		launcher->scroll = index;
-	} else if (index >= launcher->scroll + LAUNCHER_ROWS) {
-		launcher->scroll = index - LAUNCHER_ROWS + 1;
+	} else if (index >= launcher->scroll + launcher->rows) {
+		launcher->scroll = index - launcher->rows + 1;
 	}
 }
 
@@ -194,7 +529,7 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	}
 	cursor->launcher = NULL;
 	cursor->focus_gen++;
-	qoo_arrange_changed_by(cursor);
+	popup_counts(launcher, false);
 	wl_event_source_remove(launcher->repeat_timer);
 	wlr_scene_node_destroy(&launcher->node->node);
 	if (launcher->apps) {
@@ -203,7 +538,11 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 	if (launcher->sheet) {
 		qoo_sheet_free(launcher->sheet);
 	}
+	if (launcher->qooers) {
+		qoo_qooers_free(launcher->qooers);
+	}
 	free(launcher);
+	qoo_cursor_tags_fade(cursor->server);
 	/* Give the cursor's keyboard back to its window. */
 	if (cursor->focus) {
 		qoo_cseat_sync_keyboard(cursor->focus->cseat, -1);
@@ -215,8 +554,28 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 static bool launcher_activate(struct qoo_launcher *launcher) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_server *server = cursor->server;
-	if (launcher->nresults == 0) {
+	if (launcher->nresults && launcher->results[launcher->selected] == LAUNCHER_WINDOW) {
+		if (found_follow(launcher)) {
+			launcher_render(launcher);
+		}
+		struct qoo_found *f = &launcher->found[launcher->selected - launcher->first_window];
+		struct qoo_toplevel *w = f->gone ? NULL : qoo_toplevel_by_id(server, f->id);
+		if (!w) {
+			return true; // (there is nothing to go to)
+		}
+		qoo_launcher_close(cursor);
+		qoo_desktop_visit(cursor, w);
+		return false;
+	}
+	if (!launcher->nresults || launcher->find_only || !qoo_may_open(cursor)) {
 		return true;
+	} else if (launcher->results[launcher->selected] == LAUNCHER_REOPEN) {
+		if (found_follow(launcher) || !launcher->reopen) {
+			launcher_render(launcher);
+			return true;
+		}
+		qoo_menu_back(cursor, false); // (what it was, where and whose)
+		return false;
 	} else if (launcher->results[launcher->selected] == LAUNCHER_RUN) {
 		if (!launcher->runnable) {
 			return true; // (the row says so: nothing would come of it)
@@ -230,23 +589,15 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 		} else if (app->builtin == QOO_APP_SETTINGS) {
 			qoo_settings_open(cursor, NULL); // (which takes this one's place)
 			return false;
+		} else if (app->builtin == QOO_APP_QOOERS) {
+			qoo_qooers_open(cursor, NULL, 0);
+			return false;
 		} else if (app->builtin == QOO_APP_LOCK) {
 			qoo_launcher_close(cursor);
 			qoo_lock(server);
 			return false;
-		} else if (app->terminal) {
-			char cmd[2048];
-			snprintf(cmd, sizeof(cmd), "%s -e %s", server->terminal_cmd, app->exec);
-			qoo_spawn(server, cursor, cmd);
 		} else {
-			char names[160];
-			snprintf(names, sizeof(names), "%s %s", app->id ? app->id : "",
-				app->wm_class ? app->wm_class : "");
-			/* From an app that is already running, a window of one's own:
-			 * left to itself it might add a tab to someone else's. */
-			bool another = app->new_window && !app->terminal &&
-				qoo_app_has_window(server, app->id, app->wm_class);
-			qoo_spawn_app(server, cursor, another ? app->new_window : app->exec, names);
+			qoo_reopen_start(cursor, app, false);
 		}
 	}
 	qoo_launcher_close(cursor);
@@ -258,6 +609,8 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		const char *text) {
 	if (launcher->sheet) {
 		return qoo_sheet_key(launcher, sym, text);
+	} else if (launcher->qooers) {
+		return qoo_qooers_key(launcher, sym, text);
 	}
 	size_t len = strlen(launcher->query);
 	switch (sym) {
@@ -267,16 +620,22 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
 		return launcher_activate(launcher);
+	case XKB_KEY_Delete:
+		if (launcher->reopen && launcher->selected == 0) {
+			qoo_reopen_forget(launcher->cursor);
+			launcher_refilter(launcher);
+		}
+		break;
 	case XKB_KEY_Page_Down:
 	case XKB_KEY_End:
 		launcher_select(launcher, sym == XKB_KEY_End || launcher->selected +
-			LAUNCHER_ROWS >= launcher->nresults ? launcher->nresults - 1 :
-			launcher->selected + LAUNCHER_ROWS);
+			launcher->rows >= launcher->nresults ? launcher->nresults - 1 :
+			launcher->selected + launcher->rows);
 		break;
 	case XKB_KEY_Page_Up:
 	case XKB_KEY_Home:
 		launcher_select(launcher, sym == XKB_KEY_Home ||
-			launcher->selected < LAUNCHER_ROWS ? 0 : launcher->selected - LAUNCHER_ROWS);
+			launcher->selected < launcher->rows ? 0 : launcher->selected - launcher->rows);
 		break;
 	case XKB_KEY_Down:
 	case XKB_KEY_Tab:
@@ -338,7 +697,8 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	uint32_t mods = wlr_keyboard_get_modifiers(kb);
 	if (!(mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO))) {
 		xkb_state_key_get_utf8(kb->xkb_state, event->keycode + 8, text, sizeof(text));
-	} else if ((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u && !launcher->sheet) {
+	} else if ((mods & WLR_MODIFIER_CTRL) && sym == XKB_KEY_u && !launcher->sheet &&
+			!launcher->qooers) {
 		launcher->query[0] = '\0';
 		launcher_refilter(launcher);
 		launcher_render(launcher);
@@ -349,7 +709,8 @@ bool qoo_launcher_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 	}
 	/* Held keys repeat, like in any text field. */
 	if (sym != XKB_KEY_Escape && sym != XKB_KEY_Return &&
-			(!launcher->sheet || qoo_sheet_repeats(launcher, sym))) {
+			(!launcher->sheet || qoo_sheet_repeats(launcher, sym)) &&
+			(!launcher->qooers || qoo_qooers_repeats(launcher, sym))) {
 		launcher->repeat_keycode = event->keycode;
 		launcher->repeat_sym = sym;
 		snprintf(launcher->repeat_text, sizeof(launcher->repeat_text), "%s", text);
@@ -371,12 +732,16 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 	struct qoo_launcher *launcher = calloc(1, sizeof(*launcher));
 	launcher->cursor = cursor;
 	cursor->focus_gen++; // its keys go here now
-	qoo_arrange_changed_by(cursor);
 	launcher->repeat_timer =
 		wl_event_loop_add_timer(server->loop, launcher_handle_repeat, launcher);
-	launcher->node = wlr_scene_buffer_create(server->layer_popups, NULL);
+	launcher->node = wlr_scene_buffer_create(cursor->glass ? cursor->glass :
+		server->layer_popups, NULL);
 	cursor->launcher = launcher;
-	if (!qoo_cursor_view(cursor)) {
+	launcher->rows = LAUNCHER_ROWS;
+	double x, y;
+	qoo_cursor_glass(cursor, &x, &y);
+	qoo_cursor_glass_area(cursor, x, y, &launcher->area);
+	if (!qoo_cursor_view(cursor) && !cursor->glass) {
 		qoo_fade_in(qoo_cursor_output(cursor), launcher->node);
 	}
 	/* While it is open this cursor's keys go to it, so its window must stop
@@ -390,7 +755,8 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor) {
 
 /* Its picture is where its cursor's desktop is drawn. */
 static void launcher_place_node(struct qoo_launcher *launcher) {
-	struct qoo_shadow *view = qoo_cursor_view(launcher->cursor);
+	struct qoo_shadow *view = launcher->cursor->glass ? NULL :
+		qoo_cursor_view(launcher->cursor);
 	wlr_scene_node_set_position(&launcher->node->node,
 		launcher->x + (view ? view->dx : 0), launcher->y + (view ? view->dy : 0));
 }
@@ -398,7 +764,18 @@ static void launcher_place_node(struct qoo_launcher *launcher) {
 void qoo_launcher_replace(struct qoo_cursor *cursor) {
 	if (cursor->launcher) {
 		launcher_place_node(cursor->launcher);
+		popup_counts(cursor->launcher, true);
 	}
+}
+
+/* The name under somebody's pointer is faint where it would lie over this. */
+void qoo_launcher_fade(struct qoo_launcher *launcher, struct wlr_scene_buffer *tag) {
+	int w = tag->dst_width, h = tag->dst_height;
+	const struct wlr_scene_node *node = launcher ? &launcher->node->node : NULL;
+	bool over = node && tag->node.x < node->x + launcher->width &&
+		tag->node.x + w > node->x && tag->node.y < node->y + launcher->height &&
+		tag->node.y + h > node->y;
+	wlr_scene_buffer_set_opacity(tag, over ? 0.12f : 1);
 }
 
 /* Put it with its corner at (x, y), kept fully on the screen that is there. */
@@ -406,11 +783,14 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 		int height) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct wlr_box area;
-	double at_x = cursor->wlr_cursor->x, at_y = cursor->wlr_cursor->y;
+	double at_x, at_y;
+	qoo_cursor_glass(cursor, &at_x, &at_y);
 	if (launcher->sheet) {
 		qoo_sheet_opened_at(launcher->sheet, &at_x, &at_y); // (it stays on that screen)
+	} else if (launcher->qooers) {
+		qoo_qooers_opened_at(launcher->qooers, &at_x, &at_y);
 	}
-	qoo_output_usable_box(cursor->server, at_x, at_y, &area);
+	qoo_cursor_glass_area(cursor, at_x, at_y, &area);
 	if (area.width > 0) {
 		if (x + width > area.x + area.width - 8) x = area.x + area.width - 8 - width;
 		if (y + height > area.y + area.height - 8) y = area.y + area.height - 8 - height;
@@ -422,38 +802,120 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	launcher->width = width;
 	launcher->height = height;
 	launcher_place_node(launcher);
-	qoo_arrange_changed_by(cursor);
+	qoo_cursor_tags_fade(cursor->server);
+	popup_counts(launcher, true);
 }
 
-void qoo_launcher_open(struct qoo_cursor *cursor) {
-	if (cursor->launcher || cursor->server->locked) {
-		return;
-	}
-	struct qoo_server *server = cursor->server;
-	struct qoo_launcher *launcher = qoo_popup_create(cursor);
-	if (!launcher) {
-		return;
-	}
-	launcher->apps = qoo_apps_load(server, !qoo_grant_for_cursor(server, cursor->id));
-	launcher_refilter(launcher);
-
-	/* Open where the cursor is, kept fully on its screen. */
-	struct wlr_box area;
-	qoo_output_usable_box(server, cursor->wlr_cursor->x, cursor->wlr_cursor->y,
-		&area);
-	int full_height = LAUNCHER_SEARCH + LAUNCHER_ROWS * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
-	int x = (int)cursor->wlr_cursor->x - LAUNCHER_WIDTH / 2;
-	int y = (int)cursor->wlr_cursor->y - LAUNCHER_SEARCH / 2;
-	if (area.width > 0) {
-		if (x + LAUNCHER_WIDTH > area.x + area.width - 8) x = area.x + area.width - 8 - LAUNCHER_WIDTH;
-		if (y + full_height > area.y + area.height - 8) y = area.y + area.height - 8 - full_height;
-		if (x < area.x + 8) x = area.x + 8;
-		if (y < area.y + 8) y = area.y + 8;
+/* The app list with its corner at (x, y), kept fully on its screen even when it
+ * is as long as it gets. */
+static void launcher_put(struct qoo_launcher *launcher, int x, int y) {
+	struct wlr_box *area = &launcher->area;
+	int height = LAUNCHER_SEARCH + launcher->rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
+	if (area->width > 0) {
+		if (x + launcher->width > area->x + area->width - 8) x = area->x + area->width - 8 - launcher->width;
+		if (y + height > area->y + area->height - 8) y = area->y + area->height - 8 - height;
+		if (x < area->x + 8) x = area->x + 8;
+		if (y < area->y + 8) y = area->y + 8;
 	}
 	launcher->x = x;
 	launcher->y = y;
 	launcher_place_node(launcher);
 	launcher_render(launcher);
+}
+
+/* The apps that this one's cursor may open. */
+void qoo_launcher_load_apps(struct qoo_launcher *launcher) {
+	struct qoo_cursor *cursor = launcher->cursor;
+	struct qoo_grant *grant = qoo_lent(cursor);
+	launcher->contained = grant && grant->apart == QOO_APART_BOX;
+	launcher->apps = qoo_apps_load(cursor->server, !grant,
+		!grant && (!cursor->own || qoo_cursor_admin(cursor)), launcher->contained);
+}
+
+void qoo_launcher_open(struct qoo_cursor *cursor) {
+	if (cursor->launcher || cursor->server->locked || (cursor->guest && !cursor->own)) {
+		return;
+	}
+	struct qoo_launcher *launcher = qoo_popup_create(cursor);
+	if (!launcher) {
+		return;
+	}
+	launcher->find_only = !qoo_may_open(cursor);
+	qoo_launcher_load_apps(launcher);
+	launcher_refilter(launcher);
+
+	/* Open where the cursor is, kept fully on its screen. */
+	launcher_fit(launcher);
+	double at_x, at_y;
+	qoo_cursor_glass(cursor, &at_x, &at_y);
+	launcher_put(launcher, (int)at_x - launcher->width / 2,
+		(int)at_y - LAUNCHER_SEARCH / 2);
+}
+
+/* The screen that it is on may have another size now. It stays open: a phone was
+ * turned, or its keyboard has come up for what is typed here. */
+void qoo_launcher_refit(struct qoo_cursor *cursor) {
+	struct qoo_launcher *launcher = cursor->launcher;
+	struct wlr_box area;
+	if (!launcher) {
+		return;
+	}
+	int middle = launcher->x + launcher->width / 2;
+	qoo_cursor_glass_area(cursor, middle, launcher->y, &area); // (its pointer may be on another)
+	if (wlr_box_equal(&area, &launcher->area)) {
+		return;
+	}
+	launcher->area = area;
+	if (launcher->sheet) {
+		qoo_sheet_refit(launcher);
+		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_refit(launcher);
+		return;
+	}
+	launcher_fit(launcher);
+	launcher_select(launcher, launcher->selected); // (which is still in sight)
+	int last = launcher->nresults - launcher->rows;
+	if (launcher->scroll > last) {
+		launcher->scroll = last < 0 ? 0 : last;
+	}
+	launcher_put(launcher, middle - launcher->width / 2, launcher->y);
+}
+
+/* They may no longer see a window: a menu that has its name closes. */
+void qoo_launcher_obey(struct qoo_cursor *cursor) {
+	if (cursor->launcher && cursor->launcher->sheet &&
+			!qoo_sheet_shows(cursor->launcher->sheet, cursor)) {
+		qoo_launcher_close(cursor);
+	} else if (cursor->launcher && cursor->launcher->qooers) {
+		qoo_qooers_follow(cursor->launcher);
+	} else if (cursor->launcher && found_follow(cursor->launcher)) {
+		launcher_render(cursor->launcher);
+	}
+}
+
+/* Things are not as they were when it was opened. */
+void qoo_launcher_follow(struct qoo_cursor *cursor) {
+	if (cursor->launcher && cursor->launcher->sheet) {
+		qoo_sheet_follow(cursor->launcher);
+	} else if (cursor->launcher && cursor->launcher->qooers) {
+		qoo_qooers_follow(cursor->launcher);
+	} else if (cursor->launcher && found_follow(cursor->launcher)) {
+		launcher_render(cursor->launcher);
+	}
+}
+
+void qoo_launcher_redraw(struct qoo_cursor *cursor) {
+	if (cursor->launcher) {
+		launcher_render(cursor->launcher);
+	}
+}
+
+/* Their hands are taken off everything: a key that is held says no more. */
+void qoo_launcher_let_go(struct qoo_cursor *cursor) {
+	if (cursor->launcher) {
+		wl_event_source_timer_update(cursor->launcher->repeat_timer, 0);
+	}
 }
 
 void qoo_launcher_toggle(struct qoo_cursor *cursor) {
@@ -470,8 +932,14 @@ struct qoo_cursor *qoo_launcher_at(struct qoo_server *server,
 	struct qoo_cursor *cursor, *found = NULL;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_launcher *launcher = cursor->launcher;
-		if (launcher && qoo_cursor_view(cursor) == view && lx >= launcher->x && lx < launcher->x + launcher->width &&
-				ly >= launcher->y && ly < launcher->y + launcher->height) {
+		if (!launcher || cursor->glass || qoo_cursor_view(cursor) != view) {
+			continue;
+		}
+		/* (An agent has a grey box there, and does not press on what it cannot see.) */
+		int height = server->ipc_cursor && server->ipc_cursor != cursor ?
+			whole_height(launcher) : launcher->height;
+		if (lx >= launcher->x && lx < launcher->x + launcher->width &&
+				ly >= launcher->y && ly < launcher->y + height) {
 			found = cursor; // later cursors' launchers are drawn on top
 		}
 	}
@@ -480,8 +948,8 @@ struct qoo_cursor *qoo_launcher_at(struct qoo_server *server,
 
 static int launcher_row_at(struct qoo_launcher *launcher, double ly) {
 	double offset = ly - launcher->y - LAUNCHER_PAD - LAUNCHER_SEARCH;
-	if (offset < 0) {
-		return -1;
+	if (offset < 0 || offset >= visible_rows(launcher) * LAUNCHER_ROW) {
+		return -1; // (the frame below the last one is not the one after that)
 	}
 	int index = launcher->scroll + (int)(offset / LAUNCHER_ROW);
 	return index < launcher->nresults ? index : -1;
@@ -492,6 +960,9 @@ void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly) {
 	struct qoo_launcher *launcher = owner->launcher;
 	if (launcher->sheet) {
 		qoo_sheet_motion(launcher, lx, ly);
+		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_motion(launcher, lx, ly);
 		return;
 	}
 	int index = launcher_row_at(launcher, ly);
@@ -506,11 +977,20 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 	if (launcher->sheet) {
 		qoo_sheet_click(launcher, lx, ly);
 		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_click(launcher, lx, ly);
+		return;
 	}
 	int index = launcher_row_at(launcher, ly);
 	if (index >= 0) {
 		launcher->selected = index;
-		launcher_activate(launcher);
+		if (index == 0 && launcher->reopen && lx >= launcher->x + launcher->width - 50) {
+			qoo_reopen_forget(owner);
+			launcher_refilter(launcher);
+			launcher_render(launcher);
+		} else {
+			launcher_activate(launcher);
+		}
 	}
 }
 
@@ -519,8 +999,11 @@ void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 	if (launcher->sheet) {
 		qoo_sheet_scroll(launcher, rows * 2);
 		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_scroll(launcher, rows * 2);
+		return;
 	}
-	int max = launcher->nresults - LAUNCHER_ROWS;
+	int max = launcher->nresults - launcher->rows;
 	int scroll = launcher->scroll + rows;
 	if (scroll > max) scroll = max;
 	if (scroll < 0) scroll = 0;
@@ -529,8 +1012,8 @@ void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 		/* (Enter is for a row that can be seen.) */
 		if (launcher->selected < scroll) {
 			launcher->selected = scroll;
-		} else if (launcher->selected >= scroll + LAUNCHER_ROWS) {
-			launcher->selected = scroll + LAUNCHER_ROWS - 1;
+		} else if (launcher->selected >= scroll + launcher->rows) {
+			launcher->selected = scroll + launcher->rows - 1;
 		}
 		launcher_render(launcher);
 	}
@@ -542,6 +1025,12 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 	if (launcher->sheet) {
 		qoo_sheet_describe(launcher, out);
 		return;
+	} else if (launcher->qooers) {
+		qoo_qooers_describe(launcher, out);
+		return;
+	}
+	if (found_follow(launcher)) {
+		launcher_render(launcher);
 	}
 	fprintf(out, "{\"cursor\":%u,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,"
 		"\"row_height\":%d,\"first_row_y\":%d,\"selected\":%d,\"query\":",
@@ -549,16 +1038,41 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 		LAUNCHER_ROW, launcher->y + LAUNCHER_PAD + LAUNCHER_SEARCH,
 		launcher->selected);
 	qoo_json_string(out, launcher->query);
+	fprintf(out, ",\"first_window\":%d,\"windows\":[", launcher->first_window);
+	for (int i = 0; i < launcher->nfound; i++) {
+		const struct qoo_found *f = &launcher->found[i];
+		fputs(i ? ",{\"title\":" : "{\"title\":", out);
+		qoo_json_string(out, f->title);
+		fputs(",\"app\":", out);
+		qoo_json_string(out, f->app);
+		fputs(",\"desktop\":", out);
+		qoo_json_string(out, f->desktop);
+		fprintf(out, ",\"minimized\":%s,\"usable\":%s,\"gone\":%s}",
+			f->minimized ? "true" : "false", f->usable ? "true" : "false",
+			f->gone ? "true" : "false");
+	}
+	fputc(']', out);
 	int run = -1;
 	bool first = true;
+	int apps = 0;
 	fputs(",\"results\":[", out);
 	for (int i = 0; i < launcher->nresults; i++) {
+		if (launcher->results[i] == LAUNCHER_WINDOW) {
+			continue;
+		}
+		if (launcher->results[i] == LAUNCHER_REOPEN && !launcher->reopen) continue;
 		if (launcher->results[i] == LAUNCHER_RUN) {
 			run = i;
-		} else if (i <= 20) {
+		} else if (apps++ < 21) {
 			fputs(first ? "" : ",", out);
 			first = false;
-			qoo_json_string(out, launcher->apps->apps[launcher->results[i]].name);
+			if (launcher->results[i] == LAUNCHER_REOPEN) {
+				char line[64];
+				reopen_label(launcher->reopen, line, sizeof(line));
+				qoo_json_string(out, line);
+			} else {
+				qoo_json_string(out, launcher->apps->apps[launcher->results[i]].name);
+			}
 		}
 	}
 	/* The row that runs the text as a command, counted from 0, if there is one. */

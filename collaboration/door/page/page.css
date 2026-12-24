@@ -1,0 +1,270 @@
+:root {
+  color-scheme: light;
+  --bg: #eff3fa;
+  --panel: #fff;
+  --ink: #14213b;
+  --mute: #58667e;
+  --line: #d2dbe8;
+  --hover: #f1f5ff;
+  --accent: #254ec9;
+  --error: #a42e39;
+  --navy: #102453;
+  font: 16px/1.5 system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+}
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #091121;
+  --panel: #152139;
+  --ink: #f3f6ff;
+  --mute: #b4c0d8;
+  --line: #41506d;
+  --hover: #223352;
+  --accent: #3461dc;
+  --error: #ff9d9d;
+  --navy: #0c1b3d;
+}
+* { box-sizing: border-box }
+[hidden], .symbols { display: none !important }
+body, ul, h1, h2, p { margin: 0 }
+body {
+  background: radial-gradient(ellipse at 80% 20%, #598af114, transparent 56%),
+    radial-gradient(#879bc126 1px, transparent 1px) center / 20px 20px;
+}
+main {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+           max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.card, .message {
+  background: var(--panel);
+  border: 1px solid #889bc437;
+  border-radius: 26px;
+  overflow: hidden;
+  box-shadow: 0 28px 80px -26px #0b215939, 0 4px 12px #0b215907;
+}
+.card {
+  width: min(916px, 100%);
+  display: grid;
+  grid-template-columns: 1.08fr 1fr;
+}
+.card:has(#roster[hidden]) { width: min(460px, 100%); grid-template-columns: 1fr }
+.card:has(#roster[hidden]) .presence { grid-row: 1 }
+.card:has(#roster[hidden]) .sky { height: auto; aspect-ratio: 5 / 2 }
+.card:has(#roster[hidden]) header { margin-bottom: 26px }
+.entry, .message { padding: clamp(30px, 5vw, 56px); min-width: 0 }
+header, .brand, button, h2, li, .place, #bar, #state { display: flex; align-items: center }
+header { justify-content: space-between; margin-bottom: 42px }
+.brand { font-size: 36px; letter-spacing: -2.7px; font-weight: 760; gap: 10px; line-height: 1 }
+.brand svg { width: 38px; height: 38px; color: #3765ea }
+.brand use + use { color: #17ad9a }
+h1 { font-size: clamp(28px, 3.3vw, 38px); line-height: 1.14; letter-spacing: -.048em; margin-bottom: 12px }
+p { color: var(--mute); font-size: 15px; text-wrap: pretty }
+button, input {
+  font: inherit;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  width: 100%;
+  background: var(--panel);
+  color: inherit;
+  min-height: 50px;
+  padding: 10px 15px;
+}
+button {
+  cursor: pointer;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 620;
+  gap: 10px;
+}
+button:hover { background: var(--hover) }
+button:active { transform: translateY(1px) }
+button svg, .place svg, #controls.admin svg.screen-shield {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon { width: 42px; min-height: 42px; padding: 0; color: var(--mute); border-radius: 50% }
+.primary { color: white; background: var(--accent); border-color: transparent; margin: 20px 0 12px }
+.primary:hover { background: #1941b9 }
+.primary:disabled, .primary[aria-disabled=true] { background: var(--hover); color: var(--mute); cursor: default; transform: none }
+#intro, #notice, #identity { overflow-wrap: anywhere }
+#notice { color: var(--error); margin-top: 12px }
+#identity { display: flex; align-items: center; gap: 10px; font-weight: 620 }
+#identity svg { width: 24px; height: 24px; flex: none; filter: drop-shadow(0 0 1px #627696) }
+#identity .badge { margin: 0; color: var(--mute); border-color: var(--line) }
+#main.admin { margin-top: 14px; color: #805000; background: #fff7e6; border-color: #c7973c }
+#main.admin:hover { background: #ffedc5 }
+:root[data-theme=dark] #main.admin { color: #f5c461; background: #302a23; border-color: #a47b34 }
+:root[data-theme=dark] #main.admin:hover { background: #413420 }
+#admin-note { margin-top: 8px; font-size: 13px; text-align: center }
+#ask { margin-bottom: 0 }
+#accounts { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 6px }
+#accounts summary { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; font-weight: 620; cursor: pointer; border-radius: 8px; list-style: none }
+#accounts summary::-webkit-details-marker { display: none }
+#accounts summary::after { content: ""; width: 7px; height: 7px; margin: 0 6px 4px auto; border: solid var(--mute); border-width: 0 2px 2px 0; transform: rotate(45deg) }
+#accounts[open] summary::after { margin-bottom: -4px; transform: rotate(-135deg) }
+#accounts-count { background: var(--hover); color: var(--mute); font-size: 13px; padding: 0 8px; border-radius: 10px }
+#accounts-note { font-size: 13px }
+/* (Room for the ring around the one that has the keyboard.) */
+#yours { max-height: 252px; margin: 4px -7px 0; padding: 7px }
+#yours:empty { display: none }
+#yours li { min-height: 0; padding: 0; border: 0 }
+#yours li + li { margin-top: 8px }
+#yours button { scroll-margin-block: 7px; justify-content: flex-start; text-align: start; min-height: 44px; padding: 8px 12px; font-weight: 570 }
+#yours button > svg { flex: none; width: 20px; height: 20px; stroke: none; filter: drop-shadow(0 0 1px #627696) }
+#yours bdi { min-width: 0; overflow-wrap: anywhere }
+#yours .place { color: var(--mute); flex: none }
+#create { margin-top: 8px; scroll-margin: 16px }
+#create > div { display: flex; gap: 8px }
+#create input { flex: 1; min-width: 0; min-height: 44px }
+#create button { width: auto; flex: none; min-height: 44px }
+#account:not([aria-invalid=true]) { border-color: #77859b }
+#account-error { color: var(--error); margin-top: 6px; font-size: 13px }
+#access-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+:focus-visible { outline: 3px solid #74a0ff; outline-offset: 3px }
+:root[data-theme=light] #lobby :focus-visible { outline-color: #254ec9 }
+form { margin-top: 28px }
+label { display: block; font-size: 14px; font-weight: 620; margin-bottom: 7px }
+input::placeholder { color: var(--mute); opacity: 1 }
+#name:not([aria-invalid=true]) { border-color: #77859b }
+input[aria-invalid=true] { border-color: var(--error) }
+#name-error, #name-warning, #name-return { margin-top: 6px; font-size: 13px }
+#name-error { color: var(--error) }
+#name-warning { color: var(--ink); border-left: 3px solid #e89924; padding-left: 9px }
+#note { font-size: 13px; margin-top: 8px }
+.presence { color: white; background: var(--navy); min-width: 0 }
+.sky { display: block; width: 100%; height: 198px }
+.ridge { fill: var(--navy) }
+.roster { padding: 22px clamp(28px, 4vw, 44px) 32px }
+h2 { gap: 10px; letter-spacing: -.03em; font-size: 22px; margin-bottom: 12px }
+#count { background: #ffffff18; color: #d8e6ff; font-size: 14px; padding: 1px 9px; border-radius: 12px }
+#desktop-help { color: #c2d4f6; font-size: 14px; margin-bottom: 6px }
+#roster:not(:has(.place svg)) #desktop-help { display: none }
+#list-status { color: #bccff1; padding: 10px 0 }
+ul { list-style: none; padding: 0; max-height: 252px; overflow: auto }
+li { min-height: 60px; gap: 10px; padding: 11px 0; font-size: 15px; font-weight: 570 }
+li + li { border-top: 1px solid #ffffff1f }
+li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #fffc) }
+.who { min-width: 0; overflow-wrap: anywhere }
+.badge { display: inline-block; border: 1px solid #ffffff45; color: #deebff; font-size: 11px; border-radius: 6px; margin-left: 6px; padding: 0 5px; font-weight: 550 }
+.place { color: #c2d4f6; margin-left: auto; gap: 6px; font-size: 13px; font-weight: 430; max-width: 40%; min-width: 0; overflow-wrap: anywhere }
+.place svg { flex: none; width: 15px; height: 15px }
+.message { width: min(448px, 100%); overflow-wrap: anywhere }
+.message h1 { font-size: 28px }
+#screen { position: fixed; inset: 0; background: #090f1d; overflow: hidden }
+#surface, #display { position: absolute; inset: 0; overflow: hidden }
+/* Browsers fix the fullscreen element to the whole layout. Size its child there. */
+#screen:not(:fullscreen), #screen:fullscreen #surface {
+  top: var(--view-top, 0px);
+  height: var(--view-height, 100%);
+}
+#display > div { width: 100%; height: 100% }
+#cover { position: absolute; inset: 0; z-index: 1; background: #090f1df7; display: grid; place-content: center; justify-items: center; gap: 18px }
+#cover p { color: white; font-size: 20px; font-weight: 600 }
+#cover button { width: auto; min-width: 112px }
+#controls { position: absolute; left: 50%; bottom: max(8px, env(safe-area-inset-bottom)); transform: translateX(-50%); pointer-events: none }
+#bar, #compact, #keys { pointer-events: auto }
+#screen.keyboard #controls { bottom: 8px }
+#bar, #compact, #feedback, #keys { background: #0e1933f5; border: 1px solid #ffffff38; border-radius: 16px; box-shadow: 0 3px 16px #0003; color: white }
+#compact { display: flex; align-items: center }
+#shared, #state.shared { color: #ffd191; font-weight: 650; font-size: 13px; white-space: nowrap }
+#shared { padding: 0 6px 0 14px }
+#controls.admin :is(#state, #shared) { display: flex; align-items: center; gap: 6px; color: #f5c461 }
+#controls.admin #state.live::before { display: none }
+#controls.admin svg.screen-shield { width: 17px; height: 17px }
+#controls.named :is(#state, #shared) { display: flex; align-items: center; gap: 6px; color: white; font-weight: 650; font-size: 13px }
+#controls.named :is(#state, #shared) svg { flex: none; width: 17px; height: 17px; stroke: none }
+#controls.named :is(#state, #shared) bdi { overflow: hidden; text-overflow: ellipsis; max-width: min(220px, 24vw) }
+#controls.named #state::before { display: none }
+#keys { display: flex; width: min(368px, 96vw); margin: 0 auto 5px; padding: 4px; gap: 3px }
+#keys button { min-width: 0; padding: 0; min-height: 42px; background: #293550; color: white; border: 0; border-radius: 11px; font-size: 14px; touch-action: manipulation; user-select: none }
+#keys button[data-key^="Arrow"] { font-size: 21px; line-height: 1 }
+#keys button:active, #ctrl[aria-pressed=true] { background: #9debd7; color: #0b2343 }
+#compact:has(#handle[hidden]) { display: none }
+#feedback { width: max-content; max-width: min(90vw, 360px); padding: 9px 15px; margin: 0 auto 8px; overflow-wrap: anywhere }
+#transfer { width: min(394px, 94vw); max-height: 90dvh; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 18px; padding: 20px }
+#transfer::backdrop { background: #071024aa }
+#transfer header { margin-bottom: 16px }
+#transfer h2 { margin: 0 }
+#done { width: auto; min-height: 40px }
+#transfer textarea { display: block; width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; padding: 10px; font: inherit }
+#transfer hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0 }
+#transfer p:not(:empty) { margin-top: 10px; overflow-wrap: anywhere }
+#copy-help { margin-bottom: 7px }
+#transfer .primary, #incoming { margin: 10px 0 0 }
+#transfer button:disabled { opacity: .65; cursor: default }
+#touch { display: flex; align-items: center; background: #ffffff17; border-radius: 10px; padding: 0 9px; margin: 0; gap: 6px }
+#touch:focus-within { outline: 2px solid #83c6ff }
+#touch svg { width: 21px; height: 21px; fill: none; stroke: white; stroke-linecap: round; stroke-width: 1.6 }
+#typing { width: 42px; height: 42px; resize: none; overflow: hidden; outline: none; border: 0; color: white; background: transparent; padding: 10px 0; font: 16px/22px system-ui, sans-serif }
+#typing::placeholder { color: #fff; opacity: 1 }
+@media (max-width: 639px) {
+  #bar:has(#touch:not([hidden])) #state:not(.shared) { font-size: 0; padding: 0 4px; gap: 0 }
+  #leave span span { display: none }
+  #controls.admin .screen-detail { display: none }
+  #state.shared { padding: 0 4px; gap: 5px; font-size: 12px }
+}
+@media (max-width: 370px) {
+  #touch { gap: 4px; padding: 0 4px }
+  #controls #bar { gap: 2px; padding-inline: 3px }
+  #bar #leave, #bar #clipboard { padding: 0 5px }
+}
+#bar, #compact {
+  width: max-content;
+  max-width: calc(100vw - 12px);
+  flex-wrap: wrap;
+  justify-content: center;
+  margin: auto;
+}
+#bar {
+  padding: 5px;
+  gap: 6px;
+  white-space: nowrap;
+}
+#state { font-size: 13px; padding: 0 10px; gap: 8px }
+#state::before { content: ""; height: 8px; width: 8px; border-radius: 50%; background: #ffbf60 }
+#state.live::before { background: #68efbf }
+#state.live.shared::before { background: currentColor }
+#bar button, #compact button { background: transparent; color: white; border-color: transparent; border-radius: 12px }
+#bar button:hover, #compact button:hover { background: #ffffff1c }
+#leave, #clipboard, #quick, #quick-clipboard { width: auto; min-height: 42px; padding: 0 12px }
+#handle { width: 48px; min-height: 36px; padding: 3px; opacity: .8 }
+#handle:hover, #handle:focus-visible { opacity: 1 }
+/* Leave the screen name and both text controls visible on narrow phones.
+   The keyboard icon replaces the Type placeholder while editing. */
+@media (max-width: 440px) {
+  #bar:has(.shared) { padding-inline: 3px; gap: 2px }
+  #bar:has(.shared) #touch { width: 50px; padding: 0 4px; gap: 0; justify-content: center }
+  #bar:has(.shared) #touch:not(:focus-within) svg { display: none }
+  #bar:has(.shared) #typing:focus { width: 14px }
+  #bar:has(.shared) :is(#leave, #clipboard), #compact button:not(#handle) { padding: 0 6px }
+  #shared { padding: 0 4px 0 10px }
+  #state.shared { white-space: normal; min-width: min-content; max-width: 78px }
+  #state.shared::before { flex: none }
+  #controls.named :is(#state, #shared) { gap: 4px; white-space: nowrap; max-width: 96px }
+  #controls.named :is(#state, #shared) svg { width: 14px; height: 14px }
+}
+@media (max-width: 360px) {
+  #bar:has(.shared) :is(#leave, #clipboard) { padding: 0 3px; font-size: 13px }
+  #controls #state.live.shared { gap: 3px; padding: 0 2px; max-width: 68px }
+  #shared { font-size: 12px }
+}
+@media (max-width: 730px) {
+  .card { width: min(460px, 100%); grid-template-columns: 1fr }
+  .entry, .message { padding: 24px clamp(20px, 6vw, 32px) 28px }
+  header { margin-bottom: 26px }
+  form { margin-top: 22px }
+  .sky { height: auto; aspect-ratio: 5 / 2 }
+  .roster { padding: 12px clamp(20px, 6vw, 32px) 24px }
+  ul { max-height: none }
+  li { min-height: 54px }
+}
