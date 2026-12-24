@@ -114,7 +114,8 @@ whether to create a window.
 
 In app mode the host writes changes to `~/.qoo-share/windows.log` on the
 Mac. Each entry includes the time in Unix seconds, the app bundle ID,
-Mac window number, layer, size in points, on-screen flag and decision.
+Mac window number, layer, size in points, on-screen flag, decision,
+Core Graphics sharing mode and Accessibility (AX) category.
 The host records only subscribed apps with verified owners. No window
 titles, contents, paths or images are logged. The log stays on the Mac.
 It is readable only by the login account, starts over at 256 KiB and
@@ -127,6 +128,16 @@ left the list. `kept` means macOS still lists a previously visible
 window that no longer meets the initial visibility check. `unseen`
 means a window has never passed that check. `layer` marks a skipped
 overlay. If you want to remove the log, quit the host first.
+
+To investigate an extra window during a resize, compare its `sharing`
+and `ax` fields with those of the document and a genuine palette.
+`sharing=unknown` means there was no usable mode in the visible list.
+`ax=unavailable` includes the usual case with Accessibility off. Leave
+it off. With existing access, `unmatched` means the app supplied some
+window bounds but none matched this window exactly. `ambiguous` means
+the match was not unique. These are observations only. A missing AX
+match, sharing mode, size or title alone cannot identify a sharing
+badge. A `gone` line repeats the last observed values.
 
 ### View one picked window
 

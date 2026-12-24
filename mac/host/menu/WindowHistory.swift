@@ -21,6 +21,8 @@ import Foundation
         let layer: Int
         let size: CGSize
         let verdict: String
+        let sharing: ListedWindow.Sharing
+        let ax: WindowEvidence.Kind
 
         func line(_ key: Key, app: SharedApp, gone: Bool = false) -> String {
             let bundle = app.bundle.utf8.prefix(255).map { byte -> UInt8 in
@@ -32,7 +34,8 @@ import Foundation
             let name = String(decoding: bundle, as: UTF8.self)
             let dimensions = "\(size.width)x\(size.height)"
             return "app=\(name) number=\(key.number) layer=\(layer) size=\(dimensions) " +
-                "onScreen=\(gone ? false : onScreen) verdict=\(gone ? "gone" : verdict)"
+                "onScreen=\(gone ? false : onScreen) verdict=\(gone ? "gone" : verdict) " +
+                "sharing=\(sharing.rawValue) ax=\(ax.rawValue)"
         }
     }
 
@@ -77,8 +80,10 @@ import Foundation
             let old = records[app]?[key]
             let seen = old?.seen == true || (row.visible && row.excluded == nil && row.info.valid && row.number != 0)
             let record = Record(seen: seen, onScreen: row.onScreen ?? row.visible,
-                                layer: row.layer, size: row.info.points, verdict: decision(row))
-            if old?.verdict != record.verdict || old?.onScreen != record.onScreen || old?.layer != record.layer {
+                                layer: row.layer, size: row.info.points, verdict: decision(row),
+                                sharing: row.sharing, ax: row.ax)
+            if old?.verdict != record.verdict || old?.onScreen != record.onScreen || old?.layer != record.layer ||
+                old?.sharing != record.sharing || old?.ax != record.ax {
                 log(record.line(key, app: app))
             }
             next[app, default: [:]][key] = record

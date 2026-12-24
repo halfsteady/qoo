@@ -19,6 +19,10 @@ struct ListedWindow {
     var excluded: Exclusion?
     var role: UInt8 = 0
     var parent: UInt32 = 0
+    // Local diagnostics only. Neither field decides window eligibility.
+    enum Sharing: String { case unknown, none, readOnly, readWrite }
+    var sharing: Sharing = .unknown
+    var ax: WindowEvidence.Kind = .unavailable
 }
 
 @MainActor protocol WindowStream: AnyObject {
