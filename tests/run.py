@@ -20355,6 +20355,114 @@ def test_the_qooers_app(s):
     s.alive()
 
 
+def test_qooers_table_explains_the_order(s):
+    """The order of the settings stays in view, even on the last row."""
+    alex = Own(s, "Alex", "390x750")
+    s.cmd("person", alex.who, "admin", "on")
+    for n in range(24):
+        s.cmd("person", "new", text=f"Desk {n}")
+    for c in (1, alex.cursor):
+        qooers(s, "table", c)
+
+        def rule():
+            rows = sheet(s, c)["rows"]
+            assert not any("follow from the first column" in r["value"] for r in rows)
+            return next(r for r in rows if "window counts most" in r["value"])
+
+        text = rule()
+        assert "General" in text["value"] and "desktop counts" in text["value"]
+        assert text["visible"] and text["height"] <= (22 if c == 1 else 40), text
+        assert text["y"] + text["height"] <= sheet_row(s, "column-0", c)["y"]
+        for _ in range(8):
+            s.cmd("key", c, "Page_Down")
+        assert sheet_row(s, "row-0", c)["visible"]
+        assert rule()["visible"] and rule()["y"] == text["y"]
+
+
+def test_qooers_new_is_always_in_reach(s):
+    """The owner can start a new account at either end of a long list."""
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
+    for n in range(40):
+        s.cmd("person", "named", text=f"Studio {n}")
+    phone = s.cmd("audience", "new", f"person={owner['id']}", "screen=390x750")["audience"]["cursor"]
+    for c in (1, phone):
+        first = qooers(s, cursor=c)["new-named"]
+        assert first["visible"] and first["enabled"], first
+        s.cmd("move", c, first["x"] + 4, sheet(s, c)["y"] + 200)
+        s.cmd("scroll", c, 100)
+        last = sheet_row(s, "new-named", c)
+        assert last["visible"] and last["y"] == first["y"]
+        for name in ("invite", "lend"):
+            other = sheet_row(s, name, c)
+            assert other["visible"] and other["x"] >= last["x"] + last["width"]
+        click_row(s, "new-named", c)
+        s.type(c, "Draft")
+        assert sheet_row(s, "make-name", c)["label"] == "Draft"
+        s.cmd("key", c, "Escape")
+        assert sheet_row(s, "new-named", c)["visible"]
+
+
+def test_qooers_find_people(s):
+    """A search belongs to the list. Names being edited and the choice of a
+    level have their own keys, and a short list needs no search field."""
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
+    phone = s.cmd("audience", "new", f"person={owner['id']}", "screen=390x750")["audience"]["cursor"]
+    one = s.cmd("person", "named", text="North Studio")["person"]["id"]
+    two = s.cmd("person", "named", text="South Studio")["person"]["id"]
+    for tab in ("people", "table"):
+        assert "find" not in qooers(s, tab, phone)
+    s.cmd("person", "named", text="Zoé")
+    for n in range(35):
+        s.cmd("person", "named", text=f"Desk {n}")
+    s.cmd("audience", "new", f"person={two}", "screen=640x480")
+    for c in (1, phone):
+        key = lambda k: s.cmd("key", c, k)
+        rows = lambda: {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+        names = lambda prefix: {r["label"] for i, r in rows().items() if i.startswith(prefix)}
+        qooers(s, cursor=c)
+        assert "find" in rows() and rows()["find"]["visible"]
+        if c == phone:
+            click_row(s, "find", c)
+        s.type(c, "OÉ")
+        assert names("person-") == {"Zoé"}
+        key("BackSpace")
+        assert "North Studio" in names("person-")
+        key("Escape")
+        s.type(c, "TH st")
+        assert names("person-") == {"North Studio", "South Studio"}
+        s.type(c, "x")
+        assert not names("person-") and rows()["no-match"]["visible"]
+        assert "level-all" not in rows() and "door" not in rows()
+        key("BackSpace")
+        assert len(names("person-")) == 2
+        key("Escape")
+        assert len(names("person-")) >= 40
+        s.type(c, "nort")
+        key("Return")
+        assert sheet(s, c)["person"] == one and "level-all" in rows()
+        click_row(s, "rename", c)
+        s.type(c, " Draft")
+        assert rows()["name"]["label"] == "North Studio Draft"
+        key("Escape")
+        if c == phone:
+            click_row(s, "back", c)
+        assert names("person-") == {"North Studio"}
+        click_row(s, "clear-find", c)
+        click_row(s, "tab-table", c)
+        click_row(s, "find", c)
+        s.type(c, "outh")
+        assert names("row-") == {"South Studio"}
+        click_row(s, f"cell-{two}-1", c)
+        s.type(c, "x")
+        key("Escape")
+        assert "pick-title" not in rows() and names("row-") == {"South Studio"}
+        key("Escape")
+        assert "row-0" in rows() and len(names("row-")) >= 40
+        key("Escape")
+        assert not sheet(s, c)
+    s.alive()
+
+
 def test_long_names_in_qooers(s):
     """The end of a name still distinguishes two accounts or desktops. The
     choice of permissions spells out which person and which desktop."""
@@ -24172,6 +24280,7 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
+    test_qooers_table_explains_the_order, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
     test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
