@@ -33,6 +33,7 @@ import Foundation
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: folder) }
         let socket = folder.appendingPathComponent("s").path
+        try documentChecks()
         try await windowChecks()
         try await historyChecks(folder: folder)
         try await appChecks(folder: folder.path)
