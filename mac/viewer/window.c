@@ -508,7 +508,8 @@ void window_ask(struct window *window, enum wire_ask what, uint32_t sequence) {
 /* A click that does nothing is a riddle, unless someone says why. */
 void window_result(struct window *window, enum wire_result result) {
 	const char *why = result == WIRE_RESULT_NO_TURN ?
-		"does not get your keys and clicks while the Mac is used for something else" :
+		"does not get your keys and clicks: the Mac turned them down. It may be "
+		"in front there, or on another Space" :
 		result == WIRE_RESULT_UNSUPPORTED ?
 		"cannot do everything from here: some of it has to be done at the Mac" : NULL;
 	if (why && !(window->said & 1 << result)) {

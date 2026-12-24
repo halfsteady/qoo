@@ -1118,6 +1118,40 @@ def test_mac_goodbyes(s):
     assert done.returncode == 1 and "nothing there speaks our language" in done.stderr, done
 
 
+def test_mac_stopped_and_started_again(s):
+    """With --stay, Stop at the Mac takes the windows away at once, and those of the
+    next start come by themselves, whether apps were named or not."""
+    s.env["QOO_MAC_LINGER"] = "1"
+    for names in (), ("Notes",):
+        mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+        s.macs = getattr(s, "macs", []) + [mac]
+        mac.app(1, "com.example.Notes", "Notes")
+        connect(s, mac, "--stay", *names)
+        wait_for(lambda: mac.said("open" if names else "show"), "qoo-mac to connect")
+        opened(s, mac, 8, 1, title="Before", w=200, h=100)
+        text = fakemac.string("Sharing was stopped on the Mac")
+        mac.raw(struct.pack("!IHHIB", 1 + len(text), 0x002, 0, 0, 0) + text)
+        wait_for(lambda: not s.windows(), "its windows to go")
+        mac.close()
+        time.sleep(3)  # (without a window for longer than is enough)
+        assert s.viewer.poll() is None, run.read(s.mac_log)
+        again = fakemac.FakeMac(mac.path)
+        s.macs.append(again)
+        again.app(1001, "com.example.Notes", "Notes")
+        again.windows[21] = fakemac.Window(again, 21, 1001, "After", w=300, h=200, color=GREEN)
+        wait_for(lambda: titles(s) == ["After"], "the new ones to come", 15)
+        w = again.windows[21]
+        w.here = next(iter(s.windows()))
+        s.type(1, "ok")
+        wait_for(lambda: w.text == "ok", "the keys to go there")
+        log = run.read(s.mac_log)
+        assert "waiting for sharing to be started again" in log and "connected again" in log, log
+        s.viewer.terminate()
+        assert s.viewer.wait(5) == 0
+        again.close()
+        wait_for(lambda: not s.windows(), "everything to go")
+
+
 def grey(colour):
     b, g, r = reversed(colour)
     return ((29 * b + 150 * g + 77 * r) // 256 // 2 + 63,) * 3

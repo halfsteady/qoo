@@ -77,6 +77,8 @@ struct viewer {
 	bool known;        // the line has worked: if it breaks it is worth mending
 	bool parted;       // it has just broken
 	bool lost;         // and is being mended; meanwhile all windows are grey
+	bool stay;         // sharing that was stopped at the Mac may be started again
+	int staying;       // seconds left for that; 0: it was not stopped
 	int tries;         // to mend it, since it last held for a while
 	struct wl_event_source *again; // the next one
 	int back;          // seconds since it was; 0: every window has been found
@@ -231,6 +233,8 @@ void apps_show_again(struct viewer *viewer);
 /* What has not been named again goes; with `all`, also of apps that the host
  * does not name either. */
 void apps_sweep(struct viewer *viewer, bool all);
+/* All windows go at once: they were taken back at the Mac. */
+void apps_clear(struct viewer *viewer);
 /* Say in every title what is wrong with the Mac, or NULL: nothing. */
 void apps_trouble(struct viewer *viewer, const char *trouble);
 /* Typing and clicking was switched on at the Mac: what went before counts no more. */

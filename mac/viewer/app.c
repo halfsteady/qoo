@@ -465,6 +465,16 @@ void apps_sweep(struct viewer *viewer, bool all) {
 	}
 }
 
+void apps_clear(struct viewer *viewer) {
+	struct instance *instance, *next;
+	wl_list_for_each_safe(instance, next, &viewer->instances, link) {
+		drop(instance, false);
+		if (!instance->id) {
+			instance_destroy(instance);
+		}
+	}
+}
+
 void apps_trouble(struct viewer *viewer, const char *trouble) {
 	if (trouble == viewer->trouble) {
 		return;
