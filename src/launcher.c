@@ -137,7 +137,7 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 /* Was anything said of it, or of the window it belongs to? */
 static bool said_of(struct qoo_toplevel *window) {
 	for (int depth = 0; window && depth < 16; depth++, window = qoo_toplevel_parent(window)) {
-		if (!qoo_access_none(&window->access)) {
+		if (qoo_access_counts(window->server, &window->access)) {
 			return true;
 		}
 	}
@@ -159,7 +159,7 @@ static bool public_here(struct qoo_cursor *cursor, struct qoo_toplevel *window) 
 	uint32_t id = output->desktop_owner[desktop];
 	struct qoo_toplevel *owner = id ? qoo_toplevel_by_id(cursor->server, id) : NULL;
 	struct qoo_access *access = qoo_desktop_access(output, desktop);
-	if (!access || !qoo_access_none(access) || said_of(window) ||
+	if (!access || qoo_access_counts(cursor->server, access) || said_of(window) ||
 			(id && (!owner || said_of(owner)))) {
 		return false;
 	}

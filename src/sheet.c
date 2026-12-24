@@ -4046,8 +4046,8 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_Q_RENAME:
 		snprintf(text, sizeof(text), "Name for %s", qoo_cursor_called(about));
 		row.action = ACT_Q_NAME_SET;
-		sheet_prompt(cursor, text, about->name, "",
-			"Enter to keep it. Empty goes back to the number.", &row);
+		sheet_prompt(cursor, text, qoo_cursor_called(about), "",
+			"Enter to keep it. Empty takes the name away.", &row);
 		return false;
 	case ACT_Q_MORE:
 		qoo_menu_qooer(cursor, who);
@@ -4211,7 +4211,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 		break;
 	case ACT_Q_NAME_SET:
-		if (!qoo_cursor_set_name(about, row.value)) {
+		if (strcmp(row.value, qoo_cursor_called(about)) && !qoo_cursor_set_name(about, row.value)) {
 			qoo_notify_show(server, cursor, "That was not done",
 				"Somebody else is known by that name.");
 		}

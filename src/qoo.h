@@ -1394,6 +1394,7 @@ void qoo_access_keep_limits(struct qoo_access *access);
 bool qoo_access_limit(struct qoo_access *access, uint32_t who, enum qoo_level level);
 void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits);
 bool qoo_access_none(const struct qoo_access *access);
+bool qoo_access_counts(struct qoo_server *server, const struct qoo_access *access);
 struct qoo_access *qoo_desktop_access(struct qoo_output *output, int desktop);
 enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
 	int desktop, enum qoo_why *why);

@@ -387,6 +387,12 @@ bool qoo_person_admin(struct qoo_person *who, bool admin) {
 	qoo_access_before(who->server);
 	who->admin = admin && !who->agent && who->entry == QOO_ENTRY_IN;
 	qoo_access_after(who->server);
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &who->server->toplevels, link) {
+		if (qoo_access_said(&toplevel->access, who->id)) {
+			qoo_toplevel_refresh_focus(toplevel); // (its title says so, or does no longer)
+		}
+	}
 	if (who->account[0]) { // (of anybody else it is not certain, the next time)
 		qoo_people_save(who->server);
 	}

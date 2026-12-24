@@ -120,6 +120,18 @@ bool qoo_access_none(const struct qoo_access *access) {
 	return none;
 }
 
+/* Is anything said there that counts? What was said of somebody who is an admin by
+ * now does not, for as long as they are one. */
+bool qoo_access_counts(struct qoo_server *server, const struct qoo_access *access) {
+	bool any = access->everyone != QOO_UNSAID;
+	for (int i = 0; i < QOO_MAX_ACCESS && !any; i++) {
+		struct qoo_person *who = access->of[i].who ?
+			qoo_person_by_id(server, access->of[i].who) : NULL;
+		any = access->of[i].who && !(who && who->admin);
+	}
+	return any;
+}
+
 /* ---- what follows from it ------------------------------------------------- */
 
 /* What was said of a desktop. One that was made for a full-screen window goes

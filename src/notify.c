@@ -500,7 +500,7 @@ static bool allowed_here(struct qoo_cursor *by, const struct notice_place *place
 		 * keep the names of private desktops off other desktops too. */
 		if (direct && !by->own && (out != qoo_cursor_output(by) || d != out->desktop)) {
 			struct qoo_access *access = qoo_desktop_access(out, d);
-			if (!access || !qoo_access_none(access) || out->desktop_owner[d]) {
+			if (!access || qoo_access_counts(by->server, access) || out->desktop_owner[d]) {
 				return false;
 			}
 			struct qoo_person *who;

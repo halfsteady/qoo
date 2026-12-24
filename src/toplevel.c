@@ -478,7 +478,7 @@ static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
 		snprintf(seen, sizeof(seen), "Seen by %s  ·  %s", toplevel->seen_by, text);
 		text = seen;
 	}
-	if (!qoo_access_none(&toplevel->access)) {
+	if (qoo_access_counts(toplevel->server, &toplevel->access)) {
 		char to[80];
 		qoo_access_words(toplevel->server, &toplevel->access, to, sizeof(to));
 		snprintf(opened, sizeof(opened), "%s%s  ·  %s",
