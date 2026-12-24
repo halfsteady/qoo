@@ -14562,6 +14562,25 @@ def test_nobody_is_stuck_on_a_closed_desktop(s):
     s.alive()
 
 
+def test_nobody_starts_on_a_closed_desktop(s):
+    """The first desktop was closed to cursor 1 last time. At the next start they
+    are on the first one that is open to them, and so is what is started for them."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        for d in (1, 2):
+            q.cmd("person", person(q, 1), "desktop", screen_name(q), d, "nothing")
+        assert q.cmd("desktops")["screens"][0]["current"] == 3
+    with home.session("again", QOO_STARTUP="foot -T early") as q:
+        assert q.cmd("desktops")["screens"][0]["current"] == 3 and q.cursors()[1]["here"]
+        assert "scribble" in q.cmd("launcher", 1, "open")["launcher"]["results"]
+        q.cmd("launcher", 1, "close")
+        assert titled(q, "early")["desktop"] == 3, q.windows()
+    # With nobody kept off anything it starts where it always did.
+    os.unlink(home.env["QOO_SETTINGS"])
+    with home.session("open") as q:
+        assert q.cmd("desktops")["screens"][0]["current"] == 1
+
+
 def test_nobody_is_left_behind_by_what_is_said_of_them(s):
     """What somebody may do in general is less from now on, and one desktop is
     open to them all the same: that is where they are then. So it is for those
@@ -22518,7 +22537,7 @@ TESTS = [
     test_what_is_said_of_whom,
     test_somebody_who_is_no_admin,
     test_nobody_is_stuck_on_a_closed_desktop,
-    test_nobody_is_left_behind_by_what_is_said_of_them,
+    test_nobody_starts_on_a_closed_desktop, test_nobody_is_left_behind_by_what_is_said_of_them,
     test_somebody_shows_themselves_out,
     test_people_are_known_by_name,
     test_what_was_closed_before_is_closed,

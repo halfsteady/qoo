@@ -355,6 +355,7 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	double icon_size = 28, ix = 18, name_x = ix + icon_size + 12;
 	if (launcher->find_only && !launcher->nresults) {
 		qoo_text_draw(cr, "Sans 10", launcher->query[0] ? "No open window has that in its name" :
+			!qoo_cursor_here(cursor) ? "This desktop is closed to you. Pick another one in the bar." :
 			"Type what a window or its app is called", 20, y + 12, w - 40, dim_color);
 	}
 	for (int row = 0; row < rows && launcher->nresults > 0; row++) {

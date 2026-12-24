@@ -197,6 +197,10 @@ int main(int argc, char *argv[]) {
 	qoo_notify_init(&server);
 	qoo_log_init(&server);
 
+	/* (The first desktop may be closed to whoever sits here. Before anything
+	 * is started, which is to open where they are.) */
+	qoo_desktops_obey(&server);
+
 	struct qoo_autostart *entry;
 	wl_list_for_each(entry, &server.autostart, link) {
 		qoo_spawn(&server, first, entry->command);
