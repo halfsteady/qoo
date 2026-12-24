@@ -22,6 +22,8 @@ import CoreGraphics
     private let now: () -> TimeInterval
     private let target: (UInt32) -> InputWindow?
     private let reply: (UInt32, UInt32, InputOutcome) -> Void
+    private let caret: (InputWindow, CGRect?) -> Void
+    private var displayed: InputWindow?
     private var pending = [Work]()
     private var active: Work?
     private var task: Task<Void, Never>?
@@ -34,11 +36,32 @@ import CoreGraphics
 
     init(driver: any DocumentDriver, now: @escaping () -> TimeInterval,
          target: @escaping (UInt32) -> InputWindow?,
+         caret: @escaping (InputWindow, CGRect?) -> Void,
          reply: @escaping (UInt32, UInt32, InputOutcome) -> Void) {
         self.driver = driver
         self.now = now
         self.target = target
+        self.caret = caret
         self.reply = reply
+    }
+
+    func clearCaret(_ id: UInt32? = nil) {
+        guard let window = displayed, id == nil || id == window.id else { return }
+        displayed = nil
+        caret(window, nil)
+    }
+
+    private func showCaret(_ box: CGRect?, in window: InputWindow) {
+        guard let box, focus?.id == window.id, focus?.actor == turn, target(window.id) == window,
+              box.minX.isFinite, box.minY.isFinite, box.maxY.isFinite,
+              box.minX >= 0, box.minX <= window.size.width, box.minY >= 0,
+              box.maxY <= window.size.height, box.height > 0 else {
+            clearCaret()
+            return
+        }
+        if displayed != window { clearCaret() }
+        displayed = window
+        caret(window, box)
     }
 
     private func finish(_ job: Work, _ result: InputOutcome) {
@@ -55,6 +78,7 @@ import CoreGraphics
         func matches(_ work: Work) -> Bool {
             (id == nil || work.id == id) && (!keyboardOnly || work.keyboard)
         }
+        clearCaret(id)
         if !keyboardOnly && (id == nil || down?.window.id == id) { cancelPress() }
         if id == nil || focus?.id == id { focus = nil; keys.removeAll() }
         if id == nil || anchor?.id == id { anchor = nil }
@@ -108,17 +132,18 @@ import CoreGraphics
             let saved = anchor?.id == work.id ? anchor?.value : nil
             task = Task { [weak self, driver] in
                 var result = InputOutcome.passed
-                var next: SelectionAnchor?
+                var next: DocumentResult?
                 do {
                     try Task.checkCancellation()
-                    next = try await driver.perform(work.request, anchor: saved).anchor
+                    next = try await driver.perform(work.request, anchor: saved)
                 } catch let error as InputOutcome { result = error }
                 catch { result = .dropped }
                 guard let self else { return }
                 self.task = nil
                 if !Task.isCancelled {
                     self.active = nil
-                    self.anchor = next.map { (work.id, $0) }
+                    self.anchor = next?.anchor.map { (work.id, $0) }
+                    self.showCaret(next?.caret, in: work.request.target)
                     self.finish(work, result)
                     // An unsuccessful click must not redirect queued text to
                     // the old selection. Require renewed viewer focus.

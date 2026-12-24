@@ -8,7 +8,8 @@ private actor TestDriver: DocumentDriver {
         if hold { try await Task.sleep(for: .seconds(5)) }
         try Task.checkCancellation()
         effects.append(request.target.id)
-        return DocumentResult()
+        if case .scroll = request.action { return DocumentResult() }
+        return DocumentResult(caret: CGRect(x: 22, y: 37, width: 0, height: 14))
     }
 }
 
@@ -79,6 +80,14 @@ extension MenuTests {
             try await wait { packets.contains(clicked) }
             try expect(5, .passed)
             try expect(6, .passed)
+            let cursor = try Host.caret(22, 37, 14, 1).packet(id: 11)
+            let hidden = try Host.caret(0, 0, 0, 1).packet(id: 11)
+            try check(packets.contains(cursor) && cursor.kind == 0x8020 && cursor.body.count == 16)
+            var fields = Fields(cursor.body)
+            try check(fields.float() == 22 && fields.float() == 37 && fields.float() == 14 && fields.u32() == 1)
+            try send(.focus(human, false))
+            try check(packets.last == hidden)
+            try send(.focus(human, true))
             try send(.focus(agent, true))
             try send(key(7, agent))
             try expect(7, .denied)
@@ -108,6 +117,7 @@ extension MenuTests {
             }
             try await Task.sleep(for: .milliseconds(5))
             if reason != "disconnect" {
+                try check(packets.filter { $0 == hidden }.count == 2)
                 try expect(10, .dropped)
                 try expect(11, .dropped)
             }

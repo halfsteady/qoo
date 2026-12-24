@@ -89,6 +89,12 @@ struct ListedWindow {
         self.inputStatus = inputStatus
         input = InputQueue(driver: driver, now: now, target: { [weak self] id in
             self?.inputWindow(id)
+        }, caret: { [weak peer] window, box in
+            guard let peer, !peer.ended else { return }
+            let r = box ?? .zero
+            do {
+                try peer.send(.caret(Float(r.minX), Float(r.minY), Float(r.height), window.geometry), id: window.id)
+            } catch { peer.disconnect() }
         }, reply: { [weak peer] id, sequence, result in
             guard let peer, !peer.ended else { return }
             do { try peer.send(.result(sequence, result.rawValue), id: id) }
@@ -365,6 +371,7 @@ struct ListedWindow {
                 missed.insert(row.owner.app)
                 continue
             }
+            session.onGeometryChange = { [weak self] in self?.input?.clearCaret(id) }
             session.onEnd = { [weak self, weak stream] in
                 self?.input?.cancel(id)
                 stream?.stop()

@@ -35,6 +35,7 @@ enum ScreenState {
     private var ceiling = 4096
     private var window: UInt32 = 0
     private var serial: UInt32 = 0
+    var onGeometryChange: (() -> Void)?
     private(set) var geometry: UInt32 = 0
     private var credit = PictureCredit()
     private(set) var lastPing = ProcessInfo.processInfo.systemUptime
@@ -106,6 +107,7 @@ enum ScreenState {
         guard let info else { return }
         if changedSize {
             guard geometry < UInt32.max else { return try end("Geometry exhausted") }
+            onGeometryChange?()
             geometry += 1
         }
         guard try peer.send(.window(info.description(geometry: geometry, corner: corner, route: route)), id: window)
