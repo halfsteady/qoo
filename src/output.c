@@ -12,7 +12,17 @@
 /* The furthest a screen may be put from the corner, either way. */
 #define OUTPUT_FAR 50000
 
+/* How often in a row a refused picture is tried again: over two seconds, less and less
+ * often. */
+#define REFUSED_MOST 7
+
 static void output_manager_publish(struct qoo_server *server);
+
+static int output_again(void *data) {
+	struct qoo_output *output = data;
+	wlr_output_schedule_frame(output->wlr_output);
+	return 0;
+}
 
 static void output_frame(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, frame);
@@ -23,7 +33,14 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	}
 	qoo_anim_tick(output->server);
 	qoo_plane_tick(output);
-	wlr_scene_output_commit(scene_output, NULL);
+	/* A monitor can be busy still with the picture before (EBUSY). What was to be seen
+	 * is not lost, but nothing else asks for a frame until something changes again. Not
+	 * for ever: on another console every one is refused, until this one is back. */
+	if (wlr_scene_output_commit(scene_output, NULL)) {
+		output->refused = 0;
+	} else if (output->refused < REFUSED_MOST) {
+		wl_event_source_timer_update(output->again, 16 << output->refused++);
+	}
 
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
@@ -90,6 +107,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	if (output->wallpaper) {
 		wlr_scene_node_destroy(&output->wallpaper->node);
 	}
+	wl_event_source_remove(output->again);
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->commit.link);
 	wl_list_remove(&output->request_state.link);
@@ -620,6 +638,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	output->last_local = qoo_now_msec();
 	wlr_output->data = output;
 	qoo_desktop_output_init(output);
+	output->again = wl_event_loop_add_timer(server->loop, output_again, output);
 	output->frame.notify = output_frame;
 	wl_signal_add(&wlr_output->events.frame, &output->frame);
 	output->commit.notify = output_commit;

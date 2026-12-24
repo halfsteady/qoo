@@ -647,6 +647,8 @@ struct qoo_output {
 	bool full_top;         // (...unless a pointer at the top edge is asking for it)
 	bool peek;
 	struct wlr_buffer *shown; // the picture on it now (for screenshots)
+	struct wl_event_source *again; // the screen refused a picture: it is tried again
+	int refused;              // ... so many times in a row
 	uint32_t arrange;         // counts changes to what is where on it
 	uint32_t bar;             // ... and to what is where in its bar
 	struct wlr_scene_buffer *wallpaper;

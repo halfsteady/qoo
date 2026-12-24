@@ -12847,6 +12847,64 @@ test_monitor_sleep_is_a_choice.config = "fullscreen = window\n"
 test_monitor_sleep_is_a_choice.env = {"QOO_TEST_SLEEP_MS": "400"}
 
 
+def test_a_picture_the_monitor_refuses(s):
+    """A monitor that is busy for a moment still gets the last thing that changed."""
+    import tempfile
+    made = tempfile.mkdtemp(prefix="qoo-refuse-")
+    busy, told = os.path.join(made, "busy"), os.path.join(made, "told")
+    with open(os.path.join(made, "refuse.c"), "w") as f:
+        f.write(r"""#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+bool wlr_scene_output_commit(void *output, const void *options) {
+	static bool (*real)(void *, const void *);
+	if (!real) real = dlsym(RTLD_NEXT, "wlr_scene_output_commit");
+	bool refused = !access(getenv("BUSY"), F_OK);
+	FILE *told = fopen(getenv("TOLD"), "a");
+	fputs(refused ? "refused\n" : "shown\n", told);
+	fclose(told);
+	return !refused && real(output, options);
+}
+""")
+    library = os.path.join(made, "refuse.so")
+    subprocess.run(["cc", "-shared", "-fPIC", "-o", library, os.path.join(made, "refuse.c"), "-ldl"], check=True)
+
+    def lines():
+        with open(told) as f:
+            return f.read().split()
+    q = Session(s.name + "-busy", env={
+        "LD_PRELOAD": library, "BUSY": busy, "TOLD": told,
+        "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"})
+    try:
+        window = q.spawn_window(1, "foot -w 300x200")["id"]
+        time.sleep(0.5)
+        open(busy, "w").close()
+        q.cmd("place", window, 1100, 600)
+        wait_for(lambda: lines()[-1] == "refused", "the monitor to refuse")
+        time.sleep(0.1)
+        os.unlink(busy)
+        wait_for(lambda: lines()[-1] == "shown", "what changed to be seen", timeout=2)
+        # One that refuses for good is left in peace after a while...
+        before = len(lines())
+        open(busy, "w").close()
+        q.cmd("place", window, 100, 100)
+        time.sleep(3)
+        tries = lines()[before:]
+        assert 5 < len(tries) < 20 and set(tries) == {"refused"}, tries
+        time.sleep(1)
+        assert len(lines()) == before + len(tries), lines()[before:]
+        # ...and has everything when it is back.
+        os.unlink(busy)
+        q.cmd("place", window, 140, 100)
+        wait_for(lambda: lines()[-1] == "shown", "the screen to be back", timeout=2)
+        q.alive()
+    finally:
+        q.close()
+
+
 def test_waking_a_monitor(s):
     """A key or button wakes without a press or a release at the app.
     The lock can still hear the first letter of the password."""
@@ -24458,7 +24516,7 @@ TESTS = [
     test_a_screen_goes_from_under_a_pointer,
     test_a_screen_goes_from_under_an_agent,
     test_a_desktop_is_closed_while_an_agent_types_in_it,
-    test_monitor_sleep_is_a_choice, test_waking_a_monitor, test_watching_a_sleeping_screen,
+    test_a_picture_the_monitor_refuses, test_monitor_sleep_is_a_choice, test_waking_a_monitor, test_watching_a_sleeping_screen,
     test_an_own_screen_while_the_monitor_sleeps, test_the_only_screen_stays_on,
     test_an_agent_whose_desktop_goes,
     test_an_agents_programs_leave_the_keys_alone,
