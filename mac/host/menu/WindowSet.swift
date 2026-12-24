@@ -19,7 +19,7 @@ struct ListedWindow {
     var excluded: Exclusion?
     var role: UInt8 = 0
     var parent: UInt32 = 0
-    // Local diagnostics only. Neither field decides window eligibility.
+    // Local evidence only. Sharing mode never decides eligibility.
     enum Sharing: String { case unknown, none, readOnly, readWrite }
     var sharing: Sharing = .unknown
     var ax: WindowEvidence.Kind = .unavailable
@@ -258,10 +258,15 @@ struct ListedWindow {
     // parent is never guessed. Keep retired entries until the window goes.
     private func apply(_ rows: [ListedWindow], omitted: Set<UInt32>, confirming: Set<UInt32>) throws {
         var missed = omitted
-        let candidates = rows.filter {
-            guard let app = apps[$0.owner.app], $0.excluded == nil,
-                  $0.info.valid, $0.number != 0 else { return false }
-            return $0.visible || history.seen($0, app: app)
+        var held = Set<UInt32>()
+        let candidates = rows.filter { row in
+            guard let app = apps[row.owner.app], row.excluded == nil,
+                  row.info.valid, row.number != 0 else { return false }
+            if history.shouldHold(row, app: app) {
+                held.insert(row.number)
+                return false
+            }
+            return row.visible || history.seen(row, app: app)
         }
         let numbers = Set(candidates.map(\.number))
         let roots = Set(candidates.filter { $0.parent == 0 }.map(\.number))
@@ -322,8 +327,9 @@ struct ListedWindow {
             try session.update(row.info)
         }
         guard !stopped, !peer.ended else { return }
-        history.record(rows, apps: apps) { row in
+        history.record(rows, apps: apps, held: held, offered: Set(entries.keys)) { row in
             if let reason = row.excluded { return reason.rawValue }
+            if held.contains(row.number) { return "held" }
             guard row.number != 0, row.info.valid else { return "invalid" }
             guard numbers.contains(row.number) else {
                 if row.info.points.width <= 1 || row.info.points.height <= 1 { return "tiny" }

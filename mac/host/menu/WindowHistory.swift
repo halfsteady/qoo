@@ -15,8 +15,11 @@ import Foundation
         }
     }
 
+    private enum Offer { case new, held, offered }
+
     private struct Record {
         let seen: Bool
+        let offer: Offer
         let onScreen: Bool
         let layer: Int
         let size: CGSize
@@ -69,17 +72,33 @@ import Foundation
         records[app]?[Key(row)]?.seen == true
     }
 
+    // An unmatched small window may be an overlay or a real document.
+    // Defer its first offer only. Never infer a parent from its bounds.
+    func shouldHold(_ row: ListedWindow, app: SharedApp) -> Bool {
+        guard row.layer == 0, row.parent == 0, row.info.points.width <= 400,
+              row.info.points.height <= 60 else { return false }
+        let previous = records[app]?[Key(row)]?.offer
+        if previous == .offered { return false }
+        return row.ax == .unmatched || (previous == .held && row.ax == .unreadable)
+    }
+
     // Only a successful scan of this subscription can establish that a
     // window disappeared. A failed scan or SHOW 0 says nothing about it.
     func record(_ rows: [ListedWindow], apps: [UInt32: SharedApp],
+                held: Set<UInt32>, offered: Set<UInt32>,
                 decision: (ListedWindow) -> String) {
         var next = [SharedApp: [Key: Record]]()
         for row in rows {
             guard let app = apps[row.owner.app] else { continue }
             let key = Key(row)
             let old = records[app]?[key]
-            let seen = old?.seen == true || (row.visible && row.excluded == nil && row.info.valid && row.number != 0)
-            let record = Record(seen: seen, onScreen: row.onScreen ?? row.visible,
+            let offer: Offer
+            if old?.offer == .offered || offered.contains(row.number) { offer = .offered }
+            else if held.contains(row.number) { offer = .held }
+            else { offer = .new }
+            let seen = old?.seen == true || (offer != .held && row.visible && row.excluded == nil &&
+                                            row.info.valid && row.number != 0)
+            let record = Record(seen: seen, offer: offer, onScreen: row.onScreen ?? row.visible,
                                 layer: row.layer, size: row.info.points, verdict: decision(row),
                                 sharing: row.sharing, ax: row.ax)
             if old?.verdict != record.verdict || old?.onScreen != record.onScreen || old?.layer != record.layer ||

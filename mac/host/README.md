@@ -98,6 +98,14 @@ Helper-process dialogs, menus and popovers are unsupported. The host
 does not send input or change any Mac window. Concurrent stream capacity
 and real app window classification still need a live check.
 
+When Accessibility is already enabled, the host holds back new normal-layer
+windows up to 400 points wide and 60 points high if other window bounds
+were readable for that process and none matched. This can keep the sharing
+badge and correction bubbles out of the window bar. It can also hide a
+small document or palette until it matches or grows past either limit.
+The host checks again on each scan. A window already offered stays eligible
+when it shrinks. With Accessibility off the size rule does not apply.
+
 The Mac stores each resolved bundle path and its signing requirement.
 Adding a different copy with the same bundle ID replaces the old entry
 using the new choice. Re-add an app if its path or identity changes.
@@ -133,9 +141,12 @@ To investigate an extra window during a resize, compare its `sharing`
 and `ax` fields with those of the document and a genuine palette.
 `sharing=unknown` means there was no usable mode in the visible list.
 `ax=unavailable` includes the usual case with Accessibility off. Leave
-it off. With existing access, `unmatched` means the app supplied some
+it off. With existing access, `unreadable` means the host obtained no
+usable window bounds for the process. A window with `verdict=held`
+stays held through such a lookup while still within the size limits.
+`unmatched` means the app supplied some
 window bounds but none matched this window exactly. `ambiguous` means
-the match was not unique. These are observations only. A missing AX
+the match was not unique. A missing AX
 match, sharing mode, size or title alone cannot identify a sharing
 badge. A `gone` line repeats the last observed values.
 
