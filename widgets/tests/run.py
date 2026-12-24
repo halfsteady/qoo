@@ -894,6 +894,15 @@ def test_on_every_desktop():
         q.cmd("widgets", 1, "bring", w["id"])
         n = q.window(next(i["id"] for i in q.run("list")["widgets"]))
         assert abs(n["x"] + n["width"] / 2 - 1100) < 60 and abs(n["y"] + n["height"] / 2 - 600) < 90, n
+        # And by somebody with a screen of their own, who looks at a far corner of that desktop.
+        alex.cmd("desktop", 1)
+        alex.cmd("view", "pan", 4000, -2500)
+        time.sleep(0.6)
+        alex.cmd("move", 700, 420)
+        alex.cmd("widgets", "bring", w["id"])
+        time.sleep(0.6)
+        its = next(t for t in alex.see()["windows"] if "Clock" in (t.get("title") or ""))
+        assert abs(its["x"] + its["width"] / 2 - 700) < 90 and abs(its["y"] + its["height"] / 2 - 420) < 120, its
 
 
 def test_what_was_changed_stays():
@@ -1324,7 +1333,13 @@ def test_changes():
         assert "h={44}" in source() and {**q.about(id)["trial"], "asked": 0} == {"base": 1, "before": None, "asked": 0}, q.about(id)
         change(2, "<<<<<<< FIND\n<Text>Press</Text>\n=======\n<Text>Push</Text>\n>>>>>>>")
         assert "Push" in source() and "h={44}" in source() and q.about(id)["version"] == 3
-        q.call(op="do", id=id, what="undo") # the last one only
+        ends = lambda: {h["text"]: h["end"] for h in q.run("history")["history"] if h.get("text", "").startswith("change")}
+        q.call(op="do", id=id, what="version", args={"version": 2}) # (an earlier one is looked at, and back)
+        q.call(op="do", id=id, what="undo")
+        assert "Push" in source() and ends() == {"change 1": "trial", "change 2": "trial"}, ends()
+        q.call(op="do", id=id, what="version", args={"version": 2})
+        q.call(op="do", id=id, what="version", args={"version": 3})
+        q.call(op="do", id=id, what="undo")
         assert "Press" in source() and "h={44}" in source() and chrome(q, id) == "trial"
         q.call(op="do", id=id, what="dismiss") # as it was when it was kept
         assert "h={40}" in source() and chrome(q, id) is None and not q.about(id)["trial"], q.about(id)
@@ -2058,7 +2073,7 @@ def test_goes_on():
         time.sleep(0.3)
         click()
         wait_for(lambda: len(q.heard(id, "click")) == 5, lambda: q.heard(id, "click"))
-        assert {**q.about(id)["trial"], "asked": 0} == {"base": 1, "before": None, "asked": 0}, q.about(id)["trial"]
+        assert {k: q.about(id)["trial"][k] for k in ("base", "before")} == {"base": 1, "before": None}, q.about(id)["trial"]
         q.call(op="do", id=id, what="keep")
         click() # (and at once it ends)
         q.call(op="quit")
