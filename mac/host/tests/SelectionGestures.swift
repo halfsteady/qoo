@@ -18,14 +18,23 @@ private enum Unit {
         }
     }
 
-    func range(in page: Page, at point: CGPoint) -> NSRange? {
+    func range(in page: Page, at point: CGPoint, dragging: Bool = false) -> NSRange? {
         guard point.x.isFinite, point.y.isFinite, abs(point.x) <= 65536, abs(point.y) <= 65536,
               let caret = page.caret(at: point) else { return nil }
         let insertion = NSRange(location: caret, length: 0)
         guard self != .caret else { return insertion }
-        guard let hit = page.glyph(at: point), page.valid(hit) else { return nil }
-        // A zero-length hit is blank space, even if its reported offset is 0.
-        if hit.length == 0 { return insertion }
+        guard var hit = page.glyph(at: point), page.valid(hit) else { return nil }
+        if hit.length == 0 {
+            // The hit itself says nothing about the index. Use the proven
+            // caret, looking forward at a line start and back at its end.
+            guard dragging, page.count > 0 else { return insertion }
+            guard let row = page.line(caret), let line = page.span(row), page.valid(line) else { return nil }
+            let atStart = caret == line.location && caret < page.count
+            let index = atStart ? caret : caret - 1
+            guard index >= 0, let part = page.glyph(index), page.valid(part),
+                  NSLocationInRange(index, part) else { return nil }
+            hit = part
+        }
         // Use the glyph, not the nearest caret. The right half of the
         // final letter still belongs to its word. Only fixtures have the
         // entire string available. This is not a proposed AX content read.
@@ -91,13 +100,11 @@ private struct SelectionGesture {
         }
         if !start.near(point) { dragging = true }
         guard dragging || up else { return nil }
-        // A drag can leave the text and come back. Do not turn a blank
-        // hit into the end-of-line caret used for an ordinary click.
+        // A jump into blank space can still identify a line boundary.
+        // Keep the last preview only when there is no reliable position.
         let tip: NSRange
         if dragging {
-            guard abs(point.x) <= 65536, abs(point.y) <= 65536,
-                  let glyph = page.glyph(at: point), glyph.length > 0,
-                  let hit = start.unit.range(in: page, at: point) else {
+            guard let hit = start.unit.range(in: page, at: point, dragging: true) else {
                 if up { cancel() }
                 return nil
             }
@@ -145,16 +152,33 @@ func checkSelectionGestures() {
     gesture.cancel()
     gesture.down(target, on: page, at: p(41), time: 1.2)
     precondition(move(71)?.selection == NSRange(location: 4, length: 3))
-    precondition(move(-20) == nil && move(250) == nil && move(20, 90) == nil)
+    precondition(move(20, -50) == nil)
     precondition(move(71) == nil)
     precondition(move(11)?.selection == NSRange(location: 1, length: 3))
     precondition(move(11, up: true) == nil)
     gesture.down(target, on: page, at: p(41), time: 1.3)
     precondition(move(71)?.selection == NSRange(location: 4, length: 3))
-    precondition(move(20, 90) == nil && move(20, 90, up: true) == nil)
+    precondition(move(20, -50) == nil && move(20, -50, up: true) == nil)
     precondition(move(11) == nil && move(11, up: true) == nil)
     precondition(click(41, 1.4)?.length == 0)
     print("PASS dragging outside and back, release outside retains the last preview and ends the drag")
+
+    gesture.cancel()
+    gesture.down(target, on: page, at: p(41), time: 1.5)
+    precondition(move(250) == TextChange(selection: NSRange(location: 4, length: 9), anchor: 4))
+    precondition(move(20, 90)?.selection == NSRange(location: 4, length: page.count - 4))
+    precondition(move(71)?.selection == NSRange(location: 4, length: 3))
+    precondition(move(-20, up: true)?.selection == NSRange(location: 0, length: 4))
+    _ = click(51, 1.6)
+    gesture.down(target, on: page, at: p(51), time: 1.7)
+    precondition(move(250)?.selection == NSRange(location: 4, length: 9))
+    precondition(move(-20, 25, up: true)?.selection == NSRange(location: 4, length: 14))
+    _ = click(51, 1.8)
+    _ = click(51, 1.85)
+    gesture.down(target, on: page, at: p(51), time: 1.9)
+    precondition(move(250)?.selection == NSRange(location: 0, length: 14))
+    precondition(move(20, 90, up: true)?.selection == NSRange(location: 0, length: page.count))
+    print("PASS drag jumps to line and document boundaries, return to text, word and paragraph margins")
 
     gesture.cancel()
     precondition(click(69, 2) == NSRange(location: 7, length: 0))

@@ -421,9 +421,11 @@ duplicate writes. A double click selects a word or one whole symbol.
 A triple click selects the paragraph, including its terminator when
 present. A drag after either extends by the same unit. A change of actor,
 window, element, geometry or text revision cancels the gesture, as do
-nonfinite coordinates. Dragging into a margin or past the last line
-keeps the last preview until the pointer returns to text. Releasing
-there ends the drag without another write.
+nonfinite coordinates. A drag into a margin or past the last line uses
+the same verified caret as a click there. Word and paragraph drags
+extend to the unit at that boundary. Where the layout gives no reliable
+position, keep the last preview and resume when a position is available.
+Releasing without a position ends the drag without another write.
 
 The fixture supplies the text, revision and click interval. It uses a
 provisional three-point tolerance. It never opens a document or calls
