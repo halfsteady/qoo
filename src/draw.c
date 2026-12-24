@@ -332,9 +332,10 @@ void qoo_text_size(const char *font, const char *text, int max_width,
 }
 
 /* Draw one line of text with its top-left at (x, y). Returns its width. */
-int qoo_text_draw(cairo_t *cr, const char *font, const char *text, double x,
-		double y, int max_width, const float rgba[4]) {
+static int draw_line(cairo_t *cr, const char *font, const char *text, double x,
+		double y, int max_width, const float rgba[4], bool keep_end) {
 	PangoLayout *layout = text_layout(cr, font, text, max_width);
+	if (keep_end && max_width > 0) pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_MIDDLE);
 	int width = 0, height = 0;
 	pango_layout_get_pixel_size(layout, &width, &height);
 	cairo_set_source_rgba(cr, rgba[0], rgba[1], rgba[2], rgba[3]);
@@ -342,6 +343,17 @@ int qoo_text_draw(cairo_t *cr, const char *font, const char *text, double x,
 	pango_cairo_show_layout(cr, layout);
 	g_object_unref(layout);
 	return width;
+}
+
+int qoo_text_draw(cairo_t *cr, const char *font, const char *text, double x,
+		double y, int max_width, const float rgba[4]) {
+	return draw_line(cr, font, text, x, y, max_width, rgba, false);
+}
+
+/* Names that begin alike may only differ at the end. */
+int qoo_text_name(cairo_t *cr, const char *font, const char *text, double x,
+		double y, int max_width, const float rgba[4]) {
+	return draw_line(cr, font, text, x, y, max_width, rgba, true);
 }
 
 /*

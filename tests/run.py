@@ -20342,6 +20342,113 @@ def test_the_qooers_app(s):
     s.alive()
 
 
+def test_long_names_in_qooers(s):
+    """The end of a name still distinguishes two accounts or desktops. The
+    choice of permissions spells out which person and which desktop."""
+    out = screen_name(s)
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
+    who = s.cmd("person", "named", text="W" * 37 + "01")["person"]["id"]
+    for i in (1, 2):
+        s.cmd("desktop-name", out, i, text=f"Project sketches and notes {i}")
+    own = s.cmd("audience", "new", f"person={owner['id']}", "screen=390x750")["audience"]
+    for c in (1, own["cursor"]):
+        def field():
+            r = sheet_row(s, "name", c)
+            assert r["visible"]
+            im = shot_image(s.cmd("shot", "screen", out) if c == 1 else s.cmd("shot", "audience", own["id"]))
+            x, y = r["x"], r["y"]
+            return im.crop((x, y, x + r["width"], y + r["height"])).tobytes()
+
+        qooers(s, who, c)
+        click_row(s, "rename", c)
+        before = field()
+        s.cmd("key", c, "BackSpace")
+        s.type(c, "2")
+        assert field() != before
+        s.cmd("key", c, "Escape")
+        click_row(s, "tab-table", c)
+        header = sheet_row(s, "column-1", c)
+        assert header["visible"] and header["height"] > 22 and header["label"].endswith("notes 1"), header
+        click_row(s, f"cell-{who}-1", c)
+        title = sheet_row(s, "pick-title", c)
+        assert title["visible"] and title["height"] > 22 and title["label"].endswith(header["label"]), title
+        click_row(s, "pick-see", c)
+        assert sheet_row(s, f"cell-{who}-1", c)["label"] == "Look"
+    s.alive()
+
+
+def test_keys_in_a_long_list_of_accounts(s):
+    """Paging moves through the focused list. After editing or switching pages
+    a key still works on the person one can see."""
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
+    people = [s.cmd("person", "named", text=f"Production reference and design team {i:02d}")["person"]["id"]
+              for i in range(1, 41)]
+    for who in people[:3]:
+        s.cmd("audience", "new", f"person={who}", "screen=640x480")
+    phone = s.cmd("audience", "new", f"person={owner['id']}", "screen=390x750")["audience"]["cursor"]
+    for c in (1, phone):
+        key = lambda name: s.cmd("key", c, name)
+        row = lambda name: sheet_row(s, name, c)
+        at = lambda: sheet(s, c)["at"]
+
+        def reach(name):
+            for _ in range(80):
+                if at() == name:
+                    assert row(name)["visible"]
+                    return
+                key("Tab")
+            raise AssertionError((name, at()))
+
+        s.cmd("sheet", c, "settings", "qooers")
+        click_row(s, "qooers", c)
+        first = f"person-{people[0]}"
+        reach(first)
+        key("Page_Down")
+        assert not row(first)["visible"] and at().startswith("person-") and row(at())["visible"]
+        key("Down")
+        assert not row(first)["visible"] and row(at())["visible"]
+        key("Page_Up")
+        assert row(first)["visible"]
+        who = people[-4]
+        target = f"person-{who}"
+        reach(target)
+        key("Return")
+        reach("rename")
+        key("Return")
+        key("Escape")
+        assert at() == "rename" and row("rename")["visible"]
+        if c == phone:
+            key("Escape")
+            assert at() == target and row(target)["visible"]
+            key("Down")
+            assert at() == f"person-{people[-3]}"
+            key("Up")
+        else:
+            reach(target)
+        # The same person is now in the group at the top.
+        arrived = s.cmd("audience", "new", f"person={who}", "screen=640x480")["audience"]
+        assert at() == target and row(target)["visible"], (c, at(), row(target))
+        s.cmd("audience", arrived["id"], "end")
+        click_row(s, "tab-table", c)
+        key("Page_Down")
+        assert at().startswith("row-") and row(at())["visible"]
+        key("Down")
+        assert not row(f"row-{people[0]}")["visible"]
+        for _ in range(7):
+            key("Page_Down")
+        table = f"row-{who}"
+        assert row(table)["visible"]
+        click_row(s, table, c)
+        click_row(s, "tab-table", c)
+        assert row(table)["visible"]
+        click_row(s, table, c)
+        reach("forget")
+        key("Return")
+        assert all(p["id"] != who for p in s.cmd("people")["people"])
+        people.remove(who)
+    s.alive()
+
+
 def test_named_accounts_on_a_phone(s):
     """Coming back from the last account, or from New, keeps one's place in a long list."""
     owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
@@ -24052,7 +24159,7 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
-    test_named_accounts_on_a_phone,
+    test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
     test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
