@@ -4,8 +4,9 @@ import ApplicationServices
 // One serial executor per connection. Neither the main queue nor the
 // capture pipeline waits for another app's Accessibility responses.
 actor TextEditDriver: DocumentDriver {
-    func inspect(_ target: InputWindow) throws {
-        try AXDocument(target, deadline: .now + .seconds(2)).checkTyping()
+    func inspect(_ target: InputWindow, trace: TypingTrace) throws {
+        trace.begin(.document)
+        try AXDocument(target, deadline: .now + .seconds(2)).checkTyping(trace: trace)
     }
 
     func perform(_ request: DocumentRequest, anchor: SelectionAnchor?) async throws -> DocumentResult {

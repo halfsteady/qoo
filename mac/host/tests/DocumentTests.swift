@@ -18,7 +18,11 @@ private final class FakeDocument: DocumentTree, TextLayout {
     func sheetFree() -> Bool { !sheet }
     var missing: InputReason?
     func validateWindow() throws { if front { throw InputReason.front } }
-    func mainWindow() -> Int? { missing == .main ? nil : main }
+    var readError = false
+    func mainWindow() throws -> Int? {
+        if readError { throw InputReason.axread }
+        return missing == .main ? nil : main
+    }
     var delay = 0
     func focusedWindow() -> Int? {
         if delay > 0 { delay -= 1; return 2 }
@@ -67,19 +71,37 @@ private final class FakeDocument: DocumentTree, TextLayout {
 extension MenuTests {
     static func documentChecks() async throws {
         var tree = FakeDocument()
+        var trace = TypingTrace()
         func diagnosis() throws -> InputReason? {
-            do { try tree.checkTyping(); return nil }
+            trace = TypingTrace()
+            do { try tree.checkTyping(trace: trace); return nil }
             catch let why as InputReason { return why }
         }
         try check(diagnosis() == nil && tree.writes.isEmpty)
+        let ready = trace.line(nil)
+        try check(ready.utf8.count < 480 && !ready.contains("abcdef"))
+        for step in ["validate", "main", "focuswindow", "focuselement", "field", "layout",
+                     "selection", "writable", "recheck", "final"] {
+            try check(ready.contains(" " + step + "_ms="))
+        }
         for why in [InputReason.main, .focuswindow, .focuselement] {
             tree = FakeDocument()
             tree.missing = why
             try check(diagnosis() == why && tree.writes.isEmpty && tree.reads == 0)
+            let line = trace.line(why)
+            for key in [InputReason.main, .focuswindow, .focuselement] {
+                try check(line.contains(" " + key.rawValue + (key == why ? "=missing " : "=value ")))
+            }
         }
+        tree.readError = true
+        try check(diagnosis() == .axread && tree.writes.isEmpty && tree.reads == 0)
+        let failed = trace.line(.axread)
+        try check(failed.contains(" main=error ") && failed.contains(" focuswindow=value ") &&
+                  failed.contains(" focuselement=missing ") && !failed.contains(" layout_ms="))
         tree = FakeDocument()
         tree.main = 2
         try check(diagnosis() == .othermain && tree.writes.isEmpty)
+        try check(trace.line(.othermain).contains(" main=value "))
         tree.main = 1
         tree.focused = 2
         try check(diagnosis() == .otherwindow && tree.writes.isEmpty)
@@ -92,10 +114,11 @@ extension MenuTests {
         tree.role = .area
         tree.sheet = true
         try check(diagnosis() == .sheet && tree.reads == 0 && tree.writes.isEmpty)
+        try check(!trace.line(.sheet).contains(" main="))
         tree.sheet = false
         tree.writable = false
         try check(diagnosis() == .readonly && tree.writes.isEmpty)
-        print("PASS read-only typing check distinguishes missing and conflicting focus, sheet and protected controls")
+        print("PASS read-only typing timings, independent AX answers, conflicting focus, sheet and protected controls")
         tree = FakeDocument()
         let key = DocumentAction.key(TextKey(0, letter: 0, held: 0, text: "É")!)
         let p = CGPoint(x: 21, y: 5), click = DocumentAction.click(p, p)

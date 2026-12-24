@@ -191,12 +191,21 @@ A failed input action includes a fixed reason word. For example,
 `offscreen` means its window was absent from the on-screen list, which
 can happen on another Space. For each window, the viewer gets one
 notice for `offscreen` and one for `front` or `active` together. Each
-notice explains how to retry. `twin` and `axtwin` mean duplicate window bounds. `axmatch`
-means no Accessibility window matched. `main`, `focuswindow` and
+notice explains how to retry. `twin` and `axtwin` mean duplicate window
+bounds. `axmatch` means no Accessibility window matched. `main`, `focuswindow` and
 `focuselement` mean missing Accessibility attributes. `othermain`,
 `otherwindow` and `elementwindow` mean a window could not be confirmed
 as the target. An Accessibility read failure is reported separately as
 `axread`. Raw error strings never go into the input log.
+
+**Check Typing…** writes one local `typing=ready` or `typing=<reason>`
+line. Total `ms` excludes the countdown. Each `_ms` field measures time
+from the start of that step until the next step or the end of the check.
+If the check times out, the last field shows the step in progress.
+After window and sheet checks pass, the first reads of `main`,
+`focuswindow` and `focuselement` each report `value`, `missing` or `error`.
+A value can still point to the wrong window. A missing field means the
+step did not finish or was never reached. No attribute values are logged.
 
 After opening and closing a second disposable document, look for its
 number in the log. A change from `taken` to `gone` means the window
