@@ -9161,12 +9161,36 @@ def test_qoos_own_apps_are_one_press_away(s):
     assert menu() is None and screen()["open"], (menu(), screen())
     s.cmd("overview", 1, "off")
 
+    # A press beside them all changes nothing of what is lit, which is what Enter starts.
+    s.cmd("launcher", 1, "open")
+    over("Settings")
+    s.cmd("move", 1, menu()["x"] + 60, menu()["y"] + 20)
+    s.cmd("button", 1, "left")
+    assert menu()["tile"] == own.index("Settings"), menu()
+    s.cmd("key", 1, "Return")
+    assert menu()["kind"] == "settings", menu()
+    s.cmd("key", 1, "Escape")
+    while menu():
+        s.cmd("key", 1, "Escape")
+
     # An agent has none of them; and somebody who has no say here cannot end it from there.
     share = s.cmd("share", "new", "helper")["share"]
     told = s.cmd("launcher", share["cursor"], "open")["launcher"]
     assert told["tiles"] == [] and not set(own) & set(told["results"]), told
+    s.cmd("person", person(s, two), "admin", "off")
     s.cmd("launcher", two, "open")
-    assert "Settings" in names(menu(two)), menu(two)
+    assert "Settings" in names(menu(two)) and "Quit qoo" not in names(menu(two)), menu(two)
+    s.cmd("launcher", two, "close")
+
+
+def test_quit_counts_what_does_not_come_back(s):
+    """An app that was laid on the desktop by hand is lost when qoo ends: that is said first."""
+    w = s.spawn_window(1, "foot")["id"]
+    s.cmd("widget", w, "on")
+    s.cmd("key", 1, "alt+shift+e")
+    s.alive()
+    assert "One window" in sheet(s)["rows"][0]["label"], sheet(s)
+    s.cmd("key", 1, "Escape")
 
 
 def test_launcher_runs_commands(s):
@@ -24320,7 +24344,7 @@ TESTS = [
     test_a_window_question_among_others, test_a_window_question_times_out, test_a_window_question_ends_with_the_loan_or_lock,
     test_who_can_ask_for_a_window,
     test_apps_cannot_stop_the_desktop,
-    test_qoos_own_apps_are_one_press_away,
+    test_qoos_own_apps_are_one_press_away, test_quit_counts_what_does_not_come_back,
     test_launcher_runs_commands,
     test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,

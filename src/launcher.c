@@ -951,7 +951,7 @@ void qoo_launcher_load_apps(struct qoo_launcher *launcher) {
 	struct qoo_grant *grant = qoo_lent(cursor);
 	launcher->contained = grant && grant->apart == QOO_APART_BOX;
 	launcher->apps = qoo_apps_load(cursor->server, !grant,
-		!grant && (!cursor->own || qoo_cursor_admin(cursor)), !qoo_cursor_roams(cursor),
+		!grant && qoo_cursor_admin(cursor), !qoo_cursor_roams(cursor),
 		launcher->contained);
 }
 
@@ -1128,11 +1128,12 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 		qoo_qooers_click(launcher, lx, ly);
 		return;
 	}
-	int index = launcher_row_at(launcher, ly);
-	launcher->tile = launcher_tile_at(launcher, lx, ly);
-	if (launcher->tile >= 0) {
+	int index = launcher_row_at(launcher, ly), tile = launcher_tile_at(launcher, lx, ly);
+	if (tile >= 0) {
+		launcher->tile = tile;
 		launcher_activate(launcher);
-	} else if (index >= 0) {
+	} else if (index >= 0) { // (beside them all, what is lit stays what Enter starts)
+		launcher->tile = -1;
 		launcher->selected = index;
 		if (index == 0 && launcher->reopen && lx >= launcher->x + launcher->width - 50) {
 			qoo_reopen_forget(owner);

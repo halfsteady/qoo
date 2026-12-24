@@ -478,9 +478,15 @@ static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
 		snprintf(seen, sizeof(seen), "Seen by %s  ·  %s", toplevel->seen_by, text);
 		text = seen;
 	}
-	if (qoo_access_counts(toplevel->server, &toplevel->access)) {
+	/* (An app of ours that is only for whoever opened it, as the list of widgets is, says
+	 * so only once somebody else was let in.) */
+	struct qoo_access access = toplevel->access;
+	if (toplevel->hands && !toplevel->widget && access.limited) {
+		access.everyone = QOO_UNSAID;
+	}
+	if (qoo_access_counts(toplevel->server, &access)) {
 		char to[80];
-		qoo_access_words(toplevel->server, &toplevel->access, to, sizeof(to));
+		qoo_access_words(toplevel->server, &access, to, sizeof(to));
 		snprintf(opened, sizeof(opened), "%s%s  ·  %s",
 			to, strlen(to) + 1 == sizeof(to) ? "…" : "", text);
 		text = opened;
@@ -1739,6 +1745,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	uint32_t came_of = owner && launch ? launch->number : 0;
 	struct qoo_launch *start = came_of ? launch : direct;
 	qoo_reopen_limits(toplevel, start);
+	qoo_widget_limits(toplevel);
 	toplevel->mapped = true;
 	wl_list_remove(&toplevel->link);
 	wl_list_insert(&server->toplevels, &toplevel->link);

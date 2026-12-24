@@ -43,7 +43,9 @@ runs qoo can read; of it nothing but the last four characters is shown again. Fr
 - **Find them**: *Widgets* in Apps, *On the desktops*, has every one that you may see, with a
   picture of how it looks now. Go to one and it comes before the windows until you turn to
   something else; bring it to the desktop you are on; take it away, or put back what was taken
-  away in the last week. The search in Apps finds them by name, too.
+  away in the last week. The search in Apps finds them by name, too. That window is for whoever
+  opened it: on the screens of others it is not there, except for admins. (At the main screen,
+  whoever stands before it sees what is on it.)
 - **What was asked for**, by whom, what became of it, how long it took and what it cost is in
   *History* there, for admins. (With an account the cost is what it would be with a key.)
 - **Any window** can lie on the desktop like a widget, such as a terminal with a log:

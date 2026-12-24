@@ -104,6 +104,8 @@ class Maker:
         self.account = said.get("account") or "claude" # or "key"
         self.program = os.environ.get("QOO_WIDGETS_MAKER") or shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
         self.ready = None
+        self.starting = False
+        self.turn = 0 # how often something else was set
         self.since = 0
         self.dir = None
         self.before = [] # what is put before the program (see lid in hub.py)
@@ -147,7 +149,8 @@ class Maker:
         self.settle(account="key" if key else "claude")
 
     def let_go(self):
-        """The one that is waiting was started as things were."""
+        """The one that is waiting was started as things were; and so was one that is only starting."""
+        self.turn += 1
         if self.ready:
             stop(self.ready)
             self.ready = None
@@ -203,7 +206,16 @@ class Maker:
         if self.ready and self.ready.returncode is None:
             self.since = time.monotonic()
             return
-        self.ready = await self.start()
+        if self.starting:
+            return
+        self.starting, turn = True, self.turn
+        try:
+            process = await self.start()
+        finally:
+            self.starting = False
+        if turn != self.turn:
+            return stop(process)
+        self.ready = process
         self.since = time.monotonic()
 
         async def cool(process):

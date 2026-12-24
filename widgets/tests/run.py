@@ -832,6 +832,189 @@ def test_found():
         wait_for(lambda: len(found()) == 2, found)
 
 
+def test_found_is_for_one():
+    """The list goes by what whoever opened it may see: nobody else has it on their screen."""
+    with Session("found_for_one", env={"QOO_WIDGETS_AWAY": "2"}) as q:
+        place = lambda d, x=60, y=80: {"output": "HEADLESS-1", "desktop": d, "x": x, "y": y}
+        clock = q.window(q.call(op="add", id="clock", by=1, place=place(1))["id"])
+        note = q.window(q.call(op="add", id="note", by=1, place=place(2))["id"])
+        alex, robin = qoo_tests.Own(q.s, "Alex"), qoo_tests.Own(q.s, "Robin")
+        q.cmd("person", robin.who, "desktop", "HEADLESS-1", 2, "nothing")
+        galleries = lambda: {w["opened_by"]: w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"}
+        sees = lambda who: [w.get("title") for w in who.see()["windows"]]
+        found = lambda who: {w["window"] for w in q.cmd("widgets", who.cursor)["widgets"]}
+        assert found(alex) == {clock["id"], note["id"]} and found(robin) == {clock["id"]}, (found(alex), found(robin))
+        for who in (alex, robin):
+            who.cmd("desktop", 1)
+            q.call(op="open", by=who.cursor)
+            wait_for(lambda: who.who in galleries(), galleries)
+        time.sleep(0.6)
+        for who in (alex, robin):
+            assert sees(who).count("Widgets") == 1 and any(t and "Clock" in t for t in sees(who)), sees(who)
+        titles = {w["title"] for w in galleries().values()}
+        assert titles == {"Widgets"}, titles
+        q.cmd("audience", robin.id, "end")
+        wait_for(lambda: list(galleries()) == [alex.who], galleries, timeout=8) # (nobody else could close it)
+
+        # What somebody took away is theirs to put back, and not the next one's who has their number.
+        for who in (alex,):
+            q.cmd("person", who.who, "level", "all")
+        q.call(op="do", id=q.run("list")["widgets"][0]["id"], what="remove", by=alex.cursor)
+        number = alex.cursor
+        q.cmd("audience", alex.id, "end")
+        wait_for(lambda: not galleries(), galleries, timeout=8)
+        kim = qoo_tests.Own(q.s, "Kim")
+        assert kim.cursor == number, (kim.cursor, number)
+        q.call(op="open", by=kim.cursor)
+        g = wait_for(lambda: galleries().get(kim.who), galleries)
+        time.sleep(0.6)
+        kim.cmd("move", *kim.spot("Widgets", *ON))
+        kim.cmd("button", "left", "click")
+        time.sleep(1)
+        q.cmd("shot", "audience", kim.id, f"{OUT}/found-kim.png")
+        # (Under what is on Desktop 2 it would say what was taken away.)
+        below = kim.picture().crop((290, 445, 890, 635))
+        assert len(set(below.getdata())) < 6, "what somebody else took away is there"
+        assert len(q.run("list")["widgets"]) == 1 and g["desktop"] == 1, g
+
+
+def test_on_every_desktop():
+    """One that is on every desktop is where everybody is; brought, it is where they point on the glass."""
+    with Session("on_every_desktop") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        w = q.window(q.call(op="add", id="clock", by=1, place={"output": "HEADLESS-1", "desktop": 1, "x": 60, "y": 80})["id"])
+        q.cmd("pin", w["id"], "desktops", "on")
+        alex = qoo_tests.Own(q.s, "Alex")
+        alex.cmd("desktop", 3)
+        wait_for(lambda: any("Clock" in (t.get("title") or "") for t in alex.see()["windows"]), alex.see)
+        assert q.cmd("widgets", alex.cursor)["widgets"][0]["here"] is True, q.cmd("widgets", alex.cursor)
+        q.cmd("view", 1, "pan", -3000, 2000)
+        time.sleep(0.6)
+        q.cmd("move", 1, 1100, 600)
+        q.cmd("widgets", 1, "bring", w["id"])
+        n = q.window(next(i["id"] for i in q.run("list")["widgets"]))
+        assert abs(n["x"] + n["width"] / 2 - 1100) < 60 and abs(n["y"] + n["height"] / 2 - 600) < 90, n
+
+
+def test_what_was_changed_stays():
+    """A copy of one that was changed is still that after a restart; one taken away while it was tried is still to be decided on."""
+    with Session("changed_stays") as q:
+        with open(q.answers + "/1", "w") as f:
+            f.write(HEARS)
+        first = q.call(op="add", id="clock", by=1)["id"]
+        q.window(first)
+        q.call(op="do", id=first, what="ask", by=1, args={"text": "make it hear"})
+        wait_for(lambda: chrome(q, first) == "trial", lambda: q.run("list"), timeout=12)
+        # An earlier one is looked at, and it is back to the new one: that is what is kept.
+        q.call(op="do", id=first, what="version", args={"version": 1})
+        entry = lambda: next(h for h in q.run("history")["history"] if h.get("text") == "make it hear")
+        assert entry()["end"] == "undone", entry()
+        q.call(op="do", id=first, what="version", args={"version": 2})
+        q.run("keep", first)
+        q.call(op="do", id=first, what="duplicate", by=1)
+        two = wait_for(lambda: next((w["id"] for w in q.run("list")["widgets"] if w["id"] != first), None), "the copy")
+        path = os.path.join(q.dir, "mine.jsx")
+        with open(path, "w") as f:
+            f.write(HEARS)
+        third = q.call(op="add", id="note", by=1)["id"]
+        assert q.run("try", path, third)["ok"]
+        q.run("keep", third)
+        ours = q.call(op="add", id="note", by=1)["id"]
+
+        # On trial, taken away and put back: it asks again whether it is to stay.
+        fourth = q.source(HEARS)
+        q.call(op="do", id=fourth, what="remove", by=1)
+        wait_for(lambda: all(w["id"] != fourth for w in q.run("list")["widgets"]), "it to go")
+        q.call(op="back", id=fourth, by=1)
+        wait_for(lambda: chrome(q, fourth) == "trial", lambda: q.run("list"))
+
+        with open(f"{q.dir}/data/on/{ours}/versions/1.jsx", "a") as f: # (as an older one of ours was)
+            f.write("// as it was\n")
+        q.stop()
+        q.serve()
+        source = lambda id: q.call(op="source", id=id)["source"].strip()
+        for id in (first, two, third):
+            assert source(id) == HEARS.strip(), (id, source(id)[:200])
+        assert "as it was" not in source(ours), "ours is not as it is made now"
+
+
+def test_taken_away_twice():
+    """Two who take one away at the same moment take it away once, and it can still come back."""
+    import threading
+    with Session("taken_twice") as q:
+        id = q.call(op="add", id="note", by=1)["id"]
+        q.window(id)
+        all_ = [threading.Thread(target=lambda: q.call(op="do", id=id, what="remove", by=1)) for _ in range(6)]
+        for t in all_:
+            t.start()
+        for t in all_:
+            t.join()
+        wait_for(lambda: os.path.isdir(f"{q.dir}/data/gone/{id}") and not os.path.isdir(f"{q.dir}/data/on/{id}"), lambda: os.listdir(f"{q.dir}/data"))
+        time.sleep(0.5)
+        assert q.call(op="back", id=id, by=1)["ok"] and q.window(id), q.run("list")
+        assert [h["what"] for h in q.run("history")["history"]] == ["back", "removed", "added"], q.run("history")
+
+
+def test_one_that_waits():
+    """Of those that wait to be asked there is one, however often it is called for, and none that was started as things were."""
+    import asyncio
+    import tempfile
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    with tempfile.TemporaryDirectory() as work:
+        os.environ.update(QOO_WIDGETS_DATA=work, QOO_WIDGETS_MAKER=f"{HERE}/fake-maker", QOO_FAKE_ANSWERS=work)
+        from hub import maker
+
+        async def run():
+            m, started, begin = maker.Maker(""), [], asyncio.create_subprocess_exec
+
+            async def start(*words, **how):
+                process = await begin(*words, **how)
+                started.append(process)
+                await asyncio.sleep(0.1) # (what else happens meanwhile)
+                return process
+            asyncio.create_subprocess_exec = start
+            alive = lambda: [p for p in started if p.returncode is None]
+            await asyncio.gather(m.warm(), m.warm(), m.warm())
+            assert len(started) == 1 and m.ready is started[0], started
+            m.settle(effort="medium")
+            going = asyncio.ensure_future(m.warm())
+            await asyncio.sleep(0.05)
+            m.set_key("good-pretend-key-0123456789")
+            await going
+            await asyncio.sleep(0.5)
+            assert not m.ready and not alive(), (m.ready, alive())
+            await m.warm()
+            assert m.ready and len(alive()) == 1, alive()
+            m.let_go()
+            await alive()[0].wait()
+        asyncio.run(run())
+
+
+def test_history_numbers():
+    """What is forgotten leaves no number behind for another to be given."""
+    with Session("history_numbers") as q:
+        for n in (1, 2):
+            with open(f"{q.answers}/{n}", "w") as f:
+                f.write(HEARS)
+        one = q.call(op="ask", text="the first", by=1)["id"]
+        wait_for(lambda: chrome(q, one) == "trial", lambda: q.run("list"), timeout=12)
+        was = q.run("history")["history"][0]["n"]
+        gallery = gallery_of(q)
+        press = lambda x, y: (q.cmd("move", 1, gallery["x"] + x, gallery["y"] + y), q.cmd("button", 1, "left", "click"), time.sleep(0.6))
+        press(gallery["width"] - 190, 58) # History
+        press(gallery["width"] - 58, 171) # Clear…
+        q.shot("history-clear")
+        press(gallery["width"] - 58, 171) # (that is where it asks: again, for yes)
+        wait_for(lambda: not q.run("history")["history"], lambda: q.run("history"))
+        q.stop()
+        q.serve()
+        two = q.call(op="ask", text="the second", by=1)["id"]
+        wait_for(lambda: chrome(q, two) == "trial", lambda: q.run("list"), timeout=12)
+        q.run("keep", one)
+        now = q.run("history")["history"]
+        assert len(now) == 1 and now[0]["n"] > was and now[0]["end"] == "trial", now
+
+
 def test_found_far_away():
     """On an infinite desktop: what is gone to is looked at, and what is brought comes to where they are looking."""
     with Session("found_far") as q:
@@ -937,7 +1120,11 @@ def test_settings():
         time.sleep(0.5)
         q.shot("settings-kim")
         press(150, 58) # Add one
-        press(gallery["width"] - 80, 58, kim) # (is refused, and the page stays what it was)
+        q.cmd("move", kim, gallery["x"] + gallery["width"] - 80, gallery["y"] + 58)
+        refused = q.s.q.cmd("button", kim, "left", "click")
+        assert refused.get("code") == "denied" and q.s.cursors()[kim]["focus"] != gallery["id"], refused # (it is not theirs to press in)
+        q.cmd("person", next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == kim), "window", gallery["id"], "all")
+        press(gallery["width"] - 80, 58, kim) # (let in by name: is refused all the same, and the page stays what it was)
         time.sleep(0.4)
         q.shot("settings-refused")
         press(gallery["width"] - 80, 58)
