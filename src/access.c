@@ -427,8 +427,10 @@ enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *topleve
 	return level;
 }
 
-/* Only ordinary windows, with no parent. A personal exception above
- * the rule for everybody would be a grant, even on an open desktop. */
+/* Only ordinary windows, with no parent. Of what was said there, what holds somebody
+ * back is kept: more than they have anyway would be a grant, and so would a personal
+ * exception above the rule for everybody, even on an open desktop. What came back as
+ * a limit stays one, whatever they may do around it just now. */
 void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits) {
 	if (qoo_access_none(&w->access)) return;
 	struct qoo_output *out = w->sticky || w->home.screen[0] ? NULL : w->output;
@@ -436,17 +438,29 @@ void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits) {
 	enum qoo_level usual = desk && desk->everyone ? desk->everyone :
 		qoo_level_chosen(w->server, false);
 	enum qoo_level all = w->access.everyone;
-	if (all && all < usual) qoo_access_limit(limits, 0, all);
+	if (all && (w->access.limited || all < usual)) qoo_access_limit(limits, 0, all);
+	struct { struct qoo_person *who; enum qoo_level level; bool grant; } own[QOO_MAX_ACCESS];
+	int n = 0;
 	struct qoo_person *who;
 	wl_list_for_each(who, &w->server->people, link) {
-		bool opened = qoo_window_own(who, w);
+		bool opened = qoo_window_own(who, w), limited = false;
 		enum qoo_level base = opened ? at_most(who, QOO_ALL) :
 			qoo_level_on(who, out, w->desktop, NULL);
 		enum qoo_level group = opened ? QOO_UNSAID : for_all(who, all);
-		enum qoo_level level = said(&w->access, who->id, true, NULL);
-		if (group && group < base && !level) qoo_access_limit(limits, 0, group);
-		if (level && level < base && (!group || level < group)) {
-			qoo_access_limit(limits, who->id, level);
+		enum qoo_level level = said(&w->access, who->id, true, &limited);
+		if (!level) {
+			if (group && group < base) qoo_access_limit(limits, 0, group);
+		} else if ((limited || level < base) && n < QOO_MAX_ACCESS) {
+			own[n].who = who;
+			own[n].level = level;
+			own[n++].grant = !limited && group && level > group;
+		}
+	}
+	/* (Where the rule for everybody is not kept, as it holds nobody else back, an
+	 * exception to it is all that says what they may not do.) */
+	for (int i = 0; i < n; i++) {
+		if (!own[i].grant || !limits->everyone) {
+			qoo_access_limit(limits, own[i].who->id, own[i].level);
 		}
 	}
 }

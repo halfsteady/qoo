@@ -5272,6 +5272,54 @@ def test_reopen_window_limit_changed(s):
         assert seen["title"] == "SCRIBBLE_MARKER" and "use" not in seen, seen
         q.cmd("person", robin.who, "level", "nothing")
         assert not robin.see()["windows"], w
+    with home.session("third") as q:
+        robin = Own(q, "Robin")
+        q.cmd("person", robin.who, "level", "all")
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")
+        assert refused(q.q.cmd("click", robin.cursor, *robin.spot("SCRIBBLE_MARKER")), "denied")
+        assert w["access"]["people"][str(robin.who)] == "see", w
+
+
+def test_reopen_window_limit_overlap(s):
+    """The same limit for everyone and for one person still applies to that person."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("set", "people.level", "see")
+        robin = Own(q, "Robin")
+        q.cmd("person", robin.who, "level", "all")
+        w = home.launch(q, "scribble")
+        q.cmd("person", "everyone", "window", w, "see")
+        q.cmd("person", robin.who, "window", w, "see")
+        assert refused(q.q.cmd("click", robin.cursor, *robin.spot("SCRIBBLE_MARKER")), "denied")
+    with home.session("again") as q:
+        robin = Own(q, "Robin")
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")
+        assert refused(q.q.cmd("click", robin.cursor, *robin.spot("SCRIBBLE_MARKER")), "denied")
+
+
+def test_reopen_window_limit_exception(s):
+    """More than everybody has, and less than they have elsewhere, is still no more than that."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("set", "people.level", "see")
+        robin = Own(q, "Robin")
+        q.cmd("person", robin.who, "level", "all")
+        w = home.launch(q, "scribble")
+        q.cmd("person", "everyone", "window", w, "see")
+        q.cmd("person", robin.who, "window", w, "use")
+    with home.session("again") as q:
+        robin = Own(q, "Robin")
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")
+        assert w["access"]["people"] == {str(robin.who): "use"} and w["access"]["everyone"] == "default", w
+        assert not refused(q.q.cmd("click", robin.cursor, *robin.spot("SCRIBBLE_MARKER")), "denied")
+        shut = robin.spot("SCRIBBLE_MARKER", -18, 14)
+        assert refused(q.q.cmd("click", robin.cursor, *shut), "denied"), "it can be closed by who may only use it"
 
 
 def test_reopen_window_limit_first_frame(s):
@@ -24276,7 +24324,8 @@ TESTS = [
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
     test_reopen_interrupted_launch, test_reopen_after_leaving, test_reopen_two_answers, test_reopen_two_owners,
     test_reopen_window_limit, test_reopen_window_limit_account, test_reopen_window_limit_damaged,
-    test_reopen_window_limit_changed, test_reopen_window_limit_first_frame,
+    test_reopen_window_limit_changed, test_reopen_window_limit_overlap, test_reopen_window_limit_exception,
+    test_reopen_window_limit_first_frame,
     test_reopen_window_limit_save_failed, test_reopen_window_limit_locked,
     test_reopen_extra_window, test_reopen_token_over_guess, test_reopen_after_forgetting,
     test_reopen_shown_out, test_reopen_desktop_closed, test_reopen_no_focus_after_leaving,
