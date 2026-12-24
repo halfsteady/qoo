@@ -194,7 +194,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		uint8_t what = wire_u8(&body);
 		uint32_t sequence = wire_u32(&body);
 		if (!body.bad && (window = window_by_id(viewer, id))) {
-			viewer->asks = true;
+			window->instance->app->asks = true;
 			window_ask(window, what, sequence);
 		}
 		return id && !body.bad;
@@ -215,6 +215,9 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 			return false;
 		}
 		say("from the Mac: %s", words(notice.text));
+		if ((window = window_by_id(viewer, id))) {
+			window->said |= 1 << WIRE_RESULT_NO_TURN; // (it knows better than we do)
+		}
 		return true;
 	}
 	case WIRE_RESULT: {

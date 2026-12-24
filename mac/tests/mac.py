@@ -362,6 +362,20 @@ def test_mac_title_bar_of_a_host_that_never_asks(s):
     s.cmd("button", 1, "left", "up")
     wait_for(lambda: len(mac.said("button", 11)) == 6, "the right one")
     assert {b["button"] for b in mac.said("button", 11)[4:]} == {1} and content(s, w)[:2] == (x, y)
+    # What the Mac knows of one app's title bars says nothing of another app's.
+    o = opened(s, mac, 21, 2, title="B", w=300, h=200)
+    mac.ask(o, fakemac.MOVE)
+    time.sleep(0.2)
+    x, y, _, _ = content(s, o)
+    drag(100, 10)
+    wait_for(lambda: len(mac.said("button", 21)) == 2, "the Mac to hear of it")
+    assert content(s, o)[:2] == (x, y), "the viewer moved what the Mac decides on"
+    mac.gone(o)
+    wait_for(lambda: titles(s) == ["A"], "it to go")
+    x, y, _, _ = content(s, w)
+    drag(100, 10)
+    wait_for(lambda: content(s, w)[:2] == (x + 60, y + 40), "the first one to move as before")
+    assert len(mac.said("button", 11)) == 6, mac.said("button", 11)
     s.alive()
 
 
@@ -826,6 +840,14 @@ def test_mac_says_why_not(s):
     mac.notice("Open \033]0;x\007 the dialog", 11)
     said = wait_for(lambda: "the dialog" in (t := run.read(s.mac_log)) and t, "the notice")
     assert said.count("Notes does not get your keys") == 1, said
+    # Where the Mac has said why itself, that is enough.
+    b = opened(s, mac, 12, 1, title="B", w=300, h=200)
+    mac.notice("Notes is in front on the Mac", 12)
+    wait_for(lambda: "in front on the Mac" in run.read(s.mac_log), "that notice")
+    s.click_window(1, b.here)
+    wait_for(lambda: mac.said("button", 12, down=0), "the click")
+    time.sleep(0.2)
+    assert run.read(s.mac_log).count("Notes does not get your keys") == 1, run.read(s.mac_log)
     assert "\033" not in said and "\007" not in said, repr(said)
 
 

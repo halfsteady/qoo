@@ -127,14 +127,15 @@ that Mac. So:
 **The picture.** The qoo frame has no title bar of its own here: the Mac window
 brings one. Of the Mac's own three buttons the yellow one is to minimise the
 window in qoo, and the green one to make it full screen in qoo, not on the Mac.
-Dragging moves the window in qoo where the host is sure that the press was on
-a plain title bar (ASK 1). A host that has never sent an ASK on this connection
-does not know: until it does, the top 28 points of a window are taken for its
-title bar. A press there waits in the viewer; dragged further than 4 points it
-moves the window and the Mac hears nothing of it, let go before that it is sent
-as a whole click. So a host that knows title bars says so once after HELLO, with
-an ASK 1 for `sequence` 0 about its first window. Everywhere else, qoo's own way
-of moving windows (Mod and drag) works as with any window.
+Dragging moves the window in qoo where the host is sure that the press was on a
+plain title bar (ASK 1). A host that has never sent an ASK about this app on
+this connection does not know: until it does, the top 28 points of a window are
+taken for its title bar. A press there waits in the viewer; dragged further than
+4 points it moves the window and the Mac hears nothing of it, let go before that
+it is sent as a whole click. So a host that knows the title bars of an app says
+so when it names that app's first window, with an ASK 1 for `sequence` 0 about
+it. Everywhere else, qoo's own way of moving windows (Mod and drag) works as
+with any window.
 
 **Size.** qoo decides. If the app cannot be that size, its picture is centred
 on a plain background, never stretched. The host tells the smallest and largest
@@ -376,7 +377,9 @@ held down besides the key or button itself: 1 shift, 2 control, 4 option,
 - Every message with a `sequence` gets exactly one RESULT, when it is decided:
   0 passed on, 1 no turn for it, 2 the picture was old, 3 this app or control
   cannot do that, 4 dropped while it waited. "Passed on" means given to macOS;
-  what the app made of it nobody can promise.
+  what the app made of it nobody can promise. A press that the host answers with
+  an ASK, and the release that follows it, get 0 as well: they are dealt with,
+  though macOS never sees them.
 
 - `dy` of SCROLL is towards the end of the document where it is more than 0, as
   in Wayland, whatever the Mac's own setting for the direction is.
