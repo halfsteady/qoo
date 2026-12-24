@@ -14,7 +14,9 @@ import Foundation
     var valid = true
     var pendingCatalog: CheckedContinuation<InitialCatalog?, Never>?
     var blockCatalog = false
+    var unavailable = false
     func initialCatalog() async -> InitialCatalog? {
+        if unavailable { return nil }
         if blockCatalog {
             return await withCheckedContinuation { pendingCatalog = $0 }
         }
@@ -312,13 +314,13 @@ extension MenuTests {
             Packet(kind: 0x150, id: 0, body: ping.data).framed()
         let greeting = try Host.hello("qoo-mac/1").packet().framed()
 
-        func connect() throws -> FileHandle {
+        func connect(_ prefix: Int? = nil) throws -> FileHandle {
             let file = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
             // Intentionally hold main until the worker sends HELLO.
             var event = pollfd(fd: file.fileDescriptor, events: Int16(POLLIN), revents: 0)
             try check(poll(&event, 1, 1000) == 1)
             try check(file.readData(ofLength: greeting.count) == greeting)
-            try file.write(contentsOf: request)
+            try file.write(contentsOf: request.prefix(prefix ?? request.count))
             return file
         }
 
@@ -367,8 +369,26 @@ extension MenuTests {
         try await wait { apps.pendingCatalog != nil }
         try await wait { host.phase == .waiting && host.problem != nil }
         try check(lines.last == "viewer=expired")
+        try check(try stalled.readToEnd() == Host.bye(3, ViewerStart.Failure.expired.rawValue).packet().framed())
         try stalled.close()
         releaseCatalog()
+        apps.unavailable = true
+        let unavailable = try connect()
+        try await wait { host.phase == .waiting && host.problem == ViewerStart.Failure.unavailable.rawValue }
+        try check(try unavailable.readToEnd() == Host.bye(3, ViewerStart.Failure.unavailable.rawValue).packet().framed())
+        try check(lines.last == "viewer=unavailable")
+        try unavailable.close()
+        apps.unavailable = false
+
+        let split = try connect(7)
+        try await wait { apps.pendingCatalog != nil && host.startup?.buffered == 7 }
+        releaseCatalog()
+        try await wait { host.phase == .connected }
+        try check(host.viewer == nil)
+        try split.write(contentsOf: request.dropFirst(7))
+        try await wait { host.viewer == "probe" }
+        try split.close()
+        try await wait { host.phase == .waiting }
         let revoked = try connect()
         try await wait { apps.pendingCatalog != nil }
         host.appsChanged()

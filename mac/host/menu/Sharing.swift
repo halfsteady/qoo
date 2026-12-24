@@ -120,7 +120,7 @@ import IOKit.pwr_mgt
 
     private var cancelWait: DispatchSemaphore?
     var startupTimeout: Duration = .seconds(4)
-    private var startup: ViewerStart?
+    private(set) var startup: ViewerStart?
     private var catalogTask: Task<Void, Never>?
 
     // Off on every launch. Only a viewer that completed HELLO qualifies.
@@ -179,7 +179,7 @@ import IOKit.pwr_mgt
         changed?()
     }
 
-    private func listen(_ folder: String?, timeoutNotice: Bool = false) {
+    private func listen(_ folder: String?, failure: ViewerStart.Failure? = nil) {
         if sharingApps && screen() != .available {
             apps = nil
             phase = .idle
@@ -190,13 +190,13 @@ import IOKit.pwr_mgt
         let cancel = DispatchSemaphore(value: 0)
         cancelWait = cancel
         let timeout = sharingApps ? startupTimeout : nil
-        problem = timeoutNotice ? "Viewer startup timed out. Waiting for another connection." : nil
+        problem = failure?.rawValue
         phase = .starting
         changed?()
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             do {
                 let local = try Local(folder: folder)
-                var expired = false
+                var failure: ViewerStart.Failure?
                 try local.withViewer(cancelled: { cancel.wait(timeout: .now()) == .success }) {
                     DispatchQueue.main.async {
                         guard self.phase == .starting else { return }
@@ -212,8 +212,11 @@ import IOKit.pwr_mgt
                         guard try start.greet(fd) else { return }
                         DispatchQueue.main.async { self.prepare(fd, start: start, done: done) }
                         switch start.wait(fd) {
-                        case .claimed: expired = start.awaitServer(fd, done: done)
-                        case .expired: expired = true; return
+                        case .claimed:
+                            if start.awaitServer(fd, done: done) { failure = .expired }
+                        case .failed(let reason):
+                            failure = reason
+                            start.refuse(fd, reason)
                         case .disconnected, .cancelled: return
                         }
                     } else {
@@ -221,7 +224,7 @@ import IOKit.pwr_mgt
                         done.wait()
                     }
                 }
-                DispatchQueue.main.async { [expired] in self.finish(nil, folder: folder, expired: expired) }
+                DispatchQueue.main.async { [failure] in self.finish(nil, folder: folder, failure: failure) }
             } catch {
                 let message = String(describing: error)
                 DispatchQueue.main.async { self.finish(message, folder: folder) }
@@ -241,10 +244,7 @@ import IOKit.pwr_mgt
             guard !Task.isCancelled else { return }
             let result = await apps.initialCatalog()
             guard let self, !Task.isCancelled, self.startup === start else { return }
-            guard let result else {
-                apps.history.viewer(.unavailable)
-                return start.cancel()
-            }
+            guard let result else { return start.cancel(.unavailable) }
             guard self.screen() == .available else { return self.stop() }
             guard let prefix = start.claim() else { return }
             apps.history.viewer(.catalog)
@@ -327,8 +327,8 @@ import IOKit.pwr_mgt
         changed?()
     }
 
-    private func finish(_ error: String?, folder: String?, expired: Bool = false) {
-        if expired { apps?.history.viewer(.expired) }
+    private func finish(_ error: String?, folder: String?, failure: ViewerStart.Failure? = nil) {
+        if let failure { apps?.history.viewer(failure == .expired ? .expired : .unavailable) }
         else if startup != nil { apps?.history.viewer(phase == .stopping ? .cancelled : .left) }
         startup = nil
         catalogTask?.cancel()
@@ -342,7 +342,7 @@ import IOKit.pwr_mgt
         server = nil
         cancelWait = nil
         if sharingApps && phase != .stopping && error == nil {
-            listen(folder, timeoutNotice: expired)
+            listen(folder, failure: failure)
             return
         }
         apps = nil

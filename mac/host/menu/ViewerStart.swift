@@ -5,7 +5,11 @@ import Synchronization
 // the catalog is checked, keep draining a bounded prefix so a viewer's
 // queued HELLO and PING cannot hide EOF. Only the server parses messages.
 final class ViewerStart: Sendable {
-    enum Result { case claimed, disconnected, expired, cancelled }
+    enum Failure: String {
+        case expired = "The Mac did not finish checking its shared apps. Try again."
+        case unavailable = "The Mac cannot check its apps. Quit Qoo Mac Host there and open it again."
+    }
+    enum Result { case claimed, disconnected, failed(Failure), cancelled }
     private struct State {
         var result: Result?
         var prefix = Data()
@@ -27,6 +31,15 @@ final class ViewerStart: Sendable {
         return hello.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, MSG_DONTWAIT) == $0.count }
     }
 
+    var buffered: Int { state.withLock { $0.prefix.count } }
+
+    // Only the listener writes before claim. A stalled or gone peer
+    // must never hold the account lock while we explain a failed start.
+    func refuse(_ fd: Int32, _ failure: Failure) {
+        guard let data = try? Host.bye(3, failure.rawValue).packet().framed() else { return }
+        _ = data.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, MSG_DONTWAIT) }
+    }
+
     func markAnswered() { answered.withLock { $0 = true } }
 
     // Keep an independent socket deadline even after the main actor
@@ -44,8 +57,8 @@ final class ViewerStart: Sendable {
         return false
     }
 
-    func cancel() {
-        state.withLock { if $0.result == nil { $0.result = .cancelled } }
+    func cancel(_ failure: Failure? = nil) {
+        state.withLock { if $0.result == nil { $0.result = failure.map(Result.failed) ?? .cancelled } }
         wake.signal()
     }
 
@@ -66,7 +79,7 @@ final class ViewerStart: Sendable {
             let result = state.withLock { state -> Result? in
                 if let result = state.result { return result }
                 if ContinuousClock.now >= deadline {
-                    state.result = .expired
+                    state.result = .failed(.expired)
                 } else {
                     let n = recv(fd, &bytes, bytes.count, MSG_DONTWAIT)
                     if n > 0 && state.prefix.count + n <= 128 * 1024 {
