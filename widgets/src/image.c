@@ -1,0 +1,129 @@
+/* Pictures: PNG, JPEG and WebP. They come from the hub, and are read in here, where a bad
+ * one can do no harm. */
+#include <math.h>
+#include <setjmp.h>
+#include <stdio.h>
+
+#include <jpeglib.h>
+#include <stdlib.h>
+#include <string.h>
+#include <webp/decode.h>
+
+#include "rt.h"
+
+#define MOST 2048 // points to a side
+
+static struct image *images;
+
+struct image *image_get(const char *url) {
+	for (struct image *i = images; i; i = i->next) {
+		if (!strcmp(i->url, url)) return i;
+	}
+	struct image *image = calloc(1, sizeof(*image));
+	image->url = strdup(url);
+	image->next = images;
+	return images = image;
+}
+
+struct bytes { const unsigned char *p; size_t n; };
+
+static cairo_status_t take(void *data, unsigned char *to, unsigned int n) {
+	struct bytes *b = data;
+	if (b->n < n) return CAIRO_STATUS_READ_ERROR;
+	memcpy(to, b->p, n);
+	b->p += n;
+	b->n -= n;
+	return CAIRO_STATUS_SUCCESS;
+}
+
+struct jpeg_trouble { struct jpeg_error_mgr base; jmp_buf out; };
+
+static void jpeg_out(j_common_ptr info) {
+	longjmp(((struct jpeg_trouble *)info->err)->out, 1);
+}
+
+static void jpeg_quiet(j_common_ptr info, int level) {}
+
+static cairo_surface_t *read_jpeg(const unsigned char *data, size_t n) {
+	struct jpeg_decompress_struct info;
+	struct jpeg_trouble trouble;
+	cairo_surface_t *volatile surface = NULL;
+	info.err = jpeg_std_error(&trouble.base);
+	trouble.base.error_exit = jpeg_out;
+	trouble.base.emit_message = jpeg_quiet;
+	if (setjmp(trouble.out)) {
+		jpeg_destroy_decompress(&info);
+		if (surface) cairo_surface_destroy(surface);
+		return NULL;
+	}
+	jpeg_create_decompress(&info);
+	jpeg_mem_src(&info, data, n);
+	jpeg_read_header(&info, TRUE);
+	/* (No more of it than there is use for.) */
+	info.scale_num = 1;
+	while (info.scale_denom < 8 && fmax(info.image_width, info.image_height) / info.scale_denom > MOST / 2) {
+		info.scale_denom *= 2;
+	}
+	info.out_color_space = JCS_EXT_BGRX;
+	jpeg_start_decompress(&info);
+	if (info.output_width > 8192 || info.output_height > 8192) longjmp(trouble.out, 1);
+	surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, info.output_width, info.output_height);
+	if (cairo_surface_status(surface)) longjmp(trouble.out, 1);
+	unsigned char *to = cairo_image_surface_get_data(surface);
+	int stride = cairo_image_surface_get_stride(surface);
+	while (info.output_scanline < info.output_height) {
+		JSAMPROW row = to + (size_t)info.output_scanline * stride;
+		jpeg_read_scanlines(&info, &row, 1);
+	}
+	jpeg_finish_decompress(&info);
+	jpeg_destroy_decompress(&info);
+	cairo_surface_mark_dirty(surface);
+	return surface;
+}
+
+static cairo_surface_t *read_webp(const unsigned char *data, size_t n) {
+	int w, h;
+	if (!WebPGetInfo(data, n, &w, &h) || w < 1 || h < 1 || w > 8192 || h > 8192) return NULL;
+	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+	if (cairo_surface_status(surface)) return NULL;
+	unsigned char *to = cairo_image_surface_get_data(surface);
+	int stride = cairo_image_surface_get_stride(surface);
+	if (!WebPDecodeBGRAInto(data, n, to, (size_t)stride * h, stride)) {
+		cairo_surface_destroy(surface);
+		return NULL;
+	}
+	for (int y = 0; y < h; y++) { // (cairo wants it multiplied by how much there is of it)
+		for (unsigned char *p = to + (size_t)y * stride, *end = p + w * 4; p < end; p += 4) {
+			if (p[3] == 255) continue;
+			for (int c = 0; c < 3; c++) p[c] = (p[c] * p[3] + 127) / 255;
+		}
+	}
+	cairo_surface_mark_dirty(surface);
+	return surface;
+}
+
+void image_fill(const char *url, const void *data, size_t n) {
+	struct image *image = image_get(url);
+	const unsigned char *p = data;
+	cairo_surface_t *surface = NULL;
+	if (n > 8 && !memcmp(p, "\x89PNG", 4)) {
+		struct bytes b = {p, n};
+		/* (A picture that says it is enormous is none.) */
+		unsigned w = n > 24 ? p[16] << 24 | p[17] << 16 | p[18] << 8 | p[19] : 0;
+		unsigned h = n > 24 ? p[20] << 24 | p[21] << 16 | p[22] << 8 | p[23] : 0;
+		if (w && h && w <= 8192 && h <= 8192) surface = cairo_image_surface_create_from_png_stream(take, &b);
+	} else if (n > 3 && p[0] == 0xff && p[1] == 0xd8) {
+		surface = read_jpeg(p, n);
+	} else if (n > 12 && !memcmp(p, "RIFF", 4) && !memcmp(p + 8, "WEBP", 4)) {
+		surface = read_webp(p, n);
+	}
+	if (surface && cairo_surface_status(surface)) {
+		cairo_surface_destroy(surface);
+		surface = NULL;
+	}
+	if (image->surface) cairo_surface_destroy(image->surface);
+	image->surface = surface;
+	image->failed = !surface;
+	image->w = surface ? cairo_image_surface_get_width(surface) : 0;
+	image->h = surface ? cairo_image_surface_get_height(surface) : 0;
+}

@@ -6330,7 +6330,7 @@ def test_shared_cursor(s):
     expect_file(a, "hello\ntyping changes nothing either\nguarded\n")
     offered = agent.cmd("launcher", cid, "open")["launcher"]["results"]  # its keys now go to its launcher
     assert "Terminal" in offered and "Quit qoo" not in offered and "Lock screen" not in offered, offered
-    assert "Quit qoo" in s.cmd("launcher", 1, "open")["launcher"]["results"]
+    assert "Quit qoo" in [t["name"] for t in s.cmd("launcher", 1, "open")["launcher"]["tiles"]]
     s.cmd("launcher", 1, "close")
     assert refused(agent.cmd("guard", f"focus={key}", "type", cid, text="rm -rf\n"), "stale_ref")
     assert agent.cmd("me")["launcher"] is True
@@ -9101,6 +9101,72 @@ test_restart_with_windows.env = {"QOO_CAN_RESTART": "1"}
 def test_no_restart_without_a_launcher(s):
     assert not s.q.cmd("quit", "restart")["ok"]
     s.alive()
+
+
+
+def test_qoos_own_apps_are_one_press_away(s):
+    """Settings, Qooers and the rest of qoo itself are over the list of apps until something is typed."""
+    menu = lambda who=1: s.cmd("launcher", who)["launcher"]
+    names = lambda told: [t["name"] for t in told["tiles"]]
+    two = s.new_cursor("Alex")
+    s.cmd("move", 1, 700, 300)
+    told = s.cmd("launcher", 1, "open")["launcher"]
+    own = names(told)
+    assert [n for n in own if n not in ("Widgets", "Lock screen")] == ["Desktops", "Qooers", "Settings", "Quit qoo"], own
+    assert not set(own) & set(told["results"]) and told["tile"] == -1 and told["selected"] == 0, told
+    assert told["y"] < told["tiles"][0]["y"] and told["tiles"][0]["y"] + told["tiles"][0]["height"] <= told["first_row_y"], told
+    s.screenshot("own-apps")
+
+    # With keys: they are one row, before the first and after the last.
+    last = len(told["results"]) - 1
+    for key, tile, row in (("Up", 0, 0), ("Right", 1, 0), ("Left", 0, 0), ("Left", len(own) - 1, 0), ("Right", 0, 0), ("Down", -1, 0),
+                           ("Up", 0, 0), ("Up", -1, last), ("Down", 0, last), ("Down", -1, 0), ("Down", -1, 1), ("Right", -1, 1)):
+        s.cmd("key", 1, key)
+        assert (menu()["tile"], menu()["selected"]) == (tile, row), (key, menu())
+    s.cmd("key", 1, "End")
+    assert (menu()["tile"], menu()["selected"]) == (-1, last), menu()
+
+    # What is typed is searched for in all there is, and they come back when it is gone.
+    s.type(1, "settin")
+    told = menu()
+    assert told["tiles"] == [] and told["results"][0] == "Settings" and told["selected"] == 0, told
+    s.cmd("key", 1, "ctrl+u")
+    assert names(menu()) == own, menu()
+
+    # With the pointer: a row, one of them, and what each does.
+    def over(name):
+        t = next(t for t in menu()["tiles"] if t["name"] == name)
+        s.cmd("move", 1, t["x"] + t["width"] // 2, t["y"] + t["height"] // 2)
+        return own.index(name)
+    s.cmd("move", 1, menu()["x"] + 200, menu()["first_row_y"] + menu()["row_height"] + 10)
+    assert (menu()["tile"], menu()["selected"]) == (-1, 1), menu()
+    assert menu()["tile"] == over("Qooers") or menu()["tile"] == own.index("Qooers"), menu()
+    s.cmd("button", 1, "left")
+    assert menu()["kind"] == "qooers", menu()
+    for name, kind, title in (("Settings", "settings", None), ("Quit qoo", "menu", "Quit qoo?")):
+        s.cmd("key", 1, "Escape")
+        while menu():
+            s.cmd("key", 1, "Escape")
+        if name == "Quit qoo":
+            s.spawn_window(1, "foot") # (so that it asks)
+        s.cmd("launcher", 1, "open")
+        over(name)
+        s.cmd("button", 1, "left")
+        assert menu()["kind"] == kind and title in (None, menu()["title"]), menu()
+    s.cmd("key", 1, "Escape")
+    s.cmd("launcher", 1, "open")
+    over("Desktops")
+    s.cmd("button", 1, "left")
+    screen = lambda: s.cmd("overview")["screens"][0]
+    assert menu() is None and screen()["open"], (menu(), screen())
+    s.cmd("overview", 1, "off")
+
+    # An agent has none of them; and somebody who has no say here cannot end it from there.
+    share = s.cmd("share", "new", "helper")["share"]
+    told = s.cmd("launcher", share["cursor"], "open")["launcher"]
+    assert told["tiles"] == [] and not set(own) & set(told["results"]), told
+    s.cmd("launcher", two, "open")
+    assert "Settings" in names(menu(two)), menu(two)
 
 
 def test_launcher_runs_commands(s):
@@ -22362,6 +22428,16 @@ def test_what_is_open_stays_when_the_screen_turns(s):
     alex.cmd("click", *alex.item("apps"))
     told = inside(390, 750)
     assert told["width"] == 374, told
+    # (qoo's own apps are over the list, or in it where there is no room for that.)
+    own = {t["name"] for t in told["tiles"]}
+    s.cmd("key", alex.cursor, "Down")
+    picked = told["results"][1]
+    assert {"Qooers", "Settings"} <= own and "Desktops" not in own and not own & set(told["results"]), told
+    for w, h in ((390, 330), (390, 240), (750, 390), (390, 750)):
+        turn(w, h)
+        told = inside(w, h)
+        assert told["results"][told["selected"]] == picked and own == {t["name"] for t in told["tiles"]} | own & set(told["results"]), (w, h, told)
+        assert bool(told["tiles"]) == (h > 300) and all(8 <= t["x"] and t["x"] + t["width"] <= w - 8 for t in told["tiles"]), (w, h, told)
     s.cmd("type", alex.cursor, "e")
     for _ in range(3):
         s.cmd("key", alex.cursor, "Down")
@@ -24244,6 +24320,7 @@ TESTS = [
     test_a_window_question_among_others, test_a_window_question_times_out, test_a_window_question_ends_with_the_loan_or_lock,
     test_who_can_ask_for_a_window,
     test_apps_cannot_stop_the_desktop,
+    test_qoos_own_apps_are_one_press_away,
     test_launcher_runs_commands,
     test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,

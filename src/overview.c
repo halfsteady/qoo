@@ -584,7 +584,7 @@ static void windows_fill(struct qoo_overview *ov) {
 	struct qoo_toplevel *toplevel;
 	int n = 0;
 	wl_list_for_each(toplevel, &ov->server->toplevels, link) {
-		n += toplevel->mapped && toplevel->output == output;
+		n += toplevel->mapped && toplevel->output == output && !toplevel->widget;
 	}
 	ov->windows = calloc((size_t)n + 1, sizeof(*ov->windows));
 	struct wlr_box area = output->usable;
@@ -598,8 +598,8 @@ static void windows_fill(struct qoo_overview *ov) {
 	}
 	/* (From the back to the front, as they are drawn.) */
 	wl_list_for_each_reverse(toplevel, &ov->server->toplevels, link) {
-		if (!toplevel->mapped || toplevel->output != output) {
-			continue;
+		if (!toplevel->mapped || toplevel->output != output || toplevel->widget) {
+			continue; // (a widget is in the small picture of its desktop)
 		}
 		struct ov_window *window = &ov->windows[ov->nwindows++];
 		window->id = toplevel->id;
@@ -726,7 +726,7 @@ static void strip_fill(struct qoo_overview *ov) {
  * front. */
 static void overview_select(struct qoo_overview *ov, struct qoo_cursor *cursor) {
 	ov->selected = 0;
-	if (cursor && cursor->focus &&
+	if (cursor && cursor->focus && !cursor->focus->widget &&
 			on_desktop(cursor->focus, ov->output, ov->output->desktop)) {
 		ov->selected = cursor->focus->id;
 		return;
@@ -734,7 +734,7 @@ static void overview_select(struct qoo_overview *ov, struct qoo_cursor *cursor) 
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &ov->server->toplevels, link) {
 		if (on_desktop(toplevel, ov->output, ov->output->desktop) &&
-				!toplevel->minimized) {
+				!toplevel->minimized && !toplevel->widget) {
 			ov->selected = toplevel->id;
 			return;
 		}

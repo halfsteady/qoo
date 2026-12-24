@@ -512,6 +512,7 @@ static bool pressed_on_other(struct qoo_cursor *cursor) {
 void qoo_access_sweep(struct qoo_server *server) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
+		qoo_widget_person(cursor, false);
 		qoo_launcher_obey(cursor);
 		qoo_primary_obey(cursor);
 		struct qoo_toplevel *focus = cursor->focus;
@@ -641,6 +642,42 @@ void qoo_access_forget(struct qoo_server *server, uint32_t who) {
 
 /* ---- keeping it ------------------------------------------------------------ */
 
+/* What somebody who is known for longer than they are here is called where things are
+ * kept: "c:2" for the one with that cursor at the main screen, "n:Name". */
+void qoo_person_key(FILE *out, struct qoo_person *who) {
+	if (who->seat) {
+		fprintf(out, "c:%u", who->seat);
+	} else {
+		fprintf(out, "n:%s", who->name);
+	}
+}
+
+struct qoo_person *qoo_person_of_key(struct qoo_server *server, const char *key) {
+	int seat = !strncmp(key, "c:", 2) ? number(key + 2) : 0;
+	return !strncmp(key, "n:", 2) && key[2] ? qoo_person_by_name(server, key + 2) :
+		seat > 0 ? qoo_person_at(server, (uint32_t)seat) : NULL;
+}
+
+/* What was said of one thing: "*=see,c:2=nothing". False: nothing that is kept. */
+bool qoo_access_keep(struct qoo_server *server, FILE *out, const struct qoo_access *access) {
+	bool any = access->everyone != QOO_UNSAID;
+	if (any) {
+		fprintf(out, "*=%s", qoo_level_name(access->everyone));
+	}
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		struct qoo_person *who = access->of[i].who ?
+			qoo_person_by_id(server, access->of[i].who) : NULL;
+		if (!who || !(who->seat || who->stays)) {
+			continue;
+		}
+		fputs(any ? "," : "", out);
+		qoo_person_key(out, who);
+		fprintf(out, "=%s", qoo_level_name(access->of[i].level));
+		any = true;
+	}
+	return any;
+}
+
 /* What was said of a screen's ordinary desktops, for another run: "*=see",
  * "c:2=nothing" for the one with that cursor at the main screen, "n:Name=use".
  * (Not of agents, who come and go.) */
@@ -654,31 +691,9 @@ void qoo_desktop_access_save(struct qoo_output *output) {
 		if (output->desktop_owner[d]) {
 			continue;
 		}
-		const struct qoo_access *access = &output->desktop_access[d];
 		fputs(first ? "" : "|", out);
 		first = false;
-		const char *comma = "";
-		if (access->everyone) {
-			fprintf(out, "*=%s", qoo_level_name(access->everyone));
-			comma = ",";
-			any = true;
-		}
-		for (int i = 0; i < QOO_MAX_ACCESS; i++) {
-			struct qoo_person *who = access->of[i].who ?
-				qoo_person_by_id(server, access->of[i].who) : NULL;
-			if (!who || !(who->seat || who->stays)) {
-				continue;
-			}
-			fputs(comma, out);
-			if (who->seat) {
-				fprintf(out, "c:%u", who->seat);
-			} else {
-				fprintf(out, "n:%s", who->name);
-			}
-			fprintf(out, "=%s", qoo_level_name(access->of[i].level));
-			comma = ",";
-			any = true;
-		}
+		any |= qoo_access_keep(server, out, &output->desktop_access[d]);
 	}
 	fclose(out);
 	snprintf(key, sizeof(key), "desktop_access.%s", output->wlr_output->name);
@@ -791,6 +806,25 @@ static bool load_one(struct qoo_server *server, struct qoo_access *access, char 
 		return !strcmp(name, said + 2);
 	}
 	return who && qoo_access_say(access, who->id, level);
+}
+
+/* What a window was limited to in another run: no more than that, whatever else is said. */
+void qoo_access_kept(struct qoo_server *server, struct qoo_access *access, char *words) {
+	struct qoo_access was = {0};
+	char *said;
+	while ((said = strsep(&words, ","))) {
+		if (*said && !load_one(server, &was, said, false)) {
+			wlr_log(WLR_ERROR, "a limit of a widget is not known: %s", said);
+		}
+	}
+	if (was.everyone) {
+		qoo_access_limit(access, 0, was.everyone);
+	}
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		if (was.of[i].who) {
+			qoo_access_limit(access, was.of[i].who, was.of[i].level);
+		}
+	}
 }
 
 /* The same rules apply to a screen that is away. Read just the row

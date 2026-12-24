@@ -329,7 +329,7 @@ static void cycle_focus(struct qoo_cursor *cursor) {
 	/* Windows on the screen this cursor is at. Walk from the bottom of the
 	 * stack; prefer windows nobody is using. */
 	wl_list_for_each_reverse(toplevel, &server->toplevels, link) {
-		if (!qoo_toplevel_visible(toplevel) || toplevel == cursor->focus ||
+		if (!qoo_toplevel_visible(toplevel) || toplevel == cursor->focus || toplevel->widget ||
 				toplevel->output != output ||
 				!qoo_toplevel_in_reach(toplevel, cursor)) {
 			continue;
@@ -571,7 +571,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		}
 		return true;
 	case XKB_KEY_q:
-		if (window) {
+		if (window && !window->widget) { // (that is taken away by its menu)
 			wlr_xdg_toplevel_send_close(window->xdg_toplevel);
 		}
 		return true;
@@ -800,7 +800,7 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 		struct wlr_keyboard_key_event *event) {
 	struct wlr_keyboard *kb = device->keyboard;
 	struct qoo_cseat *cs = qoo_cursor_typing_target(cursor, NULL);
-	if (!cs) {
+	if (!cs || qoo_widget_key(cursor, kb, event)) {
 		return;
 	}
 	qoo_drag_busy(cs);

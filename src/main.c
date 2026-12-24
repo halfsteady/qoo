@@ -190,6 +190,7 @@ int main(int argc, char *argv[]) {
 	if (!qoo_ipc_init(&server, socket)) {
 		wlr_log(WLR_ERROR, "control socket unavailable");
 	}
+	qoo_widgets_init(&server, compositor);
 
 	struct sigaction ignore = {.sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT};
 	sigaction(SIGCHLD, &ignore, NULL);
@@ -215,6 +216,7 @@ int main(int argc, char *argv[]) {
 	unsetenv("QOO_LOAN");
 	unsetenv("QOO_SESSION");
 	qoo_reopen_init(&server);
+	qoo_widgets_start(&server);
 
 	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
 		server.ipc_path ? server.ipc_path : "(none)");
@@ -226,6 +228,7 @@ int main(int argc, char *argv[]) {
 	qoo_agent_stop(&server);
 	qoo_audience_finish(&server);
 	qoo_door_finish(&server);
+	qoo_widgets_finish();
 	qoo_ipc_finish(&server);
 	wl_display_destroy_clients(server.display);
 	/* The display is never torn down (see below), so remove its socket by

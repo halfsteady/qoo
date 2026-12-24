@@ -132,7 +132,7 @@ static struct qoo_toplevel *free_window_on(struct qoo_output *output,
 	for (int i = 0; i < n; i++) {
 		struct qoo_toplevel *toplevel = order[i];
 		if (toplevel->output == output && qoo_toplevel_visible(toplevel) &&
-				(toplevel->desktop == desktop ||
+				!toplevel->widget && (toplevel->desktop == desktop ||
 					(toplevel->sticky && desktop == output->desktop)) &&
 				qoo_toplevel_focus_count(toplevel) == 0 &&
 				!qoo_cursor_kept_from(cursor, toplevel)) {
@@ -664,6 +664,7 @@ void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
 		/* Looking gives no keys to the window and does not restack it. */
 		qoo_plane_reveal(cursor, window);
 	}
+	qoo_widget_visited(window, cursor);
 }
 
 /* Put a window on another desktop of its screen, without following it. */

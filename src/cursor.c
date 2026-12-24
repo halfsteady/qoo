@@ -45,6 +45,7 @@ static void cursor_restyled(struct qoo_cursor *cursor, bool named) {
 		cursor->snap_rect = NULL;
 	}
 	qoo_cursor_redraw(cursor);
+	qoo_widget_person(cursor, false);
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (cursor->focus == toplevel) {
@@ -509,6 +510,7 @@ static bool carries(struct qoo_cursor *cursor) {
 
 /* Stop driving whatever client seat this cursor's pointer was in. */
 void qoo_cursor_leave_cseat(struct qoo_cursor *cursor) {
+	qoo_widget_leave(cursor);
 	struct qoo_cseat *cs = cursor->pointer_cseat;
 	if (!cs) {
 		return;
@@ -590,6 +592,10 @@ static void cursor_update_snap(struct qoo_cursor *cursor) {
 	struct wlr_box area, screen;
 	struct qoo_output *at = NULL;
 	int desktop = qoo_cursor_desktop(cursor, &at);
+	if (cursor->grabbed->widget && !qoo_plane_on(at, desktop)) {
+		cursor->snap = QOO_TILE_NONE; // (it is as large as it is)
+		return;
+	}
 	if (qoo_plane_on(at, desktop)) {
 		/* An infinite desktop has no edges to fit it to: it goes on. */
 		cursor->snap = QOO_TILE_NONE;
@@ -651,6 +657,9 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 	qoo_toplevel_frame_box(cursor->grabbed, &box);
 	box.x = (int)floor(x - cursor->grab_x);
 	box.y = (int)floor(y - cursor->grab_y);
+	if (cursor->grabbed->widget) {
+		qoo_widget_align(cursor->grabbed, &box);
+	}
 	/* A title bar must never slide under the panel, out of reach. (On an infinite
 	 * desktop one may be further up already, of a window that is higher than what is
 	 * to be seen: it is not to jump.) */
@@ -686,7 +695,7 @@ static void cursor_process_resize(struct qoo_cursor *cursor) {
 	int right = cursor->grab_box.x + cursor->grab_box.width;
 	int top = cursor->grab_box.y;
 	int bottom = cursor->grab_box.y + cursor->grab_box.height;
-	int min_w = 120, min_h = 80;
+	int min_w = toplevel->widget ? 24 : 120, min_h = toplevel->widget ? 24 : 80;
 
 	if (cursor->resize_edges & WLR_EDGE_TOP) {
 		top = (int)border_y;
@@ -908,6 +917,16 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		}
 	}
 
+	/* In a widget everybody is by themselves, and in nobody's way. */
+	struct qoo_toplevel *widget = dragging ? NULL : qoo_widget_of(surface);
+	if (cursor->in != widget) {
+		qoo_cursor_leave_cseat(cursor);
+	}
+	if (widget) {
+		qoo_widget_motion(cursor, widget, sx, sy);
+		return;
+	}
+
 	struct qoo_cseat *cs = qoo_cseat_for_surface(server, surface);
 	if (dragging && !server->locked) {
 		bool over = qoo_drag_motion(cursor, cs, surface, sx, sy, time);
@@ -1026,6 +1045,7 @@ void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 	if (cursor->pointer_cseat && cursor->pointer_cseat->pointer_owner == cursor) {
 		wlr_seat_pointer_notify_clear_focus(cursor->pointer_cseat->seat);
 	}
+	qoo_widget_leave(cursor);
 	cursor_clear_grab(cursor);
 }
 
@@ -1094,7 +1114,7 @@ void qoo_cursor_forget_toplevel(struct qoo_cursor *cursor,
 	/* (A guest's keys go where they have clicked, and nowhere else.) */
 	for (int i = 0; i < n; i++) {
 		struct qoo_toplevel *candidate = order[i];
-		if ((!cursor->guest || cursor->own) && candidate != toplevel && qoo_toplevel_visible(candidate) &&
+		if (!candidate->widget && (!cursor->guest || cursor->own) && candidate != toplevel && qoo_toplevel_visible(candidate) &&
 				candidate->output == toplevel->output &&
 				qoo_toplevel_in_reach(candidate, cursor) &&
 				qoo_plane_in_view(cursor, candidate) &&
@@ -1175,7 +1195,8 @@ static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
 		struct qoo_cseat *target, uint32_t time, uint32_t button) {
 	qoo_cursor_update_pointer(cursor, time);
 	struct qoo_cseat *cs = cursor->pointer_cseat;
-	if (!cs || cs->pointer_owner != cursor || cs != target) {
+	if (cursor->in ? cursor->in != hit->toplevel :
+			!cs || cs->pointer_owner != cursor || cs != target) {
 		return;
 	}
 	if (cursor->buttons_down == 1 && hit->node) {
@@ -1188,6 +1209,10 @@ static void cursor_forward_press(struct qoo_cursor *cursor, struct qoo_hit *hit,
 	}
 	if (cursor->nforwarded < QOO_MAX_FORWARDED_BUTTONS) {
 		cursor->forwarded[cursor->nforwarded++] = button;
+		if (cursor->in) {
+			qoo_widget_button(cursor, time, button, true);
+			return;
+		}
 		cs->pressed_at = qoo_now_msec();
 		qoo_cseat_acted(cs, cursor);
 		qoo_cseat_by(cs, cursor);
@@ -1270,7 +1295,9 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 			}
 			cursor->forwarded[i] = cursor->forwarded[--cursor->nforwarded];
 			struct qoo_cseat *cs = cursor->pointer_cseat;
-			if (cs && cs->pointer_owner == cursor) {
+			if (cursor->in) {
+				qoo_widget_button(cursor, time, button, false);
+			} else if (cs && cs->pointer_owner == cursor) {
 				qoo_cseat_acted(cs, cursor);
 				qoo_cseat_by(cs, cursor);
 				hands_on(cursor, cs);
@@ -1383,6 +1410,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		qoo_plane_grab(cursor);
 		return;
 	}
+	qoo_widget_past(cursor, hit.toplevel);
 
 	if (hit.layer && !(cursor_on_bare(&hit) && qoo_plane_movable(cursor))) {
 		/* Another program's bar, launcher or notification. It may take
@@ -1475,6 +1503,7 @@ static void cursor_scroll_app(struct qoo_cursor *cursor, uint32_t time,
 		enum wl_pointer_axis_source source,
 		enum wl_pointer_axis_relative_direction direction) {
 	struct qoo_cseat *cs = cursor->pointer_cseat;
+	qoo_widget_scroll(cursor, orientation, delta);
 	if (cs && cs->pointer_owner == cursor) {
 		struct wlr_seat_pointer_state *state = &cs->seat->pointer_state;
 		if (state->sent_axis_source && state->cached_axis_source != source) {
@@ -1539,7 +1568,7 @@ void qoo_cursor_axis(struct qoo_cursor *cursor, uint32_t time,
 		if (hit.part != QOO_HIT_PANEL && hit.part != QOO_HIT_TOAST &&
 				qoo_plane_scroll(cursor, orientation, delta,
 				source == WL_POINTER_AXIS_SOURCE_WHEEL || delta_discrete != 0, mods,
-				cursor_on_bare(&hit))) {
+				cursor_on_bare(&hit) || qoo_widget_still(hit.toplevel))) {
 			return;
 		}
 	}
@@ -1804,6 +1833,7 @@ void qoo_cursor_destroy(struct qoo_cursor *cursor) {
 	qoo_cursor_end_interactive(cursor);
 	cursor_clear_grab(cursor);
 	qoo_cursor_leave_cseat(cursor);
+	qoo_widget_person(cursor, true);
 	qoo_drag_forget(cursor);
 	qoo_clip_drop(cursor);
 	qoo_primary_drop(cursor);

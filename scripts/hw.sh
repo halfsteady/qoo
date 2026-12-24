@@ -48,6 +48,7 @@ export WLR_RENDERER=${WLR_RENDERER:-pixman}   # software rendering: no GPU drive
 export FONTCONFIG_FILE=$D/etc/fonts/fonts.conf
 export LIBINPUT_QUIRKS_DIR=$D/share/libinput
 export PATH=$D/bin:$PATH
+[ ! -d "$PWD/dist-widgets/bin" ] || PATH=$PATH:$PWD/dist-widgets/bin   # (./dev widgets bundle)
 # The bundle's launcher entries (apps that run from the container) come
 # before whatever is installed on the machine itself.
 export XDG_DATA_DIRS=$D/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}

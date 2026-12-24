@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="qoo_widget_v1">
+  <copyright>
+    MIT License, as the rest of qoo.
+  </copyright>
+
+  <description summary="what qoo and its widgets have to say to each other">
+    A widget is a window that lies on the desktop itself. Several people can be in one at the
+    same time: each points, draws and types in it with a pointer, a colour and a place in the
+    text of their own. A wl_seat knows one pointer and one keyboard, so a widget is told by
+    these events who does what, and gets nothing from a wl_seat.
+
+    Only programs that come in by the widgets' own door find this (see src/widget.c). It says
+    who is here and what they type: but of nobody who may not use the widget, and nothing that
+    is not done in it.
+
+    Such a program has one surface at a time, no larger than 4096 points or 16 million pixels,
+    and that is a widget. What else it is to be (a window like any other, above the windows for
+    a while) is not for it to say, but for whoever started it, over the control socket.
+
+    A person is a number that stays theirs for as long as they are here.
+  </description>
+
+  <interface name="qoo_widget_manager_v1" version="1">
+    <enum name="error">
+      <entry name="too_late" value="0" summary="the window is shown already"/>
+      <entry name="twice" value="1" summary="the window is one already"/>
+      <entry name="more" value="2" summary="that is not a widget, or one too many, or too large"/>
+      <entry name="ticket" value="3" summary="that ticket is not good, or is not any more"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="get_widget">
+      <description summary="this window is a widget">
+        To be asked for before the window is first shown, once: a program that has shown its
+        ticket gets no other.
+      </description>
+      <arg name="id" type="new_id" interface="qoo_widget_v1"/>
+      <arg name="toplevel" type="object" interface="xdg_toplevel"/>
+    </request>
+  </interface>
+
+  <interface name="qoo_widget_v1" version="1">
+    <enum name="flag" bitfield="true">
+      <entry name="agent" value="1" summary="it is an agent"/>
+    </enum>
+    <enum name="mod" bitfield="true">
+      <entry name="shift" value="1"/>
+      <entry name="ctrl" value="2"/>
+      <entry name="alt" value="4"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="nothing more is said of it">
+        The window has to be gone before this.
+      </description>
+    </request>
+    <request name="restore">
+      <description summary="where it was, and whose it is">
+        Has to come before the first commit: without it nothing is shown. ticket=NAME, which
+        whoever started it has from the control socket (`widget-door`), good for once. What it
+        stands for was said there, one thing on a line: all that qoo said of it the last time
+        (where it was, whose it is and who may do less with it), or where it is to go:
+        output=NAME, desktop=N (from 1), x=N and y=N (from the corner of that desktop, in its
+        points), near=1 (as near to that as there is room among the other widgets); and what it
+        is to be: kind=window for one like any other, above=1 above the windows. What there is no
+        longer is left out.
+      </description>
+      <arg name="kept" type="string"/>
+    </request>
+    <request name="move">
+      <description summary="they took hold of it, and it goes along until they let go">
+        Ignored unless they have a button down in it, and may move it.
+      </description>
+      <arg name="person" type="uint"/>
+    </request>
+    <request name="resize">
+      <arg name="person" type="uint"/>
+      <arg name="edges" type="uint" summary="as in xdg_toplevel"/>
+    </request>
+    <request name="set_shape">
+      <description summary="what their pointer looks like while it is in here (a name as in CSS)"/>
+      <arg name="person" type="uint"/>
+      <arg name="shape" type="string"/>
+    </request>
+    <request name="set_scrolls">
+      <description summary="whether there is something in it to scroll">
+        If there is not, which is how it begins, the wheel is for the desktop behind it.
+      </description>
+      <arg name="on" type="uint"/>
+    </request>
+    <request name="set_menu">
+      <description summary="what it adds to the menu that qoo has for it">
+        Lines of WHAT=LABEL. Moving it to another desktop, who may use it and removing it are
+        there anyway.
+      </description>
+      <arg name="items" type="string"/>
+    </request>
+    <request name="menu">
+      <description summary="show them that menu"/>
+      <arg name="person" type="uint"/>
+    </request>
+    <request name="copy">
+      <description summary="put this on their clipboard: text, in a file">
+        Ignored unless they have just pressed a button or a key in it.
+      </description>
+      <arg name="person" type="uint"/>
+      <arg name="fd" type="fd"/>
+      <arg name="size" type="uint"/>
+    </request>
+    <request name="paste">
+      <description summary="what they have copied, please (see pasted)">
+        Ignored unless they have just pressed Ctrl+V or Shift+Insert in it.
+      </description>
+      <arg name="person" type="uint"/>
+    </request>
+
+    <event name="person">
+      <description summary="somebody who is in it now for the first time, or is called something else"/>
+      <arg name="id" type="uint"/>
+      <arg name="name" type="string"/>
+      <arg name="color" type="uint" summary="0xrrggbb"/>
+      <arg name="flags" type="uint" enum="flag"/>
+    </event>
+    <event name="gone">
+      <description summary="they have left, or may no longer use it">
+        What they were doing ends there, undone: a press is no click, a line that they were
+        drawing stops.
+      </description>
+      <arg name="id" type="uint"/>
+    </event>
+    <event name="motion">
+      <description summary="where they point, from its corner (the first one: they have come in)"/>
+      <arg name="person" type="uint"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </event>
+    <event name="leave">
+      <description summary="they point somewhere else; with a button down: that is taken from them, and is no click"/>
+      <arg name="person" type="uint"/>
+    </event>
+    <event name="button">
+      <arg name="person" type="uint"/>
+      <arg name="time" type="uint"/>
+      <arg name="button" type="uint" summary="as in linux/input-event-codes.h"/>
+      <arg name="down" type="uint"/>
+    </event>
+    <event name="scroll">
+      <arg name="person" type="uint"/>
+      <arg name="dx" type="fixed"/>
+      <arg name="dy" type="fixed"/>
+    </event>
+    <event name="focus">
+      <description summary="what they type goes to it, or no longer does"/>
+      <arg name="person" type="uint"/>
+      <arg name="on" type="uint"/>
+    </event>
+    <event name="key">
+      <description summary="a key went down, or is held and comes again"/>
+      <arg name="person" type="uint"/>
+      <arg name="sym" type="uint" summary="an xkb keysym"/>
+      <arg name="text" type="string" summary="what it types, if anything"/>
+      <arg name="mods" type="uint" enum="mod"/>
+    </event>
+    <event name="scale">
+      <description summary="how many pixels a point has, where it is seen from nearest by, in 120ths"/>
+      <arg name="scale" type="uint"/>
+    </event>
+    <event name="chosen">
+      <description summary="somebody chose something from its menu">
+        `remove`: it is to go, and is made to if it does not.
+      </description>
+      <arg name="person" type="uint"/>
+      <arg name="what" type="string"/>
+    </event>
+    <event name="pasted">
+      <arg name="person" type="uint"/>
+      <arg name="fd" type="fd"/>
+      <arg name="size" type="uint"/>
+    </event>
+    <event name="kept">
+      <description summary="where it is, or something else of it, has changed">
+        Once it has stayed so for a moment, or two seconds at the most. Whose it is and who may
+        use it is not said here, but only at the control socket (`kept` in `windows`), which a
+        widget does not have.
+      </description>
+      <arg name="what" type="string"/>
+    </event>
+  </interface>
+</protocol>

@@ -2,6 +2,7 @@
  * Installed applications, read from freedesktop .desktop files, plus the
  * search that the launcher runs over them.
  */
+#include <math.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -267,10 +268,11 @@ static int compare_names(const void *a, const void *b) {
 
 /* The apps a launcher offers. One opened by a cursor that is lent to a
  * program (not "session") leaves out the settings, and what ends or locks the
- * session ("ends", which is for whoever is there or has the say); and
+ * session ("ends", which is for whoever is there or has the say); one that goes from
+ * desktop to desktop by itself, the picture of all of them ("overview"); and
  * where what it starts runs in a container ("contained"), what is not there. */
 struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
-		bool ends, bool contained) {
+		bool ends, bool overview, bool contained) {
 	struct qoo_app_list *list = calloc(1, sizeof(*list));
 
 	struct qoo_app *app = list_add(list);
@@ -292,8 +294,17 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 		app->name = strdup("Lock screen");
 		app->detail = strdup("Cover the desktop until the password is typed");
 		app->exec = strdup("");
-		app->icon = strdup("system-lock-screen");
+		app->icon = strdup("qoo-lock");
 		app->builtin = QOO_APP_LOCK;
+	}
+
+	if (session && overview) {
+		app = list_add(list);
+		app->name = strdup("Desktops");
+		app->detail = strdup("All of them at once, and what is open on each");
+		app->exec = strdup("");
+		app->icon = strdup("qoo-desktops");
+		app->builtin = QOO_APP_DESKTOPS;
 	}
 
 	if (session) {
@@ -301,14 +312,22 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 		app->name = strdup("Settings");
 		app->detail = strdup("Desktops, qooers, agents and the rest of qoo");
 		app->exec = strdup("");
-		app->icon = strdup("preferences-system");
+		app->icon = strdup("qoo-settings");
 		app->builtin = QOO_APP_SETTINGS;
 		app = list_add(list);
 		app->name = strdup("Qooers");
 		app->detail = strdup("Who is here, and what each of them may do");
 		app->exec = strdup("");
-		app->icon = strdup("system-users");
+		app->icon = strdup("qoo-qooers");
 		app->builtin = QOO_APP_QOOERS;
+		if (qoo_widgets_there(server)) {
+			app = list_add(list);
+			app->name = strdup("Widgets");
+			app->detail = strdup("Add one to this desktop, or say what you would like");
+			app->exec = strdup("");
+			app->icon = strdup("qoo-widgets");
+			app->builtin = QOO_APP_WIDGETS;
+		}
 	}
 
 	if (ends) {
@@ -316,6 +335,7 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 		app->name = strdup("Quit qoo");
 		app->detail = strdup("End this session");
 		app->exec = strdup("");
+		app->icon = strdup("qoo-quit");
 		app->builtin = QOO_APP_QUIT;
 	}
 
@@ -379,8 +399,8 @@ static int score_app(const struct qoo_app *app, const char *query) {
 	if (hit && (hit[-1] == ' ' || hit[-1] == '-')) {
 		return 80;  // a later word starts with it
 	}
-	if (hit) {
-		return 60;
+	if (hit) { // ("top" is a program, and not how anybody asks for the Desktops)
+		return app->builtin == QOO_APP_NORMAL ? 60 : 30;
 	}
 	if (starts_a_word(app->detail, query) || starts_a_word(app->exec, query)) {
 		return 30;
@@ -607,7 +627,7 @@ static struct known *known_app(struct qoo_server *server, const char *app_id) {
 		}
 	}
 	const char *icon = NULL, *name = NULL;
-	struct qoo_app_list *list = qoo_apps_load(server, true, true, false);
+	struct qoo_app_list *list = qoo_apps_load(server, true, true, true, false);
 	for (int pass = 0; pass < 3 && !name; pass++) {
 		for (int i = 0; i < list->count && !name; i++) {
 			struct qoo_app *app = &list->apps[i];
@@ -641,6 +661,10 @@ static struct known *known_app(struct qoo_server *server, const char *app_id) {
 				name = app->name;
 			}
 		}
+	}
+	if (!strcmp(app_id, "qoo.widgets")) {
+		icon = "qoo-widgets"; // (our own: see below)
+		name = "Widgets";
 	}
 	if (!icon && !strchr(app_id, '/') && qoo_icon(app_id)) {
 		icon = app_id; // no launcher entry, but an icon of that name exists
@@ -684,9 +708,117 @@ const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id) {
 	return made;
 }
 
+/* Four tiles, one of them round: no theme has an icon for this. */
+static void draw_widgets_icon(cairo_t *cr, double x, double y, double size) {
+	static const double colors[4][3] = {{0.42, 0.62, 1}, {1, 0.72, 0.36}, {0.35, 0.84, 0.66},
+		{0.79, 0.61, 1}};
+	double gap = size * 0.1, tile = (size - gap) / 2 - size * 0.04, from = size * 0.04;
+	for (int i = 0; i < 4; i++) {
+		double tx = x + from + (i % 2) * (tile + gap), ty = y + from + (i / 2) * (tile + gap);
+		double r = i == 1 ? tile / 2 : tile * 0.28;
+		qoo_rounded_rect(cr, tx, ty, tile, tile, r);
+		cairo_set_source_rgb(cr, colors[i][0], colors[i][1], colors[i][2]);
+		cairo_fill(cr);
+	}
+}
+
+/* And those of qoo's other own apps, drawn like that one: they are in a row together.
+ * (Each in a square of 24.) */
+static void ink(cairo_t *cr, uint32_t rgb) {
+	cairo_set_source_rgb(cr, (rgb >> 16) / 255.0, (rgb >> 8 & 255) / 255.0, (rgb & 255) / 255.0);
+}
+
+static void draw_person(cairo_t *cr, double x, double head, double top, uint32_t rgb) {
+	ink(cr, rgb);
+	cairo_arc(cr, x, top + head, head, 0, 2 * M_PI);
+	cairo_fill(cr);
+	double w = head * 1.95, y = top + head * 2 + 1.3;
+	cairo_move_to(cr, x - w, 21);
+	cairo_curve_to(cr, x - w, y + 1, x - w * 0.6, y, x, y);
+	cairo_curve_to(cr, x + w * 0.6, y, x + w, y + 1, x + w, 21);
+	cairo_close_path(cr);
+	cairo_fill(cr);
+}
+
+static bool draw_own_icon(cairo_t *cr, const char *icon, double x, double y, double size) {
+	if (strncmp(icon, "qoo-", 4)) {
+		return false;
+	} else if (!strcmp(icon, "qoo-widgets")) {
+		draw_widgets_icon(cr, x, y, size);
+		return true;
+	}
+	cairo_save(cr);
+	cairo_new_path(cr); // (what was written before leaves off somewhere)
+	cairo_translate(cr, x, y);
+	cairo_scale(cr, size / 24, size / 24);
+	cairo_push_group(cr); // (what is cut out of one is not cut out of what it is on)
+	bool known = true;
+	if (!strcmp(icon, "qoo-desktops")) { // one before the other
+		qoo_rounded_rect(cr, 7, 3, 16, 12, 2.6);
+		ink(cr, 0x57618a);
+		cairo_fill(cr);
+		qoo_rounded_rect(cr, 0, 7.6, 18.4, 14.4, 3.4); // (a gap between them)
+		cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
+		cairo_fill(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		qoo_rounded_rect(cr, 1, 9, 16, 12, 2.6);
+		ink(cr, 0x6b9eff);
+		cairo_fill(cr);
+	} else if (!strcmp(icon, "qoo-qooers")) {
+		draw_person(cr, 16.4, 3.3, 4.6, 0xffb85c);
+		cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
+		cairo_set_line_width(cr, 2.6);
+		cairo_arc(cr, 8.6, 7.2, 4.1, 0, 2 * M_PI);
+		cairo_stroke(cr);
+		cairo_arc(cr, 8.6, 20.6, 8.2, M_PI, 2 * M_PI);
+		cairo_stroke(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		draw_person(cr, 8.6, 4, 3.2, 0x59d6a8);
+	} else if (!strcmp(icon, "qoo-settings")) {
+		ink(cr, 0xa9b1c6);
+		cairo_translate(cr, 12, 12);
+		for (int i = 0; i < 8; i++) {
+			qoo_rounded_rect(cr, -2.1, -10.8, 4.2, 6, 1.3);
+			cairo_fill(cr);
+			cairo_rotate(cr, M_PI / 4);
+		}
+		cairo_set_line_width(cr, 5);
+		cairo_arc(cr, 0, 0, 5.7, 0, 2 * M_PI);
+		cairo_stroke(cr);
+	} else if (!strcmp(icon, "qoo-lock")) {
+		ink(cr, 0xc99cff);
+		cairo_set_line_width(cr, 2.6);
+		cairo_arc(cr, 12, 8.2, 4.6, M_PI, 2 * M_PI);
+		cairo_line_to(cr, 16.6, 12);
+		cairo_move_to(cr, 7.4, 8.2);
+		cairo_line_to(cr, 7.4, 12);
+		cairo_stroke(cr);
+		qoo_rounded_rect(cr, 4, 10.6, 16, 11, 2.8);
+		cairo_fill(cr);
+	} else if (!strcmp(icon, "qoo-quit")) {
+		ink(cr, 0xf0787f);
+		cairo_set_line_width(cr, 2.7);
+		cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+		cairo_arc(cr, 12, 13, 8, -M_PI / 2 + 0.72, 1.5 * M_PI - 0.72);
+		cairo_stroke(cr);
+		cairo_move_to(cr, 12, 3.4);
+		cairo_line_to(cr, 12, 12);
+		cairo_stroke(cr);
+	} else {
+		known = false;
+	}
+	cairo_pop_group_to_source(cr);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	return known;
+}
+
 /* Draw an icon scaled into a square, or a lettered tile if there is none. */
 void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 		double x, double y, double size) {
+	if (icon && draw_own_icon(cr, icon, x, y, size)) {
+		return;
+	}
 	cairo_surface_t *surface = qoo_icon(icon);
 	if (!surface) {
 		qoo_draw_letter_tile(cr, fallback_name, x, y, size);

@@ -55,6 +55,7 @@ protocol_xmls = {
   'wlr-layer-shell-unstable-v1': 'protocol/wlr-layer-shell-unstable-v1.xml',
   'wlr-output-management-unstable-v1': 'protocol/wlr-output-management-unstable-v1.xml',
   'virtual-keyboard-unstable-v1': 'protocol/virtual-keyboard-unstable-v1.xml',
+  'qoo-widget-v1': 'protocol/qoo-widget-v1.xml',
 }
 
 protocol_headers = []
@@ -73,6 +74,16 @@ vkbd_protocol_c = custom_target('virtual-keyboard-unstable-v1-protocol-c',
   output: 'virtual-keyboard-unstable-v1-protocol.c',
   command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
+
+# (And what its widgets are told, see src/widget.c: about a window, by the name that has.)
+widget_protocol_c = []
+foreach name : ['qoo-widget-v1', 'xdg-shell']
+  widget_protocol_c += custom_target(name + '-protocol-c',
+    input: protocol_xmls[name],
+    output: name + '-protocol.c',
+    command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+  )
+endforeach
 
 # (And this, for the screens of their own that people have, see src/capture.c.)
 capture_protocol_c = []
@@ -140,8 +151,10 @@ executable('qoo',
     'src/foreign.c',
     'src/view.c',
     'src/vkbd.c',
+    'src/widget.c',
     protocol_headers,
     vkbd_protocol_c,
+    widget_protocol_c,
     capture_protocol_c,
     changelog_h,
   ],

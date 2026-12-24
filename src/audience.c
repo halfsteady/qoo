@@ -538,6 +538,9 @@ static int audience_look(void *data) {
 
 /* Something is not where it was, or came, or went: look at once. */
 void qoo_audience_touch(struct qoo_server *server) {
+	if (!wl_list_empty(&server->audiences)) {
+		qoo_widgets_look(server);
+	}
 	struct qoo_audience *audience;
 	wl_list_for_each(audience, &server->audiences, link) {
 		if (!audience->dirty) {

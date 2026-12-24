@@ -477,7 +477,7 @@ static int compare(const void *a, const void *b) {
 
 static bool ordinary(struct qoo_toplevel *w) {
 	return w->mapped && !w->loan && !w->cseat->door && !w->xdg_toplevel->parent &&
-		!w->started_by[0];
+		!w->started_by[0] && !w->widget && !w->cseat->widget;
 }
 
 /* Whose it is, and where it is, if it is to be remembered. */

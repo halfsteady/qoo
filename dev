@@ -19,6 +19,9 @@
 #   ./dev mac test     its tests, with a pretend Mac
 #   ./dev mac bundle   collect it and its libraries into ./dist-mac for this machine
 #   ./dev mac setup NAME USER@ADDRESS   the way to a Mac, and "Mac windows" in the Apps menu
+#   ./dev widgets build    widgets on the desktop, see widgets/README.md
+#   ./dev widgets test     their tests
+#   ./dev widgets bundle   collect them into ./dist-widgets, where qoo finds them
 set -e
 cd "$(dirname "$0")"
 # Run something and show the last line of what it says; all of it, and stop,
@@ -86,6 +89,24 @@ mac)
 		;;
 	esac
 	;;
+widgets)
+	quiet docker build -t qoo-widgets-dev widgets
+	WIDGETS="docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp/home -v $PWD:/src -w /src qoo-widgets-dev"
+	$WIDGETS sh -c 'cd widgets && { test -d build || meson setup build >/dev/null; } && ninja -C build'
+	case "${2:-}" in
+	build) ;;
+	bundle) $WIDGETS sh widgets/bundle.sh ;;
+	test)
+		shift 2
+		$WIDGETS sh -c 'test -d build || meson setup build >/dev/null; ninja -C build >/dev/null &&
+			OUT=/src/tests/out/widgets python3 widgets/tests/run.py "$@"' sh "$@"
+		;;
+	*)
+		echo "usage: ./dev widgets build | bundle | test [NAME...]"
+		exit 1
+		;;
+	esac
+	;;
 agent)
 	shift
 	exec docker exec -e XDG_RUNTIME_DIR=/tmp/run qoo-demo python3 /src/scripts/agent-demo.py "$@"
@@ -99,7 +120,7 @@ shot)
 	echo "wrote ${2:-qoo-demo.png}"
 	;;
 *)
-	sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
 	exit 1
 	;;
 esac

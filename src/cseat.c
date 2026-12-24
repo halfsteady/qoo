@@ -24,10 +24,11 @@ static bool global_filter(const struct wl_client *client,
 		struct qoo_cseat *asking;
 		wl_list_for_each(asking, &server->cseats, link) {
 			if (asking->client == client) {
-				return !asking->door || qoo_door_lets(global);
+				return asking->widget ? qoo_widget_lets(global) :
+					!qoo_widget_global(global) && (!asking->door || qoo_door_lets(global));
 			}
 		}
-		return !server->door_coming; // (not one of them yet)
+		return !server->door_coming && !qoo_widget_global(global); // (not one of them yet)
 	}
 	struct wlr_seat *seat = wl_global_get_user_data(global);
 	if (seat == NULL) {
@@ -38,7 +39,7 @@ static bool global_filter(const struct wl_client *client,
 		// wlr_seat_create() announces the global before we can tag it.
 		return client == server->seat_for_client;
 	}
-	return cs->client == client;
+	return cs->client == client && !cs->widget;
 }
 
 struct qoo_cseat *qoo_cseat_for_client(struct qoo_server *server,
@@ -297,6 +298,7 @@ static void server_client_created(struct wl_listener *listener, void *data) {
 	cs->server = server;
 	cs->client = client;
 	cs->door = server->door_coming;
+	cs->widget = qoo_widget_coming();
 	wl_client_get_credentials(client, &cs->pid, NULL, NULL);
 
 	server->seat_for_client = client;
