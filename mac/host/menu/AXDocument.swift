@@ -6,7 +6,7 @@ import ApplicationServices
 actor TextEditDriver: DocumentDriver {
     func perform(_ request: DocumentRequest, anchor: SelectionAnchor?) async throws -> SelectionAnchor? {
         let document = try AXDocument(request)
-        return try document.apply(request.action.screenPoints(origin: document.frame.origin), anchor: anchor)
+        return try await document.apply(request.action.screenPoints(origin: document.frame.origin), anchor: anchor)
     }
 }
 
@@ -201,6 +201,7 @@ private struct AXDocument: DocumentTree {
               let value = node.get(kAXValueAttribute) as? Int, value == 0 || value == 1 else { return nil }
         return value == 1
     }
+    func radio(_ node: Element) -> Bool { node.get(kAXRoleAttribute) as? String == kAXRadioButtonRole }
     func press(_ node: Element) throws {
         guard windowOf(node) == window, toggleState(node) != nil, try Self.check(request) == frame,
               !Task.isCancelled else { throw InputOutcome.dropped }
@@ -228,6 +229,11 @@ private struct AXDocument: DocumentTree {
     }
     func replace(_ node: Element, _ text: String) throws {
         try write(node, kAXSelectedTextAttribute, text as CFString)
+    }
+    func viewport(_ node: Element) -> (frame: CGRect, document: Double)? {
+        guard let area = node.child(kAXParentAttribute), area.get(kAXRoleAttribute) as? String == kAXScrollAreaRole,
+              windowOf(area) == window, let document = node.frame, let viewport = area.frame else { return nil }
+        return (viewport, document.height)
     }
     func verticalBar(_ node: Element) -> (Element, VerticalBar)? {
         guard let area = node.child(kAXParentAttribute), area.get(kAXRoleAttribute) as? String == kAXScrollAreaRole,

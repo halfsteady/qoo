@@ -54,7 +54,7 @@ struct VerticalBar {
         guard [value, low, high, document, viewport, points].allSatisfy(\.isFinite),
               high > low, (low...high).contains(value), viewport > 0, document > viewport else { return nil }
         let next = min(high, max(low, value + points / (document - viewport) * (high - low)))
-        return next == value ? nil : next
+        return next
     }
 }
 
@@ -72,6 +72,7 @@ protocol DocumentTree {
     func hit(_ point: CGPoint) -> Node?
     func editable(_ node: Node) -> Bool
     func toggleState(_ node: Node) -> Bool?
+    func radio(_ node: Node) -> Bool
     func press(_ node: Node) throws
     func setMain() throws
     func focus(_ node: Node) throws
@@ -79,6 +80,7 @@ protocol DocumentTree {
     func selection(_ node: Node) -> NSRange?
     func select(_ node: Node, _ range: NSRange) throws
     func replace(_ node: Node, _ text: String) throws
+    func viewport(_ node: Node) -> (frame: CGRect, document: Double)?
     func verticalBar(_ node: Node) -> (Node, VerticalBar)?
     func setValue(_ bar: Node, _ value: Double) throws
     func barValue(_ bar: Node) -> Double?
@@ -97,40 +99,57 @@ extension DocumentTree {
         return field
     }
 
-    func apply(_ action: DocumentAction, anchor: SelectionAnchor?) throws -> SelectionAnchor? {
+    private func scroll(_ field: Node, by points: Double) throws {
+        guard let view = viewport(field), view.frame.height > 0, view.document > 0,
+              view.frame.height.isFinite, view.document.isFinite else { throw InputOutcome.unsupported }
+        if view.document <= view.frame.height { return }
+        guard let (bar, metrics) = verticalBar(field), windowOf(bar) == window,
+              let goal = metrics.goal(points) else { throw InputOutcome.unsupported }
+        if goal == metrics.value { return }
+        guard mainWindow() == window, windowOf(field) == window, editable(field) else { throw InputOutcome.dropped }
         try validate()
-        if case let .scroll(point, points) = action {
-            let field = try text(at: point)
-            guard let (bar, metrics) = verticalBar(field), windowOf(bar) == window,
-                  let goal = metrics.goal(points) else { throw InputOutcome.unsupported }
-            guard try text(at: point) == field else { throw InputOutcome.dropped }
+        try setValue(bar, goal)
+        guard let result = barValue(bar), (metrics.low...metrics.high).contains(result),
+              (goal - metrics.value) * (result - metrics.value) > 0 else { throw InputOutcome.unsupported }
+    }
+
+    // AXMain can settle asynchronously. Write exactly once, then wait only
+    // for readback, on the driver's executor. Hit testing before this can
+    // return a different TextEdit document covering our target.
+    func apply(_ action: DocumentAction, anchor: SelectionAnchor?,
+               isolation: isolated (any Actor)? = #isolation) async throws -> SelectionAnchor? {
+        try validate()
+        guard let main = mainWindow() else { throw InputOutcome.denied }
+        if main != window {
             try validate()
-            try setValue(bar, goal)
-            guard let result = barValue(bar), (metrics.low...metrics.high).contains(result),
-                  (goal - metrics.value) * (result - metrics.value) > 0 else { throw InputOutcome.unsupported }
+            try setMain()
+            let until = ContinuousClock.now + .milliseconds(100)
+            while .now < until && (try? current()) == nil {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try validate()
+        }
+        var field = try current()
+        if case let .scroll(point, points) = action {
+            let target = try text(at: point)
+            try scroll(target, by: points)
             return nil
         }
-        // Reject unsupported controls before attempting to change AXMain.
         var clicked: Node?
         var toggle: Bool?
         if case let .click(start, end) = action {
             guard let node = hit(start), windowOf(node) == window, hit(end) == node else { throw InputOutcome.unsupported }
             if !editable(node) {
-                guard start == end, let state = toggleState(node) else { throw InputOutcome.unsupported }
+                guard abs(start.x - end.x) <= 3, abs(start.y - end.y) <= 3,
+                      let state = toggleState(node) else { throw InputOutcome.unsupported }
                 toggle = state
             }
             clicked = node
         }
-        guard let main = mainWindow() else { throw InputOutcome.denied }
-        if main != window {
+        if let clicked, let toggle, case let .click(start, end) = action {
+            guard hit(start) == clicked, hit(end) == clicked, toggleState(clicked) == toggle else { throw InputOutcome.dropped }
             try validate()
-            try setMain()
-            try validate()
-        }
-        var field = try current()
-        if let clicked, let toggle, case let .click(start, _) = action {
-            guard hit(start) == clicked, toggleState(clicked) == toggle else { throw InputOutcome.dropped }
-            try validate()
+            if toggle && radio(clicked) { return nil }
             try press(clicked)
             guard toggleState(clicked) == !toggle else { throw InputOutcome.unsupported }
             return nil
