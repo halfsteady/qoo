@@ -35,7 +35,7 @@ enum ScreenState {
     private var ceiling = 4096
     private var window: UInt32 = 0
     private var serial: UInt32 = 0
-    private var geometry: UInt32 = 0
+    private(set) var geometry: UInt32 = 0
     private var credit = PictureCredit()
     private(set) var lastPing = ProcessInfo.processInfo.systemUptime
     private(set) var layout: PictureLayout?

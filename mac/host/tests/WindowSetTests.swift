@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-@MainActor private final class FakeStream: WindowStream {
+@MainActor final class FakeStream: WindowStream {
     let session: WindowSession
     let fail: () -> Void
     var stopped = false
@@ -15,7 +15,7 @@ import CoreGraphics
     func stop() { stopped = true }
 }
 
-@MainActor private final class FakeWindows: WindowSource {
+@MainActor final class FakeWindows: WindowSource {
     var authorized = false
     var rows = [ListedWindow]()
     var streams = [UInt32: FakeStream]()

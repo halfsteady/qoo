@@ -109,7 +109,7 @@ host-app: build/QooMacHost menu/Info.plist
 	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(HOST_APP)"
 	codesign --verify --strict "$(HOST_APP)"
 
-build/menu-tests: $(MENU) tests/MenuTests.swift tests/AppTests.swift tests/WindowSetTests.swift tests/DocumentTests.swift Makefile
+build/menu-tests: $(MENU) tests/MenuTests.swift tests/AppTests.swift tests/WindowSetTests.swift tests/DocumentTests.swift tests/InputSessionTests.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 

@@ -34,6 +34,7 @@ import Foundation
         defer { try? FileManager.default.removeItem(at: folder) }
         let socket = folder.appendingPathComponent("s").path
         try documentChecks()
+        try await inputChecks()
         try await windowChecks()
         try await historyChecks(folder: folder)
         try await appChecks(folder: folder.path)

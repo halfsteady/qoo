@@ -38,13 +38,15 @@ struct SharedApp: Codable, Hashable, Sendable {
     init(apps: any AppAccess, available: @escaping () -> Bool,
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          discard: @escaping (UInt32, Bool) -> Bool = { _, _ in false },
+         inputStatus: @escaping () -> InputStatus = { .viewOnly }, driver: any DocumentDriver = TextEditDriver(),
          output: @escaping (Data) throws -> Void) throws {
         self.apps = apps
         self.available = available
         let connection = try Connection(output: output)
         peer = connection
         windows = apps.source.map { WindowSet(peer: connection, source: $0, history: apps.history,
-                                              available: available, now: now, discard: discard) }
+                                              available: available, now: now, discard: discard,
+                                              inputStatus: inputStatus, driver: driver) }
     }
 
     private func show(_ id: UInt32, _ on: Bool) throws {
@@ -60,6 +62,7 @@ struct SharedApp: Codable, Hashable, Sendable {
 
     func refresh() throws {
         guard greeted, !peer.ended else { return }
+        try windows?.refreshInput()
         let selected = apps.allowed
         for id in known.keys.sorted() {
             guard let app = known[id], !selected.contains(app) else { continue }
@@ -151,7 +154,8 @@ struct SharedApp: Codable, Hashable, Sendable {
             }
         case .button(_, let seq, _, _, _), .scroll(_, let seq, _, _, _, _, _),
              .key(_, let seq, _, _, _, _, _, _):
-            try peer.send(.result(seq, 3), id: id)
+            if let windows { try windows.receive(id, message) }
+            else { try peer.send(.result(seq, 3), id: id) }
         default: try windows?.receive(id, message)
         }
     }
