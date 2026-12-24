@@ -910,7 +910,7 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 	// Leave space for two whole rows on a phone on its side.
 	int gap = page->height < 330 ? 2 : GAP;
 	if (page->height < 330) y = 6;
-	y = add_text(app, PANE_TOP, "Start with General. What is set for a desktop counts instead. "
+	y = add_text(app, PANE_TOP, "What is set for a desktop counts more than what is set in general. "
 		"What is set for a window counts most.", x, y, w) + gap;
 	bool beside = app->searchable && n > app->columns && w >= 540;
 	int find_w = beside ? w - 280 : w;

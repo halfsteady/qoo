@@ -693,6 +693,7 @@ the main screen, behind *Admin* in the bar:
   where they are, change their name or colour, pause a loan, or show them out.
 - *Who may what*: everybody and every desktop in one table. Press a square to change
   it; one with a frame was chosen for that desktop.
+  With ten people or more there is a field here and above the list to find them by name.
 - *Somebody new*: whether they are asked about, and what new people and agents may do.
 
 On a phone held upright the list comes first, and somebody's page after it. Who is no admin finds
