@@ -248,7 +248,7 @@ void qoo_settings_save(struct qoo_server *server) {
 		return;
 	}
 	fputs("# Written by qoo (Settings). Your own settings go in ./config.\n", file);
-	qsort(server->kv, server->nkv, sizeof(*server->kv), kv_compare);
+	if (server->nkv > 1) qsort(server->kv, server->nkv, sizeof(*server->kv), kv_compare);
 	for (int i = 0; i < server->nkv; i++) {
 		fprintf(file, "%s = %s\n", server->kv[i].key, server->kv[i].value);
 	}
