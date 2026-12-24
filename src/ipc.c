@@ -1479,9 +1479,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			if (!arg_agent(server, &rest, &who, &on, out)) return;
 			struct qoo_access *access = &output->desktop_access[which];
 			bool done = !output->desktop_owner[which] && (!say_on(access, who, on, &level) ||
-				qoo_desktop_say(output, which, who, level));
+				!qoo_desktop_change(output, which, who, level));
 			while (done && !who && !on && (each = still_open(server, access))) {
-				qoo_desktop_say(output, which, each, QOO_UNSAID);
+				qoo_desktop_change(output, which, each, QOO_UNSAID);
 			}
 			if (!done) {
 				reply_error(out, output->desktop_owner[which] ? "that one is a "

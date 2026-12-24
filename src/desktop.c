@@ -1296,37 +1296,37 @@ static void desktops_said(struct qoo_output *output, uint32_t closed_to) {
  * desktop. Nothing: they are kept off it, though never off the last one that is
  * open to them. One that is opened to them (`in`) is so at once, also if they are
  * being kept to others. Of an admin nothing is said: they may do everything. */
-static bool desktop_say(struct qoo_output *output, int desktop, struct qoo_person *who,
+static const char *desktop_say(struct qoo_output *output, int desktop, struct qoo_person *who,
 		enum qoo_level level, bool in) {
 	if (desktop < 0 || desktop >= output->ndesktops || output->desktop_owner[desktop]) {
-		return false; // (one made for a full-screen window goes with another)
+		return "That desktop goes with another.";
 	} else if (who && who->admin && level) {
-		return false;
+		return "An admin may use every desktop.";
 	}
 	struct qoo_access *access = &output->desktop_access[desktop];
 	enum qoo_level before = qoo_access_said(access, who ? who->id : 0);
 	in = in && who && qoo_kept_off(who, output, desktop);
 	if (before == level && !in) {
-		return true;
+		return NULL;
 	}
 	int had = who ? left_to(who, output) : 0;
 	qoo_access_before(output->server);
 	if (!qoo_access_say(access, who ? who->id : 0, level)) {
-		return false;
+		return "The list of permissions for this desktop is full. Remove one before adding another.";
 	}
 	/* (Taking back that they may be here can come to the same.) */
 	if (who && !who->outside && had > 0 && left_to(who, output) == 0) {
 		qoo_access_say(access, who->id, before);
-		return false;
+		return "It is the last desktop they may be on. Let them onto another one first.";
 	}
 	if (in) {
 		qoo_kept_to(who, output, desktop);
 	}
 	desktops_said(output, who && level <= QOO_NOTHING ? who->id : 0);
-	return true;
+	return NULL;
 }
 
-bool qoo_desktop_say(struct qoo_output *output, int desktop, struct qoo_person *who,
+const char *qoo_desktop_change(struct qoo_output *output, int desktop, struct qoo_person *who,
 		enum qoo_level level) {
 	return desktop_say(output, desktop, who, level, level > QOO_NOTHING);
 }
@@ -1341,7 +1341,7 @@ bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 	enum qoo_level said = qoo_access_said(&output->desktop_access[desktop], cursor->who->id);
 	enum qoo_level level = !open ? QOO_NOTHING : said > QOO_NOTHING ? said : QOO_UNSAID;
 	return open == qoo_desktop_open_to(output, desktop, cursor) ||
-		desktop_say(output, desktop, cursor->who, level, open);
+		!desktop_say(output, desktop, cursor->who, level, open);
 }
 
 /* Keep a cursor to one desktop for now: that one and no other, of any screen. Or

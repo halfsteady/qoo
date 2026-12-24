@@ -15342,6 +15342,38 @@ def test_people_are_written_together(s):
 test_people_are_written_together.settings = ""
 
 
+def test_qooers_says_when_a_list_is_full(s):
+    """A seat and a saved person can need separate rows. When the last
+    row goes, the next change is explained, and can be retried."""
+    other = s.new_cursor("Extra")
+    who = person(s, other)
+    s.cmd("person", who, "admin", "off")
+    window = s.spawn_window(other, "foot -T Notes cat")["id"]
+    out = screen_name(s)
+    for n in range(64):
+        saved = s.cmd("person", "new", text=f"Desk {n}")["person"]["id"]
+        s.cmd("person", saved, "desktop", out, 2, "see")
+        s.cmd("person", saved, "window", window, "see")
+
+    def try_both():
+        qooers(s, who)
+        for row in ("desk-2", f"win-{window}"):
+            click_row(s, row)
+            click_row(s, "pick-use")
+        s.cmd("sheet", 1, "close")
+
+    try_both()
+    notices = [n["body"] for n in s.notifications() if n["summary"] == "That was not done"]
+    for what in ("window", "desktop"):
+        assert any(what in notice and "full" in notice for notice in notices), notices
+    assert str(who) not in s.windows()[window]["access"]["people"]
+    s.cmd("person", saved, "forget")
+    try_both()
+    assert s.windows()[window]["access"]["people"][str(who)] == "use"
+    assert f"c:{other}=use" in s.cmd("settings")["settings"]["desktop_access." + out]
+    s.alive()
+
+
 def test_many_named_accounts(s):
     """The last account still has its own rights after removing one in
     the middle, filling that place and starting again."""
@@ -23848,6 +23880,7 @@ TESTS = [
     test_nobody_is_left_behind_by_what_is_said_of_them,
     test_somebody_shows_themselves_out,
     test_people_are_written_together,
+    test_qooers_says_when_a_list_is_full,
     test_many_named_accounts,
     test_first_owner_at_capacity,
     test_people_are_known_by_name,

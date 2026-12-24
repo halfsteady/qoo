@@ -577,7 +577,7 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		} else if (who && who->admin && level) {
 			return ADMINS_MAY;
 		} else if (!qoo_window_say(toplevel, id, (enum qoo_level)level)) {
-			return "something was said of too many there already";
+			return QOO_WINDOW_FULL;
 		}
 	} else if (!strcmp(what, "desktop")) {
 		struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
@@ -587,10 +587,9 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 			return output && level >= 0 ? "no such desktop" : USAGE;
 		} else if (who && who->admin && level) {
 			return ADMINS_MAY;
-		} else if (!qoo_desktop_say(output, desktop, who, (enum qoo_level)level)) {
-			return "that cannot be: it is the last one left to them, or one that goes "
-				"with another";
 		}
+		const char *why = qoo_desktop_change(output, desktop, who, (enum qoo_level)level);
+		if (why) return why;
 	} else if (who && !strcmp(what, "level")) {
 		int level = qoo_level_by_name(qoo_next_word(&rest));
 		if (level <= QOO_UNSAID) {

@@ -1433,6 +1433,7 @@ bool qoo_held(struct qoo_cursor *cursor);
 void qoo_access_sweep(struct qoo_server *server);
 void qoo_access_before(struct qoo_server *server);
 void qoo_access_after(struct qoo_server *server);
+#define QOO_WINDOW_FULL "The list of permissions for this window is full. Remove one before adding another."
 bool qoo_window_say(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
 bool qoo_window_allow_one(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
 void qoo_access_forget(struct qoo_server *server, uint32_t who);
@@ -1886,7 +1887,8 @@ bool qoo_desktop_count_for(struct qoo_output *output, int desktop,
 bool qoo_cursor_restricted(struct qoo_cursor *cursor);
 bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
-bool qoo_desktop_say(struct qoo_output *output, int desktop, struct qoo_person *who,
+/* NULL on success, otherwise the reason to give the person who asked. */
+const char *qoo_desktop_change(struct qoo_output *output, int desktop, struct qoo_person *who,
 	enum qoo_level level);
 void qoo_desktop_set_color(struct qoo_output *output, int desktop, uint32_t color);
 void qoo_desktop_next_color(struct qoo_output *output, int desktop);

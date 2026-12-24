@@ -4176,15 +4176,15 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_DESK_LEVEL:
 		if (output) {
 			struct qoo_person *of = row.a ? qoo_person_by_id(server, row.a) : NULL;
-			if ((of ? !of->admin : !row.a) && !qoo_desktop_say(output, row.b, of, level)) {
-				qoo_notify_show(server, cursor, "That was not done", "It is the last "
-					"desktop they may be on. Let them onto another one first.");
+			if (of ? !of->admin : !row.a) {
+				const char *why = qoo_desktop_change(output, row.b, of, level);
+				if (why) qoo_notify_show(server, cursor, "That was not done", why);
 			}
 		}
 		break;
 	case ACT_WIN_LEVEL:
-		if (!row.a || qoo_person_by_id(server, row.a)) {
-			qoo_window_say(window, row.a, level);
+		if ((!row.a || qoo_person_by_id(server, row.a)) && !qoo_window_say(window, row.a, level)) {
+			qoo_notify_show(server, cursor, "That was not done", QOO_WINDOW_FULL);
 		}
 		break;
 
@@ -4275,9 +4275,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_person_admin(who, !who->admin);
 		break;
 	case ACT_Q_DESK:
-		if (output && !who->admin && !qoo_desktop_say(output, row.b, who, level)) {
-			qoo_notify_show(server, cursor, "That was not done", "It is the last "
-				"desktop they may be on. Let them onto another one first.");
+		if (output && !who->admin) {
+			const char *why = qoo_desktop_change(output, row.b, who, level);
+			if (why) qoo_notify_show(server, cursor, "That was not done", why);
 		}
 		break;
 	case ACT_Q_ONLY:
