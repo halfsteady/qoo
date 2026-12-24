@@ -226,10 +226,24 @@ private final class Faults: PictureEncoder {
         pump.accept(try synthetic(initial, luma: 145)) // stale desktop size
         pump.accept(try synthetic(smaller, luma: 170))
         try await replies.waitForPicture(7, key: true, geometry: 3, serial: 1, pixels: smaller, points: size)
+        // An encode submitted just before the hold may finish later.
+        // Resume from a new reference picture without resetting credit.
+        pump.accept(try synthetic(smaller, luma: 180))
+        session.hold()
+        pump.accept(try synthetic(smaller, luma: 190))
+        try check(!session.ready && session.needsKey)
+        try session.resume()
+        try await replies.waitForPicture(8, key: true, geometry: 3, serial: 1, pixels: smaller, points: size)
+        try check(!session.ready)
+        session.hold()
+        try session.resume()
+        try session.receive(id: 1, message: .shown(8, 0))
+        try await replies.waitForPicture(9, key: true, geometry: 3, serial: 1, pixels: smaller, points: size)
+        print("PASS H.264 resumes with a key picture after an in-flight encode and on a still window at full credit")
         try session.receive(id: 1, message: .key(ActorID(cursor: 1, who: 1), 42, 8, 99, true, false, 0, ""))
         try check(replies.packets.last == Host.result(42, 3).packet(id: 1))
         try session.receive(id: 1, message: .close)
         try check(session.peer.ended && replies.packets.suffix(2).map(\.kind) == [0x21, 2])
-        print("PASS one-window selection, seven H.264 pictures, credit, pause, redraw, resize, fallback and view-only input")
+        print("PASS one-window selection, nine H.264 pictures, credit, pause, redraw, resize, fallback and view-only input")
     }
 }

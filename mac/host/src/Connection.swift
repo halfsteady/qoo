@@ -70,6 +70,9 @@ struct PictureCredit {
     private var retired: UInt32 = 0
     var available: Bool { live && last - retired < 2 }
 
+    // A local pause does not acknowledge pictures already on the wire.
+    mutating func requireKey() { needsKey = true }
+
     mutating func reset(live: Bool) {
         self.live = live
         retired = last

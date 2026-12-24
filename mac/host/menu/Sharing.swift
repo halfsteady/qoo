@@ -53,7 +53,8 @@ import IOKit.pwr_mgt
     }
 
     private(set) var allowInput = false
-    var canEnableInput: Bool { sharingApps && phase == .connected && viewer != nil }
+    private(set) var catalogExpired = false
+    var canEnableInput: Bool { !catalogExpired && sharingApps && phase == .connected && viewer != nil }
     var inputStatus: InputStatus {
         guard canEnableInput, allowInput else { return .viewOnly }
         return checkTrust() ? .allowed : .forbidden
@@ -301,6 +302,12 @@ import IOKit.pwr_mgt
             next.greetingDeadline = start?.deadline
             next.makeSession = { [weak self, weak next] writer in
                 try AppSession(apps: apps, available: { check() == .available }, initial: initial,
+                               setExpired: { [weak self] expired in
+                                   guard let self else { return }
+                                   self.catalogExpired = expired
+                                   if expired { self.allowInput = false }
+                                   self.changed?()
+                               },
                                discard: { [weak next] in next?.discard(window: $0, revoked: $1) ?? false },
                                inputStatus: { [weak self] in self?.inputStatus ?? .viewOnly },
                                output: writer)
@@ -375,6 +382,7 @@ import IOKit.pwr_mgt
         viewer = nil
         updateDisplay()
         selection = nil
+        catalogExpired = false
         server = nil
         cancelWait = nil
         if sharingApps && phase != .stopping && error == nil {

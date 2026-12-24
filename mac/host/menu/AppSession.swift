@@ -28,8 +28,12 @@ struct AppCatalog: Sendable {
         self.now = now
     }
 
-    var fresh: Bool { snapshot.fresh(at: now()) }
-    var capture: Bool { fresh && snapshot.capture }
+    enum State { case fresh, held, expired }
+    var state: State {
+        let time = now()
+        if snapshot.fresh(at: time) { return .fresh }
+        return time - snapshot.started < 10 ? .held : .expired
+    }
 
     func accept(_ next: AppCatalog) {
         guard next.started >= snapshot.started, next.fresh(at: now()) else { return }
@@ -60,9 +64,12 @@ struct AppCatalog: Sendable {
     private var checking: Task<Void, Never>?
     private var nextCheck: TimeInterval = 0
 
+    private var state = CatalogCache.State.fresh
+    private let setExpired: (Bool) -> Void
+
     private var catalog: AppCatalog? {
         guard let cache else { return apps.localCatalog }
-        return cache.fresh ? cache.snapshot : nil
+        return cache.state == .fresh ? cache.snapshot : nil
     }
 
     private func permits(_ app: SharedApp) -> Bool {
@@ -80,23 +87,29 @@ struct AppCatalog: Sendable {
     init(apps: any AppAccess, available: @escaping () -> Bool,
          initial: AppCatalog? = nil,
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         setExpired: @escaping (Bool) -> Void = { _ in },
          discard: @escaping (UInt32, Bool) -> Bool = { _, _ in false },
          inputStatus: @escaping () -> InputStatus = { .viewOnly }, driver: any DocumentDriver = TextEditDriver(),
          output: @escaping (Data) throws -> Void) throws {
         self.apps = apps
         self.available = available
         self.now = now
+        self.setExpired = setExpired
         let cache = initial.map { CatalogCache($0, now: now) }
         self.cache = cache
         nextCheck = now() + 1
         let connection = try Connection(helloSent: initial != nil, output: output)
         peer = connection
-        let source = apps.makeSource { cache?.capture ?? false }
+        let source = apps.makeSource { cache?.snapshot.capture ?? false }
         windows = source.map { WindowSet(peer: connection, source: $0, history: apps.history,
                                          available: available, now: now, discard: discard,
                                          inputStatus: inputStatus, driver: driver,
+                                         current: { (cache?.state ?? .fresh) == .fresh },
                                          permitted: { app in
-                                             apps.enabled(app) && (cache.map { $0.capture && $0.snapshot.apps.contains(app) } ?? true)
+                                             guard apps.enabled(app) else { return false }
+                                             guard let cache else { return true }
+                                             return cache.state == .fresh && cache.snapshot.capture &&
+                                                 cache.snapshot.apps.contains(app)
                                          }) }
     }
 
@@ -113,9 +126,25 @@ struct AppCatalog: Sendable {
 
     func refresh() throws {
         guard greeted, !peer.ended else { return }
-        try windows?.refreshPermissions()
-        let current = catalog
-        let selected = current?.apps.filter(apps.enabled) ?? []
+        let previous = state
+        state = cache?.state ?? .fresh
+        if state != .fresh && previous == .fresh { windows?.hold() }
+        if state == .expired && previous != .expired {
+            setExpired(true)
+            try notice("The Mac cannot check its shared apps.")
+        } else if state == .fresh && previous == .expired {
+            setExpired(false)
+        }
+        if state == .fresh { try windows?.refreshPermissions() }
+        // Use one age decision for the whole update. Crossing three
+        // seconds during a status check must not empty the app list.
+        let current = cache?.snapshot ?? apps.localCatalog
+        let selected: [SharedApp]
+        switch state {
+        case .fresh: selected = current?.apps.filter(apps.enabled) ?? []
+        case .held: selected = known.values.filter(apps.enabled)
+        case .expired: selected = []
+        }
         for id in known.keys.sorted() {
             guard let app = known[id], !selected.contains(app) else { continue }
             try show(id, false)
@@ -125,6 +154,8 @@ struct AppCatalog: Sendable {
             lastOpen.removeValue(forKey: id)
             try peer.send(.appGone, id: id)
         }
+        guard state == .fresh else { return }
+        if previous != .fresh { try windows?.resume() }
         for app in selected {
             let old = known.first { $0.value == app }?.key
             if old == nil {
@@ -153,7 +184,7 @@ struct AppCatalog: Sendable {
             let progress = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, !self.peer.ended, self.opening.contains(id),
-                      self.shown.contains(id), self.available() else { return }
+                      self.shown.contains(id), self.permits(app), self.available() else { return }
                 try? self.notice("Checking \(app.name) before opening it")
             }
             let valid = await apps.validateForOpen(app)
@@ -174,11 +205,28 @@ struct AppCatalog: Sendable {
     }
 
     func receive(id: UInt32, message: Viewer) throws {
+        if greeted, let cache, state != cache.state { try refresh() }
+        if state != .fresh {
+            switch message {
+            case .button(_, let seq, _, _, _), .scroll(_, let seq, _, _, _, _, _),
+                 .key(_, let seq, _, _, _, _, _, _):
+                try peer.send(.result(seq, InputOutcome.dropped.rawValue), id: id)
+                return
+            case .open:
+                if state == .held { try notice("The Mac is still checking its shared apps. Try again.") }
+                return
+            case .icon: try peer.send(.icon(Data()), id: id); return
+            case .show(false) where id != 0: return try show(id, false)
+            case .show(true) where id != 0: return
+            case .motion: return
+            default: break
+            }
+        }
         switch message {
         case .hello(_, _, _, _, let scale, let codecs):
             guard codecs.contains(1) else { return try end("H.264 required", code: 2) }
             greeted = true
-            if let windows { try windows.begin(scale: CGFloat(scale), capture: cache?.capture) }
+            if let windows { try windows.begin(scale: CGFloat(scale), capture: cache?.snapshot.capture) }
             else { try peer.send(.status(false, .viewOnly, 0, false)) }
             try refresh()
         case .ping(let token):
@@ -215,7 +263,7 @@ struct AppCatalog: Sendable {
     func tick() throws {
         guard greeted, !peer.ended else { return }
         if let cache {
-            if !cache.fresh && !known.isEmpty { try refresh() }
+            if state != cache.state { try refresh() }
             if now() >= nextCheck && checking == nil {
                 nextCheck = now() + 1
                 checking = Task { [weak self, apps] in
@@ -223,12 +271,17 @@ struct AppCatalog: Sendable {
                     guard let self, !Task.isCancelled, !self.peer.ended else { return }
                     self.checking = nil
                     guard self.available() else { return }
-                    if let result { cache.accept(result) }
-                    do { try self.refresh() } catch { self.peer.disconnect() }
+                    do {
+                        // An encode may have been suppressed before the timer
+                        // saw the hold. Observe it before replacing the snapshot.
+                        if self.state != cache.state { try self.refresh() }
+                        if let result { cache.accept(result) }
+                        try self.refresh()
+                    } catch { self.peer.disconnect() }
                 }
             }
         }
-        try windows?.tick()
+        if state == .fresh { try windows?.tick() }
     }
 
     func shutdown() {

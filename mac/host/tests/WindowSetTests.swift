@@ -101,7 +101,7 @@ extension MenuTests {
         source.authorized = true
         source.rows = [ListedWindow(number: 11, owner: one, info: info, visible: false)]
         try await scan()
-        try check(source.streams.isEmpty)
+        try check(source.streams.isEmpty && source.verified.isEmpty)
         let sheet = ListedWindow(number: 12, owner: one, info: WindowInfo(points: dialog.size, title: "Child"))
         let parent = ListedWindow(number: 11, owner: one, info: info)
         let other = ListedWindow(number: 21, owner: two, info: info)
@@ -150,7 +150,7 @@ extension MenuTests {
         source.rows = rows
         source.rows[1].visible = false
         try await scan()
-        try check(source.streams[11]?.stopped == false && packets.count == notices)
+        try check(source.streams[11]?.stopped == false && packets.count == notices && source.verified.isEmpty)
         source.omitted = [2]
         try await scan()
         try check(packets.count == notices)

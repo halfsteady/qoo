@@ -304,7 +304,16 @@ extension MenuTests {
         print("PASS relisten after two disconnects, lock ends sharing, explicit restart and Stop")
     }
 
+    private enum Renewal { case recover, expire, revoke, captureOff }
     static func renewalChecks() async throws {
+        for mode in [Renewal.recover, .expire, .revoke, .captureOff] {
+            try await renewal(mode)
+        }
+        print("PASS held catalog keeps ids and credit, drops input, resumes with a key picture and expires once")
+        print("PASS local uncheck while held and confirmed capture denial immediately remove streams")
+    }
+
+    private static func renewal(_ mode: Renewal) async throws {
         let apps = FakeApps(), source = FakeWindows()
         let app = SharedApp(bundle: "com.apple.TextEdit", name: "TextEdit",
                             path: "/System/Applications/TextEdit.app", requirement: Data([1]))
@@ -316,50 +325,114 @@ extension MenuTests {
         let info = WindowInfo(points: CGSize(width: 600, height: 500), title: "test")
         source.rows = [ListedWindow(number: 11, owner: owner, info: info)]
         var now: TimeInterval = 0
-        func snapshot(_ start: TimeInterval) -> AppCatalog {
-            AppCatalog(apps: [app], running: [app], capture: true, started: start)
+        func snapshot(_ start: TimeInterval, capture: Bool = true) -> AppCatalog {
+            AppCatalog(apps: [app], running: [app], capture: capture, started: start)
         }
         var packets = [Packet](), reader = Framer()
+        var typing = true
+        var changes = [Bool]()
         let session = try AppSession(apps: apps, available: { true }, initial: snapshot(0),
-                                     now: { now }, inputStatus: { .allowed }) { data in
+                                     now: { now }, setExpired: { expired in
+                                         changes.append(expired)
+                                         if expired { typing = false }
+                                     }, inputStatus: { typing ? .allowed : .viewOnly }) { data in
             try reader.feed(data) { packets.append($0); return true }
         }
-        defer { session.shutdown() }
+        func complete(_ result: AppCatalog?) {
+            apps.pendingCatalog?.resume(returning: result)
+            apps.pendingCatalog = nil
+        }
+        defer { session.shutdown(); complete(nil) }
         try session.receive(id: 0, message: .hello(0, "fake", 0, 0, 1, [1]))
         try session.receive(id: 0, message: .show(true))
         try session.tick()
         try await wait { source.streams[11] != nil }
         let stream = source.streams[11]!
         try check(source.verified == [owner] && stream.session.mayPublish())
+        let key = try AccessUnit(avc: [1, 0x65], prefix: 1) { [Data([7]), Data([8])] }
+        let delta = try AccessUnit(avc: [1, 0x41], prefix: 1) { [] }
+        let window = stream.session
+        let token = window.generation
+        try window.publish(key, captured: 1, generation: token)
+        try window.publish(delta, captured: 2, generation: token)
+        try check(!window.ready && !window.needsKey)
+        var requests = [Bool]()
+        window.pictureDue = { requests.append($0) }
+        let before = packets.count
         now = 1
         try session.tick()
         try await wait { apps.pendingCatalog != nil }
+        if mode == .captureOff {
+            complete(snapshot(1, capture: false))
+            try await wait { stream.stopped }
+            try check(packets.suffix(2) == [Host.windowGone.packet(id: 11), Host.status(false, .viewOnly, 0, false).packet()])
+            try check(session.shown == [1] && !source.authorized)
+            return
+        }
         now = 2
         try session.tick()
-        try check(stream.session.mayPublish() && apps.lookups == 1)
+        try check(window.mayPublish() && apps.lookups == 1)
         now = 3
-        try check(!stream.session.mayPublish())
+        try check(!window.mayPublish())
         let point = Location(x: 12, y: 20, geometry: 1, held: 0)
-        try session.receive(id: 11, message: .button(ActorID(cursor: 3, who: 1), 1, point, 0, true))
-        try check(packets.last == Host.result(1, 3).packet(id: 11))
-        try check(packets.contains(Host.status(false, .viewOnly, 0, false).packet()))
-        try session.tick()
-        try check(stream.stopped && session.shown.isEmpty && apps.lookups == 1)
-        try check(packets.last == Host.appGone.packet(id: 1))
+        let actor = ActorID(cursor: 3, who: 1)
+        try session.receive(id: 11, message: .button(actor, 1, point, 0, true))
+        try session.receive(id: 11, message: .key(actor, 2, 0, 97, true, false, 0, "a"))
+        try session.receive(id: 11, message: .scroll(actor, 3, point, 0, 1, false, false))
         try session.receive(id: 1, message: .open)
-        now = 4.1
-        apps.pendingCatalog?.resume(returning: snapshot(1))
-        apps.pendingCatalog = nil
+        try session.tick()
+        let drops = try (1...3).map { try Host.result(UInt32($0), 4).packet(id: 11) }
+        let retry = try Host.notice(1, "The Mac is still checking its shared apps. Try again.").packet()
+        try check(Array(packets.dropFirst(before)) == drops + [retry])
+        try check(!stream.stopped && session.shown == [1] && apps.lookups == 1 && typing)
+        try check(changes.isEmpty && source.authorized && apps.opened.isEmpty)
+        if mode == .revoke {
+            apps.allowed = []
+            try session.refresh()
+            try check(stream.stopped && session.shown.isEmpty)
+            try check(packets.suffix(2) == [Host.windowGone.packet(id: 11), Host.appGone.packet(id: 1)])
+            return
+        }
+        let afterInput = packets.count
+        now = mode == .expire ? 9.99 : 5
+        try session.tick()
+        try window.publish(delta, captured: 3, generation: token)
+        try check(packets.count == afterInput && !stream.stopped)
+        if mode == .expire {
+            now = 10
+            try session.tick()
+            try session.tick()
+            try session.refresh()
+            let expired = try Host.notice(1, "The Mac cannot check its shared apps.").packet()
+            try check(Array(packets.dropFirst(afterInput)) == [expired, Host.windowGone.packet(id: 11),
+                                                               Host.appGone.packet(id: 1)])
+            try check(changes == [true] && !typing && stream.stopped && session.shown.isEmpty)
+        }
+        let beforeLate = packets.count
+        complete(snapshot(1))
         try await wait { (try? session.tick()) != nil && apps.pendingCatalog != nil }
-        try check(session.shown.isEmpty && !source.authorized && apps.lookups == 2 && apps.opened.isEmpty)
-        apps.pendingCatalog?.resume(returning: snapshot(now))
-        apps.pendingCatalog = nil
-        try await wait { session.shown == [2] }
-        try check(source.authorized)
-        apps.allowed = []
-        try session.refresh()
-        try check(session.shown.isEmpty && packets.last == Host.appGone.packet(id: 2))
-        print("PASS stalled renewal blocks pictures, input and OPEN, rejects late results, recovers and revokes immediately")
+        try check(packets.count == beforeLate && !window.mayPublish() && apps.lookups == 2)
+        complete(snapshot(now))
+        if mode == .expire {
+            try await wait { session.shown == [2] }
+            try check(changes == [true, false] && !typing)
+            try check(packets.contains(Host.status(true, .viewOnly, 0, false).packet()))
+            try check(!packets.contains(Host.status(false, .viewOnly, 0, false).packet()))
+            return
+        }
+        try await wait { !requests.isEmpty }
+        try check(requests == [true] && changes.isEmpty && typing && window.mayPublish())
+        try check(!window.ready && window.needsKey && packets.count == beforeLate)
+        try session.receive(id: 11, message: .shown(1, 0))
+        try check(window.ready && window.needsKey && source.streams[11] === stream && !stream.stopped)
+        try window.publish(delta, captured: 4, generation: token)
+        try check(packets.count == beforeLate)
+        try window.publish(key, captured: 5, generation: window.generation)
+        let picture = packets.last!
+        var fields = Fields(picture.body)
+        try check(picture.kind == 0x22 && picture.id == 11 && !window.ready)
+        try check(fields.u32() == 3 && fields.u32() == 1 && fields.u32() == 0)
+        try check(fields.u8() == 1 && fields.flag())
     }
 
     static func startupChecks(folder: String) async throws {

@@ -43,7 +43,9 @@ enum ScreenState {
     var pixels: Pixels? { layout?.coded }
     var points: CGSize? { info?.points }
     private(set) var generation: UInt64 = 0
-    var ready: Bool { pixels != nil && credit.available && !ended }
+    private var held = false
+    private var descriptionDue = false
+    var ready: Bool { !held && pixels != nil && credit.available && !ended }
     var needsKey: Bool { credit.needsKey }
 
     init(output: @escaping (Data) throws -> Void) throws {
@@ -56,6 +58,22 @@ enum ScreenState {
         self.route = route
         self.window = id
         self.scale = scale
+    }
+
+    // Keep the stream, geometry and outstanding credit. Disqualify an
+    // in-flight encode and force a new reference picture even if still.
+    func hold() {
+        guard !held, !ended else { return }
+        held = true
+        generation += 1
+        credit.requireKey()
+    }
+
+    func resume() throws {
+        guard held, !ended else { return }
+        held = false
+        if descriptionDue { try refresh(changedSize: false) }
+        if credit.live && !ended { pictureDue?(true) }
     }
 
     func retire() {
@@ -110,6 +128,12 @@ enum ScreenState {
             onGeometryChange?()
             geometry += 1
         }
+        if held {
+            descriptionDue = true
+            if changedSize { restart() }
+            return
+        }
+        descriptionDue = false
         guard try peer.send(.window(info.description(geometry: geometry, corner: corner, route: route)), id: window)
         else { return try end("Invalid window geometry") }
         if changedSize { restart() }

@@ -246,7 +246,8 @@ import UniformTypeIdentifiers
         input.state = host.allowInput ? .on : .off
         let trusted = host.sharingApps && host.trusted()
         input.isEnabled = host.allowInput || (host.canEnableInput && trusted)
-        if !trusted { hint.title = "TextEdit only · Accessibility required for Qoo Mac Host" }
+        if host.catalogExpired { hint.title = "The Mac cannot check its shared apps. Retrying…" }
+        else if !trusted { hint.title = "TextEdit only · Accessibility required for Qoo Mac Host" }
         else if !host.canEnableInput { hint.title = "TextEdit only · Connect a viewer first" }
         else { hint.title = "Background TextEdit documents only · Resets on disconnect" }
         let scope = host.inputStatus == .allowed ? "TextEdit input enabled" : "Checked apps · View only"

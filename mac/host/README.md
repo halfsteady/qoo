@@ -321,11 +321,19 @@ suggest quitting and reopening the host.
 
 During a connection the host renews the checked app list and Screen
 Recording status in the background about once a second. Only one
-renewal runs at a time. Three seconds after a check began, its result
-expires. Until a fresh check succeeds the host withdraws the apps and
-windows and refuses input and OPEN. Unchecking an app takes effect
-immediately. OPEN and new window attachments have their own fresh
-signature checks. The app sharing activity allows idle system sleep.
+renewal runs at a time. The host measures age from the start of the
+last successful check. At three seconds it pauses new pictures, drops
+input and refuses OPEN. The viewer keeps the same windows. If a fresh
+check succeeds before ten seconds, each live stream resumes with a key
+picture as soon as it has credit. At ten seconds the host withdraws the
+apps and windows, sends one notice and turns off typing. After recovery,
+enable typing again on the Mac if needed.
+
+A delay alone never reports a change in Screen Recording permission.
+A completed check that finds access off stops capture immediately.
+Unchecking an app takes effect even during a pause. OPEN and new window
+attachments have their own fresh signature checks.
+The app sharing activity allows idle system sleep.
 The separate **Keep Display Awake While Connected** switch is unchanged.
 
 The initial STATUS and APP messages precede the first PONG. A list
