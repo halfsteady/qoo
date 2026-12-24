@@ -1568,6 +1568,7 @@ void qoo_cursor_warp(struct qoo_cursor *cursor, double lx, double ly,
 		cursor->guest_y = fmax(0, fmin(height - 1, ly));
 	} else {
 		wlr_cursor_warp_closest(cursor->wlr_cursor, NULL, lx, ly);
+		qoo_sleep_schedule(qoo_cursor_output(cursor));
 	}
 	qoo_cursor_arrive(cursor);
 	qoo_cursor_update_pointer(cursor, time);
@@ -1588,6 +1589,7 @@ static void cursor_handle_motion(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, motion);
 	struct wlr_pointer_motion_event *event = data;
 	cursor_note_device(cursor, event->pointer);
+	qoo_pointer_activity(event->pointer, NULL);
 	wlr_cursor_move(cursor->wlr_cursor, &event->pointer->base, event->delta_x,
 		event->delta_y);
 	qoo_cursor_arrive(cursor);
@@ -1601,6 +1603,7 @@ static void cursor_handle_motion_absolute(struct wl_listener *listener,
 		wl_container_of(listener, cursor, motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
 	cursor_note_device(cursor, event->pointer);
+	qoo_pointer_activity(event->pointer, NULL);
 	wlr_cursor_warp_absolute(cursor->wlr_cursor, &event->pointer->base,
 		event->x, event->y);
 	qoo_cursor_arrive(cursor);
@@ -1612,12 +1615,17 @@ static void cursor_handle_button(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, button);
 	struct wlr_pointer_button_event *event = data;
 	cursor_note_device(cursor, event->pointer);
-	qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
+	if (!qoo_pointer_activity(event->pointer, event)) {
+		qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
+	}
 }
 
 static void cursor_handle_axis(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, axis);
 	struct wlr_pointer_axis_event *event = data;
+	if (qoo_pointer_activity(event->pointer, NULL)) {
+		return;
+	}
 	qoo_cursor_axis(cursor, event->time_msec, event->orientation, event->delta,
 		event->delta_discrete, event->source, event->relative_direction);
 }
@@ -1631,6 +1639,9 @@ static void cursor_handle_swipe_begin(struct wl_listener *listener, void *data) 
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, swipe_begin);
 	struct wlr_pointer_swipe_begin_event *event = data;
 	cursor_note_device(cursor, event->pointer);
+	if (qoo_pointer_activity(event->pointer, NULL)) {
+		return;
+	}
 	qoo_cursor_arrive(cursor);
 	qoo_swipe_begin(cursor, event->fingers);
 }
@@ -1638,6 +1649,7 @@ static void cursor_handle_swipe_begin(struct wl_listener *listener, void *data) 
 static void cursor_handle_swipe_update(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, swipe_update);
 	struct wlr_pointer_swipe_update_event *event = data;
+	qoo_pointer_activity(event->pointer, NULL);
 	qoo_swipe_update(cursor, event->dx, event->dy);
 }
 
@@ -1651,6 +1663,9 @@ static void cursor_handle_pinch_begin(struct wl_listener *listener, void *data) 
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, pinch_begin);
 	struct wlr_pointer_pinch_begin_event *event = data;
 	cursor_note_device(cursor, event->pointer);
+	if (qoo_pointer_activity(event->pointer, NULL)) {
+		return;
+	}
 	qoo_cursor_arrive(cursor);
 	qoo_plane_pinch(cursor, 'b', 1, 0, 0);
 }
@@ -1658,6 +1673,7 @@ static void cursor_handle_pinch_begin(struct wl_listener *listener, void *data) 
 static void cursor_handle_pinch_update(struct wl_listener *listener, void *data) {
 	struct qoo_cursor *cursor = wl_container_of(listener, cursor, pinch_update);
 	struct wlr_pointer_pinch_update_event *event = data;
+	qoo_pointer_activity(event->pointer, NULL);
 	qoo_plane_pinch(cursor, 'u', event->scale, event->dx, event->dy);
 }
 

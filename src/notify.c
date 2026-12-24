@@ -204,7 +204,7 @@ static struct qoo_output *toast_output(struct toast *toast) {
 	struct qoo_server *server = toast->notify->server;
 	struct qoo_output *output, *last = NULL;
 	wl_list_for_each(output, &server->outputs, link) {
-		if (!output->wlr_output->enabled) {
+		if (!qoo_output_enabled(output)) {
 			continue;
 		}
 		if (output == toast->output) {

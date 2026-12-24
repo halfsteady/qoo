@@ -118,6 +118,7 @@ static void pointer_remove_wake(struct qoo_device *device) {
 		wl_list_remove(&device->wake_motion.link);
 		wl_list_remove(&device->wake_motion_absolute.link);
 		wl_list_remove(&device->wake_button.link);
+		wl_list_remove(&device->wake_axis.link);
 		device->waking = false;
 	}
 }
@@ -677,6 +678,28 @@ static bool take_out(uint32_t *keys, int *nkeys, uint32_t keycode) {
 	return false;
 }
 
+/* Only activity at the machine counts. The headless sleep test can stand
+ * in for hardware with its main-screen viewer, never a guest or Own. */
+static bool wakes_screen(struct qoo_device *device) {
+	if (device->synthetic || device->guest) {
+		return false;
+	}
+	if (device->virtual_device) {
+		if (device->server->test_sleep_ms <= 0 || !getenv("QOO_TEST_LOCAL_INPUT")) {
+			return false;
+		}
+	} else if (!wlr_input_device_is_libinput(device->wlr_device)) {
+		return false;
+	}
+	return qoo_sleep_input(device->server);
+}
+
+static void swallow(struct qoo_device *device, uint32_t code) {
+	if (device->nswallowed < QOO_MAX_SWALLOWED_KEYS) {
+		device->swallowed[device->nswallowed++] = code;
+	}
+}
+
 static bool unswallow(struct qoo_device *device, uint32_t keycode) {
 	return take_out(device->swallowed, &device->nswallowed, keycode);
 }
@@ -713,6 +736,14 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		}
 		return;
 	}
+	/* The lock still takes the first character of the password. A key
+	 * already down before sleep must still be released in its client. */
+	if (wakes_screen(device) && !server->locked &&
+			event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		event->update_state = false;
+		swallow(device, event->keycode);
+		return;
+	}
 	if (!device->cursor) {
 		qoo_device_assign(device, pick_cursor_for_keyboard(device));
 	}
@@ -727,7 +758,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	}
 
 	if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
-		/* The release of a key we consumed as a binding is consumed too. */
+		/* Consume the release of any key kept by qoo. */
 		if (unswallow(device, event->keycode)) {
 			return;
 		}
@@ -735,14 +766,10 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		/* Every keyboard types the password and nothing else: no bindings,
 		 * no switching to another virtual terminal. */
 		qoo_lock_key(cursor, kb, event);
-		if (device->nswallowed < QOO_MAX_SWALLOWED_KEYS) {
-			device->swallowed[device->nswallowed++] = event->keycode;
-		}
+		swallow(device, event->keycode);
 		return;
 	} else if (handle_binding(device, event->keycode)) {
-		if (device->nswallowed < QOO_MAX_SWALLOWED_KEYS) {
-			device->swallowed[device->nswallowed++] = event->keycode;
-		}
+		swallow(device, event->keycode);
 		return;
 	}
 
@@ -763,9 +790,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 			qoo_overview_key(cursor, syms[0],
 				wlr_keyboard_get_modifiers(kb) & WLR_MODIFIER_SHIFT);
 		}
-		if (device->nswallowed < QOO_MAX_SWALLOWED_KEYS) {
-			device->swallowed[device->nswallowed++] = event->keycode;
-		}
+		swallow(device, event->keycode);
 		return;
 	}
 	key_to_app(device, cursor, event);
@@ -782,9 +807,7 @@ static void key_to_app(struct qoo_device *device, struct qoo_cursor *cursor,
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		if (qoo_cursor_unheard(cursor)) {
 			cursor->unheard++;
-			if (device->nswallowed < QOO_MAX_SWALLOWED_KEYS) {
-				device->swallowed[device->nswallowed++] = event->keycode;
-			}
+			swallow(device, event->keycode);
 			return;
 		}
 		/* (Text is the lesser sign: it does not hide what somebody else has
@@ -838,6 +861,26 @@ static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) 
 
 /* ---- pointers ---------------------------------------------------------- */
 
+/* Called on the device event path, before any click actions. Both the
+ * first and subsequent events use the same per-device list of releases. */
+bool qoo_pointer_activity(struct wlr_pointer *pointer,
+		const struct wlr_pointer_button_event *button) {
+	struct qoo_device *device = pointer ? pointer->base.data : NULL;
+	if (!device) {
+		return false;
+	}
+	bool woke = wakes_screen(device);
+	if (button) {
+		if (button->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+			return unswallow(device, button->button);
+		}
+		if (woke) {
+			swallow(device, button->button);
+		}
+	}
+	return woke;
+}
+
 /*
  * First event from a pointer nobody has used yet: give it a cursor, then
  * deliver this event by hand (the cursor only starts listening afterwards).
@@ -854,6 +897,7 @@ static void pointer_handle_wake_motion(struct wl_listener *listener, void *data)
 	struct qoo_device *device = wl_container_of(listener, device, wake_motion);
 	struct wlr_pointer_motion_event *event = data;
 	struct qoo_cursor *cursor = pointer_wake(device);
+	qoo_pointer_activity(event->pointer, NULL);
 	wlr_cursor_move(cursor->wlr_cursor, device->wlr_device, event->delta_x,
 		event->delta_y);
 	qoo_cursor_update_pointer(cursor, event->time_msec);
@@ -865,6 +909,7 @@ static void pointer_handle_wake_motion_absolute(struct wl_listener *listener,
 		wl_container_of(listener, device, wake_motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
 	struct qoo_cursor *cursor = pointer_wake(device);
+	qoo_pointer_activity(event->pointer, NULL);
 	wlr_cursor_warp_absolute(cursor->wlr_cursor, device->wlr_device, event->x,
 		event->y);
 	qoo_cursor_update_pointer(cursor, event->time_msec);
@@ -874,7 +919,15 @@ static void pointer_handle_wake_button(struct wl_listener *listener, void *data)
 	struct qoo_device *device = wl_container_of(listener, device, wake_button);
 	struct wlr_pointer_button_event *event = data;
 	struct qoo_cursor *cursor = pointer_wake(device);
-	qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
+	if (!qoo_pointer_activity(event->pointer, event)) {
+		qoo_cursor_button(cursor, event->time_msec, event->button, event->state);
+	}
+}
+
+/* Scrolling before the first motion counts without assigning a cursor. */
+static void pointer_handle_wake_axis(struct wl_listener *listener, void *data) {
+	struct qoo_device *device = wl_container_of(listener, device, wake_axis);
+	wakes_screen(device);
 }
 
 /* ---- device lifecycle -------------------------------------------------- */
@@ -883,6 +936,9 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 	struct qoo_device *device = wl_container_of(listener, device, destroy);
 	struct qoo_cursor *cursor = device->cursor;
 
+	if (device->watching && device->output) {
+		qoo_sleep_hold(device->output->data, false);
+	}
 	wl_list_remove(&device->destroy.link);
 	wl_list_remove(&device->link);
 	if (device->kind == QOO_DEVICE_KEYBOARD) {
@@ -968,6 +1024,8 @@ static struct qoo_device *device_create(struct qoo_server *server,
 			&device->wake_motion_absolute);
 		device->wake_button.notify = pointer_handle_wake_button;
 		wl_signal_add(&pointer->events.button, &device->wake_button);
+		device->wake_axis.notify = pointer_handle_wake_axis;
+		wl_signal_add(&pointer->events.axis, &device->wake_axis);
 		device->waking = true;
 	}
 	wlr_log(WLR_INFO, "device %u added: %s (%s)", device->id,
@@ -1017,6 +1075,11 @@ static void server_new_vptr(struct wl_listener *listener, void *data) {
 		qoo_guest_take(device, audience, vptr->resource);
 	} else if (device) {
 		device->output = event->suggested_output;
+		/* qoo-share's standalone wayvnc creates a transient seat per
+		 * connected viewer. A server waiting for viewers has none. */
+		if (device->group != client && device->output && device->output->data) {
+			device->watching = qoo_sleep_hold(device->output->data, true);
+		}
 	}
 }
 

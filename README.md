@@ -906,6 +906,14 @@ each panel lists only what is on the desktop its screen is showing.*
   until the password is typed, on any keyboard. The password is your login
   password, checked through PAM. (In the demo container there is no login
   password, so it is `qoo`; set `QOO_LOCK_PASSWORD` to choose another.)
+- **Monitor sleep** is off by default. In *Settings → General*, choose
+  5, 10 or 30 minutes after the last input at the machine. The monitor
+  stays on while someone watches the main screen remotely or a visible
+  app asks to keep it awake. People on screens of their own can keep
+  working while the monitor sleeps. Move the mouse, click or press a key
+  to wake it. The waking click or key never reaches an app. On the lock
+  screen the first key can start your password. Automatic locking follows
+  its own schedule.
 - **Displays** have their own resolution, scale (HiDPI, fractional too),
   rotation and position. You can switch a display off as long as one stays
   on. Use `qooctl outputs` to find the name for a command like
@@ -941,8 +949,9 @@ that clicked. To use a third-party bar instead of the built-in panel:
 **Settings** is in the launcher (and on `Mod+,`): a page drawn by qoo, for
 the cursor that opened it.
 
-- *General* has the shortcut key, terminal, screenshot command, when to
-  lock, and whether to **open again what was open** after a restart.
+- *General* has the shortcut key, terminal, screenshot command, automatic
+  locking, monitor sleep, and whether to **open again what was open** after
+  a restart.
 - *Appearance*: the background (a style or a picture), the clock (12 or 24
   hours, with or without the date), animations, and the size of the
   pointers.

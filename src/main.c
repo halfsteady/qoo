@@ -215,7 +215,9 @@ int main(int argc, char *argv[]) {
 
 	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
 		server.ipc_path ? server.ipc_path : "(none)");
+	qoo_sleep_init(&server);
 	wl_display_run(server.display);
+	qoo_sleep_finish(&server);
 	qoo_reopen_finish(&server);
 
 	qoo_agent_stop(&server);

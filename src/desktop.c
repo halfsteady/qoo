@@ -767,7 +767,7 @@ void qoo_toplevel_follow(struct qoo_toplevel *toplevel, double lx, double ly) {
 static struct qoo_output *any_other_output(struct qoo_output *output) {
 	struct qoo_output *other;
 	wl_list_for_each_reverse(other, &output->server->outputs, link) {
-		if (other != output && other->wlr_output->enabled &&
+		if (other != output && qoo_output_enabled(other) &&
 				!wlr_box_empty(&other->box)) {
 			return other;
 		}

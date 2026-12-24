@@ -96,6 +96,7 @@ executable('qoo',
   [
     'src/main.c',
     'src/output.c',
+    'src/sleep.c',
     'src/overview.c',
     'src/plane.c',
     'src/cseat.c',

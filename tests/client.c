@@ -16,6 +16,7 @@
  *     hide NAME, show NAME         take a window away, and bring it back
  *     call NAME TITLE              have another title from now on (_ is a space)
  *     full NAME                    ask to fill the screen
+ *     frames NAME RRGGBB N         draw N times, waiting for the next frame each time
  *     dots NAME FROM N             draw N times without waiting, one dot more each
  *     sharp NAME, clear NAME       draw it twice as sharp, or see-through
  *     spot NAME X Y W H RRGGBB     draw that much of it in another colour, and say
@@ -63,7 +64,7 @@ struct surface {
 	int width, height;
 	uint32_t color;
 	struct spot { int x, y, w, h; uint32_t color; } spot[128];
-	int nspot;
+	int nspot, frames;
 	struct surface *parent; // of a part of a window
 	struct wl_subsurface *sub;
 	int x, y;
@@ -256,6 +257,23 @@ static void paint(struct surface *surface, int scale, int dots, bool clear) {
 
 static void draw(struct surface *surface) {
 	paint(surface, 1, 0, false);
+}
+
+static void next_frame(struct surface *surface);
+
+static void painted(void *data, struct wl_callback *callback, uint32_t time) {
+	struct surface *surface = data;
+	wl_callback_destroy(callback);
+	say("painted %s", surface->name);
+	if (--surface->frames > 0) {
+		next_frame(surface);
+	}
+}
+
+static void next_frame(struct surface *surface) {
+	static const struct wl_callback_listener listener = {painted};
+	wl_callback_add_listener(wl_surface_frame(surface->wl), &listener, surface);
+	draw(surface);
 }
 
 static uint32_t color_of(const char *word) {
@@ -846,6 +864,10 @@ static void obey(struct wl_display *display, char *line) {
 		part_drop(it);
 	} else if (!strcmp(word[0], "sharp") || !strcmp(word[0], "clear")) {
 		paint(it, word[0][0] == 's' ? 2 : 1, 0, word[0][0] == 'c');
+	} else if (!strcmp(word[0], "frames")) {
+		it->color = color_of(word[2]);
+		it->frames = atoi(word[3]);
+		next_frame(it);
 	} else if (!strcmp(word[0], "full")) {
 		xdg_toplevel_set_fullscreen(it->toplevel, NULL);
 	} else if (!strcmp(word[0], "drops")) {

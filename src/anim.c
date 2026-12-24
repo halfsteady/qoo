@@ -47,7 +47,7 @@ bool qoo_anim_on(void) {
 /* Is there anything to be gained by moving things on this screen? */
 bool qoo_anim_can(struct qoo_output *output) {
 	return output && qoo_anim_on() && !output->going && !output->server->locked &&
-		output->wlr_output->enabled && !wlr_box_empty(&output->box);
+		qoo_output_enabled(output) && !wlr_box_empty(&output->box);
 }
 
 static void anim_free(struct qoo_anim *anim) {

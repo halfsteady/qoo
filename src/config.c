@@ -302,7 +302,7 @@ static const char *setting_env(const char *key) {
 /* Is there a setting of this name? (Besides those with a variable, there are
  * families of them: a screen's desktops, how to lend, and so on.) */
 bool qoo_setting_known(const char *key) {
-	if (!strcmp(key, "reopen")) {
+	if (!strcmp(key, "reopen") || !strcmp(key, "sleep_after")) {
 		return true;
 	}
 	if (qoo_desktop_setting_screen(key)) return true;
@@ -388,6 +388,8 @@ void qoo_setting_set(struct qoo_server *server, const char *key,
 		}
 	} else if (!strcmp(key, "lock_after")) {
 		qoo_lock_set_after(server, value ? atof(value) : 0);
+	} else if (!strcmp(key, "sleep_after")) {
+		qoo_sleep_changed(server);
 	} else if (!strcmp(key, "reopen")) {
 		qoo_reopen_changed(server);
 	} else if (!strcmp(key, "fullscreen")) {

@@ -522,7 +522,7 @@ static int lock_tick(void *data) {
 	struct qoo_server *server = lock->server;
 	uint32_t now = qoo_now_msec();
 	uint64_t done = last_done(server);
-	if (done != lock->seen_seq || qoo_idle_inhibited(server)) {
+	if (done != lock->seen_seq || qoo_idle_inhibited(server, NULL)) {
 		lock->seen_seq = done;
 		lock->active_at = now;
 	}

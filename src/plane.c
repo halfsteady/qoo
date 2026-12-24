@@ -1019,6 +1019,9 @@ static void watched_changed(struct watched *watched) {
 	qoo_audience_drawn(watched->server, watched->surface);
 	struct qoo_output *output;
 	wl_list_for_each(output, &watched->server->outputs, link) {
+		if (output->sleeping && !wl_list_empty(&watched->surface->current.frame_callback_list)) {
+			qoo_sleep_schedule(output);
+		}
 		if (qoo_plane_copying(output)) {
 			qoo_plane_touch(output);
 		}
