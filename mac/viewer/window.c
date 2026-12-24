@@ -163,7 +163,9 @@ static void buffer_released(void *data, struct wl_buffer *wl_buffer) {
 	struct image_buffer *buffer = data;
 	struct video_image *image = buffer->image;
 	buffer->image = NULL;
-	if (image) {
+	if (image && image == buffer->window->current) {
+		buffer->window->released = true;
+	} else if (image) {
 		video_give_back(buffer->window->video, image);
 	}
 }
@@ -211,7 +213,7 @@ static int not_seen(void *data) {
 			video_give_back(window->video, window->next);
 			window->next = NULL;
 		}
-		video_rest(window->video, window->showing);
+		video_rest(window->video);
 	}
 	return 0;
 }
@@ -265,6 +267,11 @@ static void draw_picture(struct window *window) {
 		return; // (the one before it has not been seen yet)
 	}
 	window->next = NULL;
+	if (window->released) {
+		video_give_back(window->video, window->current);
+	}
+	window->current = image;
+	window->released = false;
 	struct image_buffer *buffer = buffer_for(window, image);
 	buffer->image = image;
 	window->picture_serial = image->serial;

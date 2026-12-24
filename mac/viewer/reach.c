@@ -205,7 +205,8 @@ void reach_ping(struct viewer *viewer) {
 static void see_if_that_was_all(struct viewer *viewer) {
 	struct instance *instance;
 	/* (Somebody may be on the way to System Settings to allow it.) */
-	bool windows = viewer->quiet || viewer->blind || viewer->trouble || viewer->staying ||
+	bool windows = viewer->quiet || viewer->blind || viewer->staying ||
+		(viewer->trouble && !viewer->lost) ||
 		!wl_list_empty(&viewer->orders) ||
 		(!viewer->lost && (viewer->all || !viewer->listed));
 	wl_list_for_each(instance, &viewer->instances, link) {

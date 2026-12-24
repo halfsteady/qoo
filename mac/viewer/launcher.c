@@ -12,6 +12,7 @@
 
 #define PREFIX "qoo-mac."
 #define MARK "X-Qoo-Mac="
+#define TEMP ".qoo-new-"
 #define BUNDLE_MAX 150
 #define ICON_MAX (1u << 20)
 
@@ -97,7 +98,7 @@ static bool entry_name(char *to, size_t size, const char *mac, const char *bundl
 /* All of it or nothing: a launcher may be reading. */
 static bool put_file(const char *path, const void *data, size_t size, FILE *err) {
 	char beside[1200];
-	int length = snprintf(beside, sizeof(beside), "%s.XXXXXX", path);
+	int length = snprintf(beside, sizeof(beside), "%s" TEMP "XXXXXX", path);
 	int fd = length < (int)sizeof(beside) ? mkstemp(beside) : -1;
 	const char *at = data;
 	bool good = fd >= 0;
@@ -263,7 +264,8 @@ static void leftovers(const char *home, const char *start, bool icons) {
 		char name[256];
 		if (snprintf(name, sizeof(name), "%s", file->d_name) >= (int)sizeof(name)) continue;
 		char *end = strrchr(name, '.');
-		bool temp = end && plain(end + 1, "", 6) && strlen(end + 1) == 6;
+		const char *tail = end && !strncmp(end, TEMP, strlen(TEMP)) ? end + strlen(TEMP) : NULL;
+		bool temp = tail && strlen(tail) == 6 && plain(tail, "", 6);
 		if (temp) {
 			*end = '\0';
 			end = strrchr(name, '.');

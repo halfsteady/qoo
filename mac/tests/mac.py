@@ -1363,6 +1363,19 @@ def test_mac_stays_away(s):
     assert run.read(s.mac_log).count("is over") <= 3, run.read(s.mac_log)
 
 
+def test_mac_line_lost_in_sleep(s):
+    """Sleeping keeps the viewer waiting only while there is a connection."""
+    s.env["QOO_MAC_LINGER"] = "1"
+    mac = start(s, "--stay")
+    w = opened(s, mac, 11, 1, title="A", w=300, h=200)
+    mac.status(2)
+    wait_for(lambda: "asleep" in titles(s)[0], "the Mac to sleep")
+    mac.go_away()
+    wait_for(lambda: "trying to reach" in run.read(s.mac_log), "the line to go")
+    s.cmd("close", w.here)
+    assert s.viewer.wait(5) == 0
+
+
 def test_mac_is_busy(s):
     """A Mac that lets nobody in for now is tried again; but not the first time,
     and not when somebody there has pressed Stop."""
@@ -1882,13 +1895,14 @@ def test_mac_launcher_recovers_from_interrupted_writes(s):
     icon, = os.listdir(icons)
     name = icon[:-4] + ".desktop"
     # Interrupted after the icon was installed and before the desktop entry was renamed.
-    os.rename(os.path.join(folder, name), os.path.join(folder, name + ".aB1234"))
-    for root, file in ((icons, icon + ".bC2345"), (icons, "mine.png"), (folder, "mine.desktop")):
+    os.rename(os.path.join(folder, name), os.path.join(folder, name + ".qoo-new-aB1234"))
+    for root, file in ((icons, icon + ".qoo-new-bC2345"), (icons, "mine.png"), (folder, "mine.desktop"),
+                       (icons, icon + ".backup"), (folder, name + ".backup")):
         with open(os.path.join(root, file), "w") as f:
             f.write("mine")
     told("--no-launcher")
-    assert os.listdir(icons) == ["mine.png"], os.listdir(icons)
-    assert os.listdir(folder) == ["mine.desktop"], os.listdir(folder)
+    assert set(os.listdir(icons)) == {"mine.png", icon + ".backup"}, os.listdir(icons)
+    assert set(os.listdir(folder)) == {"mine.desktop", name + ".backup"}, os.listdir(folder)
 
 
 def test_mac_launcher_when_the_disk_fills(s):

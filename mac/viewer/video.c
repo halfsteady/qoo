@@ -30,7 +30,6 @@ struct video {
 	bool stop;
 	bool busy, dropping; // it has a picture in hand; and nobody wants that any more
 	bool rest; // release the decoder and spare pixels before the next job
-	uint32_t keep;
 	uint32_t broken; // the last picture that could not be used
 	float corner;
 	struct waiting waiting[WAITING];
@@ -196,7 +195,7 @@ static void *video_run(void *data) {
 				struct video_image *image = &video->images[i];
 				if (video->state[i] == TAKEN) continue;
 				video->state[i] = FREE;
-				if (image->pixels && image->number != video->keep) {
+				if (image->pixels) {
 					// Return the pages, keeping the compositor's mapping valid.
 					madvise(image->pixels, image->room, MADV_REMOVE);
 					image->number = 0;
@@ -366,13 +365,12 @@ void video_set_corner(struct video *video, float corner) {
 	pthread_mutex_unlock(&video->lock);
 }
 
-void video_rest(struct video *video, uint32_t showing) {
+void video_rest(struct video *video) {
 	pthread_mutex_lock(&video->lock);
 	for (int i = 0; i < video->nwaiting; i++) {
 		av_packet_free(&video->waiting[i].packet);
 	}
 	video->nwaiting = 0;
-	video->keep = showing;
 	video->rest = true;
 	pthread_cond_broadcast(&video->changed);
 	pthread_mutex_unlock(&video->lock);
