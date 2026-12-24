@@ -33,6 +33,9 @@ def wait_for(there, what, timeout=6.0):
         time.sleep(0.03)
     raise AssertionError(f"timed out waiting for {what() if callable(what) else what}")
 
+BAR = 31 + 50 # the title bar of the gallery, and what is over what is in it
+ON = (210, 58) # those on the desktops, in it
+
 # Says what is done in it, and by whom: `store` is what the tests look at.
 HEARS = """
 export const widget = {name: "Hears", size: [300, 260], settings: {big: {label: "Big", value: false}}};
@@ -731,6 +734,220 @@ def test_gallery_twice():
         wait_for(lambda: not galleries(), "both galleries to close")
 
 
+def gallery_of(q, cursor=1):
+    """The window of the one they opened, with places in it: (x, y) as it draws them."""
+    q.call(op="open", by=cursor)
+    w = wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"), None), "the gallery")
+    time.sleep(0.6)
+    return next(n for n in q.cmd("windows")["windows"] if n["id"] == w["id"])
+
+
+def test_gallery_window():
+    """It is a window like any other: moved by its title bar and closed there, by whoever has it."""
+    with Session("gallery_window") as q:
+        there = lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"), None)
+        for who in (1, q.s.new_cursor("Kim")):
+            w = gallery_of(q, who)
+            q.cmd("move", who, w["x"] + 300, w["y"] + 16)
+            q.cmd("button", who, "left", "down")
+            q.cmd("move", who, w["x"] + 260, w["y"] + 56)
+            q.cmd("move", who, w["x"] + 180, w["y"] + 86)
+            q.cmd("button", who, "left", "up")
+            wait_for(lambda: (there()["x"], there()["y"]) == (w["x"] - 120, w["y"] + 70), lambda: (there(), w))
+            w = there()
+            q.shot(f"gallery_window{who}")
+            q.cmd("move", who, w["x"] + w["width"] - 18, w["y"] + 16)
+            q.cmd("button", who, "left", "click")
+            wait_for(lambda: not there(), "it to be closed")
+        # Put away, or left on another desktop, it is there again when it is asked for.
+        w = gallery_of(q)
+        q.cmd("minimize", w["id"])
+        wait_for(lambda: there()["minimized"], there)
+        gallery_of(q)
+        wait_for(lambda: not there()["minimized"], there)
+        q.cmd("send", w["id"], "desktop", 2)
+        q.run("open", 1, "HEADLESS-1", 1)
+        wait_for(lambda: there()["desktop"] == 1 and q.s.cursors()[1]["focus"] == w["id"], lambda: (there(), q.s.cursors()[1]))
+        assert there()["id"] == w["id"], there()
+        # A widget has none of that.
+        id = q.call(op="add", id="clock", by=1)["id"]
+        n = q.window(id)
+        assert n["widget"] and n["on_top"] is False, n
+
+
+def test_found():
+    """Those on the desktops: in a list, gone to, brought, taken away and put back; and in Apps."""
+    with Session("found") as q:
+        place = lambda d, x=60, y=80: {"output": "HEADLESS-1", "desktop": d, "x": x, "y": y}
+        clock = q.call(op="add", id="clock", by=1, place=place(1))["id"]
+        todo = q.call(op="add", id="todo", by=1, place=place(3))["id"]
+        clock_w, todo_w = q.window(clock), q.window(todo)
+        found = lambda who=1: {w["window"]: w for w in q.cmd("widgets", who)["widgets"]}
+        assert {w["title"]: (w["where"], w["here"], w["all"]) for w in found().values()} == \
+            {"Clock": ("Desktop 1", True, True), "To-do": ("Desktop 3", False, True)}, found()
+        kim = q.s.new_cursor("Kim")
+        person = next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == kim)
+        q.cmd("person", person, "admin", "off")
+
+        # From the list: it is above the windows when it is gone to, until they turn to something else.
+        top = lambda w: next(n for n in q.cmd("windows")["windows"] if n["id"] == w["id"])["on_top"]
+        q.cmd("desktop", 1, 1)
+        gallery = gallery_of(q)
+        press = lambda x, y, who=1: (q.cmd("move", who, gallery["x"] + x, gallery["y"] + y), q.cmd("button", who, "left", "click"))
+        press(*ON)
+        time.sleep(1.2)
+        q.shot("found")
+        q.cmd("type", 1, text="desktop 3")
+        time.sleep(0.3)
+        q.shot("found-one")
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: found()[todo_w["id"]]["here"], "their going there")
+        wait_for(lambda: top(todo_w), "it to be above")
+        wait_for(lambda: not any(w["app_id"] == "qoo.widgets" for w in q.cmd("windows")["windows"]), "the gallery to go")
+        assert "top=1" not in q.about(todo)["kept"], q.about(todo)
+        time.sleep(4.6)
+        assert top(todo_w), "gone while they were at it"
+        q.cmd("move", 1, 1200, 700)
+        q.cmd("button", 1, "left", "click") # (on the desktop)
+        wait_for(lambda: not top(todo_w), "it to be where it was", timeout=1)
+
+        # Brought: it is on the desktop they are on, near where they point.
+        r = q.cmd("widgets", 1, "bring", clock_w["id"])
+        assert r["ok"] and found()[clock_w["id"]]["here"] and found()[clock_w["id"]]["where"] == "Desktop 3", (r, found())
+        n = q.window(clock)
+        wait_for(lambda: not top(clock_w), "that one to be where it was")
+        assert abs(n["x"] + n["width"] / 2 - 1200) < 60 and abs(n["y"] + n["height"] / 2 - 700) < 90, n
+
+        # What somebody may not see is not there for them, and what is not theirs to move stays.
+        q.cmd("person", person, "window", todo_w["id"], "nothing")
+        assert todo_w["id"] not in found(kim) and not q.s.q.cmd("widgets", kim, "visit", todo_w["id"])["ok"], found(kim)
+        q.cmd("person", person, "window", todo_w["id"], "see")
+        assert found(kim)[todo_w["id"]]["all"] is False and not q.s.q.cmd("widgets", kim, "bring", todo_w["id"])["ok"], found(kim)
+
+        # Taken away from the list, and put back from there.
+        q.call(op="do", id=clock, what="remove", by=1)
+        wait_for(lambda: len(found()) == 1, found)
+        assert [w["name"] for w in q.run("list")["widgets"]] == ["To-do"]
+        q.call(op="back", id=clock, by=1)
+        wait_for(lambda: len(found()) == 2, found)
+
+
+def test_found_far_away():
+    """On an infinite desktop: what is gone to is looked at, and what is brought comes to where they are looking."""
+    with Session("found_far") as q:
+        for d in (1, 2):
+            q.cmd("desktop-infinite", "HEADLESS-1", d, "on")
+        id = q.call(op="add", id="todo", by=1, place={"output": "HEADLESS-1", "desktop": 2, "x": 5200, "y": -3100})["id"]
+        w = q.window(id)
+        q.cmd("move", 1, 800, 450)
+        found = lambda: q.cmd("widgets", 1)["widgets"][0]
+        assert (found()["desktop"], found()["here"]) == (2, False), found()
+        q.cmd("widgets", 1, "visit", w["id"])
+        time.sleep(0.8)
+        q.shot("found_far")
+        in_view = lambda: (lambda n: (n["desktop"], n["in_view"], n["visible"]))(q.window(id))
+        assert in_view() == (2, True, True), q.window(id)
+        q.cmd("desktop", 1, 1)
+        q.cmd("view", 1, "pan", -9000, 4000)
+        time.sleep(0.6)
+        q.cmd("widgets", 1, "bring", w["id"])
+        n = q.window(id)
+        assert in_view() == (1, True, True) and abs(n["x"] + n["width"] / 2 - 800) < 40 and abs(n["y"] + n["height"] / 2 - 450) < 40, n
+        q.shot("found_brought")
+
+
+def test_settings():
+    """What makes widgets, how, and with whose account; and what was asked for: for admins alone."""
+    key = "good-pretend-key-0123456789-WXYZ"
+    with Session("settings") as q:
+        for n in (1, 2, 3):
+            with open(f"{q.answers}/{n}", "w") as f:
+                f.write(HEARS)
+        started = lambda n: json.load(open(f"{q.answers}/started{n}"))
+        after = lambda args, name: args[args.index(name) + 1]
+        one = q.call(op="ask", text="something that hears", by=1, place={"output": "HEADLESS-1", "desktop": 1, "x": 30, "y": 60})["id"]
+        wait_for(lambda: chrome(q, one) == "trial", lambda: q.run("list"), timeout=12)
+        assert (after(started(1)["args"], "--model"), after(started(1)["args"], "--effort"), started(1)["key"]) == ("claude-sonnet-5-6", "low", None), started(1)
+        q.run("keep", one)
+
+        # On the page: a key is put in, and is told to nobody.
+        gallery = gallery_of(q)
+        press = lambda x, y, who=1: (q.cmd("move", who, gallery["x"] + x, gallery["y"] + y), q.cmd("button", who, "left", "click"), time.sleep(0.5))
+        press(gallery["width"] - 80, 58)
+        time.sleep(0.5)
+        press(700, 118) # an API key
+        press(480, 158)
+        q.cmd("type", 1, text=key)
+        time.sleep(0.3)
+        q.shot("settings-key")
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("key", 1, "ctrl+c")
+        time.sleep(0.2)
+        assert key not in str(q.s.q.cmd("clip", 1)), "it can be copied out"
+        q.cmd("key", 1, "Return")
+        file = f"{q.dir}/data/key"
+        wait_for(lambda: os.path.exists(file), "the key")
+        assert os.stat(file).st_mode & 0o777 == 0o600 and open(file).read().strip() == key
+        time.sleep(0.4)
+        q.shot("settings-key-in")
+        press(700, 260) # Opus
+        press(418, 388) # medium
+        q.shot("settings")
+        now = q.run("settings")
+        assert (now["settings"]["model"], now["settings"]["effort"], now["settings"]["account"], now["settings"]["key"]) == ("claude-opus-5-6", "medium", "key", "…WXYZ"), now
+        assert key not in str(now) and "example.com" not in str(now) and now["signed_in"] == {"signed": True, "how": "claude.ai", "plan": "team"}, now
+        q.call(op="do", id=one, what="ask", by=1, args={"text": "and now with a key"})
+        wait_for(lambda: chrome(q, one) == "trial", lambda: q.run("list"), timeout=12)
+        ran = wait_for(lambda: next((s for s in map(started, (2, 3)) if s["key"]), None), "one with the key")
+        assert ran["key"] == key and after(ran["args"], "--model") == "claude-opus-5-6" and after(ran["args"], "--effort") == "medium", ran["args"]
+        q.call(op="do", id=one, what="dismiss", by=1)
+
+        # What was asked for, and what became of it.
+        said = wait_for(lambda: (h := q.run("history")) and h["history"][-1].get("who") and h, "who it was")
+        first, second = [a for a in reversed(said["history"]) if "model" in a]
+        assert (first["what"], first["text"], first["end"], first["effort"], first["cost"], first["out"], first["account"]) == ("made", "something that hears", "kept", "low", 0.0125, 700, "claude"), first
+        assert (second["what"], second["end"], second["effort"], second["account"]) == ("changed", "dismissed", "medium", "key"), second
+        assert said["sums"]["asked"] == 2 and said["sums"]["kept"] == 1, said["sums"]
+        q.stop()
+        for folder, _, files in os.walk(f"{q.dir}/data"):
+            for name in files:
+                assert name == "key" or key.encode() not in open(os.path.join(folder, name), "rb").read(), f"the key is in {name}"
+        assert key not in open(q.log).read() and key[-4:] not in open(q.log).read(), "the key is in the log"
+        q.serve() # (and it is as it was set)
+        assert q.run("settings")["settings"]["model"] == "claude-opus-5-6" and len(q.run("history")["history"]) == len(said["history"])
+
+        # One that is not accepted is said to be that; and it can be taken out.
+        r = subprocess.run([f"{FROM}/qoo-widgets", "settings", "key=-"], env=q.env, input="a-pretend-key-that-is-bad-cdef\n", capture_output=True, text=True)
+        assert json.loads(r.stdout)["settings"]["key"] == "…cdef", r
+        q.call(op="ask", text="with a bad key", by=1)
+        last = wait_for(lambda: (h := q.run("history")["history"][0]).get("end") == "failed" and h, lambda: q.run("history")["history"][:2], timeout=12)
+        assert "API key" in last["why"], last
+        q.call(op="do", id=last["id"], what="dismiss", by=1)
+        assert q.run("settings", "key=")["settings"] == {"model": "claude-opus-5-6", "effort": "medium", "account": "claude", "key": None, "there": True}
+        assert not os.path.exists(file) and not q.run("settings", "effort=enormous")["ok"]
+
+        # Whoever is no admin has neither, however they come to it.
+        kim = q.s.new_cursor("Kim")
+        q.cmd("person", next(p["id"] for p in q.cmd("people")["people"] if p["cursor"] == kim), "admin", "off")
+        for w in [w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"]:
+            q.cmd("close", w["id"])
+        wait_for(lambda: not any(w["app_id"] == "qoo.widgets" for w in q.cmd("windows")["windows"]), "the gallery to close")
+        gallery = gallery_of(q)
+        press(gallery["width"] - 80, 58)
+        time.sleep(0.5)
+        q.shot("settings-kim")
+        press(150, 58) # Add one
+        press(gallery["width"] - 80, 58, kim) # (is refused, and the page stays what it was)
+        time.sleep(0.4)
+        q.shot("settings-refused")
+        press(gallery["width"] - 80, 58)
+        time.sleep(0.5)
+        press(538, 339, kim) # Kim presses in the window of an admin: high
+        assert q.run("settings")["settings"]["effort"] == "medium", q.run("settings")
+        press(538, 339)
+        wait_for(lambda: q.run("settings")["settings"]["effort"] == "high", lambda: q.run("settings"))
+
+
 def test_gallery_keyboard():
     """Add a widget with the keyboard and leave no maker files behind."""
     import tempfile
@@ -863,8 +1080,8 @@ def test_own_screens():
         alex.cmd("move", 1000, 500)
         q.cmd("button", alex.cursor, "right")
         list_ = wait_for(lambda: sheet(q.s, alex.cursor), "the list of apps")
-        alex.cmd("click", list_["x"] + 60, list_["first_row_y"] + (list_["results"].index("Widgets") - list_.get("scrolled", 0)) * list_["row_height"] + 20) \
-            if len(list_["results"]) * list_["row_height"] <= list_["height"] - 60 else (q.cmd("type", alex.cursor, text="widgets"), q.cmd("key", alex.cursor, "Return"))
+        tile = next(t for t in list_["tiles"] if t["name"] == "Widgets")
+        alex.cmd("click", tile["x"] + tile["width"] // 2, tile["y"] + 20)
         wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"), None), "the gallery")
         assert q.s.cursors()[alex.cursor]["focus"], "nobody can type in it"
         q.cmd("type", alex.cursor, text="something")
@@ -917,7 +1134,7 @@ def test_changes():
             wait_for(lambda: chrome(q, id) in ("trial", "failed"), lambda: q.run("list"), timeout=8)
         source = lambda: q.call(op="source", id=id)["source"]
         change(1, "<<<<<<< FIND\n    <Box h={40}\n=======\n    <Box h={44}\n>>>>>>>")
-        assert "h={44}" in source() and q.about(id)["trial"] == {"base": 1, "before": None}, q.about(id)
+        assert "h={44}" in source() and {**q.about(id)["trial"], "asked": 0} == {"base": 1, "before": None, "asked": 0}, q.about(id)
         change(2, "<<<<<<< FIND\n<Text>Press</Text>\n=======\n<Text>Push</Text>\n>>>>>>>")
         assert "Push" in source() and "h={44}" in source() and q.about(id)["version"] == 3
         q.call(op="do", id=id, what="undo") # the last one only
@@ -1098,7 +1315,7 @@ def test_knows():
         time.sleep(1.5)
         q.shot("brought")
         gallery = next(w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets")
-        q.cmd("move", 1, gallery["x"] + 440, gallery["y"] + 422)
+        q.cmd("move", 1, gallery["x"] + 440, gallery["y"] + 422 + BAR)
         q.cmd("button", 1, "left", "click")
         id = wait_for(lambda: q.run("list")["widgets"], "it to be added")[0]["id"]
         assert q.about(id)["shared"] and q.about(id)["qoo"] is True and not q.about(id)["agreed"], q.about(id) # (its address is none that is known here)
@@ -1654,7 +1871,7 @@ def test_goes_on():
         time.sleep(0.3)
         click()
         wait_for(lambda: len(q.heard(id, "click")) == 5, lambda: q.heard(id, "click"))
-        assert q.about(id)["trial"] == {"base": 1, "before": None}, q.about(id)["trial"]
+        assert {**q.about(id)["trial"], "asked": 0} == {"base": 1, "before": None, "asked": 0}, q.about(id)["trial"]
         q.call(op="do", id=id, what="keep")
         click() # (and at once it ends)
         q.call(op="quit")

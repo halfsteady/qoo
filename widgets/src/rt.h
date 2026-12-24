@@ -83,6 +83,7 @@ struct node {
 	bool many, mono, given, focus;
 	bool hug;  // it is as high as what is in it
 	bool each; // everybody writes something of their own in it
+	bool secret; // what is in it is for nobody to read
 	int heavy; // how bold that is
 	char *cursor, *tip;
 	JSValue on[ONS];

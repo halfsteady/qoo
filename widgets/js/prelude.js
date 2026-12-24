@@ -356,10 +356,10 @@ function Button({ kind = "plain", size = "md", icon, iconRight, disabled, childr
 		iconRight && h(Icon, { name: iconRight, size: glyph, color: ink }));
 }
 
-function Field({ icon, value, placeholder, onChange, onSubmit, focus, autoFocus, disabled, size, many, mono, plain, children, color, weight, hug, align, ...p }) {
+function Field({ icon, value, placeholder, onChange, onSubmit, focus, autoFocus, disabled, size, many, mono, plain, children, color, weight, hug, align, secret, ...p }) {
 	return h(Row, { minH: many ? undefined : 34, px: plain ? 0 : 11, py: plain ? 0 : many ? 9 : 0, gap: 8, align: many && !hug ? "stretch" : "center", radius: 10, bg: plain ? undefined : "raised", ...p },
 		icon && h(Icon, { name: icon, size: 15, color: "dim" }),
-		h(Edit, { flex: 1, hug, each: value === undefined && !many && !!onSubmit, heavy: weight ? weightOf(weight) : undefined, align, value, placeholder, onChange, onSubmit, focus: focus ?? autoFocus, disabled, many, mono, color, fontSize: sizeOf(size, 13.5) }),
+		h(Edit, { flex: 1, hug, each: value === undefined && !many && !!onSubmit, heavy: weight ? weightOf(weight) : undefined, align, value, placeholder, onChange, onSubmit, focus: focus ?? autoFocus, disabled, many, mono, secret, color, fontSize: sizeOf(size, 13.5) }),
 		children);
 }
 const Input = (p) => h(Field, p);

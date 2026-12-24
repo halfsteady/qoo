@@ -1410,6 +1410,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		qoo_plane_grab(cursor);
 		return;
 	}
+	qoo_widget_past(cursor, hit.toplevel);
 
 	if (hit.layer && !(cursor_on_bare(&hit) && qoo_plane_movable(cursor))) {
 		/* Another program's bar, launcher or notification. It may take

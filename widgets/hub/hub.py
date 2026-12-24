@@ -22,7 +22,7 @@ import sys
 import time
 import urllib.parse
 
-from . import feed, library, maker, net, page, qoo, system
+from . import feed, history, library, maker, net, page, qoo, system
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE = 40 # (chars of a request that are shown)
@@ -181,7 +181,7 @@ class Runner:
                     elif kind == "r":
                         await self.reported(json.loads(rest))
                 except Exception as e: # (whatever it says, or whatever comes of it: the next line counts)
-                    self.wonder(f"did not understand {rest[:120]!r} ({e!r})")
+                    self.wonder(f"did not understand {rest[:120] if '"key"' not in rest else '(something with a key)'!r} ({e!r})")
         except (OSError, ValueError):
             pass
         self.stop_all()
@@ -501,6 +501,24 @@ class Widget(Runner):
                 self.fell = []
             await asyncio.sleep(0.5 * len(self.fell))
 
+    snap = None
+
+    async def picture(self, width, height):
+        """What there is to be seen of it now."""
+        if not self.shown:
+            return b""
+        if not self.snap: # (one does for all who want it)
+            self.snap = asyncio.get_running_loop().create_future()
+            self.send(f"V {width} {height}")
+        snap = self.snap
+        try:
+            return await asyncio.wait_for(asyncio.shield(snap), 4)
+        except asyncio.TimeoutError:
+            return b""
+        finally:
+            if self.snap is snap:
+                self.snap = None
+
     def load(self, source, other=True):
         self.stop_all() # (what the one before it wanted; this one asks for itself)
         if other and self.asks_for:
@@ -632,7 +650,7 @@ class Widget(Runner):
             self.question = Question(self)
             self.hub.soon(self.question.run())
 
-    async def answered(self, name, yes):
+    async def answered(self, name, yes, by=None):
         asked = self.asks_for.pop(name, None)
         if not asked:
             return
@@ -649,11 +667,16 @@ class Widget(Runner):
         elif asked["what"] == "host":
             about.setdefault("refused", []).extend(asked["hosts"])
         self.kept.save()
+        self.note("allowed" if yes else "refused", by, text={"qoo": "to know what is open here"}.get(asked["what"]) or ", ".join(net.shown(h) for h in asked.get("hosts", [])) or "to show a page")
         self.ask()
         if yes and asked["what"] == "page":
             await self.as_page(asked["by"], asked["page"], agreed=True)
         elif yes:
             self.load(self.kept.source(), other=False)
+
+    def note(self, what, by, **said):
+        """Into the history. (Who that is, is asked for: it need not wait for that.)"""
+        self.hub.note(what, by, id=self.id, name=self.about.get("name"), **said)
 
     # being made
 
@@ -662,17 +685,19 @@ class Widget(Runner):
         zone = os.path.realpath("/etc/localtime").partition("zoneinfo/")[2] or os.environ.get("TZ") or now.tzname()
         return f"{text}\n\n(Today is {now:%A %-d %B %Y}; the time zone here is {zone}.)"
 
-    async def make(self, text, by):
+    async def make(self, text, by, what=None):
         """`text` is what they want: a new widget, or a change to this one."""
         if self.busy:
             return
         source = self.kept.source()
         self.asked = text
+        self.asked_n = self.hub.history.add(what or ("changed" if source else "made"), who=by, id=self.id, name=self.about.get("name") if source else None, text=text,
+                                            model=self.hub.maker.called(), effort=self.hub.maker.effort, account=self.hub.maker.account, end="making")
         self.busy = asyncio.ensure_future(self.making(text, by, source))
         try:
             await self.busy
         except asyncio.CancelledError:
-            pass
+            self.hub.history.more(self.asked_n, end="stopped")
         finally:
             self.busy = None
             self.ask()
@@ -683,7 +708,14 @@ class Widget(Runner):
         if source:
             shown.update(below=52, wide=300)
         self.show(shown)
-        last = [0.0]
+        last, took = [0.0], {}
+
+        def spent(more, times):
+            for k, v in more.items():
+                if k != "first":
+                    took[k] = round(took.get(k, 0) + v, 5)
+            took.setdefault("first", more.get("first"))
+            self.hub.history.more(self.asked_n, **took, times=times)
 
         def progress(answer):
             if time.monotonic() - last[0] > 0.15:
@@ -695,7 +727,8 @@ class Widget(Runner):
                 words = f"The file:\n\n{source}\n\n" + ("What was asked for so far:\n" + "\n".join(asked) + "\n\n" if asked else "") + f"The change they want now: {text}"
             else:
                 words = f"They want a new widget: {text}"
-            answer = await self.hub.maker.ask(self.words_now(words), progress)
+            answer, more = await self.hub.maker.ask(self.words_now(words), progress)
+            spent(more, 1)
             new = maker.apply(source, answer) if source else maker.clean(answer)
             report = None
             for attempt in range(3):
@@ -708,15 +741,18 @@ class Widget(Runner):
                 if attempt == 2:
                     raise maker.Failed("It did not work, twice. Say it in another way?")
                 log(f"{self}: {report['error'].splitlines()[0]}")
-                answer = await self.hub.maker.ask(f"The file:\n\n{new}\n\nIt was to be: {text}\n\nWhen it ran, this went wrong:\n{report['error']}\n" + "\n".join(report["warnings"]))
+                answer, more = await self.hub.maker.ask(f"The file:\n\n{new}\n\nIt was to be: {text}\n\nWhen it ran, this went wrong:\n{report['error']}\n" + "\n".join(report["warnings"]))
+                spent(more, attempt + 2)
                 new = maker.apply(new, answer)
         except (maker.Failed, OSError) as e:
             log(f"{self}: {e}")
+            self.hub.history.more(self.asked_n, end="failed", why=str(e), waited=round(time.monotonic() - began, 1))
             self.show({"state": "failed", "text": text, "why": str(e), "new": not source, "below": 52 if source else 0, "wide": 300})
             return
         # (Several changes in a row: `base` is what was kept, `before` what it was a moment ago.)
         trial = self.about.get("trial")
-        self.about["trial"] = {"base": trial["base"] if trial else self.about["version"] or None, "before": self.about["version"] if trial and source else None}
+        self.about["trial"] = {"base": trial["base"] if trial else self.about["version"] or None, "before": self.about["version"] if trial and source else None,
+                               "asked": [*(trial or {}).get("asked", []), self.asked_n]}
         for host in report["hosts"]:
             if host not in self.about["hosts"] and not self.careful and not report["qoo"]:
                 self.about["hosts"].append(host)
@@ -727,7 +763,16 @@ class Widget(Runner):
         self.kept.save()
         self.load(new)
         self.trial()
+        self.hub.history.more(self.asked_n, end="trial", name=self.about["name"], waited=round(time.monotonic() - began, 1))
         log(f"{self}: made in {time.monotonic() - began:.1f} s ({text[:SAMPLE]!r}); layout: {report['layout']} warnings: {report['warnings']}")
+
+    asked_n = None
+
+    def decided(self, end, last=False):
+        """What became of what was asked for since something was last kept."""
+        asked = (self.about.get("trial") or {}).get("asked", [])
+        for n in asked[-1:] if last else asked:
+            self.hub.history.more(n, end=end)
 
     def trial(self):
         trial = self.about["trial"]
@@ -742,10 +787,13 @@ class Widget(Runner):
         if op in ("ask", "again", "fix", "change") and not await self.hub.may_have_made(by):
             return self.show({"state": "said", "text": "Only an admin can have that made here", "bad": True, "below": 52, "wide": 300})
         if op == "keep":
+            self.decided("kept")
             self.about["trial"] = None
             self.kept.save()
             self.show({"state": "kept", "below": 52, "wide": 300})
         elif op == "undo" and trial and trial.get("before"):
+            self.decided("undone", last=True)
+            trial["asked"] = trial.get("asked", [])[:-1]
             self.about["version"], trial["before"] = trial["before"], None
             if self.about["version"] == trial["base"]:
                 self.about["trial"] = None
@@ -757,6 +805,7 @@ class Widget(Runner):
         elif op == "dismiss":
             if self.busy:
                 self.busy.cancel()
+            self.decided("dismissed")
             if trial and trial["base"] is not None: # as it was before the change
                 self.about["version"], self.about["trial"] = trial["base"], None
                 self.kept.save()
@@ -788,7 +837,7 @@ class Widget(Runner):
             if self.asked:
                 await self.make(self.asked, await self.hub.name_of(by))
         elif op == "fix":
-            await self.make("It stopped working: put it right. This went wrong:\n" + str(self.trouble or ""), await self.hub.name_of(by))
+            await self.make("It stopped working: put it right. This went wrong:\n" + str(self.trouble or ""), await self.hub.name_of(by), "repaired")
         elif op == "settings":
             fields = self.fields()
             self.show({"state": "settings", "fields": fields, "values": self.about["settings"], "below": 62 + sum(74 if f["type"] == "text" and f.get("many") else 58 for f in fields), "wide": 300})
@@ -798,15 +847,18 @@ class Widget(Runner):
             self.tell(op="settings", value={m["key"]: m["value"]})
         elif op == "save":
             library.save_mine(self.kept.source(), self.about)
+            self.note("saved", by)
             self.show({"state": "saved", "below": 52, "wide": 300})
         elif op == "share":
             self.show({"state": "share", "name": self.about["name"], "below": 76, "wide": 320})
         elif op == "share-copy":
             await self.hub.qoo.copy(by, self.kept.source())
+            self.note("shared", by, text="copied")
             self.show({"state": "said", "text": "Copied. Paste it wherever you like.", "below": 52, "wide": 300})
         elif op == "share-file":
             to = library.unused(os.path.join(os.path.expanduser("~/Downloads"), library.slug(self.about["name"])), ".widget.jsx", self.kept.source())
             library.write(to, self.kept.source())
+            self.note("shared", by, text="as a file")
             self.show({"state": "said", "text": f"In Downloads: {os.path.basename(to)}", "below": 52, "wide": 300})
         elif op == "versions":
             self.show({"state": "versions", "now": self.about["version"], "asks": self.about["asks"][-8:][::-1],
@@ -827,9 +879,9 @@ class Widget(Runner):
         elif op == "duplicate":
             await self.hub.duplicate(self)
         elif op == "remove":
-            await self.hub.remove(self)
+            await self.hub.take(self, by)
         elif op in ("allow", "refuse"): # (from outside: its own process cannot, see AROUND)
-            await self.answered(str(m.get("name") or next(iter(self.asks_for), "")), op == "allow")
+            await self.answered(str(m.get("name") or next(iter(self.asks_for), "")), op == "allow", by)
         elif op == "closed":
             await self.hub.remove(self)
 
@@ -863,6 +915,9 @@ class Widget(Runner):
                 self.show(None)
         elif op == "pong":
             self.hot = 0
+        elif op == "picture":
+            if self.snap and not self.snap.done():
+                self.snap.set_result(base64.b64decode(str(m.get("data"))[:8 << 20]))
         elif op in ("well", "loaded") and not report.get("error") and not self.resting:
             self.failing = False
             if not self.chrome or self.chrome.get("state") != "broken":
@@ -1007,7 +1062,7 @@ class Question(Runner):
         elif m.get("name") == name: # (and not one that came in its place just now)
             if m.get("yes") is True and time.monotonic() - self.since < 0.7:
                 return log(f"{self}: that yes came before it could be read")
-            await self.widget.answered(name, m.get("yes") is True)
+            await self.widget.answered(name, m.get("yes") is True, by)
 
 
 class Page:
@@ -1027,7 +1082,9 @@ class Page:
     def trial(self): pass
 
     async def pressed(self, by, m):
-        if m.get("op") in ("remove", "closed"):
+        if m.get("op") == "remove":
+            await self.hub.take(self, by)
+        elif m.get("op") == "closed":
             await self.hub.remove(self)
 
     async def windows(self):
@@ -1105,41 +1162,185 @@ def grown(source, needs):
 
 
 class Gallery(Runner):
-    """Where widgets are found, and asked for: an app of ours, one for each who opens it."""
+    """Where widgets are found, and asked for: an app of ours, one for each who opens it. Here are
+    also those that are on the desktops, as far as whoever opened it can find them; and for admins
+    how widgets are made, and what was asked for."""
 
     def __init__(self, hub, by, place):
         self.by, self.place = by, place
+        self.view, self.more, self.told, self.ready = "add", {}, None, []
+        self.on, self.sent = {}, set() # what the list of those on the desktops says; which pictures it has
         super().__init__(hub, ["--app", "gallery"], {"QOO_WIDGET_ID": "gallery", "QOO_WIDGET_TITLE": "Widgets", "QOO_WIDGET_KEPT": words({"by": by, "kind": "window"})})
 
     def __str__(self):
         return "gallery"
 
-    around = {"ask", "add", "add-link", "add-page", "forget", "closed"}
+    around = {"ask", "add", "add-link", "add-page", "forget", "closed", "view", "go", "bring", "take", "put-back"}
+    for_admins = {"making", "key", "who-may-ask", "try-out", "forget-history"}
+    around |= for_admins
 
     async def run(self):
+        following = None
         try:
             await self.start()
             await self.fill()
             self.hub.soon(self.hub.maker.warm())
+            following = self.hub.soon(self.follow())
             await self.process.wait()
         finally:
+            if following:
+                following.cancel()
             self.stop_all()
             if self.hub.galleries.get(self.by) is self:
                 self.hub.galleries.pop(self.by)
 
     async def fill(self, **more):
-        found = [{k: v for k, v in w.items() if k != "file"} for w in library.library(self.hub.built_in)]
-        self.send("B" + json.dumps({"state": "gallery", "widgets": found, "maker": self.hub.maker.there() and await self.hub.may_have_made(self.by), **more}))
+        """What is said once is said until something else happens."""
+        self.more = more
+        self.ready = [{k: v for k, v in w.items() if k != "file"} for w in library.library(self.hub.built_in)]
+        await self.put()
+
+    async def put(self):
+        view, admin = self.view, await self.hub.is_admin(self.by)
+        now = {"state": "gallery", "view": view, "admin": admin, "maker": self.hub.maker.there() and await self.hub.may_have_made(self.by), "count": len(await self.look()),
+               "widgets": self.ready, **self.more}
+        if view == "on":
+            now["on"] = list(self.on.values())
+            now["gone"] = [w for w in library.gone() if admin or self.hub.took.get(w["id"]) == self.by][:12]
+        elif view == "history" and admin:
+            now.update(history=self.hub.history.last(), sums=self.hub.history.sums(), there={f["id"]: f["window"] for f in self.on.values() if f["id"]})
+        elif view == "settings" and admin:
+            now.update(making=self.hub.maker.describe(), only_admins=await self.hub.only_admins())
+        if view == self.view and now != self.told: # (and nobody has gone on to something else meanwhile)
+            self.told = now
+            self.send("B" + json.dumps(now))
+
+    async def look(self):
+        """Those on the desktops that whoever opened this can find, by qoo's rules (as in Apps). It
+        is on their screen, where others may be looking too: qoo thinks of that."""
+        ours = {w.process.pid: w for w in self.hub.widgets.values() if w.process}
+        pages = {w.window: w for w in self.hub.widgets.values() if isinstance(w, Page) and w.window}
+        found = []
+        for f in (await self.hub.qoo.cmd("widgets", self.by)).get("widgets", []):
+            w = pages.get(f["window"]) or ours.get(f["pid"])
+            state = (getattr(w, "chrome", None) or {}).get("state")
+            found.append({"window": f["window"], "id": w and w.id, "name": library.plain(w.about.get("name") or f["title"]) if w else library.plain(f["title"]), "icon": w.about.get("icon", "square") if isinstance(w, Widget) else "globe",
+                          "where": f["where"], "desktop": f["desktop"], "here": f["here"], "all": f["all"], "picture": isinstance(w, Widget) and w.shown, "size": (w.about.get("size") if w else None),
+                          "state": "making" if state in ("making", "changing") else "trial" if w and w.about.get("trial") else "broken" if state in ("broken", "failed") else None})
+        found.sort(key=lambda f: (not f["here"], f["desktop"], f["name"].lower()))
+        self.on = {f["window"]: f for f in found}
+        return self.on
+
+    async def follow(self):
+        """What it shows changes while it is there: somebody moves one, or one is made."""
+        turn = 0
+        while True:
+            await asyncio.sleep(1.5)
+            turn += 1
+            if self.view in ("on", "history"):
+                await self.put()
+            if self.view == "on" and turn % 3 == 0:
+                await self.again()
+
+    async def again(self):
+        """Those it has, again: they are of what is there now."""
+        for url in list(self.sent):
+            if any(f["id"] == url[4:] for f in self.on.values()):
+                await self.image(url)
+            else:
+                self.sent.discard(url)
 
     async def image(self, url):
         if url.startswith("preview:"): # (a picture of one, made when it is first wanted)
             data = await self.hub.preview(url[8:])
             return self.send(f"I {len(data)} {url}", data)
+        if url.startswith("now:"): # (one that is on a desktop, as it looks at this moment)
+            f = next((f for f in self.on.values() if f["id"] == url[4:] and f["picture"]), None)
+            w = self.hub.widgets.get(url[4:]) if f else None
+            data = await w.picture(480, 280) if w else b""
+            self.sent.add(url)
+            return self.send(f"I {len(data)} {url}", data)
         await super().image(url)
+
+    async def show(self, view):
+        self.view = view
+        await self.fill()
+        if view == "on":
+            self.hub.soon(self.again())
+        elif view == "settings":
+            self.hub.soon(self.who_is_it())
+
+    async def who_is_it(self):
+        self.more["signed_in"] = await self.hub.maker.signed_in()
+        await self.put()
+
+    async def try_out(self):
+        try:
+            tried = {"well": True, "seconds": round(await self.hub.maker.try_out(), 1)}
+        except maker.Failed as e:
+            tried = {"well": False, "why": str(e)}
+        if self.more.pop("trying", None): # (or something else was set meanwhile, and this is not of that)
+            self.more["tried"] = tried
+            await self.put()
+
+    async def set_how(self, by, m):
+        """The settings, for admins: whoever pressed it, and not only whoever opened this."""
+        op, maker_ = m["op"], self.hub.maker
+        said = {k: v for k, v in self.more.items() if k == "signed_in"}
+        try:
+            if op == "making":
+                what = {k: str(m[k]) for k in ("model", "effort", "account") if k in m}
+                maker_.settle(**what)
+                self.hub.note("settings", by, text=", ".join({"model": f"the model is {maker_.called()}", "effort": f"effort is {maker_.effort}", "account": "with the API key" if maker_.account == "key" else "with the account that claude is signed in to"}[k] for k in what))
+            elif op == "key":
+                maker_.set_key(m.get("value") or "")
+                self.hub.note("settings", by, text="an API key was put in" if maker_.key() else "the API key was taken out")
+            elif op == "who-may-ask":
+                await self.hub.qoo.cmd("set", "widgets_ask", "admins" if m.get("value") == "admins" else "everybody")
+                self.hub.note("settings", by, text="only admins may ask for widgets" if m.get("value") == "admins" else "everybody may ask for widgets")
+            elif op == "forget-history":
+                self.hub.history.clear()
+            elif op == "try-out" and not self.more.get("trying"):
+                said["trying"] = True
+                self.hub.soon(self.try_out())
+            else:
+                return
+        except ValueError as e:
+            said["trouble"] = str(e)
+        except OSError as e:
+            said["trouble"] = f"It could not be kept ({e.strerror})"
+        await self.fill(**said)
 
     async def pressed(self, by, m):
         op = m.get("op")
-        if op == "ask" and str(m.get("text", "")).strip():
+        if op in self.for_admins:
+            if not await self.hub.is_admin(by):
+                return await self.hub.qoo.cmd("notify", by, text="That is for admins\nHow widgets are made is not yours to decide.")
+            await self.set_how(by, m)
+        elif op == "view" and m.get("view") in ("add", "on", "history", "settings"):
+            if m["view"] in ("history", "settings") and not await self.hub.is_admin(by):
+                self.told = None # (it has turned to that page already)
+                await self.put()
+                return await self.hub.qoo.cmd("notify", by, text="That is for admins\nWhat was asked for here is not for everybody.")
+            await self.show(m["view"])
+        elif op in ("go", "bring"):
+            r = await self.hub.qoo.cmd("widgets", by, "visit" if op == "go" else "bring", int(m["window"]))
+            if r.get("ok"):
+                return self.send("Q")
+            await self.fill(trouble="It is not there any more, or not yours to have here")
+        elif op == "take":
+            f, w = (await self.look()).get(int(m["window"])), self.hub.widgets.get(str(m.get("id")))
+            theirs = next((g for g in (await self.hub.qoo.cmd("widgets", by)).get("widgets", []) if f and g["window"] == f["window"]), None)
+            if f and w and f["id"] == w.id and theirs and theirs["all"]:
+                await self.hub.take(w, by)
+            else:
+                return await self.fill(trouble="That one is not yours to take away")
+            await self.fill()
+        elif op == "put-back":
+            if await self.hub.is_admin(by) or self.hub.took.get(str(m["id"])) == by:
+                self.hub.bring_back(str(m["id"]), by)
+            await self.fill()
+        elif op == "ask" and str(m.get("text", "")).strip():
             text = str(m["text"]).strip()[:2000]
             if re.fullmatch(r"https?://\S+", text) or "export default" in text:
                 return await self.bring(text)
@@ -1160,6 +1361,7 @@ class Gallery(Runner):
         elif op == "forget" and str(m["id"]).startswith("mine/"):
             for w in library.library(self.hub.built_in):
                 if w["mine"] and w["id"] == m["id"]:
+                    self.hub.note("forgotten", by, name=w["name"])
                     shutil.rmtree(os.path.dirname(w["file"]), ignore_errors=True)
             await self.fill()
         elif op == "closed":
@@ -1211,6 +1413,8 @@ class Hub:
         self.built_in = os.path.join(HERE, "library")
         with open(os.path.join(HERE, "API.md")) as f:
             self.maker = maker.Maker(f.read(), log)
+        self.history = history.History(log)
+        self.took = {} # id → who took it away, since this has been running
         self.scratch = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "qoo-widgets")
         os.makedirs(self.scratch, mode=0o700, exist_ok=True)
         self.tasks = set()
@@ -1326,12 +1530,25 @@ class Hub:
                   for p in all_["people"] if p.get("here")]
         return {"people": people, "desktops": desktops, "windows": windows}
 
+    async def is_admin(self, by):
+        """(By nobody: that is from the control socket.)"""
+        return not by or any(p.get("cursor") == by and p.get("admin") for p in (await self.qoo.cmd("people")).get("people", []))
+
+    def note(self, what, by, **said):
+        n = self.history.add(what, **said)
+
+        async def who():
+            self.history.more(n, who=await self.name_of(by))
+        if by:
+            self.soon(who())
+
     async def may_have_made(self, by):
         """What is made on request is made with the account of whoever runs qoo: that can be for
-        admins only (the setting widgets_ask). By nobody: that is from the control socket."""
-        if not by or ((await self.qoo.cmd("settings")).get("settings") or {}).get("widgets_ask") != "admins":
-            return True
-        return any(p.get("cursor") == by and p.get("admin") for p in (await self.qoo.cmd("people")).get("people", []))
+        admins only (the setting widgets_ask)."""
+        return not await self.only_admins() or await self.is_admin(by)
+
+    async def only_admins(self):
+        return ((await self.qoo.cmd("settings")).get("settings") or {}).get("widgets_ask") == "admins"
 
     async def name_of(self, by):
         for c in (await self.qoo.cmd("cursors")).get("cursors", []):
@@ -1388,7 +1605,8 @@ class Hub:
         """A page by itself, for which there never was a widget."""
         self.room()
         name = net.host_of(url).removeprefix("www.")
-        self.run(library.Kept.new({"name": name, "kept": self.at(place, by) + "width=720\nheight=520\n", "trial": None, "page": {"url": url}, "size": [720, 520]}))
+        w = self.run(library.Kept.new({"name": name, "kept": self.at(place, by) + "width=720\nheight=520\n", "trial": None, "page": {"url": url}, "size": [720, 520]}))
+        self.note("added", by, id=w.id, name=name, text="a page")
 
     async def ask(self, text, by, place=None):
         self.room()
@@ -1413,6 +1631,7 @@ class Hub:
         kept = library.Kept.new({"kept": self.at(place, by), "trial": {"base": None} if trial else None, **(about or {})})
         kept.add_version(source)
         w = self.run(kept)
+        self.note("added", by, id=w.id, name=kept.about["name"], text="from a link" if kept.about.get("shared") else "to try" if trial else None)
         if trial:
             w.trial()
         return w
@@ -1426,7 +1645,24 @@ class Hub:
         kept.add_version(w.kept.source())
         return self.run(kept)
 
+    async def take(self, w, by):
+        """Somebody takes it away. (It can come back for a week.)"""
+        self.took[w.id] = by
+        self.note("removed", by, id=w.id, name=w.about.get("name"))
+        await self.remove(w)
+
+    def bring_back(self, id, by):
+        self.room()
+        kept = library.Kept.back(id)
+        if not kept:
+            return None
+        self.took.pop(id, None)
+        self.note("back", by, id=id, name=kept.about.get("name"))
+        return self.run(kept)
+
     async def remove(self, w):
+        if isinstance(w, Widget):
+            w.decided("dismissed") # (what was on trial)
         self.widgets.pop(w.id, None)
         await w.end()
         w.kept.remove()
@@ -1438,6 +1674,9 @@ class Hub:
             if current.process:
                 for w in (await self.qoo.cmd("windows")).get("windows", []):
                     if w.get("pid") == current.process.pid:
+                        if place and place.get("desktop") and (w.get("output"), w.get("desktop")) != (place.get("output"), place["desktop"]):
+                            await self.qoo.cmd("send", w["id"], "screen", place["output"]) # (it was left somewhere else)
+                            await self.qoo.cmd("send", w["id"], "desktop", place["desktop"])
                         return await self.qoo.cmd("focus", by, w["id"])
             return # the window is still opening
         g = self.galleries[by] = Gallery(self, by, place)
@@ -1493,11 +1732,16 @@ class Hub:
         elif op == "source":
             return {"ok": True, "source": w.kept.source(), "data": w.kept.data, "about": w.about}
         elif op == "back":
-            self.room()
-            kept = library.Kept.back(id)
-            if not kept:
+            if not self.bring_back(id, m.get("by")):
                 return {"ok": False, "error": f"there is no {id} that was taken away"}
-            self.run(kept)
+        elif op == "history":
+            return {"ok": True, "sums": self.history.sums(), "history": self.history.last(int(m.get("most") or 50))}
+        elif op == "settings":
+            if "key" in m:
+                self.maker.set_key(m["key"])
+            if said := {k: str(m[k]) for k in ("model", "effort", "account") if k in m}:
+                self.maker.settle(**said)
+            return {"ok": True, "settings": {k: v for k, v in self.maker.describe().items() if k not in ("models", "efforts")}, "signed_in": await self.maker.signed_in()}
         elif op == "do": # as if somebody had pressed it
             await w.pressed(int(m.get("by") or 0), {**m.get("args", {}), "op": m["what"]})
         elif op == "quit":

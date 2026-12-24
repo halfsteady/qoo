@@ -664,6 +664,7 @@ void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
 		/* Looking gives no keys to the window and does not restack it. */
 		qoo_plane_reveal(cursor, window);
 	}
+	qoo_widget_visited(window, cursor);
 }
 
 /* Put a window on another desktop of its screen, without following it. */

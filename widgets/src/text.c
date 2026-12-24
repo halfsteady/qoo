@@ -116,6 +116,12 @@ PangoLayout *edit_layout(struct node *n, const char *text, float width) {
 	pango_layout_set_font_description(layout, font);
 	pango_font_description_free(font);
 	pango_layout_set_text(layout, text, -1);
+	if (n->secret && text != n->hint) { // (as long as it is, byte for byte: so a caret is where it was)
+		char *stars = strdup(text);
+		memset(stars, '*', strlen(stars));
+		pango_layout_set_text(layout, stars, -1);
+		free(stars);
+	}
 	if (n->many) {
 		pango_layout_set_width(layout, ceilf(width * PANGO_SCALE));
 		pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);

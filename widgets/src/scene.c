@@ -28,7 +28,7 @@ enum prop { P_NONE, P_W, P_H, P_MINW, P_MAXW, P_MINH, P_MAXH, P_FLEX, P_GROW, P_
 	P_BG, P_ANGLE, P_RADIUS, P_BORDER, P_BORDERW, P_OPACITY, P_SHADOW, P_TOP, P_RIGHT, P_BOTTOM, P_LEFT, P_WRAP,
 	P_COLS, P_FLOW, P_SCROLL, P_CLIP, P_RATIO, P_ONCLICK, P_ONHOVER, P_ONDRAG, P_ONMOVE, P_ONCHANGE, P_ONSUBMIT,
 	P_ONSCROLL, P_TIP, P_CURSOR, P_DISABLED, P_QUIET, P_LINES, P_LINEHEIGHT, P_NAME, P_SIZE, P_STROKE, P_FILL, P_SRC,
-	P_FIT, P_DRAW, P_VALUE, P_HINT, P_MANY, P_HUG, P_EACH, P_HEAVY, P_MONO, P_FOCUS, P_FONTSIZE, P_COLOR, P_IGNORE, PROPS };
+	P_FIT, P_DRAW, P_VALUE, P_HINT, P_MANY, P_HUG, P_EACH, P_SECRET, P_HEAVY, P_MONO, P_FOCUS, P_FONTSIZE, P_COLOR, P_IGNORE, PROPS };
 
 #define ON(kind) (1 << (kind))
 #define ALL 0x3f
@@ -52,7 +52,7 @@ static const struct { const char *name; enum prop prop; int kinds; } props[] = {
 	{"lines", P_LINES, TYPE}, {"lineHeight", P_LINEHEIGHT, TYPE}, {"name", P_NAME, ON(N_ICON)}, {"size", P_SIZE, ON(N_ICON) | ON(N_BOX) | ON(N_CANVAS) | ON(N_IMAGE)},
 	{"stroke", P_STROKE, ON(N_ICON)}, {"fill", P_FILL, ON(N_ICON)}, {"src", P_SRC, ON(N_IMAGE)}, {"fit", P_FIT, ON(N_IMAGE)},
 	{"draw", P_DRAW, ON(N_CANVAS)}, {"value", P_VALUE, ON(N_EDIT)}, {"placeholder", P_HINT, ON(N_EDIT)}, {"many", P_MANY, ON(N_EDIT)},
-	{"mono", P_MONO, ON(N_EDIT)}, {"hug", P_HUG, ON(N_EDIT)}, {"each", P_EACH, ON(N_EDIT)}, {"heavy", P_HEAVY, ON(N_EDIT)}, {"focus", P_FOCUS, ON(N_EDIT)}, {"fontSize", P_FONTSIZE, ON(N_EDIT)}, {"color", P_COLOR, ON(N_EDIT)},
+	{"mono", P_MONO, ON(N_EDIT)}, {"hug", P_HUG, ON(N_EDIT)}, {"each", P_EACH, ON(N_EDIT)}, {"secret", P_SECRET, ON(N_EDIT)}, {"heavy", P_HEAVY, ON(N_EDIT)}, {"focus", P_FOCUS, ON(N_EDIT)}, {"fontSize", P_FONTSIZE, ON(N_EDIT)}, {"color", P_COLOR, ON(N_EDIT)},
 	/* These have been seen to already (prelude.js). */
 	{"key", P_IGNORE, ALL}, {"children", P_IGNORE, ALL}, {"size", P_IGNORE, TYPE}, {"weight", P_IGNORE, TYPE}, {"color", P_IGNORE, TYPE | ON(N_ICON)},
 	{"font", P_IGNORE, TYPE | ON(N_EDIT)}, {"strike", P_IGNORE, TYPE}, {"italic", P_IGNORE, TYPE}, {"underline", P_IGNORE, TYPE},
@@ -705,6 +705,7 @@ static void prop_set(struct scene *scene, struct node *n, enum prop p, JSValue v
 	case P_MANY: n->many = JS_ToBool(ctx, v); break;
 	case P_HUG: n->hug = JS_ToBool(ctx, v); break;
 	case P_EACH: n->each = JS_ToBool(ctx, v); break;
+	case P_SECRET: n->secret = JS_ToBool(ctx, v); break;
 	case P_HEAVY: n->heavy = to_num(ctx, v); break;
 	case P_MONO: n->mono = JS_ToBool(ctx, v); break;
 	case P_FOCUS: n->focus = JS_ToBool(ctx, v); break;

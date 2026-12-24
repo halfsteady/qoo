@@ -1761,6 +1761,10 @@ const char *qoo_widget_door(void);
 const char *qoo_widget_ticket(const char *kept);
 bool qoo_widget_acted(struct qoo_server *server, int pid, uint32_t person, bool *all);
 bool qoo_widget_above(struct qoo_toplevel *toplevel, bool on);
+void qoo_widget_visited(struct qoo_toplevel *toplevel, struct qoo_cursor *by);
+void qoo_widget_past(struct qoo_cursor *by, struct qoo_toplevel *pressed);
+void qoo_widgets_find(struct qoo_server *server, struct qoo_cursor *by, const char *what,
+	uint32_t id, FILE *out);
 void qoo_widgets_again(struct qoo_server *server);
 bool qoo_widget_coming(void);
 bool qoo_widget_lets(const struct wl_global *global);

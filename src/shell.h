@@ -77,6 +77,7 @@ enum qoo_app_builtin {
 	QOO_APP_SETTINGS,
 	QOO_APP_QOOERS,
 	QOO_APP_WIDGETS,
+	QOO_APP_DESKTOPS,
 };
 
 struct qoo_app {
@@ -101,7 +102,7 @@ struct qoo_app_list {
 };
 
 struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
-	bool ends, bool contained);
+	bool ends, bool overview, bool contained);
 void qoo_apps_free(struct qoo_app_list *list);
 int qoo_apps_filter(struct qoo_app_list *list, const char *query, int *out,
 	int max, int *best_score);
@@ -122,6 +123,7 @@ void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 #define LAUNCHER_WINDOW (-2)
 #define LAUNCHER_REOPEN (-3) // what was open before a restart
 #define LAUNCHER_WINDOWS 5
+#define LAUNCHER_TILES 6
 struct qoo_found { // a window that is open, among what was searched for
 	uint32_t id, opening;
 	bool gone; // or not for them any more: the row stays, and says nothing of it
@@ -154,6 +156,8 @@ struct qoo_launcher {
 	bool contained; // it runs in a container, with what is in that
 	int selected;
 	int scroll;
+	int tiles[LAUNCHER_TILES]; // qoo's own apps, over the list while nothing is typed
+	int ntiles, tile;          // and the one of them that is selected, or -1
 
 	uint64_t does; // stands for what a click in it does,
 	struct wlr_box drawn; // where it is, as far as pictures of it are concerned,
@@ -165,6 +169,8 @@ struct qoo_launcher {
 	char repeat_text[8];
 };
 bool qoo_may_find(struct qoo_cursor *cursor, struct qoo_toplevel *window);
+void qoo_found_where(struct qoo_cursor *cursor, struct qoo_toplevel *window, char *where,
+	size_t size);
 void qoo_button_label(struct qoo_output *output, int desktop, struct qoo_cursor *own,
 	char *label, size_t size);
 void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window);

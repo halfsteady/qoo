@@ -3,6 +3,8 @@
     on/ID/        a widget on a desktop: widget.jsx, about.json, data.json, versions/N.jsx
     gone/ID/      one that was taken away (for a week, in case it was not meant)
     mine/NAME/    one that was saved, to be added again: widget.jsx, about.json, preview.png
+    making.json   what makes them, and how; key: the API key for that, if there is one
+    history.jsonl what was asked for, see history.py
 """
 import json
 import os
@@ -18,12 +20,12 @@ def home():
         os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "qoo", "widgets")
 
 
-def write(path, text):
+def write(path, text, mode=0o666):
     """All of it or nothing: it may be the last thing before the power goes."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     new = f"{path}.{os.getpid()}.new"
     try:
-        with open(new, "w" if isinstance(text, str) else "wb") as f:
+        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w" if isinstance(text, str) else "wb") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
@@ -143,6 +145,16 @@ class Kept:
         os.makedirs(os.path.join(home(), "on"), exist_ok=True)
         os.replace(gone, os.path.join(home(), "on", id))
         return cls(id)
+
+
+def gone():
+    """[{id, name, icon, at}]: those that can be brought back, the last one first."""
+    found, folder = [], os.path.join(home(), "gone")
+    for id in os.listdir(folder) if os.path.isdir(folder) else []:
+        about = read_json(os.path.join(folder, id, "about.json"), None)
+        if about and (about.get("version") or about.get("page")):
+            found.append({"id": id, "name": about.get("name", "Widget"), "icon": about.get("icon", "square"), "at": int(os.stat(os.path.join(folder, id)).st_mtime)})
+    return sorted(found, key=lambda w: -w["at"])
 
 
 def all_kept():

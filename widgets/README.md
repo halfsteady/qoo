@@ -22,6 +22,14 @@ runs qoo. Everybody who may do everything with a widget can have it changed, age
 that counts on that account. `widgets_ask = admins` in the config file leaves it to admins.
 Without the command the library works all the same.
 
+Admins have *Settings* in the Widgets app for this: with which account widgets are made (the one
+`claude` is signed in to, or an API key), which model writes them, how long it thinks, who may
+ask, and a button to try whether it answers. A key is kept in a file of its own that only whoever
+runs qoo can read; of it nothing but the last four characters is shown again. From a terminal:
+
+    qoo-widgets settings model=claude-opus-5-6 effort=medium
+    qoo-widgets settings key=-     # reads it from the standard input
+
 ## Use them
 
 - **Add one**: right-click the desktop, *Add a widget…*, or *Widgets* in Apps. Pick one, or
@@ -32,6 +40,12 @@ Without the command the library works all the same.
 - **Move it** by any empty part of it, and make it larger at its edges.
 - **Right-click it** for its settings, a change, earlier versions, a copy, sharing, and to take
   it away. One that was taken away can be brought back.
+- **Find them**: *Widgets* in Apps, *On the desktops*, has every one that you may see, with a
+  picture of how it looks now. Go to one and it comes before the windows until you turn to
+  something else; bring it to the desktop you are on; take it away, or put back what was taken
+  away in the last week. The search in Apps finds them by name, too.
+- **What was asked for**, by whom, what became of it, how long it took and what it cost is in
+  *History* there, for admins. (With an account the cost is what it would be with a key.)
 - **Any window** can lie on the desktop like a widget, such as a terminal with a log:
   `qooctl widget WINDOW on`. *A window again* in its menu undoes that.
 
@@ -99,11 +113,11 @@ Each is one file in [`library/`](library), and a good place to start your own fr
 - **Sharing gives the file**, never what is in it.
 
 What is saved is in `~/.local/share/qoo/widgets`: a folder for each widget with its versions and
-its data.
+its data, what was set for making them, and the history.
 
 | Variable | |
 |---|---|
-| `QOO_WIDGETS_MODEL`, `QOO_WIDGETS_EFFORT` | which model writes them, and how long it thinks |
+| `QOO_WIDGETS_MODEL`, `QOO_WIDGETS_EFFORT` | which model writes them, and how long it thinks, until that is chosen in the settings |
 | `QOO_WIDGETS_MAKER` | another program in place of `claude` |
 | `QOO_WIDGETS_BROWSER` | the browser for pages, if it is not one of the usual ones |
 | `QOO_WIDGETS_DATA` | where things are saved |

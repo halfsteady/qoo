@@ -433,6 +433,51 @@ static bool load(const char *source) {
 
 /* ---- the hub ---- */
 
+static cairo_status_t png_to(void *to, const unsigned char *data, unsigned n) {
+	str_add(to, (const char *)data, n);
+	return CAIRO_STATUS_SUCCESS;
+}
+
+static void base64(struct str *to, const char *data, size_t n) {
+	static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	for (size_t i = 0; i < n; i += 3) {
+		uint32_t v = 0;
+		for (int k = 0; k < 3; k++) v = v << 8 | (i + k < n ? (unsigned char)data[i + k] : 0);
+		char four[4];
+		for (int k = 0; k < 4; k++) four[k] = i + k <= n ? digits[v >> (18 - 6 * k) & 63] : '=';
+		str_add(to, four, 4);
+	}
+}
+
+/* What there is to be seen of it now, without what is around it: for a list of all of them. */
+static void picture(const char *size) {
+	float w = 0, h = 0;
+	if (sscanf(size, "%f %f", &w, &h) != 2 || !(w >= 8 && h >= 8 && w <= 2000 && h <= 2000)) return;
+	float k = fminf(fminf(w / win.cw, h / win.ch), 2);
+	cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ceilf(win.cw * k), ceilf(win.ch * k));
+	cairo_t *cr = cairo_create(surface);
+	cairo_rectangle_int_t all = {0, 0, ceilf(win.cw), ceilf(win.ch)};
+	const float round_[4] = {ROUND, ROUND, ROUND, ROUND};
+	cairo_scale(cr, k, k);
+	paint_card(cr, win.cw, win.ch, ROUND, win.scene->clear || !win.scene->root);
+	if (!win.scene->error) {
+		if (!win.scene->clear) rounded(cr, 0, 0, win.cw, win.ch, round_);
+		else cairo_rectangle(cr, 0, 0, win.cw, win.ch);
+		cairo_clip(cr);
+		scene_paint(win.scene, cr, &all);
+	}
+	cairo_destroy(cr);
+	struct str png = {0}, line = {0};
+	cairo_surface_write_to_png_stream(surface, png_to, &png);
+	cairo_surface_destroy(surface);
+	str_puts(&line, "{\"op\":\"picture\",\"data\":\"");
+	base64(&line, png.s, png.n);
+	str_puts(&line, "\"}");
+	hub_line("r", line.s);
+	free(png.s);
+	free(line.s);
+}
+
 static void from_hub(void) {
 	char part[65536];
 	ssize_t n = read(win.hub, part, sizeof(part));
@@ -505,6 +550,9 @@ static void from_hub(void) {
 		}
 		case 'R':
 			report("report");
+			break;
+		case 'V': // V WIDTH HEIGHT: how does it look now? (no larger than that)
+			picture(line + 1);
 			break;
 		case 'Q':
 			win.quit = true;
@@ -930,9 +978,9 @@ int window_run(struct options *options, const char *prelude, const char *chrome)
 		const char *kept = getenv("QOO_WIDGET_KEPT"); // (where it was, or is to come)
 		if (kept) qoo_widget_v1_restore(win.widget, kept);
 	}
-	if (win.decorations && !options->framed) {
+	if (win.decorations) { // (an app of ours is a window like any other; what lies on the desktop has nothing around it)
 		zxdg_toplevel_decoration_v1_set_mode(zxdg_decoration_manager_v1_get_toplevel_decoration(win.decorations, win.toplevel),
-			ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+			options->app ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
 	}
 	if (win.viewporter) win.viewport = wp_viewporter_get_viewport(win.viewporter, win.surface);
 	if (win.scales) wp_fractional_scale_v1_add_listener(wp_fractional_scale_manager_v1_get_fractional_scale(win.scales, win.surface), &scale_listener, NULL);

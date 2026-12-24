@@ -44,6 +44,7 @@
 #define TEXT_MOST (1 << 20)
 #define MOST_POINTS 4096   // of a widget, each way
 #define MOST_PIXELS (16 << 20) // of a picture of one: 64 MB
+#define SHOWN_MS 4000      // what somebody looked for is in front, at least
 #define ROOM 16            // between one widget and the next
 #define PULL 9             // so near they are drawn to where they line up
 
@@ -116,6 +117,9 @@ static struct { // (there is one qoo)
 	struct wl_listener new_surface;
 	struct wl_list lids;
 } door = {.fd = -1};
+
+/* The one that somebody has just gone to, and is above the windows for that. */
+static struct { uint32_t id, by, since; struct wl_event_source *look; } shown;
 
 /* ---- the door ------------------------------------------------------------- */
 
@@ -558,7 +562,8 @@ static char *kept_words(struct qoo_toplevel *toplevel, bool all) {
 	if (toplevel->sticky) {
 		fputs("every=1\n", out);
 	}
-	if (toplevel->on_top && !(toplevel->hands && toplevel->hands->over)) {
+	if (toplevel->on_top && !(toplevel->hands && toplevel->hands->over) &&
+			toplevel->id != shown.id) {
 		fputs("top=1\n", out);
 	}
 	struct qoo_person *owner = all ? qoo_person_by_id(toplevel->server, toplevel->opened_by) : NULL;
@@ -717,6 +722,19 @@ static bool is_free(struct qoo_toplevel *toplevel, struct wlr_box box) {
 		}
 	}
 	return true;
+}
+
+/* About where they point, as places on their desktop go. */
+static void at_pointer(struct qoo_cursor *by, struct wlr_box *box) {
+	double x, y;
+	qoo_cursor_glass(by, &x, &y);
+	if (by->own) {
+		qoo_own_spot(by, &x, &y);
+	} else {
+		qoo_plane_point(by, x, y, &x, &y);
+	}
+	box->x = (int)x - box->width / 2;
+	box->y = (int)y - box->height / 2;
 }
 
 /* The place nearest to (x, y) where it is not over another widget. The places tried are
@@ -962,15 +980,7 @@ static bool put(struct qoo_toplevel *toplevel, const char *restore) {
 		box.x = (int)x + kept.x;
 		box.y = (int)y + kept.y;
 	} else if (by) {
-		double px, py;
-		qoo_cursor_glass(by, &px, &py);
-		if (by->own) {
-			qoo_own_spot(by, &px, &py);
-		} else {
-			qoo_plane_point(by, px, py, &px, &py);
-		}
-		box.x = (int)px - box.width / 2;
-		box.y = (int)py - box.height / 2;
+		at_pointer(by, &box);
 	}
 	if (kept.near || !kept.place) {
 		find_room(toplevel, &box);
@@ -1101,6 +1111,131 @@ void qoo_widgets_look(struct qoo_server *server) {
 	if (door.count > 0) {
 		once_still(door.look, &door.look_from, SCALE_MS);
 	}
+}
+
+/* ---- one that is looked for ----------------------------------------------- */
+
+/* What somebody goes to is above the windows until they turn to something else: it can be
+ * under all of them. */
+
+static void shown_end(struct qoo_server *server) {
+	struct qoo_toplevel *toplevel = shown.id ? qoo_toplevel_by_id(server, shown.id) : NULL;
+	shown.id = 0;
+	wl_event_source_timer_update(shown.look, 0);
+	if (toplevel && toplevel->on_top) {
+		qoo_toplevel_set_on_top(toplevel, false);
+		if (toplevel->hands) {
+			over_settle(toplevel);
+		}
+		qoo_widget_moved(toplevel);
+	}
+}
+
+static int shown_look(void *data) {
+	struct qoo_server *server = data;
+	struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, shown.id);
+	struct qoo_cursor *by = qoo_cursor_by_id(server, shown.by);
+	if (!toplevel || !toplevel->on_top) { // (or somebody has said themselves where it is to be)
+		shown.id = 0;
+	} else if (qoo_now_msec() - shown.since < SHOWN_MS || (by && by->focus == toplevel)) {
+		wl_event_source_timer_update(shown.look, 300);
+	} else {
+		shown_end(server);
+	}
+	return 0;
+}
+
+static void show_to(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
+	struct qoo_server *server = toplevel->server;
+	if (shown.id != toplevel->id) {
+		shown_end(server);
+	}
+	/* (A large one is not put before everybody by who only looks at it.) */
+	if (!toplevel->on_top && (can_be_over(toplevel) || qoo_may(by, toplevel, QOO_ALL))) {
+		qoo_toplevel_set_on_top(toplevel, true);
+		shown.id = toplevel->id;
+	}
+	shown.by = by->id;
+	shown.since = qoo_now_msec();
+	wl_event_source_timer_update(shown.look, shown.id ? 300 : 0);
+	qoo_effect_open(toplevel); // (it comes up, so that one sees which it is)
+}
+
+/* They have gone to where it is. */
+void qoo_widget_visited(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
+	if (toplevel->widget && toplevel->mapped && qoo_toplevel_visible(toplevel)) {
+		show_to(toplevel, by);
+	}
+}
+
+/* They press something. When that is something else, they have seen it. */
+void qoo_widget_past(struct qoo_cursor *by, struct qoo_toplevel *pressed) {
+	if (shown.id && shown.by == by->id && (!pressed || pressed->id != shown.id)) {
+		shown_end(by->server);
+	}
+}
+
+/* It comes to them: onto the desktop they are on, near where they point. */
+static bool bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
+	struct qoo_output *to = NULL;
+	int desktop = qoo_cursor_desktop(by, &to);
+	if (!to || desktop < 0 || !qoo_may(by, toplevel, QOO_ALL) ||
+			!qoo_desktop_open_to(to, desktop, by)) {
+		return false;
+	}
+	qoo_toplevel_send_to_output(toplevel, to);
+	if (!toplevel->sticky) {
+		qoo_toplevel_send_to_desktop(toplevel, desktop);
+	}
+	struct wlr_box box;
+	qoo_toplevel_frame_box(toplevel, &box);
+	at_pointer(by, &box);
+	find_room(toplevel, &box);
+	put_at(toplevel, box.x, box.y);
+	show_to(toplevel, by);
+	return true;
+}
+
+/* Those that this one can find, by the rules of the search in Apps: for a list of them. */
+static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *out) {
+	struct qoo_toplevel *toplevel;
+	bool first = true;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (!toplevel->widget || !qoo_may_find(by, toplevel)) {
+			continue;
+		}
+		char where[176];
+		qoo_found_where(by, toplevel, where, sizeof(where));
+		fprintf(out, "%s{\"window\":%u,\"pid\":%d,\"title\":", first ? "" : ",", toplevel->id,
+			(int)toplevel->cseat->pid);
+		qoo_json_string(out, qoo_toplevel_title(toplevel));
+		fputs(",\"where\":", out);
+		qoo_json_string(out, where);
+		fprintf(out, ",\"desktop\":%d,\"here\":%s,\"all\":%s}", toplevel->desktop + 1,
+			qoo_toplevel_with(toplevel, by) ? "true" : "false",
+			qoo_may(by, toplevel, QOO_ALL) ? "true" : "false");
+		first = false;
+	}
+}
+
+/* `widgets CURSOR [visit|bring WINDOW]`, from the control socket. */
+void qoo_widgets_find(struct qoo_server *server, struct qoo_cursor *by, const char *what,
+		uint32_t id, FILE *out) {
+	struct qoo_toplevel *toplevel = id ? qoo_toplevel_by_id(server, id) : NULL;
+	if (!what[0]) {
+		fputs("{\"ok\":true,\"widgets\":[", out);
+		write_found(server, by, out);
+		fputs("]}", out);
+		return;
+	}
+	bool well = toplevel && toplevel->widget && qoo_may_find(by, toplevel);
+	if (well && !strcmp(what, "visit")) {
+		qoo_desktop_visit(by, toplevel);
+	} else {
+		well = well && !strcmp(what, "bring") && bring(toplevel, by);
+	}
+	fputs(well ? "{\"ok\":true}" :
+		"{\"ok\":false,\"error\":\"there is no such widget for them\"}", out);
 }
 
 /* ---- what it asks for ----------------------------------------------------- */
@@ -1552,6 +1687,7 @@ void qoo_widgets_init(struct qoo_server *server, struct wlr_compositor *composit
 	door.global = wl_global_create(server->display, &qoo_widget_manager_v1_interface, 1,
 		server, manager_bind);
 	door.look = wl_event_loop_add_timer(server->loop, look, server);
+	shown.look = wl_event_loop_add_timer(server->loop, shown_look, server);
 	struct sockaddr_un addr = {.sun_family = AF_UNIX};
 	size_t stem = server->ipc_path ? strlen(server->ipc_path) : 0;
 	stem -= stem > 5 && !strcmp(server->ipc_path + stem - 5, ".sock") ? 5 : 0;

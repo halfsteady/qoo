@@ -861,6 +861,8 @@ each panel lists only what is on the desktop its screen is showing.*
   a program and not of an app. While it is open it takes that cursor's keys and
   nobody else's, and what it starts opens focused for that cursor only. Two
   people can each have theirs open at once.
+  Over the list are qoo's own apps, until you type: Widgets, Desktops, Qooers,
+  Settings, Lock and Quit (those that you may use).
 - **Windows** have minimize, maximize and close buttons. Drag a title bar to
   the left or right screen edge to fill that half, **into a corner for that
   quarter**, to the top to maximize; drag it away again to restore.

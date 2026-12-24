@@ -12,6 +12,10 @@
     qoo-widgets try FILE [ID]                    show a file as a widget (or as a change to
                                                  that one): for those who write them
     qoo-widgets check FILE [PICTURE.png]         run it out of sight: what is wrong with it?
+    qoo-widgets history [HOW MANY]               what was asked for, and what became of it
+    qoo-widgets settings [model=NAME] [effort=low|medium|high|xhigh|max]
+                         [account=claude|key]    what makes them. key=- reads an API key from
+                                                 the standard input, key= forgets it
     qoo-widgets api                              how a widget is written
     qoo-widgets serve [--kept]                   what runs them all (--kept: it ends at once
                                                  if there are none)
@@ -96,6 +100,16 @@ def main(argv):
         r = call({"op": "try", "source": open(rest[0]).read(), "by": by, **({"id": rest[1]} if len(rest) > 1 else {})})
     elif what == "check" and rest:
         r = call({"op": "check", "source": open(rest[0]).read(), "shot": os.path.abspath(rest[1]) if len(rest) > 1 else None})
+    elif what == "history":
+        r = call({"op": what, "most": int(rest[0]) if rest else 50})
+    elif what == "settings" and all(w.partition("=")[0] in ("model", "effort", "account", "key") and "=" in w for w in rest):
+        said = dict(w.split("=", 1) for w in rest)
+        if said.get("key") == "-": # (and not among the words of a command, where others can read it)
+            said["key"] = sys.stdin.readline().strip()
+        elif said.get("key"):
+            print("say key=- and give it on the standard input: what is said here can be read by others", file=sys.stderr)
+            return 2
+        r = call({"op": what, **said})
     elif what in ("list", "library", "quit"):
         r = call({"op": what}, start=what != "quit")
     else:

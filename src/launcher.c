@@ -22,9 +22,23 @@
 static const float text_color[4] = {0.93f, 0.94f, 0.96f, 1.0f};
 static const float dim_color[4] = {0.60f, 0.62f, 0.67f, 1.0f};
 
+/* qoo's own apps have a place of their own over the list, as high as two rows of it,
+ * until something is typed: each is one press away. (Not where that would leave no list,
+ * as on a phone with its keyboard up.) */
+#define TILE_ROWS 2
+
+static int tiles_height(const struct qoo_launcher *launcher) {
+	return launcher->ntiles ? TILE_ROWS * LAUNCHER_ROW : 0;
+}
+
+/* How many rows there is room for under those. */
+static int list_rows(const struct qoo_launcher *launcher) {
+	return launcher->rows - (launcher->ntiles ? TILE_ROWS : 0);
+}
+
 static int visible_rows(struct qoo_launcher *launcher) {
 	int rows = launcher->nresults > 0 ? launcher->nresults : 1;
-	return rows > launcher->rows ? launcher->rows : rows;
+	return rows > list_rows(launcher) ? list_rows(launcher) : rows;
 }
 
 /* As wide, and with as many rows, as there is room for. */
@@ -111,6 +125,7 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 	} else if (launcher->qooers) {
 		does = qoo_qooers_does(launcher->qooers);
 	} else {
+		does = mix(does, launcher->tiles, (size_t)launcher->ntiles * sizeof(launcher->tiles[0]));
 		for (int i = 0; i < visible_rows(launcher); i++) {
 			int at = launcher->scroll + i;
 			int row = at < launcher->nresults ? launcher->results[at] : LAUNCHER_REOPEN - 1;
@@ -207,6 +222,19 @@ static const struct qoo_app *window_app(struct qoo_launcher *launcher, const cha
 	return NULL;
 }
 
+/* Which desktop it is on, in words, for somebody who may find it. */
+void qoo_found_where(struct qoo_cursor *cursor, struct qoo_toplevel *w, char *where,
+		size_t size) {
+	char label[160];
+	if (w->widget && w->sticky) {
+		snprintf(where, size, "On every desktop");
+		return;
+	}
+	qoo_button_label(w->output, w->desktop, cursor->own ? cursor : NULL, label, sizeof(label));
+	bool number = label[strspn(label, "0123456789")] == '\0'; // (it has no name)
+	snprintf(where, size, "%s%s", number ? "Desktop " : "", label);
+}
+
 /* What is said of that window, as it is now. False if it is not there for them. */
 static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w,
 		struct qoo_found *f) {
@@ -222,12 +250,9 @@ static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w
 	qoo_text_copy(f->title, sizeof(f->title), qoo_toplevel_title(w));
 	const char *id = w->xdg_toplevel->app_id;
 	const struct qoo_app *app = window_app(launcher, id);
-	qoo_text_copy(f->app, sizeof(f->app), app ? app->name : id ? id : "");
-	f->icon = app ? app->icon : NULL;
-	char label[160];
-	qoo_button_label(w->output, w->desktop, cursor->own ? cursor : NULL, label, sizeof(label));
-	bool number = label[strspn(label, "0123456789")] == '\0'; // (it has no name)
-	snprintf(f->desktop, sizeof(f->desktop), "%s%s", number ? "Desktop " : "", label);
+	qoo_text_copy(f->app, sizeof(f->app), w->widget ? "Widget" : app ? app->name : id ? id : "");
+	f->icon = w->widget ? "qoo-widgets" : app ? app->icon : NULL;
+	qoo_found_where(cursor, w, f->desktop, sizeof(f->desktop));
 	return true;
 }
 
@@ -290,6 +315,42 @@ static void found_search(struct qoo_launcher *launcher) {
 	}
 }
 
+/* Where the one of them is, in the launcher. */
+static struct wlr_box tile_box(const struct qoo_launcher *launcher, int tile) {
+	int room = launcher->width - 16, n = launcher->ntiles;
+	int from = room * tile / n, to = room * (tile + 1) / n;
+	return (struct wlr_box){8 + from, LAUNCHER_PAD + LAUNCHER_SEARCH + 5, to - from,
+		TILE_ROWS * LAUNCHER_ROW - 11};
+}
+
+static void tiles_render(struct qoo_launcher *launcher, cairo_t *cr) {
+	const float *color = launcher->cursor->color;
+	for (int i = 0; i < launcher->ntiles; i++) {
+		const struct qoo_app *app = &launcher->apps->apps[launcher->tiles[i]];
+		struct wlr_box box = tile_box(launcher, i);
+		if (i == launcher->tile) {
+			qoo_rounded_rect(cr, box.x + 2, box.y, box.width - 4, box.height, 8);
+			cairo_set_source_rgba(cr, color[0], color[1], color[2], 0.28);
+			cairo_fill(cr);
+		}
+		/* (There is no room for "Lock screen", and "Lock" says it.) */
+		char name[32];
+		snprintf(name, sizeof(name), "%.*s", (int)strcspn(app->name, " "), app->name);
+		int tw, th;
+		qoo_text_size("Sans 9.5", name, 0, &tw, &th);
+		if (tw > box.width - 4) tw = box.width - 4;
+		qoo_icon_draw(cr, app->icon, app->name, box.x + box.width / 2.0 - 15, box.y + 12, 30);
+		qoo_text_draw(cr, "Sans 9.5", name, box.x + (box.width - tw) / 2.0, box.y + 50, tw + 2,
+			text_color);
+	}
+	if (launcher->ntiles) {
+		cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
+		cairo_rectangle(cr, 12, LAUNCHER_PAD + LAUNCHER_SEARCH + tiles_height(launcher) - 1,
+			launcher->width - 24, 1);
+		cairo_fill(cr);
+	}
+}
+
 static void launcher_render(struct qoo_launcher *launcher) {
 	if (launcher->sheet) {
 		qoo_sheet_render(launcher);
@@ -301,7 +362,8 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	found_follow(launcher);
 	struct qoo_cursor *cursor = launcher->cursor;
 	int rows = visible_rows(launcher);
-	launcher->height = LAUNCHER_SEARCH + rows * LAUNCHER_ROW + 2 * LAUNCHER_PAD;
+	launcher->height = LAUNCHER_SEARCH + tiles_height(launcher) + rows * LAUNCHER_ROW +
+		2 * LAUNCHER_PAD;
 
 	struct wlr_buffer *buffer;
 	cairo_t *cr = qoo_canvas_begin_at(qoo_own_dense(cursor), launcher->width,
@@ -350,8 +412,10 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	cairo_rectangle(cr, 12, LAUNCHER_PAD + LAUNCHER_SEARCH - 1, w - 24, 1);
 	cairo_fill(cr);
 
+	tiles_render(launcher, cr);
+
 	/* Results. */
-	double y = LAUNCHER_PAD + LAUNCHER_SEARCH;
+	double y = LAUNCHER_PAD + LAUNCHER_SEARCH + tiles_height(launcher);
 	double icon_size = 28, ix = 18, name_x = ix + icon_size + 12;
 	if (launcher->find_only && !launcher->nresults) {
 		qoo_text_draw(cr, "Sans 10", launcher->query[0] ? "No open window has that in its name" :
@@ -365,7 +429,7 @@ static void launcher_render(struct qoo_launcher *launcher) {
 		}
 		double ry = y + row * LAUNCHER_ROW;
 		if (launcher->results[index] == LAUNCHER_REOPEN && !launcher->reopen) continue;
-		if (index == launcher->selected) {
+		if (index == launcher->selected && launcher->tile < 0) {
 			qoo_rounded_rect(cr, 8, ry + 3, w - 16, LAUNCHER_ROW - 6, 8);
 			cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
 				cursor->color[2], 0.28);
@@ -467,19 +531,45 @@ static bool command_runs(const char *command) {
 	return qoo_program_exists(first);
 }
 
+/* Those of qoo itself, out of the `n` apps in the list. How many are left? */
+static int tiles_take(struct qoo_launcher *launcher, int n) {
+	static const enum qoo_app_builtin order[LAUNCHER_TILES] = {QOO_APP_WIDGETS,
+		QOO_APP_DESKTOPS, QOO_APP_QOOERS, QOO_APP_SETTINGS, QOO_APP_LOCK, QOO_APP_QUIT};
+	const struct qoo_app *apps = launcher->apps->apps;
+	int left = 0;
+	for (int k = 0; k < LAUNCHER_TILES; k++) {
+		for (int i = 0; i < n; i++) {
+			if (apps[launcher->results[i]].builtin == order[k]) {
+				launcher->tiles[launcher->ntiles++] = launcher->results[i];
+				break;
+			}
+		}
+	}
+	for (int i = 0; i < n; i++) {
+		if (apps[launcher->results[i]].builtin == QOO_APP_NORMAL) {
+			launcher->results[left++] = launcher->results[i];
+		}
+	}
+	return left;
+}
+
 /* What matches, best first. What is typed can also be run as a command, if
  * it is one: that row is the last, or the first where the text is a program's
  * name and no app's ("top" is not meant to find "Lock screen: cover the
  * desktop"). Where nothing matches at all, the row says so. */
 static void launcher_refilter(struct qoo_launcher *launcher) {
 	launcher->first_window = -1;
-	launcher->selected = launcher->scroll = 0;
+	launcher->selected = launcher->scroll = launcher->ntiles = 0;
+	launcher->tile = -1;
 	bool typed = launcher->query[strspn(launcher->query, " ")] != 0;
 	found_search(launcher);
 	int score = 0, n = launcher->nfound;
 	int *rows = launcher->results;
 	int apps = launcher->find_only ? 0 : qoo_apps_filter(launcher->apps, launcher->query,
 		rows, LAUNCHER_MAX_RESULTS - n - 1, &score);
+	if (!launcher->query[0] && launcher->rows > 2 * TILE_ROWS) {
+		apps = tiles_take(launcher, apps);
+	}
 	launcher->runnable = typed && !launcher->find_only &&
 		(launcher->contained || command_runs(launcher->query));
 	/* (What the start of an app's name, or a command, does on Enter does not depend on
@@ -515,10 +605,23 @@ static void launcher_select(struct qoo_launcher *launcher, int index) {
 	if (index < 0) index = launcher->nresults - 1;
 	if (index >= launcher->nresults) index = 0;
 	launcher->selected = index;
+	launcher->tile = -1;
 	if (index < launcher->scroll) {
 		launcher->scroll = index;
-	} else if (index >= launcher->scroll + launcher->rows) {
-		launcher->scroll = index - launcher->rows + 1;
+	} else if (index >= launcher->scroll + list_rows(launcher)) {
+		launcher->scroll = index - list_rows(launcher) + 1;
+	}
+}
+
+/* One further up or down. qoo's own apps are one row, between the last and the first. */
+static void launcher_step(struct qoo_launcher *launcher, int by) {
+	int to = launcher->selected + by;
+	if (launcher->tile >= 0) {
+		launcher_select(launcher, by > 0 ? 0 : launcher->nresults - 1);
+	} else if (launcher->ntiles && (to < 0 || to >= launcher->nresults)) {
+		launcher->tile = 0;
+	} else {
+		launcher_select(launcher, to);
 	}
 }
 
@@ -554,7 +657,8 @@ void qoo_launcher_close(struct qoo_cursor *cursor) {
 static bool launcher_activate(struct qoo_launcher *launcher) {
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_server *server = cursor->server;
-	if (launcher->nresults && launcher->results[launcher->selected] == LAUNCHER_WINDOW) {
+	bool tile = launcher->tile >= 0;
+	if (!tile && launcher->nresults && launcher->results[launcher->selected] == LAUNCHER_WINDOW) {
 		if (found_follow(launcher)) {
 			launcher_render(launcher);
 		}
@@ -567,22 +671,23 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 		qoo_desktop_visit(cursor, w);
 		return false;
 	}
-	if (!launcher->nresults || launcher->find_only || !qoo_may_open(cursor)) {
+	if ((!launcher->nresults && !tile) || launcher->find_only || !qoo_may_open(cursor)) {
 		return true;
-	} else if (launcher->results[launcher->selected] == LAUNCHER_REOPEN) {
+	} else if (!tile && launcher->results[launcher->selected] == LAUNCHER_REOPEN) {
 		if (found_follow(launcher) || !launcher->reopen) {
 			launcher_render(launcher);
 			return true;
 		}
 		qoo_menu_back(cursor, false); // (what it was, where and whose)
 		return false;
-	} else if (launcher->results[launcher->selected] == LAUNCHER_RUN) {
+	} else if (!tile && launcher->results[launcher->selected] == LAUNCHER_RUN) {
 		if (!launcher->runnable) {
 			return true; // (the row says so: nothing would come of it)
 		}
 		qoo_spawn(server, cursor, launcher->query);
 	} else {
-		struct qoo_app *app = &launcher->apps->apps[launcher->results[launcher->selected]];
+		struct qoo_app *app = &launcher->apps->apps[tile ? launcher->tiles[launcher->tile] :
+			launcher->results[launcher->selected]];
 		if (app->builtin == QOO_APP_QUIT) {
 			qoo_menu_quit(cursor); // (which asks, if there is anything to lose)
 			return false;
@@ -595,6 +700,10 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 		} else if (app->builtin == QOO_APP_WIDGETS) {
 			qoo_launcher_close(cursor);
 			qoo_widgets_open(cursor, NULL, 0);
+			return false;
+		} else if (app->builtin == QOO_APP_DESKTOPS) {
+			qoo_launcher_close(cursor);
+			qoo_overview_open(cursor);
 			return false;
 		} else if (app->builtin == QOO_APP_LOCK) {
 			qoo_launcher_close(cursor);
@@ -625,7 +734,7 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	case XKB_KEY_KP_Enter:
 		return launcher_activate(launcher);
 	case XKB_KEY_Delete:
-		if (launcher->reopen && launcher->selected == 0) {
+		if (launcher->reopen && launcher->selected == 0 && launcher->tile < 0) {
 			qoo_reopen_forget(launcher->cursor);
 			launcher_refilter(launcher);
 		}
@@ -633,21 +742,30 @@ static bool launcher_apply(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	case XKB_KEY_Page_Down:
 	case XKB_KEY_End:
 		launcher_select(launcher, sym == XKB_KEY_End || launcher->selected +
-			launcher->rows >= launcher->nresults ? launcher->nresults - 1 :
-			launcher->selected + launcher->rows);
+			list_rows(launcher) >= launcher->nresults ? launcher->nresults - 1 :
+			launcher->selected + list_rows(launcher));
 		break;
 	case XKB_KEY_Page_Up:
 	case XKB_KEY_Home:
 		launcher_select(launcher, sym == XKB_KEY_Home ||
-			launcher->selected < launcher->rows ? 0 : launcher->selected - launcher->rows);
+			launcher->selected < list_rows(launcher) ? 0 :
+			launcher->selected - list_rows(launcher));
 		break;
 	case XKB_KEY_Down:
 	case XKB_KEY_Tab:
-		launcher_select(launcher, launcher->selected + 1);
+		launcher_step(launcher, 1);
 		break;
 	case XKB_KEY_Up:
 	case XKB_KEY_ISO_Left_Tab:
-		launcher_select(launcher, launcher->selected - 1);
+		launcher_step(launcher, -1);
+		break;
+	case XKB_KEY_Left:
+	case XKB_KEY_Right:
+		if (launcher->tile < 0) {
+			return true;
+		}
+		launcher->tile = (launcher->tile + (sym == XKB_KEY_Left ? launcher->ntiles - 1 : 1)) %
+			launcher->ntiles;
 		break;
 	case XKB_KEY_BackSpace:
 		while (len > 0 && ((unsigned char)launcher->query[len - 1] & 0xc0) == 0x80) {
@@ -833,7 +951,8 @@ void qoo_launcher_load_apps(struct qoo_launcher *launcher) {
 	struct qoo_grant *grant = qoo_lent(cursor);
 	launcher->contained = grant && grant->apart == QOO_APART_BOX;
 	launcher->apps = qoo_apps_load(cursor->server, !grant,
-		!grant && (!cursor->own || qoo_cursor_admin(cursor)), launcher->contained);
+		!grant && (!cursor->own || qoo_cursor_admin(cursor)), !qoo_cursor_roams(cursor),
+		launcher->contained);
 }
 
 void qoo_launcher_open(struct qoo_cursor *cursor) {
@@ -846,10 +965,10 @@ void qoo_launcher_open(struct qoo_cursor *cursor) {
 	}
 	launcher->find_only = !qoo_may_open(cursor);
 	qoo_launcher_load_apps(launcher);
+	launcher_fit(launcher);
 	launcher_refilter(launcher);
 
 	/* Open where the cursor is, kept fully on its screen. */
-	launcher_fit(launcher);
 	double at_x, at_y;
 	qoo_cursor_glass(cursor, &at_x, &at_y);
 	launcher_put(launcher, (int)at_x - launcher->width / 2,
@@ -878,8 +997,18 @@ void qoo_launcher_refit(struct qoo_cursor *cursor) {
 		return;
 	}
 	launcher_fit(launcher);
-	launcher_select(launcher, launcher->selected); // (which is still in sight)
-	int last = launcher->nresults - launcher->rows;
+	if (launcher->ntiles ? launcher->rows <= 2 * TILE_ROWS : !launcher->query[0]) {
+		/* (There is room for qoo's own apps now, or no longer. What was selected still is.) */
+		int was = launcher->nresults ? launcher->results[launcher->selected] : 0;
+		launcher_refilter(launcher);
+		for (int i = 0; i < launcher->nresults; i++) {
+			launcher->selected = launcher->results[i] == was ? i : launcher->selected;
+		}
+	}
+	if (launcher->tile < 0) {
+		launcher_select(launcher, launcher->selected); // (which is still in sight)
+	}
+	int last = launcher->nresults - list_rows(launcher);
 	if (launcher->scroll > last) {
 		launcher->scroll = last < 0 ? 0 : last;
 	}
@@ -951,12 +1080,22 @@ struct qoo_cursor *qoo_launcher_at(struct qoo_server *server,
 }
 
 static int launcher_row_at(struct qoo_launcher *launcher, double ly) {
-	double offset = ly - launcher->y - LAUNCHER_PAD - LAUNCHER_SEARCH;
+	double offset = ly - launcher->y - LAUNCHER_PAD - LAUNCHER_SEARCH - tiles_height(launcher);
 	if (offset < 0 || offset >= visible_rows(launcher) * LAUNCHER_ROW) {
 		return -1; // (the frame below the last one is not the one after that)
 	}
 	int index = launcher->scroll + (int)(offset / LAUNCHER_ROW);
 	return index < launcher->nresults ? index : -1;
+}
+
+static int launcher_tile_at(struct qoo_launcher *launcher, double lx, double ly) {
+	for (int i = 0; i < launcher->ntiles; i++) {
+		struct wlr_box box = tile_box(launcher, i);
+		if (wlr_box_contains_point(&box, lx - launcher->x, ly - launcher->y)) {
+			return i;
+		}
+	}
+	return -1;
 }
 
 /* Pointer moved over owner's launcher: highlight the row under it. */
@@ -969,9 +1108,13 @@ void qoo_launcher_motion(struct qoo_cursor *owner, double lx, double ly) {
 		qoo_qooers_motion(launcher, lx, ly);
 		return;
 	}
-	int index = launcher_row_at(launcher, ly);
-	if (index >= 0 && index != launcher->selected) {
+	int index = launcher_row_at(launcher, ly), tile = launcher_tile_at(launcher, lx, ly);
+	if (tile >= 0 && tile != launcher->tile) {
+		launcher->tile = tile;
+		launcher_render(launcher);
+	} else if (index >= 0 && (index != launcher->selected || launcher->tile >= 0)) {
 		launcher->selected = index;
+		launcher->tile = -1;
 		launcher_render(launcher);
 	}
 }
@@ -986,7 +1129,10 @@ void qoo_launcher_click(struct qoo_cursor *owner, double lx, double ly) {
 		return;
 	}
 	int index = launcher_row_at(launcher, ly);
-	if (index >= 0) {
+	launcher->tile = launcher_tile_at(launcher, lx, ly);
+	if (launcher->tile >= 0) {
+		launcher_activate(launcher);
+	} else if (index >= 0) {
 		launcher->selected = index;
 		if (index == 0 && launcher->reopen && lx >= launcher->x + launcher->width - 50) {
 			qoo_reopen_forget(owner);
@@ -1007,7 +1153,7 @@ void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 		qoo_qooers_scroll(launcher, rows * 2);
 		return;
 	}
-	int max = launcher->nresults - launcher->rows;
+	int max = launcher->nresults - list_rows(launcher);
 	int scroll = launcher->scroll + rows;
 	if (scroll > max) scroll = max;
 	if (scroll < 0) scroll = 0;
@@ -1016,8 +1162,8 @@ void qoo_launcher_scroll(struct qoo_cursor *owner, int rows) {
 		/* (Enter is for a row that can be seen.) */
 		if (launcher->selected < scroll) {
 			launcher->selected = scroll;
-		} else if (launcher->selected >= scroll + launcher->rows) {
-			launcher->selected = scroll + launcher->rows - 1;
+		} else if (launcher->selected >= scroll + list_rows(launcher)) {
+			launcher->selected = scroll + list_rows(launcher) - 1;
 		}
 		launcher_render(launcher);
 	}
@@ -1039,7 +1185,7 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 	fprintf(out, "{\"cursor\":%u,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,"
 		"\"row_height\":%d,\"first_row_y\":%d,\"selected\":%d,\"query\":",
 		cursor->id, launcher->x, launcher->y, launcher->width, launcher->height,
-		LAUNCHER_ROW, launcher->y + LAUNCHER_PAD + LAUNCHER_SEARCH,
+		LAUNCHER_ROW, launcher->y + LAUNCHER_PAD + LAUNCHER_SEARCH + tiles_height(launcher),
 		launcher->selected);
 	qoo_json_string(out, launcher->query);
 	fprintf(out, ",\"first_window\":%d,\"windows\":[", launcher->first_window);
@@ -1080,6 +1226,14 @@ void qoo_launcher_describe(struct qoo_cursor *cursor, FILE *out) {
 		}
 	}
 	/* The row that runs the text as a command, counted from 0, if there is one. */
-	fprintf(out, "],\"run_row\":%d,\"runs\":%s}", run,
-		run >= 0 && launcher->runnable ? "true" : "false");
+	fprintf(out, "],\"run_row\":%d,\"runs\":%s,\"tile\":%d,\"tiles\":[", run,
+		run >= 0 && launcher->runnable ? "true" : "false", launcher->tile);
+	for (int i = 0; i < launcher->ntiles; i++) {
+		struct wlr_box box = tile_box(launcher, i);
+		fputs(i ? ",{\"name\":" : "{\"name\":", out);
+		qoo_json_string(out, launcher->apps->apps[launcher->tiles[i]].name);
+		fprintf(out, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}", launcher->x + box.x,
+			launcher->y + box.y, box.width, box.height);
+	}
+	fputs("]}", out);
 }

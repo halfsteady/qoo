@@ -1419,6 +1419,13 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "widgets")) {
+		/* widgets CURSOR: those that one can find, and where they are.
+		 * widgets CURSOR visit|bring WINDOW: they go to it, or it comes to them. */
+		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
+		if (!cursor) return;
+		char *what = qoo_next_word(&rest);
+		qoo_widgets_find(server, cursor, what, (uint32_t)atoi(qoo_next_word(&rest)), out);
 	} else if (!strcmp(cmd, "widget-acted")) {
 		/* widget-acted PID CURSOR: has that one just pressed something in a window of the
 		 * widget that is this process? (0: was it chosen from its menu by `widget`?) Each

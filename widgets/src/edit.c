@@ -183,7 +183,7 @@ void edit_place(struct scene *scene, struct person *who, struct node *n, float x
 	who->edit.caret = at;
 	if (!extend) who->edit.mark = at;
 	who->edit.goal = -1;
-	if (clicks == 2) {
+	if (clicks == 2 && !n->secret) {
 		int a = at, b = at;
 		while (a > 0 && wordy(text[prev_char(text, a)])) a = prev_char(text, a);
 		while (text[b] && wordy(text[b])) b = next_char(text, b);
@@ -288,7 +288,7 @@ bool edit_key(struct scene *scene, struct person *who, struct node *n, uint32_t 
 			e->mark = 0;
 			e->caret = strlen(text);
 			scene_damage(scene, n->x, n->y, n->w, n->h);
-		} else if ((c == 'c' || c == 'x') && a != b) {
+		} else if ((c == 'c' || c == 'x') && a != b && !n->secret) {
 			char *part = strndup(text + a, b - a);
 			if (scene->hooks.copy) scene->hooks.copy(scene->hooks.data, who, part);
 			free(part);
