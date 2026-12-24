@@ -69,7 +69,8 @@ protocol DocumentTree {
     associatedtype Node: Equatable
     associatedtype Layout: TextLayout
     var window: Node { get }
-    func validate() throws
+    func validateWindow() throws
+    func sheetFree() -> Bool
     func mainWindow() -> Node?
     func focusedWindow() -> Node?
     func focusedElement() -> Node?
@@ -92,6 +93,11 @@ protocol DocumentTree {
 }
 
 extension DocumentTree {
+    private func validate() throws {
+        try validateWindow()
+        guard sheetFree() else { throw InputOutcome.unsupported }
+    }
+
     private func current() throws -> Node {
         guard mainWindow() == window, focusedWindow() == window, let field = focusedElement(),
               windowOf(field) == window else { throw InputOutcome.denied }
@@ -115,7 +121,8 @@ extension DocumentTree {
         try validate()
         try setValue(bar, goal)
         guard let result = barValue(bar), (metrics.low...metrics.high).contains(result),
-              (goal - metrics.value) * (result - metrics.value) > 0 else { throw InputOutcome.unsupported }
+              (goal - metrics.value) * (result - metrics.value) > 0 ||
+              (result == metrics.value && abs(points) < 1) else { throw InputOutcome.unsupported }
     }
 
     // Never turn a completed edit into a failure because its caret cannot
@@ -156,10 +163,13 @@ extension DocumentTree {
             try validate()
         }
         var field = try current()
+        func unchangedCaret() -> DocumentResult {
+            DocumentResult(caret: try? caret(field, anchor: nil, reveal: false))
+        }
         if case let .scroll(point, points) = action {
             let target = try text(at: point)
             try scroll(target, by: points)
-            return DocumentResult()
+            return unchangedCaret()
         }
         var clicked: Node?
         var toggle: Bool?
@@ -175,10 +185,10 @@ extension DocumentTree {
         if let clicked, let toggle, case let .click(start, end) = action {
             guard hit(start) == clicked, hit(end) == clicked, toggleState(clicked) == toggle else { throw InputOutcome.dropped }
             try validate()
-            if toggle && radio(clicked) { return DocumentResult() }
+            if toggle && radio(clicked) { return unchangedCaret() }
             try press(clicked)
             guard toggleState(clicked) == !toggle else { throw InputOutcome.unsupported }
-            return DocumentResult()
+            return unchangedCaret()
         }
         if let clicked, clicked != field {
             try validate()

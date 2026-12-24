@@ -176,7 +176,17 @@ private struct AXDocument: DocumentTree {
         return frame
     }
 
-    func validate() throws {
+    func sheetFree() -> Bool {
+        guard let children = window.get(kAXChildrenAttribute) as? [AnyObject],
+              children.count <= 256 else { return false }
+        return children.allSatisfy { raw in
+            guard let node = Element(raw, pid: window.pid),
+                  let role = node.get(kAXRoleAttribute) as? String else { return false }
+            return role != kAXSheetRole
+        }
+    }
+
+    func validateWindow() throws {
         guard Self.uniqueWindow(application, frame: frame) == window, try Self.check(request) == frame
         else { throw InputOutcome.dropped }
     }

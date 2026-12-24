@@ -5,8 +5,10 @@ private struct Page: TextLayout {
     let value: NSString
     var missing = false
     var partial = false
+    var wrapped: [NSRange]?
     var count: Int { value.length }
     var lines: [NSRange] {
+        if let wrapped { return wrapped }
         var start = 0, ranges = [NSRange]()
         for part in (value as String).components(separatedBy: "\n") {
             let length = min(count - start, part.utf16.count + 1)
@@ -57,6 +59,9 @@ private struct Page: TextLayout {
         page.missing = true
         precondition(page.caret(at: CGPoint(x: 100, y: 0)) == nil && key(125, 3) == nil)
         print("PASS glyph halves, trailing whitespace, below last line, missing evidence and line navigation")
+        page = Page(value: "abcd ef", wrapped: [NSRange(location: 0, length: 5), NSRange(location: 5, length: 2)])
+        precondition(key(119, 1)?.selection.location == 4 && key(119, 4)?.selection.location == 4)
+        precondition(page.caret(at: CGPoint(x: 100, y: 10)) == 4)
         page = Page(value: "")
         precondition(page.caret(at: CGPoint(x: 80, y: 80)) == 0)
         page = Page(value: "ab\ncd\n")

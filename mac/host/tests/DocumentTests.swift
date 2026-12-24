@@ -14,7 +14,9 @@ private final class FakeDocument: DocumentTree, TextLayout {
     var selected = NSRange(location: 1, length: 0)
     var scroller = VerticalBar(value: 0.5, low: 0, high: 1, document: 1100, viewport: 100)
     var scrollMoves = true, value = 0.5
-    func validate() throws { if front { throw InputOutcome.denied } }
+    var sheet = false
+    func sheetFree() -> Bool { !sheet }
+    func validateWindow() throws { if front { throw InputOutcome.denied } }
     func mainWindow() -> Int? { main }
     var delay = 0
     func focusedWindow() -> Int? {
@@ -84,6 +86,14 @@ extension MenuTests {
         tree = FakeDocument()
         tree.front = true
         try check(await outcome(key) == .denied && tree.writes.isEmpty && tree.reads == 0)
+        tree = FakeDocument()
+        tree.sheet = true
+        tree.main = 2
+        try check(await outcome(key) == .unsupported)
+        try check(await outcome(click) == .unsupported)
+        try check(await outcome(.scroll(p, 1)) == .unsupported)
+        try check(tree.writes.isEmpty && tree.reads == 0)
+        print("PASS a sheet blocks edits, clicks and scrolling before AXMain")
         print("PASS background AXMain only, foreground or mismatched focus denies edits")
         tree = FakeDocument()
         tree.main = 2
@@ -144,6 +154,10 @@ extension MenuTests {
         tree = FakeDocument()
         let drag = try await tree.apply(.click(p, CGPoint(x: 45, y: 5)), anchor: nil)
         try check(drag.caret == nil && tree.selected.length > 0)
+        tree = FakeDocument()
+        tree.scrollMoves = false
+        let tiny = try await tree.apply(.scroll(p, 0.25), anchor: nil)
+        try check(tiny.caret?.height == 15 && tree.writes == ["scroll"])
         print("PASS reveal caret, preserve successful edit if scroll fails, no caret on selection")
         print("PASS covered window, delayed focus, scroll limits, missing bar and movement readback")
     }

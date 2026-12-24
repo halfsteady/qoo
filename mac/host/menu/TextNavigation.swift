@@ -102,7 +102,10 @@ extension TextLayout {
         if r.length == 0 { return end }
         guard let last = character(end - 1), last.location >= r.location, NSMaxRange(last) == end,
               let value = string(last) else { return nil }
-        return value.first?.isNewline == true ? last.location : end
+        // At a soft wrap the offset after the final space belongs to
+        // the next visual line. Keep End on the line that was clicked.
+        if value.first?.isNewline == true || (end < count && value == " ") { return last.location }
+        return end
     }
 
     private func lineBox(_ r: NSRange) -> CGRect? {
