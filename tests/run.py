@@ -12527,6 +12527,46 @@ def test_the_only_screen_stays_on(s):
     assert s.outputs()["HEADLESS-2"]["enabled"]
 
 
+def test_a_desktop_paints_between_pictures(s):
+    """An app out of sight gets its next frame even if nobody has asked for
+    a picture. Each picture shows what it has drawn since the last one."""
+    share, agent = lend(s, "helper")
+    cid = share["cursor"]
+    agent.cmd("desktop", cid, 2)
+    agent.cmd("move", cid, 600, 400)
+    app = Told(s, cid, agent=agent)
+    w = app.new("film")
+    agent.cmd("move", cid, 1400, 800)
+
+    def play(client, title):
+        # Drawing again as soon as the compositor allows must not turn into
+        # a busy loop. This output runs at 60 Hz.
+        start = time.monotonic()
+        client.do("frames", title, "993366", 60)
+        wait_for(lambda: len(client.heard("painted")) >= 60, "60 frames out of sight")
+        elapsed = time.monotonic() - start
+        assert elapsed >= 0.8, elapsed
+        time.sleep(1)
+        assert len(client.heard("painted")) == 60
+
+    play(app, "film")
+    picture = lambda: shot_image(agent.cmd("shot", "window", w))
+    assert picture().getpixel((60, 60)) == (0x99, 0x33, 0x66)
+    app.do("spot", "film", 40, 40, 40, 40, "abcdef")
+    app.do("spot", "film", 120, 40, 40, 40, "102030")
+    now = picture()
+    assert now.getpixel((60, 60)) == (0xab, 0xcd, 0xef)
+    assert now.getpixel((140, 60)) == (0x10, 0x20, 0x30)
+    assert now.getpixel((220, 60)) == (0x99, 0x33, 0x66)
+    # The same clock for a screen of somebody's own without a viewer.
+    alex = Own(s, "Alex")
+    alex.cmd("desktop", 3)
+    other = Told(s, alex.cursor)
+    other.new("short")
+    play(other, "short")
+    assert desktops_of(s, "current") == 1
+
+
 def test_a_picture_of_a_desktop_by_itself(s):
     """Two agents work on desktops out of sight, and a person on the screen. What one of
     them does makes nobody else's picture out of date, unless something comes to be
@@ -22575,7 +22615,8 @@ TESTS = [
     test_two_screens,
     test_desktops,
     test_qooers_stay_on_their_desktop,
-    test_a_program_works_out_of_sight, test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
+    test_a_program_works_out_of_sight, test_a_desktop_paints_between_pictures,
+    test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
     test_reopen_screen_round_trip, test_reopen_screen_limits,

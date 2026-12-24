@@ -94,7 +94,16 @@ static void shadow_frame(struct wl_listener *listener, void *data) {
 	if (!shadow->scene_output) {
 		return;
 	}
-	wlr_scene_output_commit(shadow->scene_output, NULL);
+	/* Own screens draw from the surfaces. Only qoo_shot_ready needs the
+	 * shadow's pixels. An empty commit still arms the headless output's
+	 * frame timer, so an app that immediately asks for another frame waits
+	 * a refresh. Go by requests, not the damage left for the next shot. */
+	if (shadow->wlr_output->needs_frame) {
+		struct wlr_output_state state;
+		wlr_output_state_init(&state);
+		wlr_output_commit_state(shadow->wlr_output, &state);
+		wlr_output_state_finish(&state);
+	}
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(shadow->scene_output, &now);
