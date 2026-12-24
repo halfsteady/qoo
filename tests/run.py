@@ -674,7 +674,7 @@ def test_two_people_copy_in_one_app(s):
 def test_primary(s):
     """Pre-reading, handoff, a late answer to a release, and loss of access."""
     two = s.new_cursor("Alex")
-    plain(s, 1)
+    no_admin(s, 1)
     s.cmd("move", 1, 320, 300)
     left = Told(s, 1)
     a = left.new("first")
@@ -1230,7 +1230,7 @@ def test_the_app_copies_later(s):
     assert s.new_cursor("Robin") == two
     app.do("later", "shared", "gone")
     assert (has(1), has(two)) == (None, None)
-    plain(s, two)
+    no_admin(s, two)
     # They may not use it any more.
     asked(two)
     level(s, two, "window", w, "see")
@@ -10392,7 +10392,7 @@ def drop_carried(s, src, dst, at, cursor=1):
 
 def test_drag_over_window_buttons(s):
     """The sender covers the receiver. A pass over a button is not a choice."""
-    plain(s, 1)
+    no_admin(s, 1)
     src, a, dst, b = drag_pair(s)
     for w in (b, a):
         s.cmd("tile", w, "max")
@@ -10476,7 +10476,7 @@ def test_drag_through_the_desktop_bar(s):
     s.cmd("move", cid, 1550, 850)
     s.cmd("focus", cid, "none")
     level(s, cid, "window", a, "box")
-    plain(s, 1)
+    no_admin(s, 1)
     level(s, 1, "desktop", "HEADLESS-1", 3, "nothing")
     src.do("icon", "from", "f11bc5")
     start_carry(s, src, "from", inside(s, a, 80, 80))
@@ -10848,7 +10848,7 @@ def test_two_drags_when_the_screen_turns(s):
     for closed in (False, True):
         # When kept off the next desktop Alex still has a pointer for its bar.
         if closed:
-            plain(s, two)
+            no_admin(s, two)
             level(s, two, "desktop", "HEADLESS-1", 2, "nothing")
         src.do("icon", "from", "f11bc5")
         other.do("icon", "also", "1defb1")
@@ -10953,7 +10953,7 @@ def test_drag_needs_both_apps(s):
         wait_for(lambda: source.heard("cancelled"), "nowhere to drop")
         assert not target.heard("over", "dropped", "received")
 
-    plain(s, 1)
+    no_admin(s, 1)
     level(s, 1, "window", b, "see")
     refused(src, a, dst, b)
     level(s, 1, "window", b, "all")
@@ -14501,7 +14501,7 @@ def refused(reply, code="denied"):
     return reply["ok"] is False and reply.get("code") == code
 
 
-def plain(s, cursor):
+def no_admin(s, cursor):
     """Whoever has that cursor is no admin from now on, so that something can be said
     of them. There has to be one: Ada, elsewhere, if nobody else is."""
     people = s.cmd("people")["people"]
@@ -14867,14 +14867,16 @@ def test_what_sleeps_is_not_told(s):
     """What was said of somebody who is an admin by now is not in a window's title, nor
     does it keep the window from being found; and it is both once they are none."""
     s.cmd("move", 1, 450, 350)
-    w = Told(s, 1).new("casebook")
+    w = s.spawn_window(1, "foot -T casebook sleep 600")["id"]
     alex = Own(s, "Alex")
     s.cmd("person", alex.who, "admin", "off")
     box = s.windows()[w]
     s.cmd("move", 1, 1500, 800)
 
     def title(name):
-        return Image_open(s.screenshot(name)).crop((box["x"] + 24, box["y"] + 4, box["x"] + 330, box["y"] + 24)).tobytes()
+        s.cmd("focus", 1, w)
+        return Image_open(s.screenshot(name)).crop((box["x"], box["y"],
+            box["x"] + box["width"], box["y"] + 26)).tobytes()
 
     def found():
         s.cmd("send", w, "desktop", 2)
@@ -14886,7 +14888,8 @@ def test_what_sleeps_is_not_told(s):
     assert found() == ["casebook"] and title("back") == plain
     s.cmd("person", alex.who, "window", w, "see")
     said = title("said")
-    assert said != plain and found() == []
+    assert said != plain, "nothing in the title"
+    assert found() == []
     for _ in range(2):
         s.cmd("person", alex.who, "admin", "on")
         assert title("asleep") == plain and found() == ["casebook"]
@@ -15805,7 +15808,7 @@ def test_why_a_click_does_nothing(s):
         assert mouse.sync()
     kim = wait_for(lambda: next((c for c in s.cursors() if c not in (1, alex.cursor)), None), "their cursor")
     s.cmd("focus", kim, b)
-    plain(s, kim)
+    no_admin(s, kim)
     level(s, kim, "window", b, "see")
     here.button(1)
     here.button(0)
