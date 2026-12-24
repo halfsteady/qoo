@@ -142,6 +142,7 @@ struct qoo_grant *qoo_grant_create(struct qoo_server *server,
 	qoo_apart_folder(server, grant);
 	grant->cursor = cursor->id;
 	wl_list_insert(server->grants.prev, &grant->link);
+	qoo_sleep_schedule(qoo_cursor_output(cursor));
 	wlr_log(WLR_INFO, "cursor %u shared with \"%s\" (share %u)", cursor->id,
 		grant->label, grant->id);
 	qoo_panel_update(server);
@@ -208,6 +209,8 @@ void qoo_grant_set_paused(struct qoo_server *server, struct qoo_grant *grant,
 		qoo_cursor_end_interactive(cursor);
 		qoo_cursor_drop_buttons(cursor);
 		qoo_synth_release(cursor);
+	} else if (cursor) {
+		qoo_sleep_schedule(qoo_cursor_output(cursor));
 	}
 	qoo_panel_update(server);
 }

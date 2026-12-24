@@ -449,6 +449,10 @@ void qoo_views_sync(struct qoo_server *server) {
 		views_sync_once(server);
 	} while (server->views_again);
 	server->views_syncing = false;
+	struct qoo_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		qoo_sleep_schedule(output); // (a loan may have moved to a sleeping screen)
+	}
 }
 
 void qoo_view_init(struct qoo_server *server) {

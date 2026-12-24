@@ -12528,6 +12528,180 @@ def test_a_screen_goes_from_under_an_agent(s):
         s.alive()
 
 
+def test_monitor_sleep_is_a_choice(s):
+    out = screen_name(s)
+    sleeping = lambda: s.outputs()[out].get("sleeping", False)
+    s.cmd("sheet", 1, "settings", "general")
+    assert sheet_row(s, "sleep_after")["pick"] == "Off"
+    time.sleep(0.6)
+    assert not sleeping()
+    for minutes in (30, 10, 5):
+        pick(s, "sleep_after", f"{minutes} min")
+        assert s.cmd("settings")["settings"]["sleep_after"] == str(minutes)
+    wait_for(sleeping, "the monitor to sleep")
+    pick(s, "sleep_after", "Off")
+    assert not sleeping()
+    s.cmd("sheet", 1, "close")
+    s.cmd("move", 1, 400, 300)
+    app = Told(s, 1)
+    win = app.new("film")
+    app.do("awake", "film")
+    side = s.cmd("output-add", "900x600")["name"]
+    s.cmd("set", "sleep_after", 5)
+    wait_for(lambda: s.outputs()[side].get("sleeping"), "the other monitor to sleep")
+    assert not sleeping()
+    cover = app.new("cover")
+    s.cmd("fullscreen", cover, "on")
+    wait_for(sleeping, "the film to be covered")
+    s.cmd("fullscreen", cover, "off")
+    s.cmd("minimize", cover)
+    s.cmd("set", "sleep_after", 5)
+    time.sleep(0.7)
+    assert not sleeping()
+    s.cmd("minimize", win)
+    wait_for(sleeping, "the film to be out of sight")
+    s.cmd("output", side, "off")
+    assert not s.outputs()[side]["enabled"] and sleeping()
+    assert not s.q.cmd("output", out, "off")["ok"]
+    s.cmd("set", "sleep_after", 0)
+    assert not sleeping() and not s.outputs()[side]["enabled"]
+    s.cmd("output", side, "on")
+    s.cmd("set", "sleep_after", 5)
+    wait_for(lambda: sleeping() and s.outputs()[side].get("sleeping"), "both to sleep")
+    s.cmd("output-remove", side)
+    assert list(s.outputs()) == [out] and sleeping()
+    s.cmd("output", out, "on")
+    assert not sleeping()
+
+
+test_monitor_sleep_is_a_choice.config = "fullscreen = window\n"
+test_monitor_sleep_is_a_choice.env = {"QOO_TEST_SLEEP_MS": "400"}
+
+
+def test_waking_a_monitor(s):
+    """A key or button wakes without a press or a release at the app.
+    The lock can still hear the first letter of the password."""
+    out = screen_name(s)
+    sleeping = lambda: s.outputs()[out].get("sleeping", False)
+    wire = Wire(os.path.join(s.runtime, "wayland-0"))
+    wire.mouse()
+    wire.keyboard()
+    wire.move(500, 350)
+    assert wire.sync()
+    app = Told(s, 1)
+    win = app.new("paper")
+    box = s.windows()[win]["content"]
+    wire.move(box["x"] + 60, box["y"] + 60)
+    assert wire.sync()
+    s.cmd("set", "sleep_after", 5)
+    for kind, send in (("key", lambda down: wire.key(30, down)), ("button", wire.button)):
+        wait_for(sleeping, "the monitor to sleep")
+        assert not s.cmd("locked")["locked"]
+        app.listen()
+        for i in range(2):
+            send(1)
+            send(0)
+            assert wire.sync() and not sleeping()
+            time.sleep(0.1)
+            assert app.heard(kind) == [f"{kind} paper down", f"{kind} paper up"] * i
+    wait_for(sleeping, "the monitor to sleep again")
+    wire.move(450, 300)
+    assert wire.sync() and not sleeping()
+    s.cmd("lock")
+    wait_for(sleeping, "the locked screen to sleep")
+    for code in (30, 28):  # a, Return
+        wire.key(code, 1)
+        wire.key(code, 0)
+    assert wire.sync() and not sleeping()
+    wait_for(lambda: not s.cmd("locked")["locked"], "the first key to count")
+    wire.line.close()
+
+
+test_waking_a_monitor.env = {"QOO_TEST_SLEEP_MS": "650", "QOO_TEST_LOCAL_INPUT": "1",
+                             "QOO_LOCK_PASSWORD": "a"}
+
+
+def test_watching_a_sleeping_screen(s):
+    """Each connection holds the main monitor until that viewer goes."""
+    out = screen_name(s)
+    sleeping = lambda: s.outputs()[out].get("sleeping", False)
+    wait_for(sleeping, "the monitor to sleep")
+    wire = Wire(os.path.join(s.runtime, "wayland-0"))
+    wire.mouse()
+    wire.move(200, 250)
+    assert wire.sync() and sleeping()  # a virtual mouse alone cannot wake it
+    wire.line.close()
+    app = Told(s, 1)
+    win = app.new("page")
+    box = s.windows()[win]["content"]
+    spot = box["x"] + 60, box["y"] + 60
+    app.do("spot", "page", 40, 40, 40, 40, "abc123")
+    door, port = the_door(s)
+    one = Browser(port, "screen=main")
+    first = one.viewer()
+    wait_for(lambda: first.frame()[0](*spot) == (0xab, 0xc1, 0x23), "the main screen")
+    assert not sleeping()
+    other = Browser(port, "screen=main")
+    second = other.viewer()
+    wait_for(lambda: second.frame()[0](*spot) == (0xab, 0xc1, 0x23), "the second viewer")
+    one.close()
+    time.sleep(0.8)
+    assert not sleeping()
+    other.close()
+    wait_for(sleeping, "the last viewer to leave")
+    viewer = s.vnc_server(5927, "-t", "-o", out)
+    wait_for(lambda: viewer.frame()[0](*spot) == (0xab, 0xc1, 0x23), "the standalone screen")
+    time.sleep(0.8)
+    assert not sleeping()
+    viewer.close()
+    wait_for(sleeping, "the standalone viewer to leave")
+
+
+test_watching_a_sleeping_screen.env = {"QOO_TEST_SLEEP_MS": "450"}
+test_watching_a_sleeping_screen.settings = "sleep_after=5\n"
+
+
+def test_an_own_screen_while_the_monitor_sleeps(s):
+    """The same desktop is still there for an Own viewer and for a program
+    asking for fresh pictures when the monitor stops displaying it."""
+    out = screen_name(s)
+    before = s.outputs()[out]
+    s.cmd("move", 1, 500, 350)
+    app = Told(s, 1)
+    w = app.new("paper")
+    s.cmd("move", 1, 1500, 850)
+    alex = Own(s, "Alex", "1600x900")
+    alex.cmd("move", 1300, 750)
+    wait_for(lambda: s.outputs()[out].get("sleeping"), "the monitor to sleep")
+    now = s.outputs()[out]
+    assert now["enabled"] and all(now[k] == before[k] for k in ("x", "y", "width", "height", "desktop"))
+    assert s.windows()[w]["visible"]
+    app.do("frames", "paper", "993366", 60)
+    wait_for(lambda: len(app.heard("painted")) == 60, "60 frames on the same desktop")
+    assert alex.pixel(*alex.spot("paper", 60, 60)) == (0x99, 0x33, 0x66)
+    app.do("spot", "paper", 40, 40, 40, 40, "abcdef")
+    assert shot_image(s.cmd("shot", "window", w)).getpixel((60, 60)) == (0xab, 0xcd, 0xef)
+    assert s.outputs()[out]["sleeping"]
+
+    s.cmd("audience", alex.id, "end")
+    app.do("frames", "paper", "887766", 5)
+    assert not app.heard("painted")  # no viewer, the app waits
+    share, agent = lend(s, "helper")
+    wait_for(lambda: len(app.heard("painted")) == 5, "an outstanding frame request")
+    agent.cmd("move", 500, 350)
+    movie = Told(s, share["cursor"], agent=agent)
+    win = movie.new("movie")
+    agent.cmd("move", 1400, 800)
+    movie.do("frames", "movie", "336699", 60)
+    wait_for(lambda: len(movie.heard("painted")) == 60, "60 frames for the agent")
+    assert shot_image(agent.cmd("shot", "window", win)).getpixel((60, 60)) == (0x33, 0x66, 0x99)
+    assert s.outputs()[out]["sleeping"]
+
+
+test_an_own_screen_while_the_monitor_sleeps.env = {"QOO_TEST_SLEEP_MS": "800"}
+test_an_own_screen_while_the_monitor_sleeps.settings = "sleep_after=5\n"
+
+
 def test_the_only_screen_stays_on(s):
     """A program that arranges screens cannot leave none of them on."""
     ran = subprocess.run(["wlr-randr", "--output", "HEADLESS-1", "--off"], env=s.env,
@@ -23000,7 +23174,8 @@ TESTS = [
     test_a_screen_goes_from_under_a_pointer,
     test_a_screen_goes_from_under_an_agent,
     test_a_desktop_is_closed_while_an_agent_types_in_it,
-    test_the_only_screen_stays_on,
+    test_monitor_sleep_is_a_choice, test_waking_a_monitor, test_watching_a_sleeping_screen,
+    test_an_own_screen_while_the_monitor_sleeps, test_the_only_screen_stays_on,
     test_an_agent_whose_desktop_goes,
     test_an_agents_programs_leave_the_keys_alone,
     test_an_agent_uses_only_its_own_windows,

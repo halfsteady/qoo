@@ -18,7 +18,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, frame);
 	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
 		output->server->scene, output->wlr_output);
-	if (!scene_output) {
+	if (!scene_output || output->sleeping) {
 		return; // switched off
 	}
 	qoo_anim_tick(output->server);
@@ -48,7 +48,9 @@ static void output_commit(struct wl_listener *listener, void *data) {
 static void output_request_state(struct wl_listener *listener, void *data) {
 	struct qoo_output *output = wl_container_of(listener, output, request_state);
 	const struct wlr_output_event_request_state *event = data;
-	wlr_output_commit_state(output->wlr_output, event->state);
+	if (!output->sleeping) {
+		wlr_output_commit_state(output->wlr_output, event->state);
+	}
 }
 
 static void output_unplace(struct qoo_output *output);
@@ -117,6 +119,7 @@ static void output_place(struct qoo_output *output, bool positioned, int x,
 
 /* Take a switched-off screen out of the desktop. */
 static void output_unplace(struct qoo_output *output) {
+	output->sleeping = false;
 	struct qoo_server *server = output->server;
 	qoo_anim_output_gone(output);
 	struct wlr_scene_output *scene_output =
@@ -131,7 +134,7 @@ static int enabled_outputs(struct qoo_server *server) {
 	int count = 0;
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
-		count += output->wlr_output->enabled ? 1 : 0;
+		count += qoo_output_enabled(output) ? 1 : 0;
 	}
 	return count;
 }
@@ -216,7 +219,7 @@ const char *qoo_output_remove_virtual(struct qoo_output *output) {
 	int others = 0;
 	struct qoo_output *other;
 	wl_list_for_each(other, &output->server->outputs, link) {
-		others += other != output && other->wlr_output->enabled ? 1 : 0;
+		others += other != output && qoo_output_enabled(other) ? 1 : 0;
 	}
 	if (others == 0) {
 		return "this is the only screen that is on";
@@ -276,7 +279,7 @@ const char *qoo_output_configure(struct qoo_output *output,
 	struct wlr_output *wlr_output = output->wlr_output;
 	char *copy = strdup(settings), *rest = copy;
 	const char *error = NULL;
-	bool positioned = false, enable = wlr_output->enabled;
+	bool positioned = false, enable = qoo_output_enabled(output);
 	int x = 0, y = 0;
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
@@ -353,7 +356,7 @@ const char *qoo_output_configure(struct qoo_output *output,
 			error = "unknown setting (mode, scale, pos, transform, on, off)";
 		}
 	}
-	if (!error && !enable && wlr_output->enabled && enabled_outputs(server) <= 1) {
+	if (!error && !enable && qoo_output_enabled(output) && enabled_outputs(server) <= 1) {
 		error = "this is the only screen that is on";
 	}
 	if (!error) {
@@ -361,7 +364,8 @@ const char *qoo_output_configure(struct qoo_output *output,
 				!(state.committed & WLR_OUTPUT_STATE_MODE) &&
 				!wl_list_empty(&wlr_output->modes)) {
 			/* Coming back on: a real screen needs to be told its mode. */
-			struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
+			struct wlr_output_mode *mode = output->sleeping && wlr_output->current_mode ?
+				wlr_output->current_mode : wlr_output_preferred_mode(wlr_output);
 			if (mode) {
 				wlr_output_state_set_mode(&state, mode);
 			}
@@ -376,6 +380,8 @@ const char *qoo_output_configure(struct qoo_output *output,
 	if (error) {
 		return error;
 	}
+	output->sleeping = false;
+	output->last_local = qoo_now_msec();
 	if (!enable) {
 		output_unplace(output);
 	} else if (positioned ||
@@ -419,8 +425,8 @@ void qoo_output_describe(struct qoo_server *server, FILE *out) {
 			"\"refresh\":%.3f},\"scale\":%.4g,\"transform\":\"%s\","
 			"\"usable\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d},"
 			"\"virtual\":%s,\"desktop\":%d,\"modes\":[",
-			first ? "" : ",", o->name, o->enabled ? "true" : "false", box.x, box.y,
-			box.width, box.height, o->width, o->height, o->refresh / 1000.0,
+			first ? "" : ",", o->name, qoo_output_enabled(output) ? "true" : "false",
+			box.x, box.y, box.width, box.height, o->width, o->height, o->refresh / 1000.0,
 			o->scale, transforms[t].name, output->usable.x, output->usable.y,
 			output->usable.width, output->usable.height,
 			wlr_output_is_headless(o) ? "true" : "false", output->desktop + 1);
@@ -434,7 +440,7 @@ void qoo_output_describe(struct qoo_server *server, FILE *out) {
 				mode->preferred ? "true" : "false");
 			first_mode = false;
 		}
-		fputs("]}", out);
+		fputs(output->sleeping ? "],\"sleeping\":true}" : "]}", out);
 	}
 	fputs("]}", out);
 }
@@ -451,7 +457,7 @@ static void output_manager_publish(struct qoo_server *server) {
 			wlr_output_configuration_head_v1_create(config, output->wlr_output);
 		struct wlr_box box;
 		wlr_output_layout_get_box(server->output_layout, output->wlr_output, &box);
-		head->state.enabled = output->wlr_output->enabled && !wlr_box_empty(&box);
+		head->state.enabled = qoo_output_enabled(output) && !wlr_box_empty(&box);
 		head->state.x = box.x;
 		head->state.y = box.y;
 	}
@@ -467,7 +473,7 @@ static void output_manager_apply(struct qoo_server *server,
 	int left_on = 0;
 	struct qoo_output *each;
 	wl_list_for_each(each, &server->outputs, link) {
-		bool on = each->wlr_output->enabled;
+		bool on = qoo_output_enabled(each);
 		wl_list_for_each(head, &config->heads, link) {
 			if (head->state.output == each->wlr_output) {
 				on = head->state.enabled;
@@ -505,6 +511,8 @@ static void output_manager_apply(struct qoo_server *server,
 			if (!committed || !output) {
 				continue;
 			}
+			output->sleeping = false;
+			output->last_local = qoo_now_msec();
 			if (head->state.enabled) {
 				output_place(output, true, head->state.x, head->state.y);
 			} else {
@@ -541,7 +549,7 @@ static void output_update_draw_scale(struct qoo_server *server) {
 	double scale = 1.0;
 	struct qoo_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
-		if (output->wlr_output->enabled && output->wlr_output->scale > scale) {
+		if (qoo_output_enabled(output) && output->wlr_output->scale > scale) {
 			scale = output->wlr_output->scale;
 		}
 	}
@@ -609,6 +617,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	output->wlr_output = wlr_output;
 	output->server = server;
 	output->serial = ++server->outputs_made;
+	output->last_local = qoo_now_msec();
 	wlr_output->data = output;
 	qoo_desktop_output_init(output);
 	output->frame.notify = output_frame;

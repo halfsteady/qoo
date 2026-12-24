@@ -486,6 +486,10 @@ struct qoo_server {
 	struct wl_event_source *agent_reaper;
 	struct wl_event_source *log_timer;
 	struct wlr_session *session; // NULL when headless
+	struct wl_listener sleep_active;
+	struct wl_event_source *sleep_timer, *sleep_frame;
+	bool sleep_pending;
+	unsigned test_sleep_ms;
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
 
@@ -621,6 +625,9 @@ struct qoo_output {
 	struct wlr_output *wlr_output;
 	struct qoo_panel *panel;
 	struct wlr_box box;    // where it is in the layout (empty: switched off)
+	bool sleeping;         // monitor dark, still in the layout
+	unsigned viewers;      // watching this screen itself
+	uint32_t last_local;
 	struct wlr_box usable; // what the panel and layer-shell bars leave free
 	int desktop;           // the one it is showing, from 0
 	int ndesktops;         // how many it has
@@ -938,7 +945,7 @@ struct qoo_toplevel {
 	 * desktop is the one its screen is showing. */
 	struct qoo_output *output;
 	int desktop;
-	/* Where it was when its screen went (switched off, unplugged, asleep),
+	/* Where it was when its screen went (switched off or unplugged),
 	 * to be put back when that screen returns. Places are from the screen's
 	 * corner, and the desktop is counted among the ordinary ones. */
 	struct {
@@ -1024,6 +1031,7 @@ struct qoo_device {
 	uint32_t guest_in; // while it goes: the window they typed in
 	const struct wl_client *guest_by; // which of those who look at that screen
 	struct wlr_output *output; // a remote viewer's pointer stays on its screen
+	bool watching; // a viewer on a transient seat holds the monitor awake
 	struct qoo_cursor *cursor; // NULL: a keyboard waiting for its first key press
 	struct wl_listener destroy;
 
@@ -1040,6 +1048,7 @@ struct qoo_device {
 	struct wl_listener wake_motion;
 	struct wl_listener wake_motion_absolute;
 	struct wl_listener wake_button;
+	struct wl_listener wake_axis;
 };
 
 /* config.c */
@@ -1106,7 +1115,18 @@ void qoo_notify_forget_cursor(struct qoo_server *server, uint32_t cursor);
 void qoo_notify_relayout(struct qoo_server *server, bool redraw);
 void qoo_notify_describe(struct qoo_server *server, FILE *out);
 
+/* sleep.c */
+void qoo_sleep_init(struct qoo_server *server);
+void qoo_sleep_finish(struct qoo_server *server);
+int qoo_sleep_minutes(struct qoo_server *server);
+void qoo_sleep_changed(struct qoo_server *server);
+bool qoo_sleep_hold(struct qoo_output *output, bool hold);
+bool qoo_sleep_input(struct qoo_server *server);
+bool qoo_sleep_picture(struct qoo_output *output);
+void qoo_sleep_schedule(struct qoo_output *output);
+
 /* output.c */
+bool qoo_output_enabled(struct qoo_output *output);
 void qoo_output_init(struct qoo_server *server);
 struct qoo_output *qoo_output_by_name(struct qoo_server *server,
 	const char *name);
@@ -1788,6 +1808,8 @@ bool qoo_cursor_has_devices(struct qoo_cursor *cursor);
 
 /* input.c */
 void qoo_input_init(struct qoo_server *server);
+bool qoo_pointer_activity(struct wlr_pointer *pointer,
+	const struct wlr_pointer_button_event *button);
 struct qoo_device *qoo_device_by_id(struct qoo_server *server, uint32_t id);
 void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor);
 void qoo_child_signals(void);
@@ -1919,7 +1941,7 @@ void qoo_foreign_sync(struct qoo_server *server);
 void qoo_foreign_unmap(struct qoo_toplevel *toplevel);
 void qoo_foreign_output_destroy(struct qoo_server *server,
 	struct wlr_output *output);
-bool qoo_idle_inhibited(struct qoo_server *server);
+bool qoo_idle_inhibited(struct qoo_server *server, struct qoo_output *output);
 
 /* drag.c */
 void qoo_drag_keys(struct qoo_cseat *cs);

@@ -203,7 +203,10 @@ static void server_request_activate(struct wl_listener *listener, void *data) {
 /* Is something (a video, a presentation) asking for the screen to stay on?
  * It counts while it can be seen, not from another desktop or from behind
  * the scenes. */
-bool qoo_idle_inhibited(struct qoo_server *server) {
+bool qoo_idle_inhibited(struct qoo_server *server, struct qoo_output *output) {
+	if (output && server->locked) {
+		return false; // the lock covers the apps
+	}
 	struct wlr_idle_inhibitor_v1 *inhibitor;
 	if (!server->idle_inhibit) {
 		return false;
@@ -217,16 +220,46 @@ bool qoo_idle_inhibited(struct qoo_server *server) {
 		if (!surface || !surface->mapped) {
 			continue;
 		}
+		bool visible = !output;
+		if (output) {
+			/* The scene tracks which screens actually see the surface,
+			 * including a window that straddles two screens. */
+			struct wlr_surface_output *on;
+			wl_list_for_each(on, &surface->current_outputs, link) {
+				if (on->output == output->wlr_output) {
+					visible = true;
+					break;
+				}
+			}
+		}
+		/* Locking concerns the whole session. On a zoomed desktop
+		 * the window itself may be hidden behind a copy. */
 		struct wlr_xdg_toplevel *xdg_toplevel =
 			wlr_xdg_toplevel_try_from_wlr_surface(surface);
 		if (!xdg_toplevel) {
-			return true; // (a bar, or a menu)
+			if (visible) {
+				return true; // (a bar, or a menu)
+			}
+			continue;
 		}
 		struct qoo_toplevel *toplevel;
 		wl_list_for_each(toplevel, &server->toplevels, link) {
-			if (toplevel->xdg_toplevel == xdg_toplevel &&
-					qoo_toplevel_showing(toplevel)) {
+			if (toplevel->xdg_toplevel != xdg_toplevel ||
+					!qoo_toplevel_showing(toplevel)) {
+				continue;
+			}
+			if (visible) {
 				return true;
+			}
+			if (output == toplevel->output && qoo_plane_copying(output)) {
+				struct wlr_box box;
+				struct qoo_map map;
+				qoo_toplevel_frame_box(toplevel, &box);
+				qoo_toplevel_map(toplevel, &map);
+				qoo_map_box(&map, &box);
+				if (wlr_box_intersection(&box, &box, &output->box)) {
+					return true;
+				}
 			}
 		}
 	}

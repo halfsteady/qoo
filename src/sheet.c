@@ -94,7 +94,7 @@ enum action {
 	ACT_LEND_DESKTOP, ACT_LEND_SCREEN, ACT_LEND_APART, ACT_LEND_NAME, ACT_LEND_KEEP,
 	ACT_LEND_GO,
 	ACT_OPEN_SETTINGS, ACT_OPEN_QOOERS, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER, ACT_QUIT,
-	ACT_SET_MOD, ACT_SET_LOCK, ACT_SET_FULLSCREEN, ACT_SET_KEY, ACT_SET_FLAG,
+	ACT_SET_MOD, ACT_SET_LOCK, ACT_SET_SLEEP, ACT_SET_FULLSCREEN, ACT_SET_KEY, ACT_SET_FLAG,
 	ACT_SET_TO, ACT_SET_BACKDROP, ACT_SET_PICTURE,
 	ACT_INSTALL_URL, ACT_INSTALL_REMOVE, ACT_INSTALL_LEND,
 	ACT_INSTALL_DRAFT, ACT_INSTALL_ADD,
@@ -1314,6 +1314,8 @@ static const char *mod_name(struct qoo_server *server) {
 	return server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super";
 }
 
+static const int sleep_steps[] = {0, 5, 10, 30};
+
 static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	struct sheet_row *row = add_item(sheet, "mod", "Shortcut key", ACT_SET_MOD);
 	snprintf(row->value, sizeof(row->value), "%s", mod_name(server));
@@ -1335,6 +1337,15 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	} else {
 		snprintf(row->value, sizeof(row->value), "Never");
 	}
+	static const char *const sleep_choices[] = {"Off", "5 min", "10 min", "30 min", NULL};
+	row = add_choice(sheet, "sleep_after", "Monitor sleep", ACT_SET_SLEEP, sleep_choices);
+	int after = qoo_sleep_minutes(server);
+	for (int i = 0; i < row->nchoices; i++) {
+		if (sleep_steps[i] == after) {
+			row->pick = i;
+		}
+	}
+	snprintf(row->value, sizeof(row->value), "After the last local input");
 	static const char *const reopen[] = {"Ask", "In Apps", "Off", NULL};
 	const char *how = setting_or_env(server, "reopen", NULL);
 	row = add_choice(sheet, "reopen", "Open again what was open", ACT_SET_REOPEN, reopen);
@@ -4396,6 +4407,10 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_setting_set(server, "lock_after", text);
 		break;
 	}
+	case ACT_SET_SLEEP:
+		snprintf(text, sizeof(text), "%d", sleep_steps[row.cell]);
+		qoo_setting_set(server, "sleep_after", text);
+		break;
 	case ACT_SET_FULLSCREEN:
 		qoo_setting_set(server, "fullscreen",
 			server->fullscreen_desktop ? "window" : "desktop");
