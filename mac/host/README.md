@@ -42,6 +42,18 @@ Uninstall leaves preferences and system privacy settings alone.
 with simulated process and signature checks. It exercises replacement,
 rollback, running-app refusal, backups, and removal.
 
+### Keeping privacy grants across builds
+
+The default [ad hoc signature](https://developer.apple.com/forums/thread/751658)
+can change with each build. The same install path alone cannot preserve
+Screen Recording or Accessibility access. For local development, use
+[Xcode’s Manage Certificates](https://developer.apple.com/documentation/xcode/sharing-your-teams-signing-certificates)
+to select or create an Apple Development identity with its private key
+in your keychain. Pass the same `SIGN_IDENTITY` to each build and keep
+the bundle ID and [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
+compatible. Recheck both grants after switching identities. macOS may
+ask again. The installer never grants access.
+
 ### Optional TextEdit input (under review)
 
 The local **Allow typing and clicking from qoo** switch applies to the
