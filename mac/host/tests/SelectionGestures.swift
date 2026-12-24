@@ -85,13 +85,26 @@ private struct SelectionGesture {
     mutating func update(_ target: Target, on page: Page, at point: CGPoint, up: Bool = false) -> TextChange? {
         guard let start = held else { return nil }
         guard target == start.target, page.valid(start.origin),
-              let hit = start.unit.range(in: page, at: point) else {
+              point.x.isFinite, point.y.isFinite else {
             cancel()
             return nil
         }
         if !start.near(point) { dragging = true }
         guard dragging || up else { return nil }
-        let tip = dragging ? hit : start.origin
+        // A drag can leave the text and come back. Do not turn a blank
+        // hit into the end-of-line caret used for an ordinary click.
+        let tip: NSRange
+        if dragging {
+            guard abs(point.x) <= 65536, abs(point.y) <= 65536,
+                  let glyph = page.glyph(at: point), glyph.length > 0,
+                  let hit = start.unit.range(in: page, at: point) else {
+                if up { cancel() }
+                return nil
+            }
+            tip = hit
+        } else {
+            tip = start.origin
+        }
         let anchor = tip.location < start.origin.location ? NSMaxRange(start.origin) : start.origin.location
         let change = TextChange(selection: NSUnionRange(start.origin, tip), anchor: anchor)
         let changed = preview != change
@@ -128,6 +141,20 @@ func checkSelectionGestures() {
     precondition(move(71) == nil)
     precondition(click(41, 1.1)?.length == 0)
     print("PASS continuous selection, reversal, duplicate motion, release and click after drag")
+
+    gesture.cancel()
+    gesture.down(target, on: page, at: p(41), time: 1.2)
+    precondition(move(71)?.selection == NSRange(location: 4, length: 3))
+    precondition(move(-20) == nil && move(250) == nil && move(20, 90) == nil)
+    precondition(move(71) == nil)
+    precondition(move(11)?.selection == NSRange(location: 1, length: 3))
+    precondition(move(11, up: true) == nil)
+    gesture.down(target, on: page, at: p(41), time: 1.3)
+    precondition(move(71)?.selection == NSRange(location: 4, length: 3))
+    precondition(move(20, 90) == nil && move(20, 90, up: true) == nil)
+    precondition(move(11) == nil && move(11, up: true) == nil)
+    precondition(click(41, 1.4)?.length == 0)
+    print("PASS dragging outside and back, release outside retains the last preview and ends the drag")
 
     gesture.cancel()
     precondition(click(69, 2) == NSRange(location: 7, length: 0))
