@@ -58,6 +58,23 @@ viewer focus leaves admitted edits addressed to their original document.
 If a click fails, the host drops text already waiting behind that click.
 Later keystrokes can use the existing focus.
 
+### Check TextEdit before a supervised trial
+
+With TextEdit checked in Apps, start app sharing and leave one disposable
+TextEdit document open. Click in its text. Choose **Check Typing…** in
+the Mac menu, then click another app on the same desktop within three
+seconds. Keep the document on that desktop. When the menu bar says
+**Check ready**, reopen the Qoo menu for the last result.
+
+This local check works while waiting for a viewer. It looks up the
+selected app and document, checks the current window and focused text
+area, and asks whether the selection and text attributes can be set.
+It never changes the main window, focus, selection or document. It
+starts no stream, requests no permissions and leaves the typing switch
+alone. A positive result describes that moment only. It cannot confirm
+that a future edit will succeed. Stopping sharing or changing the app
+choices cancels an outstanding check.
+
 ### Share checked apps
 
 1. In **Qoo Mac Host** choose **Qoo → Apps → Add Apps…**. The list starts
@@ -168,6 +185,17 @@ input it records the action category (key, click or scroll), elapsed
 milliseconds and numeric result per dispatched action. Adjacent text
 or wheel actions may share one timing. No key codes, typed characters,
 cursor coordinates or selection contents are logged.
+
+A failed input action includes a fixed reason word. For example,
+`result=1 why=front` means TextEdit was in front on the Mac.
+`offscreen` means its window was absent from the on-screen list, which
+can happen on another Space. The viewer gets one notice per window for
+that case. `twin` and `axtwin` mean duplicate window bounds. `axmatch`
+means no Accessibility window matched. `main`, `focuswindow` and
+`focuselement` mean missing Accessibility attributes. `othermain`,
+`otherwindow` and `elementwindow` mean a window could not be confirmed
+as the target. An Accessibility read failure is reported separately as
+`axread`. Raw error strings never go into the input log.
 
 After opening and closing a second disposable document, look for its
 number in the log. A change from `taken` to `gone` means the window
