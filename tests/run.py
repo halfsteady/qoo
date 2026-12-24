@@ -4443,6 +4443,92 @@ def test_limits_while_a_screen_is_away(s):
     assert not seen(kim), q.windows()[w]
 
 
+def may_click(q, cursor, w):
+    """May they use that window, wherever it is? (With a cursor at the main screen, which reaches every one.)"""
+    w = q.windows()[w]
+    told = q.q.cmd("click", cursor, w["x"] + 40, w["y"] + 60)
+    assert told["ok"] or refused(told, "denied"), told
+    return told["ok"]
+
+
+def test_limits_of_a_screen_that_is_off(s):
+    """What is said of a desktop while its screen is switched off counts at once for what waits for it,
+    and one that is put in or taken away there leaves each window with its own."""
+    q, out = s, screen_name(s)
+    dock = q.cmd("output-add", "1280x720", "DOCK")["name"]
+    two = q.new_cursor("two")
+    level(q, two, "admin", "off")
+    q.cmd("move", 1, 1700, 300)
+    w = q.spawn_window(1, "foot -T bluebell -w 500x300 cat")["id"]
+    assert q.windows()[w]["output"] == dock, q.windows()
+    may = lambda: may_click(q, two, w)
+    assert may()
+    def switch(to, where):
+        q.cmd("output", dock, to)
+        wait_for(lambda: q.windows()[w]["output"] == where, f"it to be on {where}")
+    switch("off", out)
+    assert may()
+    level(q, two, "desktop", dock, 1, "nothing")
+    assert not may()
+    level(q, two, "desktop", dock, 1, "default")
+    assert may()
+    level(q, two, "desktop", dock, 1, "nothing")
+    q.cmd("desktop-add", dock, 0)
+    assert not may()
+    switch("on", dock)
+    assert q.windows()[w]["desktop"] == 2 and not may(), q.windows()[w]
+    switch("off", out)
+    q.cmd("desktop-remove", dock, 1)
+    assert not may()
+    switch("on", dock)
+    assert q.windows()[w]["desktop"] == 1 and not may(), q.windows()[w]
+    # The one it belongs to goes: it is on the one that is there then, and under the rules of that.
+    switch("off", out)
+    q.cmd("desktop-remove", dock, 1)
+    assert may()
+    switch("on", dock)
+    assert may() and q.windows()[w]["desktop"] == 1, q.windows()[w]
+
+
+def test_reopen_what_waited(s):
+    """Quit while its screen is away, it comes again as one that belongs there: with what was said of
+    that desktop, and on it, if the screen is back."""
+    home, out = Reopening(s), "HEADLESS-1"
+    two_may = lambda q, name: may_click(q, q.new_cursor("two"), titled(q, name + "_MARKER")["id"])
+    with home.session("first") as q:
+        q.cmd("desktop-name", out, 1, "Desk")  # (both have settings of their own)
+        dock = q.cmd("output-add", "1280x720", "DOCK")["name"]
+        two = q.new_cursor("two")
+        level(q, two, "admin", "off")
+        level(q, two, "desktop", dock, 1, "nothing")
+        w = home.launch(q, "scribble")
+        q.cmd("send", w, "screen", dock)
+        assert not may_click(q, two, w)
+        q.cmd("output-remove", dock)
+        wait_for(lambda: q.windows()[w]["output"] == out, "it to come here")
+        assert not may_click(q, two, w)
+    with home.session("away") as q:
+        home.offer(q, 1)
+        home.back(q)
+        assert titled(q, "SCRIBBLE_MARKER")["output"] == out
+        assert not two_may(q, "SCRIBBLE"), q.windows()
+        # And one that was on every desktop is under the rules of none.
+        q.cmd("output-add", "1280x720", dock)
+        w = home.launch(q, "notebook")
+        q.cmd("send", w, "screen", dock)
+        q.cmd("pin", w, "desktops", "on")
+        assert two_may(q, "NOTEBOOK")
+    with home.session("pinned") as q:
+        home.offer(q, 2)
+        home.back(q)
+        w, other = titled(q, "NOTEBOOK_MARKER"), titled(q, "SCRIBBLE_MARKER")
+        q.cmd("focus", 1, other["id"])  # (they lie on top of each other)
+        assert not two_may(q, "SCRIBBLE"), q.windows()  # (still)
+        q.cmd("focus", 1, w["id"])
+        assert w["output"] == out and "access" not in w, w
+        assert two_may(q, "NOTEBOOK")
+
+
 def test_reopen_screen_limits(s):
     """Two desktops fall onto one, but their windows keep different limits."""
     home, out = Reopening(s), "HEADLESS-1"
@@ -24571,7 +24657,7 @@ TESTS = [
     test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
-    test_reopen_screen_round_trip, test_reopen_screen_limits, test_limits_while_a_screen_is_away,
+    test_reopen_screen_round_trip, test_reopen_screen_limits, test_limits_while_a_screen_is_away, test_limits_of_a_screen_that_is_off, test_reopen_what_waited,
     test_reopen_screen_overrides, test_reopen_screen_names, test_reopen_screen_old_access,
     test_reopen_screen_usual,
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,

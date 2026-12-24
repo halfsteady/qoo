@@ -416,6 +416,11 @@ struct qoo_access *qoo_window_around(struct qoo_toplevel *toplevel) {
 	} else if (!screen[0]) {
 		return qoo_desktop_access(toplevel->output, toplevel->desktop);
 	}
+	int number = toplevel->home.desktop;
+	struct qoo_output *off = qoo_output_by_name(toplevel->server, screen);
+	if (off) { // (only switched off: what is said of it can still change)
+		return qoo_desktop_access(off, qoo_ordinary_desktop(off, number));
+	}
 	struct qoo_away *away = away_of(toplevel->server, screen);
 	if (!away && (away = calloc(1, sizeof(*away)))) { // (it was not here in this run)
 		snprintf(away->screen, sizeof(away->screen), "%s", screen);
@@ -423,7 +428,6 @@ struct qoo_access *qoo_window_around(struct qoo_toplevel *toplevel) {
 		away->next = toplevel->server->away;
 		toplevel->server->away = away;
 	}
-	int number = toplevel->home.desktop;
 	return away && number >= 0 && number < QOO_MAX_DESKTOPS ? &away->desktop[number] : NULL;
 }
 
@@ -689,6 +693,7 @@ void qoo_access_after(struct qoo_server *server) {
 		qoo_audience_settle(server, who, less);
 	}
 	qoo_access_sweep(server);
+	qoo_widgets_obey(server);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		qoo_cursor_update_pointer(cursor, qoo_now_msec());

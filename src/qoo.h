@@ -1792,6 +1792,7 @@ struct qoo_cursor *qoo_widget_asker(struct qoo_toplevel *toplevel);
 void qoo_widget_limits(struct qoo_toplevel *toplevel);
 bool qoo_widget_put(struct qoo_toplevel *toplevel);
 void qoo_widget_moved(struct qoo_toplevel *toplevel);
+void qoo_widgets_obey(struct qoo_server *server);
 void qoo_widget_sized(struct qoo_toplevel *toplevel);
 void qoo_widget_align(struct qoo_toplevel *toplevel, struct wlr_box *box);
 void qoo_widgets_look(struct qoo_server *server);

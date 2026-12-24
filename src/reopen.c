@@ -508,10 +508,25 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 		p->tile_x = w->tile_x - out->box.x + (int)view->x;
 		p->tile_y = w->tile_y - out->box.y + (int)view->y;
 	}
+	strcpy(p->screen, out->wlr_output->name);
+	if (w->home.screen[0]) {
+		/* It is only here until its own screen is back, and belongs there. */
+		bool same = w->tile == w->home.tile && w->fullscreen == w->home.fullscreen;
+		p->desk = w->home.desktop;
+		p->flags &= ~DESK_POS;
+		if (w->tile == QOO_TILE_NONE && !w->fullscreen) {
+			p->x = w->home.x;
+			p->y = w->home.y;
+		} else {
+			struct wlr_box *was = w->tile != QOO_TILE_NONE ? &w->home.saved : &w->home.unfull;
+			p->x = same ? was->x : box.x - out->box.x;
+			p->y = same ? was->y : box.y - out->box.y;
+		}
+		snprintf(p->screen, sizeof(p->screen), "%s", w->home.screen);
+	}
 	qoo_window_limits(w, &p->limits);
 	identify(p->person, who);
 	strcpy(p->id, w->reopen_id);
-	strcpy(p->screen, out->wlr_output->name);
 	return valid(p);
 }
 
@@ -620,6 +635,12 @@ static struct qoo_person *whose(struct qoo_server *server, const struct offer *o
 	return NULL;
 }
 
+/* That screen, unless it is unplugged or switched off. */
+static struct qoo_output *here(struct qoo_server *server, const char *screen) {
+	struct qoo_output *out = qoo_output_by_name(server, screen);
+	return out && !wlr_box_empty(&out->box) ? out : NULL;
+}
+
 static bool available(struct qoo_output *out, int d, struct qoo_person *who) {
 	return qoo_desktop_open_to_person(out, d, who) &&
 		qoo_may_open_on(who, out, d);
@@ -633,7 +654,7 @@ static bool usable(struct qoo_output *out, int d, struct qoo_person *who,
 static struct qoo_output *destination(struct qoo_person *who, struct qoo_output *fence,
 		const struct offer *o, int *desk) {
 	const struct place *p = &o->place;
-	struct qoo_output *out = qoo_output_by_name(who->server, p->screen);
+	struct qoo_output *out = here(who->server, p->screen);
 	bool away = !out;
 	if (away) out = qoo_output_at(who->server, 0, 0);
 	if (!out || (fence && fence != out) || wlr_box_empty(&out->box) ||
@@ -876,14 +897,15 @@ void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *l) {
 			qoo_access_limit(&w->access, id, limits->of[i].level);
 		}
 	}
-	if (!qoo_output_by_name(w->server, o->place.screen)) {
+	/* (What was on every desktop was under the rules of none.) */
+	if (!(o->place.flags & STICKY) && !here(w->server, o->place.screen)) {
 		/* Only the first matched window gets a place. Siblings and manual
 		 * launches can land elsewhere, so keep all source limits there. */
 		struct qoo_person *starter = qoo_person_by_id(w->server, l->reopen_person);
 		struct qoo_cursor *c = qoo_cursor_by_id(w->server, l->cursor_id);
 		int desk = 0;
 		bool placed = starter && o->launch == l->number && l->reopen_id[0] &&
-			!w->server->locked && !w->fullscreen && !(o->place.flags & STICKY) &&
+			!w->server->locked && !w->fullscreen &&
 			(l->orphan || ready(c));
 		struct qoo_output *out = placed ? destination(starter, c ? c->fence : NULL, o, &desk) : NULL;
 		if (!qoo_carry_desktop_limits(w->server, o->place.screen, o->place.desk,
@@ -977,10 +999,10 @@ static struct qoo_app *offered(struct qoo_cursor *c, int i, bool all,
 			waiting(c->server->reopen, o) || (!mine(o, c->who) &&
 			(!all || !c->who->admin || c->who->back_passed))) return NULL;
 	*out = destination(c->who, c->fence, o, desk);
-	if (*out && strcmp(o->place.screen, (*out)->wlr_output->name)) {
+	if (*out && !(o->place.flags & STICKY) && strcmp(o->place.screen, (*out)->wlr_output->name)) {
 		struct qoo_access limits = o->place.limits;
 		if (!qoo_carry_desktop_limits(c->server, o->place.screen, o->place.desk,
-				whose(c->server, o), o->place.flags & STICKY ? NULL : *out, *desk, &limits)) return NULL;
+				whose(c->server, o), *out, *desk, &limits)) return NULL;
 	}
 	struct qoo_app_list *list = c->launcher->apps;
 	for (int j = 0; *out && j < list->count; j++) {

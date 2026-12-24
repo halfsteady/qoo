@@ -88,6 +88,7 @@ struct qoo_hands {
 	int x, y, w, h;
 	struct wl_event_source *tell;
 	uint32_t tell_from; // since when that is due
+	bool tell_now; // what somebody may do with it has changed: that does not wait
 };
 
 /* A surface of one that came in by the door: there is a lid on what it can be. */
@@ -515,9 +516,7 @@ void qoo_widget_person(struct qoo_cursor *cursor, bool gone) {
 	wl_list_for_each(toplevel, &cursor->server->toplevels, link) {
 		struct qoo_hands *hands = toplevel->hands;
 		struct hand *hand = hands ? hand_of(hands, cursor->id) : NULL;
-		if (hands && hands->tell) { // who may do what with it is kept, too, and at once
-			wl_event_source_timer_update(hands->tell, 1);
-		}
+		qoo_widget_moved(toplevel); // (who may do what with it is kept, too)
 		if (!hand) {
 			continue;
 		}
@@ -615,6 +614,7 @@ static void once_still(struct wl_event_source *source, uint32_t *from, int wait)
 static int tell_kept(void *data) {
 	struct qoo_hands *hands = data;
 	hands->tell_from = 0;
+	hands->tell_now = false;
 	if (!hands->toplevel || !hands->toplevel->mapped) {
 		return 0;
 	}
@@ -664,8 +664,19 @@ static char *ticket_take(const char *name) {
 
 /* It may be somewhere else, or somebody else's. */
 void qoo_widget_moved(struct qoo_toplevel *toplevel) {
-	if (toplevel->hands && toplevel->hands->tell) {
+	if (toplevel->hands && toplevel->hands->tell && !toplevel->hands->tell_now) {
 		once_still(toplevel->hands->tell, &toplevel->hands->tell_from, TOLD_MS);
+	}
+}
+
+/* It was said who may do what: that is kept at once, whatever comes next. */
+void qoo_widgets_obey(struct qoo_server *server) {
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->hands && toplevel->hands->tell) {
+			toplevel->hands->tell_now = true;
+			wl_event_source_timer_update(toplevel->hands->tell, 1);
+		}
 	}
 }
 

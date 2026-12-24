@@ -1534,6 +1534,23 @@ void qoo_desktop_set_name(struct qoo_output *output, int desktop,
 	qoo_panel_update(output->server);
 }
 
+/* A desktop comes or goes on a screen that is switched off: windows that wait for it belong
+ * to the same one as before, or to `target`, which has those of the one that goes. */
+static void homes_renumber(struct qoo_output *output, int index, int by, int target) {
+	int number = qoo_ordinary_number(output, index), to = qoo_ordinary_number(output, target);
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &output->server->toplevels, link) {
+		int *home = &toplevel->home.desktop;
+		if (strcmp(toplevel->home.screen, output->wlr_output->name) || *home < number) {
+			continue;
+		} else if (by < 0 && *home == number) {
+			*home = to > number ? to - 1 : to;
+		} else if (*home + by < QOO_MAX_DESKTOPS) {
+			*home += by;
+		}
+	}
+}
+
 /* A new desktop at `index` (the ones from there on move up one). Returns
  * where it is, or -1 if the screen has as many as it can. */
 int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
@@ -1576,7 +1593,10 @@ int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 	}
 	output->desktop_access[index] = access;
 	output->ndesktops++;
-	if (!owner) qoo_reopen_renumber(output, index, 1);
+	if (!owner) {
+		qoo_reopen_renumber(output, index, 1);
+		homes_renumber(output, index, 1, 0);
+	}
 	qoo_sheet_renumber(output, index, 1);
 	qoo_qooers_renumber(output, index);
 	qoo_overview_renumber(output, index, 1);
@@ -1668,6 +1688,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 	if (!owned) {
 		qoo_kept_renumber(output, index, -1);
 		qoo_reopen_renumber(output, index, -1);
+		homes_renumber(output, index, -1, target);
 	}
 	for (int d = index; d + 1 < output->ndesktops; d++) {
 		memcpy(output->desktop_names[d], output->desktop_names[d + 1],
