@@ -180,13 +180,29 @@ extension MenuTests {
         a.fail()
         try send(a)
         try check(packets.count == after)
+        // The in-flight snapshot still contains the window. Only a new,
+        // successful lookup can tell a normal close from a broken stream.
+        source.hold = true
+        try session.tick()
+        try await wait { source.started > source.finished }
         source.streams[11]?.fail()
-        try check(packets.suffix(2).map(\.kind) == [0x21, 0x25] && !b.stopped && !session.peer.ended)
-        print("PASS resize and close, recycled window and process numbers, isolated stream failure")
-
-        let failedID = packets[packets.count - 2].id
+        source.streams[11]?.fail()
+        try check(packets.count == after + 1 && packets.last?.kind == 0x21)
+        let failedID = packets[after].id
+        try check(discarded.last == failedID && source.streams[11]?.stopped == true)
+        source.hold = false
+        try await wait { source.started == source.finished }
+        try check(packets.count == after + 1)
+        source.fail = true
         try await scan()
-        try check(source.streams[11]?.stopped == true)
+        try check(packets.count == after + 2 && packets.last == Host.notice(2, "Cannot update Mac windows. Retrying.").packet())
+        source.fail = false
+        try await scan()
+        let failure = try Host.notice(2, "A Mac window could not be streamed. Show the app again to retry.").packet()
+        try check(packets.count == after + 3 && packets.last == failure && !b.stopped && !session.peer.ended)
+        try await scan()
+        try check(packets.count == after + 3 && source.streams[11]?.stopped == true)
+        print("PASS resize, recycled window and process numbers, one stream notice only after a fresh successful scan")
         try session.receive(id: 1, message: .show(true))
         try await scan()
         guard let restoredID = packets.last?.id else { throw VideoError("No restored window") }
@@ -201,6 +217,28 @@ extension MenuTests {
         try session.receive(id: restoredID, message: .close)
         try check(source.streams[11]?.stopped == false && source.streams[21] === b && !b.stopped)
         print("PASS repeated SHOW restores a failed stream, OPEN restores viewer close under a fresh ID")
+
+        let palette = ListedWindow(number: 23, owner: two,
+                                   info: WindowInfo(points: CGSize(width: 66, height: 20), title: "Window"))
+        source.rows.append(palette)
+        try await scan()
+        try check(packets.last?.kind == 0x20 && packets.last?.id == 23)
+        let beforeClose = packets.count
+        source.streams[23]?.fail()
+        source.rows.removeLast()
+        try await scan()
+        try check(packets.count == beforeClose + 1 && packets.last == Host.windowGone.packet(id: 23))
+        source.rows.append(palette)
+        try await scan()
+        try check(packets.count == beforeClose + 2 && packets.last?.kind == 0x20 && packets.last?.id != 23)
+        source.streams[23]?.fail()
+        try session.receive(id: 2, message: .show(true))
+        try await scan()
+        try check(packets.count == beforeClose + 4 && packets.suffix(2).map(\.kind) == [0x21, 0x20])
+        source.rows.removeLast()
+        try await scan()
+        try check(packets.filter { $0 == failure }.count == 1 && source.streams[21] === b && !b.stopped)
+        print("PASS small palette offered, normal close and explicit retry silent, sibling stream uninterrupted")
 
         source.hold = true
         source.rows.append(ListedWindow(number: 24, owner: two, info: info))

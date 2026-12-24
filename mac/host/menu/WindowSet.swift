@@ -60,6 +60,7 @@ struct ListedWindow {
     private var stopped = false
     private var warned = Set<SharedApp>()
     private var retrying = Set<UInt32>()
+    private var pendingFailures = Set<UInt32>()
     private let now: () -> TimeInterval
     private var started: TimeInterval = 0
     private var failingSince: TimeInterval?
@@ -133,6 +134,7 @@ struct ListedWindow {
             entry.stream.stop()
         }
         entries.removeAll()
+        pendingFailures.removeAll()
         apps.removeAll()
     }
 
@@ -143,6 +145,7 @@ struct ListedWindow {
     private func remove(_ number: UInt32, revoked: Bool = false) throws {
         guard let entry = entries.removeValue(forKey: number) else { return }
         retrying.remove(entry.id)
+        pendingFailures.remove(entry.id)
         let active = !entry.session.ended
         entry.session.retire()
         entry.stream.stop()
@@ -199,6 +202,9 @@ struct ListedWindow {
         }
         let token = revision
         started = now()
+        // A lookup already in flight when a stream ends may still list a
+        // closed window. Only confirm failures known before this lookup.
+        let confirming = pendingFailures
         listing = Task { [weak self, source, apps, history, now, started] in
             let result: (windows: [ListedWindow], omitted: Set<UInt32>)?
             do {
@@ -218,7 +224,7 @@ struct ListedWindow {
                 }
                 self.failingSince = nil
                 self.expired = false
-                try self.apply(result.windows, omitted: result.omitted)
+                try self.apply(result.windows, omitted: result.omitted, confirming: confirming)
             } catch { _ = try? self.peer.send(.bye(3, "Cannot update Mac windows")) }
         }
     }
@@ -238,13 +244,15 @@ struct ListedWindow {
         entry.session.retire()
         entry.stream.stop()
         dropPictures(id, app: entry.owner.app)
+        // ScreenCaptureKit can stop before we learn of a normal close.
+        // Retire immediately, then check the unique wire id on a fresh scan.
+        pendingFailures.insert(id)
         _ = try? peer.send(.windowGone, id: id)
-        _ = try? peer.send(.notice(2, "A Mac window could not be streamed. Show the app again to retry."))
     }
 
     // Parents precede their direct children. An unresolved or cross-process
     // parent is never guessed. Keep retired entries until the window goes.
-    private func apply(_ rows: [ListedWindow], omitted: Set<UInt32>) throws {
+    private func apply(_ rows: [ListedWindow], omitted: Set<UInt32>, confirming: Set<UInt32>) throws {
         var missed = omitted
         let candidates = rows.filter {
             guard let app = apps[$0.owner.app], $0.excluded == nil,
@@ -278,6 +286,9 @@ struct ListedWindow {
             guard let instance = instances[row.owner] else { throw HostError.invalidMessage }
             let route = WindowRoute(app: row.owner.app, instance: instance, parent: parent, role: row.role)
             if let entry = entries[row.number], route == entry.route, !retrying.contains(entry.id) {
+                if confirming.contains(entry.id), pendingFailures.remove(entry.id) != nil {
+                    try peer.send(.notice(2, "A Mac window could not be streamed. Show the app again to retry."))
+                }
                 try entry.session.update(row.info)
                 continue
             }

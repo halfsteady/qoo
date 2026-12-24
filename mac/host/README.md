@@ -85,6 +85,10 @@ a new process, unchecking the app or quitting the host clears eligibility.
 An app can retain a closed window. Real tab and close behavior is
 unverified. Menus and status items are skipped silently. Warnings for
 unidentified windows are limited to one per app per connection.
+If a stream stops unexpectedly, the host removes it from the viewer
+immediately. It suggests retrying only if a successful lookup started
+after the failure still lists the same eligible window. Closing a
+window during a resize can otherwise look like a capture failure.
 With existing Accessibility access the host also reads window roles and
 sheet relationships in those processes. It links a sheet only when
 Accessibility identifies its parent and both windows match unique
