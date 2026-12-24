@@ -480,6 +480,15 @@ target cancels the pending press. A drag can select text on one control.
 Scroll success requires measured motion. The three-point click tolerance
 is provisional. Neither model sends events or makes Accessibility calls.
 
+The title-bar fixture simulates a connection with only supported
+TextEdit documents. It announces moves once after the first WINDOW
+with ASK 1 at sequence zero. A verified left press inside the supplied
+title bounds on the window itself or the toolbar background produces
+ASK 1 with the press sequence immediately. The release cannot click a
+control. RESULT 0 for that pair provisionally means the viewer handled
+the gesture. The fixture uses supplied hit evidence only. The live host
+sends no ASK, so the viewer keeps its fallback for all shared apps.
+
 Choosing turns, authenticating the sender, validating live
 process and window identities, handling OS notifications and delivering real
 events still need separate work and supervised testing.

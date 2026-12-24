@@ -1,7 +1,23 @@
 // A decision model only. No process handles, AX objects or event posting.
 // Tests supply a snapshot at the instant each ordered message is decided.
 struct FixtureDecisions {
-    enum Kind { case text, button, scrollbar, unsupported }
+    enum Kind { case text, button, scrollbar, title, unsupported }
+
+    // A snapshot for a standard TextEdit document only. The hit must be
+    // the exact element at the press, never just one of its ancestors.
+    struct TitleBar {
+        enum Hit { case window, toolbarBackground, button, documentIcon, content, unknown }
+        let owner: UInt32
+        var width: Float
+        var height: Float
+        var hit: Hit
+
+        func permits(_ point: Location, in id: UInt32) -> Bool {
+            owner == id && width.isFinite && height.isFinite &&
+                point.x >= 0 && point.x < width && point.y >= 0 && point.y < height &&
+                (hit == .window || hit == .toolbarBackground)
+        }
+    }
     enum Request: Equatable {
         case insert(String), press, caret(Int), select(Int, Int), scroll(Float)
     }
@@ -19,6 +35,7 @@ struct FixtureDecisions {
         var scrollMeasured = false
         var offsetMoved = false
         var confirmed = true
+        var title: TitleBar?
     }
     private struct Down {
         let sequence: UInt32
@@ -27,6 +44,18 @@ struct FixtureDecisions {
         var moved = false
     }
     private var down: Down?
+    private var offeredWindows = Set<UInt32>()
+    private var moving: UInt32?
+    private(set) var asks: [(UInt32, Host)] = []
+
+    // One model per connection. Called after HELLO and WINDOW in a
+    // fixture where every offered window supports this decision.
+    mutating func offered(_ id: UInt32) {
+        guard id != 0 else { return }
+        if offeredWindows.isEmpty { asks.append((id, .ask(1, 0))) }
+        offeredWindows.insert(id)
+    }
+
     private var actor: ActorID?
     private var focus: UInt32?
     private var inserted = Set<UInt16>()
@@ -45,6 +74,7 @@ struct FixtureDecisions {
     }
 
     private mutating func cancel() {
+        moving = nil
         guard let pending = down else { return }
         down = nil
         answer(pending.target.window, pending.sequence, .dropped)
@@ -69,7 +99,7 @@ struct FixtureDecisions {
                 inserted.removeAll()
                 focus = on && safe ? id : nil
             }
-        case .leave(let who) where actor == who && down?.target.window == id:
+        case .leave(let who) where actor == who && (down?.target.window == id || moving == id):
             cancel()
         case .motion(let who, let point) where actor == who && down?.target.window == id:
             guard let start = down else { return }
@@ -102,10 +132,23 @@ struct FixtureDecisions {
             if pressed {
                 cancel()
                 guard point.geometry == target.geometry else { return answer(id, n, .stale) }
+                if target.kind == .title {
+                    guard safe, offeredWindows.contains(id), n != 0, target.geometry != 0,
+                          target.title?.permits(point, in: id) == true
+                    else { return answer(id, n, .unsupported) }
+                    // A viewer can only start a move while the button is down.
+                    asks.append((id, .ask(1, n)))
+                    moving = id
+                    return answer(id, n, .passed)
+                }
                 guard safe, target.writable, target.kind == .text || target.kind == .button
                 else { return answer(id, n, .unsupported) }
                 down = Down(sequence: n, point: point, target: target)
                 return
+            }
+            if let moving {
+                self.moving = nil
+                return answer(id, n, moving == id && safe ? .passed : .dropped)
             }
             guard let start = down else { return answer(id, n, .unsupported) }
             guard start.target.window == id else {
