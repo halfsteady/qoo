@@ -522,7 +522,8 @@ static int add_desktops(struct qoo_qooers *app, struct qoo_person *who, int x, i
 	struct place all[MOST_PLACES];
 	int n = places(server, all, MOST_PLACES);
 	int across = w / 164 > 4 ? 4 : w / 164 < 2 ? 2 : w / 164;
-	int each = (w - (across - 1) * 12 + across - 1) / across, pic = each * 54 / 100, tall = pic + 8 + chip_height(app) + 14;
+	int each = (w - (across - 1) * 12 + across - 1) / across, pic = each * 54 / 100, line = high(FONT_SMALL) + 2,
+		tall = pic + 8 + chip_height(app) + line + 14;
 	for (int i = 0; i < n; i++) {
 		char id[48], name[96];
 		struct qoo_output *output = all[i].output;
@@ -547,7 +548,7 @@ static int add_desktops(struct qoo_qooers *app, struct qoo_person *who, int x, i
 				p->shows = mixed(mixed(p->shows, &box, sizeof(box)), of, sizeof(of));
 			}
 		}
-		const char *word = why == QOO_WHY_KEPT ? "Kept off" : said ? rungs[rung].word : "as above";
+		const char *word = why == QOO_WHY_KEPT ? "Kept off" : rungs[rung].word;
 		int chip = chip_width(word);
 		snprintf(id, sizeof(id), only ? "desk-%.0s%d" : "desk-%.30s-%d", output->wlr_output->name, d + 1);
 		p = add(app, PANE_PAGE, LOOK_CHIP, DO_ASK_DESK, id, word, px + each - chip, py + pic + 8,
@@ -559,6 +560,12 @@ static int add_desktops(struct qoo_qooers *app, struct qoo_person *who, int x, i
 		about_desktop(p, output, d);
 		add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "", name, px, py + pic + 8, each - chip - 6,
 			chip_height(app));
+		/* (Where that comes from. Without it one cannot see which of two choices counts.) */
+		snprintf(id, sizeof(id), only ? "why-%.0s%d" : "why-%.30s-%d", output->wlr_output->name, d + 1);
+		p = add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, id, why == QOO_WHY_KEPT ? "for now" :
+			said ? "set for this desktop" : why == QOO_WHY_DESKTOP_ALL ? "as everybody there" :
+			"as above", px, py + pic + 8 + chip_height(app), each, line);
+		p->n = 2;
 	}
 	return y + (n + across - 1) / across * tall;
 }
@@ -573,21 +580,27 @@ static int add_windows(struct qoo_qooers *app, struct qoo_person *who, int x, in
 			continue;
 		} else if (n == 0) {
 			y = add_head(app, PANE_PAGE, "Single windows", x, y, w);
+			y = add_text(app, PANE_PAGE, "What is set for a window counts most, on any desktop.",
+				x, y - 5, w) + 6;
 		}
 		char id[48], name[96] = "", note[256];
-		int h = app->touch ? 48 : 38, rung = rung_for(qoo_level_of(who, window, NULL), false);
+		enum qoo_why why;
+		int h = app->touch ? 48 : 38, rung = rung_for(qoo_level_of(who, window, &why), false);
 		struct qoo_person *opened = qoo_person_by_id(who->server, window->opened_by);
 		if (window->output) {
 			desktop_name(app, window->output, window->desktop, name, sizeof(name));
 		}
-		if (opened == who && !said) {
+		if (why == QOO_WHY_OPENED) {
 			opened = NULL; // (what they may do with it says so)
 		}
 		snprintf(note, sizeof(note), "%s%s%.60s%s", name, opened ? "  ·  " : "",
 			!opened ? "" : opened == app->launcher->cursor->who ? "you" : qoo_person_called(opened),
 			opened ? " opened it" : "");
-		const char *word = !said && window->opened_by == who->id ? who->agent ? "All, it is its own" :
-			"All, it is theirs" : rungs[rung].word;
+		char word[48];
+		snprintf(word, sizeof(word), "%s%s", rungs[rung].word, why == QOO_WHY_OPENED ? who->agent ?
+			", it is its own" : ", it is theirs" : why == QOO_WHY_DESKTOP ? ", as its desktop" :
+			why == QOO_WHY_DESKTOP_ALL || why == QOO_WHY_WINDOW_ALL ? ", as everybody" :
+			why == QOO_WHY_PERSON ? ", as above" : "");
 		int chip = chip_width(word);
 		snprintf(id, sizeof(id), "title-%u", window->id);
 		struct piece *p = add(app, PANE_PAGE, LOOK_WINDOW, DO_NOTHING, id,
@@ -693,7 +706,7 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 			"belongs to can open it, and what is done there is done as admin.", x, y, w) + 18;
 	} else {
 		snprintf(line, sizeof(line), who->entry == QOO_ENTRY_OUT ? "What %.40s may do, if let in" :
-			"What %.40s may do", qoo_person_called(who));
+			"What %.40s may do in general", qoo_person_called(who));
 		y = add_head(app, PANE_PAGE, line, x, y, w);
 		static const int which[] = {0, 1, 2, 3, 4, 5};
 		if (!who->admin) {
@@ -713,6 +726,8 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 	bool limits = can_limit(app, who);
 	if (limits && !who->outside) {
 		y = add_head(app, PANE_PAGE, "On each desktop", x, y, w);
+		y = add_text(app, PANE_PAGE, "What is set for a desktop counts there, instead of what is above.",
+			x, y - 5, w) + 8;
 		if (who->nkeeps) {
 			snprintf(line, sizeof(line), "For now %s %s kept to a desktop, and off all others. "
 				"More… has a way to end that.", they, who->agent ? "is" : "are");
@@ -1035,7 +1050,7 @@ static void build_pick(struct qoo_qooers *app) {
 		snprintf(undo, sizeof(undo), "%s: %s", who && all ? "As for everybody else there" :
 			"As in general", rungs[rung].word);
 	} else if (can_undo) {
-		snprintf(undo, sizeof(undo), window->opened_by == of->who ? "It is theirs: All" :
+		snprintf(undo, sizeof(undo), who && qoo_window_own(who, window) ? "It is theirs: All" :
 			"As the desktop it is on");
 	}
 	int w = 330, row = app->touch ? 50 : 44, y = 8;

@@ -1639,6 +1639,12 @@ static void opened_for(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
 		qoo_access_say(&toplevel->access, cursor->who->id, QOO_ALL);
 	} else if (!grant && cursor && !cursor->who->outside) {
 		toplevel->opened_by = cursor->who->id;
+		/* Where they may open nothing it comes of a window that they were let use,
+		 * and is theirs like that one; unless something was said of it before. */
+		if (!qoo_may_open(cursor) && cursor->focus && qoo_may_use(cursor, cursor->focus) &&
+				!qoo_access_said(&toplevel->access, cursor->who->id)) {
+			qoo_access_say(&toplevel->access, cursor->who->id, QOO_ALL);
+		}
 	}
 	struct qoo_grant *loan = toplevel->loan ?
 		qoo_grant_by_id(server, toplevel->loan) : NULL;

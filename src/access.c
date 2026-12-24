@@ -7,11 +7,16 @@
  * name, or for everybody. What is nearest to the window counts:
  *
  *   what was said of this person and this window
- *   what they have opened themselves: all
+ *   what they have opened themselves: all, where they may open apps
  *   what was said of this window, for everybody
  *   what was said of this person on this desktop
  *   what was said of this desktop, for everybody
  *   what this person may do in general
+ *
+ * So a box is a box, also of what they have opened there before that was said. If
+ * their own apps are to be theirs all the same, that is a choice of its own
+ * (`opens`). What comes of a window that they were let use, where they may open
+ * none, is theirs because that is said of it as it comes (toplevel.c).
  *
  * An admin may do everything, whatever was said: of everybody, or of them
  * before they were one (which counts again once they are none, and until then
@@ -348,6 +353,21 @@ enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
 	return desktop_level(who, qoo_desktop_access(output, desktop), why);
 }
 
+/* The desktop whose word counts for a window. (One that is on every desktop is not on
+ * any of them; and one that is here because its screen has gone was not put here by
+ * anybody.) */
+static enum qoo_level level_around(struct qoo_person *who, struct qoo_toplevel *toplevel,
+		enum qoo_why *why) {
+	bool loose = toplevel->sticky || toplevel->home.screen[0];
+	return qoo_level_on(who, loose ? NULL : toplevel->output, toplevel->desktop, why);
+}
+
+/* Have they opened it, where that makes it theirs? */
+bool qoo_window_own(struct qoo_person *who, struct qoo_toplevel *toplevel) {
+	return toplevel->opened_by == who->id &&
+		(who->opens || level_around(who, toplevel, NULL) >= QOO_USE);
+}
+
 /* What somebody may do with a window, and why. */
 enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *toplevel,
 		enum qoo_why *why) {
@@ -369,7 +389,7 @@ enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *topleve
 			level = QOO_UNSAID;
 		}
 		*why = QOO_WHY_WINDOW;
-		if (!level && at->opened_by == who->id) {
+		if (!level && qoo_window_own(who, at)) {
 			level = QOO_ALL;
 			*why = QOO_WHY_OPENED;
 		}
@@ -387,12 +407,8 @@ enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *topleve
 			else if (everyone && everyone < ceiling) ceiling = everyone;
 		}
 	}
-	/* (One that is on every desktop is not on any of them; and one that is
-	 * here because its screen has gone was not put here by anybody.) */
-	bool loose = toplevel->sticky || toplevel->home.screen[0];
 	*why = QOO_WHY_WINDOW_ALL;
-	level = all ? at_most(who, all) :
-		qoo_level_on(who, loose ? NULL : toplevel->output, toplevel->desktop, why);
+	level = all ? at_most(who, all) : level_around(who, toplevel, why);
 	if (level > ceiling) {
 		*why = QOO_WHY_WINDOW_ALL;
 		level = ceiling;
@@ -416,7 +432,7 @@ void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits) {
 	if (all && all < usual) qoo_access_limit(limits, 0, all);
 	struct qoo_person *who;
 	wl_list_for_each(who, &w->server->people, link) {
-		bool opened = w->opened_by == who->id;
+		bool opened = qoo_window_own(who, w);
 		enum qoo_level base = opened ? at_most(who, QOO_ALL) :
 			qoo_level_on(who, out, w->desktop, NULL);
 		enum qoo_level group = opened ? QOO_UNSAID : for_all(who, all);

@@ -14894,6 +14894,134 @@ def test_how_much_of_a_window(s):
     s.alive()
 
 
+def test_a_box_is_a_box_for_their_own_windows(s):
+    """What somebody has opened is theirs where they may open apps. Where they may only
+    look, or see a box, that goes for their own windows as well, as soon as it is said."""
+    out = screen_name(s)
+    grey = (0x33, 0x38, 0x45)
+    typed = os.path.join(s.dir, "typed")
+    s.cmd("move", 1, 1500, 850)
+    alex = Own(s, "Alex")
+    alex.cmd("move", 600, 400)
+    known = set(s.windows())
+    alex.cmd("spawn", f"foot -T letter sh -c 'stty -echo; cat > {typed}'")
+    letter = wait_for(lambda: set(s.windows()) - known, "the window").pop()
+    wait_for(lambda: s.cursors()[alex.cursor]["focus"] == letter, "it to be theirs")
+    s.type(alex.cursor, "one\n")
+    wait_for(lambda: read(typed) == "one\n", "the first line")
+    inside = alex.spot("letter", 150, 150)
+    def pixel():
+        alex.cmd("move", inside[0] + 120, inside[1] + 90)  # (their pointer has a colour too)
+        return alex.pixel(*inside)
+    shown = pixel()
+    assert shown != grey
+    said = lambda *words: s.cmd("person", alex.who, *words)
+    has = lambda: s.cursors()[alex.cursor]["focus"] == letter
+    try_it = lambda: s.q.cmd("click", alex.cursor, *inside) and has()
+
+    for rung in ("box", "see"):
+        said("desktop", out, 1, rung)
+        assert not has() and not try_it(), rung
+        s.q.cmd("type", alex.cursor, text="no\n")
+        s.q.cmd("key", alex.cursor, "alt+q")
+        assert (pixel() == grey) == (rung == "box"), rung
+        assert ("letter" in json.dumps(alex.see()["windows"])) == (rung == "see"), alex.see()
+        # It is still said whose it is, and nothing is lost of it.
+        assert s.windows()[letter]["opened_by"] == alex.who and read(typed) == "one\n"
+        said("desktop", out, 1, "default")
+        assert try_it() and pixel() == shown, rung
+    # The same for what is said in general; and for what is said of that desktop for everybody.
+    said("level", "see")
+    assert not try_it()
+    said("desktop", out, 1, "use")
+    assert try_it()  # (they may open apps here: so it is theirs, all of it)
+    x = s.windows()[letter]["x"]
+    alex.cmd("drag", *alex.spot("letter", 100, 10), *alex.spot("letter", 160, 10))
+    wait_for(lambda: s.windows()[letter]["x"] > x + 20, "it to be moved")
+    inside = alex.spot("letter", 150, 150)
+    said("desktop", out, 1, "default")
+    said("level", "all")
+    s.cmd("person", "everyone", "desktop", out, 1, "box")
+    assert not try_it() and pixel() == grey
+    # Their own apps all the same: that is a choice by itself.
+    said("opens", "on")
+    assert try_it() and pixel() != grey
+    said("opens", "off")
+    assert not try_it()
+    # What is said of the window itself counts more, as ever.
+    said("window", letter, "use")
+    assert try_it()
+    said("window", letter, "default")
+    s.cmd("person", "everyone", "desktop", out, 1, "default")
+    # Their page says what counts for it, and why.
+    page = lambda: qooers(s, alex.who)
+    word = lambda: page()[f"win-{letter}"]["label"]
+    assert word() == "All, it is theirs"
+    said("desktop", out, 1, "box")
+    s.screenshot("own-box")
+    assert (word(), page()["desk-1"]["label"], page()["why-1"]["label"]) == \
+        ("Box, as its desktop", "Box", "set for this desktop"), page()
+    click_row(s, f"win-{letter}")
+    assert next(r for r in sheet(s)["rows"] if r["id"] == "pick-undo")["label"] == "As the desktop it is on"
+    click_row(s, "pick-use")
+    assert word() == "Use" and try_it()
+    said("window", letter, "default")
+    said("desktop", out, 1, "default")
+    s.cmd("person", "everyone", "desktop", out, 1, "see")
+    assert (word(), page()["why-1"]["label"]) == ("Look, as everybody", "as everybody there"), page()
+    s.cmd("person", "everyone", "desktop", out, 1, "default")
+    said("level", "see")
+    assert word() == "Look, as above" and page()["why-1"]["label"] == "as above", page()
+    said("level", "all")
+    s.cmd("sheet", 1, "close")
+    # On every desktop it is on none of them: what is said in general counts.
+    s.cmd("pin", letter, "desktops", "on")
+    said("desktop", out, 1, "box")
+    assert try_it()
+    said("level", "see")
+    assert not try_it()
+    s.alive()
+
+
+def test_what_comes_of_a_window_they_may_use(s):
+    """Somebody may only look, and use one window. What that one opens is theirs as well.
+    What was started before they were limited, and comes late, is not."""
+    out = screen_name(s)
+    s.cmd("move", 1, 500, 300)
+    shared = s.spawn_window(1, "foot -T shared")["id"]
+    s.cmd("move", 1, 1500, 850)
+    alex = Own(s, "Alex")
+    said = lambda *words: s.cmd("person", alex.who, *words)
+
+    def comes(command, by="shared"):
+        known = set(s.windows())
+        alex.cmd("click", *alex.spot(by, 150, 150))
+        s.type(alex.cursor, command + "\n")
+        return known
+
+    said("level", "see")
+    said("window", shared, "use")
+    known = comes("foot -T second &")
+    second = wait_for(lambda: set(s.windows()) - known, "the second one").pop()
+    assert s.windows()[second]["opened_by"] == alex.who
+    alex.cmd("click", *alex.spot("second", 100, 100))
+    assert s.cursors()[alex.cursor]["focus"] == second
+    s.cmd("close", second)
+    wait_for(lambda: second not in s.windows(), "it to go")
+    said("window", shared, "default")
+    said("level", "all")
+    known = comes("(sleep 1; foot -T late) &")
+    said("desktop", out, 1, "box")
+    late = wait_for(lambda: set(s.windows()) - known, "the late one").pop()
+    time.sleep(0.2)
+    assert "late" not in json.dumps(alex.see()["windows"]), alex.see()
+    for w in alex.see()["windows"]:
+        s.q.cmd("click", alex.cursor, w["x"] + w["width"] // 2, w["y"] + w["height"] // 2)
+        assert s.cursors()[alex.cursor]["focus"] is None, w
+    assert late in s.windows()
+    s.alive()
+
+
 def test_what_is_said_of_whom(s):
     """For everyone, or one by one; for a window, a desktop or everywhere. The
     nearest counts, and what is said of one before what is said of all."""
@@ -20139,8 +20267,9 @@ def test_the_qooers_app(s):
     # On a desktop: from its picture or the word under it. Escape and a click beside the list
     # change nothing.
     chips = lambda: [(ids()[f"desk-{n}"]["label"], ids()[f"desk-{n}"]["said"]) for n in (1, 2, 3, 4)]
+    why = lambda n: ids()[f"why-{n}"]["label"]
     level_on = lambda n: s.cmd("settings")["settings"].get(f"desktop_access.{out}", "").split("|")[n - 1:n]
-    assert chips() == [("as above", False)] * 4, chips()
+    assert chips() == [("Look", False)] * 4 and why(1) == "as above", chips()
     click_row(s, "desk-2")
     assert ids()["pick-undo"]["on"] and ids()["pick-undo"]["label"] == "As in general: Look", ids()
     s.cmd("key", 1, "Escape")
@@ -20148,16 +20277,18 @@ def test_the_qooers_app(s):
     click_row(s, "pic-2")
     page = sheet(s)
     s.cmd("click", 1, page["x"] + 300, page["y"] + 20)
-    assert "pick-undo" not in ids() and chips()[1] == ("as above", False)
+    assert "pick-undo" not in ids() and chips()[1] == ("Look", False)
     click_row(s, "pic-2")
     click_row(s, "pick-use")
     assert chips()[1] == ("Use", True) and "=use" in level_on(2)[0], (chips(), level_on(2))
+    assert (why(1), why(2)) == ("as above", "set for this desktop")
     # What is said of everybody there is what follows, once nothing is said of them.
     s.cmd("person", "everyone", "desktop", out, 2, "box")
     click_row(s, "desk-2")
     assert ids()["pick-use"]["on"] and ids()["pick-undo"]["label"] == "As for everybody else there: Box", ids()
     click_row(s, "pick-undo")
     wait_for(lambda: "=use" not in level_on(2)[0], "it to be taken back")
+    assert chips()[1] == ("Box", False) and why(2) == "as everybody there", (chips(), why(2))
     s.cmd("person", "everyone", "desktop", out, 2, "default")
     # Off all of them but one: not off that one, too.
     for n in (1, 2, 3):
@@ -20165,7 +20296,7 @@ def test_the_qooers_app(s):
         click_row(s, "pick-nothing")
     click_row(s, "desk-4")
     click_row(s, "pick-nothing")
-    assert chips()[3] == ("as above", False) and [n for n in s.notifications() if "last desktop" in n["body"]], chips()
+    assert chips()[3] == ("Look", False) and [n for n in s.notifications() if "last desktop" in n["body"]], chips()
     for n in (1, 2, 3):
         click_row(s, f"desk-{n}")
         click_row(s, "pick-undo")
@@ -20832,7 +20963,8 @@ def test_kept_to_a_desktop_and_let_go(s):
     told = qooers(s, alex.who)
     assert "kept there" in told[f"person-{alex.who}"]["value"], told
     chips = [told[f"desk-{n}"]["label"] for n in range(1, 6)]
-    assert chips == ["as above", "Kept off", "Kept off", "Kept off", "Kept off"], chips
+    assert chips == ["All", "Kept off", "Kept off", "Kept off", "Kept off"], chips
+    assert [told[f"why-{n}"]["label"] for n in (1, 2)] == ["as above", "for now"], told
     s.cmd("sheet", 1, "person", alex.who)
     pick(s, "desk-4", "use")  # (said meanwhile: so it is, at once, and after)
     assert rows() == ["all", "nothing", "nothing", "use"] and kept() == f"n:Alex={out}:1+4", kept()
@@ -23891,6 +24023,7 @@ TESTS = [
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
     test_how_much_of_a_window,
+    test_a_box_is_a_box_for_their_own_windows, test_what_comes_of_a_window_they_may_use,
     test_what_is_said_of_whom,
     test_somebody_who_is_no_admin,
     test_nobody_is_stuck_on_a_closed_desktop,
