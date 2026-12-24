@@ -598,7 +598,8 @@ class Door:
         # Accept only the ordinary browser offers. Neither side needs to
         # remember anything from a previous message to unpack the next.
         offer = headers.get("sec-websocket-extensions", "")
-        deflate = (asked.get("screen") in ("main", "own") and (not visitor or bool(visitor["account"]))
+        deflate = (asked.get("screen") in ("main", "own")
+                   and (not visitor or (bool(visitor["account"]) and not visitor.get("near")))
                    and offer in ("permessage-deflate", "permessage-deflate; client_max_window_bits"))
         if deflate and visitor is None:
             host = ipaddress.ip_address(writer.get_extra_info("peername")[0])
