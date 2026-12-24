@@ -159,6 +159,10 @@ void reach_tend(struct viewer *viewer) {
 	viewer->parted = false;
 	link_destroy(viewer->link); // (there is one if it said goodbye)
 	viewer->link = NULL;
+	// Even an attempt cut short before PONG can have named some apps.
+	if (viewer->met) {
+		apps_lost(viewer);
+	}
 	viewer->met = viewer->listed = viewer->blind = false;
 	viewer->back = 0;
 	if (!viewer->lost) {
@@ -166,7 +170,6 @@ void reach_tend(struct viewer *viewer) {
 			"started at the Mac\n" : "qoo-mac: trying to reach the Mac "
 			"again; until then its windows are grey\n");
 		viewer->lost = true;
-		apps_lost(viewer);
 	}
 	if (viewer->staying) {
 		apps_clear(viewer); // (who stops it wants to see them gone)
@@ -202,7 +205,7 @@ void reach_ping(struct viewer *viewer) {
 static void see_if_that_was_all(struct viewer *viewer) {
 	struct instance *instance;
 	/* (Somebody may be on the way to System Settings to allow it.) */
-	bool windows = viewer->quiet || viewer->blind || viewer->staying ||
+	bool windows = viewer->quiet || viewer->blind || viewer->trouble || viewer->staying ||
 		!wl_list_empty(&viewer->orders) ||
 		(!viewer->lost && (viewer->all || !viewer->listed));
 	wl_list_for_each(instance, &viewer->instances, link) {

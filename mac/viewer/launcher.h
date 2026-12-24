@@ -18,6 +18,8 @@ struct launcher {
 
 /* Can there be entries for this Mac at all? Says why not. */
 bool launcher_possible(const struct launcher *launcher, FILE *err);
+/* Hold this directory open across a change to the entries. Close it to unlock. */
+int launcher_lock(bool create, FILE *err);
 /* `icon`: PNG, or NULL. False: this app has a name or an id no entry can have,
  * or (after a word about it) it could not be written. */
 bool launcher_add(const struct launcher *launcher, const char *bundle, const char *name,

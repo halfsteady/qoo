@@ -352,6 +352,11 @@ static double seen(int pixels, double *points, double window) {
 }
 
 void window_picture(struct window *window, const struct wire_picture *picture) {
+	// The last part may arrive after the Mac has locked or gone to sleep.
+	if (window->instance->viewer->trouble) {
+		tell_shown(window, picture->number, 0);
+		return;
+	}
 	window->came = picture->number;
 	if (picture->key) {
 		window->redrawing = false;

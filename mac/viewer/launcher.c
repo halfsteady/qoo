@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -57,6 +58,28 @@ static bool make_folders(const char *path) {
 	}
 }
 
+/* An automatic update and --no-launcher can come from different processes.
+ * Hold this only while writing, never while waiting for icons from the Mac. */
+int launcher_lock(bool create, FILE *err) {
+	char home[700];
+	if (!data_home(home, sizeof(home))) {
+		errno = EINVAL;
+		return -1;
+	}
+	int fd = (!create || make_folders(home)) ?
+		open(home, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+	if (fd >= 0 && flock(fd, LOCK_EX) == 0) {
+		return fd;
+	}
+	int why = errno;
+	if (fd >= 0) close(fd);
+	if (create || why != ENOENT) {
+		fprintf(err, "qoo-mac: cannot update %s: %s\n", home, strerror(why));
+	}
+	errno = why;
+	return -1;
+}
+
 /* Two Macs may have the same app. */
 static unsigned sum(const char *mac) {
 	unsigned s = 0x811c9dc5u; // (FNV-1a)
@@ -86,8 +109,9 @@ static bool put_file(const char *path, const void *data, size_t size, FILE *err)
 	}
 	good = good && fchmod(fd, 0644) == 0;
 	int why = errno;
-	if (fd >= 0) {
-		good = close(fd) == 0 && good;
+	if (fd >= 0 && close(fd) != 0 && good) {
+		why = errno;
+		good = false;
 	}
 	if (good && rename(beside, path) == 0) {
 		return true;
@@ -121,16 +145,17 @@ bool launcher_add(const struct launcher *launcher, const char *bundle, const cha
 	}
 	bool pictured = icon && size > 24 && size <= ICON_MAX &&
 		!memcmp(icon, "\x89PNG\r\n\x1a\n", 8);
-	if (pictured) {
-		snprintf(folder, sizeof(folder), "%s/icons/hicolor/128x128/apps", home);
-		snprintf(path, sizeof(path), "%s/%s.png", folder, entry);
-		pictured = make_folders(folder) && put_file(path, icon, size, err);
-	}
 	char *text = NULL;
 	size_t length = 0;
 	FILE *out = open_memstream(&text, &length);
 	if (!out) {
 		return false;
+	}
+	char image[1100];
+	snprintf(folder, sizeof(folder), "%s/icons/hicolor/128x128/apps", home);
+	snprintf(image, sizeof(image), "%s/%s.png", folder, entry);
+	if (pictured) {
+		pictured = make_folders(folder) && put_file(image, icon, size, err);
 	}
 	fputs("[Desktop Entry]\nType=Application\nName=", out);
 	bool named = false;
@@ -159,6 +184,10 @@ bool launcher_add(const struct launcher *launcher, const char *bundle, const cha
 	snprintf(folder, sizeof(folder), "%s/applications", home);
 	snprintf(path, sizeof(path), "%s/%s.desktop", folder, entry);
 	good = good && make_folders(folder) && put_file(path, text, length, err);
+	// On failure the previous entry, if any, may still need its icon.
+	if ((good && !pictured) || (!good && pictured && access(path, F_OK) < 0 && errno == ENOENT)) {
+		unlink(image);
+	}
 	free(text);
 	return good;
 }
@@ -219,6 +248,41 @@ bool launcher_drop_mac(const char *mac) {
 	return launcher_has_mac(mac) && mac_path(path, sizeof(path), mac) && unlink(path) == 0;
 }
 
+/* A crash can leave a mkstemp file or an icon whose entry was never installed.
+ * Only names of our form, and only for this Mac. The writer holds the same lock. */
+static void leftovers(const char *home, const char *start, bool icons) {
+	char folder[800], path[1100];
+	snprintf(folder, sizeof(folder), "%s/%s", home,
+		icons ? "icons/hicolor/128x128/apps" : "applications");
+	DIR *dir = opendir(folder);
+	if (!dir) return;
+	struct dirent *file;
+	size_t length = strlen(start);
+	while ((file = readdir(dir))) {
+		if (strncmp(file->d_name, start, length)) continue;
+		char name[256];
+		if (snprintf(name, sizeof(name), "%s", file->d_name) >= (int)sizeof(name)) continue;
+		char *end = strrchr(name, '.');
+		bool temp = end && plain(end + 1, "", 6) && strlen(end + 1) == 6;
+		if (temp) {
+			*end = '\0';
+			end = strrchr(name, '.');
+		}
+		if (!end || strcmp(end, icons ? ".png" : ".desktop")) continue;
+		*end = '\0';
+		bool menu = end == name + length - 1;
+		if (menu && icons) continue;
+		if (!menu && !good_bundle(name + length)) continue;
+		if (!temp) {
+			if (!icons) continue;
+			snprintf(path, sizeof(path), "%s/applications/%s.desktop", home, name);
+			if (access(path, F_OK) == 0 || errno != ENOENT) continue;
+		}
+		unlinkat(dirfd(dir), file->d_name, 0);
+	}
+	closedir(dir);
+}
+
 int launcher_sweep(const char *mac, bool (*keep)(void *data, const char *bundle),
 		void *data) {
 	char home[700], folder[800], path[1100], start[64];
@@ -241,12 +305,11 @@ int launcher_sweep(const char *mac, bool (*keep)(void *data, const char *bundle)
 			continue;
 		}
 		gone += unlink(path) == 0;
-		snprintf(path, sizeof(path), "%s/icons/hicolor/128x128/apps/%s.png", home,
-			file->d_name);
-		unlink(path);
 	}
 	if (dir) {
 		closedir(dir);
 	}
+	leftovers(home, start, false);
+	leftovers(home, start, true);
 	return gone;
 }

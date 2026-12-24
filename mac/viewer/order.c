@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 #include "viewer.h"
 
@@ -162,6 +163,12 @@ static void write_entries(struct order *order) {
 	if (!answer_begin(&answer)) {
 		return;
 	}
+	int lock = launcher_lock(true, answer.err);
+	if (lock < 0 || (order->ours && !launcher_has_mac(viewer->launcher.mac))) {
+		if (lock >= 0) close(lock);
+		order_done(order, &answer, lock < 0);
+		return;
+	}
 	bool unclear;
 	int made = 0, missed = 0;
 	for (int i = 0; i < order->request.count; i++) {
@@ -178,6 +185,7 @@ static void write_entries(struct order *order) {
 	}
 	int gone = order->request.count ? 0 :
 		launcher_sweep(viewer->launcher.mac, still_there, viewer);
+	close(lock);
 	fprintf(answer.out, "%d app%s of %s in the launcher", made, made == 1 ? "" : "s",
 		viewer->launcher.mac);
 	if (gone) {
@@ -260,7 +268,7 @@ static void carry_out(struct order *order) {
 		/* (The entries start us as we were started, not whoever asks.) */
 		if (!launcher_possible(&viewer->launcher, answer.err)) {
 			order_done(order, &answer, 1);
-		} else if (names_none(viewer)) {
+		} else if (!order->ours && names_none(viewer)) {
 			refuse_entries(order, &answer);
 		} else {
 			answer_drop(&answer);
@@ -292,7 +300,9 @@ void orders_ready(struct viewer *viewer) {
 		any = any || viewer->wanted[i].bundle;
 	}
 	viewer->done = viewer->done || !any;
-	viewer->refresh = REFRESH_SECONDS;
+	// Leave entries alone on an empty greeting. An explicit APP_GONE later
+	// can still remove the last app.
+	viewer->refresh = names_none(viewer) ? 0 : REFRESH_SECONDS;
 }
 
 bool order_take(struct viewer *viewer, struct request *request, struct caller *caller) {
@@ -314,7 +324,7 @@ bool order_take(struct viewer *viewer, struct request *request, struct caller *c
 }
 
 void order_refresh(struct viewer *viewer) {
-	if (viewer->quiet || !viewer->listed || names_none(viewer) ||
+	if (viewer->quiet || !viewer->listed ||
 			!launcher_has_mac(viewer->launcher.mac)) {
 		return;
 	}
