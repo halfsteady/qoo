@@ -24872,29 +24872,33 @@ TESTS = [
 ]
 
 
-def main(argv):
+def selected(names):
+    return [test for test in TESTS if not names or any(n in test.__name__ for n in names)]
+
+
+def run_one(test):
     os.makedirs(OUT, exist_ok=True)
-    wanted = argv[1:]
-    failed = 0
-    for test in TESTS:
-        if wanted and not any(w in test.__name__ for w in wanted):
-            continue
-        session = None
-        try:
-            session = Session(test.__name__.removeprefix("test_"),
-                              env=getattr(test, "env", None),
-                              dbus=getattr(test, "dbus", False),
-                              config=getattr(test, "config", None),
-                              settings=getattr(test, "settings", None))
-            test(session)
-            print(f"PASS  {test.__name__}")
-        except Exception:
-            failed += 1
-            print(f"FAIL  {test.__name__}")
-            traceback.print_exc()
-        finally:
-            if session:
-                session.close()
+    session = None
+    try:
+        session = Session(test.__name__.removeprefix("test_"),
+                          env=getattr(test, "env", None),
+                          dbus=getattr(test, "dbus", False),
+                          config=getattr(test, "config", None),
+                          settings=getattr(test, "settings", None))
+        test(session)
+        print(f"PASS  {test.__name__}", flush=True)
+        return True
+    except Exception:
+        print(f"FAIL  {test.__name__}", flush=True)
+        traceback.print_exc()
+        return False
+    finally:
+        if session:
+            session.close()
+
+
+def main(argv):
+    failed = sum(not run_one(test) for test in selected(argv[1:]))
     print(f"\n{'all tests passed' if not failed else f'{failed} test(s) failed'}")
     return 1 if failed else 0
 

@@ -40,6 +40,9 @@ a container. Both can see your real files. More about it is under 2 and 5.
 
     ./dev test         # end-to-end tests, headless
 
+To share the end-to-end tests among isolated containers, see
+[tests/parts.py](tests/parts.py). Each takes the next test as it finishes.
+
 ### 1. From another computer (browser or VNC)
 
     ./dev demo
