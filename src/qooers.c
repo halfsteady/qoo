@@ -877,6 +877,7 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		p->n = 2;
 		y += button_height(app) + GAP;
 	}
+	int heading = 22;
 	add(app, PANE_TOP, LOOK_HEAD, DO_NOTHING, "column-0", app->narrow ? "General" : "In general",
 		x + names + GAP, y, each, 22);
 	for (int c = 0; c < app->columns && c < n; c++) {
@@ -884,10 +885,14 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		const struct place *at = &all[app->first + c];
 		desktop_name(app, at->output, at->desktop, name, sizeof(name));
 		snprintf(id, sizeof(id), "column-%d", app->first + c + 1);
+		// Leave room for the rows on a short screen. The picker has the full name.
+		int h = qoo_text_block(NULL, FONT_SMALL, name, 0, 0, each, 8, NULL);
+		if (h < 22 || h > page->height / 6) h = 22;
 		add(app, PANE_TOP, LOOK_HEAD, DO_NOTHING, id, name, x + names + GAP + (c + 1) * (each + GAP),
-			y, each, 22);
+			y, each, h);
+		if (h > heading) heading = h;
 	}
-	top->height = app->full[PANE_TOP] = y + 26;
+	top->height = app->full[PANE_TOP] = y + heading + 4;
 	page->y += top->height;
 	page->height -= top->height;
 	y = 2;
@@ -1044,8 +1049,10 @@ static void build_pick(struct qoo_qooers *app) {
 	w = w > app->w - 16 ? app->w - 16 : w;
 	add(app, PANE_PICK, LOOK_PLATE, DO_NOTHING, "plate", "", 0, 0, w, 10);
 	int plate = app->n - 1;
-	add(app, PANE_PICK, LOOK_HEAD, DO_NOTHING, "pick-title", title, 14, y, w - 28, 22);
-	y += 26;
+	int heading = qoo_text_block(NULL, FONT_SMALL, title, 0, 0, w - 28, 8, NULL);
+	if (heading < 22) heading = 22;
+	add(app, PANE_PICK, LOOK_HEAD, DO_NOTHING, "pick-title", title, 14, y, w - 28, heading);
+	y += heading + 4;
 	if (can_undo) {
 		struct piece *p = add(app, PANE_PICK, LOOK_OPTION, DO_PICK, "pick-undo", undo, 6, y, w - 12, 34);
 		p->n = -1;
@@ -1314,7 +1321,7 @@ static void draw_person(cairo_t *cr, struct qoo_qooers *app, const struct piece 
 	int w, h = high(FONT), small = high(FONT_SMALL);
 	qoo_text_size(tight ? "Sans 10" : FONT, p->label, room, &w, NULL);
 	double top = brief ? line.y + (line.height - h) / 2.0 : line.y + (line.height - h - small - 1) / 2.0;
-	qoo_text_draw(cr, tight ? "Sans 10" : FONT, p->label, x, top, room, text_color);
+	qoo_text_name(cr, tight ? "Sans 10" : FONT, p->label, x, top, room, text_color);
 	if (tag && who) {
 		draw_tag(cr, who, x + w + 7, top + h / 2.0 + 0.5);
 	}
@@ -1377,7 +1384,7 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 	struct qoo_server *server = app->launcher->cursor->server;
 	const float *own = app->launcher->cursor->color;
 	double radius = 8;
-	int w, h;
+	int w;
 	switch (p->look) {
 	case LOOK_TAB:
 		qoo_text_size(FONT, p->label, b->width, &w, NULL);
@@ -1404,13 +1411,19 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		return;
 	}
 	case LOOK_HEAD:
-		line_in(cr, FONT_SMALL, p->label, b->x, b, b->width, dim_color);
+		if (b->height > 22) {
+			qoo_text_block(cr, FONT_SMALL, p->label, b->x, b->y, b->width, 8, dim_color);
+		} else {
+			qoo_text_name(cr, FONT_SMALL, p->label, b->x, b->y + (b->height - high(FONT_SMALL)) / 2.0,
+				b->width, dim_color);
+		}
 		return;
 	case LOOK_TITLE: {
 		const char *font = p->n == 1 ? FONT_NAME : p->n == 2 ? FONT_SMALL : p->n == 3 ? "Sans Bold 13" : FONT;
 		struct qoo_person *who = p->n == 1 && p->who ? qoo_person_by_id(server, p->who) : NULL;
 		int tag = tag_width(who);
-		w = line_in(cr, font, p->label, b->x, b, b->width - tag, p->n == 2 ? dim_color : text_color);
+		w = qoo_text_name(cr, font, p->label, b->x, b->y + (b->height - high(font)) / 2.0,
+			b->width - tag, p->n == 2 ? dim_color : text_color);
 		if (tag) {
 			qoo_text_size(font, p->label, b->width - tag, &w, NULL);
 			draw_tag(cr, who, b->x + w + 9, b->y + b->height / 2.0 + 1);
@@ -1482,7 +1495,7 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		break;
 	case LOOK_SWITCH: {
 		fill(cr, b, 9, 1, 1, 1, 0.05);
-		h = qoo_text_draw(cr, FONT, p->label, b->x + 12, b->y + 11, b->width - 90, text_color);
+		qoo_text_draw(cr, FONT, p->label, b->x + 12, b->y + 11, b->width - 90, text_color);
 		qoo_text_block(cr, FONT_SMALL, p->note, b->x + 12, b->y + 12 + high(FONT), b->width - 90, 3, dim_color);
 		struct wlr_box track = {b->x + b->width - 52, b->y + (b->height - 22) / 2, 40, 22};
 		if (p->on) {
@@ -1559,8 +1572,15 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 	case LOOK_FIELD:
 		fill(cr, b, 7, 0.08, 0.09, 0.11, 1);
 		frame(cr, b, 7, 1.5, own, 1);
-		qoo_text_size(FONT, p->label, b->width - 22, &w, &h);
-		line_in(cr, FONT, p->label, b->x + 10, b, b->width - 22, text_color);
+		// Editing happens at the end. Keep the last letter and caret together.
+		w = wide(FONT, p->label);
+		cairo_save(cr);
+		cairo_rectangle(cr, b->x + 10, b->y, b->width - 20, b->height);
+		cairo_clip(cr);
+		int shift = w > b->width - 22 ? w - (b->width - 22) : 0;
+		line_in(cr, FONT, p->label, b->x + 10 - shift, b, 0, text_color);
+		cairo_restore(cr);
+		w -= shift;
 		cairo_set_source_rgb(cr, text_color[0], text_color[1], text_color[2]);
 		cairo_rectangle(cr, b->x + 11 + (p->label[0] ? w : 0), b->y + 7, 1.3, b->height - 14);
 		cairo_fill(cr);
