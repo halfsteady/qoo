@@ -8,6 +8,7 @@ fake-maker, which gives the answers a test has put ready.
 """
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -358,7 +359,7 @@ def test_on_every():
 
 
 def test_hub_killed():
-    """What runs them is stopped from outside: they go too, and once it comes back by itself."""
+    """What runs them is stopped from outside: they go too, and it comes back by itself, but not for ever."""
     with Session("hub_killed") as q:
         ids = [q.call(op="add", id=kind, by=1)["id"] for kind in ("clock", "note")]
         before = {id: q.window(id)["pid"] for id in ids}
@@ -376,9 +377,81 @@ def test_hub_killed():
         wait_for(lambda: shown() == both and not first & {q.window(id)["pid"] for id in ids}, "both to be there again")
         time.sleep(0.5)
         assert shown() == both, shown()
-        q.hub.kill() # (once, and no more: this is the hub itself now)
-        q.hub.wait(3)
-        wait_for(lambda: not shown(), "them to go")
+        for _ in range(2): # (the third time in a row is the last)
+            wait_for(lambda: shown() == both, "both to be there")
+            os.kill(its()[0], 9)
+            wait_for(lambda: not shown(), "them to go")
+        assert q.hub.wait(4) == 137
+        assert not shown()
+        # After a time that went well that begins anew.
+        q.hub = subprocess.Popen([f"{FROM}/qoo-widgets", "start", "--kept"], env={**q.env, "QOO_WIDGETS_STEADY": "0"}, stderr=open(q.log, "a"))
+        for _ in range(4):
+            wait_for(lambda: shown() == both, "both to be there")
+            os.kill(its()[0], 9)
+            wait_for(lambda: not shown(), "them to go")
+        wait_for(lambda: shown() == both, "both to be there")
+
+
+def test_hub_fails():
+    """It ends by an error of its own: it comes back from that too, but not for ever, and not beside another one."""
+    with Session("hub_fails") as q:
+        id = q.call(op="add", id="note", by=1)["id"]
+        q.window(id)
+        q.stop()
+        path = os.path.join(q.env["XDG_RUNTIME_DIR"], "qoo-widgets", f"{q.env['WAYLAND_DISPLAY']}.sock")
+        start = [f"{FROM}/qoo-widgets", "start", "--kept"]
+        failed = lambda: open(q.log).read().count("IsADirectoryError:")
+        os.mkdir(path) # (so that it cannot listen there)
+        q.hub = subprocess.Popen(start, env=q.env, stderr=open(q.log, "a"))
+        wait_for(failed, "it to fail")
+        os.rmdir(path)
+        q.window(id)
+        two = subprocess.run(start, env=q.env, capture_output=True, text=True, timeout=5)
+        assert two.returncode == 3 and two.stderr.count("there is one running already") == 1, two
+        q.stop()
+        assert q.hub.returncode == 0, q.hub.returncode
+        before = failed()
+        os.mkdir(path)
+        q.hub = subprocess.Popen(start, env=q.env, stderr=open(q.log, "a"))
+        assert q.hub.wait(8) == 1 and failed() == before + 3, (q.hub.returncode, before, failed())
+        os.rmdir(path)
+
+
+def test_one_is_damaged():
+    """What is kept of one cannot be read: the others are there all the same, and nothing of it is thrown away."""
+    with Session("damaged") as q:
+        ids = [q.call(op="add", id="note", by=1)["id"] for _ in range(8)]
+        for id in ids:
+            q.window(id)
+        q.stop()
+        good, empty, cut, other, short, bare, data, odd = ids
+        on = lambda id, *names: os.path.join(q.dir, "data", "on", id, *names)
+        def put(id, name, text):
+            with open(on(id, name), "w") as f:
+                f.write(text)
+        put(empty, "about.json", "")
+        put(cut, "about.json", '{"name": "No')
+        put(other, "about.json", "[1, 2]")
+        put(short, "about.json", '{"version": 1}') # (as an older or a newer one of us could write it)
+        put(bare, "about.json", json.dumps({**q.about(bare), "from": None}))
+        os.unlink(on(bare, "versions", "1.jsx"))
+        put(data, "data.json", '{"text": ')
+        put(odd, "data.json", "[]")
+        for name in ("making.json", "history.jsonl"):
+            with open(os.path.join(q.dir, "data", name), "w") as f:
+                f.write("[7]\n")
+        q.serve()
+        there = {good, short, data, odd}
+        for id in there:
+            q.window(id)
+        listed = {w["id"] for w in q.run("list")["widgets"]}
+        assert listed == there, (listed, there, ids)
+        for id in (empty, cut, other):
+            assert os.path.exists(on(id, "versions", "1.jsx")) and os.path.exists(on(id, "about.json")), id
+        assert os.path.exists(on(bare, "about.json"))
+        assert open(q.log).read().count("stays on the disk as it is") == 4
+        assert q.call(op="do", id=short, what="duplicate", by=1)["ok"]
+        wait_for(lambda: len(q.run("list")["widgets"]) == len(there) + 1, "a copy of it")
 
 
 def test_removed():
@@ -903,6 +976,51 @@ def test_on_every_desktop():
         time.sleep(0.6)
         its = next(t for t in alex.see()["windows"] if "Clock" in (t.get("title") or ""))
         assert abs(its["x"] + its["width"] / 2 - 700) < 90 and abs(its["y"] + its["height"] / 2 - 420) < 120, its
+
+
+def test_on_the_glass():
+    """One that is on every desktop, before an infinite one: the screen is its place, however near or far that desktop is."""
+    with Session("on_the_glass") as q:
+        own = q.env.get("QOO_WIDGET_BIN") or next(p for p in (f"{FROM}/build/qoo-widget", f"{FROM}/qoo-widget") if os.path.exists(p))
+        said = os.path.join(q.dir, "said")
+        with open(f"{q.dir}/aloud", "w") as f: # (what qoo tells each of them)
+            f.write(f'#!/bin/sh\nexec env WAYLAND_DEBUG=client "{own}" "$@" 2>"{said}-$QOO_WIDGET_ID"\n')
+        os.chmod(f"{q.dir}/aloud", 0o755)
+        q.stop()
+        q.env["QOO_WIDGET_BIN"] = f"{q.dir}/aloud"
+        q.serve()
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        id = q.source(HEARS)
+        w = q.kept(id)
+        lying = q.call(op="add", id="note", by=1, place={"output": "HEADLESS-1", "desktop": 1, "x": 100, "y": 120})["id"]
+        q.window(lying)
+        q.cmd("pin", w["id"], "desktops", "on")
+        wait_for(lambda: "every=1" in q.about(id)["kept"], "it to be on every desktop")
+
+        # It is drawn as fine as the screen is, and not as fine as what lies on the desktop.
+        fine = lambda id: [int(n) for n in re.findall(r"qoo_widget_v1[#@]\d+\.scale\((\d+)\)", open(f"{said}-{id}").read())]
+        q.cmd("view", 1, "zoom", 2)
+        wait_for(lambda: fine(lying)[-1:] == [240], lambda: (fine(lying), fine(id)))
+        time.sleep(0.6)
+        assert max(fine(id)) == 120, fine(id)
+
+        # Brought to a corner, it is all there.
+        for zoom in (2, 1):
+            q.cmd("view", 1, "zoom", zoom)
+            q.cmd("move", 1, 1590, 890)
+            q.cmd("widgets", 1, "bring", w["id"])
+            time.sleep(0.3)
+            n = q.window(id)
+            assert n["x"] + n["width"] <= 1600 and n["y"] + n["height"] <= 900, (zoom, n)
+
+        # It needs more room at the edge: it moves in for that long.
+        q.cmd("place", w["id"], 300, 900 - w["height"] - 6)
+        was = q.window(id)
+        q.call(op="do", id=id, what="share")
+        now = wait_for(lambda: (n := q.window(id))["height"] > was["height"] and n["y"] < was["y"] and n, lambda: f"it to move up: {q.window(id)}, {was}")
+        assert now["y"] + now["height"] <= 900, now
+        q.call(op="do", id=id, what="done")
+        wait_for(lambda: (q.window(id)["x"], q.window(id)["y"]) == (was["x"], was["y"]), lambda: (q.window(id), was))
 
 
 def test_what_was_changed_stays():

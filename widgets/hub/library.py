@@ -37,10 +37,12 @@ def write(path, text, mode=0o666):
 
 
 def read_json(path, other):
+    """What we have written, by name; `other` if it is not that, whatever became of the file."""
     try:
         with open(path) as f:
-            return json.load(f)
-    except (OSError, ValueError):
+            said = json.load(f)
+        return said if isinstance(said, dict) else other
+    except (OSError, ValueError, RecursionError):
         return other
 
 
@@ -92,7 +94,10 @@ class Kept:
     def __init__(self, id, about=None):
         self.id = id
         self.dir = os.path.join(home(), "on", id)
-        self.about = about if about is not None else read_json(os.path.join(self.dir, "about.json"), {})
+        if about is None:
+            about = read_json(os.path.join(self.dir, "about.json"), {})
+        # (An older or a newer one of us may not have written all of these.)
+        self.about = {"version": 0, "settings": {}, "hosts": [], "agreed": [], "asks": [], **about}
         self.data = read_json(os.path.join(self.dir, "data.json"), {})
 
     @classmethod
@@ -101,7 +106,7 @@ class Kept:
             id = "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(6))
             if not os.path.exists(os.path.join(home(), "on", id)):
                 break
-        kept = cls(id, {"made": int(time.time()), "version": 0, "settings": {}, "hosts": [], "agreed": [], "asks": [], **about})
+        kept = cls(id, {"made": int(time.time()), **about})
         kept.save()
         return kept
 
