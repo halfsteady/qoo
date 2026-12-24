@@ -425,12 +425,15 @@ void qoo_person_like(struct qoo_person *who, const char *name, const float color
 /* Another name for somebody, here or not. (Nothing at all is none: they keep theirs.) False:
  * somebody else who is known is called that. */
 bool qoo_person_rename(struct qoo_person *who, const char *name) {
+	char clean[sizeof(who->name)];
+	qoo_person_clean(clean, sizeof(clean), name);
+	if (!clean[0] && qoo_person_named(who)) {
+		return true; // A blank cursor label would give the account the cursor's number.
+	}
 	struct qoo_cursor *cursor = qoo_person_cursor(who);
 	if (cursor) {
 		return qoo_cursor_set_name(cursor, name);
 	}
-	char clean[sizeof(who->name)];
-	qoo_person_clean(clean, sizeof(clean), name);
 	struct qoo_person *known = qoo_person_by_name(who->server, clean);
 	if (clean[0] && !known) {
 		qoo_person_like(who, clean, who->color);

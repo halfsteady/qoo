@@ -19780,6 +19780,75 @@ test_who_signed_in_is_known_again.settings = (
     "person.6=Twin|all|#102030|account=ts:7|login=me@example.com|admin\n")
 
 
+def test_which_windows_a_named_account_opened(s):
+    """The main screen, the owner's own screen and a named one each open
+    a window. The named account keeps its windows when it comes back."""
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]["id"]
+    work = s.cmd("person", "named", "Studio")["person"]["id"]
+
+    def join(who):
+        return s.cmd("audience", "new", f"person={who}", "screen=1000x700")["audience"]
+
+    own, studio = join(owner), join(work)
+    main = person(s, 1)
+    assert len({main, owner, work}) == 3
+    windows = {}
+    for who, cursor in ((main, 1), (owner, own["cursor"]), (work, studio["cursor"])):
+        windows[who] = s.spawn_window(cursor, f"foot -T Window{who} cat")["id"]
+    s.cmd("audience", studio["id"], "end")
+    again = join(work)
+    assert person(s, again["cursor"]) == work
+    assert {w["opened_by"]: w["id"] for w in s.windows().values()} == windows
+    owner_cursor = own["cursor"]
+    rows = qooers(s, work, owner_cursor)
+    assert "theirs" in rows[f"win-{windows[work]}"]["label"]
+    assert all(f"win-{windows[who]}" not in rows for who in (owner, main))
+    s.cmd("person", work, "window", windows[owner], "see")
+    s.cmd("person", work, "window", windows[main], "see")
+    assert "you opened it" in sheet_row(s, f"title-{windows[owner]}", owner_cursor)["value"]
+    assert "Main screen opened it" in sheet_row(s, f"title-{windows[main]}", owner_cursor)["value"]
+    s.alive()
+
+
+def test_renaming_a_named_account_with_exceptions(s):
+    """A named account keeps its desktop and window settings when renamed
+    before and during a visit. Clearing the name leaves it as it was."""
+    s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
+    work = s.cmd("person", "named", "Work")["person"]
+    who, out = work["id"], screen_name(s)
+    win = s.spawn_window(1, "foot -T Document cat")["id"]
+    s.cmd("person", who, "desktop", out, 2, "nothing")
+    s.cmd("person", who, "window", win, "box")
+
+    def rename(name, addition):
+        qooers(s, who)
+        click_row(s, "rename")
+        if addition:
+            s.type(1, addition + "\n")
+        else:
+            for _ in name:
+                s.cmd("key", 1, "BackSpace")
+            s.cmd("key", 1, "Return")
+        saved = next(p for p in s.cmd("people")["people"] if p["id"] == who)
+        assert (saved["name"], saved["account"]) == (name + addition, work["account"]), saved
+        settings = s.cmd("settings")["settings"]
+        assert settings["desktop_access." + out] == f"|n:{name + addition}=nothing||"
+        assert s.windows()[win]["access"]["people"][str(who)] == "box"
+        s.cmd("sheet", 1, "close")
+
+    rename("Work", "")
+    rename("Work", " one")
+    screen = s.cmd("audience", "new", f"person={who}", "screen=1000x700")["audience"]
+    rename("Work one", " more")
+    rename("Work one more", "")
+    assert s.cursors()[screen["cursor"]]["name"] == "Work one more"
+    s.cmd("audience", screen["id"], "end")
+    s.cmd("person", who, "forget")
+    assert "desktop_access." + out not in s.cmd("settings")["settings"]
+    assert str(who) not in s.windows()[win].get("access", {}).get("people", {})
+    s.alive()
+
+
 def test_named_accounts_are_kept(s):
     """What was made is there after a restart, with its rights, and is nobody's to sign in to."""
     people = {p["name"]: p for p in s.cmd("people")["people"]}
@@ -20007,6 +20076,52 @@ def test_the_qooers_app(s):
     assert people()["Robin"]["entry"] == "out" and ids()["door"]["label"] == "Let in"
     click_row(s, "forget")
     assert "Robin" not in people() and sheet(s)["person"] != robin
+    s.alive()
+
+
+def test_named_accounts_on_a_phone(s):
+    """Coming back from the last account, or from New, keeps one's place in a long list."""
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
+    accounts = [s.cmd("person", "named", text=f"Desk {n}")["person"] for n in range(1, 21)]
+    c = s.cmd("audience", "new", f"person={owner['id']}", "screen=390x750")["audience"]["cursor"]
+    last = accounts[-1]["id"]
+    row = f"person-{last}"
+    key = lambda name: s.cmd("key", c, name)
+    assert not qooers(s, cursor=c)[row]["visible"]
+    for _ in range(32):
+        if sheet(s, c)["at"] == row:
+            break
+        key("Tab")
+    assert sheet(s, c)["at"] == row and sheet_row(s, row, c)["visible"]
+    key("Return")
+    assert sheet(s, c)["at"] == "level-all"
+    key("Left")
+    key("Return")
+    assert chosen_of(s, "level-", c) == ["use"]
+    click_row(s, "rename", c)
+    s.type(c, " notes\n")
+    click_row(s, "back", c)
+    edited = sheet_row(s, row, c)
+    assert edited["label"] == "Desk 20 notes" and edited["visible"], edited
+    click_row(s, "new-named", c)
+    s.type(c, "Draft")
+    key("Escape")
+    assert sheet_row(s, "new-named", c)["visible"]
+    assert len([p for p in s.cmd("people")["people"] if p["named"]]) == 20
+    # A desktop on the next page of columns, near the bottom of the table.
+    click_row(s, "tab-table", c)
+    for _ in range(5):
+        key("Page_Down")
+    for _ in range(3):
+        if not sheet_row(s, "after", c)["enabled"]:
+            break
+        click_row(s, "after", c)
+    cell = f"cell-{last}-4"
+    assert sheet_row(s, cell, c)["visible"]
+    click_row(s, cell, c)
+    click_row(s, "pick-see", c)
+    assert sheet_row(s, cell, c)["label"] == "Look"
+    assert not sheet_row(s, f"cell-{accounts[-2]['id']}-4", c)["said"]
     s.alive()
 
 
@@ -23668,6 +23783,7 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
+    test_named_accounts_on_a_phone,
     test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
@@ -23682,6 +23798,7 @@ TESTS = [
     test_demo_screen_addresses,
     test_told_to_stop, test_a_session_that_dies, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_named_tabs_and_devices,
+    test_which_windows_a_named_account_opened, test_renaming_a_named_account_with_exceptions,
     test_named_accounts_are_kept, test_named_accounts_need_an_owner,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

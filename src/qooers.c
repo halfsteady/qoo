@@ -1080,6 +1080,9 @@ static void build_pick(struct qoo_qooers *app) {
 
 static void clamp(struct qoo_qooers *app) {
 	for (int p = 0; p < PANES; p++) {
+		if (p == PANE_LIST && !app->view[p].height) {
+			continue; // Back on a phone returns to the same place in the list.
+		}
 		if (p == PANE_PICK && app->asks.does && !app->view[p].height) {
 			continue; // (that is not made yet: it goes by where the others are)
 		}
