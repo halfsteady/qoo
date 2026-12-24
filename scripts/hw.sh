@@ -9,7 +9,18 @@
 set -e
 cd "$(dirname "$0")/.."
 D=$PWD/dist
-[ -x "$D/bin/qoo" ] || { echo "no bundle yet: run ./dev bundle first"; exit 1; }
+# bundle.sh swaps two directories. Wait only for that gap, never retry a
+# compositor which actually started and then failed.
+bundle() {
+	[ -x "$D/bin/qoo" ] && return 0
+	for i in $(seq 20); do
+		[ -x "$D/bin/qoo" ] && return 0
+		[ -d "$D.new" ] && [ -d "$D.old" ] || break
+		sleep 0.05
+	done
+	[ -x "$D/bin/qoo" ] || { echo "no bundle yet: run ./dev bundle first"; return 1; }
+}
+bundle
 
 if [ "${1:-}" = --headless ]; then
 	# No screen at all: for checking the bundle itself. Drive it with qooctl.
@@ -56,22 +67,24 @@ fi
 # Not exec: the helper containers that qoo-app started are removed afterwards.
 trap : INT TERM
 status=0
-"$D/bin/qoo" "$@" || status=$?
+bundle && "$D/bin/qoo" "$@" || status=$?
 # (Its own, that is: another qoo may be running on this machine.)
 WD=$(cat "$MARK" 2>/dev/null || true)
 rm -f "$MARK"
 if [ -n "$WD" ]; then
 	# (What says who comes ends when its file does, and has the port until then.)
 	rm -rf "$XDG_RUNTIME_DIR/qoo-gate-$WD"-*
-	{
-		docker ps -aq --filter "name=^qoo-apps-$WD\$" --filter "name=^qoo-share-$WD-"
-		# (Those of agents, by the control socket: see qoo-apart.)
-		docker ps -aq --filter "label=qoo.session=$XDG_RUNTIME_DIR/qoo-$WD.sock"
-	} 2>/dev/null |
-	while read -r id; do
-		docker rm -f "$id" >/dev/null 2>&1 || true
-	done
-	docker network rm "qoo-share-$WD-net" >/dev/null 2>&1 || true
+	# A daemon on the way down must not hold the console indefinitely.
+	# One deadline for the whole cleanup, however many helpers there were.
+	timeout -k 1 3 sh -c '
+		WD=$1
+		{
+			docker ps -aq --filter "name=^qoo-apps-$WD\$" --filter "name=^qoo-share-$WD-"
+			# (Those of agents, by the control socket: see qoo-apart.)
+			docker ps -aq --filter "label=qoo.session=$XDG_RUNTIME_DIR/qoo-$WD.sock"
+		} | sort -u | xargs -r docker rm -f
+		docker network rm "qoo-share-$WD-net"
+	' sh "$WD" >/dev/null 2>&1 || true
 	rm -rf "$XDG_RUNTIME_DIR/qoo-apps-$WD"
 	rm -f "$XDG_RUNTIME_DIR/qoo-share-$WD"-*.screen
 	if systemctl --user show-environment 2>/dev/null | grep -qx "WAYLAND_DISPLAY=$WD"; then

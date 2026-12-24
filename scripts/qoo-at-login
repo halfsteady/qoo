@@ -1,0 +1,117 @@
+#!/bin/bash
+# qoo on this machine's own screen, and the same session in a browser at port 6082.
+# For use from a login shell on the first console (tty1). A normal Quit
+# returns to the caller. Restart qoo stays in this login and uses dist again.
+#
+#   qoo-at-login          start it. A key within 3 seconds gives a text prompt instead.
+#   qoo-at-login share    (qoo runs this itself once it is up) serve its screen at 6082
+#
+# Set QOO_REPO to the checkout if this is installed outside it.
+# What happened: $XDG_RUNTIME_DIR/qoo-console.log, and qoo-console-share.log beside it.
+R=${QOO_REPO:-$(dirname "$(readlink -f "$0")")/..}
+if [ -z "${QOO_REPO:-}" ] && [ ! -f "$R/scripts/hw.sh" ]; then R=$HOME/Code/qoo; fi
+RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+PORT=${QOO_AT_LOGIN_PORT:-5902} # (the browser's is 180 higher)
+
+if [ "${1:-}" = share ]; then
+	export QOO_SCREEN_SESSION=${2:-} QOO_RESTARTED_FROM=${3:-}
+	exec >"$RUNTIME/qoo-console-share.log" 2>&1 </dev/null
+	# A new session can have exactly the same display and socket names.
+	identity() { stat -c %i.%.9Y "$1" 2>/dev/null; }
+	[ -S "${QOO_SOCKET:-}" ] || exit 1
+	session=$(identity "$QOO_SOCKET") || exit 1
+	# qoo-share stop can cancel this even before the first gate is ready.
+	login=$RUNTIME/qoo-share-$WAYLAND_DISPLAY-$session.login
+	: >"$login" || exit 1
+	monitor=
+	if command -v ip >/dev/null; then
+		exec 3< <(exec ip monitor address 2>/dev/null)
+		monitor=$!
+	fi
+	trap 'rm -f "$login"; [ -z "$monitor" ] || kill "$monitor" 2>/dev/null' EXIT
+	here() { [ -f "$login" ] && [ "$(identity "$QOO_SOCKET")" = "$session" ]; }
+	gate=$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT/on
+	address() { timeout 4 tailscale ip -4 2>/dev/null | head -1; }
+	on=
+	# A manual stop or replacement also cancels pending address retries.
+	wanted() { here && { [ -z "$on" ] || [ "$(identity "$gate")" = "$on" ]; }; }
+	tries=0
+	while wanted; do
+		ip=$(address)
+		if [ -n "$ip" ] && screen=$(timeout 5 qooctl outputs | python3 -c '
+import json, sys
+all = [o for o in json.load(sys.stdin)["outputs"] if o["enabled"]]
+print(([o for o in all if not o["virtual"]] or all)[0]["name"])') &&
+			wanted && QOO_LOGIN_SESSION=$session flock -n -o "$RUNTIME/qoo-share-$WAYLAND_DISPLAY-$PORT.lock" \
+				timeout -k 2 45 sh "$R/scripts/qoo-share" --door --tailnet --port "$PORT" "$screen"; then
+			# If sharing was stopped or replaced by hand, leave it that way.
+			on=$(identity "$gate") || exit 0
+			while wanted; do
+				# Most days the address never changes. Wake on a notification
+				# and allow the interface to settle before asking Tailscale.
+				if [ -n "$monitor" ]; then
+					if read -r -t 60 -u 3; then
+						while read -r -t 0.3 -u 3; do :; done
+					elif [ "$?" -gt 128 ]; then
+						continue # idle, just check that this is still our session
+					else
+						monitor= # ip monitor is unavailable
+						exec 3<&-
+						continue
+					fi
+				else
+					sleep 60
+				fi
+				wanted || exit 0
+				now=$(address)
+				[ -n "$now" ] && [ "$now" != "$ip" ] || continue
+				# Let qoo-share check the new address before retiring the old one.
+				break
+			done
+			wanted || exit 0
+			tries=0
+			continue
+		fi
+		wanted || exit 0
+		# Try soon while services start, then back off. Allow at least two minutes.
+		((++tries))
+		case $tries in
+		1) sleep 0.2 ;;
+		2) sleep 0.5 ;;
+		3) sleep 1 ;;
+		44) echo "qoo-at-login: sharing did not start"; exit 1 ;;
+		*) sleep 3 ;;
+		esac
+	done
+	exit 0
+fi
+
+if [ -e "$RUNTIME/qoo-host.pid" ] && kill -0 "$(cat "$RUNTIME/qoo-host.pid")" 2>/dev/null; then
+	echo "qoo runs already, for browsers only (./dev host). To have it on this screen:"
+	echo "  cd $R && ./dev host stop && qoo-at-login      (that closes what is open there)"
+	exit 2
+fi
+if [ -t 0 ]; then
+	printf 'qoo starts in 3 seconds. For a text prompt, press a key. '
+	if read -r -s -n 1 -t 3; then
+		echo; echo "(qoo-at-login starts it.)"
+		exit 2
+	fi
+	echo
+fi
+# Only an explicit restart (exit 85) keeps the login. Give the door a
+# way to tell returning browsers which session this one replaces.
+previous=
+while :; do
+	began=$SECONDS
+	read -r current </proc/sys/kernel/random/uuid || current=
+	QOO_CAN_RESTART=1 QOO_LOG_MOST=${QOO_LOG_MOST:-16777216} \
+		sh "$R/scripts/hw.sh" ${QOO_AT_LOGIN_HW:-} \
+		-s "'$(readlink -f "$0")' share '$current' '$previous'" >"$RUNTIME/qoo-console.log" 2>&1
+	status=$?
+	[ "$status" = 85 ] || break
+	previous=$current
+done
+[ "$status" = 0 ] || [ $((SECONDS - began)) -gt 15 ] && exit 0
+echo "qoo did not start:"; tail -8 "$RUNTIME/qoo-console.log"
+exit 1

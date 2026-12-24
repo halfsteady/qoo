@@ -141,6 +141,7 @@ Every command prints one line of JSON. Examples:
                                         (with no file name: base64 in the reply)
     qooctl layers                       surfaces from bars and other layer-shell programs
     qooctl quit
+    qooctl quit restart                 close windows and restart (console login or ./dev hw)
 
 The socket is $QOO_SOCKET, or the only qoo-*.sock in $XDG_RUNTIME_DIR.
 """

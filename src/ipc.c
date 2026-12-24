@@ -1900,6 +1900,19 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		write_window(out, toplevel);
 		fputc('}', out);
 	} else if (!strcmp(cmd, "quit")) {
+		char *what = qoo_next_word(&rest);
+		if (*what) {
+			if (strcmp(what, "restart") || *qoo_next_word(&rest)) {
+				reply_error(out, "quit or quit restart");
+				return;
+			}
+			if (server->locked || server->ipc_cursor || !server->can_restart) {
+				reply_error(out, server->locked ? "the screen is locked" :
+					"restart is available at console login and with ./dev hw");
+				return;
+			}
+			server->restart = true;
+		}
 		wl_display_terminate(server->display);
 		fputs("{\"ok\":true}", out);
 	} else {

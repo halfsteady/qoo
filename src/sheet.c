@@ -93,7 +93,7 @@ enum action {
 	ACT_LEND, ACT_LEND_BACK, ACT_LEND_TASK, ACT_LEND_MAY,
 	ACT_LEND_DESKTOP, ACT_LEND_SCREEN, ACT_LEND_APART, ACT_LEND_NAME, ACT_LEND_KEEP,
 	ACT_LEND_GO,
-	ACT_OPEN_SETTINGS, ACT_OPEN_QOOERS, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER, ACT_QUIT,
+	ACT_OPEN_SETTINGS, ACT_OPEN_QOOERS, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER, ACT_RESTART, ACT_QUIT,
 	ACT_SET_MOD, ACT_SET_LOCK, ACT_SET_SLEEP, ACT_SET_FULLSCREEN, ACT_SET_KEY, ACT_SET_FLAG,
 	ACT_SET_TO, ACT_SET_BACKDROP, ACT_SET_PICTURE,
 	ACT_INSTALL_URL, ACT_INSTALL_REMOVE, ACT_INSTALL_LEND,
@@ -1176,10 +1176,15 @@ static bool build_quit_menu(struct qoo_sheet *sheet, struct qoo_server *server) 
 	int windows = open_windows(server);
 	char line[160];
 	snprintf(sheet->title, sizeof(sheet->title), "Quit qoo?");
-	snprintf(line, sizeof(line), windows == 1 ? "One window is open. It closes, "
-		"for everyone here." : "%d windows are open. They close, for everyone here.",
-		windows);
-	add_text(sheet, line);
+	if (windows) {
+		snprintf(line, sizeof(line), windows == 1 ? "One window is open. It will close "
+			"for everyone." : "%d windows are open. They will close for everyone.", windows);
+		add_text(sheet, line);
+	}
+	if (server->can_restart) {
+		add_text(sheet, "Restart brings the screen back automatically.");
+		add_item(sheet, "restart", "Restart qoo", ACT_RESTART)->danger = true;
+	}
 	struct sheet_row *row = add_item(sheet, "quit", "Quit", ACT_QUIT);
 	row->danger = true;
 	add_item(sheet, "stay", "Stay", ACT_NONE);
@@ -4109,7 +4114,13 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_reopen_one(cursor, &one); // (which has the bar, and this, follow)
 		return cursor->launcher == launcher;
 	}
+	case ACT_RESTART:
 	case ACT_QUIT:
+		if (server->locked || !admin || is_lent(server, cursor) ||
+				(action == ACT_RESTART && !server->can_restart)) {
+			return false;
+		}
+		server->restart = action == ACT_RESTART;
 		qoo_launcher_close(cursor);
 		wl_display_terminate(server->display);
 		return false;
@@ -5343,10 +5354,12 @@ void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about) {
  * says yes: it is a second press, and a chosen one.) */
 void qoo_menu_quit(struct qoo_cursor *cursor) {
 	struct qoo_server *server = cursor->server;
-	if (is_lent(server, cursor)) {
+	if (server->locked || is_lent(server, cursor) || !qoo_cursor_admin(cursor)) {
 		return;
 	}
-	if (open_windows(server) == 0) {
+	/* The launcher offers Restart even at an empty desk. The shortcut
+	 * still quits directly if there is nothing to lose. */
+	if (open_windows(server) == 0 && !(server->can_restart && cursor->launcher)) {
 		wl_display_terminate(server->display);
 		return;
 	}
@@ -5356,7 +5369,7 @@ void qoo_menu_quit(struct qoo_cursor *cursor) {
 		if (!sheet_rebuild(sheet->launcher)) {
 			return;
 		}
-		sheet->selected = 1;
+		sheet->selected = sheet->nrows - 2; // Enter still means Quit
 		qoo_sheet_render(sheet->launcher);
 	}
 }
