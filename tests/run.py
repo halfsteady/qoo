@@ -18202,7 +18202,7 @@ def test_a_launch_among_many(s):
 def test_who_waits_at_the_door_is_not_forgotten(s):
     """There are as many as can be known. Somebody new takes the place of one who asked to
     come in and has gone; not of one the question about whom is still there."""
-    for n in range(31):
+    for n in range(63):
         s.cmd("person", s.cmd("person", "new", text=f"Known {n}")["person"]["id"], "level", "see")
     sign = lambda n: s.q.raw(f"person signed ts:{n} new{n}@example.com New {n}")
     entries = lambda: {p["login"]: p["entry"] for p in s.cmd("people")["people"] if p["login"]}
