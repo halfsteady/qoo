@@ -13,6 +13,8 @@ import UniformTypeIdentifiers
     private let report = NSMenuItem()
     private let awake = NSMenuItem(title: "Keep Display Awake While Connected",
                                    action: #selector(toggleAwake), keyEquivalent: "")
+    private let onLaunch = NSMenuItem(title: "Share These Apps When Qoo Mac Host Opens",
+                                      action: #selector(toggleLaunch), keyEquivalent: "")
     private let startApps = NSMenuItem(title: "Start App Sharing…", action: #selector(beginApps), keyEquivalent: "")
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
@@ -39,7 +41,7 @@ import UniformTypeIdentifiers
         rebuild()
         hint.isEnabled = false
         report.isEnabled = false
-        for row in [input, hint, check, report, awake, startApps, start, stop] {
+        for row in [input, hint, check, report, awake, onLaunch, startApps, start, stop] {
             row.target = self
             menu.addItem(row)
         }
@@ -54,6 +56,7 @@ import UniformTypeIdentifiers
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(unavailable), name: Notification.Name("com.apple.screenIsLocked"),
             object: nil, suspensionBehavior: .deliverImmediately)
+        if library.readyAtLaunch() { host.start(apps: library) }
         update()
     }
 
@@ -163,6 +166,27 @@ import UniformTypeIdentifiers
         if confirm(apps) { host.start(apps: library) }
     }
 
+    @objc private func toggleLaunch() {
+        if library.shareOnLaunch {
+            library.setLaunchApps([])
+        } else {
+            let apps = library.allowed
+            guard !apps.isEmpty, apps.count == library.choices.filter(\.enabled).count else {
+                explain("Check the app list", "Choose at least one app and remove unavailable apps first.")
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "Share these apps every time Qoo Mac Host opens?"
+            let names = apps.map { Sharing.label($0.name) }.joined(separator: ", ")
+            alert.informativeText = names + "\n\nViewers using this Mac account can list and open these apps and see all their windows with Screen Recording access. Sharing starts view only. Stop Sharing lasts until the next launch. Changing the checked apps turns this setting off."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Share on Launch")
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+            library.setLaunchApps(apps)
+        }
+        update()
+    }
+
     @objc private func toggleAwake() {
         if !host.keepAwake {
             let alert = NSAlert()
@@ -218,6 +242,8 @@ import UniformTypeIdentifiers
         error.isHidden = host.problem == nil
         error.title = host.problem ?? ""
         awake.state = host.keepAwake ? .on : .off
+        onLaunch.state = library.shareOnLaunch ? .on : .off
+        onLaunch.isEnabled = library.shareOnLaunch || library.choices.contains(where: { $0.enabled })
         startApps.isHidden = !idle
         startApps.isEnabled = library.choices.contains(where: { $0.enabled })
         start.isHidden = !idle

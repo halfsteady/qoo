@@ -99,7 +99,7 @@ choices cancels an outstanding check.
 1. In **Qoo Mac Host** choose **Qoo → Apps → Add Apps…**. The list starts
    empty. Choose one or more signed applications. **Allow These Apps**
    checks them together. **Add Without Allowing** leaves them unchecked.
-   The choices persist locally. Sharing always starts off.
+   The choices persist locally. Sharing starts off by default.
 2. Choose **Start App Sharing…** and review the names. Viewers using this
    Mac account can list and open the checked apps. With Screen Recording
    access for **Qoo Mac Host** they can see **all windows of those apps**,
@@ -116,6 +116,15 @@ choices cancels an outstanding check.
    and the wait. A detected lock, sleep or session switch stops sharing
    and signals the viewer to keep its places for reconnect. Start again
    locally. Stop before leaving the Mac.
+
+**Share These Apps When Qoo Mac Host Opens** is an optional local
+setting. Confirm the exact apps once to start app sharing in view-only
+mode on each launch. Changing the checked list or failing to verify a
+selected app at launch clears this choice. Stop, lock and sleep end
+sharing for this run. Unlocking or waking does not restart it. Turn
+off the setting to prevent sharing at the next launch. A reconnect
+always requires a fresh local typing decision, even if the viewer
+reports the same name.
 
 **Keep Display Awake While Connected** starts off on every launch.
 When enabled, the host asks macOS to prevent idle display sleep only
