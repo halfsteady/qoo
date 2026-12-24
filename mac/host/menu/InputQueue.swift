@@ -5,10 +5,27 @@ import CoreGraphics
 // stay on the main actor. The driver only receives an immutable request.
 @MainActor final class InputQueue {
     private struct Work {
-        let request: DocumentRequest
-        let sequences: [UInt32]
-        var id: UInt32 { request.target.id }
-        var keyboard: Bool { if case .key = request.action { return true }; return false }
+        let actor: ActorID
+        let window: InputWindow
+        var action: DocumentAction
+        var sequences: [UInt32]
+        var id: UInt32 { window.id }
+        var keyboard: Bool { if case .key = action { return true }; return false }
+
+        mutating func join(_ next: Work) -> Bool {
+            guard actor == next.actor, window == next.window, sequences.count < 1024 else { return false }
+            switch (action, next.action) {
+            case let (.key(a), .key(b)):
+                guard let merged = TextKey(joining: a, b) else { return false }
+                action = .key(merged)
+            case let (.scroll(p, a), .scroll(q, b)):
+                guard p == q, a.sign == b.sign else { return false }
+                action = .scroll(p, a + b)
+            default: return false
+            }
+            sequences += next.sequences
+            return true
+        }
     }
     private struct Down {
         let window: InputWindow
@@ -26,19 +43,21 @@ import CoreGraphics
     private var displayed: InputWindow?
     private var pending = [Work]()
     private var active: Work?
+    private var started = ContinuousClock.now
+    private let history: WindowHistory
     private var task: Task<Void, Never>?
     private var down: Down?
     private var turn: ActorID?
     private var lastActivity: TimeInterval = 0
-    private var focus: (actor: ActorID, id: UInt32)?
+    private var focus = [ActorID: UInt32]()
     private var anchor: (id: UInt32, value: SelectionAnchor)?
-    private var keys = Set<UInt16>()
 
-    init(driver: any DocumentDriver, now: @escaping () -> TimeInterval,
+    init(driver: any DocumentDriver, history: WindowHistory, now: @escaping () -> TimeInterval,
          target: @escaping (UInt32) -> InputWindow?,
          caret: @escaping (InputWindow, CGRect?) -> Void,
          reply: @escaping (UInt32, UInt32, InputOutcome) -> Void) {
         self.driver = driver
+        self.history = history
         self.now = now
         self.target = target
         self.caret = caret
@@ -52,7 +71,7 @@ import CoreGraphics
     }
 
     private func showCaret(_ box: CGRect?, in window: InputWindow) {
-        guard let box, focus?.id == window.id, focus?.actor == turn, target(window.id) == window,
+        guard let box, let turn, focus[turn] == window.id, target(window.id) == window,
               box.minX.isFinite, box.minY.isFinite, box.maxY.isFinite,
               box.minX >= 0, box.minX <= window.size.width, box.minY >= 0,
               box.maxY <= window.size.height, box.height > 0 else {
@@ -74,18 +93,23 @@ import CoreGraphics
         reply(held.window.id, held.n, .dropped)
     }
 
+    func gone(_ id: UInt32) {
+        focus = focus.filter { $0.value != id }
+        cancel(id)
+    }
+
     func cancel(_ id: UInt32? = nil, keyboardOnly: Bool = false) {
         func matches(_ work: Work) -> Bool {
             (id == nil || work.id == id) && (!keyboardOnly || work.keyboard)
         }
         clearCaret(id)
         if !keyboardOnly && (id == nil || down?.window.id == id) { cancelPress() }
-        if id == nil || focus?.id == id { focus = nil; keys.removeAll() }
         if id == nil || anchor?.id == id { anchor = nil }
         if id == nil { turn = nil }
         if let job = active, matches(job) {
             task?.cancel()
             active = nil
+            history.input(job.action, since: started, result: .dropped)
             finish(job, .dropped)
         }
         let drops = pending.filter(matches)
@@ -95,7 +119,7 @@ import CoreGraphics
 
     func tick() {
         if let held = down, now() - held.time >= 5 { cancelPress() }
-        if let work = active, .now >= work.request.deadline { cancel(work.id) }
+        if let work = active, .now >= started + .seconds(1) { cancel(work.id) }
     }
 
     // Priority is scheduling only. It never grants access to an app.
@@ -103,9 +127,7 @@ import CoreGraphics
         if let old = turn, old != actor {
             if old.who == 1 && actor.who != 1 &&
                 (down != nil || active != nil || !pending.isEmpty || now() - lastActivity < 0.5) { return false }
-            let nextFocus = focus
             cancel()
-            if nextFocus?.actor == actor { focus = nextFocus }
         }
         turn = actor
         lastActivity = now()
@@ -113,9 +135,10 @@ import CoreGraphics
     }
 
     private func queue(_ window: InputWindow, _ sequences: [UInt32], _ action: DocumentAction) {
-        let work = Work(request: DocumentRequest(target: window, action: action, deadline: .now + .seconds(1)),
-                        sequences: sequences)
-        guard pending.count < 64 else { cancel(); finish(work, .dropped); return }
+        guard let turn else { return }
+        let work = Work(actor: turn, window: window, action: action, sequences: sequences)
+        if let i = pending.indices.last, pending[i].join(work) { return }
+        guard pending.count < 64 else { finish(work, .dropped); return }
         pending.append(work)
         drain()
     }
@@ -124,30 +147,33 @@ import CoreGraphics
         guard task == nil else { return }
         while !pending.isEmpty {
             let work = pending.removeFirst()
-            guard .now < work.request.deadline, target(work.id) == work.request.target else {
+            guard target(work.id) == work.window else {
                 finish(work, .dropped)
                 continue
             }
             active = work
+            started = .now
+            let request = DocumentRequest(target: work.window, action: work.action, deadline: started + .seconds(1))
             let saved = anchor?.id == work.id ? anchor?.value : nil
             task = Task { [weak self, driver] in
                 var result = InputOutcome.passed
                 var next: DocumentResult?
                 do {
                     try Task.checkCancellation()
-                    next = try await driver.perform(work.request, anchor: saved)
+                    next = try await driver.perform(request, anchor: saved)
                 } catch let error as InputOutcome { result = error }
                 catch { result = .dropped }
                 guard let self else { return }
                 self.task = nil
                 if !Task.isCancelled {
+                    self.history.input(work.action, since: self.started, result: result)
                     self.active = nil
                     self.anchor = next?.anchor.map { (work.id, $0) }
-                    self.showCaret(next?.caret, in: work.request.target)
+                    self.showCaret(next?.caret, in: work.window)
                     self.finish(work, result)
                     // An unsuccessful click must not redirect queued text to
-                    // the old selection. Require renewed viewer focus.
-                    if case .click = work.request.action, result != .passed {
+                    // the old selection. Keep viewer focus for later keys.
+                    if case .click = work.action, result != .passed {
                         self.cancel(work.id, keyboardOnly: true)
                     }
                 }
@@ -162,17 +188,14 @@ import CoreGraphics
         func answer(_ n: UInt32, _ status: InputOutcome) { reply(id, n, status) }
         switch message {
         case let .focus(actor, on):
+            // Focus belongs to the viewer. It cannot authorize an edit,
+            // and moving it cannot retarget previously admitted work.
+            let old = focus[actor]
             if on {
-                guard target(id) != nil else { return }
-                if let old = focus, old.actor != actor || old.id != id {
-                    if old.actor.who == 1 && actor.who != 1 &&
-                        (down != nil || active != nil || !pending.isEmpty || now() - lastActivity < 0.5) { return }
-                    cancel(old.id, keyboardOnly: true)
-                }
-                focus = (actor, id)
-            } else if focus?.actor == actor && focus?.id == id {
-                cancel(id, keyboardOnly: true)
-            }
+                guard old != nil || focus.count < 256 else { return }
+                focus[actor] = id
+            } else if old == id { focus.removeValue(forKey: actor) }
+            if actor == turn, let old, focus[actor] != old { clearCaret(old) }
         case let .leave(actor):
             if turn == actor && down?.window.id == id { cancelPress() }
         case let .motion(actor, p):
@@ -181,17 +204,13 @@ import CoreGraphics
             if held.far(p.location) { down?.moved = true }
         case let .key(actor, n, code, letter, pressed, _, modifiers, text):
             guard let window = target(id) else { return answer(n, .unsupported) }
-            guard focus?.actor == actor, focus?.id == id else { return answer(n, .denied) }
-            if !pressed {
-                // Text edits are atomic. No second OS action on release.
-                return answer(n, keys.remove(code) != nil ? .passed : .unsupported)
-            }
+            if !pressed || (text.isEmpty && (54...63).contains(code)) { return answer(n, .passed) }
+            guard focus[actor] == id else { return answer(n, .denied) }
             guard let key = TextKey(code, letter: letter, held: modifiers, text: text) else {
                 return answer(n, .unsupported)
             }
             guard claim(actor) else { return answer(n, .denied) }
             guard down == nil else { return answer(n, .dropped) }
-            keys.insert(code)
             queue(window, [n], .key(key))
         case let .button(actor, n, p, button, pressed):
             guard button == 0 else { return answer(n, .unsupported) }
@@ -210,8 +229,8 @@ import CoreGraphics
                 if held.moved && !held.far(p.location) { answer(held.n, .dropped); return answer(n, .dropped) }
                 queue(held.window, [held.n, n], .click(held.start, p.location))
             }
-        case let .scroll(actor, n, p, dx, dy, _, _):
-            guard let window = target(id), dx == 0, p.inside(window) else { return answer(n, .unsupported) }
+        case let .scroll(actor, n, p, _, dy, _, _):
+            guard let window = target(id), p.inside(window) else { return answer(n, .unsupported) }
             guard p.geometry == window.geometry else { return answer(n, .stale) }
             guard dy != 0 else { return answer(n, .passed) }
             guard claim(actor) else { return answer(n, .denied) }

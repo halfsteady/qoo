@@ -21,6 +21,23 @@ struct TextKey: Sendable {
     let action: Action
     let shift: Bool
 
+    var insertion: String? {
+        switch action {
+        case .insert(let text): return text
+        case .newline: return "\n"
+        case .tab: return "\t"
+        default: return nil
+        }
+    }
+
+    // Only used after both keys were admitted for a multiline document.
+    init?(joining first: TextKey, _ second: TextKey) {
+        guard let a = first.insertion, let b = second.insertion,
+              a.utf8.count + b.utf8.count <= 65535 else { return nil }
+        action = .insert(a + b)
+        shift = false
+    }
+
     init?(_ code: UInt16, letter: UInt32, held: UInt8, text: String) {
         shift = held & 1 != 0
         let modifiers = held & ~UInt8(16)

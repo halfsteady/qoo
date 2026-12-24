@@ -87,7 +87,7 @@ struct ListedWindow {
         self.now = now
         self.discard = discard
         self.inputStatus = inputStatus
-        input = InputQueue(driver: driver, now: now, target: { [weak self] id in
+        input = InputQueue(driver: driver, history: history, now: now, target: { [weak self] id in
             self?.inputWindow(id)
         }, caret: { [weak peer] window, box in
             guard let peer, !peer.ended else { return }
@@ -197,7 +197,7 @@ struct ListedWindow {
 
     private func remove(_ number: UInt32, revoked: Bool = false) throws {
         guard let entry = entries.removeValue(forKey: number) else { return }
-        input?.cancel(entry.id)
+        input?.gone(entry.id)
         retrying.remove(entry.id)
         pendingFailures.remove(entry.id)
         let active = !entry.session.ended
@@ -296,7 +296,7 @@ struct ListedWindow {
 
     private func streamFailed(_ number: UInt32, id: UInt32) {
         guard let entry = entries[number], entry.id == id, !entry.session.ended else { return }
-        input?.cancel(id)
+        input?.gone(id)
         entry.session.retire()
         entry.stream.stop()
         dropPictures(id, app: entry.owner.app)
@@ -373,7 +373,7 @@ struct ListedWindow {
             }
             session.onGeometryChange = { [weak self] in self?.input?.clearCaret(id) }
             session.onEnd = { [weak self, weak stream] in
-                self?.input?.cancel(id)
+                self?.input?.gone(id)
                 stream?.stop()
                 self?.dropPictures(id, app: row.owner.app)
             }

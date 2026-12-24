@@ -48,6 +48,18 @@ import Foundation
 
     init(log: @escaping (String) -> Void = { _ in }) { self.log = log }
 
+    func input(_ action: DocumentAction, since start: ContinuousClock.Instant, result: InputOutcome) {
+        let kind: String
+        switch action {
+        case .key: kind = "key"
+        case .click: kind = "click"
+        case .scroll: kind = "scroll"
+        }
+        let t = start.duration(to: .now).components
+        let ms = t.seconds * 1000 + t.attoseconds / 1_000_000_000_000_000
+        log("input=\(kind) ms=\(ms) result=\(result.rawValue)")
+    }
+
     func forget(_ app: SharedApp) { records.removeValue(forKey: app) }
 
     // Cancellation does not mean ScreenCaptureKit has actually returned.

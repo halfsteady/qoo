@@ -1,6 +1,6 @@
 import Foundation
 
-struct ActorID: Equatable {
+struct ActorID: Hashable {
     let cursor: UInt32
     let who: UInt8
 }

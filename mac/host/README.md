@@ -50,6 +50,14 @@ Use `make check-text-input` for the text planner. The menu test executable
 uses a simulated Accessibility tree and viewer. Real TextEdit behavior
 still needs a supervised check.
 
+A viewer supporting the optional CARET message can draw the insertion
+point even if the background app hides it. The host reports window-relative
+coordinates only after an action, and clears the indicator when focus
+leaves, the geometry changes or the position cannot be verified. Moving
+viewer focus leaves admitted edits addressed to their original document.
+If a click fails, the host drops text already waiting behind that click.
+Later keystrokes can use the existing focus.
+
 ### Share checked apps
 
 1. In **Qoo Mac Host** choose **Qoo → Apps → Add Apps…**. The list starts
@@ -155,7 +163,11 @@ The host records only subscribed apps with verified owners. No window
 titles, contents, paths or images are logged. The log stays on the Mac.
 It is readable only by the login account, starts over at 256 KiB and
 may skip entries if the disk is busy. It also records lookups taking
-over half a second and five-second timeouts.
+over half a second and five-second timeouts. During optional TextEdit
+input it records the action category (key, click or scroll), elapsed
+milliseconds and numeric result per dispatched action. Adjacent text
+or wheel actions may share one timing. No key codes, typed characters,
+cursor coordinates or selection contents are logged.
 
 After opening and closing a second disposable document, look for its
 number in the log. A change from `taken` to `gone` means the window

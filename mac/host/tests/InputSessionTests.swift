@@ -2,9 +2,20 @@ import Foundation
 
 private actor TestDriver: DocumentDriver {
     private(set) var effects = [UInt32]()
+    var slow = false
+    var typed = "", scrolled = [Double]()
+    func slowDown() { slow = true }
     var hold = false
     func pause() { hold = true }
     func perform(_ request: DocumentRequest, anchor: SelectionAnchor?) async throws -> DocumentResult {
+        if slow {
+            try await Task.sleep(for: .milliseconds(40))
+            switch request.action {
+            case .key(let key): typed += key.insertion ?? "?"
+            case .scroll(_, let dy): scrolled.append(dy)
+            case .click: throw InputOutcome.unsupported
+            }
+        }
         if hold { try await Task.sleep(for: .seconds(5)) }
         try Task.checkCancellation()
         effects.append(request.target.id)
@@ -35,7 +46,7 @@ extension MenuTests {
         func key(_ n: UInt32, _ actor: ActorID, _ on: Bool = true) -> Viewer {
             .key(actor, n, 0, 97, on, false, 0, on ? "a" : "")
         }
-        for reason in ["switch", "trust", "capture", "pause", "revoke", "lock", "stop", "disconnect", "focus"] {
+        for reason in ["switch", "trust", "capture", "pause", "revoke", "lock", "stop", "disconnect", "close"] {
             var reader = Framer(), packets = [Packet]()
             var status = InputStatus.viewOnly
             var time: TimeInterval = 10
@@ -61,7 +72,7 @@ extension MenuTests {
             status = .allowed
             try session.refresh()
             try check(packets.last == Host.status(true, .allowed, 0, false).packet())
-            try send(key(2, human))
+            try send(key(2, agent))
             try expect(2, .denied)
             for id: UInt32 in [12, 13, 99] {
                 try send(.focus(human, true), id)
@@ -113,7 +124,7 @@ extension MenuTests {
             case "lock": try session.restrictSharing(.locked)
             case "stop": try session.end("", code: 0)
             case "disconnect": session.peer.disconnect(); session.shutdown()
-            default: try send(.focus(human, false))
+            default: try send(.close)
             }
             try await Task.sleep(for: .milliseconds(5))
             if reason != "disconnect" {
@@ -125,6 +136,56 @@ extension MenuTests {
             try check(effects == [11, 11])
             session.shutdown()
         }
+        let driver = TestDriver()
+        await driver.slowDown()
+        var results = [UInt32: InputOutcome](), log = [String]()
+        let window = InputWindow(id: 11, number: 11, owner: owner, app: apps.allowed[0], size: info.points, geometry: 1)
+        var enabled = false
+        let queue = InputQueue(driver: driver, history: WindowHistory { log.append($0) }, now: { 1 },
+                               target: { enabled && $0 == 11 ? window : nil },
+                               caret: { _, _ in }) { id, n, result in
+            precondition(id == 11 && results.updateValue(result, forKey: n) == nil)
+        }
+        queue.receive(11, .focus(agent, true))
+        queue.cancel()
+        enabled = true
+        var expected = ""
+        for n: UInt32 in 1...300 {
+            let code: UInt16 = n == 40 ? 36 : n == 180 ? 48 : 0
+            let text = code == 0 ? String(n % 10) : ""
+            expected += code == 36 ? "\n" : code == 48 ? "\t" : text
+            queue.receive(11, .key(agent, n, code, 0, true, false, 0, text))
+        }
+        queue.receive(11, .focus(agent, false))
+        queue.receive(21, .focus(agent, true))
+        try await wait { results.count == 300 }
+        let burst = await driver.typed
+        try check(burst == expected && log.count == 2)
+        queue.receive(11, .focus(agent, true))
+        for n: UInt32 in 301...360 {
+            queue.receive(11, key(n, agent))
+            expected += "a"
+            try await Task.sleep(for: .milliseconds(33))
+        }
+        try await wait { results.count == 360 }
+        let text = await driver.typed
+        try check(text == expected && results.values.allSatisfy { $0 == .passed })
+        try check(log.allSatisfy { $0.hasPrefix("input=key ms=") && $0.hasSuffix(" result=0") })
+        queue.receive(11, .key(agent, 361, 56, 0, true, false, 1, ""))
+        queue.receive(11, .key(agent, 362, 56, 0, false, false, 0, ""))
+        queue.receive(11, .scroll(agent, 363, point, 5, 0, false, false))
+        for n: UInt32 in 364...366 { queue.receive(11, .scroll(agent, n, point, 3, 1, false, false)) }
+        try await wait { results.count == 366 }
+        let scrolls = await driver.scrolled
+        try check(scrolls == [1, 2] && results.values.allSatisfy { $0 == .passed })
+        queue.receive(11, .button(agent, 367, point, 0, true))
+        queue.receive(11, .button(agent, 368, point, 0, false))
+        queue.receive(11, key(369, agent))
+        try await wait { results[369] == .dropped }
+        queue.receive(11, key(370, agent))
+        try await wait { results[370] == .passed }
+        try check(results[367] == .unsupported && results[368] == .unsupported)
+        print("PASS 40ms driver, 300 ordered keys then focus change, 30/s repeats, diagonal scroll and click recovery")
         print("PASS input scope, focus, actor priority, stale clicks, paired results and nine cancellation paths")
     }
 }
