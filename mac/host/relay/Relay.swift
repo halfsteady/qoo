@@ -90,6 +90,11 @@ private func forward(_ socket: Int32) throws {
     }
 }
 
+// The viewer retries exit 1 on first contact. Other errors need attention.
+func relayFailureStatus(_ error: Error) -> Int32 {
+    (error as? LocalError)?.noSession == true ? 1 : 2
+}
+
 func runRelay(folder: String? = nil) throws {
     signal(SIGPIPE, SIG_IGN)
     guard isatty(STDIN_FILENO) == 0, isatty(STDOUT_FILENO) == 0 else {

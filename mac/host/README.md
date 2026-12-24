@@ -23,6 +23,37 @@ From the repository root on the Mac, `make -C mac/host host` builds
 identifier is `com.halfsteady.qoo.mac-host`. The two desktop hosts share
 the same socket and lock. Starting a second host leaves the first alone.
 
+### Install for this Mac account
+
+Quit Qoo Mac Host first. From the repository root, `make -C mac/host install`
+builds, signs and verifies both programs and installs them together at
+`~/Applications/Qoo Mac Host.app`. The relay has a fixed location inside
+the app at `Contents/MacOS/qoo-mac-host`. Quote the full path when using
+it in a shell. The installer prints the paths and both SHA-256 checksums.
+It never launches the app or configures SSH.
+
+On replacement and `make -C mac/host uninstall`, the previous copy moves
+to a unique hidden directory under `~/Applications`. Keep the printed
+backup path. To restore it, quit the app, uninstall any newer copy and
+move the saved `host.backup` back as `~/Applications/Qoo Mac Host.app`.
+Uninstall leaves preferences and system privacy settings alone.
+
+`make -C mac/host check-install` uses inert files in a temporary home,
+with simulated process and signature checks. It exercises replacement,
+rollback, running-app refusal, backups, and removal.
+
+### Keeping privacy grants across builds
+
+The default [ad hoc signature](https://developer.apple.com/forums/thread/751658)
+can change with each build. The same install path alone cannot preserve
+Screen Recording or Accessibility access. For local development, use
+[Xcode’s Manage Certificates](https://developer.apple.com/documentation/xcode/sharing-your-teams-signing-certificates)
+to select or create an Apple Development identity with its private key
+in your keychain. Pass the same `SIGN_IDENTITY` to each build and keep
+the bundle ID and [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
+compatible. Recheck both grants after switching identities. macOS may
+ask again. The installer never grants access.
+
 ### Optional TextEdit input (under review)
 
 The local **Allow typing and clicking from qoo** switch applies to the
@@ -80,7 +111,7 @@ choices cancels an outstanding check.
 1. In **Qoo Mac Host** choose **Qoo → Apps → Add Apps…**. The list starts
    empty. Choose one or more signed applications. **Allow These Apps**
    checks them together. **Add Without Allowing** leaves them unchecked.
-   The choices persist locally. Sharing always starts off.
+   The choices persist locally. Sharing starts off by default.
 2. Choose **Start App Sharing…** and review the names. Viewers using this
    Mac account can list and open the checked apps. With Screen Recording
    access for **Qoo Mac Host** they can see **all windows of those apps**,
@@ -97,6 +128,15 @@ choices cancels an outstanding check.
    and the wait. A detected lock, sleep or session switch stops sharing
    and signals the viewer to keep its places for reconnect. Start again
    locally. Stop before leaving the Mac.
+
+**Share These Apps When Qoo Mac Host Opens** is an optional local
+setting. Confirm the exact apps once to start app sharing in view-only
+mode on each launch. Changing the checked list or failing to verify a
+selected app at launch clears this choice. Stop, lock and sleep end
+sharing for this run. Unlocking or waking does not restart it. Turn
+off the setting to prevent sharing at the next launch. A reconnect
+always requires a fresh local typing decision, even if the viewer
+reports the same name.
 
 **Keep Display Awake While Connected** starts off on every launch.
 When enabled, the host asks macOS to prevent idle display sleep only
@@ -260,6 +300,11 @@ locks the directory through the session and removes the socket name
 after accepting a viewer. After an interrupted wait the next start
 checks for a stale socket. The relay opens no TCP port and cannot start
 the desktop program. It allows two seconds for final messages after EOF.
+
+The relay exits with 0 on success. Only a missing sharing folder,
+missing socket or refused stale socket with no active session returns
+1, so the viewer can wait for sharing to start. Other errors, including
+a busy session, an unsafe folder or a timeout, return 2.
 
 - In picker mode the initial app list is empty. The viewer's `--list`
   and named-app modes cannot choose a window. Leave app names out.
