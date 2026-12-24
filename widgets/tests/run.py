@@ -742,6 +742,77 @@ def gallery_of(q, cursor=1):
     return next(n for n in q.cmd("windows")["windows"] if n["id"] == w["id"])
 
 
+def test_gallery_pictures():
+    """The limit is on outstanding requests, including local thumbnails."""
+    import asyncio
+    from types import SimpleNamespace
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub
+
+    async def run():
+        pending = []
+        gallery = hub.Gallery(SimpleNamespace(soon=pending.append), 1, None)
+        for i in range(301):
+            await gallery.said(1, {"op": "image", "url": f"now:{i}"})
+        assert len(pending) == 300
+        await asyncio.gather(*pending)
+        assert gallery.pictures == 0
+        pending.clear()
+        await gallery.said(1, {"op": "image", "url": "now:another"})
+        assert len(pending) == 1
+        await pending[0]
+    asyncio.run(run())
+
+
+def test_gallery_rests():
+    """Count actual list and picture requests across minimize, restore and close."""
+    with Session("gallery_rests") as q:
+        q.stop()
+        # Trace the real hub in its own process, without adding test messages to it.
+        trace = """
+import asyncio
+from hub import hub
+def count(cls, method):
+    original = getattr(cls, method)
+    async def called(self, *args, **kwargs):
+        print(method, flush=True)
+        return await original(self, *args, **kwargs)
+    setattr(cls, method, called)
+count(hub.Gallery, "look")
+count(hub.Widget, "picture")
+asyncio.run(hub.Hub().serve())
+"""
+        calls = os.path.join(q.dir, "calls")
+        with open(calls, "w") as out, open(q.log, "a") as log:
+            q.hub = subprocess.Popen([sys.executable, "-B", "-c", trace], env=q.env,
+                                     cwd=os.path.dirname(os.path.realpath(f"{FROM}/qoo-widgets")),
+                                     stdout=out, stderr=log)
+        wait_for(lambda: q.run("list").get("ok"), "the traced hub")
+        def counts():
+            with open(calls) as f:
+                lines = f.read().splitlines()
+            return lines.count("look"), lines.count("picture")
+
+        q.window(q.call(op="add", id="note", by=1)["id"])
+        gallery = gallery_of(q)
+        q.cmd("click", 1, gallery["x"] + ON[0], gallery["y"] + ON[1])
+        wait_for(lambda: counts()[1], "a thumbnail")
+        q.cmd("minimize", gallery["id"])
+        wait_for(lambda: q.s.windows()[gallery["id"]]["minimized"], "minimized")
+        time.sleep(.4)
+        before = counts()
+        time.sleep(5)
+        assert counts() == before, (before, counts())
+        q.cmd("focus", 1, gallery["id"])
+        wait_for(lambda: counts()[1] > before[1], "new thumbnails after restore", timeout=7)
+        assert counts()[0] > before[0]
+        q.cmd("close", gallery["id"])
+        wait_for(lambda: gallery["id"] not in q.s.windows(), "closed")
+        before = counts()
+        time.sleep(2)
+        assert counts() == before, (before, counts())
+
+
 def test_gallery_window():
     """It is a window like any other: moved by its title bar and closed there, by whoever has it."""
     with Session("gallery_window") as q:

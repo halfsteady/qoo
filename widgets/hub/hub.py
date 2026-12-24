@@ -292,7 +292,7 @@ class Runner:
             url = str(m["url"])
             if self.pictures < 300 and all(" " <= c < "\x7f" or c > "\x9f" and not "\ud800" <= c <= "\udfff" for c in url):
                 self.pictures += 1
-                self.hub.soon(self.image(url))
+                self.hub.soon(self.requested_image(url))
         elif op == "system" or op == "qoo" and self.may_know():
             self.listens.add(op)
             self.hub.listen(self, op)
@@ -354,6 +354,14 @@ class Runner:
             await asyncio.sleep(every)
             fresh = False
 
+    async def requested_image(self, url):
+        # The gallery also answers requests itself. A periodic refresh
+        # calls image directly, without consuming a request slot.
+        try:
+            await self.image(url)
+        finally:
+            self.pictures -= 1
+
     async def image(self, url):
         try:
             if url.startswith("data:image/"):
@@ -363,8 +371,6 @@ class Runner:
                     data = await self.hub.fetch(url, "bytes", 3600, self.allowed)
         except (net.Refused, net.NotAllowed, ValueError):
             data = b""
-        finally:
-            self.pictures -= 1
         self.send(f"I {len(data)} {url}", data)
 
     async def as_page(self, by, what): pass
@@ -1174,6 +1180,7 @@ class Gallery(Runner):
     def __init__(self, hub, by, person, place):
         self.by, self.person, self.place = by, person, place # (`by`: the number of the cursor they have now)
         self.view, self.more, self.told, self.ready = "add", {}, None, []
+        self.frame = asyncio.Event()
         self.on, self.sent = {}, set() # what the list of those on the desktops says; which pictures it has
         self.left = None # since when they are not here
         # (What it lists is what they may see, and not what others on their desktop may: so nobody
@@ -1252,11 +1259,21 @@ class Gallery(Runner):
         self.on = {f["window"]: f for f in found}
         return self.on
 
+    async def reported(self, m):
+        if m.get("op") == "frame":
+            self.frame.set()
+
     async def follow(self):
-        """What it shows changes while it is there: somebody moves one, or one is made."""
+        """Wait for a frame before asking for lists and pictures. A minimized
+        gallery sleeps here until it can show the result again."""
         turn = 0
         while True:
             await asyncio.sleep(1.5)
+            if self.view not in ("on", "history"):
+                continue
+            self.frame.clear()
+            self.send("F")
+            await self.frame.wait()
             turn += 1
             if self.view in ("on", "history"):
                 await self.put()
