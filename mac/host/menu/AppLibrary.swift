@@ -77,6 +77,23 @@ extension SharedApp {
 
     private var checked: [SharedApp] { choices.filter(\.enabled).map(\.app) }
 
+    var launchMenu: (title: String, details: String?) {
+        let apps = checked
+        let names = apps.prefix(2).map { app in
+            let name = Sharing.label(app.name)
+            return name.count > 18 ? String(name.prefix(17)) + "…" : name
+        }
+        let summary: String
+        switch apps.count {
+        case 0: summary = "Checked Apps"
+        case 1: summary = names[0]
+        case 2: summary = names.joined(separator: " and ")
+        default: summary = names.joined(separator: ", ") + " and \(apps.count - 2) More"
+        }
+        let details = apps.map { "\(Sharing.label($0.name)) · \(Sharing.label($0.bundle))" }
+        return ("Automatically Share \(summary) on Launch", details.isEmpty ? nil : details.joined(separator: "\n"))
+    }
+
     // Consent covers exactly the reviewed paths and signing requirements.
     // Missing or changed apps cannot silently narrow or expand this list.
     var shareOnLaunch: Bool {

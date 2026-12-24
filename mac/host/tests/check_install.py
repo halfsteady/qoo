@@ -1,10 +1,11 @@
-"""Throwaway HOME and inert files only. Do not sign or run an app."""
+"""Throwaway HOME, inert menu host and isolated relay checks. No GUI or signing."""
 from contextlib import redirect_stdout
 import hashlib
 import io
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,47 @@ def refuse(action, message):
         assert message in str(error), error
         return
     raise AssertionError(f"Accepted {action}")
+
+
+def shell_check(home, relay, run):
+    # sshd passes the command to the account shell with -c. No sshd,
+    # login files, or real sharing folder are involved in this test.
+    command = 'exec "$HOME/Applications/Qoo Mac Host.app/Contents/MacOS/qoo-mac-host" --stdio'
+
+    def invoke(stdin):
+        return run(["/bin/zsh", "-c", command], cwd=home,
+                   env={"HOME": str(home), "ZDOTDIR": str(home), "PATH": "/usr/bin:/bin"},
+                   stdin=stdin, capture_output=True, timeout=5)
+
+    # Production uses getpwuid, ignoring HOME. A tty proves the quoted
+    # path and exact argument reached the binary before any socket lookup.
+    master, slave = os.openpty()
+    try:
+        assert os.isatty(slave)
+        result = invoke(slave)
+        assert result.returncode == 2 and not result.stdout, result
+        assert result.stderr == b"qoo-mac-host: Use binary pipes for --stdio\n", result
+    finally:
+        os.close(slave)
+        os.close(master)
+
+    # Only the test executable uses a folder relative to the isolated cwd.
+    relay.unlink()
+    shutil.copy2(root / "build/relay-tests", relay)
+    folder = home / ".qoo-share"
+    for status, reason in [(1, b"No local sharing session"), (2, b"Need a private sharing folder")]:
+        result = invoke(subprocess.PIPE)
+        assert result.returncode == status and result.stderr.startswith(reason), result
+        data = result.stdout
+        for kind in [1, 2]:
+            size, tag, flags, target = struct.unpack_from(">IHHI", data)
+            assert tag == kind and flags == target == 0 and len(data) >= 12 + size
+            data = data[12 + size:]
+        assert not data
+        if status == 1:
+            folder.mkdir()
+            folder.chmod(0o755)
+    print("PASS zsh quoted production path and --stdio, isolated test relay statuses 1 and 2")
 
 
 def check(home):
@@ -52,14 +94,18 @@ def check(home):
             path = built / "MacOS" / name
             path.write_bytes(name.encode())
             path.chmod(0o700)
+        shutil.copy2(root / "build/qoo-mac-host", built / "MacOS/qoo-mac-host")
         output = io.StringIO()
         with redirect_stdout(output):
             installer.update("install")
         for name in installer.PROGRAMS:
-            digest = hashlib.sha256(name.encode()).hexdigest()
+            expected = (built / "MacOS" / name).read_bytes()
+            digest = hashlib.sha256(expected).hexdigest()
             path = dest / "Contents/MacOS" / name
-            assert path.read_bytes() == name.encode()
+            assert path.read_bytes() == expected
             assert f"{digest}  {path}" in output.getvalue()
+        print(output.getvalue(), end="")
+        shell_check(home, dest / "Contents/MacOS/qoo-mac-host", run)
         running = True
         for action in ["install", "uninstall"]:
             refuse(action, "Quit Qoo Mac Host")
