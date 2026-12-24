@@ -1443,6 +1443,8 @@ void qoo_access_words(struct qoo_server *server, const struct qoo_access *access
 	char *text, size_t size);
 
 /* people.c: whoever is here, or was */
+#define QOO_NO_NAME "That name cannot be used. A name has up to 39 letters (fewer if they are " \
+	"not plain ones), and none of | , = \" \\"
 void qoo_people_init(struct qoo_server *server);
 void qoo_people_save(struct qoo_server *server);
 
@@ -1451,6 +1453,9 @@ struct qoo_person *qoo_person_by_account(struct qoo_server *server,
 	const char *account);
 struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 	const char **why);
+struct qoo_person *qoo_person_make(struct qoo_server *server, const char *name,
+	const char **why);
+bool qoo_person_named(const struct qoo_person *who);
 bool qoo_person_enter(struct qoo_person *who, enum qoo_entry entry);
 bool qoo_signin_open(struct qoo_server *server);
 void qoo_signin_answer(struct qoo_server *server, uint32_t toast, bool allow);
@@ -1480,6 +1485,7 @@ const char *qoo_person_called(struct qoo_person *who);
 const char *qoo_cursor_called(struct qoo_cursor *cursor);
 bool qoo_cursor_admin(struct qoo_cursor *cursor);
 void qoo_person_like(struct qoo_person *who, const char *name, const float color[4]);
+bool qoo_person_rename(struct qoo_person *who, const char *name);
 void qoo_people_write(struct qoo_server *server, FILE *out);
 const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out);
 

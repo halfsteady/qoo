@@ -1381,8 +1381,7 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 		char clean[sizeof(who->name)];
 		qoo_person_clean(clean, sizeof(clean), name);
 		if (!clean[0] || strcmp(clean, name)) {
-			return "That name cannot be used. A name has up to 39 letters (fewer if they are "
-				"not plain ones), and none of | , = \" \\";
+			return QOO_NO_NAME;
 		}
 		who = qoo_person_known(server, name);
 		if (!who) {

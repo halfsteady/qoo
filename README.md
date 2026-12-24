@@ -587,6 +587,14 @@ nobody can say they are somebody else.
   called and whichever device they come from. Two devices of one person share one
   screen. Somebody who was here before by name only is somebody else, as far as
   that goes: what was said of that name is not said of the account.
+- **You can have as many accounts as you like**, besides your own: one for work that has
+  only the desktops for that, one for films, one to see what somebody with fewer rights
+  would see. On the page where you choose a screen, come in as somebody else: type a new
+  name, or choose one from before. Each has a screen of its own, and what it may do is up to
+  you, in *Qooers*. (*New…* there makes one before anybody is in as it.) Nobody signs in to
+  such an account: only you come in as one, and only you are told on that page that they are
+  there. An app that is opened there still has your files, as everywhere: what an account
+  may do is about desktops and windows.
 - The main screen is yours alone: only you can join it, also when others are
   admins. *Admin* in its bar says so, and opens *Qooers*. You, and
   whoever is at that screen, stay an admin whatever another admin says.

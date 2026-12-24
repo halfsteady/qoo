@@ -51,7 +51,9 @@ static const char *const look_names[] = {"tab", "close", "header", "title", "tex
 enum does { DO_NOTHING, DO_TAB, DO_CLOSE, DO_BACK, DO_PERSON, DO_LET_IN, DO_KEEP_OUT, DO_END,
 	DO_FORGET, DO_GO, DO_RENAME, DO_COLOR, DO_PAUSE, DO_MORE, DO_ADMIN, DO_OPENS, DO_LEVEL,
 	DO_ASK_DESK, DO_ASK_WINDOW, DO_ASK_LEVEL, DO_PICK, DO_COLUMNS, DO_INVITE, DO_LEND,
-	DO_DROP, DO_COPY, DO_NEW_ENTRY, DO_NEW_PEOPLE, DO_NEW_AGENTS, DO_ADD };
+	DO_DROP, DO_COPY, DO_NEW_ENTRY, DO_NEW_PEOPLE, DO_NEW_AGENTS, DO_ADD, DO_NAME, DO_MAKE };
+
+enum aside { ASIDE_NONE, ASIDE_INVITE, ASIDE_MAKE }; // instead of somebody's page
 
 enum { PLAIN, STRONG, QUIET, DANGER }; // buttons
 
@@ -75,7 +77,7 @@ struct qoo_qooers {
 	uint32_t who;  // whom the page is about (0: nobody, `left` has gone)
 	char left[48]; // and what they were called
 	bool page;     // and that is what there is to see, where there is room for just one
-	bool invite;   // or how somebody new comes here
+	enum aside aside; // or how somebody new comes here, or what a new account is called
 	struct piece *pieces;
 	int n, room;
 	char lit[48];  // the piece that is pointed at,
@@ -149,7 +151,7 @@ static bool is_main(struct qoo_person *who) {
 
 static const char *tag_of(struct qoo_person *who) {
 	return who->owner ? "owner" : who->admin ? "admin" : who->agent ? "agent" :
-		who->outside ? "guest" : "";
+		who->outside ? "guest" : qoo_person_named(who) ? "named" : "";
 }
 
 static struct qoo_grant *lent_to(struct qoo_person *who) {
@@ -195,6 +197,28 @@ static int rung_for(enum qoo_level level, bool opens) {
 /* What they may do in general. */
 static int rung_of(struct qoo_person *who) {
 	return rung_for(who->level > who->most ? who->most : who->level, who->opens);
+}
+
+/* On how many of the ordinary desktops there is something for them. */
+static int desktops_for(struct qoo_person *who) {
+	int n = 0;
+	struct qoo_output *output;
+	wl_list_for_each(output, &who->server->outputs, link) {
+		for (int d = 0; d < output->ndesktops; d++) {
+			n += !output->desktop_owner[d] && qoo_level_on(who, output, d, NULL) > QOO_NOTHING;
+		}
+	}
+	return n;
+}
+
+/* That in a word. (Somebody who may do nothing but on one desktop is there for that one.) */
+static void rung_words(struct qoo_person *who, char *text, size_t size) {
+	int n = rung_of(who) == 0 && !who->outside ? desktops_for(who) : 0;
+	if (n) {
+		snprintf(text, size, n == 1 ? "%d desktop" : "%d desktops", n);
+	} else {
+		snprintf(text, size, "%s", rungs[rung_of(who)].word);
+	}
 }
 
 /* On a desktop. (With nobody: everybody of whom nothing else was said.) */
@@ -343,7 +367,7 @@ static int add_person(struct qoo_qooers *app, struct qoo_person *who, int y) {
 	struct piece *p = add(app, PANE_LIST, LOOK_PERSON, asks ? DO_NOTHING : DO_PERSON, id,
 		qoo_person_called(who), 10, y, w, h);
 	p->who = who->id;
-	p->on = !asks && !app->invite && who->id == app->who && !app->narrow;
+	p->on = !asks && !app->aside && who->id == app->who && !app->narrow;
 	if (asks) {
 		qoo_text_copy(p->note, sizeof(p->note), who->login);
 		p->said = true; // (it is to be seen)
@@ -367,6 +391,9 @@ static int add_person(struct qoo_qooers *app, struct qoo_person *who, int y) {
 	}
 	whereabouts(who, app->launcher->cursor, line, sizeof(line));
 	qoo_text_copy(p->note, sizeof(p->note), line);
+	if (!who->admin) {
+		rung_words(who, p->screen, sizeof(p->screen));
+	}
 	return y + h + 2;
 }
 
@@ -399,25 +426,31 @@ static int add_begun(struct qoo_qooers *app, struct qoo_server *server, int y) {
 }
 
 static void build_list(struct qoo_qooers *app, struct qoo_server *server) {
-	enum { ASKED, HERE, AWAY };
-	static const char *const heads[] = {"Want to come in", "Here now", "Been here"};
-	int y = 10;
+	enum { ASKED, HERE, NAMED, AWAY };
+	static const char *const heads[] = {"Want to come in", "Here now", "Named accounts", "Been here"};
+	int y = 10, w = app->view[PANE_LIST].width;
 	for (int part = ASKED; part <= AWAY; part++) {
 		bool any = false;
 		struct qoo_person *who;
 		wl_list_for_each(who, &server->people, link) {
-			int is = who->entry == QOO_ENTRY_ASKED ? ASKED : is_here(who) ? HERE : AWAY;
+			int is = who->entry == QOO_ENTRY_ASKED ? ASKED : is_here(who) ? HERE :
+				qoo_person_named(who) ? NAMED : AWAY;
 			if (is != part || (part == AWAY && !who->stays)) {
 				continue;
 			} else if (!any) {
-				y = add_head(app, PANE_LIST, heads[part], 18, y + (y > 10 ? 8 : 0),
-					app->view[PANE_LIST].width - 36);
+				y = add_head(app, PANE_LIST, heads[part], 18, y + (y > 10 ? 8 : 0), w - 36);
 				any = true;
 			}
 			y = add_person(app, who, y);
 		}
 		if (part == HERE) {
 			y = add_begun(app, server, y);
+		} else if (part == NAMED && qoo_people_owned(server)) { // (they are the owner's)
+			y = any ? y + 4 : add_head(app, PANE_LIST, heads[part], 18, y + 8, w - 36) + 2;
+			struct piece *p = add_button(app, PANE_LIST, DO_NAME, "new-named", "New…", PLAIN, 18, y,
+				button_width(app, "New…"));
+			p->on = app->aside == ASIDE_MAKE;
+			y += button_height(app) + 6;
 		}
 	}
 	app->full[PANE_LIST] += 8;
@@ -431,7 +464,7 @@ static void build_list(struct qoo_qooers *app, struct qoo_server *server) {
 	lend = room - invite;
 	struct piece *p = add_button(app, PANE_FRAME, DO_INVITE, "invite", "Invite…", STRONG,
 		list->x + EDGE, by, invite);
-	p->on = app->invite;
+	p->on = app->aside == ASIDE_INVITE;
 	add_button(app, PANE_FRAME, DO_LEND, "lend", "Lend to an agent…", PLAIN,
 		list->x + EDGE + invite + GAP, by, lend);
 }
@@ -586,7 +619,7 @@ static void add_door(struct qoo_qooers *app, struct qoo_person *who, int *x, int
 	} else if (grant) {
 		does = DO_END;
 		label = grant->guest ? "Show out" : "End the loan";
-	} else if (who->account[0]) {
+	} else if (who->account[0] && !qoo_person_named(who)) {
 		does = who->entry == QOO_ENTRY_IN ? DO_KEEP_OUT : DO_LET_IN;
 		label = who->entry != QOO_ENTRY_IN ? "Let in" : is_here(who) ? "Show out" : "Keep out";
 		how = who->entry == QOO_ENTRY_IN ? DANGER : STRONG;
@@ -647,7 +680,8 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 		p->n = 1; // (as large as names of pages are)
 	}
 	whereabouts(who, by, where, sizeof(where));
-	snprintf(line, sizeof(line), "%s%s%s", who->login, who->login[0] ? "  ·  " : "", where);
+	const char *login = qoo_person_named(who) ? "Named account" : who->login;
+	snprintf(line, sizeof(line), "%s%s%s", login, login[0] ? "  ·  " : "", where);
 	p = add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "about", line, x + face + 15, y + 30, name_w, 18);
 	p->n = 2;
 	y += face + 20;
@@ -692,11 +726,11 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 	/* The rest, which is seldom needed. */
 	struct qoo_grant *grant = lent_to(who);
 	const struct { bool there; enum does does; const char *id, *label; int how; } last[] = {
-		{about && !is_main(who), DO_RENAME, "rename", "Rename", QUIET},
+		{(about && !is_main(who)) || qoo_person_named(who), DO_RENAME, "rename", "Rename", QUIET},
 		{about != NULL, DO_COLOR, "colour", "Change colour", QUIET},
 		{grant && change, DO_PAUSE, "pause", grant && grant->paused ? "Go on" : "Pause", QUIET},
 		{!about && who->stays && !who->owner && !qoo_audience_of(who), DO_FORGET, "forget",
-			"Forget them", QUIET},
+			qoo_person_named(who) ? "Remove this account" : "Forget them", QUIET},
 		{change && is_somebody(who), DO_MORE, "more", "More…", QUIET},
 	};
 	int lx = x;
@@ -775,6 +809,33 @@ static void build_invite(struct qoo_qooers *app, struct qoo_server *server) {
 		}
 		y = add_text(app, PANE_PAGE, steps[i][1], x + 22, y + 26, w - 22) + 18;
 	}
+}
+
+/* One more account for the owner, by its name. */
+static void build_make(struct qoo_qooers *app, struct qoo_cursor *by) {
+	int x = app->narrow ? EDGE : 26, w = app->view[PANE_PAGE].width - 2 * x, y = app->narrow ? 12 : 20;
+	if (app->narrow) {
+		add_button(app, PANE_PAGE, DO_BACK, "back", "‹  All", QUIET, x, y, button_width(app, "‹  All"));
+		y += button_height(app) + 14;
+	}
+	w = w > 560 ? 560 : w;
+	struct piece *p = add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "make-title", "New named account",
+		x, y, w, 28);
+	p->n = 1;
+	char line[256];
+	snprintf(line, sizeof(line), "It has a screen and rights of its own: one for work, say, that has only "
+		"the desktops for that. %s can come in as it, on the page where %s a screen.",
+		qoo_person_head(by->who) ? "Only you" : "Only the owner",
+		qoo_person_head(by->who) ? "you choose" : "they choose");
+	y = add_text(app, PANE_PAGE, line, x, y + 38, w) + 18;
+	y = add_head(app, PANE_PAGE, "What it is called", x, y, w);
+	int bw = button_width(app, "Make it"), room = w - bw - GAP;
+	app->typing = true;
+	add(app, PANE_PAGE, LOOK_FIELD, DO_NOTHING, "make-name", app->text, x, y, room > 260 ? 260 : room,
+		button_height(app));
+	p = add_button(app, PANE_PAGE, DO_MAKE, "make", "Make it", STRONG, x + (room > 260 ? 260 : room) + GAP, y, bw);
+	p->off = !app->text[0];
+	add_text(app, PANE_PAGE, "What it may do is next.", x, y + button_height(app) + 12, w);
 }
 
 /* ---- the table -------------------------------------------------------------------- */
@@ -1110,8 +1171,10 @@ static bool build(struct qoo_qooers *app) {
 			build_list(app, server);
 		}
 		if (!app->narrow || app->page) {
-			if (app->invite) {
+			if (app->aside == ASIDE_INVITE) {
 				build_invite(app, server);
+			} else if (app->aside == ASIDE_MAKE) {
+				build_make(app, by);
 			} else if (who) {
 				build_page(app, who);
 			} else {
@@ -1199,7 +1262,7 @@ static int draw_tag(cairo_t *cr, struct qoo_person *who, double x, double middle
 	if (!tag[0]) {
 		return 0;
 	}
-	const float *c = who->agent || who->outside ? agent_color : gold_color;
+	const float *c = who->agent || who->outside ? agent_color : who->admin ? gold_color : dim_color;
 	int w, h;
 	qoo_text_size("Sans 8", tag, 0, &w, &h);
 	qoo_rounded_rect(cr, x, middle - 8.5, w + 14, 17, 8.5);
@@ -1232,8 +1295,8 @@ static void draw_person(cairo_t *cr, struct qoo_qooers *app, const struct piece 
 	draw_face(cr, who, who || p->window ? p->label : NULL, x, line.y + (line.height - size) / 2.0, size, who && !is_here(who) && !p->said);
 	x += size + (tight ? 6 : 11);
 	int right = b->x + b->width - 8;
-	if (!brief && !p->said && who && !who->admin) {
-		const char *word = rungs[rung_of(who)].word;
+	if (!brief && !p->said && p->screen[0]) {
+		const char *word = p->screen; // (what they may do)
 		int w = wide(FONT_SMALL, word) + 16;
 		struct wlr_box chip = {right - w, line.y + (line.height - 22) / 2, w, 22};
 		fill(cr, &chip, 7, 1, 1, 1, 0.07);
@@ -1654,11 +1717,44 @@ static void say(struct qoo_qooers *app, const struct piece *p) {
 static void name_done(struct qoo_qooers *app, bool keep) {
 	struct qoo_cursor *by = app->launcher->cursor;
 	struct qoo_person *who = qoo_person_by_id(by->server, app->who);
-	struct qoo_cursor *about = who ? qoo_person_cursor(who) : NULL;
 	app->typing = false;
-	if (keep && about && strcmp(app->text, app->was) && !qoo_cursor_set_name(about, app->text)) {
+	if (app->aside != ASIDE_MAKE && keep && who && strcmp(app->text, app->was) &&
+			!qoo_person_rename(who, app->text)) {
 		refused(by, "Somebody else is known by that name.");
 	}
+}
+
+/* An account of that name; and what it may do is next. */
+static void make(struct qoo_qooers *app) {
+	struct qoo_cursor *by = app->launcher->cursor;
+	char name[sizeof(app->text)];
+	qoo_person_clean(name, sizeof(name), app->text); // (a space too many is no reason)
+	struct qoo_person *was = qoo_person_by_name(by->server, name);
+	const char *why = "Somebody is called that already. Choose another name.";
+	struct qoo_person *who = was ? NULL : qoo_person_make(by->server, name, &why);
+	if (!who) {
+		refused(by, why);
+		return;
+	}
+	app->who = who->id;
+	app->left[0] = '\0';
+	app->aside = ASIDE_NONE;
+	app->typing = false;
+	app->page = true;
+	app->scroll[PANE_PAGE] = 0;
+}
+
+/* The keys are at what somebody may do: that is what one is there for. */
+static bool to_levels(struct qoo_launcher *launcher) {
+	struct qoo_qooers *app = launcher->qooers;
+	for (int i = 0; i < app->n; i++) {
+		if (app->pieces[i].does == DO_LEVEL && app->pieces[i].on) {
+			snprintf(app->lit, sizeof(app->lit), "%s", app->pieces[i].id);
+			show(app);
+			return anew(launcher);
+		}
+	}
+	return true;
 }
 
 /* Do what a piece is for. False if it has closed as a result. (What it does may have this
@@ -1689,27 +1785,35 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 			app->left[0] = '\0';
 		}
 		app->tab = p.n;
-		app->page = app->invite = false;
+		app->page = false;
+		app->aside = ASIDE_NONE;
 		app->scroll[PANE_PAGE] = 0;
 		break;
 	case DO_BACK:
-		app->page = app->invite = false;
+		app->page = false;
+		app->aside = ASIDE_NONE;
 		break;
 	case DO_PERSON:
 		if (who) {
-			app->scroll[PANE_PAGE] = app->tab == TAB_PEOPLE && who->id == app->who && !app->invite ?
+			app->scroll[PANE_PAGE] = app->tab == TAB_PEOPLE && who->id == app->who && !app->aside ?
 				app->scroll[PANE_PAGE] : 0;
 			app->tab = TAB_PEOPLE;
 			app->who = who->id;
 			app->page = true;
-			app->invite = false;
+			app->aside = ASIDE_NONE;
 		}
 		break;
 	case DO_INVITE:
-		app->invite = app->narrow || !app->invite;
-		app->copied[0] = '\0';
-		app->page = app->invite;
+	case DO_NAME: {
+		enum aside to = p.does == DO_NAME ? ASIDE_MAKE : ASIDE_INVITE;
+		app->aside = app->narrow || app->aside != to ? to : ASIDE_NONE;
+		app->copied[0] = app->text[0] = '\0';
+		app->page = app->aside != ASIDE_NONE;
 		app->scroll[PANE_PAGE] = 0;
+		break;
+	}
+	case DO_MAKE:
+		make(app);
 		break;
 	case DO_LEND:
 		qoo_settings_open(by, "agents"); // (which takes this one's place)
@@ -1733,7 +1837,7 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 			refused(by, "They are the only admin.");
 		} else if (change && p.does == DO_LET_IN && !app->narrow) {
 			app->who = who->id; // (what they may do is next)
-			app->invite = false;
+			app->aside = ASIDE_NONE;
 			app->scroll[PANE_PAGE] = 0;
 		}
 		break;
@@ -1764,7 +1868,7 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		break;
 	}
 	case DO_RENAME:
-		if (about) {
+		if (about || (who && qoo_person_named(who))) {
 			app->typing = true;
 			snprintf(app->text, sizeof(app->text), "%s", who->name);
 			snprintf(app->was, sizeof(app->was), "%s", app->text);
@@ -1833,16 +1937,7 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		return false;
 	}
 	app->moved = 0; // (what is where now is by their own doing)
-	if (keys && p.does == DO_PERSON) { // (what they may do is what one is there for)
-		for (int i = 0; i < app->n; i++) {
-			if (app->pieces[i].does == DO_LEVEL && app->pieces[i].on) {
-				snprintf(app->lit, sizeof(app->lit), "%s", app->pieces[i].id);
-				show(app);
-				return anew(launcher);
-			}
-		}
-	}
-	return true;
+	return keys && p.does == DO_PERSON ? to_levels(launcher) : true;
 }
 
 /* The next one in that direction, as it is on the screen. */
@@ -1910,8 +2005,16 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 	struct qoo_qooers *app = launcher->qooers;
 	size_t len = strlen(app->text);
 	if (app->typing) {
-		if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter || sym == XKB_KEY_Escape) {
-			name_done(app, sym != XKB_KEY_Escape);
+		bool enter = sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter;
+		if (enter && app->aside == ASIDE_MAKE) {
+			make(app);
+			app->keys = true;
+			return launcher->cursor->launcher == launcher && anew(launcher) &&
+				(app->aside || to_levels(launcher));
+		} else if (enter || sym == XKB_KEY_Escape) {
+			name_done(app, enter);
+			app->page = app->page && !(app->aside && app->narrow);
+			app->aside = ASIDE_NONE;
 			return launcher->cursor->launcher == launcher && anew(launcher);
 		} else if (sym == XKB_KEY_BackSpace) {
 			while (len > 0 && ((unsigned char)app->text[len - 1] & 0xc0) == 0x80) {
@@ -1933,7 +2036,8 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 			snprintf(app->lit, sizeof(app->lit), "%s", app->asks.id);
 			app->asks.does = DO_NOTHING;
 		} else if (app->narrow && app->page) {
-			app->page = app->invite = false;
+			app->page = false;
+			app->aside = ASIDE_NONE;
 		} else {
 			qoo_launcher_close(launcher->cursor);
 			return false;
@@ -2177,9 +2281,9 @@ void qoo_qooers_describe(struct qoo_launcher *launcher, FILE *out) {
 		fputs(",\"value\":", out);
 		qoo_json_string(out, p->note);
 		fprintf(out, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"visible\":%s,\"enabled\":%s,"
-			"\"on\":%s,\"said\":%s}", launcher->x + view->x + p->box.x, launcher->y + y, p->box.width,
-			p->box.height, visible ? "true" : "false", in_reach(app, p) ? "true" : "false",
-			p->on ? "true" : "false", p->said ? "true" : "false");
+			"\"on\":%s,\"said\":%s,\"may\":\"%s\"}", launcher->x + view->x + p->box.x, launcher->y + y,
+			p->box.width, p->box.height, visible ? "true" : "false", in_reach(app, p) ? "true" : "false",
+			p->on ? "true" : "false", p->said ? "true" : "false", p->look == LOOK_PERSON ? p->screen : "");
 	}
 	fputs("]}", out);
 }

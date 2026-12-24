@@ -422,6 +422,23 @@ void qoo_person_like(struct qoo_person *who, const char *name, const float color
 	}
 }
 
+/* Another name for somebody, here or not. (Nothing at all is none: they keep theirs.) False:
+ * somebody else who is known is called that. */
+bool qoo_person_rename(struct qoo_person *who, const char *name) {
+	struct qoo_cursor *cursor = qoo_person_cursor(who);
+	if (cursor) {
+		return qoo_cursor_set_name(cursor, name);
+	}
+	char clean[sizeof(who->name)];
+	qoo_person_clean(clean, sizeof(clean), name);
+	struct qoo_person *known = qoo_person_by_name(who->server, clean);
+	if (clean[0] && !known) {
+		qoo_person_like(who, clean, who->color);
+		qoo_panel_update(who->server);
+	}
+	return !known || known == who;
+}
+
 /* ---- the control socket ---------------------------------------------------- */
 
 #define THEIRS "this machine is theirs: they are an admin, and stay one"
@@ -435,12 +452,12 @@ static void write_person(struct qoo_person *who, FILE *out) {
 	fputs(",\"called\":", out); // (as it is read on the screen: for other programs that show it)
 	qoo_json_string(out, qoo_person_called(who));
 	fprintf(out, ",\"color\":\"#%02x%02x%02x\",\"agent\":%s,\"admin\":%s,\"owner\":%s,"
-		"\"level\":\"%s\",\"most\":\"%s\",\"opens\":%s,\"known\":%s,\"kept\":", (int)(who->color[0] * 255),
+		"\"level\":\"%s\",\"most\":\"%s\",\"opens\":%s,\"known\":%s,\"named\":%s,\"kept\":", (int)(who->color[0] * 255),
 		(int)(who->color[1] * 255), (int)(who->color[2] * 255),
 		who->agent ? "true" : "false", who->admin ? "true" : "false", who->owner ? "true" : "false",
 		qoo_level_name(who->level), qoo_level_name(who->most),
 		who->opens ? "true" : "false",
-		who->stays ? "true" : "false");
+		who->stays ? "true" : "false", qoo_person_named(who) ? "true" : "false");
 	for (int i = 0; i < who->nkeeps; i++) {
 		fputs(i ? "," : "{", out);
 		qoo_json_string(out, who->keep[i].screen);
@@ -507,7 +524,8 @@ void qoo_people_write(struct qoo_server *server, FILE *out) {
 	fputs("]}", out);
 }
 
-#define USAGE "usage: person new NAME | person signed [owner] ACCOUNT LOGIN NAME | person ID|everyone window WINDOW LEVEL | " \
+#define USAGE "usage: person new NAME | person named NAME | person signed [owner] ACCOUNT LOGIN NAME | " \
+	"person ID|everyone window WINDOW LEVEL | " \
 	"person ID|everyone desktop OUTPUT N LEVEL | person ID level LEVEL | " \
 	"person ID admin on|off | person ID opens on|off | person ID enter on|off | person ID forget  (LEVEL: nothing, box, see, use, " \
 	"all, or default)"
@@ -516,10 +534,10 @@ void qoo_people_write(struct qoo_server *server, FILE *out) {
 const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out) {
 	char *which = qoo_next_word(&rest);
 	struct qoo_person *who = NULL;
-	if (!strcmp(which, "new") || !strcmp(which, "signed")) {
+	if (!strcmp(which, "new") || !strcmp(which, "named") || !strcmp(which, "signed")) {
 		const char *why = "say what they are called, in letters (or there are too many already)";
 		who = which[0] == 's' ? qoo_person_signed(server, rest, &why) :
-			qoo_person_known(server, rest);
+			which[1] == 'a' ? qoo_person_make(server, rest, &why) : qoo_person_known(server, rest);
 		if (!who) {
 			return why;
 		}
@@ -580,7 +598,7 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		char *how = qoo_next_word(&rest);
 		if (strcmp(how, "on") && strcmp(how, "off")) {
 			return USAGE;
-		} else if (!who->account[0]) {
+		} else if (!who->account[0] || qoo_person_named(who)) {
 			return "that is for somebody who signs in";
 		}
 		if (!qoo_person_enter(who, !strcmp(how, "on") ? QOO_ENTRY_IN : QOO_ENTRY_OUT)) {

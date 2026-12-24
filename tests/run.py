@@ -18405,7 +18405,11 @@ def test_a_door_without_the_main_screen(s):
     for asked in ("screen=main", "screen=main&name=Sam", "", "screen=Main"):
         one = Browser(port, asked)
         assert one.recv(65536) == b"" and "no such screen" in one.why, (asked, one.why)
-    assert not started_by(door) and set(s.cursors()) == {1}
+    # (Nor are there accounts of an owner's, where nobody signs in.)
+    assert "yours" not in told
+    for asked in ("new=Work", "as=0123456789abcdef"):
+        assert "Only whoever this machine belongs to" in Browser(port, "screen=own&name=Sam&width=1000&height=700&" + asked).reason()
+    assert not started_by(door) and set(s.cursors()) == {1} and not any(p["known"] for p in s.cmd("people")["people"])
     sam = Browser(port, "screen=own&name=Sam&width=1000&height=700").viewer()
     assert (sam.width, sam.height) == (1000, 700)
     s.alive()
@@ -18619,16 +18623,12 @@ def test_who_is_at_the_other_end(s):
     s.alive()
 
 
-def test_signing_in_at_the_door(s):
-    """With a sign-in, the page is told who somebody is by where they come from.
-    What they say themselves counts for nothing."""
+def door_with_a_sign_in(s, known):
+    """What people come in by who are known to Tailscale. Returns its port, what asks it who
+    is there, both programs, and the file it ends with."""
     door, alive = os.path.join(s.dir, "door"), os.path.join(s.dir, "on")
     open(alive, "w").close()
-    tailscale(os.path.join(s.dir, "tailscaled"), {
-        "127.0.0.2": machine("127.0.0.2", 7, "me@example.com", "Sam"),
-        "127.0.0.3": machine("127.0.0.3", 8, "alex@example.com", "Alex\n|x"),
-        "127.0.0.8": machine("127.0.0.8", 8, "alex@example.com", "A phone"),
-        "127.0.0.4": machine("127.0.0.4", 7, "me@example.com", Tags=["tag:server"])})
+    tailscale(os.path.join(s.dir, "tailscaled"), known)
     inside = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"), "--gate", door,
                                "--stay", "1"], env=s.env, text=True, stdout=subprocess.PIPE, stderr=s.log)
     s.helpers.append(inside)
@@ -18656,7 +18656,17 @@ gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.
         while more := line.recv(65536):
             said += more
         return json.loads(said.partition(b"\r\n\r\n")[2])
+    return port, here, inside, server, alive
 
+
+def test_signing_in_at_the_door(s):
+    """With a sign-in, the page is told who somebody is by where they come from.
+    What they say themselves counts for nothing."""
+    port, here, inside, server, alive = door_with_a_sign_in(s, {
+        "127.0.0.2": machine("127.0.0.2", 7, "me@example.com", "Sam"),
+        "127.0.0.3": machine("127.0.0.3", 8, "alex@example.com", "Alex\n|x"),
+        "127.0.0.8": machine("127.0.0.8", 8, "alex@example.com", "A phone"),
+        "127.0.0.4": machine("127.0.0.4", 7, "me@example.com", Tags=["tag:server"])})
     me, alex = "127.0.0.2", "127.0.0.3"
     own = lambda come_from, **more: Browser(port, "screen=own&name=Sam&width=1000&height=700", come_from=come_from, **more)
     main = lambda come_from: Browser(port, "screen=main", come_from=come_from)
@@ -18763,6 +18773,71 @@ gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.
         assert page == file.read()
     os.unlink(alive)
     assert server.wait(8) == 0
+    s.alive()
+
+
+def test_coming_in_as_somebody_else(s):
+    """The owner has as many accounts as they like, each with a screen and rights of its own,
+    and comes in as one of them. Nobody else does, or is told that they are there."""
+    port, here, *_ = door_with_a_sign_in(s, {
+        "127.0.0.2": machine("127.0.0.2", 7, "me@example.com", "Sam"),
+        "127.0.0.3": machine("127.0.0.3", 8, "alex@example.com", "Alex")})
+    me, alex, nobody = "127.0.0.2", "127.0.0.3", "127.0.0.9"
+    come = lambda where, more: Browser(port, "screen=own&width=1000&height=700&" + more, come_from=where)
+    people = lambda: {p["name"]: p for p in s.cmd("people")["people"]}
+    yours = lambda: {one["name"]: one for one in here(me)["yours"]}
+    assert here(me)["yours"] == [] and "yours" not in here(alex) and "yours" not in here(nobody)
+    # A new one by its name, as it is kept. It is nobody's sign-in, and no admin.
+    work = come(me, "new=%20Work%20%20one").viewer()
+    assert (work.width, work.height) == (1000, 700)
+    told = people()["Work one"]
+    assert told["named"] and told["audience"] and not told["admin"] and not told["owner"], told
+    assert (told["login"], told["entry"], told["level"]) == (None, "in", "all"), told
+    assert people()["Sam"]["audience"] is None and not people()["Sam"]["named"]
+    one = wait_for(lambda: yours().get("Work one"), "it to be told")
+    assert one == {"id": told["account"][4:], "name": "Work one", "color": told["color"], "here": True,
+                   "desktop": "Desktop 1"}, one
+    # As themselves beside it, and as another: each has a screen, and what is said of one is so for that.
+    mine, films = come(me, "name=x").viewer(), come(me, "new=Films").viewer()
+    assert len({people()[n]["audience"] for n in ("Sam", "Work one", "Films")}) == 3
+    out = screen_name(s)
+    s.cmd("person", people()["Work one"]["id"], "level", "nothing")
+    s.cmd("person", people()["Work one"]["id"], "desktop", out, 2, "all")
+    wait_for(lambda: yours()["Work one"]["desktop"] == "Desktop 2", "it to be where it may be")
+    assert yours()["Films"]["desktop"] == "Desktop 1"
+    # By its number it is that one again, with the screen it has; and so by the same name.
+    screens = len(s.cmd("audiences")["audiences"])
+    for again in ("as=" + one["id"], "new=Work%20one"):
+        come(me, again).viewer()
+        assert len(s.cmd("audiences")["audiences"]) == screens and people()["Work one"]["account"] == told["account"]
+    # Nobody else comes in as one, whatever they say: not somebody who is let in, nor an admin.
+    their = s.cmd("person", "signed", "ts:8", "alex@example.com", "Alex")["person"]["id"]
+    s.cmd("person", their, "enter", "on")
+    for admin in ("off", "on"):
+        s.cmd("person", their, "admin", admin)
+        for way in ("as=" + one["id"], "new=Mine", "new=", "as="):
+            assert "Only whoever this machine belongs to" in come(alex, way).reason(), way
+        told = here(alex)
+        assert "yours" not in told and one["id"] not in json.dumps(told), told
+    assert "cannot be told who you are" in come(nobody, "as=" + one["id"]).reason() and "Mine" not in people()
+    # What cannot be, and why. (With no name at all they do not come in as themselves instead.)
+    for way, why in (("new=", "Say what you are called"), ("new=" + 40 * "x", "too long"), ("new=a%7Cb", "cannot be used"),
+                     ("new=Alex", "called that already"), ("new=Sam", "called that already"), ("new=a%0Ab", "no name"),
+                     ("as=", "not there any more"), ("as=ts:7", "not there any more"), ("as=" + str(their), "not there any more")):
+        assert why in come(me, way).reason(), way
+    assert "no such screen" in Browser(port, "screen=ours&as=" + one["id"], come_from=me).reason()
+    # It is closed like any other, and removed when nobody is in as it.
+    assert not s.q.cmd("person", people()["Films"]["id"], "enter", "off")["ok"]
+    s.cmd("audience", people()["Films"]["audience"], "end")
+    assert "closed" in films.s.reason()
+    films = yours()["Films"]
+    assert films["here"] is False and films["desktop"] is None, films
+    s.cmd("person", people()["Films"]["id"], "forget")
+    assert "not there any more" in come(me, "as=" + films["id"]).reason() and "Films" not in yours()
+    # The machine is somebody else's: whoever is in as one of these is not any more.
+    s.cmd("person", "signed", "owner", "ts:77", "kim@example.com", "Kim")
+    assert "closed" in work.s.reason() and people()["Work one"]["audience"] is None
+    mine.frame()  # (that one is still them)
     s.alive()
 
 
@@ -19461,6 +19536,42 @@ test_who_signed_in_is_known_again.settings = (
     "person.6=Twin|all|#102030|account=ts:7|login=me@example.com|admin\n")
 
 
+def test_named_accounts_are_kept(s):
+    """What was made is there after a restart, with its rights, and is nobody's to sign in to."""
+    people = {p["name"]: p for p in s.cmd("people")["people"]}
+    assert [(n, people[n]["named"], people[n]["entry"], people[n]["admin"], people[n]["level"]) for n in
+            ("Sam", "Work", "Films")] == [("Sam", False, "in", True, "all"), ("Work", True, "in", False, "see"),
+                                          ("Films", True, "in", True, "all")], people
+    refused = lambda *words, **more: s.q.cmd(*words, **more).get("error", "")
+    assert "usage" in refused("person", "signed", "qoo:0123456789abcdef", "me@example.com", "Me")
+    assert "usage" in refused("person", "signed", "owner", "qoo:0123456789abcdef", "me@example.com", "Me")
+    assert s.cmd("person", "named", text="Work")["person"]["id"] == people["Work"]["id"]
+    new = s.cmd("person", "named", text="Über uns")["person"]
+    assert re.fullmatch("qoo:[0-9a-f]{16}", new["account"]) and new["account"] != people["Work"]["account"], new
+    for name, why in (("Sam", "called that already"), ("", "cannot be used"), ("a|b", "cannot be used"), (40 * "x", "cannot be used")):
+        assert why in refused("person", "named", text=name), name
+    lines = [v for k, v in s.cmd("settings")["settings"].items() if k.startswith("person.")]
+    assert "Work|see|#102030|opens|account=qoo:0123456789abcdef" in lines, lines
+    assert [line for line in lines if line.startswith("Über uns|all|")][0].endswith("|account=" + new["account"]), lines
+    s.cmd("person", people["Work"]["id"], "forget")
+    assert not any("0123456789abcdef" in v for v in s.cmd("settings")["settings"].values())
+    s.alive()
+
+
+test_named_accounts_are_kept.settings = (
+    "person.1=Sam|all|#102030|account=ts:7|login=me@example.com|admin|owner\n"
+    "person.2=Work|see|#102030|opens|account=qoo:0123456789abcdef|out\n"
+    "person.3=Films|all|#102030|account=qoo:fedcba9876543210|admin\n")
+
+
+def test_named_accounts_need_an_owner(s):
+    """Where nobody signs in there is nobody whose they could be."""
+    told = s.q.cmd("person", "named", text="Work")
+    assert not told["ok"] and "whoever this machine belongs to" in told["error"], told
+    assert "new-named" not in qooers(s)
+    s.alive()
+
+
 def test_sheets_on_a_phone(s):
     """A fingertip fits the choices on either side of a turn. Even the last one is reachable."""
     out = screen_name(s)
@@ -19652,6 +19763,89 @@ def test_the_qooers_app(s):
     assert people()["Robin"]["entry"] == "out" and ids()["door"]["label"] == "Let in"
     click_row(s, "forget")
     assert "Robin" not in people() and sheet(s)["person"] != robin
+    s.alive()
+
+
+def test_the_qooers_app_makes_accounts(s):
+    """A new account by its name, and what it may do is next. It is renamed and removed there too."""
+    ids = lambda c=1: {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+    people = lambda: {p["name"]: p for p in s.cmd("people")["people"]}
+    s.cmd("person", "signed", "owner", "ts:7", "sam@example.com", "Sam")
+    s.cmd("person", "new", text="Robin")
+    qooers(s)
+    # With the mouse and a name. Nothing is made of no name, nor of one that somebody has.
+    click_row(s, "new-named")
+    assert ids()["new-named"]["on"] and not ids()["make"]["enabled"] and "Only you" in json.dumps(sheet(s)), ids()
+    s.type(1, "Robin")
+    assert ids()["make-name"]["label"] == "Robin" and ids()["make"]["enabled"]
+    click_row(s, "make")
+    wait_for(lambda: any("called that already" in n["body"] for n in s.notifications()), "it to be said")
+    assert ids()["make-name"]["label"] == "Robin" and not people()["Robin"]["named"]
+    for _ in range(5):
+        s.cmd("key", 1, "BackSpace")
+    s.type(1, " Work ")
+    click_row(s, "make")
+    work = people()["Work"]
+    assert work["named"] and sheet(s)["person"] == work["id"] and "make" not in ids(), ids()
+    assert "Named account" in ids()["about"]["label"] and "door" not in ids() and chosen_of(s, "level-") == ["all"], ids()
+    click_row(s, "level-see")
+    assert people()["Work"]["level"] == "see"
+    # The list says what each may do; and of one that is there for some desktops only, for how many.
+    may = lambda: ids()[f"person-{work['id']}"]["may"]
+    assert may() == "Look"
+    click_row(s, "level-nothing")
+    assert may() == "Nothing"
+    for n, word in ((1, "1 desktop"), (3, "2 desktops")):
+        s.cmd("person", work["id"], "desktop", screen_name(s), n, "all")
+        wait_for(lambda: may() == word, word)
+        s.cmd("person", "everyone", "desktop", screen_name(s), 4, "nothing")
+    click_row(s, "level-see")
+    # With the keys: then they are at what it may do.
+    click_row(s, "new-named")
+    s.type(1, "Films\n")
+    assert (sheet(s)["person"], sheet(s)["at"]) == (people()["Films"]["id"], "level-all"), sheet(s)
+    # Another thought: nothing is made by leaving, whichever way.
+    for leave in (lambda: s.cmd("key", 1, "Escape"), lambda: click_row(s, f"person-{work['id']}"),
+                  lambda: click_row(s, "new-named"), lambda: click_row(s, "invite"), lambda: click_row(s, "tab-table"),
+                  lambda: s.cmd("sheet", 1, "qooers")):
+        if "new-named" not in ids():
+            qooers(s)
+        click_row(s, "new-named")
+        s.type(1, "Half")
+        leave()
+        assert sheet(s) and "make" not in ids() and "Half" not in people(), ids()
+    # Another name, though it is not here. The rights are still that one's.
+    qooers(s, work["id"])
+    click_row(s, "rename")
+    s.type(1, " one\n")
+    assert people()["Work one"]["id"] == work["id"] and people()["Work one"]["level"] == "see", people()
+    click_row(s, "rename")
+    for _ in range(8):
+        s.cmd("key", 1, "BackSpace")
+    s.type(1, "Films\n")
+    assert "Work one" in people() and people()["Films"]["id"] != work["id"]
+    # In as that one it is among those who are here, and can be shown out, not kept out.
+    told = s.cmd("audience", "new", f"person={work['id']}", "screen=1000x700")["audience"]
+    wait_for(lambda: ids().get("door", {}).get("label") == "Show out", "it to be here")
+    assert "forget" not in ids()
+    s.cmd("sheet", 1, "person", work["id"])
+    assert "enter" not in ids() and "Only the owner can come in" in json.dumps(sheet(s)), sheet(s)
+    qooers(s, work["id"])
+    click_row(s, "door")
+    assert told["id"] not in [a["id"] for a in s.cmd("audiences")["audiences"]] and people()["Work one"]["entry"] == "in"
+    assert ids()["forget"]["label"] == "Remove this account"
+    click_row(s, "forget")
+    assert "Work one" not in people() and "has gone" in ids()["gone"]["label"]
+    # On a phone it is a page of its own, with a way back.
+    c = s.cmd("audience", "new", f"person={people()['Sam']['id']}", "screen=390x750")["audience"]["cursor"]
+    qooers(s, cursor=c)
+    click_row(s, "new-named", c)
+    assert {"back", "make-name", "make"} <= set(ids(c)) and "new-named" not in ids(c)
+    s.cmd("key", c, "Escape")
+    assert "new-named" in ids(c)
+    click_row(s, "new-named", c)
+    s.type(c, "Phone\n")
+    assert sheet(s, c)["person"] == people()["Phone"]["id"] and "level-all" in ids(c)
     s.alive()
 
 
@@ -23229,10 +23423,10 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
-    test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
+    test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
-    test_who_is_at_the_other_end, test_signing_in_at_the_door, test_text_from_outside,
+    test_who_is_at_the_other_end, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
     test_a_copy_starts_in_its_place,
     test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
@@ -23242,6 +23436,7 @@ TESTS = [
     test_sign_in_while_locked,
     test_demo_screen_addresses,
     test_told_to_stop, test_a_session_that_dies, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
+    test_named_accounts_are_kept, test_named_accounts_need_an_owner,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,
     test_kept_by_settings_that_are_damaged, test_an_agent_that_is_off_a_desktop, test_whoever_is_known_is_not_forgotten_for_another,

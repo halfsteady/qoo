@@ -7,10 +7,17 @@
  * it by using their name. The login is there to be read. It decides nothing: two
  * accounts can have the same one.
  *
- * Somebody new is asked about first, unless Settings say that they may come in. */
+ * Somebody new is asked about first, unless Settings say that they may come in.
+ *
+ * And the owner can have as many accounts besides their own as they like, each with a name
+ * and rights of its own: one for work, one to watch films. Nobody signs in to those. Whoever
+ * has signed in as the owner can come in as one of them, and nobody else can. */
 #include <ctype.h>
+#include <sys/random.h>
 
 #include "qoo.h"
+
+#define NAMED "qoo:" // how the accounts begin that are only named here
 
 #define ASK_MS 120000    // how long the question stays up
 #define ASK_AGAIN 60000  // and how soon after it was put they can put it again
@@ -39,6 +46,11 @@ static bool word_ok(const char *word, size_t size) {
 	return n > 0 && n < size;
 }
 
+/* Is that one of the owner's accounts, with no more than a name? */
+bool qoo_person_named(const struct qoo_person *who) {
+	return !strncmp(who->account, NAMED, strlen(NAMED));
+}
+
 /* May somebody new come in at once, or is that asked first? */
 bool qoo_signin_open(struct qoo_server *server) {
 	const char *how = qoo_setting_get(server, "people.new");
@@ -51,8 +63,8 @@ bool qoo_signin_open(struct qoo_server *server) {
 void qoo_signin_save(struct qoo_person *who, char *text, size_t size) {
 	text[0] = '\0';
 	if (who->account[0]) {
-		snprintf(text, size, "|account=%s|login=%s%s%s%s%s", who->account, who->login, who->admin ? "|admin" : "",
-			who->owner ? "|owner" : "",
+		snprintf(text, size, "|account=%s%s%s%s%s%s%s", who->account, who->login[0] ? "|login=" : "",
+			who->login, who->admin ? "|admin" : "", who->owner ? "|owner" : "",
 			who->entry != QOO_ENTRY_IN ? "|" : "",
 			who->entry != QOO_ENTRY_IN ? entry_names[who->entry] : "");
 	}
@@ -82,6 +94,7 @@ void qoo_signin_load(struct qoo_person *who, const char *word) {
 }
 
 void qoo_signin_loaded(struct qoo_person *who) {
+	who->entry = qoo_person_named(who) ? QOO_ENTRY_IN : who->entry;
 	who->admin = who->admin && who->account[0] && who->entry == QOO_ENTRY_IN;
 	who->owner = who->owner && who->admin;
 	if (!who->account[0]) {
@@ -208,6 +221,50 @@ void qoo_signin_closed(struct qoo_server *server, uint32_t toast) {
 	}
 }
 
+/* "named NAME": the owner's account of that name, or a new one. NULL, and why. */
+struct qoo_person *qoo_person_make(struct qoo_server *server, const char *name,
+		const char **why) {
+	char clean[sizeof(((struct qoo_person *)0)->name)];
+	uint8_t random[8];
+	qoo_person_clean(clean, sizeof(clean), name);
+	struct qoo_person *who = qoo_person_by_name(server, clean);
+	if (!qoo_people_owned(server)) {
+		*why = "Named accounts are for whoever this machine belongs to, once they have signed in.";
+		return NULL;
+	} else if (!clean[0] || strcmp(clean, name)) {
+		*why = QOO_NO_NAME;
+		return NULL;
+	} else if (who) {
+		*why = "Somebody is called that already. Choose another name.";
+		return qoo_person_named(who) ? who : NULL;
+	} else if (getrandom(random, sizeof(random), 0) != (ssize_t)sizeof(random)) {
+		*why = "It could not be made.";
+		return NULL;
+	}
+	who = qoo_person_known(server, clean);
+	if (!who) {
+		*why = "Too many people are known here. In Qooers, one who is not here can be forgotten.";
+		return NULL;
+	}
+	size_t n = (size_t)snprintf(who->account, sizeof(who->account), NAMED);
+	for (size_t i = 0; i < sizeof(random); i++) {
+		n += (size_t)snprintf(who->account + n, sizeof(who->account) - n, "%02x", random[i]);
+	}
+	qoo_people_save(server);
+	qoo_panel_update(server);
+	return who;
+}
+
+/* Whoever is in as one of those is not any more. */
+static void close_named(struct qoo_server *server) {
+	struct qoo_person *who, *next; // (one who has gone is the last in the list then)
+	wl_list_for_each_safe(who, next, &server->people, link) {
+		if (qoo_person_named(who)) {
+			qoo_audience_close(server, qoo_audience_of(who));
+		}
+	}
+}
+
 /* "signed [owner] ACCOUNT LOGIN NAME": somebody who has proved to be that is at the door.
  * NULL, and why. The owner of this machine is an admin for good, and is not asked about. */
 struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
@@ -216,7 +273,8 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 	bool owner = !strcmp(account, "owner");
 	account = owner ? qoo_next_word(&rest) : account;
 	char *login = qoo_next_word(&rest);
-	if (!word_ok(account, sizeof(((struct qoo_person *)0)->account)) || !login[0]) {
+	if (!word_ok(account, sizeof(((struct qoo_person *)0)->account)) || !login[0] ||
+			!strncmp(account, NAMED, strlen(NAMED))) { // (nobody signs in to those)
 		*why = "usage: person signed [owner] ACCOUNT LOGIN NAME";
 		return NULL;
 	} else if (!word_ok(login, sizeof(((struct qoo_person *)0)->login))) {
@@ -245,7 +303,9 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 	}
 	if (owner && (who->entry != QOO_ENTRY_IN || !who->admin || !who->owner)) {
 		struct qoo_person *other;
+		bool another = false;
 		wl_list_for_each(other, &server->people, link) {
+			another = another || (other->owner && other != who);
 			other->owner = other == who; // (it is one person's; it may have been another's)
 		}
 		wl_list_for_each(other, &server->people, link) {
@@ -255,6 +315,9 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 		}
 		qoo_person_enter(who, QOO_ENTRY_IN);
 		qoo_person_admin(who, true);
+		if (another) {
+			close_named(server);
+		}
 		struct qoo_cursor *cursor;
 		wl_list_for_each(cursor, &server->cursors, link) {
 			if (cursor->who->seat) { // (that screen has a name now: qoo_person_called)

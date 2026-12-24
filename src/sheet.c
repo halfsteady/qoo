@@ -967,7 +967,9 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->swatch = true;
 		memcpy(row->color, who->color, sizeof(row->color));
 	}
-	if (who->account[0] && (admin || self)) {
+	if (qoo_person_named(who) && (admin || self)) {
+		add_text(sheet, "A named account. Only the owner can come in as this one.");
+	} else if (who->account[0] && (admin || self)) {
 		add_text(sheet, who->login);
 	}
 	/* Where they are, and where they may go. */
@@ -989,7 +991,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		add_text(sheet, who->owner ? "This machine is theirs. They are always an admin, and "
 			"only they can join the main screen." : "The main screen of this machine. Only whoever "
 			"it belongs to can join it, and what is done there is an admin's doing.");
-	} else if (admin && !self && who->account[0]) {
+	} else if (admin && !self && who->account[0] && !qoo_person_named(who)) {
 		row = add_item(sheet, "enter", "May come in", ACT_Q_ENTER);
 		row->a = who->id;
 		row->stay = true;
@@ -1119,7 +1121,8 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		row->a = who->id;
 		row->danger = true;
 	} else if (admin && !about && who->stays && !who->owner && !qoo_audience_of(who)) {
-		row = add_item(sheet, "forget", "Forget them", ACT_Q_FORGET);
+		row = add_item(sheet, "forget", qoo_person_named(who) ? "Remove this account" : "Forget them",
+			ACT_Q_FORGET);
 		row->a = who->id;
 		row->danger = true;
 	} else if (admin && !about && qoo_audience_of(who)) {

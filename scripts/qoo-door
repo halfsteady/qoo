@@ -95,6 +95,7 @@ PING, SILENT = 20, 65          # seconds: asking whether they are there; giving 
 SLOW, STUCK = 15, 20           # ... for qoo to let somebody in; for what they send to be taken
 STOPPED = "The picture has stopped. Open it again."
 NOT_THEIRS = "The main screen is only for whoever this machine belongs to."
+NAMED = "qoo:"                 # how the accounts begin that only have a name, and are the owner's
 GREETING = 12                  # bytes: what a VNC server says before it has heard anything. (More
                                # than that is a sign of life, and need not be a picture yet.)
 LOOK_AGAIN = 3                 # ... and whether somebody may still be at the main screen
@@ -482,6 +483,11 @@ class Door:
                              "color": one["color"] if one else None}
             if state == "in":
                 answer.update(people=(await self.everybody())["people"], main=visitor["owner"] and not self.options.no_main)
+            if visitor["owner"]:  # (nobody else is told that there is such a thing)
+                answer["yours"] = [
+                    {"id": one["account"][len(NAMED):], "name": one["name"], "color": one["color"], "here": one["here"],
+                     "desktop": self.desktop(one.get("desktop_name") or "")}
+                    for one in (await self.qoo.cmd("people")).get("people", []) if one["named"]]
         return answer
 
     async def everybody(self):
@@ -519,7 +525,7 @@ class Door:
             origin = urlsplit("")
         if origin.scheme not in ("http", "https") or origin.netloc.lower() != headers["host"].lower():
             raise Refused("not from another page", 403)
-        asked = {name: values[-1] for name, values in parse_qs(query).items()}
+        asked = {name: values[-1] for name, values in parse_qs(query, keep_blank_values=True).items()}
         accept = base64.b64encode(hashlib.sha1(
             (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
         head = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade",
@@ -580,11 +586,37 @@ class Door:
             raise Refused("You are not let in here." if who["entry"] == "out" else
                           "You have not been let in yet.")
         elif asked.get("screen") == "own":
+            if "as" in asked or "new" in asked:
+                who = await self.soon(web, self.somebody_else(who, asked))
             await self.own(web, said, asked, who)
         elif asked.get("screen") == "main" and not self.options.no_main:
             await self.main(web, said, who)
         else:
             raise Refused("There is no such screen here.")
+
+    async def somebody_else(self, who, asked):
+        """One of the owner's accounts, by its number or a new one by its name: then it is
+        as if that one had come."""
+        if not who or not who["owner"]:
+            raise Refused("Only whoever this machine belongs to can come in as somebody else.")
+        if "new" in asked:
+            told = await self.qoo.cmd("person", "named", self.spelled(asked["new"]))
+            if not told.get("ok"):
+                raise Refused(told.get("error", "It could not be made."))
+            return told["person"]
+        for one in (await self.qoo.cmd("people")).get("people", []):
+            if one["named"] and one["account"] == NAMED + asked["as"]:
+                return one
+        raise Refused("That account is not there any more. Choose another one.")
+
+    @staticmethod
+    def spelled(name):
+        """A name that was typed, the way it is kept."""
+        name = re.sub(" +", " ", unicodedata.normalize("NFC", name)).strip(" ")
+        if not 1 <= len(name.encode()) <= NAME_MOST:
+            raise Refused("That name is too long: up to 39 letters, or fewer if they are not plain ones." if name else
+                          "Say what you are called.")
+        return name
 
     async def soon(self, web, work):
         """All of it together, until they are in, is not to take longer than that."""
@@ -630,10 +662,7 @@ class Door:
         await web.close(*(("The main screen is not shown any more.",) if gone else (STOPPED, 1012)))
 
     async def own(self, web, said, asked, who):
-        name = re.sub(" +", " ", unicodedata.normalize("NFC", asked.get("name", ""))).strip(" ")
-        if not who and not 1 <= len(name.encode()) <= NAME_MOST:
-            raise Refused("That name is too long: up to 39 letters, or fewer if they are not plain ones." if name else
-                          "Say what you are called.")
+        name = "" if who else self.spelled(asked.get("name", ""))
         size = self.size(asked.get("width", ""), asked.get("height", ""), asked.get("scale", ""))
         # (Begun, it goes on to its end, and is undone if they have gone by then.)
         begun = []
