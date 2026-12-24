@@ -211,6 +211,16 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		}
 		return true;
 	}
+	case WIRE_CARET: {
+		struct wire_caret caret;
+		if (!id || !wire_get_caret(body, &caret)) {
+			return false;
+		}
+		if ((window = window_by_id(viewer, id))) {
+			caret_told(window, &caret);
+		}
+		return true;
+	}
 	case WIRE_PONG:
 		viewer->pongs = wire_u64(&body);
 		if (!body.bad && !viewer->listed) {

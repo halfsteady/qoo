@@ -306,6 +306,7 @@ static void window_draw(struct window *window) {
 	wl_subsurface_set_position(window->sub, (int)window->offset_x,
 		(int)window->offset_y);
 	wl_surface_commit(window->picture);
+	caret_place(window);
 	draw_ground(window);
 	wp_viewport_set_destination(window->surface_view, window->box_width,
 		window->box_height);
@@ -620,6 +621,7 @@ void window_title(struct window *window) {
 }
 
 void window_fade(struct window *window) {
+	caret_told(window, &(struct wire_caret){0}); // (nobody can type there now)
 	uint32_t showing = window->showing;
 	if (window->next) {
 		if (!window->next->number) {
@@ -819,6 +821,7 @@ void window_destroy(struct window *window) {
 		xdg_toplevel_destroy(window->toplevel);
 	}
 	xdg_surface_destroy(window->xdg);
+	caret_destroy(window);
 	wp_viewport_destroy(window->picture_view);
 	wp_viewport_destroy(window->surface_view);
 	wl_subsurface_destroy(window->sub);

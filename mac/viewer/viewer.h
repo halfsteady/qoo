@@ -192,6 +192,7 @@ struct window {
 	int failures;               // to get a picture, one after another
 	struct wl_event_source *retry;
 	uint8_t said;               // what we told people of it, once
+	struct caret *caret;        // NULL: the Mac has never said where it is
 };
 
 /* app.c */
@@ -289,6 +290,7 @@ void input_forget(struct input *input, struct window *window);
 void input_lost(struct input *input);
 void input_found(struct input *input, struct window *window); // (after that)
 bool input_has_keys(struct input *input); // what is typed goes to one of its windows
+bool input_types_in(struct input *input, const struct window *window); // to this one
 /* The Mac is locked or asleep: it lets go of everything, and until it is in use
  * again it is told nothing. */
 void input_pause(struct input *input);
@@ -301,6 +303,14 @@ uint32_t input_press_serial(struct input *input);
 uint32_t input_drag_serial(struct input *input, uint32_t sequence);
 /* qoo has taken over a drag: as far as the Mac goes, the button is up. */
 void input_drop_buttons(struct input *input);
+
+/* caret.c */
+void caret_told(struct window *window, const struct wire_caret *at);
+/* Put it where it belongs now, or away. True: that is seen with the next commit of
+ * the window's surface. */
+bool caret_place(struct window *window);
+void caret_update(struct window *window); // (that, and the commit)
+void caret_destroy(struct window *window);
 
 /* shape.c */
 void shape_told(struct instance *instance, const struct wire_pointer *pointer);

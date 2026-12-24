@@ -220,6 +220,14 @@ bool wire_get_result(struct wire_in in, struct wire_outcome *out) {
 	return !in.bad && out->sequence && out->result < WIRE_RESULT_COUNT;
 }
 
+bool wire_get_caret(struct wire_in in, struct wire_caret *out) {
+	out->x = wire_f32(&in);
+	out->y = wire_f32(&in);
+	out->height = wire_f32(&in);
+	out->geometry = wire_u32(&in);
+	return !in.bad && extent(out->height); // (outside of the window is not wrong)
+}
+
 /* ---- writing ------------------------------------------------------------- */
 
 static uint8_t *grow(struct wire_out *out, size_t count) {

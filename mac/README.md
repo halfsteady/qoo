@@ -254,6 +254,7 @@ Each side sends HELLO first and reads nothing else before the other's.
 | `0x024` POINTER | instance | `u8 shape`: a number from `wp_cursor_shape_v1`, 0 none, 255 a picture: `u16 w, h, hot x, hot y` in pixels (at most 512 each way, and the hot spot is in it), `f32 scale` in pixels for each point (0.5 to 8), then `w × h` times RGBA, the colours already multiplied by the alpha, as a Mac bitmap has them. What an agent points with is drawn by qoo all the same |
 | `0x025` NOTICE | window or 0 | `u8 what`, `str text` for people. 1: something opened that can only be used at the Mac. 2: too much is being shown for the Mac to keep up |
 | `0x026` RESULT | window | `u32 sequence`, `u8 result`: what became of a piece of input, see Input |
+| `0x8020` CARET | window | `f32 x, y, height` in the window's points, `u32 geometry`: where the next letter goes, the top of a line that high. Optional, see Input |
 | `0x110` SHOW | app | `u8 on`. Send this app's windows, or stop. id 0: every app. It holds while the app quits and starts again |
 | `0x111` OPEN | app | What a click on it in the Dock does: start it, or have it open a window if it has none. The host asks macOS not to bring it to the front; the app itself may do so all the same, and it decides whether it opens a window. Implies SHOW, and brings back windows that were closed here only (see CLOSE) or could not be shown |
 | `0x112` ICON | app | |
@@ -369,6 +370,18 @@ held down besides the key or button itself: 1 shift, 2 control, 4 option,
   0 passed on, 1 no turn for it, 2 the picture was old, 3 this app or control
   cannot do that, 4 dropped while it waited. "Passed on" means given to macOS;
   what the app made of it nobody can promise.
+
+- `dy` of SCROLL is towards the end of the document where it is more than 0, as
+  in Wayland, whatever the Mac's own setting for the direction is.
+- An app that is not in front on the Mac does not draw the line where the next
+  letter goes, and somebody types in it from qoo all the same. So the host says
+  with CARET where it is, after each piece of input that it passed on and that
+  may have moved it, and the viewer draws it while its window has the keyboard.
+  A height of 0 is none: something is selected, it is scrolled out of sight, the
+  keys go nowhere in this window, or the host cannot tell. There is no clock
+  behind it, so nothing is sent while nobody types. The viewer forgets it when
+  the window gets another geometry or the Mac is locked. A viewer that does not
+  know this message skips it.
 
 ### The clipboard
 
