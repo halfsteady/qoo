@@ -1222,6 +1222,9 @@ void qoo_reopen_finish(struct qoo_server *server) {
 	struct qoo_reopen *r = server->reopen;
 	if (r) {
 		qoo_plane_flush(server);
+		/* During logout apps may exit before qoo does. On an explicit
+		 * restart the windows already closed were closed on purpose. */
+		if (server->restart) r->ngone = 0;
 		remember(r, false);
 		remember_views(r, true);
 		struct away_view *v, *next;
