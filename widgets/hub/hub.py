@@ -1195,14 +1195,17 @@ class Gallery(Runner):
     around |= for_admins
 
     async def run(self):
-        following = None
+        following = watching = None
         try:
             await self.start()
             await self.fill()
             self.hub.soon(self.hub.maker.warm())
             following = self.hub.soon(self.follow())
+            watching = self.hub.soon(self.watch_owner())
             await self.process.wait()
         finally:
+            if watching:
+                watching.cancel()
             if following:
                 following.cancel()
             self.stop_all()
@@ -1263,6 +1266,14 @@ class Gallery(Runner):
         if m.get("op") == "frame":
             self.frame.set()
 
+    async def watch_owner(self):
+        """Even a hidden gallery must close when its owner has gone."""
+        while True:
+            await asyncio.sleep(3)
+            await self.here()
+            if self.left and time.monotonic() - self.left > AWAY:
+                return self.send("Q")
+
     async def follow(self):
         """Wait for a frame before asking for lists and pictures. A minimized
         gallery sleeps here until it can show the result again."""
@@ -1277,10 +1288,6 @@ class Gallery(Runner):
             turn += 1
             if self.view in ("on", "history"):
                 await self.put()
-            elif turn % 3 == 0:
-                await self.here()
-            if self.left and time.monotonic() - self.left > AWAY:
-                return self.send("Q") # (nobody else can close it but an admin)
             if self.view == "on" and turn % 3 == 0 and not self.left:
                 await self.again()
 

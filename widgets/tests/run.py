@@ -751,7 +751,7 @@ def test_gallery_pictures():
 
     async def run():
         pending = []
-        gallery = hub.Gallery(SimpleNamespace(soon=pending.append), 1, None)
+        gallery = hub.Gallery(SimpleNamespace(soon=pending.append), 1, 1, None)
         for i in range(301):
             await gallery.said(1, {"op": "image", "url": f"now:{i}"})
         assert len(pending) == 300
@@ -924,6 +924,9 @@ def test_found_is_for_one():
             assert sees(who).count("Widgets") == 1 and any(t and "Clock" in t for t in sees(who)), sees(who)
         titles = {w["title"] for w in galleries().values()}
         assert titles == {"Widgets"}, titles
+        # Even a gallery waiting for a frame must notice its owner leaving.
+        robin.cmd("click", *robin.spot("Widgets", *ON))
+        q.cmd("minimize", galleries()[robin.who]["id"])
         q.cmd("audience", robin.id, "end")
         wait_for(lambda: list(galleries()) == [alex.who], galleries, timeout=8) # (nobody else could close it)
 
