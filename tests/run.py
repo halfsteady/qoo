@@ -16885,6 +16885,47 @@ def test_an_infinite_desktop_becomes_ordinary_in_use(s):
     s.alive()
 
 
+def test_a_pin_on_another_desktop_of_ones_own(s):
+    """Work in the pin on desktop two without following the main screen to one."""
+    s.cmd("move", 1, 800, 450)
+    path = os.path.join(s.dir, "typed")
+    pin = s.spawn_window(1, f"foot -T bluebell -w 500x300 -e sh -c 'cat > {path}'")["id"]
+    s.cmd("pin", pin, "desktops", "on")
+    alex = Own(s, "Alex", "1600x900")
+    alex.cmd("desktop", 2)
+    assert alex.item("window", pin)
+    alex.cmd("click", *alex.spot("bluebell"))
+    assert alex.desktop() == 2 and s.cursors()[alex.cursor]["focus"] == pin
+    s.type(alex.cursor, "hello\n")
+    expect_file(path, "hello\n")
+    x, y = alex.spot("bluebell", 100, 12)
+    alex.cmd("drag", x, y, x + 60, y - 30)
+    assert alex.desktop() == 2 and alex.spot("bluebell", 100, 12) == (x + 60, y - 30)
+    right_click(s, alex.cursor, x + 60, y - 30)
+    assert sheet_row(s, "every-desktop", alex.cursor) and alex.desktop() == 2
+    alex.cmd("key", "Escape")
+    s.cmd("minimize", pin)
+    assert find_rows(s, alex.cursor, "bluebell")["windows"][0]["minimized"]
+    alex.cmd("key", "Return")
+    assert alex.desktop() == 2 and s.cursors()[alex.cursor]["focus"] == pin
+    assert not s.windows()[pin]["minimized"] and desktops_of(s, "current") == 1
+
+
+def test_a_pin_is_absent_from_a_programs_background_desktop(s):
+    """A program on desktop two sees and clicks only what is on its shadow."""
+    pin = s.terminal(1, os.path.join(s.dir, "typed"))["id"]
+    s.cmd("pin", pin, "desktops", "on")
+    share, agent = lend(s, "windows=all", "helper")
+    cid = share["cursor"]
+    visible = lambda: next(w["visible"] for w in agent.cmd("windows")["windows"] if w["id"] == pin)
+    assert visible() and agent.cmd("desktop", cid, 2)["ok"]
+    assert not visible()
+    c = s.windows()[pin]["content"]
+    assert agent.cmd("click", cid, c["x"] + 50, c["y"] + 50)["ok"]
+    assert not s.cursors()[cid]["focus"] and s.cursors()[cid]["desktop"] == 2
+    assert desktops_of(s, "current") == 1
+
+
 def test_a_pin_on_an_infinite_screen_of_ones_own(s):
     """What is on every desktop stays on the glass there too, wherever somebody
     looks; and it is used, carried and made bigger where it is seen."""
@@ -24567,6 +24608,7 @@ TESTS = [
     test_an_infinite_desktop_on_ones_own_screen,
     test_the_percentage_on_ones_own_screen,
     test_no_key_goes_out_of_sight, test_an_infinite_desktop_becomes_ordinary_in_use,
+    test_a_pin_on_another_desktop_of_ones_own, test_a_pin_is_absent_from_a_programs_background_desktop,
     test_the_screen_goes_with_a_pin_on_it, test_a_pin_on_an_infinite_screen_of_ones_own, test_desktops_go_while_somebody_is_away_or_moving,
     test_what_is_carried_in_the_overview_is_closed, test_an_infinite_desktop_when_ones_screen_turns,
     test_an_agents_clipboard, test_what_an_agent_copied, test_an_agents_copy_in_flight,

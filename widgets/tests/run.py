@@ -952,6 +952,32 @@ def test_found_is_for_one():
         assert len(q.run("list")["widgets"]) == 1 and g["desktop"] == 1, g
 
 
+def test_pin_on_an_own_screen():
+    """Click, type, carry, open its menu and visit a pin without changing desktops."""
+    with Session("own_pin") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)["id"]
+        q.cmd("pin", w, "desktops", "on")
+        alex = qoo_tests.Own(q.s, "Alex", "1600x900")
+        alex.cmd("desktop", 2)
+        alex.cmd("click", *alex.spot("Hears", 150, 36))
+        assert wait_for(lambda: q.heard(id, "click"), "the press")[0][1] == "Alex"
+        assert alex.desktop() == 2
+        alex.cmd("click", *alex.spot("Hears", 100, 165))
+        q.cmd("type", alex.cursor, text="hello")
+        wait_for(lambda: q.data(id).get("text") == "hello", lambda: q.data(id))
+        assert alex.desktop() == 2 and q.s.cursors()[alex.cursor]["focus"] == w
+        x, y = alex.spot("Hears", 150, 235)
+        alex.cmd("drag", x, y, x + 60, y - 30)
+        assert alex.desktop() == 2 and alex.spot("Hears", 150, 235) == (x + 60, y - 30)
+        qoo_tests.right_click(q.s, alex.cursor, x + 60, y - 30)
+        assert qoo_tests.sheet_row(q.s, "do-settings", alex.cursor) and alex.desktop() == 2
+        alex.cmd("key", "Escape")
+        alex.cmd("widgets", "visit", w)
+        assert q.window(id)["on_top"] and alex.desktop() == 2
+        assert qoo_tests.desktops_of(q.s, "current") == 1
+
+
 def test_on_every_desktop():
     """One that is on every desktop is where everybody is; brought, it is where they point on the glass."""
     with Session("on_every_desktop") as q:

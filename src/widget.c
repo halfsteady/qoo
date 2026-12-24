@@ -1255,15 +1255,6 @@ static bool bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 	return true;
 }
 
-/* Is it on the desktop they are on? (One that is on every desktop is on each that somebody
- * with a screen of their own can be on; `qoo_toplevel_with` asks what they work in.) */
-static bool is_here(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
-	struct qoo_output *output = NULL;
-	qoo_cursor_desktop(by, &output);
-	return qoo_toplevel_with(toplevel, by) ||
-		(by->own && toplevel->sticky && output && toplevel->output == output);
-}
-
 /* Those that this one can find, by the rules of the search in Apps: for a list of them. */
 static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *out) {
 	struct qoo_output *here = NULL;
@@ -1288,7 +1279,7 @@ static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *
 		fputs(",\"where\":", out);
 		qoo_json_string(out, away ? place : where);
 		fprintf(out, ",\"desktop\":%d,\"here\":%s,\"all\":%s}", toplevel->desktop + 1,
-			is_here(toplevel, by) ? "true" : "false",
+			qoo_toplevel_with(toplevel, by) ? "true" : "false",
 			qoo_may(by, toplevel, QOO_ALL) ? "true" : "false");
 		first = false;
 	}
