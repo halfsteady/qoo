@@ -91,6 +91,16 @@ async def who_is(path, host, port):
         return {"account": None, "why": "Tailscale does not answer"}
 
 
+def near(line):
+    """Only the gate has the browser's TCP connection. The door sees a local socket."""
+    try:
+        info = line.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 72)
+        # Linux tcp_info.tcpi_rtt, in microseconds. Zero means unknown.
+        return 0 < struct.unpack_from("=I", info, 68)[0] < 2000
+    except (AttributeError, OSError, struct.error):
+        return False
+
+
 class Gate:
     def __init__(self, chosen):
         self.chosen = chosen
@@ -108,6 +118,8 @@ class Gate:
             line.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
             line.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, SLOW * 1000)
             who = await who_is(self.chosen.tailscaled, host, port)
+            if near(line):
+                who["near"] = True
             door, there = await asyncio.wait_for(asyncio.open_unix_connection(self.chosen.door), 5)
             there.write(json.dumps(who).encode() + b"\n")
             up = asyncio.ensure_future(self.pass_on(reader, there))

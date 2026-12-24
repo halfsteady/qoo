@@ -17750,7 +17750,8 @@ def test_a_smaller_picture_by_the_door(s):
     direct = Browser(local, "screen=main", Sec_WebSocket_Extensions=offer)
     assert "Sec-WebSocket-Extensions" not in direct.head
     direct.close()
-    port = door_with_a_sign_in(s, {"127.0.0.2": machine("127.0.0.2", 7, "me@example.com", "Sam")})[0]
+    port = door_with_a_sign_in(s, {
+        host: machine(host, 7, "owner@example.invalid", "Owner") for host in ("127.0.0.2", "127.0.0.3")})[0]
 
     class Packed(Browser):
         packed = 0
@@ -17800,6 +17801,11 @@ def test_a_smaller_picture_by_the_door(s):
 
     asyncio.run(pieces())
 
+    # Only a known round trip below 2 ms counts as near.
+    gate = script("qoo-gate")
+    for rtt, near in ((0, False), (1900, True), (2000, False), (3000, False)):
+        assert gate.near(types.SimpleNamespace(getsockopt=lambda *_: struct.pack("=68xI", rtt))) == near
+    assert not gate.near(types.SimpleNamespace(getsockopt=lambda *_: b""))
     # A fast direct TCP line costs less without packing. Recheck after a second.
     readings = iter((1900, 3000))
     line = types.SimpleNamespace(getsockopt=lambda *_: struct.pack("=68xI", next(readings)))
@@ -17832,6 +17838,10 @@ def test_a_smaller_picture_by_the_door(s):
     one.send(0x42, pack(full + b"x"))
     one.reason()
     assert one.code == 1009, one.code
+    nearby = Browser(port, "screen=main", "127.0.0.3", Sec_WebSocket_Extensions=offer)
+    assert "Sec-WebSocket-Extensions" not in nearby.head
+    nearby.viewer()
+    nearby.close()
     for extension, kind, data in (("", 0x42, pack(b"abc")), (offer, 0x42, b"\xff"),
                                   (offer, 0x42, pack(b"hello")[:-1]), (offer, 0x49, b"")):
         other = Browser(port, "screen=main", "127.0.0.2", Sec_WebSocket_Extensions=extension)
@@ -18953,6 +18963,8 @@ gate = importlib.util.module_from_spec(importlib.util.spec_from_loader("gate", l
 loader.exec_module(gate)
 gate.THEIRS.append(ipaddress.ip_network("127.0.0.0/8"))
 gate.brought_by = lambda host: ("lo", len(open(sys.argv[-1]).read()))
+# These connections are all local. Simulate one near device and one farther away.
+gate.near = lambda line: line.getpeername()[0] == "127.0.0.3"
 gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.1:0", "--door", door,
                                "--tailscaled", os.path.join(s.dir, "tailscaled"), "--while", alive],
                               text=True, stdout=subprocess.PIPE, stderr=s.log)
