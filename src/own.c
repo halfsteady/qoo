@@ -174,15 +174,16 @@ static void fit(struct qoo_audience *audience) {
 	view_of(audience, true)->fitted = true;
 }
 
-/* That much of a desktop, as big as there is room for. */
+/* Fit the whole desktop. A little room around it keeps letters sharper
+ * than stretching them by a few percent. */
 void qoo_own_glass(struct qoo_audience *audience, const struct wlr_box *box,
 		struct own_view *view) {
 	const struct wlr_box *screen = &audience->output->box;
 	view->x = box->x - screen->x + box->width / 2.0;
 	view->y = box->y - screen->y + box->height / 2.0;
-	double zoom = wlr_box_empty(box) ? 1 : within(fmin(2 * half_w(audience) / box->width,
-		2 * half_h(audience) / box->height), ZOOM_LEAST, ZOOM_MOST);
-	view->zoom = fabs(zoom - 1) < 0.01 ? 1 : zoom;
+	double zoom = wlr_box_empty(box) ? 1 : fmin(2 * half_w(audience) / box->width,
+		2 * half_h(audience) / box->height);
+	view->zoom = zoom >= 1 && zoom <= 1.05 ? 1 : fmin(zoom, ZOOM_MOST);
 }
 
 /* ---- a window brought up to them -------------------------------------------- */

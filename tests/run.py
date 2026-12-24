@@ -15340,6 +15340,63 @@ def test_a_screen_of_ones_own(s):
     s.alive()
 
 
+def test_a_screen_just_larger_than_the_desktop(s):
+    """A little extra room leaves the letters sharp. The desktop stays
+    centred, and a little less room still shows both edges."""
+    from PIL import ImageChops
+    s.cmd("move", 1, 600, 400)
+    app = Told(s, 1)
+    w = app.new("paper")
+    s.cmd("tile", w, "max")
+    wait_for(lambda: s.windows()[w]["width"] == 1920, "the whole desktop")
+    alex = Own(s, "Alex", "1995x1290")
+
+    def fit(width, scale):
+        s.cmd("audience", alex.id, "size", f"{width}x1290")
+        assert abs(alex.see()["zoom"] - scale) < 0.001, alex.see()
+        x, y, wide, high = in_picture(alex, "paper")
+        assert abs(2 * x + wide - width) <= 1 and wide == round(1920 * scale)
+        assert x >= 0 and x + wide <= width and y >= 34 and y + high <= 1290
+
+    for width in (1995, 2016, 2017, 1919, 1995):
+        fit(width, 1 if 1920 <= width <= 2016 else width / 1920)
+    x, y, wide, high = in_picture(alex, "paper")
+    assert (x, y, wide, high) == (38, 139, 1920, 1046)
+    # Either edge is still in the app. Just outside, only the pointer moves.
+    for px in (x + 12, x + wide - 12):
+        app.listen()
+        alex.cmd("click", px, 500)
+        wait_for(lambda: "button paper up" in app.heard("button"), "a click by the edge")
+    before = alex.picture()
+    app.listen()
+    alex.cmd("click", 10, 500)
+    after = alex.picture()
+    assert not app.heard("button")
+    assert ImageChops.difference(before, after).crop((0, 490, x, 540)).getbbox()
+    s.cmd("fullscreen", w, "on")
+    wait_for(lambda: s.windows()[w]["height"] == 1080, "fullscreen")
+    assert in_picture(alex, "paper") == (x, 122, 1920, 1080)
+    s.cmd("fullscreen", w, "off")
+    wait_for(lambda: s.windows()[w]["height"] == high, "the frame to return")
+    # A title dragged into the extra space still snaps to that side.
+    a = s.spawn_window(1, "foot -T Notes -w 500x300")["id"]
+    alex.cmd("drag", *alex.spot("Notes", 100, 12), 10, 500)
+    wait_for(lambda: s.windows()[a]["tile"] == "left" and s.windows()[a]["width"] == 960,
+             "the left half")
+    assert in_picture(alex, "Notes")[:3] == (x, y, 960), alex.see()
+    # On an infinite desktop a pinned window keeps that size. The desktop
+    # itself can still be enlarged by as little as the person asks.
+    s.cmd("pin", a, "desktops", "on")
+    pinned = in_picture(alex, "Notes")
+    s.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    alex.cmd("view", "zoom", 1.03)
+    assert alex.see()["zoom"] == 1.03
+    assert in_picture(alex, "Notes") == pinned
+
+
+test_a_screen_just_larger_than_the_desktop.env = {"QOO_HEADLESS_SIZE": "1920x1080"}
+
+
 def test_windows_on_a_screen_of_ones_own(s):
     """A window's frame does there what it does at the main screen: it is
     carried by its title, made bigger by its edge, put against a side, and its
@@ -22724,7 +22781,7 @@ TESTS = [
     test_what_was_closed_before_is_closed,
     test_lending_says_yes_once,
     test_a_screen_of_ones_own,
-    test_windows_on_a_screen_of_ones_own,
+    test_a_screen_just_larger_than_the_desktop, test_windows_on_a_screen_of_ones_own,
     test_an_infinite_desktop_on_ones_own_screen,
     test_the_percentage_on_ones_own_screen,
     test_no_key_goes_out_of_sight, test_an_infinite_desktop_becomes_ordinary_in_use,
