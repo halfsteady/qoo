@@ -189,8 +189,9 @@ cursor coordinates or selection contents are logged.
 A failed input action includes a fixed reason word. For example,
 `result=1 why=front` means TextEdit was in front on the Mac.
 `offscreen` means its window was absent from the on-screen list, which
-can happen on another Space. The viewer gets one notice per window for
-that case. `twin` and `axtwin` mean duplicate window bounds. `axmatch`
+can happen on another Space. For each window, the viewer gets one
+notice for `offscreen` and one for `front` or `active` together. Each
+notice explains how to retry. `twin` and `axtwin` mean duplicate window bounds. `axmatch`
 means no Accessibility window matched. `main`, `focuswindow` and
 `focuselement` mean missing Accessibility attributes. `othermain`,
 `otherwindow` and `elementwindow` mean a window could not be confirmed

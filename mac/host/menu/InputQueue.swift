@@ -40,8 +40,8 @@ import CoreGraphics
     private let target: (UInt32) -> InputWindow?
     private let reply: (UInt32, UInt32, InputOutcome) -> Void
     private let caret: (InputWindow, CGRect?) -> Void
-    private let offscreen: (UInt32) -> Void
-    private var warned = Set<UInt32>()
+    private let notify: (UInt32, TypingNotice) -> Void
+    private var warned = [UInt32: Set<TypingNotice>]()
     private var displayed: InputWindow?
     private var pending = [Work]()
     private var active: Work?
@@ -56,14 +56,14 @@ import CoreGraphics
 
     init(driver: any DocumentDriver, history: WindowHistory, now: @escaping () -> TimeInterval,
          target: @escaping (UInt32) -> InputWindow?,
-         offscreen: @escaping (UInt32) -> Void = { _ in },
+         notify: @escaping (UInt32, TypingNotice) -> Void = { _, _ in },
          caret: @escaping (InputWindow, CGRect?) -> Void,
          reply: @escaping (UInt32, UInt32, InputOutcome) -> Void) {
         self.driver = driver
         self.history = history
         self.now = now
         self.target = target
-        self.offscreen = offscreen
+        self.notify = notify
         self.caret = caret
         self.reply = reply
     }
@@ -98,7 +98,7 @@ import CoreGraphics
     }
 
     func gone(_ id: UInt32) {
-        warned.remove(id)
+        warned.removeValue(forKey: id)
         focus = focus.filter { $0.value != id }
         cancel(id)
     }
@@ -176,7 +176,9 @@ import CoreGraphics
                 self.task = nil
                 if !Task.isCancelled {
                     self.history.input(work.action, since: self.started, result: result, why: why)
-                    if why == .offscreen && self.warned.insert(work.id).inserted { self.offscreen(work.id) }
+                    if let notice = why?.notice, self.warned[work.id, default: []].insert(notice).inserted {
+                        self.notify(work.id, notice)
+                    }
                     self.active = nil
                     self.anchor = next?.anchor.map { (work.id, $0) }
                     self.showCaret(next?.caret, in: work.window)

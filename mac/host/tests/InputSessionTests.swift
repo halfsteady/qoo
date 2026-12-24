@@ -51,6 +51,8 @@ extension MenuTests {
         }
         do {
             let driver = TestDriver()
+            source.rows.append(ListedWindow(number: 14, owner: owner, info: info))
+            defer { source.rows.removeLast() }
             var lines = [String](), packets = [Packet](), reader = Framer()
             apps.history = WindowHistory { lines.append($0) }
             let session = try AppSession(apps: apps, available: { true }, inputStatus: { .allowed },
@@ -62,7 +64,7 @@ extension MenuTests {
             try session.tick()
             try await wait { source.finished > 0 }
             try session.receive(id: 11, message: .focus(human, true))
-            let reasons: [InputReason] = [.front, .active, .offscreen, .offscreen, .twin, .axwindows,
+            let reasons: [InputReason] = [.front, .active, .offscreen, .offscreen, .front, .twin, .axwindows,
                                           .axmatch, .main, .focuswindow, .focuselement, .axread, .signature]
             for (i, reason) in reasons.enumerated() {
                 await driver.fail(reason)
@@ -72,13 +74,20 @@ extension MenuTests {
                 try await wait { packets.contains(expected) }
                 try check(lines.last?.hasSuffix("result=1 why=\(reason.rawValue)") == true)
             }
-            let notice = try Host.notice(1, InputReason.offscreen.advice).packet(id: 11)
-            try check(packets.filter { $0 == notice }.count == 1)
+            await driver.fail(.active)
+            try session.receive(id: 14, message: .focus(human, true))
+            try session.receive(id: 14, message: key(40, human))
+            let denied = try Host.result(40, 1).packet(id: 14)
+            try await wait { packets.contains(denied) }
+            let foreground = Host.notice(1, "TextEdit is in front on the Mac. Click another app there, then type here.")
+            let offscreen = Host.notice(1, "Bring the TextEdit document onto the current Mac desktop, leave another app in front, then type here.")
+            let expected = try [foreground.packet(id: 11), offscreen.packet(id: 11), foreground.packet(id: 14)]
+            try check(packets.filter { $0.kind == expected[0].kind } == expected)
             try check(!lines.contains { $0.contains("private marker") })
             try check(InputReason.allCases.allSatisfy { $0.rawValue.allSatisfy { $0.isLowercase && $0.isASCII } })
             session.shutdown()
             apps.history = WindowHistory()
-            print("PASS fixed diagnostics, no input text, unchanged RESULTs and one offscreen notice per window")
+            print("PASS fixed diagnostics, no input text, unchanged RESULTs and one notice per cause and window")
         }
         for reason in ["switch", "trust", "capture", "pause", "revoke", "lock", "stop", "disconnect", "close"] {
             var reader = Framer(), packets = [Packet]()

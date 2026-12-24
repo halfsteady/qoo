@@ -51,3 +51,18 @@ enum InputReason: String, Error, CaseIterable {
         }
     }
 }
+
+enum TypingNotice: String {
+    case foreground = "TextEdit is in front on the Mac. Click another app there, then type here."
+    case offscreen = "Bring the TextEdit document onto the current Mac desktop, leave another app in front, then type here."
+}
+
+extension InputReason {
+    var notice: TypingNotice? {
+        switch self {
+        case .front, .active: return .foreground
+        case .offscreen: return .offscreen
+        default: return nil
+        }
+    }
+}
