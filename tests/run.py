@@ -20370,7 +20370,7 @@ def test_qooers_table_explains_the_order(s):
             return next(r for r in rows if "window counts most" in r["value"])
 
         text = rule()
-        assert "General" in text["value"] and "desktop counts" in text["value"]
+        assert "in general" in text["value"] and "desktop counts more" in text["value"]
         assert text["visible"] and text["height"] <= (22 if c == 1 else 40), text
         assert text["y"] + text["height"] <= sheet_row(s, "column-0", c)["y"]
         for _ in range(8):
