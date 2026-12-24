@@ -9,7 +9,8 @@
 #   KEY          that key (~/.ssh/qoo-mac-window)
 #   FINGERPRINT  SHA256:… of the Mac, if you know it: then nothing is asked
 #   QOO_MAC      the qoo-mac to start (dist-mac/bin/qoo-mac here, ./dev mac bundle)
-#   HOST_PROGRAM where qoo-mac-host is on the Mac, for the line that is printed
+#   HOST_PROGRAM where qoo-mac-host is on the Mac, from / or from $HOME there, for the
+#                line that is printed (make -C mac/host install puts it in the usual place)
 # To undo it: qoo-mac --no-launcher NAME, and delete ~/.config/qoo/mac.*
 set -eu
 WAS=$(umask)
@@ -27,6 +28,10 @@ QOO_MAC=${QOO_MAC:-$(cd "$(dirname "$0")/.." && pwd)/dist-mac/bin/qoo-mac}
 [ -x "$QOO_MAC" ] || die "there is no $QOO_MAC: ./dev mac bundle makes it"
 case "$KEY$CONFIG" in *[\"\\%]*|*'
 '*) die "a folder with such a name cannot be written down for ssh" ;; esac
+HOST_PROGRAM=${HOST_PROGRAM:-'$HOME/Applications/Qoo Mac Host.app/Contents/MacOS/qoo-mac-host'}
+case "$HOST_PROGRAM" in *[\"\\\`]*|*'
+'*) die "HOST_PROGRAM: no quotes, backslashes or backticks" ;; '$HOME/'*|/*) ;; *) die "HOST_PROGRAM: from / or from \$HOME" ;; esac
+case "${HOST_PROGRAM#\$HOME}" in *'$'*) die "HOST_PROGRAM: \$HOME at the start, and no other \$" ;; esac
 mkdir -p "$CONFIG"
 
 # Is it that Mac? Its key says so, once somebody has compared it.
@@ -80,8 +85,8 @@ EOF
 (umask "$WAS"; exec "$QOO_MAC" --menu "$NAME")
 [ "${QUIET:-}" ] || cat <<EOF
 
-At the Mac, one line in ~/.ssh/authorized_keys lets this key start the host and
-nothing else. (Put in where qoo-mac-host is there, from /.)
+At the Mac, this one line in ~/.ssh/authorized_keys lets this key start the host
+and nothing else:
 
-restrict,command="${HOST_PROGRAM:-/PATH/TO/qoo-mac-host} --stdio" $(cat "$KEY.pub")
+restrict,command="exec \\"$HOST_PROGRAM\\" --stdio" $(cat "$KEY.pub")
 EOF
