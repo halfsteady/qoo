@@ -7,6 +7,7 @@
  * here goes through the same functions as in the menus. It is made of pieces, each at its
  * place in one of a few panes, and all of them are made anew whenever something changes.
  */
+#include <glib.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,7 +52,8 @@ static const char *const look_names[] = {"tab", "close", "header", "title", "tex
 enum does { DO_NOTHING, DO_TAB, DO_CLOSE, DO_BACK, DO_PERSON, DO_LET_IN, DO_KEEP_OUT, DO_END,
 	DO_FORGET, DO_GO, DO_RENAME, DO_COLOR, DO_PAUSE, DO_MORE, DO_ADMIN, DO_OPENS, DO_LEVEL,
 	DO_ASK_DESK, DO_ASK_WINDOW, DO_ASK_LEVEL, DO_PICK, DO_COLUMNS, DO_INVITE, DO_LEND,
-	DO_DROP, DO_COPY, DO_NEW_ENTRY, DO_NEW_PEOPLE, DO_NEW_AGENTS, DO_ADD, DO_NAME, DO_MAKE };
+	DO_DROP, DO_COPY, DO_NEW_ENTRY, DO_NEW_PEOPLE, DO_NEW_AGENTS, DO_ADD, DO_NAME, DO_MAKE,
+	DO_FIND, DO_CLEAR_FIND };
 
 enum aside { ASIDE_NONE, ASIDE_INVITE, ASIDE_MAKE }; // instead of somebody's page
 
@@ -92,6 +94,8 @@ struct qoo_qooers {
 	int first, columns; // of the table: where it begins, and how many there is room for
 	uint64_t drawn;
 	char copied[200]; // the address of this place, as it was then
+	bool searchable;
+	char find[64]; // the same name on the list and in the table
 	bool typing;   // a new name
 	char text[40];
 	char was[40];  // (they may be called something else by now)
@@ -404,6 +408,29 @@ static int add_person(struct qoo_qooers *app, struct qoo_person *who, int y) {
 	return y + h + 2;
 }
 
+/* Looking for a person by any part of the name on the screen. */
+static bool matches(const struct qoo_qooers *app, struct qoo_person *who) {
+	if (!app->find[0]) return true;
+	char *name = g_utf8_casefold(qoo_person_called(who), -1);
+	char *part = g_utf8_casefold(app->find, -1);
+	bool found = strstr(name, part) != NULL;
+	g_free(part);
+	g_free(name);
+	return found;
+}
+
+static void add_find(struct qoo_qooers *app, enum pane pane, int x, int y, int w) {
+	int clear = app->find[0] ? button_width(app, "Clear") + GAP : 0;
+	add(app, pane, LOOK_FIELD, DO_FIND, "find", app->find, x, y, w - clear, button_height(app));
+	if (clear) {
+		add_button(app, pane, DO_CLEAR_FIND, "clear-find", "Clear", QUIET, x + w - clear + GAP, y, clear - GAP);
+	}
+}
+
+static void no_match(struct qoo_qooers *app, enum pane pane, int x, int y, int w) {
+	add(app, pane, LOOK_HEAD, DO_NOTHING, "no-match", "No matching names", x, y + 6, w, 22);
+}
+
 /* What was lent to an agent that is not here yet, or did not come. */
 static int add_begun(struct qoo_qooers *app, struct qoo_server *server, int y) {
 	struct qoo_loan loans[QOO_MAX_INSTALLS];
@@ -435,14 +462,20 @@ static int add_begun(struct qoo_qooers *app, struct qoo_server *server, int y) {
 static void build_list(struct qoo_qooers *app, struct qoo_server *server) {
 	enum { ASKED, HERE, NAMED, AWAY };
 	static const char *const heads[] = {"Want to come in", "Here now", "Named accounts", "Been here"};
-	int y = 10, w = app->view[PANE_LIST].width;
+	struct wlr_box *list = &app->view[PANE_LIST];
+	int y = 10, w = list->width;
+	if (app->searchable) {
+		add_find(app, PANE_FRAME, list->x + EDGE, list->y + GAP, w - 2 * EDGE);
+		list->y += button_height(app) + GAP;
+		list->height -= button_height(app) + GAP;
+	}
 	for (int part = ASKED; part <= AWAY; part++) {
 		bool any = false;
 		struct qoo_person *who;
 		wl_list_for_each(who, &server->people, link) {
 			int is = who->entry == QOO_ENTRY_ASKED ? ASKED : is_here(who) ? HERE :
 				qoo_person_named(who) ? NAMED : AWAY;
-			if (is != part || (part == AWAY && !who->stays)) {
+			if (is != part || (part == AWAY && !who->stays) || !matches(app, who)) {
 				continue;
 			} else if (!any) {
 				y = add_head(app, PANE_LIST, heads[part], 18, y + (y > 10 ? 8 : 0), w - 36);
@@ -450,13 +483,13 @@ static void build_list(struct qoo_qooers *app, struct qoo_server *server) {
 			}
 			y = add_person(app, who, y);
 		}
-		if (part == HERE) {
+		if (part == HERE && !app->find[0]) {
 			y = add_begun(app, server, y);
 		}
 	}
+	if (y == 10 && app->find[0]) no_match(app, PANE_LIST, 18, y, w - 36);
 	app->full[PANE_LIST] += 8;
 	/* (At the foot, whatever is scrolled above them.) */
-	const struct wlr_box *list = &app->view[PANE_LIST];
 	bool owned = qoo_people_owned(server);
 	int x = list->x + EDGE, by = list->y + list->height + (FOOT_H - button_height(app)) / 2;
 	int invite = wide("Sans Bold 10", "Invite…"), lend = wide("Sans Bold 10", "Lend to an agent…");
@@ -879,6 +912,13 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 	if (page->height < 330) y = 6;
 	y = add_text(app, PANE_TOP, "Start with General. What is set for a desktop counts instead. "
 		"What is set for a window counts most.", x, y, w) + gap;
+	bool beside = app->searchable && n > app->columns && w >= 540;
+	int find_w = beside ? w - 280 : w;
+	if (find_w > 360) find_w = 360;
+	if (app->searchable) {
+		add_find(app, PANE_TOP, x, y, find_w);
+		if (!beside) y += button_height(app) + gap;
+	}
 	if (n > app->columns) { // (the others are to the left and right of those)
 		int bw = app->touch ? 46 : 38;
 		struct piece *p = add_button(app, PANE_TOP, DO_COLUMNS, "before", "‹", QUIET,
@@ -895,8 +935,9 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		} else {
 			snprintf(line, sizeof(line), "Desktop %d of %d", app->first + 1, n);
 		}
-		p = add(app, PANE_TOP, LOOK_TITLE, DO_NOTHING, "which", line, x, y,
-			w - 2 * bw - 2 * GAP, button_height(app));
+		int skip = beside ? find_w + 2 * GAP : 0;
+		p = add(app, PANE_TOP, LOOK_TITLE, DO_NOTHING, "which", line, x + skip, y,
+			w - skip - 2 * bw - 2 * GAP, button_height(app));
 		p->n = 2;
 		y += button_height(app) + gap;
 	}
@@ -925,11 +966,12 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 	while (!last) {
 		struct qoo_person *who = NULL;
 		if (link == &server->people) {
+			if (app->find[0]) break; // A search must not offer to change everybody else.
 			last = true; // (whoever is not in it)
 		} else {
 			who = wl_container_of(link, who, link);
 			link = link->next;
-			if (!is_somebody(who) || who->outside) {
+			if (!is_somebody(who) || who->outside || !matches(app, who)) {
 				continue;
 			}
 		}
@@ -973,7 +1015,11 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		}
 		y += h + GAP;
 	}
-	add_text(app, PANE_PAGE, "Press a square to change it. A frame marks a setting for that desktop.", x, y + 6, w);
+	if (y == 2) {
+		no_match(app, PANE_PAGE, x, y, w);
+	} else {
+		add_text(app, PANE_PAGE, "Press a square to change it. A frame marks a setting for that desktop.", x, y + 6, w);
+	}
 	app->full[PANE_PAGE] += 16;
 }
 
@@ -1158,6 +1204,12 @@ static bool build(struct qoo_qooers *app) {
 		app->who = who->id;
 		app->scroll[PANE_PAGE] = 0;
 	}
+	int people = 0;
+	wl_list_for_each(each, &server->people, link) {
+		if (each->stays || is_here(each)) people++;
+	}
+	app->searchable = people >= 10;
+	if (!app->searchable) app->find[0] = '\0';
 	app->n = 0;
 	memset(app->full, 0, sizeof(app->full));
 	memset(app->view, 0, sizeof(app->view));
@@ -1208,6 +1260,10 @@ static bool build(struct qoo_qooers *app) {
 				build_invite(app, server);
 			} else if (app->aside == ASIDE_MAKE) {
 				build_make(app, by);
+			} else if (who && list && !app->typing && !matches(app, who)) {
+				// Never offer to change somebody who is hidden by the search.
+				add_text(app, PANE_PAGE, "Choose a name to see what they may do.",
+					26, 20, app->view[PANE_PAGE].width - 52);
 			} else if (who) {
 				build_page(app, who);
 			} else {
@@ -1593,7 +1649,11 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 	}
 	case LOOK_FIELD:
 		fill(cr, b, 7, 0.08, 0.09, 0.11, 1);
-		frame(cr, b, 7, 1.5, own, 1);
+		bool editing = p->does != DO_FIND || (lit && app->keys && !app->typing);
+		frame(cr, b, 7, 1.5, own, editing ? 1 : lit ? 0.65 : 0.24);
+		if (p->does == DO_FIND && !p->label[0]) {
+			line_in(cr, FONT, "Find people", b->x + 14, b, b->width - 22, dim_color);
+		}
 		// Editing happens at the end. Keep the last letter and caret together.
 		w = wide(FONT, p->label);
 		cairo_save(cr);
@@ -1602,6 +1662,7 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		int shift = w > b->width - 22 ? w - (b->width - 22) : 0;
 		line_in(cr, FONT, p->label, b->x + 10 - shift, b, 0, text_color);
 		cairo_restore(cr);
+		if (!editing) return;
 		w -= shift;
 		cairo_set_source_rgb(cr, text_color[0], text_color[1], text_color[2]);
 		cairo_rectangle(cr, b->x + 11 + (p->label[0] ? w : 0), b->y + 7, 1.3, b->height - 14);
@@ -1793,6 +1854,7 @@ static void make(struct qoo_qooers *app) {
 		return;
 	}
 	app->who = who->id;
+	app->find[0] = '\0';
 	app->left[0] = '\0';
 	app->aside = ASIDE_NONE;
 	app->typing = false;
@@ -1825,6 +1887,16 @@ static void back_to_list(struct qoo_qooers *app) {
 	app->aside = ASIDE_NONE;
 }
 
+static void find_changed(struct qoo_qooers *app) {
+	strcpy(app->lit, "find");
+	app->scroll[PANE_LIST] = app->table_scroll = 0;
+	if (app->tab == TAB_TABLE) app->scroll[PANE_PAGE] = 0;
+	if (app->tab == TAB_PEOPLE) {
+		app->page = false;
+		app->aside = ASIDE_NONE;
+	}
+}
+
 /* Do what a piece is for. False if it has closed as a result. (What it does may have this
  * made again on the way, so it goes by a copy; and whoever has it open may be no admin by now.) */
 static bool run(struct qoo_launcher *launcher, const struct piece *from) {
@@ -1849,6 +1921,15 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 	bool change = who && can_change(app, who);
 	if (app->tab == TAB_TABLE) app->table_scroll = app->scroll[PANE_PAGE];
 	switch (p.does) {
+	case DO_CLEAR_FIND:
+		app->find[0] = '\0';
+		find_changed(app);
+		break;
+	case DO_FIND:
+		app->aside = ASIDE_NONE;
+		app->keys = true;
+		qoo_cursor_glass(by, &app->key_x, &app->key_y);
+		break;
 	case DO_TAB:
 		if (!app->who) {
 			app->left[0] = '\0';
@@ -2072,7 +2153,8 @@ static void next(struct qoo_qooers *app, int by) {
  * the same place on the screen, so the next arrow carries on from there. */
 static void page_by(struct qoo_qooers *app, int by) {
 	const struct piece *was = piece_named(app, app->lit), *best = NULL;
-	bool list = !app->view[PANE_PAGE].height || (was && was->pane == PANE_LIST);
+	bool list = !app->view[PANE_PAGE].height || (was && (was->pane == PANE_LIST ||
+		(was->does == DO_FIND && app->tab == TAB_PEOPLE)));
 	enum pane pane = app->asks.does ? PANE_PICK : list ? PANE_LIST : PANE_PAGE;
 	int before = app->scroll[pane], h = app->view[pane].height;
 	app->scroll[pane] += by * (h > 60 ? h - 60 : h);
@@ -2094,6 +2176,12 @@ static void page_by(struct qoo_qooers *app, int by) {
 	snprintf(app->lit, sizeof(app->lit), "%s", best ? best->id : "");
 }
 
+/* Back up by a whole character, also for a name in another alphabet. */
+static void erase_last(char *text) {
+	char *last = g_utf8_find_prev_char(text, text + strlen(text));
+	if (last) *last = '\0';
+}
+
 /* One key. False if it has closed as a result. */
 bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char *text) {
 	struct qoo_qooers *app = launcher->qooers;
@@ -2111,10 +2199,7 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 			if (app->aside) back_to_list(app);
 			return launcher->cursor->launcher == launcher && anew(launcher);
 		} else if (sym == XKB_KEY_BackSpace) {
-			while (len > 0 && ((unsigned char)app->text[len - 1] & 0xc0) == 0x80) {
-				len--;
-			}
-			app->text[len > 0 ? len - 1 : 0] = '\0';
+			erase_last(app->text);
 		} else if (text && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f &&
 				len + strlen(text) < sizeof(app->text)) {
 			strcat(app->text, text);
@@ -2124,6 +2209,36 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 		return anew(launcher);
 	}
 	app->keys = true;
+	// Only a visible field can take the keys. A name editor or picker has them first.
+	if (app->searchable && !app->asks.does && piece_named(app, "find")) {
+		bool field = !strcmp(app->lit, "find");
+		if (field && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter || sym == XKB_KEY_Down)) {
+			for (int i = 0; i < app->n; i++) {
+				struct piece *p = &app->pieces[i];
+				if (p->does != DO_PERSON || !in_reach(app, p)) continue;
+				if (sym != XKB_KEY_Down) return run(launcher, p);
+				strcpy(app->lit, p->id);
+				show(app);
+				return anew(launcher);
+			}
+			return true;
+		}
+		bool changed = true;
+		if (sym == XKB_KEY_Escape && app->find[0]) {
+			app->find[0] = '\0';
+		} else if (sym == XKB_KEY_BackSpace && app->find[0]) {
+			erase_last(app->find);
+		} else if (text && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f &&
+				(sym != XKB_KEY_space || field)) {
+			if (strlen(app->find) + strlen(text) < sizeof(app->find)) strcat(app->find, text);
+		} else {
+			changed = false;
+		}
+		if (changed) {
+			find_changed(app);
+			return anew(launcher);
+		}
+	}
 	switch (sym) {
 	case XKB_KEY_Escape:
 		if (app->asks.does) {

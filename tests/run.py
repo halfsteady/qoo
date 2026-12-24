@@ -20389,6 +20389,67 @@ def test_qooers_new_is_always_in_reach(s):
         assert sheet_row(s, "new-named", c)["visible"]
 
 
+def test_qooers_find_people(s):
+    """A search belongs to the list. Names being edited and the choice of a
+    level have their own keys, and a short list needs no search field."""
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
+    phone = s.cmd("audience", "new", f"person={owner['id']}", "screen=390x750")["audience"]["cursor"]
+    one = s.cmd("person", "named", text="North Studio")["person"]["id"]
+    two = s.cmd("person", "named", text="South Studio")["person"]["id"]
+    for tab in ("people", "table"):
+        assert "find" not in qooers(s, tab, phone)
+    s.cmd("person", "named", text="Zoé")
+    for n in range(35):
+        s.cmd("person", "named", text=f"Desk {n}")
+    s.cmd("audience", "new", f"person={two}", "screen=640x480")
+    for c in (1, phone):
+        key = lambda k: s.cmd("key", c, k)
+        rows = lambda: {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+        names = lambda prefix: {r["label"] for i, r in rows().items() if i.startswith(prefix)}
+        qooers(s, cursor=c)
+        assert "find" in rows() and rows()["find"]["visible"]
+        if c == phone:
+            click_row(s, "find", c)
+        s.type(c, "OÉ")
+        assert names("person-") == {"Zoé"}
+        key("BackSpace")
+        assert "North Studio" in names("person-")
+        key("Escape")
+        s.type(c, "TH st")
+        assert names("person-") == {"North Studio", "South Studio"}
+        s.type(c, "x")
+        assert not names("person-") and rows()["no-match"]["visible"]
+        assert "level-all" not in rows() and "door" not in rows()
+        key("BackSpace")
+        assert len(names("person-")) == 2
+        key("Escape")
+        assert len(names("person-")) >= 40
+        s.type(c, "nort")
+        key("Return")
+        assert sheet(s, c)["person"] == one and "level-all" in rows()
+        click_row(s, "rename", c)
+        s.type(c, " Draft")
+        assert rows()["name"]["label"] == "North Studio Draft"
+        key("Escape")
+        if c == phone:
+            click_row(s, "back", c)
+        assert names("person-") == {"North Studio"}
+        click_row(s, "clear-find", c)
+        click_row(s, "tab-table", c)
+        click_row(s, "find", c)
+        s.type(c, "outh")
+        assert names("row-") == {"South Studio"}
+        click_row(s, f"cell-{two}-1", c)
+        s.type(c, "x")
+        key("Escape")
+        assert "pick-title" not in rows() and names("row-") == {"South Studio"}
+        key("Escape")
+        assert "row-0" in rows() and len(names("row-")) >= 40
+        key("Escape")
+        assert not sheet(s, c)
+    s.alive()
+
+
 def test_long_names_in_qooers(s):
     """The end of a name still distinguishes two accounts or desktops. The
     choice of permissions spells out which person and which desktop."""
@@ -24206,7 +24267,7 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
-    test_qooers_table_explains_the_order, test_qooers_new_is_always_in_reach,
+    test_qooers_table_explains_the_order, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
     test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
