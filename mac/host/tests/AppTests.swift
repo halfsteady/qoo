@@ -12,19 +12,26 @@ import Foundation
     var hold = false
     var validating = false
     var valid = true
-    var pendingCatalog: CheckedContinuation<InitialCatalog?, Never>?
+    var pendingCatalog: CheckedContinuation<AppCatalog?, Never>?
     var blockCatalog = false
     var unavailable = false
-    func initialCatalog() async -> InitialCatalog? {
+    var useCaptureGate = false
+    var lookups = 0
+    func lookupCatalog() async -> AppCatalog? {
+        lookups += 1
         if unavailable { return nil }
         if blockCatalog {
             return await withCheckedContinuation { pendingCatalog = $0 }
         }
-        return InitialCatalog(apps: allowed, running: live, capture: source?.authorized == true)
+        return AppCatalog(apps: allowed, running: live, capture: source?.authorized == true)
     }
 
-    func permits(_ app: SharedApp) -> Bool { allowed.contains(app) }
-    func running(_ app: SharedApp) -> Bool { live.contains(app) }
+    var localCatalog: AppCatalog? { AppCatalog(apps: allowed, running: live, capture: source?.authorized == true) }
+    func makeSource(capture: @escaping () -> Bool) -> (any WindowSource)? {
+        if useCaptureGate { (source as? FakeWindows)?.captureGate = capture }
+        return source
+    }
+    func enabled(_ app: SharedApp) -> Bool { allowed.contains(app) }
     func icon(_ app: SharedApp) -> Data { asked.append(app); return png }
     func validateForOpen(_ app: SharedApp) async -> Bool {
         validating = true
@@ -183,6 +190,7 @@ extension MenuTests {
         try check(packets.contains(try Host.status(false, .viewOnly, 1, false).packet()))
         print("PASS OPEN checked after validation, slow check notice, stale IDs, failed signatures and lock")
 
+        try await renewalChecks()
         try await startupChecks(folder: folder)
         let local = try Local(folder: folder)
         let host = Sharing()
@@ -294,6 +302,64 @@ extension MenuTests {
         print("PASS relisten after two disconnects, lock ends sharing, explicit restart and Stop")
     }
 
+    static func renewalChecks() async throws {
+        let apps = FakeApps(), source = FakeWindows()
+        let app = SharedApp(bundle: "com.apple.TextEdit", name: "TextEdit",
+                            path: "/System/Applications/TextEdit.app", requirement: Data([1]))
+        apps.allowed = [app]
+        apps.source = source
+        apps.useCaptureGate = true
+        apps.blockCatalog = true
+        let owner = WindowOwner(app: 1, pid: 3, launched: .distantPast)
+        let info = WindowInfo(points: CGSize(width: 600, height: 500), title: "test")
+        source.rows = [ListedWindow(number: 11, owner: owner, info: info)]
+        var now: TimeInterval = 0
+        func snapshot(_ start: TimeInterval) -> AppCatalog {
+            AppCatalog(apps: [app], running: [app], capture: true, started: start)
+        }
+        var packets = [Packet](), reader = Framer()
+        let session = try AppSession(apps: apps, available: { true }, initial: snapshot(0),
+                                     now: { now }, inputStatus: { .allowed }) { data in
+            try reader.feed(data) { packets.append($0); return true }
+        }
+        defer { session.shutdown() }
+        try session.receive(id: 0, message: .hello(0, "fake", 0, 0, 1, [1]))
+        try session.receive(id: 0, message: .show(true))
+        try session.tick()
+        try await wait { source.streams[11] != nil }
+        let stream = source.streams[11]!
+        try check(source.verified == [owner] && stream.session.mayPublish())
+        now = 1
+        try session.tick()
+        try await wait { apps.pendingCatalog != nil }
+        now = 2
+        try session.tick()
+        try check(stream.session.mayPublish() && apps.lookups == 1)
+        now = 3
+        try check(!stream.session.mayPublish())
+        let point = Location(x: 12, y: 20, geometry: 1, held: 0)
+        try session.receive(id: 11, message: .button(ActorID(cursor: 3, who: 1), 1, point, 0, true))
+        try check(packets.last == Host.result(1, 3).packet(id: 11))
+        try check(packets.contains(Host.status(false, .viewOnly, 0, false).packet()))
+        try session.tick()
+        try check(stream.stopped && session.shown.isEmpty && apps.lookups == 1)
+        try check(packets.last == Host.appGone.packet(id: 1))
+        try session.receive(id: 1, message: .open)
+        now = 4.1
+        apps.pendingCatalog?.resume(returning: snapshot(1))
+        apps.pendingCatalog = nil
+        try await wait { (try? session.tick()) != nil && apps.pendingCatalog != nil }
+        try check(session.shown.isEmpty && !source.authorized && apps.lookups == 2 && apps.opened.isEmpty)
+        apps.pendingCatalog?.resume(returning: snapshot(now))
+        apps.pendingCatalog = nil
+        try await wait { session.shown == [2] }
+        try check(source.authorized)
+        apps.allowed = []
+        try session.refresh()
+        try check(session.shown.isEmpty && packets.last == Host.appGone.packet(id: 2))
+        print("PASS stalled renewal blocks pictures, input and OPEN, rejects late results, recovers and revokes immediately")
+    }
+
     static func startupChecks(folder: String) async throws {
         let local = try Local(folder: folder)
         let host = Sharing()
@@ -325,7 +391,7 @@ extension MenuTests {
         }
 
         func releaseCatalog() {
-            let late = InitialCatalog(apps: apps.allowed, running: [], capture: false)
+            let late = AppCatalog(apps: apps.allowed, running: [], capture: false)
             apps.pendingCatalog?.resume(returning: late)
             apps.pendingCatalog = nil
         }

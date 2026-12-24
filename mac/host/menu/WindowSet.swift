@@ -33,6 +33,7 @@ struct ListedWindow {
 @MainActor protocol WindowSource: AnyObject {
     var authorized: Bool { get }
     func list(_ apps: [UInt32: SharedApp]) async throws -> (windows: [ListedWindow], omitted: Set<UInt32>)
+    func verifyAttachments(_ candidates: Set<WindowOwner>) async
     func attach(_ window: ListedWindow, session: WindowSession,
                 failed: @escaping () -> Void) throws -> any WindowStream
 }
@@ -71,6 +72,7 @@ struct ListedWindow {
     private var expired = false
     private let grace: TimeInterval = 5
     private var permission: Bool?
+    private let permitted: (SharedApp) -> Bool
     private let inputStatus: () -> InputStatus
     private var lastStatus: InputStatus?
     private var input: InputQueue?
@@ -79,7 +81,9 @@ struct ListedWindow {
 
     init(peer: Connection, source: any WindowSource, history: WindowHistory, available: @escaping () -> Bool,
          now: @escaping () -> TimeInterval, discard: @escaping (UInt32, Bool) -> Bool,
-         inputStatus: @escaping () -> InputStatus = { .viewOnly }, driver: any DocumentDriver = TextEditDriver()) {
+         inputStatus: @escaping () -> InputStatus = { .viewOnly }, driver: any DocumentDriver = TextEditDriver(),
+         permitted: @escaping (SharedApp) -> Bool = { _ in true }) {
+        self.permitted = permitted
         self.peer = peer
         self.source = source
         self.history = history
@@ -111,13 +115,13 @@ struct ListedWindow {
               let (number, entry) = entries.first(where: { $0.value.id == id }),
               !entry.session.ended, entry.route.parent == 0, entry.route.role == 0,
               let size = entry.session.points, entry.session.pixels != nil,
-              let app = apps[entry.owner.app], InputWindow.eligible(app) else { return nil }
+              let app = apps[entry.owner.app], permitted(app), InputWindow.eligible(app) else { return nil }
         return InputWindow(id: id, number: number, owner: entry.owner, app: app, size: size, geometry: entry.session.geometry)
     }
 
     func begin(scale: CGFloat, capture: Bool? = nil) throws {
         self.scale = scale
-        try permissionChanged(capture)
+        try refreshPermissions(capture)
     }
 
     private func invalidateScan() {
@@ -126,7 +130,7 @@ struct ListedWindow {
         listing = nil
     }
 
-    private func permissionChanged(_ initial: Bool? = nil) throws {
+    func refreshPermissions(_ initial: Bool? = nil) throws {
         let authorized = initial ?? source.authorized
         let changed = permission != authorized
         if changed {
@@ -168,7 +172,7 @@ struct ListedWindow {
     func receive(_ id: UInt32, _ message: Viewer) throws {
         switch message {
         case .key, .focus, .leave, .scroll, .motion, .button:
-            try permissionChanged()
+            try refreshPermissions()
             if lastStatus != .allowed, case .button(_, let seq, _, _, _) = message {
                 try peer.send(.result(seq, 3), id: id)
                 return
@@ -240,7 +244,7 @@ struct ListedWindow {
     func tick() throws {
         guard !stopped, !peer.ended else { return }
         input?.tick()
-        try permissionChanged()
+        try refreshPermissions()
         guard permission == true, !apps.isEmpty else { return }
         for entry in entries.values { entry.stream.checkTimeout() }
         // Cancellation alone cannot make an unresponsive framework return.
@@ -268,14 +272,25 @@ struct ListedWindow {
             let result: (windows: [ListedWindow], omitted: Set<UInt32>)?
             do {
                 try Task.checkCancellation()
-                result = try await source.list(apps)
+                let inventory = try await source.list(apps)
+                try Task.checkCancellation()
+                let candidates = Set(inventory.windows.compactMap { row -> WindowOwner? in
+                    guard row.excluded == nil else { return nil }
+                    if let old = self?.entries[row.number], old.owner == row.owner,
+                       old.route.role == row.role, row.parent == 0, old.route.parent == 0,
+                       self?.retrying.contains(old.id) == false { return nil }
+                    return row.owner
+                })
+                await source.verifyAttachments(candidates)
+                try Task.checkCancellation()
+                result = inventory
             } catch { result = nil }
             history.returned(after: now() - started, cancelled: Task.isCancelled)
             guard let self, token == self.revision else { return }
             self.listing = nil
             guard !self.stopped, !self.peer.ended, self.available() else { return }
             do {
-                try self.permissionChanged()
+                try self.refreshPermissions()
                 guard self.permission == true else { return }
                 guard let result, self.now() - self.started < self.grace else {
                     try self.scanFailed(since: self.started)
@@ -359,11 +374,13 @@ struct ListedWindow {
             }
             try remove(row.number)
             guard !stopped, !peer.ended else { return }
+            guard let app = apps[row.owner.app], permitted(app) else { continue }
             let id = try allocate(row.number)
             let session = WindowSession(peer: peer, id: id, route: route, scale: scale)
             session.mayPublish = { [weak self] in
                 guard let self else { return false }
-                return self.apps[row.owner.app] != nil && self.available() && self.permission == true
+                return self.apps[row.owner.app] == app && self.permitted(app) &&
+                    self.available() && self.permission == true && self.source.authorized
             }
             let stream: any WindowStream
             do {

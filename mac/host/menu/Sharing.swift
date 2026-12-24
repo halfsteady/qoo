@@ -93,14 +93,19 @@ import IOKit.pwr_mgt
             }
             do {
                 guard self.canCheckTyping, self.screen() == .available else { throw InputReason.session }
-                guard let app = apps.allowed.first(where: InputWindow.eligible) else { throw InputReason.scope }
+                guard let catalog = await apps.lookupCatalog(),
+                      let app = catalog.apps.first(where: InputWindow.eligible), apps.enabled(app)
+                else { throw InputReason.scope }
+                try Task.checkCancellation()
                 guard self.trusted() else { throw InputReason.accessibility }
-                guard let source = apps.source, source.authorized else { throw InputReason.capture }
+                guard let source = apps.makeSource(capture: {
+                    catalog.capture && catalog.fresh(at: ProcessInfo.processInfo.systemUptime)
+                }), source.authorized else { throw InputReason.capture }
                 trace.begin(.inventory)
                 let inventory = try await source.list([1: app])
                 try Task.checkCancellation()
                 guard self.canCheckTyping, self.screen() == .available else { throw InputReason.session }
-                guard apps.permits(app) else { throw InputReason.scope }
+                guard apps.enabled(app) else { throw InputReason.scope }
                 guard self.trusted() else { throw InputReason.accessibility }
                 guard source.authorized else { throw InputReason.capture }
                 let rows = inventory.windows.filter {
@@ -242,10 +247,11 @@ import IOKit.pwr_mgt
         changed?()
         catalogTask = Task { [weak self] in
             guard !Task.isCancelled else { return }
-            let result = await apps.initialCatalog()
+            let result = await apps.lookupCatalog()
             guard let self, !Task.isCancelled, self.startup === start else { return }
             guard let result else { return start.cancel(.unavailable) }
             guard self.screen() == .available else { return self.stop() }
+            guard result.fresh(at: ProcessInfo.processInfo.systemUptime) else { return start.cancel(.expired) }
             guard let prefix = start.claim() else { return }
             apps.history.viewer(.catalog)
             self.startup = nil
@@ -254,7 +260,7 @@ import IOKit.pwr_mgt
         }
     }
 
-    private func serve(_ fd: Int32, done: DispatchSemaphore, initial: InitialCatalog? = nil,
+    private func serve(_ fd: Int32, done: DispatchSemaphore, initial: AppCatalog? = nil,
                        prefix: Data = Data(), start: ViewerStart? = nil) {
         guard phase == (initial == nil ? .waiting : .preparing) else { done.signal(); return }
         let next = Server(socket: fd)

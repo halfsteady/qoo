@@ -9,19 +9,40 @@ struct SharedApp: Codable, Hashable, Sendable {
     let requirement: Data
 }
 
-struct InitialCatalog: Sendable {
+struct AppCatalog: Sendable {
     let apps: [SharedApp]
     let running: Set<SharedApp>
     let capture: Bool
+    var started = ProcessInfo.processInfo.systemUptime
+    func fresh(at now: TimeInterval) -> Bool { now - started < 3 }
+}
+
+// Only local choices and a recent, complete verification may authorize
+// a viewer. A hung call cannot keep a previous decision alive.
+@MainActor final class CatalogCache {
+    private(set) var snapshot: AppCatalog
+    private let now: () -> TimeInterval
+
+    init(_ initial: AppCatalog, now: @escaping () -> TimeInterval) {
+        snapshot = initial
+        self.now = now
+    }
+
+    var fresh: Bool { snapshot.fresh(at: now()) }
+    var capture: Bool { fresh && snapshot.capture }
+
+    func accept(_ next: AppCatalog) {
+        guard next.started >= snapshot.started, next.fresh(at: now()) else { return }
+        snapshot = next
+    }
 }
 
 @MainActor protocol AppAccess: AnyObject {
-    func initialCatalog() async -> InitialCatalog?
-    var allowed: [SharedApp] { get }
+    func lookupCatalog() async -> AppCatalog?
+    var localCatalog: AppCatalog? { get }
     var history: WindowHistory { get }
-    var source: (any WindowSource)? { get }
-    func permits(_ app: SharedApp) -> Bool
-    func running(_ app: SharedApp) -> Bool
+    func makeSource(capture: @escaping () -> Bool) -> (any WindowSource)?
+    func enabled(_ app: SharedApp) -> Bool
     func icon(_ app: SharedApp) -> Data
     func validateForOpen(_ app: SharedApp) async -> Bool
     func open(_ app: SharedApp, completion: @escaping @MainActor @Sendable (Bool) -> Void)
@@ -33,7 +54,19 @@ struct InitialCatalog: Sendable {
     private let windows: WindowSet?
     private let available: () -> Bool
     private var greeted = false
-    private var initial: InitialCatalog?
+    private let cache: CatalogCache?
+    private let now: () -> TimeInterval
+    private var checking: Task<Void, Never>?
+    private var nextCheck: TimeInterval = 0
+
+    private var catalog: AppCatalog? {
+        guard let cache else { return apps.localCatalog }
+        return cache.fresh ? cache.snapshot : nil
+    }
+
+    private func permits(_ app: SharedApp) -> Bool {
+        apps.enabled(app) && catalog?.apps.contains(app) == true
+    }
     private(set) var lastPing = ProcessInfo.processInfo.systemUptime
     private var nextID: UInt32 = 0
     private var known = [UInt32: SharedApp]()
@@ -44,19 +77,26 @@ struct InitialCatalog: Sendable {
     private var lastOpen = [UInt32: TimeInterval]()
 
     init(apps: any AppAccess, available: @escaping () -> Bool,
-         initial: InitialCatalog? = nil,
+         initial: AppCatalog? = nil,
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          discard: @escaping (UInt32, Bool) -> Bool = { _, _ in false },
          inputStatus: @escaping () -> InputStatus = { .viewOnly }, driver: any DocumentDriver = TextEditDriver(),
          output: @escaping (Data) throws -> Void) throws {
         self.apps = apps
         self.available = available
-        self.initial = initial
+        self.now = now
+        let cache = initial.map { CatalogCache($0, now: now) }
+        self.cache = cache
+        nextCheck = now() + 1
         let connection = try Connection(helloSent: initial != nil, output: output)
         peer = connection
-        windows = apps.source.map { WindowSet(peer: connection, source: $0, history: apps.history,
-                                              available: available, now: now, discard: discard,
-                                              inputStatus: inputStatus, driver: driver) }
+        let source = apps.makeSource { cache?.capture ?? false }
+        windows = source.map { WindowSet(peer: connection, source: $0, history: apps.history,
+                                         available: available, now: now, discard: discard,
+                                         inputStatus: inputStatus, driver: driver,
+                                         permitted: { app in
+                                             apps.enabled(app) && (cache.map { $0.capture && $0.snapshot.apps.contains(app) } ?? true)
+                                         }) }
     }
 
     private func show(_ id: UInt32, _ on: Bool) throws {
@@ -72,8 +112,9 @@ struct InitialCatalog: Sendable {
 
     func refresh() throws {
         guard greeted, !peer.ended else { return }
-        try windows?.refreshInput()
-        let selected = initial?.apps ?? apps.allowed
+        try windows?.refreshPermissions()
+        let current = catalog
+        let selected = current?.apps.filter(apps.enabled) ?? []
         for id in known.keys.sorted() {
             guard let app = known[id], !selected.contains(app) else { continue }
             try show(id, false)
@@ -91,7 +132,7 @@ struct InitialCatalog: Sendable {
                 known[nextID] = app
             }
             let id = old ?? nextID
-            let live = initial?.running.contains(app) ?? apps.running(app)
+            let live = current?.running.contains(app) == true
             if old == nil || live != running.contains(id) {
                 if live { running.insert(id) } else { running.remove(id) }
                 try peer.send(.app(app.bundle, app.name, live), id: id)
@@ -118,7 +159,7 @@ struct InitialCatalog: Sendable {
             progress.cancel()
             guard let self, !self.peer.ended, self.known[id] == app else { return }
             // Recheck local consent after the asynchronous signature check.
-            guard valid, self.shown.contains(id), apps.permits(app), self.available() else {
+            guard valid, self.shown.contains(id), self.permits(app), self.available() else {
                 self.opened(id, ok: false)
                 return
             }
@@ -136,10 +177,9 @@ struct InitialCatalog: Sendable {
         case .hello(_, _, _, _, let scale, let codecs):
             guard codecs.contains(1) else { return try end("H.264 required", code: 2) }
             greeted = true
-            if let windows { try windows.begin(scale: CGFloat(scale), capture: initial?.capture) }
+            if let windows { try windows.begin(scale: CGFloat(scale), capture: cache?.capture) }
             else { try peer.send(.status(false, .viewOnly, 0, false)) }
             try refresh()
-            initial = nil
         case .ping(let token):
             lastPing = ProcessInfo.processInfo.systemUptime
             try peer.send(.pong(token))
@@ -148,7 +188,7 @@ struct InitialCatalog: Sendable {
             try refresh()
             for key in known.keys.sorted() { try show(key, on) }
         case .show, .open, .icon:
-            guard let app = known[id], apps.permits(app) else {
+            guard let app = known[id], permits(app) else {
                 if case .icon = message { try peer.send(.icon(Data()), id: id) }
                 else { try notice("This application is not shared on the Mac") }
                 return
@@ -172,10 +212,29 @@ struct InitialCatalog: Sendable {
     }
 
     func tick() throws {
-        if greeted { try windows?.tick() }
+        guard greeted, !peer.ended else { return }
+        if let cache {
+            if !cache.fresh && !known.isEmpty { try refresh() }
+            if now() >= nextCheck && checking == nil {
+                nextCheck = now() + 1
+                checking = Task { [weak self, apps] in
+                    let result = await apps.lookupCatalog()
+                    guard let self, !Task.isCancelled, !self.peer.ended else { return }
+                    self.checking = nil
+                    guard self.available() else { return }
+                    if let result { cache.accept(result) }
+                    do { try self.refresh() } catch { self.peer.disconnect() }
+                }
+            }
+        }
+        try windows?.tick()
     }
 
-    func shutdown() { windows?.stop() }
+    func shutdown() {
+        checking?.cancel()
+        checking = nil
+        windows?.stop()
+    }
 
     func end(_ reason: String, code: UInt8?) throws {
         guard !peer.ended else { return }

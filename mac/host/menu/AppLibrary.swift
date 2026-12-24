@@ -63,7 +63,10 @@ extension SharedApp {
     }
 
     let history = WindowHistory(log: WindowLog().submit)
-    var source: (any WindowSource)? { MacWindows(library: self) }
+    var localCatalog: AppCatalog? { nil }
+    func makeSource(capture: @escaping () -> Bool) -> (any WindowSource)? {
+        MacWindows(library: self, capture: capture)
+    }
     private let defaults: UserDefaults
     private let key = "LocalAppChoices"
     private let launchKey = "ShareOnLaunchApps"
@@ -156,18 +159,15 @@ extension SharedApp {
         choices.contains { $0.enabled && $0.app == app }
     }
 
-    func permits(_ app: SharedApp) -> Bool {
-        enabled(app) && app.matches()
-    }
-
     // Isolate potentially slow security, Launch Services and privacy
     // checks. Bound calls that survive cancellation in a system API.
     private var lookups = 0
-    func initialCatalog() async -> InitialCatalog? {
+    func lookupCatalog() async -> AppCatalog? {
         guard lookups < 2 else { return nil }
         lookups += 1
         defer { lookups -= 1 }
         let choices = checked
+        let started = ProcessInfo.processInfo.systemUptime
         let job = Task.detached(priority: .userInitiated) {
             let capture = CGPreflightScreenCaptureAccess()
             let apps = choices.filter { !Task.isCancelled && $0.matches() }
@@ -176,7 +176,7 @@ extension SharedApp {
                     $0.bundleURL?.resolvingSymlinksInPath().path == app.path
                 }
             })
-            return InitialCatalog(apps: apps, running: running, capture: capture)
+            return AppCatalog(apps: apps, running: running, capture: capture, started: started)
         }
         let catalog = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
         guard !Task.isCancelled, checked == choices else { return nil }
@@ -187,25 +187,19 @@ extension SharedApp {
         NSRunningApplication.runningApplications(withBundleIdentifier: app.bundle).filter { !$0.isTerminated }
     }
 
-    func running(_ app: SharedApp) -> Bool {
-        Self.instances(app).contains { $0.bundleURL?.resolvingSymlinksInPath().path == app.path }
-    }
-
     func validateForOpen(_ app: SharedApp) async -> Bool {
-        // Reopening a running copy can skip the bundle resource scan.
-        // If it quits during validation, refuse this OPEN instead of
-        // launching a new process on the strength of the lighter check.
-        let wasRunning = running(app)
-        let valid = await Task.detached(priority: .userInitiated) {
-            app.matches(full: !wasRunning, checkExecutable: true)
+        await Task.detached(priority: .userInitiated) {
+            let running = Self.instances(app)
+            guard running.allSatisfy({ $0.bundleURL?.resolvingSymlinksInPath().path == app.path }),
+                  app.matches(full: running.isEmpty, checkExecutable: true) else { return false }
+            let current = Self.instances(app)
+            return (running.isEmpty || !current.isEmpty) &&
+                current.allSatisfy { $0.bundleURL?.resolvingSymlinksInPath().path == app.path }
         }.value
-        return valid && (!wasRunning || running(app))
     }
 
     func open(_ app: SharedApp, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
-        guard permits(app),
-              Self.instances(app).allSatisfy({ $0.bundleURL?.resolvingSymlinksInPath().path == app.path })
-        else { completion(false); return }
+        guard enabled(app) else { completion(false); return }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
         config.addsToRecentItems = false

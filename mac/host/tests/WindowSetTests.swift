@@ -16,7 +16,12 @@ import CoreGraphics
 }
 
 @MainActor final class FakeWindows: WindowSource {
-    var authorized = false
+    var captureGate: (() -> Bool)?
+    private var granted = false
+    var authorized: Bool {
+        get { captureGate?() ?? granted }
+        set { granted = newValue }
+    }
     var rows = [ListedWindow]()
     var streams = [UInt32: FakeStream]()
     var hold = false
@@ -39,6 +44,9 @@ import CoreGraphics
         if fail { throw VideoError("Unavailable") }
         return (result, omitted)
     }
+
+    var verified = Set<WindowOwner>()
+    func verifyAttachments(_ candidates: Set<WindowOwner>) async { verified = candidates }
 
     func attach(_ window: ListedWindow, session: WindowSession,
                 failed: @escaping () -> Void) throws -> any WindowStream {
