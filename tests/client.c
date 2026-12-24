@@ -19,8 +19,9 @@
  *     frames NAME RRGGBB N         draw N times, waiting for the next frame each time
  *     dots NAME FROM N             draw N times without waiting, one dot more each
  *     sharp NAME, clear NAME       draw it twice as sharp, or see-through
- *     spot NAME X Y W H RRGGBB     draw that much of it in another colour, and say
- *                                  that only that is new
+ *     spot NAME X Y W H RRGGBB [frame]  draw that much of it in another colour, and
+ *                                  say that only that is new. With frame, report
+ *                                  when it is time to draw the next one
  *     plain NAME                   draw all of it, without any of those
  *     part NAME PARENT X Y W H RRGGBB  a surface of its own, in a window
  *     swap NAME RRGGBB             take that away, and at once put another there
@@ -270,9 +271,13 @@ static void painted(void *data, struct wl_callback *callback, uint32_t time) {
 	}
 }
 
-static void next_frame(struct surface *surface) {
+static void request_frame(struct surface *surface) {
 	static const struct wl_callback_listener listener = {painted};
 	wl_callback_add_listener(wl_surface_frame(surface->wl), &listener, surface);
+}
+
+static void next_frame(struct surface *surface) {
+	request_frame(surface);
 	draw(surface);
 }
 
@@ -861,6 +866,10 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "spot") && it->nspot < 128) {
 		it->spot[it->nspot++] = (struct spot){atoi(word[2]), atoi(word[3]), atoi(word[4]),
 			atoi(word[5]), color_of(word[6])};
+		if (!strcmp(word[7], "frame")) {
+			it->frames = 1;
+			request_frame(it);
+		}
 		paint(it, 1, -1, false);
 	} else if (!strcmp(word[0], "plain")) {
 		it->nspot = 0;

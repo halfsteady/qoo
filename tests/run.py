@@ -46,13 +46,13 @@ def script(name, folder="scripts"):
 qooctl = script("qooctl", "tools")
 
 
-def wait_for(predicate, what, timeout=10.0):
+def wait_for(predicate, what, timeout=10.0, *, interval=0.05):
     deadline = time.time() + timeout
     while time.time() < deadline:
         value = predicate()
         if value:
             return value
-        time.sleep(0.05)
+        time.sleep(interval)
     raise AssertionError(f"timed out waiting for {what}")
 
 
@@ -7427,7 +7427,7 @@ def fill(s, share):
         before = waiting()
         conn.sendall(b"me\n")
         try:
-            wait_for(lambda: waiting() > before, "one more", timeout=0.5)
+            wait_for(lambda: waiting() > before, "one more", timeout=0.5, interval=0.001)
         except AssertionError:
             conn.close()
             return held
@@ -7677,23 +7677,31 @@ def test_an_audience_goes_its_own_way(s):
     s.cmd("audience", aud, "window", a, "shown")
 
     def runs():
-        first = s.cmd("shot", "audience", aud)["png"]
-        time.sleep(0.4)
-        return first != s.cmd("shot", "audience", aud)["png"]
+        # See it advance twice so that a final pending frame isn't enough.
+        frames = {s.cmd("shot", "audience", aud)["png"]}
+
+        def advancing():
+            frames.add(s.cmd("shot", "audience", aud)["png"])
+            return len(frames) >= 3
+
+        return wait_for(advancing, "the clock to keep advancing", timeout=0.4)
     place = s.cmd("audience", aud, "see")["windows"]
     assert runs()
 
     # The people at the screen look elsewhere on it, and from further off.
+    def at_rest():
+        wait_for(lambda: not s.cmd("view", 1)["moving"], "their view to come to rest", timeout=0.5)
+
     s.cmd("view", 1, "pan", 700, -300)
     wait_for(lambda: s.windows()[a]["x"] != 200, "their view to move")
-    time.sleep(0.5)
+    at_rest()
     assert s.cmd("audience", aud, "see")["windows"] == place and runs()
     s.cmd("view", 1, "zoom", 0.5)
-    time.sleep(0.5)
+    at_rest()
     assert s.cmd("audience", aud, "see")["windows"] == place and runs()
     s.cmd("view", 1, "reset")
     s.cmd("view", 1, "to", a)
-    time.sleep(0.5)
+    at_rest()
 
     # Something covers it there; the screen turns to another desktop.
     cover = s.spawn_window(1, "foot -T cover -e cat")["id"]
@@ -10018,7 +10026,12 @@ def test_a_bar_under_a_pointer_that_rests(s):
         items = lambda: s.cmd("panel", cursor)["items"] if who == "ana" else s.cmd("panel")["items"]
         find = lambda kind, which: next(i for i in items() if (i["kind"], i["id"]) == (kind, which))
         middle = lambda i: (i["x"] + i["width"] // 2, i["y"] + i["height"] // 2)
-        under = lambda: (time.sleep(0.6), looks[who]().crop((0, 36, 1200, 160)))[1]
+
+        def under(title=None):
+            wait_for(lambda: (title is None or title in tip()["text"]) and not overview(s)["moving"],
+                     "the note to finish changing", timeout=0.6)
+            return looks[who]().crop((0, 36, 1200, 160))
+
         away = lambda: s.cmd("move", cursor, 600, 600)
         # The note about a window that is called something else by now.
         for title in (f"for {who}", f"for {who}, and a good deal longer than it was before that"):
@@ -10026,7 +10039,7 @@ def test_a_bar_under_a_pointer_that_rests(s):
             wait_for(lambda: tip()["showing"], "the note")
             before = under()
             call(note, title)
-            after = under()
+            after = under(title)
             assert title in tip()["text"] and tip()["showing"], tip()
             assert ImageChops.difference(before, after).getbbox(), (who, title)
             away()
@@ -14263,8 +14276,14 @@ class Told:
         self.at = len(self.said())
         with open(self.fifo, "w") as f:
             f.write(" ".join(str(w) for w in words) + "\n")
-        wait_for(lambda: f"did {words[0]}" in self.said()[self.at:], f"it to do {words}")
-        time.sleep(0.1)
+        done = lambda: f"did {words[0]}" in self.said()[self.at:]
+        if words[0] == "spot" and words[-1] == "frame":
+            # Keep the small updates on separate frames, even on a slow screen.
+            wait_for(lambda: done() and f"painted {words[1]}" in self.heard("painted"),
+                     f"a frame after {words}", interval=0.005)
+        else:
+            wait_for(done, f"it to do {words}")
+            time.sleep(0.1)
 
     def heard(self, *kinds):
         return [line for line in self.said()[self.at:] if line.split()[0] in kinds]
@@ -17490,7 +17509,7 @@ def test_titles_are_as_sharp_as_the_screen(s):
     s.cmd("focus", alex.cursor, a)
     alex.cmd("view", "near", a)
     alex.cmd("move", 200, 700)
-    time.sleep(0.8)
+    wait_for(lambda: in_picture(alex, "Notes")[2] > 350, "Notes up close", timeout=0.8)
     x, y, w, h = in_picture(alex, "Notes")
     zoom = w / s.windows()[a]["width"]
     assert w > 350 and zoom > 1, (x, y, w, h)
@@ -17500,8 +17519,12 @@ def test_titles_are_as_sharp_as_the_screen(s):
 
     def sharp(dense):
         s.cmd("audience", alex.id, "size", f"390x750@{dense}")
-        time.sleep(0.8)
-        seen = alex.picture()
+
+        def resized():
+            seen = alex.picture()
+            if seen.size == (390 * dense, 750 * dense):
+                return seen
+        seen = wait_for(resized, f"a picture at {dense}x", timeout=0.8)
         assert seen.size == (390 * dense, 750 * dense)
         return seen, {n: steepest(seen, [v * dense for v in box]) for n, box in parts.items()}
     from PIL import Image, ImageChops
@@ -17894,8 +17917,8 @@ def test_copies_of_what_comes_and_goes(s):
                 # (A few pictures with little in them: after one that is new all over,
                 # what is painted next is so too.)
                 for k in range(5):
-                    over.do("spot", "over", 150, 90 + k, 4, 1, f"{(edge * 5 + n * 40) % 255:02x}0000")
-                over.do("spot", "over", edge + n, 0, 1, 200, ("ffff00", "00ffff")[n % 2])
+                    over.do("spot", "over", 150, 90 + k, 4, 1, f"{(edge * 5 + n * 40) % 255:02x}0000", "frame")
+                over.do("spot", "over", edge + n, 0, 1, 200, ("ffff00", "00ffff")[n % 2], "frame")
                 got = below()
                 alex.cmd("view", "pan", 0, 30)  # (and so this is)
                 alex.cmd("view", "pan", 0, -30)
@@ -17921,8 +17944,8 @@ def test_copies_of_what_comes_and_goes(s):
         over.do("plain", "over")
         for n in (-1, 0):
             for k in range(5):
-                over.do("spot", "over", 6, 90 + k, 4, 1, f"{(edge * 5 + n * 40) % 255:02x}0000")
-            over.do("spot", "over", edge + n, 0, 1, 200, ("ffff00", "00ffff")[n % 2])
+                over.do("spot", "over", 6, 90 + k, 4, 1, f"{(edge * 5 + n * 40) % 255:02x}0000", "frame")
+            over.do("spot", "over", edge + n, 0, 1, 200, ("ffff00", "00ffff")[n % 2], "frame")
             got = end()
             look(s, 1, "pan", 0, 30)
             look(s, 1, "pan", 0, -30)
@@ -23121,8 +23144,13 @@ def test_what_is_closed_is_not_told(s):
         told = [alex.cmd("panel"), alex.see()]
         for kind, n in (("cursor", 1), ("desktop", 1), ("cursor", alex.cursor)):
             alex.cmd("move", *alex.item(kind, n))
-            time.sleep(0.8)
-            told.append(s.cmd("tips"))
+
+            def showing():
+                tips = s.cmd("tips")
+                if any(t["id"] == alex.cursor and t["on"] == {"kind": kind, "id": n}
+                       and t["showing"] for t in tips["cursors"]):
+                    return tips
+            told.append(wait_for(showing, f"the note about {kind} {n}", timeout=0.8))
         for sheet_words in (("settings", "qooers"), ("qooers",), ("qooers", 1), ("qooers", "table"), ("qooer", 1), ("window", mine), ("desktop", out, 1)):
             if s.q.cmd("sheet", alex.cursor, *sheet_words)["ok"]:
                 told.append(sheet(s, alex.cursor))
@@ -23821,7 +23849,7 @@ def test_two_viewers_miss_nothing(s):
                 alex.cmd("move", dice.randrange(390), dice.randrange(40, 400))
             elif what < 5:
                 app.do("spot", dice.choice(["one", "two"]), dice.randrange(200), dice.randrange(150),
-                       dice.randrange(1, 60), dice.randrange(1, 40), "%06x" % dice.randrange(1 << 24))
+                       dice.randrange(1, 60), dice.randrange(1, 40), "%06x" % dice.randrange(1 << 24), "frame")
             else:
                 s.cmd("focus", 1, ids[dice.choice(["one", "two"])])
             if n == times // 3:
@@ -23835,7 +23863,7 @@ def test_two_viewers_miss_nothing(s):
         app.do("plain", "two")
         # One small thing at a time: each buffer there is has missed the one before.
         for n in range(8):
-            app.do("spot", "one", 20 * n, 30, 9, 9, "ffffff")
+            app.do("spot", "one", 20 * n, 30, 9, 9, "ffffff", "frame")
             first.follow(quiet=0.06)
         for viewer in (first, second):
             same(viewer, (size, viewer is first, "small"))
@@ -23856,7 +23884,7 @@ def test_two_viewers_miss_nothing(s):
         alex.cmd("move", 5, 200)
         for viewer in (first, second):
             same(viewer, (size, viewer is first, "after"))
-        app.do("spot", "two", 0, 0, 300, 200, "%06x" % dice.randrange(1 << 24))
+        app.do("spot", "two", 0, 0, 300, 200, "%06x" % dice.randrange(1 << 24), "frame")
         for viewer in (first, second):
             same(viewer, (size, viewer is first, "and an app"))
     s.alive()
