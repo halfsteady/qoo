@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-private struct Page: TextLayout {
+struct Page: TextLayout {
     let value: NSString
     var missing = false
     var partial = false
@@ -41,6 +41,7 @@ private struct Page: TextLayout {
 
 @main struct TextNavigationTests {
     static func main() {
+        checkSelectionGestures()
         var page = Page(value: "abcd\nxy\nwxyz")
         func key(_ code: UInt16, _ at: Int, shift: Bool = false, anchor: Int? = nil, length: Int = 0) -> TextChange? {
             page.change(TextKey(code, letter: 0, held: shift ? 1 : 0, text: "")!,
