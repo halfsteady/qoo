@@ -577,6 +577,15 @@ static void source_send(void *data, struct wl_data_source *source,
 	close(fd);
 	if (!strcmp(copy_how, "once")) _exit(0);
 }
+/* Selection changes can arrive on every focus change. Leaving an old
+ * offer alive keeps its Wayland resource in the compositor as well. */
+static void selection_changed(struct wl_data_offer *offer) {
+	if (copied && copied != offer) {
+		wl_data_offer_destroy(copied);
+	}
+	copied = offer;
+}
+
 static void source_cancelled(void *data, struct wl_data_source *source) {
 	if (source == carrying) { // (and not what was copied, once something else is)
 		say("cancelled");
@@ -586,7 +595,7 @@ static void source_cancelled(void *data, struct wl_data_source *source) {
 		say("let-go %s", (char *)data);
 		if (source == mine) {
 			mine = NULL;
-			copied = NULL; // (what there is now it has yet to hear)
+			selection_changed(NULL); // (what there is now it has yet to hear)
 		}
 	}
 }
@@ -664,7 +673,7 @@ static void clipboard_drop(void *data, struct wl_data_device *device) {
 }
 static void clipboard_selection(void *data, struct wl_data_device *device,
 		struct wl_data_offer *offer) {
-	copied = offer;
+	selection_changed(offer);
 }
 static const struct wl_data_device_listener clipboard_listener = {
 	clipboard_offer, clipboard_enter, clipboard_leave, clipboard_motion,
