@@ -4400,6 +4400,49 @@ def test_reopen_screen_round_trip(s):
         home.offer(q, 0)
 
 
+def test_limits_while_a_screen_is_away(s):
+    """A window that waits for its screen is for whom it was there, not for whom the desktop it is on now is."""
+    q, out = s, screen_name(s)
+    dock = q.cmd("output-add", "1280x720", "DOCK")["name"]
+    robin, alex, kim = [Own(q, name, "1600x900") for name in ("Robin", "Alex", "Kim")]
+    level(q, robin.cursor, "desktop", dock, 1, "see")
+    level(q, alex.cursor, "desktop", dock, 1, "nothing")
+    level(q, kim.cursor, "desktop", out, 1, "see")
+    q.cmd("move", 1, 1700, 300)
+    w = q.spawn_window(1, "foot -T bluebell -w 500x300 cat")["id"]
+    assert q.windows()[w]["output"] == dock, q.windows()
+
+    def seen(who):
+        there = [n for n in who.see()["windows"] if n["title"] == "bluebell"]
+        return there and ("use" if q.q.cmd("click", who.cursor, *who.spot("bluebell"))["ok"] else "see")
+    for turn in range(2):
+        q.cmd("output-remove", dock)
+        wait_for(lambda: q.windows()[w]["output"] == out, "it to come here")
+        assert (seen(robin), seen(alex), seen(kim)) == ("see", [], "use"), (turn, seen(robin), seen(alex), seen(kim))
+        assert "access" not in q.windows()[w], q.windows()[w]
+        q.cmd("output-add", "1280x720", dock)
+        wait_for(lambda: q.windows()[w]["output"] == dock, "it to go home")
+    # Put somewhere on purpose, it is for whom that is.
+    q.cmd("output-remove", dock)
+    wait_for(lambda: q.windows()[w]["output"] == out, "it to come here")
+    q.cmd("send", w, "desktop", 2)
+    for who in (robin, alex, kim):
+        who.cmd("desktop", 2)
+        assert seen(who) == "use", who
+    # Whoever is kept to one desktop does not get what waits there for another.
+    q.cmd("send", w, "desktop", 1)
+    q.cmd("output-add", "1280x720", dock)
+    q.cmd("send", w, "screen", dock)
+    q.cmd("move", 1, 400, 300)
+    kim.cmd("desktop", 1)
+    q.cmd("sheet", 1, "person", kim.who)
+    click_row(q, "only")
+    assert q.cmd("settings")["settings"]["kept"] == f"n:Kim={out}:1"
+    q.cmd("output-remove", dock)
+    wait_for(lambda: q.windows()[w]["output"] == out, "it to come here")
+    assert not seen(kim), q.windows()[w]
+
+
 def test_reopen_screen_limits(s):
     """Two desktops fall onto one, but their windows keep different limits."""
     home, out = Reopening(s), "HEADLESS-1"
@@ -5299,6 +5342,31 @@ def test_reopen_window_limit_overlap(s):
         home.back(q)
         w = titled(q, "SCRIBBLE_MARKER")
         assert refused(q.q.cmd("click", robin.cursor, *robin.spot("SCRIBBLE_MARKER")), "denied")
+
+
+def test_reopen_window_limit_mixed(s):
+    """One person's limit from last time does not keep a lower one for everybody off them."""
+    home = Reopening(s)
+    tried = lambda q, robin: q.q.cmd("click", robin.cursor, *robin.spot("SCRIBBLE_MARKER"))
+    with home.session("first") as q:
+        q.cmd("set", "people.level", "see")
+        robin = Own(q, "Robin")
+        q.cmd("person", robin.who, "level", "all")
+        w = home.launch(q, "scribble")
+        q.cmd("person", robin.who, "window", w, "use")
+    for name in ("second", "third"):
+        with home.session(name) as q:
+            robin = Own(q, "Robin")
+            home.offer(q, 1)
+            home.back(q)
+            w = titled(q, "SCRIBBLE_MARKER")
+            if name == "second":
+                assert tried(q, robin)["ok"], w
+                q.cmd("person", "everyone", "window", w["id"], "see")
+            assert refused(tried(q, robin), "denied"), (name, w)
+            if name == "third":  # (and the one of their own is still there under it)
+                q.cmd("person", "everyone", "window", w["id"], "all")
+                assert q.windows()[w["id"]]["access"]["people"][str(robin.who)] == "use", q.windows()
 
 
 def test_reopen_window_limit_exception(s):
@@ -24503,7 +24571,7 @@ TESTS = [
     test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
-    test_reopen_screen_round_trip, test_reopen_screen_limits,
+    test_reopen_screen_round_trip, test_reopen_screen_limits, test_limits_while_a_screen_is_away,
     test_reopen_screen_overrides, test_reopen_screen_names, test_reopen_screen_old_access,
     test_reopen_screen_usual,
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
@@ -24520,7 +24588,7 @@ TESTS = [
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
     test_reopen_interrupted_launch, test_reopen_after_leaving, test_reopen_two_answers, test_reopen_two_owners,
     test_reopen_window_limit, test_reopen_window_limit_account, test_reopen_window_limit_damaged,
-    test_reopen_window_limit_changed, test_reopen_window_limit_overlap, test_reopen_window_limit_exception,
+    test_reopen_window_limit_changed, test_reopen_window_limit_overlap, test_reopen_window_limit_exception, test_reopen_window_limit_mixed,
     test_reopen_window_limit_first_frame,
     test_reopen_window_limit_save_failed, test_reopen_window_limit_locked,
     test_reopen_extra_window, test_reopen_token_over_guess, test_reopen_after_forgetting,

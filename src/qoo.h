@@ -491,6 +491,7 @@ struct qoo_server {
 	struct wl_event_source *sleep_timer, *sleep_frame;
 	bool sleep_pending;
 	unsigned test_sleep_ms;
+	struct qoo_away *away; // what was said of the desktops of screens that are not here
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
 
@@ -1433,6 +1434,9 @@ void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits);
 bool qoo_access_none(const struct qoo_access *access);
 bool qoo_access_counts(struct qoo_server *server, const struct qoo_access *access);
 struct qoo_access *qoo_desktop_access(struct qoo_output *output, int desktop);
+/* The same of the desktop that a window belongs to, wherever it is just now. */
+struct qoo_access *qoo_window_around(struct qoo_toplevel *toplevel);
+void qoo_access_away(struct qoo_output *output);
 enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
 	int desktop, enum qoo_why *why);
 enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *toplevel,

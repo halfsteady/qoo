@@ -354,13 +354,97 @@ enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
 	return desktop_level(who, qoo_desktop_access(output, desktop), why);
 }
 
-/* The desktop whose word counts for a window. (One that is on every desktop is not on
- * any of them; and one that is here because its screen has gone was not put here by
- * anybody.) */
+/* What was said of the ordinary desktops of a screen that is not here, for the windows
+ * that wait for it. */
+struct qoo_away {
+	struct qoo_away *next;
+	char screen[32];
+	struct qoo_access desktop[QOO_MAX_DESKTOPS];
+};
+
+static bool read_desktops(struct qoo_server *server, const char *screen, int first,
+	int count, struct qoo_access *access);
+
+static struct qoo_away *away_of(struct qoo_server *server, const char *screen) {
+	struct qoo_away *away = server->away;
+	while (away && strcmp(away->screen, screen)) {
+		away = away->next;
+	}
+	return away;
+}
+
+/* A screen goes, and its windows wait elsewhere for it. */
+void qoo_access_away(struct qoo_output *output) {
+	struct qoo_server *server = output->server;
+	const char *name = output->wlr_output->name;
+	/* (Not of those that no window waits for any more.) */
+	for (struct qoo_away **at = &server->away; *at;) {
+		bool waits = false;
+		struct qoo_toplevel *toplevel;
+		wl_list_for_each(toplevel, &server->toplevels, link) {
+			waits = waits || !strcmp(toplevel->home.screen, (*at)->screen);
+		}
+		if (waits && strcmp((*at)->screen, name)) {
+			at = &(*at)->next;
+			continue;
+		}
+		struct qoo_away *gone = *at;
+		*at = gone->next;
+		free(gone);
+	}
+	struct qoo_away *away = calloc(1, sizeof(*away));
+	if (!away) {
+		return; // (what is kept of it is read, then)
+	}
+	snprintf(away->screen, sizeof(away->screen), "%s", name);
+	for (int d = 0, n = 0; d < output->ndesktops; d++) {
+		if (!output->desktop_owner[d]) {
+			away->desktop[n++] = output->desktop_access[d];
+		}
+	}
+	away->next = server->away;
+	server->away = away;
+}
+
+/* What was said of the desktop whose word counts for a window. One that is on every
+ * desktop is not on any of them. One that is only here until its screen is back was not
+ * put here by anybody: what was said of where it belongs goes on counting. */
+struct qoo_access *qoo_window_around(struct qoo_toplevel *toplevel) {
+	const char *screen = toplevel->home.screen;
+	if (toplevel->sticky) {
+		return NULL;
+	} else if (!screen[0]) {
+		return qoo_desktop_access(toplevel->output, toplevel->desktop);
+	}
+	struct qoo_away *away = away_of(toplevel->server, screen);
+	if (!away && (away = calloc(1, sizeof(*away)))) { // (it was not here in this run)
+		snprintf(away->screen, sizeof(away->screen), "%s", screen);
+		read_desktops(toplevel->server, screen, 0, QOO_MAX_DESKTOPS, away->desktop);
+		away->next = toplevel->server->away;
+		toplevel->server->away = away;
+	}
+	int number = toplevel->home.desktop;
+	return away && number >= 0 && number < QOO_MAX_DESKTOPS ? &away->desktop[number] : NULL;
+}
+
 static enum qoo_level level_around(struct qoo_person *who, struct qoo_toplevel *toplevel,
 		enum qoo_why *why) {
-	bool loose = toplevel->sticky || toplevel->home.screen[0];
-	return qoo_level_on(who, loose ? NULL : toplevel->output, toplevel->desktop, why);
+	enum qoo_why spare;
+	why = why ? why : &spare;
+	const char *screen = toplevel->home.screen;
+	if (toplevel->sticky || !screen[0] || who->admin) {
+		return qoo_level_on(who, toplevel->sticky || screen[0] ? NULL : toplevel->output,
+			toplevel->desktop, why);
+	}
+	if (who->nkeeps) {
+		struct qoo_keep *keep = keep_on(who, screen);
+		int number = toplevel->home.desktop;
+		if (!keep || number < 0 || number >= QOO_MAX_DESKTOPS || !(keep->on & 1u << number)) {
+			*why = QOO_WHY_KEPT;
+			return QOO_NOTHING;
+		}
+	}
+	return desktop_level(who, qoo_window_around(toplevel), why);
 }
 
 /* Have they opened it, where that makes it theirs? */
@@ -433,8 +517,7 @@ enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *topleve
  * a limit stays one, whatever they may do around it just now. */
 void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits) {
 	if (qoo_access_none(&w->access)) return;
-	struct qoo_output *out = w->sticky || w->home.screen[0] ? NULL : w->output;
-	struct qoo_access *desk = qoo_desktop_access(out, w->desktop);
+	struct qoo_access *desk = qoo_window_around(w);
 	enum qoo_level usual = desk && desk->everyone ? desk->everyone :
 		qoo_level_chosen(w->server, false);
 	enum qoo_level all = w->access.everyone;
@@ -444,13 +527,14 @@ void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits) {
 	struct qoo_person *who;
 	wl_list_for_each(who, &w->server->people, link) {
 		bool opened = qoo_window_own(who, w), limited = false;
-		enum qoo_level base = opened ? at_most(who, QOO_ALL) :
-			qoo_level_on(who, out, w->desktop, NULL);
+		enum qoo_level base = opened ? at_most(who, QOO_ALL) : level_around(who, w, NULL);
 		enum qoo_level group = opened ? QOO_UNSAID : for_all(who, all);
 		enum qoo_level level = said(&w->access, who->id, true, &limited);
-		if (!level) {
-			if (group && group < base) qoo_access_limit(limits, 0, group);
-		} else if ((limited || level < base) && n < QOO_MAX_ACCESS) {
+		/* (What came back as a limit does not keep the rule for everybody off them.) */
+		if ((!level || limited) && group && group < base && (!level || group < level)) {
+			qoo_access_limit(limits, 0, group);
+		}
+		if (level && (limited || level < base) && n < QOO_MAX_ACCESS) {
 			own[n].who = who;
 			own[n].level = level;
 			own[n++].grant = !limited && group && level > group;

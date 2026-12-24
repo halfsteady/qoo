@@ -525,6 +525,41 @@ def test_rights():
         wait_for(lambda: "limits=" in q.about(id)["kept"], lambda: q.about(id)["kept"])
 
 
+def test_rights_stay():
+    """What somebody may not do with one, they may not when it comes again: however soon that was, and
+    wherever it is until its own screen is back."""
+    with Session("rights_stay") as q:
+        robin = qoo_tests.Own(q.s, "Robin", "1600x900")
+        may = lambda what, *to: q.cmd("person", robin.who, what, *to)
+        def tried(id):
+            there = [n for n in robin.see()["windows"] if n["title"] == q.window(id)["title"]]
+            return there and ("use" if q.s.q.cmd("click", robin.cursor, *robin.spot(there[0]["title"]))["ok"] else "see")
+        id = q.call(op="add", id="note", by=1, place={"output": "HEADLESS-1", "desktop": 1, "x": 300, "y": 200})["id"]
+        w = q.window(id)["id"]
+        wait_for(lambda: "near" not in q.about(id).get("kept", "near"), "where it is")
+        assert tried(id) == "use"
+        may("window", w, "nothing")
+        q.stop() # (at once)
+        q.serve()
+        q.window(id)
+        assert not tried(id), q.about(id)
+        q.run("remove", id)
+        # And what was said of the desktop it belongs to.
+        q.cmd("output-add", "1280x720", "DOCK")
+        may("desktop", "DOCK", 1, "see")
+        id = q.call(op="add", id="note", by=1, place={"output": "DOCK", "desktop": 1, "x": 300, "y": 200})["id"]
+        robin.cmd("widgets", "visit", q.window(id)["id"])
+        assert tried(id) == "see"
+        q.stop()
+        q.cmd("output-remove", "DOCK")
+        q.serve()
+        assert q.window(id)["output"] == "HEADLESS-1"
+        robin.cmd("widgets", "visit", q.window(id)["id"])
+        assert tried(id) == "see", q.about(id)
+        time.sleep(0.6)
+        assert "limits=" not in q.about(id)["kept"], q.about(id) # (that is said of the desktop, and not of this one)
+
+
 def test_from_its_menu():
     with Session("menu") as q:
         id = q.source(HEARS)

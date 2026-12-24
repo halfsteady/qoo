@@ -855,6 +855,7 @@ void qoo_desktop_output_gone(struct qoo_output *output) {
 		server->gone[slot].desktop = qoo_ordinary_number(output, output->desktop);
 	}
 	struct qoo_output *target = any_other_output(output);
+	qoo_access_away(output);
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (toplevel->output != output) {

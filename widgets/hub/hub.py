@@ -986,7 +986,7 @@ class Widget(Runner):
 
     async def end(self):
         self.gone = True
-        if not self.hub.over.is_set(): # removed or replaced before the delayed move notice arrived
+        if not self.hub.qoo.ended: # before the delayed notice of where it is, or who may use it, arrived
             await self.look(final=True)
         if self.question:
             await self.question.stop()

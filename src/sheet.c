@@ -435,7 +435,7 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 	int action = toplevel ? ACT_WIN_LEVEL : ACT_DESK_LEVEL;
 	const struct qoo_access *access = toplevel ? &toplevel->access :
 		&output->desktop_access[desktop], *around = toplevel ?
-		qoo_desktop_access(toplevel->output, toplevel->desktop) : NULL;
+		qoo_window_around(toplevel) : NULL;
 	add_header(sheet, toplevel ? "Who can use it" : "Who can use what is on it");
 	enum qoo_level usual = around && around->everyone ? around->everyone :
 		qoo_level_chosen(server, false);

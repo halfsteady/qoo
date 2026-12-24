@@ -515,7 +515,9 @@ void qoo_widget_person(struct qoo_cursor *cursor, bool gone) {
 	wl_list_for_each(toplevel, &cursor->server->toplevels, link) {
 		struct qoo_hands *hands = toplevel->hands;
 		struct hand *hand = hands ? hand_of(hands, cursor->id) : NULL;
-		qoo_widget_moved(toplevel); // (who may do what with it is kept, too)
+		if (hands && hands->tell) { // who may do what with it is kept, too, and at once
+			wl_event_source_timer_update(hands->tell, 1);
+		}
 		if (!hand) {
 			continue;
 		}
