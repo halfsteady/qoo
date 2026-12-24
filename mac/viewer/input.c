@@ -139,13 +139,13 @@ void input_shape(struct input *input) {
 	}
 }
 
-/* A host that never says when a press is to move its window (ASK) leaves that to us:
+/* A host that never says when a press is to move this app's window (ASK) leaves that to us:
  * whoever takes hold of the title bar and drags moves the window here. */
 static bool on_title(struct input *input) {
 	struct window *window = input->over;
 	double y = window ? input->y - window->offset_y : -1;
 	return window && window->toplevel && !window->fullscreen && !input->buttons &&
-		!input->instance->viewer->asks && y >= 0 && y < TITLE;
+		!input->instance->app->asks && y >= 0 && y < TITLE;
 }
 
 static void title_drag(struct input *input) {

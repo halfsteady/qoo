@@ -47,7 +47,7 @@ static void say_hello(struct viewer *viewer) {
 }
 
 bool reach(struct viewer *viewer) {
-	viewer->met = viewer->listed = viewer->asks = false;
+	viewer->met = viewer->listed = false;
 	viewer->pings = viewer->pongs = 0;
 	viewer->sequence = 0;
 	clips_start(viewer);

@@ -417,7 +417,7 @@ void apps_lost(struct viewer *viewer) {
 	struct app *app;
 	wl_list_for_each(app, &viewer->apps, link) {
 		app->id = 0;
-		app->shown = false;
+		app->shown = app->asks = false;
 	}
 	struct instance *instance;
 	wl_list_for_each(instance, &viewer->instances, link) {

@@ -88,7 +88,6 @@ struct viewer {
 	bool told;         // (there has been one)
 	uint64_t pings, pongs;
 	uint32_t sequence; // of the last press, key or scroll
-	bool asks;         // the host says itself when a press moves a window
 	uint8_t clipboard; // enum wire_clipboard: what is switched on at the Mac
 	uint32_t clips;    // the last CLIP
 	uint64_t secret;   // so that we know what was copied through this connection
@@ -107,6 +106,7 @@ struct app {
 	char *bundle, *name;
 	bool running;
 	bool shown; // its windows have been asked for
+	bool asks;         // the host says itself when a press moves a window of it
 	uint8_t *icon; // PNG, as it came
 	size_t icon_size;
 	char *token; // whoever asked for it gets the next window
