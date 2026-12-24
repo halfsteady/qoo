@@ -303,6 +303,79 @@ private func decisions() throws {
     print("PASS simulated element edits, click and drag decisions, scroll evidence, cancellation and one RESULT each")
 }
 
+private func titleBars() throws {
+    typealias Bar = FixtureDecisions.TitleBar
+    let bar = Bar(owner: 8, width: 480, height: 24, hit: .window)
+    let title = FixtureDecisions.Evidence(window: 8, element: 11, kind: .title, title: bar)
+    let here = Location(x: 118, y: 12, geometry: 1, held: 0)
+    func press(_ location: Location = here, who: ActorID = actor, button: UInt8 = 0) -> Viewer {
+        .button(who, 1, location, button, true)
+    }
+    func verifyAsk(_ ask: (UInt32, Host), id: UInt32, sequence: UInt32) throws {
+        let packet = try ask.1.packet(id: ask.0)
+        var body = Fields(packet.body)
+        let what = try body.u8(), n = try body.u32()
+        check(packet.id == id && packet.kind == 0x23 && packet.body.count == 5 && what == 1 && n == sequence)
+    }
+
+    var unoffered = FixtureDecisions()
+    unoffered.offered(9)
+    unoffered.turn(actor)
+    unoffered.decide(8, press(), title)
+    check(unoffered.asks.count == 1 && unoffered.requests.isEmpty)
+    try verifyResults(unoffered.results, [(8,3)])
+
+    for hit in [Bar.Hit.window, .toolbarBackground] {
+        var model = FixtureDecisions()
+        model.offered(9)
+        model.offered(8)
+        model.turn(actor)
+        var target = title
+        target.title?.hit = hit
+        model.decide(8, press(), target)
+        check(model.asks.count == 2 && model.requests.isEmpty)
+        try verifyAsk(model.asks[0], id: 9, sequence: 0)
+        try verifyAsk(model.asks[1], id: 8, sequence: 1)
+        try verifyResults(model.results, [(8,0)])
+        // The viewer releases after starting its local move. Even over a
+        // button this must not become a press, click or text selection.
+        let control = FixtureDecisions.Evidence(window: 8, element: 2, kind: .button)
+        model.decide(8, .motion(actor, point), control)
+        model.decide(8, button(2, false), control)
+        try verifyResults(model.results, [(8,0), (8,0)])
+        check(model.asks.count == 2 && model.requests.isEmpty)
+    }
+
+    func refused(_ target: FixtureDecisions.Evidence, _ event: Viewer, result: UInt8 = 3) throws {
+        var model = FixtureDecisions()
+        model.offered(8)
+        model.turn(actor)
+        model.decide(8, event, target)
+        check(model.asks.count == 1 && model.requests.isEmpty)
+        try verifyResults(model.results, [(8,result)])
+    }
+    for hit in [Bar.Hit.button, .documentIcon, .content, .unknown] {
+        var target = title
+        target.title?.hit = hit
+        try refused(target, press())
+    }
+    var target = title
+    target.title = nil
+    try refused(target, press())
+    target.title = Bar(owner: 9, width: 480, height: 24, hit: .window)
+    try refused(target, press())
+    target = title
+    target.verified = false
+    try refused(target, press())
+    try refused(title, press(who: other), result: 1)
+    try refused(title, press(button: 1))
+    try refused(title, press(Location(x: 118, y: 12, geometry: 2, held: 0)), result: 2)
+    for (x, y): (Float, Float) in [(-1, 5), (480, 5), (5, -1), (5, 24), (5, .nan)] {
+        try refused(title, press(Location(x: x, y: y, geometry: 1, held: 0)))
+    }
+    print("PASS simulated title-bar announcement, exact press ASK, release and rejected controls or stale hits")
+}
+
 @main struct Checks {
     static func main() throws {
         try geometry()
@@ -315,6 +388,7 @@ private func decisions() throws {
         try barriers()
         try overflow()
         try decisions()
+        try titleBars()
         print("PASS input order, simulated posts and RESULT packets")
     }
 }
