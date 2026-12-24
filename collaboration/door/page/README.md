@@ -20,9 +20,23 @@ When the gateway replies with `"signin": true`, it supplies the identity for thi
 | `in` | Their name, pointer colour, the participant list and **Open my view**. Only the machine owner sees **Open the admin screen** when the gateway offers it. |
 | `out` | Access denied, with no screen controls |
 
-Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. The first connection to a personal screen sends only `screen=own`, `width`, `height` and `scale`. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
+Asking opens `/ws?screen=ask` without starting a viewer. When the socket closes, the page checks access again. Approval reveals the screen choices. The first connection to a personal screen sends only `screen=own`, `width`, `height` and `scale`, and `as` or `new` for a named account. After leaving or losing a screen, the page checks access again before offering another connection. The gateway decides which requests to accept.
 
 The admin screen is the main screen of the host. Actions there run as admin. A signed-in visitor needs both `you.owner === true` and `main === true` to see the shield button. Other admins keep their admin badge. The page checks the same login, admission and ownership again before opening or resuming the main screen, and when the viewer wakes up. The gateway enforces the owner rule.
+
+### Named accounts
+
+The gateway sends the machine owner, and nobody else, a list called `yours`: accounts for this and that which only the owner can come in as. The page then shows **Named accounts** below the screen buttons. It ignores the list unless `signin` is true, `you.state` is `in` and `you.owner` is `true`. With no accounts it is one closed line. The page never says what an account may do. That is set in the Qooers app.
+
+| Field in `yours` | Meaning |
+| --- | --- |
+| `id` | 16 hex digits which stay the same when the account is renamed |
+| `name`, `color` | What it is called and the colour of its pointer |
+| `here`, `desktop` | Whether its view is open now, and at which desktop |
+
+Choosing one opens `screen=own` with `as=ID`. The name of a new one goes as `new=NAME`, which makes the account and opens its view in one step. If the owner types the name of an account in the list, the page opens that one. It checks names as described below and shows the gateway's reason when a name is refused. A refused name stays in the field, with the reason below it.
+
+The `here` reply of such a view also has `as` and `color`. From then on the page comes back with `as=ID`, so a lost connection never makes a second account. If the connection was lost before that reply, the page looks for the name in `yours` first. The toolbar, collapsed or not, and the title of the browser tab show the name of the account. Names and numbers of accounts are kept in memory only.
 
 ## Without sign-in
 
@@ -82,7 +96,13 @@ node collaboration/door/page/tests/page.cjs
 
 The test intercepts requests in the browser and supplies sample people, a fake RFB module and simulated WebSockets. It opens no server and uses no credentials or live screens. Set `QOO_PREVIEW` to an existing directory to save sample layout screenshots. Check the gateway's packaged noVNC module, real connection and touch behavior separately.
 
-To inspect actual keyboard, pointer and text messages, run the second offline test with a local noVNC tree containing `core/rfb.js` and `vendor/`. It defaults to `/usr/share/novnc` and was tested with noVNC 1.6.0.
+The owner's named accounts have a test of their own, which can run beside the first one.
+
+```sh
+node collaboration/door/page/tests/accounts.cjs
+```
+
+To inspect actual keyboard, pointer and text messages, run the third offline test with a local noVNC tree containing `core/rfb.js` and `vendor/`. It defaults to `/usr/share/novnc` and was tested with noVNC 1.6.0.
 
 ```sh
 NOVNC=/usr/share/novnc node collaboration/door/page/tests/input.cjs

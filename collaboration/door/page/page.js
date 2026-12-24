@@ -9,6 +9,7 @@ let pollTimer, poll, hideTimer;
 let mode = 'checking';
 let login = null, question = 0;
 let asking = null, askAfter = 0;
+let yours = [], accountsShown = false, refusedName = '';
 
 function read(key) {
   try { return localStorage.getItem('qoo.' + key); } catch { return null; }
@@ -78,16 +79,21 @@ function screenName(value) {
   return value.normalize('NFC').replace(/ +/g, ' ').replace(/^ | $/g, '');
 }
 
+function nameProblem(name) {
+  if (!name.trim()) return 'Enter a name.';
+  if (/[|,="\\]/.test(name)) return 'Names can’t contain | , = " or \\';
+  if (/[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(name)) {
+    return 'Remove invisible formatting characters from the name.';
+  }
+  if (encoder.encode(name).length > 39) {
+    return 'Shorten the name to 39 bytes. Some letters and emoji use more than one byte.';
+  }
+  return '';
+}
+
 function checkName() {
   const name = screenName(field.value);
-  let message = '';
-  if (!name.trim()) message = 'Enter a name.';
-  else if (/[|,="\\]/.test(name)) message = 'Names can’t contain | , = " or \\';
-  else if (/[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/.test(name)) {
-    message = 'Remove invisible formatting characters from your name.';
-  } else if (encoder.encode(name).length > 39) {
-    message = 'Shorten your name to 39 bytes. Some letters and emoji use more than one byte.';
-  }
+  const message = nameProblem(name);
   const error = $('name-error');
   if (error.textContent !== message) error.textContent = message;
   error.hidden = !message;
@@ -113,6 +119,49 @@ function showPeople(rows, status) {
   $('people').replaceChildren(...rows.map(person));
 }
 
+// The owner's own accounts for this and that. Nobody else is sent any.
+function showAccounts(rows) {
+  const before = JSON.stringify(yours);
+  yours = rows || [];
+  $('accounts').hidden = !rows;
+  // Leave the list alone while nothing changes: somebody may be on a button of it.
+  if (JSON.stringify(yours) === before) return;
+  const focused = $('yours').contains(document.activeElement) && document.activeElement.dataset.id;
+  $('accounts-count').hidden = !yours.length;
+  $('accounts-count').textContent = yours.length;
+  $('yours').replaceChildren(...yours.map(row => {
+    const button = label('button', '');
+    button.dataset.id = row.id;
+    button.append(pointer(row.color), label('bdi', row.name));
+    if (row.here === true) {
+      const place = label('span', '', 'place');
+      place.append(icon('monitor'), label('bdi', row.desktop || 'Open'));
+      button.append(place);
+    }
+    button.onclick = () => openAccount(row);
+    const li = document.createElement('li');
+    li.append(button);
+    return li;
+  }));
+  if (focused) ($('yours').querySelector(`[data-id="${focused}"]`) || $('accounts').firstElementChild).focus();
+  if (yours.length && !accountsShown) $('accounts').open = accountsShown = true;
+}
+
+function accountsOf(data) {
+  if (data.signin !== true || data.you?.state !== 'in' || data.you.owner !== true || !Array.isArray(data.yours)) return null;
+  return data.yours.filter(row => typeof row?.name === 'string' && /^[0-9a-f]{16}$/.test(row.id));
+}
+
+function accountError(message) {
+  $('account-error').textContent = message;
+  $('account-error').hidden = !message;
+  $('account').setAttribute('aria-invalid', String(!!message));
+}
+
+function openAccount(row) {
+  openScreen({ screen: 'own', as: row.id, who: row.name, color: row.color });
+}
+
 function stopPolling() {
   clearTimeout(pollTimer);
   poll?.abort();
@@ -125,7 +174,7 @@ function notice(text) {
 }
 
 // Only an explicit reply from the gateway can reveal the old name form.
-function entry(next, title, intro, main = false) {
+function entry(next, title, intro, main = false, accounts = null) {
   const manual = next === 'manual';
   const admitted = manual || next === 'in';
   const ask = next === 'new' || next === 'asked';
@@ -144,11 +193,14 @@ function entry(next, title, intro, main = false) {
   }
   $('main').hidden = !main;
   $('admin-note').hidden = !main || manual;
+  showAccounts(accounts);
   if ($('title').textContent !== title) $('title').textContent = title;
   if ($('intro').textContent !== intro) $('intro').textContent = intro;
   // A new tab may already find a pending request. Its age is unknown.
   if (next === 'asked' && !askAfter) askAfter = Date.now() + 60000;
   if (admitted || next === 'out') askAfter = 0;
+  // (Not while checking: a name that was refused is still there to be changed.)
+  if (!accounts && next !== 'checking') $('account').value = '';
   if ((admitted && ['asked', 'new'].includes(mode)) || (mode === 'out' && next !== 'out')) notice('');
   const button = $('ask');
   if (!ask && document.activeElement === button) $('title').focus();
@@ -157,6 +209,14 @@ function entry(next, title, intro, main = false) {
   if (button.ariaDisabled !== disabled) button.ariaDisabled = disabled;
   const label = next === 'asked' ? 'Ask again' : 'Ask to come in';
   if (button.textContent !== label) button.textContent = label;
+  // Why a new account could not be is said where its name is, if that is still there.
+  if (refusedName && next !== 'checking') {
+    if (accounts) {
+      accountError(refusedName);
+      $('account').focus();
+    } else notice(refusedName);
+    refusedName = '';
+  }
   // The heading already says “Access denied” on refusal.
   if (mode !== next) {
     $('access-status').textContent = mode === 'asked' && next === 'in' ?
@@ -189,7 +249,7 @@ function present(data) {
   const main = offersMain(data);
   let intro = 'Apps run on the host. Others may see what you open. Moving, editing or closing a window affects everyone who shares it. In your view, you can switch desktops and zoom independently.';
   if (main) intro += signed ? ' Only the owner can open the admin screen.' : ' Join the main screen to share the same view.';
-  entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your view', intro, main);
+  entry(signed ? 'in' : 'manual', main ? 'Choose a screen' : 'Open your view', intro, main, accountsOf(data));
   if (signed) {
     $('identity').replaceChildren(pointer(you.color), label('bdi', you.name));
     if (you.admin === true && you.owner !== true) $('identity').append(label('span', 'admin', 'badge'));
@@ -633,6 +693,7 @@ function heldInput(mount) {
 function allowed(choice, data) {
   if (choice.login !== null) {
     if (data.signin !== true || data.you?.state !== 'in' || data.you.login !== choice.login) return false;
+    if (choice.who) return data.you.owner === true;
     return choice.screen === 'own' || offersMain(data);
   }
   return (data.signin === undefined || data.signin === false) &&
@@ -681,6 +742,12 @@ function hereReply(session, reply) {
   if (session.own && (typeof reply.visit !== 'string' || !reply.visit)) return;
   session.id = null;
   if (session.own && typeof reply.key === 'string') previous.key = reply.key;
+  if (previous.create && typeof reply.as === 'string') {
+    previous.as = reply.as;
+    previous.color = reply.color;
+    delete previous.create;
+    showScreenLabel(session);
+  }
   if (session.check) {
     session.check.answer = reply;
     verify(session);
@@ -792,7 +859,7 @@ function interrupted(session, data, reason, needsAccess = false) {
   stop();
   $('lost-title').textContent = 'Connection interrupted';
   $('reason').textContent = reason || 'We couldn’t confirm the connection to your screen.';
-  $('retry').textContent = previous.screen === 'own' ? 'Resume my view' :
+  $('retry').textContent = previous.who ? 'Resume as ' + previous.who : previous.screen === 'own' ? 'Resume my view' :
     previous.login === null ? 'Resume main screen' : 'Resume admin screen';
   $('retry').disabled = false;
   $('retry').hidden = needsAccess || (!data && previous.screen === 'main');
@@ -805,7 +872,8 @@ function lost(session, reason, code) {
   if (active !== session) return;
   const message = reason || 'The connection to qoo was lost.';
   if (code === 1008 || (!session.live && !session.restarting && (mode === 'in' || previous.resuming))) {
-    notice(message);
+    if (previous.create && mode === 'in') refusedName = message;
+    else notice(message);
     leave();
     return;
   }
@@ -832,6 +900,13 @@ function lost(session, reason, code) {
 function showScreenLabel(session) {
   const admin = !session.own && previous.login !== null;
   $('controls').classList.toggle('admin', admin);
+  if (previous.who) {
+    for (const node of [$('state'), $('shared')]) {
+      node.replaceChildren(pointer(previous.color), label('bdi', previous.who));
+      node.title = 'You are here as ' + previous.who;
+    }
+    return;
+  }
   if (!admin) {
     $('state').textContent = session.own ? 'My view · shared windows' : 'Main, shared';
     $('shared').textContent = 'Main, shared';
@@ -853,13 +928,18 @@ async function openScreen(choice, restarting = false, checkedAccess) {
   choice.login = login;
   const session = active = { live: false, own: choice.screen === 'own', restarting };
   show('screen');
+  if (choice.who) document.title = 'qoo · ' + choice.who;
   const replacement = choice.connected;
   if (replacement) cover(true);
   fitScreen();
   $('state').textContent = 'Connecting…';
   $('controls').classList.remove('admin');
-  $('state').classList.toggle('shared', !session.own);
-  $('shared').hidden = session.own;
+  $('controls').classList.toggle('named', !!choice.who);
+  // (Whose screen it is stays readable, also on a phone.)
+  $('state').classList.toggle('shared', !session.own || !!choice.who);
+  $('shared').hidden = session.own && !choice.who;
+  $('shared').textContent = '';
+  for (const node of [$('state'), $('shared')]) node.removeAttribute('title');
   controls(true);
   const mount = document.createElement('div');
   session.release = heldInput(mount);
@@ -879,6 +959,13 @@ async function openScreen(choice, restarting = false, checkedAccess) {
     if (choice.screen === 'own') {
       openingSize = screenSize(mount);
       if (choice.name) url.searchParams.set('name', choice.name);
+      // The first try may have made the account without getting as far as a picture.
+      if (choice.create && checkedAccess) {
+        choice.as = accountsOf(checkedAccess)?.find(row => screenName(row.name) === choice.create)?.id;
+        if (choice.as) delete choice.create;
+      }
+      if (choice.create) url.searchParams.set('new', choice.create);
+      else if (choice.as) url.searchParams.set('as', choice.as);
       for (const key of ['width', 'height', 'scale']) url.searchParams.set(key, openingSize[key]);
       if (choice.key) url.searchParams.set('again', choice.key);
     }
@@ -916,6 +1003,7 @@ async function openScreen(choice, restarting = false, checkedAccess) {
         // A saved form value can also be a refused attempt. Only remember a
         // return hint after this viewer actually connected.
         if (choice.name) save('lastConnectedName', choice.name);
+        if (choice.who) $('account').value = '';
         watchSize(session, mount, openingSize);
       }
       showScreenLabel(session);
@@ -961,6 +1049,21 @@ $('main').onclick = () => {
   if (!$('main').hidden) openScreen({ screen: 'main' });
 };
 field.oninput = checkName;
+$('account').oninput = () => accountError('');
+$('create').onsubmit = event => {
+  event.preventDefault();
+  if (mode !== 'in' || $('accounts').hidden) return;
+  const name = screenName($('account').value);
+  const problem = nameProblem(name);
+  if (problem) {
+    accountError(problem);
+    $('account').focus();
+    return;
+  }
+  const there = yours.find(row => screenName(row.name) === name);
+  if (there) openAccount(there);
+  else openScreen({ screen: 'own', create: name, who: name });
+};
 $('join').onsubmit = event => {
   event.preventDefault();
   if (mode === 'in') return openScreen({ screen: 'own' });

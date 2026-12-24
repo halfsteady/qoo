@@ -222,6 +222,7 @@ class Web:
         self.came = self.heard = time.monotonic()
         self.closed = False
         self.at = None      # which screen, once they are at it
+        self.named = {}     # as which of the owner's accounts, if as one
         self.asked = None   # ... and what they asked before that
         self.shown = False  # has anything of it come to them
         self.key = os.urandom(12).hex()
@@ -661,6 +662,7 @@ class Door:
         elif asked.get("screen") == "own":
             if "as" in asked or "new" in asked:
                 who = await self.soon(web, self.somebody_else(who, asked))
+                web.named = {"as": who["account"][len(NAMED):], "color": who["color"]}
             await self.own(web, said, asked, who)
         elif asked.get("screen") == "main" and not self.options.no_main:
             await self.main(web, said, who)
@@ -899,7 +901,7 @@ class Door:
                     await asyncio.sleep(0.02)
             web.at = {"screen": "main"}
             if screen:
-                web.at = {"screen": "own", "visit": screen.visit, "key": web.key}
+                web.at = {"screen": "own", "visit": screen.visit, "key": web.key, **web.named}
             if web.asked:  # (who takes nothing of what is sent does not hold it up either)
                 await self.soon(web, self.is_here(web, web.asked))
             tasks += [asyncio.ensure_future(one) for one in (

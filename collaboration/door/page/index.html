@@ -55,6 +55,19 @@
         </form>
         <button id="main" hidden></button>
         <p id="admin-note" hidden>The main screen. What you do there is done as admin.</p>
+        <details id="accounts" hidden>
+          <summary>Named accounts <span id="accounts-count" hidden></span></summary>
+          <p id="accounts-note">Each opens a view of its own. What it may do is up to you, in the Qooers app.</p>
+          <ul id="yours" aria-label="Named accounts"></ul>
+          <form id="create" novalidate>
+            <label for="account">New account</label>
+            <div>
+              <input id="account" placeholder="Coding, music…" dir="auto" autocomplete="off" spellcheck="false" aria-describedby="account-error accounts-note">
+              <button>Create</button>
+            </div>
+            <p id="account-error" role="status" hidden></p>
+          </form>
+        </details>
         <noscript>Enable JavaScript to open a screen.</noscript>
       </section>
       <section class="presence" aria-labelledby="here">

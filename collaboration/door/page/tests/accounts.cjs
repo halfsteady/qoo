@@ -1,0 +1,226 @@
+// Optional offline browser check of the owner's named accounts. No listener,
+// live gateway, desktop or accounts.
+const { chromium } = require('playwright-core');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const mock = `
+export default class RFB extends EventTarget {
+  constructor(target, socket) {
+    super();
+    this.socket = socket;
+    target.append(document.createElement('canvas'));
+    socket.addEventListener('message', () => this.dispatchEvent(new Event('connect')));
+    socket.onclose = () => this.dispatchEvent(new Event('disconnect'));
+  }
+  focus() {}
+  sendKey() {}
+  disconnect() { this.socket.close(); }
+}`;
+
+const id = digit => digit.repeat(16);
+
+async function accounts(page, phone) {
+  const base = 'https://qoo.invalid', root = path.join(__dirname, '..');
+  const you = { login: 'sam@example.com', name: 'Sam', state: 'in', admin: true, owner: true, color: '#8ff2d8' };
+  const here = { ok: true, signin: true, you, main: true, people: [{ name: 'Sam', color: '#8ff2d8' }], yours: [] };
+  const sockets = [], probes = [], errors = [];
+  let refuse = '', silent = false;
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', error => errors.push(error));
+  await page.route('**/*', route => {
+    const at = new URL(route.request().url()).pathname;
+    if (at === '/api/here') return route.fulfill({ json: here });
+    if (at === '/novnc/core/rfb.js') return route.fulfill({ contentType: 'text/javascript', body: mock });
+    if (at === '/favicon.ico') return route.fulfill({ status: 404 });
+    return route.fulfill({ path: path.join(root, at === '/' ? 'index.html' : at.slice(1)) });
+  });
+  await page.routeWebSocket('**/*', ws => {
+    sockets.push(ws);
+    if (refuse) return ws.close({ code: 1008, reason: refuse });
+    ws.onMessage(data => {
+      if (/^here /.test(data)) probes.push(data.slice(5));
+    });
+    if (!silent) ws.send(Buffer.from('ready'));
+  });
+  const visible = selector => page.locator(selector).first().waitFor();
+  const hidden = selector => page.locator(selector).waitFor({ state: 'hidden' });
+  const poll = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const asked = () => new URL(sockets.at(-1).url()).searchParams;
+  const answer = (visit, key, more) => sockets.at(-1).send(JSON.stringify(
+    { to: 'here', id: probes.at(-1), ok: true, screen: 'own', visit, key, ...more }));
+  // How many attempts there have been, once this one has got as far as asking who is there.
+  const opened = async count => {
+    await visible('#display canvas');
+    for (let i = 0; i < 100 && probes.length < count; i++) await page.waitForTimeout(20);
+    assert.equal(probes.length, count);
+  };
+  const stored = () => page.evaluate(() => JSON.stringify([localStorage, sessionStorage, location.href]));
+  const picture = async name => {
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ' fits across');
+    if (process.env.QOO_PREVIEW) await page.screenshot({
+      path: path.join(process.env.QOO_PREVIEW, `qoo-accounts-${name}${phone ? '-phone' : ''}.png`)
+    });
+  };
+
+  // With none there is one quiet line, and nothing unfolds by itself.
+  await page.goto(base);
+  await visible('#accounts summary');
+  assert(await page.isHidden('#account') && await page.isHidden('#accounts-count'));
+  await picture('none');
+
+  // Nobody but the owner sees anything of it, whatever the reply says.
+  here.yours = [{ id: id('a'), name: 'Coding', color: '#f5c461', here: false, desktop: null }];
+  for (const other of [{ owner: false }, { state: 'out' }, { state: 'new' }]) {
+    here.you = { ...you, ...other };
+    await poll();
+    await hidden('#accounts');
+    assert.equal(await page.locator('#yours li').count(), 0);
+  }
+  here.you = you;
+  here.signin = false;
+  await poll();
+  await visible('#manual');
+  assert(await page.isHidden('#accounts'));
+  here.signin = true;
+
+  // They are listed, as text, and a refresh leaves the keyboard where it is.
+  here.yours.push({ id: id('b'), name: '<b>Music</b>', color: 'url(x)', here: true, desktop: 'Desktop 3' },
+    { id: 'not an id', name: 'Wrong' });
+  await poll();
+  await visible('#yours button');
+  assert.deepEqual(await page.locator('#yours button').allInnerTexts().then(all => all.map(one => one.replace(/\s+/g, ' ').trim())),
+    ['Coding', '<b>Music</b> Desktop 3']);
+  assert.equal(await page.innerText('#accounts-count'), '2');
+  await page.focus(`[data-id="${id('b')}"]`);
+  here.yours[0].here = true;
+  await poll();
+  await visible('text="Open"');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.id), id('b'));
+  await picture('some');
+
+  // Going in as one of them.
+  await page.click(`[data-id="${id('a')}"]`);
+  await opened(1);
+  assert.deepEqual([asked().get('screen'), asked().get('as'), asked().get('new'), asked().get('name')], ['own', id('a'), null, null]);
+  assert(asked().get('width') && asked().get('scale'));
+  await answer('one', 'key-one', { as: id('a') });
+  assert.equal(await page.title(), 'qoo · Coding');
+  assert.equal((await page.innerText('#state')).trim(), 'Coding');
+  await picture('inside');
+  await page.evaluate(() => { document.activeElement.blur(); });
+  await visible('#compact #shared');
+  assert.equal((await page.innerText('#shared')).trim(), 'Coding');
+  await picture('collapsed');
+
+  // Coming back to it is as the same one, with the key.
+  await sockets.at(-1).close({ code: 1013, reason: 'Gone for now.' });
+  await visible('#retry:enabled');
+  assert.equal(await page.innerText('#retry'), 'Resume as Coding');
+  await page.click('#retry');
+  await opened(2);
+  assert.deepEqual([asked().get('as'), asked().get('again')], [id('a'), 'key-one']);
+  await answer('one', 'key-two', { as: id('a') });
+  await hidden('#cover');
+  await page.click('#leave');
+  await visible('#yours button');
+  assert.equal(await page.title(), 'qoo · Choose a screen');
+
+  // My own view is my own again.
+  await page.click('#join button');
+  await opened(3);
+  assert.deepEqual([asked().get('as'), asked().get('new'), asked().get('again')], [null, null, null]);
+  assert.equal(await page.title(), 'qoo · Screen');
+  assert(!(await page.innerText('#state')).includes('Coding'));
+  assert(await page.isHidden('#shared'));
+  await page.click('#leave');
+  await visible('#yours button');
+
+  // A name that cannot be is said at once, one that qoo refuses is kept to be changed.
+  await page.fill('#account', 'a|b');
+  await page.press('#account', 'Enter');
+  await visible('text=/Names can’t contain/');
+  await page.fill('#account', '');
+  await page.click('#create button');
+  await visible('text="Enter a name."');
+  assert.equal(sockets.length, 3);
+  refuse = 'Somebody is called that already. Choose another name.';
+  await page.fill('#account', '  Sam ');
+  assert(await page.isHidden('#account-error'));
+  await page.press('#account', 'Enter');
+  await visible('#account:focus');
+  assert.equal(await page.innerText('#account-error'), refuse);
+  assert(await page.isHidden('#notice'));
+  assert.equal(asked().get('new'), 'Sam');
+  assert.equal(await page.inputValue('#account'), '  Sam ');
+  refuse = '';
+
+  // One step for a new one. It comes back as that one, not as another new one.
+  await page.fill('#account', 'Ausgänge');
+  await page.press('#account', 'Enter');
+  await opened(4);
+  assert.deepEqual([asked().get('new'), asked().get('as')], ['Ausgänge', null]);
+  await answer('two', 'key-three', { as: id('c'), color: '#17ad9a' });
+  await page.locator('#state svg[style*="rgb(23, 173, 154)"]').waitFor({ state: 'attached' });
+  assert.equal(await page.title(), 'qoo · Ausgänge');
+  // (Renamed since, in Qooers: it is known by its number.)
+  here.yours.push({ id: id('c'), name: 'Outings', color: '#ffffff', here: true, desktop: null });
+  await sockets.at(-1).close({ code: 1013 });
+  await visible('#retry:enabled');
+  await page.click('#retry');
+  await opened(5);
+  assert.deepEqual([asked().get('new'), asked().get('as'), asked().get('again')], [null, id('c'), 'key-three']);
+  await answer('two', 'key-four', { as: id('c') });
+  await page.click('#leave');
+  await visible('#yours button');
+  assert.equal(await page.inputValue('#account'), '');
+
+  // The name of one there is opens that one.
+  await page.fill('#account', ' Outings');
+  await page.press('#account', 'Enter');
+  await opened(6);
+  assert.deepEqual([asked().get('new'), asked().get('as')], [null, id('c')]);
+  await page.click('#leave');
+  await visible('#yours button');
+
+  // Made, but lost before it said so: the second try finds it by its name.
+  await page.fill('#account', 'Late');
+  await page.press('#account', 'Enter');
+  await opened(7);
+  assert.equal(asked().get('new'), 'Late');
+  here.yours.push({ id: id('d'), name: 'Late', color: '#ffffff', here: true, desktop: null });
+  await sockets.at(-1).close({ code: 1013 });
+  await visible('#retry:enabled');
+  await page.click('#retry');
+  await opened(8);
+  assert.deepEqual([asked().get('new'), asked().get('as')], [null, id('d')]);
+
+  // Whoever stops being the owner is not brought back as one.
+  await answer('three', 'key-five', { as: id('d') });
+  await sockets.at(-1).close({ code: 1013 });
+  await visible('#retry:enabled');
+  here.you = { ...you, owner: false };
+  delete here.yours;
+  const before = sockets.length;
+  await page.click('#retry');
+  await visible('#join button');
+  assert(await page.isHidden('#accounts'));
+  assert.equal(sockets.length, before);
+
+  assert.doesNotMatch(await stored(), /Coding|Music|Late|Outings|key-|aaaa|example/);
+  assert.deepEqual(errors, []);
+}
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true,
+    args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
+  try {
+    await Promise.all([
+      browser.newPage({ colorScheme: 'light' }).then(page => accounts(page, false)),
+      browser.newPage({ colorScheme: 'dark', hasTouch: true, isMobile: true, deviceScaleFactor: 3,
+        viewport: { width: 390, height: 844 } }).then(page => accounts(page, true))
+    ]);
+    console.log('PASS named accounts: owner only, list, coming in, coming back, new ones, refusals and names');
+  }
+  finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

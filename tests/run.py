@@ -18938,6 +18938,13 @@ def test_coming_in_as_somebody_else(s):
                    "desktop": "Desktop 1"}, one
     # As themselves beside it, and as another: each has a screen, and what is said of one is so for that.
     mine, films = come(me, "name=x").viewer(), come(me, "new=Films").viewer()
+    # The page hears which one it is, for coming back when it was new. As themselves they are none.
+    for viewer, which in ((work, (one["id"], told["color"])), (mine, (None, None))):
+        viewer.s.send(1, b"here 1")
+        while (said := viewer.s.message())[0] != 1:
+            pass
+        said = json.loads(said[1])
+        assert (said.get("as"), said.get("color")) == which, said
     assert len({people()[n]["audience"] for n in ("Sam", "Work one", "Films")}) == 3
     out = screen_name(s)
     s.cmd("person", people()["Work one"]["id"], "level", "nothing")
