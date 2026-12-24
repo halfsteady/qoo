@@ -128,6 +128,9 @@ struct WindowVisibility {
             guard authorized else { throw VideoError("Screen Recording unavailable") }
             let before = rows
             let frames = found.mapValues(\.frame)
+            // Distinguish an allowed lookup without usable frames from AX
+            // being off. resolve replaces this for each observed process.
+            for i in rows.indices { rows[i].ax = .unreadable }
             for (pid, items) in Dictionary(grouping: evidence, by: \.pid) {
                 if let who = selected[pid], WindowEvidence.resolve(items, frames: frames, rows: &rows) {
                     omitted.insert(who.app)

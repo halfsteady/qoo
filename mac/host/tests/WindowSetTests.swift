@@ -312,7 +312,120 @@ extension MenuTests {
         try check(source.streams[11]?.stopped == true && packets.suffix(2).map(\.kind) == [3, 2])
         try check(packets.last?.body.first == 3)
         print("PASS uncheck while scanning, permission loss, list failure and lock stop streams")
+        try await popupPacketChecks()
         try await discardChecks()
+    }
+
+    // The fixture supplies an explicit relationship. Exercise the actual
+    // host protocol independently of how a Mac app establishes that link.
+    private static func popupPacketChecks() async throws {
+        let source = FakeWindows()
+        source.authorized = true
+        var packets = [Packet]()
+        var reader = Framer()
+        let peer = try Connection { data in
+            try reader.feed(data) { packets.append($0); return true }
+        }
+        var lines = [String]()
+        let history = WindowHistory { lines.append($0) }
+        let windows = WindowSet(peer: peer, source: source, history: history, available: { true },
+                                now: { 0 }, discard: { _, _ in false })
+        defer { windows.stop() }
+        try windows.begin(scale: 1)
+        try windows.set(1, SharedApp(bundle: "test.app", name: "App", path: "/fake", requirement: Data([1])), shown: true)
+        let owner = WindowOwner(app: 1, pid: 3, launched: .distantPast)
+        var base = ListedWindow(number: 11, owner: owner, info: WindowInfo(points: CGSize(width: 600, height: 500), title: "A"))
+        var popup = ListedWindow(number: 12, owner: owner, info: WindowInfo(points: CGSize(width: 60, height: 22),
+                                 title: "B", offset: CGPoint(x: 160, y: 100)), role: 3, parent: 11)
+        func scan(_ rows: [ListedWindow]) async throws {
+            packets.removeAll()
+            source.rows = rows
+            let done = source.finished
+            try windows.tick()
+            try await wait { source.finished > done }
+        }
+        func checkPopup(x: Float, y: Float) throws {
+            guard let packet = packets.last else { throw VideoError("Missing popup") }
+            try check(packet.kind == 0x20 && packet.id == 12)
+            var fields = Fields(packet.body)
+            try check(fields.u32() == 1 && fields.u32() == 1 && fields.u32() == 1 && fields.u32() == 11)
+            try check(fields.u8() == 3 && fields.u8() == 0 && fields.float() == x && fields.float() == y)
+        }
+        try await scan([popup, base])
+        try check(packets.map(\.id) == [11, 12])
+        try checkPopup(x: 160, y: 100)
+        let stream = source.streams[12]
+        base.info = WindowInfo(points: CGSize(width: 720, height: 500), title: "A")
+        popup.info.offset = CGPoint(x: 280, y: 100)
+        try await scan([popup, base])
+        try check(packets.map(\.id) == [11, 12])
+        try checkPopup(x: 280, y: 100)
+        popup.info.offset = CGPoint(x: -5, y: 90)
+        try await scan([base, popup])
+        try check(packets.count == 1)
+        try checkPopup(x: -5, y: 90)
+        try await scan([base, popup])
+        try check(packets.isEmpty && stream === source.streams[12] && stream?.configurations.count == 1)
+        try await scan([popup])
+        try check(stream?.stopped == true && !packets.contains { $0.kind == 0x20 })
+        try check(Set(packets.filter { $0.kind == 0x21 }.map(\.id)) == [11, 12])
+        print("PASS confirmed popup offsets updated in the same scan without restarting capture, orphan removed")
+
+        try await scan([])
+        lines.removeAll()
+        func small(_ id: UInt32, _ width: Int, _ height: Int, _ ax: WindowEvidence.Kind = .unmatched) -> ListedWindow {
+            let info = WindowInfo(points: CGSize(width: width, height: height), title: "Window")
+            return ListedWindow(number: id, owner: owner, info: info, ax: ax)
+        }
+        let root = small(21, 600, 500, .standard)
+        let badge = small(22, 66, 20)
+        let compact = small(23, 400, 60)
+        let palette = small(24, 66, 20, .floating)
+        let tall = small(25, 400, 61)
+        let wide = small(26, 401, 60)
+        let off = small(27, 66, 20, .unavailable)
+        let bubble = small(28, 76, 45)
+        let rows = [root, badge, compact, palette, tall, wide, off, bubble]
+        try await scan(rows)
+        try check(packets.allSatisfy { $0.kind == 0x20 } && packets.map(\.id) == [21, 24, 25, 26, 27])
+        try check(source.streams[22] == nil && source.streams[23] == nil && source.streams[28] == nil)
+        try check(lines.filter { $0.contains("verdict=held") }.count == 3)
+        try await scan(rows)
+        try check(packets.isEmpty && lines.count == rows.count)
+        print("PASS unmatched badge, bubble and 400 by 60 held silently, listed palette, AX off and larger windows offered")
+
+        var changed = rows
+        changed.removeLast() // The bubble goes away without a WINDOW_GONE.
+        changed[1].ax = .unreadable
+        changed[2].ax = .unreadable
+        try await scan(changed)
+        try check(packets.isEmpty && source.streams[22] == nil && source.streams[23] == nil)
+        try check(lines.contains { $0.contains("number=22 ") && $0.contains("verdict=held") && $0.contains("ax=unreadable") })
+        changed[1].ax = .standard
+        changed[2] = small(23, 600, 500)
+        try await scan(changed)
+        try check(packets.map(\.id) == [22, 23])
+        for packet in packets {
+            try check(packet.kind == 0x20)
+            var fields = Fields(packet.body)
+            try check(fields.u32() == 1 && fields.u32() == 1 && fields.u32() == 1)
+            try check(fields.u32() == 0 && fields.u8() == 0)
+        }
+        let expanded = source.streams[23]
+        changed[1] = badge
+        changed[2] = compact
+        try await scan(changed)
+        try check(packets.count == 1 && packets.last?.id == 23 && packets.last?.kind == 0x20)
+        try check(expanded === source.streams[23] && source.streams[22]?.stopped == false)
+        print("PASS AX outage holds, match or growth offers independent windows, later shrink keeps the stream")
+
+        try await scan([])
+        try await scan([root, badge])
+        try check(packets.count == 1 && source.streams[22]?.stopped == true)
+        try await scan([root, small(22, 66, 20, .unavailable)])
+        try check(packets.count == 1 && packets.last?.kind == 0x20 && packets.last?.id != 22)
+        try check(source.streams[22]?.stopped == false)
+        print("PASS disappearance clears offer history, disabling AX releases a held window under a fresh ID")
     }
 
     static func historyChecks(folder: URL) async throws {

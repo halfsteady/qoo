@@ -13,7 +13,7 @@ struct WindowEvidence: Sendable {
     // Never log raw strings supplied by the app. Only the existing
     // dialog, sheet and floating cases affect routing.
     enum Kind: String, Sendable {
-        case unavailable, unmatched, ambiguous
+        case unavailable, unreadable, unmatched, ambiguous
         case standard, dialog, sheet, floating, systemFloating, other, unknown
 
         static func subrole(_ value: String?) -> Self {
