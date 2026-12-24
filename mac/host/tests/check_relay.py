@@ -28,12 +28,12 @@ def expect(p, line):
     assert p.stdout.readline() == line, p.stderr.read()
 
 
-def refuse(folder, reason=b"Start qoo-mac-share"):
+def refuse(folder, reason=b"Start qoo-mac-share", *, status=2, diagnostic=None):
     with start("relay", folder) as p:
         data, err = p.communicate(timeout=5)
-        if not folder.exists():
-            assert b"No local sharing session" in err
-        assert p.returncode == 1
+        assert p.returncode == status, (folder, p.returncode, err)
+        if diagnostic is not None:
+            assert err.strip() == diagnostic, err
         for kind, prefix in [(1, b"QMAC"), (2, b"\x03")]:
             n, k, flags, target = struct.unpack_from(">IHHI", data)
             assert (k, flags, target) == (kind, 0, 0)
@@ -52,9 +52,10 @@ def busy(folder):
 
 def paths(base):
     folder = base / "share"
-    refuse(folder)
+    refuse(folder, status=1, diagnostic=b"No local sharing session. Start qoo-mac-share or Qoo Mac Host on the Mac.")
     assert not folder.exists()
     folder.mkdir(mode=0o700)
+    refuse(folder, status=1, diagnostic=b"No local sharing session")
     link = base / "link"
     link.symlink_to(folder)
     busy(link)
@@ -62,7 +63,7 @@ def paths(base):
     busy(base / ("z" * 110))
     folder.chmod(0o755)
     busy(folder)
-    refuse(folder)
+    refuse(folder, diagnostic=b"Need a private sharing folder owned by this user with mode 0700")
     folder.chmod(0o700)
     path = folder / "s"
     path.write_bytes(b"keep")
@@ -84,6 +85,8 @@ def paths(base):
         inode = path.stat().st_ino
         busy(folder)
         assert path.stat().st_ino == inode
+    refuse(folder, status=1, diagnostic=b"Cannot connect to local sharer")
+    assert path.stat().st_ino == inode
     # A dead listener leaves a socket. The next explicit start recovers it.
     with start("listen", folder) as share:
         expect(share, b"waiting\n")
@@ -91,12 +94,13 @@ def paths(base):
         with start("relay", folder) as relay:
             expect(share, b"connected\n")
             assert not path.exists()
-            refuse(folder, b"Only one viewer")
+            refuse(folder, b"Only one viewer",
+                   diagnostic=b"The Mac sharing session is busy. Only one viewer can connect.")
             busy(folder)
             check_live.check(relay, 3)
             assert relay.wait(timeout=5) == 0, relay.stderr.read()
             assert share.wait(timeout=5) == 0, share.stderr.read()
-        refuse(folder)
+        refuse(folder, status=1, diagnostic=b"No local sharing session")
 
 
 @contextmanager
@@ -149,14 +153,16 @@ def duplex():
         except socket.timeout:
             pass
         conn.shutdown(socket.SHUT_WR)
-        assert p.wait(timeout=12) != 0 and b"timed out" in p.stderr.read()
+        assert p.wait(timeout=12) == 2 and b"timed out" in p.stderr.read()
     with pair() as (p, conn):
         p.stdin.close()
         assert conn.recv(1) == b""
-        assert p.wait(timeout=5) != 0 and b"timed out" in p.stderr.read()
+        assert p.wait(timeout=5) == 2 and b"timed out" in p.stderr.read()
 
 
 if __name__ == "__main__":
+    usage = subprocess.run(["build/qoo-mac-host"], capture_output=True, timeout=5)
+    assert usage.returncode == 2 and usage.stderr == b"qoo-mac-host: usage: qoo-mac-host --stdio\n"
     duplex()
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         paths(Path(root))

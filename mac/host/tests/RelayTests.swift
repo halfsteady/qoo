@@ -25,7 +25,7 @@ import Foundation
             }
         } catch {
             FileHandle.standardError.write(Data("\(error)\n".utf8))
-            exit(1)
+            exit(CommandLine.arguments[1] == "relay" ? relayFailureStatus(error) : 1)
         }
     }
 }

@@ -261,6 +261,11 @@ after accepting a viewer. After an interrupted wait the next start
 checks for a stale socket. The relay opens no TCP port and cannot start
 the desktop program. It allows two seconds for final messages after EOF.
 
+The relay exits with 0 on success. Only a missing sharing folder,
+missing socket or refused stale socket with no active session returns
+1, so the viewer can wait for sharing to start. Other errors, including
+a busy session, an unsafe folder or a timeout, return 2.
+
 - In picker mode the initial app list is empty. The viewer's `--list`
   and named-app modes cannot choose a window. Leave app names out.
   The first SHOW opens the picker. Heartbeats continue while you choose
