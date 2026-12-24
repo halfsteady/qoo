@@ -334,7 +334,9 @@ def test_mac_title_bar_of_a_host_that_never_asks(s):
         s.cmd("move", 1, x + dx, y + dy)
         s.cmd("button", 1, "left", "down")
         for step in range(1, 5):
+            time.sleep(0.02)  # (80 ms in all: a quick hand)
             s.cmd("move", 1, x + dx + by[0] * step // 4, y + dy + by[1] * step // 4)
+        time.sleep(0.02)
         s.cmd("button", 1, "left", "up")
 
     drag(100, 10)
@@ -1130,17 +1132,22 @@ def titles(s):
     return sorted(w["title"] for w in s.windows().values())
 
 
+def take(s, w, x, y):
+    """The button is down there. Pull a little, as a hand does, until the window follows."""
+    was, pulled = content(s, w), iter(range(6, 200))
+    wait_for(lambda: s.cmd("move", 1, x + next(pulled), y) and content(s, w)[:2] != was[:2], "it to follow")
+
+
 def put(s, mac, w, x, y):
     """Drag it there by its title bar."""
-    was, count = content(s, w), len(mac.said("button", w.id))
-    mac.on["button"] = lambda w, m: m["down"] and mac.ask(w, fakemac.MOVE, m["sequence"])
+    was, before = content(s, w), len(mac.said("button", w.id))
     s.cmd("move", 1, was[0] + 20, was[1] + 10)
     s.cmd("button", 1, "left", "down")
-    wait_for(lambda: len(mac.said("button", w.id)) == count + 2, "the Mac to be let go of")
+    take(s, w, was[0] + 20, was[1] + 10)
     s.cmd("move", 1, x + 20, y + 10)
     s.cmd("button", 1, "left", "up")
     wait_for(lambda: content(s, w)[:2] == (x, y), "it to have moved")
-    mac.on.pop("button")
+    assert len(mac.said("button", w.id)) == before, "the Mac heard of it"
     s.cmd("move", 1, 1590, 890)  # (the pointer has a colour too)
 
 
