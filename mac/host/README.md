@@ -23,6 +23,25 @@ From the repository root on the Mac, `make -C mac/host host` builds
 identifier is `com.halfsteady.qoo.mac-host`. The two desktop hosts share
 the same socket and lock. Starting a second host leaves the first alone.
 
+### Install for this Mac account
+
+Quit Qoo Mac Host first. From the repository root, `make -C mac/host install`
+builds, signs and verifies both programs and installs them together at
+`~/Applications/Qoo Mac Host.app`. The relay has a fixed location inside
+the app at `Contents/MacOS/qoo-mac-host`. Quote the full path when using
+it in a shell. The installer prints the paths and both SHA-256 checksums.
+It never launches the app or configures SSH.
+
+On replacement and `make -C mac/host uninstall`, the previous copy moves
+to a unique hidden directory under `~/Applications`. Keep the printed
+backup path. To restore it, quit the app, uninstall any newer copy and
+move the saved `host.backup` back as `~/Applications/Qoo Mac Host.app`.
+Uninstall leaves preferences and system privacy settings alone.
+
+`make -C mac/host check-install` uses inert files in a temporary home,
+with simulated process and signature checks. It exercises replacement,
+rollback, running-app refusal, backups, and removal.
+
 ### Optional TextEdit input (under review)
 
 The local **Allow typing and clicking from qoo** switch applies to the
