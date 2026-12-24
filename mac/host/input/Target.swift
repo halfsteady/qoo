@@ -196,7 +196,12 @@ private struct SwiftField: View {
             if step.control == .first, let editor, editor.string == "abc" {
                 editor.setSelectedRange(step == .replace ? NSRange(location: 1, length: 1) : NSRange(location: 3, length: 0))
             }
-            text.setSelectedRange(NSRange(location: Trial.sample.utf16.count, length: 0))
+            if let edit = step.edit {
+                text.string = edit.original
+                text.setSelectedRange(edit.initial)
+            } else {
+                text.setSelectedRange(NSRange(location: Trial.sample.utf16.count, length: 0))
+            }
             text.undoManager?.removeAllActions()
             scroll.contentView.scroll(to: NSPoint(x: 0, y: step.control == .scroll ? 400 : 0))
             scroll.reflectScrolledClipView(scroll.contentView)
@@ -211,7 +216,7 @@ private struct SwiftField: View {
                 case .twoWords:
                     position.point = glyph(0)
                     position.end = glyph(10)
-                default: position.point = glyph(8)
+                default: position.point = glyph(step.edit == nil ? 8 : 0)
                 }
             } else if step.control == .scroll {
                 position.scrollSpan = text.bounds.height - scroll.contentView.bounds.height
@@ -227,7 +232,9 @@ private struct SwiftField: View {
             }
             seen.after = responders
             let final = contents()
-            seen.changed = [.first, .second, .other, .text].filter { final[$0] != original[$0] }
+            seen.changed = [.first, .second, .other, .text].filter {
+                !(final[$0] ?? "").utf16.elementsEqual((original[$0] ?? "").utf16)
+            }
             if let expected = step.expected, let value = final[step.control] {
                 seen.exact = value.utf16.elementsEqual(expected.utf16)
             }
@@ -254,7 +261,7 @@ private struct SwiftField: View {
     }
 
     private func glyph(_ index: Int, below: Bool = false) -> CGPoint {
-        let end = index == Trial.sample.utf16.count
+        let end = index == text.string.utf16.count
         let rect = text.firstRect(forCharacterRange: NSRange(location: index, length: end ? 0 : 1), actualRange: nil)
         let point = screenPoint(CGPoint(x: rect.midX, y: rect.midY))
         return CGPoint(x: point.x + (end ? 3 : 0), y: point.y + (below ? 42 : 0))

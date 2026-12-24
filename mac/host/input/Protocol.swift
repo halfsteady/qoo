@@ -14,26 +14,42 @@ enum Control: String, Codable {
 
 enum Trial: String, CaseIterable, Codable {
     case insertFirst, insertSecond, insertOther, replace, unicodeUndo
+    case focusSecond
     case makeMain, focusMain, keyMain, raise, focusRaised, keyRaised
     case middle, afterLast, below, twoWords
+    case newLine, eraseAccent, eraseCombining, eraseEmoji, eraseSelection, deleteForward
+    case leftAccent, rightAccent, leftCombining, rightCombining, leftEmoji, rightEmoji
+    case shiftLeft, shiftRight, selectText
     case returnKey, backspace, left, selectAll
     case scroll100, scrollEnd, press, check, menu
 
-    // Only window choice, focus and the associated key share a child.
+    // Compare standalone writes with writes following focus in a fresh B.
     static let groups: [[Trial]] = [
         [.insertFirst], [.insertSecond], [.insertOther], [.replace], [.unicodeUndo],
+        [.focusSecond, .insertSecond], [.makeMain, .focusMain, .insertOther],
         [.makeMain, .focusMain, .keyMain], [.raise, .focusRaised, .keyRaised],
         [.middle], [.afterLast], [.below], [.twoWords],
+        [.newLine], [.eraseAccent], [.eraseCombining], [.eraseEmoji], [.eraseSelection], [.deleteForward],
+        [.leftAccent], [.rightAccent], [.leftCombining], [.rightCombining], [.leftEmoji], [.rightEmoji],
+        [.shiftLeft], [.shiftRight], [.selectText],
         [.returnKey], [.backspace], [.left], [.selectAll],
         [.scroll100], [.scrollEnd], [.press], [.check], [.menu]
     ]
 
+    // The text view, scroll area and buttons are AppKit in both fixtures.
+    static let swiftGroups = groups.filter { group in
+        group.allSatisfy { [.first, .second, .other].contains($0.control) }
+    }
+
     var control: Control {
         switch self {
         case .insertFirst, .replace, .returnKey, .backspace, .left, .selectAll: return .first
-        case .insertSecond: return .second
+        case .insertSecond, .focusSecond: return .second
         case .insertOther, .makeMain, .focusMain, .keyMain, .raise, .focusRaised, .keyRaised: return .other
         case .unicodeUndo, .middle, .afterLast, .below, .twoWords: return .text
+        case .newLine, .eraseAccent, .eraseCombining, .eraseEmoji, .eraseSelection, .deleteForward,
+             .leftAccent, .rightAccent, .leftCombining, .rightCombining, .leftEmoji, .rightEmoji,
+             .shiftLeft, .shiftRight, .selectText: return .text
         case .scroll100, .scrollEnd: return .scroll
         case .press: return .normal
         case .check: return .checkbox
@@ -57,6 +73,27 @@ enum Trial: String, CaseIterable, Codable {
     var rangeTrial: Bool { [.middle, .afterLast, .below, .twoWords].contains(self) }
     var insertion: String { self == .unicodeUndo ? Self.multiline : "q" }
 
+    var edit: FixtureEdit? {
+        switch self {
+        case .newLine: return FixtureEdit(.newline, "")
+        case .eraseAccent: return FixtureEdit(.backspace, "é")
+        case .eraseCombining: return FixtureEdit(.backspace, "e\u{301}")
+        case .eraseEmoji: return FixtureEdit(.backspace, "👍🏽")
+        case .eraseSelection: return FixtureEdit(.eraseSelection, "bc")
+        case .deleteForward: return FixtureEdit(.delete, "👍🏽")
+        case .leftAccent: return FixtureEdit(.left, "é")
+        case .rightAccent: return FixtureEdit(.right, "é")
+        case .leftCombining: return FixtureEdit(.left, "e\u{301}")
+        case .rightCombining: return FixtureEdit(.right, "e\u{301}")
+        case .leftEmoji: return FixtureEdit(.left, "👍🏽")
+        case .rightEmoji: return FixtureEdit(.right, "👍🏽")
+        case .shiftLeft: return FixtureEdit(.shiftLeft, "👍🏽")
+        case .shiftRight: return FixtureEdit(.shiftRight, "👍🏽")
+        case .selectText: return FixtureEdit(.all, "👍🏽")
+        default: return nil
+        }
+    }
+
     // Expected results come from the fixture's layout, independently of
     // whatever character range Accessibility returns.
     var expected: String? {
@@ -69,7 +106,73 @@ enum Trial: String, CaseIterable, Codable {
         case .afterLast, .below: return Self.sample + "q"
         case .twoWords: return "q charlie"
         case .backspace: return "ab"
+        default: return edit?.expected
+        }
+    }
+}
+
+// The adjacent character has known UTF-16 boundaries. A partial glyph
+// range is an observation, never permission to split the character.
+struct FixtureEdit {
+    enum Operation { case newline, backspace, eraseSelection, delete, left, right, shiftLeft, shiftRight, all }
+    let operation: Operation
+    let original: String
+    let span: NSRange
+
+    init(_ operation: Operation, _ middle: String) {
+        self.operation = operation
+        original = "a" + middle + "z"
+        span = NSRange(location: 1, length: middle.utf16.count)
+    }
+
+    var initial: NSRange {
+        switch operation {
+        case .eraseSelection: return span
+        case .backspace, .left, .shiftLeft: return NSRange(location: NSMaxRange(span), length: 0)
+        default: return NSRange(location: 1, length: 0)
+        }
+    }
+
+    var index: Int? {
+        switch operation {
+        case .backspace, .left, .shiftLeft: return initial.location - 1
+        case .delete, .right, .shiftRight: return initial.location
         default: return nil
+        }
+    }
+
+    var replacement: String? {
+        switch operation {
+        case .newline: return "\n"
+        case .backspace, .eraseSelection, .delete: return ""
+        default: return nil
+        }
+    }
+
+    var expected: String {
+        switch operation {
+        case .newline: return "a\nz"
+        case .backspace, .eraseSelection, .delete: return "az"
+        default: return original
+        }
+    }
+
+    var final: NSRange {
+        switch operation {
+        case .newline: return NSRange(location: 2, length: 0)
+        case .right: return NSRange(location: NSMaxRange(span), length: 0)
+        case .shiftLeft, .shiftRight: return span
+        case .all: return NSRange(location: 0, length: original.utf16.count)
+        default: return NSRange(location: 1, length: 0)
+        }
+    }
+
+    func selection(for reported: NSRange?) -> NSRange? {
+        if index != nil && reported != span { return nil }
+        switch operation {
+        case .backspace, .delete: return reported
+        case .newline, .eraseSelection: return initial
+        default: return final
         }
     }
 }
@@ -194,6 +297,10 @@ struct Observation: Codable {
         if let wrong = changed.first(where: { $0 != trial.control }) { return "routed to \(wrong.rawValue)" }
         guard succeeded else { return "unconfirmed" }
         if trial.keyCode != nil && !key { return "unconfirmed" }
+        if let edit = trial.edit {
+            let intended: [Control] = edit.replacement == nil ? [] : [.text]
+            return changed == intended && exact && selection == edit.final ? "confirmed" : "unconfirmed"
+        }
         if trial.expected != nil {
             guard changed == [trial.control], exact else { return "unconfirmed" }
             if trial == .unicodeUndo && undo != true { return "inserted, undo unconfirmed" }
@@ -205,12 +312,12 @@ struct Observation: Codable {
         case .scroll100, .scrollEnd: return reached && abs(offset ?? 0) >= 1 ? "confirmed" : "unconfirmed"
         case .left: return selection == NSRange(location: 2, length: 0) ? "confirmed" : "unconfirmed"
         case .selectAll: return selection == NSRange(location: 0, length: 3) ? "confirmed" : "unconfirmed"
-        case .raise, .makeMain, .focusMain, .focusRaised: return "AX request accepted"
+        case .raise, .makeMain, .focusSecond, .focusMain, .focusRaised: return "AX request accepted"
         default: return "unconfirmed"
         }
     }
 
-    func line(_ trial: Trial, ax: String, succeeded: Bool) -> String {
+    func line(_ trial: Trial, ax: String, succeeded: Bool, menuStatus: Int32? = nil) -> String {
         var details = "responder=\(before)→\(after) keyDown=\(key)"
         if trial.expected != nil || !changed.isEmpty {
             let names = changed.map(\.rawValue).joined(separator: ",")
@@ -221,7 +328,11 @@ struct Observation: Codable {
         if let offset { details += " delta=\(offset) reached=\(reached)" }
         if trial == .menu { details += " open=\(menuOpened) closed=\(menuClosed)" }
         if let action { details += " action=\(action.rawValue)" }
-        return "\(trial.rawValue) — \(result(trial, succeeded: succeeded))  \(details) \(ax)"
+        var verdict = result(trial, succeeded: succeeded)
+        if trial == .menu, menuOpened, menuClosed, let menuStatus, menuStatus != 0 {
+            verdict = "opened and closed, press returned \(menuStatus)"
+        }
+        return "\(trial.rawValue) — \(verdict)  \(details) \(ax)"
     }
 }
 

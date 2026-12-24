@@ -90,10 +90,9 @@ extension Child {
         return nil
     }
 
-    private func range(_ value: CFTypeRef?) -> CFRange? {
+    private func range(_ value: CFTypeRef?, count: Int = Trial.sample.utf16.count) -> CFRange? {
         guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var result = CFRange()
-        let count = Trial.sample.utf16.count
         guard AXValueGetValue(value as! AXValue, .cfRange, &result),
               (0...count).contains(result.location), (0...(count - result.location)).contains(result.length)
         else { return nil }
@@ -128,17 +127,57 @@ extension Child {
             details.append("\(name)=\(status.rawValue)")
             return status == .success
         }
+        func select(_ desired: CFRange, count: Int) throws -> Bool {
+            var selection = desired
+            guard let encoded = AXValueCreate(.cfRange, &selection),
+                  try write(kAXSelectedTextRangeAttribute, encoded, on: hit),
+                  let actual = range(attribute(hit, kAXSelectedTextRangeAttribute), count: count),
+                  actual.location == desired.location, actual.length == desired.length else { return false }
+            return true
+        }
+        if let edit = trial.edit {
+            let count = edit.original.utf16.count
+            guard let current = range(attribute(hit, kAXSelectedTextRangeAttribute), count: count),
+                  current.location == edit.initial.location, current.length == edit.initial.length
+            else { return ("initial selection unconfirmed", false) }
+            var reported: NSRange?
+            if let index = edit.index {
+                var value: CFTypeRef?
+                let status = AXUIElementCopyParameterizedAttributeValue(hit, kAXRangeForIndexParameterizedAttribute as CFString,
+                                                                       NSNumber(value: index), &value)
+                details.append("AXRangeForIndex(\(index))=\(status.rawValue)")
+                guard status == .success, let r = range(value, count: count) else {
+                    return (details.joined(separator: " ") + " no valid range", false)
+                }
+                reported = NSRange(location: r.location, length: r.length)
+                details.append("reported=\(r.location)+\(r.length) expected=\(edit.span.location)+\(edit.span.length)")
+            }
+            guard let desired = edit.selection(for: reported) else {
+                let partial = (reported?.length ?? 0) < edit.span.length
+                return (details.joined(separator: " ") + (partial ? " partial character, skipped" : " wrong range, skipped"), false)
+            }
+            if desired != edit.initial {
+                guard try select(CFRange(location: desired.location, length: desired.length), count: count)
+                else { return (details.joined(separator: " ") + " selection unconfirmed", false) }
+            }
+            if let text = edit.replacement {
+                let ok = try write(kAXSelectedTextAttribute, text as CFString, on: hit)
+                return (details.joined(separator: " "), ok)
+            }
+            return (details.joined(separator: " "), true)
+        }
         let success: Bool
         switch trial {
         case .press, .check, .menu, .raise:
             let target = try validated()
             let name = trial == .raise ? kAXRaiseAction : kAXPressAction
             let status = AXUIElementPerformAction(trial == .raise ? target : hit, name as CFString)
+            if trial == .menu { menuStatus = status.rawValue }
             details.append("\(name)=\(status.rawValue)")
             success = status == .success
         case .makeMain:
             success = try write(kAXMainAttribute, kCFBooleanTrue, on: validated())
-        case .focusMain, .focusRaised:
+        case .focusSecond, .focusMain, .focusRaised:
             success = try write(kAXFocusedAttribute, kCFBooleanTrue, on: hit)
             let focused = attribute(hit, kAXFocusedAttribute) as? Bool
             details.append("readback=" + (focused.map(String.init) ?? "-"))
@@ -163,10 +202,7 @@ extension Child {
                     details.append("end=\(last.location)+\(last.length)")
                     selection.length = last.location + last.length - start.location
                 }
-                guard let encoded = AXValueCreate(.cfRange, &selection),
-                      try write(kAXSelectedTextRangeAttribute, encoded, on: hit),
-                      let actual = range(attribute(hit, kAXSelectedTextRangeAttribute)),
-                      actual.location == selection.location, actual.length == selection.length
+                guard try select(selection, count: Trial.sample.utf16.count)
                 else { return (details.joined(separator: " ") + " selection unconfirmed", false) }
             }
             success = try write(kAXSelectedTextAttribute, trial.insertion as CFString, on: hit)

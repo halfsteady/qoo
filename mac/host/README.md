@@ -399,11 +399,13 @@ connection is involved.
   each, checks readiness for the first edit and closes them. It sends no
   input and performs no Accessibility actions. Expect two “Ready for edit”
   lines and “Setup finished”. This checks startup only.
-- **Start** runs the full test in about a minute. It requires temporary
+- **Start** runs the full test in an estimated 65–85 seconds. Slow
+  launches or Accessibility queries can extend this. It requires temporary
   Accessibility access for **Qoo Input Probe**. It needs neither Screen
   Recording nor Input Monitoring. After a three-second countdown, B opens
-  and closes two windows for each of 20 groups with AppKit fields and then
-  20 with SwiftUI fields. Remove the temporary permission when done.
+  and closes two windows for each of 37 groups with AppKit fields and then
+  12 with SwiftUI fields. The summary includes elapsed time. Remove the
+  temporary permission when done.
 
 Both modes check focus at each launch. If B becomes active during startup,
 it can yield focus to A. A checks that both windows belong to its live
@@ -422,11 +424,14 @@ owners and the target point. An Accessibility (AX) action requires the
 expected child process, window identifier, control identifier and role.
 A can retry the read-only hit test for one second. It never retries a
 write or sends a second kind of input to compensate for an uncertain
-outcome. Each group gets a fresh child. Both groups of fields use the
-same AppKit text view, scroll area, buttons and pop-up menu.
+outcome. Each group gets a fresh child. Only the field trials repeat
+with SwiftUI. The AppKit text view, scroll area and buttons run once.
 
 - `insertFirst`, `insertSecond` and `insertOther` try AXSelectedText
-  without requesting focus. `replace` starts with a selected character.
+  without requesting focus. Two more groups try insertion after focusing
+  the second field and after requesting AXMain and focus in the other
+  window. The group heading lists the steps in order.
+  `replace` starts with a selected character.
   `unicodeUndo` inserts two lines containing an accented character and an
   emoji into the text view. B compares the UTF-16 content and tries one
   local undo, reporting whether it restored the original.
@@ -439,10 +444,19 @@ same AppKit text view, scroll area, buttons and pop-up menu.
   range has to read back correctly before insertion.
 - Return, Backspace, Left and Command-A go to the child process only.
   B reports delivery separately from submission, text and selection.
+- Separate text view trials use AXSelectedText and AXSelectedTextRange
+  for a newline, Backspace, forward Delete, left and right movement,
+  shifted selection and Select All. B checks both text and selection.
+  For movement or deletion of one character, the probe compares
+  AXRangeForIndex with known UTF-16 ranges for a precomposed accent,
+  a combining accent and an emoji with a skin tone. If the range is
+  incomplete or different, it reports the mismatch and skips the write.
 - `scroll100` and `scrollEnd` set the vertical scroll bar using the
   measured content and viewport sizes. B checks actual movement and the
   final offset. `press`, `check` and `menu` check button action, checkbox
-  state and menu opening and closing. B cancels its own menu.
+  state and menu opening and closing. B cancels its own menu. If the
+  press returns an error despite a complete menu cycle, the summary
+  reports both the observed cycle and the numeric return code.
 
 Read the before and after AX snapshots as front-to-back order (A, main,
 other), AX main window, AX focused window and the focused element's

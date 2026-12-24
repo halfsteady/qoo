@@ -11,11 +11,18 @@ private func rejected(_ action: () throws -> Void) throws {
 
 @main struct InputTests {
     static func main() async throws {
-        try check(Trial.groups.flatMap { $0 } == Trial.allCases)
-        try check(Trial.groups.count == 20)
-        try check(Trial.groups.filter { $0.count > 1 } == [[.makeMain, .focusMain, .keyMain], [.raise, .focusRaised, .keyRaised]])
+        let groups = Trial.groups + Trial.swiftGroups
+        try check(Set(Trial.groups.flatMap { $0 }) == Set(Trial.allCases))
+        try check(Trial.groups.count == 37 && Trial.swiftGroups.count == 12)
+        try check(groups.flatMap { $0 }.count == 63)
+        for schedule in [Trial.groups, Trial.swiftGroups] {
+            try check(schedule.filter { $0.count > 1 } == [[.focusSecond, .insertSecond], [.makeMain, .focusMain, .insertOther],
+                                                          [.makeMain, .focusMain, .keyMain], [.raise, .focusRaised, .keyRaised]])
+            try check(schedule.contains([.insertSecond]) && schedule.contains([.insertOther]))
+        }
+        try check(Trial.swiftGroups.flatMap { $0 }.allSatisfy { [.first, .second, .other].contains($0.control) })
         try check(Trial.allCases.filter { $0.keyCode != nil } == [.keyMain, .keyRaised, .returnKey, .backspace, .left, .selectAll])
-        for steps in Trial.groups + Trial.groups {
+        for steps in groups {
             var flow = SequenceGuard(steps)
             let initial = flow.tag
             try rejected { _ = try flow.dispatch(initial) }
@@ -48,7 +55,7 @@ private func rejected(_ action: () throws -> Void) throws {
             let last = flow.tag
             try rejected { _ = try flow.dispatch(last) }
         }
-        print("PASS two trial sequences, stale tags, repeated dispatch and premature results")
+        print("PASS 49 groups, 63 steps, focus-first comparisons, stale tags and repeated dispatch")
 
         let quiet = FixtureFocus(active: false, key: nil, changes: 0, yielded: false, parentMatches: true)
         let foreground = FixtureFocus(active: true, key: "main", changes: 2, yielded: true, parentMatches: true)
@@ -132,9 +139,51 @@ private func rejected(_ action: () throws -> Void) throws {
         try check(focus.summary.contains("key=second@10ms active=23ms"))
         print("PASS activation and first key window timing")
 
+        let edits = Trial.allCases.filter { $0.edit != nil }
+        try check(edits.count == 15)
+        try check(Trial.eraseAccent.edit?.span.length == 1 && Trial.eraseCombining.edit?.span.length == 2)
+        try check(Trial.eraseEmoji.edit?.index == 4 && Trial.deleteForward.edit?.index == 1)
+        try check(Trial.leftEmoji.edit?.final == NSRange(location: 1, length: 0))
+        try check(Trial.rightEmoji.edit?.final == NSRange(location: 5, length: 0))
+        try check(Trial.shiftLeft.edit?.final == NSRange(location: 1, length: 4))
+        try check(Trial.selectText.edit?.final == NSRange(location: 0, length: 6))
+        for trial in edits {
+            guard let edit = trial.edit else { throw ProbeFailure.stopped("Missing edit") }
+            try check(trial.keyCode == nil && trial.control == .text)
+            let original = edit.original as NSString
+            let reported = edit.index.map { original.rangeOfComposedCharacterSequence(at: $0) }
+            if let reported {
+                try check(reported == edit.span && edit.selection(for: nil) == nil)
+                try check(edit.selection(for: NSRange(location: 0, length: reported.length)) == nil)
+                for length in 0..<reported.length {
+                    try check(edit.selection(for: NSRange(location: reported.location, length: length)) == nil)
+                    try check(edit.selection(for: NSRange(location: NSMaxRange(reported) - length, length: length)) == nil)
+                }
+            }
+            guard let selection = edit.selection(for: reported) else { throw ProbeFailure.stopped("Valid range rejected") }
+            var state = Observation()
+            if let replacement = edit.replacement {
+                let updated = original.replacingCharacters(in: selection, with: replacement)
+                state.exact = updated.utf16.elementsEqual(edit.expected.utf16)
+                state.selection = NSRange(location: selection.location + replacement.utf16.count, length: 0)
+                state.changed = [.text]
+            } else {
+                state.exact = edit.original.utf16.elementsEqual(edit.expected.utf16)
+                state.selection = selection
+            }
+            try check(state.result(trial, succeeded: true) == "confirmed")
+            // Forward delete keeps the caret at its original position.
+            state.selection = NSRange(location: edit.final.location == 0 ? 1 : 0, length: 0)
+            try check(state.result(trial, succeeded: true) == "unconfirmed")
+            state.selection = edit.final
+            state.exact = false
+            try check(state.result(trial, succeeded: true) == "unconfirmed")
+        }
+        print("PASS element-only edits, UTF-16 selection checks, partial accent and emoji ranges refused")
+
         for trial in Trial.allCases {
             try check(Observation().result(trial, succeeded: false) == "unconfirmed")
-            guard trial.expected != nil else { continue }
+            guard trial.expected != nil, trial.edit == nil else { continue }
             var edit = Observation()
             edit.changed = [trial.control]
             edit.key = trial.keyCode != nil
@@ -154,8 +203,11 @@ private func rejected(_ action: () throws -> Void) throws {
         try check(press.result(.check, succeeded: true) == "unconfirmed")
         press.menuOpened = true
         try check(press.result(.menu, succeeded: true) == "unconfirmed")
+        try check(press.line(.menu, ax: "", succeeded: false, menuStatus: -25204).contains("unconfirmed"))
         press.menuClosed = true
         try check(press.result(.menu, succeeded: true) == "confirmed")
+        let timedOut = press.line(.menu, ax: "", succeeded: false, menuStatus: -25204)
+        try check(timedOut.contains("opened and closed, press returned -25204") && !timedOut.contains("unconfirmed"))
         var point = FixturePoint(point: .zero, end: CGPoint(x: 20, y: 10), scrollSpan: 900, scrollOrigin: 400)
         try check(point.scrollGoal(.scroll100) == 500 && point.scrollGoal(.scrollEnd) == 900)
         point.scrollOrigin = 880

@@ -4,6 +4,7 @@ import AppKit
     let process = Process()
     let input = Pipe(), output = Pipe()
     var windows = [UInt32]()
+    var menuStatus: Int32?
     init(toolkit: String) throws {
         process.executableURL = Bundle.main.executableURL
         process.arguments = ["--fixture", toolkit]
@@ -75,6 +76,7 @@ import AppKit
     private var setupOnly = false
     private var startup: Startup?
     private var groupIndex = 0
+    private var started: TimeInterval = 0
     private var generation = 0
     private var sequence = SequenceGuard([])
     private var focus: FocusEvidence?
@@ -137,12 +139,14 @@ import AppKit
         start.isEnabled = false
         setup.isEnabled = false
         groups = ["appkit", "swiftui"].flatMap { toolkit in
-            (setupOnly ? [[Trial.insertFirst]] : Trial.groups).map { (toolkit, $0) }
+            let steps = toolkit == "appkit" ? Trial.groups : Trial.swiftGroups
+            return (setupOnly ? [[Trial.insertFirst]] : steps).map { (toolkit, $0) }
         }
         startup = nil
         field.stringValue = ""
         window.makeFirstResponder(field)
         running = true
+        started = ProcessInfo.processInfo.systemUptime
         groupIndex = 0
         generation += 1
         sequence = SequenceGuard([])
@@ -263,6 +267,9 @@ import AppKit
         prior = "-"
         lostA = false
         let name = setupOnly ? "check setup" : step.rawValue
+        if sequence.index == 0 && !setupOnly {
+            lines.append("Group \(groupIndex + 1) — " + sequence.steps.map(\.rawValue).joined(separator: " → "))
+        }
         status.stringValue = "Hands off — \(name)  group \(groupIndex + 1)/\(groups.count)"
         try send(Command.arm(step, tag), to: child.input.fileHandleForWriting)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak child, tag] in
@@ -350,7 +357,7 @@ import AppKit
             let current = child.snapshot(controller: UInt32(window.windowNumber))
             let kept = !lostA && front(child) == .a && NSApp.isActive && window.isKeyWindow &&
                 field.currentEditor() != nil && field.stringValue.isEmpty
-            lines.append(observation.line(step, ax: ax.0, succeeded: ax.1)
+            lines.append(observation.line(step, ax: ax.0, succeeded: ax.1, menuStatus: child.menuStatus)
                          + " AX=\(prior)→\(current) Akept=\(kept)" + (focus?.summary ?? ""))
             if sequence.step != nil {
                 if focus?.tookFocus != true && kept { try arm(child); return }
@@ -429,6 +436,8 @@ import AppKit
             lines.append("Stopped at \(step) — \(reason). Remaining trials skipped.")
         } else if setupOnly { lines.append("Setup finished. No input trials ran.") }
         else { lines.append("Finished. Focus changes are reported per trial.") }
+        let elapsed = Int((ProcessInfo.processInfo.systemUptime - started).rounded())
+        lines.append("Elapsed \(elapsed) s including countdown")
         status.stringValue = "Summary selected. Press ⌘C to copy it."
         start.isEnabled = true
         setup.isEnabled = true
