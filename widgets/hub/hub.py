@@ -1855,7 +1855,7 @@ class Hub:
                     _, to = await asyncio.open_unix_connection(path)
                     to.close()
                     log("there is one running already")
-                    return 1
+                    return 3 # (see AGAIN in qoo-widgets)
                 except OSError:
                     await asyncio.sleep(0.1)
         else:
@@ -1874,16 +1874,11 @@ class Hub:
             asyncio.get_running_loop().add_signal_handler(s, self.over.set)
         ours = {w["id"]: w["file"] for w in library.library(self.built_in) if not w["mine"]}
         for kept in library.all_kept():
-            if kept.about.get("trial") and not kept.source() and not kept.about.get("page"): # it was still being made
-                kept.remove()
-                continue
-            if kept.about.get("from") in ours and not kept.about["asks"] and not kept.about.get("changed"): # as we made it: the way it is made now
-                source = library.read(ours[kept.about["from"]])
-                if source != kept.source():
-                    library.write(os.path.join(kept.dir, "versions", f"{kept.about['version']}.jsx"), source)
-            w = self.run(kept)
-            if kept.about.get("trial"):
-                w.trial()
+            try:
+                self.again(kept, ours)
+            except Exception as e: # (the others are to come all the same)
+                self.widgets.pop(kept.id, None)
+                log(f"{kept.id}: cannot be shown, and stays on the disk as it is ({e!r})")
         log(f"{len(self.widgets)} widgets; listening on {path}")
         self.soon(self.end_with_qoo())
         self.soon(self.watch())
@@ -1895,6 +1890,21 @@ class Hub:
         if os.path.exists(path):
             os.unlink(path)
         return 0
+
+    def again(self, kept, ours):
+        """One that was there before. (`ours`: the files of those we made.)"""
+        about = kept.about
+        if about.get("trial") and not kept.source() and not about.get("page"): # it was still being made
+            return kept.remove()
+        if about.get("from") in ours and not about["asks"] and not about.get("changed"): # as we made it: the way it is made now
+            source = library.read(ours[about["from"]])
+            if source != kept.source():
+                library.write(os.path.join(kept.dir, "versions", f"{about['version']}.jsx"), source)
+        if not kept.source() and not about.get("page"):
+            raise ValueError("there is nothing to show")
+        w = self.run(kept)
+        if about.get("trial"):
+            w.trial()
 
     async def watch(self):
         """One that does nothing but compute, and does not hear us any more, is stopped. (A script

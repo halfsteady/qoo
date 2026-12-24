@@ -19,8 +19,8 @@
     qoo-widgets api                              how a widget is written
     qoo-widgets serve [--kept]                   what runs them all (--kept: it ends at once
                                                  if there are none)
-    qoo-widgets start [--kept]                   the same, and once more if something stops
-                                                 it: that is how qoo starts it
+    qoo-widgets start [--kept]                   the same, and again if something stops it or
+                                                 it fails: that is how qoo starts it
 """
 import json
 import os
@@ -30,6 +30,25 @@ import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
+
+
+# Again, but not if it ended in order (0) or there is one already (3). After three times in a row it
+# stays away: what it did not get over by then is not over the next time either. Ten minutes that
+# went well, and that begins anew. (A shell takes less room to wait in than this does.)
+AGAIN = """
+n=0
+while :; do
+	read -r from _ </proc/uptime
+	"$@"
+	how=$?
+	case $how in 0|3) exit $how; esac
+	read -r to _ </proc/uptime
+	[ $((${to%.*} - ${from%.*})) -lt "${QOO_WIDGETS_STEADY:-600}" ] || n=0
+	n=$((n + 1))
+	[ $n -lt 3 ] || exit $how
+	sleep $((n - 1))
+done
+"""
 
 
 def call(m, start=True):
@@ -63,8 +82,8 @@ def main(argv):
     what, rest = (argv[0] if argv else "help"), argv[1:]
     place = None
     by = int(os.environ.get("QOO_CURSOR") or 1) # (what qoo starts for somebody knows who that is)
-    if what == "start": # (a shell takes less room to wait in than this does)
-        os.execv("/bin/sh", ["sh", "-c", '"$@"; [ $? -le 128 ] || exec "$@"', "sh", sys.executable, os.path.realpath(__file__), "serve", *rest])
+    if what == "start":
+        os.execv("/bin/sh", ["sh", "-c", AGAIN, "sh", sys.executable, os.path.realpath(__file__), "serve", *rest])
     if what == "serve":
         import asyncio
         from hub import hub, library

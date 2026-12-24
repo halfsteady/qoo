@@ -98,7 +98,6 @@ class Maker:
         self.prompt = system_prompt(api)
         self.log = log
         said = library.read_json(self.file("making.json"), {})
-        said = said if isinstance(said, dict) else {}
         self.model = said.get("model") or os.environ.get("QOO_WIDGETS_MODEL", "claude-sonnet-5-6")
         self.effort = said.get("effort") or os.environ.get("QOO_WIDGETS_EFFORT", "low")
         self.account = said.get("account") or "claude" # or "key"

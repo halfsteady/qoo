@@ -103,8 +103,10 @@ Each is one file in [`library/`](library), and a good place to start your own fr
   widgets 2 GB. If memory runs out the widgets go first. There are 60 of them at most.
   Without systemd only the limits a process has by itself count, which are weaker.
 - **They live as long as the hub, and the hub as long as qoo.** If something stops the hub, its
-  widgets go with it, and it is started once more: they are back within a second, with what was
-  saved. After a second time they come back when somebody opens the widgets, or with the next qoo.
+  widgets go with it, and it is started again: they are back within a second or two, with what was
+  saved. The same if it fails by itself. After three times in a row they come back when somebody
+  opens the widgets, or with the next qoo. One whose files are damaged is left out, and its files
+  are left as they are: the others come.
 - **What only somebody who pressed something may do** (open an address, choose from its menu,
   have it changed) the hub asks qoo about, and does not take the widget's word for. One press is
   good for one thing.
