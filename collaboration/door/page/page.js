@@ -948,6 +948,16 @@ function showScreenLabel(session) {
   }
 }
 
+const viewer = () => import('/novnc/core/rfb.js');
+
+// The viewer loads many small modules. Give it a head start while the
+// owner types, without opening a screen or sending the name.
+$('account').addEventListener('input', function prepare() {
+  if (!this.value.trim() || navigator.connection?.saveData) return;
+  this.removeEventListener('input', prepare);
+  viewer().catch(() => {}); // openScreen handles errors when the viewer is needed.
+});
+
 async function openScreen(choice, restarting = false, checkedAccess) {
   if (active) return;
   notice('');
@@ -980,7 +990,7 @@ async function openScreen(choice, restarting = false, checkedAccess) {
       if (!allowed(choice, checkedAccess)) return resetAccess();
       nameAccount(choice, checkedAccess);
     }
-    const { default: RFB } = await import('/novnc/core/rfb.js');
+    const { default: RFB } = await viewer();
     if (active !== session) return;
     const url = socketURL(choice.screen);
     let openingSize;
