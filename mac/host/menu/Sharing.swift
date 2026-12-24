@@ -27,16 +27,41 @@ import IOKit.pwr_mgt
     var sharingApps: Bool { apps != nil }
     var screen = { ScreenState(CGSessionCopyCurrentDictionary() as? [String: Any]) }
     var trusted = { AXIsProcessTrusted() }
+    var makeWatch: (() -> ShareWatch)?
+    var beginActivity: (() -> () -> Void)?
+    private var stopWatch: (() -> Void)?
+    private var endActivity: (() -> Void)?
+
+    private func endSharing() {
+        stopWatch?()
+        stopWatch = nil
+        endActivity?()
+        endActivity = nil
+        apps?.watch = nil
+        apps = nil
+        phase = .idle
+    }
+
+    private func checkTrust() -> Bool {
+        apps?.watch?.mark(.ax)
+        return trusted()
+    }
+
+    private func checkScreen() -> ScreenState {
+        apps?.watch?.mark(.screen)
+        return screen()
+    }
+
     private(set) var allowInput = false
     var canEnableInput: Bool { sharingApps && phase == .connected && viewer != nil }
     var inputStatus: InputStatus {
         guard canEnableInput, allowInput else { return .viewOnly }
-        return trusted() ? .allowed : .forbidden
+        return checkTrust() ? .allowed : .forbidden
     }
 
     // Consent belongs to this connected viewer and is never persisted.
     func setAllowInput(_ on: Bool) {
-        let permitted = on && canEnableInput && trusted()
+        let permitted = on && canEnableInput && checkTrust()
         guard permitted != allowInput else { return }
         allowInput = permitted
         appsChanged()
@@ -60,7 +85,7 @@ import IOKit.pwr_mgt
 
     private func finishCheck(_ reason: InputReason?, trace: TypingTrace) {
         resetCheck()
-        if canCheckTyping && screen() == .available {
+        if canCheckTyping && checkScreen() == .available {
             apps?.history.typing(trace, reason: reason)
             if let reason {
                 typingReport = reason.advice + " (" + reason.rawValue + ")"
@@ -92,21 +117,21 @@ import IOKit.pwr_mgt
                 self?.finishCheck(.timeout, trace: trace)
             }
             do {
-                guard self.canCheckTyping, self.screen() == .available else { throw InputReason.session }
+                guard self.canCheckTyping, self.checkScreen() == .available else { throw InputReason.session }
                 guard let catalog = await apps.lookupCatalog(),
                       let app = catalog.apps.first(where: InputWindow.eligible), apps.enabled(app)
                 else { throw InputReason.scope }
                 try Task.checkCancellation()
-                guard self.trusted() else { throw InputReason.accessibility }
+                guard self.checkTrust() else { throw InputReason.accessibility }
                 guard let source = apps.makeSource(capture: {
                     catalog.capture && catalog.fresh(at: ProcessInfo.processInfo.systemUptime)
                 }), source.authorized else { throw InputReason.capture }
                 trace.begin(.inventory)
                 let inventory = try await source.list([1: app])
                 try Task.checkCancellation()
-                guard self.canCheckTyping, self.screen() == .available else { throw InputReason.session }
+                guard self.canCheckTyping, self.checkScreen() == .available else { throw InputReason.session }
                 guard apps.enabled(app) else { throw InputReason.scope }
-                guard self.trusted() else { throw InputReason.accessibility }
+                guard self.checkTrust() else { throw InputReason.accessibility }
                 guard source.authorized else { throw InputReason.capture }
                 let rows = inventory.windows.filter {
                     $0.owner.app == 1 && $0.layer == 0 && $0.excluded == nil && $0.parent == 0 && $0.role == 0
@@ -173,6 +198,11 @@ import IOKit.pwr_mgt
     func start(folder: String? = nil, apps: (any AppAccess)? = nil) {
         guard phase == .idle else { return }
         self.apps = apps
+        if let apps {
+            apps.watch = makeWatch?()
+            stopWatch = apps.watch?.start()
+            endActivity = beginActivity?()
+        }
         listen(folder)
     }
 
@@ -185,15 +215,15 @@ import IOKit.pwr_mgt
     }
 
     private func listen(_ folder: String?, failure: ViewerStart.Failure? = nil) {
-        if sharingApps && screen() != .available {
-            apps = nil
-            phase = .idle
+        if sharingApps && checkScreen() != .available {
+            endSharing()
             problem = "Mac session unavailable"
             changed?()
             return
         }
         let cancel = DispatchSemaphore(value: 0)
         cancelWait = cancel
+        let watch = apps?.watch
         let timeout = sharingApps ? startupTimeout : nil
         problem = failure?.rawValue
         phase = .starting
@@ -218,7 +248,7 @@ import IOKit.pwr_mgt
                         DispatchQueue.main.async { self.prepare(fd, start: start, done: done) }
                         switch start.wait(fd) {
                         case .claimed:
-                            if start.awaitServer(fd, done: done) { failure = .expired }
+                            if start.awaitServer(fd, done: done, watch: watch) { failure = .expired }
                         case .failed(let reason):
                             failure = reason
                             start.refuse(fd, reason)
@@ -240,7 +270,7 @@ import IOKit.pwr_mgt
     private func prepare(_ fd: Int32, start: ViewerStart, done: DispatchSemaphore) {
         guard phase == .waiting, let apps else { return start.cancel() }
         startup = start
-        guard screen() == .available else { return stop() }
+        guard checkScreen() == .available else { return stop() }
         apps.history.viewer(.preparing)
         phase = .preparing
         problem = nil
@@ -250,7 +280,7 @@ import IOKit.pwr_mgt
             let result = await apps.lookupCatalog()
             guard let self, !Task.isCancelled, self.startup === start else { return }
             guard let result else { return start.cancel(.unavailable) }
-            guard self.screen() == .available else { return self.stop() }
+            guard self.checkScreen() == .available else { return self.stop() }
             guard result.fresh(at: ProcessInfo.processInfo.systemUptime) else { return start.cancel(.expired) }
             guard let prefix = start.claim() else { return }
             apps.history.viewer(.catalog)
@@ -266,7 +296,7 @@ import IOKit.pwr_mgt
         let next = Server(socket: fd)
         server = next
         if let apps {
-            let check = screen
+            let check = { [weak self] in self?.checkScreen() ?? .locked }
             next.screen = check
             next.greetingDeadline = start?.deadline
             next.makeSession = { [weak self, weak next] writer in
@@ -351,8 +381,7 @@ import IOKit.pwr_mgt
             listen(folder, failure: failure)
             return
         }
-        apps = nil
-        phase = .idle
+        endSharing()
         changed?()
     }
 }

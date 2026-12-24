@@ -83,6 +83,8 @@ struct WindowVisibility {
     func list(_ apps: [UInt32: SharedApp]) async throws -> (windows: [ListedWindow], omitted: Set<UInt32>) {
         try Task.checkCancellation()
         guard authorized else { throw VideoError("Screen Recording unavailable") }
+        let watch = library.watch
+        watch?.mark(.rows)
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         try Task.checkCancellation()
         guard authorized else { throw VideoError("Screen Recording unavailable") }
@@ -92,6 +94,7 @@ struct WindowVisibility {
             return (process.processID, id, choice)
         }
         let (selected, verified, visible, ax) = try await Task.detached(priority: .userInitiated) { [owners] in
+            watch?.scan(.signature)
             var selected = [pid_t: WindowOwner]()
             var verified = [WindowOwner: SharedApp]()
             for (pid, id, choice) in candidates {
@@ -99,7 +102,10 @@ struct WindowVisibility {
                 selected[pid] = who
                 verified[who] = choice
             }
-            return (selected, verified, try Self.visibleWindows(selected), AXIsProcessTrusted())
+            watch?.scan(.rows)
+            let visible = try Self.visibleWindows(selected)
+            watch?.scan(.ax)
+            return (selected, verified, visible, AXIsProcessTrusted())
         }.value
         try Task.checkCancellation()
         guard authorized else { throw VideoError("Screen Recording unavailable") }
@@ -169,6 +175,7 @@ struct WindowVisibility {
         approved = []
         guard !candidates.isEmpty else { return }
         let checking = owners.filter { candidates.contains($0.key) && library.enabled($0.value) }
+        library.watch?.scan(.attach)
         let valid = await Task.detached(priority: .userInitiated) {
             Set(checking.compactMap { who, app in
                 Self.owner(app, id: who.app, pid: who.pid) == who ? who : nil
@@ -179,6 +186,7 @@ struct WindowVisibility {
 
     func attach(_ window: ListedWindow, session: WindowSession,
                 failed: @escaping () -> Void) throws -> any WindowStream {
+        library.watch?.mark(.attach)
         guard authorized, let selected = current[window.number], let app = owners[window.owner],
               selected.owningApplication?.processID == window.owner.pid,
               approved.contains(window.owner), library.enabled(app),

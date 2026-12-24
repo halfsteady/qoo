@@ -62,6 +62,7 @@ extension SharedApp {
         var enabled: Bool
     }
 
+    var watch: ShareWatch?
     let history = WindowHistory(log: WindowLog().submit)
     var localCatalog: AppCatalog? { nil }
     func makeSource(capture: @escaping () -> Bool) -> (any WindowSource)? {
@@ -152,7 +153,8 @@ extension SharedApp {
     }
 
     var allowed: [SharedApp] {
-        choices.compactMap { $0.enabled && $0.app.matches() ? $0.app : nil }
+        watch?.mark(.signature)
+        return choices.compactMap { $0.enabled && $0.app.matches() ? $0.app : nil }
     }
 
     func enabled(_ app: SharedApp) -> Bool {
@@ -168,8 +170,10 @@ extension SharedApp {
         defer { lookups -= 1 }
         let choices = checked
         let started = ProcessInfo.processInfo.systemUptime
-        let job = Task.detached(priority: .userInitiated) {
+        let job = Task.detached(priority: .userInitiated) { [watch] in
+            watch?.catalog(.capture)
             let capture = CGPreflightScreenCaptureAccess()
+            watch?.catalog(.signature)
             let apps = choices.filter { !Task.isCancelled && $0.matches() }
             let running = Set(apps.filter { app in
                 !Task.isCancelled && Self.instances(app).contains {
@@ -188,7 +192,7 @@ extension SharedApp {
     }
 
     func validateForOpen(_ app: SharedApp) async -> Bool {
-        await Task.detached(priority: .userInitiated) {
+        return await Task.detached(priority: .userInitiated) {
             let running = Self.instances(app)
             guard running.allSatisfy({ $0.bundleURL?.resolvingSymlinksInPath().path == app.path }),
                   app.matches(full: running.isEmpty, checkExecutable: true) else { return false }
@@ -200,6 +204,7 @@ extension SharedApp {
 
     func open(_ app: SharedApp, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
         guard enabled(app) else { completion(false); return }
+        watch?.mark(.open)
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
         config.addsToRecentItems = false
@@ -212,6 +217,7 @@ extension SharedApp {
 
     func icon(_ app: SharedApp) -> Data {
         if let image = icons[app] { return image }
+        watch?.mark(.icon)
         let icon = NSWorkspace.shared.icon(forFile: app.path)
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 128, pixelsHigh: 128,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,

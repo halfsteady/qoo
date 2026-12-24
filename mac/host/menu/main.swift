@@ -27,6 +27,14 @@ import UniformTypeIdentifiers
     private var quitting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let log = WindowLog()
+        host.makeWatch = { ShareWatch(log: log.submit) }
+        host.beginActivity = {
+            let process = ProcessInfo.processInfo
+            let token = process.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                              reason: "Sharing selected apps with Qoo")
+            return { process.endActivity(token) }
+        }
         menu.autoenablesItems = false
         menu.delegate = self
         for row in [state, account, viewer, selection, error] {
@@ -132,6 +140,7 @@ import UniformTypeIdentifiers
         guard library.choices.indices.contains(item.tag) else { return }
         let choice = library.choices[item.tag]
         if !choice.enabled {
+            library.watch?.mark(.signature)
             guard choice.app.matches() else {
                 explain("App unavailable", "Select this app again if it moved or its signature changed.")
                 return

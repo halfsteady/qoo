@@ -41,6 +41,7 @@ struct AppCatalog: Sendable {
     func lookupCatalog() async -> AppCatalog?
     var localCatalog: AppCatalog? { get }
     var history: WindowHistory { get }
+    var watch: ShareWatch? { get set }
     func makeSource(capture: @escaping () -> Bool) -> (any WindowSource)?
     func enabled(_ app: SharedApp) -> Bool
     func icon(_ app: SharedApp) -> Data

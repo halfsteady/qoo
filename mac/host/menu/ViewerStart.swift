@@ -44,7 +44,7 @@ final class ViewerStart: Sendable {
 
     // Keep an independent socket deadline even after the main actor
     // claims the descriptor. Never close or reuse it under a live source.
-    func awaitServer(_ fd: Int32, done: DispatchSemaphore) -> Bool {
+    func awaitServer(_ fd: Int32, done: DispatchSemaphore, watch: ShareWatch?) -> Bool {
         while !answered.withLock({ $0 }) {
             if ContinuousClock.now >= deadline {
                 shutdown(fd, SHUT_RDWR)
@@ -53,7 +53,15 @@ final class ViewerStart: Sendable {
             }
             if done.wait(timeout: .now() + .milliseconds(50)) == .success { return false }
         }
-        done.wait()
+        if let watch {
+            while done.wait(timeout: .now() + .milliseconds(250)) == .timedOut {
+                if watch.stalled {
+                    shutdown(fd, SHUT_RDWR)
+                    done.wait()
+                    break
+                }
+            }
+        } else { done.wait() }
         return false
     }
 

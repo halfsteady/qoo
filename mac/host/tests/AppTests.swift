@@ -1,8 +1,10 @@
 import Foundation
+import Synchronization
 
 // This catalog has no connection to Launch Services, real apps or permissions.
 @MainActor final class FakeApps: AppAccess {
     var allowed = [SharedApp]()
+    var watch: ShareWatch?
     var history = WindowHistory()
     var source: (any WindowSource)?
     var live = Set<SharedApp>()
@@ -396,6 +398,17 @@ extension MenuTests {
             apps.pendingCatalog = nil
         }
 
+        let events = Mutex([String]())
+        host.makeWatch = {
+            ShareWatch(interval: .milliseconds(20), warnAfter: 0.1, disconnectAfter: 0.3) { line in
+                events.withLock { $0.append(line) }
+            }
+        }
+        var activities = 0
+        host.beginActivity = {
+            activities += 1
+            return { activities -= 1 }
+        }
         var lines = [String]()
         apps.history = WindowHistory { lines.append($0) }
         apps.blockCatalog = true
@@ -423,9 +436,32 @@ extension MenuTests {
         try check(packets.last == Host.pong(42).packet())
         try check(host.viewer == "probe" && !host.allowInput)
         try check(lines == ["viewer=preparing", "viewer=left", "viewer=preparing", "viewer=catalog", "viewer=ready"])
+        // Stall main after READY, leaving only the worker able to close
+        // the connection. Recovery must not reuse this viewer's identity.
+        try check(activities == 1 && apps.watch != nil)
+        apps.watch?.mark(.attach)
+        apps.watch?.catalog(.capture)
+        apps.watch?.scan(.rows)
+        var blocked = pollfd(fd: second.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        try check(poll(&blocked, 1, 2000) == 1 && second.readData(ofLength: 1).isEmpty)
+        try await wait { host.phase == .waiting && events.withLock { $0.count >= 2 } }
+        let reports = events.withLock { $0 }
+        try check(reports.count == 2 && reports[0].hasPrefix("main=stalled at=attach seconds="))
+        try check(reports[0].hasSuffix(" catalog=capture scan=rows") && reports[1].hasPrefix("main=recovered seconds="))
+        try second.close()
+        try check(host.viewer == nil && activities == 1)
+        let after = try connect()
+        try await wait { host.viewer == "probe" }
         host.stop()
         try await wait { host.phase == .idle }
-        try second.close()
+        try after.close()
+        try check(activities == 0 && apps.watch == nil)
+        host.makeWatch = nil
+        host.screen = { .locked }
+        host.start(folder: folder, apps: apps)
+        try check(host.phase == .idle && activities == 0)
+        host.screen = { .available }
+        print("PASS main stall after READY, one report and recovery, EOF, reconnect, activity released on Stop and lock")
 
         host.startupTimeout = .milliseconds(400)
         apps.blockCatalog = true

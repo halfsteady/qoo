@@ -240,6 +240,13 @@ a processed viewer greeting. A connection that ends during lookup may
 show `left`, `cancelled`, `expired` or `unavailable`. These markers contain
 no remote label or app data. They cannot confirm delivery at the viewer.
 
+While app sharing is on, a background timer asks the main queue to
+respond once a second. After two seconds without an answer it logs
+`main=stalled` once. The next answer logs `main=recovered`. The
+`at`, `catalog` and `scan` fields give the last operation started on
+main, in an app check and in a window scan. These fixed words can
+suggest where to investigate. An operation may already have finished.
+
 A failed input action includes a fixed reason word. For example,
 `result=1 why=front` means TextEdit was in front on the Mac.
 `offscreen` means its window was absent from the on-screen list, which
@@ -308,12 +315,26 @@ There is a four-second startup budget. The listener monitors disconnects
 and buffers up to 128 KiB while checking apps. Timeout, Stop or a changed
 selection retires that attempt. The next viewer does not need to wait for
 a late lookup to return. At most two system lookups can remain outstanding.
-While both are occupied, new connections close without sharing.
+Before handoff, the listener attempts to send BYE with a retry message
+on timeout. If both checks are still outstanding, the menu and BYE
+suggest quitting and reopening the host.
+
+During a connection the host renews the checked app list and Screen
+Recording status in the background about once a second. Only one
+renewal runs at a time. Three seconds after a check began, its result
+expires. Until a fresh check succeeds the host withdraws the apps and
+windows and refuses input and OPEN. Unchecking an app takes effect
+immediately. OPEN and new window attachments have their own fresh
+signature checks. The app sharing activity allows idle system sleep.
+The separate **Keep Display Awake While Connected** switch is unchanged.
 
 The initial STATUS and APP messages precede the first PONG. A list
 request needs no ScreenCaptureKit window enumeration. After handoff,
 the main queue handles the socket. The listener can still shut down
 the socket at the greeting deadline if the main queue is stalled.
+After the greeting, eight seconds without a main queue answer also
+triggers socket shutdown. The listener waits for the main queue to
+retire the old socket before accepting another viewer.
 If the menu responds, **Stop Sharing** cancels the session. Wait for
 **Not sharing** before restarting. A stalled main queue can still delay
 cleanup after handoff.
