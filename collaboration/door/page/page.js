@@ -965,6 +965,8 @@ async function openScreen(choice, restarting = false, checkedAccess) {
       if (choice.create && checkedAccess) {
         choice.as = accountsOf(checkedAccess)?.find(row => screenName(row.name) === choice.create)?.id;
         if (choice.as) delete choice.create;
+        // It was there, and nobody can say which it is now: not another one for it.
+        else if (choice.connected) return resetAccess();
       }
       if (choice.create) url.searchParams.set('new', choice.create);
       else if (choice.as) url.searchParams.set('as', choice.as);

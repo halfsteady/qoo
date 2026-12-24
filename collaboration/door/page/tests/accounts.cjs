@@ -196,8 +196,25 @@ async function accounts(page, phone) {
   await opened(8);
   assert.deepEqual([asked().get('new'), asked().get('as')], [null, id('d')]);
 
-  // Whoever stops being the owner is not brought back as one.
   await answer('three', 'key-five', { as: id('d') });
+  await page.click('#leave');
+  await visible('#yours button');
+
+  // The same, and nothing there has that name any more: no other one is made for it.
+  await page.fill('#account', 'Fleeting');
+  await page.press('#account', 'Enter');
+  await opened(9);
+  await sockets.at(-1).close({ code: 1013 });
+  await visible('#retry:enabled');
+  const made = sockets.length;
+  await page.click('#retry');
+  await visible('#yours button');
+  assert.equal(sockets.length, made);
+
+  // Whoever stops being the owner is not brought back as one.
+  await page.click(`[data-id="${id('d')}"]`);
+  await opened(10);
+  await answer('three', 'key-six', { as: id('d') });
   await sockets.at(-1).close({ code: 1013 });
   await visible('#retry:enabled');
   here.you = { ...you, owner: false };
