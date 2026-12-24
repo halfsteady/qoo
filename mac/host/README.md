@@ -365,8 +365,17 @@ Unticking a window clears just that window. Disconnect ends the fixture.
 The simulated queue holds 64 events and ends the turn on overflow so a
 discarded release cannot leave a button held. This limit is provisional.
 
-This checks ordering and cancellation only. It assumes synthetic releases
-always succeed. Choosing turns, authenticating the sender, validating live
+The ordering model assumes synthetic releases always succeed. A separate
+decision model in `tests/order/Decisions.swift` takes ordered messages and
+simulated observations of individual controls. Text requires agreement
+between the focused window, the focused element's window and the exact
+editable element. A key without text has no process fallback. A left
+press waits for release on the same control. Leaving or losing the
+target cancels the pending press. A drag can select text on one control.
+Scroll success requires measured motion. The three-point click tolerance
+is provisional. Neither model sends events or makes Accessibility calls.
+
+Choosing turns, authenticating the sender, validating live
 process and window identities, handling OS notifications and delivering real
 events still need separate work and supervised testing.
 
