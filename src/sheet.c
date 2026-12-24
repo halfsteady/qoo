@@ -1253,7 +1253,7 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		return false;
 	}
 	const char *name = cursor->who->name;
-	bool named = name[strspn(name, "0123456789")] != '\0';
+	bool named = !cursor->who->seat || name[strspn(name, "0123456789")] != '\0';
 	snprintf(sheet->title, sizeof(sheet->title), !sheet->returned ? "Open again" :
 		named ? "Welcome back, %s" : "Welcome back", name);
 	for (int i = 0, desk = -1; i < sheet->nback; i++) {

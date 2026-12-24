@@ -5574,6 +5574,67 @@ def test_reopen_when_the_apps_go_first(s):
         home.offer(q, 0)
 
 
+def test_reopen_named_account(s):
+    """Offers follow the named account across a restart. Removing the account
+    takes its unanswered offer away, even when the name is used again."""
+    home = Reopening(s)
+
+    def arrive(q, who):
+        return q.cmd("audience", "new", f"person={who}", "screen=900x680")["audience"]["cursor"]
+
+    with home.session("first") as q:
+        q.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
+        work = q.cmd("person", "named", "Studio")["person"]
+        home.launch(q, "scribble")
+        home.launch(q, "notebook", arrive(q, work["id"]))
+    key = "a:" + work["account"] + "|"
+    assert key in read(home.state) and "Studio" not in read(home.state)
+    with home.session("return", asks=True) as q:
+        who = person(q, "Studio")
+        cursor = arrive(q, who)
+        q.cmd("move", cursor, 300, 300)
+        wait_for(lambda: home.card(q, cursor), "the named account's question")
+        assert sheet(q, cursor)["title"] == "Welcome back, Studio"
+        assert home.card(q, cursor) == ({"Desktop 1": [("notebook", "You")]}, ["Not now", "Open it"])
+        time.sleep(0.6)
+        pick(q, "answer", "Open it", cursor)
+        assert titled(q, "NOTEBOOK_MARKER")["opened_by"] == who
+        home.offer(q, 0, cursor)
+        home.offer(q, 1)
+    with home.session("remove") as q:
+        home.offer(q, 2)
+        q.cmd("launcher", 1, "close")
+        q.cmd("person", person(q, "Studio"), "forget")
+        other = q.cmd("person", "named", "Studio")["person"]
+        assert other["account"] != work["account"]
+        home.offer(q, 0, arrive(q, other["id"]))
+        home.offer(q, 1)
+        home.back(q)
+        titled(q, "SCRIBBLE_MARKER")
+        assert len(q.windows()) == 1, q.windows()
+    assert key not in read(home.state), read(home.state)
+
+
+def test_reopen_number_as_account_name(s):
+    """An account whose name is a number is still distinct from a seat."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
+        who = q.cmd("person", "named", "314")["person"]["id"]
+        cursor = q.cmd("audience", "new", f"person={who}", "screen=900x680")["audience"]["cursor"]
+        home.launch(q, "scribble")
+        home.launch(q, "notebook", cursor)
+    with home.session("return", asks=True) as q:
+        q.cmd("move", 1, 500, 400)
+        assert ("notebook", "314") in home.card(q)[0]["Desktop 1"], home.card(q)
+        q.cmd("key", 1, "Escape")
+        who = person(q, "314")
+        cursor = q.cmd("audience", "new", f"person={who}", "screen=900x680")["audience"]["cursor"]
+        q.cmd("move", cursor, 300, 300)
+        wait_for(lambda: home.card(q, cursor), "the numbered account's question")
+        assert sheet(q, cursor)["title"] == "Welcome back, 314", sheet(q, cursor)
+
+
 def test_reopen_somebody_forgotten(s):
     """A line about somebody nobody here knows says nothing of what others had open."""
     home = Reopening(s)
@@ -23413,6 +23474,7 @@ TESTS = [
     test_reopen_infinite_fullscreen, test_reopen_infinite_near,
     test_reopen_people, test_reopen_asks, test_reopen_card_follows, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
+    test_reopen_named_account, test_reopen_number_as_account_name,
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
     test_reopen_interrupted_launch, test_reopen_after_leaving, test_reopen_two_answers, test_reopen_two_owners,
     test_reopen_window_limit, test_reopen_window_limit_account, test_reopen_window_limit_damaged,

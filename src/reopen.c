@@ -973,7 +973,8 @@ static bool asks(struct qoo_cursor *c) {
 static struct qoo_app *offered(struct qoo_cursor *c, int i, bool all,
 		struct qoo_output **out, int *desk) {
 	struct offer *o = &c->server->reopen->offers[i];
-	if (!o->place.id[0] || waiting(c->server->reopen, o) || (!mine(o, c->who) &&
+	if (!o->place.id[0] || (o->who && !whose(c->server, o)) ||
+			waiting(c->server->reopen, o) || (!mine(o, c->who) &&
 			(!all || !c->who->admin || c->who->back_passed))) return NULL;
 	*out = destination(c->who, c->fence, o, desk);
 	if (*out && strcmp(o->place.screen, (*out)->wlr_output->name)) {
@@ -1082,7 +1083,7 @@ int qoo_reopen_list(struct qoo_cursor *cursor, struct qoo_back *items, int most)
 		snprintf(b->desktop, sizeof(b->desktop), "%s%s", number ? "Desktop " : "", label);
 		struct qoo_person *who = whose(server, o);
 		if (who) memcpy(b->color, who->color, sizeof(b->color));
-		number = !who || who->name[strspn(who->name, "0123456789")] == '\0';
+		number = !who || (who->seat && who->name[strspn(who->name, "0123456789")] == '\0');
 		snprintf(b->whose, sizeof(b->whose), "%s", b->mine ? "You" :
 			number ? "Main screen" : who->name);
 	}
