@@ -157,6 +157,11 @@ function accountError(message) {
   $('account-error').textContent = message;
   $('account-error').hidden = !message;
   $('account').setAttribute('aria-invalid', String(!!message));
+  if (message) {
+    $('account').focus();
+    // A refusal can arrive before the rest of the card has settled.
+    requestAnimationFrame(() => $('create').scrollIntoView({ block: 'nearest' }));
+  }
 }
 
 // It may have been renamed in Qooers since.
@@ -230,12 +235,8 @@ function entry(next, title, intro, main = false, accounts = null) {
   if (button.textContent !== label) button.textContent = label;
   // Why a new account could not be is said where its name is, if that is still there.
   if (refusedName && next !== 'checking') {
-    if (accounts) {
-      accountError(refusedName);
-      $('account').focus();
-      // (Once the rest of the card is filled in, which moves it.)
-      requestAnimationFrame(() => $('create').scrollIntoView({ block: 'nearest' }));
-    } else notice(refusedName);
+    if (accounts) accountError(refusedName);
+    else notice(refusedName);
     refusedName = '';
   }
   // The heading already says “Access denied” on refusal.
@@ -1089,7 +1090,6 @@ $('create').onsubmit = event => {
   const problem = nameProblem(name);
   if (problem) {
     accountError(problem);
-    $('account').focus();
     return;
   }
   const there = yours.find(row => screenName(row.name) === name);
