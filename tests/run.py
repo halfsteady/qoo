@@ -7798,8 +7798,10 @@ class Wire:
     """A program at a socket of qoo's that says what it likes, byte by byte:
     with a mouse and a keyboard of its own, if it is let have them."""
 
-    def __init__(self, path):
+    def __init__(self, path, name=None):
         self.line = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        if name:
+            self.line.bind("\0" + name)
         self.line.connect(path)
         self.line.settimeout(5)
         self.made, self.globals, self.errors, self.left = 1, {}, [], b""
@@ -12630,6 +12632,13 @@ def test_watching_a_sleeping_screen(s):
     wire.mouse()
     wire.move(200, 250)
     assert wire.sync() and sleeping()  # a virtual mouse alone cannot wake it
+    wire.line.close()
+    # Make the source before wayvnc can wake this output via its transient seat.
+    wire = Wire(os.path.join(s.runtime, "wayland-0"), "qoo-viewer-" + os.urandom(12).hex())
+    manager = wire.bind("ext_output_image_capture_source_manager_v1", 1)
+    output = wire.bind("wl_output", 1)
+    wire.say(manager, 0, "II", wire.id(), output)
+    assert wire.sync() and sleeping(), wire.errors
     wire.line.close()
     app = Told(s, 1)
     win = app.new("page")
@@ -17558,6 +17567,135 @@ def started_by(process):
     return [int(n) for n in read(f"/proc/{process.pid}/task/{process.pid}/children").split()]
 
 
+def test_a_smaller_picture_by_the_door(s):
+    """A browser can unpack each piece of a picture by itself, and can also
+    send compressed messages of its own, in pieces or all at once."""
+    import zlib
+    _, local = the_door(s)
+    offer = "permessage-deflate; client_max_window_bits"
+    direct = Browser(local, "screen=main", Sec_WebSocket_Extensions=offer)
+    assert "Sec-WebSocket-Extensions" not in direct.head
+    direct.close()
+    port = door_with_a_sign_in(s, {"127.0.0.2": machine("127.0.0.2", 7, "me@example.com", "Sam")})[0]
+
+    class Packed(Browser):
+        packed = 0
+
+        def message(self):
+            first = self.exactly(1)[0]
+            self.left = bytes([first]) + self.left
+            kind, data = super().message()
+            if first & 64:
+                assert kind == 2
+                plain = zlib.decompressobj(-15).decompress(data + b"\x00\x00\xff\xff")
+                assert len(plain) >= 1024 and 10 * len(data) <= 9 * len(plain)
+                self.packed += 1
+                data = plain
+            return kind, data
+
+    def pack(data):
+        compressor = zlib.compressobj(wbits=-15)
+        return (compressor.compress(data) + compressor.flush(zlib.Z_SYNC_FLUSH))[:-4]
+
+    door = script("qoo-door")
+    # A whole message at the existing limit still fits.
+    full = bytes(door.FRAME_MOST)
+    assert door.unpack_message(bytearray(pack(full))) == full
+
+    async def pieces():
+        web = door.Web(None, None, deflate=True)
+        sent, packer = [], door.pack_picture
+        loop = threading.get_ident()
+
+        def elsewhere(data):
+            assert threading.get_ident() != loop and len(data) >= 1024
+            return packer(data)
+
+        door.pack_picture = elsewhere
+
+        async def write(kind, data):
+            sent.append(kind)
+
+        web.write = write
+        await web.send(web.TEXT, bytes(2048))
+        await web.send(web.BINARY, bytes(1023))
+        await web.send(web.BINARY, bytes(1024))
+        await web.send(web.BINARY, os.urandom(1900) + bytes(100))
+        assert sent == [1, 2, 0x42, 2], sent
+        door.pack_picture = packer
+
+    asyncio.run(pieces())
+
+    # A fast direct TCP line costs less without packing. Recheck after a second.
+    readings = iter((1900, 3000))
+    line = types.SimpleNamespace(getsockopt=lambda *_: struct.pack("=68xI", next(readings)))
+    web = door.Web(None, types.SimpleNamespace(get_extra_info=lambda name: line), deflate=True, direct=True)
+    assert not web.worth_packing() and not web.worth_packing()
+    web.measure = 0
+    assert web.worth_packing()
+
+    one = Packed(port, "screen=main", "127.0.0.2", Sec_WebSocket_Extensions=offer)
+    assert "permessage-deflate; server_no_context_takeover; client_no_context_takeover" in one.head, one.head
+    viewer = one.viewer()
+    viewer.frame()
+    assert one.packed > 1
+    for x in (200, 500):
+        move = pack(struct.pack("!BBHH", 5, 0, x, 300))
+        one.send(0x42, move[:2], last=False)
+        one.send(9, b"here")
+        one.send(0, move[2:])
+        assert one.message() == (10, b"here")
+        wait_for(lambda: s.cursors()[1]["x"] == x, "a compressed pointer move")
+        expected = s.pixel(f"pointer-{x}", x + 3, 309)
+
+        def arrived():
+            pixel, pointers = viewer.frame()
+            assert not any(w or h for w, h in pointers)
+            return pixel(x + 3, 309) == expected and pixel(203, 309) != pixel(503, 309)
+
+        wait_for(arrived, "the pointer in the picture")
+    # The size limit still holds when there is very little on the wire.
+    one.send(0x42, pack(full + b"x"))
+    one.reason()
+    assert one.code == 1009, one.code
+    for extension, kind, data in (("", 0x42, pack(b"abc")), (offer, 0x42, b"\xff"),
+                                  (offer, 0x42, pack(b"hello")[:-1]), (offer, 0x49, b"")):
+        other = Browser(port, "screen=main", "127.0.0.2", Sec_WebSocket_Extensions=extension)
+        other.viewer()
+        other.send(kind, data)
+        other.reason()
+        assert other.code == 1002, other.code
+    for extension in ("", "permessage-deflate; unknown", "permessage-deflate; server_max_window_bits=10"):
+        other = Browser(port, "screen=main", "127.0.0.2", Sec_WebSocket_Extensions=extension)
+        assert "Sec-WebSocket-Extensions" not in other.head
+        other.viewer()
+        other.close()
+    s.alive()
+
+
+def test_the_picture_for_a_main_screen_viewer(s):
+    """The door gets the same partial-copy source on the main screen as on
+    a screen of one's own. Ordinary clients still get the usual source."""
+    own = s.cmd("audience", "new", "screen=800x600", "Alex")["audience"]
+
+    def source(display, line=None):
+        env = dict(s.env, WAYLAND_DISPLAY=display)
+        if line:
+            env["WAYLAND_SOCKET"] = str(line.fileno())
+        text = subprocess.run(["wayland-info"], env=env, pass_fds=[line.fileno()] if line else [],
+                              check=True, capture_output=True, text=True, timeout=10).stdout
+        found = [row for row in text.splitlines() if "'ext_output_image_capture_source_manager_v1'" in row]
+        assert len(found) == 1, found
+        return found[0]
+
+    display = s.env["WAYLAND_DISPLAY"]
+    viewer = source(own["socket"])
+    assert source(display) != viewer
+    with script("qoo-door").Door.line(s.env, "qoo-viewer-" + os.urandom(12).hex()) as line:
+        assert source(display, line) == viewer
+    s.alive()
+
+
 def test_who_does_not_wait_at_the_door(s):
     """Somebody comes, and goes before their screen is there: they take up no place, and
     no screen is left behind. Who waits is not kept waiting for ever."""
@@ -18697,7 +18835,8 @@ def test_signing_in_at_the_door(s):
     assert "not been let in yet" in own(alex).reason()
     note = wait_for(questions, "the question")[0]
     assert "Let Alexx in?" == note["summary"] and here(alex)["you"]["state"] == "asked", note
-    assert Browser(port, "screen=ask", come_from=alex).reason() == ""
+    ask = Browser(port, "screen=ask", come_from=alex, Sec_WebSocket_Extensions="permessage-deflate")
+    assert "Sec-WebSocket-Extensions" not in ask.head and ask.reason() == ""
     assert "not been let in yet" in main(alex).reason() and len(questions()) == 1
     answer(s, 1, note)
     wait_for(lambda: here(alex)["you"]["state"] == "in", "them to be let in")
@@ -23455,7 +23594,7 @@ TESTS = [
     test_a_menu_of_a_screen_that_goes, test_what_is_picked_can_be_seen, test_a_pause_is_for_a_key_that_is_held_too, test_what_is_open_stays_when_the_screen_turns,
     test_a_name_that_can_be_kept,
     test_a_screen_of_ones_own_by_the_door,
-    test_one_address,
+    test_one_address, test_a_smaller_picture_by_the_door, test_the_picture_for_a_main_screen_viewer,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
 ]

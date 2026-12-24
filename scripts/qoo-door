@@ -82,6 +82,7 @@ import tempfile
 import time
 import traceback
 import unicodedata
+import zlib
 from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -185,12 +186,39 @@ def socket_path():
 
 # ---- WebSocket (RFC 6455) -----------------------------------------------------
 
+def pack_picture(data):
+    """There is much the same in tile after tile even in JPEG. RFC 7692
+    leaves off the four bytes at the end of a sync flush."""
+    compressor = zlib.compressobj(1, wbits=-15)
+    packed = compressor.compress(data) + compressor.flush(zlib.Z_SYNC_FLUSH)
+    if (len(packed) - 4) * 10 <= len(data) * 9:
+        return packed[:-4]
+
+
+def unpack_message(data):
+    """Restore the flush and append an empty final block. That gives us
+    an end to check for even when the browser leaves its stream open."""
+    tail = b"\x00\x00\xff\xff\x01\x00\x00\xff\xff"
+    data += tail
+    stream = zlib.decompressobj(-15)
+    plain = stream.decompress(data, FRAME_MOST)
+    if stream.unconsumed_tail:
+        return None  # reached the limit with more to come
+    # A browser that already ended its stream appends an empty flush.
+    if not stream.eof or stream.unused_data not in (b"", b"\x00" + tail):
+        raise zlib.error("incomplete or trailing data")
+    return plain
+
+
 class Web:
     """A browser at the other end of a WebSocket."""
     TEXT, BINARY, CLOSE, HELLO, HELLO_BACK = 1, 2, 8, 9, 10
 
-    def __init__(self, reader, writer):
+    def __init__(self, reader, writer, deflate=False, direct=False):
         self.reader, self.writer = reader, writer
+        self.deflate = deflate
+        self.fast = False
+        self.measure = 0 if direct else float("inf")  # the gate knows the line, we do not
         self.came = self.heard = time.monotonic()
         self.closed = False
         self.at = None      # which screen, once they are at it
@@ -200,7 +228,27 @@ class Web:
         self.over = asyncio.Event()  # somebody else has their place
         self.back = False   # ... or is coming in to have it
 
+    def worth_packing(self):
+        now = time.monotonic()
+        if now >= self.measure:
+            self.measure = now + 1
+            try:
+                line = self.writer.get_extra_info("socket")
+                info = line.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 72)
+                # Linux tcp_info.tcpi_rtt, in microseconds. Zero means unknown.
+                self.fast = 0 < struct.unpack_from("=I", info, 68)[0] < 2000
+            except (AttributeError, OSError, struct.error):
+                self.fast = False
+        return not self.fast
+
     async def send(self, kind, data=b""):
+        # Only the picture, one piece at a time, away from the loop that
+        # serves the other viewers. The line may close while we wait.
+        if not self.closed and self.deflate and kind == self.BINARY and len(data) >= 1024 and self.worth_packing():
+            packed = await asyncio.to_thread(pack_picture, data)
+            if packed is not None:
+                kind |= 0x40
+                data = packed
         if not self.closed:
             await self.write(kind, data)
 
@@ -230,7 +278,7 @@ class Web:
 
     async def read(self):
         """What they say next, whole: (kind, data), or None when they are gone."""
-        kind, data = None, bytearray()
+        kind, data, packed = None, bytearray(), False
         while True:
             try:
                 first, second = await self.reader.readexactly(2)
@@ -240,6 +288,11 @@ class Web:
                 elif n == 127:
                     n, = struct.unpack(">Q", await self.reader.readexactly(8))
                 what, last = first & 15, first & 0x80
+                # RSV1 belongs only on the first fragment of a data message.
+                # Only unpack input once they have been let in to a screen.
+                if self.deflate and self.at and what in (self.TEXT, self.BINARY):
+                    packed = bool(first & 0x40)
+                    first &= ~0x40
                 if first & 0x70 or not second & 0x80 or n + len(data) > FRAME_MOST or \
                         (what >= 8 and (n > 125 or not last)) or \
                         (what < 8 and (what == 0) != (kind is not None)) or what not in (0, 1, 2, 8, 9, 10):
@@ -259,6 +312,15 @@ class Web:
                 kind = what or kind
                 data += piece
                 if last:
+                    if packed:
+                        try:
+                            data = await asyncio.to_thread(unpack_message, data)
+                        except zlib.error:
+                            await self.close("that was not understood", 1002)
+                            return None
+                        if data is None:
+                            await self.close("that was too much", 1009)
+                            return None
                     return kind, bytes(data)
 
 
@@ -532,8 +594,19 @@ class Door:
                 f"Sec-WebSocket-Accept: {accept}"]
         if "binary" in [one.strip() for one in headers.get("sec-websocket-protocol", "").split(",")]:
             head.append("Sec-WebSocket-Protocol: binary")
+        # Accept only the ordinary browser offers. Neither side needs to
+        # remember anything from a previous message to unpack the next.
+        offer = headers.get("sec-websocket-extensions", "")
+        deflate = (asked.get("screen") in ("main", "own") and (not visitor or bool(visitor["account"]))
+                   and offer in ("permessage-deflate", "permessage-deflate; client_max_window_bits"))
+        if deflate and visitor is None:
+            host = ipaddress.ip_address(writer.get_extra_info("peername")[0])
+            deflate = not (getattr(host, "ipv4_mapped", None) or host).is_loopback
+        if deflate:
+            head.append("Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover; "
+                        "client_no_context_takeover")
         writer.write("\r\n".join(head).encode() + b"\r\n\r\n")
-        web, said = Web(reader, writer), Said()
+        web, said = Web(reader, writer, deflate, direct=visitor is None), Said()
         # (From here on what is wrong is said over the WebSocket: a page is not
         # told what else a server says.)
         # (Whoever comes back takes the place they had: their old line is dead, and
