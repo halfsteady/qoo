@@ -13388,7 +13388,7 @@ def test_the_menus_open_windows_to_agents(s):
     pick(s, "level", "all")
     wait_for(lambda: usable() == {mine, its}, "every window to be its")
     pick(s, "desk-1", "box")
-    wait_for(lambda: usable() == {its}, "but none on this desktop")
+    wait_for(lambda: usable() == set(), "but none on this desktop, not the one it opened either")
     pick(s, "desk-1", "box")
     wait_for(lambda: usable() == {mine, its}, "every window again")
     s.cmd("sheet", 1, "close")
