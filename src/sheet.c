@@ -1240,7 +1240,7 @@ static int open_windows(struct qoo_server *server) {
 	int count = 0;
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
-		count += toplevel->mapped && !toplevel->widget; // (those come back)
+		count += toplevel->mapped && !(toplevel->widget && (toplevel->hands || toplevel->comes_back));
 	}
 	return count;
 }

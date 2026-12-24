@@ -908,6 +908,7 @@ struct qoo_toplevel {
 	char reopen_id[128];
 	uint32_t reopened; // the launch that placed it, if any
 	bool widget;             // it lies on the desktop, below the windows (widget.c)
+	bool comes_back;         // ... where the program that laid it there will have it again
 	struct qoo_hands *hands; // several people are in it at once, each by themselves
 
 	struct wlr_box counted; // where it was when a picture of that was last made old
@@ -1782,6 +1783,7 @@ bool qoo_widget_key(struct qoo_cursor *cursor, struct wlr_keyboard *kb,
 void qoo_widget_focused(struct qoo_toplevel *toplevel);
 void qoo_widget_person(struct qoo_cursor *cursor, bool gone);
 struct qoo_cursor *qoo_widget_asker(struct qoo_toplevel *toplevel);
+void qoo_widget_limits(struct qoo_toplevel *toplevel);
 bool qoo_widget_put(struct qoo_toplevel *toplevel);
 void qoo_widget_moved(struct qoo_toplevel *toplevel);
 void qoo_widget_sized(struct qoo_toplevel *toplevel);

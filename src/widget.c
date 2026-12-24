@@ -724,14 +724,17 @@ static bool is_free(struct qoo_toplevel *toplevel, struct wlr_box box) {
 	return true;
 }
 
-/* About where they point, as places on their desktop go. */
-static void at_pointer(struct qoo_cursor *by, struct wlr_box *box) {
+/* About where they point, as places on their desktop go; or on the glass, for one that is
+ * on every desktop. */
+static void at_pointer(struct qoo_toplevel *toplevel, struct qoo_cursor *by, struct wlr_box *box) {
 	double x, y;
 	qoo_cursor_glass(by, &x, &y);
-	if (by->own) {
+	if (by->own && toplevel->sticky) {
+		qoo_plane_point_for(by, toplevel, by->guest_x, by->guest_y, &x, &y);
+	} else if (by->own) {
 		qoo_own_spot(by, &x, &y);
 	} else {
-		qoo_plane_point(by, x, y, &x, &y);
+		qoo_plane_point_for(by, toplevel, x, y, &x, &y);
 	}
 	box->x = (int)x - box->width / 2;
 	box->y = (int)y - box->height / 2;
@@ -918,6 +921,20 @@ struct qoo_cursor *qoo_widget_asker(struct qoo_toplevel *toplevel) {
 	return by ? qoo_cursor_by_id(toplevel->server, by) : NULL;
 }
 
+/* One that comes by our door as an ordinary window (the list of all widgets): to whom it is
+ * closed from the start. (For a widget: see put.) */
+void qoo_widget_limits(struct qoo_toplevel *toplevel) {
+	if (toplevel->widget || !toplevel->hands || !toplevel->hands->restore) {
+		return;
+	}
+	char *words = strdup(toplevel->hands->restore);
+	struct kept kept = kept_read(words);
+	if (kept.limits) {
+		qoo_access_kept(toplevel->server, &toplevel->access, kept.limits);
+	}
+	free(words);
+}
+
 static bool put(struct qoo_toplevel *toplevel, const char *restore);
 
 /* Before it is seen for the first time: where it goes, and whose it is. True: it was there
@@ -980,7 +997,7 @@ static bool put(struct qoo_toplevel *toplevel, const char *restore) {
 		box.x = (int)x + kept.x;
 		box.y = (int)y + kept.y;
 	} else if (by) {
-		at_pointer(by, &box);
+		at_pointer(toplevel, by, &box);
 	}
 	if (kept.near || !kept.place) {
 		find_room(toplevel, &box);
@@ -1189,11 +1206,20 @@ static bool bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 	}
 	struct wlr_box box;
 	qoo_toplevel_frame_box(toplevel, &box);
-	at_pointer(by, &box);
+	at_pointer(toplevel, by, &box);
 	find_room(toplevel, &box);
 	put_at(toplevel, box.x, box.y);
 	show_to(toplevel, by);
 	return true;
+}
+
+/* Is it on the desktop they are on? (One that is on every desktop is on each that somebody
+ * with a screen of their own can be on; `qoo_toplevel_with` asks what they work in.) */
+static bool is_here(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
+	struct qoo_output *output = NULL;
+	qoo_cursor_desktop(by, &output);
+	return qoo_toplevel_with(toplevel, by) ||
+		(by->own && toplevel->sticky && output && toplevel->output == output);
 }
 
 /* Those that this one can find, by the rules of the search in Apps: for a list of them. */
@@ -1212,7 +1238,7 @@ static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *
 		fputs(",\"where\":", out);
 		qoo_json_string(out, where);
 		fprintf(out, ",\"desktop\":%d,\"here\":%s,\"all\":%s}", toplevel->desktop + 1,
-			qoo_toplevel_with(toplevel, by) ? "true" : "false",
+			is_here(toplevel, by) ? "true" : "false",
 			qoo_may(by, toplevel, QOO_ALL) ? "true" : "false");
 		first = false;
 	}
@@ -1515,6 +1541,7 @@ void qoo_widget_set(struct qoo_toplevel *toplevel, bool on, const char *restore)
 	struct wlr_box box;
 	qoo_toplevel_frame_box(toplevel, &box);
 	toplevel->widget = on;
+	toplevel->comes_back = on && restore && *restore;
 	qoo_toplevel_set_frame_box(toplevel, &box); // (it has the room of its frame, too)
 	qoo_toplevel_raise(toplevel);
 	qoo_arrange_changed_of(toplevel);

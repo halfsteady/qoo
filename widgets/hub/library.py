@@ -132,8 +132,8 @@ class Kept:
         gone = os.path.join(home(), "gone")
         os.makedirs(gone, exist_ok=True)
         to = os.path.join(gone, self.id)
-        shutil.rmtree(to, ignore_errors=True)
-        if os.path.isdir(self.dir):
+        if os.path.isdir(self.dir): # (or it is there already, and stays)
+            shutil.rmtree(to, ignore_errors=True)
             os.replace(self.dir, to)
             os.utime(to)
 

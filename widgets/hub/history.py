@@ -13,18 +13,19 @@ class History:
     def __init__(self, log=lambda *a: None):
         self.log = log
         self.path = os.path.join(library.home(), "history.jsonl")
-        self.all, lines = {}, 0
+        self.all, lines, used = {}, 0, 0
         for line in (library.read(self.path) or "").splitlines():
             lines += 1
             try:
                 said = json.loads(line)
+                used = max(used, int(said.pop("used", 0)))
                 self.all.setdefault(int(said.pop("n")), {}).update(said)
             except (ValueError, KeyError, TypeError, AttributeError):
                 pass # (the last one before the power went)
         for said in self.all.values(): # (that ended with what was making it)
             if said.get("end") == "making":
                 said["end"] = "stopped"
-        self.next = max(self.all, default=0) + 1
+        self.next = max(self.all, default=used) + 1
         if lines > 4 * MOST:
             self.all = dict(sorted(self.all.items())[-MOST:])
             library.write(self.path, "".join(json.dumps({"n": n, **said}) + "\n" for n, said in self.all.items()), 0o600)
@@ -61,5 +62,6 @@ class History:
                 "since": min((a["at"] for a in asked), default=None)}
 
     def clear(self):
+        """(A number is never given twice: a widget can still be on trial that knows its own.)"""
         self.all = {}
-        library.write(self.path, "", 0o600)
+        library.write(self.path, json.dumps({"used": self.next - 1}) + "\n", 0o600)
