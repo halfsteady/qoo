@@ -18976,6 +18976,50 @@ def test_signing_in_at_the_door(s):
     s.alive()
 
 
+def test_named_tabs_and_devices(s):
+    """Two devices share one account's screen, including its size, until one
+    leaves. A second account's viewers come and go independently."""
+    first, second = "127.0.0.2", "127.0.0.3"
+    port, here, door, *_ = door_with_a_sign_in(s, {
+        host: machine(host, 7, "owner@example.invalid", "Owner") for host in (first, second)})
+
+    def come(which, host=first, width=800, height=520):
+        return Browser(port, f"screen=own&width={width}&height={height}&{which}", come_from=host)
+
+    def screens():
+        return {a["name"]: (a["id"], a["cursor"], a["width"], a["height"])
+                for a in s.cmd("audiences")["audiences"]}
+
+    one, two = come("new=Desk"), come("new=Reading")
+    one.viewer()
+    two.viewer()
+    ids = {p["name"]: "as=" + p["id"] for p in here(first)["yours"]}
+    desk, reading = screens()["Desk"], screens()["Reading"]
+    assert desk[0] != reading[0] and desk[1] != reading[1]
+    phone = come(ids["Desk"], second, 390, 740)
+    other = phone.viewer()
+    assert (other.width, other.height) == desk[2:]
+    for _ in range(3):
+        # Abandon one during setup, close another just after it has a viewer.
+        early = come(ids["Reading"], second)
+        late = come(ids["Desk"])
+        early.close()
+        late.viewer().close()
+    wait_for(lambda: len(started_by(door)) == 3, "only the three viewers left")
+    assert screens() == {"Desk": desk, "Reading": reading}
+    one.close()
+    wait_for(lambda: screens().get("Desk") == (*desk[:2], 390, 740), "the phone to set the size")
+    two.close()
+    wait_for(lambda: list(screens()) == ["Desk"], "the other account to leave")
+    assert set(s.cursors()) == {1, desk[1]}
+    phone.close()
+    wait_for(lambda: not screens() and not started_by(door) and list(s.cursors()) == [1], "all to leave")
+    assert {p["name"]: "as=" + p["id"] for p in here(first)["yours"]} == ids
+    assert "How big" in come("new=Draft", width="bad").reason()
+    assert {p["name"] for p in here(first)["yours"]} == set(ids)
+    s.alive()
+
+
 def test_coming_in_as_somebody_else(s):
     """The owner has as many accounts as they like, each with a screen and rights of its own,
     and comes in as one of them. Nobody else does, or is told that they are there."""
@@ -23637,6 +23681,7 @@ TESTS = [
     test_sign_in_while_locked,
     test_demo_screen_addresses,
     test_told_to_stop, test_a_session_that_dies, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
+    test_named_tabs_and_devices,
     test_named_accounts_are_kept, test_named_accounts_need_an_owner,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

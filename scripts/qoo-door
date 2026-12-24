@@ -659,8 +659,6 @@ class Door:
             raise Refused("You are not let in here." if who["entry"] == "out" else
                           "You have not been let in yet.")
         elif asked.get("screen") == "own":
-            if "as" in asked or "new" in asked:
-                who = await self.soon(web, self.somebody_else(who, asked))
             await self.own(web, said, asked, who)
         elif asked.get("screen") == "main" and not self.options.no_main:
             await self.main(web, said, who)
@@ -735,8 +733,10 @@ class Door:
         await web.close(*(("The main screen is not shown any more.",) if gone else (STOPPED, 1012)))
 
     async def own(self, web, said, asked, who):
-        name = "" if who else self.spelled(asked.get("name", ""))
         size = self.size(asked.get("width", ""), asked.get("height", ""), asked.get("scale", ""))
+        if "as" in asked or "new" in asked:
+            who = await self.soon(web, self.somebody_else(who, asked))
+        name = "" if who else self.spelled(asked.get("name", ""))
         # (Begun, it goes on to its end, and is undone if they have gone by then.)
         begun = []
         opening = asyncio.ensure_future(self.opened(size, name, who, begun))
