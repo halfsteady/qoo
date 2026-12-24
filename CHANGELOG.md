@@ -6,6 +6,7 @@
 - **Limits on a window outlive a restart.** Whoever could only look at a window still can only look when it opens again. A window hidden from somebody stays hidden. Extra permissions end with the session.
 - **An admin may do everything, and nobody can limit that.** Until now an admin could be kept off a desktop or a window by name, even by mistake. What was said of them before counts again once they are no admin. Menus and Qooers no longer offer it: to limit somebody, turn off *Admin* first. For anybody but the first one at the main screen that is remembered after a restart.
 - **Full screen from an infinite desktop**, in the window’s menu. The menu says what happens: the app gets a desktop of its own, and *Leave full screen* puts it back in its place.
+- **The monitor can go dark** when nobody has touched the mouse or keyboard at the machine for 5, 10 or 30 minutes (*Settings → General*; off until you choose). Desktops, windows and everybody who works from elsewhere go on as they were. The key or click that wakes it does nothing else.
 - A screen of your own that is a little larger than the desktop shows it at its real size, with a narrow margin: the letters are sharp, and drawing it costs less. It was enlarged by a few percent.
 - An app that draws all the time costs less than half as much on a screen of your own, and on a desktop that nobody has before them: nothing is painted there that nobody looks at.
 - The admin screen is called *Main screen* everywhere until you give it a name. The bar and the menus showed it as “1”.
