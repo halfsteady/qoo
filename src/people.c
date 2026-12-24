@@ -188,7 +188,7 @@ void qoo_people_save(struct qoo_server *server) {
 	int n = 0;
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
-		if (who->stays && n < QOO_MAX_PEOPLE) {
+		if (who->stays && n < QOO_PEOPLE_SLOTS) {
 			snprintf(key, sizeof(key), "person.%d", ++n);
 			qoo_signin_save(who, more, sizeof(more));
 			snprintf(value, sizeof(value), "%s|%s|#%02x%02x%02x%s%s", who->name,
@@ -206,7 +206,7 @@ void qoo_people_save(struct qoo_server *server) {
 }
 
 static void people_load(struct qoo_server *server) {
-	for (int n = 1; n <= QOO_MAX_PEOPLE; n++) {
+	for (int n = 1; n <= QOO_PEOPLE_SLOTS; n++) {
 		char key[32], name[64];
 		snprintf(key, sizeof(key), "person.%d", n);
 		const char *saved = qoo_setting_get(server, key);
@@ -283,7 +283,7 @@ static bool make_room(struct qoo_server *server) {
 
 /* Somebody with that name: the one who was here, or a new one. NULL: that is
  * no name, or there are too many. */
-struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name) {
+struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name, bool owner) {
 	char clean[sizeof(((struct qoo_person *)0)->name)];
 	qoo_person_clean(clean, sizeof(clean), name);
 	struct qoo_person *who = clean[0] ? qoo_person_by_name(server, clean) : NULL;
@@ -294,7 +294,7 @@ struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name)
 	wl_list_for_each(who, &server->people, link) {
 		n += who->stays;
 	}
-	if (n >= QOO_MAX_PEOPLE && !make_room(server)) {
+	if (n >= QOO_MAX_PEOPLE && !make_room(server) && !(owner && n < QOO_PEOPLE_SLOTS)) {
 		return NULL;
 	}
 	who = qoo_person_new(server, clean);
@@ -539,9 +539,18 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 	char *which = qoo_next_word(&rest);
 	struct qoo_person *who = NULL;
 	if (!strcmp(which, "new") || !strcmp(which, "named") || !strcmp(which, "signed")) {
-		const char *why = "say what they are called, in letters (or there are too many already)";
-		who = which[0] == 's' ? qoo_person_signed(server, rest, &why) :
-			which[1] == 'a' ? qoo_person_make(server, rest, &why) : qoo_person_known(server, rest);
+		const char *why = NULL;
+		if (!strcmp(which, "signed")) {
+			who = qoo_person_signed(server, rest, &why);
+		} else if (!strcmp(which, "named")) {
+			who = qoo_person_make(server, rest, &why);
+		} else {
+			char clean[sizeof(who->name)];
+			qoo_person_clean(clean, sizeof(clean), rest);
+			if (!clean[0]) return QOO_NO_NAME;
+			who = qoo_person_known(server, clean, false);
+			why = "Too many people are known here. In Qooers, one who is not here can be forgotten.";
+		}
 		if (!who) {
 			return why;
 		}

@@ -241,7 +241,7 @@ struct qoo_person *qoo_person_make(struct qoo_server *server, const char *name,
 		*why = "It could not be made.";
 		return NULL;
 	}
-	who = qoo_person_known(server, clean);
+	who = qoo_person_known(server, clean, false);
 	if (!who) {
 		*why = "Too many people are known here. In Qooers, one who is not here can be forgotten.";
 		return NULL;
@@ -285,7 +285,7 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 	if (!who) {
 		char name[sizeof(who->name)];
 		name_for(server, login, rest, name, sizeof(name));
-		who = qoo_person_by_name(server, name) ? NULL : qoo_person_known(server, name);
+		who = qoo_person_by_name(server, name) ? NULL : qoo_person_known(server, name, owner);
 		if (!who || who->account[0]) { // (nobody becomes somebody who is known)
 			*why = "Too many people are known here. At the main screen, in Settings, under "
 				"Qooers, one who is not here can be forgotten.";

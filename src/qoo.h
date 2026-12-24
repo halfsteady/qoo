@@ -63,6 +63,7 @@
 #define QOO_MAX_DESKTOPS 12
 #define QOO_MAX_ACCESS 32
 #define QOO_MAX_PEOPLE 32
+#define QOO_PEOPLE_SLOTS (QOO_MAX_PEOPLE + 1) // one spare for the owner if all are protected
 #define QOO_GONE_SCREENS 8
 /* Reserve the name before starting grim, even for simultaneous shortcuts. */
 #define QOO_SCREENSHOT_DEFAULT "mkdir -p \"$HOME/Pictures\" || exit 1; " \
@@ -105,7 +106,7 @@ struct own_view {
 struct qoo_plane_state {
 	bool on;
 	double x, y, rest_x, rest_y, zoom;
-	struct own_view own[QOO_MAX_PEOPLE];
+	struct own_view own[QOO_PEOPLE_SLOTS];
 };
 
 /* From the config file: settings for a screen, by name ("*" = every one). */
@@ -1471,7 +1472,7 @@ struct qoo_person *qoo_person_by_id(struct qoo_server *server, uint32_t id);
 struct qoo_person *qoo_person_by_name(struct qoo_server *server, const char *name);
 struct qoo_person *qoo_person_new(struct qoo_server *server, const char *name);
 struct qoo_person *qoo_person_at(struct qoo_server *server, uint32_t seat);
-struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name);
+struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name, bool owner);
 void qoo_person_gone(struct qoo_person *who);
 void qoo_person_removed(struct qoo_server *server, uint32_t seat);
 int qoo_person_exceptions(struct qoo_person *who);

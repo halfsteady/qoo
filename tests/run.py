@@ -15342,6 +15342,33 @@ def test_people_are_written_together(s):
 test_people_are_written_together.settings = ""
 
 
+def test_first_owner_at_capacity(s):
+    """A full list of people with individual settings still has room for
+    the machine's first owner, without forgetting somebody to make space."""
+    known = lambda q: {p["name"]: p for p in q.cmd("people")["people"] if p["known"]}
+    before = known(s)
+    assert len(before) == 32
+    assert "name" in s.q.cmd("person", "new", text=" | ")["error"]
+    assert "Too many" in s.q.cmd("person", "new", text="Extra")["error"]
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
+    assert owner["owner"] and owner["admin"]
+    assert known(s).keys() == before.keys() | {"Owner"}
+    assert "Too many" in s.q.cmd("person", "named", "Extra")["error"]
+    assert "cannot be used" in s.q.cmd("person", "named", text=" | ")["error"]
+    saved = read(s.env["QOO_SETTINGS"])
+    again = Session("owner-at-capacity", settings=saved)
+    try:
+        assert known(again).keys() == known(s).keys()
+        assert known(again)["Owner"]["owner"]
+        assert all(known(again)[name]["level"] == "see" for name in before)
+    finally:
+        again.close()
+
+
+test_first_owner_at_capacity.settings = "".join(
+    f"person.{n}=Desk {n}|see|#778899\n" for n in range(1, 33))
+
+
 def test_people_are_known_by_name(s):
     """What was said of somebody is so the next time; a name is one line, and
     whoever is forgotten is somebody new."""
@@ -23790,6 +23817,7 @@ TESTS = [
     test_nobody_is_left_behind_by_what_is_said_of_them,
     test_somebody_shows_themselves_out,
     test_people_are_written_together,
+    test_first_owner_at_capacity,
     test_people_are_known_by_name,
     test_what_was_closed_before_is_closed,
     test_lending_says_yes_once,
