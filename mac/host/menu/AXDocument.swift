@@ -4,8 +4,12 @@ import ApplicationServices
 // One serial executor per connection. Neither the main queue nor the
 // capture pipeline waits for another app's Accessibility responses.
 actor TextEditDriver: DocumentDriver {
+    func inspect(_ target: InputWindow) throws {
+        try AXDocument(target, deadline: .now + .seconds(2)).checkTyping()
+    }
+
     func perform(_ request: DocumentRequest, anchor: SelectionAnchor?) async throws -> DocumentResult {
-        let document = try AXDocument(request)
+        let document = try AXDocument(request.target, deadline: request.deadline)
         var result = try await document.apply(request.action.screenPoints(origin: document.frame.origin), anchor: anchor)
         result.caret = result.caret?.offsetBy(dx: -document.frame.minX, dy: -document.frame.minY)
         return result
@@ -39,6 +43,20 @@ private struct Element: Equatable {
             status = AXUIElementCopyAttributeValue(ref, key as CFString, &value)
         }
         return status == .success ? value : nil
+    }
+
+    // A missing attribute is different from a timeout, malformed value
+    // or an element belonging to another process.
+    func observed(_ name: String) throws -> Element? {
+        guard !Task.isCancelled else { throw InputReason.cancelled }
+        var value: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(ref, name as CFString, &value) {
+        case .attributeUnsupported, .noValue: return nil
+        case .success:
+            guard let child = Element(value, pid: pid) else { throw InputReason.axread }
+            return child
+        default: throw InputReason.axread
+        }
     }
 
     func child(_ name: String) -> Element? { Element(get(name), pid: pid) }
@@ -118,94 +136,114 @@ private struct AXPage: TextLayout {
 }
 
 private struct AXDocument: DocumentTree {
-    let request: DocumentRequest
+    let target: InputWindow
+    let deadline: ContinuousClock.Instant
     let application: Element
     let window: Element
     let frame: CGRect
 
-    init(_ request: DocumentRequest) throws {
-        self.request = request
-        let pid = request.target.owner.pid
-        frame = try Self.check(request)
-        guard let app = Element(AXUIElementCreateApplication(pid), pid: pid),
-              let target = Self.uniqueWindow(app, frame: frame) else { throw InputOutcome.denied }
+    init(_ target: InputWindow, deadline: ContinuousClock.Instant) throws {
+        self.target = target
+        self.deadline = deadline
+        let pid = target.owner.pid
+        frame = try Self.check(target, deadline)
+        guard let app = Element(AXUIElementCreateApplication(pid), pid: pid) else { throw InputReason.axapp }
         application = app
-        window = target
+        window = try Self.uniqueWindow(app, frame: frame)
     }
 
-    private static func uniqueWindow(_ app: Element, frame: CGRect) -> Element? {
-        guard let rows = app.get(kAXWindowsAttribute) as? [AnyObject], rows.count <= 128 else { return nil }
+    private static func uniqueWindow(_ app: Element, frame: CGRect) throws -> Element {
+        guard let rows = app.get(kAXWindowsAttribute) as? [AnyObject], rows.count <= 128
+        else { throw InputReason.axwindows }
         var match: Element?
         for raw in rows {
-            guard let candidate = Element(raw, pid: app.pid), let bounds = candidate.frame else { return nil }
+            guard let candidate = Element(raw, pid: app.pid), let bounds = candidate.frame
+            else { throw InputReason.axframe }
             if bounds == frame {
-                guard match == nil, candidate.get(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
-                      candidate.get(kAXMinimizedAttribute) as? Bool == false else { return nil }
+                guard match == nil else { throw InputReason.axtwin }
+                guard candidate.get(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
+                else { throw InputReason.subrole }
+                guard candidate.get(kAXMinimizedAttribute) as? Bool == false else { throw InputReason.minimized }
                 match = candidate
             }
         }
+        guard let match else { throw InputReason.axmatch }
         return match
     }
 
-    private static func check(_ request: DocumentRequest) throws -> CGRect {
-        let target = request.target, owner = target.owner
-        guard !Task.isCancelled, ContinuousClock.now < request.deadline,
-              AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(),
-              ScreenState(CGSessionCopyCurrentDictionary() as? [String: Any]) == .available
-        else { throw InputOutcome.dropped }
-        guard InputWindow.eligible(target.app),
-              let running = NSRunningApplication(processIdentifier: owner.pid),
-              running.bundleIdentifier == target.app.bundle, !running.isTerminated,
-              running.bundleURL?.resolvingSymlinksInPath().path == target.app.path,
-              running.launchDate == owner.launched, target.app.matchesProcess(owner.pid),
-              let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != owner.pid,
-              !running.isActive else { throw InputOutcome.denied }
+    private static func check(_ target: InputWindow, _ deadline: ContinuousClock.Instant) throws -> CGRect {
+        let owner = target.owner
+        guard !Task.isCancelled else { throw InputReason.cancelled }
+        guard ContinuousClock.now < deadline else { throw InputReason.timeout }
+        guard AXIsProcessTrusted() else { throw InputReason.accessibility }
+        guard CGPreflightScreenCaptureAccess() else { throw InputReason.capture }
+        guard ScreenState(CGSessionCopyCurrentDictionary() as? [String: Any]) == .available
+        else { throw InputReason.session }
+        guard InputWindow.eligible(target.app) else { throw InputReason.scope }
+        guard let running = NSRunningApplication(processIdentifier: owner.pid), !running.isTerminated
+        else { throw InputReason.process }
+        guard running.bundleIdentifier == target.app.bundle else { throw InputReason.bundle }
+        guard running.bundleURL?.resolvingSymlinksInPath().path == target.app.path else { throw InputReason.path }
+        guard running.launchDate == owner.launched else { throw InputReason.launch }
+        guard target.app.matchesProcess(owner.pid) else { throw InputReason.signature }
+        guard let front = NSWorkspace.shared.frontmostApplication else { throw InputReason.nofront }
+        guard front.processIdentifier != owner.pid else { throw InputReason.front }
+        guard !running.isActive else { throw InputReason.active }
         guard let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
-        else { throw InputOutcome.dropped }
+        else { throw InputReason.inventory }
         var frames = [UInt32: CGRect]()
         for row in rows where row[kCGWindowOwnerPID as String] as? pid_t == owner.pid &&
                                row[kCGWindowLayer as String] as? Int == 0 {
             guard let id = row[kCGWindowNumber as String] as? UInt32,
                   let bounds = row[kCGWindowBounds as String] as? NSDictionary,
-                  let frame = CGRect(dictionaryRepresentation: bounds) else { throw InputOutcome.dropped }
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { throw InputReason.bounds }
             frames[id] = frame
         }
-        guard let frame = frames[target.number], frames.values.filter({ $0 == frame }).count == 1
-        else { throw InputOutcome.denied }
-        guard frame.size == target.size else { throw InputOutcome.stale }
+        guard let frame = frames[target.number] else { throw InputReason.offscreen }
+        guard frames.values.filter({ $0 == frame }).count == 1 else { throw InputReason.twin }
+        guard frame.size == target.size else { throw InputReason.size }
         return frame
     }
 
-    func sheetFree() -> Bool {
+    func sheetFree() throws -> Bool {
         guard let children = window.get(kAXChildrenAttribute) as? [AnyObject],
-              children.count <= 256 else { return false }
-        return children.allSatisfy { raw in
+              children.count <= 256 else { throw InputReason.children }
+        return try children.allSatisfy { raw in
             guard let node = Element(raw, pid: window.pid),
-                  let role = node.get(kAXRoleAttribute) as? String else { return false }
+                  let role = node.get(kAXRoleAttribute) as? String else { throw InputReason.children }
             return role != kAXSheetRole
         }
     }
 
     func validateWindow() throws {
-        guard Self.uniqueWindow(application, frame: frame) == window, try Self.check(request) == frame
-        else { throw InputOutcome.dropped }
+        let same: Bool
+        do { same = try Self.uniqueWindow(application, frame: frame) == window }
+        catch { throw InputReason.changed }
+        guard same, try Self.check(target, deadline) == frame
+        else { throw InputReason.changed }
     }
 
     private func write(_ node: Element, _ name: String, _ value: CFTypeRef) throws {
         var allowed = DarwinBoolean(false)
         guard AXUIElementIsAttributeSettable(node.ref, name as CFString, &allowed) == .success, allowed.boolValue
-        else { throw InputOutcome.unsupported }
-        guard node == window || windowOf(node) == window, try Self.check(request) == frame,
-              !Task.isCancelled, ContinuousClock.now < request.deadline else { throw InputOutcome.dropped }
+        else { throw InputReason.readonly }
+        guard node == window || windowOf(node) == window, try Self.check(target, deadline) == frame,
+              !Task.isCancelled, ContinuousClock.now < deadline else { throw InputReason.changed }
         guard AXUIElementSetAttributeValue(node.ref, name as CFString, value) == .success
-        else { throw InputOutcome.unsupported }
+        else { throw InputReason.write }
     }
 
-    func mainWindow() -> Element? { application.child(kAXMainWindowAttribute) }
-    func focusedWindow() -> Element? { application.child(kAXFocusedWindowAttribute) }
-    func focusedElement() -> Element? { application.child(kAXFocusedUIElementAttribute) }
+    func mainWindow() throws -> Element? { try application.observed(kAXMainWindowAttribute) }
+    func focusedWindow() throws -> Element? { try application.observed(kAXFocusedWindowAttribute) }
+    func focusedElement() throws -> Element? { try application.observed(kAXFocusedUIElementAttribute) }
     func windowOf(_ node: Element) -> Element? { node.child(kAXWindowAttribute) }
     func editable(_ node: Element) -> Bool { node.documentText }
+    func canType(_ node: Element) -> Bool {
+        [kAXSelectedTextRangeAttribute, kAXSelectedTextAttribute].allSatisfy { key in
+            var allowed = DarwinBoolean(false)
+            return AXUIElementIsAttributeSettable(node.ref, key as CFString, &allowed) == .success && allowed.boolValue
+        }
+    }
     func toggleState(_ node: Element) -> Bool? {
         guard let role = node.get(kAXRoleAttribute) as? String,
               role == kAXCheckBoxRole || role == kAXRadioButtonRole,
@@ -215,10 +253,10 @@ private struct AXDocument: DocumentTree {
     }
     func radio(_ node: Element) -> Bool { node.get(kAXRoleAttribute) as? String == kAXRadioButtonRole }
     func press(_ node: Element) throws {
-        guard windowOf(node) == window, toggleState(node) != nil, try Self.check(request) == frame,
-              !Task.isCancelled else { throw InputOutcome.dropped }
+        guard windowOf(node) == window, toggleState(node) != nil, try Self.check(target, deadline) == frame,
+              !Task.isCancelled else { throw InputReason.changed }
         guard AXUIElementPerformAction(node.ref, kAXPressAction as CFString) == .success
-        else { throw InputOutcome.unsupported }
+        else { throw InputReason.write }
     }
     func hit(_ point: CGPoint) -> Element? {
         guard frame.contains(point) else { return nil }
@@ -236,7 +274,7 @@ private struct AXDocument: DocumentTree {
     }
     func selection(_ node: Element) -> NSRange? { layout(node)?.range(kAXSelectedTextRangeAttribute) }
     func select(_ node: Element, _ range: NSRange) throws {
-        guard let value = encoded(range) else { throw InputOutcome.unsupported }
+        guard let value = encoded(range) else { throw InputReason.write }
         try write(node, kAXSelectedTextRangeAttribute, value)
     }
     func replace(_ node: Element, _ text: String) throws {

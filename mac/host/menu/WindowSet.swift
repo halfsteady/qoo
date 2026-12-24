@@ -89,6 +89,10 @@ struct ListedWindow {
         self.inputStatus = inputStatus
         input = InputQueue(driver: driver, history: history, now: now, target: { [weak self] id in
             self?.inputWindow(id)
+        }, offscreen: { [weak peer] id in
+            guard let peer, !peer.ended else { return }
+            do { try peer.send(.notice(1, InputReason.offscreen.advice), id: id) }
+            catch { peer.disconnect() }
         }, caret: { [weak peer] window, box in
             guard let peer, !peer.ended else { return }
             let r = box ?? .zero

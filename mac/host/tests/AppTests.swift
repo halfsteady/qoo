@@ -189,6 +189,48 @@ extension MenuTests {
         host.stop()
         try await wait { host.phase == .idle }
         try check(!host.sharingApps)
+        let source = FakeWindows()
+        apps.source = source
+        apps.allowed = [SharedApp(bundle: "com.apple.TextEdit", name: "TextEdit",
+                                  path: "/System/Applications/TextEdit.app", requirement: Data([1]))]
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        var inspected = [UInt32]()
+        func attempt(_ failure: InputReason? = nil) async throws -> String {
+            host.checkTyping(delay: .zero) { target in
+                inspected.append(target.number)
+                if let failure { throw failure }
+            }
+            try await wait { !host.checkingTyping }
+            return host.typingReport ?? ""
+        }
+        trusted = false
+        try check(await attempt().hasSuffix("(accessibility)"))
+        trusted = true
+        try check(await attempt().hasSuffix("(capture)"))
+        source.authorized = true
+        try check(await attempt().hasSuffix("(nodocument)"))
+        let row = ListedWindow(number: 11, owner: WindowOwner(app: 1, pid: 3, launched: .distantPast),
+                               info: WindowInfo(points: CGSize(width: 400, height: 300), title: "private"))
+        source.rows = [row, row]
+        try check(await attempt().hasSuffix("(multiple)") && inspected.isEmpty)
+        source.rows = [row]
+        try check(await attempt(.offscreen).hasSuffix("(offscreen)"))
+        try check(await attempt().contains("looks ready"))
+        try check(inspected == [11, 11] && source.streams.isEmpty && !host.allowInput && host.viewer == nil)
+        source.hold = true
+        host.checkTyping(delay: .zero) { inspected.append($0.number) }
+        try await wait { source.holding }
+        apps.allowed.removeAll()
+        host.appsChanged()
+        source.hold = false
+        try await wait { !source.holding }
+        try check(host.typingReport == nil && inspected.count == 2)
+        host.checkTyping(delay: .milliseconds(20)) { inspected.append($0.number) }
+        host.stop()
+        try await wait { host.phase == .idle }
+        try check(!host.checkingTyping && host.typingReport == nil && inspected.count == 2)
+        print("PASS local check without viewer or capture, permission checks, revoke during lookup and stop during delay")
         print("PASS relisten after two disconnects, lock ends sharing, explicit restart and Stop")
     }
 }

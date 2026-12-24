@@ -40,6 +40,8 @@ import CoreGraphics
     private let target: (UInt32) -> InputWindow?
     private let reply: (UInt32, UInt32, InputOutcome) -> Void
     private let caret: (InputWindow, CGRect?) -> Void
+    private let offscreen: (UInt32) -> Void
+    private var warned = Set<UInt32>()
     private var displayed: InputWindow?
     private var pending = [Work]()
     private var active: Work?
@@ -54,12 +56,14 @@ import CoreGraphics
 
     init(driver: any DocumentDriver, history: WindowHistory, now: @escaping () -> TimeInterval,
          target: @escaping (UInt32) -> InputWindow?,
+         offscreen: @escaping (UInt32) -> Void = { _ in },
          caret: @escaping (InputWindow, CGRect?) -> Void,
          reply: @escaping (UInt32, UInt32, InputOutcome) -> Void) {
         self.driver = driver
         self.history = history
         self.now = now
         self.target = target
+        self.offscreen = offscreen
         self.caret = caret
         self.reply = reply
     }
@@ -94,11 +98,12 @@ import CoreGraphics
     }
 
     func gone(_ id: UInt32) {
+        warned.remove(id)
         focus = focus.filter { $0.value != id }
         cancel(id)
     }
 
-    func cancel(_ id: UInt32? = nil, keyboardOnly: Bool = false) {
+    func cancel(_ id: UInt32? = nil, keyboardOnly: Bool = false, why: InputReason = .cancelled) {
         func matches(_ work: Work) -> Bool {
             (id == nil || work.id == id) && (!keyboardOnly || work.keyboard)
         }
@@ -109,7 +114,7 @@ import CoreGraphics
         if let job = active, matches(job) {
             task?.cancel()
             active = nil
-            history.input(job.action, since: started, result: .dropped)
+            history.input(job.action, since: started, result: .dropped, why: why)
             finish(job, .dropped)
         }
         let drops = pending.filter(matches)
@@ -119,7 +124,7 @@ import CoreGraphics
 
     func tick() {
         if let held = down, now() - held.time >= 5 { cancelPress() }
-        if let work = active, .now >= started + .seconds(1) { cancel(work.id) }
+        if let work = active, .now >= started + .seconds(1) { cancel(work.id, why: .timeout) }
     }
 
     // Priority is scheduling only. It never grants access to an app.
@@ -157,16 +162,21 @@ import CoreGraphics
             let saved = anchor?.id == work.id ? anchor?.value : nil
             task = Task { [weak self, driver] in
                 var result = InputOutcome.passed
+                var why: InputReason?
                 var next: DocumentResult?
                 do {
                     try Task.checkCancellation()
                     next = try await driver.perform(request, anchor: saved)
+                } catch let error as InputReason {
+                    result = error.outcome
+                    why = error
                 } catch let error as InputOutcome { result = error }
                 catch { result = .dropped }
                 guard let self else { return }
                 self.task = nil
                 if !Task.isCancelled {
-                    self.history.input(work.action, since: self.started, result: result)
+                    self.history.input(work.action, since: self.started, result: result, why: why)
+                    if why == .offscreen && self.warned.insert(work.id).inserted { self.offscreen(work.id) }
                     self.active = nil
                     self.anchor = next?.anchor.map { (work.id, $0) }
                     self.showCaret(next?.caret, in: work.window)

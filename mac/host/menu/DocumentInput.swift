@@ -70,13 +70,14 @@ protocol DocumentTree {
     associatedtype Layout: TextLayout
     var window: Node { get }
     func validateWindow() throws
-    func sheetFree() -> Bool
-    func mainWindow() -> Node?
-    func focusedWindow() -> Node?
-    func focusedElement() -> Node?
+    func sheetFree() throws -> Bool
+    func mainWindow() throws -> Node?
+    func focusedWindow() throws -> Node?
+    func focusedElement() throws -> Node?
     func windowOf(_ node: Node) -> Node?
     func hit(_ point: CGPoint) -> Node?
     func editable(_ node: Node) -> Bool
+    func canType(_ node: Node) -> Bool
     func toggleState(_ node: Node) -> Bool?
     func radio(_ node: Node) -> Bool
     func press(_ node: Node) throws
@@ -95,34 +96,51 @@ protocol DocumentTree {
 extension DocumentTree {
     private func validate() throws {
         try validateWindow()
-        guard sheetFree() else { throw InputOutcome.unsupported }
+        guard try sheetFree() else { throw InputReason.sheet }
     }
 
     private func current() throws -> Node {
-        guard mainWindow() == window, focusedWindow() == window, let field = focusedElement(),
-              windowOf(field) == window else { throw InputOutcome.denied }
+        guard let main = try mainWindow() else { throw InputReason.main }
+        guard main == window else { throw InputReason.othermain }
+        guard let focused = try focusedWindow() else { throw InputReason.focuswindow }
+        guard focused == window else { throw InputReason.otherwindow }
+        guard let field = try focusedElement() else { throw InputReason.focuselement }
+        guard windowOf(field) == window else { throw InputReason.elementwindow }
         return field
+    }
+
+    // No AXMain, focus, selection or text writes. A positive result is
+    // evidence about this instant only and never grants a viewer access.
+    func checkTyping() throws {
+        try validate()
+        let field = try current()
+        guard editable(field) else { throw InputReason.control }
+        guard let page = layout(field) else { throw InputReason.layout }
+        guard let range = selection(field), page.valid(range) else { throw InputReason.selection }
+        guard canType(field) else { throw InputReason.readonly }
+        guard try current() == field else { throw InputReason.otherfield }
+        try validate()
     }
 
     private func text(at point: CGPoint) throws -> Node {
         guard let field = hit(point), editable(field), windowOf(field) == window
-        else { throw InputOutcome.unsupported }
+        else { throw InputReason.hit }
         return field
     }
 
     private func scroll(_ field: Node, by points: Double) throws {
         guard let view = viewport(field), view.frame.height > 0, view.document > 0,
-              view.frame.height.isFinite, view.document.isFinite else { throw InputOutcome.unsupported }
+              view.frame.height.isFinite, view.document.isFinite else { throw InputReason.scroll }
         if view.document <= view.frame.height { return }
         guard let (bar, metrics) = verticalBar(field), windowOf(bar) == window,
-              let goal = metrics.goal(points) else { throw InputOutcome.unsupported }
+              let goal = metrics.goal(points) else { throw InputReason.scroll }
         if goal == metrics.value { return }
-        guard mainWindow() == window, windowOf(field) == window, editable(field) else { throw InputOutcome.dropped }
+        guard try mainWindow() == window, windowOf(field) == window, editable(field) else { throw InputReason.changed }
         try validate()
         try setValue(bar, goal)
         guard let result = barValue(bar), (metrics.low...metrics.high).contains(result),
               (goal - metrics.value) * (result - metrics.value) > 0 ||
-              (result == metrics.value && abs(points) < 1) else { throw InputOutcome.unsupported }
+              (result == metrics.value && abs(points) < 1) else { throw InputReason.scroll }
     }
 
     // Never turn a completed edit into a failure because its caret cannot
@@ -152,7 +170,7 @@ extension DocumentTree {
     func apply(_ action: DocumentAction, anchor: SelectionAnchor?,
                isolation: isolated (any Actor)? = #isolation) async throws -> DocumentResult {
         try validate()
-        guard let main = mainWindow() else { throw InputOutcome.denied }
+        guard let main = try mainWindow() else { throw InputReason.main }
         if main != window {
             try validate()
             try setMain()
@@ -174,20 +192,20 @@ extension DocumentTree {
         var clicked: Node?
         var toggle: Bool?
         if case let .click(start, end) = action {
-            guard let node = hit(start), windowOf(node) == window, hit(end) == node else { throw InputOutcome.unsupported }
+            guard let node = hit(start), windowOf(node) == window, hit(end) == node else { throw InputReason.hit }
             if !editable(node) {
                 guard abs(start.x - end.x) <= 3, abs(start.y - end.y) <= 3,
-                      let state = toggleState(node) else { throw InputOutcome.unsupported }
+                      let state = toggleState(node) else { throw InputReason.control }
                 toggle = state
             }
             clicked = node
         }
         if let clicked, let toggle, case let .click(start, end) = action {
-            guard hit(start) == clicked, hit(end) == clicked, toggleState(clicked) == toggle else { throw InputOutcome.dropped }
+            guard hit(start) == clicked, hit(end) == clicked, toggleState(clicked) == toggle else { throw InputReason.changed }
             try validate()
             if toggle && radio(clicked) { return unchangedCaret() }
             try press(clicked)
-            guard toggleState(clicked) == !toggle else { throw InputOutcome.unsupported }
+            guard toggleState(clicked) == !toggle else { throw InputReason.write }
             return unchangedCaret()
         }
         if let clicked, clicked != field {
@@ -195,27 +213,28 @@ extension DocumentTree {
             try focus(clicked)
             try validate()
             field = try current()
-            guard field == clicked else { throw InputOutcome.denied }
+            guard field == clicked else { throw InputReason.otherfield }
         }
-        guard editable(field), let page = layout(field), let initial = selection(field),
-              page.valid(initial) else { throw InputOutcome.unsupported }
+        guard editable(field) else { throw InputReason.control }
+        guard let page = layout(field) else { throw InputReason.layout }
+        guard let initial = selection(field), page.valid(initial) else { throw InputReason.selection }
         let change: TextChange
         switch action {
         case .key(let key):
             let fixed = anchor?.selection == initial ? anchor?.index : nil
             guard let plan = page.change(key, selection: initial, anchor: fixed, multiline: true)
-            else { throw InputOutcome.unsupported }
+            else { throw InputReason.key }
             change = plan
         case let .click(start, end):
             guard try text(at: start) == field, try text(at: end) == field,
-                  let a = page.caret(at: start), let b = page.caret(at: end) else { throw InputOutcome.unsupported }
+                  let a = page.caret(at: start), let b = page.caret(at: end) else { throw InputReason.caret }
             change = TextChange(selection: NSRange(location: min(a, b), length: abs(a - b)), anchor: a)
-        case .scroll: throw InputOutcome.unsupported
+        case .scroll: throw InputReason.scroll
         }
 
         func recheck(_ expected: NSRange) throws {
             guard try current() == field, editable(field), layout(field)?.count == page.count,
-                  selection(field) == expected else { throw InputOutcome.dropped }
+                  selection(field) == expected else { throw InputReason.readback }
             try validate()
         }
         try recheck(initial)

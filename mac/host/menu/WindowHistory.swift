@@ -48,7 +48,8 @@ import Foundation
 
     init(log: @escaping (String) -> Void = { _ in }) { self.log = log }
 
-    func input(_ action: DocumentAction, since start: ContinuousClock.Instant, result: InputOutcome) {
+    func input(_ action: DocumentAction, since start: ContinuousClock.Instant, result: InputOutcome,
+               why: InputReason? = nil) {
         let kind: String
         switch action {
         case .key: kind = "key"
@@ -57,7 +58,8 @@ import Foundation
         }
         let t = start.duration(to: .now).components
         let ms = t.seconds * 1000 + t.attoseconds / 1_000_000_000_000_000
-        log("input=\(kind) ms=\(ms) result=\(result.rawValue)")
+        let reason = why.map { " why=\($0.rawValue)" } ?? ""
+        log("input=\(kind) ms=\(ms) result=\(result.rawValue)\(reason)")
     }
 
     func forget(_ app: SharedApp) { records.removeValue(forKey: app) }

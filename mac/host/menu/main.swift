@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
     private let input = NSMenuItem(title: "Allow typing and clicking from qoo",
                                    action: #selector(toggleInput), keyEquivalent: "")
     private let hint = NSMenuItem()
+    private let check = NSMenuItem(title: "Check Typing…", action: #selector(checkTyping), keyEquivalent: "")
+    private let report = NSMenuItem()
     private let awake = NSMenuItem(title: "Keep Display Awake While Connected",
                                    action: #selector(toggleAwake), keyEquivalent: "")
     private let startApps = NSMenuItem(title: "Start App Sharing…", action: #selector(beginApps), keyEquivalent: "")
@@ -36,7 +38,8 @@ import UniformTypeIdentifiers
         choices.autoenablesItems = false
         rebuild()
         hint.isEnabled = false
-        for row in [input, hint, awake, startApps, start, stop] {
+        report.isEnabled = false
+        for row in [input, hint, check, report, awake, startApps, start, stop] {
             row.target = self
             menu.addItem(row)
         }
@@ -172,6 +175,7 @@ import UniformTypeIdentifiers
         host.setKeepAwake(!host.keepAwake)
     }
 
+    @objc private func checkTyping() { host.checkTyping() }
     @objc private func toggleInput() { host.setAllowInput(!host.allowInput) }
     func menuWillOpen(_ menu: NSMenu) { update() }
 
@@ -187,6 +191,13 @@ import UniformTypeIdentifiers
         button?.image = NSImage(systemSymbolName: icon, accessibilityDescription: "Qoo Mac Host")
         button?.imagePosition = .imageLeading
         button?.title = active ? " Qoo · Sharing" : " Qoo"
+        if host.checkingTyping { button?.title = " Qoo · Sharing · Switch apps now" }
+        else if host.typingReport != nil { button?.title = " Qoo · Sharing · Check ready" }
+        check.isHidden = !host.sharingApps
+        check.isEnabled = host.canCheckTyping && !host.checkingTyping
+        check.toolTip = "Click another app within three seconds, then reopen this menu for the result."
+        report.isHidden = host.typingReport == nil && !host.checkingTyping
+        report.title = host.typingReport ?? "Click another app within three seconds and reopen this menu."
         button?.toolTip = "Qoo Mac Host — \(host.phase.rawValue)"
         state.title = host.phase.rawValue
         account.isHidden = !connected

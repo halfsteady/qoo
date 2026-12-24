@@ -2,12 +2,15 @@ import Foundation
 
 private actor TestDriver: DocumentDriver {
     private(set) var effects = [UInt32]()
+    var failure: InputReason?
+    func fail(_ reason: InputReason?) { failure = reason }
     var slow = false
     var typed = "", scrolled = [Double]()
     func slowDown() { slow = true }
     var hold = false
     func pause() { hold = true }
     func perform(_ request: DocumentRequest, anchor: SelectionAnchor?) async throws -> DocumentResult {
+        if let failure { throw failure }
         if slow {
             try await Task.sleep(for: .milliseconds(40))
             switch request.action {
@@ -45,6 +48,37 @@ extension MenuTests {
         let old = Location(x: 12, y: 20, geometry: 2, held: 0)
         func key(_ n: UInt32, _ actor: ActorID, _ on: Bool = true) -> Viewer {
             .key(actor, n, 0, 97, on, false, 0, on ? "a" : "")
+        }
+        do {
+            let driver = TestDriver()
+            var lines = [String](), packets = [Packet](), reader = Framer()
+            apps.history = WindowHistory { lines.append($0) }
+            let session = try AppSession(apps: apps, available: { true }, inputStatus: { .allowed },
+                                         driver: driver) { data in
+                try reader.feed(data) { packets.append($0); return true }
+            }
+            try session.receive(id: 0, message: .hello(0, "fake", 0, 0, 1, [1]))
+            try session.receive(id: 0, message: .show(true))
+            try session.tick()
+            try await wait { source.finished > 0 }
+            try session.receive(id: 11, message: .focus(human, true))
+            let reasons: [InputReason] = [.front, .active, .offscreen, .offscreen, .twin, .axwindows,
+                                          .axmatch, .main, .focuswindow, .focuselement, .axread, .signature]
+            for (i, reason) in reasons.enumerated() {
+                await driver.fail(reason)
+                let seq = UInt32(i + 1)
+                try session.receive(id: 11, message: .key(human, seq, 0, 0, true, false, 0, "private marker"))
+                let expected = try Host.result(seq, 1).packet(id: 11)
+                try await wait { packets.contains(expected) }
+                try check(lines.last?.hasSuffix("result=1 why=\(reason.rawValue)") == true)
+            }
+            let notice = try Host.notice(1, InputReason.offscreen.advice).packet(id: 11)
+            try check(packets.filter { $0 == notice }.count == 1)
+            try check(!lines.contains { $0.contains("private marker") })
+            try check(InputReason.allCases.allSatisfy { $0.rawValue.allSatisfy { $0.isLowercase && $0.isASCII } })
+            session.shutdown()
+            apps.history = WindowHistory()
+            print("PASS fixed diagnostics, no input text, unchanged RESULTs and one offscreen notice per window")
         }
         for reason in ["switch", "trust", "capture", "pause", "revoke", "lock", "stop", "disconnect", "close"] {
             var reader = Framer(), packets = [Packet]()

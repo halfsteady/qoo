@@ -39,6 +39,77 @@ import IOKit.pwr_mgt
         appsChanged()
     }
 
+    // A local diagnostic only. A fresh inventory needs no viewer, stream,
+    // input consent or mock keystroke. Never borrow a viewer's capture.
+    private var typingTask: Task<Void, Never>?
+    private var typingTimeout: Task<Void, Never>?
+    private(set) var typingReport: String?
+    var checkingTyping: Bool { typingTask != nil }
+    var canCheckTyping: Bool { sharingApps && (phase == .waiting || phase == .connected) }
+
+    private func resetCheck() {
+        typingTask?.cancel()
+        typingTimeout?.cancel()
+        typingTask = nil
+        typingTimeout = nil
+        typingReport = nil
+    }
+
+    private func finishCheck(_ reason: InputReason?) {
+        resetCheck()
+        if canCheckTyping && screen() == .available {
+            if let reason {
+                typingReport = reason.advice + " (" + reason.rawValue + ")"
+            } else {
+                typingReport = "TextEdit looks ready for typing with a connected viewer and the typing switch on."
+            }
+        }
+        changed?()
+    }
+
+    func checkTyping() {
+        checkTyping(delay: .seconds(3)) { target in
+            let driver = TextEditDriver()
+            try await driver.inspect(target)
+        }
+    }
+
+    func checkTyping(delay: Duration, inspect: @escaping @MainActor (InputWindow) async throws -> Void) {
+        guard canCheckTyping, !checkingTyping, let apps else { return }
+        resetCheck()
+        typingTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: delay + .seconds(8)) } catch { return }
+            self?.finishCheck(.timeout)
+        }
+        typingTask = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            do {
+                guard self.canCheckTyping, self.screen() == .available else { throw InputReason.session }
+                guard let app = apps.allowed.first(where: InputWindow.eligible) else { throw InputReason.scope }
+                guard self.trusted() else { throw InputReason.accessibility }
+                guard let source = apps.source, source.authorized else { throw InputReason.capture }
+                let inventory = try await source.list([1: app])
+                try Task.checkCancellation()
+                guard self.canCheckTyping, self.screen() == .available else { throw InputReason.session }
+                guard apps.permits(app) else { throw InputReason.scope }
+                guard self.trusted() else { throw InputReason.accessibility }
+                guard source.authorized else { throw InputReason.capture }
+                let rows = inventory.windows.filter {
+                    $0.owner.app == 1 && $0.layer == 0 && $0.excluded == nil && $0.parent == 0 && $0.role == 0
+                }
+                guard !rows.isEmpty else { throw InputReason.nodocument }
+                guard rows.count == 1, let row = rows.first else { throw InputReason.multiple }
+                try await inspect(InputWindow(id: row.number, number: row.number, owner: row.owner,
+                                              app: app, size: row.info.points, geometry: 1))
+                if !Task.isCancelled { self.finishCheck(nil) }
+            } catch {
+                if !Task.isCancelled { self.finishCheck(error as? InputReason ?? .inventory) }
+            }
+        }
+        changed?()
+    }
+
     private var cancelWait: DispatchSemaphore?
 
     // Off on every launch. Only a viewer that completed HELLO qualifies.
@@ -90,6 +161,7 @@ import IOKit.pwr_mgt
     }
 
     func appsChanged() {
+        resetCheck()
         if sharingApps { server?.appsChanged() }
         changed?()
     }
@@ -151,6 +223,7 @@ import IOKit.pwr_mgt
             case .hello(let name): self.viewer = Self.label(name)
             case .choosing: self.phase = .choosing
             case .inactive:
+                self.resetCheck()
                 self.allowInput = false
                 self.phase = .stopping
                 self.problem = "Mac session unavailable"
@@ -187,6 +260,7 @@ import IOKit.pwr_mgt
     func stop() {
         guard phase != .idle && phase != .stopping else { return }
         phase = .stopping
+        resetCheck()
         allowInput = false
         updateDisplay()
         cancelWait?.signal()
@@ -195,6 +269,7 @@ import IOKit.pwr_mgt
     }
 
     private func finish(_ error: String?, folder: String?) {
+        resetCheck()
         if let error, phase != .stopping { problem = error }
         allowInput = false
         viewer = nil
