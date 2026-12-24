@@ -15342,12 +15342,43 @@ def test_people_are_written_together(s):
 test_people_are_written_together.settings = ""
 
 
+def test_many_named_accounts(s):
+    """The last account still has its own rights after removing one in
+    the middle, filling that place and starting again."""
+    s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
+    accounts = [s.cmd("person", "named", text=f"Desk {n}")["person"] for n in range(1, 64)]
+    last = accounts[-1]
+    out = screen_name(s)
+    for account in accounts:
+        s.cmd("person", account["id"], "desktop", out, 2, "see")
+    assert "Too many" in s.q.cmd("person", "named", "Extra")["error"]
+    assert s.cmd("person", "named", text=last["name"])["person"]["account"] == last["account"]
+    removed = accounts[30]
+    s.cmd("person", removed["id"], "forget")
+    extra = s.cmd("person", "named", "Extra")["person"]
+    s.cmd("person", extra["id"], "desktop", out, 2, "box")
+    saved = read(s.env["QOO_SETTINGS"])
+    assert removed["account"] not in saved
+    again = Session("many-named", settings=saved)
+    try:
+        kept = {p["name"]: p["account"] for p in again.cmd("people")["people"] if p["named"]}
+        assert len(kept) == 63 and removed["name"] not in kept
+        assert kept[last["name"]] == last["account"] and kept["Extra"] == extra["account"]
+        rights = again.cmd("settings")["settings"]["desktop_access." + out]
+        assert f"n:{last['name']}=see" in rights and "n:Extra=box" in rights
+    finally:
+        again.close()
+
+
+test_many_named_accounts.settings = ""
+
+
 def test_first_owner_at_capacity(s):
     """A full list of people with individual settings still has room for
     the machine's first owner, without forgetting somebody to make space."""
     known = lambda q: {p["name"]: p for p in q.cmd("people")["people"] if p["known"]}
     before = known(s)
-    assert len(before) == 32
+    assert len(before) == 64
     assert "name" in s.q.cmd("person", "new", text=" | ")["error"]
     assert "Too many" in s.q.cmd("person", "new", text="Extra")["error"]
     owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
@@ -15366,7 +15397,7 @@ def test_first_owner_at_capacity(s):
 
 
 test_first_owner_at_capacity.settings = "".join(
-    f"person.{n}=Desk {n}|see|#778899\n" for n in range(1, 33))
+    f"person.{n}=Desk {n}|see|#778899\n" for n in range(1, 65))
 
 
 def test_people_are_known_by_name(s):
@@ -15393,20 +15424,20 @@ def test_people_are_known_by_name(s):
     assert settings()["desktop_access." + screen_name(s)] == "*=see|||"
     assert s.cmd("person", "new", text="Alex")["person"]["level"] == "all"
     assert s.q.cmd("person", "new", text=" | ")["ok"] is False
-    for n in range(40):
+    for n in range(72):
         s.q.cmd("person", "new", text=f"Number {n}")
-    assert len([p for p in s.cmd("people")["people"] if p["known"]]) == 32
+    assert len([p for p in s.cmd("people")["people"] if p["known"]]) == 64
     # One more: whoever has been gone longest is forgotten for it, if nobody
     # ever said anything about them.
     known = lambda: [p["name"] for p in s.cmd("people")["people"] if p["known"]]
     was = known()
     s.cmd("person", "new", text="One more")
-    assert len(known()) == 32 and "One more" in known() and "Robin" not in known(), (was, known())
+    assert len(known()) == 64 and "One more" in known() and "Robin" not in known(), (was, known())
     # (Not the next two: one may only see boxes, one is kept off a desktop.)
     oldest = [p for p in s.cmd("people")["people"] if p["known"] and p["name"] != "Sam the first"][:2]
     s.cmd("person", oldest[0]["id"], "desktop", screen_name(s), 2, "nothing")
     s.cmd("person", "new", text="And one")
-    assert len(known()) == 32 and {"And one", "Sam the first", oldest[0]["name"]} <= set(known()), known()
+    assert len(known()) == 64 and {"And one", "Sam the first", oldest[0]["name"]} <= set(known()), known()
     assert oldest[1]["name"] not in known()
     for p in s.cmd("people")["people"]:
         if p["known"]:
@@ -19071,7 +19102,7 @@ def test_named_tabs_and_devices(s):
 
 
 def test_coming_in_as_somebody_else(s):
-    """The owner has as many accounts as they like, each with a screen and rights of its own,
+    """The owner has several accounts, each with a screen and rights of its own,
     and comes in as one of them. Nobody else does, or is told that they are there."""
     port, here, *_ = door_with_a_sign_in(s, {
         "127.0.0.2": machine("127.0.0.2", 7, "me@example.com", "Sam"),
@@ -19224,12 +19255,12 @@ def test_somebody_who_signs_in(s):
     # However many ask, nobody else is forgotten for them, nor one of them for another while
     # the question is there; a question goes with whoever is.
     before = {p["id"]: p for p in s.cmd("people")["people"] if p["known"]}
-    many = [s.q.raw(f"person signed ts:{n} n{n}@example.com A name that is as long as it can b 2") for n in range(100, 140)]
-    assert [r["ok"] for r in many] == [n < 32 - len(before) for n in range(40)], many
+    many = [s.q.raw(f"person signed ts:{n} n{n}@example.com A name that is as long as it can b 2") for n in range(100, 172)]
+    assert [r["ok"] for r in many] == [n < 64 - len(before) for n in range(72)], many
     assert all("Too many" in r["error"] for r in many if not r["ok"]), many
     many = [r["person"] for r in many if r["ok"]]
     after = {p["id"]: p for p in s.cmd("people")["people"] if p["known"]}
-    assert len({p["name"] for p in many}) > 20 and len(after) == 32 and before.items() <= after.items(), (many, after)
+    assert len({p["name"] for p in many}) > 20 and len(after) == 64 and before.items() <= after.items(), (many, after)
     came = {p["account"]: p["id"] for p in many}
     assert all(came[p["account"]] == n for n, p in after.items() if n not in before), (came, after)
     for p in after.values():
@@ -20897,9 +20928,9 @@ def test_whoever_is_known_is_not_forgotten_for_another(s):
     one, of a screen that is not here just now."""
     names = lambda: {p["name"] for p in s.cmd("people")["people"]}
     access = s.cmd("settings")["settings"]["desktop_access.HDMI-A-1"]
-    for n in range(40):
+    for n in range(72):
         s.cmd("person", "new", text=f"New {n}")
-    assert {"Robin", "Kim"} <= names() and len([n for n in names() if n != "1"]) == 32, names()
+    assert {"Robin", "Kim"} <= names() and len([n for n in names() if n != "1"]) == 64, names()
     settings = s.cmd("settings")["settings"]
     assert settings["desktop_access.HDMI-A-1"] == access and settings["kept"] == "n:Kim=HDMI-A-1:2"
     robin = Own(s, "Robin")
@@ -23817,6 +23848,7 @@ TESTS = [
     test_nobody_is_left_behind_by_what_is_said_of_them,
     test_somebody_shows_themselves_out,
     test_people_are_written_together,
+    test_many_named_accounts,
     test_first_owner_at_capacity,
     test_people_are_known_by_name,
     test_what_was_closed_before_is_closed,

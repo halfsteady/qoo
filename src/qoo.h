@@ -61,8 +61,8 @@
 #define QOO_MAX_SWALLOWED_KEYS 8
 #define QOO_SPAWN_TABLE 64
 #define QOO_MAX_DESKTOPS 12
-#define QOO_MAX_ACCESS 32
-#define QOO_MAX_PEOPLE 32
+#define QOO_MAX_PEOPLE 64
+#define QOO_MAX_ACCESS QOO_MAX_PEOPLE
 #define QOO_PEOPLE_SLOTS (QOO_MAX_PEOPLE + 1) // one spare for the owner if all are protected
 #define QOO_GONE_SCREENS 8
 /* Reserve the name before starting grim, even for simultaneous shortcuts. */

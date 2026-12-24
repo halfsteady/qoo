@@ -587,7 +587,9 @@ nobody can say they are somebody else.
   called and whichever device they come from. Two devices of one person share one
   screen. Somebody who was here before by name only is somebody else, as far as
   that goes: what was said of that name is not said of the account.
-- **You can have as many accounts as you like**, besides your own: one for work that has
+- **You can make named accounts** in addition to your own. Qoo remembers up to 64
+  people, including named accounts, with a spare place for the owner if needed.
+  You might have one for work that has
   only the desktops for that, one for films, one to see what somebody with fewer rights
   would see. On the page where you choose a screen, come in as somebody else: type a new
   name, or choose one from before. Each has a screen of its own, and what it may do is up to
