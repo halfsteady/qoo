@@ -764,6 +764,7 @@ function hereReply(session, reply) {
   if (!session.id || reply.id !== session.id || reply.ok !== true || reply.screen !== previous.screen) return;
   if (session.own && (typeof reply.visit !== 'string' || !reply.visit)) return;
   session.id = null;
+  if (typeof reply.session === 'string') session.generation = reply.session;
   if (session.own && typeof reply.key === 'string') previous.key = reply.key;
   if (previous.create && typeof reply.as === 'string') {
     previous.as = reply.as;
@@ -859,20 +860,37 @@ function accessFailure() {
 
 // A missed answer does not tell us whether the old screen is still there.
 // Even a manual resume checks the account again before opening a new socket.
-async function checkResume(reopen) {
+async function checkResume(reopen, after, began = performance.now()) {
   stopPolling();
   if (!previous || document.hidden) return;
   const current = poll = new AbortController();
   const timer = setTimeout(() => current.abort(), 4500);
   $('retry').disabled = true;
+  const waiting = 'Waiting for qoo to come back…';
+  function waitForRestart() {
+    $('reason').textContent = waiting;
+    pollTimer = setTimeout(() => checkResume(false, after, began), 750);
+  }
   try {
     const data = await access(current.signal);
     if (poll !== current) return;
     if (!allowed(previous, data)) return resetAccess();
+    // A different instance serving the same address is not a restart.
+    // The new door must name the session this socket was actually on.
+    if (after && data.restartedFrom === after) {
+      if (document.hidden) return;
+      if (previous.who && !accountsOf(data)?.some(row => row.id === previous.as)) return resetAccess();
+      delete previous.key;
+      return openScreen(previous, false, data);
+    }
+    // The old door can answer briefly while the session shuts down.
+    if (after && data.session === after && performance.now() - began < 2000) return waitForRestart();
     if (reopen) return openScreen(previous, false, data);
+    if ($('reason').textContent === waiting) $('reason').textContent = 'The connection to qoo was lost.';
     $('retry').hidden = false;
   } catch {
     if (poll !== current) return;
+    if (after && performance.now() - began < 20000 && !document.hidden) return waitForRestart();
     $('reason').textContent = accessFailure();
     $('retry').hidden = previous.screen !== 'own';
   } finally {
@@ -881,7 +899,7 @@ async function checkResume(reopen) {
   }
 }
 
-function interrupted(session, data, reason, needsAccess = false) {
+function interrupted(session, data, reason, needsAccess = false, after) {
   if (session !== active) return;
   stop();
   $('lost-title').textContent = 'Connection interrupted';
@@ -892,7 +910,7 @@ function interrupted(session, data, reason, needsAccess = false) {
   $('retry').hidden = needsAccess || (!data && previous.screen === 'main');
   show('lost');
   if (data && !allowed(previous, data)) resetAccess();
-  else if (needsAccess && !document.hidden) checkResume(false);
+  else if (needsAccess && !document.hidden) checkResume(false, after);
 }
 
 function lost(session, reason, code) {
@@ -909,11 +927,12 @@ function lost(session, reason, code) {
   if (code === 1012 && session.own && session.live && !session.paused && !document.hidden &&
       performance.now() - session.connectedAt >= 3000) {
     stop({ keepFullscreen: true });
-    return openScreen(previous, true);
+    return openScreen(previous, true, undefined, session.generation);
   }
   if (session.live || session.restarting) {
     const accessNow = session.check?.data;
-    return interrupted(session, accessNow, message, !accessNow);
+    const after = !session.paused && previous.login !== null && session.generation;
+    return interrupted(session, accessNow, message, !accessNow, after);
   }
   stop();
   $('lost-title').textContent = 'Screen disconnected';
@@ -958,12 +977,12 @@ $('account').addEventListener('input', function prepare() {
   viewer().catch(() => {}); // openScreen handles errors when the viewer is needed.
 });
 
-async function openScreen(choice, restarting = false, checkedAccess) {
+async function openScreen(choice, restarting = false, checkedAccess, generation) {
   if (active) return;
   notice('');
   previous = choice;
   choice.login = login;
-  const session = active = { live: false, own: choice.screen === 'own', restarting };
+  const session = active = { live: false, own: choice.screen === 'own', restarting, generation };
   show('screen');
   nameAccount(choice, checkedAccess || {});
   const replacement = choice.connected;
@@ -988,6 +1007,9 @@ async function openScreen(choice, restarting = false, checkedAccess) {
       checkedAccess = await access(session.openCheck.signal);
       if (active !== session) return;
       if (!allowed(choice, checkedAccess)) return resetAccess();
+      // A stopped sender can also be the first sign of a full restart.
+      // Never send the old line key to a different session.
+      if (generation && checkedAccess.session !== generation) return lost(session);
       nameAccount(choice, checkedAccess);
     }
     const { default: RFB } = await viewer();

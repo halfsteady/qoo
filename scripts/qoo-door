@@ -504,6 +504,10 @@ class Door:
                 told = await asyncio.wait_for(self.who_is_here(visitor), self.options.slow)
             except asyncio.TimeoutError:
                 raise Refused("It takes too long to answer. Try again in a moment.", 503) from None
+            if session := os.environ.get("QOO_SCREEN_SESSION"):
+                told = {**told, "session": session}
+                if previous := os.environ.get("QOO_RESTARTED_FROM"):
+                    told["restartedFrom"] = previous
             body = json.dumps(told).encode()
             await self.reply(writer, 200, "application/json", body, method)
         else:
@@ -973,6 +977,8 @@ class Door:
 
     async def is_here(self, web, asked):
         told = {"id": asked[1].decode()} if asked[1] else {}
+        if session := os.environ.get("QOO_SCREEN_SESSION"):
+            told["session"] = session
         await web.send(Web.TEXT, json.dumps({"to": "here", "ok": True, **told, **web.at}).encode())
 
     async def do(self, web, said, writer, screen, whose):

@@ -83,6 +83,9 @@ int main(int argc, char *argv[]) {
 
 	struct qoo_server server = {0};
 	server.ipc_fd = -1;
+	const char *restart = getenv("QOO_CAN_RESTART");
+	server.can_restart = restart && !strcmp(restart, "1");
+	unsetenv("QOO_CAN_RESTART"); // Only this qoo has the launcher waiting for it.
 	wl_list_init(&server.pastes);
 	qoo_config_load(&server); // fills in environment variables not already set
 	const char *mod = getenv("QOO_MOD");
@@ -240,5 +243,5 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.new_input.link);
 	wl_list_remove(&server.new_output.link);
 	wlr_backend_destroy(server.backend);
-	_exit(0);
+	_exit(server.restart ? 85 : 0);
 }

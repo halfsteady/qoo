@@ -82,6 +82,13 @@ qoo uses `loginctl` and logind to borrow the display and input devices from
 that login, without root. Quit with `Mod+Shift+E` on the attached keyboard
 or Ctrl+C in the terminal that started qoo.
 
+To load a new bundle without logging out, open **Quit qoo** in the launcher
+and choose **Restart qoo**, or run `qooctl quit restart`. This closes everyone's
+windows. Save your work first. Restart is available with `./dev hw` and
+`scripts/qoo-at-login` while the screen is unlocked. With the login script,
+the browser page can reconnect after checking access again. If startup fails,
+the script shows the log and returns to the console.
+
 The compositor and the terminal find their bundled libraries themselves.
 The standard bundle still uses the host's glibc, PAM and systemd libraries.
 The launcher adds the bundle to the program and app search paths and sets

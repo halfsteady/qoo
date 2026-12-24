@@ -1,17 +1,20 @@
 #!/bin/bash
 # qoo on this machine's own screen, and the same session in a browser at port 6082.
-# ~/.profile runs this at a text login on the first console (tty1), and nowhere else.
+# For use from a login shell on the first console (tty1). A normal Quit
+# returns to the caller. Restart qoo stays in this login and uses dist again.
 #
 #   qoo-at-login          start it. A key within 3 seconds gives a text prompt instead.
 #   qoo-at-login share    (qoo runs this itself once it is up) serve its screen at 6082
 #
-# To have it no more, take the lines with qoo-at-login out of ~/.profile.
+# Set QOO_REPO to the checkout if this is installed outside it.
 # What happened: $XDG_RUNTIME_DIR/qoo-console.log, and qoo-console-share.log beside it.
-R=${QOO_REPO:-$HOME/Code/qoo}
+R=${QOO_REPO:-$(dirname "$(readlink -f "$0")")/..}
+if [ -z "${QOO_REPO:-}" ] && [ ! -f "$R/scripts/hw.sh" ]; then R=$HOME/Code/qoo; fi
 RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 PORT=${QOO_AT_LOGIN_PORT:-5902} # (the browser's is 180 higher)
 
 if [ "${1:-}" = share ]; then
+	export QOO_SCREEN_SESSION=${2:-} QOO_RESTARTED_FROM=${3:-}
 	exec >"$RUNTIME/qoo-console-share.log" 2>&1 </dev/null
 	# A new session can have exactly the same display and socket names.
 	identity() { stat -c %i.%.9Y "$1" 2>/dev/null; }
@@ -75,10 +78,19 @@ if [ -t 0 ]; then
 	fi
 	echo
 fi
-began=$SECONDS
-QOO_LOG_MOST=${QOO_LOG_MOST:-16777216} sh "$R/scripts/hw.sh" ${QOO_AT_LOGIN_HW:-} \
-	-s "'$(readlink -f "$0")' share" >"$RUNTIME/qoo-console.log" 2>&1
-status=$?
+# Only an explicit restart (exit 85) keeps the login. Give the door a
+# way to tell returning browsers which session this one replaces.
+previous=
+while :; do
+	began=$SECONDS
+	read -r current </proc/sys/kernel/random/uuid || current=
+	QOO_CAN_RESTART=1 QOO_LOG_MOST=${QOO_LOG_MOST:-16777216} \
+		sh "$R/scripts/hw.sh" ${QOO_AT_LOGIN_HW:-} \
+		-s "'$(readlink -f "$0")' share '$current' '$previous'" >"$RUNTIME/qoo-console.log" 2>&1
+	status=$?
+	[ "$status" = 85 ] || break
+	previous=$current
+done
 [ "$status" = 0 ] || [ $((SECONDS - began)) -gt 15 ] && exit 0
 echo "qoo did not start:"; tail -8 "$RUNTIME/qoo-console.log"
 exit 1

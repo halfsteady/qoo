@@ -25,7 +25,7 @@ async function accounts(page, phone) {
   const you = { login: 'sam@example.com', name: 'Sam', state: 'in', admin: true, owner: true, color: '#8ff2d8' };
   const here = { ok: true, signin: true, you, main: true, people: [{ name: 'Sam', color: '#8ff2d8' }], yours: [] };
   const sockets = [], probes = [], errors = [];
-  let refuse = '', silent = false, viewerRequests = 0;
+  let refuse = '', silent = false, viewerRequests = 0, unavailable = 0, oldDoor;
   if (phone) await page.addInitScript(() => {
     Object.defineProperty(navigator, 'connection', { value: { saveData: true } });
   });
@@ -33,6 +33,15 @@ async function accounts(page, phone) {
   page.on('pageerror', error => errors.push(error));
   await page.route('**/*', route => {
     const at = new URL(route.request().url()).pathname;
+    if (at === '/api/here' && oldDoor) {
+      const session = oldDoor;
+      oldDoor = null;
+      return route.fulfill({ json: { ...here, session, restartedFrom: null } });
+    }
+    if (at === '/api/here' && unavailable) {
+      unavailable--;
+      return route.fulfill({ status: 503 });
+    }
     if (at === '/api/here') return route.fulfill({ json: here });
     if (at === '/novnc/core/rfb.js') {
       viewerRequests++;
@@ -296,6 +305,70 @@ async function accounts(page, phone) {
   await visible('#account-error');
   await page.waitForFunction(() => document.querySelector('#account-error').getBoundingClientRect().bottom <= innerHeight);
   await picture('too-long');
+
+  // Only a confirmed restart of this session brings the page back by itself.
+  const account = here.yours[1];
+  await page.click(`[data-id="${account.id}"]`);
+  await opened(12);
+  await answer('old', 'key-old', { session: 'before' });
+  oldDoor = 'before';
+  here.session = 'after';
+  here.restartedFrom = 'before';
+  unavailable = 1;
+  await sockets.at(-1).close({ code: 1011 });
+  await opened(13);
+  assert.deepEqual([asked().get('as'), asked().get('again'), asked().get('new')], [account.id, null, null]);
+  await visible('#cover');
+  await answer('fresh', 'key-fresh', { session: 'after' });
+  await hidden('#cover');
+  here.session = 'second';
+  here.restartedFrom = 'after';
+  here.yours.splice(1, 1);
+  await sockets.at(-1).close({ code: 1011 });
+  await visible('#join button');
+  assert.equal(probes.length, 13, 'Removed named account stays removed');
+
+  await page.click('#main');
+  await opened(14);
+  const main = session => sockets.at(-1).send(JSON.stringify(
+    { to: 'here', ok: true, screen: 'main', id: probes.at(-1), session }));
+  await main('second');
+  here.session = 'third';
+  here.restartedFrom = 'second';
+  await sockets.at(-1).close({ code: 1000 });
+  await opened(15);
+  assert.equal(asked().get('screen'), 'main');
+  await visible('#cover');
+  await main('third');
+  await hidden('#cover');
+  unavailable = 1;
+  here.restartedFrom = 'third';
+  await sockets.at(-1).close({ code: 1011 });
+  await visible('#lost');
+  await visible('text=Waiting for qoo to come back…');
+  await page.click('#back');
+  await visible('#join button');
+  assert.equal(probes.length, 15, 'Back cancels the wait');
+
+  // A stopped picture sender can be the first sign of a full restart.
+  await page.click('#join button');
+  await opened(16);
+  await answer('personal', 'key-own', { session: 'third' });
+  await page.waitForTimeout(3100);
+  here.session = 'fourth';
+  unavailable = 1;
+  await sockets.at(-1).close({ code: 1012 });
+  await opened(17);
+  assert.equal(asked().get('again'), null);
+  await answer('new-personal', 'key-new', { session: 'fourth' });
+  await hidden('#cover');
+  here.restartedFrom = 'unrelated';
+  here.session = 'fifth';
+  unavailable = 1;
+  await sockets.at(-1).close({ code: 1011 });
+  await visible('#retry:enabled');
+  assert.doesNotMatch(await page.innerText('#reason'), /Waiting/);
+  assert.equal(probes.length, 17, 'An unrelated new session needs a click');
 
   assert.doesNotMatch(await stored(), /Coding|Music|Late|Outings|key-|aaaa|example/);
   assert.deepEqual(errors, []);

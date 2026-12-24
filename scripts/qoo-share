@@ -314,6 +314,9 @@ print(name, name if (told.get("CurrentTailnet") or {}).get("MagicDNSEnabled") el
 		-e QOO_SOCKET="$SOCKET" \
 		--read-only --tmpfs /tmp:mode=1777 --cap-drop ALL \
 		--security-opt no-new-privileges
+	if [ -n "${QOO_LOGIN_SESSION:-}" ]; then
+		set -- "$@" -e QOO_SCREEN_SESSION="${QOO_SCREEN_SESSION:-}" -e QOO_RESTARTED_FROM="${QOO_RESTARTED_FROM:-}"
+	fi
 fi
 
 NAME=$PREFIX-$PORT

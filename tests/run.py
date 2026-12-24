@@ -6281,7 +6281,7 @@ def test_shared_cursor(s):
 
     # It cannot be anyone else, or run qoo.
     for words in (("move", 1, 5, 5), ("type", 1, "x"), ("key", 1, "a"), ("spawn", 1, "foot"),
-                  ("shot", "cursor", 1), ("quit",), ("lock",), ("cursors",), ("cursor-new", "x"),
+                  ("shot", "cursor", 1), ("quit",), ("quit", "restart"), ("lock",), ("cursors",), ("cursor-new", "x"),
                   ("cursor-remove", 1), ("output-add",), ("output", "HEADLESS-1", "scale", 2),
                   ("share", "new", "more"), ("shares",), ("unshare", share["id"]),
                   ("share-pause", share["id"], "off"), ("notify", "x"), ("shape", cid, "text"),
@@ -9056,6 +9056,51 @@ def test_apps_cannot_stop_the_desktop(s):
 
 
 test_apps_cannot_stop_the_desktop.env = {"XDG_DATA_DIRS": "SYSTEM"}
+
+
+def test_restart_qoo(s):
+    """Only the person who may end the session can ask it to come back."""
+    assert not s.q.cmd("quit", "restart", "later")["ok"]
+    s.cmd("lock")
+    assert s.cmd("locked")["locked"]
+    assert not s.q.cmd("quit", "restart")["ok"]
+    s.type(1, "open sesame")
+    s.cmd("key", 1, "Return")
+    wait_for(lambda: not s.cmd("locked")["locked"], "unlock")
+    other = s.new_cursor("Robin")
+    s.cmd("person", person(s, other), "admin", "off")
+    s.cmd("key", other, "alt+shift+e")
+    assert not sheet(s, other)
+    # Even without open windows there is a way to restart from the launcher.
+    s.cmd("launcher", 1, "open")
+    s.type(1, "quit")
+    s.cmd("key", 1, "Return")
+    rows = sheet(s)["rows"]
+    assert [r["id"] for r in rows if r["id"] in ("quit", "restart")] == ["restart", "quit"]
+    assert sheet_row(s, "restart")["label"] == "Restart qoo"
+    click_row(s, "restart")
+    assert s.proc.wait(timeout=5) == 85
+
+
+test_restart_qoo.env = {"QOO_CAN_RESTART": "1", "QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_restart_with_windows(s):
+    """Quitting with Enter stays Quit even with a restart row above it."""
+    s.spawn_window(1, "foot")
+    s.cmd("key", 1, "alt+shift+e")
+    assert sheet_row(s, "restart")["enabled"]
+    s.screenshot("restart")
+    s.cmd("key", 1, "Return")
+    assert s.proc.wait(timeout=5) == 0
+
+
+test_restart_with_windows.env = {"QOO_CAN_RESTART": "1"}
+
+
+def test_no_restart_without_a_launcher(s):
+    assert not s.q.cmd("quit", "restart")["ok"]
+    s.alive()
 
 
 def test_launcher_runs_commands(s):
@@ -18958,6 +19003,25 @@ def test_words_by_the_door(s):
     s.alive()
 
 
+def test_door_at_restart(s):
+    """Only an explicit restart names the previous session to a returning page."""
+    env = dict(s.env, QOO_SCREEN_SESSION="second", QOO_RESTARTED_FROM="first")
+    door = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"),
+                             "--listen", "127.0.0.1:0"], env=env, text=True, stdout=subprocess.PIPE, stderr=s.log)
+    s.helpers.append(door)
+    port = int(door.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
+    told = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/here", timeout=10).read())
+    assert told["restartedFrom"] == "first" and told["session"] == "second"
+    one = Browser(port, "screen=main")
+    viewer = one.viewer()
+    one.send(1, b"here")
+    while True:
+        kind, data = one.message()
+        if kind == 1:
+            assert json.loads(data)["session"] == "second"
+            break
+
+
 def test_words_at_the_main_screen(s):
     """At the main screen as well they type any letter there is, and copy and paste: each
     with the cursor that is theirs there, whatever others at that screen do."""
@@ -24181,6 +24245,7 @@ TESTS = [
     test_who_can_ask_for_a_window,
     test_apps_cannot_stop_the_desktop,
     test_launcher_runs_commands,
+    test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,
     test_resize_keeps_the_other_sides,
     test_a_log_that_grows, test_a_log_with_little_room, test_answers_and_who_they_are_for, test_a_launch_among_many, test_who_waits_at_the_door_is_not_forgotten,
@@ -24291,7 +24356,7 @@ TESTS = [
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,
-         test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_words_at_the_main_screen, test_a_door_without_the_main_screen,
+         test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_door_at_restart, test_words_at_the_main_screen, test_a_door_without_the_main_screen,
     test_sign_in_while_locked,
     test_demo_screen_addresses,
     test_told_to_stop, test_a_session_that_dies, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,

@@ -541,6 +541,7 @@ struct qoo_server {
 	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 	struct wl_listener new_inhibitor;
 
+	bool can_restart, restart; // the launcher understands exit 85, and it was asked for
 	bool locked; // the lock screen is up: no app gets input from anyone
 	uint32_t locks; // how often it has been
 	struct wl_list grants; // qoo_grant.link: cursors shared with programs

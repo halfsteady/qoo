@@ -54,7 +54,11 @@ bundle)
 	;;
 hw)
 	shift
-	exec sh scripts/hw.sh "$@"
+	while :; do
+		status=0
+		QOO_CAN_RESTART=1 sh scripts/hw.sh "$@" || status=$?
+		[ "$status" = 85 ] || exit "$status" # Restart qoo
+	done
 	;;
 host)
 	shift

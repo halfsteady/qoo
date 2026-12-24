@@ -4,6 +4,7 @@ The display is headless. Docker, loginctl, the tty and Tailscale are stand-ins.
 Only the page fetch, gate, door and compositor use real local sockets.
 """
 import contextlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -43,7 +44,10 @@ run)
     if test -e container; then exit 1; fi
     : >container
     for arg do
-        case $arg in LISTEN=*) LISTEN=${arg#LISTEN=} ;; esac
+        case $arg in
+            LISTEN=*) LISTEN=${arg#LISTEN=} ;;
+            QOO_SCREEN_SESSION=*|QOO_RESTARTED_FROM=*) export "$arg" ;;
+        esac
     done
     python3 -B scripts/qoo-door $LISTEN --main HEADLESS-1 --novnc "$BOX/novnc" --wayvnc true >door.log 2>&1 </dev/null &
     echo $! >door.pid ;;
@@ -136,6 +140,7 @@ def machine():
         login = box / "scripts/qoo-at-login"
         shutil.copy(ROOT / "scripts/qoo-at-login", login)
         login.chmod(0o755)
+        shutil.copy(ROOT / "dev", box / "dev")
         (box / "collaboration").symlink_to(ROOT / "collaboration")
         (box / "dist/bin").mkdir(parents=True)
         (box / "dist/bin/qoo").symlink_to(ROOT / "build/qoo")
@@ -222,10 +227,11 @@ def run(case):
         console = stack.enter_context((box / "console").open("w"))
         began = CLOCK()
         def start(tty):
-            return subprocess.Popen([login], env=env, cwd=box, stdin=slave if tty else subprocess.DEVNULL,
+            argv = ["sh", "dev", "hw"] if case == "dev-hw" else [login]
+            return subprocess.Popen(argv, env=env, cwd=box, stdin=slave if tty else subprocess.DEVNULL,
                                     stdout=console, stderr=console, start_new_session=True)
 
-        process = start(case in ("tty", "prompt"))
+        process = start(case in ("tty", "prompt", "restart-login"))
         path = runtime / "qoo-wayland-0.sock"
 
         def up():
@@ -258,6 +264,37 @@ def run(case):
                 time.sleep(.5)
                 write(box / "ip", "127.0.0.2\n")
                 (box / "offline").unlink(missing_ok=True)
+            if case in ("dev-hw", "restart-login", "restart-fail"):
+                if case != "dev-hw":
+                    wait(page, "first page")
+                new = box / "dist/bin/qoo"
+                new.unlink()
+                after = 'echo failed-restart; exit 42' if case == "restart-fail" else f'exec "{ROOT}/build/qoo" "$@"'
+                write(new, '#!/bin/sh\necho attempt >> "$BOX/runs"\n' + after + '\n', True)
+                began = CLOCK()
+                reply = subprocess.check_output([box / "dist/bin/qooctl", "quit", "restart"], env=env, timeout=3)
+                assert json.loads(reply)["ok"]
+                wait(lambda: (box / "runs").exists() or process.poll() is not None, "reload", 2.5)
+                assert (box / "runs").is_file(), "did not start the new bundle"
+                if case == "restart-fail":
+                    assert process.wait(3) == 1 and "failed-restart" in (box / "console").read_text()
+                    assert (box / "runs").read_text().splitlines() == ["attempt"]
+                    return
+                wait(up, "screen after restart", 2)
+                print("restart to screen", elapsed(), flush=True)
+                if case != "dev-hw":
+                    wait(page, "page after restart")
+                    print("restart to browser", elapsed(), flush=True)
+                    calls = (box / "docker.calls").read_text().splitlines()
+                    launches = [line.split() for line in calls if line.startswith("run ")]
+                    assert len(launches) == 2
+                    first = next(arg.split("=", 1)[1] for arg in launches[0] if arg.startswith("QOO_SCREEN_SESSION="))
+                    assert first and f"QOO_RESTARTED_FROM={first}" in launches[1]
+                    assert f"QOO_SCREEN_SESSION={first}" not in launches[1]
+                    with contextlib.closing(http.client.HTTPConnection("127.0.0.2", 6082, timeout=3)) as conn:
+                        conn.request("GET", "/api/here", headers={"Host": "localhost:6082"})
+                        assert json.loads(conn.getresponse().read())["restartedFrom"] == first
+                return
             if case == "settings":
                 assert command(path, "settings")["settings"]["terminal"] == "foot -T kept"
             if case == "quit-busy":
@@ -341,7 +378,8 @@ def run(case):
 
 CASES = ("normal", "tty", "prompt", "restart", "restart-tty", "double", "late-docker",
          "leftover", "removing", "busy", "quit-busy", "late-address", "new-address", "stop", "stop-retry", "stop-busy", "stalled",
-         "reuse", "settings", "swap", "crash", "full", "full-runtime")
+         "reuse", "settings", "swap", "crash", "full", "full-runtime",
+         "restart-login", "restart-fail", "dev-hw")
 
 if __name__ == "__main__":
     for case in sys.argv[1:] or CASES:
