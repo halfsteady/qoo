@@ -66,12 +66,14 @@ bool qoo_cursor_live(struct qoo_cursor *cursor) {
 	return qoo_cursor_here(cursor) || qoo_cursor_view(cursor) != NULL;
 }
 
-/* Is that window on the desktop this cursor is on? */
+/* A screen of one's own shows pins on all its desktops. A program
+ * working on a shadow sees only the windows of that desktop. */
 bool qoo_toplevel_with(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor) {
 	struct qoo_output *output = NULL;
 	int desktop = qoo_cursor_desktop(cursor, &output);
-	return toplevel->output == output && (toplevel->desktop == desktop ||
-		(toplevel->sticky && output && desktop == output->desktop));
+	return toplevel->output == output && (toplevel->sticky ?
+		output && (cursor->own || desktop == output->desktop) :
+		toplevel->desktop == desktop);
 }
 
 /* Can this cursor work in that window, as things are? A person works on

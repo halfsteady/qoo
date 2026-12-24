@@ -54,7 +54,7 @@ static struct win {
 	struct qoo_widget_v1 *widget;
 	struct wl_callback *frame;
 	struct buffer buffers[BUFFERS];
-	bool configured, quit, shown;
+	bool configured, quit, shown, asked_frame;
 	float scale;           // pixels to a point
 	float fine;            // the same, as it was asked for
 	float cw, ch;          // the widget's own part of it
@@ -186,6 +186,10 @@ static struct buffer *buffer_get(int w, int h) {
 static void frame_done(void *data, struct wl_callback *callback, uint32_t time) {
 	wl_callback_destroy(callback);
 	win.frame = NULL;
+	if (win.asked_frame) {
+		win.asked_frame = false;
+		hub_line("r", "{\"op\":\"frame\"}");
+	}
 }
 static const struct wl_callback_listener frame_listener = {frame_done};
 
@@ -530,6 +534,14 @@ static void from_hub(void) {
 			win.start = strdup(line + 1);
 			scene_start(win.scene, win.start);
 			win.scene->dirty = true;
+			break;
+		case 'F': // refresh the gallery only when the compositor wants a frame
+			win.asked_frame = true;
+			if (!win.frame) {
+				win.frame = wl_surface_frame(win.surface);
+				wl_callback_add_listener(win.frame, &frame_listener, NULL);
+				wl_surface_commit(win.surface);
+			}
 			break;
 		case 'P': // are you there?
 			hub_line("r", "{\"op\":\"pong\"}");

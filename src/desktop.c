@@ -125,15 +125,13 @@ static void update_pointers(struct qoo_server *server) {
 
 /* The topmost window on a desktop of a screen that no cursor is typing in, of
  * those that this one may be in. */
-static struct qoo_toplevel *free_window_on(struct qoo_output *output,
-		int desktop, struct qoo_cursor *cursor) {
-	struct qoo_toplevel *order[wl_list_length(&output->server->toplevels) + 1];
-	int n = qoo_toplevels_in_order(output->server, order);
+static struct qoo_toplevel *free_window_for(struct qoo_cursor *cursor) {
+	struct qoo_toplevel *order[wl_list_length(&cursor->server->toplevels) + 1];
+	int n = qoo_toplevels_in_order(cursor->server, order);
 	for (int i = 0; i < n; i++) {
 		struct qoo_toplevel *toplevel = order[i];
-		if (toplevel->output == output && qoo_toplevel_visible(toplevel) &&
-				!toplevel->widget && (toplevel->desktop == desktop ||
-					(toplevel->sticky && desktop == output->desktop)) &&
+		if (qoo_toplevel_with(toplevel, cursor) && qoo_toplevel_visible(toplevel) &&
+				!toplevel->widget &&
 				qoo_toplevel_focus_count(toplevel) == 0 &&
 				!qoo_cursor_kept_from(cursor, toplevel)) {
 			return toplevel;
@@ -358,7 +356,7 @@ void qoo_cursor_arrive(struct qoo_cursor *cursor) {
 	cursor->away_output = NULL;
 	qoo_cursor_update_pointer(cursor, qoo_now_msec()); // (shows it; its window back)
 	if (!cursor->focus && output) {
-		struct qoo_toplevel *toplevel = free_window_on(output, output->desktop, cursor);
+		struct qoo_toplevel *toplevel = free_window_for(cursor);
 		if (toplevel) {
 			qoo_cursor_set_focus_quiet(cursor, toplevel);
 		}
@@ -524,7 +522,7 @@ static void desktop_switch(struct qoo_output *output, int desktop,
 				!qoo_cursor_here(cursor)) {
 			continue;
 		}
-		toplevel = free_window_on(output, desktop, cursor);
+		toplevel = free_window_for(cursor);
 		if (toplevel) {
 			qoo_cursor_set_focus_quiet(cursor, toplevel);
 		}
@@ -591,7 +589,7 @@ static void cursor_go(struct qoo_cursor *cursor, struct qoo_output *output,
 		qoo_cursor_unpark(cursor);
 	}
 	if (!cursor->focus) {
-		struct qoo_toplevel *toplevel = free_window_on(output, desktop, cursor);
+		struct qoo_toplevel *toplevel = free_window_for(cursor);
 		if (toplevel) {
 			qoo_cursor_set_focus_quiet(cursor, toplevel);
 		}
@@ -644,9 +642,11 @@ void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
 	}
 	struct qoo_output *out = window->output;
 	if (qoo_cursor_roams(cursor)) {
-		cursor_go(cursor, out, window->desktop, false, true);
 		if (!qoo_toplevel_with(window, cursor)) {
-			return;
+			cursor_go(cursor, out, window->desktop, false, true);
+			if (!qoo_toplevel_with(window, cursor)) {
+				return;
+			}
 		}
 	} else {
 		qoo_desktop_go(out, window->desktop, cursor, false);

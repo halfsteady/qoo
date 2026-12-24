@@ -742,6 +742,77 @@ def gallery_of(q, cursor=1):
     return next(n for n in q.cmd("windows")["windows"] if n["id"] == w["id"])
 
 
+def test_gallery_pictures():
+    """The limit is on outstanding requests, including local thumbnails."""
+    import asyncio
+    from types import SimpleNamespace
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub
+
+    async def run():
+        pending = []
+        gallery = hub.Gallery(SimpleNamespace(soon=pending.append), 1, 1, None)
+        for i in range(301):
+            await gallery.said(1, {"op": "image", "url": f"now:{i}"})
+        assert len(pending) == 300
+        await asyncio.gather(*pending)
+        assert gallery.pictures == 0
+        pending.clear()
+        await gallery.said(1, {"op": "image", "url": "now:another"})
+        assert len(pending) == 1
+        await pending[0]
+    asyncio.run(run())
+
+
+def test_gallery_rests():
+    """Count actual list and picture requests across minimize, restore and close."""
+    with Session("gallery_rests") as q:
+        q.stop()
+        # Trace the real hub in its own process, without adding test messages to it.
+        trace = """
+import asyncio
+from hub import hub
+def count(cls, method):
+    original = getattr(cls, method)
+    async def called(self, *args, **kwargs):
+        print(method, flush=True)
+        return await original(self, *args, **kwargs)
+    setattr(cls, method, called)
+count(hub.Gallery, "look")
+count(hub.Widget, "picture")
+asyncio.run(hub.Hub().serve())
+"""
+        calls = os.path.join(q.dir, "calls")
+        with open(calls, "w") as out, open(q.log, "a") as log:
+            q.hub = subprocess.Popen([sys.executable, "-B", "-c", trace], env=q.env,
+                                     cwd=os.path.dirname(os.path.realpath(f"{FROM}/qoo-widgets")),
+                                     stdout=out, stderr=log)
+        wait_for(lambda: q.run("list").get("ok"), "the traced hub")
+        def counts():
+            with open(calls) as f:
+                lines = f.read().splitlines()
+            return lines.count("look"), lines.count("picture")
+
+        q.window(q.call(op="add", id="note", by=1)["id"])
+        gallery = gallery_of(q)
+        q.cmd("click", 1, gallery["x"] + ON[0], gallery["y"] + ON[1])
+        wait_for(lambda: counts()[1], "a thumbnail")
+        q.cmd("minimize", gallery["id"])
+        wait_for(lambda: q.s.windows()[gallery["id"]]["minimized"], "minimized")
+        time.sleep(.4)
+        before = counts()
+        time.sleep(5)
+        assert counts() == before, (before, counts())
+        q.cmd("focus", 1, gallery["id"])
+        wait_for(lambda: counts()[1] > before[1], "new thumbnails after restore", timeout=7)
+        assert counts()[0] > before[0]
+        q.cmd("close", gallery["id"])
+        wait_for(lambda: gallery["id"] not in q.s.windows(), "closed")
+        before = counts()
+        time.sleep(2)
+        assert counts() == before, (before, counts())
+
+
 def test_gallery_window():
     """It is a window like any other: moved by its title bar and closed there, by whoever has it."""
     with Session("gallery_window") as q:
@@ -853,6 +924,9 @@ def test_found_is_for_one():
             assert sees(who).count("Widgets") == 1 and any(t and "Clock" in t for t in sees(who)), sees(who)
         titles = {w["title"] for w in galleries().values()}
         assert titles == {"Widgets"}, titles
+        # Even a gallery waiting for a frame must notice its owner leaving.
+        robin.cmd("click", *robin.spot("Widgets", *ON))
+        q.cmd("minimize", galleries()[robin.who]["id"])
         q.cmd("audience", robin.id, "end")
         wait_for(lambda: list(galleries()) == [alex.who], galleries, timeout=8) # (nobody else could close it)
 
@@ -876,6 +950,32 @@ def test_found_is_for_one():
         below = kim.picture().crop((290, 445, 890, 635))
         assert len(set(below.getdata())) < 6, "what somebody else took away is there"
         assert len(q.run("list")["widgets"]) == 1 and g["desktop"] == 1, g
+
+
+def test_pin_on_an_own_screen():
+    """Click, type, carry, open its menu and visit a pin without changing desktops."""
+    with Session("own_pin") as q:
+        id = q.source(HEARS)
+        w = q.kept(id)["id"]
+        q.cmd("pin", w, "desktops", "on")
+        alex = qoo_tests.Own(q.s, "Alex", "1600x900")
+        alex.cmd("desktop", 2)
+        alex.cmd("click", *alex.spot("Hears", 150, 36))
+        assert wait_for(lambda: q.heard(id, "click"), "the press")[0][1] == "Alex"
+        assert alex.desktop() == 2
+        alex.cmd("click", *alex.spot("Hears", 100, 165))
+        q.cmd("type", alex.cursor, text="hello")
+        wait_for(lambda: q.data(id).get("text") == "hello", lambda: q.data(id))
+        assert alex.desktop() == 2 and q.s.cursors()[alex.cursor]["focus"] == w
+        x, y = alex.spot("Hears", 150, 235)
+        alex.cmd("drag", x, y, x + 60, y - 30)
+        assert alex.desktop() == 2 and alex.spot("Hears", 150, 235) == (x + 60, y - 30)
+        qoo_tests.right_click(q.s, alex.cursor, x + 60, y - 30)
+        assert qoo_tests.sheet_row(q.s, "do-settings", alex.cursor) and alex.desktop() == 2
+        alex.cmd("key", "Escape")
+        alex.cmd("widgets", "visit", w)
+        assert q.window(id)["on_top"] and alex.desktop() == 2
+        assert qoo_tests.desktops_of(q.s, "current") == 1
 
 
 def test_on_every_desktop():
@@ -1022,6 +1122,106 @@ def test_history_numbers():
         q.run("keep", one)
         now = q.run("history")["history"]
         assert len(now) == 1 and now[0]["n"] > was and now[0]["end"] == "trial", now
+
+
+def test_visits():
+    """Two people can be looking at different widgets, or at the same one."""
+    with Session("visits", env={"QOO_LOCK_PASSWORD": "open sesame"}) as q:
+        a, b = [q.window(q.call(op="add", id=name, by=1)["id"])["id"] for name in ("note", "clock")]
+        two = q.s.new_cursor("Kim")
+        top = lambda: {w["id"] for w in q.s.windows().values() if w["on_top"]}
+        q.cmd("widgets", 1, "visit", a)
+        q.cmd("widgets", two, "visit", b)
+        assert top() == {a, b}, top()
+        q.cmd("widgets", two, "visit", a)
+        assert top() == {a}, top()
+        q.cmd("click", 1, 1500, 800)
+        assert top() == {a}, top()
+        q.cmd("cursor-remove", two)
+        assert not top(), top()
+        q.cmd("widgets", 1, "visit", b)
+        q.cmd("lock")
+        assert not top(), top()
+        q.cmd("type", 1, text="open sesame\n")
+        wait_for(lambda: not q.cmd("locked")["locked"], "unlock")
+        assert not top(), top()
+        q.cmd("pin", b, "top", "on")
+        q.cmd("widgets", 1, "visit", b)
+        q.cmd("click", 1, 1500, 800)
+        assert top() == {b}, top()
+
+
+def test_visit_ends():
+    """Losing a screen or turning a widget back into a window ends a temporary raise."""
+    with Session("visit_ends") as q:
+        q.cmd("output-add", "1200x800", "DOCK")
+        place = {"output": "DOCK", "desktop": 1, "x": 100, "y": 100}
+        n = q.call(op="add", id="note", by=1, place=place)["id"]
+        w = q.window(n)["id"]
+        q.cmd("widgets", 1, "visit", w)
+        assert q.window(n)["on_top"]
+        q.cmd("output-remove", "DOCK")
+        wait_for(lambda: not q.window(n)["on_top"], "the visit to end on unplug", timeout=1)
+        q.cmd("widgets", 1, "visit", w)
+        q.cmd("close", w)
+        wait_for(lambda: w not in q.s.windows(), "the visited widget to close")
+        term = q.s.spawn_window(1, "foot -w 300x200")["id"]
+        q.cmd("widget", term, "on")
+        q.cmd("widgets", 1, "visit", term)
+        assert q.s.windows()[term]["on_top"]
+        q.cmd("widget", term, "off")
+        assert not q.s.windows()[term]["on_top"]
+
+
+def test_bring_from_another_screen():
+    """Bring overrides the return to an unplugged screen, even on the fallback desktop."""
+    with Session("bring_screens") as q:
+        q.cmd("output-add", "1200x800", "DOCK")
+        n = q.call(op="add", id="note", by=1)["id"]
+        w = q.window(n)["id"]
+        q.cmd("move", 1, 2130, 390)
+        q.cmd("widgets", 1, "bring", w)
+        assert q.window(n)["output"] == "DOCK", q.window(n)
+        q.cmd("output-remove", "DOCK")
+        q.cmd("move", 1, 450, 350)
+        q.cmd("widgets", 1, "bring", w)
+        at = q.window(n)
+        q.cmd("output-add", "1200x800", "DOCK")
+        assert at["output"] == q.window(n)["output"] == "HEADLESS-1", q.window(n)
+        alex = qoo_tests.Own(q.s, "Alex", "1100x760")
+        alex.cmd("desktop", 2)
+        alex.cmd("move", 460, 350)
+        q.cmd("widgets", alex.cursor, "bring", w)
+        assert q.window(n)["desktop"] == 2 and alex.see()["windows"], q.window(n)
+
+
+def test_bring_pinned():
+    """A pinned widget stays under the pointer however far the desktop has been panned."""
+    with Session("bring_pinned") as q:
+        n = q.call(op="add", id="note", by=1)["id"]
+        w = q.window(n)["id"]
+        q.cmd("pin", w, "desktops", "on")
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        alex = qoo_tests.Own(q.s, "Alex", "1600x900")
+        qoo_tests.look(q.s, alex.cursor, "pan", 4300, 800)
+        alex.cmd("move", 600, 360)
+        q.cmd("widgets", alex.cursor, "bring", w)
+        note, = alex.see()["windows"]
+        assert abs(note["x"] + note["width"] / 2 - 600) < 3, note
+        assert abs(note["y"] + note["height"] / 2 - 360) < 3, note
+
+
+def test_found_screen_names():
+    """The list groups widgets by location, even with the same desktop on two screens."""
+    with Session("found_screen_names") as q:
+        q.cmd("output-add", "1200x800", "DOCK")
+        for screen in ("HEADLESS-1", "DOCK"):
+            place = {"output": screen, "desktop": 1, "x": 120, "y": 120}
+            q.window(q.call(op="add", id="note", by=1, place=place)["id"])
+        for x, other in ((500, "DOCK"), (2100, "HEADLESS-1")):
+            q.cmd("move", 1, x, 400)
+            places = {w["here"]: w["where"] for w in q.cmd("widgets", 1)["widgets"]}
+            assert places[True] == "Desktop 1" and other in places[False], places
 
 
 def test_found_far_away():
