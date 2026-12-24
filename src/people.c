@@ -195,13 +195,14 @@ void qoo_people_save(struct qoo_server *server) {
 				qoo_level_name(who->level), (int)(who->color[0] * 255),
 				(int)(who->color[1] * 255), (int)(who->color[2] * 255),
 				who->opens ? "|opens" : "", more);
-			qoo_setting_set(server, key, value);
+			qoo_setting_put(server, key, value);
 		}
 	}
 	for (snprintf(key, sizeof(key), "person.%d", ++n); qoo_setting_get(server, key);
 			snprintf(key, sizeof(key), "person.%d", ++n)) {
-		qoo_setting_set(server, key, NULL);
+		qoo_setting_put(server, key, NULL);
 	}
+	qoo_settings_save(server);
 }
 
 static void people_load(struct qoo_server *server) {

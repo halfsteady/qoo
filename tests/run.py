@@ -15319,6 +15319,29 @@ def test_somebody_shows_themselves_out(s):
     s.alive()
 
 
+def test_people_are_written_together(s):
+    """One change in a list of people replaces the settings file just once."""
+    import ctypes
+    people = [s.cmd("person", "new", text=f"Desk {n}")["person"] for n in range(6)]
+    path = s.env["QOO_SETTINGS"]
+    libc = ctypes.CDLL(None)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    assert fd >= 0
+    try:
+        assert libc.inotify_add_watch(fd, os.fsencode(os.path.dirname(path)), 0xc0) >= 0  # both ends of each rename
+        s.cmd("person", people[2]["id"], "level", "see")
+        records = os.read(fd, 65536)
+        assert records.count(os.fsencode(os.path.basename(path)) + b"\0") == 1, records
+    finally:
+        os.close(fd)
+    saved = read(path)
+    assert saved.count("person.") == len(people) and "Desk 2|see|" in saved
+    s.alive()
+
+
+test_people_are_written_together.settings = ""
+
+
 def test_people_are_known_by_name(s):
     """What was said of somebody is so the next time; a name is one line, and
     whoever is forgotten is somebody new."""
@@ -23766,6 +23789,7 @@ TESTS = [
     test_the_main_screen_has_one_name, test_full_screen_from_an_infinite_desktop,
     test_nobody_is_left_behind_by_what_is_said_of_them,
     test_somebody_shows_themselves_out,
+    test_people_are_written_together,
     test_people_are_known_by_name,
     test_what_was_closed_before_is_closed,
     test_lending_says_yes_once,

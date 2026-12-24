@@ -1057,6 +1057,9 @@ const char *qoo_setting_get(struct qoo_server *server, const char *key);
 const char *qoo_desktop_setting_screen(const char *key);
 void qoo_copy_desktop_settings(struct qoo_output *out, const char *from);
 bool qoo_setting_known(const char *key);
+/* Stored lists without live setting callbacks. Put every row, then save once. */
+void qoo_setting_put(struct qoo_server *server, const char *key, const char *value);
+void qoo_settings_save(struct qoo_server *server);
 void qoo_setting_set(struct qoo_server *server, const char *key,
 	const char *value);
 void qoo_settings_describe(struct qoo_server *server, FILE *out);
