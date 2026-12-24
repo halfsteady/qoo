@@ -9193,6 +9193,22 @@ def test_quit_counts_what_does_not_come_back(s):
     s.cmd("key", 1, "Escape")
 
 
+def test_who_locks_and_who_quits(s):
+    """Whoever is at the main screen can lock it from Apps, as with the keys. Only admins can end it."""
+    names = lambda who: {t["name"] for t in s.cmd("launcher", who, "open")["launcher"]["tiles"]}
+    two = s.new_cursor("Alex")
+    assert {"Lock screen", "Quit qoo"} <= names(two), names(two)
+    s.cmd("launcher", two, "close")
+    s.cmd("person", person(s, two), "admin", "off")
+    assert "Lock screen" in names(two) and "Quit qoo" not in names(two), names(two)
+    s.type(two, "lock")
+    s.cmd("key", two, "Return")
+    wait_for(lambda: s.cmd("locked")["locked"], "it to be locked")
+
+
+test_who_locks_and_who_quits.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
 def test_launcher_runs_commands(s):
     """What is typed can always be run as a command, says so when it cannot,
     and quitting asks first."""
@@ -24344,7 +24360,7 @@ TESTS = [
     test_a_window_question_among_others, test_a_window_question_times_out, test_a_window_question_ends_with_the_loan_or_lock,
     test_who_can_ask_for_a_window,
     test_apps_cannot_stop_the_desktop,
-    test_qoos_own_apps_are_one_press_away, test_quit_counts_what_does_not_come_back,
+    test_qoos_own_apps_are_one_press_away, test_quit_counts_what_does_not_come_back, test_who_locks_and_who_quits,
     test_launcher_runs_commands,
     test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,

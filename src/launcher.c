@@ -951,8 +951,8 @@ void qoo_launcher_load_apps(struct qoo_launcher *launcher) {
 	struct qoo_grant *grant = qoo_lent(cursor);
 	launcher->contained = grant && grant->apart == QOO_APART_BOX;
 	launcher->apps = qoo_apps_load(cursor->server, !grant,
-		!grant && qoo_cursor_admin(cursor), !qoo_cursor_roams(cursor),
-		launcher->contained);
+		!grant && (!cursor->own || qoo_cursor_admin(cursor)), !grant && qoo_cursor_admin(cursor),
+		!qoo_cursor_roams(cursor), launcher->contained);
 }
 
 void qoo_launcher_open(struct qoo_cursor *cursor) {
