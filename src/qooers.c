@@ -452,28 +452,26 @@ static void build_list(struct qoo_qooers *app, struct qoo_server *server) {
 		}
 		if (part == HERE) {
 			y = add_begun(app, server, y);
-		} else if (part == NAMED && qoo_people_owned(server)) { // (they are the owner's)
-			y = any ? y + 4 : add_head(app, PANE_LIST, heads[part], 18, y + 8, w - 36) + 2;
-			struct piece *p = add_button(app, PANE_LIST, DO_NAME, "new-named", "New…", PLAIN, 18, y,
-				button_width(app, "New…"));
-			p->on = app->aside == ASIDE_MAKE;
-			y += button_height(app) + 6;
 		}
 	}
 	app->full[PANE_LIST] += 8;
 	/* (At the foot, whatever is scrolled above them.) */
 	const struct wlr_box *list = &app->view[PANE_LIST];
-	int invite = button_width(app, "Invite…"), lend = button_width(app, "Lend to an agent…");
-	int room = list->width - 2 * EDGE - GAP, by = list->y + list->height + (FOOT_H - button_height(app)) / 2;
-	if (invite + lend < room) {
-		invite += (room - invite - lend) / 2;
+	bool owned = qoo_people_owned(server);
+	int x = list->x + EDGE, by = list->y + list->height + (FOOT_H - button_height(app)) / 2;
+	int invite = wide("Sans Bold 10", "Invite…"), lend = wide("Sans Bold 10", "Lend to an agent…");
+	int make = owned ? wide("Sans Bold 10", "New…") : 0;
+	int room = list->width - 2 * EDGE - (owned ? 2 : 1) * GAP;
+	int pad = (room - make - invite - lend) / (owned ? 3 : 2);
+	if (owned) {
+		struct piece *p = add_button(app, PANE_FRAME, DO_NAME, "new-named", "New…", PLAIN, x, by, make + pad);
+		p->on = app->aside == ASIDE_MAKE;
+		x += make + pad + GAP;
 	}
-	lend = room - invite;
-	struct piece *p = add_button(app, PANE_FRAME, DO_INVITE, "invite", "Invite…", STRONG,
-		list->x + EDGE, by, invite);
+	struct piece *p = add_button(app, PANE_FRAME, DO_INVITE, "invite", "Invite…", STRONG, x, by, invite + pad);
 	p->on = app->aside == ASIDE_INVITE;
-	add_button(app, PANE_FRAME, DO_LEND, "lend", "Lend to an agent…", PLAIN,
-		list->x + EDGE + invite + GAP, by, lend);
+	x += invite + pad + GAP;
+	add_button(app, PANE_FRAME, DO_LEND, "lend", "Lend to an agent…", PLAIN, x, by, list->x + list->width - EDGE - x);
 }
 
 /* ---- the page of somebody ------------------------------------------------------ */
@@ -876,6 +874,11 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 	/* What each column is stays where it is, however far down the names go. */
 	struct wlr_box *page = &app->view[PANE_PAGE], *top = &app->view[PANE_TOP];
 	*top = *page;
+	// Leave space for two whole rows on a phone on its side.
+	int gap = page->height < 330 ? 2 : GAP;
+	if (page->height < 330) y = 6;
+	y = add_text(app, PANE_TOP, "Start with General. What is set for a desktop counts instead. "
+		"What is set for a window counts most.", x, y, w) + gap;
 	if (n > app->columns) { // (the others are to the left and right of those)
 		int bw = app->touch ? 46 : 38;
 		struct piece *p = add_button(app, PANE_TOP, DO_COLUMNS, "before", "‹", QUIET,
@@ -895,7 +898,7 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		p = add(app, PANE_TOP, LOOK_TITLE, DO_NOTHING, "which", line, x, y,
 			w - 2 * bw - 2 * GAP, button_height(app));
 		p->n = 2;
-		y += button_height(app) + GAP;
+		y += button_height(app) + gap;
 	}
 	int heading = 22;
 	add(app, PANE_TOP, LOOK_HEAD, DO_NOTHING, "column-0", app->narrow ? "General" : "In general",
@@ -970,8 +973,7 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		}
 		y += h + GAP;
 	}
-	add_text(app, PANE_PAGE, "Press a square to change it. One with a frame was chosen for just that "
-		"desktop; the others follow from the first column.", x, y + 6, w);
+	add_text(app, PANE_PAGE, "Press a square to change it. A frame marks a setting for that desktop.", x, y + 6, w);
 	app->full[PANE_PAGE] += 16;
 }
 
