@@ -9159,6 +9159,63 @@ def test_no_restart_without_a_launcher(s):
 
 
 
+def test_tile_selection_when_the_keyboard_opens(s):
+    """The same action stays selected whether it fits as a tile or a row."""
+    alex = Own(s, "Alex", "390x750")
+    alex.cmd("click", *alex.item("apps"))
+    menu = lambda: sheet(s, alex.cursor)
+    settings = next(i for i, tile in enumerate(menu()["tiles"]) if tile["name"] == "Settings")
+    alex.cmd("key", "Up")
+    for _ in range(settings):
+        alex.cmd("key", "Right")
+    assert menu()["tile"] == settings, menu()
+    for _ in range(2):
+        s.cmd("audience", alex.id, "size", "390x240")
+        short = menu()
+        assert not short["tiles"] and short["results"][short["selected"]] == "Settings", short
+        s.cmd("audience", alex.id, "size", "390x750")
+        assert menu()["tile"] == settings, menu()
+    alex.cmd("key", "Return")
+    assert menu()["kind"] == "settings", menu()
+
+
+def test_tile_on_a_phone(s):
+    """Empty space never activates a different app. A tap activates the tile under it."""
+    alex = Own(s, "Alex", "320x600")
+    phone = watched(s, alex)
+    alex.cmd("click", *alex.item("apps"))
+    menu = lambda: sheet(s, alex.cursor)
+    tile = next(t for t in menu()["tiles"] if t["name"] == "Settings")
+    x, y = tile["x"] + tile["width"] // 2, tile["y"] + tile["height"] // 2
+    alex.cmd("move", x, y)
+    picked = menu()["tile"]
+    assert picked >= 0
+    alex.cmd("click", menu()["x"] + 30, menu()["y"] + 20)
+    assert menu()["tile"] == picked, menu()
+    phone.pointer(x, y, 1)
+    phone.pointer(x, y, 0)
+    wait_for(lambda: (menu() or {}).get("kind") == "settings", "a tap on Settings")
+    phone.close()
+
+
+def test_tiles_with_many_apps(s):
+    """A long list of installed apps cannot crowd qoo's own actions out of Apps."""
+    apps = os.path.join(s.dir, ".local", "share", "applications")
+    os.makedirs(apps, exist_ok=True)
+    for i in range(260):
+        with open(os.path.join(apps, f"app-{i}.desktop"), "w") as f:
+            f.write(f"[Desktop Entry]\nType=Application\nName=Example {i}\nExec=true\n")
+    menu = s.cmd("launcher", 1, "open")["launcher"]
+    assert "Settings" in [t["name"] for t in menu["tiles"]], menu["tiles"]
+    alex = Own(s, "Alex", "390x240")
+    short = alex.cmd("launcher", "open")["launcher"]
+    assert not short["tiles"]
+    alex.cmd("key", "End")
+    assert sheet(s, alex.cursor)["selected"] > 240
+    s.cmd("audience", alex.id, "size", "390x750")
+    assert sheet(s, alex.cursor)["tile"] >= 0
+
+
 def test_qoos_own_apps_are_one_press_away(s):
     """Settings, Qooers and the rest of qoo itself are over the list of apps until something is typed."""
     menu = lambda who=1: s.cmd("launcher", who)["launcher"]
@@ -24417,6 +24474,7 @@ TESTS = [
     test_who_can_ask_for_a_window,
     test_apps_cannot_stop_the_desktop,
     test_qoos_own_apps_are_one_press_away, test_quit_counts_what_does_not_come_back, test_who_locks_and_who_quits,
+    test_tile_selection_when_the_keyboard_opens, test_tile_on_a_phone, test_tiles_with_many_apps,
     test_launcher_runs_commands,
     test_restart_qoo, test_restart_with_windows, test_no_restart_without_a_launcher,
     test_settings_page_is_careful,

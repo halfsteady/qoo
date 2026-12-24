@@ -531,26 +531,30 @@ static bool command_runs(const char *command) {
 	return qoo_program_exists(first);
 }
 
-/* Those of qoo itself, out of the `n` apps in the list. How many are left? */
+/* Builtins sort after installed apps. Leave room for them even when the
+ * result limit is reached, so the same choices fit as tiles or as rows. */
 static int tiles_take(struct qoo_launcher *launcher, int n) {
 	static const enum qoo_app_builtin order[LAUNCHER_TILES] = {QOO_APP_WIDGETS,
 		QOO_APP_DESKTOPS, QOO_APP_QOOERS, QOO_APP_SETTINGS, QOO_APP_LOCK, QOO_APP_QUIT};
 	const struct qoo_app *apps = launcher->apps->apps;
-	int left = 0;
+	int count = launcher->apps->count, first = count;
+	while (first && apps[first - 1].builtin != QOO_APP_NORMAL) first--;
+	if (n > first) n = first;
+	int room = LAUNCHER_MAX_RESULTS - 1 - (count - first); // one for Open again
+	if (n > room) n = room;
+	if (launcher->rows <= 2 * TILE_ROWS) {
+		for (int i = first; i < count; i++) launcher->results[n++] = i;
+		return n;
+	}
 	for (int k = 0; k < LAUNCHER_TILES; k++) {
-		for (int i = 0; i < n; i++) {
-			if (apps[launcher->results[i]].builtin == order[k]) {
-				launcher->tiles[launcher->ntiles++] = launcher->results[i];
+		for (int i = first; i < count; i++) {
+			if (apps[i].builtin == order[k]) {
+				launcher->tiles[launcher->ntiles++] = i;
 				break;
 			}
 		}
 	}
-	for (int i = 0; i < n; i++) {
-		if (apps[launcher->results[i]].builtin == QOO_APP_NORMAL) {
-			launcher->results[left++] = launcher->results[i];
-		}
-	}
-	return left;
+	return n;
 }
 
 /* What matches, best first. What is typed can also be run as a command, if
@@ -567,7 +571,7 @@ static void launcher_refilter(struct qoo_launcher *launcher) {
 	int *rows = launcher->results;
 	int apps = launcher->find_only ? 0 : qoo_apps_filter(launcher->apps, launcher->query,
 		rows, LAUNCHER_MAX_RESULTS - n - 1, &score);
-	if (!launcher->query[0] && launcher->rows > 2 * TILE_ROWS) {
+	if (!launcher->query[0] && !launcher->find_only) {
 		apps = tiles_take(launcher, apps);
 	}
 	launcher->runnable = typed && !launcher->find_only &&
@@ -999,8 +1003,12 @@ void qoo_launcher_refit(struct qoo_cursor *cursor) {
 	launcher_fit(launcher);
 	if (launcher->ntiles ? launcher->rows <= 2 * TILE_ROWS : !launcher->query[0]) {
 		/* (There is room for qoo's own apps now, or no longer. What was selected still is.) */
-		int was = launcher->nresults ? launcher->results[launcher->selected] : 0;
+		int was = launcher->tile >= 0 ? launcher->tiles[launcher->tile] :
+			launcher->nresults ? launcher->results[launcher->selected] : 0;
 		launcher_refilter(launcher);
+		for (int i = 0; i < launcher->ntiles; i++) {
+			if (launcher->tiles[i] == was) launcher->tile = i;
+		}
 		for (int i = 0; i < launcher->nresults; i++) {
 			launcher->selected = launcher->results[i] == was ? i : launcher->selected;
 		}
