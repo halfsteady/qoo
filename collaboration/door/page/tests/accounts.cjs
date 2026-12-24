@@ -25,13 +25,19 @@ async function accounts(page, phone) {
   const you = { login: 'sam@example.com', name: 'Sam', state: 'in', admin: true, owner: true, color: '#8ff2d8' };
   const here = { ok: true, signin: true, you, main: true, people: [{ name: 'Sam', color: '#8ff2d8' }], yours: [] };
   const sockets = [], probes = [], errors = [];
-  let refuse = '', silent = false;
+  let refuse = '', silent = false, viewerRequests = 0;
+  if (phone) await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'connection', { value: { saveData: true } });
+  });
   page.setDefaultTimeout(5000);
   page.on('pageerror', error => errors.push(error));
   await page.route('**/*', route => {
     const at = new URL(route.request().url()).pathname;
     if (at === '/api/here') return route.fulfill({ json: here });
-    if (at === '/novnc/core/rfb.js') return route.fulfill({ contentType: 'text/javascript', body: mock });
+    if (at === '/novnc/core/rfb.js') {
+      viewerRequests++;
+      return route.fulfill({ contentType: 'text/javascript', body: mock });
+    }
     if (at === '/favicon.ico') return route.fulfill({ status: 404 });
     return route.fulfill({ path: path.join(root, at === '/' ? 'index.html' : at.slice(1)) });
   });
@@ -101,9 +107,27 @@ async function accounts(page, phone) {
     ['Open as Coding, already open', 'Open as <b>Music</b>, on Desktop 3']);
   await picture('some');
 
+  // Typing can fetch the viewer, but opens no connection. A browser
+  // saving data waits for the actual choice of screen.
+  assert.equal(viewerRequests, 0);
+  await page.fill('#account', '   ');
+  assert.equal(viewerRequests, 0);
+  if (phone) {
+    await page.fill('#account', 'Draft');
+    await Promise.all([page.waitForResponse('**/api/here'), poll()]);
+    assert.equal(viewerRequests, 0);
+  } else {
+    const loading = page.waitForRequest('**/novnc/core/rfb.js', { timeout: 2000 });
+    await page.fill('#account', 'Draft');
+    await loading;
+  }
+  assert.equal(sockets.length, 0);
+  await page.fill('#account', '');
+
   // Going in as one of them.
   await page.click(`[data-id="${id('a')}"]`);
   await opened(1);
+  assert.equal(viewerRequests, 1);
   assert.deepEqual([asked().get('screen'), asked().get('as'), asked().get('new'), asked().get('name')], ['own', id('a'), null, null]);
   assert(asked().get('width') && asked().get('scale'));
   await answer('one', 'key-one', { as: id('a') });
