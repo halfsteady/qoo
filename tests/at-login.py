@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""Console startup checks in the dev image. Run after building qoo.
+The display is headless. Docker, loginctl, the tty and Tailscale are stand-ins.
+Only the page fetch, gate, door and compositor use real local sockets.
+"""
+import contextlib
+import json
+import os
+from pathlib import Path
+import pty
+import shutil
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+CLOCK = time.monotonic
+DOCKER = r'''#!/bin/sh
+set -eu
+cd "$BOX"
+echo "$*" >> docker.calls
+case "$1" in
+info) if test -f offline; then touch failed; exit 1; fi ;;
+image) echo 2 ;;
+ps)
+    if test -e stalled; then sleep 8; fi
+    test -e container || exit 0
+    case "$*" in
+        *--format*) echo "qoo-share-$WAYLAND_DISPLAY-5902" ;;
+        *) echo fixture ;;
+    esac ;;
+inspect)
+    case "$*" in
+        *Running*) test -f container && echo true ;;
+        *PortBindings*) echo '127.0.0.1:5902 ' ;;
+    esac ;;
+network) exit 0 ;;
+run)
+    if test -e container; then exit 1; fi
+    : >container
+    for arg do
+        case $arg in LISTEN=*) LISTEN=${arg#LISTEN=} ;; esac
+    done
+    python3 -B scripts/qoo-door $LISTEN --main HEADLESS-1 --novnc "$BOX/novnc" --wayvnc true >door.log 2>&1 </dev/null &
+    echo $! >door.pid ;;
+exec)
+    test -S "$XDG_RUNTIME_DIR/qoo-gate-$WAYLAND_DISPLAY-5902/door" ;;
+rm)
+    if test -e removing; then rm removing; exit 1; fi
+    if test -e door.pid; then
+        kill "$(cat door.pid)" 2>/dev/null || true
+        rm -f door.pid
+    fi
+    rm -f container ;;
+esac
+'''
+TAILSCALE = r'''#!/bin/sh
+if [ "$1" = ip ]; then cat "$BOX/ip"; else echo '{"Self":{"DNSName":""}}'; fi
+'''
+SESSION = r'''#!/bin/sh
+case "$1" in
+list-sessions) echo "42 1000 $(id -un) seat0 tty1" ;;
+show-session) echo yes ;;
+esac
+'''
+
+
+def wait(check, why, seconds=6):
+    until = CLOCK() + seconds
+    while CLOCK() < until:
+        if check():
+            return
+        time.sleep(.02)
+    raise AssertionError(why)
+
+
+def write(path, data, executable=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(data)
+    if executable:
+        path.chmod(0o755)
+
+
+class Status(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.rfile.readline()
+        while self.rfile.readline().strip():
+            pass
+        ip = (self.server.box / "ip").read_text().strip()
+        body = json.dumps({"BackendState": "Running" if ip else "Starting",
+                           "Self": {"UserID": 1, "TailscaleIPs": [ip] if ip else []}})
+        self.wfile.write(b"HTTP/1.0 200 OK\r\n\r\n" + body.encode())
+
+
+def page(ip="127.0.0.2"):
+    try:
+        with socket.create_connection((ip, 6082), timeout=.4) as conn:
+            conn.sendall(b"GET / HTTP/1.1\r\nHost: localhost:6082\r\nConnection: close\r\n\r\n")
+            return b" 200 " in conn.recv(256)
+    except OSError:
+        return False
+
+
+def released():
+    for host in ("127.0.0.1", "127.0.0.2", "127.0.0.3"):
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind((host, 6082))
+            except OSError:
+                return False
+    return True
+
+
+def command(path, words):
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(1)
+        conn.connect(str(path))
+        conn.sendall(words.encode() + b"\n")
+        return json.loads(conn.makefile().readline())
+
+
+@contextlib.contextmanager
+def machine():
+    with tempfile.TemporaryDirectory(prefix="screen-") as folder:
+        box = Path(folder)
+        runtime = box / "run"
+        runtime.mkdir(mode=0o700)
+        for name in ("hw.sh", "qoo-share", "qoo-gate", "qoo-door"):
+            (box / "scripts").mkdir(exist_ok=True)
+            shutil.copy(ROOT / "scripts" / name, box / "scripts" / name)
+        login = box / "scripts/qoo-at-login"
+        shutil.copy(ROOT / "scripts/qoo-at-login", login)
+        login.chmod(0o755)
+        (box / "collaboration").symlink_to(ROOT / "collaboration")
+        (box / "dist/bin").mkdir(parents=True)
+        (box / "dist/bin/qoo").symlink_to(ROOT / "build/qoo")
+        (box / "dist/bin/qooctl").symlink_to(ROOT / "tools/qooctl")
+        (box / "dist/etc/fonts").mkdir(parents=True)
+        (box / "dist/etc/fonts/fonts.conf").symlink_to("/etc/fonts/fonts.conf")
+        write(box / "novnc/core/rfb.js", "")
+        write(box / "ip", "127.0.0.2\n")
+        for name, data in (("docker", DOCKER), ("tailscale", TAILSCALE), ("loginctl", SESSION),
+                           ("dbus-update-activation-environment", "#!/bin/sh\nexit 0"),
+                           ("systemctl", "#!/bin/sh\nexit 0")):
+            write(box / "bin" / name, data, True)
+        env = dict(HOME=folder, BOX=folder, XDG_RUNTIME_DIR=str(runtime),
+                   PATH=f"{box}/bin:/usr/bin:/bin", QOO_REPO=folder,
+                   WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1", QOO_MOD="super",
+                   QOO_TAILSCALED=str(runtime / "pretend.sock"))
+        with socketserver.UnixStreamServer(env["QOO_TAILSCALED"], Status) as ts:
+            ts.box = box
+            threading.Thread(target=ts.serve_forever, args=(.05,), daemon=True).start()
+            try:
+                yield box, runtime, env, login
+            finally:
+                ts.shutdown()
+
+
+def reused_socket(box, runtime, env, login):
+    """A late retry belongs to the old compositor, even if its name is reused."""
+    path = runtime / "qoo-wayland-0.sock"
+    write(box / "bin/qooctl", """#!/bin/sh
+echo '{"outputs":[{"name":"Screen","enabled":true,"virtual":false}]}'
+""", True)
+    write(box / "scripts/qoo-share", '#!/bin/sh\necho attempt >> "$BOX/tries"\nexit 1\n', True)
+    with socket.socket(socket.AF_UNIX) as old, socket.socket(socket.AF_UNIX) as new:
+        old.bind(str(path))
+        with subprocess.Popen([login, "share"], env={**env, "QOO_SOCKET": str(path),
+                                                      "WAYLAND_DISPLAY": "wayland-0"}) as worker:
+            try:
+                wait(lambda: (box / "tries").exists(), "first attempt")
+                path.unlink()
+                new.bind(str(path))
+                try:
+                    worker.wait(4)
+                except subprocess.TimeoutExpired:
+                    pass
+                assert (box / "tries").read_text().splitlines() == ["attempt"]
+                assert worker.poll() is not None
+            finally:
+                if worker.poll() is None:
+                    worker.terminate()
+
+
+def run(case):
+    with machine() as (box, runtime, env, login), contextlib.ExitStack() as stack:
+        if case == "reuse":
+            return reused_socket(box, runtime, env, login)
+        if case == "late-docker":
+            (box / "offline").touch()
+        if case in ("leftover", "removing"):
+            (box / "container").touch()
+        if case == "removing":
+            (box / "removing").touch()
+        if case == "late-address":
+            write(box / "ip", "")
+        if case in ("busy", "quit-busy", "stop-busy"):
+            port = stack.enter_context(socket.socket())
+            port.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            port.bind(("127.0.0.3" if case == "stop-busy" else "127.0.0.2", 6082))
+            port.listen()
+        if case == "settings":
+            write(box / ".config/qoo/settings", "terminal = foot -T kept\ndesktops = 4\ntermi")
+        if case == "swap":
+            (box / "dist").rename(box / "dist.new")
+            (box / "dist.old").mkdir()
+        if case == "crash":
+            (box / "dist/bin/qoo").unlink()
+            write(box / "dist/bin/qoo", "#!/bin/sh\necho stopped-early\nexit 42\n", True)
+        if case == "full-runtime":
+            write(box / "bin/mktemp", '#!/bin/sh\necho "No space left on device" >&2\nexit 1\n', True)
+        if case == "full":
+            (runtime / "qoo-console.log").symlink_to("/dev/full")
+        m, slave = pty.openpty()
+        stack.callback(os.close, m)
+        stack.callback(os.close, slave)
+        console = stack.enter_context((box / "console").open("w"))
+        began = CLOCK()
+        def start(tty):
+            return subprocess.Popen([login], env=env, cwd=box, stdin=slave if tty else subprocess.DEVNULL,
+                                    stdout=console, stderr=console, start_new_session=True)
+
+        process = start(case in ("tty", "prompt"))
+        path = runtime / "qoo-wayland-0.sock"
+
+        def up():
+            try:
+                return command(path, "outputs")["ok"]
+            except (OSError, ValueError):
+                return False
+
+        def elapsed():
+            return round(CLOCK() - began, 3)
+
+        try:
+            if case == "prompt":
+                wait(lambda: "press a key" in (box / "console").read_text(), "cancel prompt")
+                os.write(m, b" ")
+                assert process.wait(2) == 2 and not up() and not page()
+                return
+            if case == "swap":
+                time.sleep(.18)
+                (box / "dist.new").rename(box / "dist")
+            if case in ("crash", "full-runtime"):
+                assert process.wait(4) != 0
+                expected = "stopped-early" if case == "crash" else "No space left"
+                assert expected in (box / "console").read_text()
+                return
+            wait(lambda: up() or process.poll() is not None, "screen never started", 8)
+            assert up(), (box / "console").read_text()
+            print("screen", elapsed(), flush=True)
+            if case in ("late-address", "late-docker"):
+                time.sleep(.5)
+                write(box / "ip", "127.0.0.2\n")
+                (box / "offline").unlink(missing_ok=True)
+            if case == "settings":
+                assert command(path, "settings")["settings"]["terminal"] == "foot -T kept"
+            if case == "quit-busy":
+                wait(lambda: (box / "docker.calls").exists() and "ps -q " in
+                     (box / "docker.calls").read_text(), "share port check")
+                command(path, "quit")
+                assert process.wait(4) == 0
+                port.close()
+                time.sleep(1)
+                assert not page() and not (box / "container").exists()
+                return
+            if case == "busy":
+                time.sleep(.7)
+                port.close()
+            fast = case in ("late-address", "late-docker", "removing")
+            wait(page, "no page at 6082", 2.5 if fast else 10)
+            print("browser", elapsed(), flush=True)
+            if case == "new-address":
+                write(box / "ip", "127.0.0.3\n")
+                wait(lambda: page("127.0.0.3"), "no page at the new address", 10)
+                assert not page()
+            if case == "stalled":
+                (box / "stalled").touch()
+                command(path, "quit")
+                assert process.wait(5) == 0
+            if case in ("stop", "stop-retry", "stop-busy"):
+                wait(lambda: (box / "docker.calls").read_text().count("exec ") >= 2, "the door")
+                if case == "stop-busy":
+                    write(box / "ip", "127.0.0.3\n")
+                    wait(lambda: (box / "docker.calls").read_text().count("ps -q ") >= 2,
+                         "port check after address change", 9)
+                if case == "stop-retry":
+                    (box / "offline").touch()
+                    write(box / "ip", "127.0.0.3\n")
+                    wait(lambda: (box / "failed").exists(), "attempt after address change", 9)
+                subprocess.run(["sh", box / "scripts/qoo-share", "stop"], check=True,
+                               env={**env, "PATH": f"{box}/dist/bin:{env['PATH']}",
+                                    "WAYLAND_DISPLAY": "wayland-0", "QOO_SOCKET": str(path)}, timeout=5)
+                write(box / "ip", "127.0.0.3\n")
+                (box / "offline").unlink(missing_ok=True)
+                if case == "stop-busy":
+                    port.close()
+                time.sleep(6)
+                assert not page() and not page("127.0.0.3") and up()
+            if case in ("double", "restart", "restart-tty"):
+                began = CLOCK()
+                for _ in range(2 if case == "double" else 1):
+                    try:
+                        command(path, "key 1 super+shift+e")
+                    except (OSError, ValueError):
+                        pass
+                assert process.wait(5) == 0
+                if case.startswith("restart"):
+                    print("previous exited", elapsed(), flush=True)
+                    process = start(case == "restart-tty")
+                    wait(up, "next display")
+                    print("key to screen", elapsed(), flush=True)
+                    wait(page, "next page", 10)
+                    print("key to browser", elapsed(), flush=True)
+            print("ready", elapsed(), flush=True)
+        except Exception:
+            for f in (box / "console", runtime / "qoo-console.log", runtime / "qoo-console-share.log",
+                      box / "door.log", box / "docker.calls", runtime / "qoo-gate-wayland-0-5902/log"):
+                if f.is_file() and not f.is_symlink():
+                    print(f.name, f.read_text()[-750:], flush=True)
+            raise
+        finally:
+            if process.poll() is None:
+                try:
+                    command(path, "quit")
+                except (OSError, ValueError):
+                    pass
+                try:
+                    process.wait(3)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, 15)
+                    process.wait(3)
+            wait(released, "old gate kept the port", 4)
+            print("stopped", elapsed(), flush=True)
+
+
+CASES = ("normal", "tty", "prompt", "restart", "restart-tty", "double", "late-docker",
+         "leftover", "removing", "busy", "quit-busy", "late-address", "new-address", "stop", "stop-retry", "stop-busy", "stalled",
+         "reuse", "settings", "swap", "crash", "full", "full-runtime")
+
+if __name__ == "__main__":
+    for case in sys.argv[1:] or CASES:
+        if case not in CASES:
+            sys.exit(f"unknown case {case}")
+        print(case, flush=True)
+        run(case)
+        print("PASS", case, flush=True)

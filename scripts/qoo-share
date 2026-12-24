@@ -34,7 +34,8 @@ SOCKET=${QOO_SOCKET:-$RUNTIME/qoo-$WAYLAND_DISPLAY.sock}
 # Which virtual screens were made to be shared at that port, and are there still. They
 # are written down, each with which qoo it is a screen of: the container can have ended by
 # itself, and that qoo too. (Its label says it as well, for one from before that was so.)
-QOO=$(stat -c %i.%.9Y "$SOCKET" 2>/dev/null || true)
+stamp() { stat -c %i.%.9Y "$1" 2>/dev/null || true; }
+QOO=$(stamp "$SOCKET")
 added_for() {
 	if [ -f "$RUNTIME/$PREFIX-$1.screen" ]; then
 		[ -z "$QOO" ] || while read -r one of; do
@@ -83,6 +84,7 @@ end() {
 }
 
 if [ "${1:-}" = stop ]; then
+	rm -f "$RUNTIME/$PREFIX-$QOO.login"
 	for port in $({
 		docker ps -a --filter "name=^$PREFIX-" --format '{{.Names}}'
 		ls "$RUNTIME"
@@ -200,6 +202,16 @@ done
 	fail "$WRONG (another program has it? --port takes others)"
 [ -z "$CHECK" ] || exit 0
 
+# The port can take seconds to come free. The session may have ended,
+# or somebody may have stopped the share whose address was changing.
+same_session() {
+	[ -z "$QOO" ] || [ "$(stamp "$SOCKET")" = "$QOO" ] || fail "the session ended"
+	[ -z "${QOO_LOGIN_SESSION:-}" ] ||
+		{ [ "$QOO_LOGIN_SESSION" = "$QOO" ] && [ -f "$RUNTIME/$PREFIX-$QOO.login" ]; } ||
+		fail "sharing stopped"
+}
+same_session
+
 # What was begun and came to nothing is taken away again, however it ended.
 ADDED= KEPT= GATE= GATE_PID= NET= NAME= READY=
 undo() {
@@ -225,6 +237,7 @@ if [ -n "$OLD" ] || gate_runs || [ -f "$RUNTIME/$PREFIX-$PORT.screen" ]; then
 	end "$PORT" "$SCREEN"
 	rm -rf "$OLD_GATE"
 	WRONG=$(ports 5 $VNC_AT $WEB_AT) || fail "$WRONG"
+	same_session
 fi
 if [ -z "$SCREEN" ]; then
 	SCREEN=$(qooctl output-add "$SIZE" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p')
