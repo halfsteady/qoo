@@ -23,8 +23,9 @@ To build and test the Linux half: `./dev image`, then `./dev mac test`.
 
 ### Setting it up
 
-1. **At the Mac**: build the host (see [`host/README.md`](host/README.md)), and
-   switch on Remote Login (System Settings, General, Sharing).
+1. **At the Mac**: `make -C mac/host install` builds the host and puts it into
+   `~/Applications` (see [`host/README.md`](host/README.md)). Switch on Remote Login
+   (System Settings, General, Sharing).
 2. **Here**: `./dev mac bundle`, then `./dev mac setup NAME USER@ADDRESS`. NAME is
    what the Mac is to be called here. It shows the Mac's key, to be compared with
    what the Mac itself says, and prints one line for `~/.ssh/authorized_keys` there.
@@ -205,8 +206,7 @@ reason that will not pass: see BYE. With `--stay` (which launcher entries have)
 there is one exception: if nothing is shared at the Mac yet, `qoo-mac` says what to
 do there and looks again every five seconds for ten minutes. It knows by what the
 host's end of the line, `qoo-mac-host --stdio`, exits with: **1 when nothing is
-shared**, and anything else for what waiting does not mend (ssh itself exits with
-255). When sharing is stopped at the Mac (BYE 0) the
+shared**, 2 for what waiting does not mend (ssh itself exits with 255). When sharing is stopped at the Mac (BYE 0) the
 windows go at once, and so does `qoo-mac`; with `--stay` it waits ten minutes for
 sharing to be started again there, and then shows what is shared then. A locked or sleeping Mac greys the windows in
 the same way.

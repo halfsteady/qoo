@@ -7,5 +7,5 @@ do {
     try runRelay()
 } catch {
     try? FileHandle.standardError.write(contentsOf: Data("qoo-mac-host: \(error)\n".utf8))
-    exit(1)
+    exit(relayFailureStatus(error))
 }

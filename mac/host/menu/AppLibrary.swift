@@ -66,6 +66,7 @@ extension SharedApp {
     var source: (any WindowSource)? { MacWindows(library: self) }
     private let defaults: UserDefaults
     private let key = "LocalAppChoices"
+    private let launchKey = "ShareOnLaunchApps"
     private(set) var choices: [Choice]
     private var icons = [SharedApp: Data]()
 
@@ -74,7 +75,35 @@ extension SharedApp {
         choices = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Choice].self, from: $0) } ?? []
     }
 
+    private var checked: [SharedApp] { choices.filter(\.enabled).map(\.app) }
+
+    // Consent covers exactly the reviewed paths and signing requirements.
+    // Missing or changed apps cannot silently narrow or expand this list.
+    var shareOnLaunch: Bool {
+        guard let data = defaults.data(forKey: launchKey),
+              let approved = try? JSONDecoder().decode([SharedApp].self, from: data)
+        else { return false }
+        return !approved.isEmpty && approved == checked
+    }
+
+    func setLaunchApps(_ approved: [SharedApp]) {
+        guard !approved.isEmpty, approved == checked else {
+            defaults.removeObject(forKey: launchKey)
+            return
+        }
+        defaults.set(try? JSONEncoder().encode(approved), forKey: launchKey)
+    }
+
+    func readyAtLaunch(verify: (SharedApp) -> Bool = { $0.matches() }) -> Bool {
+        guard shareOnLaunch, checked.allSatisfy(verify) else {
+            setLaunchApps([])
+            return false
+        }
+        return true
+    }
+
     private func save() {
+        if !shareOnLaunch { setLaunchApps([]) }
         defaults.set(try? JSONEncoder().encode(choices), forKey: key)
     }
 

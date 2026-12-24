@@ -8,7 +8,9 @@ import Glibc
 struct LocalError: Error, CustomStringConvertible {
     let description: String
     let viewerMessage: String?
-    init(_ message: String, viewerMessage: String? = nil) {
+    let noSession: Bool
+    init(_ message: String, viewerMessage: String? = nil, noSession: Bool = false) {
+        self.noSession = noSession
         description = message
         self.viewerMessage = viewerMessage
     }
@@ -41,7 +43,7 @@ struct Local {
         }
         let fd = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if !create && fd < 0 && errno == ENOENT {
-            throw LocalError("No local sharing session. Start qoo-mac-share or Qoo Mac Host on the Mac.")
+            throw LocalError("No local sharing session. Start qoo-mac-share or Qoo Mac Host on the Mac.", noSession: true)
         }
         var info = stat()
         guard fd >= 0, fstat(fd, &info) == 0, info.st_uid == geteuid(),
@@ -105,17 +107,23 @@ struct Local {
     func connectViewer() throws -> Int32 {
         let dir = try directory(create: false)
         defer { close(dir) }
-        guard try socketInfo() != nil else {
+        func unavailable(_ message: String) -> LocalError {
             // The desktop keeps its exclusive lock after removing the name.
             // Check only on a miss so a viewer cannot delay a valid accept.
-            if flock(dir, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK {
-                let message = "The Mac sharing session is busy. Only one viewer can connect."
-                throw LocalError(message, viewerMessage: message)
-            }
-            throw LocalError("No local sharing session")
+            if flock(dir, LOCK_SH | LOCK_NB) == 0 { return LocalError(message, noSession: true) }
+            guard errno == EWOULDBLOCK else { return LocalError("Cannot connect to local sharer") }
+            let busy = "The Mac sharing session is busy. Only one viewer can connect."
+            return LocalError(busy, viewerMessage: busy)
         }
+        guard try socketInfo() != nil else { throw unavailable("No local sharing session") }
         let fd = try stream()
-        guard address(fd, bindSocket: false) == 0, sameUser(fd) else {
+        guard address(fd, bindSocket: false) == 0 else {
+            let absent = errno == ECONNREFUSED || errno == ENOENT
+            close(fd)
+            if absent { throw unavailable("Cannot connect to local sharer") }
+            throw LocalError("Cannot connect to local sharer")
+        }
+        guard sameUser(fd) else {
             close(fd)
             throw LocalError("Cannot connect to local sharer")
         }

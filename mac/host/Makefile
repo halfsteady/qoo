@@ -102,12 +102,26 @@ build/QooMacHost: $(MENU) menu/main.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 
-host-app: build/QooMacHost menu/Info.plist
+host-app: build/QooMacHost build/qoo-mac-host menu/Info.plist
 	mkdir -p "$(HOST_APP)/Contents/MacOS"
 	cp menu/Info.plist "$(HOST_APP)/Contents/Info.plist"
 	cp build/QooMacHost "$(HOST_APP)/Contents/MacOS/QooMacHost"
+	cp build/qoo-mac-host "$(HOST_APP)/Contents/MacOS/qoo-mac-host"
+	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(HOST_APP)/Contents/MacOS/qoo-mac-host"
 	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(HOST_APP)"
-	codesign --verify --strict "$(HOST_APP)"
+	codesign --verify --deep --strict "$(HOST_APP)"
+
+.PHONY: install uninstall check-install
+install:
+	python3 install_host.py check
+	$(MAKE) host-app
+	python3 install_host.py install
+
+uninstall:
+	python3 install_host.py uninstall
+
+check-install:
+	python3 -B tests/check_install.py
 
 build/menu-tests: $(MENU) tests/MenuTests.swift tests/AppTests.swift tests/WindowSetTests.swift tests/DocumentTests.swift tests/InputSessionTests.swift Makefile
 	mkdir -p build

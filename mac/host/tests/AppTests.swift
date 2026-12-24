@@ -78,6 +78,29 @@ extension MenuTests {
         try check(AppLibrary(defaults: store).choices.isEmpty)
         print("PASS local choices start empty, persist, replace unchecked and reject missing apps")
 
+        try check(!restored.readyAtLaunch(verify: { _ in true }))
+        restored.add(one, enabled: true)
+        restored.setLaunchApps([two])
+        try check(!restored.shareOnLaunch)
+        restored.setLaunchApps([one])
+        let nextLaunch = AppLibrary(defaults: store)
+        try check(nextLaunch.readyAtLaunch(verify: { $0 == one }))
+        nextLaunch.add(two)
+        try check(nextLaunch.shareOnLaunch)
+        nextLaunch.toggle(1)
+        nextLaunch.toggle(1)
+        try check(!nextLaunch.shareOnLaunch)
+        nextLaunch.setLaunchApps([one])
+        try check(!nextLaunch.readyAtLaunch(verify: { _ in false }) && !nextLaunch.shareOnLaunch)
+        nextLaunch.setLaunchApps([one])
+        let changed = SharedApp(bundle: one.bundle, name: one.name, path: one.path, requirement: Data([3]))
+        nextLaunch.add(changed, enabled: true)
+        try check(!AppLibrary(defaults: store).shareOnLaunch)
+        nextLaunch.setLaunchApps([changed])
+        nextLaunch.setLaunchApps([])
+        try check(!AppLibrary(defaults: store).shareOnLaunch)
+        print("PASS launch sharing defaults off, persists only reviewed apps and clears on a changed choice or identity")
+
         let apps = FakeApps()
         var packets = [Packet]()
         var reader = Framer()
@@ -149,7 +172,7 @@ extension MenuTests {
         host.trusted = { trusted }
         host.start(folder: folder, apps: apps)
         try await wait { host.phase == .waiting }
-        for _ in 0..<2 {
+        for attempt in 0..<2 {
             let file = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
             try await wait { host.phase == .connected }
             host.setAllowInput(true)
@@ -164,6 +187,7 @@ extension MenuTests {
             body.byte(1)
             try file.write(contentsOf: Packet(kind: 0x101, id: 0, body: body.data).framed())
             try await wait { host.viewer == "viewer" }
+            try check(host.inputStatus == .viewOnly && !host.allowInput)
             trusted = false
             host.setAllowInput(true)
             try check(host.inputStatus == .viewOnly)
@@ -171,8 +195,10 @@ extension MenuTests {
             try check(host.inputStatus == .viewOnly)
             host.setAllowInput(true)
             try check(host.inputStatus == .allowed)
-            trusted = false
-            try check(host.inputStatus == .forbidden)
+            if attempt == 1 {
+                trusted = false
+                try check(host.inputStatus == .forbidden)
+            }
             try file.close()
             try await wait { host.phase == .waiting }
             try check(host.sharingApps && host.viewer == nil && !host.allowInput)
