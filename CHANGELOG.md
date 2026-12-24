@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Reopening an app keeps window limits from the first frame. Extra permissions end with the session.
+- **Limits on a window outlive a restart.** Whoever could only look at a window still can only look when it opens again. A window hidden from somebody stays hidden. Extra permissions end with the session.
 - **Qooers, an app of its own.** Who wants to come in, who is here and where, and what each of them may do: in general, on each desktop, with small pictures of the desktops as they see them, and with single windows. *Who may what* has everybody and every desktop in one table, *Somebody new* what others may do when they come, and *Invite…* the address to give them. It is in Apps, for admins, and behind *Admin* in the bar of the main screen. On a phone held upright the list comes first. The page in Settings leads there; for others it says who is here.
 - Taking two screenshots in the same second now saves both in Pictures. The second gets a suffix so the first stays intact.
 - **The main screen is the admin screen, and only yours.** With a sign-in only whoever the machine belongs to can join it; other admins manage qooers from a screen of their own. *Admin* in its bar says so and opens the list of all qooers. The owner stays an admin, whatever another admin says.

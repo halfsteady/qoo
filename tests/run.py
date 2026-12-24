@@ -4973,6 +4973,31 @@ def test_reopen_window_limit(s):
         assert all("access" not in w for w in q.windows().values()), q.windows()
 
 
+def test_reopen_window_limit_locked(s):
+    """A limit set while locked survives a crash alongside an unanswered offer."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "scribble")
+        other = home.launch(q, "scribble")
+        q.cmd("send", other, "desktop", 2)
+        q.cmd("person", "new", text="Robin")
+    with home.session("locked", crash=True, QOO_LOCK_PASSWORD="open sesame") as q:
+        home.offer(q, 2)
+        w = home.launch(q, "scribble")
+        home.offer(q, 1)
+        robin = person(q, "Robin")
+        q.cmd("lock")
+        assert q.cmd("locked")["locked"]
+        q.cmd("person", robin, "window", w, "nothing")
+    with home.session("again") as q:
+        home.offer(q, 2)
+        home.back(q)
+        wait_for(lambda: {w["desktop"] for w in q.windows().values()} == {1, 2}, "both places")
+        windows = {w["desktop"]: w for w in q.windows().values()}
+        assert windows[1]["access"]["people"] == {str(person(q, "Robin")): "nothing"}, windows
+        assert "access" not in windows[2], windows
+
+
 def test_reopen_window_limit_save_failed(s):
     """If the next save fails, an older, less restricted offer cannot come back."""
     home = Reopening(s)
@@ -22370,7 +22395,7 @@ TESTS = [
     test_reopen_interrupted_launch, test_reopen_after_leaving, test_reopen_two_answers, test_reopen_two_owners,
     test_reopen_window_limit, test_reopen_window_limit_account, test_reopen_window_limit_damaged,
     test_reopen_window_limit_changed, test_reopen_window_limit_first_frame,
-    test_reopen_window_limit_save_failed,
+    test_reopen_window_limit_save_failed, test_reopen_window_limit_locked,
     test_reopen_extra_window, test_reopen_token_over_guess, test_reopen_after_forgetting,
     test_reopen_shown_out, test_reopen_desktop_closed, test_reopen_no_focus_after_leaving,
     test_reopen_closed_to_starter, test_reopen_admin_leaves, test_last_ordinary_desktop,

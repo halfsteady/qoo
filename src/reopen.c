@@ -447,8 +447,10 @@ static void add(struct place *places, int *n, const struct place *p) {
 
 /* Keep unanswered offers alongside what is open now. A person need not
  * be connected, or have a cursor, for their apps to be remembered. */
-static bool remember(struct qoo_reopen *r) {
-	if (r->disabled || r->server->locked) return false;
+static bool remember(struct qoo_reopen *r, bool access_changed) {
+	/* Leave the last snapshot alone while locked, except when an
+	 * explicit change of rights would leave an older offer too open. */
+	if (r->disabled || (r->server->locked && !access_changed)) return true;
 	struct place places[LIMIT];
 	int n = 0;
 	struct qoo_toplevel *w;
@@ -519,7 +521,7 @@ static bool remember(struct qoo_reopen *r) {
  * the caller. If the write failed, leave no older, more open offer. */
 void qoo_reopen_access_changed(struct qoo_toplevel *w) {
 	struct qoo_reopen *r = w->server->reopen;
-	if (!r || !w->reopen_id[0] || r->disabled || remember(r)) return;
+	if (!r || !w->reopen_id[0] || remember(r, true)) return;
 	if (save_file(r->path, r->tmp, "")) r->last[0] = '\0';
 	else wlr_log(WLR_ERROR, "Could not remove the old offers to reopen");
 }
@@ -1033,7 +1035,7 @@ void qoo_reopen_changed(struct qoo_server *server) {
 static int tick(void *data) {
 	struct qoo_reopen *r = data;
 	qoo_plane_flush(r->server);
-	remember(r);
+	remember(r, false);
 	remember_views(r, false);
 	wl_event_source_timer_update(r->timer, 4000);
 	return 0;
@@ -1096,7 +1098,7 @@ void qoo_reopen_finish(struct qoo_server *server) {
 	struct qoo_reopen *r = server->reopen;
 	if (r) {
 		qoo_plane_flush(server);
-		remember(r);
+		remember(r, false);
 		remember_views(r, true);
 		free(r->views.last);
 		server->reopen = NULL;
