@@ -13,9 +13,10 @@
  *   what was said of this desktop, for everybody
  *   what this person may do in general
  *
- * So a box is a box, also of what they have opened there before that was said. If
- * their own apps are to be theirs all the same, that is a choice of its own
- * (`opens`). What comes of a window that they were let use, where they may open
+ * So a box is a box, also of what they have opened there before that was said.
+ * "Own apps" (`opens`: they may open some, and those are theirs, though they do no
+ * more than look at the others) is something said of a person in general, so it
+ * counts where nothing was said of the desktop. What comes of a window that they were let use, where they may open
  * none, is theirs because that is said of it as it comes (toplevel.c).
  *
  * An admin may do everything, whatever was said: of everybody, or of them
@@ -363,9 +364,15 @@ static enum qoo_level level_around(struct qoo_person *who, struct qoo_toplevel *
 }
 
 /* Have they opened it, where that makes it theirs? */
+/* May they open apps where this is the level, for that reason? */
+static bool may_open(struct qoo_person *who, enum qoo_level level, enum qoo_why why) {
+	return level >= QOO_USE || (who->opens && why == QOO_WHY_PERSON);
+}
+
 bool qoo_window_own(struct qoo_person *who, struct qoo_toplevel *toplevel) {
-	return toplevel->opened_by == who->id &&
-		(who->opens || level_around(who, toplevel, NULL) >= QOO_USE);
+	enum qoo_why why;
+	enum qoo_level level = level_around(who, toplevel, &why);
+	return toplevel->opened_by == who->id && may_open(who, level, why);
 }
 
 /* What somebody may do with a window, and why. */
@@ -458,12 +465,18 @@ bool qoo_may_use(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 /* May it open apps where it is? (One who may do no more than look opens
  * nothing, unless they may use what they open themselves.) */
 bool qoo_may_open(struct qoo_cursor *cursor) {
-	if (!cursor || !cursor->who || cursor->who->opens) {
+	if (!cursor || !cursor->who) {
 		return true;
 	}
 	struct qoo_output *output = NULL;
 	int desktop = qoo_cursor_desktop(cursor, &output);
-	return qoo_level_on(cursor->who, output, desktop, NULL) >= QOO_USE;
+	return qoo_may_open_on(cursor->who, output, desktop);
+}
+
+bool qoo_may_open_on(struct qoo_person *who, struct qoo_output *output, int desktop) {
+	enum qoo_why why;
+	enum qoo_level level = qoo_level_on(who, output, desktop, &why);
+	return may_open(who, level, why);
 }
 
 /* Is there anything that is not this cursor's to use, as things are in

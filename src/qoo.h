@@ -1428,6 +1428,7 @@ bool qoo_may(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 	enum qoo_level level);
 bool qoo_may_use(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 bool qoo_may_open(struct qoo_cursor *cursor);
+bool qoo_may_open_on(struct qoo_person *who, struct qoo_output *output, int desktop);
 bool qoo_window_own(struct qoo_person *who, struct qoo_toplevel *toplevel);
 bool qoo_may_use_layer(struct qoo_cursor *cursor, struct qoo_layer *layer);
 bool qoo_held(struct qoo_cursor *cursor);
