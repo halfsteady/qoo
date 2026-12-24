@@ -17,8 +17,9 @@ struct link_handler {
 	/* A whole message. False: it makes no sense, and that is the end. */
 	bool (*message)(void *data, uint16_t kind, uint32_t id, struct wire_in body);
 	/* The connection is over, and the link is gone. `broken`: it just stopped;
-	 * otherwise what came made no sense. */
-	void (*closed)(void *data, const char *why, bool broken);
+	 * otherwise what came made no sense. `status`: what the program at the other
+	 * end exited with, if there was one and it ended by itself, or -1. */
+	void (*closed)(void *data, const char *why, bool broken, int status);
 };
 
 /* Through a socket on this machine. */

@@ -10,7 +10,6 @@
 #include "viewer.h"
 
 #define LINGER_SECONDS 60 // without a window, before we take it that was all
-#define STAY_SECONDS 600
 #define DOOR_TRIES 50     // for one that is just starting, or ending
 
 /* Forget what the host said about its apps, and let their windows go. */
@@ -153,6 +152,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 	}
 	case WIRE_APP: {
 		struct wire_app about;
+		bool more = !app_by_id(viewer, id);
 		if (!id || !wire_get_app(body, &about) ||
 				!(app = app_know(viewer, id, about.bundle)) ||
 				!keep(&app->bundle, about.bundle) || !keep(&app->name, about.name)) {
@@ -161,6 +161,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		app->running = about.running;
 		if (viewer->listed) {
 			app_listed_late(app);
+			viewer->refresh = more ? REFRESH_SECONDS : viewer->refresh;
 		}
 		return true;
 	}
@@ -168,6 +169,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		if ((app = app_by_id(viewer, id))) {
 			app_destroy(app);
 			orders_icon_settled(viewer, id);
+			viewer->refresh = viewer->listed ? REFRESH_SECONDS : 0;
 		}
 		return id;
 	case WIRE_WINDOW: {
@@ -325,18 +327,24 @@ static const char USAGE[] =
 	"  -l, --list           print the Mac's apps: name, bundle id, running or -\n"
 	"  -L, --launcher       put the Mac's apps, or those named, in the launcher\n"
 	"      --no-launcher    take them out again\n"
+	"      --menu           put one entry for this Mac in the launcher: what it\n"
+	"                       shares, whatever that is, and wait for it with --stay.\n"
+	"                       The Mac's apps join it each time the Mac is connected\n"
 	"  -c, --command KEY    which key is Command: alt (default), super or ctrl\n"
 	"  -s, --scale N        pixels for each point, 0.5 to 4 (default 1)\n"
 	"  -p, --program PATH   where the host is on the Mac, if ssh does not find\n"
 	"                       qoo-mac-host there: from /, or from your home folder\n"
 	"                       (a name without a / is looked for as a command)\n"
 	"      --socket PATH    a socket on this machine instead of ssh\n"
-	"      --stay           when sharing is stopped at the Mac, wait ten minutes for\n"
-	"                       it to be started again there\n"
+	"      --stay           while nothing is shared at the Mac, or when that is\n"
+	"                       stopped there, wait ten minutes for it to be started\n"
 	"      --notify         say what goes wrong in a notification, too: for a\n"
 	"                       start without a terminal, as from the launcher\n"
 	"  -h, --help\n"
-	"      --version\n";
+	"      --version\n"
+	"\n"
+	"~/.config/qoo/mac.ssh, if it is there, is read by ssh in place of its own\n"
+	"settings: how to get to the Mac is then kept with those of qoo.\n";
 
 /* Where this program is, for a launcher to start. */
 static const char *ourselves(void) {
@@ -373,12 +381,13 @@ int main(int argc, char *argv[]) {
 	struct request request = { .kind = REQUEST_OPEN };
 	const char *words[12] = { ourselves() }; // to start us again
 	int nwords = 1;
-	bool no_launcher = false, notify = false;
-	enum { SOCKET = 256, VERSION, NO_LAUNCHER, NOTIFY, STAY };
+	bool no_launcher = false, menu = false, notify = false;
+	enum { SOCKET = 256, VERSION, NO_LAUNCHER, MENU, NOTIFY, STAY };
 	static const struct option options[] = {
 		{ "list", no_argument, NULL, 'l' },
 		{ "launcher", no_argument, NULL, 'L' },
 		{ "no-launcher", no_argument, NULL, NO_LAUNCHER },
+		{ "menu", no_argument, NULL, MENU },
 		{ "command", required_argument, NULL, 'c' },
 		{ "notify", no_argument, NULL, NOTIFY },
 		{ "program", required_argument, NULL, 'p' },
@@ -401,6 +410,9 @@ int main(int argc, char *argv[]) {
 			break;
 		case NO_LAUNCHER:
 			no_launcher = true;
+			break;
+		case MENU:
+			menu = viewer.stay = true;
 			break;
 		case NOTIFY:
 			notify = true;
@@ -442,7 +454,8 @@ int main(int argc, char *argv[]) {
 	viewer.mac = viewer.socket || optind == argc ? NULL : argv[optind++];
 	int names = argc - optind;
 	if ((!viewer.socket && (!viewer.mac || viewer.mac[0] == '-')) ||
-			(names && (request.kind == REQUEST_LIST || no_launcher))) {
+			(names && (request.kind == REQUEST_LIST || no_launcher || menu)) ||
+			(menu && (no_launcher || request.kind != REQUEST_OPEN))) {
 		fputs(USAGE, stderr);
 		return 2;
 	}
@@ -454,6 +467,7 @@ int main(int argc, char *argv[]) {
 		int gone = launcher_sweep(whose, NULL, NULL);
 		printf("%d app%s of %s taken out of the launcher\n", gone,
 			gone == 1 ? "" : "s", whose);
+		launcher_drop_mac(whose);
 		return 0;
 	}
 	for (int i = 0; i < names; i++) {
@@ -489,9 +503,18 @@ int main(int argc, char *argv[]) {
 		}
 	}
 	viewer.launcher = (struct launcher){ .mac = whose, .words = words };
-	if (request.kind == REQUEST_LAUNCHER && !launcher_possible(&viewer.launcher, stderr)) {
+	if ((menu || request.kind == REQUEST_LAUNCHER) &&
+			!launcher_possible(&viewer.launcher, stderr)) {
 		request_free(&request);
 		return 1;
+	}
+	if (menu) {
+		bool good = launcher_add_mac(&viewer.launcher, stderr);
+		if (good) {
+			printf("\"Mac windows\" is in the launcher, for %s\n", whose);
+		}
+		request_free(&request);
+		return !good;
 	}
 	viewer.quiet = request.kind != REQUEST_OPEN;
 

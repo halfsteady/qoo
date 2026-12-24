@@ -49,7 +49,11 @@ struct order {
 	uint32_t *icons;       // of these apps, still to come from the Mac
 	int icon_count;
 	struct wl_event_source *patience; // for those
+	bool ours;             // nobody asked: the launcher is kept as the Mac is
 };
+
+#define STAY_SECONDS 600  // (viewer.staying)
+#define REFRESH_SECONDS 2 // (viewer.refresh: there may be more of them)
 
 struct viewer {
 	struct wl_event_loop *loop;
@@ -66,6 +70,7 @@ struct viewer {
 	struct door *door;
 	struct wl_list orders; // struct order: those not yet carried out
 	struct launcher launcher; // how to start us again
+	int refresh;       // seconds until its entries are looked after; 0: not needed
 	bool listed;       // the host has named all its apps
 	int linger, idle;  // seconds without a window: how many are enough, so far
 	bool opened;       // there has been a window
@@ -77,8 +82,8 @@ struct viewer {
 	bool known;        // the line has worked: if it breaks it is worth mending
 	bool parted;       // it has just broken
 	bool lost;         // and is being mended; meanwhile all windows are grey
-	bool stay;         // sharing that was stopped at the Mac may be started again
-	int staying;       // seconds left for that; 0: it was not stopped
+	bool stay;         // wait for sharing to be started at the Mac, or started again
+	int staying;       // seconds left for that; 0: there is no need
 	int tries;         // to mend it, since it last held for a while
 	struct wl_event_source *again; // the next one
 	int back;          // seconds since it was; 0: every window has been found
@@ -258,6 +263,9 @@ void reach_tend(struct viewer *viewer);
 /* Carried out as soon as the host has named its apps. Takes the request. */
 bool order_take(struct viewer *viewer, struct request *request, struct caller *caller);
 void orders_ready(struct viewer *viewer); // (now it has)
+/* If this Mac has its entry in the launcher, its apps are there with it: those
+ * it has now. */
+void order_refresh(struct viewer *viewer);
 /* The Mac cannot be reached: tell those who wait at the door. */
 void orders_refuse(struct viewer *viewer);
 /* This app's icon is there, or will never be. */

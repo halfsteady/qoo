@@ -1,9 +1,9 @@
 # Mac apps inside qoo (alpha)
 
-> **This is an alpha and cannot be used yet.** It is not part of qoo: nothing
-> outside this folder needs it, builds it or installs it. The half that runs on
-> the Mac is being written; so far the two have shown one real window, picked at
-> the Mac, only for looking. The wire can still change from one day to the next.
+> **This is an alpha.** Nothing outside this folder needs it, builds it or
+> installs it: without `mac/setup.sh`, qoo has nothing of it. Windows of a real Mac
+> can be looked at. Typing and clicking in them is for TextEdit only so far, and has
+> not worked on a real Mac yet. The wire can still change from one day to the next.
 
 | | |
 |---|---|
@@ -11,26 +11,48 @@
 | Pointer, keyboard, dragging a title bar, focus for each cursor | works, with a pretend Mac |
 | Choosing apps by name, listing them | works, with a pretend Mac |
 | Mac apps in the launcher here, with their icons; one connection for all of them | works, with a pretend Mac |
+| "Mac windows" in the launcher: waits until something is shared at the Mac | works, with a pretend Mac |
 | When the line breaks: windows turn grey, and go on where they were | works, with a pretend Mac |
-| A window of a real Mac, picked there, only for looking | works |
-| The host on the Mac (`host/`): choosing apps, all their windows, input | being written |
+| Windows of a real Mac: one picked there, or all those of an app | works, for looking |
+| Typing and clicking in a real Mac's windows | TextEdit only, being tried |
 | Two people, or a person and an agent, in two Mac apps of one login | an open question: see Turns |
 | Clipboard, pointers an app draws itself | not yet |
 | Sound, the Mac's menu bar, files, dragging between apps | later |
 
-To build and test the Linux half: `./dev image`, then `./dev mac test`. This is
-how it is to be used, once there is a host:
+To build and test the Linux half: `./dev image`, then `./dev mac test`.
+
+### Setting it up
+
+1. **At the Mac**: build the host (see [`host/README.md`](host/README.md)), and
+   switch on Remote Login (System Settings, General, Sharing).
+2. **Here**: `./dev mac bundle`, then `./dev mac setup NAME USER@ADDRESS`. NAME is
+   what the Mac is to be called here. It shows the Mac's key, to be compared with
+   what the Mac itself says, and prints one line for `~/.ssh/authorized_keys` there.
+   With that line this machine can start the host and do nothing else on the Mac.
+3. **At the Mac**: open Qoo Mac Host, choose the apps, Start App Sharing.
+4. **In qoo**: pick **Mac windows** in the Apps menu. Steps 3 and 4 may come in
+   either order: it waits ten minutes. The apps shared there then join it in the
+   menu, each with its own icon.
+
+How to get to the Mac is kept in `~/.config/qoo/mac.ssh`, in the way ssh writes such
+things down, with the key of the Mac beside it. ssh reads that in place of
+`~/.ssh/config`, which stays as it is. `qoo-mac --no-launcher NAME` takes everything
+out of the menu again.
+
+### By hand
 
     qoo-mac --list MAC                     # which apps it has
     qoo-mac MAC Notes "Google Chrome"      # their windows; starts them if need be
     qoo-mac MAC                            # the windows of every app
     qoo-mac --launcher MAC                 # its apps in the launcher here
+    qoo-mac --menu MAC                     # one entry, for whatever it shares
 
 `./dev mac bundle` puts a `qoo-mac` into `dist-mac/bin` that runs on this
 machine without the container; launcher entries start the one that made them.
 
-`MAC` is a name ssh knows. ssh has to find `qoo-mac-host` there, or be told
-where it is with `--program PATH`.
+`MAC` is a name ssh knows (from `~/.config/qoo/mac.ssh`, if that is there). ssh
+has to find `qoo-mac-host` on the Mac, or be told where it is with
+`--program PATH`.
 
 Each window of a Mac app becomes an ordinary window in qoo. The app keeps
 running on macOS. Its picture comes over as video, and what qoo's cursors do
@@ -179,7 +201,12 @@ be choosing. (Time while the Mac is locked, or may not see windows yet, does not
 count.)
 
 The first connection is not tried again, and neither is one that ended for a
-reason that will not pass: see BYE. When sharing is stopped at the Mac (BYE 0) the
+reason that will not pass: see BYE. With `--stay` (which launcher entries have)
+there is one exception: if nothing is shared at the Mac yet, `qoo-mac` says what to
+do there and looks again every five seconds for ten minutes. It knows by what the
+host's end of the line, `qoo-mac-host --stdio`, exits with: **1 when nothing is
+shared**, and anything else for what waiting does not mend (ssh itself exits with
+255). When sharing is stopped at the Mac (BYE 0) the
 windows go at once, and so does `qoo-mac`; with `--stay` it waits ten minutes for
 sharing to be started again there, and then shows what is shared then. A locked or sleeping Mac greys the windows in
 the same way.

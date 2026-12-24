@@ -42,7 +42,9 @@ static void order_done(struct order *order, struct answer *answer, int status) {
 	struct viewer *viewer = order->viewer;
 	fclose(answer->out);
 	fclose(answer->err);
-	if (order->caller) {
+	if (order->ours) {
+		fputs(answer->err_text, stderr); // (nothing somebody has to know of)
+	} else if (order->caller) {
 		door_answer(order->caller, status, answer->out_text, answer->err_text);
 	} else {
 		fputs(answer->out_text, stdout);
@@ -290,6 +292,7 @@ void orders_ready(struct viewer *viewer) {
 		any = any || viewer->wanted[i].bundle;
 	}
 	viewer->done = viewer->done || !any;
+	viewer->refresh = REFRESH_SECONDS;
 }
 
 bool order_take(struct viewer *viewer, struct request *request, struct caller *caller) {
@@ -310,12 +313,30 @@ bool order_take(struct viewer *viewer, struct request *request, struct caller *c
 	return true;
 }
 
+void order_refresh(struct viewer *viewer) {
+	if (viewer->quiet || !viewer->listed || names_none(viewer) ||
+			!launcher_has_mac(viewer->launcher.mac)) {
+		return;
+	}
+	struct order *order = calloc(1, sizeof(*order));
+	if (order) {
+		order->viewer = viewer;
+		order->ours = true;
+		order->request.kind = REQUEST_LAUNCHER;
+		wl_list_insert(viewer->orders.prev, &order->link);
+		carry_out(order);
+	}
+}
+
 void orders_refuse(struct viewer *viewer) {
 	struct order *order, *next;
 	wl_list_for_each_safe(order, next, &viewer->orders, link) {
 		struct answer answer;
-		if (order->caller && answer_begin(&answer)) {
-			fprintf(answer.err, "qoo-mac: %s cannot be reached now\n",
+		if (order->ours) {
+			order_free(order); // (it is done again once the Mac is back)
+		} else if (order->caller && answer_begin(&answer)) {
+			fprintf(answer.err, viewer->staying ? "qoo-mac: still waiting for "
+				"sharing to be started at %s\n" : "qoo-mac: %s cannot be reached now\n",
 				viewer->socket ? viewer->socket : viewer->mac);
 			order_done(order, &answer, 1);
 		}

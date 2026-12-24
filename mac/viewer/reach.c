@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "viewer.h"
 
@@ -9,6 +10,7 @@
 #define LOGIN_SECONDS 120 // for ssh, which may be asking for a password
 #define PAUSE_MAX_MS 30000
 #define STAY_PAUSE_MS 5000 // while somebody may be starting it again at the Mac
+#define NOT_SHARED 1      // what the host's end of the line exits with then (ssh: 255)
 #define TRIES_TOLD 3      // before it goes on without a word about each
 #define HELD_SECONDS 10   // and then the next break counts as a new one
 #define NAMED_SECONDS 5   // for the host to name the windows it had before
@@ -30,6 +32,17 @@ static char *shell_word(const char *text) {
 	}
 	strcpy(end, "'");
 	return word;
+}
+
+/* How to get to the Mac may be kept with qoo's own settings, in the way ssh
+ * writes such things down. Then ssh reads that and nothing else. */
+static const char *own_ssh_config(void) {
+	static char path[1024];
+	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	int length = config && config[0] == '/' ?
+		snprintf(path, sizeof(path), "%s/qoo/mac.ssh", config) : home && home[0] == '/' ?
+		snprintf(path, sizeof(path), "%s/.config/qoo/mac.ssh", home) : -1;
+	return length > 0 && length < (int)sizeof(path) && access(path, R_OK) == 0 ? path : NULL;
 }
 
 static void say_hello(struct viewer *viewer) {
@@ -56,9 +69,18 @@ bool reach(struct viewer *viewer) {
 		viewer->link = link_to_socket(viewer->loop, viewer->socket, &host_handler, viewer);
 	} else {
 		char *program = shell_word(viewer->program);
-		char *ssh[] = { "ssh", viewer->tries < TRIES_TOLD ? "-T" : "-Tq",
-			"-o", "ServerAliveInterval=5", "-o", "ConnectTimeout=15", "--",
-			viewer->mac, program, "--stdio", NULL };
+		const char *config = own_ssh_config();
+		char *ssh[16] = { "ssh", viewer->tries < TRIES_TOLD ? "-T" : "-Tq",
+			"-o", "ServerAliveInterval=5", "-o", "ConnectTimeout=15" };
+		char **word = ssh + 6;
+		if (config) {
+			*word++ = "-F";
+			*word++ = (char *)config;
+		}
+		*word++ = "--";
+		*word++ = viewer->mac;
+		*word++ = program;
+		*word++ = "--stdio";
 		viewer->patience = LOGIN_SECONDS;
 		viewer->link = program ?
 			link_to_program(viewer->loop, ssh, &host_handler, viewer) : NULL;
@@ -89,7 +111,7 @@ static void parted(struct viewer *viewer, const char *why, bool again) {
 		fprintf(stderr, "qoo-mac: the connection to the Mac is over: %s\n", why);
 	}
 	viewer->link = NULL;
-	if (again && viewer->known) {
+	if (again && (viewer->known || viewer->staying)) {
 		viewer->parted = true;
 	} else {
 		if (viewer->socket || viewer->met) {
@@ -103,7 +125,20 @@ static void parted(struct viewer *viewer, const char *why, bool again) {
 	}
 }
 
-static void on_closed(void *data, const char *why, bool broken) {
+static void on_closed(void *data, const char *why, bool broken, int status) {
+	struct viewer *viewer = data;
+	/* (Once it is known, a line that breaks is mended anyway.) */
+	if (status == NOT_SHARED && viewer->stay && !viewer->known && !viewer->quiet &&
+			!viewer->met) {
+		if (!viewer->staying) {
+			viewer->staying = STAY_SECONDS;
+			say("it shares nothing now. At the Mac: Qoo in the menu bar, then Start "
+				"App Sharing. Its windows come here by themselves (waiting ten minutes)");
+		}
+		viewer->link = NULL;
+		viewer->parted = true;
+		return;
+	}
 	parted(data, why, broken);
 }
 
@@ -128,7 +163,7 @@ void reach_tend(struct viewer *viewer) {
 	viewer->back = 0;
 	if (!viewer->lost) {
 		fprintf(stderr, viewer->staying ? "qoo-mac: waiting for sharing to be "
-			"started again at the Mac\n" : "qoo-mac: trying to reach the Mac "
+			"started at the Mac\n" : "qoo-mac: trying to reach the Mac "
 			"again; until then its windows are grey\n");
 		viewer->lost = true;
 		apps_lost(viewer);
@@ -213,8 +248,11 @@ void reach_second(struct viewer *viewer) {
 		return;
 	}
 	if (viewer->staying && !--viewer->staying) {
-		fprintf(stderr, "qoo-mac: sharing was not started again\n");
+		fprintf(stderr, "qoo-mac: sharing was not started\n");
 		viewer->done = true;
+	}
+	if (viewer->refresh && !--viewer->refresh) {
+		order_refresh(viewer);
 	}
 	see_what_is_missing(viewer);
 	see_if_that_was_all(viewer);

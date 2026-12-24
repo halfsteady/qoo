@@ -22,7 +22,12 @@ bool launcher_possible(const struct launcher *launcher, FILE *err);
  * or (after a word about it) it could not be written. */
 bool launcher_add(const struct launcher *launcher, const char *bundle, const char *name,
 	const uint8_t *icon, size_t size, FILE *err);
-/* Take away the entries of this Mac, but for those `keep` says yes to (NULL:
+/* One for the Mac itself, that shows whatever it shares. (With it, qoo-mac puts
+ * the Mac's apps beside it each time it is connected.) */
+bool launcher_add_mac(const struct launcher *launcher, FILE *err);
+bool launcher_has_mac(const char *mac);
+bool launcher_drop_mac(const char *mac); // (true: there was one)
+/* Take away the entries of this Mac's apps, but for those `keep` says yes to (NULL:
  * all). Returns how many went. */
 int launcher_sweep(const char *mac, bool (*keep)(void *data, const char *bundle),
 	void *data);

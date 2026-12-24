@@ -163,6 +163,37 @@ bool launcher_add(const struct launcher *launcher, const char *bundle, const cha
 	return good;
 }
 
+/* (No app's: theirs have one more part.) */
+static bool mac_path(char *to, size_t size, const char *mac) {
+	char home[700];
+	return data_home(home, sizeof(home)) && snprintf(to, size,
+		"%s/applications/" PREFIX "%08x.desktop", home, sum(mac)) < (int)size;
+}
+
+bool launcher_add_mac(const struct launcher *launcher, FILE *err) {
+	char path[1100], *text = NULL;
+	size_t length = 0;
+	FILE *out = mac_path(path, sizeof(path), launcher->mac) ?
+		open_memstream(&text, &length) : NULL;
+	if (!out) {
+		return false;
+	}
+	fprintf(out, "[Desktop Entry]\nType=Application\nName=Mac windows\n"
+		"Comment=What %s shares\nKeywords=mac;apple;\nIcon=computer\nExec=", launcher->mac);
+	for (const char *const *word = launcher->words; *word; word++) {
+		fprintf(out, "%s\"%s\"", word == launcher->words ? "" : " ", *word);
+	}
+	fprintf(out, "\n" MARK "%s\n", launcher->mac);
+	bool good = fclose(out) == 0;
+	char *name = strrchr(path, '/');
+	*name = '\0';
+	good = good && make_folders(path);
+	*name = '/';
+	good = good && put_file(path, text, length, err);
+	free(text);
+	return good;
+}
+
 /* Is it one of ours, and for this Mac? The name says so, and then the file. */
 static bool is_for(const char *path, const char *mac) {
 	FILE *file = fopen(path, "re");
@@ -176,6 +207,16 @@ static bool is_for(const char *path, const char *mac) {
 		fclose(file);
 	}
 	return found;
+}
+
+bool launcher_has_mac(const char *mac) {
+	char path[1100];
+	return mac_path(path, sizeof(path), mac) && is_for(path, mac);
+}
+
+bool launcher_drop_mac(const char *mac) {
+	char path[1100];
+	return launcher_has_mac(mac) && mac_path(path, sizeof(path), mac) && unlink(path) == 0;
 }
 
 int launcher_sweep(const char *mac, bool (*keep)(void *data, const char *bundle),

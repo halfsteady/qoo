@@ -47,6 +47,21 @@ struct link {
 	bool closing, said_bye, deaf;
 };
 
+/* What the program that is the other end exited with; it closes its side just
+ * before it does. -1: it has not, or not by itself. */
+static int ended_with(struct link *link) {
+	int status;
+	for (int i = 0; link->child > 0 && i < 20; i++) {
+		pid_t gone = waitpid(link->child, &status, WNOHANG);
+		if (gone != 0) {
+			link->child = 0;
+			return gone > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+		}
+		nanosleep(&(struct timespec){ .tv_nsec = 10000000 }, NULL);
+	}
+	return -1;
+}
+
 static void over(struct link *link, const char *why, bool broken) {
 	if (link->closing) {
 		return;
@@ -54,8 +69,9 @@ static void over(struct link *link, const char *why, bool broken) {
 	link->closing = true;
 	const struct link_handler *handler = link->handler;
 	void *data = link->data;
+	int status = broken ? ended_with(link) : -1;
 	link_destroy(link);
-	handler->closed(data, why, broken);
+	handler->closed(data, why, broken, status);
 }
 
 static const char *write_out(struct link *link);

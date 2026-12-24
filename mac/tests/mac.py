@@ -656,6 +656,7 @@ def test_mac_window_lent_to_an_agent(s):
     assert agent.raw("as " + share["token"])["ok"]
     w = opened(s, mac, 21, 2, title="Agent's", w=400, h=300, color=BLUE)
     s.cmd("send", w.here, "desktop", "2")
+    s.cmd("desktop-use", "HEADLESS-1", "2", str(cursor), "on")  # (it may use what is there)
     s.click_window(1, mine.here)  # (a new window that nobody asked for was mine)
     wait_for(lambda: s.cursors()[1]["focus"] == mine.here, "my focus")
     wait_for(lambda: mac.said("focus", 21, on=0), "the Mac to know")
@@ -663,7 +664,8 @@ def test_mac_window_lent_to_an_agent(s):
     assert agent.cmd("desktop", cursor, 2)["ok"]
     assert not s.windows()[w.here]["visible"]
     x, y, _, _ = content(s, w)
-    assert agent.cmd("click", cursor, x + 50, y + 80)["ok"]
+    clicked = agent.raw(f"click {cursor} {x + 50} {y + 80}")
+    assert clicked["ok"], (clicked, agent.cmd("windows"))
     wait_for(lambda: mac.said("button", 21, down=0), "the agent's click")
     assert agent.cmd("type", cursor, text="out of sight")["ok"]
     wait_for(lambda: w.text == "out of sight", "the agent's words")
@@ -1167,7 +1169,7 @@ def test_mac_stopped_and_started_again(s):
         s.type(1, "ok")
         wait_for(lambda: w.text == "ok", "the keys to go there")
         log = run.read(s.mac_log)
-        assert "waiting for sharing to be started again" in log and "connected again" in log, log
+        assert "waiting for sharing to be started at the Mac" in log and "connected again" in log, log
         s.viewer.terminate()
         assert s.viewer.wait(5) == 0
         again.close()
@@ -1767,6 +1769,105 @@ def test_mac_apps_in_the_launcher(s):
     item = next(i for i in s.cmd("panel")["items"] if i["kind"] == "window")
     wait_for(lambda: any(near(s.pixel("icon", item["x"] + dx, 17), (230, 40, 160), 30)
                          for dx in range(6, 26, 4)), "its icon in the bar")
+
+
+PRETEND_SSH = '''#!/usr/bin/env python3
+import os, socket, sys, threading
+with open({said!r}, "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+s = socket.socket(socket.AF_UNIX)
+try:
+    s.connect({mac!r})
+except OSError:
+    print("qoo-mac-host: No local sharing session", file=sys.stderr)
+    sys.exit({status})
+def copy(read, write):
+    while data := read(65536):
+        write(data)
+    os._exit(0)
+threading.Thread(target=copy, args=(lambda n: os.read(0, n), s.sendall)).start()
+copy(s.recv, lambda data: os.write(1, data))
+'''
+
+
+def pretend_ssh(s, mac, status=1):
+    """An ssh that gets to this Mac, or exits like that if nothing is shared there.
+    Returns the file that says how it was started each time."""
+    path, said = os.path.join(s.runtime, "bin", "ssh"), os.path.join(s.runtime, "said")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(PRETEND_SSH.format(said=said, mac=mac, status=status))
+    os.chmod(path, 0o755)
+    s.env["PATH"] = os.path.dirname(path) + ":" + os.environ["PATH"]
+    return said
+
+
+def test_mac_entry_in_the_launcher(s):
+    """One entry for the Mac, put there before it was ever reached. Picked while
+    nothing is shared there, it says what to do and waits; then the windows come, and
+    the apps join it in the launcher, for as long as they are shared."""
+    path = os.path.join(s.runtime, "mac.sock")
+    said = pretend_ssh(s, path)
+    data = s.env["XDG_DATA_HOME"] = os.path.join(s.dir, "share")
+    config = s.env["XDG_CONFIG_HOME"] = os.path.join(s.dir, "config")
+    told = lambda *argv: subprocess.run([BIN, *argv], env=s.env, capture_output=True, text=True, timeout=10)
+    names = lambda: sorted(re.search("^Name=(.*)$", run.read(os.path.join(data, "applications", f)), re.M)[1]
+                           for f in os.listdir(os.path.join(data, "applications")))
+    done = told("--menu", "studio")
+    assert done.returncode == 0 and "Mac windows" in done.stdout and names() == ["Mac windows"], done
+    assert not os.path.exists(said), "it needs no Mac for that"
+    assert told("--menu", "studio", "Notes").returncode == 2 and told("--menu", "-L", "studio").returncode == 2
+    entry = run.read(os.path.join(data, "applications", os.listdir(os.path.join(data, "applications"))[0]))
+    line = re.search("^Exec=(.*)$", entry, re.M)[1]
+    assert line == f'"{BIN}" "--notify" "--stay" "studio"', line
+    s.mac_log = os.path.join(run.OUT, f"{s.name}-qoo-mac.log")
+
+    def pick():
+        with open(s.mac_log, "w") as log:
+            s.viewer = subprocess.Popen(["sh", "-c", "exec " + line], env=s.env, stdout=log, stderr=log)
+        s.helpers.append(s.viewer)
+    pick()
+    word = wait_for(lambda: s.cmd("notifications")["notifications"], "a word")[0]
+    assert "Start App Sharing" in word["body"] and word["summary"] == "The Mac studio", word
+    wait_for(lambda: len(run.read(said).splitlines()) == 3, "it to look again", 12)
+    assert len(s.cmd("notifications")["notifications"]) == 1 and s.viewer.poll() is None
+    assert not any("-F" in l.split() for l in run.read(said).splitlines())
+    # Who picks it again meanwhile hears that it waits.
+    done = told("studio")
+    assert done.returncode == 1 and "still waiting for sharing" in done.stderr, done
+    # How to get there is kept with qoo's settings, if it is.
+    os.makedirs(os.path.join(config, "qoo"))
+    open(os.path.join(config, "qoo", "mac.ssh"), "w").close()
+    mac = mac_with_apps(s)
+    icon = os.path.join(s.dir, "icon.png")
+    Image.new("RGBA", (128, 128), (230, 40, 160, 255)).save(icon)
+    with open(icon, "rb") as f:
+        mac.icons = {1: f.read(), 2: b"", 3: b""}
+    mac.windows[21] = fakemac.Window(mac, 21, 1, "Shared", w=300, h=200, color=GREEN)
+    wait_for(lambda: titles(s) == ["Shared"], "its window", 15)
+    assert f" -F {config}/qoo/mac.ssh -- studio " in run.read(said).splitlines()[-1], run.read(said)
+    wait_for(lambda: names() == ["Browser", "Mac windows", "Notes"], f"the apps beside it: {names()}")
+    mac.app(3, "com.example.Maps", "Maps")
+    wait_for(lambda: names() == ["Browser", "Mac windows", "Maps", "Notes"], "one more")
+    mac.app_gone(2)
+    wait_for(lambda: names() == ["Mac windows", "Maps", "Notes"], "one to go")
+    assert s.viewer.poll() is None and titles(s) == ["Shared"], run.read(s.mac_log)
+    # (Its windows stay whatever happens to the entries.)
+    done = told("--no-launcher", "studio")
+    assert done.returncode == 0 and names() == [], names()
+    mac.app(4, "com.example.Mail", "Mail")
+    time.sleep(2.5)
+    assert names() == [] and titles(s) == ["Shared"], "nobody wants them there any more"
+    s.viewer.terminate()
+    assert s.viewer.wait(5) == 0
+    # If it is ssh that finds no way, there is nothing to wait for.
+    mac.close()
+    wait_for(lambda: not s.windows(), "everything to go")
+    pretend_ssh(s, path, 255)
+    [s.cmd("dismiss", n["id"]) for n in s.cmd("notifications")["notifications"]]
+    pick()
+    assert s.viewer.wait(5) == 1
+    assert "cannot be reached" in wait_for(lambda: s.cmd("notifications")["notifications"], "a word")[0]["body"]
 
 
 def test_mac_says_it_in_qoo(s):
