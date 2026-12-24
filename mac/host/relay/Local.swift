@@ -139,8 +139,16 @@ struct Local {
     func withViewer(cancelled: (() -> Bool)? = nil, waiting: () -> Void, serve: (Int32) throws -> Void) throws {
         let dir = try directory(create: true)
         defer { close(dir) }
-        guard flock(dir, LOCK_EX | LOCK_NB) == 0 else {
-            throw LocalError("A sharing session is already running")
+        // A probing viewer can briefly hold a shared lock while no
+        // socket exists. Give it a chance to finish without waiting
+        // indefinitely behind a real listener or active session.
+        let deadline = ContinuousClock.now + .milliseconds(200)
+        while flock(dir, LOCK_EX | LOCK_NB) < 0 {
+            guard errno == EWOULDBLOCK, ContinuousClock.now < deadline else {
+                throw LocalError("A sharing session is already running")
+            }
+            if cancelled?() == true { return }
+            Thread.sleep(forTimeInterval: 0.01)
         }
         if let old = try socketInfo() {
             // A killed process may have left its name behind. Recover only
