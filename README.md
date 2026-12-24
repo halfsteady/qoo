@@ -1205,6 +1205,8 @@ art: <https://blinry.org/multi-seat-wayland/>.
 
 ## What is not there yet
 
+- **Mac apps as windows in qoo**: an alpha, kept apart in
+  [`mac/`](mac/README.md). Looking works; typing and clicking is being tried.
 - **Xwayland** (X11-only apps), touch, tablets, input methods.
 - **Third-party screen lockers** (swaylock and others use a separate
   protocol). Only the built-in lock is supported. Of an app's notification

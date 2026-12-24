@@ -15,6 +15,10 @@
 #   ./dev hw           run qoo on this machine's real screen and input devices
 #   ./dev host         run qoo on this machine with no screen; use it from a browser
 #   ./dev host stop    stop that
+#   ./dev mac build    windows of Mac apps in qoo: ALPHA, see mac/README.md
+#   ./dev mac test     its tests, with a pretend Mac
+#   ./dev mac bundle   collect it and its libraries into ./dist-mac for this machine
+#   ./dev mac setup NAME USER@ADDRESS   the way to a Mac, and "Mac windows" in the Apps menu
 set -e
 cd "$(dirname "$0")"
 # Run something and show the last line of what it says; all of it, and stop,
@@ -56,6 +60,28 @@ host)
 	shift
 	exec sh scripts/host.sh "$@"
 	;;
+mac)
+	if [ "${2:-}" = setup ]; then
+		shift 2
+		exec sh mac/setup.sh "$@"
+	fi
+	quiet docker build -t qoo-mac-dev mac
+	MAC="docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp/home -v $PWD:/src -w /src qoo-mac-dev"
+	$MAC sh -c 'test -d build-mac || meson setup build-mac mac/viewer >/dev/null; ninja -C build-mac'
+	case "${2:-}" in
+	build) ;;
+	bundle) $MAC sh mac/bundle.sh ;;
+	test)
+		shift 2
+		quiet ./dev build
+		$MAC sh -c 'build-mac/wire-test && build-mac/keys-test && python3 mac/tests/mac.py "$@"' sh "$@"
+		;;
+	*)
+		echo "usage: ./dev mac build | bundle | test [NAME...] | setup NAME USER@ADDRESS"
+		exit 1
+		;;
+	esac
+	;;
 agent)
 	shift
 	exec docker exec -e XDG_RUNTIME_DIR=/tmp/run qoo-demo python3 /src/scripts/agent-demo.py "$@"
@@ -69,7 +95,7 @@ shot)
 	echo "wrote ${2:-qoo-demo.png}"
 	;;
 *)
-	sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
 	exit 1
 	;;
 esac

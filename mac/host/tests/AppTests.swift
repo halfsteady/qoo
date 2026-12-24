@@ -1,0 +1,250 @@
+import Foundation
+
+// This catalog has no connection to Launch Services, real apps or permissions.
+@MainActor final class FakeApps: AppAccess {
+    var allowed = [SharedApp]()
+    var history = WindowHistory()
+    var source: (any WindowSource)?
+    var live = Set<SharedApp>()
+    var opened = [SharedApp]()
+    var asked = [SharedApp]()
+    var png = Data()
+    var hold = false
+    var validating = false
+    var valid = true
+
+    func permits(_ app: SharedApp) -> Bool { allowed.contains(app) }
+    func running(_ app: SharedApp) -> Bool { live.contains(app) }
+    func icon(_ app: SharedApp) -> Data { asked.append(app); return png }
+    func validateForOpen(_ app: SharedApp) async -> Bool {
+        validating = true
+        while hold { try? await Task.sleep(for: .milliseconds(5)) }
+        validating = false
+        return valid
+    }
+    func open(_ app: SharedApp, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        opened.append(app)
+        completion(true)
+    }
+}
+
+extension MenuTests {
+    // Inspect a freshly built test bundle on disk, without launching it.
+    static func checkIdentity(_ url: URL) throws {
+        guard let app = SharedApp.read(url) else { throw VideoError("Bundle identity unavailable") }
+        guard let executable = Bundle.main.executableURL, let rule = SharedApp.signingRequirement(executable)
+        else { throw VideoError("Missing test executable identity") }
+        let fixture = SharedApp(bundle: "fixture", name: "fixture", path: executable.path, requirement: rule)
+        try check(fixture.matchesProcess(getpid()) && !app.matchesProcess(getpid()))
+        let started = ContinuousClock.now
+        for _ in 0..<100 {
+            try check(app.matches() && fixture.matchesProcess(getpid()))
+        }
+        print("100 basic bundle and running test process checks", started.duration(to: .now))
+        print("PASS running test process matches its own requirement and rejects another signed app")
+        let start = ContinuousClock.now
+        try check(app.matches(checkExecutable: true))
+        print("Executable and requirement check", start.duration(to: .now))
+        let all = ContinuousClock.now
+        try check(app.matches(full: true))
+        print("Full check", all.duration(to: .now))
+        let copy = try JSONDecoder().decode(SharedApp.self, from: JSONEncoder().encode(app))
+        try check(copy == app && copy.matches())
+        let wrong = SharedApp(bundle: "org.fixture.unrelated", name: app.name, path: app.path,
+                              requirement: app.requirement)
+        try check(!wrong.matches())
+        let missing = SharedApp(bundle: app.bundle, name: app.name, path: app.path, requirement: Data())
+        try check(!missing.matches())
+        print("PASS signed app identity round trip, changed identifier and missing requirement")
+    }
+
+    static func appChecks(folder: String) async throws {
+        let one = SharedApp(bundle: "org.fixture.one", name: "One", path: "/fake/One.app", requirement: Data([1]))
+        let two = SharedApp(bundle: "org.fixture.two", name: "Two", path: "/fake/Two.app", requirement: Data([2]))
+        let suite = "org.fixture." + UUID().uuidString
+        guard let store = UserDefaults(suiteName: suite) else { throw VideoError("No test store") }
+        defer { store.removePersistentDomain(forName: suite) }
+        let library = AppLibrary(defaults: store)
+        try check(library.choices.isEmpty)
+        library.add(one)
+        try check(!library.choices[0].enabled)
+        library.toggle(0)
+        let restored = AppLibrary(defaults: store)
+        try check(restored.choices.count == 1 && restored.choices[0].enabled)
+        try check(restored.allowed.isEmpty) // A missing path never authorizes a launch.
+        restored.add(one)
+        try check(restored.choices.count == 1 && !restored.choices[0].enabled)
+        restored.forgetUnchecked()
+        try check(AppLibrary(defaults: store).choices.isEmpty)
+        print("PASS local choices start empty, persist, replace unchecked and reject missing apps")
+
+        let apps = FakeApps()
+        var packets = [Packet]()
+        var reader = Framer()
+        let session = try AppSession(apps: apps, available: { true }) { data in
+            try reader.feed(data) { packet in packets.append(packet); return true }
+        }
+        apps.allowed = [one]
+        try session.refresh()
+        try check(packets.map(\.kind) == [1])
+        try session.receive(id: 0, message: .hello(0, "fake", 0, 0, 1, [1]))
+        try session.receive(id: 0, message: .ping(33))
+        try check(packets.map(\.kind) == [1, 3, 0x10, 0x50])
+        try check(packets[2] == Host.app(one.bundle, one.name, false).packet(id: 1))
+        try session.receive(id: 0, message: .show(true))
+        apps.allowed.append(two)
+        try session.refresh()
+        apps.live.insert(two)
+        try session.refresh()
+        try check(session.shown == [1, 2] && apps.opened.isEmpty)
+        try check(packets.last == Host.app(two.bundle, two.name, true).packet(id: 2))
+        try session.receive(id: 42, message: .open)
+        try session.receive(id: 42, message: .show(true))
+        try session.receive(id: 42, message: .icon)
+        try check(packets.suffix(3).map(\.kind) == [0x25, 0x25, 0x11])
+        try check(packets.last?.body.isEmpty == true && apps.asked.isEmpty && apps.opened.isEmpty)
+        apps.png = Data([1, 2, 3])
+        try session.receive(id: 1, message: .icon)
+        try check(packets.last?.body == apps.png && apps.asked == [one])
+        apps.png = Data(count: 1_048_577)
+        try session.receive(id: 2, message: .icon)
+        try check(packets.last?.body.isEmpty == true)
+        print("PASS APP before PONG, SHOW all across later apps, running updates, denied IDs and ICON limits")
+
+        try session.receive(id: 0, message: .show(false))
+        try check(session.shown.isEmpty)
+        try session.receive(id: 1, message: .open)
+        try await wait { apps.opened == [one] }
+        try check(session.shown == [1])
+        apps.hold = true
+        try session.receive(id: 2, message: .open)
+        try await wait { apps.validating }
+        try await wait { packets.last == (try? Host.notice(1, "Checking Two before opening it").packet()) }
+        apps.allowed = [one]
+        try session.refresh()
+        try check(packets.last?.kind == 0x12 && packets.last?.id == 2)
+        apps.allowed.append(two)
+        try session.refresh()
+        try check(packets.last?.id == 3 && session.shown == [1])
+        apps.hold = false
+        try await wait { !apps.validating }
+        try session.receive(id: 2, message: .open)
+        try check(packets.last?.kind == 0x25 && apps.opened == [one])
+        apps.valid = false
+        let before = packets.count
+        try session.receive(id: 3, message: .open)
+        try await wait { packets.count > before }
+        try check(packets.last?.kind == 0x25 && apps.opened == [one])
+        try session.restrictSharing(.locked)
+        try check(session.peer.ended && session.shown == [1, 3])
+        try check(packets.last?.kind == 2 && packets.last?.body.first == 3)
+        try check(packets.contains(try Host.status(false, .viewOnly, 1, false).packet()))
+        print("PASS OPEN checked after validation, slow check notice, stale IDs, failed signatures and lock")
+
+        let local = try Local(folder: folder)
+        let host = Sharing()
+        var state = ScreenState.available
+        host.screen = { state }
+        var trusted = false
+        host.trusted = { trusted }
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        for _ in 0..<2 {
+            let file = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
+            try await wait { host.phase == .connected }
+            host.setAllowInput(true)
+            try check(!host.allowInput)
+            var body = Body()
+            body.put(UInt32(0x514d4143))
+            body.put(UInt16(1))
+            body.put(UInt16(0))
+            try body.string("viewer")
+            for v: Float in [0, 0, 1] { try body.float(v) }
+            body.byte(1)
+            body.byte(1)
+            try file.write(contentsOf: Packet(kind: 0x101, id: 0, body: body.data).framed())
+            try await wait { host.viewer == "viewer" }
+            trusted = false
+            host.setAllowInput(true)
+            try check(host.inputStatus == .viewOnly)
+            trusted = true
+            try check(host.inputStatus == .viewOnly)
+            host.setAllowInput(true)
+            try check(host.inputStatus == .allowed)
+            trusted = false
+            try check(host.inputStatus == .forbidden)
+            try file.close()
+            try await wait { host.phase == .waiting }
+            try check(host.sharingApps && host.viewer == nil && !host.allowInput)
+        }
+        let file = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
+        try await wait { host.phase == .connected }
+        state = .locked
+        try await wait { host.phase == .idle }
+        try file.close()
+        try check(!host.sharingApps)
+        state = .available
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        host.stop()
+        try await wait { host.phase == .idle }
+        try check(!host.sharingApps)
+        let source = FakeWindows()
+        apps.source = source
+        apps.allowed = [SharedApp(bundle: "com.apple.TextEdit", name: "TextEdit",
+                                  path: "/System/Applications/TextEdit.app", requirement: Data([1]))]
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        var inspected = [UInt32]()
+        var lines = [String]()
+        apps.history = WindowHistory { lines.append($0) }
+        func attempt(_ failure: InputReason? = nil) async throws -> String {
+            host.checkTyping(delay: .zero) { target, trace in
+                trace.begin(.document)
+                inspected.append(target.number)
+                if let failure { throw failure }
+            }
+            try await wait { !host.checkingTyping }
+            return host.typingReport ?? ""
+        }
+        trusted = false
+        try check(await attempt().hasSuffix("(accessibility)"))
+        trusted = true
+        try check(await attempt().hasSuffix("(capture)"))
+        source.authorized = true
+        try check(await attempt().hasSuffix("(nodocument)"))
+        let row = ListedWindow(number: 11, owner: WindowOwner(app: 1, pid: 3, launched: .distantPast),
+                               info: WindowInfo(points: CGSize(width: 400, height: 300), title: "private"))
+        source.rows = [row, row]
+        try check(await attempt().hasSuffix("(multiple)") && inspected.isEmpty)
+        source.rows = [row]
+        try check(await attempt(.offscreen).hasSuffix("(offscreen)"))
+        try check(await attempt().contains("looks ready"))
+        try check(inspected == [11, 11] && source.streams.isEmpty && !host.allowInput && host.viewer == nil)
+        try check(lines.count == 6 && lines.last?.hasPrefix("typing=ready ms=") == true)
+        try check(lines[4].hasPrefix("typing=offscreen ms=") && lines[4].contains(" document_ms="))
+        try check(!lines.contains { $0.contains("private") })
+        source.hold = true
+        host.checkTyping(delay: .zero, timeout: .milliseconds(40)) { target, _ in inspected.append(target.number) }
+        try await wait { source.holding && !host.checkingTyping }
+        try check(host.typingReport?.hasSuffix("(timeout)") == true && lines.count == 7)
+        try check(lines[6].hasPrefix("typing=timeout ms=") && lines[6].contains(" inventory_ms="))
+        source.hold = false
+        try await wait { !source.holding }
+        source.hold = true
+        host.checkTyping(delay: .zero) { target, _ in inspected.append(target.number) }
+        try await wait { source.holding }
+        apps.allowed.removeAll()
+        host.appsChanged()
+        source.hold = false
+        try await wait { !source.holding }
+        try check(host.typingReport == nil && inspected.count == 2)
+        host.checkTyping(delay: .milliseconds(20)) { target, _ in inspected.append(target.number) }
+        host.stop()
+        try await wait { host.phase == .idle }
+        try check(!host.checkingTyping && host.typingReport == nil && inspected.count == 2)
+        try check(lines.count == 7)
+        print("PASS local check without viewer or capture, timeout progress and no late or cancelled logs")
+        print("PASS relisten after two disconnects, lock ends sharing, explicit restart and Stop")
+    }
+}

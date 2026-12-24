@@ -6,3 +6,6 @@ dist/
 dist.new/
 dist.old/
 qoo-demo.png
+build-mac*/
+dist-mac*/
+mac/tests/out/

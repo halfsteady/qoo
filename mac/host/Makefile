@@ -1,0 +1,135 @@
+SWIFTC ?= swiftc
+TARGET ?= $(shell uname -m)-apple-macosx15.0
+PROBE = build/qoo-probe
+SHARED = $(wildcard src/*.swift)
+SOURCES = $(SHARED) $(wildcard probe/*.swift)
+LIVE = $(SHARED) $(wildcard live/*.swift) relay/Local.swift
+RELAY = src/Framing.swift src/Host.swift relay/Local.swift relay/Relay.swift
+FLAGS = -target $(TARGET) -swift-version 6 -O -warnings-as-errors -module-cache-path build/cache
+
+.PHONY: all check check-video
+all: $(PROBE)
+
+$(PROBE): $(SOURCES) Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(SOURCES) -o $@
+
+.PHONY: host check-host check-live
+host: build/qoo-mac-host build/qoo-mac-share
+
+build/qoo-mac-host: $(RELAY) relay/main.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+build/qoo-mac-share: $(LIVE) Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(LIVE) -o $@
+
+build/window-tests: $(filter-out live/main.swift,$(LIVE)) tests/WindowTests.swift tests/AppearanceTests.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+build/relay-tests: $(RELAY) tests/RelayTests.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+.PHONY: check-relay
+check-relay: build/qoo-mac-host build/relay-tests $(PROBE)
+	python3 tests/check_relay.py
+
+check-host: host build/window-tests check-relay
+	build/window-tests
+	python3 tests/check_timing.py
+	python3 tests/check_live.py --synthetic
+
+# Supervised only. No other target may bring up the window picker.
+check-live: host
+	python3 tests/check_live.py
+
+check: $(PROBE)
+	$(PROBE) self-test
+
+check-video: $(PROBE) build/window-tests
+	$(PROBE) fixture-video | python3 probe/check_video.py
+	build/window-tests --edges | python3 tests/check_edges.py
+
+# Only the explicit app target changes Qoo Probe.app.
+SIGN_IDENTITY ?= -
+APP = build/Qoo Probe.app
+.PHONY: app
+app: $(PROBE) probe/Info.plist
+	mkdir -p "$(APP)/Contents/MacOS"
+	cp probe/Info.plist "$(APP)/Contents/Info.plist"
+	cp $(PROBE) "$(APP)/Contents/MacOS/QooProbe"
+	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(APP)"
+	codesign --verify --strict "$(APP)"
+
+.PHONY: check-pipe
+check-pipe: $(PROBE)
+	python3 probe/check_pipe.py
+
+EXAMPLES ?= ../tests/wire.txt
+.PHONY: check-examples
+check-examples: $(PROBE)
+	$(PROBE) check-examples "$(EXAMPLES)"
+
+# Keep the input experiment separate from both the original probe and host.
+INPUT_APP = build/Qoo Input Probe.app
+.PHONY: input-app check-input
+build/qoo-input-probe: $(wildcard input/*.swift) Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+build/input-tests: input/Protocol.swift tests/InputTests.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+check-input: build/input-tests build/qoo-input-probe
+	build/input-tests
+
+input-app: build/qoo-input-probe input/Info.plist
+	mkdir -p "$(INPUT_APP)/Contents/MacOS"
+	cp input/Info.plist "$(INPUT_APP)/Contents/Info.plist"
+	cp build/qoo-input-probe "$(INPUT_APP)/Contents/MacOS/QooInputProbe"
+	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(INPUT_APP)"
+	codesign --verify --strict "$(INPUT_APP)"
+
+# The menu-bar host and the command-line picker share a session implementation.
+MENU = $(filter-out live/main.swift,$(LIVE)) $(filter-out menu/main.swift,$(wildcard menu/*.swift))
+HOST_APP = build/Qoo Mac Host.app
+.PHONY: host-app check-menu
+build/QooMacHost: $(MENU) menu/main.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+host-app: build/QooMacHost menu/Info.plist
+	mkdir -p "$(HOST_APP)/Contents/MacOS"
+	cp menu/Info.plist "$(HOST_APP)/Contents/Info.plist"
+	cp build/QooMacHost "$(HOST_APP)/Contents/MacOS/QooMacHost"
+	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(HOST_APP)"
+	codesign --verify --strict "$(HOST_APP)"
+
+build/menu-tests: $(MENU) tests/MenuTests.swift tests/AppTests.swift tests/WindowSetTests.swift tests/DocumentTests.swift tests/InputSessionTests.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+check-menu: build/menu-tests build/QooMacHost
+	plutil -lint menu/Info.plist
+	build/menu-tests
+
+# Gesture simulation lives under tests/ and is never linked into either app.
+.PHONY: check-text-input
+check-text-input: build/text-tests
+	build/text-tests
+
+build/text-tests: menu/TextNavigation.swift tests/TextNavigationTests.swift tests/SelectionGestures.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+.PHONY: check-input-order
+check-input-order: build/input-order-tests
+	build/input-order-tests
+
+build/input-order-tests: src/Framing.swift src/Host.swift src/Viewer.swift tests/order/Order.swift tests/order/Decisions.swift tests/order/Checks.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@

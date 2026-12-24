@@ -1,0 +1,165 @@
+import AppKit
+import Security
+
+// Pin both the selected path and the app's designated signing requirement.
+// A bundle identifier alone can be shared by unrelated copies.
+extension SharedApp {
+    static func read(_ url: URL) -> SharedApp? {
+        let url = url.resolvingSymlinksInPath()
+        guard url.isFileURL, url.pathExtension.lowercased() == "app",
+              let bundle = Bundle(url: url), let id = bundle.bundleIdentifier,
+              !id.isEmpty, id.utf8.count <= 255, id != Bundle.main.bundleIdentifier,
+              bundle.object(forInfoDictionaryKey: "CFBundlePackageType") as? String == "APPL"
+        else { return nil }
+        guard let requirement = signingRequirement(url) else { return nil }
+        let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
+            ?? url.deletingPathExtension().lastPathComponent
+        guard !name.isEmpty, name.utf8.count <= 1024 else { return nil }
+        let result = SharedApp(bundle: id, name: name, path: url.path, requirement: requirement)
+        return result.matches() ? result : nil
+    }
+
+    static func signingRequirement(_ url: URL) -> Data? {
+        var code: SecStaticCode?
+        var requirement: SecRequirement?
+        var bytes: CFData?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess, let requirement,
+              SecRequirementCopyData(requirement, [], &bytes) == errSecSuccess, let bytes else { return nil }
+        return bytes as Data
+    }
+
+    func matchesProcess(_ pid: pid_t) -> Bool {
+        var guest: SecCode?
+        var rule: SecRequirement?
+        let attributes = [kSecGuestAttributePid as String: pid] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess, let guest,
+              SecRequirementCreateWithData(requirement as CFData, [], &rule) == errSecSuccess, let rule
+        else { return false }
+        return SecCodeCheckValidity(guest, [], rule) == errSecSuccess
+    }
+
+    var url: URL { URL(fileURLWithPath: path) }
+
+    func matches(full: Bool = false, checkExecutable: Bool = false) -> Bool {
+        guard url.resolvingSymlinksInPath().path == path, Bundle(url: url)?.bundleIdentifier == bundle
+        else { return false }
+        var code: SecStaticCode?
+        var rule: SecRequirement?
+        let checks = checkExecutable ? kSecCSDoNotValidateResources : kSecCSBasicValidateOnly
+        let flags = full ? SecCSFlags() : SecCSFlags(rawValue: checks)
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithData(requirement as CFData, [], &rule) == errSecSuccess, let rule
+        else { return false }
+        return SecStaticCodeCheckValidity(code, flags, rule) == errSecSuccess
+    }
+}
+
+@MainActor final class AppLibrary: AppAccess {
+    struct Choice: Codable {
+        let app: SharedApp
+        var enabled: Bool
+    }
+
+    let history = WindowHistory(log: WindowLog().submit)
+    var source: (any WindowSource)? { MacWindows(library: self) }
+    private let defaults: UserDefaults
+    private let key = "LocalAppChoices"
+    private(set) var choices: [Choice]
+    private var icons = [SharedApp: Data]()
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        choices = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Choice].self, from: $0) } ?? []
+    }
+
+    private func save() {
+        defaults.set(try? JSONEncoder().encode(choices), forKey: key)
+    }
+
+    func add(_ app: SharedApp, enabled: Bool = false) {
+        choices.removeAll { choice in
+            guard choice.app.bundle.caseInsensitiveCompare(app.bundle) == .orderedSame else { return false }
+            history.forget(choice.app)
+            return true
+        }
+        choices.append(Choice(app: app, enabled: enabled))
+        icons.removeAll()
+        save()
+    }
+
+    func toggle(_ index: Int) {
+        guard choices.indices.contains(index) else { return }
+        choices[index].enabled.toggle()
+        if !choices[index].enabled { history.forget(choices[index].app) }
+        save()
+    }
+
+    func forgetUnchecked() {
+        choices.removeAll { !$0.enabled }
+        icons.removeAll()
+        save()
+    }
+
+    var allowed: [SharedApp] {
+        choices.compactMap { $0.enabled && $0.app.matches() ? $0.app : nil }
+    }
+
+    func enabled(_ app: SharedApp) -> Bool {
+        choices.contains { $0.enabled && $0.app == app }
+    }
+
+    func permits(_ app: SharedApp) -> Bool {
+        enabled(app) && app.matches()
+    }
+
+    private func instances(_ app: SharedApp) -> [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: app.bundle).filter { !$0.isTerminated }
+    }
+
+    func running(_ app: SharedApp) -> Bool {
+        instances(app).contains { $0.bundleURL?.resolvingSymlinksInPath().path == app.path }
+    }
+
+    func validateForOpen(_ app: SharedApp) async -> Bool {
+        // Reopening a running copy can skip the bundle resource scan.
+        // If it quits during validation, refuse this OPEN instead of
+        // launching a new process on the strength of the lighter check.
+        let wasRunning = running(app)
+        let valid = await Task.detached(priority: .userInitiated) {
+            app.matches(full: !wasRunning, checkExecutable: true)
+        }.value
+        return valid && (!wasRunning || running(app))
+    }
+
+    func open(_ app: SharedApp, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        guard permits(app),
+              instances(app).allSatisfy({ $0.bundleURL?.resolvingSymlinksInPath().path == app.path })
+        else { completion(false); return }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        config.addsToRecentItems = false
+        config.promptsUserIfNeeded = false
+        NSWorkspace.shared.openApplication(at: app.url, configuration: config) { running, error in
+            let ok = error == nil && running?.bundleURL?.resolvingSymlinksInPath().path == app.path
+            DispatchQueue.main.async { completion(ok) }
+        }
+    }
+
+    func icon(_ app: SharedApp) -> Data {
+        if let image = icons[app] { return image }
+        let icon = NSWorkspace.shared.icon(forFile: app.path)
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 128, pixelsHigh: 128,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+            let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return Data() }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        icon.draw(in: NSRect(x: 0, y: 0, width: 128, height: 128), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        let data = bitmap.representation(using: .png, properties: [:]) ?? Data()
+        icons[app] = data
+        return data
+    }
+}
