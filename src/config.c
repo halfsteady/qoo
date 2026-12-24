@@ -258,6 +258,38 @@ static void settings_save(struct qoo_server *server) {
 	}
 }
 
+/* Per-connector settings. A person's list of permitted screens ("kept")
+ * and the screen chosen on the Lend page are separate choices. */
+static const char *const desktop_keys[] = {"desktop_access.", "desktop_closed.",
+	"desktops.", "desktop_colors.", "desktop_infinite.", NULL};
+
+const char *qoo_desktop_setting_screen(const char *key) {
+	for (int i = 0; desktop_keys[i]; i++) {
+		size_t n = strlen(desktop_keys[i]);
+		if (!strncmp(key, desktop_keys[i], n)) return key + n;
+	}
+	return NULL;
+}
+
+/* Write the copy together, leaving the original for when it comes back. */
+void qoo_copy_desktop_settings(struct qoo_output *out, const char *from) {
+	struct qoo_server *server = out->server;
+	int before = server->nkv;
+	for (int i = 0; desktop_keys[i]; i++) {
+		char key[96];
+		snprintf(key, sizeof(key), "%s%s", desktop_keys[i], from);
+		const char *value = qoo_setting_get(server, key);
+		if (value) {
+			snprintf(key, sizeof(key), "%s%s", desktop_keys[i], out->wlr_output->name);
+			setting_put(server, key, value);
+		}
+	}
+	if (before == server->nkv) return; // only the views were kept
+	settings_save(server);
+	qoo_desktop_output_init(out);
+	qoo_desktops_obey(server);
+}
+
 static const char *setting_env(const char *key) {
 	for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
 		if (!strcmp(key, settings[i].key)) {
@@ -273,9 +305,9 @@ bool qoo_setting_known(const char *key) {
 	if (!strcmp(key, "reopen")) {
 		return true;
 	}
-	static const char *const families[] = {"agent.", "desktops.",
-		"desktop_colors.", "desktop_closed.", "desktop_infinite.", "desktop_use.",
-		"desktop_access.", "people.", "person.", "installs", "kept"};
+	if (qoo_desktop_setting_screen(key)) return true;
+	static const char *const families[] = {"agent.", "desktop_use.",
+		"people.", "person.", "installs", "kept"};
 	for (size_t i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
 		if (!strncmp(key, families[i], strlen(families[i]))) {
 			return true;
