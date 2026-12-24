@@ -1177,9 +1177,14 @@ static bool build_quit_menu(struct qoo_sheet *sheet, struct qoo_server *server) 
 	char line[160];
 	snprintf(sheet->title, sizeof(sheet->title), "Quit qoo?");
 	if (windows) {
-		snprintf(line, sizeof(line), windows == 1 ? "One window is open. It will close "
-			"for everyone." : "%d windows are open. They will close for everyone.", windows);
+		const char *mode = qoo_setting_get(server, "reopen");
+		bool reopen = server->can_restart && server->reopen && (!mode || strcmp(mode, "off"));
+		snprintf(line, sizeof(line), windows == 1 ? "One window will close for everyone." :
+			"%d windows will close for everyone.", windows);
 		add_text(sheet, line);
+		if (reopen) {
+			add_text(sheet, "You can reopen apps, but unsaved work will be lost.");
+		}
 	}
 	if (server->can_restart) {
 		add_text(sheet, "Restart brings the screen back automatically.");

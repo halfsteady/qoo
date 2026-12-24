@@ -9090,7 +9090,14 @@ def test_restart_with_windows(s):
     s.spawn_window(1, "foot")
     s.cmd("key", 1, "alt+shift+e")
     assert sheet_row(s, "restart")["enabled"]
+    labels = [row["label"] for row in sheet(s)["rows"]]
+    assert "One window will close for everyone." in labels, labels
+    assert "You can reopen apps, but unsaved work will be lost." in labels, labels
     s.screenshot("restart")
+    s.cmd("key", 1, "Escape")
+    s.cmd("set", "reopen", "off")
+    s.cmd("key", 1, "alt+shift+e")
+    assert all("reopen" not in row["label"] for row in sheet(s)["rows"])
     s.cmd("key", 1, "Return")
     assert s.proc.wait(timeout=5) == 0
 
