@@ -1,8 +1,10 @@
 import Foundation
+import Synchronization
 
 // This catalog has no connection to Launch Services, real apps or permissions.
 @MainActor final class FakeApps: AppAccess {
     var allowed = [SharedApp]()
+    var watch: ShareWatch?
     var history = WindowHistory()
     var source: (any WindowSource)?
     var live = Set<SharedApp>()
@@ -12,9 +14,26 @@ import Foundation
     var hold = false
     var validating = false
     var valid = true
+    var pendingCatalog: CheckedContinuation<AppCatalog?, Never>?
+    var blockCatalog = false
+    var unavailable = false
+    var useCaptureGate = false
+    var lookups = 0
+    func lookupCatalog() async -> AppCatalog? {
+        lookups += 1
+        if unavailable { return nil }
+        if blockCatalog {
+            return await withCheckedContinuation { pendingCatalog = $0 }
+        }
+        return AppCatalog(apps: allowed, running: live, capture: source?.authorized == true)
+    }
 
-    func permits(_ app: SharedApp) -> Bool { allowed.contains(app) }
-    func running(_ app: SharedApp) -> Bool { live.contains(app) }
+    var localCatalog: AppCatalog? { AppCatalog(apps: allowed, running: live, capture: source?.authorized == true) }
+    func makeSource(capture: @escaping () -> Bool) -> (any WindowSource)? {
+        if useCaptureGate { (source as? FakeWindows)?.captureGate = capture }
+        return source
+    }
+    func enabled(_ app: SharedApp) -> Bool { allowed.contains(app) }
     func icon(_ app: SharedApp) -> Data { asked.append(app); return png }
     func validateForOpen(_ app: SharedApp) async -> Bool {
         validating = true
@@ -173,6 +192,8 @@ extension MenuTests {
         try check(packets.contains(try Host.status(false, .viewOnly, 1, false).packet()))
         print("PASS OPEN checked after validation, slow check notice, stale IDs, failed signatures and lock")
 
+        try await renewalChecks()
+        try await startupChecks(folder: folder)
         let local = try Local(folder: folder)
         let host = Sharing()
         var state = ScreenState.available
@@ -281,5 +302,296 @@ extension MenuTests {
         try check(lines.count == 7)
         print("PASS local check without viewer or capture, timeout progress and no late or cancelled logs")
         print("PASS relisten after two disconnects, lock ends sharing, explicit restart and Stop")
+    }
+
+    private enum Renewal { case recover, expire, revoke, captureOff }
+    static func renewalChecks() async throws {
+        for mode in [Renewal.recover, .expire, .revoke, .captureOff] {
+            try await renewal(mode)
+        }
+        print("PASS held catalog keeps ids and credit, drops input, resumes with a key picture and expires once")
+        print("PASS local uncheck while held and confirmed capture denial immediately remove streams")
+    }
+
+    private static func renewal(_ mode: Renewal) async throws {
+        let apps = FakeApps(), source = FakeWindows()
+        let app = SharedApp(bundle: "com.apple.TextEdit", name: "TextEdit",
+                            path: "/System/Applications/TextEdit.app", requirement: Data([1]))
+        apps.allowed = [app]
+        apps.source = source
+        apps.useCaptureGate = true
+        apps.blockCatalog = true
+        let owner = WindowOwner(app: 1, pid: 3, launched: .distantPast)
+        let info = WindowInfo(points: CGSize(width: 600, height: 500), title: "test")
+        source.rows = [ListedWindow(number: 11, owner: owner, info: info)]
+        var now: TimeInterval = 0
+        func snapshot(_ start: TimeInterval, capture: Bool = true) -> AppCatalog {
+            AppCatalog(apps: [app], running: [app], capture: capture, started: start)
+        }
+        var packets = [Packet](), reader = Framer()
+        var typing = true
+        var changes = [Bool]()
+        let session = try AppSession(apps: apps, available: { true }, initial: snapshot(0),
+                                     now: { now }, setExpired: { expired in
+                                         changes.append(expired)
+                                         if expired { typing = false }
+                                     }, inputStatus: { typing ? .allowed : .viewOnly }) { data in
+            try reader.feed(data) { packets.append($0); return true }
+        }
+        func complete(_ result: AppCatalog?) {
+            apps.pendingCatalog?.resume(returning: result)
+            apps.pendingCatalog = nil
+        }
+        defer { session.shutdown(); complete(nil) }
+        try session.receive(id: 0, message: .hello(0, "fake", 0, 0, 1, [1]))
+        try session.receive(id: 0, message: .show(true))
+        try session.tick()
+        try await wait { source.streams[11] != nil }
+        let stream = source.streams[11]!
+        try check(source.verified == [owner] && stream.session.mayPublish())
+        let key = try AccessUnit(avc: [1, 0x65], prefix: 1) { [Data([7]), Data([8])] }
+        let delta = try AccessUnit(avc: [1, 0x41], prefix: 1) { [] }
+        let window = stream.session
+        let token = window.generation
+        try window.publish(key, captured: 1, generation: token)
+        try window.publish(delta, captured: 2, generation: token)
+        try check(!window.ready && !window.needsKey)
+        var requests = [Bool]()
+        window.pictureDue = { requests.append($0) }
+        let before = packets.count
+        now = 1
+        try session.tick()
+        try await wait { apps.pendingCatalog != nil }
+        if mode == .captureOff {
+            complete(snapshot(1, capture: false))
+            try await wait { stream.stopped }
+            try check(packets.suffix(2) == [Host.windowGone.packet(id: 11), Host.status(false, .viewOnly, 0, false).packet()])
+            try check(session.shown == [1] && !source.authorized)
+            return
+        }
+        now = 2
+        try session.tick()
+        try check(window.mayPublish() && apps.lookups == 1)
+        now = 3
+        try check(!window.mayPublish())
+        let point = Location(x: 12, y: 20, geometry: 1, held: 0)
+        let actor = ActorID(cursor: 3, who: 1)
+        try session.receive(id: 11, message: .button(actor, 1, point, 0, true))
+        try session.receive(id: 11, message: .key(actor, 2, 0, 97, true, false, 0, "a"))
+        try session.receive(id: 11, message: .scroll(actor, 3, point, 0, 1, false, false))
+        try session.receive(id: 1, message: .open)
+        try session.tick()
+        let drops = try (1...3).map { try Host.result(UInt32($0), 4).packet(id: 11) }
+        let retry = try Host.notice(1, "The Mac is still checking its shared apps. Try again.").packet()
+        try check(Array(packets.dropFirst(before)) == drops + [retry])
+        try check(!stream.stopped && session.shown == [1] && apps.lookups == 1 && typing)
+        try check(changes.isEmpty && source.authorized && apps.opened.isEmpty)
+        if mode == .revoke {
+            apps.allowed = []
+            try session.refresh()
+            try check(stream.stopped && session.shown.isEmpty)
+            try check(packets.suffix(2) == [Host.windowGone.packet(id: 11), Host.appGone.packet(id: 1)])
+            return
+        }
+        let afterInput = packets.count
+        now = mode == .expire ? 9.99 : 5
+        try session.tick()
+        try window.publish(delta, captured: 3, generation: token)
+        try check(packets.count == afterInput && !stream.stopped)
+        if mode == .expire {
+            now = 10
+            try session.tick()
+            try session.tick()
+            try session.refresh()
+            let expired = try Host.notice(1, "The Mac cannot check its shared apps.").packet()
+            try check(Array(packets.dropFirst(afterInput)) == [expired, Host.windowGone.packet(id: 11),
+                                                               Host.appGone.packet(id: 1)])
+            try check(changes == [true] && !typing && stream.stopped && session.shown.isEmpty)
+        }
+        let beforeLate = packets.count
+        complete(snapshot(1))
+        try await wait { (try? session.tick()) != nil && apps.pendingCatalog != nil }
+        try check(packets.count == beforeLate && !window.mayPublish() && apps.lookups == 2)
+        complete(snapshot(now))
+        if mode == .expire {
+            try await wait { session.shown == [2] }
+            try check(changes == [true, false] && !typing)
+            try check(packets.contains(Host.status(true, .viewOnly, 0, false).packet()))
+            try check(!packets.contains(Host.status(false, .viewOnly, 0, false).packet()))
+            return
+        }
+        try await wait { !requests.isEmpty }
+        try check(requests == [true] && changes.isEmpty && typing && window.mayPublish())
+        try check(!window.ready && window.needsKey && packets.count == beforeLate)
+        try session.receive(id: 11, message: .shown(1, 0))
+        try check(window.ready && window.needsKey && source.streams[11] === stream && !stream.stopped)
+        try window.publish(delta, captured: 4, generation: token)
+        try check(packets.count == beforeLate)
+        try window.publish(key, captured: 5, generation: window.generation)
+        let picture = packets.last!
+        var fields = Fields(picture.body)
+        try check(picture.kind == 0x22 && picture.id == 11 && !window.ready)
+        try check(fields.u32() == 3 && fields.u32() == 1 && fields.u32() == 0)
+        try check(fields.u8() == 1 && fields.flag())
+    }
+
+    static func startupChecks(folder: String) async throws {
+        let local = try Local(folder: folder)
+        let host = Sharing()
+        host.screen = { .available }
+        let apps = FakeApps()
+        apps.allowed = [SharedApp(bundle: "org.fixture.fake", name: "Fake", path: "/fake", requirement: Data([1]))]
+        var body = Body()
+        body.put(UInt32(0x514d4143))
+        body.put(UInt16(1))
+        body.put(UInt16(0))
+        try body.string("probe")
+        for v: Float in [0, 0, 1] { try body.float(v) }
+        body.byte(1)
+        body.byte(1)
+        var ping = Body()
+        ping.put(UInt64(42))
+        let request = try Packet(kind: 0x101, id: 0, body: body.data).framed() +
+            Packet(kind: 0x150, id: 0, body: ping.data).framed()
+        let greeting = try Host.hello("qoo-mac/1").packet().framed()
+
+        func connect(_ prefix: Int? = nil) throws -> FileHandle {
+            let file = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
+            // Intentionally hold main until the worker sends HELLO.
+            var event = pollfd(fd: file.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            try check(poll(&event, 1, 1000) == 1)
+            try check(file.readData(ofLength: greeting.count) == greeting)
+            try file.write(contentsOf: request.prefix(prefix ?? request.count))
+            return file
+        }
+
+        func releaseCatalog() {
+            let late = AppCatalog(apps: apps.allowed, running: [], capture: false)
+            apps.pendingCatalog?.resume(returning: late)
+            apps.pendingCatalog = nil
+        }
+
+        let events = Mutex([String]())
+        host.makeWatch = {
+            ShareWatch(interval: .milliseconds(20), warnAfter: 0.1, disconnectAfter: 0.3) { line in
+                events.withLock { $0.append(line) }
+            }
+        }
+        var activities = 0
+        host.beginActivity = {
+            activities += 1
+            return { activities -= 1 }
+        }
+        var lines = [String]()
+        apps.history = WindowHistory { lines.append($0) }
+        apps.blockCatalog = true
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        let first = try connect()
+        try await wait { apps.pendingCatalog != nil && host.phase == .preparing }
+        try check(!host.canEnableInput && host.viewer == nil)
+        try first.close()
+        try await wait { host.phase == .waiting }
+        apps.blockCatalog = false
+        let second = try connect()
+        try await wait { host.viewer == "probe" }
+        releaseCatalog()
+        var packets = [Packet](), framer = Framer()
+        try await wait {
+            var event = pollfd(fd: second.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            if poll(&event, 1, 0) == 1 {
+                let data = second.availableData
+                try? framer.feed(data) { packets.append($0); return true }
+            }
+            return packets.count >= 3
+        }
+        try check(packets.map(\.kind) == [3, 0x10, 0x50])
+        try check(packets.last == Host.pong(42).packet())
+        try check(host.viewer == "probe" && !host.allowInput)
+        try check(lines == ["viewer=preparing", "viewer=left", "viewer=preparing", "viewer=catalog", "viewer=ready"])
+        // Stall main after READY, leaving only the worker able to close
+        // the connection. Recovery must not reuse this viewer's identity.
+        try check(activities == 1 && apps.watch != nil)
+        apps.watch?.mark(.attach)
+        apps.watch?.catalog(.capture)
+        apps.watch?.scan(.rows)
+        var blocked = pollfd(fd: second.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        try check(poll(&blocked, 1, 2000) == 1 && second.readData(ofLength: 1).isEmpty)
+        try await wait { host.phase == .waiting && events.withLock { $0.count >= 2 } }
+        let reports = events.withLock { $0 }
+        try check(reports.count == 2 && reports[0].hasPrefix("main=stalled at=attach seconds="))
+        try check(reports[0].hasSuffix(" catalog=capture scan=rows") && reports[1].hasPrefix("main=recovered seconds="))
+        try second.close()
+        try check(host.viewer == nil && activities == 1)
+        let after = try connect()
+        try await wait { host.viewer == "probe" }
+        host.stop()
+        try await wait { host.phase == .idle }
+        try after.close()
+        try check(activities == 0 && apps.watch == nil)
+        host.makeWatch = nil
+        host.screen = { .locked }
+        host.start(folder: folder, apps: apps)
+        try check(host.phase == .idle && activities == 0)
+        host.screen = { .available }
+        print("PASS main stall after READY, one report and recovery, EOF, reconnect, activity released on Stop and lock")
+
+        host.startupTimeout = .milliseconds(400)
+        apps.blockCatalog = true
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        let stalled = try connect()
+        try await wait { apps.pendingCatalog != nil }
+        try await wait { host.phase == .waiting && host.problem != nil }
+        try check(lines.last == "viewer=expired")
+        try check(try stalled.readToEnd() == Host.bye(3, ViewerStart.Failure.expired.rawValue).packet().framed())
+        try stalled.close()
+        releaseCatalog()
+        apps.unavailable = true
+        let unavailable = try connect()
+        try await wait { host.phase == .waiting && host.problem == ViewerStart.Failure.unavailable.rawValue }
+        try check(try unavailable.readToEnd() == Host.bye(3, ViewerStart.Failure.unavailable.rawValue).packet().framed())
+        try check(lines.last == "viewer=unavailable")
+        try unavailable.close()
+        apps.unavailable = false
+
+        let split = try connect(7)
+        try await wait { apps.pendingCatalog != nil && host.startup?.buffered == 7 }
+        releaseCatalog()
+        try await wait { host.phase == .connected }
+        try check(host.viewer == nil)
+        try split.write(contentsOf: request.dropFirst(7))
+        try await wait { host.viewer == "probe" }
+        try split.close()
+        try await wait { host.phase == .waiting }
+        let revoked = try connect()
+        try await wait { apps.pendingCatalog != nil }
+        host.appsChanged()
+        try await wait { host.phase == .waiting }
+        releaseCatalog()
+        try revoked.close()
+        let stopped = try connect()
+        try await wait { apps.pendingCatalog != nil }
+        host.stop()
+        try await wait { host.phase == .idle }
+        try stopped.close()
+        releaseCatalog()
+        try check(host.viewer == nil && !host.allowInput)
+        try check(lines.last == "viewer=cancelled")
+
+        apps.blockCatalog = false
+        host.start(folder: folder, apps: apps)
+        try await wait { host.phase == .waiting }
+        let silent = FileHandle(fileDescriptor: try local.connectViewer(), closeOnDealloc: true)
+        try await wait { host.phase == .connected }
+        try check(silent.readData(ofLength: greeting.count) == greeting)
+        // Hold main after handoff. Only the worker can shut the socket down.
+        var eof = pollfd(fd: silent.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        try check(poll(&eof, 1, 1500) == 1 && silent.readData(ofLength: 1).isEmpty)
+        try await wait { host.phase == .waiting }
+        try silent.close()
+        host.stop()
+        try await wait { host.phase == .idle }
+        print("PASS worker HELLO, stalled catalog EOF, reconnect, STATUS/APP/PONG order, deadline, revoke and Stop")
     }
 }

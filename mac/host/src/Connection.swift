@@ -8,9 +8,9 @@ final class Connection {
     private(set) var ended = false
     private let output: (Data) throws -> Void
 
-    init(output: @escaping (Data) throws -> Void) throws {
+    init(helloSent: Bool = false, output: @escaping (Data) throws -> Void) throws {
         self.output = output
-        try send(.hello("qoo-mac/1"))
+        if !helloSent { try send(.hello("qoo-mac/1")) }
     }
 
     // A window outside the wire's range stays local. Do not send pictures
@@ -69,6 +69,9 @@ struct PictureCredit {
     private(set) var last: UInt32 = 0
     private var retired: UInt32 = 0
     var available: Bool { live && last - retired < 2 }
+
+    // A local pause does not acknowledge pictures already on the wire.
+    mutating func requireKey() { needsKey = true }
 
     mutating func reset(live: Bool) {
         self.live = live

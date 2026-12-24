@@ -33,20 +33,26 @@ struct WindowVisibility {
     private var current = [UInt32: SCWindow]()
     private var owners = [WindowOwner: SharedApp]()
 
-    init(library: AppLibrary) { self.library = library }
+    private let capture: () -> Bool
 
-    var authorized: Bool { CGPreflightScreenCaptureAccess() }
+    init(library: AppLibrary, capture: @escaping () -> Bool) {
+        self.library = library
+        self.capture = capture
+    }
 
-    // Cache by launch, never by PID alone. Recheck the local choice each
-    // scan, and both the bundle and running code before every attachment.
-    private func owner(_ app: SharedApp, id: UInt32, pid: pid_t, attaching: Bool = false) -> WindowOwner? {
-        guard library.enabled(app), let process = NSRunningApplication(processIdentifier: pid),
+    var authorized: Bool { capture() }
+
+    // Copy only pid and bundle data to the worker. SCWindow stays on main.
+    private nonisolated static func owner(_ app: SharedApp, id: UInt32, pid: pid_t,
+                                          cached: [WindowOwner: SharedApp] = [:]) -> WindowOwner? {
+        guard !Task.isCancelled, let process = NSRunningApplication(processIdentifier: pid),
               !process.isTerminated, process.bundleIdentifier == app.bundle,
               let launch = process.launchDate else { return nil }
         let who = WindowOwner(app: id, pid: pid, launched: launch)
-        if !attaching && owners[who] == app { return who }
+        // Only inventory may reuse a verification for this exact launch.
+        if cached[who] == app { return who }
         guard process.bundleURL?.resolvingSymlinksInPath().path == app.path,
-              app.matches(), app.matchesProcess(pid) else { return nil }
+              app.matches(), app.matchesProcess(pid), !process.isTerminated else { return nil }
         return who
     }
 
@@ -56,7 +62,7 @@ struct WindowVisibility {
         let sharing: ListedWindow.Sharing
     }
 
-    private func visibleWindows(_ selected: [pid_t: WindowOwner]) throws -> [UInt32: Visible] {
+    private nonisolated static func visibleWindows(_ selected: [pid_t: WindowOwner]) throws -> [UInt32: Visible] {
         guard !selected.isEmpty else { return [:] }
         guard let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
         else { throw VideoError("Cannot determine window visibility") }
@@ -77,18 +83,32 @@ struct WindowVisibility {
     func list(_ apps: [UInt32: SharedApp]) async throws -> (windows: [ListedWindow], omitted: Set<UInt32>) {
         try Task.checkCancellation()
         guard authorized else { throw VideoError("Screen Recording unavailable") }
+        let watch = library.watch
+        watch?.mark(.rows)
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         try Task.checkCancellation()
         guard authorized else { throw VideoError("Screen Recording unavailable") }
-        var selected = [pid_t: WindowOwner]()
-        var verified = [WindowOwner: SharedApp]()
-        for app in content.applications {
-            guard let (id, choice) = apps.first(where: { $0.value.bundle == app.bundleIdentifier }),
-                  let who = owner(choice, id: id, pid: app.processID) else { continue }
-            selected[app.processID] = who
-            verified[who] = choice
+        let candidates = content.applications.compactMap { process -> (pid_t, UInt32, SharedApp)? in
+            guard let (id, choice) = apps.first(where: { $0.value.bundle == process.bundleIdentifier }),
+                  library.enabled(choice) else { return nil }
+            return (process.processID, id, choice)
         }
-        let visible = try visibleWindows(selected)
+        let (selected, verified, visible, ax) = try await Task.detached(priority: .userInitiated) { [owners] in
+            watch?.scan(.signature)
+            var selected = [pid_t: WindowOwner]()
+            var verified = [WindowOwner: SharedApp]()
+            for (pid, id, choice) in candidates {
+                guard let who = Self.owner(choice, id: id, pid: pid, cached: owners) else { continue }
+                selected[pid] = who
+                verified[who] = choice
+            }
+            watch?.scan(.rows)
+            let visible = try Self.visibleWindows(selected)
+            watch?.scan(.ax)
+            return (selected, verified, visible, AXIsProcessTrusted())
+        }.value
+        try Task.checkCancellation()
+        guard authorized else { throw VideoError("Screen Recording unavailable") }
         var found = [UInt32: SCWindow]()
         var rows = [ListedWindow]()
         var omitted = Set<UInt32>()
@@ -116,7 +136,7 @@ struct WindowVisibility {
         }
         // Optional read-only metadata for the selected processes. Keep app
         // messaging off the UI thread, and SCWindow objects on it.
-        if !rows.isEmpty, AXIsProcessTrusted() {
+        if !rows.isEmpty, ax {
             let pids = Set(rows.map { $0.owner.pid })
             let evidence = await withTaskGroup(of: [WindowEvidence].self) { group in
                 for pid in pids { group.addTask { WindowEvidence.read(pid) } }
@@ -142,22 +162,36 @@ struct WindowVisibility {
                 row.ax = .ambiguous
                 excluded.append(row)
             }
-            verified = verified.filter { who, app in
-                owner(app, id: who.app, pid: who.pid) == who
-            }
-            rows.removeAll { verified[$0.owner] == nil }
-            excluded.removeAll { verified[$0.owner] == nil }
         }
+        owners = verified.filter { library.enabled($0.value) }
+        rows.removeAll { owners[$0.owner] == nil }
+        excluded.removeAll { owners[$0.owner] == nil }
         current = found
-        owners = verified
         return (rows + excluded, omitted)
+    }
+
+    private var approved = Set<WindowOwner>()
+    func verifyAttachments(_ candidates: Set<WindowOwner>) async {
+        approved = []
+        guard !candidates.isEmpty else { return }
+        let checking = owners.filter { candidates.contains($0.key) && library.enabled($0.value) }
+        library.watch?.scan(.attach)
+        let valid = await Task.detached(priority: .userInitiated) {
+            Set(checking.compactMap { who, app in
+                Self.owner(app, id: who.app, pid: who.pid) == who ? who : nil
+            })
+        }.value
+        if !Task.isCancelled { approved = valid }
     }
 
     func attach(_ window: ListedWindow, session: WindowSession,
                 failed: @escaping () -> Void) throws -> any WindowStream {
+        library.watch?.mark(.attach)
         guard authorized, let selected = current[window.number], let app = owners[window.owner],
               selected.owningApplication?.processID == window.owner.pid,
-              owner(app, id: window.owner.app, pid: window.owner.pid, attaching: true) == window.owner
+              approved.contains(window.owner), library.enabled(app),
+              let process = NSRunningApplication(processIdentifier: window.owner.pid),
+              !process.isTerminated, process.launchDate == window.owner.launched
         else { throw VideoError("Window owner changed") }
         let filter = SCContentFilter(desktopIndependentWindow: selected)
         return WindowCapture(filter: filter, window: selected, session: session) { _ in failed() }

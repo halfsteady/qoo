@@ -27,6 +27,14 @@ import UniformTypeIdentifiers
     private var quitting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let log = WindowLog()
+        host.makeWatch = { ShareWatch(log: log.submit) }
+        host.beginActivity = {
+            let process = ProcessInfo.processInfo
+            let token = process.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                              reason: "Sharing selected apps with Qoo")
+            return { process.endActivity(token) }
+        }
         menu.autoenablesItems = false
         menu.delegate = self
         for row in [state, account, viewer, selection, error] {
@@ -132,6 +140,7 @@ import UniformTypeIdentifiers
         guard library.choices.indices.contains(item.tag) else { return }
         let choice = library.choices[item.tag]
         if !choice.enabled {
+            library.watch?.mark(.signature)
             guard choice.app.matches() else {
                 explain("App unavailable", "Select this app again if it moved or its signature changed.")
                 return
@@ -210,14 +219,15 @@ import UniformTypeIdentifiers
 
     private func update() {
         let idle = host.phase == .idle
-        let connected = [.connected, .choosing, .sharing].contains(host.phase)
+        let connected = [.preparing, .connected, .choosing, .sharing].contains(host.phase)
         let active = host.phase == .sharing || host.sharingApps
         let icon = active ? "rectangle.inset.filled.and.person.filled" : "macwindow"
         let button = item.button
         button?.image = NSImage(systemSymbolName: icon, accessibilityDescription: "Qoo Mac Host")
         button?.imagePosition = .imageLeading
         button?.title = active ? " Qoo · Sharing" : " Qoo"
-        if host.checkingTyping { button?.title = " Qoo · Sharing · Switch apps now" }
+        if host.phase == .preparing { button?.title = " Qoo · Sharing · Checking apps" }
+        else if host.checkingTyping { button?.title = " Qoo · Sharing · Switch apps now" }
         else if host.typingReport != nil { button?.title = " Qoo · Sharing · Check ready" }
         check.isHidden = !host.sharingApps
         check.isEnabled = host.canCheckTyping && !host.checkingTyping
@@ -225,7 +235,8 @@ import UniformTypeIdentifiers
         report.isHidden = host.typingReport == nil && !host.checkingTyping
         report.title = host.typingReport ?? "Click another app within three seconds and reopen this menu."
         button?.toolTip = "Qoo Mac Host — \(host.phase.rawValue)"
-        state.title = host.phase.rawValue
+        state.title = host.phase == .connected && host.viewer == nil
+            ? "Connected · Waiting for viewer greeting…" : host.phase.rawValue
         account.isHidden = !connected
         account.title = "Local account · \(NSUserName())"
         viewer.isHidden = host.viewer == nil
@@ -235,7 +246,8 @@ import UniformTypeIdentifiers
         input.state = host.allowInput ? .on : .off
         let trusted = host.sharingApps && host.trusted()
         input.isEnabled = host.allowInput || (host.canEnableInput && trusted)
-        if !trusted { hint.title = "TextEdit only · Accessibility required for Qoo Mac Host" }
+        if host.catalogExpired { hint.title = "The Mac cannot check its shared apps. Retrying…" }
+        else if !trusted { hint.title = "TextEdit only · Accessibility required for Qoo Mac Host" }
         else if !host.canEnableInput { hint.title = "TextEdit only · Connect a viewer first" }
         else { hint.title = "Background TextEdit documents only · Resets on disconnect" }
         let scope = host.inputStatus == .allowed ? "TextEdit input enabled" : "Checked apps · View only"

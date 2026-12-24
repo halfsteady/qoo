@@ -48,6 +48,14 @@ import Foundation
 
     init(log: @escaping (String) -> Void = { _ in }) { self.log = log }
 
+    enum ViewerStage: String {
+        case preparing, catalog, ready, expired, cancelled, left, unavailable
+    }
+
+    func viewer(_ stage: ViewerStage) {
+        log("viewer=\(stage.rawValue)")
+    }
+
     func typing(_ trace: TypingTrace, reason: InputReason?) {
         log(trace.line(reason))
     }

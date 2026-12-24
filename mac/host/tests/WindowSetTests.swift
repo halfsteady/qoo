@@ -16,7 +16,12 @@ import CoreGraphics
 }
 
 @MainActor final class FakeWindows: WindowSource {
-    var authorized = false
+    var captureGate: (() -> Bool)?
+    private var granted = false
+    var authorized: Bool {
+        get { captureGate?() ?? granted }
+        set { granted = newValue }
+    }
     var rows = [ListedWindow]()
     var streams = [UInt32: FakeStream]()
     var hold = false
@@ -39,6 +44,9 @@ import CoreGraphics
         if fail { throw VideoError("Unavailable") }
         return (result, omitted)
     }
+
+    var verified = Set<WindowOwner>()
+    func verifyAttachments(_ candidates: Set<WindowOwner>) async { verified = candidates }
 
     func attach(_ window: ListedWindow, session: WindowSession,
                 failed: @escaping () -> Void) throws -> any WindowStream {
@@ -93,7 +101,7 @@ extension MenuTests {
         source.authorized = true
         source.rows = [ListedWindow(number: 11, owner: one, info: info, visible: false)]
         try await scan()
-        try check(source.streams.isEmpty)
+        try check(source.streams.isEmpty && source.verified.isEmpty)
         let sheet = ListedWindow(number: 12, owner: one, info: WindowInfo(points: dialog.size, title: "Child"))
         let parent = ListedWindow(number: 11, owner: one, info: info)
         let other = ListedWindow(number: 21, owner: two, info: info)
@@ -142,7 +150,7 @@ extension MenuTests {
         source.rows = rows
         source.rows[1].visible = false
         try await scan()
-        try check(source.streams[11]?.stopped == false && packets.count == notices)
+        try check(source.streams[11]?.stopped == false && packets.count == notices && source.verified.isEmpty)
         source.omitted = [2]
         try await scan()
         try check(packets.count == notices)

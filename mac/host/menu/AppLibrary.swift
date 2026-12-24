@@ -62,8 +62,12 @@ extension SharedApp {
         var enabled: Bool
     }
 
+    var watch: ShareWatch?
     let history = WindowHistory(log: WindowLog().submit)
-    var source: (any WindowSource)? { MacWindows(library: self) }
+    var localCatalog: AppCatalog? { nil }
+    func makeSource(capture: @escaping () -> Bool) -> (any WindowSource)? {
+        MacWindows(library: self, capture: capture)
+    }
     private let defaults: UserDefaults
     private let key = "LocalAppChoices"
     private let launchKey = "ShareOnLaunchApps"
@@ -149,40 +153,58 @@ extension SharedApp {
     }
 
     var allowed: [SharedApp] {
-        choices.compactMap { $0.enabled && $0.app.matches() ? $0.app : nil }
+        watch?.mark(.signature)
+        return choices.compactMap { $0.enabled && $0.app.matches() ? $0.app : nil }
     }
 
     func enabled(_ app: SharedApp) -> Bool {
         choices.contains { $0.enabled && $0.app == app }
     }
 
-    func permits(_ app: SharedApp) -> Bool {
-        enabled(app) && app.matches()
+    // Isolate potentially slow security, Launch Services and privacy
+    // checks. Bound calls that survive cancellation in a system API.
+    private var lookups = 0
+    func lookupCatalog() async -> AppCatalog? {
+        guard lookups < 2 else { return nil }
+        lookups += 1
+        defer { lookups -= 1 }
+        let choices = checked
+        let started = ProcessInfo.processInfo.systemUptime
+        let job = Task.detached(priority: .userInitiated) { [watch] in
+            watch?.catalog(.capture)
+            let capture = CGPreflightScreenCaptureAccess()
+            watch?.catalog(.signature)
+            let apps = choices.filter { !Task.isCancelled && $0.matches() }
+            let running = Set(apps.filter { app in
+                !Task.isCancelled && Self.instances(app).contains {
+                    $0.bundleURL?.resolvingSymlinksInPath().path == app.path
+                }
+            })
+            return AppCatalog(apps: apps, running: running, capture: capture, started: started)
+        }
+        let catalog = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+        guard !Task.isCancelled, checked == choices else { return nil }
+        return catalog
     }
 
-    private func instances(_ app: SharedApp) -> [NSRunningApplication] {
+    private nonisolated static func instances(_ app: SharedApp) -> [NSRunningApplication] {
         NSRunningApplication.runningApplications(withBundleIdentifier: app.bundle).filter { !$0.isTerminated }
     }
 
-    func running(_ app: SharedApp) -> Bool {
-        instances(app).contains { $0.bundleURL?.resolvingSymlinksInPath().path == app.path }
-    }
-
     func validateForOpen(_ app: SharedApp) async -> Bool {
-        // Reopening a running copy can skip the bundle resource scan.
-        // If it quits during validation, refuse this OPEN instead of
-        // launching a new process on the strength of the lighter check.
-        let wasRunning = running(app)
-        let valid = await Task.detached(priority: .userInitiated) {
-            app.matches(full: !wasRunning, checkExecutable: true)
+        return await Task.detached(priority: .userInitiated) {
+            let running = Self.instances(app)
+            guard running.allSatisfy({ $0.bundleURL?.resolvingSymlinksInPath().path == app.path }),
+                  app.matches(full: running.isEmpty, checkExecutable: true) else { return false }
+            let current = Self.instances(app)
+            return (running.isEmpty || !current.isEmpty) &&
+                current.allSatisfy { $0.bundleURL?.resolvingSymlinksInPath().path == app.path }
         }.value
-        return valid && (!wasRunning || running(app))
     }
 
     func open(_ app: SharedApp, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
-        guard permits(app),
-              instances(app).allSatisfy({ $0.bundleURL?.resolvingSymlinksInPath().path == app.path })
-        else { completion(false); return }
+        guard enabled(app) else { completion(false); return }
+        watch?.mark(.open)
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
         config.addsToRecentItems = false
@@ -195,6 +217,7 @@ extension SharedApp {
 
     func icon(_ app: SharedApp) -> Data {
         if let image = icons[app] { return image }
+        watch?.mark(.icon)
         let icon = NSWorkspace.shared.icon(forFile: app.path)
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 128, pixelsHigh: 128,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
