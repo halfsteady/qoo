@@ -16,17 +16,20 @@ private final class FakeDocument: DocumentTree, TextLayout {
     var scrollMoves = true, value = 0.5
     var sheet = false
     func sheetFree() -> Bool { !sheet }
-    func validateWindow() throws { if front { throw InputOutcome.denied } }
-    func mainWindow() -> Int? { main }
+    var missing: InputReason?
+    func validateWindow() throws { if front { throw InputReason.front } }
+    func mainWindow() -> Int? { missing == .main ? nil : main }
     var delay = 0
     func focusedWindow() -> Int? {
         if delay > 0 { delay -= 1; return 2 }
-        return focused
+        return missing == .focuswindow ? nil : focused
     }
-    func focusedElement() -> Int? { field }
+    func focusedElement() -> Int? { missing == .focuselement ? nil : field }
     func windowOf(_ node: Int) -> Int? { node < 20 ? 1 : 2 }
     func hit(_ point: CGPoint) -> Int? { main != window || point.x > 80 ? 20 : hitID }
     func editable(_ node: Int) -> Bool { role == .area }
+    var writable = true
+    func canType(_ node: Int) -> Bool { writable }
     func toggleState(_ node: Int) -> Bool? { role == .checkbox || role == .radio ? checked : nil }
     func radio(_ node: Int) -> Bool { role == .radio }
     func press(_ node: Int) { writes.append("press"); if toggles { checked.toggle() } }
@@ -64,10 +67,41 @@ private final class FakeDocument: DocumentTree, TextLayout {
 extension MenuTests {
     static func documentChecks() async throws {
         var tree = FakeDocument()
+        func diagnosis() throws -> InputReason? {
+            do { try tree.checkTyping(); return nil }
+            catch let why as InputReason { return why }
+        }
+        try check(diagnosis() == nil && tree.writes.isEmpty)
+        for why in [InputReason.main, .focuswindow, .focuselement] {
+            tree = FakeDocument()
+            tree.missing = why
+            try check(diagnosis() == why && tree.writes.isEmpty && tree.reads == 0)
+        }
+        tree = FakeDocument()
+        tree.main = 2
+        try check(diagnosis() == .othermain && tree.writes.isEmpty)
+        tree.main = 1
+        tree.focused = 2
+        try check(diagnosis() == .otherwindow && tree.writes.isEmpty)
+        tree.focused = 1
+        tree.field = 20
+        try check(diagnosis() == .elementwindow && tree.writes.isEmpty)
+        tree = FakeDocument()
+        tree.role = .secure
+        try check(diagnosis() == .control && tree.reads == 0 && tree.writes.isEmpty)
+        tree.role = .area
+        tree.sheet = true
+        try check(diagnosis() == .sheet && tree.reads == 0 && tree.writes.isEmpty)
+        tree.sheet = false
+        tree.writable = false
+        try check(diagnosis() == .readonly && tree.writes.isEmpty)
+        print("PASS read-only typing check distinguishes missing and conflicting focus, sheet and protected controls")
+        tree = FakeDocument()
         let key = DocumentAction.key(TextKey(0, letter: 0, held: 0, text: "É")!)
         let p = CGPoint(x: 21, y: 5), click = DocumentAction.click(p, p)
         @MainActor func outcome(_ action: DocumentAction) async throws -> InputOutcome {
             do { _ = try await tree.apply(action, anchor: nil); return .passed }
+            catch let error as InputReason { return error.outcome }
             catch let error as InputOutcome { return error }
         }
         tree.main = 2
