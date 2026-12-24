@@ -135,6 +135,11 @@ static int high(const char *font) {
 	return h;
 }
 
+/* Of a heading that may take more than one line. Its first is where that of a short one is. */
+static int heading_height(const char *text, int width) {
+	return qoo_text_block(NULL, FONT_SMALL, text, 0, 0, width, 8, NULL) + 22 - high(FONT_SMALL);
+}
+
 /* ---- what there is to say of somebody ------------------------------------- */
 
 static bool is_here(struct qoo_person *who) {
@@ -901,8 +906,8 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		desktop_name(app, at->output, at->desktop, name, sizeof(name));
 		snprintf(id, sizeof(id), "column-%d", app->first + c + 1);
 		// Leave room for the rows on a short screen. The picker has the full name.
-		int h = qoo_text_block(NULL, FONT_SMALL, name, 0, 0, each, 8, NULL);
-		if (h < 22 || h > page->height / 6) h = 22;
+		int h = heading_height(name, each);
+		if (h > page->height / 6) h = 22;
 		add(app, PANE_TOP, LOOK_HEAD, DO_NOTHING, id, name, x + names + GAP + (c + 1) * (each + GAP),
 			y, each, h);
 		if (h > heading) heading = h;
@@ -1064,8 +1069,7 @@ static void build_pick(struct qoo_qooers *app) {
 	w = w > app->w - 16 ? app->w - 16 : w;
 	add(app, PANE_PICK, LOOK_PLATE, DO_NOTHING, "plate", "", 0, 0, w, 10);
 	int plate = app->n - 1;
-	int heading = qoo_text_block(NULL, FONT_SMALL, title, 0, 0, w - 28, 8, NULL);
-	if (heading < 22) heading = 22;
+	int heading = heading_height(title, w - 28);
 	add(app, PANE_PICK, LOOK_HEAD, DO_NOTHING, "pick-title", title, 14, y, w - 28, heading);
 	y += heading + 4;
 	if (can_undo) {
@@ -1427,7 +1431,8 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 	}
 	case LOOK_HEAD:
 		if (b->height > 22) {
-			qoo_text_block(cr, FONT_SMALL, p->label, b->x, b->y, b->width, 8, dim_color);
+			qoo_text_block(cr, FONT_SMALL, p->label, b->x, b->y + (22 - high(FONT_SMALL)) / 2.0,
+				b->width, 8, dim_color);
 		} else {
 			qoo_text_name(cr, FONT_SMALL, p->label, b->x, b->y + (b->height - high(FONT_SMALL)) / 2.0,
 				b->width, dim_color);
