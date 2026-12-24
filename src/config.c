@@ -197,7 +197,7 @@ static void setting_store(struct qoo_server *server, const char *key,
 	server->nkv++;
 }
 
-static void setting_put(struct qoo_server *server, const char *key,
+void qoo_setting_put(struct qoo_server *server, const char *key,
 		const char *given) {
 	/* One line each: whatever would end it early becomes a space. */
 	char *value = given ? strdup(given) : NULL;
@@ -227,7 +227,7 @@ static void settings_unsaved(struct qoo_server *server, const char *path) {
 	}
 }
 
-static void settings_save(struct qoo_server *server) {
+void qoo_settings_save(struct qoo_server *server) {
 	char path[512], tmp[540], dir[512];
 	qoo_settings_path(path, sizeof(path));
 	if (!path[0]) {
@@ -281,11 +281,11 @@ void qoo_copy_desktop_settings(struct qoo_output *out, const char *from) {
 		const char *value = qoo_setting_get(server, key);
 		if (value) {
 			snprintf(key, sizeof(key), "%s%s", desktop_keys[i], out->wlr_output->name);
-			setting_put(server, key, value);
+			qoo_setting_put(server, key, value);
 		}
 	}
 	if (before == server->nkv) return; // only the views were kept
-	settings_save(server);
+	qoo_settings_save(server);
 	qoo_desktop_output_init(out);
 	qoo_desktops_obey(server);
 }
@@ -341,8 +341,8 @@ static void settings_fill(void) {
 /* Change a setting now, and keep it. NULL forgets it. */
 void qoo_setting_set(struct qoo_server *server, const char *key,
 		const char *value) {
-	setting_put(server, key, value);
-	settings_save(server);
+	qoo_setting_put(server, key, value);
+	qoo_settings_save(server);
 	const char *env = setting_env(key);
 	if (env) {
 		char *expanded = value && !strcmp(key, "wallpaper") ?
@@ -425,7 +425,7 @@ static void settings_load(struct qoo_server *server) {
 		}
 		*equals = '\0';
 		char *key = trim(text), *value = trim(equals + 1);
-		setting_put(server, key, value);
+		qoo_setting_put(server, key, value);
 		const char *env = setting_env(key);
 		if (env) {
 			char *expanded = !strcmp(key, "wallpaper") ? expand_home(value) :

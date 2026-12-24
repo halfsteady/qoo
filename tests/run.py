@@ -5574,6 +5574,67 @@ def test_reopen_when_the_apps_go_first(s):
         home.offer(q, 0)
 
 
+def test_reopen_named_account(s):
+    """Offers follow the named account across a restart. Removing the account
+    takes its unanswered offer away, even when the name is used again."""
+    home = Reopening(s)
+
+    def arrive(q, who):
+        return q.cmd("audience", "new", f"person={who}", "screen=900x680")["audience"]["cursor"]
+
+    with home.session("first") as q:
+        q.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
+        work = q.cmd("person", "named", "Studio")["person"]
+        home.launch(q, "scribble")
+        home.launch(q, "notebook", arrive(q, work["id"]))
+    key = "a:" + work["account"] + "|"
+    assert key in read(home.state) and "Studio" not in read(home.state)
+    with home.session("return", asks=True) as q:
+        who = person(q, "Studio")
+        cursor = arrive(q, who)
+        q.cmd("move", cursor, 300, 300)
+        wait_for(lambda: home.card(q, cursor), "the named account's question")
+        assert sheet(q, cursor)["title"] == "Welcome back, Studio"
+        assert home.card(q, cursor) == ({"Desktop 1": [("notebook", "You")]}, ["Not now", "Open it"])
+        time.sleep(0.6)
+        pick(q, "answer", "Open it", cursor)
+        assert titled(q, "NOTEBOOK_MARKER")["opened_by"] == who
+        home.offer(q, 0, cursor)
+        home.offer(q, 1)
+    with home.session("remove") as q:
+        home.offer(q, 2)
+        q.cmd("launcher", 1, "close")
+        q.cmd("person", person(q, "Studio"), "forget")
+        other = q.cmd("person", "named", "Studio")["person"]
+        assert other["account"] != work["account"]
+        home.offer(q, 0, arrive(q, other["id"]))
+        home.offer(q, 1)
+        home.back(q)
+        titled(q, "SCRIBBLE_MARKER")
+        assert len(q.windows()) == 1, q.windows()
+    assert key not in read(home.state), read(home.state)
+
+
+def test_reopen_number_as_account_name(s):
+    """An account whose name is a number is still distinct from a seat."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
+        who = q.cmd("person", "named", "314")["person"]["id"]
+        cursor = q.cmd("audience", "new", f"person={who}", "screen=900x680")["audience"]["cursor"]
+        home.launch(q, "scribble")
+        home.launch(q, "notebook", cursor)
+    with home.session("return", asks=True) as q:
+        q.cmd("move", 1, 500, 400)
+        assert ("notebook", "314") in home.card(q)[0]["Desktop 1"], home.card(q)
+        q.cmd("key", 1, "Escape")
+        who = person(q, "314")
+        cursor = q.cmd("audience", "new", f"person={who}", "screen=900x680")["audience"]["cursor"]
+        q.cmd("move", cursor, 300, 300)
+        wait_for(lambda: home.card(q, cursor), "the numbered account's question")
+        assert sheet(q, cursor)["title"] == "Welcome back, 314", sheet(q, cursor)
+
+
 def test_reopen_somebody_forgotten(s):
     """A line about somebody nobody here knows says nothing of what others had open."""
     home = Reopening(s)
@@ -15258,6 +15319,119 @@ def test_somebody_shows_themselves_out(s):
     s.alive()
 
 
+def test_people_are_written_together(s):
+    """One change in a list of people replaces the settings file just once."""
+    import ctypes
+    people = [s.cmd("person", "new", text=f"Desk {n}")["person"] for n in range(6)]
+    path = s.env["QOO_SETTINGS"]
+    libc = ctypes.CDLL(None)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    assert fd >= 0
+    try:
+        assert libc.inotify_add_watch(fd, os.fsencode(os.path.dirname(path)), 0xc0) >= 0  # both ends of each rename
+        s.cmd("person", people[2]["id"], "level", "see")
+        records = os.read(fd, 65536)
+        assert records.count(os.fsencode(os.path.basename(path)) + b"\0") == 1, records
+    finally:
+        os.close(fd)
+    saved = read(path)
+    assert saved.count("person.") == len(people) and "Desk 2|see|" in saved
+    s.alive()
+
+
+test_people_are_written_together.settings = ""
+
+
+def test_qooers_says_when_a_list_is_full(s):
+    """A seat and a saved person can need separate rows. When the last
+    row goes, the next change is explained, and can be retried."""
+    other = s.new_cursor("Extra")
+    who = person(s, other)
+    s.cmd("person", who, "admin", "off")
+    window = s.spawn_window(other, "foot -T Notes cat")["id"]
+    out = screen_name(s)
+    for n in range(64):
+        saved = s.cmd("person", "new", text=f"Desk {n}")["person"]["id"]
+        s.cmd("person", saved, "desktop", out, 2, "see")
+        s.cmd("person", saved, "window", window, "see")
+
+    def try_both():
+        qooers(s, who)
+        for row in ("desk-2", f"win-{window}"):
+            click_row(s, row)
+            click_row(s, "pick-use")
+        s.cmd("sheet", 1, "close")
+
+    try_both()
+    notices = [n["body"] for n in s.notifications() if n["summary"] == "That was not done"]
+    for what in ("window", "desktop"):
+        assert any(what in notice and "full" in notice for notice in notices), notices
+    assert str(who) not in s.windows()[window]["access"]["people"]
+    s.cmd("person", saved, "forget")
+    try_both()
+    assert s.windows()[window]["access"]["people"][str(who)] == "use"
+    assert f"c:{other}=use" in s.cmd("settings")["settings"]["desktop_access." + out]
+    s.alive()
+
+
+def test_many_named_accounts(s):
+    """The last account still has its own rights after removing one in
+    the middle, filling that place and starting again."""
+    s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
+    accounts = [s.cmd("person", "named", text=f"Desk {n}")["person"] for n in range(1, 64)]
+    last = accounts[-1]
+    out = screen_name(s)
+    for account in accounts:
+        s.cmd("person", account["id"], "desktop", out, 2, "see")
+    assert "Too many" in s.q.cmd("person", "named", "Extra")["error"]
+    assert s.cmd("person", "named", text=last["name"])["person"]["account"] == last["account"]
+    removed = accounts[30]
+    s.cmd("person", removed["id"], "forget")
+    extra = s.cmd("person", "named", "Extra")["person"]
+    s.cmd("person", extra["id"], "desktop", out, 2, "box")
+    saved = read(s.env["QOO_SETTINGS"])
+    assert removed["account"] not in saved
+    again = Session("many-named", settings=saved)
+    try:
+        kept = {p["name"]: p["account"] for p in again.cmd("people")["people"] if p["named"]}
+        assert len(kept) == 63 and removed["name"] not in kept
+        assert kept[last["name"]] == last["account"] and kept["Extra"] == extra["account"]
+        rights = again.cmd("settings")["settings"]["desktop_access." + out]
+        assert f"n:{last['name']}=see" in rights and "n:Extra=box" in rights
+    finally:
+        again.close()
+
+
+test_many_named_accounts.settings = ""
+
+
+def test_first_owner_at_capacity(s):
+    """A full list of people with individual settings still has room for
+    the machine's first owner, without forgetting somebody to make space."""
+    known = lambda q: {p["name"]: p for p in q.cmd("people")["people"] if p["known"]}
+    before = known(s)
+    assert len(before) == 64
+    assert "name" in s.q.cmd("person", "new", text=" | ")["error"]
+    assert "Too many" in s.q.cmd("person", "new", text="Extra")["error"]
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
+    assert owner["owner"] and owner["admin"]
+    assert known(s).keys() == before.keys() | {"Owner"}
+    assert "Too many" in s.q.cmd("person", "named", "Extra")["error"]
+    assert "cannot be used" in s.q.cmd("person", "named", text=" | ")["error"]
+    saved = read(s.env["QOO_SETTINGS"])
+    again = Session("owner-at-capacity", settings=saved)
+    try:
+        assert known(again).keys() == known(s).keys()
+        assert known(again)["Owner"]["owner"]
+        assert all(known(again)[name]["level"] == "see" for name in before)
+    finally:
+        again.close()
+
+
+test_first_owner_at_capacity.settings = "".join(
+    f"person.{n}=Desk {n}|see|#778899\n" for n in range(1, 65))
+
+
 def test_people_are_known_by_name(s):
     """What was said of somebody is so the next time; a name is one line, and
     whoever is forgotten is somebody new."""
@@ -15282,20 +15456,20 @@ def test_people_are_known_by_name(s):
     assert settings()["desktop_access." + screen_name(s)] == "*=see|||"
     assert s.cmd("person", "new", text="Alex")["person"]["level"] == "all"
     assert s.q.cmd("person", "new", text=" | ")["ok"] is False
-    for n in range(40):
+    for n in range(72):
         s.q.cmd("person", "new", text=f"Number {n}")
-    assert len([p for p in s.cmd("people")["people"] if p["known"]]) == 32
+    assert len([p for p in s.cmd("people")["people"] if p["known"]]) == 64
     # One more: whoever has been gone longest is forgotten for it, if nobody
     # ever said anything about them.
     known = lambda: [p["name"] for p in s.cmd("people")["people"] if p["known"]]
     was = known()
     s.cmd("person", "new", text="One more")
-    assert len(known()) == 32 and "One more" in known() and "Robin" not in known(), (was, known())
+    assert len(known()) == 64 and "One more" in known() and "Robin" not in known(), (was, known())
     # (Not the next two: one may only see boxes, one is kept off a desktop.)
     oldest = [p for p in s.cmd("people")["people"] if p["known"] and p["name"] != "Sam the first"][:2]
     s.cmd("person", oldest[0]["id"], "desktop", screen_name(s), 2, "nothing")
     s.cmd("person", "new", text="And one")
-    assert len(known()) == 32 and {"And one", "Sam the first", oldest[0]["name"]} <= set(known()), known()
+    assert len(known()) == 64 and {"And one", "Sam the first", oldest[0]["name"]} <= set(known()), known()
     assert oldest[1]["name"] not in known()
     for p in s.cmd("people")["people"]:
         if p["known"]:
@@ -18915,8 +19089,52 @@ def test_signing_in_at_the_door(s):
     s.alive()
 
 
+def test_named_tabs_and_devices(s):
+    """Two devices share one account's screen, including its size, until one
+    leaves. A second account's viewers come and go independently."""
+    first, second = "127.0.0.2", "127.0.0.3"
+    port, here, door, *_ = door_with_a_sign_in(s, {
+        host: machine(host, 7, "owner@example.invalid", "Owner") for host in (first, second)})
+
+    def come(which, host=first, width=800, height=520):
+        return Browser(port, f"screen=own&width={width}&height={height}&{which}", come_from=host)
+
+    def screens():
+        return {a["name"]: (a["id"], a["cursor"], a["width"], a["height"])
+                for a in s.cmd("audiences")["audiences"]}
+
+    one, two = come("new=Desk"), come("new=Reading")
+    one.viewer()
+    two.viewer()
+    ids = {p["name"]: "as=" + p["id"] for p in here(first)["yours"]}
+    desk, reading = screens()["Desk"], screens()["Reading"]
+    assert desk[0] != reading[0] and desk[1] != reading[1]
+    phone = come(ids["Desk"], second, 390, 740)
+    other = phone.viewer()
+    assert (other.width, other.height) == desk[2:]
+    for _ in range(3):
+        # Abandon one during setup, close another just after it has a viewer.
+        early = come(ids["Reading"], second)
+        late = come(ids["Desk"])
+        early.close()
+        late.viewer().close()
+    wait_for(lambda: len(started_by(door)) == 3, "only the three viewers left")
+    assert screens() == {"Desk": desk, "Reading": reading}
+    one.close()
+    wait_for(lambda: screens().get("Desk") == (*desk[:2], 390, 740), "the phone to set the size")
+    two.close()
+    wait_for(lambda: list(screens()) == ["Desk"], "the other account to leave")
+    assert set(s.cursors()) == {1, desk[1]}
+    phone.close()
+    wait_for(lambda: not screens() and not started_by(door) and list(s.cursors()) == [1], "all to leave")
+    assert {p["name"]: "as=" + p["id"] for p in here(first)["yours"]} == ids
+    assert "How big" in come("new=Draft", width="bad").reason()
+    assert {p["name"] for p in here(first)["yours"]} == set(ids)
+    s.alive()
+
+
 def test_coming_in_as_somebody_else(s):
-    """The owner has as many accounts as they like, each with a screen and rights of its own,
+    """The owner has several accounts, each with a screen and rights of its own,
     and comes in as one of them. Nobody else does, or is told that they are there."""
     port, here, *_ = door_with_a_sign_in(s, {
         "127.0.0.2": machine("127.0.0.2", 7, "me@example.com", "Sam"),
@@ -19076,12 +19294,12 @@ def test_somebody_who_signs_in(s):
     # However many ask, nobody else is forgotten for them, nor one of them for another while
     # the question is there; a question goes with whoever is.
     before = {p["id"]: p for p in s.cmd("people")["people"] if p["known"]}
-    many = [s.q.raw(f"person signed ts:{n} n{n}@example.com A name that is as long as it can b 2") for n in range(100, 140)]
-    assert [r["ok"] for r in many] == [n < 32 - len(before) for n in range(40)], many
+    many = [s.q.raw(f"person signed ts:{n} n{n}@example.com A name that is as long as it can b 2") for n in range(100, 172)]
+    assert [r["ok"] for r in many] == [n < 64 - len(before) for n in range(72)], many
     assert all("Too many" in r["error"] for r in many if not r["ok"]), many
     many = [r["person"] for r in many if r["ok"]]
     after = {p["id"]: p for p in s.cmd("people")["people"] if p["known"]}
-    assert len({p["name"] for p in many}) > 20 and len(after) == 32 and before.items() <= after.items(), (many, after)
+    assert len({p["name"] for p in many}) > 20 and len(after) == 64 and before.items() <= after.items(), (many, after)
     came = {p["account"]: p["id"] for p in many}
     assert all(came[p["account"]] == n for n, p in after.items() if n not in before), (came, after)
     for p in after.values():
@@ -19682,6 +19900,75 @@ test_who_signed_in_is_known_again.settings = (
     "person.6=Twin|all|#102030|account=ts:7|login=me@example.com|admin\n")
 
 
+def test_which_windows_a_named_account_opened(s):
+    """The main screen, the owner's own screen and a named one each open
+    a window. The named account keeps its windows when it comes back."""
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]["id"]
+    work = s.cmd("person", "named", "Studio")["person"]["id"]
+
+    def join(who):
+        return s.cmd("audience", "new", f"person={who}", "screen=1000x700")["audience"]
+
+    own, studio = join(owner), join(work)
+    main = person(s, 1)
+    assert len({main, owner, work}) == 3
+    windows = {}
+    for who, cursor in ((main, 1), (owner, own["cursor"]), (work, studio["cursor"])):
+        windows[who] = s.spawn_window(cursor, f"foot -T Window{who} cat")["id"]
+    s.cmd("audience", studio["id"], "end")
+    again = join(work)
+    assert person(s, again["cursor"]) == work
+    assert {w["opened_by"]: w["id"] for w in s.windows().values()} == windows
+    owner_cursor = own["cursor"]
+    rows = qooers(s, work, owner_cursor)
+    assert "theirs" in rows[f"win-{windows[work]}"]["label"]
+    assert all(f"win-{windows[who]}" not in rows for who in (owner, main))
+    s.cmd("person", work, "window", windows[owner], "see")
+    s.cmd("person", work, "window", windows[main], "see")
+    assert "you opened it" in sheet_row(s, f"title-{windows[owner]}", owner_cursor)["value"]
+    assert "Main screen opened it" in sheet_row(s, f"title-{windows[main]}", owner_cursor)["value"]
+    s.alive()
+
+
+def test_renaming_a_named_account_with_exceptions(s):
+    """A named account keeps its desktop and window settings when renamed
+    before and during a visit. Clearing the name leaves it as it was."""
+    s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
+    work = s.cmd("person", "named", "Work")["person"]
+    who, out = work["id"], screen_name(s)
+    win = s.spawn_window(1, "foot -T Document cat")["id"]
+    s.cmd("person", who, "desktop", out, 2, "nothing")
+    s.cmd("person", who, "window", win, "box")
+
+    def rename(name, addition):
+        qooers(s, who)
+        click_row(s, "rename")
+        if addition:
+            s.type(1, addition + "\n")
+        else:
+            for _ in name:
+                s.cmd("key", 1, "BackSpace")
+            s.cmd("key", 1, "Return")
+        saved = next(p for p in s.cmd("people")["people"] if p["id"] == who)
+        assert (saved["name"], saved["account"]) == (name + addition, work["account"]), saved
+        settings = s.cmd("settings")["settings"]
+        assert settings["desktop_access." + out] == f"|n:{name + addition}=nothing||"
+        assert s.windows()[win]["access"]["people"][str(who)] == "box"
+        s.cmd("sheet", 1, "close")
+
+    rename("Work", "")
+    rename("Work", " one")
+    screen = s.cmd("audience", "new", f"person={who}", "screen=1000x700")["audience"]
+    rename("Work one", " more")
+    rename("Work one more", "")
+    assert s.cursors()[screen["cursor"]]["name"] == "Work one more"
+    s.cmd("audience", screen["id"], "end")
+    s.cmd("person", who, "forget")
+    assert "desktop_access." + out not in s.cmd("settings")["settings"]
+    assert str(who) not in s.windows()[win].get("access", {}).get("people", {})
+    s.alive()
+
+
 def test_named_accounts_are_kept(s):
     """What was made is there after a restart, with its rights, and is nobody's to sign in to."""
     people = {p["name"]: p for p in s.cmd("people")["people"]}
@@ -19909,6 +20196,52 @@ def test_the_qooers_app(s):
     assert people()["Robin"]["entry"] == "out" and ids()["door"]["label"] == "Let in"
     click_row(s, "forget")
     assert "Robin" not in people() and sheet(s)["person"] != robin
+    s.alive()
+
+
+def test_named_accounts_on_a_phone(s):
+    """Coming back from the last account, or from New, keeps one's place in a long list."""
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
+    accounts = [s.cmd("person", "named", text=f"Desk {n}")["person"] for n in range(1, 21)]
+    c = s.cmd("audience", "new", f"person={owner['id']}", "screen=390x750")["audience"]["cursor"]
+    last = accounts[-1]["id"]
+    row = f"person-{last}"
+    key = lambda name: s.cmd("key", c, name)
+    assert not qooers(s, cursor=c)[row]["visible"]
+    for _ in range(32):
+        if sheet(s, c)["at"] == row:
+            break
+        key("Tab")
+    assert sheet(s, c)["at"] == row and sheet_row(s, row, c)["visible"]
+    key("Return")
+    assert sheet(s, c)["at"] == "level-all"
+    key("Left")
+    key("Return")
+    assert chosen_of(s, "level-", c) == ["use"]
+    click_row(s, "rename", c)
+    s.type(c, " notes\n")
+    click_row(s, "back", c)
+    edited = sheet_row(s, row, c)
+    assert edited["label"] == "Desk 20 notes" and edited["visible"], edited
+    click_row(s, "new-named", c)
+    s.type(c, "Draft")
+    key("Escape")
+    assert sheet_row(s, "new-named", c)["visible"]
+    assert len([p for p in s.cmd("people")["people"] if p["named"]]) == 20
+    # A desktop on the next page of columns, near the bottom of the table.
+    click_row(s, "tab-table", c)
+    for _ in range(5):
+        key("Page_Down")
+    for _ in range(3):
+        if not sheet_row(s, "after", c)["enabled"]:
+            break
+        click_row(s, "after", c)
+    cell = f"cell-{last}-4"
+    assert sheet_row(s, cell, c)["visible"]
+    click_row(s, cell, c)
+    click_row(s, "pick-see", c)
+    assert sheet_row(s, cell, c)["label"] == "Look"
+    assert not sheet_row(s, f"cell-{accounts[-2]['id']}-4", c)["said"]
     s.alive()
 
 
@@ -20634,9 +20967,9 @@ def test_whoever_is_known_is_not_forgotten_for_another(s):
     one, of a screen that is not here just now."""
     names = lambda: {p["name"] for p in s.cmd("people")["people"]}
     access = s.cmd("settings")["settings"]["desktop_access.HDMI-A-1"]
-    for n in range(40):
+    for n in range(72):
         s.cmd("person", "new", text=f"New {n}")
-    assert {"Robin", "Kim"} <= names() and len([n for n in names() if n != "1"]) == 32, names()
+    assert {"Robin", "Kim"} <= names() and len([n for n in names() if n != "1"]) == 64, names()
     settings = s.cmd("settings")["settings"]
     assert settings["desktop_access.HDMI-A-1"] == access and settings["kept"] == "n:Kim=HDMI-A-1:2"
     robin = Own(s, "Robin")
@@ -23420,6 +23753,7 @@ TESTS = [
     test_reopen_infinite_fullscreen, test_reopen_infinite_near,
     test_reopen_people, test_reopen_asks, test_reopen_card_follows, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
+    test_reopen_named_account, test_reopen_number_as_account_name,
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
     test_reopen_interrupted_launch, test_reopen_after_leaving, test_reopen_two_answers, test_reopen_two_owners,
     test_reopen_window_limit, test_reopen_window_limit_account, test_reopen_window_limit_damaged,
@@ -23552,6 +23886,10 @@ TESTS = [
     test_the_main_screen_has_one_name, test_full_screen_from_an_infinite_desktop,
     test_nobody_is_left_behind_by_what_is_said_of_them,
     test_somebody_shows_themselves_out,
+    test_people_are_written_together,
+    test_qooers_says_when_a_list_is_full,
+    test_many_named_accounts,
+    test_first_owner_at_capacity,
     test_people_are_known_by_name,
     test_what_was_closed_before_is_closed,
     test_lending_says_yes_once,
@@ -23569,6 +23907,7 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
+    test_named_accounts_on_a_phone,
     test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
@@ -23582,6 +23921,8 @@ TESTS = [
     test_sign_in_while_locked,
     test_demo_screen_addresses,
     test_told_to_stop, test_a_session_that_dies, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
+    test_named_tabs_and_devices,
+    test_which_windows_a_named_account_opened, test_renaming_a_named_account_with_exceptions,
     test_named_accounts_are_kept, test_named_accounts_need_an_owner,
     test_a_screen_is_fitted_one_at_a_time, test_kept_to_a_desktop_and_let_go,
     test_kept_to_a_desktop_of_one_screen, test_kept_to_a_desktop_whatever_comes,

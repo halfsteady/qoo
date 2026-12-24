@@ -1391,7 +1391,7 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 		if (!clean[0] || strcmp(clean, name)) {
 			return QOO_NO_NAME;
 		}
-		who = qoo_person_known(server, name);
+		who = qoo_person_known(server, name, false);
 		if (!who) {
 			return "too many people are known here: one has to be forgotten first (see people)";
 		} else if (who->account[0]) {

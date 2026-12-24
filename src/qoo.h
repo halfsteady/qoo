@@ -61,8 +61,9 @@
 #define QOO_MAX_SWALLOWED_KEYS 8
 #define QOO_SPAWN_TABLE 64
 #define QOO_MAX_DESKTOPS 12
-#define QOO_MAX_ACCESS 32
-#define QOO_MAX_PEOPLE 32
+#define QOO_MAX_PEOPLE 64
+#define QOO_MAX_ACCESS QOO_MAX_PEOPLE
+#define QOO_PEOPLE_SLOTS (QOO_MAX_PEOPLE + 1) // one spare for the owner if all are protected
 #define QOO_GONE_SCREENS 8
 /* Reserve the name before starting grim, even for simultaneous shortcuts. */
 #define QOO_SCREENSHOT_DEFAULT "mkdir -p \"$HOME/Pictures\" || exit 1; " \
@@ -105,7 +106,7 @@ struct own_view {
 struct qoo_plane_state {
 	bool on;
 	double x, y, rest_x, rest_y, zoom;
-	struct own_view own[QOO_MAX_PEOPLE];
+	struct own_view own[QOO_PEOPLE_SLOTS];
 };
 
 /* From the config file: settings for a screen, by name ("*" = every one). */
@@ -1057,6 +1058,9 @@ const char *qoo_setting_get(struct qoo_server *server, const char *key);
 const char *qoo_desktop_setting_screen(const char *key);
 void qoo_copy_desktop_settings(struct qoo_output *out, const char *from);
 bool qoo_setting_known(const char *key);
+/* Stored lists without live setting callbacks. Put every row, then save once. */
+void qoo_setting_put(struct qoo_server *server, const char *key, const char *value);
+void qoo_settings_save(struct qoo_server *server);
 void qoo_setting_set(struct qoo_server *server, const char *key,
 	const char *value);
 void qoo_settings_describe(struct qoo_server *server, FILE *out);
@@ -1429,6 +1433,7 @@ bool qoo_held(struct qoo_cursor *cursor);
 void qoo_access_sweep(struct qoo_server *server);
 void qoo_access_before(struct qoo_server *server);
 void qoo_access_after(struct qoo_server *server);
+#define QOO_WINDOW_FULL "The list of permissions for this window is full. Remove one before adding another."
 bool qoo_window_say(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
 bool qoo_window_allow_one(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
 void qoo_access_forget(struct qoo_server *server, uint32_t who);
@@ -1468,7 +1473,7 @@ struct qoo_person *qoo_person_by_id(struct qoo_server *server, uint32_t id);
 struct qoo_person *qoo_person_by_name(struct qoo_server *server, const char *name);
 struct qoo_person *qoo_person_new(struct qoo_server *server, const char *name);
 struct qoo_person *qoo_person_at(struct qoo_server *server, uint32_t seat);
-struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name);
+struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name, bool owner);
 void qoo_person_gone(struct qoo_person *who);
 void qoo_person_removed(struct qoo_server *server, uint32_t seat);
 int qoo_person_exceptions(struct qoo_person *who);
@@ -1882,7 +1887,8 @@ bool qoo_desktop_count_for(struct qoo_output *output, int desktop,
 bool qoo_cursor_restricted(struct qoo_cursor *cursor);
 bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
-bool qoo_desktop_say(struct qoo_output *output, int desktop, struct qoo_person *who,
+/* NULL on success, otherwise the reason to give the person who asked. */
+const char *qoo_desktop_change(struct qoo_output *output, int desktop, struct qoo_person *who,
 	enum qoo_level level);
 void qoo_desktop_set_color(struct qoo_output *output, int desktop, uint32_t color);
 void qoo_desktop_next_color(struct qoo_output *output, int desktop);

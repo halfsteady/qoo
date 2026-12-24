@@ -115,16 +115,16 @@ bool qoo_plane_on(struct qoo_output *output, int desktop) {
 }
 
 /* Only people kept by name or account have a screen of their own. There
- * are at most QOO_MAX_PEOPLE of them, and nobody with a screen can be
+ * are at most QOO_PEOPLE_SLOTS of them, and nobody with a screen can be
  * forgotten. So when asked to make a view we can always find a place. */
 struct own_view *qoo_plane_own(struct qoo_output *output, int desktop,
 		uint32_t who, bool make) {
 	struct own_view *all = state(output, desktop)->own;
-	for (int i = 0; i < QOO_MAX_PEOPLE; i++) {
+	for (int i = 0; i < QOO_PEOPLE_SLOTS; i++) {
 		if (all[i].who == who) return &all[i];
 	}
 	if (make) {
-		for (int i = 0; i < QOO_MAX_PEOPLE; i++) {
+		for (int i = 0; i < QOO_PEOPLE_SLOTS; i++) {
 			struct qoo_person *old = all[i].who ?
 				qoo_person_by_id(output->server, all[i].who) : NULL;
 			if (!old || !old->stays) {

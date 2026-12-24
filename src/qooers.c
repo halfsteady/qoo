@@ -1080,6 +1080,9 @@ static void build_pick(struct qoo_qooers *app) {
 
 static void clamp(struct qoo_qooers *app) {
 	for (int p = 0; p < PANES; p++) {
+		if (p == PANE_LIST && !app->view[p].height) {
+			continue; // Back on a phone returns to the same place in the list.
+		}
 		if (p == PANE_PICK && app->asks.does && !app->view[p].height) {
 			continue; // (that is not made yet: it goes by where the others are)
 		}
@@ -1702,14 +1705,14 @@ static void say(struct qoo_qooers *app, const struct piece *p) {
 		qoo_setting_set(server, "people.level", qoo_level_name(level));
 	} else if (of.does == DO_ASK_DESK) {
 		struct qoo_output *output = qoo_output_by_name(server, of.screen);
-		if (output && of.desktop < output->ndesktops && !output->desktop_owner[of.desktop] &&
-				!qoo_desktop_say(output, of.desktop, who, level)) {
-			refused(by, "It is the last desktop they may be on. Let them onto another one first.");
+		if (output && of.desktop < output->ndesktops && !output->desktop_owner[of.desktop]) {
+			const char *why = qoo_desktop_change(output, of.desktop, who, level);
+			if (why) refused(by, why);
 		}
 	} else if (of.does == DO_ASK_WINDOW && who) {
 		struct qoo_toplevel *window = qoo_toplevel_by_id(server, of.window);
-		if (window && window->mapped) {
-			qoo_window_say(window, who->id, level);
+		if (window && window->mapped && !qoo_window_say(window, who->id, level)) {
+			refused(by, QOO_WINDOW_FULL);
 		}
 	}
 }

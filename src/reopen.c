@@ -404,7 +404,7 @@ static char *views_text(struct qoo_server *server) {
 			if ((x || y || p->zoom != 1) && in_range(x, y, p->zoom)) {
 				fprintf(file, "main|%s|%d|%.17g %.17g %.17g\n", screen, n, x, y, p->zoom);
 			}
-			for (int i = 0; i < QOO_MAX_PEOPLE; i++) {
+			for (int i = 0; i < QOO_PEOPLE_SLOTS; i++) {
 				const struct own_view *own = &p->own[i];
 				if (!own->who || !in_range(own->x, own->y, own->zoom)) continue;
 				struct qoo_person *who = qoo_person_by_id(server, own->who);
@@ -973,7 +973,8 @@ static bool asks(struct qoo_cursor *c) {
 static struct qoo_app *offered(struct qoo_cursor *c, int i, bool all,
 		struct qoo_output **out, int *desk) {
 	struct offer *o = &c->server->reopen->offers[i];
-	if (!o->place.id[0] || waiting(c->server->reopen, o) || (!mine(o, c->who) &&
+	if (!o->place.id[0] || (o->who && !whose(c->server, o)) ||
+			waiting(c->server->reopen, o) || (!mine(o, c->who) &&
 			(!all || !c->who->admin || c->who->back_passed))) return NULL;
 	*out = destination(c->who, c->fence, o, desk);
 	if (*out && strcmp(o->place.screen, (*out)->wlr_output->name)) {
@@ -1082,7 +1083,7 @@ int qoo_reopen_list(struct qoo_cursor *cursor, struct qoo_back *items, int most)
 		snprintf(b->desktop, sizeof(b->desktop), "%s%s", number ? "Desktop " : "", label);
 		struct qoo_person *who = whose(server, o);
 		if (who) memcpy(b->color, who->color, sizeof(b->color));
-		number = !who || who->name[strspn(who->name, "0123456789")] == '\0';
+		number = !who || (who->seat && who->name[strspn(who->name, "0123456789")] == '\0');
 		snprintf(b->whose, sizeof(b->whose), "%s", b->mine ? "You" :
 			number ? "Main screen" : who->name);
 	}

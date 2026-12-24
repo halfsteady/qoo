@@ -188,24 +188,25 @@ void qoo_people_save(struct qoo_server *server) {
 	int n = 0;
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
-		if (who->stays && n < QOO_MAX_PEOPLE) {
+		if (who->stays && n < QOO_PEOPLE_SLOTS) {
 			snprintf(key, sizeof(key), "person.%d", ++n);
 			qoo_signin_save(who, more, sizeof(more));
 			snprintf(value, sizeof(value), "%s|%s|#%02x%02x%02x%s%s", who->name,
 				qoo_level_name(who->level), (int)(who->color[0] * 255),
 				(int)(who->color[1] * 255), (int)(who->color[2] * 255),
 				who->opens ? "|opens" : "", more);
-			qoo_setting_set(server, key, value);
+			qoo_setting_put(server, key, value);
 		}
 	}
 	for (snprintf(key, sizeof(key), "person.%d", ++n); qoo_setting_get(server, key);
 			snprintf(key, sizeof(key), "person.%d", ++n)) {
-		qoo_setting_set(server, key, NULL);
+		qoo_setting_put(server, key, NULL);
 	}
+	qoo_settings_save(server);
 }
 
 static void people_load(struct qoo_server *server) {
-	for (int n = 1; n <= QOO_MAX_PEOPLE; n++) {
+	for (int n = 1; n <= QOO_PEOPLE_SLOTS; n++) {
 		char key[32], name[64];
 		snprintf(key, sizeof(key), "person.%d", n);
 		const char *saved = qoo_setting_get(server, key);
@@ -282,7 +283,7 @@ static bool make_room(struct qoo_server *server) {
 
 /* Somebody with that name: the one who was here, or a new one. NULL: that is
  * no name, or there are too many. */
-struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name) {
+struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name, bool owner) {
 	char clean[sizeof(((struct qoo_person *)0)->name)];
 	qoo_person_clean(clean, sizeof(clean), name);
 	struct qoo_person *who = clean[0] ? qoo_person_by_name(server, clean) : NULL;
@@ -293,7 +294,7 @@ struct qoo_person *qoo_person_known(struct qoo_server *server, const char *name)
 	wl_list_for_each(who, &server->people, link) {
 		n += who->stays;
 	}
-	if (n >= QOO_MAX_PEOPLE && !make_room(server)) {
+	if (n >= QOO_MAX_PEOPLE && !make_room(server) && !(owner && n < QOO_PEOPLE_SLOTS)) {
 		return NULL;
 	}
 	who = qoo_person_new(server, clean);
@@ -425,12 +426,15 @@ void qoo_person_like(struct qoo_person *who, const char *name, const float color
 /* Another name for somebody, here or not. (Nothing at all is none: they keep theirs.) False:
  * somebody else who is known is called that. */
 bool qoo_person_rename(struct qoo_person *who, const char *name) {
+	char clean[sizeof(who->name)];
+	qoo_person_clean(clean, sizeof(clean), name);
+	if (!clean[0] && qoo_person_named(who)) {
+		return true; // A blank cursor label would give the account the cursor's number.
+	}
 	struct qoo_cursor *cursor = qoo_person_cursor(who);
 	if (cursor) {
 		return qoo_cursor_set_name(cursor, name);
 	}
-	char clean[sizeof(who->name)];
-	qoo_person_clean(clean, sizeof(clean), name);
 	struct qoo_person *known = qoo_person_by_name(who->server, clean);
 	if (clean[0] && !known) {
 		qoo_person_like(who, clean, who->color);
@@ -535,9 +539,18 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 	char *which = qoo_next_word(&rest);
 	struct qoo_person *who = NULL;
 	if (!strcmp(which, "new") || !strcmp(which, "named") || !strcmp(which, "signed")) {
-		const char *why = "say what they are called, in letters (or there are too many already)";
-		who = which[0] == 's' ? qoo_person_signed(server, rest, &why) :
-			which[1] == 'a' ? qoo_person_make(server, rest, &why) : qoo_person_known(server, rest);
+		const char *why = NULL;
+		if (!strcmp(which, "signed")) {
+			who = qoo_person_signed(server, rest, &why);
+		} else if (!strcmp(which, "named")) {
+			who = qoo_person_make(server, rest, &why);
+		} else {
+			char clean[sizeof(who->name)];
+			qoo_person_clean(clean, sizeof(clean), rest);
+			if (!clean[0]) return QOO_NO_NAME;
+			who = qoo_person_known(server, clean, false);
+			why = "Too many people are known here. In Qooers, one who is not here can be forgotten.";
+		}
 		if (!who) {
 			return why;
 		}
@@ -564,7 +577,7 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		} else if (who && who->admin && level) {
 			return ADMINS_MAY;
 		} else if (!qoo_window_say(toplevel, id, (enum qoo_level)level)) {
-			return "something was said of too many there already";
+			return QOO_WINDOW_FULL;
 		}
 	} else if (!strcmp(what, "desktop")) {
 		struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
@@ -574,10 +587,9 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 			return output && level >= 0 ? "no such desktop" : USAGE;
 		} else if (who && who->admin && level) {
 			return ADMINS_MAY;
-		} else if (!qoo_desktop_say(output, desktop, who, (enum qoo_level)level)) {
-			return "that cannot be: it is the last one left to them, or one that goes "
-				"with another";
 		}
+		const char *why = qoo_desktop_change(output, desktop, who, (enum qoo_level)level);
+		if (why) return why;
 	} else if (who && !strcmp(what, "level")) {
 		int level = qoo_level_by_name(qoo_next_word(&rest));
 		if (level <= QOO_UNSAID) {
