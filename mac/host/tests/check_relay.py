@@ -2,12 +2,14 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+import fcntl
 import os
 import select
 import socket
 import struct
 import subprocess
 import tempfile
+import time
 
 import check_live
 
@@ -56,6 +58,22 @@ def paths(base):
     assert not folder.exists()
     folder.mkdir(mode=0o700)
     refuse(folder, status=1, diagnostic=b"No local sharing session")
+    # Wait for the first failed exclusive attempt so process startup
+    # cannot accidentally consume the whole 50 ms contention period.
+    lock = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        with start("retry", folder) as listener:
+            expect(listener, b"contended\n")
+            time.sleep(0.05)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            assert listener.wait(timeout=3) == 0, listener.stderr.read()
+        assert not (folder / "s").exists()
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        busy(folder)
+    finally:
+        os.close(lock)
+    print("PASS 50 ms shared lock retries, persistent contention stays busy")
     link = base / "link"
     link.symlink_to(folder)
     busy(link)

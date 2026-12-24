@@ -10,6 +10,18 @@ import Foundation
                 try runRelay(folder: folder)
                 return
             }
+            if CommandLine.arguments[1] == "retry" {
+                var contended = false, ready = false
+                try Local(folder: folder).withViewer(cancelled: {
+                    if !contended {
+                        contended = true
+                        FileHandle.standardOutput.write(Data("contended\n".utf8))
+                    }
+                    return ready
+                }, waiting: { ready = true }, serve: { _ in throw LocalError("Unexpected viewer") })
+                guard contended && ready else { throw LocalError("Expected lock retry then listener") }
+                return
+            }
             try Local(folder: folder).withViewer {
                 FileHandle.standardOutput.write(Data("waiting\n".utf8))
             } serve: { fd in
