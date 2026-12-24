@@ -387,14 +387,14 @@ connection is involved.
   Press ⌘C to copy it.
 - **Check Setup** needs no permissions. Leave Accessibility off. After a
   three-second countdown it opens the AppKit and SwiftUI fixtures once
-  each, checks readiness for the first key and closes them. It sends no
-  input and performs no Accessibility actions. Expect two “Ready for key”
+  each, checks readiness for the first edit and closes them. It sends no
+  input and performs no Accessibility actions. Expect two “Ready for edit”
   lines and “Setup finished”. This checks startup only.
 - **Start** runs the full test in about a minute. It requires temporary
   Accessibility access for **Qoo Input Probe**. It needs neither Screen
   Recording nor Input Monitoring. After a three-second countdown, B opens
-  and closes two windows for each of 12 groups with AppKit fields and then
-  12 with SwiftUI fields. Remove the temporary permission when done.
+  and closes two windows for each of 20 groups with AppKit fields and then
+  20 with SwiftUI fields. Remove the temporary permission when done.
 
 Both modes check focus at each launch. If B becomes active during startup,
 it can yield focus to A. A checks that both windows belong to its live
@@ -408,47 +408,49 @@ B from yielding. If another app takes focus and stops the run, the stop
 line can include that app's bundle identifier. Review or redact it before
 sharing. The probe records no app name or window title.
 
-A sends only fixed test events and Accessibility requests to its own child.
-It checks that both window IDs still belong to the child and the intended
-point is inside the expected window. B reports whether a tagged event arrived,
-which control acted and where a test letter landed. No typed text or screen
-coordinates appear in the summary. If B takes focus during a trial, the
-report lists the first key window and activation times relative to the
-start of dispatch. A closes B and waits up to two seconds to become
-frontmost, active, key and editing again. A stalled click reports partial
-observations after five seconds and the next group starts with a fresh B.
+Build 5 sends only fixed requests to B. A checks both live window
+owners and the target point. An Accessibility (AX) action requires the
+expected child process, window identifier, control identifier and role.
+A can retry the read-only hit test for one second. It never retries a
+write or sends a second kind of input to compensate for an uncertain
+outcome. Each group gets a fresh child. Both groups of fields use the
+same AppKit text view, scroll area, buttons and pop-up menu.
 
-After the countdown, manual clicks, drags, scrolling or keys observed in A
-or B stop the run. Moving the pointer alone is harmless. Press Escape in A
-to interrupt. Unexpected focus loss, a moved or missing target, failed
-recovery or a timeout outside a dispatched click stops the run. The
-monitors are local and cannot detect all activity in other apps.
+- `insertFirst`, `insertSecond` and `insertOther` try AXSelectedText
+  without requesting focus. `replace` starts with a selected character.
+  `unicodeUndo` inserts two lines containing an accented character and an
+  emoji into the text view. B compares the UTF-16 content and tries one
+  local undo, reporting whether it restored the original.
+- `makeMain` and `raise` try AXMain and AXRaise separately. In each group
+  A then requests focus on the other window's field and posts a tagged q
+  to B. If focus moves to B the remaining steps in that group are skipped.
+- `middle`, `afterLast` and `below` ask for the character range under a
+  fixture point, set an empty selection at its start and insert a letter.
+  `twoWords` combines the start and end character ranges. The selected
+  range has to read back correctly before insertion.
+- Return, Backspace, Left and Command-A go to the child process only.
+  B reports delivery separately from submission, text and selection.
+- `scroll100` and `scrollEnd` set the vertical scroll bar using the
+  measured content and viewport sizes. B checks actual movement and the
+  final offset. `press`, `check` and `menu` check button action, checkbox
+  state and menu opening and closing. B cancels its own menu.
 
-Both variants use two otherwise identical AppKit buttons. `click` and
-`firstMouse` target buttons that refuse and accept first mouse respectively.
-The `ID` variants add two window-number hints to clicks and scrolling.
-The `Window` variants construct AppKit mouse events using B's window
-number and local point before posting the Core Graphics events to B.
-If either event cannot be constructed, the probe posts neither, reports
-the missing event and continues.
-The report distinguishes the raw window number, pointer location, hit test,
-first-mouse query, mouseDown handler and button action. An unseen mouse-up
-can mean the button's tracking loop consumed it. `press` is a separate
-AXPress test. `scroll` needs both a tagged wheel event and a change in the
-scroll view's offset.
+Read the before and after AX snapshots as front-to-back order (A, main,
+other), AX main window, AX focused window and the focused element's
+window. A dash means unavailable. Process keys also get an immediate
+snapshot. `Akept` checks A's foreground, key and editing state and
+observed focus losses. B reports the first key window and activation
+times relative to dispatch. A closes B and waits up to two seconds to
+recover. A stalled menu closes with its child after five seconds.
 
-For AXPress and AXFocused the probe checks the control identifier and
-role. It retries this lookup at 100 ms intervals for up to one second
-and reports the attempt count. Only a verified control receives an
-action, once. The focus timer excludes lookup time.
-
-The first key tests a locally initialized responder without a manual click.
-The last pairs request AXFocused on the second field, then on the other
-window's field. Each request and its tagged q share one B. If the request
-takes focus, the probe skips that key because B must be in the background.
-A key targets the child process, so AX readback alone does not establish which
-field received it. The summary reports the observed destination separately.
-These results apply to the fixtures only.
+Manual clicks, drags, scrolling or keys observed in A or B stop the run.
+Moving the pointer alone is harmless. Escape in A interrupts the test.
+The monitors are local and cannot detect all activity in other apps.
+Unexpected focus loss, a moved or missing target, failed recovery or
+a timeout outside a dispatched menu stops the run. No control contents
+or screen coordinates appear in the summary. A completed run can include
+unconfirmed or misrouted actions. These observations apply to the test
+controls only. They cannot establish safe delivery to a real app.
 
 ## Supervised desktop tests
 
