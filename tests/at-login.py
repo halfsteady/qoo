@@ -63,7 +63,7 @@ rm)
 esac
 '''
 TAILSCALE = r'''#!/bin/sh
-if [ "$1" = ip ]; then cat "$BOX/ip"; else echo '{"Self":{"DNSName":""}}'; fi
+if [ "$1" = ip ]; then echo ip >>"$BOX/queries"; cat "$BOX/ip"; else echo '{"Self":{"DNSName":""}}'; fi
 '''
 SESSION = r'''#!/bin/sh
 case "$1" in
@@ -149,6 +149,9 @@ def machine():
         (box / "dist/etc/fonts/fonts.conf").symlink_to("/etc/fonts/fonts.conf")
         write(box / "novnc/core/rfb.js", "")
         write(box / "ip", "127.0.0.2\n")
+        os.mkfifo(box / "changes")
+        write(box / "bin/ip", '#!/bin/sh\n[ "$*" = "monitor address" ] || exit 1\n'
+              'touch "$BOX/monitor"\nexec cat "$BOX/changes"\n', True)
         for name, data in (("docker", DOCKER), ("tailscale", TAILSCALE), ("loginctl", SESSION),
                            ("dbus-update-activation-environment", "#!/bin/sh\nexit 0"),
                            ("systemctl", "#!/bin/sh\nexit 0")):
@@ -194,6 +197,13 @@ echo '{"outputs":[{"name":"Screen","enabled":true,"virtual":false}]}'
 
 def run(case):
     with machine() as (box, runtime, env, login), contextlib.ExitStack() as stack:
+        changes = os.open(box / "changes", os.O_RDWR | os.O_NONBLOCK)
+        stack.callback(os.close, changes)
+
+        def changed():
+            write(box / "ip", "127.0.0.3\n")
+            os.write(changes, b"address changed\n")
+
         if case == "reuse":
             return reused_socket(box, runtime, env, login)
         if case == "late-docker":
@@ -264,7 +274,7 @@ def run(case):
                 time.sleep(.5)
                 write(box / "ip", "127.0.0.2\n")
                 (box / "offline").unlink(missing_ok=True)
-            if case in ("dev-hw", "restart-login", "restart-fail"):
+            if case in ("dev-hw", "restart-login", "restart-fail", "restart-twice"):
                 if case != "dev-hw":
                     wait(page, "first page")
                 new = box / "dist/bin/qoo"
@@ -272,8 +282,15 @@ def run(case):
                 after = 'echo failed-restart; exit 42' if case == "restart-fail" else f'exec "{ROOT}/build/qoo" "$@"'
                 write(new, '#!/bin/sh\necho attempt >> "$BOX/runs"\n' + after + '\n', True)
                 began = CLOCK()
-                reply = subprocess.check_output([box / "dist/bin/qooctl", "quit", "restart"], env=env, timeout=3)
-                assert json.loads(reply)["ok"]
+                if case == "restart-twice":
+                    with socket.socket(socket.AF_UNIX) as conn:
+                        conn.settimeout(2)
+                        conn.connect(str(path))
+                        conn.sendall(b"quit restart\nquit restart\nquit\n")
+                        assert json.loads(conn.makefile().readline())["ok"]
+                else:
+                    reply = subprocess.check_output([box / "dist/bin/qooctl", "quit", "restart"], env=env, timeout=3)
+                    assert json.loads(reply)["ok"]
                 wait(lambda: (box / "runs").exists() or process.poll() is not None, "reload", 2.5)
                 assert (box / "runs").is_file(), "did not start the new bundle"
                 if case == "restart-fail":
@@ -294,6 +311,9 @@ def run(case):
                     with contextlib.closing(http.client.HTTPConnection("127.0.0.2", 6082, timeout=3)) as conn:
                         conn.request("GET", "/api/here", headers={"Host": "localhost:6082"})
                         assert json.loads(conn.getresponse().read())["restartedFrom"] == first
+                    assert (box / "runs").read_text().splitlines() == ["attempt"]
+                    if case == "restart-twice":
+                        assert command(path, "quit")["ok"] and process.wait(4) == 0
                 return
             if case == "settings":
                 assert command(path, "settings")["settings"]["terminal"] == "foot -T kept"
@@ -312,8 +332,13 @@ def run(case):
             fast = case in ("late-address", "late-docker", "removing")
             wait(page, "no page at 6082", 2.5 if fast else 10)
             print("browser", elapsed(), flush=True)
+            if case == "quiet":
+                time.sleep(1)
+                queries = (box / "queries").read_text()
+                time.sleep(5.2)
+                assert (box / "queries").read_text() == queries, "polled Tailscale with no changes"
             if case == "new-address":
-                write(box / "ip", "127.0.0.3\n")
+                changed()
                 wait(lambda: page("127.0.0.3"), "no page at the new address", 10)
                 assert not page()
             if case == "stalled":
@@ -323,17 +348,17 @@ def run(case):
             if case in ("stop", "stop-retry", "stop-busy"):
                 wait(lambda: (box / "docker.calls").read_text().count("exec ") >= 2, "the door")
                 if case == "stop-busy":
-                    write(box / "ip", "127.0.0.3\n")
+                    changed()
                     wait(lambda: (box / "docker.calls").read_text().count("ps -q ") >= 2,
                          "port check after address change", 9)
                 if case == "stop-retry":
                     (box / "offline").touch()
-                    write(box / "ip", "127.0.0.3\n")
+                    changed()
                     wait(lambda: (box / "failed").exists(), "attempt after address change", 9)
                 subprocess.run(["sh", box / "scripts/qoo-share", "stop"], check=True,
                                env={**env, "PATH": f"{box}/dist/bin:{env['PATH']}",
                                     "WAYLAND_DISPLAY": "wayland-0", "QOO_SOCKET": str(path)}, timeout=5)
-                write(box / "ip", "127.0.0.3\n")
+                changed()
                 (box / "offline").unlink(missing_ok=True)
                 if case == "stop-busy":
                     port.close()
@@ -377,9 +402,9 @@ def run(case):
 
 
 CASES = ("normal", "tty", "prompt", "restart", "restart-tty", "double", "late-docker",
-         "leftover", "removing", "busy", "quit-busy", "late-address", "new-address", "stop", "stop-retry", "stop-busy", "stalled",
+         "leftover", "removing", "busy", "quit-busy", "late-address", "new-address", "quiet", "stop", "stop-retry", "stop-busy", "stalled",
          "reuse", "settings", "swap", "crash", "full", "full-runtime",
-         "restart-login", "restart-fail", "dev-hw")
+         "restart-login", "restart-fail", "restart-twice", "dev-hw")
 
 if __name__ == "__main__":
     for case in sys.argv[1:] or CASES:

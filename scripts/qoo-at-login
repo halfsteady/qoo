@@ -23,7 +23,12 @@ if [ "${1:-}" = share ]; then
 	# qoo-share stop can cancel this even before the first gate is ready.
 	login=$RUNTIME/qoo-share-$WAYLAND_DISPLAY-$session.login
 	: >"$login" || exit 1
-	trap 'rm -f "$login"' EXIT
+	monitor=
+	if command -v ip >/dev/null; then
+		exec 3< <(exec ip monitor address 2>/dev/null)
+		monitor=$!
+	fi
+	trap 'rm -f "$login"; [ -z "$monitor" ] || kill "$monitor" 2>/dev/null' EXIT
 	here() { [ -f "$login" ] && [ "$(identity "$QOO_SOCKET")" = "$session" ]; }
 	gate=$RUNTIME/qoo-gate-$WAYLAND_DISPLAY-$PORT/on
 	address() { timeout 4 tailscale ip -4 2>/dev/null | head -1; }
@@ -41,7 +46,23 @@ print(([o for o in all if not o["virtual"]] or all)[0]["name"])') &&
 				timeout -k 2 45 sh "$R/scripts/qoo-share" --door --tailnet --port "$PORT" "$screen"; then
 			# If sharing was stopped or replaced by hand, leave it that way.
 			on=$(identity "$gate") || exit 0
-			while sleep 5 && wanted; do
+			while wanted; do
+				# Most days the address never changes. Wake on a notification
+				# and allow the interface to settle before asking Tailscale.
+				if [ -n "$monitor" ]; then
+					if read -r -t 60 -u 3; then
+						while read -r -t 0.3 -u 3; do :; done
+					elif [ "$?" -gt 128 ]; then
+						continue # idle, just check that this is still our session
+					else
+						monitor= # ip monitor is unavailable
+						exec 3<&-
+						continue
+					fi
+				else
+					sleep 60
+				fi
+				wanted || exit 0
 				now=$(address)
 				[ -n "$now" ] && [ "$now" != "$ip" ] || continue
 				# Let qoo-share check the new address before retiring the old one.
