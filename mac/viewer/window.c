@@ -207,6 +207,11 @@ static int not_seen(void *data) {
 	struct window *window = data;
 	if (window->frame && !window->resting) {
 		tell_live(window, false);
+		if (window->next && window->next->number) {
+			video_give_back(window->video, window->next);
+			window->next = NULL;
+		}
+		video_rest(window->video, window->showing);
 	}
 	return 0;
 }
@@ -352,6 +357,7 @@ static double seen(int pixels, double *points, double window) {
 }
 
 void window_picture(struct window *window, const struct wire_picture *picture) {
+	if (window->resting) return; // LIVE 1 starts the count again.
 	// The last part may arrive after the Mac has locked or gone to sleep.
 	if (window->instance->viewer->trouble) {
 		tell_shown(window, picture->number, 0);

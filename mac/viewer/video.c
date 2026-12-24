@@ -29,6 +29,8 @@ struct video {
 	int wake_fd;
 	bool stop;
 	bool busy, dropping; // it has a picture in hand; and nobody wants that any more
+	bool rest; // release the decoder and spare pixels before the next job
+	uint32_t keep;
 	uint32_t broken; // the last picture that could not be used
 	float corner;
 	struct waiting waiting[WAITING];
@@ -158,7 +160,7 @@ static bool decoder_open(struct video *video) {
 /* A picture to draw into: one nobody has, or one nobody took in time. Waits
  * for the compositor to be done with one. */
 static int image_free(struct video *video) {
-	while (!video->stop && !video->dropping) {
+	while (!video->stop && !video->dropping && !video->rest) {
 		int found = -1;
 		for (int i = 0; i < VIDEO_IMAGES; i++) {
 			if (video->state[i] == FREE) {
@@ -178,14 +180,34 @@ static int image_free(struct video *video) {
 
 static void *video_run(void *data) {
 	struct video *video = data;
-	bool lost = !decoder_open(video); // waiting for a key picture
+	bool lost = true; // waiting for a key picture
 	pthread_mutex_lock(&video->lock);
 	while (true) {
-		while (!video->stop && !video->nwaiting) {
+		while (!video->stop && !video->nwaiting && !video->rest) {
 			pthread_cond_wait(&video->changed, &video->lock);
 		}
 		if (video->stop) {
 			break;
+		}
+		if (video->rest) {
+			video->rest = false;
+			video->broken = 0;
+			for (int i = 0; i < VIDEO_IMAGES; i++) {
+				struct video_image *image = &video->images[i];
+				if (video->state[i] == TAKEN) continue;
+				video->state[i] = FREE;
+				if (image->pixels && image->number != video->keep) {
+					// Return the pages, keeping the compositor's mapping valid.
+					madvise(image->pixels, image->room, MADV_REMOVE);
+					image->number = 0;
+				}
+			}
+			pthread_mutex_unlock(&video->lock);
+			av_frame_unref(video->frame);
+			avcodec_free_context(&video->decoder);
+			lost = true;
+			pthread_mutex_lock(&video->lock);
+			continue;
 		}
 		struct waiting job = video->waiting[0];
 		video->nwaiting--;
@@ -196,6 +218,9 @@ static void *video_run(void *data) {
 
 		uint64_t start = now_usec();
 		bool got = false;
+		if (!video->decoder && job.about.key && !decoder_open(video)) {
+			avcodec_free_context(&video->decoder);
+		}
 		if (video->decoder && (!lost || job.about.key)) {
 			lost = avcodec_send_packet(video->decoder, job.packet) < 0;
 			while (!lost && avcodec_receive_frame(video->decoder, video->latest) == 0) {
@@ -341,11 +366,23 @@ void video_set_corner(struct video *video, float corner) {
 	pthread_mutex_unlock(&video->lock);
 }
 
+void video_rest(struct video *video, uint32_t showing) {
+	pthread_mutex_lock(&video->lock);
+	for (int i = 0; i < video->nwaiting; i++) {
+		av_packet_free(&video->waiting[i].packet);
+	}
+	video->nwaiting = 0;
+	video->keep = showing;
+	video->rest = true;
+	pthread_cond_broadcast(&video->changed);
+	pthread_mutex_unlock(&video->lock);
+}
+
 struct video_image *video_take(struct video *video) {
 	struct video_image *image = NULL;
 	pthread_mutex_lock(&video->lock);
 	for (int i = 0; i < VIDEO_IMAGES; i++) {
-		if (video->state[i] == READY) {
+		if (!video->rest && video->state[i] == READY) {
 			video->state[i] = TAKEN;
 			image = &video->images[i];
 		}

@@ -646,6 +646,44 @@ def test_mac_hidden_windows_rest(s):
     colour(s, "last", x + 5, y + 5, GREEN)
 
 
+def test_mac_hidden_window_keeps_one_picture(s):
+    """Once nobody sees the window, only its current pixels are needed. A
+    lock while hidden still greys them, and the next live picture replaces them."""
+    mac = start(s)
+    w = opened(s, mac, 11, 1, title="Rest", w=640, h=400, color=BLUE)
+
+    def allocated():
+        size = 0
+        for fd in os.scandir(f"/proc/{s.viewer.pid}/fd"):
+            try:
+                if os.readlink(fd.path).startswith("/memfd:qoo-mac "):
+                    size += os.stat(fd.path).st_blocks * 512
+            except FileNotFoundError:
+                pass
+        return size
+
+    page = os.sysconf("SC_PAGE_SIZE")
+    picture = ((640 * 400 * 4 + page - 1) // page) * page
+    s.cmd("desktop", 1, "2")
+    time.sleep(0.2)
+    with mac.lock:
+        mac.draw(w)
+        mac.draw(w)
+    wait_for(lambda: not w.live, "the window to rest", 4)
+    wait_for(lambda: allocated() == picture, "the extra pixels to be returned", 3)
+    mac.held_back = True
+    mac.status(2)
+    wait_for(lambda: "asleep" in titles(s)[0], "the Mac to sleep")
+    s.cmd("desktop", 1, "1")
+    wait_for(lambda: w.live, "the window to be seen")
+    colour(s, "asleep", *spot(s, w), grey(BLUE))
+    mac.status(0)
+    mac.held_back = False
+    w.color = GREEN
+    mac.draw(w)
+    colour(s, "awake", *spot(s, w), GREEN)
+
+
 def test_mac_window_lent_to_an_agent(s):
     """An agent works in a Mac app on a desktop nobody looks at, and sees
     what it does there; the person's Mac app keeps its focus meanwhile."""
