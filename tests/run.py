@@ -7798,8 +7798,10 @@ class Wire:
     """A program at a socket of qoo's that says what it likes, byte by byte:
     with a mouse and a keyboard of its own, if it is let have them."""
 
-    def __init__(self, path):
+    def __init__(self, path, name=None):
         self.line = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        if name:
+            self.line.bind("\0" + name)
         self.line.connect(path)
         self.line.settimeout(5)
         self.made, self.globals, self.errors, self.left = 1, {}, [], b""
@@ -12630,6 +12632,13 @@ def test_watching_a_sleeping_screen(s):
     wire.mouse()
     wire.move(200, 250)
     assert wire.sync() and sleeping()  # a virtual mouse alone cannot wake it
+    wire.line.close()
+    # Make the source before wayvnc can wake this output via its transient seat.
+    wire = Wire(os.path.join(s.runtime, "wayland-0"), "qoo-viewer-" + os.urandom(12).hex())
+    manager = wire.bind("ext_output_image_capture_source_manager_v1", 1)
+    output = wire.bind("wl_output", 1)
+    wire.say(manager, 0, "II", wire.id(), output)
+    assert wire.sync() and sleeping(), wire.errors
     wire.line.close()
     app = Told(s, 1)
     win = app.new("page")
@@ -17556,6 +17565,29 @@ def the_door(s, *more):
 
 def started_by(process):
     return [int(n) for n in read(f"/proc/{process.pid}/task/{process.pid}/children").split()]
+
+
+def test_the_picture_for_a_main_screen_viewer(s):
+    """The door gets the same partial-copy source on the main screen as on
+    a screen of one's own. Ordinary clients still get the usual source."""
+    own = s.cmd("audience", "new", "screen=800x600", "Bea")["audience"]
+
+    def source(display, line=None):
+        env = dict(s.env, WAYLAND_DISPLAY=display)
+        if line:
+            env["WAYLAND_SOCKET"] = str(line.fileno())
+        text = subprocess.run(["wayland-info"], env=env, pass_fds=[line.fileno()] if line else [],
+                              check=True, capture_output=True, text=True, timeout=10).stdout
+        found = [row for row in text.splitlines() if "'ext_output_image_capture_source_manager_v1'" in row]
+        assert len(found) == 1, found
+        return found[0]
+
+    display = s.env["WAYLAND_DISPLAY"]
+    viewer = source(own["socket"])
+    assert source(display) != viewer
+    with script("qoo-door").Door.line(s.env, "qoo-viewer-" + os.urandom(12).hex()) as line:
+        assert source(display, line) == viewer
+    s.alive()
 
 
 def test_who_does_not_wait_at_the_door(s):
@@ -23260,7 +23292,7 @@ TESTS = [
     test_a_menu_of_a_screen_that_goes, test_what_is_picked_can_be_seen, test_a_pause_is_for_a_key_that_is_held_too, test_what_is_open_stays_when_the_screen_turns,
     test_a_name_that_can_be_kept,
     test_a_screen_of_ones_own_by_the_door,
-    test_one_address,
+    test_one_address, test_the_picture_for_a_main_screen_viewer,
     test_programs_get_ordinary_signals,
     test_defaults_give_way_to_settings,
 ]

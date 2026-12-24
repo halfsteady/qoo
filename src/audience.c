@@ -48,6 +48,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <wlr/render/pixman.h>
+
 #include "audience.h"
 #include "shell.h"
 
@@ -658,6 +660,12 @@ bool qoo_audience_lets(struct qoo_server *server, const struct wl_client *client
 		if (screen && screen == audience->wlr_output) {
 			return false; // (a screen to them, and to nobody else)
 		}
+	}
+	/* On a main screen in memory the door can use the same partial
+	 * copies. Its cursors too are all in the picture (output.c). */
+	if (server->capture_global && !strcmp(what, "ext_output_image_capture_source_manager_v1") &&
+			wlr_renderer_is_pixman(server->renderer) && qoo_viewer_line(client)) {
+		return global == server->capture_global;
 	}
 	return global != server->capture_global;
 }

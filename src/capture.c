@@ -1,5 +1,5 @@
 /*
- * How a screen of somebody's own, or of a guest, gets to them: the source that
+ * How a screen gets to somebody looking through the door: the source that
  * their VNC server captures (ext_output_image_capture_source_manager_v1).
  *
  * wlroots has one as well, and that is what everybody else finds. It copies the
@@ -159,7 +159,8 @@ static void capture_commit(struct wl_listener *listener, void *data) {
 	struct capture *capture = wl_container_of(listener, capture, commit);
 	const struct wlr_output_event_commit *event = data;
 	uint32_t what = event->state->committed;
-	if (what & (WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_RENDER_FORMAT)) {
+	/* A viewer may have arrived while the monitor was asleep. */
+	if (what & (WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_RENDER_FORMAT)) {
 		capture_size(capture);
 	}
 	if (!(what & WLR_OUTPUT_STATE_BUFFER) || !event->state->buffer) {

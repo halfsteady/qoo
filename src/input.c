@@ -1086,13 +1086,28 @@ static void server_new_vptr(struct wl_listener *listener, void *data) {
 /* Did it connect from a socket with that name? (An abstract one: it is what whoever
  * started the program has called it, and nobody else can have it meanwhile. Its number
  * would not do, for in a container that is another one.) */
+static size_t abstract_name(struct wl_client *client, struct sockaddr_un *at) {
+	socklen_t size = sizeof(*at);
+	size_t before = offsetof(struct sockaddr_un, sun_path) + 1;
+	if (getpeername(wl_client_get_fd(client), (struct sockaddr *)at, &size) ||
+			at->sun_family != AF_UNIX || size <= before || size > sizeof(*at) || at->sun_path[0]) {
+		return 0;
+	}
+	return size - before;
+}
+
 static bool came_from(struct wl_client *client, const char *name) {
 	struct sockaddr_un at;
-	socklen_t size = sizeof(at);
-	size_t len = strlen(name), before = offsetof(struct sockaddr_un, sun_path) + 1;
-	return len > 0 && !getpeername(wl_client_get_fd(client), (struct sockaddr *)&at, &size) &&
-		at.sun_family == AF_UNIX && size == before + len && !at.sun_path[0] &&
-		!memcmp(at.sun_path + 1, name, len);
+	size_t len = abstract_name(client, &at);
+	return len && len == strlen(name) && !memcmp(at.sun_path + 1, name, len);
+}
+
+/* A hint for choosing a capture source only. Anybody can pick such a name. */
+bool qoo_viewer_line(const struct wl_client *client) {
+	static const char prefix[] = "qoo-viewer-";
+	struct sockaddr_un at;
+	return abstract_name((struct wl_client *)client, &at) == sizeof(prefix) - 1 + 24 &&
+		!memcmp(at.sun_path + 1, prefix, sizeof(prefix) - 1);
 }
 
 /* The cursor of somebody who looks at a screen from elsewhere, by the program that shows

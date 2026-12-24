@@ -450,7 +450,7 @@ struct qoo_server {
 	uint32_t next_person_id;
 	struct wl_list audiences; // qoo_audience.link: other people's pictures
 	struct wl_list captures;  // capture.link: how those get to them
-	struct wl_global *capture_global; // for them, and nobody else
+	struct wl_global *capture_global; // partial copies for viewers
 	uint32_t next_audience_id;
 	bool audience_coming; // a client is being let in by an audience's own door
 	struct wl_list shadows; // qoo_shadow.link
@@ -1779,6 +1779,7 @@ bool qoo_shot_ready(struct qoo_output *output, struct qoo_shadow *view);
 bool qoo_cursor_kept_from(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 int qoo_cursor_count(struct qoo_server *server);
 struct qoo_cursor *qoo_cursor_first(struct qoo_server *server);
+bool qoo_viewer_line(const struct wl_client *client);
 struct qoo_cursor *qoo_viewer_cursor(struct qoo_server *server, const char *name);
 void qoo_vkbd_init(struct qoo_server *server);
 void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
