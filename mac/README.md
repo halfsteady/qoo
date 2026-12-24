@@ -128,8 +128,13 @@ that Mac. So:
 brings one. Of the Mac's own three buttons the yellow one is to minimise the
 window in qoo, and the green one to make it full screen in qoo, not on the Mac.
 Dragging moves the window in qoo where the host is sure that the press was on
-a plain title bar. Everywhere else, qoo's own way of moving windows (Mod and
-drag) works as with any window.
+a plain title bar (ASK 1). A host that has never sent an ASK on this connection
+does not know: until it does, the top 28 points of a window are taken for its
+title bar. A press there waits in the viewer; dragged further than 4 points it
+moves the window and the Mac hears nothing of it, let go before that it is sent
+as a whole click. So a host that knows title bars says so once after HELLO, with
+an ASK 1 for `sequence` 0 about its first window. Everywhere else, qoo's own way
+of moving windows (Mod and drag) works as with any window.
 
 **Size.** qoo decides. If the app cannot be that size, its picture is centred
 on a plain background, never stretched. The host tells the smallest and largest
@@ -173,7 +178,9 @@ be choosing. (Time while the Mac is locked, or may not see windows yet, does not
 count.)
 
 The first connection is not tried again, and neither is one that ended for a
-reason that will not pass: see BYE. A locked or sleeping Mac greys the windows in
+reason that will not pass: see BYE. When sharing is stopped at the Mac (BYE 0) the
+windows go at once, and so does `qoo-mac`; with `--stay` it waits ten minutes for
+sharing to be started again there, and then shows what is shared then. A locked or sleeping Mac greys the windows in
 the same way.
 
 ## The wire, version 1

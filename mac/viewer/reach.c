@@ -8,6 +8,7 @@
 #define PINGS_MISSED 8
 #define LOGIN_SECONDS 120 // for ssh, which may be asking for a password
 #define PAUSE_MAX_MS 30000
+#define STAY_PAUSE_MS 5000 // while somebody may be starting it again at the Mac
 #define TRIES_TOLD 3      // before it goes on without a word about each
 #define HELD_SECONDS 10   // and then the next break counts as a new one
 #define NAMED_SECONDS 5   // for the host to name the windows it had before
@@ -46,7 +47,7 @@ static void say_hello(struct viewer *viewer) {
 }
 
 bool reach(struct viewer *viewer) {
-	viewer->met = viewer->listed = false;
+	viewer->met = viewer->listed = viewer->asks = false;
 	viewer->pings = viewer->pongs = 0;
 	viewer->sequence = 0;
 	clips_start(viewer);
@@ -75,6 +76,7 @@ void reach_done(struct viewer *viewer) {
 	if (viewer->lost) {
 		fprintf(stderr, "qoo-mac: connected again\n");
 		viewer->lost = false;
+		viewer->staying = 0;
 		viewer->back = 1;
 		apps_show_again(viewer);
 	}
@@ -125,13 +127,20 @@ void reach_tend(struct viewer *viewer) {
 	viewer->met = viewer->listed = viewer->blind = false;
 	viewer->back = 0;
 	if (!viewer->lost) {
-		fprintf(stderr, "qoo-mac: trying to reach the Mac again; until then its "
-			"windows are grey\n");
+		fprintf(stderr, viewer->staying ? "qoo-mac: waiting for sharing to be "
+			"started again at the Mac\n" : "qoo-mac: trying to reach the Mac "
+			"again; until then its windows are grey\n");
 		viewer->lost = true;
 		apps_lost(viewer);
 	}
+	if (viewer->staying) {
+		apps_clear(viewer); // (who stops it wants to see them gone)
+	}
 	orders_refuse(viewer);
 	int pause = viewer->tries < 5 ? 1000 << viewer->tries : PAUSE_MAX_MS;
+	if (viewer->staying && pause > STAY_PAUSE_MS) {
+		pause = STAY_PAUSE_MS;
+	}
 	viewer->tries++;
 	if (!viewer->again) {
 		viewer->again = wl_event_loop_add_timer(viewer->loop, try_again, viewer);
@@ -158,7 +167,8 @@ void reach_ping(struct viewer *viewer) {
 static void see_if_that_was_all(struct viewer *viewer) {
 	struct instance *instance;
 	/* (Somebody may be on the way to System Settings to allow it.) */
-	bool windows = viewer->quiet || viewer->blind || !wl_list_empty(&viewer->orders) ||
+	bool windows = viewer->quiet || viewer->blind || viewer->staying ||
+		!wl_list_empty(&viewer->orders) ||
 		(!viewer->lost && (viewer->all || !viewer->listed));
 	wl_list_for_each(instance, &viewer->instances, link) {
 		windows = windows || !wl_list_empty(&instance->windows);
@@ -201,6 +211,10 @@ void reach_second(struct viewer *viewer) {
 		link_destroy(viewer->link);
 		parted(viewer, "nothing there speaks our language", true);
 		return;
+	}
+	if (viewer->staying && !--viewer->staying) {
+		fprintf(stderr, "qoo-mac: sharing was not started again\n");
+		viewer->done = true;
 	}
 	see_what_is_missing(viewer);
 	see_if_that_was_all(viewer);

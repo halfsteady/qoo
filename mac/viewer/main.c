@@ -10,6 +10,7 @@
 #include "viewer.h"
 
 #define LINGER_SECONDS 60 // without a window, before we take it that was all
+#define STAY_SECONDS 600
 #define DOOR_TRIES 50     // for one that is just starting, or ending
 
 /* Forget what the host said about its apps, and let their windows go. */
@@ -121,6 +122,9 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		link_deafen(viewer->link);
 		if (reason == WIRE_BYE_NOT_ALLOWED && viewer->known) {
 			viewer->parted = true; // (it is busy, or nothing is shared: that may change)
+		} else if (reason == WIRE_BYE_DONE && viewer->stay && viewer->known) {
+			viewer->parted = true;
+			viewer->staying = STAY_SECONDS;
 		} else {
 			viewer->status = reason != WIRE_BYE_DONE;
 			viewer->done = true;
@@ -324,6 +328,8 @@ static const char USAGE[] =
 	"                       qoo-mac-host there: from /, or from your home folder\n"
 	"                       (a name without a / is looked for as a command)\n"
 	"      --socket PATH    a socket on this machine instead of ssh\n"
+	"      --stay           when sharing is stopped at the Mac, wait ten minutes for\n"
+	"                       it to be started again there\n"
 	"      --notify         say what goes wrong in a notification, too: for a\n"
 	"                       start without a terminal, as from the launcher\n"
 	"  -h, --help\n"
@@ -365,7 +371,7 @@ int main(int argc, char *argv[]) {
 	const char *words[12] = { ourselves() }; // to start us again
 	int nwords = 1;
 	bool no_launcher = false, notify = false;
-	enum { SOCKET = 256, VERSION, NO_LAUNCHER, NOTIFY };
+	enum { SOCKET = 256, VERSION, NO_LAUNCHER, NOTIFY, STAY };
 	static const struct option options[] = {
 		{ "list", no_argument, NULL, 'l' },
 		{ "launcher", no_argument, NULL, 'L' },
@@ -375,6 +381,7 @@ int main(int argc, char *argv[]) {
 		{ "program", required_argument, NULL, 'p' },
 		{ "scale", required_argument, NULL, 's' },
 		{ "socket", required_argument, NULL, SOCKET },
+		{ "stay", no_argument, NULL, STAY },
 		{ "help", no_argument, NULL, 'h' },
 		{ "version", no_argument, NULL, VERSION },
 		{ 0 },
@@ -413,6 +420,9 @@ int main(int argc, char *argv[]) {
 			break;
 		case SOCKET:
 			viewer.socket = optarg;
+			break;
+		case STAY:
+			viewer.stay = true;
 			break;
 		case VERSION:
 			puts("qoo-mac " QOO_VERSION);
@@ -462,6 +472,7 @@ int main(int argc, char *argv[]) {
 	snprintf(scale, sizeof(scale), "--scale=%g", viewer.scale);
 	const char *option_words[] = {
 		"--notify", // (nobody would see what we say)
+		viewer.stay ? "--stay" : NULL,
 		viewer.command == COMMAND_SUPER ? "--command=super" :
 			viewer.command == COMMAND_CTRL ? "--command=ctrl" : NULL,
 		viewer.scale != 1.0 ? scale : NULL,
