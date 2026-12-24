@@ -38,9 +38,12 @@ backup path. To restore it, quit the app, uninstall any newer copy and
 move the saved `host.backup` back as `~/Applications/Qoo Mac Host.app`.
 Uninstall leaves preferences and system privacy settings alone.
 
-`make -C mac/host check-install` uses inert files in a temporary home,
-with simulated process and signature checks. It exercises replacement,
-rollback, running-app refusal, backups, and removal.
+`make -C mac/host check-install` uses a temporary home and an inert menu
+executable, with simulated process and signature checks. It exercises
+replacement, rollback, running-app refusal, backups and removal. It
+also runs the quoted relay path through zsh. The production relay stops
+at its terminal check before looking up the account socket. A test relay
+then checks binary pipes and exit statuses with a local test directory.
 
 ### Keeping privacy grants across builds
 
@@ -129,8 +132,10 @@ choices cancels an outstanding check.
    and signals the viewer to keep its places for reconnect. Start again
    locally. Stop before leaving the Mac.
 
-**Share These Apps When Qoo Mac Host Opens** is an optional local
-setting. Confirm the exact apps once to start app sharing in view-only
+The launch option names the checked apps, for example **Automatically
+Share TextEdit on Launch**. With more than two apps the menu shows
+a count for the rest. The tooltip and confirmation list each app and
+bundle ID. Confirm the exact apps once to start sharing in view-only
 mode on each launch. Changing the checked list or failing to verify a
 selected app at launch clears this choice. Stop, lock and sleep end
 sharing for this run. Unlocking or waking does not restart it. Turn

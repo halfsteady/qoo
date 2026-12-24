@@ -120,7 +120,7 @@ install:
 uninstall:
 	python3 install_host.py uninstall
 
-check-install:
+check-install: build/qoo-mac-host build/relay-tests
 	python3 -B tests/check_install.py
 
 build/menu-tests: $(MENU) tests/MenuTests.swift tests/AppTests.swift tests/WindowSetTests.swift tests/DocumentTests.swift tests/InputSessionTests.swift Makefile

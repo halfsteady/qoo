@@ -13,8 +13,7 @@ import UniformTypeIdentifiers
     private let report = NSMenuItem()
     private let awake = NSMenuItem(title: "Keep Display Awake While Connected",
                                    action: #selector(toggleAwake), keyEquivalent: "")
-    private let onLaunch = NSMenuItem(title: "Share These Apps When Qoo Mac Host Opens",
-                                      action: #selector(toggleLaunch), keyEquivalent: "")
+    private let onLaunch = NSMenuItem(title: "", action: #selector(toggleLaunch), keyEquivalent: "")
     private let startApps = NSMenuItem(title: "Start App Sharing…", action: #selector(beginApps), keyEquivalent: "")
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
@@ -66,6 +65,9 @@ import UniformTypeIdentifiers
     }
 
     private func rebuild() {
+        let launch = library.launchMenu
+        onLaunch.title = launch.title
+        onLaunch.toolTip = launch.details
         choices.removeAllItems()
         choices.addItem(withTitle: "Add Apps…", action: #selector(addApps), keyEquivalent: "").target = self
         if !library.choices.isEmpty { choices.addItem(.separator()) }
@@ -176,8 +178,8 @@ import UniformTypeIdentifiers
                 return
             }
             let alert = NSAlert()
-            alert.messageText = "Share these apps every time Qoo Mac Host opens?"
-            let names = apps.map { Sharing.label($0.name) }.joined(separator: ", ")
+            alert.messageText = "Automatically share these apps every time Qoo Mac Host opens?"
+            let names = library.launchMenu.details ?? ""
             alert.informativeText = names + "\n\nViewers using this Mac account can list and open these apps and see all their windows with Screen Recording access. Sharing starts view only. Stop Sharing lasts until the next launch. Changing the checked apps turns this setting off."
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Share on Launch")
