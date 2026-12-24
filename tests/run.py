@@ -2529,12 +2529,15 @@ echo eof > {said}.end
     assert settings()["agent.control"] == "on" and settings()["agent.windows"] == "all"
     assert not sheet_row(s, "lend-keep")["enabled"] and "Saved" in sheet_row(s, "lend-keep")["label"]
     s.cmd("set", "agent.windows")
-    s.cmd("set", "agent.screen", "HEADLESS-1")
+    s.cmd("set", "agent.screen", "BROWSER")
     click_row(s, "back")
     click_row(s, "back")
     click_row(s, "lend")  # (from the start, it is as it usually is)
     click_row(s, "lend-2")
     wait_for(tasks, "the tasks for that screen")
+    assert sheet_row(s, "lend-screen")["pick"] == "HEADLESS-1"
+    assert settings()["agent.screen"] == "BROWSER"
+    assert "no such screen" in s.q.cmd("share", "ask", "screen=BROWSER", "agent")["error"]
     click_row(s, "back")
     wait_for(lambda: "lend-2" in ids(), "the installs again")
     click_row(s, "lend-2")
@@ -4340,6 +4343,154 @@ class Reopening:
             q.cmd("key", cursor, "Left")
         q.cmd("key", cursor, "Return")
         assert not sheet(q, cursor), sheet(q, cursor)
+
+
+def rename_saved_screen(home, old, new):
+    """Simulate another connector between runs without changing the files' modes."""
+    for path in (home.env["QOO_SETTINGS"], home.views, home.state):
+        text = read(path)
+        if old in text:
+            with open(path, "w") as f:
+                f.write(text.replace(old, new))
+
+
+def test_reopen_screen_round_trip(s):
+    """A new monitor takes a copy. Going back restores the original and both offers once."""
+    home, out = Reopening(s), "HEADLESS-1"
+    with home.session("browser") as q:
+        q.cmd("desktop-name", out, 1, "Work")
+        q.cmd("desktop-color", out, 1, "#34c28a")
+        q.cmd("desktop-infinite", out, 1, "on")
+        home.launch(q, "scribble")
+        q.cmd("send", home.launch(q, "notebook"), "desktop", 2)
+        alex = Own(q, "Alex")
+        level(q, alex.cursor, "desktop", out, 2, "nothing")
+        main = look(q, 1, "pan", 310, -80)
+        own = look(q, alex.cursor, "pan", -230, 60)
+    rename_saved_screen(home, out, "BROWSER")
+    with home.session("monitor") as q:
+        assert desktops_of(q, "names")[0] == "Work" and desktops_of(q, "colors")[0] == "#34c28a"
+        alex = Own(q, "Alex")
+        assert infinite(q) == main and view_of(q, alex) == own
+        assert desktops_of(q, "access")[1]["people"][str(alex.who)] == "nothing"
+        home.offer(q, 2)
+        q.cmd("key", 1, "Return")
+        click_row(q, "window-1")
+        assert titled(q, "SCRIBBLE_MARKER")["desktop"] == 1
+        home.offer(q, 1)
+        q.cmd("launcher", 1, "close")
+        q.cmd("desktop-name", out, 1, "Monitor")
+        assert look(q, 1, "pan", 140, 0) != main
+        assert look(q, alex.cursor, "pan", 0, 140) != own
+    rows = [line.split("|") for line in read(home.state).splitlines()]
+    assert sorted((row[1], row[-1]) for row in rows) == [("BROWSER", "notebook"), (out, "scribble")], rows
+    rename_saved_screen(home, out, "MONITOR")
+    rename_saved_screen(home, "BROWSER", out)
+    with home.session("back") as q:
+        assert desktops_of(q, "names")[0] == "Work" and infinite(q) == main
+        assert view_of(q, Own(q, "Alex")) == own
+        home.offer(q, 2)
+        home.back(q)
+        assert titled(q, "SCRIBBLE_MARKER")["desktop"] == 1
+        assert titled(q, "NOTEBOOK_MARKER")["desktop"] == 2
+        assert len(q.windows()) == 2
+        home.offer(q, 0)
+
+
+def test_reopen_screen_limits(s):
+    """Two desktops fall onto one, but their windows keep different limits."""
+    home, out = Reopening(s), "HEADLESS-1"
+    with home.session("old") as q:
+        two = q.new_cursor("two")
+        alex = q.cmd("person", "new", text="Alex")["person"]["id"]
+        level(q, two, "desktop", out, 2, "nothing")
+        q.cmd("person", alex, "desktop", out, 3, "box")
+        level(q, "everyone", "desktop", out, 4, "see")
+        for desk, app in enumerate(("scribble", "notebook", "colours"), 2):
+            w = home.launch(q, app)
+            q.cmd("send", w, "desktop", desk)
+        q.cmd("person", alex, "window", w, "nothing")
+    rename_saved_screen(home, out, "ABSENT")
+    with open(home.env["QOO_SETTINGS"], "a") as f:
+        f.write("desktops.HEADLESS-1=Front|Back\n")
+    with home.session("new") as q:
+        assert desktops_of(q, "names") == ["Front", "Back"]
+        seat = str(person(q, q.new_cursor("two")))
+        alex = str(person(q, "Alex"))
+        home.offer(q, 3)
+        home.back(q)
+        a, b, c = [titled(q, name + "_MARKER") for name in ("SCRIBBLE", "NOTEBOOK", "COLOURS")]
+        assert [w["desktop"] for w in (a, b, c)] == [2, 1, 1], q.windows()
+        assert a["access"]["people"][seat] == "nothing", a
+        assert b["access"]["people"][alex] == "box", b
+        assert c["access"]["everyone"] == "see" and c["access"]["people"][alex] == "nothing", c
+        seen, = Own(q, "Alex").see()["windows"]
+        assert seen.get("box"), seen
+
+
+def test_reopen_screen_overrides(s):
+    """An open destination cannot grant what the person's own rules kept closed."""
+    home, out = Reopening(s), "HEADLESS-1"
+    with home.session("old") as q:
+        for name in ("Robin", "Alex", "Kim"):
+            q.cmd("person", "new", text=name)
+        q.cmd("person", person(q, "Robin"), "level", "nothing")
+        q.cmd("person", person(q, "Kim"), "desktop", out, 2, "see")
+        q.cmd("send", home.launch(q, "scribble"), "desktop", 2)
+    rename_saved_screen(home, out, "OLD")
+    with open(home.env["QOO_SETTINGS"], "a") as f:
+        f.write("desktops.HEADLESS-1=Front|Back\n"
+                "desktop_access.HEADLESS-1=n:Robin=use,n:Kim=box|c:1=nothing\n"
+                "kept=n:Alex=HEADLESS-1:1\n")
+    with home.session("new") as q:
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")
+        assert w["desktop"] == 1, w
+        assert w["access"]["people"] == {str(person(q, n)): "nothing" for n in ("Robin", "Alex")}, w
+        for name in ("Robin", "Alex"):
+            assert not Own(q, name).see()["windows"]
+        assert Own(q, "Kim").see()["windows"][0].get("box")
+
+
+def test_reopen_screen_old_access(s):
+    """An unreadable rule holds the offer back. Older seat numbers still work."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "notebook")
+    rename_saved_screen(home, "HEADLESS-1", "OLD")
+    for name, rule in (("bad", "desktop_access.OLD=broken"), ("legacy", "desktop_closed.OLD=2")):
+        with open(home.env["QOO_SETTINGS"], "w") as f:
+            f.write("desktops.HEADLESS-1=Front|Back\n" + rule + "\n")
+        with home.session(name) as q:
+            if name == "bad":
+                home.offer(q, 0)
+                continue
+            home.offer(q, 1)
+            home.back(q)
+            w = titled(q, "NOTEBOOK_MARKER")
+            seat = str(person(q, q.new_cursor("two")))
+            assert w["access"]["people"][seat] == "nothing", w
+
+
+def test_reopen_screen_names(s):
+    """Exact names win in either discovery order. Ambiguous replacements start fresh."""
+    home = Reopening(s)
+    settings = home.env["QOO_SETTINGS"]
+    with open(settings, "w") as f:
+        f.write("desktops.HEADLESS-2=Two\ndesktops.HEADLESS-1=One\n")
+    with home.session("both", WLR_HEADLESS_OUTPUTS="2") as q:
+        assert desktops_of(q, "names") == ["One"]
+        assert desktops_of(q, "names", "HEADLESS-2") == ["Two"]
+    with home.session("one") as q:
+        assert desktops_of(q, "names") == ["One"]
+    rename_saved_screen(home, "HEADLESS-1", "OLD")
+    with home.session("neither") as q:
+        assert desktops_of(q, "names") == [""] * 4
+    with open(settings, "w") as f:
+        f.write("desktops.OLD=Work\n")
+    with home.session("two-new", WLR_HEADLESS_OUTPUTS="2") as q:
+        assert all(desktops_of(q, "names", name) == [""] * 4 for name in q.outputs())
 
 
 def test_reopen_apps(s):
@@ -22381,6 +22532,8 @@ TESTS = [
     test_a_program_works_out_of_sight, test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
+    test_reopen_screen_round_trip, test_reopen_screen_limits,
+    test_reopen_screen_overrides, test_reopen_screen_names, test_reopen_screen_old_access,
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
     test_reopen_on_an_infinite_desktop, test_reopen_on_an_infinite_desktop_of_ones_own,
     test_reopen_everything_on_an_infinite_desktop,

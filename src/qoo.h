@@ -1045,6 +1045,8 @@ struct qoo_device {
 /* config.c */
 void qoo_config_load(struct qoo_server *server);
 const char *qoo_setting_get(struct qoo_server *server, const char *key);
+const char *qoo_desktop_setting_screen(const char *key);
+void qoo_copy_desktop_settings(struct qoo_output *out, const char *from);
 bool qoo_setting_known(const char *key);
 void qoo_setting_set(struct qoo_server *server, const char *key,
 	const char *value);
@@ -1387,7 +1389,7 @@ void qoo_kept_save(struct qoo_server *server);
 void qoo_kept_load(struct qoo_server *server);
 void qoo_access_renamed(struct qoo_server *server, const char *was, const char *name);
 void qoo_access_keep_limits(struct qoo_access *access);
-void qoo_access_limit(struct qoo_access *access, uint32_t who, enum qoo_level level);
+bool qoo_access_limit(struct qoo_access *access, uint32_t who, enum qoo_level level);
 void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits);
 bool qoo_access_none(const struct qoo_access *access);
 struct qoo_access *qoo_desktop_access(struct qoo_output *output, int desktop);
@@ -1411,6 +1413,8 @@ void qoo_access_write(FILE *out, const struct qoo_access *access);
 void qoo_access_cursors(struct qoo_server *server, FILE *out,
 	const struct qoo_access *access);
 void qoo_desktop_access_save(struct qoo_output *output);
+bool qoo_carry_desktop_limits(struct qoo_server *server, const char *screen, int number,
+	struct qoo_person *owner, struct qoo_output *out, int desk, struct qoo_access *limits);
 void qoo_desktop_access_load(struct qoo_output *output);
 void qoo_access_words(struct qoo_server *server, const struct qoo_access *access,
 	char *text, size_t size);

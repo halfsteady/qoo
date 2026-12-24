@@ -95,9 +95,9 @@ bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level leve
 	return say(access, who, level, level, false);
 }
 
-void qoo_access_limit(struct qoo_access *access, uint32_t who, enum qoo_level level) {
+bool qoo_access_limit(struct qoo_access *access, uint32_t who, enum qoo_level level) {
 	enum qoo_level was = qoo_access_said(access, who);
-	if (!was || level < was) say(access, who, level, level, true);
+	return (was && was <= level) || say(access, who, level, level, true);
 }
 
 /* A late activation can change who opened it. Remove what came from
@@ -297,17 +297,8 @@ void qoo_kept_load(struct qoo_server *server) {
 
 /* ---- what they may do ------------------------------------------------------ */
 
-/* What somebody may do with what is on a desktop, unless something else was
- * said of a window there. */
-enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
-		int desktop, enum qoo_why *why) {
-	enum qoo_why spare;
-	why = why ? why : &spare;
-	if (qoo_kept_off(who, output, desktop)) {
-		*why = QOO_WHY_KEPT;
-		return QOO_NOTHING;
-	}
-	struct qoo_access *access = qoo_desktop_access(output, desktop);
+static enum qoo_level desktop_level(struct qoo_person *who, const struct qoo_access *access,
+		enum qoo_why *why) {
 	enum qoo_level level = access ? qoo_access_said(access, who->id) : QOO_UNSAID;
 	*why = QOO_WHY_DESKTOP;
 	if (!level && who->admin) {
@@ -323,6 +314,19 @@ enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
 		*why = QOO_WHY_PERSON;
 	}
 	return at_most(who, level);
+}
+
+/* What somebody may do with what is on a desktop, unless something else was
+ * said of a window there. */
+enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
+		int desktop, enum qoo_why *why) {
+	enum qoo_why spare;
+	why = why ? why : &spare;
+	if (qoo_kept_off(who, output, desktop)) {
+		*why = QOO_WHY_KEPT;
+		return QOO_NOTHING;
+	}
+	return desktop_level(who, qoo_desktop_access(output, desktop), why);
 }
 
 /* What somebody may do with a window, and why. */
@@ -696,45 +700,81 @@ void qoo_access_renamed(struct qoo_server *server, const char *was, const char *
 	}
 }
 
-static void load_one(struct qoo_output *output, int desktop, char *said, bool old) {
-	struct qoo_server *server = output->server;
+static bool load_one(struct qoo_server *server, struct qoo_access *access, char *said, bool old) {
 	char *is = strchr(said, '=');
 	int level = old ? QOO_NOTHING : is ? qoo_level_by_name(is + 1) : -1;
-	if (is) {
-		*is = '\0';
-	}
-	uint32_t seat = (uint32_t)strtoul(old ? said : said + 2 * !strncmp(said, "c:", 2),
-		NULL, 10);
+	if (is) *is = '\0';
+	if (level <= QOO_UNSAID) return false;
+	if (!strcmp(said, "*")) return qoo_access_say(access, 0, level);
+	int seat = number(!old && !strncmp(said, "c:", 2) ? said + 2 : said);
 	struct qoo_person *who = !strncmp(said, "n:", 2) ?
 		qoo_person_by_name(server, said + 2) :
-		seat > 0 && seat < 1000 ? qoo_person_at(server, seat) : NULL;
-	if (level > QOO_UNSAID && (who || !strcmp(said, "*"))) {
-		struct qoo_access *access = &output->desktop_access[desktop];
-		qoo_access_say(access, who ? who->id : 0, (enum qoo_level)level);
+		seat > 0 ? qoo_person_at(server, seat) : NULL;
+	return who && qoo_access_say(access, who->id, level);
+}
+
+/* The same rules apply to a screen that is away. Read just the row
+ * needed for a returning window, or every row for an attached screen. */
+static bool read_desktops(struct qoo_server *server, const char *screen, int first,
+		int count, struct qoo_access *access) {
+	char key[96];
+	snprintf(key, sizeof(key), "desktop_access.%s", screen);
+	const char *saved = qoo_setting_get(server, key);
+	bool old = !saved;
+	if (old) {
+		snprintf(key, sizeof(key), "desktop_closed.%s", screen);
+		saved = qoo_setting_get(server, key);
 	}
+	if (!saved) return true;
+	char *copy = strdup(saved), *rest = copy, *row;
+	if (!copy) return false;
+	bool ok = true;
+	for (int d = 0; d < first + count && (row = strsep(&rest, "|")); d++) {
+		if (d < first) continue;
+		char *said;
+		while ((said = strsep(&row, ","))) {
+			if (*said && !load_one(server, &access[d - first], said, old)) ok = false;
+		}
+	}
+	free(copy);
+	return ok;
 }
 
 void qoo_desktop_access_load(struct qoo_output *output) {
 	memset(output->desktop_access, 0, sizeof(output->desktop_access));
-	char key[96];
-	snprintf(key, sizeof(key), "desktop_access.%s", output->wlr_output->name);
-	const char *saved = qoo_setting_get(output->server, key);
-	bool old = !saved;
-	if (old) {
-		/* (Only cursors that were kept off a desktop, by their numbers.) */
-		snprintf(key, sizeof(key), "desktop_closed.%s", output->wlr_output->name);
-		saved = qoo_setting_get(output->server, key);
-	}
-	char *copy = saved ? strdup(saved) : NULL, *rest = copy, *row;
-	for (int d = 0; d < output->ndesktops && (row = strsep(&rest, "|")); d++) {
-		char *said;
-		while ((said = strsep(&row, ","))) {
-			if (said[0]) {
-				load_one(output, d, said, old);
+	read_desktops(output->server, output->wlr_output->name, 0,
+		output->ndesktops, output->desktop_access);
+}
+
+/* Keep the old desktop's restrictions with a window that must open
+ * elsewhere. Never extend a person's list of permitted screens. */
+bool qoo_carry_desktop_limits(struct qoo_server *server, const char *screen, int number,
+		struct qoo_person *owner, struct qoo_output *out, int desk, struct qoo_access *limits) {
+	struct qoo_access source = {0};
+	if (!read_desktops(server, screen, number, 1, &source)) return false;
+	struct qoo_access *dest = qoo_desktop_access(out, desk);
+	enum qoo_level usual = qoo_level_chosen(server, false);
+	enum qoo_level before = source.everyone ? source.everyone : usual;
+	enum qoo_level after = dest && dest->everyone ? dest->everyone : out ? usual : QOO_ALL;
+	if (before < after) qoo_access_limit(limits, 0, before);
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who == owner) continue; // they opened it on the old desktop too
+		enum qoo_why why;
+		enum qoo_level was = desktop_level(who, &source, &why);
+		if (who->nkeeps) {
+			struct qoo_keep *keep = keep_on(who, screen);
+			if (!keep || !(keep->on & (1u << number))) {
+				was = QOO_NOTHING;
+				why = QOO_WHY_KEPT;
 			}
 		}
+		enum qoo_level now = out ? qoo_level_on(who, out, desk, NULL) : QOO_ALL;
+		if (was >= now) continue;
+		uint32_t id = why == QOO_WHY_DESKTOP_ALL ? 0 : who->id;
+		if (!qoo_access_limit(limits, id, was)) return false;
 	}
-	free(copy);
+	return true;
 }
 
 /* ---- telling ---------------------------------------------------------------- */

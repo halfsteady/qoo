@@ -40,7 +40,17 @@ struct gone {
 	uint32_t when;
 };
 
+/* Keep validated views of absent screens by runtime identity. A
+ * forgotten name cannot transfer its view to a new person. */
+struct away_view {
+	struct wl_list link;
+	uint32_t who; // zero for the main screen
+	char *position;
+	char screen[]; // followed by the desktop number, position and zoom
+};
+
 struct views {
+	struct wl_list away;
 	char path[528], tmp[544];
 	char *last, *writing;
 	pthread_t thread;
@@ -237,7 +247,46 @@ static bool save_file(const char *path, const char *tmp, const char *text) {
  * Keep them even if Apps is not to offer anything after a restart. */
 #define VIEW_BYTES (1024 * 1024)
 
-static bool view_line(struct qoo_server *server, char *line, bool apply) {
+/* Discover all screens before copying a profile. Two new connectors
+ * or two absent profiles are ambiguous. Exact names always win. */
+struct replacement {
+	struct qoo_output *out;
+	char from[64];
+};
+
+static void consider(struct replacement *copy, const char *name) {
+	if (!copy->out || !name || !*name) return;
+	struct qoo_output *known = qoo_output_by_name(copy->out->server, name);
+	if (known == copy->out) copy->out = NULL;
+	else if (!known) {
+		if (!word(name, sizeof(copy->from)) || (copy->from[0] && strcmp(copy->from, name))) {
+			copy->out = NULL;
+		} else strcpy(copy->from, name);
+	}
+}
+
+static struct replacement replacement(struct qoo_server *server) {
+	struct replacement copy = {.out = qoo_output_at(server, 0, 0)};
+	if (!copy.out || !word(copy.out->wlr_output->name, 64)) return (struct replacement){0};
+	struct qoo_output *out;
+	wl_list_for_each(out, &server->outputs, link) {
+		if (out == copy.out || wlr_box_empty(&out->box)) continue;
+		bool known = false;
+		for (int i = 0; i < server->nkv; i++) {
+			const char *name = qoo_desktop_setting_screen(server->kv[i].key);
+			if (name && !strcmp(name, out->wlr_output->name)) known = true;
+		}
+		if (!known) return (struct replacement){0};
+	}
+	for (int i = 0; copy.out && i < server->nkv; i++) {
+		consider(&copy, qoo_desktop_setting_screen(server->kv[i].key));
+	}
+	return copy;
+}
+
+static bool view_line(struct qoo_reopen *r, char *line, const char *original, size_t length,
+		struct replacement *copy, bool apply) {
+	struct qoo_server *server = r->server;
 	char *key = strsep(&line, "|"), *screen = strsep(&line, "|");
 	int desk;
 	if (!word(screen, 64) || !line || strlen(key) >= 44 ||
@@ -250,8 +299,24 @@ static bool view_line(struct qoo_server *server, char *line, bool apply) {
 			!qoo_number(sz, &zoom) || zoom < ZOOM_LEAST || zoom > ZOOM_MOST ||
 			(line && (main || strcmp(line, "1"))) ||
 			(!main && !resolve(server, key, &id))) return false;
-	if (!apply) return true;
+	if (!apply) {
+		consider(copy, screen);
+		return true;
+	}
 	struct qoo_output *out = qoo_output_by_name(server, screen);
+	if (!out && (main || id)) {
+		const char *row = original + strlen(key) + 1;
+		size_t size = length - (row - original);
+		struct away_view *v = malloc(sizeof(*v) + size + 1);
+		if (!v) return false;
+		v->who = id;
+		memcpy(v->screen, row, size);
+		v->screen[size] = '\0';
+		v->position = v->screen + strlen(screen);
+		*v->position++ = '\0';
+		wl_list_insert(r->views.away.prev, &v->link);
+		if (copy->out && !strcmp(screen, copy->from)) out = copy->out;
+	}
 	if (!out) return true;
 	int d = qoo_ordinary_desktop(out, desk - 1);
 	if (!qoo_plane_on(out, d) || qoo_ordinary_number(out, d) != desk - 1) return true;
@@ -272,11 +337,17 @@ static bool view_line(struct qoo_server *server, char *line, bool apply) {
 
 static bool load_views(struct qoo_reopen *r) {
 	struct views *v = &r->views;
+	wl_list_init(&v->away);
 	char *text = calloc(1, VIEW_BYTES);
 	if (!text) return false;
 	bool ok = read_file(v->path, text, VIEW_BYTES);
+	struct replacement copy = replacement(r->server);
 	/* Check the whole file before moving even one desktop. */
 	for (int pass = 0; ok && pass < 2; pass++) {
+		if (pass && copy.out && copy.from[0]) {
+			qoo_copy_desktop_settings(copy.out, copy.from);
+			qoo_panel_update(r->server);
+		}
 		for (char *at = text; *at; ) {
 			char *end = strchr(at, '\n'), line[LINE];
 			if (!end || end - at >= LINE) {
@@ -285,7 +356,7 @@ static bool load_views(struct qoo_reopen *r) {
 			}
 			memcpy(line, at, end - at);
 			line[end - at] = '\0';
-			if (!view_line(r->server, line, pass != 0)) {
+			if (!view_line(r, line, at, end - at, &copy, pass != 0)) {
 				ok = false;
 				break;
 			}
@@ -344,6 +415,17 @@ static char *views_text(struct qoo_server *server) {
 					own->x, own->y, own->zoom, own->fitted ? " 1" : "");
 			}
 		}
+	}
+	struct away_view *v;
+	wl_list_for_each(v, &server->reopen->views.away, link) {
+		if (qoo_output_by_name(server, v->screen)) continue; // plugged in again
+		char key[44] = "main";
+		if (v->who) {
+			struct qoo_person *who = qoo_person_by_id(server, v->who);
+			if (!person(who)) continue;
+			identify(key, who);
+		}
+		fprintf(file, "%s|%s|%s\n", key, v->screen, v->position);
 	}
 	bool ok = !ferror(file);
 	if (fclose(file) || !ok || len >= VIEW_BYTES) {
@@ -526,21 +608,48 @@ void qoo_reopen_access_changed(struct qoo_toplevel *w) {
 	else wlr_log(WLR_ERROR, "Could not remove the old offers to reopen");
 }
 
+/* Whose it was: somebody who is known here, or whoever is at the main screen by the
+ * number of their cursor. (NULL: that one is not there this time.) */
+static struct qoo_person *whose(struct qoo_server *server, const struct offer *o) {
+	if (o->who) return qoo_person_by_id(server, o->who);
+	uint32_t seat = strtoul(o->place.person + 2, NULL, 10);
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who->seat && who->seat == seat) return who;
+	}
+	return NULL;
+}
+
 static bool available(struct qoo_output *out, int d, struct qoo_person *who) {
 	return qoo_desktop_open_to_person(out, d, who) &&
 		(who->opens || qoo_level_on(who, out, d, NULL) >= QOO_USE);
 }
 
+static bool usable(struct qoo_output *out, int d, struct qoo_person *who,
+		struct qoo_person *owner) {
+	return available(out, d, who) && (!owner || owner == who || available(out, d, owner));
+}
+
 static struct qoo_output *destination(struct qoo_person *who, struct qoo_output *fence,
-		const struct place *p, int *desk) {
+		const struct offer *o, int *desk) {
+	const struct place *p = &o->place;
 	struct qoo_output *out = qoo_output_by_name(who->server, p->screen);
+	bool away = !out;
+	if (away) out = qoo_output_at(who->server, 0, 0);
 	if (!out || (fence && fence != out) || wlr_box_empty(&out->box) ||
 			wlr_box_empty(&out->usable)) return NULL;
+	struct qoo_person *owner = away ? whose(who->server, o) : NULL;
 	*desk = qoo_ordinary_desktop(out, p->desk);
-	if (qoo_ordinary_number(out, *desk) != p->desk || !available(out, *desk, who)) return NULL;
+	if (qoo_ordinary_number(out, *desk) != p->desk || !usable(out, *desk, who, owner)) {
+		if (!away) return NULL;
+		for (*desk = 0; *desk < out->ndesktops; (*desk)++) {
+			if (!out->desktop_owner[*desk] && usable(out, *desk, who, owner)) break;
+		}
+		if (*desk == out->ndesktops) return NULL;
+	}
 	if (p->flags & STICKY) {
 		for (int i = 0; i < out->ndesktops; i++) {
-			if (!available(out, i, who)) return NULL;
+			if (!usable(out, i, who, owner)) return NULL;
 		}
 	}
 	return out;
@@ -633,9 +742,10 @@ void qoo_reopen_plane(struct qoo_output *out, int desktop, bool on) {
 }
 
 static bool place_window(struct qoo_toplevel *w, struct qoo_person *who,
-		struct qoo_output *fence, const struct place *p) {
+		struct qoo_output *fence, const struct offer *o) {
+	const struct place *p = &o->place;
 	int desk;
-	struct qoo_output *out = destination(who, fence, p, &desk);
+	struct qoo_output *out = destination(who, fence, o, &desk);
 	if (!out || w->fullscreen) {
 		return false;
 	}
@@ -715,18 +825,6 @@ uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, 
 	return app_ok(app) ? started(cursor, pid, name_of(app)) : 0;
 }
 
-/* Whose it was: somebody who is known here, or whoever is at the main screen by the
- * number of their cursor. (NULL: that one is not there this time.) */
-static struct qoo_person *whose(struct qoo_server *server, const struct offer *o) {
-	if (o->who) return qoo_person_by_id(server, o->who);
-	uint32_t seat = strtoul(o->place.person + 2, NULL, 10);
-	struct qoo_person *who;
-	wl_list_for_each(who, &server->people, link) {
-		if (who->seat && who->seat == seat) return who;
-	}
-	return NULL;
-}
-
 static bool mine(const struct offer *o, struct qoo_person *who) {
 	return o->who ? o->who == who->id :
 		who->seat && strtoul(o->place.person + 2, NULL, 10) == who->seat;
@@ -778,6 +876,20 @@ void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *l) {
 			qoo_access_limit(&w->access, id, limits->of[i].level);
 		}
 	}
+	if (!qoo_output_by_name(w->server, o->place.screen)) {
+		/* Only the first matched window gets a place. Siblings and manual
+		 * launches can land elsewhere, so keep all source limits there. */
+		struct qoo_person *starter = qoo_person_by_id(w->server, l->reopen_person);
+		struct qoo_cursor *c = qoo_cursor_by_id(w->server, l->cursor_id);
+		int desk = 0;
+		bool placed = starter && o->launch == l->number && l->reopen_id[0] &&
+			!w->server->locked && !(o->place.flags & STICKY) && (l->orphan || ready(c));
+		struct qoo_output *out = placed ? destination(starter, c ? c->fence : NULL, o, &desk) : NULL;
+		if (!qoo_carry_desktop_limits(w->server, o->place.screen, o->place.desk,
+				whose(w->server, o), out, desk, &w->access)) {
+			qoo_access_limit(&w->access, 0, QOO_NOTHING);
+		}
+	}
 }
 
 bool qoo_reopen_guessed(struct qoo_server *server, struct qoo_launch *l) {
@@ -804,7 +916,7 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 			l->reopen_person != w->opened_by) {
 		return false;
 	}
-	bool placed = o && place_window(w, starter, l->orphan ? NULL : c->fence, &o->place);
+	bool placed = o && place_window(w, starter, l->orphan ? NULL : c->fence, o);
 	if (l->orphan && !placed) return false;
 	if (o) {
 		/* A running app may open a window before saying which launch
@@ -862,7 +974,12 @@ static struct qoo_app *offered(struct qoo_cursor *c, int i, bool all,
 	struct offer *o = &c->server->reopen->offers[i];
 	if (!o->place.id[0] || waiting(c->server->reopen, o) || (!mine(o, c->who) &&
 			(!all || !c->who->admin || c->who->back_passed))) return NULL;
-	*out = destination(c->who, c->fence, &o->place, desk);
+	*out = destination(c->who, c->fence, o, desk);
+	if (*out && strcmp(o->place.screen, (*out)->wlr_output->name)) {
+		struct qoo_access limits = o->place.limits;
+		if (!qoo_carry_desktop_limits(c->server, o->place.screen, o->place.desk,
+				whose(c->server, o), o->place.flags & STICKY ? NULL : *out, *desk, &limits)) return NULL;
+	}
 	struct qoo_app_list *list = c->launcher->apps;
 	for (int j = 0; *out && j < list->count; j++) {
 		struct qoo_app *app = &list->apps[j];
@@ -1077,7 +1194,12 @@ void qoo_reopen_init(struct qoo_server *server) {
 	snprintf(r->views.tmp, sizeof(r->views.tmp), "%s.new", r->views.path);
 	unlink(r->views.tmp);
 	server->reopen = r;
-	if (!load_views(r)) wlr_log(WLR_ERROR, "Ignoring an invalid file of desktop views");
+	if (!load_views(r)) {
+		wlr_log(WLR_ERROR, "Ignoring an invalid file of desktop views");
+		/* The settings themselves are independent of the views file. */
+		struct replacement copy = replacement(server);
+		if (copy.out && copy.from[0]) qoo_copy_desktop_settings(copy.out, copy.from);
+	}
 	qoo_reopen_changed(server);
 	if (!r->disabled && !load(r)) {
 		r->count = 0;
@@ -1100,6 +1222,8 @@ void qoo_reopen_finish(struct qoo_server *server) {
 		qoo_plane_flush(server);
 		remember(r, false);
 		remember_views(r, true);
+		struct away_view *v, *next;
+		wl_list_for_each_safe(v, next, &r->views.away, link) free(v);
 		free(r->views.last);
 		server->reopen = NULL;
 		wl_event_source_remove(r->timer);

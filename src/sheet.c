@@ -2171,6 +2171,14 @@ static void terms_usual(struct qoo_server *server, struct qoo_terms *terms) {
 		.level = qoo_level_chosen(server, true), .apart = qoo_apart_chosen(server)};
 	snprintf(terms->screen, sizeof(terms->screen), "%s",
 		setting_or_env(server, "agent.screen", NULL));
+	/* Only the initial choice, visible before lending. A screen lost
+	 * while the page is open still needs a new choice. */
+	if (terms->screen[0] && !screen_of(server, terms->screen)) {
+		struct qoo_output *main = qoo_output_at(server, 0, 0);
+		if (main && strlen(main->wlr_output->name) < sizeof(terms->screen)) {
+			strcpy(terms->screen, main->wlr_output->name);
+		}
+	}
 	snprintf(terms->name, sizeof(terms->name), "%s",
 		setting_or_env(server, "agent.name", NULL));
 }

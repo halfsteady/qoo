@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Change screens and keep your place.** A new main screen can take over the old one’s desktops and views. Apps from a missing screen are offered on the main screen and keep their limits. The Lend page shows the main screen if the usual one is missing.
 - **Limits on a window outlive a restart.** Whoever could only look at a window still can only look when it opens again. A window hidden from somebody stays hidden. Extra permissions end with the session.
 - **Qooers, an app of its own.** Who wants to come in, who is here and where, and what each of them may do: in general, on each desktop, with small pictures of the desktops as they see them, and with single windows. *Who may what* has everybody and every desktop in one table, *Somebody new* what others may do when they come, and *Invite…* the address to give them. It is in Apps, for admins, and behind *Admin* in the bar of the main screen. On a phone held upright the list comes first. The page in Settings leads there; for others it says who is here.
 - Taking two screenshots in the same second now saves both in Pictures. The second gets a suffix so the first stays intact.

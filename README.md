@@ -973,6 +973,12 @@ settings file. Only apps picked from the launcher by their desktop entry
 and terminals are saved. Commands, file names, window titles and the apps of agents
 and guests are left out. *Off* clears the list.
 
+If a screen is missing at startup, its apps are offered on the main screen,
+on the same desktop number or the first one you can use. Limits from the
+old desktop follow each window. If only one saved screen is missing and the
+main screen is the only new one, it gets a copy of that screen’s desktops
+and views. The original screen keeps its own settings for when it returns.
+
 Each infinite desktop remembers where you were looking and how far you
 had zoomed in or out. The main screen and each person's own screen keep
 their views separately in `settings.views`, even with the offer to reopen
