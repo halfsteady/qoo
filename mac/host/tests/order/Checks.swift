@@ -30,8 +30,12 @@ private func check(_ value: Bool, line: Int = #line) {
 // Check every outgoing packet, including its target and sequence number.
 // A barrier may answer a later message before another window drains.
 private func verify(_ input: InputOrder, _ expected: [(UInt32, UInt8)], line: Int = #line) throws {
+    try verifyResults(input.results, expected, line: line)
+}
+
+private func verifyResults(_ results: [(UInt32, Host)], _ expected: [(UInt32, UInt8)], line: Int = #line) throws {
     var unseen = Set(1...UInt32(expected.count))
-    for (id, message) in input.results {
+    for (id, message) in results {
         let packet = try message.packet(id: id)
         var fields = Fields(packet.body)
         let n = try fields.u32(), outcome = try fields.u8()
@@ -209,6 +213,96 @@ private func overflow() throws {
     try verify(input, [(8,0)] + Array(repeating: (8,4), count: InputOrder.limit + 1))
 }
 
+private func decisions() throws {
+    var model = FixtureDecisions()
+    var field = FixtureDecisions.Evidence(window: 8, element: 3, kind: .text,
+        focusedWindow: 8, focusedElementWindow: 8, focusedElement: 3, position: 4)
+    model.turn(actor)
+    model.decide(8, .focus(actor, true), field)
+    model.decide(8, key(1, text: "é😀"), field)
+    model.decide(8, key(2, down: false), field)
+    model.decide(8, key(3), field)
+    field.focusedElementWindow = 9
+    model.decide(8, key(4, text: "wrong window"), field)
+    field.focusedElementWindow = 8
+    field.focusedWindow = 9
+    model.decide(8, key(5, text: "wrong focus"), field)
+    field.focusedWindow = 8
+    field.focusedElement = 4
+    model.decide(8, key(6, text: "wrong control"), field)
+    field.focusedElement = 3
+    field.writable = false
+    model.decide(8, key(7, text: "read only"), field)
+    field.writable = true
+    field.confirmed = false
+    model.decide(8, key(8, text: "once"), field)
+    check(model.requests == [.insert("é😀"), .insert("once")])
+    try verifyResults(model.results, [(8,0), (8,0), (8,3), (8,1), (8,1), (8,1), (8,3), (8,3)])
+
+    model = FixtureDecisions()
+    model.turn(actor)
+    field.confirmed = true
+    let control = FixtureDecisions.Evidence(window: 8, element: 1, kind: .button)
+    model.decide(8, button(1, true), control)
+    check(model.requests.isEmpty && model.results.isEmpty)
+    model.decide(8, button(2, false), control)
+    model.decide(8, button(3, true), field)
+    model.decide(8, button(4, false), field)
+    let far = Location(x: 7, y: 45, geometry: 1, held: 0)
+    model.decide(8, button(5, true), field)
+    field.position = 1
+    model.decide(8, .button(actor, 6, far, 0, false), field)
+    model.decide(8, button(7, true), control)
+    model.decide(8, .motion(actor, far), control)
+    model.decide(8, button(8, false), control)
+    model.decide(8, button(9, true), control)
+    model.decide(8, button(10, false), field)
+    check(model.requests == [.press, .caret(4), .select(1, 4)])
+    try verifyResults(model.results, [(8,0), (8,0), (8,0), (8,0), (8,0), (8,0), (8,3), (8,3), (8,4), (8,4)])
+
+    model = FixtureDecisions()
+    model.turn(actor)
+    model.decide(8, .focus(actor, true), field)
+    model.decide(8, button(1, true), control)
+    model.decide(8, key(2, text: "premature"), field)
+    model.decide(9, button(3, false), control)
+    model.decide(8, button(4, false), control)
+    check(model.requests.isEmpty)
+    try verifyResults(model.results, [(8,4), (8,4), (9,4), (8,3)])
+
+    for barrier in ["leave", "turn", "stop", "target", "resize"] {
+        model = FixtureDecisions()
+        model.turn(actor)
+        model.decide(8, button(1, true), control)
+        var changed = control
+        switch barrier {
+        case "leave": model.decide(8, .leave(actor), control)
+        case "turn": model.turn(other)
+        case "stop": model.turn(nil)
+        case "target": changed.verified = false
+        default: changed.geometry = 2
+        }
+        model.decide(8, button(2, false), changed)
+        check(model.requests.isEmpty)
+        let up: UInt8 = barrier == "leave" ? 3 : (barrier == "turn" || barrier == "stop" ? 1 : 4)
+        try verifyResults(model.results, [(8,4), (8,up)])
+    }
+
+    model = FixtureDecisions()
+    model.turn(actor)
+    var bar = FixtureDecisions.Evidence(window: 8, element: 5, kind: .scrollbar)
+    model.decide(8, scroll(1), bar)
+    bar.scrollMeasured = true
+    model.decide(8, scroll(2), bar)
+    bar.offsetMoved = true
+    model.decide(8, scroll(3), bar)
+    bar.geometry = 2
+    model.decide(8, scroll(4), bar)
+    check(model.requests == [.scroll(1), .scroll(1)])
+    try verifyResults(model.results, [(8,3), (8,3), (8,0), (8,2)])
+    print("PASS simulated element edits, click and drag decisions, scroll evidence, cancellation and one RESULT each")
+}
+
 @main struct Checks {
     static func main() throws {
         try geometry()
@@ -220,6 +314,7 @@ private func overflow() throws {
         try refusals()
         try barriers()
         try overflow()
+        try decisions()
         print("PASS input order, simulated posts and RESULT packets")
     }
 }

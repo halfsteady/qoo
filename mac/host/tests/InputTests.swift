@@ -11,11 +11,18 @@ private func rejected(_ action: () throws -> Void) throws {
 
 @main struct InputTests {
     static func main() async throws {
-        try check(Trial.groups.flatMap { $0 } == Trial.allCases)
-        try check(Trial.groups.filter { $0.count > 1 } == [[.focusSecond, .keySecond], [.focusOther, .keyOther]])
-        try check(Trial.allCases.filter(\.windowEvent) == [.clickWindow, .firstMouseWindow])
-        try check(Trial.allCases.filter(\.withID) == [.clickID, .firstMouseID, .scrollID])
-        for steps in Trial.groups + Trial.groups {
+        let groups = Trial.groups + Trial.swiftGroups
+        try check(Set(Trial.groups.flatMap { $0 }) == Set(Trial.allCases))
+        try check(Trial.groups.count == 37 && Trial.swiftGroups.count == 12)
+        try check(groups.flatMap { $0 }.count == 63)
+        for schedule in [Trial.groups, Trial.swiftGroups] {
+            try check(schedule.filter { $0.count > 1 } == [[.focusSecond, .insertSecond], [.makeMain, .focusMain, .insertOther],
+                                                          [.makeMain, .focusMain, .keyMain], [.raise, .focusRaised, .keyRaised]])
+            try check(schedule.contains([.insertSecond]) && schedule.contains([.insertOther]))
+        }
+        try check(Trial.swiftGroups.flatMap { $0 }.allSatisfy { [.first, .second, .other].contains($0.control) })
+        try check(Trial.allCases.filter { $0.keyCode != nil } == [.keyMain, .keyRaised, .returnKey, .backspace, .left, .selectAll])
+        for steps in groups {
             var flow = SequenceGuard(steps)
             let initial = flow.tag
             try rejected { _ = try flow.dispatch(initial) }
@@ -48,7 +55,7 @@ private func rejected(_ action: () throws -> Void) throws {
             let last = flow.tag
             try rejected { _ = try flow.dispatch(last) }
         }
-        print("PASS two trial sequences, stale tags, repeated dispatch and premature results")
+        print("PASS 49 groups, 63 steps, focus-first comparisons, stale tags and repeated dispatch")
 
         let quiet = FixtureFocus(active: false, key: nil, changes: 0, yielded: false, parentMatches: true)
         let foreground = FixtureFocus(active: true, key: "main", changes: 2, yielded: true, parentMatches: true)
@@ -102,10 +109,10 @@ private func rejected(_ action: () throws -> Void) throws {
         try check(try sample(3, mismatch, front: .b) == .wait)
         try check(startup.detail.contains("parent mismatch"))
         print("PASS recovery waits for foreground, parent path comparison and interruption diagnostics")
-        var setup = SequenceGuard([.key], setupOnly: true)
+        var setup = SequenceGuard([.insertFirst], setupOnly: true)
         try setup.begin()
         let setupTag = setup.tag
-        try check(try setup.prepare(setupTag) == .key)
+        try check(try setup.prepare(setupTag) == .insertFirst)
         try rejected { _ = try setup.dispatch(setupTag) }
         try check(!setup.inFlight)
         print("PASS launch focus handoff, stable interval, unrelated app rejection and setup without dispatch")
@@ -132,43 +139,93 @@ private func rejected(_ action: () throws -> Void) throws {
         try check(focus.summary.contains("key=second@10ms active=23ms"))
         print("PASS activation and first key window timing")
 
-        var click = Observation()
-        click.down = "[window=none,number=0,inside=false,hit=false]"
-        for trial in Trial.allCases.filter(\.click) {
-            var state = click
-            try check(state.result(trial, axSucceeded: false) == "unconfirmed")
-            state.mouseDown = trial.control
-            try check(state.result(trial, axSucceeded: false) == "unconfirmed")
-            state.action = trial.control
-            try check(state.result(trial, axSucceeded: false) == "confirmed")
-            state.action = .other
-            try check(state.result(trial, axSucceeded: false) == "unconfirmed")
+        let edits = Trial.allCases.filter { $0.edit != nil }
+        try check(edits.count == 15)
+        try check(Trial.eraseAccent.edit?.span.length == 1 && Trial.eraseCombining.edit?.span.length == 2)
+        try check(Trial.eraseEmoji.edit?.index == 4 && Trial.deleteForward.edit?.index == 1)
+        try check(Trial.leftEmoji.edit?.final == NSRange(location: 1, length: 0))
+        try check(Trial.rightEmoji.edit?.final == NSRange(location: 5, length: 0))
+        try check(Trial.shiftLeft.edit?.final == NSRange(location: 1, length: 4))
+        try check(Trial.selectText.edit?.final == NSRange(location: 0, length: 6))
+        for trial in edits {
+            guard let edit = trial.edit else { throw ProbeFailure.stopped("Missing edit") }
+            try check(trial.keyCode == nil && trial.control == .text)
+            let original = edit.original as NSString
+            let reported = edit.index.map { original.rangeOfComposedCharacterSequence(at: $0) }
+            if let reported {
+                try check(reported == edit.span && edit.selection(for: nil) == nil)
+                try check(edit.selection(for: NSRange(location: 0, length: reported.length)) == nil)
+                for length in 0..<reported.length {
+                    try check(edit.selection(for: NSRange(location: reported.location, length: length)) == nil)
+                    try check(edit.selection(for: NSRange(location: NSMaxRange(reported) - length, length: length)) == nil)
+                }
+            }
+            guard let selection = edit.selection(for: reported) else { throw ProbeFailure.stopped("Valid range rejected") }
+            var state = Observation()
+            if let replacement = edit.replacement {
+                let updated = original.replacingCharacters(in: selection, with: replacement)
+                state.exact = updated.utf16.elementsEqual(edit.expected.utf16)
+                state.selection = NSRange(location: selection.location + replacement.utf16.count, length: 0)
+                state.changed = [.text]
+            } else {
+                state.exact = edit.original.utf16.elementsEqual(edit.expected.utf16)
+                state.selection = selection
+            }
+            try check(state.result(trial, succeeded: true) == "confirmed")
+            // Forward delete keeps the caret at its original position.
+            state.selection = NSRange(location: edit.final.location == 0 ? 1 : 0, length: 0)
+            try check(state.result(trial, succeeded: true) == "unconfirmed")
+            state.selection = edit.final
+            state.exact = false
+            try check(state.result(trial, succeeded: true) == "unconfirmed")
         }
-        var ax = Observation()
-        try check(ax.result(.press, axSucceeded: true) == "unconfirmed")
-        ax.action = .normal
-        try check(ax.result(.press, axSucceeded: false) == "unconfirmed")
-        try check(ax.result(.press, axSucceeded: true) == "confirmed")
-        try check(ax.result(.focusSecond, axSucceeded: false) == "AX unconfirmed")
-        try check(ax.result(.focusOther, axSucceeded: true) == "AX readback confirmed")
-        for trial in Trial.allCases.filter(\.key) {
-            var key = Observation()
-            key.key = true
-            try check(key.result(trial, axSucceeded: false) == "unconfirmed")
-            key.changed = trial.control
-            try check(key.result(trial, axSucceeded: false) == "confirmed")
-            key.changed = trial.control == .first ? .second : .first
-            try check(key.result(trial, axSucceeded: false).hasPrefix("routed to"))
+        print("PASS element-only edits, UTF-16 selection checks, partial accent and emoji ranges refused")
+
+        for trial in Trial.allCases {
+            try check(Observation().result(trial, succeeded: false) == "unconfirmed")
+            guard trial.expected != nil, trial.edit == nil else { continue }
+            var edit = Observation()
+            edit.changed = [trial.control]
+            edit.key = trial.keyCode != nil
+            try check(edit.result(trial, succeeded: true) == "unconfirmed")
+            edit.exact = true
+            if trial == .unicodeUndo {
+                try check(edit.result(trial, succeeded: true) == "inserted, undo unconfirmed")
+                edit.undo = true
+            }
+            try check(edit.result(trial, succeeded: true) == "confirmed")
+            edit.changed.append(trial.control == .first ? .other : .first)
+            try check(edit.result(trial, succeeded: true).hasPrefix("routed to"))
         }
+        var press = Observation()
+        press.action = .normal
+        try check(press.result(.press, succeeded: true) == "confirmed")
+        try check(press.result(.check, succeeded: true) == "unconfirmed")
+        press.menuOpened = true
+        try check(press.result(.menu, succeeded: true) == "unconfirmed")
+        try check(press.line(.menu, ax: "", succeeded: false, menuStatus: -25204).contains("unconfirmed"))
+        press.menuClosed = true
+        try check(press.result(.menu, succeeded: true) == "confirmed")
+        let timedOut = press.line(.menu, ax: "", succeeded: false, menuStatus: -25204)
+        try check(timedOut.contains("opened and closed, press returned -25204") && !timedOut.contains("unconfirmed"))
+        var point = FixturePoint(point: .zero, end: CGPoint(x: 20, y: 10), scrollSpan: 900, scrollOrigin: 400)
+        try check(point.scrollGoal(.scroll100) == 500 && point.scrollGoal(.scrollEnd) == 900)
+        point.scrollOrigin = 880
+        try check(point.scrollGoal(.scroll100) == 900)
+        point.scrollSpan = 0
+        try check(point.scrollGoal(.scroll100) == nil)
         var scroll = Observation()
-        scroll.scroll = true
-        try check(scroll.result(.scroll, axSucceeded: false) == "unconfirmed")
-        scroll.offset = 72
-        try check(scroll.result(.scroll, axSucceeded: false) == "confirmed")
-        try check(scroll.result(.scrollID, axSucceeded: false) == "confirmed")
-        scroll.scroll = false
-        try check(scroll.result(.scroll, axSucceeded: false) == "unconfirmed")
-        print("PASS mouse delivery vs action, AX, misrouted keys and measured scrolling")
+        scroll.reached = true
+        try check(scroll.result(.scroll100, succeeded: true) == "unconfirmed")
+        scroll.offset = 100
+        try check(scroll.result(.scroll100, succeeded: true) == "confirmed")
+        var key = Observation()
+        key.selection = NSRange(location: 2, length: 0)
+        try check(key.result(.left, succeeded: true) == "unconfirmed")
+        key.key = true
+        try check(key.result(.left, succeeded: true) == "confirmed")
+        try check(key.result(.selectAll, succeeded: true) == "unconfirmed")
+        print("PASS text destination, replacement, undo, menu dismissal, key selection and measured scroll")
 
         let pipe = Pipe()
         var events = [String]()
@@ -178,10 +235,9 @@ private func rejected(_ action: () throws -> Void) throws {
             switch reply {
             case .ready(11, 22): events.append("ready")
             case .startup(let state) where state.yielded && state.key == "main": events.append("startup")
-            case .armed(42, _, _): events.append("armed")
+            case let .armed(42, sample) where sample.end?.x == 20: events.append("armed")
             case .focus(42, "main", true, 10): events.append("focus")
-            case .tracking(42, _): events.append("tracking")
-            case let .measured(42, observation) where observation.down == click.down: events.append("measured")
+            case let .measured(42, observation) where observation.selection == key.selection: events.append("measured")
             case .stopped("focus"): events.append("stopped")
             case nil: events.append("closed")
             default: events.append("wrong")
@@ -191,15 +247,14 @@ private func rejected(_ action: () throws -> Void) throws {
         try writer.write(contentsOf: ready.prefix(3))
         try writer.write(contentsOf: ready.dropFirst(3) + Data([10]))
         try send(Reply.startup(foreground), to: writer)
-        try send(Reply.armed(42, .zero, .zero), to: writer)
+        try send(Reply.armed(42, point), to: writer)
         try send(Reply.focus(42, "main", true, 10), to: writer)
-        try send(Reply.tracking(42, click), to: writer)
-        try send(Reply.measured(42, click), to: writer)
+        try send(Reply.measured(42, key), to: writer)
         try send(Reply.stopped("focus"), to: writer)
         try writer.write(contentsOf: Data("broken\n".utf8))
         try writer.close()
         for _ in 0..<100 where events.last != "closed" { try await Task.sleep(for: .milliseconds(10)) }
-        try check(events == ["ready", "startup", "armed", "focus", "tracking", "measured", "stopped", "closed"])
+        try check(events == ["ready", "startup", "armed", "focus", "measured", "stopped", "closed"])
         print("PASS ordered reports, interruption and malformed pipe shutdown")
     }
 }

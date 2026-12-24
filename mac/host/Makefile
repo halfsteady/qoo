@@ -122,6 +122,6 @@ check-menu: build/menu-tests build/QooMacHost
 check-input-order: build/input-order-tests
 	build/input-order-tests
 
-build/input-order-tests: src/Framing.swift src/Host.swift src/Viewer.swift tests/order/Order.swift tests/order/Checks.swift Makefile
+build/input-order-tests: src/Framing.swift src/Host.swift src/Viewer.swift tests/order/Order.swift tests/order/Decisions.swift tests/order/Checks.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@

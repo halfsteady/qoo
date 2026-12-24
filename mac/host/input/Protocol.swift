@@ -7,37 +7,187 @@ import CoreGraphics
 // on either pipe names another process, supplies key text or starts a trial
 // in the controller.
 enum Control: String, Codable {
-    case first, second, other, normal, accepts, scroll
+    case first, second, other, text, normal, checkbox, popup, scroll
     var identifier: String { "qoo.fixture." + rawValue }
+    var windowID: String { self == .other ? "qoo.other" : "qoo.main" }
 }
 
 enum Trial: String, CaseIterable, Codable {
-    case key, press, click, clickID, clickWindow, firstMouse, firstMouseID, firstMouseWindow, scroll, scrollID
-    case focusSecond, keySecond, focusOther, keyOther
+    case insertFirst, insertSecond, insertOther, replace, unicodeUndo
+    case focusSecond
+    case makeMain, focusMain, keyMain, raise, focusRaised, keyRaised
+    case middle, afterLast, below, twoWords
+    case newLine, eraseAccent, eraseCombining, eraseEmoji, eraseSelection, deleteForward
+    case leftAccent, rightAccent, leftCombining, rightCombining, leftEmoji, rightEmoji
+    case shiftLeft, shiftRight, selectText
+    case returnKey, backspace, left, selectAll
+    case scroll100, scrollEnd, press, check, menu
 
-    // Keep the focused field and following key in one process. Other
-    // trials get independent responders, activation and tracking loops.
+    // Compare standalone writes with writes following focus in a fresh B.
     static let groups: [[Trial]] = [
-        [.key], [.press], [.click], [.clickID], [.clickWindow],
-        [.firstMouse], [.firstMouseID], [.firstMouseWindow], [.scroll], [.scrollID],
-        [.focusSecond, .keySecond], [.focusOther, .keyOther]
+        [.insertFirst], [.insertSecond], [.insertOther], [.replace], [.unicodeUndo],
+        [.focusSecond, .insertSecond], [.makeMain, .focusMain, .insertOther],
+        [.makeMain, .focusMain, .keyMain], [.raise, .focusRaised, .keyRaised],
+        [.middle], [.afterLast], [.below], [.twoWords],
+        [.newLine], [.eraseAccent], [.eraseCombining], [.eraseEmoji], [.eraseSelection], [.deleteForward],
+        [.leftAccent], [.rightAccent], [.leftCombining], [.rightCombining], [.leftEmoji], [.rightEmoji],
+        [.shiftLeft], [.shiftRight], [.selectText],
+        [.returnKey], [.backspace], [.left], [.selectAll],
+        [.scroll100], [.scrollEnd], [.press], [.check], [.menu]
     ]
+
+    // The text view, scroll area and buttons are AppKit in both fixtures.
+    static let swiftGroups = groups.filter { group in
+        group.allSatisfy { [.first, .second, .other].contains($0.control) }
+    }
 
     var control: Control {
         switch self {
-        case .key: return .first
-        case .press, .click, .clickID, .clickWindow: return .normal
-        case .firstMouse, .firstMouseID, .firstMouseWindow: return .accepts
-        case .scroll, .scrollID: return .scroll
-        case .focusSecond, .keySecond: return .second
-        case .focusOther, .keyOther: return .other
+        case .insertFirst, .replace, .returnKey, .backspace, .left, .selectAll: return .first
+        case .insertSecond, .focusSecond: return .second
+        case .insertOther, .makeMain, .focusMain, .keyMain, .raise, .focusRaised, .keyRaised: return .other
+        case .unicodeUndo, .middle, .afterLast, .below, .twoWords: return .text
+        case .newLine, .eraseAccent, .eraseCombining, .eraseEmoji, .eraseSelection, .deleteForward,
+             .leftAccent, .rightAccent, .leftCombining, .rightCombining, .leftEmoji, .rightEmoji,
+             .shiftLeft, .shiftRight, .selectText: return .text
+        case .scroll100, .scrollEnd: return .scroll
+        case .press: return .normal
+        case .check: return .checkbox
+        case .menu: return .popup
         }
     }
-    var key: Bool { self == .key || self == .keySecond || self == .keyOther }
-    var focus: Bool { self == .focusSecond || self == .focusOther }
-    var click: Bool { control == .accepts || (control == .normal && self != .press) }
-    var withID: Bool { self == .clickID || self == .firstMouseID || self == .scrollID }
-    var windowEvent: Bool { self == .clickWindow || self == .firstMouseWindow }
+
+    var keyCode: UInt16? {
+        switch self {
+        case .keyMain, .keyRaised: return 12
+        case .returnKey: return 36
+        case .backspace: return 51
+        case .left: return 123
+        case .selectAll: return 0
+        default: return nil
+        }
+    }
+
+    static let sample = "alpha bravo charlie"
+    static let multiline = "é😀\nsecond line"
+    var rangeTrial: Bool { [.middle, .afterLast, .below, .twoWords].contains(self) }
+    var insertion: String { self == .unicodeUndo ? Self.multiline : "q" }
+
+    var edit: FixtureEdit? {
+        switch self {
+        case .newLine: return FixtureEdit(.newline, "")
+        case .eraseAccent: return FixtureEdit(.backspace, "é")
+        case .eraseCombining: return FixtureEdit(.backspace, "e\u{301}")
+        case .eraseEmoji: return FixtureEdit(.backspace, "👍🏽")
+        case .eraseSelection: return FixtureEdit(.eraseSelection, "bc")
+        case .deleteForward: return FixtureEdit(.delete, "👍🏽")
+        case .leftAccent: return FixtureEdit(.left, "é")
+        case .rightAccent: return FixtureEdit(.right, "é")
+        case .leftCombining: return FixtureEdit(.left, "e\u{301}")
+        case .rightCombining: return FixtureEdit(.right, "e\u{301}")
+        case .leftEmoji: return FixtureEdit(.left, "👍🏽")
+        case .rightEmoji: return FixtureEdit(.right, "👍🏽")
+        case .shiftLeft: return FixtureEdit(.shiftLeft, "👍🏽")
+        case .shiftRight: return FixtureEdit(.shiftRight, "👍🏽")
+        case .selectText: return FixtureEdit(.all, "👍🏽")
+        default: return nil
+        }
+    }
+
+    // Expected results come from the fixture's layout, independently of
+    // whatever character range Accessibility returns.
+    var expected: String? {
+        switch self {
+        case .insertFirst: return "abcq"
+        case .insertSecond, .insertOther, .keyMain, .keyRaised: return "q"
+        case .replace: return "aqc"
+        case .unicodeUndo: return Self.sample + Self.multiline
+        case .middle: return "alpha brqavo charlie"
+        case .afterLast, .below: return Self.sample + "q"
+        case .twoWords: return "q charlie"
+        case .backspace: return "ab"
+        default: return edit?.expected
+        }
+    }
+}
+
+// The adjacent character has known UTF-16 boundaries. A partial glyph
+// range is an observation, never permission to split the character.
+struct FixtureEdit {
+    enum Operation { case newline, backspace, eraseSelection, delete, left, right, shiftLeft, shiftRight, all }
+    let operation: Operation
+    let original: String
+    let span: NSRange
+
+    init(_ operation: Operation, _ middle: String) {
+        self.operation = operation
+        original = "a" + middle + "z"
+        span = NSRange(location: 1, length: middle.utf16.count)
+    }
+
+    var initial: NSRange {
+        switch operation {
+        case .eraseSelection: return span
+        case .backspace, .left, .shiftLeft: return NSRange(location: NSMaxRange(span), length: 0)
+        default: return NSRange(location: 1, length: 0)
+        }
+    }
+
+    var index: Int? {
+        switch operation {
+        case .backspace, .left, .shiftLeft: return initial.location - 1
+        case .delete, .right, .shiftRight: return initial.location
+        default: return nil
+        }
+    }
+
+    var replacement: String? {
+        switch operation {
+        case .newline: return "\n"
+        case .backspace, .eraseSelection, .delete: return ""
+        default: return nil
+        }
+    }
+
+    var expected: String {
+        switch operation {
+        case .newline: return "a\nz"
+        case .backspace, .eraseSelection, .delete: return "az"
+        default: return original
+        }
+    }
+
+    var final: NSRange {
+        switch operation {
+        case .newline: return NSRange(location: 2, length: 0)
+        case .right: return NSRange(location: NSMaxRange(span), length: 0)
+        case .shiftLeft, .shiftRight: return span
+        case .all: return NSRange(location: 0, length: original.utf16.count)
+        default: return NSRange(location: 1, length: 0)
+        }
+    }
+
+    func selection(for reported: NSRange?) -> NSRange? {
+        if index != nil && reported != span { return nil }
+        switch operation {
+        case .backspace, .delete: return reported
+        case .newline, .eraseSelection: return initial
+        default: return final
+        }
+    }
+}
+
+struct FixturePoint: Codable {
+    var point: CGPoint
+    var end: CGPoint?
+    var scrollSpan: Double?
+    var scrollOrigin: Double?
+
+    func scrollGoal(_ trial: Trial) -> Double? {
+        guard let span = scrollSpan, let origin = scrollOrigin, span.isFinite, origin.isFinite,
+              span > 0, (0...span).contains(origin), trial.control == .scroll else { return nil }
+        return trial == .scrollEnd ? span : min(origin + 100, span)
+    }
 }
 
 enum Command: Codable {
@@ -47,9 +197,8 @@ enum Command: Codable {
 enum Reply: Codable {
     case ready(UInt32, UInt32)
     case startup(FixtureFocus)
-    case armed(Int64, CGPoint, CGPoint)
+    case armed(Int64, FixturePoint)
     case focus(Int64, String?, Bool, TimeInterval)
-    case tracking(Int64, Observation)
     case measured(Int64, Observation)
     case stopped(String)
 }
@@ -131,46 +280,59 @@ struct Startup {
 }
 
 struct Observation: Codable {
-    var before = "none", after = "none"
+    var before = "-", after = "-"
     var key = false
-    var changed: Control?
-    var down: String?, up: String?
-    var firstMouseAsked = false
-    var mouseDown: Control?, action: Control?
-    var scroll = false
-    var offset = 0.0
+    var changed: [Control] = []
+    var exact = false
+    var undo: Bool?
+    var action: Control?
+    var selection: NSRange?
+    var offset: Double?
+    var reached = false
+    var menuOpened = false, menuClosed = false
 
-    // Event arrival, routing, and effect are independent observations.
-    func result(_ trial: Trial, axSucceeded: Bool) -> String {
-        if trial.focus { return axSucceeded ? "AX readback confirmed" : "AX unconfirmed" }
-        if trial.key {
-            if key, let changed {
-                return changed == trial.control ? "confirmed" : "routed to \(changed.rawValue)"
-            }
-        } else if trial == .press {
-            if axSucceeded && action == trial.control { return "confirmed" }
-        } else if trial.control == .scroll {
-            if scroll && abs(offset) >= 1 { return "confirmed" }
-        } else if down != nil && mouseDown == trial.control && action == trial.control {
+    // A setter returning success, an event arriving and a control actually
+    // changing are three separate observations.
+    func result(_ trial: Trial, succeeded: Bool) -> String {
+        if let wrong = changed.first(where: { $0 != trial.control }) { return "routed to \(wrong.rawValue)" }
+        guard succeeded else { return "unconfirmed" }
+        if trial.keyCode != nil && !key { return "unconfirmed" }
+        if let edit = trial.edit {
+            let intended: [Control] = edit.replacement == nil ? [] : [.text]
+            return changed == intended && exact && selection == edit.final ? "confirmed" : "unconfirmed"
+        }
+        if trial.expected != nil {
+            guard changed == [trial.control], exact else { return "unconfirmed" }
+            if trial == .unicodeUndo && undo != true { return "inserted, undo unconfirmed" }
             return "confirmed"
         }
-        return "unconfirmed"
+        switch trial {
+        case .press, .check, .returnKey: return action == trial.control ? "confirmed" : "unconfirmed"
+        case .menu: return menuOpened && menuClosed ? "confirmed" : "unconfirmed"
+        case .scroll100, .scrollEnd: return reached && abs(offset ?? 0) >= 1 ? "confirmed" : "unconfirmed"
+        case .left: return selection == NSRange(location: 2, length: 0) ? "confirmed" : "unconfirmed"
+        case .selectAll: return selection == NSRange(location: 0, length: 3) ? "confirmed" : "unconfirmed"
+        case .raise, .makeMain, .focusSecond, .focusMain, .focusRaised: return "AX request accepted"
+        default: return "unconfirmed"
+        }
     }
 
-    func line(_ trial: Trial, ax: String, succeeded: Bool) -> String {
-        let verdict = result(trial, axSucceeded: succeeded)
-        var details = "responder=\(before)→\(after)"
-        if trial.key {
-            details += " keyDown=\(key) qIn=\(changed?.rawValue ?? "-")"
-        } else if trial.click {
-            details += " down=\(down ?? "-") up=\(up ?? "-")"
-            details += " askedFirst=\(firstMouseAsked) mouseDown=\(mouseDown?.rawValue ?? "-")"
-        } else if trial.control == .scroll {
-            details += " wheel=\(scroll) delta=\(offset)"
+    func line(_ trial: Trial, ax: String, succeeded: Bool, menuStatus: Int32? = nil) -> String {
+        var details = "responder=\(before)→\(after) keyDown=\(key)"
+        if trial.expected != nil || !changed.isEmpty {
+            let names = changed.map(\.rawValue).joined(separator: ",")
+            details += " changed=\(names.isEmpty ? "-" : names) exact=\(exact)"
         }
-        if trial.click || trial == .press { details += " action=\(action?.rawValue ?? "-")" }
-        if !ax.isEmpty { details += " " + ax }
-        return "\(trial.rawValue) — \(verdict)  \(details)"
+        if let undo { details += " undoRestored=\(undo)" }
+        if let selection { details += " selection=\(selection.location)+\(selection.length)" }
+        if let offset { details += " delta=\(offset) reached=\(reached)" }
+        if trial == .menu { details += " open=\(menuOpened) closed=\(menuClosed)" }
+        if let action { details += " action=\(action.rawValue)" }
+        var verdict = result(trial, succeeded: succeeded)
+        if trial == .menu, menuOpened, menuClosed, let menuStatus, menuStatus != 0 {
+            verdict = "opened and closed, press returned \(menuStatus)"
+        }
+        return "\(trial.rawValue) — \(verdict)  \(details) \(ax)"
     }
 }
 

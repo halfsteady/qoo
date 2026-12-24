@@ -1,9 +1,10 @@
 import AppKit
 
-@MainActor private final class Child {
+@MainActor final class Child {
     let process = Process()
     let input = Pipe(), output = Pipe()
     var windows = [UInt32]()
+    var menuStatus: Int32?
     init(toolkit: String) throws {
         process.executableURL = Bundle.main.executableURL
         process.arguments = ["--fixture", toolkit]
@@ -42,99 +43,21 @@ import AppKit
         return (process.processIdentifier, target)
     }
 
-    func post(_ trial: Trial, point: CGPoint, local: CGPoint, tag: Int64) throws -> String {
-        let (pid, target) = try verify(trial, at: point)
-        var events = [CGEvent?]()
-        if trial.key {
-            for down in [true, false] {
-                let event = CGEvent(keyboardEventSource: nil, virtualKey: 12, keyDown: down)
-                event?.keyboardSetUnicodeString(stringLength: 1, unicodeString: [0x71])
-                events.append(event)
+    func post(_ trial: Trial, point: CGPoint, tag: Int64) throws {
+        guard let code = trial.keyCode,
+              let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
+        else { throw ProbeFailure.stopped("Event preparation failed") }
+        for event in [down, up] {
+            if trial == .keyMain || trial == .keyRaised {
+                event.keyboardSetUnicodeString(stringLength: 1, unicodeString: [0x71])
             }
-        } else if trial.click {
-            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-                let event: CGEvent?
-                if trial.windowEvent {
-                    let down = type == .leftMouseDown
-                    let mouse = NSEvent.mouseEvent(with: down ? .leftMouseDown : .leftMouseUp,
-                        location: local, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                        windowNumber: Int(target), context: nil, eventNumber: 1,
-                        clickCount: 1, pressure: down ? 1 : 0)
-                    // Prepare both events before posting either half of the click.
-                    guard let copy = mouse?.cgEvent?.copy() else { return "NSEvent gave no CGEvent" }
-                    copy.location = point
-                    event = copy
-                } else {
-                    event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
-                                    mouseButton: .left)
-                }
-                event?.setIntegerValueField(.mouseEventClickState, value: 1)
-                events.append(event)
-            }
-        } else if trial.control == .scroll {
-            let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                wheel1: -72, wheel2: 0, wheel3: 0)
-            event?.location = point
-            events.append(event)
-        }
-        guard !events.isEmpty, !events.contains(where: { $0 == nil }), process.isRunning else {
-            throw ProbeFailure.stopped("Event preparation failed")
-        }
-        for event in events.compactMap({ $0 }) {
-            if trial.withID {
-                event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(target))
-                event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,
-                                           value: Int64(target))
-            }
-            event.flags = []
+            event.flags = trial == .selectAll ? .maskCommand : []
             event.setIntegerValueField(.eventSourceUserData, value: tag)
-            event.postToPid(pid)
         }
-        return ""
-    }
-
-    private func attribute(_ hit: AXUIElement, _ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(hit, name as CFString, &value) == .success else { return nil }
-        return value
-    }
-
-    func lookup(_ trial: Trial, at point: CGPoint) throws -> AXUIElement? {
         let (pid, _) = try verify(trial, at: point)
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.1)
-        var element: AXUIElement?
-        let lookup = AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element)
-        guard lookup == .success, let hit = element else { return nil }
-        var owner: pid_t = 0
-        guard AXUIElementGetPid(hit, &owner) == .success, owner == pid, process.isRunning
-        else { throw ProbeFailure.stopped("AX target changed") }
-        AXUIElementSetMessagingTimeout(hit, 0.1)
-        guard attribute(hit, kAXIdentifierAttribute) as? String == trial.control.identifier,
-              attribute(hit, kAXRoleAttribute) as? String == (trial.focus ? kAXTextFieldRole : kAXButtonRole)
-        else { return nil }
-        return hit
-    }
-
-    func accessibility(_ trial: Trial, hit: AXUIElement, at point: CGPoint) throws -> (String, Bool) {
-        _ = try verify(trial, at: point)
-        AXUIElementSetMessagingTimeout(hit, 0.5)
-        if trial == .press {
-            let status = AXUIElementPerformAction(hit, kAXPressAction as CFString)
-            return ("AXPress=\(status.rawValue)", status == .success)
-        }
-        let focused = kAXFocusedAttribute as CFString
-        var settable = DarwinBoolean(false)
-        let query = AXUIElementIsAttributeSettable(hit, focused, &settable)
-        let before = attribute(hit, kAXFocusedAttribute) as? Bool
-        guard query == .success, settable.boolValue else {
-            return ("AXFocused settable=false query=\(query.rawValue)", false)
-        }
-        let result = AXUIElementSetAttributeValue(hit, focused, kCFBooleanTrue)
-        let after = attribute(hit, kAXFocusedAttribute) as? Bool
-        let readback = [before, after].map { $0.map(String.init) ?? "?" }.joined(separator: "→")
-        return ("AXFocused settable=true status=\(result.rawValue) readback=\(readback)",
-                result == .success && after == true)
+        down.postToPid(pid)
+        up.postToPid(pid)
     }
 }
 
@@ -153,10 +76,11 @@ import AppKit
     private var setupOnly = false
     private var startup: Startup?
     private var groupIndex = 0
+    private var started: TimeInterval = 0
     private var generation = 0
     private var sequence = SequenceGuard([])
     private var focus: FocusEvidence?
-    private var partial: Observation?
+    private var prior = "-"
     private var lostA = false
     private var recovering = false
     private var ax = ("", false)
@@ -195,7 +119,7 @@ import AppKit
         edit.submenu?.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         NSApp.mainMenu = menu
         status.stringValue = "Use a disposable desktop. After either choice leave the mouse and keyboard alone until the summary appears."
-        summary.string = "Check Setup opens the test windows without sending input or requiring permissions.\n\nStart runs the full AppKit and SwiftUI tests. B receives keys, mouse and scroll events, AXPress and AXFocused. Press Escape in A to interrupt."
+        summary.string = "Check Setup opens the test windows without sending input or requiring permissions.\n\nStart runs the full AppKit and SwiftUI tests. Only the two test windows receive edits, keys and control actions. Press Escape in A to interrupt."
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         NSApp.run()
@@ -215,12 +139,14 @@ import AppKit
         start.isEnabled = false
         setup.isEnabled = false
         groups = ["appkit", "swiftui"].flatMap { toolkit in
-            (setupOnly ? [[Trial.key]] : Trial.groups).map { (toolkit, $0) }
+            let steps = toolkit == "appkit" ? Trial.groups : Trial.swiftGroups
+            return (setupOnly ? [[Trial.insertFirst]] : steps).map { (toolkit, $0) }
         }
         startup = nil
         field.stringValue = ""
         window.makeFirstResponder(field)
         running = true
+        started = ProcessInfo.processInfo.systemUptime
         groupIndex = 0
         generation += 1
         sequence = SequenceGuard([])
@@ -228,7 +154,7 @@ import AppKit
         ax = ("", false)
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         lines = ["Qoo Input Probe build \(build) — macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
-                 "responder=main/second window, down/up=local observations, -=unseen"]
+                 "responder=main/other, order=A/controller M/main O/other, AX=order/main/focused/element window, -=unseen"]
         if setupOnly { lines.append("Setup only — no input") }
         summary.string = "Hands off until finished. Closing A ends the test."
         countdown(3)
@@ -259,7 +185,7 @@ import AppKit
         guard checkFocus() else { return }
         guard groupIndex < groups.count else { finish(nil); return }
         let (toolkit, steps) = groups[groupIndex]
-        if steps.first == .key { lines.append(toolkit == "appkit" ? "AppKit" : "SwiftUI") }
+        if steps.first == .insertFirst { lines.append(toolkit == "appkit" ? "AppKit" : "SwiftUI") }
         status.stringValue = "Starting \(toolkit)…"
         sequence = SequenceGuard(steps, setupOnly: setupOnly)
         startup = Startup()
@@ -338,32 +264,38 @@ import AppKit
         let tag = sequence.tag
         ax = ("", false)
         focus = nil
-        partial = nil
+        prior = "-"
         lostA = false
         let name = setupOnly ? "check setup" : step.rawValue
+        if sequence.index == 0 && !setupOnly {
+            lines.append("Group \(groupIndex + 1) — " + sequence.steps.map(\.rawValue).joined(separator: " → "))
+        }
         status.stringValue = "Hands off — \(name)  group \(groupIndex + 1)/\(groups.count)"
         try send(Command.arm(step, tag), to: child.input.fileHandleForWriting)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak child, tag] in
             guard let self, let child, self.child === child, self.sequence.tag == tag else { return }
-            guard step.click, self.sequence.inFlight else { self.finish("B timed out"); return }
-            let report = (self.partial ?? Observation()).line(step, ax: "", succeeded: false)
-            self.lines.append(report + "  timed out" + (self.focus?.summary ?? ""))
+            guard step == .menu, self.sequence.inFlight else { self.finish("B timed out"); return }
+            self.lines.append("menu timed out, closing B" + (self.focus?.summary ?? ""))
             self.advance(child)
         }
     }
 
-    private func prepareAccessibility(_ step: Trial, child: Child, point: CGPoint, token: Int64) async {
+    private func prepareAccessibility(_ step: Trial, child: Child, sample: FixturePoint, token: Int64) async {
         do {
             let result = try await findControl { () throws -> AXUIElement? in
                 guard self.child === child, sequence.tag == token, checkFocus() else { throw CancellationError() }
-                return try child.lookup(step, at: point)
+                return try child.lookup(step, at: sample.point)
             }
             guard self.child === child, sequence.tag == token, checkFocus() else { return }
+            prior = child.snapshot(controller: UInt32(window.windowNumber))
+            guard checkFocus() else { return }
             _ = try sequence.dispatch(token)
             let prefix = "AX tries=\(result.tries) "
             if let hit = result.hit {
                 focus = FocusEvidence(sent: ProcessInfo.processInfo.systemUptime)
-                let (detail, success) = try child.accessibility(step, hit: hit, at: point)
+                let (detail, success) = try child.accessibility(step, hit: hit, sample: sample) {
+                    self.child === child && self.sequence.tag == token && self.checkFocus()
+                }
                 ax = (prefix + detail, success)
             } else {
                 ax = (prefix + "AX control not verified, no action", false)
@@ -375,7 +307,7 @@ import AppKit
     }
 
     private func measure(_ child: Child, token: Int64) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak child] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak child] in
             guard let self, let child, self.child === child, self.sequence.tag == token else { return }
             do {
                 try self.sequence.measure(token)
@@ -395,40 +327,41 @@ import AppKit
             }
         case let .startup(state):
             try settle(child, state: state)
-        case let .armed(token, point, local):
+        case let .armed(token, sample):
             guard checkFocus() else { return }
             let step = try sequence.prepare(token)
             if sequence.setupOnly {
-                _ = try child.verify(step, at: point)
-                lines.append("Ready for key — no input sent")
+                _ = try child.verify(step, at: sample.point)
+                lines.append("Ready for edit — no input sent")
                 advance(child)
                 return
             }
-            if step.focus || step == .press {
+            if step.keyCode == nil {
                 Task { [weak self] in
-                    await self?.prepareAccessibility(step, child: child, point: point, token: token)
+                    await self?.prepareAccessibility(step, child: child, sample: sample, token: token)
                 }
             } else {
+                prior = child.snapshot(controller: UInt32(window.windowNumber))
+                guard checkFocus() else { return }
                 _ = try sequence.dispatch(token)
                 focus = FocusEvidence(sent: ProcessInfo.processInfo.systemUptime)
-                let issue = try child.post(step, point: point, local: local, tag: token)
-                if !issue.isEmpty {
-                    focus = nil
-                    ax = (issue, false)
-                }
+                try child.post(step, point: sample.point, tag: token)
+                ax = ("posted immediate=" + child.snapshot(controller: UInt32(window.windowNumber)), true)
                 measure(child, token: token)
             }
         case let .focus(token, key, active, time) where sequence.inFlight && sequence.tag == token:
             guard focus != nil else { throw ProbeFailure.stopped("B gained focus without dispatch") }
             try focus?.record(window: key, activated: active, at: time)
-        case let .tracking(token, observation) where sequence.inFlight && sequence.tag == token:
-            partial = observation
         case let .measured(token, observation):
             let step = try sequence.complete(token)
-            lines.append(observation.line(step, ax: ax.0, succeeded: ax.1) + (focus?.summary ?? ""))
-            if let paired = sequence.step {
-                if focus?.tookFocus != true && !lostA { try arm(child); return }
-                lines.append("\(paired.rawValue) skipped — background focus changed")
+            let current = child.snapshot(controller: UInt32(window.windowNumber))
+            let kept = !lostA && front(child) == .a && NSApp.isActive && window.isKeyWindow &&
+                field.currentEditor() != nil && field.stringValue.isEmpty
+            lines.append(observation.line(step, ax: ax.0, succeeded: ax.1, menuStatus: child.menuStatus)
+                         + " AX=\(prior)→\(current) Akept=\(kept)" + (focus?.summary ?? ""))
+            if sequence.step != nil {
+                if focus?.tookFocus != true && kept { try arm(child); return }
+                lines.append("Remaining steps in this group skipped — background focus changed")
             }
             advance(child)
         case .stopped(let reason): finish(reason)
@@ -503,6 +436,8 @@ import AppKit
             lines.append("Stopped at \(step) — \(reason). Remaining trials skipped.")
         } else if setupOnly { lines.append("Setup finished. No input trials ran.") }
         else { lines.append("Finished. Focus changes are reported per trial.") }
+        let elapsed = Int((ProcessInfo.processInfo.systemUptime - started).rounded())
+        lines.append("Elapsed \(elapsed) s including countdown")
         status.stringValue = "Summary selected. Press ⌘C to copy it."
         start.isEnabled = true
         setup.isEnabled = true
