@@ -95,8 +95,10 @@ async function accounts(page, phone) {
   await page.focus(`[data-id="${id('b')}"]`);
   here.yours[0].here = true;
   await poll();
-  await visible('text="Open"');
+  await visible('text="Already open"');
   assert.equal(await page.evaluate(() => document.activeElement.dataset.id), id('b'));
+  assert.deepEqual(await page.locator('#yours button').evaluateAll(all => all.map(one => one.ariaLabel)),
+    ['Open as Coding, already open', 'Open as <b>Music</b>, on Desktop 3']);
   await picture('some');
 
   // Going in as one of them.
@@ -122,8 +124,10 @@ async function accounts(page, phone) {
   assert.deepEqual([asked().get('as'), asked().get('again')], [id('a'), 'key-one']);
   await answer('one', 'key-two', { as: id('a') });
   await hidden('#cover');
-  await page.click('#leave');
-  await visible('#yours button');
+  // Left with the keyboard, it is on the button of that one again.
+  await page.focus('#leave');
+  await page.keyboard.press('Enter');
+  await visible(`[data-id="${id('a')}"]:focus`);
   assert.equal(await page.title(), 'qoo · Choose a screen');
 
   // My own view is my own again.
@@ -134,7 +138,7 @@ async function accounts(page, phone) {
   assert(!(await page.innerText('#state')).includes('Coding'));
   assert(await page.isHidden('#shared'));
   await page.click('#leave');
-  await visible('#yours button');
+  await visible('#join button:focus');
 
   // A name that cannot be is said at once, one that qoo refuses is kept to be changed.
   await page.fill('#account', 'a|b');
@@ -172,6 +176,21 @@ async function accounts(page, phone) {
   await opened(5);
   assert.deepEqual([asked().get('new'), asked().get('as'), asked().get('again')], [null, id('c'), 'key-three']);
   await answer('two', 'key-four', { as: id('c') });
+  await hidden('#cover');
+  assert.equal(await page.title(), 'qoo · Outings');
+  assert.equal((await page.innerText('#state')).trim(), 'Outings');
+  // And renamed while the page was away.
+  here.yours.at(-1).name = 'Trips';
+  for (const away of [true, false]) await page.evaluate(away => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: away });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, away);
+  for (let i = 0; i < 100 && probes.length < 6; i++) await page.waitForTimeout(20);
+  await answer('two', 'key-four', { as: id('c') });
+  await hidden('#cover');
+  assert.equal(await page.title(), 'qoo · Trips');
+  assert.equal((await page.innerText('#state')).trim(), 'Trips');
+  here.yours.at(-1).name = 'Outings';
   await page.click('#leave');
   await visible('#yours button');
   assert.equal(await page.inputValue('#account'), '');
@@ -179,7 +198,7 @@ async function accounts(page, phone) {
   // The name of one there is opens that one.
   await page.fill('#account', ' Outings');
   await page.press('#account', 'Enter');
-  await opened(6);
+  await opened(7);
   assert.deepEqual([asked().get('new'), asked().get('as')], [null, id('c')]);
   await page.click('#leave');
   await visible('#yours button');
@@ -187,13 +206,13 @@ async function accounts(page, phone) {
   // Made, but lost before it said so: the second try finds it by its name.
   await page.fill('#account', 'Late');
   await page.press('#account', 'Enter');
-  await opened(7);
+  await opened(8);
   assert.equal(asked().get('new'), 'Late');
   here.yours.push({ id: id('d'), name: 'Late', color: '#ffffff', here: true, desktop: null });
   await sockets.at(-1).close({ code: 1013 });
   await visible('#retry:enabled');
   await page.click('#retry');
-  await opened(8);
+  await opened(9);
   assert.deepEqual([asked().get('new'), asked().get('as')], [null, id('d')]);
 
   await answer('three', 'key-five', { as: id('d') });
@@ -203,7 +222,7 @@ async function accounts(page, phone) {
   // The same, and nothing there has that name any more: no other one is made for it.
   await page.fill('#account', 'Fleeting');
   await page.press('#account', 'Enter');
-  await opened(9);
+  await opened(10);
   await sockets.at(-1).close({ code: 1013 });
   await visible('#retry:enabled');
   const made = sockets.length;
@@ -213,7 +232,7 @@ async function accounts(page, phone) {
 
   // Whoever stops being the owner is not brought back as one.
   await page.click(`[data-id="${id('d')}"]`);
-  await opened(10);
+  await opened(11);
   await answer('three', 'key-six', { as: id('d') });
   await sockets.at(-1).close({ code: 1013 });
   await visible('#retry:enabled');

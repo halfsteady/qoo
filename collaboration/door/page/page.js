@@ -9,7 +9,7 @@ let pollTimer, poll, hideTimer;
 let mode = 'checking';
 let login = null, question = 0;
 let asking = null, askAfter = 0;
-let yours = [], accountsShown = false, refusedName = '';
+let yours = [], accountsShown = false, refusedName = '', returning = null;
 
 function read(key) {
   try { return localStorage.getItem('qoo.' + key); } catch { return null; }
@@ -135,9 +135,10 @@ function showAccounts(rows) {
     button.append(pointer(row.color), label('bdi', row.name));
     if (row.here === true) {
       const place = label('span', '', 'place');
-      place.append(icon('monitor'), label('bdi', row.desktop || 'Open'));
+      place.append(icon('monitor'), label('bdi', row.desktop || 'Already open'));
       button.append(place);
     }
+    button.ariaLabel = 'Open as ' + row.name + (row.here !== true ? '' : row.desktop ? ', on ' + row.desktop : ', already open');
     button.onclick = () => openAccount(row);
     const li = document.createElement('li');
     li.append(button);
@@ -156,6 +157,24 @@ function accountError(message) {
   $('account-error').textContent = message;
   $('account-error').hidden = !message;
   $('account').setAttribute('aria-invalid', String(!!message));
+}
+
+// It may have been renamed in Qooers since.
+function nameAccount(choice, data) {
+  const row = choice.as && accountsOf(data)?.find(row => row.id === choice.as);
+  if (row) [choice.who, choice.color] = [row.name, row.color];
+  if (choice.who) document.title = 'qoo · ' + choice.who;
+}
+
+// Back from a screen the keyboard is where it was, unless somebody has moved on by
+// then or there is something to read first.
+function backToButton() {
+  const from = returning;
+  returning = null;
+  if (!from || !$('notice').hidden || document.activeElement !== document.body) return;
+  if (from.who) ($('yours').querySelector(`[data-id="${from.as}"]`) || $('accounts').firstElementChild).focus();
+  else if (from.screen === 'main') $('main').focus();
+  else $('join').lastElementChild.focus();
 }
 
 function openAccount(row) {
@@ -257,6 +276,7 @@ function present(data) {
     if (you.admin === true && you.owner !== true) $('identity').append(label('span', 'admin', 'badge'));
   }
   showPeople(data.people.filter(p => typeof p?.name === 'string'));
+  if (signed) backToButton();
 }
 
 function socketURL(screen) {
@@ -764,6 +784,10 @@ function verify(session) {
   if (!check?.data) return;
   if (!allowed(previous, check.data)) return resetAccess();
   if (!check.answer) return;
+  if (previous.who) {
+    nameAccount(previous, check.data);
+    showScreenLabel(session);
+  }
   const changed = session.own && previous.visit && previous.visit !== check.answer.visit;
   if (changed && !check.replacement) return interrupted(session, check.data);
   if (session.own) previous.visit = check.answer.visit;
@@ -930,7 +954,7 @@ async function openScreen(choice, restarting = false, checkedAccess) {
   choice.login = login;
   const session = active = { live: false, own: choice.screen === 'own', restarting };
   show('screen');
-  if (choice.who) document.title = 'qoo · ' + choice.who;
+  nameAccount(choice, checkedAccess || {});
   const replacement = choice.connected;
   if (replacement) cover(true);
   fitScreen();
@@ -953,6 +977,7 @@ async function openScreen(choice, restarting = false, checkedAccess) {
       checkedAccess = await access(session.openCheck.signal);
       if (active !== session) return;
       if (!allowed(choice, checkedAccess)) return resetAccess();
+      nameAccount(choice, checkedAccess);
     }
     const { default: RFB } = await import('/novnc/core/rfb.js');
     if (active !== session) return;
@@ -1036,7 +1061,10 @@ function resetAccess() {
 }
 
 function leave() {
-  if (mode === 'in') return resetAccess();
+  if (mode === 'in') {
+    returning = refusedName ? null : previous;
+    return resetAccess();
+  }
   stop();
   if (field.value) checkName();
   show('lobby');
