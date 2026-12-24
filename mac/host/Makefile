@@ -117,12 +117,12 @@ check-menu: build/menu-tests build/QooMacHost
 	plutil -lint menu/Info.plist
 	build/menu-tests
 
-# Headless only. Neither the menu host nor the supervised input probe links this.
+# Gesture simulation lives under tests/ and is never linked into either app.
 .PHONY: check-text-input
 check-text-input: build/text-tests
 	build/text-tests
 
-build/text-tests: menu/TextNavigation.swift tests/TextNavigationTests.swift Makefile
+build/text-tests: menu/TextNavigation.swift tests/TextNavigationTests.swift tests/SelectionGestures.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 

@@ -384,6 +384,32 @@ bar and changing grid. It counts H.264 slice NAL units per frame, first at
 the default and then with an 8192-byte limit if supported. Zero indicates
 no usable slice for that submission. Neither benchmark uses real windows.
 
+## Text selection simulation
+
+Run `make check-text-input` for the text planner and a separate gesture
+model in `tests/SelectionGestures.swift`. The model previews a selection
+as the pointer moves, keeps the original anchor on reversal and skips
+duplicate writes. A double click selects a word or one whole symbol.
+A triple click selects the paragraph, including its terminator when
+present. A drag after either extends by the same unit. A change of actor,
+window, element, geometry or text revision cancels the gesture, as do
+nonfinite coordinates. Dragging into a margin or past the last line
+keeps the last preview until the pointer returns to text. Releasing
+there ends the drag without another write.
+
+The fixture supplies the text, revision and click interval. It uses a
+provisional three-point tolerance. It never opens a document or calls
+Accessibility. The host still selects on release.
+
+For a future live version, use the Mac’s double-click interval, bounded
+word and paragraph lookup and a fresh target check for each update.
+Allow one selection write at a time. Keep only the newest pending
+motion. Always process the release after the outstanding write and
+apply its final range only if different. On a late response or a
+readback mismatch, cancel pending updates and leave the selection as
+it stands. Start without automatic scrolling at the edges. Shift-click
+can reuse the existing selection anchor.
+
 ## Headless input ordering test
 
 Run `make check-input-order` here to try the [input rules](../README.md#input)
