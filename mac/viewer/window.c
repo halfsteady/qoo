@@ -163,7 +163,9 @@ static void buffer_released(void *data, struct wl_buffer *wl_buffer) {
 	struct image_buffer *buffer = data;
 	struct video_image *image = buffer->image;
 	buffer->image = NULL;
-	if (image) {
+	if (image && image == buffer->window->current) {
+		buffer->window->released = true;
+	} else if (image) {
 		video_give_back(buffer->window->video, image);
 	}
 }
@@ -207,6 +209,11 @@ static int not_seen(void *data) {
 	struct window *window = data;
 	if (window->frame && !window->resting) {
 		tell_live(window, false);
+		if (window->next && window->next->number) {
+			video_give_back(window->video, window->next);
+			window->next = NULL;
+		}
+		video_rest(window->video);
 	}
 	return 0;
 }
@@ -260,6 +267,11 @@ static void draw_picture(struct window *window) {
 		return; // (the one before it has not been seen yet)
 	}
 	window->next = NULL;
+	if (window->released) {
+		video_give_back(window->video, window->current);
+	}
+	window->current = image;
+	window->released = false;
 	struct image_buffer *buffer = buffer_for(window, image);
 	buffer->image = image;
 	window->picture_serial = image->serial;
@@ -352,6 +364,12 @@ static double seen(int pixels, double *points, double window) {
 }
 
 void window_picture(struct window *window, const struct wire_picture *picture) {
+	if (window->resting) return; // LIVE 1 starts the count again.
+	// The last part may arrive after the Mac has locked or gone to sleep.
+	if (window->instance->viewer->trouble) {
+		tell_shown(window, picture->number, 0);
+		return;
+	}
 	window->came = picture->number;
 	if (picture->key) {
 		window->redrawing = false;

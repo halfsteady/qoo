@@ -646,6 +646,44 @@ def test_mac_hidden_windows_rest(s):
     colour(s, "last", x + 5, y + 5, GREEN)
 
 
+def test_mac_hidden_window_keeps_one_picture(s):
+    """Once nobody sees the window, only its current pixels are needed. A
+    lock while hidden still greys them, and the next live picture replaces them."""
+    mac = start(s)
+    w = opened(s, mac, 11, 1, title="Rest", w=640, h=400, color=BLUE)
+
+    def allocated():
+        size = 0
+        for fd in os.scandir(f"/proc/{s.viewer.pid}/fd"):
+            try:
+                if os.readlink(fd.path).startswith("/memfd:qoo-mac "):
+                    size += os.stat(fd.path).st_blocks * 512
+            except FileNotFoundError:
+                pass
+        return size
+
+    page = os.sysconf("SC_PAGE_SIZE")
+    picture = ((640 * 400 * 4 + page - 1) // page) * page
+    s.cmd("desktop", 1, "2")
+    time.sleep(0.2)
+    with mac.lock:
+        mac.draw(w)
+        mac.draw(w)
+    wait_for(lambda: not w.live, "the window to rest", 4)
+    wait_for(lambda: allocated() == picture, "the extra pixels to be returned", 3)
+    mac.held_back = True
+    mac.status(2)
+    wait_for(lambda: "asleep" in titles(s)[0], "the Mac to sleep")
+    s.cmd("desktop", 1, "1")
+    wait_for(lambda: w.live, "the window to be seen")
+    colour(s, "asleep", *spot(s, w), grey(BLUE))
+    mac.status(0)
+    mac.held_back = False
+    w.color = GREEN
+    mac.draw(w)
+    colour(s, "awake", *spot(s, w), GREEN)
+
+
 def test_mac_window_lent_to_an_agent(s):
     """An agent works in a Mac app on a desktop nobody looks at, and sees
     what it does there; the person's Mac app keeps its focus meanwhile."""
@@ -1325,6 +1363,19 @@ def test_mac_stays_away(s):
     assert run.read(s.mac_log).count("is over") <= 3, run.read(s.mac_log)
 
 
+def test_mac_line_lost_in_sleep(s):
+    """Sleeping keeps the viewer waiting only while there is a connection."""
+    s.env["QOO_MAC_LINGER"] = "1"
+    mac = start(s, "--stay")
+    w = opened(s, mac, 11, 1, title="A", w=300, h=200)
+    mac.status(2)
+    wait_for(lambda: "asleep" in titles(s)[0], "the Mac to sleep")
+    mac.go_away()
+    wait_for(lambda: "trying to reach" in run.read(s.mac_log), "the line to go")
+    s.cmd("close", w.here)
+    assert s.viewer.wait(5) == 0
+
+
 def test_mac_is_busy(s):
     """A Mac that lets nobody in for now is tried again; but not the first time,
     and not when somebody there has pressed Stop."""
@@ -1478,6 +1529,109 @@ def test_mac_locked(s):
     wait_for(lambda: titles(s) == ["A (the Mac is locked)", "B (the Mac is locked)"], "it to be back", 8)
     mac.status(0)
     wait_for(lambda: titles(s) == ["A", "B"], "the titles")
+
+
+def half_picture(mac, w, color):
+    """Start a picture and leave its last bytes on the way."""
+    with mac.lock:
+        w.color = color
+        image = w.draw()
+        w.number += 1
+        w.waiting += 1
+        body = struct.pack("!IIIBBHHffQ", w.number, w.geometry, w.serial, 1, 1, *image.size,
+                           w.w, w.h, time.monotonic_ns() // 1000) + h264.picture(image, w.number)
+        while len(body) > 64:
+            n = min(len(body) - 64, fakemac.PART)
+            part, body = body[:n], body[n:]
+            mac.raw(struct.pack("!IHHI", len(part), fakemac.PICTURE, 1, w.id) + part)
+        return struct.pack("!IHHI", len(body), fakemac.PICTURE, 0, w.id) + body
+
+
+def test_mac_sleep_with_a_picture_on_the_way(s):
+    """The last picture begun before sleep cannot light a window back up."""
+    mac = start(s, "--stay")
+    w = opened(s, mac, 11, 1, title="A", w=300, h=200, color=BLUE)
+    last = half_picture(mac, w, RED)
+    mac.status(2)
+    colour(s, "sleep", *spot(s, w), grey(BLUE))
+    mac.raw(last)
+    wait_for(lambda: not w.waiting, "the picture to be retired")
+    assert near(s.pixel("late", *spot(s, w)), grey(BLUE))
+    mac.status(0)
+    w.color = GREEN
+    mac.draw(w)
+    colour(s, "awake", *spot(s, w), GREEN)
+
+
+def test_mac_lost_while_coming_back(s):
+    """An interrupted app list belongs only to the connection that sent it."""
+    mac = start(s)
+    w = opened(s, mac, 11, 1, title="A", w=300, h=200, color=BLUE)
+    hear = mac._hear
+
+    def interrupt(message):
+        if mac.viewers == 2 and message["name"] == "ping":
+            mac.conn.shutdown(socket.SHUT_RDWR)
+        else:
+            hear(message)
+
+    mac._hear = interrupt
+    half_picture(mac, w, RED)
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    wait_for(lambda: mac.viewers == 2 and mac.conn is None, "the second line to go", 6)
+    mac.renumber()
+    wait_for(lambda: mac.viewers == 3 and 0 in mac.shown, "the third line", 10)
+    apps = subprocess.run([BIN, "--socket", mac.path, "--list"], env=s.env, capture_output=True,
+                          text=True, timeout=5, check=True).stdout
+    assert apps.count("com.example.Notes") == 1 and apps.count("com.example.Browser") == 1, apps
+    colour(s, "again", *spot(s, w), RED)
+    assert titles(s) == ["A"]
+
+
+def test_mac_sleep_before_the_first_window(s):
+    """A named app may not have a window to show until the Mac wakes."""
+    s.env["QOO_MAC_LINGER"] = "1"
+    mac = mac_with_apps(s)
+    mac.session = 2
+    connect(s, mac, "--stay", "Notes")
+    wait_for(lambda: mac.said("open"), "the app to be asked for")
+    time.sleep(4)
+    assert s.viewer.poll() is None, run.read(s.mac_log)
+    mac.status(0)
+    opened(s, mac, 11, 1, title="Morning", w=300, h=200)
+
+
+def test_mac_status_after_a_break(s):
+    """A change in what the Mac can do while away is mentioned once."""
+    mac = start(s)
+    opened(s, mac, 11, 1, title="A", w=300, h=200)
+    mac.capture = 0
+    mac.conn.shutdown(socket.SHUT_RDWR)
+    wait_for(lambda: mac.viewers == 2 and 0 in mac.shown, "the connection again", 8)
+    assert run.read(s.mac_log).count("Screen Recording") == 1, run.read(s.mac_log)
+    mac.status()
+    mac.notice("still here")
+    wait_for(lambda: "still here" in run.read(s.mac_log), "the next status")
+    assert run.read(s.mac_log).count("Screen Recording") == 1
+
+
+def test_mac_menu_goes_with_its_window(s):
+    """A window closes during a picture, before its menu goes away."""
+    mac = start(s)
+    w = opened(s, mac, 11, 1, title="A", w=300, h=200)
+    s.click_window(1, w.here)
+    wait_for(lambda: mac.said("button", 11, down=0), "the click")
+    menu = mac.window(12, 1, role=fakemac.MENU, parent=11, x=20, y=50, w=120, h=90)
+    wait_for(lambda: mac.said("shown", 12), "the menu")
+    last = half_picture(mac, w, GREEN)
+    mac.gone(w)
+    wait_for(lambda: not s.windows(), "the window to go")
+    mac.raw(last)
+    mac.gone(menu)
+    mac.app_gone(1)
+    mac.app(3, "com.example.Notes", "Notes")
+    opened(s, mac, 21, 3, title="B", w=300, h=200)
+    assert titles(s) == ["B"] and mac.viewers == 1
 
 
 def test_mac_chosen_apps(s):
@@ -1679,6 +1833,107 @@ def test_mac_is_not_allowed_yet(s):
     mac.capture = 1
     wait_for(lambda: titles(s) == ["A"], "it to be there again", 8)
     colour(s, "again", *spot(s, a), BLUE)
+
+
+def test_mac_removing_entries_while_icons_come(s):
+    """Turning off launcher entries while a refresh waits for an icon lasts."""
+    mac = mac_with_apps(s)
+    home = s.env["HOME"] = os.path.join(s.dir, "Home with spaces")
+    s.env.pop("XDG_DATA_HOME", None)
+    folder = os.path.join(home, ".local", "share", "applications")
+
+    def told(option):
+        subprocess.run([BIN, "--socket", mac.path, option], env=s.env, check=True, timeout=5)
+
+    told("--menu")
+    connect(s, mac, "--stay")
+    wait_for(lambda: mac.said("icon", 2), "the automatic refresh to start", 6)
+    told("--no-launcher")
+    assert not os.listdir(folder)
+    mac._send(fakemac.APP_ICON, 1)
+    mac._send(fakemac.APP_ICON, 2)
+    mac.notice("icons done")
+    wait_for(lambda: "icons done" in run.read(s.mac_log), "the refresh to finish")
+    assert not os.listdir(folder), os.listdir(folder)
+
+
+def test_mac_unsharing_the_last_app(s):
+    """After a series of changes to sharing, only Mac windows is left."""
+    mac = mac_with_apps(s)
+    mac.icons = {1: b"", 2: b""}
+    home = s.env["XDG_DATA_HOME"] = os.path.join(s.dir, "my share")
+    folder = os.path.join(home, "applications")
+    subprocess.run([BIN, "--socket", mac.path, "--menu"], env=s.env, check=True, timeout=5)
+    menu = os.listdir(folder)
+    connect(s, mac, "--stay")
+    wait_for(lambda: len(os.listdir(folder)) == 3, "both apps", 6)
+    for i in range(3, 9):
+        mac.app(i, "com.example.Images", "Images")
+        mac.app_gone(i)
+    mac.app_gone(2)
+    mac.app_gone(1)
+    wait_for(lambda: os.listdir(folder) == menu, "only Mac windows to remain", 5)
+    assert s.viewer.poll() is None
+
+
+def test_mac_launcher_recovers_from_interrupted_writes(s):
+    """An interrupted write leaves neither temporary files nor an icon without an entry."""
+    mac = mac_with_apps(s)
+    home = os.path.join(s.dir, "my share")
+    env = {**s.env, "XDG_DATA_HOME": home}
+    folder = os.path.join(home, "applications")
+    icons = os.path.join(home, "icons", "hicolor", "128x128", "apps")
+    image = os.path.join(s.dir, "icon.png")
+    Image.new("RGBA", (128, 128), (230, 40, 160, 255)).save(image)
+    with open(image, "rb") as f:
+        mac.icons = {1: f.read(), 2: b""}
+
+    def told(option):
+        subprocess.run([BIN, "--socket", mac.path, option], env=env, check=True, timeout=8)
+
+    told("--launcher")
+    icon, = os.listdir(icons)
+    name = icon[:-4] + ".desktop"
+    # Interrupted after the icon was installed and before the desktop entry was renamed.
+    os.rename(os.path.join(folder, name), os.path.join(folder, name + ".qoo-new-aB1234"))
+    for root, file in ((icons, icon + ".qoo-new-bC2345"), (icons, "mine.png"), (folder, "mine.desktop"),
+                       (icons, icon + ".backup"), (folder, name + ".backup")):
+        with open(os.path.join(root, file), "w") as f:
+            f.write("mine")
+    told("--no-launcher")
+    assert set(os.listdir(icons)) == {"mine.png", icon + ".backup"}, os.listdir(icons)
+    assert set(os.listdir(folder)) == {"mine.desktop", name + ".backup"}, os.listdir(folder)
+
+
+def test_mac_launcher_when_the_disk_fills(s):
+    """Fail the desktop write after a small icon fits. No orphan icon or partial entry."""
+    mac = mac_with_apps(s)
+    home = os.path.join(s.dir, "share")
+    image = os.path.join(s.dir, "small.png")
+    Image.new("RGBA", (1, 1)).save(image)
+    with open(image, "rb") as f:
+        mac.icons = {1: f.read(), 2: b""}
+
+    limit = """import os, resource, signal, sys
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+resource.setrlimit(resource.RLIMIT_FSIZE, (100, 100))
+os.execv(sys.argv[1], sys.argv[1:])
+"""
+    done = subprocess.run([sys.executable, "-c", limit, BIN, "--socket", mac.path, "--launcher", "Notes"],
+                          env={**s.env, "XDG_DATA_HOME": home}, capture_output=True, text=True, timeout=8)
+    assert done.returncode == 1 and "cannot write" in done.stderr, done
+    assert not any(files for _, _, files in os.walk(home)), list(os.walk(home))
+
+
+def test_mac_two_starts_together(s):
+    """Two starts of Mac windows share one connection."""
+    mac = mac_with_apps(s)
+    args = [BIN, "--socket", mac.path, "--stay"]
+    viewers = [subprocess.Popen(args, env=s.env) for _ in range(2)]
+    s.helpers.extend(viewers)
+    wait_for(lambda: mac.said("show") and any(p.poll() is not None for p in viewers), "one viewer")
+    assert [p.poll() for p in viewers].count(0) == 1
+    assert mac.viewers == 1 and len(mac.said("show")) == 1
 
 
 def test_mac_apps_in_the_launcher(s):

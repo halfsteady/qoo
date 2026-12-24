@@ -189,6 +189,8 @@ struct window {
 	struct video *video;
 	struct image_buffer buffers[VIDEO_IMAGES];
 	struct video_image *next;   // decoded, not on screen
+	struct video_image *current; // keep it for a fade even if the compositor lets go early
+	bool released;
 	struct wl_callback *frame;  // the picture in front of it is not yet shown
 	uint32_t came;              // the last one that did
 	uint32_t showing, showing_usec, picture_serial, picture_geometry;

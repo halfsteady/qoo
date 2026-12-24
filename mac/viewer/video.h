@@ -44,6 +44,9 @@ void video_destroy(struct video *video);
 bool video_push(struct video *video, const struct video_packet *packet);
 /* How round the corners are, in points: outside them nothing is drawn. */
 void video_set_corner(struct video *video, float corner);
+/* Nobody is looking. Keep the picture on screen for a possible fade.
+ * When the window comes back the host starts with a key picture. */
+void video_rest(struct video *video);
 /* The newest picture that is ready, or NULL. It is the caller's until given
  * back. An older one that was never taken is gone. */
 struct video_image *video_take(struct video *video);

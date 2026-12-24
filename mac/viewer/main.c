@@ -137,10 +137,9 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		}
 		bool typing = status.input == WIRE_INPUT_ALLOWED &&
 			viewer->said.input != WIRE_INPUT_ALLOWED;
-		if (!viewer->lost) {
-			say_status(viewer, &status);
-			viewer->told = true;
-		}
+		// A change while the line was down may be said just once, before PONG.
+		say_status(viewer, &status);
+		viewer->told = true;
 		viewer->blind = !status.capture;
 		clips_allowed(viewer, status.clipboard);
 		apps_trouble(viewer, status.session == 0 ? NULL :
@@ -464,10 +463,15 @@ int main(int argc, char *argv[]) {
 		say_with_notifications(whose);
 	}
 	if (no_launcher) {
-		int gone = launcher_sweep(whose, NULL, NULL);
+		int lock = launcher_lock(false, stderr);
+		if (lock < 0 && errno != ENOENT) return 1;
+		int gone = lock < 0 ? 0 : launcher_sweep(whose, NULL, NULL);
 		printf("%d app%s of %s taken out of the launcher\n", gone,
 			gone == 1 ? "" : "s", whose);
-		launcher_drop_mac(whose);
+		if (lock >= 0) {
+			launcher_drop_mac(whose);
+			close(lock);
+		}
 		return 0;
 	}
 	for (int i = 0; i < names; i++) {
@@ -509,7 +513,9 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 	if (menu) {
-		bool good = launcher_add_mac(&viewer.launcher, stderr);
+		int lock = launcher_lock(true, stderr);
+		bool good = lock >= 0 && launcher_add_mac(&viewer.launcher, stderr);
+		if (lock >= 0) close(lock);
 		if (good) {
 			printf("\"Mac windows\" is in the launcher, for %s\n", whose);
 		}
