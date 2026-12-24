@@ -97,13 +97,29 @@ extension MenuTests {
         let sheet = ListedWindow(number: 12, owner: one, info: WindowInfo(points: dialog.size, title: "Child"))
         let parent = ListedWindow(number: 11, owner: one, info: info)
         let other = ListedWindow(number: 21, owner: two, info: info)
-        let evidence = WindowEvidence(pid: 3, frame: dialog, role: 1, parent: bounds)
+        let evidence = WindowEvidence(pid: 3, frame: dialog, kind: .sheet, parent: bounds)
         var rows = [sheet, parent, other]
         try check(!WindowEvidence.resolve([evidence], frames: [11: bounds, 12: dialog, 21: bounds], rows: &rows))
         try check(rows[0].parent == 11 && rows[0].info.offset == dialog.origin)
         var ambiguous = [sheet, parent, ListedWindow(number: 13, owner: one, info: info)]
         try check(WindowEvidence.resolve([evidence], frames: [11: bounds, 12: dialog, 13: bounds], rows: &ambiguous))
         try check(!ambiguous.contains { $0.number == 12 })
+        try check(rows.map(\.ax) == [.sheet, .unmatched, .unavailable])
+        let standard = WindowEvidence(pid: 3, frame: bounds, kind: .standard, parent: nil)
+        let floating = WindowEvidence(pid: 3, frame: dialog, kind: .floating, parent: nil)
+        var matches = [sheet, parent, other]
+        let frames: [UInt32: CGRect] = [11: bounds, 12: dialog, 21: bounds]
+        try check(!WindowEvidence.resolve([standard, floating], frames: frames, rows: &matches))
+        try check(matches.map(\.ax) == [.floating, .standard, .unavailable] && matches.map(\.role) == [5, 0, 0])
+        try check(!WindowEvidence.resolve([standard, standard], frames: frames, rows: &matches))
+        try check(matches[1].ax == .ambiguous && matches.count == 3)
+        try check(!WindowEvidence.resolve([standard], frames: [11: bounds, 13: bounds], rows: &ambiguous))
+        try check(ambiguous.map(\.ax) == [.ambiguous, .ambiguous])
+        try check(WindowEvidence.Kind.subrole("PRIVATE APP VALUE") == .other)
+        try check(WindowEvidence.Kind.subrole(nil) == .unknown)
+        try check(WindowVisibility.sharing(nil) == .unknown && WindowVisibility.sharing(99) == .unknown)
+        try check(WindowVisibility.sharing(0) == .none && WindowVisibility.sharing(1) == .readOnly)
+        print("PASS local sharing mode and AX categories distinguish missing, unmatched and ambiguous evidence")
         source.authorized = true
         source.rows = rows + [ListedWindow(number: 22, owner: two, info: info, role: 1, parent: 11),
                               ListedWindow(number: 99, owner: unknown, info: info)]
@@ -180,13 +196,29 @@ extension MenuTests {
         a.fail()
         try send(a)
         try check(packets.count == after)
+        // The in-flight snapshot still contains the window. Only a new,
+        // successful lookup can tell a normal close from a broken stream.
+        source.hold = true
+        try session.tick()
+        try await wait { source.started > source.finished }
         source.streams[11]?.fail()
-        try check(packets.suffix(2).map(\.kind) == [0x21, 0x25] && !b.stopped && !session.peer.ended)
-        print("PASS resize and close, recycled window and process numbers, isolated stream failure")
-
-        let failedID = packets[packets.count - 2].id
+        source.streams[11]?.fail()
+        try check(packets.count == after + 1 && packets.last?.kind == 0x21)
+        let failedID = packets[after].id
+        try check(discarded.last == failedID && source.streams[11]?.stopped == true)
+        source.hold = false
+        try await wait { source.started == source.finished }
+        try check(packets.count == after + 1)
+        source.fail = true
         try await scan()
-        try check(source.streams[11]?.stopped == true)
+        try check(packets.count == after + 2 && packets.last == Host.notice(2, "Cannot update Mac windows. Retrying.").packet())
+        source.fail = false
+        try await scan()
+        let failure = try Host.notice(2, "A Mac window could not be streamed. Show the app again to retry.").packet()
+        try check(packets.count == after + 3 && packets.last == failure && !b.stopped && !session.peer.ended)
+        try await scan()
+        try check(packets.count == after + 3 && source.streams[11]?.stopped == true)
+        print("PASS resize, recycled window and process numbers, one stream notice only after a fresh successful scan")
         try session.receive(id: 1, message: .show(true))
         try await scan()
         guard let restoredID = packets.last?.id else { throw VideoError("No restored window") }
@@ -201,6 +233,28 @@ extension MenuTests {
         try session.receive(id: restoredID, message: .close)
         try check(source.streams[11]?.stopped == false && source.streams[21] === b && !b.stopped)
         print("PASS repeated SHOW restores a failed stream, OPEN restores viewer close under a fresh ID")
+
+        let palette = ListedWindow(number: 23, owner: two,
+                                   info: WindowInfo(points: CGSize(width: 66, height: 20), title: "Window"))
+        source.rows.append(palette)
+        try await scan()
+        try check(packets.last?.kind == 0x20 && packets.last?.id == 23)
+        let beforeClose = packets.count
+        source.streams[23]?.fail()
+        source.rows.removeLast()
+        try await scan()
+        try check(packets.count == beforeClose + 1 && packets.last == Host.windowGone.packet(id: 23))
+        source.rows.append(palette)
+        try await scan()
+        try check(packets.count == beforeClose + 2 && packets.last?.kind == 0x20 && packets.last?.id != 23)
+        source.streams[23]?.fail()
+        try session.receive(id: 2, message: .show(true))
+        try await scan()
+        try check(packets.count == beforeClose + 4 && packets.suffix(2).map(\.kind) == [0x21, 0x20])
+        source.rows.removeLast()
+        try await scan()
+        try check(packets.filter { $0 == failure }.count == 1 && source.streams[21] === b && !b.stopped)
+        print("PASS small palette offered, normal close and explicit retry silent, sibling stream uninterrupted")
 
         source.hold = true
         source.rows.append(ListedWindow(number: 24, owner: two, info: info))
@@ -298,6 +352,15 @@ extension MenuTests {
         try await scan(initial)
         try check(lines.count == 2 && lines[0].contains("verdict=taken") && lines[1].contains("layer=101"))
         try check(source.streams[8] == nil)
+        try check(lines[0].contains("sharing=unknown ax=unavailable"))
+        let sent = packets.count
+        source.rows[0].sharing = .none
+        try await scan(initial)
+        source.rows[0].ax = .unmatched
+        try await scan(initial)
+        try await scan(initial)
+        try check(lines.count == 4 && lines.last?.contains("verdict=taken sharing=none ax=unmatched") == true)
+        try check(source.streams[7]?.stopped == false && packets.count == sent)
         try initial.restrictSharing(.locked)
         catalog.allowed = [other, app]
         let resumed = try connect()
@@ -334,7 +397,9 @@ extension MenuTests {
         try await scan(resumed)
         try check(source.streams[7]?.stopped == true && lines.last?.contains("verdict=unseen") == true)
         try check(lines.allSatisfy { !$0.contains(info.title) && !$0.contains(app.path) })
-        try check(!packets.contains { $0.body.range(of: Data("verdict=".utf8)) != nil })
+        for field in ["verdict=", "sharing=", "ax="] {
+            try check(!packets.contains { $0.body.range(of: Data(field.utf8)) != nil })
+        }
         print("PASS hidden windows across lock, renumbering, SHOW and outages, forget missing and relaunched windows")
 
         source.holdAll = true

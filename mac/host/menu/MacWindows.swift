@@ -8,6 +8,15 @@ struct WindowVisibility {
         onScreen && alpha > 0 && size.width > 1 && size.height > 1
     }
 
+    static func sharing(_ raw: UInt32?) -> ListedWindow.Sharing {
+        switch raw {
+        case CGWindowSharingType.none.rawValue: return .none
+        case CGWindowSharingType.readOnly.rawValue: return .readOnly
+        case CGWindowSharingType.readWrite.rawValue: return .readWrite
+        default: return .unknown
+        }
+    }
+
     static func title(_ title: String?, fallback: String) -> String {
         guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return fallback }
         return title
@@ -42,11 +51,16 @@ struct WindowVisibility {
     }
 
     // Only retain visibility for windows owned by verified processes.
-    private func visibleWindows(_ selected: [pid_t: WindowOwner]) throws -> [UInt32: pid_t] {
+    private struct Visible {
+        let pid: pid_t
+        let sharing: ListedWindow.Sharing
+    }
+
+    private func visibleWindows(_ selected: [pid_t: WindowOwner]) throws -> [UInt32: Visible] {
         guard !selected.isEmpty else { return [:] }
         guard let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
         else { throw VideoError("Cannot determine window visibility") }
-        var visible = [UInt32: pid_t]()
+        var visible = [UInt32: Visible]()
         for row in rows {
             guard let pid = row[kCGWindowOwnerPID as String] as? pid_t, selected[pid] != nil,
                   let id = row[kCGWindowNumber as String] as? UInt32,
@@ -54,7 +68,8 @@ struct WindowVisibility {
                   let bounds = row[kCGWindowBounds as String] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: bounds),
                   WindowVisibility.admit(onScreen: true, alpha: alpha, size: frame.size) else { continue }
-            visible[id] = pid
+            let mode = WindowVisibility.sharing(row[kCGWindowSharingState as String] as? UInt32)
+            visible[id] = Visible(pid: pid, sharing: mode)
         }
         return visible
     }
@@ -81,11 +96,13 @@ struct WindowVisibility {
         for window in content.windows {
             guard let app = window.owningApplication, let who = selected[app.processID],
                   let choice = verified[who], app.bundleIdentifier == choice.bundle else { continue }
-            let seen = window.isOnScreen && visible[window.windowID] == who.pid &&
+            let match = visible[window.windowID]
+            let seen = window.isOnScreen && match?.pid == who.pid &&
                 window.frame.width > 1 && window.frame.height > 1
             let info = WindowInfo(points: window.frame.size, title: "")
             var row = ListedWindow(number: window.windowID, owner: who, info: info, visible: seen,
                                    layer: window.windowLayer, onScreen: window.isOnScreen)
+            if let match, match.pid == who.pid { row.sharing = match.sharing }
             guard window.windowLayer == 0, info.valid else {
                 if seen && WindowVisibility.warn(layer: window.windowLayer) { omitted.insert(who.app) }
                 row.excluded = window.windowLayer == 0 ? .invalid : .layer
@@ -119,6 +136,7 @@ struct WindowVisibility {
             let resolved = Set(rows.map(\.number))
             for var row in before where !resolved.contains(row.number) {
                 row.excluded = .ambiguous
+                row.ax = .ambiguous
                 excluded.append(row)
             }
             verified = verified.filter { who, app in

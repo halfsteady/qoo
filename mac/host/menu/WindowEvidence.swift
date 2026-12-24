@@ -7,18 +7,52 @@ import Foundation
 struct WindowEvidence: Sendable {
     let pid: pid_t
     let frame: CGRect
-    let role: UInt8
+    let kind: Kind
     let parent: CGRect?
+
+    // Never log raw strings supplied by the app. Only the existing
+    // dialog, sheet and floating cases affect routing.
+    enum Kind: String, Sendable {
+        case unavailable, unmatched, ambiguous
+        case standard, dialog, sheet, floating, systemFloating, other, unknown
+
+        static func subrole(_ value: String?) -> Self {
+            switch value {
+            case kAXStandardWindowSubrole: return .standard
+            case kAXDialogSubrole, kAXSystemDialogSubrole: return .dialog
+            case kAXFloatingWindowSubrole: return .floating
+            case kAXSystemFloatingWindowSubrole: return .systemFloating
+            case nil: return .unknown
+            default: return .other
+            }
+        }
+
+        var role: UInt8? {
+            switch self {
+            case .dialog, .sheet: return 1
+            case .floating: return 5
+            default: return nil
+            }
+        }
+    }
 
     // Return true if something needed to stay local.
     static func resolve(_ evidence: [Self], frames: [UInt32: CGRect],
                         rows: inout [ListedWindow]) -> Bool {
         var rejected = Set<UInt32>()
         var missed = false
+        let observed = Set(evidence.map(\.pid))
+        var byFrame = [CGRect: [Int]]()
+        for i in rows.indices where observed.contains(rows[i].owner.pid) {
+            rows[i].ax = .unmatched
+            if let frame = frames[rows[i].number] { byFrame[frame, default: []].append(i) }
+        }
         for item in evidence {
-            let matches = rows.indices.filter {
-                rows[$0].owner.pid == item.pid && frames[rows[$0].number] == item.frame
+            let matches = (byFrame[item.frame] ?? []).filter { rows[$0].owner.pid == item.pid }
+            for i in matches {
+                rows[i].ax = matches.count == 1 && rows[i].ax == .unmatched ? item.kind : .ambiguous
             }
+            guard let role = item.kind.role else { continue }
             guard matches.count == 1, let index = matches.first else {
                 for i in matches { rejected.insert(rows[i].number) }
                 missed = true
@@ -38,7 +72,7 @@ struct WindowEvidence: Sendable {
                 rows[index].parent = base.number
                 rows[index].info.offset = CGPoint(x: item.frame.minX - parent.minX, y: item.frame.minY - parent.minY)
             }
-            rows[index].role = item.role
+            rows[index].role = role
         }
         rows.removeAll { rejected.contains($0.number) }
         return missed || !rejected.isEmpty
@@ -77,18 +111,13 @@ struct WindowEvidence: Sendable {
         var result = [Self]()
         for window in elements(app, kAXWindowsAttribute) {
             guard let bounds = frame(window) else { continue }
-            switch value(window, kAXSubroleAttribute) as? String {
-            case kAXDialogSubrole, kAXSystemDialogSubrole:
-                result.append(Self(pid: pid, frame: bounds, role: 1, parent: nil))
-            case kAXFloatingWindowSubrole:
-                result.append(Self(pid: pid, frame: bounds, role: 5, parent: nil))
-            default: break
-            }
+            let kind = Kind.subrole(value(window, kAXSubroleAttribute) as? String)
+            result.append(Self(pid: pid, frame: bounds, kind: kind, parent: nil))
             for child in elements(window, kAXChildrenAttribute) {
                 guard value(child, kAXRoleAttribute) as? String == kAXSheetRole,
                       let parent = value(child, kAXWindowAttribute), CFEqual(parent, window),
                       let sheet = frame(child) else { continue }
-                result.append(Self(pid: pid, frame: sheet, role: 1, parent: bounds))
+                result.append(Self(pid: pid, frame: sheet, kind: .sheet, parent: bounds))
             }
         }
         return result
