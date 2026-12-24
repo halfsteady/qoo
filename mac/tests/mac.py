@@ -283,6 +283,8 @@ def test_mac_title_bar_drag(s):
     w = opened(s, mac, 11, 1, title="A", w=500, h=300)
     mac.on["button"] = lambda w, m: m["down"] and mac.ask(w, fakemac.MOVE, m["sequence"])
     x, y, _, _ = content(s, w)
+    mac.ask(w, fakemac.MOVE)  # (one that does so: until then the viewer sees to it itself)
+    time.sleep(0.2)
     s.cmd("move", 1, x + 100, y + 10)
     s.cmd("button", 1, "left", "down")
     wait_for(lambda: mac.said("button", 11, down=0), "the Mac to be let go of")
@@ -319,6 +321,46 @@ def test_mac_title_bar_drag(s):
     s.cmd("button", 1, "right", "up")
     wait_for(lambda: len(mac.said("button", 11)) == 10, "the last to come up")
     assert content(s, w)[:2] == (x + 100, y + 50), "it moved with the wrong button"
+
+
+def test_mac_title_bar_of_a_host_that_never_asks(s):
+    """The first host does not say what a title bar is. Its windows are moved by the top
+    of them all the same, and the Mac hears nothing of that; of a click it does."""
+    mac = start(s)
+    w = opened(s, mac, 11, 1, title="A", w=500, h=300)
+    x, y, _, _ = content(s, w)
+
+    def drag(dx, dy, by=(60, 40)):
+        s.cmd("move", 1, x + dx, y + dy)
+        s.cmd("button", 1, "left", "down")
+        for step in range(1, 5):
+            s.cmd("move", 1, x + dx + by[0] * step // 4, y + dy + by[1] * step // 4)
+        s.cmd("button", 1, "left", "up")
+
+    drag(100, 10)
+    wait_for(lambda: content(s, w)[:2] == (x + 60, y + 40), "it to have moved")
+    assert not mac.said("button", 11), mac.said("button", 11)
+    # A click there, also of a hand that shakes a little, is the Mac's. So is what follows.
+    x, y = x + 60, y + 40
+    drag(100, 10, (3, 2))
+    wait_for(lambda: len(mac.said("button", 11)) == 2, "a click")
+    press, up = mac.said("button", 11)
+    assert (press["down"], up["down"], press["button"]) == (1, 0, 0) and up["sequence"] > press["sequence"]
+    assert content(s, w)[:2] == (x, y), "a click moved it"
+    # Below the title bar everything is the Mac's.
+    drag(100, 60)
+    wait_for(lambda: len(mac.said("button", 11)) == 4, "a drag in the window")
+    assert content(s, w)[:2] == (x, y), "it moved by what is in it"
+    # Another button while that one waits: neither moves it, and only the other is told.
+    s.cmd("move", 1, x + 100, y + 10)
+    s.cmd("button", 1, "left", "down")
+    s.cmd("button", 1, "right", "down")
+    s.cmd("move", 1, x + 160, y + 20)
+    s.cmd("button", 1, "right", "up")
+    s.cmd("button", 1, "left", "up")
+    wait_for(lambda: len(mac.said("button", 11)) == 6, "the right one")
+    assert {b["button"] for b in mac.said("button", 11)[4:]} == {1} and content(s, w)[:2] == (x, y)
+    s.alive()
 
 
 def test_mac_window_goes_under_the_hand(s):

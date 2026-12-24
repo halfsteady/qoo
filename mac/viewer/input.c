@@ -1,5 +1,6 @@
 /* What a pointer and a keyboard do in a Mac app's windows, told to the Mac. */
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -8,8 +9,11 @@
 
 #include "cursor-shape-v1-client.h"
 #include "viewer.h"
+#include "xdg-shell-client.h"
 
 #define DOWN_MAX 32
+#define TITLE 28  // points: how high a Mac title bar is at least
+#define STILL 4   // no further than this, and it was a click
 
 struct input {
 	struct instance *instance;
@@ -29,6 +33,10 @@ struct input {
 	uint8_t buttons;     // bit for each held
 	uint32_t drag_serial, drag_sequence; // the last press: qoo's number, and ours
 	int drag_button;
+	struct {
+		uint32_t serial; // 0: no press waits
+		double x, y;
+	} title;             // a press in a title bar, that may yet move the window
 	struct {
 		double dx, dy;
 		bool any, finger, end;
@@ -131,6 +139,24 @@ void input_shape(struct input *input) {
 	}
 }
 
+/* A host that never says when a press is to move its window (ASK) leaves that to us:
+ * whoever takes hold of the title bar and drags moves the window here. */
+static bool on_title(struct input *input) {
+	struct window *window = input->over;
+	double y = window ? input->y - window->offset_y : -1;
+	return window && window->toplevel && !window->fullscreen && !input->buttons &&
+		!input->instance->viewer->asks && y >= 0 && y < TITLE;
+}
+
+static void title_drag(struct input *input) {
+	if (input->title.serial && input->over && (fabs(input->x - input->title.x) > STILL ||
+			fabs(input->y - input->title.y) > STILL)) {
+		xdg_toplevel_move(input->over->toplevel, input->instance->seat,
+			input->title.serial);
+		input->title.serial = 0; // (its release is qoo's, or is of no press here)
+	}
+}
+
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
 		struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
 	struct input *input = data;
@@ -143,6 +169,7 @@ static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t seria
 }
 
 static void send_leave(struct input *input) {
+	input->title.serial = 0;
 	input_drop_buttons(input);
 	if (begin(input, WIRE_V_LEAVE, input->over)) {
 		send(input);
@@ -168,6 +195,7 @@ static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time
 	input->x = wl_fixed_to_double(x);
 	input->y = wl_fixed_to_double(y);
 	input->moved = true;
+	title_drag(input);
 }
 
 static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial,
@@ -176,6 +204,19 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
 	int which = button == BTN_LEFT ? 0 : button == BTN_RIGHT ? 1 :
 		button == BTN_MIDDLE ? 2 : -1;
 	bool down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+	if (which == 0 && down && on_title(input)) {
+		input->title.serial = serial;
+		input->title.x = input->x;
+		input->title.y = input->y;
+		return;
+	} else if (which == 0 && !down && input->title.serial && seen(input)) {
+		send_motion(input); // it was a click after all: the Mac gets the whole of it
+		send_button(input, which, true);
+		send_button(input, which, false);
+		input->title.serial = 0;
+		return;
+	}
+	input->title.serial = 0;
 	if (which < 0 || !seen(input) || down == !!(input->buttons & 1 << which)) {
 		return; // (also a release of one that was dropped)
 	}

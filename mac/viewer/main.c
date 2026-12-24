@@ -190,6 +190,7 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		uint8_t what = wire_u8(&body);
 		uint32_t sequence = wire_u32(&body);
 		if (!body.bad && (window = window_by_id(viewer, id))) {
+			viewer->asks = true;
 			window_ask(window, what, sequence);
 		}
 		return id && !body.bad;
