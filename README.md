@@ -631,7 +631,10 @@ before it. The screen is an *audience* (above) that has everything a screen has:
 Whoever is here is a **qooer**: people at the main screen, people with one of
 their own, agents (which have that written beside their name, and are the same
 otherwise). Whoever sits at the main screen is an **admin**: they may do
-everything, and say what the others may. For all others there is one ladder:
+everything, and say what the others may. Nothing that is said of everybody takes
+that from an admin, and nothing can be said of them by name: to limit somebody, turn
+off *Admin* first. (The first one at the main screen always starts as an admin. Of
+the others there it is remembered.) For all others there is one ladder:
 
 | | |
 |---|---|
@@ -752,8 +755,8 @@ mean well: somebody who may open a terminal has one as you.
   windows are all put back on the screen. What is different there: windows
   do not snap at the edges (the keys for halves and quarters still work, and
   mean a part of what you see), there is nothing to maximize to, and no pinning
-  or full screen in a window's menu. (An app that fills the screen by itself, a
-  video say, gets a desktop of its own.) People at the same screen share the
+  in a window's menu. *Full screen* gives a window a desktop of its own, and
+  afterwards it is back in its place. People at the same screen share the
   view, and somebody with a screen of their own has their own; a cursor lent to
   a program cannot move yours, only that of an infinite desktop nobody is
   looking at.

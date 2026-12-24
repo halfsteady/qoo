@@ -489,7 +489,7 @@ class Door:
         if answer is None or time.monotonic() - when > 1:
             people = (await self.qoo.cmd("people")).get("people", [])
             answer = {"ok": True, "main": not self.options.no_main, "people": [
-                {"name": one["name"], "color": one["color"], "admin": one["admin"], "agent": one["agent"],
+                {"name": one.get("called") or one["name"], "color": one["color"], "admin": one["admin"], "agent": one["agent"],
                  "desktop": self.desktop(one.get("desktop_name") or "") if one.get("desktop_open") else None}
                 for one in people if one["here"]]}
             self.here = time.monotonic(), answer

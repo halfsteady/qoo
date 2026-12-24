@@ -142,14 +142,9 @@ static bool is_somebody(struct qoo_person *who) {
 	return is_here(who) || (who->stays && who->entry == QOO_ENTRY_IN);
 }
 
-/* (The owner's screen of this machine is nobody by itself, and has no name.) */
+/* (The owner's screen of this machine is nobody by itself.) */
 static bool is_main(struct qoo_person *who) {
 	return qoo_person_head(who) && !who->owner;
-}
-
-static const char *called(struct qoo_person *who) {
-	return is_main(who) && who->name[strspn(who->name, "0123456789")] == '\0' ?
-		"Main screen" : who->name;
 }
 
 static const char *tag_of(struct qoo_person *who) {
@@ -189,7 +184,7 @@ static void whereabouts(struct qoo_person *who, struct qoo_cursor *by, char *tex
 	const char *from = grant && who->agent ? strstr(grant->label, " @ ") : NULL;
 	char line[240];
 	snprintf(line, sizeof(line), "%s%s%s%s%s%.60s", where, where[0] && how[0] ? "  ·  " : "", how,
-		who->nkeeps ? "  ·  kept there" : "", from ? "  ·  from " : "", from ? from + 3 : "");
+		who->nkeeps && !who->admin ? "  ·  kept there" : "", from ? "  ·  from " : "", from ? from + 3 : "");
 	qoo_text_copy(text, size, line);
 }
 
@@ -229,9 +224,14 @@ static const char *never(struct qoo_person *who, int rung, bool window) {
 	return NULL;
 }
 
-/* May what this one may do be changed by whoever has this open? */
+/* May what this one is be changed by whoever has this open? */
 static bool can_change(struct qoo_qooers *app, struct qoo_person *who) {
 	return !who || (who != app->launcher->cursor->who && !qoo_person_head(who));
+}
+
+/* And what they may do? (An admin may do everything. To limit them is to make them none.) */
+static bool can_limit(struct qoo_qooers *app, struct qoo_person *who) {
+	return !who || (can_change(app, who) && !who->admin);
 }
 
 /* ---- the pieces ------------------------------------------------------------ */
@@ -341,7 +341,7 @@ static int add_person(struct qoo_qooers *app, struct qoo_person *who, int y) {
 	bool asks = who->entry == QOO_ENTRY_ASKED;
 	snprintf(id, sizeof(id), "person-%u", who->id);
 	struct piece *p = add(app, PANE_LIST, LOOK_PERSON, asks ? DO_NOTHING : DO_PERSON, id,
-		called(who), 10, y, w, h);
+		qoo_person_called(who), 10, y, w, h);
 	p->who = who->id;
 	p->on = !asks && !app->invite && who->id == app->who && !app->narrow;
 	if (asks) {
@@ -551,7 +551,7 @@ static int add_windows(struct qoo_qooers *app, struct qoo_person *who, int x, in
 			opened = NULL; // (what they may do with it says so)
 		}
 		snprintf(note, sizeof(note), "%s%s%.60s%s", name, opened ? "  ·  " : "",
-			!opened ? "" : opened == app->launcher->cursor->who ? "you" : called(opened),
+			!opened ? "" : opened == app->launcher->cursor->who ? "you" : qoo_person_called(opened),
 			opened ? " opened it" : "");
 		const char *word = !said && window->opened_by == who->id ? who->agent ? "All, it is its own" :
 			"All, it is theirs" : rungs[rung].word;
@@ -634,14 +634,14 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 		p->who = who->id;
 		about_desktop(p, at, desktop);
 	}
-	struct piece *p = add(app, PANE_PAGE, LOOK_FACE, DO_NOTHING, "", called(who), x, y, face, face);
+	struct piece *p = add(app, PANE_PAGE, LOOK_FACE, DO_NOTHING, "", qoo_person_called(who), x, y, face, face);
 	p->who = who->id;
 	int name_w = (app->narrow ? x + w : right - 12) - x - face - 15;
 	if (app->typing) {
 		p = add(app, PANE_PAGE, LOOK_FIELD, DO_NOTHING, "name", app->text, x + face + 15, y,
 			name_w > 260 ? 260 : name_w, 30);
 	} else {
-		p = add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "name", called(who), x + face + 15, y,
+		p = add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "name", qoo_person_called(who), x + face + 15, y,
 			name_w, 28);
 		p->who = who->id;
 		p->n = 1; // (as large as names of pages are)
@@ -659,7 +659,7 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 			"belongs to can open it, and what is done there is done as admin.", x, y, w) + 18;
 	} else {
 		snprintf(line, sizeof(line), who->entry == QOO_ENTRY_OUT ? "What %.40s may do, if let in" :
-			"What %.40s may do", called(who));
+			"What %.40s may do", qoo_person_called(who));
 		y = add_head(app, PANE_PAGE, line, x, y, w);
 		static const int which[] = {0, 1, 2, 3, 4, 5};
 		if (!who->admin) {
@@ -676,7 +676,8 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 		}
 		y += 10;
 	}
-	if (change && !who->outside) {
+	bool limits = can_limit(app, who);
+	if (limits && !who->outside) {
 		y = add_head(app, PANE_PAGE, "On each desktop", x, y, w);
 		if (who->nkeeps) {
 			snprintf(line, sizeof(line), "For now %s %s kept to a desktop, and off all others. "
@@ -685,7 +686,7 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 		}
 		y = add_desktops(app, who, x, y, w) + 4;
 	}
-	if (change) {
+	if (limits) {
 		y = add_windows(app, who, x, y, w);
 	}
 	/* The rest, which is seldom needed. */
@@ -843,18 +844,29 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 		}
 		char id[48];
 		uint32_t of = who ? who->id : 0;
-		bool change = can_change(app, who);
 		snprintf(id, sizeof(id), "row-%u", of);
 		struct piece *p = add(app, PANE_PAGE, LOOK_PERSON, who ? DO_PERSON : DO_NOTHING, id,
-			who ? called(who) : app->narrow ? "Others" : "Everybody else", x, y, names, h);
+			who ? qoo_person_called(who) : app->narrow ? "Others" : "Everybody else", x, y, names, h);
 		p->who = of;
 		p->n = -1; // (no more than the name)
+		if (who && who->admin) { // (the same everywhere, and nothing to press)
+			int columns = 1 + (app->columns < n ? app->columns : n);
+			snprintf(id, sizeof(id), "cell-%u", of);
+			p = add(app, PANE_PAGE, LOOK_CELL, DO_NOTHING, id, "Everything", x + names + GAP, y,
+				columns * (each + GAP) - GAP, h);
+			snprintf(p->note, sizeof(p->note), "%s", rungs[RUNGS - 1].name);
+			p->who = of;
+			p->n = RUNGS - 1;
+			p->off = true;
+			y += h + GAP;
+			continue;
+		}
 		for (int c = -1; c < app->columns && c < n; c++) {
 			const struct place *at = c < 0 ? NULL : &all[app->first + c];
 			bool said = true;
 			enum qoo_why why = QOO_WHY_PERSON;
 			int rung = at ? rung_on(server, who, at->output, at->desktop, &said, &why) :
-				!who ? rung_for(qoo_level_chosen(server, false), false) : who->admin ? 5 : rung_of(who);
+				!who ? rung_for(qoo_level_chosen(server, false), false) : rung_of(who);
 			snprintf(id, sizeof(id), "cell-%u-%d", of, at ? app->first + c + 1 : 0);
 			p = add(app, PANE_PAGE, LOOK_CELL, at ? DO_ASK_DESK : DO_ASK_LEVEL, id, why == QOO_WHY_KEPT ?
 				"Kept off" : rungs[rung].word, x + names + GAP + (c + 1) * (each + GAP), y, each, h);
@@ -863,7 +875,7 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 			p->n = rung;
 			p->said = at ? said : false;
 			p->on = !at;
-			p->off = !change || (!at && who && who->admin);
+			p->off = !can_limit(app, who);
 			if (at) {
 				about_desktop(p, at->output, at->desktop);
 			}
@@ -949,17 +961,17 @@ static void build_pick(struct qoo_qooers *app) {
 	if (output) {
 		desktop_name(app, output, of->desktop, name, sizeof(name));
 	}
-	snprintf(title, sizeof(title), "%.60s%s%.90s", who ? called(who) : "Everybody else",
+	snprintf(title, sizeof(title), "%.60s%s%.90s", who ? qoo_person_called(who) : "Everybody else",
 		of->does == DO_ASK_LEVEL ? ", in general" : of->does == DO_ASK_WINDOW ? " and " : " on ",
 		of->does == DO_ASK_WINDOW ? qoo_toplevel_title(window) : name);
 	/* What follows, if nothing is said of this alone. */
 	bool can_undo = of->does != DO_ASK_LEVEL;
 	if (of->does == DO_ASK_DESK) {
 		enum qoo_level all = output->desktop_access[of->desktop].everyone;
-		int rung = who && who->admin ? 5 : who && all && !(who->outside && all > who->level) ?
+		int rung = who && all && !(who->outside && all > who->level) ?
 			rung_for(all, false) : who ? rung_of(who) :
 			rung_for(qoo_level_chosen(server, false), false);
-		snprintf(undo, sizeof(undo), "%s: %s", who && !who->admin && all ? "As for everybody else there" :
+		snprintf(undo, sizeof(undo), "%s: %s", who && all ? "As for everybody else there" :
 			"As in general", rungs[rung].word);
 	} else if (can_undo) {
 		snprintf(undo, sizeof(undo), window->opened_by == of->who ? "It is theirs: All" :
@@ -1036,7 +1048,7 @@ static bool build(struct qoo_qooers *app) {
 	 * do: a click or a key that was on its way was not meant for them. */
 	struct qoo_person *who = qoo_person_by_id(server, app->who), *each;
 	if (who && who->entry != QOO_ENTRY_ASKED && (is_here(who) || who->stays)) {
-		snprintf(app->left, sizeof(app->left), "%s", called(who));
+		snprintf(app->left, sizeof(app->left), "%s", qoo_person_called(who));
 	} else if (app->left[0]) {
 		app->typing = false;
 		app->who = 0;
@@ -1433,7 +1445,11 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		return;
 	}
 	case LOOK_CELL: {
-		fill(cr, b, 9, levels[p->n][0], levels[p->n][1], levels[p->n][2], 1);
+		if (p->off) { // (nothing to press: it only says so)
+			fill(cr, b, 9, 1, 1, 1, 0.045);
+		} else {
+			fill(cr, b, 9, levels[p->n][0], levels[p->n][1], levels[p->n][2], 1);
+		}
 		if (p->said) {
 			frame(cr, b, 8, 2, blue, 0.9);
 		}
@@ -1613,11 +1629,11 @@ static void say(struct qoo_qooers *app, const struct piece *p) {
 	struct qoo_person *who = of.who ? qoo_person_by_id(server, of.who) : NULL;
 	enum qoo_level level = p->n < 0 ? QOO_UNSAID : rungs[p->n].level;
 	app->asks.does = DO_NOTHING;
-	if ((of.who && !who) || !can_change(app, who) ||
+	if ((of.who && !who) || !can_limit(app, who) ||
 			(p->n >= 0 && never(who, p->n, of.does == DO_ASK_WINDOW))) {
 		return;
 	}
-	if (of.does == DO_ASK_LEVEL && who && level && !who->admin) {
+	if (of.does == DO_ASK_LEVEL && who && level) {
 		qoo_person_level(who, level, rungs[p->n].opens);
 	} else if (of.does == DO_ASK_LEVEL && !who && level) {
 		qoo_setting_set(server, "people.level", qoo_level_name(level));
@@ -1771,19 +1787,19 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		}
 		break;
 	case DO_OPENS:
-		if (change && who->most >= QOO_USE && !who->outside) {
+		if (who && can_limit(app, who) && who->most >= QOO_USE && !who->outside) {
 			qoo_person_level(who, who->level, !who->opens);
 		}
 		break;
 	case DO_LEVEL:
-		if (change && !who->admin && !never(who, p.n, false)) {
+		if (who && can_limit(app, who) && !never(who, p.n, false)) {
 			qoo_person_level(who, rungs[p.n].level, rungs[p.n].opens);
 		}
 		break;
 	case DO_ASK_DESK:
 	case DO_ASK_WINDOW:
 	case DO_ASK_LEVEL:
-		if (!p.who || change) {
+		if (!p.who || (who && can_limit(app, who))) {
 			app->asks = p;
 			app->scroll[PANE_PICK] = 0;
 			app->lit[0] = '\0';

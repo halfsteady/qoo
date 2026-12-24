@@ -255,6 +255,13 @@ struct qoo_person *qoo_person_signed(struct qoo_server *server, char *rest,
 		}
 		qoo_person_enter(who, QOO_ENTRY_IN);
 		qoo_person_admin(who, true);
+		struct qoo_cursor *cursor;
+		wl_list_for_each(cursor, &server->cursors, link) {
+			if (cursor->who->seat) { // (that screen has a name now: qoo_person_called)
+				qoo_cursor_redraw(cursor);
+			}
+		}
+		qoo_panel_update(server);
 	} else if (who->entry == QOO_ENTRY_ASKED) {
 		ask(who);
 	}

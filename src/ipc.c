@@ -1466,7 +1466,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				for (int d = 0; d < output->ndesktops; d++) {
 					left += qoo_desktop_open_to(output, d, cursor);
 				}
-				reply_error(out, left <= 1 ?
+				reply_error(out, cursor->who->admin ?
+					"an admin may be on every desktop" : left <= 1 ?
 					"a cursor keeps at least one desktop of a screen" :
 					"too many cursors are kept off that desktop already");
 				return;

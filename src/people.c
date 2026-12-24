@@ -95,6 +95,25 @@ struct qoo_person *qoo_person_new(struct qoo_server *server, const char *name) {
 	return who;
 }
 
+/* Are they an admin, whoever comes to the main screen for that cursor? The first one is:
+ * there has to be somebody who can say what the others may. And so are those who come
+ * after, unless it was said the last time that they are not. (Settings from before that
+ * was kept: something was said of them, which was not meant for an admin.) */
+static bool seat_admin(struct qoo_server *server, uint32_t seat) {
+	char key[24];
+	snprintf(key, sizeof(key), "seat.%u", seat);
+	const char *saved = seat > 1 ? qoo_setting_get(server, key) : "admin";
+	return saved ? !strcmp(saved, "admin") : !qoo_access_saved_at(server, seat);
+}
+
+static void seat_save(struct qoo_server *server, uint32_t seat, const char *what) {
+	char key[24];
+	snprintf(key, sizeof(key), "seat.%u", seat);
+	if (seat > 1 && (what || qoo_setting_get(server, key))) {
+		qoo_setting_set(server, key, what);
+	}
+}
+
 /* Whoever has the cursor with that number at the main screen. It is the same
  * one each time, as far as can be told: what was said of number 2 is so for the
  * next one who is given it. */
@@ -109,7 +128,7 @@ struct qoo_person *qoo_person_at(struct qoo_server *server, uint32_t seat) {
 	snprintf(name, sizeof(name), "%u", seat);
 	who = qoo_person_new(server, name);
 	who->seat = seat;
-	who->admin = true;
+	who->admin = seat_admin(server, seat);
 	return who;
 }
 
@@ -145,6 +164,7 @@ void qoo_person_removed(struct qoo_server *server, uint32_t seat) {
 				qoo_desktops_save(output);
 			}
 			qoo_kept_save(server);
+			seat_save(server, seat, NULL);
 			return;
 		}
 	}
@@ -338,10 +358,22 @@ bool qoo_person_head(struct qoo_person *who) {
 	return who->owner || (who->seat == 1 && qoo_people_owned(who->server));
 }
 
+/* What somebody is called, wherever that is read. (Whoever is at the main screen has no
+ * more than a number until somebody gives them a name. Where that screen is the owner's,
+ * and theirs alone, the number would say nothing.) */
+const char *qoo_person_called(struct qoo_person *who) {
+	return qoo_person_head(who) && !who->owner &&
+		who->name[strspn(who->name, "0123456789")] == '\0' ? "Main screen" : who->name;
+}
+
+const char *qoo_cursor_called(struct qoo_cursor *cursor) {
+	return cursor->who && cursor->who->seat ? qoo_person_called(cursor->who) : cursor->name;
+}
+
 /* Make somebody an admin, or not one. There is always one left here: false, when
  * this is the last. */
 bool qoo_person_admin(struct qoo_person *who, bool admin) {
-	if (!admin && qoo_person_head(who)) {
+	if (admin ? who->outside : qoo_person_head(who)) {
 		return false;
 	}
 	int others = 0;
@@ -358,6 +390,7 @@ bool qoo_person_admin(struct qoo_person *who, bool admin) {
 	if (who->account[0]) { // (of anybody else it is not certain, the next time)
 		qoo_people_save(who->server);
 	}
+	seat_save(who->server, who->seat, who->admin ? "admin" : "plain");
 	return who->admin == admin;
 }
 
@@ -386,12 +419,15 @@ void qoo_person_like(struct qoo_person *who, const char *name, const float color
 /* ---- the control socket ---------------------------------------------------- */
 
 #define THEIRS "this machine is theirs: they are an admin, and stay one"
+#define ADMINS_MAY "they are an admin, and may do everything (see: person ID admin off)"
 
 static void write_person(struct qoo_person *who, FILE *out) {
 	struct qoo_cursor *cursor = qoo_person_cursor(who);
 	struct qoo_grant *grant = cursor ? qoo_grant_for_cursor(who->server, cursor->id) : NULL;
 	fprintf(out, "{\"id\":%u,\"name\":", who->id);
 	qoo_json_string(out, who->name);
+	fputs(",\"called\":", out); // (as it is read on the screen: for other programs that show it)
+	qoo_json_string(out, qoo_person_called(who));
 	fprintf(out, ",\"color\":\"#%02x%02x%02x\",\"agent\":%s,\"admin\":%s,\"owner\":%s,"
 		"\"level\":\"%s\",\"most\":\"%s\",\"opens\":%s,\"known\":%s,\"kept\":", (int)(who->color[0] * 255),
 		(int)(who->color[1] * 255), (int)(who->color[2] * 255),
@@ -501,6 +537,8 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 			return "no such window";
 		} else if (level < 0) {
 			return USAGE;
+		} else if (who && who->admin && level) {
+			return ADMINS_MAY;
 		} else if (!qoo_window_say(toplevel, id, (enum qoo_level)level)) {
 			return "something was said of too many there already";
 		}
@@ -510,6 +548,8 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		int level = qoo_level_by_name(qoo_next_word(&rest));
 		if (!output || desktop < 0 || desktop >= output->ndesktops || level < 0) {
 			return output && level >= 0 ? "no such desktop" : USAGE;
+		} else if (who && who->admin && level) {
+			return ADMINS_MAY;
 		} else if (!qoo_desktop_say(output, desktop, who, (enum qoo_level)level)) {
 			return "that cannot be: it is the last one left to them, or one that goes "
 				"with another";
@@ -525,7 +565,8 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		if (strcmp(how, "on") && strcmp(how, "off")) {
 			return USAGE;
 		} else if (!qoo_person_admin(who, !strcmp(how, "on"))) {
-			return who->agent ? "an agent is never an admin" : qoo_person_head(who) ? THEIRS :
+			return who->agent ? "an agent is never an admin" :
+				who->outside ? "a guest is never an admin" : qoo_person_head(who) ? THEIRS :
 				who->entry != QOO_ENTRY_IN ? "they have not been let in" :
 				"there has to be one admin here";
 		}

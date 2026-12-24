@@ -418,14 +418,14 @@ static bool is_somebody(struct qoo_person *who) {
 
 /* In words, why somebody may do with a window what they may. */
 static const char *why_words(enum qoo_why why) {
-	return why == QOO_WHY_OPENED ? "opened it" : why == QOO_WHY_ADMIN ? "an admin" :
+	return why == QOO_WHY_OPENED ? "opened it" :
 		why == QOO_WHY_WINDOW_ALL ? "as for everyone" : why == QOO_WHY_DESKTOP ||
 		why == QOO_WHY_DESKTOP_ALL ? "as on this desktop" :
 		why == QOO_WHY_PERSON ? "by default" : why == QOO_WHY_KEPT ? "for now" : "";
 }
 
 /* Everybody, and then one by one: what they may do with a window or, with none,
- * with what is on a desktop. */
+ * with what is on a desktop. (Of an admin there is nothing to say.) */
 static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_person *by, struct qoo_toplevel *toplevel, struct qoo_output *output,
 		int desktop) {
@@ -458,8 +458,12 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		}
 		first = level;
 	}
+	bool admins = false;
 	wl_list_for_each(who, &server->people, link) {
 		if (who == by || !is_somebody(who)) {
+			continue;
+		} else if (who->admin) {
+			admins = true;
 			continue;
 		}
 		char id[48];
@@ -475,6 +479,9 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		one_picture(row, who, toplevel != NULL); // (off a desktop they can be kept)
 		snprintf(row->value, sizeof(row->value), "%s", said ? "" :
 			!toplevel && why == QOO_WHY_DESKTOP_ALL ? "as for everyone" : why_words(why));
+	}
+	if (admins) {
+		add_text(sheet, "Admins may do everything, whatever it says here.");
 	}
 }
 
@@ -808,8 +815,8 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 	}
 	snprintf(sheet->title, sizeof(sheet->title), "%s", qoo_toplevel_title(toplevel));
 	struct sheet_row *row;
-	/* (On an infinite desktop there is no screen to fill, and no side of it to
-	 * be put against. What it is all the same can be undone.) */
+	/* (On an infinite desktop there is no side of a screen to be put against, and
+	 * nothing to maximize to. What it is all the same can be undone.) */
 	struct qoo_output *at = NULL;
 	int on = by && toplevel->sticky ? qoo_cursor_desktop(by, &at) : 0;
 	bool plane = qoo_toplevel_on_plane(toplevel) || (!toplevel->fullscreen && at &&
@@ -828,10 +835,9 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 		add_item(sheet, "maximize", toplevel->tile == QOO_TILE_MAXIMIZED ?
 			"Restore" : "Maximize", ACT_WIN_MAX);
 	}
-	if (!plane || toplevel->fullscreen) {
-		row = add_item(sheet, "fullscreen", "Full screen", ACT_WIN_FULL);
-		row->check = toplevel->fullscreen;
-	}
+	add_item(sheet, "fullscreen", toplevel->fullscreen ? "Leave full screen" :
+		qoo_toplevel_full_apart(toplevel) ? "Full screen, on its own desktop" :
+		"Full screen", ACT_WIN_FULL);
 	if (!toplevel->fullscreen && !plane) {
 		row = row_add(sheet, ROW_SNAP, "snap", "");
 		row->action = ACT_WIN_TILE;
@@ -929,7 +935,7 @@ static void about_words(struct qoo_person *who, struct qoo_cursor *by, const cha
 	snprintf(text, size, "%s%s%s%s%s%s%s%s%s%s", who->entry == QOO_ENTRY_OUT ?
 		"Is not let in" : !cursor && !qoo_audience_of(who) ? "Not here now" : where, screen ? " of " : "", screen ? screen : "",
 		where[0] && how[0] ? "  ·  " : "", how,
-		who->nkeeps ? "  ·  kept there" : "", more,
+		who->nkeeps && !who->admin ? "  ·  kept there" : "", more,
 		from ? "  ·  from " : "", from ? from + 3 : "",
 		!who->admin && qoo_audience_of(who) ? "  ·  own screen" : "");
 }
@@ -943,7 +949,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	struct qoo_cursor *about = qoo_person_cursor(who);
 	struct qoo_grant *grant = about ? qoo_grant_for_cursor(server, about->id) : NULL;
 	bool admin = qoo_cursor_admin(by), self = about == by;
-	snprintf(sheet->title, sizeof(sheet->title), "%s%s", who->name, self ? "  ·  you" :
+	snprintf(sheet->title, sizeof(sheet->title), "%s%s", qoo_person_called(who), self ? "  ·  you" :
 		who->agent ? "  ·  agent" : who->outside ? "  ·  a guest" : "");
 	struct sheet_row *row;
 	if (admin && grant && (grant->clip_reads || grant->clip_writes)) {
@@ -993,7 +999,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		add_header(sheet, who->agent ? "What it may do" : who->entry == QOO_ENTRY_IN ?
 			"What they may do" : "What they may do once they are let in");
 		if (!who->agent && !who->outside && who->entry == QOO_ENTRY_IN) {
-			row = add_item(sheet, "admin", "Admin: may do and change everything",
+			row = add_item(sheet, "admin", "Admin: may do everything",
 				ACT_Q_ADMIN);
 			row->a = who->id;
 			row->stay = true;
@@ -1010,7 +1016,9 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 			}
 		}
 	}
-	if (admin && !self && !head && at && !who->outside) {
+	/* (An admin may be anywhere, and do everything there: that is all there is to it.) */
+	bool limits = admin && !self && !who->admin;
+	if (limits && at && !who->outside) {
 		qoo_desktop_words(at, on, by, name, sizeof(name), false);
 		snprintf(line, sizeof(line), "Keep %s to %s", who->agent ? "it" : "them", name);
 		row = add_item(sheet, "only", line, ACT_Q_ONLY);
@@ -1037,7 +1045,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	}
 	/* (The screen they are at first; the others after it.) */
 	struct qoo_output *first = at ? at : by ? qoo_cursor_output(by) : NULL, *output;
-	for (int s = -1; admin && !self && !who->outside && s < screens; s++) {
+	for (int s = -1; limits && !who->outside && s < screens; s++) {
 		int nth = 0;
 		struct qoo_output *one;
 		output = s < 0 ? first : NULL;
@@ -1084,8 +1092,8 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	int n = 0;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		bool said = qoo_access_said(&toplevel->access, who->id) != QOO_UNSAID;
-		if (!admin || self || !toplevel->mapped || n > WINDOWS_MOST ||
-				(!said && (who->admin || toplevel->opened_by != who->id))) {
+		if (!limits || !toplevel->mapped || n > WINDOWS_MOST ||
+				(!said && toplevel->opened_by != who->id)) {
 			continue;
 		} else if (n++ == 0) {
 			add_header(sheet, "Single windows");
@@ -1593,7 +1601,7 @@ static void add_person(struct qoo_sheet *sheet, struct qoo_person *who,
 	char id[48], label[80];
 	bool self = by->who == who;
 	snprintf(id, sizeof(id), "person-%u", who->id);
-	snprintf(label, sizeof(label), "%s%s", who->name, self ? "  (you)" : "");
+	snprintf(label, sizeof(label), "%s%s", qoo_person_called(who), self ? "  (you)" : "");
 	struct sheet_row *row = row_add(sheet, ROW_CHOICE, id, label);
 	row->action = ACT_Q_MORE;
 	who_is(row, who);
@@ -4036,7 +4044,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 		return false;
 	case ACT_Q_RENAME:
-		snprintf(text, sizeof(text), "Name for %s", about->name);
+		snprintf(text, sizeof(text), "Name for %s", qoo_cursor_called(about));
 		row.action = ACT_Q_NAME_SET;
 		sheet_prompt(cursor, text, about->name, "",
 			"Enter to keep it. Empty goes back to the number.", &row);
@@ -4154,7 +4162,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_DESK_LEVEL:
 		if (output) {
 			struct qoo_person *of = row.a ? qoo_person_by_id(server, row.a) : NULL;
-			if ((of || !row.a) && !qoo_desktop_say(output, row.b, of, level)) {
+			if ((of ? !of->admin : !row.a) && !qoo_desktop_say(output, row.b, of, level)) {
 				qoo_notify_show(server, cursor, "That was not done", "It is the last "
 					"desktop they may be on. Let them onto another one first.");
 			}
@@ -4253,7 +4261,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_person_admin(who, !who->admin);
 		break;
 	case ACT_Q_DESK:
-		if (output && !qoo_desktop_say(output, row.b, who, level)) {
+		if (output && !who->admin && !qoo_desktop_say(output, row.b, who, level)) {
 			qoo_notify_show(server, cursor, "That was not done", "It is the last "
 				"desktop they may be on. Let them onto another one first.");
 		}

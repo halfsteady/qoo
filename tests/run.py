@@ -2780,8 +2780,8 @@ def test_settings_are_read_at_start(s):
     assert s.cmd("settings")["settings"]["terminal"] == "foot -T kept"
     # Colours, who is kept off which desktop, the background, the clock.
     assert desktops_of(s, "colors") == [None, "#34c28a", None]
-    assert desktops_of(s, "closed") == [[], [], [1, 7]]
-    assert s.q.cmd("desktop", 1, 3)["ok"] is False
+    assert desktops_of(s, "closed") == [[], [], [7]]  # (cursor 1 is an admin's, who is off none)
+    assert s.q.cmd("desktop", 1, 3)["ok"] and s.cmd("desktop", 1, 1)["ok"]
     r, g, b = s.pixel("ember", 300, 800)
     assert r > g and r > b, (r, g, b)
     clock = next(i for i in s.cmd("panel")["items"] if i["kind"] == "clock")
@@ -4159,6 +4159,7 @@ def test_qooers_stay_on_their_desktop(s):
 
     # A person's qooer can be kept to desktops as well, and that is remembered.
     two = s.new_cursor("guest")
+    s.cmd("person", person(s, two), "admin", "off")
     s.cmd("desktop-open", "HEADLESS-1", 2, two, "off")
     kept = lambda: s.cmd("settings")["settings"].get("desktop_access.HEADLESS-1")
     assert kept() == f"|c:{two}=nothing||"
@@ -4403,6 +4404,7 @@ def test_reopen_screen_limits(s):
     with home.session("old") as q:
         two = q.new_cursor("two")
         alex = q.cmd("person", "new", text="Alex")["person"]["id"]
+        level(q, two, "admin", "off")
         level(q, two, "desktop", out, 2, "nothing")
         q.cmd("person", alex, "desktop", out, 3, "box")
         level(q, "everyone", "desktop", out, 4, "see")
@@ -4439,8 +4441,8 @@ def test_reopen_screen_overrides(s):
         q.cmd("send", home.launch(q, "scribble"), "desktop", 2)
     rename_saved_screen(home, out, "OLD")
     with open(home.env["QOO_SETTINGS"], "a") as f:
-        f.write("desktops.HEADLESS-1=Front|Back\n"
-                "desktop_access.HEADLESS-1=n:Robin=use,n:Kim=box|c:1=nothing\n"
+        f.write("desktops.HEADLESS-1=Front\n"
+                "desktop_access.HEADLESS-1=n:Robin=use,n:Kim=box\n"
                 "kept=n:Alex=HEADLESS-1:1\n")
     with home.session("new") as q:
         home.offer(q, 1)
@@ -6971,6 +6973,8 @@ def test_only_the_desktops_in_the_list_count(s):
     s.cmd("desktop-name", out, 2, "Payroll")
     share, agent = lend(s, "windows=all", "reader")
     c = share["cursor"]
+    s.new_cursor("Robin")  # (somebody has to be an admin)
+    s.cmd("person", person(s, 1), "admin", "off")
     s.cmd("desktop-open", out, 2, c, "off")
     s.cmd("desktop-open", out, 2, 1, "off")
     s.cmd("click", 1, *panel_item(s, "desktops", 1))
@@ -6987,6 +6991,7 @@ def test_only_the_desktops_in_the_list_count(s):
     s.cmd("desktop-open", out, 2, c, "on")
     assert not covered(sheet_row(s, "desktop-2"))
     s.cmd("sheet", 1, "close")
+    s.cmd("person", person(s, 1), "admin", "on")
 
     # The menu can hang where the pointer is, for a different output.
     s.cmd("output-add", "800x600", "SIDE")
@@ -9051,14 +9056,18 @@ def test_settings_page_is_careful(s):
     """Nothing done on the settings page loses what was typed, or a desktop,
     or takes qoo down with it."""
     settings = lambda: s.cmd("settings")["settings"]
-    # Remove the desktop I am looking at while I am kept off the one its
+    # The desktop I am looking at is removed while I am kept off the one its
     # windows go to: the page goes with it (and qoo does not).
+    robin = s.new_cursor("Robin")
+    s.cmd("person", person(s, 1), "admin", "off")
     s.cmd("desktop-open", "HEADLESS-1", 1, 1, "off")
     s.cmd("desktop", 1, 2)
-    s.cmd("sheet", 1, "settings", "desktops")
-    click_row(s, "desk-HEADLESS-1-2", part="tail")
+    s.cmd("sheet", 1, "settings", "general")
+    s.cmd("sheet", robin, "settings", "desktops")
+    click_row(s, "desk-HEADLESS-1-2", robin, part="tail")
     s.alive()
-    s.cmd("desktop-open", "HEADLESS-1", 1, 1, "on")
+    s.cmd("person", person(s, 1), "admin", "on")
+    s.cmd("cursor-remove", robin)
     s.cmd("desktop", 1, 1)
     s.cmd("launcher", 1, "close")
     # Delete, in a box, is not "remove this desktop".
@@ -12073,7 +12082,7 @@ def test_infinite_desktop_tiles(s):
     assert box() == (was["x"], was["y"], was["width"], was["height"]) and s.windows()[a]["tile"] == "none", box()
     s.cmd("sheet", 1, "window", a)
     ids = {r["id"] for r in sheet(s)["rows"]}
-    assert not ids & {"maximize", "fullscreen", "snap", "on-top", "every-desktop"} and "close" in ids, ids
+    assert not ids & {"maximize", "snap", "on-top", "every-desktop"} and {"fullscreen", "close"} <= ids, ids
     s.screenshot("menu")
     s.cmd("sheet", 1, "close")
     s.cmd("tile", a, "right")
@@ -14740,23 +14749,165 @@ def test_nobody_is_stuck_on_a_closed_desktop(s):
     s.alive()
 
 
-def test_nobody_starts_on_a_closed_desktop(s):
-    """The first desktop was closed to cursor 1 last time. At the next start they
-    are on the first one that is open to them, and so is what is started for them."""
-    home = Reopening(s)
+def test_an_admin_is_not_limited(s):
+    """An admin may do everything. Nothing can be said that takes any of it away, and
+    what was said of them before they were one sleeps until they are none again."""
+    out = screen_name(s)
+    a = s.spawn_window(1, "foot -T mine")["id"]
+    alex = Own(s, "Alex")
+    kept = lambda: s.cmd("person", alex.who, "admin", "off")
+    closed = lambda: [alex.cursor in ones for ones in desktops_of(s, "closed")]
+    s.cmd("person", alex.who, "admin", "on")
+    for words in (("desktop", out, 2, "nothing"), ("desktop", out, 2, "use"), ("window", a, "see")):
+        told = s.q.cmd("person", alex.who, *words)
+        assert told["ok"] is False and "admin" in told["error"], told
+    assert "admin" in s.q.cmd("desktop-open", out, 2, alex.cursor, "off")["error"]
+    # Nor is there anything about it in the menus: what is said there is for the others.
+    s.cmd("sheet", 1, "person", alex.who)
+    rows = {r["id"] for r in sheet(s)["rows"]}
+    assert "admin" in rows and not [r for r in rows if r.startswith(("desk-", "win-", "only", "level", "opens"))], rows
+    for about in (("window", a), ("desktop", out, 1)):
+        s.cmd("sheet", 1, *about)
+        rows = sheet(s)["rows"]
+        assert [r["id"] for r in rows if r["id"].startswith("who-")] == ["who-everyone"], rows
+        assert [r for r in rows if r["label"].startswith("Admins may do everything")], rows
+    s.cmd("sheet", 1, "close")
+    # What is said of everybody is not said of them, either.
+    s.cmd("person", "everyone", "window", a, "nothing")
+    assert [w["title"] for w in alex.see()["windows"]] == ["mine"]
+    s.cmd("person", "everyone", "window", a, "default")
+    # No admin, they are held to what is said of them; and that is there still
+    # when they have been one for a while.
+    kept()
+    s.cmd("person", alex.who, "desktop", out, 2, "nothing")
+    s.cmd("person", alex.who, "window", a, "box")
+    assert closed() == [False, True, False, False] and alex.see()["windows"][0].get("box")
+    s.cmd("person", alex.who, "admin", "on")
+    assert closed() == [False] * 4 and alex.see()["windows"][0]["title"] == "mine"
+    s.cmd("desktop", alex.cursor, 2)
+    assert alex.desktop() == 2
+    kept()
+    assert closed() == [False, True, False, False] and alex.desktop() != 2
+    s.cmd("person", alex.who, "admin", "on")
+    s.cmd("person", alex.who, "desktop", out, 2, "default")  # (to take it back is no limit)
+    kept()
+    assert closed() == [False] * 4
+    # Kept to one desktop, and an admin: they may go anywhere.
+    s.cmd("desktop", alex.cursor, 3)
+    s.cmd("sheet", 1, "person", alex.who)
+    click_row(s, "only")
+    assert closed() == [True, True, False, True]
+    click_row(s, "admin")
+    assert closed() == [False] * 4 and not [r for r in sheet(s)["rows"] if r["id"] in ("only", "all")]
+    s.cmd("desktop", alex.cursor, 1)
+    assert alex.desktop() == 1
+    # A guest is shown one thing, and is never an admin.
+    s.cmd("sheet", 1, "close")
+    guest = Guest(s)
+    assert "guest" in s.q.cmd("person", person(s, guest.cursor), "admin", "on")["error"]
+    s.alive()
+
+
+def test_who_is_no_admin_is_none_the_next_time(s):
+    """Somebody with a mouse of their own at the main screen is no admin, and off a
+    desktop. So it is after a restart. The first one there always is an admin."""
+    home, out = Reopening(s), screen_name(s)
+    admin = lambda q, c: next(p for p in q.cmd("people")["people"] if p["id"] == person(q, c))["admin"]
     with home.session("first") as q:
-        for d in (1, 2):
-            q.cmd("person", person(q, 1), "desktop", screen_name(q), d, "nothing")
-        assert q.cmd("desktops")["screens"][0]["current"] == 3
-    with home.session("again", QOO_STARTUP="foot -T early") as q:
-        assert q.cmd("desktops")["screens"][0]["current"] == 3 and q.cursors()[1]["here"]
-        assert "scribble" in q.cmd("launcher", 1, "open")["launcher"]["results"]
-        q.cmd("launcher", 1, "close")
-        assert titled(q, "early")["desktop"] == 3, q.windows()
-    # With nobody kept off anything it starts where it always did.
-    os.unlink(home.env["QOO_SETTINGS"])
-    with home.session("open") as q:
-        assert q.cmd("desktops")["screens"][0]["current"] == 1
+        two = q.new_cursor("two")
+        q.cmd("person", person(q, two), "admin", "off")
+        q.cmd("person", person(q, two), "desktop", out, 2, "nothing")
+        three = q.new_cursor("three")
+        q.cmd("person", person(q, three), "admin", "off")
+    with open(home.env["QOO_SETTINGS"]) as f:
+        text = f.read()
+    with open(home.env["QOO_SETTINGS"], "w") as f:
+        f.write(text.replace("|c:2=nothing", "c:1=nothing|c:2=nothing"))
+    with home.session("again") as q:
+        two, three = q.new_cursor("two"), q.new_cursor("three")
+        assert [admin(q, c) for c in (1, two, three)] == [True, False, False]
+        # (What was said of an admin, while that could be done, does not count.)
+        assert desktops_of(q, "closed") == [[], [two], [], []] and q.cmd("desktops")["screens"][0]["current"] == 1
+        q.cmd("person", person(q, three), "admin", "on")
+        # Taken away on purpose: who has that number next is somebody else.
+        q.cmd("cursor-remove", two)
+        assert admin(q, q.new_cursor("another"))
+    # Before that was kept, there was only what was said of them.
+    with open(home.env["QOO_SETTINGS"], "w") as f:
+        f.write("".join(line for line in text.splitlines(True) if not line.startswith("seat.")))
+    with home.session("older") as q:
+        assert [admin(q, q.new_cursor(name)) for name in ("two", "three")] == [False, True]
+
+
+def test_the_main_screen_has_one_name(s):
+    """Whoever is at the main screen is a number until they are given a name. Where that
+    screen is its owner's alone it is called what it is, wherever that is read."""
+    me, robin = person(s, 1), Own(s, "Robin")
+    s.cmd("person", robin.who, "admin", "off")  # (who has the list in Settings; an admin has the app)
+    pill = lambda: next(i for i in s.cmd("panel")["items"] if i["kind"] == "cursor" and i["id"] == 1)
+
+    def names():
+        s.cmd("sheet", 1, "person", me)
+        menu = sheet(s)["title"].split("  ")[0]
+        s.cmd("sheet", 1, "close")
+        s.cmd("sheet", robin.cursor, "settings", "qooers")
+        page = sheet_row(s, f"person-{me}", robin.cursor)["label"]
+        s.cmd("sheet", robin.cursor, "close")
+        s.cmd("move", 1, 700, 500)
+        s.cmd("move", 1, *panel_item(s, "cursor", 1))
+        tip = wait_for(lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == 1)["text"], "the note")
+        return menu, page, tip.split("\n")[0].removesuffix(" (you)")
+    assert names() == ("1",) * 3
+    narrow = pill()["width"]
+    s.cmd("person", "signed", "owner", "ts:7", "sam@example.com", "Sam")
+    assert names() == ("Main screen",) * 3 and pill()["width"] > narrow + 40
+    s.screenshot("named")
+    assert qooers(s, me)[f"person-{me}"]["label"] == "Main screen"
+    s.cmd("sheet", 1, "close")
+    s.cmd("cursor-name", 1, "Desk")
+    assert names() == ("Desk",) * 3
+    s.alive()
+
+
+def test_full_screen_from_an_infinite_desktop(s):
+    """An app on an infinite desktop fills the screen from its menu, too: it gets a
+    desktop of its own, as the menu says, and is back in its place afterwards. On
+    a screen of somebody's own it does that without turning anybody else's."""
+    out = screen_name(s)
+    s.cmd("desktop-infinite", out, 1, "on")
+    a = s.spawn_window(1, "foot -T film")["id"]
+    look(s, 1, "zoom", 0.5)
+    home = place(s, a)
+
+    def full(cursor, label):
+        s.cmd("sheet", cursor, "window", a)
+        assert sheet_row(s, "fullscreen", cursor)["label"] == label, sheet(s, cursor)
+        s.screenshot(f"menu-{cursor}") if cursor == 1 else None
+        click_row(s, "fullscreen", cursor)
+    full(1, "Full screen, on its own desktop")
+    w = wait_for(lambda: s.windows()[a]["fullscreen"] and s.windows()[a], "it to fill the screen")
+    assert w["desktop"] == 2 and s.cmd("desktops")["screens"][0]["current"] == 2, w
+    full(1, "Leave full screen")
+    wait_for(lambda: not s.windows()[a]["fullscreen"], "it to be a window again")
+    assert place(s, a) == home and s.windows()[a]["desktop"] == 1
+    assert s.cmd("desktops")["screens"][0]["current"] == 1 and len(desktops_of(s, "names")) == 4
+    alex = Own(s, "Alex")
+    s.spawn_window(1, "foot -T mine")  # (whoever is in the one that does it goes along)
+    s.cmd("focus", alex.cursor, a)
+    full(alex.cursor, "Full screen, on its own desktop")
+    wait_for(lambda: s.windows()[a]["fullscreen"], "it to fill their screen")
+    assert alex.desktop() == 2 and s.cmd("desktops")["screens"][0]["current"] == 1
+    full(alex.cursor, "Leave full screen")
+    wait_for(lambda: not s.windows()[a]["fullscreen"], "it to be a window again")
+    assert alex.desktop() == 1 and place(s, a) == home
+    # There is no room for one more: it says no more than it does.
+    while len(desktops_of(s, "names")) < 12:
+        s.cmd("desktop-add", out)
+    full(1, "Full screen")
+    wait_for(lambda: s.windows()[a]["fullscreen"], "it to fill the screen")
+    s.cmd("fullscreen", a, "off")
+    assert place(s, a) == home
+    s.alive()
 
 
 def test_nobody_is_left_behind_by_what_is_said_of_them(s):
@@ -18215,7 +18366,7 @@ gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.
     their = own(alex).viewer()
     names = {p["name"]: p for p in s.cmd("people")["people"]}
     assert names["Alexx"]["login"] == "alex@example.com" and names["Alexx"]["audience"], names  # (and not Sam's)
-    wait_for(lambda: {"Sam", "Alexx"} <= {p["name"] for p in here(alex)["people"]}, "them all to be told")
+    wait_for(lambda: {"Sam", "Alexx", "Main screen"} <= {p["name"] for p in here(alex)["people"]}, "them all to be told")
     assert "alex@" not in json.dumps(here(me)["people"]) and "ts:" not in json.dumps(here(me))
     # The main screen is only for the owner; not for another admin either.
     for admin in ("off", "on"):
@@ -19138,7 +19289,10 @@ def test_the_qooers_app(s):
     click_row(s, "tab-table")
     told = ids()
     assert told[f"cell-{robin}-0"]["label"] == "Look" and told[f"cell-{robin}-2"]["label"] == "Look", told
-    assert not told[f"cell-{sam['id']}-0"]["enabled"] and told["cell-0-0"]["enabled"] and f"row-{kim}" not in told, told
+    assert told["cell-0-0"]["enabled"] and f"row-{kim}" not in told, told
+    # (An admin has one square for all of it, which says so and is not to be pressed.)
+    assert [(r["label"], r["enabled"]) for i, r in told.items() if i.startswith(f"cell-{sam['id']}")] == \
+        [("Everything", False)], told
     click_row(s, f"cell-{robin}-3")
     click_row(s, "pick-all")
     assert ids()[f"cell-{robin}-3"]["label"] == "All" and ids()[f"cell-{robin}-3"]["said"]
@@ -19157,7 +19311,8 @@ def test_the_qooers_app(s):
     assert (sheet(s)["page"], sheet(s)["person"]) == ("people", robin)
     # An admin may do everything, so there is nothing to choose; the owner stays one.
     click_row(s, "admin")
-    assert people()["Robin"]["admin"] and "level-all" not in ids()
+    assert people()["Robin"]["admin"]
+    assert not [i for i in ids() if i.startswith(("level-", "desk-", "pic-", "win-", "opens"))], ids()
     click_row(s, "admin")
     assert not people()["Robin"]["admin"] and "level-all" in ids()
     click_row(s, f"person-{sam['id']}") if f"person-{sam['id']}" in ids() else s.cmd("sheet", 1, "qooers", sam["id"])
@@ -20084,7 +20239,7 @@ test_two_lend_at_once.settings = (
 
 def test_a_window_on_every_infinite_desktop(s):
     """It is on every desktop, and so on an infinite one: there its menu has no
-    full screen, sides or pinning, and it can be taken off the others again."""
+    sides or pinning, and it can be taken off the others again."""
     a = s.spawn_window(1, "foot -T here")["id"]
     out = screen_name(s)
     s.cmd("sheet", 1, "window", a)
@@ -20095,11 +20250,13 @@ def test_a_window_on_every_infinite_desktop(s):
     s.cmd("sheet", 1, "window", a)
     there = {r["id"] for r in sheet(s)["rows"]}
     assert "every-desktop" in there and "every-desktop" not in plain
-    assert plain - there >= {"maximize", "fullscreen", "snap", "on-top"}, (plain, there)
+    assert plain - there >= {"maximize", "snap", "on-top"}, (plain, there)
+    assert sheet_row(s, "fullscreen")["label"] == "Full screen"  # (over all desktops, as it is on all)
     click_row(s, "every-desktop")
     s.cmd("sheet", 1, "window", a)
     now = {r["id"] for r in sheet(s)["rows"]}
-    assert not now & {"every-desktop", "maximize", "fullscreen", "snap", "on-top"} and "send-2" in now, now
+    assert not now & {"every-desktop", "maximize", "snap", "on-top"} and "send-2" in now, now
+    assert "own desktop" in sheet_row(s, "fullscreen")["label"]
     s.alive()
 
 
@@ -20325,6 +20482,7 @@ def test_a_bar_with_little_room(s):
     alex.cmd("click", *alex.item("desktops", 2))
     click("add")
     assert alex.desktop() == 5 == len(s.cmd("desktops")["screens"][0]["names"])
+    s.cmd("person", alex.who, "admin", "off")
     # With more room, as many as fit have a button. The list has all of them.
     alex.cmd("desktop", 1)
     s.cmd("audience", alex.id, "size", "700x500")
@@ -20386,6 +20544,7 @@ def test_a_main_screen_with_little_room(s):
     assert s.cursors()[1]["focus"] == a
     # At a desktop that is closed to them there is still a way to another.
     two = s.cmd("cursor-new", "Robin")["cursor"]["id"]
+    s.cmd("person", person(s, 1), "admin", "off")
     s.cmd("desktop-open", out, 2, 1, "off")
     s.cmd("desktop", two, 2)
     current = lambda: s.cmd("desktops")["screens"][0]["current"]
@@ -20703,6 +20862,7 @@ def test_what_is_picked_can_be_seen(s):
     while len(s.cmd("desktops")["screens"][0]["names"]) < 11:
         s.cmd("desktop-add", out)
     s.cmd("output", out, "mode", "500x300")
+    s.cmd("person", person(s, 1), "admin", "off")
     s.cmd("desktop-open", out, 2, 1, "off")
     s.cmd("desktop", two, 2)
     i = next(i for i in s.cmd("panel")["items"] if i["kind"] == "desktops")
@@ -22718,7 +22878,9 @@ TESTS = [
     test_what_is_said_of_whom,
     test_somebody_who_is_no_admin,
     test_nobody_is_stuck_on_a_closed_desktop,
-    test_nobody_starts_on_a_closed_desktop, test_nobody_is_left_behind_by_what_is_said_of_them,
+    test_an_admin_is_not_limited, test_who_is_no_admin_is_none_the_next_time,
+    test_the_main_screen_has_one_name, test_full_screen_from_an_infinite_desktop,
+    test_nobody_is_left_behind_by_what_is_said_of_them,
     test_somebody_shows_themselves_out,
     test_people_are_known_by_name,
     test_what_was_closed_before_is_closed,

@@ -272,7 +272,7 @@ void qoo_cursor_redraw(struct qoo_cursor *cursor) {
 		}
 	}
 	const float black[4] = {0.05f, 0.05f, 0.07f, 1.0f};
-	struct wlr_buffer *label = qoo_draw_text(cursor->name, "Sans Bold 9", black,
+	struct wlr_buffer *label = qoo_draw_text(qoo_cursor_called(cursor), "Sans Bold 9", black,
 		cursor->color, 0, 6, 1);
 	qoo_scene_set_buffer(cursor->tag, label);
 	if (label) {

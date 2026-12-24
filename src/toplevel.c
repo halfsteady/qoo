@@ -1163,6 +1163,14 @@ void qoo_covered_update(struct qoo_server *server) {
 	server->any_full_top = any;
 }
 
+/* Would it get a desktop to itself, if it filled the screen? As on a Mac it does, if
+ * that is not turned off, and always if it is on an infinite one: it would be in the way
+ * of the rest there. (Not if it is on every desktop, or if there are as many as can be.) */
+bool qoo_toplevel_full_apart(struct qoo_toplevel *toplevel) {
+	return (toplevel->server->fullscreen_desktop || qoo_toplevel_on_plane(toplevel)) &&
+		!toplevel->sticky && toplevel->output && toplevel->output->ndesktops < QOO_MAX_DESKTOPS;
+}
+
 /* Fill the whole screen with nothing around it, or go back to how it was.
  * `aside` is for when it is an agent's doing: the window may have a desktop
  * to itself, but no screen is turned to that, unless a person is in it. */
@@ -1174,7 +1182,7 @@ void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen,
 		return;
 	}
 	struct wlr_box box;
-	bool plane = qoo_toplevel_on_plane(toplevel);
+	bool apart = qoo_toplevel_full_apart(toplevel);
 	if (fullscreen) {
 		if (!toplevel->output || wlr_box_empty(&toplevel->output->box)) {
 			return;
@@ -1196,10 +1204,8 @@ void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen,
 	qoo_effect_reshape(toplevel);
 	server->keep_still++;
 	toplevel->fullscreen = fullscreen;
-	if (fullscreen && (server->fullscreen_desktop || plane) && !toplevel->sticky) {
-		/* As on a Mac: it gets a desktop to itself, next to the one it was
-		 * on, and that desktop goes when it leaves full screen. (From an
-		 * infinite one, always: it would be in the way of the rest there.) */
+	if (fullscreen && apart) {
+		/* Next to the one it was on; and it goes when it leaves full screen. */
 		struct qoo_output *output = toplevel->output;
 		bool showing = qoo_toplevel_on_current(toplevel);
 		int made = qoo_desktop_insert(output, toplevel->desktop + 1, "",

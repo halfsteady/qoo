@@ -1046,7 +1046,7 @@ static void write_closed(struct qoo_output *output, int desktop, FILE *out) {
 	wl_list_for_each(who, &output->server->people, link) {
 		struct qoo_cursor *cursor = qoo_person_cursor(who);
 		uint32_t id = cursor ? cursor->id : who->seat;
-		if (id && !output->desktop_owner[desktop] && (qoo_kept_off(who, output, desktop) ||
+		if (id && !who->admin && !output->desktop_owner[desktop] && (qoo_kept_off(who, output, desktop) ||
 				qoo_access_said(&output->desktop_access[desktop], who->id) == QOO_NOTHING)) {
 			fprintf(out, "%s%u", first ? "" : ",", id);
 			first = false;
@@ -1295,11 +1295,13 @@ static void desktops_said(struct qoo_output *output, uint32_t closed_to) {
 /* Say what somebody (or, with none, everybody) may do with what is on a
  * desktop. Nothing: they are kept off it, though never off the last one that is
  * open to them. One that is opened to them (`in`) is so at once, also if they are
- * being kept to others. */
+ * being kept to others. Of an admin nothing is said: they may do everything. */
 static bool desktop_say(struct qoo_output *output, int desktop, struct qoo_person *who,
 		enum qoo_level level, bool in) {
 	if (desktop < 0 || desktop >= output->ndesktops || output->desktop_owner[desktop]) {
 		return false; // (one made for a full-screen window goes with another)
+	} else if (who && who->admin && level) {
+		return false;
 	}
 	struct qoo_access *access = &output->desktop_access[desktop];
 	enum qoo_level before = qoo_access_said(access, who ? who->id : 0);
@@ -1348,7 +1350,8 @@ bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *screen,
 		int desktop) {
 	struct qoo_server *server = cursor->server;
-	if (desktop >= 0 && (!screen || desktop >= screen->ndesktops)) {
+	if ((desktop >= 0 && (!screen || desktop >= screen->ndesktops)) ||
+			(desktop != -1 && cursor->who->admin)) {
 		return false;
 	}
 	qoo_access_before(server);
@@ -1708,7 +1711,7 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 				!qoo_desktop_open_to(at, on, cursor)) {
 			char summary[128];
 			snprintf(summary, sizeof(summary), "%s has no desktop left",
-				cursor->name);
+				qoo_cursor_called(cursor));
 			qoo_notify_show(server, NULL, summary, "The one it was kept to is gone, so "
 				"it is waiting. Right-click its name in the panel to let it onto "
 				"another, or to end the share.");

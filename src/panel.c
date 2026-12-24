@@ -646,9 +646,9 @@ zoom:
 			} else {
 				qoo_desktop_words(at, on, panel->own, where, sizeof(where), false);
 			}
-			snprintf(name, sizeof(name), "%s \xc2\xb7 %s", cursor->name, where);
+			snprintf(name, sizeof(name), "%s \xc2\xb7 %s", qoo_cursor_called(cursor), where);
 		} else {
-			snprintf(name, sizeof(name), "%s", cursor->name);
+			snprintf(name, sizeof(name), "%s", qoo_cursor_called(cursor));
 		}
 		int name_max = here ? 110 : 170;
 		qoo_text_size(PANEL_FONT, name, name_max, &tw, NULL);
@@ -1147,7 +1147,7 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		if (at) {
 			qoo_desktop_words(at, on, cursor, where, sizeof(where), false);
 		}
-		SAY("%s%s", about->name, about == cursor ? " (you)" : "");
+		SAY("%s%s", qoo_cursor_called(about), about == cursor ? " (you)" : "");
 		if (about->own) {
 			SAY("\n%s%s", about == cursor ? "Your screen" : "On their own screen",
 				grant && grant->paused ? " (paused now)" : "");
@@ -1207,14 +1207,14 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		wl_list_for_each(on, &server->cursors, link) {
 			struct qoo_output *at = NULL;
 			if (qoo_cursor_desktop(on, &at) == d && at == output) {
-				SAY("%s%s", first ? "\nHere: " : ", ", on->name);
+				SAY("%s%s", first ? "\nHere: " : ", ", qoo_cursor_called(on));
 				first = false;
 			}
 		}
 		first = true;
 		wl_list_for_each(on, &server->cursors, link) {
 			if (!qoo_desktop_open_to(output, d, on)) {
-				SAY("%s%s", first ? "\nNot for: " : ", ", on->name);
+				SAY("%s%s", first ? "\nNot for: " : ", ", qoo_cursor_called(on));
 				first = false;
 			}
 		}
@@ -1255,7 +1255,7 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		bool first = true;
 		wl_list_for_each(in, &server->cursors, link) {
 			if (in->focus == toplevel) {
-				SAY("%s%s", first ? "\nIn it: " : ", ", in->name);
+				SAY("%s%s", first ? "\nIn it: " : ", ", qoo_cursor_called(in));
 				first = false;
 			}
 		}
