@@ -55,9 +55,10 @@ import IOKit.pwr_mgt
         typingReport = nil
     }
 
-    private func finishCheck(_ reason: InputReason?) {
+    private func finishCheck(_ reason: InputReason?, trace: TypingTrace) {
         resetCheck()
         if canCheckTyping && screen() == .available {
+            apps?.history.typing(trace, reason: reason)
             if let reason {
                 typingReport = reason.advice + " (" + reason.rawValue + ")"
             } else {
@@ -68,27 +69,31 @@ import IOKit.pwr_mgt
     }
 
     func checkTyping() {
-        checkTyping(delay: .seconds(3)) { target in
+        checkTyping(delay: .seconds(3)) { target, trace in
             let driver = TextEditDriver()
-            try await driver.inspect(target)
+            try await driver.inspect(target, trace: trace)
         }
     }
 
-    func checkTyping(delay: Duration, inspect: @escaping @MainActor (InputWindow) async throws -> Void) {
+    func checkTyping(delay: Duration, timeout: Duration = .seconds(8),
+                     inspect: @escaping @MainActor (InputWindow, TypingTrace) async throws -> Void) {
         guard canCheckTyping, !checkingTyping, let apps else { return }
         resetCheck()
-        typingTimeout = Task { [weak self] in
-            do { try await Task.sleep(for: delay + .seconds(8)) } catch { return }
-            self?.finishCheck(.timeout)
-        }
         typingTask = Task { [weak self] in
             do { try await Task.sleep(for: delay) } catch { return }
             guard let self, !Task.isCancelled else { return }
+            let trace = TypingTrace()
+            self.typingTimeout = Task { [weak self] in
+                do { try await Task.sleep(for: timeout) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.finishCheck(.timeout, trace: trace)
+            }
             do {
                 guard self.canCheckTyping, self.screen() == .available else { throw InputReason.session }
                 guard let app = apps.allowed.first(where: InputWindow.eligible) else { throw InputReason.scope }
                 guard self.trusted() else { throw InputReason.accessibility }
                 guard let source = apps.source, source.authorized else { throw InputReason.capture }
+                trace.begin(.inventory)
                 let inventory = try await source.list([1: app])
                 try Task.checkCancellation()
                 guard self.canCheckTyping, self.screen() == .available else { throw InputReason.session }
@@ -101,10 +106,10 @@ import IOKit.pwr_mgt
                 guard !rows.isEmpty else { throw InputReason.nodocument }
                 guard rows.count == 1, let row = rows.first else { throw InputReason.multiple }
                 try await inspect(InputWindow(id: row.number, number: row.number, owner: row.owner,
-                                              app: app, size: row.info.points, geometry: 1))
-                if !Task.isCancelled { self.finishCheck(nil) }
+                                              app: app, size: row.info.points, geometry: 1), trace)
+                if !Task.isCancelled { self.finishCheck(nil, trace: trace) }
             } catch {
-                if !Task.isCancelled { self.finishCheck(error as? InputReason ?? .inventory) }
+                if !Task.isCancelled { self.finishCheck(error as? InputReason ?? .inventory, trace: trace) }
             }
         }
         changed?()

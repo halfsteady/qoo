@@ -100,6 +100,11 @@ extension DocumentTree {
     }
 
     private func current() throws -> Node {
+        try verified(mainWindow, focusedWindow, focusedElement)
+    }
+
+    private func verified(_ mainWindow: () throws -> Node?, _ focusedWindow: () throws -> Node?,
+                          _ focusedElement: () throws -> Node?) throws -> Node {
         guard let main = try mainWindow() else { throw InputReason.main }
         guard main == window else { throw InputReason.othermain }
         guard let focused = try focusedWindow() else { throw InputReason.focuswindow }
@@ -111,14 +116,24 @@ extension DocumentTree {
 
     // No AXMain, focus, selection or text writes. A positive result is
     // evidence about this instant only and never grants a viewer access.
-    func checkTyping() throws {
+    func checkTyping(trace: TypingTrace) throws {
+        trace.begin(.validate)
         try validate()
-        let field = try current()
+        let main = trace.read(.main, mainWindow)
+        let focused = trace.read(.focuswindow, focusedWindow)
+        let element = trace.read(.focuselement, focusedElement)
+        trace.begin(.field)
+        let field = try verified(main.get, focused.get, element.get)
         guard editable(field) else { throw InputReason.control }
+        trace.begin(.layout)
         guard let page = layout(field) else { throw InputReason.layout }
+        trace.begin(.selection)
         guard let range = selection(field), page.valid(range) else { throw InputReason.selection }
+        trace.begin(.writable)
         guard canType(field) else { throw InputReason.readonly }
+        trace.begin(.recheck)
         guard try current() == field else { throw InputReason.otherfield }
+        trace.begin(.final)
         try validate()
     }
 

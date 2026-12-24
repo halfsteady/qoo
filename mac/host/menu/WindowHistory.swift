@@ -48,6 +48,10 @@ import Foundation
 
     init(log: @escaping (String) -> Void = { _ in }) { self.log = log }
 
+    func typing(_ trace: TypingTrace, reason: InputReason?) {
+        log(trace.line(reason))
+    }
+
     func input(_ action: DocumentAction, since start: ContinuousClock.Instant, result: InputOutcome,
                why: InputReason? = nil) {
         let kind: String

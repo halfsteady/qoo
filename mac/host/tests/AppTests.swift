@@ -196,8 +196,11 @@ extension MenuTests {
         host.start(folder: folder, apps: apps)
         try await wait { host.phase == .waiting }
         var inspected = [UInt32]()
+        var lines = [String]()
+        apps.history = WindowHistory { lines.append($0) }
         func attempt(_ failure: InputReason? = nil) async throws -> String {
-            host.checkTyping(delay: .zero) { target in
+            host.checkTyping(delay: .zero) { target, trace in
+                trace.begin(.document)
                 inspected.append(target.number)
                 if let failure { throw failure }
             }
@@ -218,19 +221,30 @@ extension MenuTests {
         try check(await attempt(.offscreen).hasSuffix("(offscreen)"))
         try check(await attempt().contains("looks ready"))
         try check(inspected == [11, 11] && source.streams.isEmpty && !host.allowInput && host.viewer == nil)
+        try check(lines.count == 6 && lines.last?.hasPrefix("typing=ready ms=") == true)
+        try check(lines[4].hasPrefix("typing=offscreen ms=") && lines[4].contains(" document_ms="))
+        try check(!lines.contains { $0.contains("private") })
         source.hold = true
-        host.checkTyping(delay: .zero) { inspected.append($0.number) }
+        host.checkTyping(delay: .zero, timeout: .milliseconds(40)) { target, _ in inspected.append(target.number) }
+        try await wait { source.holding && !host.checkingTyping }
+        try check(host.typingReport?.hasSuffix("(timeout)") == true && lines.count == 7)
+        try check(lines[6].hasPrefix("typing=timeout ms=") && lines[6].contains(" inventory_ms="))
+        source.hold = false
+        try await wait { !source.holding }
+        source.hold = true
+        host.checkTyping(delay: .zero) { target, _ in inspected.append(target.number) }
         try await wait { source.holding }
         apps.allowed.removeAll()
         host.appsChanged()
         source.hold = false
         try await wait { !source.holding }
         try check(host.typingReport == nil && inspected.count == 2)
-        host.checkTyping(delay: .milliseconds(20)) { inspected.append($0.number) }
+        host.checkTyping(delay: .milliseconds(20)) { target, _ in inspected.append(target.number) }
         host.stop()
         try await wait { host.phase == .idle }
         try check(!host.checkingTyping && host.typingReport == nil && inspected.count == 2)
-        print("PASS local check without viewer or capture, permission checks, revoke during lookup and stop during delay")
+        try check(lines.count == 7)
+        print("PASS local check without viewer or capture, timeout progress and no late or cancelled logs")
         print("PASS relisten after two disconnects, lock ends sharing, explicit restart and Stop")
     }
 }
