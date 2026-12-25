@@ -1781,6 +1781,11 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 			toplevel->desktop = on;
 		}
 	}
+	struct qoo_output *restore = qoo_reopen_home(server, start);
+	if (restore) {
+		toplevel->output = restore;
+		toplevel->desktop = 0;
+	}
 	toplevel->nparked = 0;
 	qoo_toplevel_apply_view(toplevel);
 
@@ -1952,6 +1957,11 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		qoo_now_msec() - toplevel->mapped_at < 3000 &&
 		(int32_t)(toplevel->launches - launch->number) >= 0; // (it had been started)
 	if (fresh) {
+		struct qoo_output *restore = qoo_reopen_home(server, launch);
+		if (restore) {
+			at = restore;
+			on = 0;
+		}
 		opened_for(toplevel, cursor, OPENED_LAUNCHED);
 		qoo_reopen_limits(toplevel, launch);
 		launch->used = true; // (one launch opens one window, and this was it)

@@ -6,7 +6,6 @@
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/random.h>
 #include <wlr/backend/headless.h>
 
 #include "qoo.h"
@@ -24,7 +23,7 @@ struct qoo_person *qoo_enrolled(struct qoo_server *server, uint64_t id) {
 	return NULL;
 }
 
-static struct qoo_output *host(struct qoo_server *server, uint64_t id) {
+struct qoo_output *qoo_home_host(struct qoo_server *server, uint64_t id) {
 	if (!id) return NULL;
 	struct qoo_output *out;
 	wl_list_for_each(out, &server->homes, link) {
@@ -34,7 +33,7 @@ static struct qoo_output *host(struct qoo_server *server, uint64_t id) {
 }
 
 struct qoo_output *qoo_home_of(struct qoo_person *who) {
-	return who ? host(who->server, who->enrollment) : NULL;
+	return who ? qoo_home_host(who->server, who->enrollment) : NULL;
 }
 
 struct qoo_person *qoo_home_owner(struct qoo_output *output) {
@@ -64,8 +63,8 @@ struct qoo_output *qoo_place_by_name(struct qoo_server *server, const char *name
 	return NULL;
 }
 
-static struct qoo_output *make_host(struct qoo_server *server, uint64_t id) {
-	if (!server->view_backend || !id || host(server, id)) return NULL;
+struct qoo_output *qoo_home_create(struct qoo_server *server, uint64_t id) {
+	if (!server->view_backend || !id || qoo_home_host(server, id)) return NULL;
 	struct qoo_output *out = calloc(1, sizeof(*out));
 	if (!out) return NULL;
 	const int width = 1600, height = 900, bar = server->panel_height;
@@ -91,35 +90,6 @@ static struct qoo_output *make_host(struct qoo_server *server, uint64_t id) {
 	out->desktop_access[0].everyone = QOO_NOTHING;
 	wl_list_insert(server->homes.prev, &out->link);
 	return out;
-}
-
-struct qoo_output *qoo_home_make(struct qoo_person *who) {
-	if (!who || !who->stays || who->agent || who->outside || who->seat ||
-			who->entry != QOO_ENTRY_IN) return NULL;
-	struct qoo_output *out = qoo_home_of(who);
-	if (out) return out;
-	uint64_t id;
-	do {
-		if (getrandom(&id, sizeof(id), 0) != sizeof(id)) return NULL;
-	} while (!id || host(who->server, id));
-	out = make_host(who->server, id);
-	if (out) {
-		who->enrollment = id;
-		qoo_homes_save(who->server);
-	}
-	return out;
-}
-
-void qoo_homes_init(struct qoo_server *server) {
-	/* People who were here before keep their usual starting place. */
-	struct qoo_person *who;
-	wl_list_for_each(who, &server->people, link) {
-		qoo_home_make(who);
-	}
-}
-
-void qoo_homes_save(struct qoo_server *server) {
-	/* Never save these desktops to the settings of a monitor. */
 }
 
 /* Retire the binding before the person number disappears. Live windows

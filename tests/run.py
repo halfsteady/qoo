@@ -17880,6 +17880,163 @@ def test_homes_kept_and_customized(s):
     assert alex.now()["home"] == alex.who
 
 
+def test_homes_reopen_and_views(s):
+    """Only the two people at home can see the notebook. The main screen
+    offers the public app, and its files have no trace of the home."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex, kim = Own(q, "Alex", home=True), Own(q, "Kim", home=True)
+        study = f"home:{alex.who}"
+        q.cmd("desktop-name", study, 1, text="Upstairs study")
+        q.cmd("desktop-infinite", study, 1, "on")
+        level(q, kim.cursor, "desktop", study, 1, "use")
+        w = home.launch(q, "notebook", alex.cursor)
+        q.cmd("person", "everyone", "shared", w, "nothing")
+        q.cmd("person", kim.who, "shared", w, "see")
+        look(q, alex.cursor, "zoom", 1.25)
+        here = look(q, alex.cursor, "pan", 240, -120)
+        q.cmd("cursor-name", kim.cursor, text="Kim Two")
+        alex.cmd("desktop", 1)
+        home.launch(q, "scribble", alex.cursor)
+        alex.cmd("desktop", "home")
+    settings = home.env["QOO_SETTINGS"]
+    assert os.stat(settings + ".homes").st_mode & 0o777 == 0o600
+    public = read(settings) + read(home.state) + read(home.views)
+    assert "HOME-" not in public and "Upstairs study" not in public, public
+    assert "notebook" not in read(home.state) and "scribble" in read(home.state)
+    with home.session("again") as q:
+        home.offer(q, 1)
+        q.cmd("launcher", 1, "close")
+        kim, alex = Own(q, "Kim Two", home=True), Own(q, "Alex", home=True)
+        assert alex.now()["home"] == alex.who and view_of(q, alex) == here
+        home.offer(q, 2, alex.cursor)
+        home.back(q, alex.cursor)
+        w = titled(q, "NOTEBOOK_MARKER")
+        assert w["home"] == w["opened_by"] == alex.who and w["output"] is None, w
+        assert w["shared"] == {"everyone": "nothing", "people": {str(kim.who): "see"}}, w
+        assert titled(q, "SCRIBBLE_MARKER")["output"] == "HEADLESS-1"
+        kim.cmd("desktop", "home", alex.who)
+        assert any(w.get("title") == "NOTEBOOK_MARKER" for w in kim.see()["windows"])
+        home.offer(q, 0, alex.cursor)
+
+
+def test_homes_reopen_after_leaving(s):
+    """Opening the same app in public leaves its private offer alone.
+    Going back to the public desktop while it starts leaves it at home."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex", home=True)
+        home.launch(q, "scribble", alex.cursor)
+    assert not read(home.state)
+    with home.session("again") as q:
+        home.offer(q, 0)
+        alex = Own(q, "Alex")
+        other = home.launch(q, "scribble", alex.cursor)
+        assert q.windows()[other]["output"] == "HEADLESS-1"
+        alex.cmd("desktop", "home")
+        app = delayed_scribble(home, q, alex.cursor)
+        alex.cmd("desktop", 1)
+        wid = app.new("arrived")
+        w = q.windows()[wid]
+        assert w["home"] == alex.who and w["output"] is None, w
+        assert alex.now()["output"] == "HEADLESS-1"
+
+
+def test_homes_unreadable(s):
+    """Never interpret, overwrite or publish a home we cannot read."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex", home=True)
+        q.cmd("desktop-name", f"home:{alex.who}", 1, text="Study")
+        home.launch(q, "scribble", alex.cursor)
+    path = home.env["QOO_SETTINGS"] + ".homes"
+    good = read(path)
+    assert good.startswith("qoo-homes 1\n") and "Study" in good and "scribble" in good
+    for name, text, mode in [("newer", good.replace("homes 1", "homes 2", 1), 0o600),
+                             ("short", good[:-9], 0o600),
+                             ("damaged", good.replace("Study", "Other"), 0o600),
+                             ("mode", good, 0o644)]:
+        with open(path, "w") as f:
+            f.write(text)
+        os.chmod(path, mode)
+        with home.session(name) as q:
+            home.offer(q, 0)
+            alex = Own(q, "Alex", home=True)
+            home.offer(q, 0, alex.cursor)
+            assert not homes(q)[alex.who]["name"] and not q.windows()
+            q.cmd("desktop-name", f"home:{alex.who}", 1, text="Temporary")
+        assert read(path) == text
+        assert not read(home.state) and "Study" not in read(home.env["QOO_SETTINGS"])
+
+
+def test_homes_unbound(s):
+    """If the profile has lost someone, not even an old invitation gets in."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex, kim = Own(q, "Alex", home=True), Own(q, "Kim", home=True)
+        study = f"home:{alex.who}"
+        q.cmd("desktop-name", study, 1, text="Study")
+        q.cmd("person", "everyone", "desktop", study, 1, "all")
+        kim.cmd("desktop", "home", alex.who)
+        home.launch(q, "notebook", kim.cursor)
+    path = home.env["QOO_SETTINGS"]
+    profile = read(path).replace("= Alex|", "= Robin|")
+    with open(path, "w") as f:
+        f.write(profile + "\ndesktops.HOME-unknown=Study\n")
+    with home.session("again") as q:
+        assert homes(q)[0]["name"] == "Study"
+        assert "desktops.HOME-unknown" not in q.cmd("settings")["settings"]
+        for name in ("Kim", "Robin", "Alex"):
+            one = Own(q, name, home=True)
+            assert set(homes(q, one.cursor)) == {one.who}
+            assert homes(q)[one.who]["name"] == ""
+            home.offer(q, 0, one.cursor)
+
+
+def test_homes_signed_again(s):
+    """A remembered account keeps its renamed home. Re-admission starts fresh."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        who = q.cmd("person", "signed", "ts:7", "sam@example.com", "Sam")["person"]["id"]
+        q.cmd("person", who, "enter", "on")
+        screen = q.cmd("audience", "new", f"person={who}", "screen=800x600")["audience"]
+        q.cmd("cursor-name", screen["cursor"], text="Sam Two")
+        q.cmd("desktop-name", f"home:{who}", 1, text="Studio")
+        q.cmd("desktop-color", f"home:{who}", 1, "#123456")
+    with home.session("again") as q:
+        who = person(q, "Sam Two")
+        assert homes(q)[who]["name"] == "Studio" and homes(q)[who]["color"] == "#123456"
+        q.cmd("person", who, "forget")
+        who = q.cmd("person", "signed", "ts:7", "sam@example.com", "Sam Two")["person"]["id"]
+        q.cmd("person", who, "enter", "on")
+    with home.session("new") as q:
+        who = person(q, "Sam Two")
+        assert who not in homes(q)
+        one = q.cmd("audience", "new", f"person={who}", "screen=800x600")["audience"]
+        assert one["home"] == who and homes(q)[who]["name"] == ""
+
+
+def test_homes_reopen_namesake(s):
+    """A new person with the same name inherits neither a view nor an offer."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex", home=True)
+        q.cmd("desktop-infinite", f"home:{alex.who}", 1, "on")
+        home.launch(q, "notebook", alex.cursor)
+        here = look(q, alex.cursor, "pan", 240, -120)
+    with home.session("forget") as q:
+        q.cmd("person", person(q, "Alex"), "forget")
+        alex = Own(q, "Alex", home=True)
+        q.cmd("desktop-infinite", f"home:{alex.who}", 1, "on")
+        home.offer(q, 0, alex.cursor)
+    with home.session("again") as q:
+        alex = Own(q, "Alex", home=True)
+        assert alex.now()["home"] == alex.who and view_of(q, alex) != here
+        home.offer(q, 0, alex.cursor)
+
+
+
+
 def test_a_screen_of_ones_own(s):
     """Two people at the same qoo, each at a screen of their own: they turn to
     another desktop, open apps and work there, and nobody else's screen turns.
@@ -26271,6 +26428,8 @@ TESTS = [
     test_lending_says_yes_once,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts,
     test_homes_sharing, test_homes_kept_and_customized,
+    test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
+    test_homes_reopen_and_views, test_homes_reopen_after_leaving, test_homes_reopen_namesake,
     test_a_screen_of_ones_own,
     test_a_screen_just_larger_than_the_desktop, test_windows_on_a_screen_of_ones_own,
     test_an_infinite_desktop_on_ones_own_screen,

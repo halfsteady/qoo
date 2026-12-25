@@ -205,6 +205,7 @@ void qoo_people_save(struct qoo_server *server) {
 			snprintf(key, sizeof(key), "person.%d", ++n)) {
 		qoo_setting_put(server, key, NULL);
 	}
+	qoo_homes_save(server);
 	qoo_settings_save(server);
 }
 

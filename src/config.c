@@ -197,8 +197,11 @@ static void setting_store(struct qoo_server *server, const char *key,
 	server->nkv++;
 }
 
+static const char *desktop_screen(const char *key);
+
 void qoo_setting_put(struct qoo_server *server, const char *key,
 		const char *given) {
+	if (qoo_home_name(desktop_screen(key))) return;
 	/* One line each: whatever would end it early becomes a space. */
 	char *value = given ? strdup(given) : NULL;
 	for (char *p = value; p && *p; p++) {
@@ -264,6 +267,11 @@ static const char *const desktop_keys[] = {"desktop_access.", "desktop_closed.",
 	"desktops.", "desktop_colors.", "desktop_infinite.", NULL};
 
 const char *qoo_desktop_setting_screen(const char *key) {
+	const char *screen = desktop_screen(key);
+	return qoo_home_name(screen) ? NULL : screen;
+}
+
+static const char *desktop_screen(const char *key) {
 	for (int i = 0; desktop_keys[i]; i++) {
 		size_t n = strlen(desktop_keys[i]);
 		if (!strncmp(key, desktop_keys[i], n)) return key + n;

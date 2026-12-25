@@ -17,6 +17,7 @@ wlroots = dependency('wlroots-0.19')
 wayland_server = dependency('wayland-server')
 xkbcommon = dependency('xkbcommon')
 pangocairo = dependency('pangocairo')
+glib = dependency('glib-2.0')
 libinput = dependency('libinput')
 libdrm = dependency('libdrm')
 pixman = dependency('pixman-1')
@@ -127,6 +128,7 @@ executable('qoo',
     'src/guest.c',
     'src/own.c',
     'src/home.c',
+    'src/homestore.c',
     'src/launcher.c',
     'src/panel.c',
     'src/mine.c',
@@ -160,7 +162,7 @@ executable('qoo',
     capture_protocol_c,
     changelog_h,
   ],
-  dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, libinput, libdrm, pixman, png, threads, m, sdbus, pam, jpeg],
+  dependencies: [wlroots, wayland_server, xkbcommon, pangocairo, glib, libinput, libdrm, pixman, png, threads, m, sdbus, pam, jpeg],
   install: true,
 )
 

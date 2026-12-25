@@ -250,6 +250,7 @@ int main(int argc, char *argv[]) {
 	}
 	qoo_sleep_finish(&server);
 	qoo_reopen_finish(&server);
+	qoo_homes_finish(&server);
 
 	qoo_agent_stop(&server);
 	qoo_audience_finish(&server);

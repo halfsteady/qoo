@@ -543,6 +543,7 @@ struct qoo_server {
 
 	struct wlr_output_layout *output_layout;
 	struct wl_list outputs; // qoo_output.link
+	struct qoo_home_store *home_store;
 	struct wl_list homes;   // qoo_output.link, never in the monitor layout
 	struct wl_listener new_output;
 	struct wl_listener layout_change;
@@ -1174,6 +1175,12 @@ bool qoo_home_name(const char *name);
 void qoo_home_location(FILE *out, struct qoo_output *output);
 struct qoo_person *qoo_enrolled(struct qoo_server *server, uint64_t id);
 void qoo_homes_init(struct qoo_server *server);
+void qoo_homes_finish(struct qoo_server *server);
+struct qoo_output *qoo_home_host(struct qoo_server *server, uint64_t id);
+struct qoo_output *qoo_home_create(struct qoo_server *server, uint64_t id);
+const char *qoo_homes_records(struct qoo_server *server, bool views);
+void qoo_homes_update(struct qoo_server *server, bool views, const char *records);
+struct qoo_output *qoo_reopen_home(struct qoo_server *server, struct qoo_launch *launch);
 void qoo_homes_save(struct qoo_server *server);
 struct qoo_output *qoo_home_make(struct qoo_person *who);
 void qoo_home_forget(struct qoo_person *who);

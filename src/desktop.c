@@ -738,6 +738,7 @@ void qoo_toplevel_send_to_output(struct qoo_toplevel *toplevel,
 	if (!was_visible && qoo_toplevel_visible(toplevel)) {
 		qoo_toplevel_raise(toplevel);
 	}
+	if ((old && old->home) || output->home) qoo_reopen_access_changed(toplevel);
 	qoo_desktop_drop_strays(server);
 	update_pointers(server);
 	qoo_panel_update(server);
