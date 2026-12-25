@@ -114,6 +114,17 @@ This needs a separate old executable. The automated tests use the selected
 build. An old version cannot record that it forgot and recreated an identical
 person. See [the downgrade instructions](../README.md) before going back.
 
+## As large as the owner's screen
+
+| Test | What it checks |
+| --- | --- |
+| `size_owner` | Only the owner's screen says how large a home is. A visitor stays and sees it change. |
+| `size_restart` | On a phone it keeps its usual size, or that of the larger screen before. |
+| `size_windows` | Tiles are fitted, other windows stay within reach, and one that was moved by hand stays there. |
+| `size_page` | A widget moves for the time being and goes back to where it is kept. |
+| `size_infinite` | An infinite home leaves windows and tiles that are far away alone. |
+| `size_pixels` | On a 1920x1080 screen one pixel of an app is one of the picture. |
+
 ## What people see of it
 
 | Test | What it checks |
