@@ -768,6 +768,42 @@ mean well: somebody who may open a terminal has one as you.
 
 ![Qooers: who is here, and what one of them may do, in general and on each desktop](docs/people.png)
 
+### Home: a desktop of your own
+
+Everybody who comes in with a screen of their own and is remembered gets a desktop that is
+only theirs. It is there from their first visit on, without anybody making it, and new people start
+there. **Home** is the first in their bar, before the desktops for all. What you open there
+stays there: others do not see it, nor that it is there.
+
+Right-click *Home* to give it a name, a colour or a background of its own, to make it
+infinite, and to say **who else may come**, with the same switches as everywhere: everyone,
+or one of them. Whoever was let in finds it behind the button with the two houses at the
+end of the row. A window of yours goes from one to the other in its own menu (*Move to your
+own desktop*, *Move to desktop 2*), or along with `Mod+Ctrl+Shift+0` and back with
+`Mod+Ctrl+Shift+1`…`9`.
+
+- Admins can go to everybody's, from a screen of their own: the same button lists them, and
+  so does somebody's page in *Qooers*. They can change there what the owner can.
+- Nobody can remove one, and there is one for each. Agents and guests have none; an agent can be
+  lent a cursor in yours by an admin. The main screen shows the desktops for all, and has
+  none of its own.
+- A window can be taken home, or away from a home, by whoever opened it, by whoever's home it
+  is on, and by admins.
+- What you call your home, only you see. To others it is by your name.
+- A window at home is for those who may come there. *Share…* on it can keep it from them, and
+  not let others see it: for that, move it to a desktop for all.
+- An app that goes full screen there has its desktop beside *Home*, not in anybody else's bar.
+- When somebody is forgotten, their windows are not: an admin finds them in the same list.
+
+What it is like is in `~/.config/qoo/settings.homes`, which only you can read. As everywhere in
+qoo it keeps things tidy between people who mean well: see the end of this section.
+
+    qooctl homes                                   # all of them, and their windows
+    qooctl homes 3                                 # those that cursor 3 may go to
+    qooctl desktop 3 home ; qooctl desktop 3 home 5      # home; to that of person 5
+    qooctl person everyone desktop home:5 1 see    # who may come to it, and do what
+    qooctl send 7 screen home:5                    # window 7 goes there
+
 ## The desktop
 
 - **Desktops.** Every screen has its own row of desktops (four, unless you
@@ -1153,6 +1189,7 @@ none); it, `selected` and `run_row` count all rows from zero.
 | `Mod+Tab` | move my focus to another window on this screen |
 | `Mod+Ctrl+Left`, `Mod+Ctrl+Right` | the desktop before / after, on the screen my cursor is on |
 | `Mod+Ctrl+1` … `9` | go to that desktop |
+| `Mod+Ctrl+0` | on a screen of my own: home. (`Left` from the first desktop leads there, too) |
 | the same with `Shift` | …and bring the window I am in |
 | `Mod+Ctrl+Up` or `Mod+W` | all desktops at once; again, `Mod+Ctrl+Down` or Escape to go back |
 | three fingers on a touchpad | sideways: the desktop before / after; up: all desktops; down: back |

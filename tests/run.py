@@ -18333,6 +18333,284 @@ def test_homes_widget_page(s):
     assert alex.spot("StudyPage")
 
 
+def bar(s, one, *kinds):
+    """The buttons of those kinds in somebody's bar: kind, number, and whose it is."""
+    return [(i["kind"], i["id"], i.get("person")) for i in s.cmd("panel", one.cursor)["items"]
+            if i["kind"] in kinds]
+
+
+def tap(one, kind, which=0, button="left"):
+    one.cmd("move", *one.item(kind, which))
+    one.cmd("button", button)
+
+
+def ids(s, one):
+    """What can be chosen in the menu they have open."""
+    told = sheet(s, one.cursor)
+    return [r["id"] for r in told["rows"] if r["kind"] != "header" and r["id"] and r["enabled"]] if told else []
+
+
+def where(s, one):
+    """Whose desktop somebody is on (None: one for all), and which."""
+    at = s.cursors()[one.cursor]
+    return at.get("home"), at["desktop"]
+
+
+def test_homes_in_the_bar(s):
+    """Home comes first in the bar, one press away and back. The homes of others are behind
+    one button, for those who may go there. The main screen has neither."""
+    places = ("home", "desktop", "desktops", "homes")
+    alex = Own(s, "Alex", home=True)
+    kim = Own(s, "Kim", home=True)
+    sam = Own(s, "Sam", home=True)
+    s.cmd("person", sam.who, "admin", "on")
+    four = [("desktop", n, None) for n in (1, 2, 3, 4)]
+    assert bar(s, alex, *places) == [("home", 1, alex.who), *four]
+    assert bar(s, sam, *places) == [("home", 1, sam.who), *four, ("homes", 0, None)]
+    assert {i["kind"] for i in s.cmd("panel", 1)["items"]} & {"home", "homes"} == set()
+    tap(alex, "desktop", 2)
+    assert where(s, alex) == (None, 2) and bar(s, alex, *places) == [("home", 1, alex.who), *four]
+    tap(alex, "home", 1)
+    assert where(s, alex) == (alex.who, 1)
+
+    # An admin has all of them, by name; and then the button says whose it is.
+    s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")
+    tap(sam, "homes")
+    told = {r["id"]: (r["label"], r.get("value")) for r in sheet(s, sam.cursor)["rows"] if r["id"]}
+    assert told == {f"home-of-{alex.who}": ("Alex", "1 window"), f"home-of-{kim.who}": ("Kim", "empty")}, told
+    click_row(s, f"home-of-{alex.who}", sam.cursor)
+    assert where(s, sam) == (alex.who, 1)
+    assert bar(s, sam, *places) == [("home", 1, sam.who), *four, ("homes", 1, alex.who)]
+    tap(sam, "homes", 1)  # (the list again)
+    click_row(s, f"home-of-{kim.who}", sam.cursor)
+    assert where(s, sam) == (kim.who, 1)
+    tap(sam, "desktop", 3)
+    assert where(s, sam) == (None, 3)
+
+    # Somebody else has the button once they were let in, and loses it with that.
+    assert not bar(s, kim, "homes")
+    level(s, kim.cursor, "desktop", f"home:{alex.who}", 1, "see")
+    assert bar(s, kim, "homes") == [("homes", 0, None)]
+    tap(kim, "homes")
+    assert ids(s, kim) == [f"home-of-{alex.who}"]
+    level(s, kim.cursor, "desktop", f"home:{alex.who}", 1, "default")
+    assert not bar(s, kim, "homes")
+    wait_for(lambda: not sheet(s, kim.cursor) or not ids(s, kim), "nothing to choose in a list of nothing")
+    assert where(s, kim) == (kim.who, 1)
+    s.alive()
+
+
+def test_homes_menu(s):
+    """How a home is, is for its owner and admins to say, in its menu; a visitor can only go
+    there. Nobody can remove one, or make a second."""
+    alex = Own(s, "Alex", home=True)
+    kim = Own(s, "Kim", home=True)
+    home = lambda: homes(s)[alex.who]
+    everything = {"rename", "colour", "infinite", "background"}
+    tap(alex, "home", 1, "right")
+    told = set(ids(s, alex))
+    assert told == everything | {"who-everyone", f"who-{kim.who}"}, told
+    assert sheet(s, alex.cursor)["title"] == "Your own desktop"
+    pick(s, f"who-{kim.who}", "see", alex.cursor)
+    assert set(homes(s, kim.cursor)) == {alex.who, kim.who}
+    click_row(s, "background", alex.cursor)
+    first = home()["backdrop"]
+    assert first
+    click_row(s, "background", alex.cursor)
+    assert home()["backdrop"] not in (None, first)
+    click_row(s, "infinite", alex.cursor)
+    assert home()["infinite"]
+    tap(alex, "home", 1, "right")
+    click_row(s, "rename", alex.cursor)
+    s.cmd("type", alex.cursor, text="Study")
+    s.cmd("key", alex.cursor, "Return")
+    assert home()["name"] == "Study"
+
+    # A visitor: nothing to change, and what it is called is not for them.
+    kim.cmd("desktop", "home", alex.who)
+    tap(kim, "homes", 1, "right")
+    page = sheet(s, kim.cursor)
+    assert not set(ids(s, kim)) & (everything | {"add", "remove", "who-everyone"}), page
+    assert page["title"] == "Alex’s own desktop" and "Study" not in json.dumps(page)
+    s.cmd("key", kim.cursor, "Escape")
+
+    # An admin has it all; and nothing of it once they are none, even with the menu open.
+    s.cmd("person", kim.who, "admin", "on")
+    tap(kim, "homes", 1, "right")
+    assert everything | {"who-everyone"} <= set(ids(s, kim)) and not {"add", "remove"} & set(ids(s, kim))
+    s.cmd("person", kim.who, "admin", "off")
+    if "infinite" in ids(s, kim):
+        click_row(s, "infinite", kim.cursor)
+    assert home()["infinite"] and home()["name"] == "Study"
+    tap(kim, "homes", 1, "right")
+    assert not set(ids(s, kim)) & everything
+    s.alive()
+
+
+def test_homes_carry(s):
+    """A window goes home and back from its menu, or along with Mod+Ctrl+Shift. That is for
+    whoever opened it, whoever's home it is on, and admins: others would lose it."""
+    alex = Own(s, "Alex", home=True)
+    kim = Own(s, "Kim", home=True)
+    w = s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")["id"]
+    place = lambda n=w: (s.windows()[n].get("home"), s.windows()[n]["desktop"])
+
+    def menu(one, n=w):
+        s.cmd("sheet", one.cursor, "window", n)
+        return {i for i in ids(s, one) if i.startswith(("send-", "out-"))}
+    assert place() == (alex.who, 1) and menu(alex) == {"out-1", "out-2", "out-3", "out-4"}
+    click_row(s, "out-2", alex.cursor)
+    assert place() == (None, 2) and where(s, alex) == (alex.who, 1), "it goes alone"
+    alex.cmd("desktop", 2)
+    assert "send-home" in menu(alex)
+    s.cmd("sheet", alex.cursor, "close")
+
+    # Not somebody else's window, by the menu or by the keys.
+    kim.cmd("desktop", 2)
+    kim.cmd("click", *kim.spot("notebook"))
+    assert s.cursors()[kim.cursor]["focus"] == w
+    assert {"send-1", "send-3"} <= menu(kim) and "send-home" not in menu(kim)
+    s.cmd("sheet", kim.cursor, "close")
+    s.cmd("key", kim.cursor, "alt+ctrl+shift+0")
+    assert place() == (None, 2) and where(s, kim) == (None, 2)
+    s.cmd("key", kim.cursor, "alt+ctrl+0")
+    assert where(s, kim) == (kim.who, 1)
+
+    # Their own: along the row and straight there, with the window or without.
+    keys = lambda *names: [s.cmd("key", alex.cursor, "alt+ctrl+" + n) for n in names]
+    alex.cmd("click", *alex.spot("notebook"))
+    keys("shift+0")
+    assert place() == where(s, alex) == (alex.who, 1) and s.cursors()[alex.cursor]["focus"] == w
+    keys("Left")
+    assert where(s, alex) == (alex.who, 1)
+    keys("Right")
+    assert where(s, alex) == (None, 1) and place() == (alex.who, 1)
+    level(s, alex.cursor, "desktop", screen_name(s), 1, "nothing")
+    keys("0", "shift+Right")  # (past the one that is not for them)
+    assert place() == where(s, alex) == (None, 2)
+    keys("shift+Left")
+    assert place() == where(s, alex) == (alex.who, 1)
+    keys("3")
+    assert where(s, alex) == (None, 3)
+
+    # What a visitor has opened there can be put out by whoever lives there. The visitor
+    # takes nothing of theirs along.
+    level(s, kim.cursor, "desktop", f"home:{alex.who}", 1, "all")
+    kim.cmd("desktop", "home", alex.who)
+    v = s.spawn_window(kim.cursor, "foot -T letters -w 300x200 -e cat")["id"]
+    assert place(v) == (alex.who, 1) and not menu(kim, w)
+    assert {"send-home", "out-2"} <= menu(kim, v)
+    s.cmd("sheet", kim.cursor, "close")
+    alex.cmd("desktop", "home")
+    menu(alex, v)
+    click_row(s, "out-3", alex.cursor)
+    assert place(v) == (None, 3) and place() == (alex.who, 1)
+    s.alive()
+
+
+def test_homes_on_a_phone(s):
+    """In a narrow bar the one button is of where they are, with home first in its list."""
+    alex = Own(s, "Alex", "390x760", home=True)
+    kim = Own(s, "Kim", home=True)
+    s.cmd("person", alex.who, "admin", "on")
+    places = ("home", "desktop", "desktops", "homes")
+    assert bar(s, alex, *places) == [("desktops", 1, alex.who)]
+    tap(alex, "desktops", 1)
+    rows = ids(s, alex)
+    assert rows[:3] == ["home-1", "homes", "desktop-1"], rows
+    click_row(s, "desktop-3", alex.cursor)
+    assert where(s, alex) == (None, 3) and bar(s, alex, *places) == [("desktops", 3, None)]
+    tap(alex, "desktops", 3)
+    click_row(s, "homes", alex.cursor)
+    click_row(s, f"home-of-{kim.who}", alex.cursor)
+    assert where(s, alex) == (kim.who, 1) and bar(s, alex, *places) == [("desktops", 1, kim.who)]
+    tap(alex, "desktops", 1)
+    rows = ids(s, alex)
+    assert rows[:3] == ["home-1", "visit-1", "desktop-1"], rows
+    click_row(s, "this", alex.cursor)
+    assert sheet(s, alex.cursor)["title"] == "Kim’s own desktop"
+    s.cmd("key", alex.cursor, "Escape")
+    tap(alex, "desktops", 1)
+    click_row(s, "home-1", alex.cursor)
+    assert where(s, alex) == (alex.who, 1)
+    s.alive()
+
+
+def test_homes_in_mine(s):
+    """Mine has what is at home first. Sharing one of those starts with who may come there;
+    then it can still be kept from them, or from one of them."""
+    alex = Own(s, "Alex", home=True)
+    kim = Own(s, "Kim", home=True)
+    robin = Own(s, "Robin", home=True)
+    out = s.spawn_window(1, "foot -T public -w 300x200 -e cat")["id"]
+    w = s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")["id"]
+    assert out != w
+    s.cmd("sheet", alex.cursor, "mine")
+    page = sheet(s, alex.cursor)
+    assert [r["label"] for r in page["rows"] if "own desktop  ·" in r["label"]] == ["Your own desktop  ·  1"]
+    assert mine_rows(s, alex.cursor)[f"card-{w}"]["value"] == "Only you"
+    click_row(s, "share", alex.cursor)
+    assert not {"stop", "share-back", "all-see"} & set(mine_rows(s, alex.cursor))
+    click_row(s, "home-who", alex.cursor)
+    pick(s, f"who-{kim.who}", "use", alex.cursor)
+    s.cmd("key", alex.cursor, "Escape")
+
+    kim.cmd("desktop", "home", alex.who)
+    seen = lambda: any(n.get("title") == "notebook" for n in kim.see()["windows"])
+    assert seen()
+    s.cmd("sheet", alex.cursor, "mine")
+    click_row(s, "share", alex.cursor)
+    page = mine_rows(s, alex.cursor)
+    assert f"let-{kim.who}" in page and f"let-{robin.who}" not in page and "all-see" not in page, page
+    click_row(s, "stop", alex.cursor)
+    assert not seen()
+    click_row(s, "share-back", alex.cursor)
+    assert seen() and "shared" not in s.windows()[w], s.windows()[w]
+    # (For everybody who may come there it is as with any other.)
+    level(s, "everyone", "desktop", f"home:{alex.who}", 1, "see")
+    page = mine_rows(s, alex.cursor)
+    assert {"all-see", f"let-{robin.who}"} <= set(page), page
+    s.alive()
+
+
+def test_homes_stay_unnamed(s):
+    """What somebody calls their home, and what qoo calls it itself, is in nobody else's bar,
+    menus or lists: not on the main screen, and not for an admin either."""
+    alex = Own(s, "Alex", home=True)
+    sam = Own(s, "Sam", home=True)
+    s.cmd("person", sam.who, "admin", "on")
+    s.cmd("desktop-name", f"home:{alex.who}", 1, text="Hideaway")
+    w = s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")["id"]
+    said = {}
+
+    def look(who, what, *words):
+        s.cmd("sheet", who, *words)
+        said[f"{who}: {what}"] = json.dumps([sheet(s, who), s.cmd("panel", who)], ensure_ascii=False)
+        s.cmd("sheet", who, "close")
+    for who in (1, sam.cursor):
+        look(who, "qooers", "qooers", alex.who)
+        look(who, "person", "person", alex.who)
+        look(who, "mine", "mine")
+    s.cmd("person", sam.who, "admin", "on")
+    sam.cmd("desktop", "home", alex.who)
+    look(sam.cursor, "window", "window", w)
+    look(sam.cursor, "qooers there", "qooers", sam.who)
+    look(sam.cursor, "person there", "person", sam.who)
+    tap(sam, "homes", 1)
+    said["list"] = json.dumps(sheet(s, sam.cursor), ensure_ascii=False)
+    s.cmd("sheet", sam.cursor, "close")
+    tap(sam, "homes", 1, "right")
+    said["menu"] = json.dumps(sheet(s, sam.cursor), ensure_ascii=False)
+    s.cmd("sheet", sam.cursor, "close")
+    s.cmd("launcher", sam.cursor, "open")
+    s.type(sam.cursor, "notebook")
+    said["apps"] = json.dumps(sheet(s, sam.cursor), ensure_ascii=False)
+    for what, text in said.items():
+        assert "Hideaway" not in text and "HOME-" not in text, (what, text)
+    assert "Alex’s own desktop" in said["apps"], said["apps"]
+    s.alive()
+
+
 def test_homes_accounts(s):
     """The machine owner's screen, a named account and an admitted login each have a home."""
     owner = s.cmd("person", "signed", "owner", "ts:7", "me@example.com", "Sam")["person"]["id"]
@@ -26974,6 +27252,8 @@ TESTS = [
     test_homes_reopen_full_and_pinned, test_homes_atomic_save, test_homes_single_writer,
     test_homes_reserved_records, test_homes_widget_page,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
+    test_homes_in_the_bar, test_homes_menu, test_homes_carry, test_homes_on_a_phone,
+    test_homes_in_mine, test_homes_stay_unnamed,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
     test_homes_reopen_and_views, test_homes_reopen_after_leaving, test_homes_reopen_namesake,
