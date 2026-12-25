@@ -1089,8 +1089,10 @@ static bool build(struct qoo_qooers *app) {
 	wl_list_for_each(each, &server->people, link) {
 		if (each->stays || qoo_page_here(each)) people++;
 	}
-	app->searchable = people >= 10;
-	if (!app->searchable) app->find[0] = '\0';
+	if (!app->mine) { // (there it goes by how many windows there are)
+		app->searchable = people >= 10;
+		if (!app->searchable) app->find[0] = '\0';
+	}
 	app->n = 0;
 	memset(app->full, 0, sizeof(app->full));
 	memset(app->view, 0, sizeof(app->view));
@@ -1678,8 +1680,8 @@ static void show(struct qoo_qooers *app) {
 	const struct piece *p = piece_named(app, app->lit);
 	if (p) {
 		int *scroll = &app->scroll[p->pane], view = app->view[p->pane].height;
-		if (p->box.y - 30 < *scroll) *scroll = p->box.y - 30;
 		if (p->box.y + p->box.height + 12 > *scroll + view) *scroll = p->box.y + p->box.height + 12 - view;
+		if (p->box.y - 30 < *scroll) *scroll = p->box.y - 30; // (its top, where there is little room)
 		clamp(app);
 	}
 }
@@ -2116,8 +2118,13 @@ static void page_by(struct qoo_qooers *app, int by) {
 	int x = same ? was->box.x : 0, y = same ? was->box.y - before : 0, least = 0;
 	for (int i = 0; i < app->n; i++) {
 		const struct piece *p = &app->pieces[i];
-		int top = p->box.y - app->scroll[pane];
-		if (p->pane != pane || !in_reach(app, p) || top < 0 || top + p->box.height > h) continue;
+		int top = p->box.y - app->scroll[pane], end = top + p->box.height;
+		if (p->pane != pane || !in_reach(app, p)) continue;
+		if (p->does == DO_CARD) { // (they are large: half of one will do, it is brought into sight)
+			if ((end < h ? end : h) - (top > 0 ? top : 0) < p->box.height / 2) continue;
+		} else if (top < 0 || end > h) {
+			continue;
+		}
 		if (!same && p->does != DO_PERSON && p->does != DO_CARD) continue;
 		int distance = abs(top - y) + abs(p->box.x - x);
 		if (!best || distance < least) {
@@ -2212,6 +2219,11 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 	case XKB_KEY_KP_Enter:
 	case XKB_KEY_space: {
 		const struct piece *p = piece_named(app, app->lit);
+		if (!p && app->mine && app->picked && !app->share) { // (the one that is chosen)
+			char id[48];
+			snprintf(id, sizeof(id), "card-%u", app->picked);
+			p = piece_named(app, id);
+		}
 		return p ? run(launcher, p) : true;
 	}
 	case XKB_KEY_Left: step(app, -1, 0); break;
@@ -2351,6 +2363,13 @@ static int handle_timer(void *data) {
 	}
 	qoo_qooers_follow(app->launcher);
 	return 0;
+}
+
+/* It is somewhere else in the scene: what lies over it goes along. */
+void qoo_qooers_placed(struct qoo_launcher *launcher) {
+	if (launcher->qooers->mine) {
+		qoo_mine_live(launcher->qooers, false);
+	}
 }
 
 /* The screen it is on has another size. */

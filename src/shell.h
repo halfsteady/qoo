@@ -264,6 +264,7 @@ void qoo_qooers_opened_at(const struct qoo_qooers *app, double *x, double *y);
 bool qoo_qooers_shows(const struct qoo_qooers *app, struct qoo_cursor *reader);
 void qoo_qooers_follow(struct qoo_launcher *launcher);
 void qoo_qooers_refit(struct qoo_launcher *launcher);
+void qoo_qooers_placed(struct qoo_launcher *launcher);
 void qoo_qooers_describe(struct qoo_launcher *launcher, FILE *out);
 
 #endif

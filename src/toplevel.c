@@ -1868,14 +1868,18 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
  * running opened it, for a launch that was this cursor's): it goes to where
  * that cursor is, and is its. One that was open all along, or that is known
  * to be somebody's, is only gone to. */
-/* Onto the desktop that they are on, to where they point. */
+/* Onto the desktop that they are on, to where they point; or, in its `place`, to the same
+ * one there. */
 static void to_them(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
-		struct qoo_output *at, int on) {
+		struct qoo_output *at, int on, bool place) {
 	if (toplevel->output != at) {
 		qoo_toplevel_send_to_output(toplevel, at);
 	}
 	if (toplevel->output == at && toplevel->desktop != on) {
 		qoo_toplevel_send_to_desktop(toplevel, on);
+	}
+	if (place) {
+		return;
 	}
 	struct wlr_box frame, area;
 	double x, y;
@@ -1912,7 +1916,10 @@ void qoo_toplevel_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor
 	if (toplevel->minimized) {
 		qoo_toplevel_set_minimized(toplevel, false);
 	}
-	to_them(toplevel, cursor, at, on);
+	if (qoo_plane_on(at, on)) {
+		qoo_toplevel_set_tile(toplevel, QOO_TILE_NONE); // (there is no side of a screen to be at)
+	}
+	to_them(toplevel, cursor, at, on, toplevel->tile != QOO_TILE_NONE);
 	qoo_cursor_set_focus(cursor, toplevel);
 	qoo_panel_update(toplevel->server);
 }
@@ -1946,7 +1953,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 				qoo_cursor_forget_toplevel(other, toplevel);
 			}
 		}
-		to_them(toplevel, cursor, at, on);
+		to_them(toplevel, cursor, at, on, false);
 	}
 	bool placed = fresh && qoo_reopen_mapped(toplevel, cursor, launch, false);
 	focus_opened(cursor, toplevel, placed);

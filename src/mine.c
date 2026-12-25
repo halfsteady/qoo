@@ -18,6 +18,7 @@
 #define MOST 256
 #define PAD 7      // around the picture on a card
 #define CARD_TEXT 48
+#define SHORT 260 // less high than this, there are no pictures
 #define AGAIN_MS 500
 
 enum { EVERYTHING, APPS, WIDGETS };
@@ -121,7 +122,8 @@ static int by_number(const void *a, const void *b) {
 static int add_cards(struct qoo_qooers *app, struct qoo_toplevel **some, int n, bool many, int x, int y,
 		int w) {
 	int across = w >= 860 && many ? 5 : w >= 620 ? 4 : w >= 460 ? 3 : 2, gap = app->narrow ? 10 : 12;
-	int each = (w - (across - 1) * gap) / across, high = (each - 2 * PAD) * 56 / 100 + PAD + CARD_TEXT;
+	int each = (w - (across - 1) * gap) / across, high = app->view[PANE_PAGE].height < SHORT ?
+		CARD_TEXT + 6 : (each - 2 * PAD) * 56 / 100 + PAD + CARD_TEXT;
 	for (int i = 0; i < n; i++) {
 		struct qoo_toplevel *window = some[i];
 		char id[48], words[128];
@@ -205,14 +207,18 @@ static void add_foot(struct qoo_qooers *app, struct qoo_toplevel *window) {
 		{qoo_may(by, window, QOO_CLOSE), DO_WIN_CLOSE, "close-it", "Close", DANGER},
 		{may_share(app, window), DO_WIN_SHARE, "share", own || app->narrow ? "Share…" :
 			"Who may use it…", PLAIN},
-		{can_bring(by, window), DO_WIN_BRING, "bring", "Bring it here", PLAIN},
+		{can_bring(by, window), DO_WIN_BRING, "bring", app->narrow ? "Bring" : "Bring it here", PLAIN},
 		{qoo_may_find(by, window), DO_WIN_GO, "go", "Go to it", STRONG},
 	};
 	int right = app->w - EDGE, top = app->h - FOOT_H, y = top + (FOOT_H - qoo_page_button_height(app)) / 2;
+	int all = 0;
+	for (size_t i = 0; i < sizeof(does) / sizeof(does[0]); i++) {
+		all += does[i].there ? qoo_page_button_width(app, does[i].label) + GAP : 0;
+	}
 	for (size_t i = 0; i < sizeof(does) / sizeof(does[0]); i++) {
 		int w = qoo_page_button_width(app, does[i].label);
-		if (!does[i].there || (app->narrow && does[i].does == DO_WIN_BRING && app->w < 420)) {
-			continue;
+		if (!does[i].there || (does[i].does == DO_WIN_BRING && all - GAP > app->w - 2 * EDGE)) {
+			continue; // (there is no room for all: one can go there as well)
 		}
 		right -= w;
 		qoo_page_button(app, PANE_FRAME, does[i].does, does[i].id, does[i].label, does[i].how, right, y, w)
@@ -245,6 +251,37 @@ static void add_foot(struct qoo_qooers *app, struct qoo_toplevel *window) {
 		->n = 2;
 }
 
+/* Only apps or only widgets, and a field to find one. Returns where that ends. */
+static int add_controls(struct qoo_qooers *app, enum pane pane, int total, int widgets, int x, int y, int w) {
+	bool kinds = widgets && widgets < total;
+	const struct { const char *id, *label; int n; } chips[] = {{"kind-all", "All", total},
+		{"kind-apps", "Apps", total - widgets}, {"kind-widgets", "Widgets", widgets}};
+	char label[3][40];
+	int h = qoo_page_button_height(app), at = x, sum = 0;
+	for (int i = 0; i < 3; i++) {
+		snprintf(label[i], sizeof(label[i]), "%s  %d", chips[i].label, chips[i].n);
+		sum += qoo_page_button_width(app, label[i]) + GAP;
+	}
+	for (int i = 0; kinds && i < 3; i++) {
+		const char *said = sum - GAP > w ? chips[i].label : label[i];
+		int each = qoo_page_button_width(app, said);
+		struct piece *p = qoo_page_button(app, pane, DO_KIND, chips[i].id, said,
+			app->kind == i ? PLAIN : QUIET, at, y, each);
+		p->desktop = i;
+		p->on = app->kind == i;
+		at += each + GAP;
+	}
+	if (app->searchable) {
+		if (kinds && x + w - at < 150) { // (under them)
+			y += h + GAP;
+			at = x;
+		}
+		int room = x + w - at, wide = room > 260 && !app->narrow ? 260 : room;
+		qoo_page_find(app, pane, x + w - wide, y, wide);
+	}
+	return y + h;
+}
+
 static void build_all(struct qoo_qooers *app, struct qoo_server *server) {
 	struct wlr_box *view = &app->view[PANE_PAGE];
 	struct qoo_toplevel *all[MOST], *window, *chosen = NULL;
@@ -272,31 +309,20 @@ static void build_all(struct qoo_qooers *app, struct qoo_server *server) {
 
 	int x = app->narrow ? EDGE : 20, w = view->width - 2 * x, y = 12;
 	bool kinds = widgets && widgets < total;
-	if (kinds || app->searchable) {
-		int top = view->y + 10, h = qoo_page_button_height(app), at = view->x + x;
-		const struct { const char *id, *label; int n; } chips[] = {{"kind-all", "All", total},
-			{"kind-apps", "Apps", total - widgets}, {"kind-widgets", "Widgets", widgets}};
-		for (int i = 0; kinds && i < 3; i++) {
-			char label[40];
-			snprintf(label, sizeof(label), "%s  %d", chips[i].label, chips[i].n);
-			int each = qoo_page_button_width(app, label);
-			struct piece *p = qoo_page_button(app, PANE_FRAME, DO_KIND, chips[i].id, label,
-				app->kind == i ? PLAIN : QUIET, at, top, each);
-			p->desktop = i;
-			p->on = app->kind == i;
-			at += each + GAP;
-		}
-		int room = view->x + x + w - at - (kinds ? GAP : 0), wide = room > 260 ? 260 : room;
-		if (app->searchable && wide > 110) {
-			qoo_page_find(app, PANE_FRAME, view->x + x + w - wide, top, wide);
-		}
-		view->y += h + 14;
-		view->height -= h + 14;
+	bool some = kinds || app->searchable, little = view->height < SHORT;
+	if (some && !little) {
+		int end = add_controls(app, PANE_FRAME, total, widgets, view->x + x, view->y + 10, w);
+		view->height -= end + 4 - view->y;
+		view->y = end + 4;
 	}
+	y = little ? 4 : y;
 	if (!chosen) { // (there is always one, for the keys and for what is at the foot)
 		app->picked = 0;
 	}
 	if (!n) {
+		if (some && little) {
+			y = add_controls(app, PANE_PAGE, total, widgets, x, y, w);
+		}
 		qoo_page_text(app, PANE_PAGE, app->find[0] ? "No window is called that." : app->tab == TAB_ALL ?
 			"Nothing is open." : "Nothing of yours is open. What you open is here then, on whichever "
 			"desktop it is, and you can say who else may use it.", x, y + 6, w);
@@ -332,6 +358,9 @@ static void build_all(struct qoo_qooers *app, struct qoo_server *server) {
 	}
 	if (chosen) {
 		add_foot(app, chosen);
+	}
+	if (some && little) { // (after what there is: one can type to find something from anywhere)
+		add_controls(app, PANE_PAGE, total, widgets, x, y, w);
 	}
 	app->full[PANE_PAGE] += 6;
 }
@@ -583,7 +612,11 @@ void qoo_mine_build(struct qoo_qooers *app, struct qoo_server *server) {
 	*view = (struct wlr_box){2, HEAD_H, app->w - 4, app->h - HEAD_H - FOOT_H - 1};
 	qoo_page_add(app, PANE_FRAME, LOOK_LINE, DO_NOTHING, "", "", 2, app->h - FOOT_H - 1, app->w - 4, 1);
 	struct qoo_toplevel *window = shared_window(app);
-	app->share = window ? app->share : 0;
+	if (app->share && !window) { // (it has closed, or is not theirs to say)
+		app->share = 0;
+		app->page = false;
+		app->scroll[PANE_PAGE] = app->table_scroll;
+	}
 	if (app->tab == TAB_GIVES) {
 		build_gives(app);
 	} else if (window) {
@@ -615,11 +648,16 @@ void qoo_mine_draw(cairo_t *cr, struct qoo_qooers *app, const struct piece *p, c
 	} else {
 		qoo_page_fill(cr, b, 9, 1, 1, 1, 0.055);
 	}
-	qoo_page_fill(cr, &pic, 4, 0.085, 0.09, 0.11, 1);
+	bool shown = pic.height > 40;
+	if (shown) {
+		qoo_page_fill(cr, &pic, 4, 0.085, 0.09, 0.11, 1);
+	}
 	const char *id = window ? window->xdg_toplevel->app_id : NULL;
 	const char *icon = id ? qoo_icon_for_app_id(server, id) : NULL, *name = window ?
 		qoo_page_app_of(window) : "";
-	qoo_icon_draw(cr, icon, name, pic.x + pic.width / 2.0 - 16, pic.y + pic.height / 2.0 - 16, 32);
+	if (shown) {
+		qoo_icon_draw(cr, icon, name, pic.x + pic.width / 2.0 - 16, pic.y + pic.height / 2.0 - 16, 32);
+	}
 	int top = b->y + b->height - CARD_TEXT + 6, x = b->x + PAD + 2, room = b->width - 2 * PAD - 4;
 	qoo_icon_draw(cr, icon, name, x, top + 2, 15);
 	qoo_text_draw(cr, "Sans Bold 10", p->label, x + 21, top, room - 21, text_color);

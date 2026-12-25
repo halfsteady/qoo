@@ -15825,6 +15825,131 @@ def test_share_with_switches(s):
     click_row(s, f"let-{kim.who}", alex.cursor)
     s.cmd("close", w)
     wait_for(lambda: sheet(s, alex.cursor)["window"] == 0 and not rows("pick-"), "the page to say so", timeout=4)
+    alex.cmd("key", "Escape") # (there is nothing to go back to)
+    assert sheet(s, alex.cursor) is None
+    s.alive()
+
+
+def test_mine_with_many_windows(s):
+    """There is a field to find one, the keys go through them all, and on the smallest screen
+    there is one in sight, too."""
+    s.cmd("move", 1, 1500, 850)
+    alex = Own(s, "Alex", "900x500")
+    ids = []
+    for i in range(12):
+        ids.append(s.spawn_window(alex.cursor, f"foot -T win-{i} -w 320x220 -e cat")["id"])
+        if i % 3:
+            s.cmd("send", ids[-1], "desktop", 1 + i % 3)
+    rows = lambda prefix="": mine_rows(s, alex.cursor, prefix)
+    chosen = lambda: [int(i[5:]) for i, r in rows("card-").items() if r["on"]]
+    s.cmd("sheet", alex.cursor, "mine")
+    assert len(rows("card-")) == 12 and "find" in rows() and "kind-all" not in rows()
+    order = [int(i[5:]) for i in rows("card-")]
+    assert chosen() == order[:1]
+    # What is typed is what is looked for, and stays so.
+    s.type(alex.cursor, "win-1")
+    wait_for(lambda: len(rows("card-")) == 3, "those three")
+    time.sleep(1.7)
+    assert len(rows("card-")) == 3 and rows()["find"]["label"] == "win-1" and chosen() == [int(list(rows("card-"))[0][5:])]
+    alex.cmd("key", "Escape")
+    assert len(rows("card-")) == 12
+    # Down goes through all rows of them, in sight, before it goes to what is under them.
+    seen = []
+    for _ in range(40):
+        alex.cmd("key", "Down")
+        at = sheet(s, alex.cursor)["at"]
+        if not at.startswith("card-"):
+            if at in ("go", "share", "bring", "close-it"):
+                break
+            continue
+        assert rows()[at]["visible"] and chosen() == [int(at[5:])], (at, chosen())
+        seen.append(at)
+    assert int(seen[-1][5:]) in order[-4:] and len(seen) >= 3, seen
+    for key in ("Prior", "Next", "Next", "Prior"):
+        alex.cmd("key", key)
+        at = sheet(s, alex.cursor)["at"]
+        assert at.startswith("card-") and chosen() == [int(at[5:])], (key, at, chosen())
+    alex.cmd("key", "Escape")
+    # With nothing done first, Enter is for the one that is chosen.
+    s.cmd("focus", alex.cursor, ids[4])
+    s.cmd("sheet", alex.cursor, "mine")
+    alex.cmd("key", "Return")
+    wait_for(lambda: sheet(s, alex.cursor) is None and s.cursors()[alex.cursor]["focus"] == order[0], "them to be there")
+    # A phone on its side, and a small one.
+    for size in ("390x240", "320x600", "320x240"):
+        s.cmd("audience", alex.id, "size", size)
+        s.cmd("sheet", alex.cursor, "mine")
+        page = sheet(s, alex.cursor)
+        told = rows()
+        first = told[f"card-{order[0]}"]
+        assert first["visible"], (size, first)
+        for r in page["rows"]:
+            if r["kind"] in ("button", "shot", "field", "tab"):
+                assert r["x"] >= page["x"] and r["x"] + r["width"] <= page["x"] + page["width"], (size, r)
+        alex.cmd("key", "Next")
+        at = sheet(s, alex.cursor)["at"]
+        assert at.startswith("card-") and rows()[at]["y"] < page["y"] + page["height"], (size, at)
+        alex.cmd("key", "Escape")
+    s.alive()
+
+
+def test_bring_what_fills_a_side(s):
+    """A window that fills half of the screen does so where it is brought, too; not on an
+    infinite desktop, which has no sides."""
+    alex = Own(s, "Alex")
+    out = screen_name(s)
+    w = s.spawn_window(alex.cursor, "foot -T half -w 420x300 -e cat")["id"]
+    put(s, w, 300, 200)
+    s.cmd("tile", w, "left")
+    now = lambda: s.windows()[w]
+    wait_for(lambda: now()["tile"] == "left" and (now()["x"], now()["width"]) == (0, 800), "it to be on the left")
+    time.sleep(0.3)
+    left = {k: now()[k] for k in ("x", "y", "width", "height")}
+
+    def bring():
+        s.cmd("sheet", alex.cursor, "mine")
+        click_row(s, "bring", alex.cursor)
+    s.cmd("send", w, "desktop", 2)
+    bring()
+    wait_for(lambda: now()["desktop"] == 1, "it to come")
+    time.sleep(0.2)
+    assert now()["tile"] == "left" and {k: now()[k] for k in left} == left, now()
+    s.cmd("send", w, "desktop", 2)
+    s.cmd("desktop-infinite", out, 1, "on")
+    bring()
+    wait_for(lambda: now()["desktop"] == 1 and now()["tile"] == "none", "it to be a window there")
+    assert s.cursors()[alex.cursor]["focus"] == w
+    s.alive()
+
+
+def test_mine_while_people_go(s):
+    """Somebody is renamed or forgotten while it is said what they may do; and whoever has the
+    page open goes, with all of it."""
+    s.cmd("move", 1, 1500, 850)
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    w = s.spawn_window(alex.cursor, "foot -T diary -w 420x300 -e cat")["id"]
+    rows = lambda prefix="": mine_rows(s, alex.cursor, prefix)
+    s.cmd("person", kim.who, "shared", w, "see")
+    s.cmd("person", alex.who, "gives", kim.who, "nothing")
+    s.cmd("sheet", alex.cursor, "mine", w)
+    click_row(s, f"let-{kim.who}", alex.cursor)
+    s.cmd("cursor-name", kim.cursor, text="Kimberly")
+    wait_for(lambda: rows()["pick-title"]["label"].startswith("Kimberly and"), "the new name", timeout=4)
+    s.cmd("audience", kim.id, "end")
+    wait_for(lambda: all(p["cursor"] is None for p in s.cmd("people")["people"] if p["id"] == kim.who), "them to have gone")
+    s.cmd("person", kim.who, "forget")
+    wait_for(lambda: not rows("pick-") and f"let-{kim.who}" not in rows(), "them to be off the page", timeout=4)
+    again = Own(s, "Kimberly")
+    wait_for(lambda: f"let-{again.who}" in rows(), "somebody of that name", timeout=4)
+    assert not rows("pick-") and not rows()[f"let-{again.who}"]["said"], rows()
+    assert not s.windows()[w].get("shared", {"people": {}})["people"], s.windows()[w]
+    assert not next(p.get("gives") for p in s.cmd("people")["people"] if p["id"] == alex.who), "nothing is said of them"
+    s.cmd("sheet", alex.cursor, "mine")
+    time.sleep(0.4)
+    s.cmd("audience", alex.id, "end")
+    s.cmd("close", w)
+    wait_for(lambda: w not in s.windows(), "it to go")
+    time.sleep(0.5)
     s.alive()
 
 
@@ -25870,7 +25995,7 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
-    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_what_i_open_from_now_on, test_mine_has_live_pictures,
+    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_what_i_open_from_now_on, test_mine_has_live_pictures,
     test_a_dialog_is_shared_with_its_window,
     test_what_somebody_opens_is_shared_so, test_what_is_shared_that_cannot_be_read,
     test_a_window_that_is_only_to_move, test_the_overview_asks_who_may,

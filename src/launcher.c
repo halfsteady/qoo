@@ -928,6 +928,9 @@ static void launcher_place_node(struct qoo_launcher *launcher) {
 void qoo_launcher_replace(struct qoo_cursor *cursor) {
 	if (cursor->launcher) {
 		launcher_place_node(cursor->launcher);
+		if (cursor->launcher->qooers) {
+			qoo_qooers_placed(cursor->launcher);
+		}
 		popup_counts(cursor->launcher, true);
 	}
 }
