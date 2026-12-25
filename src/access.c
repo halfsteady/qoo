@@ -1565,19 +1565,12 @@ void qoo_access_words(struct qoo_server *server, const struct qoo_access *access
 	if (!access) {
 		return;
 	}
-	char can[40];
+	char can[40], said[96];
 	size_t n = 0;
-	if (access->everyone) {
-		in_short(access->everyone, can, sizeof(can));
-		n = (size_t)snprintf(text, size, access->everyone < QOO_BOX ? "nobody sees it" :
-			access->everyone < QOO_SEE ? "a grey box to others" : qoo_has(access->everyone,
-			QOO_MOVE | QOO_USE | QOO_CLOSE) ? "everybody can do everything" : "others can %s", can);
-	}
 	for (int i = 0; i < QOO_MAX_ACCESS && n + 1 < size; i++) {
 		struct qoo_person *who = access->of[i].who ?
 			qoo_person_by_id(server, access->of[i].who) : NULL;
 		if (who && !who->admin) {
-			char said[96];
 			enum qoo_level level = access->of[i].level;
 			in_short(level, can, sizeof(can));
 			snprintf(said, sizeof(said), level < QOO_BOX ? "not %s" : level < QOO_SEE ?
@@ -1585,5 +1578,12 @@ void qoo_access_words(struct qoo_server *server, const struct qoo_access *access
 				"%s can do everything" : "%s can %s", who->name, can);
 			n += (size_t)snprintf(text + n, size - n, "%s%s", n ? ", " : "", said);
 		}
+	}
+	if (access->everyone && n + 1 < size) {
+		in_short(access->everyone, can, sizeof(can));
+		snprintf(said, sizeof(said), access->everyone < QOO_BOX ? "nobody else sees it" :
+			access->everyone < QOO_SEE ? "a grey box to others" : qoo_has(access->everyone,
+			QOO_MOVE | QOO_USE | QOO_CLOSE) ? "everybody can do everything" : "others can %s", can);
+		snprintf(text + n, size - n, "%s%s", n ? ", " : "", said);
 	}
 }
