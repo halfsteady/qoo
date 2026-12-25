@@ -15,9 +15,10 @@
  *   what this person may do in general
  *
  * Where nothing was said of the window by an admin, whoever has opened it says what others
- * may do with it, for everybody or for one of them by name (`shared`): that takes away from
- * what they may do there, and never adds to it. What it is to begin with, each of them says
- * for all that they open (`gives`); it goes with the window from then on.
+ * may do with it, for everybody or for one of them by name (`shared`). That takes away from
+ * what they may do there; all it can add is that somebody who may type there may also move
+ * and close this one. What it is to begin with, each of them says for all that they open
+ * (`gives`); it goes with the window from then on.
  *
  * So a box is a box, also of what they have opened there before that was said.
  * To open apps is said of a desktop, or of a person in general, which counts where
@@ -217,12 +218,28 @@ struct qoo_toplevel *qoo_window_whole(struct qoo_toplevel *toplevel) {
 	return toplevel;
 }
 
-/* How far whoever has opened it lets somebody: what they said of them, or else of all. */
+/* How far whoever has opened it lets somebody: what they said of them, or else of all.
+ * (Unsaid: nothing, or it is their own.) */
 enum qoo_level qoo_window_lets(struct qoo_person *who, struct qoo_toplevel *toplevel) {
 	struct qoo_toplevel *whole = qoo_window_whole(toplevel);
 	enum qoo_level level = qoo_access_said(&whole->shared, who->id);
 	level = level ? level : whole->shared.everyone;
-	return whole->opened_by == who->id || !level ? QOO_ALL : of_window(level);
+	return whole->opened_by == who->id ? QOO_UNSAID : of_window(level);
+}
+
+/* What somebody may do there, and with that. (Whoever may type in it can have it end by
+ * that: so they can be let close it, or put it elsewhere, whether or not they may do that
+ * with everything else there.) */
+static enum qoo_level could(enum qoo_level level) {
+	return qoo_has(level, QOO_USE) ? level | QOO_MOVE | QOO_CLOSE : level;
+}
+
+static enum qoo_level as_shared(struct qoo_person *who, struct qoo_toplevel *toplevel,
+		enum qoo_level level, enum qoo_why *why) {
+	enum qoo_level lets = qoo_window_lets(who, toplevel);
+	enum qoo_level now = lets ? at_most(who, could(level) & lets) : level;
+	*why = now != level ? QOO_WHY_SHARED : *why;
+	return now;
 }
 
 /* What was said for everybody, as far as that goes for them. */
@@ -537,8 +554,9 @@ bool qoo_window_own(struct qoo_person *who, struct qoo_toplevel *toplevel) {
 	return toplevel->opened_by == who->id && may_open(who, level, why);
 }
 
+/* (`bare`: whatever they are let do by whoever has opened it.) */
 static enum qoo_level level_of(struct qoo_person *who, struct qoo_toplevel *toplevel,
-		enum qoo_why *why) {
+		enum qoo_why *why, bool bare) {
 	enum qoo_why spare;
 	why = why ? why : &spare;
 	enum qoo_level level = QOO_UNSAID, all = QOO_UNSAID, most = QOO_ALL;
@@ -561,7 +579,7 @@ static enum qoo_level level_of(struct qoo_person *who, struct qoo_toplevel *topl
 			/* (A dialog that came of what they did is theirs for as long as they may use
 			 * the window it belongs to. After that it is no way into that one.) */
 			struct qoo_toplevel *of = qoo_toplevel_parent(at);
-			enum qoo_level there = of ? level_of(who, of, why) : QOO_ALL;
+			enum qoo_level there = of ? level_of(who, of, why, bare) : QOO_ALL;
 			if (!qoo_has(there, QOO_USE)) {
 				return there & most;
 			}
@@ -584,10 +602,8 @@ static enum qoo_level level_of(struct qoo_person *who, struct qoo_toplevel *topl
 	}
 	*why = QOO_WHY_WINDOW_ALL;
 	level = all ? at_most(who, all) : level_around(who, toplevel, why);
-	enum qoo_level lets = all ? QOO_ALL : qoo_window_lets(who, toplevel);
-	if (level & ~lets) {
-		*why = QOO_WHY_SHARED;
-		level &= lets;
+	if (!all) {
+		level = bare ? at_most(who, could(level)) : as_shared(who, toplevel, level, why);
 	}
 	if (level & ~ceiling) {
 		*why = QOO_WHY_WINDOW_ALL;
@@ -603,7 +619,26 @@ static enum qoo_level level_of(struct qoo_person *who, struct qoo_toplevel *topl
 /* What somebody may do with a window, and why. */
 enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *toplevel,
 		enum qoo_why *why) {
-	return of_window(level_of(who, toplevel, why));
+	return of_window(level_of(who, toplevel, why, false));
+}
+
+/* And the most that whoever has opened it can let them do. */
+enum qoo_level qoo_level_could(struct qoo_person *who, struct qoo_toplevel *toplevel) {
+	return of_window(level_of(who, toplevel, NULL, true));
+}
+
+/* What everybody may do with it of whom nothing was said anywhere: what an admin has said of
+ * it, or what may be done there and whoever has opened it lets them. */
+enum qoo_level qoo_level_everyone(struct qoo_toplevel *toplevel) {
+	struct qoo_toplevel *whole = qoo_window_whole(toplevel);
+	struct qoo_access *around = qoo_window_around(whole);
+	enum qoo_level level = around && around->everyone ? around->everyone :
+		qoo_level_chosen(toplevel->server, false);
+	if (whole->access.everyone && !whole->access.limited) {
+		return of_window(whole->access.everyone);
+	}
+	level = whole->shared.everyone ? could(level) & whole->shared.everyone : level;
+	return of_window(whole->access.everyone ? level & whole->access.everyone : level);
 }
 
 /* Only ordinary windows, with no parent. Of what was said there, what holds somebody

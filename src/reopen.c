@@ -21,7 +21,8 @@ enum { ABOVE = 1, STICKY = 2, PLANE = 4, DESK_POS = 8 };
 
 struct place {
 	struct qoo_access limits;
-	struct qoo_access shared; // what whoever opened it lets others do with it
+	struct qoo_access shared; // what whoever opened it lets others do with it,
+	bool plain; // or that they had said nothing, where that is not so of all they open
 	char person[44], screen[64], id[128];
 	int desk, x, y, width, height, tile, flags;
 	int tile_x, tile_y; // the screenful filled by a tile on an infinite desktop
@@ -183,6 +184,10 @@ static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *
 	while (*known && line) {
 		char *to = strsep(&line, "|");
 		bool shared = to[0] == '~'; // (said by whoever has opened it)
+		if (!strcmp(to, "~")) {
+			p->plain = true;
+			continue;
+		}
 		int level = qoo_level_by_name(strsep(&to, ":") + shared);
 		if (!to || level <= QOO_UNSAID || (level == QOO_ALL && !shared)) continue;
 		uint32_t whom = 0;
@@ -532,7 +537,7 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 	qoo_window_limits(w, &p->limits);
 	p->shared = w->shared;
 	/* (Where it is not as all that they open now, that has to be said.) */
-	if (qoo_access_none(&w->shared) && !qoo_access_none(&who->gives)) p->shared.everyone = QOO_ALL;
+	p->plain = qoo_access_none(&w->shared) && !qoo_access_none(&who->gives);
 	identify(p->person, who);
 	strcpy(p->id, w->reopen_id);
 	return valid(p);
@@ -617,6 +622,7 @@ static bool remember(struct qoo_reopen *r, bool access_changed) {
 		used += len;
 		if (!write_said(r->server, &p->limits, "", text, &used) ||
 				!write_said(r->server, &p->shared, "~", text, &used)) return false;
+		if (p->plain) used += snprintf(text + used, FIELD, "|~");
 		text[used++] = '\n';
 		text[used] = '\0';
 	}
@@ -896,6 +902,10 @@ static struct offer *by_hand(struct qoo_reopen *r, struct qoo_launch *l) {
 
 /* Before the window enters any list. One launch can open several
  * windows in the same client. Only the first takes the saved place. */
+static void shared_again(struct qoo_toplevel *w, const struct place *p) {
+	if (p->plain || !qoo_access_none(&p->shared)) qoo_window_share_like(w, &p->shared);
+}
+
 void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *l) {
 	struct qoo_reopen *r = w->server->reopen;
 	if (!r || r->disabled || w->loan || w->cseat->door || w->started_by[0]) return;
@@ -905,7 +915,7 @@ void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *l) {
 	struct offer *o = for_launch(r, l);
 	if (!o) o = by_hand(r, l);
 	if (!o) return;
-	if (!qoo_access_none(&o->place.shared)) qoo_window_share_like(w, &o->place.shared);
+	shared_again(w, &o->place);
 	struct qoo_access *limits = &o->place.limits;
 	if (limits->everyone) qoo_access_limit(&w->access, 0, limits->everyone);
 	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
@@ -974,7 +984,7 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 			if (l->orphan) qoo_access_keep_limits(&w->access);
 			struct qoo_person *who = whose(w->server, o);
 			qoo_window_opened(w, person(who) ? who->id : starter->id, w->opened_by);
-			if (!qoo_access_none(&o->place.shared)) qoo_window_share_like(w, &o->place.shared);
+			shared_again(w, &o->place);
 			w->reopened = l->number;
 		}
 	} else {

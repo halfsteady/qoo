@@ -15622,6 +15622,15 @@ def test_what_somebody_shares(s):
     assert seen(kim) == "see"
     level(s, kim.cursor, "level", "use")
     assert seen(kim) == "use"
+    # (But that whoever may type in it may also move it, or close it, is for them to say.)
+    menu = lambda: {r["id"] for r in s.cmd("sheet", kim.cursor, "window", w)["sheet"]["rows"] if r.get("enabled")}
+    assert {"minimize", "close"} <= menu()
+    shared(kim.who, "use+move")
+    assert menu() & {"minimize", "close"} == {"minimize"}
+    shared(kim.who, "default")
+    shared("everyone", "default")
+    assert not menu() & {"minimize", "close"}
+    s.cmd("sheet", kim.cursor, "close")
     # (Of the one whose it is there is nothing to say.)
     shared(alex.who, "nothing")
     assert seen(alex) == "use" and str(alex.who) not in s.windows()[w]["shared"]["people"]

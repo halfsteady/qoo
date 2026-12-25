@@ -225,7 +225,7 @@ enum qoo_why {
 	QOO_WHY_DESKTOP,     // of them, on this desktop
 	QOO_WHY_DESKTOP_ALL, // of this desktop, for everybody
 	QOO_WHY_PERSON,      // it is what they may do in general
-	QOO_WHY_SHARED,      // whoever has opened it lets them do no more
+	QOO_WHY_SHARED,      // whoever has opened it lets them do just that
 	QOO_WHY_KEPT,        // they are being kept to another desktop, for now
 };
 
@@ -1479,6 +1479,8 @@ enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
 	int desktop, enum qoo_why *why);
 enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *toplevel,
 	enum qoo_why *why);
+enum qoo_level qoo_level_could(struct qoo_person *who, struct qoo_toplevel *toplevel);
+enum qoo_level qoo_level_everyone(struct qoo_toplevel *toplevel);
 bool qoo_may(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 	enum qoo_level level);
 bool qoo_may_use(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
