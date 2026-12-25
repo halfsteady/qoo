@@ -1296,6 +1296,7 @@ static void cursor_guest_press(struct qoo_cursor *cursor, uint32_t time,
  * from now on). What it carries goes nowhere: that was not for this to say. */
 void qoo_cursor_release_buttons(struct qoo_cursor *cursor) {
 	uint32_t now = qoo_now_msec();
+	cursor->held_whole = 0; // (nor is there anything to be said of it)
 	qoo_overview_let_go(cursor);
 	if (carries(cursor)) {
 		qoo_cursor_leave_cseat(cursor);
@@ -1532,7 +1533,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		if (button != BTN_LEFT) {
 			return;
 		}
-		bool again = cursor->title_click_toplevel == hit.toplevel && same_spot &&
+		bool again = cursor->title_click_toplevel == hit.toplevel && same_spot && !hit.whole &&
 			time - cursor->title_click_time < 400;
 		cursor->title_click_toplevel = again || hit.whole ? NULL : hit.toplevel;
 		cursor->title_click_time = time;

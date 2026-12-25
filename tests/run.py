@@ -15677,6 +15677,27 @@ def test_a_window_that_is_only_to_move(s):
     click(*alex.spot("paper", 200, 150))
     click(*alex.spot("paper", 200, 150))
     assert box()["tile"] == "none" and box()["width"] == where["width"]
+    # Nor is once on the title and once just under it. (Where one ends and the other begins
+    # is found by what is told: the title is theirs to click.)
+    for under in range(22, 34):
+        for dy in (under, under + 3):
+            click(*alex.spot("paper", 200, dy))
+        time.sleep(0.45)
+        assert (box()["tile"] == "none") or under + 3 <= 28, under
+        if box()["tile"] != "none":
+            s.cmd("tile", paper, "none")
+            wait_for(lambda: box()["width"] == where["width"], "it to be as it was")
+    # What is taken from them while they hold it is no click, once they let go.
+    wait_for(lambda: not tip()["showing"], "the note to go", timeout=8)
+    wire.move(*alex.spot("paper", 200, 150))
+    wire.button(1)
+    assert wire.sync()
+    level(s, "Alex", "window", paper, "see+close")
+    level(s, "Alex", "window", paper, "see+move")
+    wire.button(0)
+    assert wire.sync()
+    time.sleep(0.1)
+    assert not tip()["showing"], tip()
     # In the bar: away, and there again in front of theirs.
     put(s, own, box()["x"] - 60, box()["y"] - 40)
     s.cmd("focus", 1, own)
