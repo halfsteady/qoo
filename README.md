@@ -723,6 +723,34 @@ the main screen, behind *Admin* in the bar:
 On a phone held upright the list comes first, and somebody's page after it. Who is no admin finds
 who is here, and their own name and colour, in *Settings → Who is here*.
 
+### What is mine, and who else may use it
+
+*Mine*, in *Apps*, is for everybody. It shows all that you have open, on every desktop, with
+a live picture of each window and who else may use it. Choose one (or go to it with the
+arrow keys) and *Go to it*, *Bring it here*, *Share…* or *Close*; click twice, or press
+Enter, and you are there. *Widgets* and *Apps* are apart if you have both, and with ten or
+more there is a field to find one. Admins have *Everybody's* there as well, by whose they are.
+
+Whoever opens a window says what others may do with it: *Share…*, or *Who else may use
+it…* in its own menu. There are the switches from above, for everyone and for single people,
+and *Stop sharing* keeps it to yourself. *What I open* is the same for all that you open
+from then on; what is open already stays as it is until you press *Use it for what is
+open, too*.
+
+- That can only take away from what others may do where the window is, with one exception:
+  whoever may click and type in it, you can also let move and close it.
+- What an admin says of a window counts before what its owner says, and the owner sees that
+  it does. Admins may do everything.
+- A dialog goes with its window.
+- It is remembered: with the window when it is opened again after a restart, and what you
+  said of all that you open by your name.
+
+    qooctl person everyone shared 5 see            # as whoever opened window 5 would say it
+    qooctl person 3 shared 5 use+move              # default: as everyone
+    qooctl person 2 gives everyone nothing         # what others may do with all that 2 opens
+    qooctl person 2 gives now                      # and with what is open
+    qooctl sheet 2 mine ; qooctl sheet 2 mine 5    # the page; the switches for window 5
+
 What somebody may not see is not named to them either: a desktop that is
 closed to them is "another desktop", and a window that is not there for them
 is not counted. What was said of people is remembered by their name (and goes
@@ -885,8 +913,8 @@ each panel lists only what is on the desktop its screen is showing.*
   a program and not of an app. While it is open it takes that cursor's keys and
   nobody else's, and what it starts opens focused for that cursor only. Two
   people can each have theirs open at once.
-  Over the list are qoo's own apps, until you type: Widgets, Desktops, Qooers,
-  Settings, Lock and Quit (those that you may use).
+  Over the list are qoo's own apps, until you type: Widgets, Desktops, Mine,
+  Qooers, Settings, Lock and Quit (those that you may use).
 - **Windows** have minimize, maximize and close buttons. Drag a title bar to
   the left or right screen edge to fill that half, **into a corner for that
   quarter**, to the top to maximize; drag it away again to restore.
@@ -1307,6 +1335,7 @@ from an SSH session.
     src/launcher.c   per-cursor launchers
     src/sheet.c      right-click menus and the Settings page
     src/qooers.c     the Qooers app: who is here, and what each of them may do
+    src/mine.c       Mine: what somebody has open, and who else may use it
     src/notify.c     notifications (the org.freedesktop.Notifications service)
     src/lock.c       the lock screen
     src/output.c     screens: modes, scale, position; virtual screens
