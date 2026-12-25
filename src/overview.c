@@ -580,6 +580,7 @@ static struct wlr_buffer *window_label(struct qoo_toplevel *toplevel, int most) 
 /* The windows of every desktop, each in its place. */
 static void windows_fill(struct qoo_overview *ov) {
 	struct qoo_output *output = ov->output;
+	wlr_scene_node_set_enabled(&ov->spread->node, false);
 	windows_clear(ov);
 	struct qoo_toplevel *toplevel;
 	int n = 0;
@@ -634,6 +635,7 @@ static void windows_fill(struct qoo_overview *ov) {
 		qoo_piece_set(&window->label, ov->spread,
 			window_label(toplevel, window->slot.width));
 	}
+	wlr_scene_node_set_enabled(&ov->spread->node, true);
 }
 
 static struct wlr_buffer *plus_buffer(int w, int h) {
@@ -782,6 +784,7 @@ static void overview_destroy(struct qoo_overview *ov) {
 	qoo_anim_cancel(ov->turning);
 	wl_event_source_remove(ov->timer);
 	qoo_stage_backdrop_back(ov->output);
+	wlr_scene_node_set_enabled(&ov->tree->node, false);
 	windows_clear(ov);
 	for (int i = 0; i < ov->nbehind; i++) {
 		qoo_mirror_destroy(ov->behind[i]);
@@ -809,10 +812,25 @@ void qoo_overview_drop(struct qoo_output *output) {
 	}
 }
 
+/* The whole group moves together. Keep its copies out of the scene while
+ * placing their pieces, so wlroots need only find what is visible at the old
+ * and new positions. Nothing is drawn in between. */
+static void overview_animate(struct qoo_overview *ov, bool move_strip) {
+	wlr_scene_node_set_enabled(&ov->spread->node, false);
+	if (move_strip) {
+		wlr_scene_node_set_enabled(&ov->strip->node, false);
+	}
+	overview_place(ov);
+	if (move_strip) {
+		wlr_scene_node_set_enabled(&ov->strip->node, true);
+	}
+	wlr_scene_node_set_enabled(&ov->spread->node, true);
+}
+
 static void open_step(void *data, double t) {
 	struct qoo_overview *ov = data;
 	ov->open = between(ov->open_from, ov->open_to, t);
-	overview_place(ov);
+	overview_animate(ov, true);
 }
 
 static void open_done(void *data) {
@@ -926,7 +944,7 @@ static struct qoo_overview *overview_new(struct qoo_cursor *cursor,
 	}
 	windows_fill(ov);
 	overview_select(ov, cursor);
-	overview_place(ov);
+	overview_animate(ov, true);
 	ov->timer = wl_event_loop_add_timer(server->loop, overview_tick, ov);
 	wl_event_source_timer_update(ov->timer, REFRESH_MS);
 	struct qoo_cursor *each;
@@ -984,7 +1002,7 @@ void qoo_overview_update(struct qoo_server *server) {
 static void turn_step(void *data, double t) {
 	struct qoo_overview *ov = data;
 	ov->pos = between(ov->pos_from, ov->pos_to, t);
-	overview_place(ov);
+	overview_animate(ov, false);
 }
 
 static void turn_done(void *data) {
@@ -1441,7 +1459,7 @@ void qoo_swipe_update(struct qoo_cursor *cursor, double dx, double dy) {
 				ov->turning = NULL;
 				ov->pos = output->desktop + way;
 				ov->touched = now;
-				overview_place(ov);
+				overview_animate(ov, false);
 			}
 		} else if (!ov) {
 			qoo_slide_hold(output, way);
@@ -1469,7 +1487,7 @@ void qoo_swipe_update(struct qoo_cursor *cursor, double dx, double dy) {
 		ov->held = true;
 		ov->open = within(cursor->swipe.was == 'c' ? -cursor->swipe.dy / SWIPE_RISE :
 			1 - cursor->swipe.dy / SWIPE_RISE, 0, 1);
-		overview_place(ov);
+		overview_animate(ov, true);
 	}
 }
 
