@@ -793,7 +793,8 @@ own desktop*, *Move to desktop 2*), or along with `Mod+Ctrl+Shift+0` and back wi
 - A window at home is for those who may come there. *Share…* on it can keep it from them, and
   not let others see it: for that, move it to a desktop for all.
 - An app that goes full screen there has its desktop beside *Home*, not in anybody else's bar.
-- When somebody is forgotten, their windows are not: an admin finds them in the same list.
+- When somebody is forgotten, their windows are not: an admin finds them in the same list, as
+  *Left behind*.
 
 What it is like is in `~/.config/qoo/settings.homes`, which only you can read. As with all of
 this, it keeps things tidy between people who mean well: somebody who may open a terminal has

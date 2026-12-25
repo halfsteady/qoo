@@ -18709,7 +18709,7 @@ def test_homes_left_behind(s):
     s.cmd("person", alex.who, "forget")
     tap(sam, "homes")
     [row] = [r for r in sheet(s, sam.cursor)["rows"] if r["id"].startswith("home-")]
-    assert (row["label"], row["value"]) == ("Somebody who was forgotten", "1 window"), row
+    assert (row["label"], row["value"]) == ("Left behind", "1 window"), row
     click_row(s, row["id"], sam.cursor)
     assert bar(s, sam, "homes") == [("homes", 1, 0)]
     tap(sam, "homes", 1, "right")

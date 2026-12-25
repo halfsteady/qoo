@@ -65,7 +65,7 @@ struct qoo_output *qoo_cursor_desks(struct qoo_cursor *cursor) {
 /* Whose it is, for a list. (An archived one keeps no name.) */
 const char *qoo_home_owner_name(struct qoo_output *home) {
 	struct qoo_person *owner = qoo_home_owner(home);
-	return owner ? qoo_person_called(owner) : "Somebody who was forgotten";
+	return owner ? qoo_person_called(owner) : "Left behind";
 }
 
 static int by_owner(const void *a, const void *b) {
@@ -121,8 +121,7 @@ void qoo_home_words(struct qoo_output *home, struct qoo_cursor *by, char *text, 
 	} else if (owner) {
 		snprintf(words, sizeof(words), "%.100s’s own desktop", qoo_person_called(owner));
 	} else {
-		snprintf(words, sizeof(words), "%che desktop of somebody who was forgotten",
-			capital ? 'T' : 't');
+		snprintf(words, sizeof(words), "%c desktop left behind", capital ? 'A' : 'a');
 	}
 	qoo_text_copy(text, size, words);
 }

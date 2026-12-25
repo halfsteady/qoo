@@ -270,7 +270,7 @@ static int desktop_button(struct qoo_panel *panel, struct qoo_output *output, in
 	if (d < 0) { // (they are on none of these just now)
 		snprintf(label, size, output ? "Desktops" : "");
 	} else if (home && panel->own && qoo_home_owner(output) != panel->own->who) {
-		qoo_text_copy(label, size, qoo_home_owner(output) ? qoo_home_owner_name(output) : "Forgotten");
+		qoo_text_copy(label, size, qoo_home_owner_name(output));
 	} else {
 		qoo_button_label(output, d, panel->own, label, size);
 	}

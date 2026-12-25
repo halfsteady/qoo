@@ -332,7 +332,7 @@ static void build_all(struct qoo_qooers *app, struct qoo_server *server) {
 			y = add_controls(app, PANE_PAGE, total, widgets, x, y, w);
 		}
 		y = qoo_page_text(app, PANE_PAGE, app->find[0] ? "No window is called that." : app->tab == TAB_ALL ?
-			"Nothing is open." : "Nothing of yours is open. What you open is here then, on whichever "
+			untold ? "Nothing is open on the desktops for all." : "Nothing is open." : "Nothing of yours is open. What you open is here then, on whichever "
 			"desktop it is, and you can say who else may use it.", x, y + 6, w);
 		if (untold) {
 			qoo_page_text(app, PANE_PAGE, untold, x, y + 8, w);
