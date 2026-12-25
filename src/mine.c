@@ -673,10 +673,13 @@ void qoo_mine_live(struct qoo_qooers *app, bool again) {
 	}
 	for (int i = 0; i < app->n; i++) {
 		const struct piece *p = &app->pieces[i];
+		if (p->look != LOOK_SHOT) {
+			continue;
+		}
 		struct wlr_box b = {view->x + p->box.x, view->y + p->box.y - app->scroll[PANE_PAGE], p->box.width,
 			p->box.height};
 		struct wlr_box pic = picture_of(&b), seen;
-		struct qoo_toplevel *window = p->look == LOOK_SHOT && wlr_box_intersection(&seen, &pic, view) ?
+		struct qoo_toplevel *window = wlr_box_intersection(&seen, &pic, view) ?
 			qoo_toplevel_by_id(by_of(app)->server, p->window) : NULL;
 		if (!window || !window->mapped || !qoo_sees(by_of(app), window)) {
 			continue; // (what is in it is for them only for as long as they see it)
@@ -686,20 +689,23 @@ void qoo_mine_live(struct qoo_qooers *app, bool again) {
 			if (!app->live_tree) {
 				return;
 			}
+			/* Show the pictures together, once the page is in place. */
+			wlr_scene_node_set_enabled(&app->live_tree->node, false);
 		}
 		struct qoo_live *live = live_of(app, window->id);
 		if (!live) {
-			return;
-		}
-		uint64_t sum = qoo_mirror_sum(&window->tree->node, 0xcbf29ce484222325u);
-		if (!live->mirror || sum != live->sum) {
-			qoo_mirror_destroy(live->mirror);
-			live->mirror = qoo_mirror_create(app->live_tree, &window->tree->node);
-			live->sum = sum;
+			continue;
 		}
 		live->used = true;
 		if (again && !qoo_toplevel_visible(window)) {
 			wlr_surface_send_frame_done(window->xdg_toplevel->base->surface, &now);
+		}
+		uint64_t sum = qoo_mirror_sum(&window->tree->node, 0xcbf29ce484222325u);
+		if (!live->mirror || sum != live->sum) {
+			live->mirror = qoo_mirror_keep(live->mirror, app->live_tree, &window->tree->node, 1);
+			live->sum = sum;
+		} else if (again) {
+			continue; // (the card can only have moved when the page was drawn)
 		}
 		/* As wide as the picture, from its top; a small one is not made larger. */
 		struct wlr_box frame;
@@ -716,13 +722,16 @@ void qoo_mine_live(struct qoo_qooers *app, bool again) {
 		}
 	}
 	if (app->live_tree) {
-		wlr_scene_node_set_enabled(&app->live_tree->node, node->enabled && !app->asks.does);
 		wlr_scene_node_set_position(&app->live_tree->node, node->x, node->y);
 		wlr_scene_node_place_above(&app->live_tree->node, node);
+		wlr_scene_node_set_enabled(&app->live_tree->node, node->enabled && !app->asks.does);
 	}
 }
 
 void qoo_mine_free(struct qoo_qooers *app) {
+	if (app->live_tree) {
+		wlr_scene_node_set_enabled(&app->live_tree->node, false);
+	}
 	for (int i = 0; i < app->nlive; i++) {
 		qoo_mirror_destroy(app->live[i].mirror);
 	}
