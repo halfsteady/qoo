@@ -33,6 +33,7 @@
 - Fixed: a window that is on every desktop can be clicked, typed in, moved and gone to on each desktop of a screen of your own. Going to it from Apps or *Widgets* could turn you to another desktop.
 - Fixed: two people who go to a widget at the same time no longer take it from each other, and bringing one works after its screen was unplugged. On a small screen, what is picked in Apps stays picked when the keyboard comes up.
 - Widgets come back by themselves after an error of the program that runs them, up to three times in a row. One with damaged files is left out, and the others come. The *Widgets* window costs almost nothing while it is minimized.
+- Fixed: a window that waited on another screen while its own was missing comes back to the exact place, also when it was taken out of a tile meanwhile or belongs on an infinite desktop that had been moved about, and after a restart, too.
 - **Much smoother on a real monitor.** Without a graphics driver qoo drew right in the memory of the graphics card, which is slow to read, and all that one can see through has to be read first. Opening *Settings* held everybody up for 50 ms there, and *Desktops* for 150 ms with each step of its animation. Now it takes less than 12. Browsers that look at that machine have their pictures sooner, too.
 - Fixed: when a monitor was busy for a moment, the last thing that changed on it could stay out of sight until something else moved.
 - Scrolling costs less when others watch on screens of their own: the top left corner of the screen was sent along each time.
