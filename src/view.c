@@ -157,15 +157,16 @@ static double pictures(double width, double height) {
  * one it has now, or NULL)? Whoever comes in by the door may ask for a large
  * one: all of them together are not to take more than half of the computer's
  * memory. (Or than QOO_PICTURE_MEMORY, in MB.) */
-bool qoo_view_room(struct qoo_server *server, int width, int height,
-		struct wlr_output *instead) {
+static bool room_for(struct qoo_server *server, int width, int height,
+		struct wlr_output *instead, struct qoo_output *home) {
 	if (!(server->allocator->buffer_caps & WLR_BUFFER_CAP_DATA_PTR)) {
 		return true; // (they are on the graphics card)
 	}
 	const char *said = getenv("QOO_PICTURE_MEMORY");
 	double most = said ? atof(said) * 1e6 :
 		(double)sysconf(_SC_PHYS_PAGES) * (double)sysconf(_SC_PAGESIZE) / 2;
-	double all = pictures(width, height); // (of the others too: what they may come to)
+	double all = home ? 0 : pictures(width, height);
+	int views = 0;
 	struct qoo_output *output;
 	struct qoo_shadow *shadow;
 	struct qoo_audience *audience;
@@ -175,10 +176,14 @@ bool qoo_view_room(struct qoo_server *server, int width, int height,
 		}
 	}
 	wl_list_for_each(shadow, &server->shadows, link) {
-		if (shadow->wlr_output) {
+		if (home && shadow->output == home) {
+			views++;
+		} else if (shadow->wlr_output) {
 			all += pictures(shadow->wlr_output->width, shadow->wlr_output->height);
 		}
 	}
+	/* The owner may be about to create the first view. */
+	if (home) all += pictures(width, height) * (views ? views : 1);
 	wl_list_for_each(audience, &server->audiences, link) {
 		if (audience->wlr_output && audience->wlr_output != instead) {
 			all += pictures(audience->wlr_output->width, audience->wlr_output->height);
@@ -191,6 +196,15 @@ bool qoo_view_room(struct qoo_server *server, int width, int height,
 	}
 	server->view_no_room = !room;
 	return room;
+}
+
+bool qoo_view_room(struct qoo_server *server, int width, int height,
+		struct wlr_output *instead) {
+	return room_for(server, width, height, instead, NULL);
+}
+
+bool qoo_view_home_room(struct qoo_output *out, int width, int height) {
+	return room_for(out->server, width, height, NULL, out);
 }
 
 /* One more output that nothing displays, or NULL. */
@@ -222,18 +236,26 @@ static void shadow_wallpaper(struct qoo_shadow *shadow) {
 	shadow->wall_h = h;
 }
 
+/* A home has no display mode to change. Only its shadow is rendered. */
+static void shadow_size(struct qoo_output *out, int *width, int *height) {
+	*width = out->home ? out->box.width : out->wlr_output->width;
+	*height = out->home ? out->box.height : out->wlr_output->height;
+}
+
 /* As big as its screen, as dense, turned the same way; and in its place. */
 static void shadow_fit(struct qoo_shadow *shadow) {
 	struct wlr_output *own = shadow->output->wlr_output, *o = shadow->wlr_output;
-	if (!o || !shadow->scene_output || own->width <= 0 || own->height <= 0) {
+	int width, height;
+	shadow_size(shadow->output, &width, &height);
+	if (!o || !shadow->scene_output || width <= 0 || height <= 0) {
 		return;
 	}
-	if (!o->enabled || o->width != own->width || o->height != own->height ||
+	if (!o->enabled || o->width != width || o->height != height ||
 			o->scale != own->scale || o->transform != own->transform) {
 		struct wlr_output_state state;
 		wlr_output_state_init(&state);
 		wlr_output_state_set_enabled(&state, true);
-		wlr_output_state_set_custom_mode(&state, own->width, own->height, 60000);
+		wlr_output_state_set_custom_mode(&state, width, height, 60000);
 		wlr_output_state_set_scale(&state, own->scale);
 		wlr_output_state_set_transform(&state, own->transform);
 		wlr_output_commit_state(o, &state);
@@ -273,8 +295,9 @@ static struct qoo_shadow *shadow_create(struct qoo_output *output, int desktop) 
 			taken = taken || other->slot == shadow->slot;
 		}
 	}
-	shadow->wlr_output = qoo_view_output(server, output->wlr_output->width,
-		output->wlr_output->height);
+	int width, height;
+	shadow_size(output, &width, &height);
+	shadow->wlr_output = qoo_view_output(server, width, height);
 	if (!shadow->wlr_output) {
 		free(shadow);
 		return NULL;

@@ -174,6 +174,22 @@ struct qoo_output *qoo_place_by_name(struct qoo_server *server, const char *name
 	return NULL;
 }
 
+/* Use logical points, including the bar. A phone looks at the desktop
+ * as it was left on a larger screen. */
+bool qoo_home_size_valid(int width, int height) {
+	return width >= 1000 && height >= 560 && width <= 7680 && height <= 4320;
+}
+
+/* Also used when reading the saved homes, before anybody is there. */
+bool qoo_home_resize(struct qoo_output *out, int width, int height) {
+	if (!out->home || !qoo_home_size_valid(width, height) ||
+			(out->box.width == width && out->box.height == height)) return false;
+	int bar = out->server->panel_height;
+	out->box = (struct wlr_box){0, 0, width, height};
+	out->usable = (struct wlr_box){0, bar, width, height - bar};
+	return true;
+}
+
 struct qoo_output *qoo_home_create(struct qoo_server *server, uint64_t id) {
 	if (!server->view_backend || !id || qoo_home_host(server, id)) return NULL;
 	struct qoo_output *out = calloc(1, sizeof(*out));
@@ -270,7 +286,8 @@ void qoo_homes_describe(struct qoo_server *server, struct qoo_cursor *by, FILE *
 		} else {
 			fputs(",\"color\":null", file);
 		}
-		fprintf(file, ",\"infinite\":%s", out->planes[0].on ? "true" : "false");
+		fprintf(file, ",\"width\":%d,\"height\":%d,\"infinite\":%s",
+			out->box.width, out->box.height, out->planes[0].on ? "true" : "false");
 		if (qoo_home_manage(by, out)) {
 			fputs(",\"access\":", file);
 			qoo_access_write(file, &out->desktop_access[0]);

@@ -352,7 +352,7 @@ static void aim(struct qoo_audience *audience) {
 		audience->near.id = near;
 		return;
 	}
-	struct wlr_box box = qoo_desktop_full(output, audience->desktop) ? output->box :
+	struct wlr_box box = !output->home && qoo_desktop_full(output, audience->desktop) ? output->box :
 		output->usable;
 	if (wlr_box_empty(&box)) {
 		return;
@@ -1067,7 +1067,7 @@ static void sides(struct qoo_audience *audience, bool on) {
 	int l = 0, t = 0, r = audience->width, b = audience->height;
 	int bar = audience->server->panel_height;
 	if (on) {
-		struct wlr_box box = qoo_desktop_full(output, audience->desktop) ? output->box :
+		struct wlr_box box = !output->home && qoo_desktop_full(output, audience->desktop) ? output->box :
 			output->usable;
 		double x = audience->mx + (box.x - output->box.x - audience->x) * audience->zoom;
 		double y = audience->my + (box.y - output->box.y - audience->y) * audience->zoom;
@@ -1131,6 +1131,34 @@ void qoo_own_drawn(struct qoo_audience *audience, bool dark) {
 	qoo_own_people(audience);
 }
 
+/* Called on the way in, before the shadow is made, and after a resize.
+ * One audience can have several devices, but has only one logical size. */
+void qoo_own_match_home(struct qoo_cursor *cursor, struct qoo_output *out) {
+	struct qoo_audience *a = own_of(cursor);
+	if (!a || a->who != qoo_home_owner(out) ||
+			(a->width == out->box.width && a->height == out->box.height) ||
+			!qoo_home_size_valid(a->width, a->height) ||
+			!qoo_view_home_room(out, a->width, a->height) ||
+			!qoo_home_resize(out, a->width, a->height)) return;
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &out->server->toplevels, link) {
+		if (w->output == out && !qoo_toplevel_on_plane(w)) qoo_toplevel_refit(w);
+	}
+	for (int i = 0; i < out->ndesktops; i++) qoo_own_forget(out, i);
+	qoo_homes_save(out->server);
+}
+
+static int match_home(void *data) {
+	struct qoo_audience *a = data;
+	struct qoo_output *out;
+	qoo_cursor_desktop(a->cursor, &out);
+	if (out && out->home) {
+		qoo_own_match_home(a->cursor, out);
+		qoo_views_sync(a->server);
+	}
+	return 0;
+}
+
 /* ---- coming and going ------------------------------------------------------ */
 
 bool qoo_own_begin(struct qoo_audience *audience) {
@@ -1182,6 +1210,7 @@ bool qoo_own_begin(struct qoo_audience *audience) {
 
 /* (While it is still known whose picture it is.) */
 void qoo_own_end(struct qoo_audience *audience) {
+	if (audience->home_size) wl_event_source_remove(audience->home_size);
 	struct qoo_server *server = audience->server;
 	struct qoo_cursor *cursor = audience->cursor;
 	if (cursor) {
@@ -1302,6 +1331,12 @@ void qoo_own_resize(struct qoo_audience *audience, int width, int height, int de
 	}
 	audience->width = width;
 	audience->height = height;
+	if (cursor && audience->output && audience->output->home &&
+			audience->who == qoo_home_owner(audience->output)) {
+		if (!audience->home_size) audience->home_size =
+			wl_event_loop_add_timer(audience->server->loop, match_home, audience);
+		if (audience->home_size) wl_event_source_timer_update(audience->home_size, 180);
+	}
 	bool sharper = dense != audience->dense;
 	audience->dense = dense;
 	audience->noticed = 0; // (it is as wide as there is room)

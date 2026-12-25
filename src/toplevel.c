@@ -1083,6 +1083,34 @@ void qoo_toplevel_reflow(struct qoo_server *server) {
 	}
 }
 
+/* A temporary move for a smaller home isn't a decision about where to
+ * keep this window. A move by hand, even on the small screen, is. */
+void qoo_home_original(struct qoo_toplevel *w, int *x, int *y) {
+	if (w->fitted.home && w->output && w->fitted.home == w->output->home &&
+			*x == w->fitted.x && *y == w->fitted.y) {
+		*x = w->fitted.from_x;
+		*y = w->fitted.from_y;
+	}
+}
+
+static void fit_at_home(struct qoo_toplevel *w, struct wlr_box *box) {
+	const struct wlr_box *area = &w->output->usable;
+	qoo_home_original(w, &box->x, &box->y);
+	w->fitted.home = 0;
+	/* Leave even a partly visible window where it was if its top can
+	 * still be reached. A widget has no title bar to pull it by. */
+	if (box->x + box->width >= 80 && box->x <= area->width - 80 &&
+			box->y >= area->y && box->y <= area->y + area->height - QOO_TITLEBAR - QOO_BORDER &&
+			(!w->widget || wlr_box_contains_point(area, box->x + box->width - 1,
+				box->y + box->height - 1))) return;
+	w->fitted.from_x = box->x;
+	w->fitted.from_y = box->y;
+	put_inside(box, area);
+	w->fitted.x = box->x;
+	w->fitted.y = box->y;
+	w->fitted.home = w->output->home;
+}
+
 /* One window: fit it to its screen as it is now. */
 void qoo_toplevel_refit(struct qoo_toplevel *toplevel) {
 	if (!toplevel->mapped || toplevel_being_dragged(toplevel) ||
@@ -1096,9 +1124,25 @@ void qoo_toplevel_refit(struct qoo_toplevel *toplevel) {
 		return;
 	}
 	next = frame;
+	bool home = toplevel->output && toplevel->output->home;
+	if (home && !qoo_plane_on(toplevel->output, 0)) {
+		if (toplevel->tile != QOO_TILE_NONE) {
+			fit_at_home(toplevel, &toplevel->saved);
+		} else if (toplevel->fullscreen) {
+			fit_at_home(toplevel, &toplevel->unfull);
+		} else {
+			fit_at_home(toplevel, &next);
+			/* Moving it should not ask the client to round its size again. */
+			if (next.x != frame.x || next.y != frame.y) {
+				wlr_scene_node_set_position(&toplevel->tree->node, next.x, next.y);
+				qoo_arrange_changed_of(toplevel);
+			}
+			return;
+		}
+	}
 	if (toplevel->fullscreen) {
 		if (toplevel->output && !wlr_box_empty(&toplevel->output->box)) {
-			next = toplevel->output->box;
+			next = home ? toplevel->output->usable : toplevel->output->box;
 		}
 	} else if (toplevel->tile != QOO_TILE_NONE) {
 		qoo_tile_box(&area, toplevel->tile, &next);
@@ -1215,7 +1259,8 @@ void qoo_toplevel_set_fullscreen(struct qoo_toplevel *toplevel, bool fullscreen,
 			toplevel->unfull.height = asked->height +
 				titlebar_height(toplevel) + 2 * QOO_BORDER;
 		}
-		box = toplevel->output->box;
+		/* A screen of one's own always has its bar. */
+		box = toplevel->output->home ? toplevel->output->usable : toplevel->output->box;
 	} else {
 		box = toplevel->unfull;
 	}

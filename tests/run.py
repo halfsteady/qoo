@@ -17897,6 +17897,155 @@ def test_homes_full_and_pinned(s):
     s.alive()
 
 
+def home_size(s, who):
+    home = homes(s)[who]
+    return home["width"], home["height"]
+
+
+def wait_for_home_size(s, who, width, height):
+    wait_for(lambda: home_size(s, who) == (width, height),
+             f"home {who} to fit {width}x{height}")
+
+
+def test_homes_size_owner(s):
+    """Only the owner's screen sizes the home. A visitor stays and sees it change."""
+    alex = Own(s, "Alex", "1280x760", home=True)
+    study = f"home:{alex.who}"
+    s.cmd("desktop-infinite", study, 1, "off")
+    wait_for_home_size(s, alex.who, 1280, 760)
+    paper = Told(s, alex.cursor)
+    w = paper.new("paper")
+    s.cmd("place", w, 180, 160)
+    kim = Own(s, "Kim", "1100x640", home=True)
+    level(s, kim.cursor, "desktop", study, 1, "see")
+    kim.cmd("desktop", "home", alex.who)
+    s.cmd("audience", kim.id, "size", "1440x900")
+    time.sleep(0.5)
+    assert home_size(s, alex.who) == (1280, 760)
+    assert kim.spot("paper")
+    s.cmd("audience", alex.id, "size", "1920x1080")
+    wait_for_home_size(s, alex.who, 1920, 1080)
+    assert alex.see()["zoom"] == 1 and kim.see()["zoom"] == 0.75
+    assert kim.now()["home"] == alex.who
+    paper.do("spot", "paper", 0, 0, 300, 200, "336699", "frame")
+    assert kim.pixel(*kim.spot("paper", 100, 100)) == (0x33, 0x66, 0x99)
+    s.cmd("audience", alex.id, "end")
+    assert kim.spot("paper")
+    back = Own(s, "Alex", "1152x720", home=True)
+    assert back.now()["home"] == alex.who
+    wait_for_home_size(s, alex.who, 1152, 720)
+    assert kim.now()["home"] == alex.who and kim.spot("paper")
+    back.cmd("desktop", 1)
+    s.cmd("audience", back.id, "size", "1366x768")
+    back.cmd("desktop", "home")
+    wait_for_home_size(s, alex.who, 1366, 768)
+    assert back.see()["zoom"] == 1 and kim.spot("paper")
+
+
+def test_homes_size_restart(s):
+    """A phone keeps the usual size, or the one last used on a larger screen."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex", "390x750@3", home=True)
+        assert home_size(q, alex.who) == (1600, 900)
+        q.cmd("audience", alex.id, "size", "1440x800")
+        wait_for_home_size(q, alex.who, 1440, 800)
+        q.cmd("audience", alex.id, "size", "390x750@3")
+        time.sleep(0.5)
+        assert home_size(q, alex.who) == (1440, 800)
+    with home.session("again") as q:
+        who = person(q, "Alex")
+        assert home_size(q, who) == (1440, 800)
+        phone = Own(q, "Alex", "390x750@3", home=True)
+        assert phone.now()["home"] == who and home_size(q, who) == (1440, 800)
+
+
+def test_homes_size_windows(s):
+    """A resize fits the tiles, keeps ordinary windows reachable and respects a move."""
+    alex = Own(s, "Alex", "1920x1080", home=True)
+    top = s.cmd("panel")["height"]
+    app = Told(s, alex.cursor)
+    floating, moved, tile, full = (app.new(name) for name in ("paper", "moved", "tile", "full"))
+    s.cmd("place", floating, 1550, 800)
+    s.cmd("place", moved, 1450, 750)
+    s.cmd("tile", tile, "right")
+
+    def box(window):
+        w = s.windows()[window]
+        return w["x"], w["y"], w["width"], w["height"]
+
+    original = box(floating)
+    for width, height in ((1280, 760), (1366, 768), (1920, 1080)):
+        s.cmd("audience", alex.id, "size", f"{width}x{height}")
+        wait_for_home_size(s, alex.who, width, height)
+        wait_for(lambda: box(tile) == (width // 2, top, width // 2, height - top), "right half")
+        x, y, w, h = box(floating)
+        assert x < width and top <= y < height and (w, h) == original[2:]
+        if width == 1280:
+            s.cmd("place", moved, 120, 150)
+    assert box(floating) == original and place(s, moved) == (120, 150)
+    s.cmd("tile", tile, "max")
+    s.cmd("fullscreen", full, "on")
+    for width, height in ((1280, 760), (1920, 1080)):
+        s.cmd("audience", alex.id, "size", f"{width}x{height}")
+        wait_for_home_size(s, alex.who, width, height)
+        area = (0, top, width, height - top)
+        wait_for(lambda: box(full) == box(tile) == area, "full and maximized below the bar")
+        assert alex.see()["zoom"] == 1
+    s.cmd("fullscreen", full, "off")
+    assert box(floating) == original
+
+
+def test_homes_size_page(s):
+    """A page moves temporarily and returns to its original saved position."""
+    alex = Own(s, "Alex", "1920x1080", home=True)
+    mark = s.cmd("widget-page", text=f"by={alex.cursor}\npage=study\nwidth=400\nheight=300\n")["mark"]
+    w = s.spawn_window(1, f"env QOO_WIDGET_PAGE={mark} foot -T StudyPage -w 400x300 -e cat")["id"]
+    s.cmd("place", w, 1450, 720)
+    kept = s.windows()[w]["kept"]
+    s.cmd("audience", alex.id, "size", "1280x760")
+    wait_for_home_size(s, alex.who, 1280, 760)
+    assert place(s, w)[0] < 1280
+    s.cmd("audience", alex.id, "size", "1920x1080")
+    wait_for_home_size(s, alex.who, 1920, 1080)
+    assert place(s, w) == (1450, 720) and s.windows()[w]["kept"] == kept
+
+
+def test_homes_size_infinite(s):
+    """A smaller view of an infinite home leaves distant windows and tiles alone."""
+    alex = Own(s, "Alex", "1920x1080", home=True)
+    s.cmd("desktop-infinite", f"home:{alex.who}", 1, "on")
+    app = Told(s, alex.cursor)
+    a, b = app.new("paper"), app.new("tile")
+    s.cmd("place", a, 1680, 900)
+    s.cmd("tile", b, "right")
+    wait_for(lambda: s.windows()[b]["width"] == 960, "tile on the plane")
+    before = place(s, a), place(s, b)
+    for width, height in ((1280, 760), (1920, 1080)):
+        s.cmd("audience", alex.id, "size", f"{width}x{height}")
+        wait_for_home_size(s, alex.who, width, height)
+        assert (place(s, a), place(s, b)) == before and s.windows()[b]["width"] == 960
+
+
+def test_homes_size_pixels(s):
+    """On a 1920x1080 screen each app pixel fills one pixel of the picture."""
+    alex = Own(s, "Alex", "1920x1080", home=True)
+    s.cmd("desktop-infinite", f"home:{alex.who}", 1, "off")
+    wait_for_home_size(s, alex.who, 1920, 1080)
+    app = Told(s, alex.cursor)
+    w = app.new("paper")
+    s.cmd("place", w, 250, 200)
+    alex.cmd("move", 1700, 960)
+    app.do("spot", "paper", 60, 60, 9, 9, "000000", "frame")
+    app.do("spot", "paper", 64, 64, 1, 1, "ffffff", "frame")
+    c = s.windows()[w]["content"]
+    x, y = c["x"] + 64, c["y"] + 64
+    picture = alex.picture()
+    assert picture.size == (1920, 1080) and alex.see()["zoom"] == 1
+    assert picture.getpixel((x, y)) == (255, 255, 255)
+    assert picture.crop((x - 4, y - 4, x + 5, y + 5)).getbbox() == (4, 4, 5, 5)
+
+
 def test_homes_change_of_screen(s):
     """Only physical outputs come and go. A visitor can resize, lock and
     disconnect while on somebody else's desktop."""
@@ -27385,6 +27534,8 @@ TESTS = [
     test_what_was_closed_before_is_closed,
     test_lending_says_yes_once,
     test_homes_full_and_pinned, test_homes_change_of_screen, test_homes_sleep, test_homes_twenty,
+    test_homes_size_owner, test_homes_size_restart, test_homes_size_pixels,
+    test_homes_size_windows, test_homes_size_page, test_homes_size_infinite,
     test_homes_notifications, test_homes_notices_from_apps,
     test_homes_archive, test_homes_slow_start, test_homes_foreign,
     test_homes_invited_people_stay, test_homes_move_offer,

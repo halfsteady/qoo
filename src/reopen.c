@@ -538,6 +538,7 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 			!qoo_has(qoo_level_of(who, w, NULL), QOO_USE)) return false;
 	struct wlr_box box;
 	qoo_toplevel_floating_box(w, &box);
+	qoo_home_original(w, &box.x, &box.y);
 	*p = (struct place){
 		.desk = qoo_ordinary_number(out, w->desktop),
 		.x = box.x - out->box.x, .y = box.y - out->box.y,

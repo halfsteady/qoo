@@ -231,6 +231,7 @@ void qoo_cursor_put(struct qoo_cursor *cursor, struct qoo_output *output,
 	cursor->away_output = cursor->away ? output : NULL;
 	cursor->away_desktop = desktop;
 	if (!output->home) cursor->desks = output->serial;
+	else if (cursor->own) qoo_own_match_home(cursor, output);
 }
 
 /* It is on a desktop of this screen from now on: so its pointer is there. */
@@ -725,6 +726,7 @@ void qoo_toplevel_send_to(struct qoo_toplevel *toplevel, struct qoo_output *outp
 	int dy = output->usable.y - (old ? old->usable.y : frame.y);
 	bool was_visible = qoo_toplevel_visible(toplevel);
 	toplevel->home.screen[0] = '\0';
+	toplevel->fitted.home = 0;
 	toplevel->output = output;
 	toplevel->desktop = desktop;
 	toplevel->nparked = 0;

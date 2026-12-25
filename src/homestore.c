@@ -17,7 +17,7 @@
 #include "qoo.h"
 
 #define MAGIC "qoo-homes 1\n"
-enum { MAX_BYTES = 4 * 1024 * 1024 };
+enum { MAX_BYTES = 4 * 1024 * 1024, MAX_HOMES = 4096 };
 
 struct qoo_home_store {
 	char path[544];
@@ -73,7 +73,16 @@ static void save_person(GString *text, struct qoo_person *who) {
 		who->account[0] ? who->account : who->name);
 }
 
-static void save_home(GString *text, struct qoo_output *out) {
+/* The v1 roster rejects unknown records. Put sizes first among the views,
+ * under names no home can have. Older readers ignore these absent screens
+ * and use 1600x900. Rewriting views there may discard the sizes. */
+#define SIZE_VIEW "main|HOME-size-"
+
+static void save_home(GString *text, GString *sizes, struct qoo_output *out) {
+	if (out->box.width != 1600 || out->box.height != 900) {
+		g_string_append_printf(sizes, SIZE_VIEW "%016" PRIx64 "|1|%d %d 1\n",
+			out->home, out->box.width, out->box.height);
+	}
 	struct qoo_access *a = &out->desktop_access[0];
 	g_string_append_printf(text, "home|%016" PRIx64 "|%08x|%d|%s|%s\n", out->home,
 		out->desktop_color[0], out->planes[0].on, qoo_level_name(a->everyone), out->desktop_names[0]);
@@ -106,11 +115,12 @@ void qoo_homes_save(struct qoo_server *server) {
 	wl_list_for_each(who, &server->people, link) {
 		if (who->stays && enroll(who)) save_person(text, who);
 	}
+	g_autoptr(GString) sizes = g_string_new("views\n");
 	struct qoo_output *out;
 	wl_list_for_each(out, &server->homes, link) {
-		if (qoo_home_owner(out) || qoo_home_has_windows(out)) save_home(text, out);
+		if (qoo_home_owner(out) || qoo_home_has_windows(out)) save_home(text, sizes, out);
 	}
-	g_string_append(text, "views\n");
+	g_string_append(text, sizes->str);
 	g_string_append(text, qoo_homes_records(server, true));
 	g_string_append(text, "reopen\n");
 	g_string_append(text, qoo_homes_records(server, false));
@@ -140,6 +150,7 @@ struct binding {
 struct saved_home {
 	uint64_t id;
 	unsigned color;
+	int width, height;
 	bool infinite;
 	char *name, *backdrop;
 	struct qoo_access access;
@@ -188,7 +199,7 @@ static bool restore(struct qoo_server *server, char *text) {
 			char *on = line ? strsep(&line, "|") : NULL;
 			int level = line ? qoo_level_by_name(strsep(&line, "|")) : -1;
 			if (!hex(color, 8) || !on || (strcmp(on, "1") && strcmp(on, "0")) ||
-					level <= QOO_UNSAID || !line || strlen(line) >= 32 || count >= 4096) return false;
+					level <= QOO_UNSAID || !line || strlen(line) >= 32 || count >= MAX_HOMES) return false;
 			for (int i = 0; i < count; i++) {
 				if (g_array_index(homes, struct saved_home, i).id == id) return false;
 			}
@@ -212,6 +223,29 @@ static bool restore(struct qoo_server *server, char *text) {
 	char *views = text + 6, *reopen = strstr(views - 1, "\nreopen\n");
 	if (!reopen) return false;
 	*++reopen = '\0';
+	/* An older writer may have forgotten a home since it last saved views.
+	 * Ignore its stale size rather than applying it to a different home. */
+	for (int i = 0; g_str_has_prefix(views, SIZE_VIEW); i++) {
+		char *line = strsep(&views, "\n") + strlen(SIZE_VIEW);
+		char *number = strsep(&line, "|");
+		if (i >= MAX_HOMES || !views || !hex(number, 16) ||
+				!line || strncmp(line, "1|", 2)) return false;
+		line += 2;
+		char *x = strsep(&line, " "), *y = strsep(&line, " ");
+		guint64 width, height;
+		if (!line || strcmp(line, "1") ||
+				!g_ascii_string_to_unsigned(x, 10, 1, G_MAXINT, &width, NULL) ||
+				!g_ascii_string_to_unsigned(y, 10, 1, G_MAXINT, &height, NULL) ||
+				!qoo_home_size_valid(width, height)) return false;
+		uint64_t id = strtoull(number, NULL, 16);
+		for (int j = 0; j < count; j++) {
+			h = &g_array_index(homes, struct saved_home, j);
+			if (h->id != id) continue;
+			h->width = width;
+			h->height = height;
+			break;
+		}
+	}
 	server->home_store->records[true] = g_strdup(views);
 	server->home_store->records[false] = g_strdup(reopen + 7);
 	for (int i = 0; i < count; i++) {
@@ -223,6 +257,7 @@ static bool restore(struct qoo_server *server, char *text) {
 		if (h->backdrop) strcpy(out->home_backdrop, h->backdrop);
 		out->planes[0].on = h->infinite;
 		out->desktop_access[0] = h->access;
+		if (h->width) qoo_home_resize(out, h->width, h->height);
 	}
 	for (int i = 0; i < n; i++) {
 		struct qoo_person *who = people[i].who;
