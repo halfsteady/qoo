@@ -881,6 +881,7 @@ bool qoo_window_share(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_leve
 		qoo_reopen_access_changed(toplevel);
 	}
 	qoo_access_after(toplevel->server);
+	qoo_toplevel_refresh_focus(toplevel); // (its title says so)
 	return done;
 }
 
@@ -890,16 +891,35 @@ enum qoo_level qoo_window_said(struct qoo_person *by, struct qoo_toplevel *tople
 	return level || !qoo_window_sharer(by, toplevel) ? level : qoo_access_said(&toplevel->shared, who);
 }
 
+/* Would anybody have something else if this were what is said of it by admins? */
+static bool matters(struct qoo_toplevel *toplevel, const struct qoo_access *access) {
+	struct qoo_access was = toplevel->access;
+	bool other = false;
+	struct qoo_person *who;
+	wl_list_for_each(who, &toplevel->server->people, link) {
+		enum qoo_level now = qoo_level_of(who, toplevel, NULL);
+		toplevel->access = *access;
+		other = other || now != qoo_level_of(who, toplevel, NULL);
+		toplevel->access = was;
+	}
+	enum qoo_level all = qoo_level_everyone(toplevel);
+	toplevel->access = *access;
+	other = other || all != qoo_level_everyone(toplevel);
+	toplevel->access = was;
+	return other;
+}
+
 /* And they say this. What an admin says of what they have opened themselves is said as its
- * owner, which is so again when it is opened another time; and as an admin only where that
- * is not enough, as it is more than may be done there. False: as above. */
+ * owner, which is so again when it is opened another time; and as an admin too only where
+ * that is not enough, as it is more than somebody may do there. (Of an agent or a guest
+ * nothing is kept: that is an admin's to say, as ever.) False: as above. */
 bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who,
 		enum qoo_level level) {
 	struct qoo_server *server = toplevel->server;
 	struct qoo_person *of = who ? qoo_person_by_id(server, who) : NULL;
 	if (!by->admin) {
 		return qoo_window_share(toplevel, who, level);
-	} else if (!qoo_window_sharer(by, toplevel) || (of && of->admin)) {
+	} else if (!qoo_window_sharer(by, toplevel) || (of && (of->admin || of->agent || of->outside))) {
 		return qoo_window_say(toplevel, who, level);
 	}
 	level = of_window(level);
@@ -907,15 +927,18 @@ bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32
 	struct qoo_access shared = toplevel->shared, access = toplevel->access;
 	bool done = qoo_access_say(&toplevel->shared, who, level);
 	qoo_access_say(&toplevel->access, who, QOO_UNSAID);
-	if (done && level && level != (of ? qoo_level_of(of, toplevel, NULL) : qoo_level_everyone(toplevel))) {
-		done = qoo_access_say(&toplevel->access, who, level);
-		/* (That would come before what they have said of single people.) */
-		for (int i = 0; i < QOO_MAX_ACCESS && !who; i++) {
-			uint32_t one = shared.of[i].who;
-			if (one && !qoo_access_said(&toplevel->access, one)) {
-				done = qoo_access_say(&toplevel->access, one, shared.of[i].level) && done;
-			}
+	struct qoo_access as_admin = toplevel->access;
+	bool room = qoo_access_say(&as_admin, who, level);
+	/* (For everybody, that would come before what they have said of single people.) */
+	for (int i = 0; i < QOO_MAX_ACCESS && !who; i++) {
+		uint32_t one = shared.of[i].who;
+		if (one && !qoo_access_said(&as_admin, one)) {
+			room = qoo_access_say(&as_admin, one, shared.of[i].level) && room;
 		}
+	}
+	if (done && level && matters(toplevel, &as_admin)) {
+		done = room;
+		toplevel->access = as_admin;
 	}
 	if (done) {
 		qoo_reopen_access_changed(toplevel);
@@ -940,6 +963,53 @@ void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_acces
 	toplevel->shared = as;
 	qoo_reopen_access_changed(toplevel);
 	qoo_access_after(toplevel->server);
+	qoo_toplevel_refresh_focus(toplevel);
+}
+
+static bool same(const struct qoo_access *a, const struct qoo_access *b) {
+	bool so = a->everyone == b->everyone;
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		so = so && (!a->of[i].who || qoo_access_said(b, a->of[i].who) == a->of[i].level) &&
+			(!b->of[i].who || qoo_access_said(a, b->of[i].who) == b->of[i].level);
+	}
+	return so;
+}
+
+/* What is out of the ordinary with it, for its title: what was said by admins, and by
+ * whoever has opened it if that is not so of all they open. */
+void qoo_window_told(struct qoo_toplevel *toplevel, struct qoo_access *told) {
+	*told = toplevel->access;
+	struct qoo_person *owner = qoo_person_by_id(toplevel->server, toplevel->opened_by);
+	if (!owner || same(&toplevel->shared, &owner->gives)) {
+		return;
+	}
+	told->everyone = told->everyone ? told->everyone : toplevel->shared.everyone;
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		uint32_t who = toplevel->shared.of[i].who;
+		if (who && !qoo_access_said(told, who)) {
+			qoo_access_say(told, who, toplevel->shared.of[i].level);
+		}
+	}
+}
+
+/* Do they keep something of it from anybody? */
+bool qoo_window_kept_back(struct qoo_toplevel *toplevel) {
+	const struct qoo_access *shared = &qoo_window_whole(toplevel)->shared;
+	bool back = shared->everyone && !qoo_has(shared->everyone, QOO_SEE);
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		back = back || (shared->of[i].who && !qoo_has(shared->of[i].level, QOO_SEE));
+	}
+	return back;
+}
+
+/* (The titles of what they have open say what is not as with the rest.) */
+static void tell_titles(struct qoo_person *owner) {
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &owner->server->toplevels, link) {
+		if (toplevel->mapped && toplevel->opened_by == owner->id) {
+			qoo_toplevel_refresh_focus(toplevel);
+		}
+	}
 }
 
 /* It is theirs from now on (0: nobody's), and was that one's before. What they let others do
@@ -957,6 +1027,7 @@ void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was)
 bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level level) {
 	bool done = who == owner->id || qoo_access_say(&owner->gives, who, of_window(level));
 	qoo_gives_save(owner->server);
+	tell_titles(owner);
 	return done;
 }
 
@@ -974,6 +1045,7 @@ int qoo_person_give_now(struct qoo_person *owner) {
 		}
 	}
 	qoo_access_after(owner->server);
+	tell_titles(owner);
 	return n;
 }
 
@@ -982,6 +1054,12 @@ bool qoo_gives_named(struct qoo_person *who) {
 	struct qoo_person *each;
 	wl_list_for_each(each, &who->server->people, link) {
 		if (qoo_access_said(&each->gives, who->id)) {
+			return true;
+		}
+	}
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &who->server->toplevels, link) {
+		if (toplevel->mapped && qoo_access_said(&toplevel->shared, who->id)) {
 			return true;
 		}
 	}

@@ -491,7 +491,8 @@ static void toplevel_render_title(struct qoo_toplevel *toplevel, int chips_w) {
 	}
 	/* (An app of ours that is only for whoever opened it, as the list of widgets is, says
 	 * so only once somebody else was let in.) */
-	struct qoo_access access = toplevel->access;
+	struct qoo_access access;
+	qoo_window_told(toplevel, &access);
 	if (toplevel->hands && !toplevel->widget && access.limited) {
 		access.everyone = QOO_UNSAID;
 	}

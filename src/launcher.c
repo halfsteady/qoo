@@ -149,8 +149,11 @@ void qoo_popup_changed(struct qoo_launcher *launcher) {
 	popup_counts(launcher, true);
 }
 
-/* Was anything said of it, or of the window it belongs to? */
+/* Was anything said of it, or of the window it belongs to; or is it kept from somebody? */
 static bool said_of(struct qoo_toplevel *window) {
+	if (qoo_window_kept_back(window)) {
+		return true;
+	}
 	for (int depth = 0; window && depth < 16; depth++, window = qoo_toplevel_parent(window)) {
 		if (qoo_access_counts(window->server, &window->access)) {
 			return true;

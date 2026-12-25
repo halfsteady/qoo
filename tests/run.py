@@ -4742,6 +4742,8 @@ def test_reopen_what_an_admin_shares(s):
     with home.session("old") as q:
         kim, robin = Own(q, "Kim"), Own(q, "Robin")
         a, b = home.launch(q, "scribble"), home.launch(q, "notebook")
+        q.cmd("place", a, 60, 60)
+        q.cmd("place", b, 700, 450) # (so that neither lies over the other)
         q.cmd("sheet", 1, "mine", a)
         click_row(q, "stop", 1)
         click_row(q, f"let-{kim.who}", 1)
@@ -24268,6 +24270,17 @@ def test_find_what_can_be_said_in_public(s):
     level(s, kim, "level", "box")
     assert names(find_rows(s, 1, "case")) == {"casepublic", "casetheirs"}
     level(s, kim, "level", "use")
+    # And what they keep to themselves is not called by its name on a screen for all.
+    theirs = titled(s, "casetheirs")["id"]
+    s.cmd("send", theirs, "desktop", 3)
+    assert names(find_rows(s, 1, "case")) == {"casepublic", "caseletter", "casetheirs"}
+    s.cmd("person", "everyone", "shared", theirs, "see")
+    assert "casetheirs" in names(find_rows(s, 1, "case"))
+    for whom in ("everyone", kim):
+        s.cmd("person", whom, "shared", theirs, "nothing")
+        assert names(find_rows(s, 1, "case")) == {"casepublic", "caseletter"}, whom
+        s.cmd("person", whom, "shared", theirs, "default")
+    assert "casetheirs" in names(find_rows(s, 1, "case"))
     assert steady(s, guest.id) == before
     s.cmd("launcher", 1, "close")
     own = find_rows(s, alex.cursor, "case")["windows"]

@@ -1160,7 +1160,8 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	struct qoo_toplevel *toplevel;
 	int n = 0;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
-		bool said = qoo_access_said(&toplevel->access, who->id) != QOO_UNSAID;
+		bool said = (by ? qoo_window_said(by->who, toplevel, who->id) :
+			qoo_access_said(&toplevel->access, who->id)) != QOO_UNSAID;
 		if (!limits || !toplevel->mapped || n > WINDOWS_MOST ||
 				(!said && toplevel->opened_by != who->id)) {
 			continue;

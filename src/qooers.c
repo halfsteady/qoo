@@ -529,7 +529,7 @@ static int add_windows(struct qoo_qooers *app, struct qoo_person *who, int x, in
 		snprintf(word, sizeof(word), "%s%s", qoo_level_short(level), why == QOO_WHY_OPENED ? who->agent ?
 			", it is its own" : ", it is theirs" : why == QOO_WHY_DESKTOP ? ", as its desktop" :
 			why == QOO_WHY_DESKTOP_ALL || why == QOO_WHY_WINDOW_ALL ? ", as everybody" :
-			why == QOO_WHY_SHARED ? ", as it is shared" : why == QOO_WHY_PERSON ? ", as above" : "");
+			why == QOO_WHY_SHARED && !said ? ", as it is shared" : why == QOO_WHY_PERSON ? ", as above" : "");
 		int chip = qoo_page_chip_width(word);
 		snprintf(id, sizeof(id), "title-%u", window->id);
 		struct piece *p = qoo_page_add(app, PANE_PAGE, LOOK_WINDOW, DO_NOTHING, id,

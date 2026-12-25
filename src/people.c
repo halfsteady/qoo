@@ -396,7 +396,7 @@ bool qoo_person_admin(struct qoo_person *who, bool admin) {
 	qoo_access_after(who->server);
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &who->server->toplevels, link) {
-		if (qoo_access_said(&toplevel->access, who->id)) {
+		if (qoo_access_said(&toplevel->access, who->id) || qoo_access_said(&toplevel->shared, who->id)) {
 			qoo_toplevel_refresh_focus(toplevel); // (its title says so, or does no longer)
 		}
 	}

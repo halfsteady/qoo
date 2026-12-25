@@ -1502,6 +1502,8 @@ bool qoo_window_sharer(struct qoo_person *who, struct qoo_toplevel *toplevel);
 enum qoo_level qoo_window_lets(struct qoo_person *who, struct qoo_toplevel *toplevel);
 bool qoo_window_share(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
 enum qoo_level qoo_window_said(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who);
+void qoo_window_told(struct qoo_toplevel *toplevel, struct qoo_access *told);
+bool qoo_window_kept_back(struct qoo_toplevel *toplevel);
 bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who,
 	enum qoo_level level);
 void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like);

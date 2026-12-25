@@ -1262,7 +1262,9 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 			SAY("\nStarted by %.60s", toplevel->started_by);
 		}
 		char names[200];
-		qoo_access_words(server, &toplevel->access, names, sizeof(names));
+		struct qoo_access told;
+		qoo_window_told(toplevel, &told);
+		qoo_access_words(server, &told, names, sizeof(names));
 		if (names[0]) {
 			names[0] = (char)toupper((unsigned char)names[0]);
 			SAY("\n%s", names);
