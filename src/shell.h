@@ -179,6 +179,7 @@ struct qoo_launcher *qoo_popup_create(struct qoo_cursor *cursor);
 void qoo_launcher_load_apps(struct qoo_launcher *launcher);
 void qoo_launcher_fade(struct qoo_launcher *launcher, struct wlr_scene_buffer *tag);
 void qoo_popup_changed(struct qoo_launcher *launcher);
+void qoo_popup_frame(cairo_t *cr, int w, int h, const float *owner);
 void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 	int height);
 

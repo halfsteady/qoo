@@ -3862,12 +3862,7 @@ void qoo_sheet_render(struct qoo_launcher *launcher) {
 		return;
 	}
 	const float *owner = cursor->color;
-	qoo_rounded_rect(cr, 0, 0, w, h, 12);
-	cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], 1.0);
-	cairo_fill(cr);
-	qoo_rounded_rect(cr, 2, 2, w - 4, h - 4, 10);
-	cairo_set_source_rgba(cr, 0.12, 0.13, 0.16, 1.0);
-	cairo_fill(cr);
+	qoo_popup_frame(cr, w, h, owner);
 
 	int tw, th;
 	if (sheet->kind == SHEET_SETTINGS) {
