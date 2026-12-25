@@ -13112,6 +13112,8 @@ bool wlr_scene_output_commit(void *output, const void *options) {
         os.unlink(busy)
         wait_for(lambda: lines()[-1] == "shown", "what changed to be seen", timeout=2)
         # One that refuses for good is left in peace after a while...
+        if time.time() % 60 > 55:
+            time.sleep(60.2 - time.time() % 60)  # (the clock in the bar is something new, too)
         before = len(lines())
         open(busy, "w").close()
         q.cmd("place", window, 100, 100)
