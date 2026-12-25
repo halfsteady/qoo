@@ -270,6 +270,10 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 	if (!toplevel->server->ipc_cursor && toplevel->opened_by) {
 		fprintf(out, ",\"opened_by\":%u", toplevel->opened_by);
 	}
+	if (!toplevel->server->ipc_cursor && !qoo_access_none(&toplevel->shared)) {
+		fputs(",\"shared\":", out);
+		qoo_access_write(out, &toplevel->shared);
+	}
 	fprintf(out, ",\"pid\":%d,\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d",
 		(int)toplevel->cseat->pid, box.x, box.y, box.width, box.height);
 	fprintf(out, ",\"content\":{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}"

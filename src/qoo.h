@@ -225,6 +225,7 @@ enum qoo_why {
 	QOO_WHY_DESKTOP,     // of them, on this desktop
 	QOO_WHY_DESKTOP_ALL, // of this desktop, for everybody
 	QOO_WHY_PERSON,      // it is what they may do in general
+	QOO_WHY_SHARED,      // whoever has opened it lets them do no more
 	QOO_WHY_KEPT,        // they are being kept to another desktop, for now
 };
 
@@ -264,6 +265,7 @@ struct qoo_person {
 	enum qoo_level most;  // and never more than this
 	struct qoo_keep keep[QOO_MAX_KEEPS]; // where they are kept to, and nowhere
 	int nkeeps;                          // else (0: they are not being kept)
+	struct qoo_access gives; // what others may do with what they open, to begin with
 	struct qoo_had *had; // what they may do, before something was said (access.c)
 	struct qoo_history *history; // recent notifications, only while known here
 	char was_on[32];     // the screen whose desktop their own screen was at
@@ -922,6 +924,7 @@ struct qoo_toplevel {
 	char started_by[64];
 	uint32_t opened_by;       // the person or agent whose own it is, by that
 	struct qoo_access access; // and what was said of it
+	struct qoo_access shared; // and what they let others do with it, as far as others may
 	char reopen_id[128];
 	uint32_t reopened; // the launch that placed it, if any
 	bool widget;             // it lies on the desktop, below the windows (widget.c)
@@ -1453,6 +1456,7 @@ void qoo_person_key(FILE *out, struct qoo_person *who);
 struct qoo_person *qoo_person_of_key(struct qoo_server *server, const char *key);
 bool qoo_access_keep(struct qoo_server *server, FILE *out, const struct qoo_access *access);
 void qoo_access_kept(struct qoo_server *server, struct qoo_access *access, char *words);
+void qoo_shared_kept(struct qoo_server *server, struct qoo_access *shared, char *words);
 bool qoo_access_saved(struct qoo_server *server, const char *name);
 bool qoo_access_saved_at(struct qoo_server *server, uint32_t seat);
 bool qoo_kept_off(struct qoo_person *who, struct qoo_output *output, int desktop);
@@ -1490,6 +1494,16 @@ void qoo_access_after(struct qoo_server *server);
 #define QOO_WINDOW_FULL "The list of permissions for this window is full. Remove one before adding another."
 bool qoo_window_say(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
 bool qoo_window_allow_one(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
+struct qoo_toplevel *qoo_window_whole(struct qoo_toplevel *toplevel);
+bool qoo_window_sharer(struct qoo_person *who, struct qoo_toplevel *toplevel);
+enum qoo_level qoo_window_lets(struct qoo_person *who, struct qoo_toplevel *toplevel);
+bool qoo_window_share(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
+void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like);
+void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was);
+bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level level);
+int qoo_person_give_now(struct qoo_person *owner);
+void qoo_gives_save(struct qoo_server *server);
+void qoo_gives_load(struct qoo_server *server);
 void qoo_access_forget(struct qoo_server *server, uint32_t who);
 void qoo_access_write(FILE *out, const struct qoo_access *access);
 void qoo_access_cursors(struct qoo_server *server, FILE *out,

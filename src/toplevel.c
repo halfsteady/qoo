@@ -1644,8 +1644,8 @@ static void opened_for(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
 	bool boxed = cs->door && qoo_door_boxed(cs->door);
 	struct qoo_grant *from = cs->door ? qoo_grant_by_id(server, qoo_door_grant(cs->door)) :
 		qoo_grant_by_mark(server, environ_of(cs->pid, "QOO_LOAN="));
+	uint32_t was = toplevel->opened_by, by = 0;
 	toplevel->loan = 0;
-	toplevel->opened_by = 0;
 	if (toplevel->mapped) qoo_access_keep_limits(&toplevel->access);
 	else toplevel->access = (struct qoo_access){0};
 	if (boxed || (how == OPENED_THERE && cs->door)) {
@@ -1657,7 +1657,7 @@ static void opened_for(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
 			cursor_behind(server, cs->pid, cs) == cursor)))) {
 		qoo_access_say(&toplevel->access, cursor->who->id, QOO_ALL);
 	} else if (!grant && cursor && !cursor->who->outside) {
-		toplevel->opened_by = cursor->who->id;
+		by = cursor->who->id;
 		/* Where they may open nothing it comes of a window that they were let use,
 		 * and is theirs like that one; unless something was said of it before. */
 		if (!qoo_may_open(cursor) && cursor->focus && qoo_may_use(cursor, cursor->focus) &&
@@ -1668,9 +1668,7 @@ static void opened_for(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
 	struct qoo_grant *loan = toplevel->loan ?
 		qoo_grant_by_id(server, toplevel->loan) : NULL;
 	struct qoo_cursor *its = loan ? qoo_cursor_by_id(server, loan->cursor) : NULL;
-	if (its) {
-		toplevel->opened_by = its->who->id;
-	}
+	qoo_window_opened(toplevel, its ? its->who->id : by, was);
 	/* (A program that is an agent's says so, whoever asked it for this.) */
 	snprintf(toplevel->started_by, sizeof(toplevel->started_by), "%s",
 		cs->door ? qoo_door_label(cs->door) : toplevel->loan ?

@@ -598,6 +598,11 @@ static char *kept_words(struct qoo_toplevel *toplevel, bool all) {
 		qoo_access_keep(toplevel->server, out, &limits);
 		fputc('\n', out);
 	}
+	if (all) { // (also if nothing was said: that is how it is shared, then)
+		fputs("shared=", out);
+		qoo_access_keep(toplevel->server, out, &toplevel->shared);
+		fputc('\n', out);
+	}
 	fclose(out);
 	return words;
 }
@@ -681,7 +686,7 @@ void qoo_widgets_obey(struct qoo_server *server) {
 }
 
 struct kept {
-	char output[32], owner[64], *limits;
+	char output[32], owner[64], *limits, *shared;
 	int desktop, x, y, width, height;
 	uint32_t by;
 	bool place, near, every, top, above, window;
@@ -727,6 +732,8 @@ static struct kept kept_read(char *words) {
 			snprintf(kept.owner, sizeof(kept.owner), "%s", value);
 		} else if (!strcmp(line, "limits")) {
 			kept.limits = value;
+		} else if (!strcmp(line, "shared")) {
+			kept.shared = value;
 		}
 	}
 	kept.place = x && y;
@@ -961,6 +968,9 @@ void qoo_widget_limits(struct qoo_toplevel *toplevel) {
 	if (kept.limits) {
 		qoo_access_kept(toplevel->server, &toplevel->access, kept.limits);
 	}
+	if (kept.shared) {
+		qoo_shared_kept(toplevel->server, &toplevel->shared, kept.shared);
+	}
 	free(words);
 }
 
@@ -986,9 +996,12 @@ static bool put(struct qoo_toplevel *toplevel, const char *restore) {
 	toplevel->loan = 0;
 	toplevel->started_by[0] = '\0';
 	toplevel->access = (struct qoo_access){0};
-	toplevel->opened_by = owner ? owner->id : 0;
+	qoo_window_opened(toplevel, owner ? owner->id : 0, 0);
 	if (kept.limits) {
 		qoo_access_kept(server, &toplevel->access, kept.limits);
+	}
+	if (kept.shared) {
+		qoo_shared_kept(server, &toplevel->shared, kept.shared);
 	}
 	struct qoo_output *output = kept.output[0] ? qoo_output_by_name(server, kept.output) : NULL;
 	struct wlr_box box;

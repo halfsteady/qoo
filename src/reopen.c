@@ -15,12 +15,13 @@
 #include "shell.h"
 
 #define TERMINAL "qoo.terminal"
-enum { LIMIT = QOO_SPAWN_TABLE, LINE = 320, FIELD = 54,
-	RECORD = LINE + FIELD * (QOO_MAX_ACCESS + 1) };
+enum { LIMIT = QOO_SPAWN_TABLE, LINE = 320, FIELD = 66,
+	RECORD = LINE + 2 * FIELD * (QOO_MAX_ACCESS + 1) };
 enum { ABOVE = 1, STICKY = 2, PLANE = 4, DESK_POS = 8 };
 
 struct place {
 	struct qoo_access limits;
+	struct qoo_access shared; // what whoever opened it lets others do with it
 	char person[44], screen[64], id[128];
 	int desk, x, y, width, height, tile, flags;
 	int tile_x, tile_y; // the screenful filled by a tile on an infinite desktop
@@ -181,8 +182,9 @@ static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *
 	 * transfer a name's restriction to a signed-in namesake. */
 	while (*known && line) {
 		char *to = strsep(&line, "|");
-		int level = qoo_level_by_name(strsep(&to, ":"));
-		if (!to || level <= QOO_UNSAID || level == QOO_ALL) continue;
+		bool shared = to[0] == '~'; // (said by whoever has opened it)
+		int level = qoo_level_by_name(strsep(&to, ":") + shared);
+		if (!to || level <= QOO_UNSAID || (level == QOO_ALL && !shared)) continue;
 		uint32_t whom = 0;
 		if (strcmp(to, "*")) {
 			if (!resolve(server, to, &whom)) continue;
@@ -192,7 +194,8 @@ static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *
 			}
 			if (!whom) continue;
 		}
-		qoo_access_limit(&p->limits, whom, level);
+		if (shared) qoo_access_say(&p->shared, whom, level);
+		else qoo_access_limit(&p->limits, whom, level);
 	}
 	return true;
 }
@@ -527,6 +530,9 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 	snprintf(p->screen, sizeof(p->screen), "%s", w->home.screen[0] ?
 		w->home.screen : out->wlr_output->name);
 	qoo_window_limits(w, &p->limits);
+	p->shared = w->shared;
+	/* (Where it is not as all that they open now, that has to be said.) */
+	if (qoo_access_none(&w->shared) && !qoo_access_none(&who->gives)) p->shared.everyone = QOO_ALL;
 	identify(p->person, who);
 	strcpy(p->id, w->reopen_id);
 	return valid(p);
@@ -538,6 +544,27 @@ void qoo_reopen_gone(struct qoo_toplevel *w) {
 	if (r && !r->disabled && describe(w, &gone.place)) {
 		r->gone[r->ngone++ % LIMIT] = gone;
 	}
+}
+
+/* "|see:n:Alex|nothing:*", each with that before it. False: there is no room. */
+static bool write_said(struct qoo_server *server, const struct qoo_access *access,
+		const char *before, char *text, size_t *used) {
+	for (int j = -1; j < QOO_MAX_ACCESS; j++) {
+		char key[44] = "*";
+		enum qoo_level level = access->everyone;
+		if (j >= 0) {
+			if (!access->of[j].who) continue;
+			struct qoo_person *who = qoo_person_by_id(server, access->of[j].who);
+			if (!who || (!who->stays && !who->seat) || who->agent || who->outside) continue;
+			identify(key, who);
+			level = access->of[j].level;
+		}
+		if (!level) continue;
+		int len = snprintf(text + *used, FIELD, "|%s%s:%s", before, qoo_level_name(level), key);
+		if (len < 0 || len >= FIELD) return false;
+		*used += len;
+	}
+	return true;
 }
 
 static void add(struct place *places, int *n, const struct place *p) {
@@ -588,21 +615,8 @@ static bool remember(struct qoo_reopen *r, bool access_changed) {
 			p->tile, p->flags, tile, p->id);
 		if (len < 0 || len >= LINE) return false;
 		used += len;
-		for (int j = -1; j < QOO_MAX_ACCESS; j++) {
-			char key[44] = "*";
-			enum qoo_level level = p->limits.everyone;
-			if (j >= 0) {
-				if (!p->limits.of[j].who) continue;
-				struct qoo_person *who = qoo_person_by_id(r->server, p->limits.of[j].who);
-				if (!who || (!who->stays && !who->seat) || who->agent || who->outside) continue;
-				identify(key, who);
-				level = p->limits.of[j].level;
-			}
-			if (!level) continue;
-			len = snprintf(text + used, FIELD, "|%s:%s", qoo_level_name(level), key);
-			if (len < 0 || len >= FIELD) return false;
-			used += len;
-		}
+		if (!write_said(r->server, &p->limits, "", text, &used) ||
+				!write_said(r->server, &p->shared, "~", text, &used)) return false;
 		text[used++] = '\n';
 		text[used] = '\0';
 	}
@@ -891,6 +905,7 @@ void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *l) {
 	struct offer *o = for_launch(r, l);
 	if (!o) o = by_hand(r, l);
 	if (!o) return;
+	if (!qoo_access_none(&o->place.shared)) qoo_window_share_like(w, &o->place.shared);
 	struct qoo_access *limits = &o->place.limits;
 	if (limits->everyone) qoo_access_limit(&w->access, 0, limits->everyone);
 	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
@@ -958,7 +973,8 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 			 * to a fallback cursor before the exact launch was known. */
 			if (l->orphan) qoo_access_keep_limits(&w->access);
 			struct qoo_person *who = whose(w->server, o);
-			w->opened_by = person(who) ? who->id : starter->id;
+			qoo_window_opened(w, person(who) ? who->id : starter->id, w->opened_by);
+			if (!qoo_access_none(&o->place.shared)) qoo_window_share_like(w, &o->place.shared);
 			w->reopened = l->number;
 		}
 	} else {

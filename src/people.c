@@ -166,6 +166,7 @@ void qoo_person_removed(struct qoo_server *server, uint32_t seat) {
 				qoo_desktops_save(output);
 			}
 			qoo_kept_save(server);
+			qoo_gives_save(server);
 			seat_save(server, seat, NULL);
 			return;
 		}
@@ -326,6 +327,7 @@ bool qoo_person_forget(struct qoo_person *who) {
 	qoo_people_save(server);
 	qoo_access_renamed(server, name, NULL);
 	qoo_kept_save(server);
+	qoo_gives_save(server);
 	qoo_panel_update(server);
 	return true;
 }
@@ -423,6 +425,7 @@ void qoo_person_like(struct qoo_person *who, const char *name, const float color
 		if (strcmp(was, who->name)) { // (what was said of them is kept by name)
 			qoo_access_renamed(who->server, was, who->name);
 			qoo_kept_save(who->server);
+			qoo_gives_save(who->server);
 		}
 	}
 }
@@ -466,6 +469,12 @@ static void write_person(struct qoo_person *who, FILE *out) {
 		qoo_level_name(who->most), qoo_has(who->level, QOO_OPEN) ? "true" : "false",
 		who->stays ? "true" : "false", qoo_person_named(who) ? "true" : "false");
 	qoo_level_write(out, who->level, false);
+	fputs(",\"gives\":", out);
+	if (qoo_access_none(&who->gives)) {
+		fputs("null", out);
+	} else {
+		qoo_access_write(out, &who->gives);
+	}
 	fputs(",\"kept\":", out);
 	for (int i = 0; i < who->nkeeps; i++) {
 		fputs(i ? "," : "{", out);
@@ -536,6 +545,7 @@ void qoo_people_write(struct qoo_server *server, FILE *out) {
 #define USAGE "usage: person new NAME | person named NAME | person signed [owner] ACCOUNT LOGIN NAME | " \
 	"person ID|everyone window WINDOW LEVEL | " \
 	"person ID|everyone desktop OUTPUT N LEVEL | person ID level LEVEL | " \
+	"person ID|everyone shared WINDOW LEVEL | person ID gives ID|everyone LEVEL | person ID gives now | " \
 	"person ID admin on|off | person ID opens on|off | person ID enter on|off | person ID forget  (LEVEL: see, move, type, close, " \
 	"open, with a + between; or nothing, box, all, default, or use, which is see+type+open)"
 
@@ -595,6 +605,32 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		}
 		const char *why = qoo_desktop_change(output, desktop, who, (enum qoo_level)level);
 		if (why) return why;
+	} else if (!strcmp(what, "shared")) { // (as whoever has opened it would say it)
+		struct qoo_toplevel *toplevel =
+			qoo_toplevel_by_id(server, (uint32_t)atoi(qoo_next_word(&rest)));
+		int level = qoo_level_by_name(qoo_next_word(&rest));
+		if (!toplevel || !toplevel->mapped || toplevel != qoo_window_whole(toplevel)) {
+			return "no such window";
+		} else if (level < 0) {
+			return USAGE;
+		} else if (!qoo_window_share(toplevel, id, (enum qoo_level)level)) {
+			return QOO_WINDOW_FULL;
+		}
+	} else if (who && !strcmp(what, "gives")) {
+		char *whom = qoo_next_word(&rest);
+		if (!strcmp(whom, "now")) {
+			fprintf(out, "{\"ok\":true,\"windows\":%d}", qoo_person_give_now(who));
+			return NULL;
+		}
+		bool to_all = !strcmp(whom, "everyone");
+		struct qoo_person *to = to_all ? NULL :
+			qoo_person_by_id(server, (uint32_t)strtoul(whom, NULL, 10));
+		int level = qoo_level_by_name(qoo_next_word(&rest));
+		if ((!to_all && !to) || level < 0) {
+			return USAGE;
+		} else if (!qoo_person_give(who, to ? to->id : 0, (enum qoo_level)level)) {
+			return QOO_WINDOW_FULL;
+		}
 	} else if (who && !strcmp(what, "level")) {
 		int level = qoo_level_by_name(qoo_next_word(&rest));
 		if (level <= QOO_UNSAID) {
@@ -643,4 +679,5 @@ void qoo_people_init(struct qoo_server *server) {
 	wl_list_init(&server->people);
 	people_load(server);
 	qoo_kept_load(server);
+	qoo_gives_load(server);
 }

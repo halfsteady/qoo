@@ -4698,6 +4698,43 @@ def test_reopen_old_waiting_tile(s):
         assert place(q, w) == (260, 120), q.windows()[w]
 
 
+def test_reopen_what_is_shared(s):
+    """What somebody has said of their windows is so for them again when these are opened again,
+    and they can still change it. So it is if somebody else has them opened again."""
+    home = Reopening(s)
+    for turn in ("theirs", "an admin's"):
+        with home.session("old " + turn[:2]) as q:
+            alex, kim = Own(q, "Alex" + turn[:2]), Own(q, "Kim" + turn[:2])
+            for name in ("scribble", "notebook", "colours"):
+                w = home.launch(q, name, alex.cursor)
+                if name == "scribble":
+                    q.cmd("person", "everyone", "shared", w, "nothing")
+                    q.cmd("person", kim.who, "shared", w, "see+move")
+                q.cmd("person", alex.who, "gives", "everyone", "box" if name == "notebook" else "see")
+        with home.session("new " + turn[:2]) as q:
+            alex, kim = Own(q, "Alex" + turn[:2]), Own(q, "Kim" + turn[:2])
+            by = alex.cursor if turn == "theirs" else 1
+            home.offer(q, 3, by)
+            home.back(q, by)
+            a, b, c = [titled(q, name + "_MARKER") for name in ("SCRIBBLE", "NOTEBOOK", "COLOURS")]
+            assert {w["opened_by"] for w in (a, b, c)} == {alex.who}, (a, b, c)
+            assert a["shared"] == {"everyone": "nothing", "people": {str(kim.who): "see+move"}}, a
+            assert b["shared"]["everyone"] == "see" and c["shared"]["everyone"] == "box", (b, c)
+            assert not [w for w in (a, b, c) if "access" in w], (a, b, c)
+            sees = lambda: {w.get("title", "a box") for w in kim.see()["windows"]}
+            assert sees() == {"SCRIBBLE_MARKER", "NOTEBOOK_MARKER", "a box"}
+            q.cmd("person", "everyone", "shared", a["id"], "default")
+            q.cmd("person", kim.who, "shared", a["id"], "default")
+            q.cmd("close", b["id"])
+            q.cmd("close", c["id"])
+            wait_for(lambda: len(q.windows()) == 1, "the others to go")
+            assert q.q.cmd("click", kim.cursor, *kim.spot("SCRIBBLE_MARKER"))["ok"]
+            q.cmd("close", a["id"])
+            wait_for(lambda: not q.windows(), "them to go")
+            time.sleep(0.6)
+        os.path.exists(home.state) and os.unlink(home.state)
+
+
 def test_reopen_screen_limits(s):
     """Two desktops fall onto one, but their windows keep different limits."""
     home, out = Reopening(s), "HEADLESS-1"
@@ -15532,6 +15569,153 @@ def test_everybody_may_do_everything(s):
 test_everybody_may_do_everything.env = {"QOO_AGENT_WINDOWS": None}
 
 
+def test_what_somebody_shares(s):
+    """Whoever has opened a window says what others may do with it, all of them or one by name.
+    That only takes away: from what they may do there anyway, and an admin's word on the window
+    counts before it."""
+    s.cmd("move", 1, 1500, 850)
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    share, agent = lend(s, "windows=all", "claude")
+    typed = os.path.join(s.dir, "typed")
+    w = s.spawn_window(alex.cursor, f"foot -T diary sh -c 'cat > {typed}'")["id"]
+    assert s.windows()[w]["opened_by"] == alex.who and "shared" not in s.windows()[w]
+
+    def seen(who):
+        there = [n for n in who.see()["windows"] if n.get("title") == "diary" or n.get("box")]
+        if not there or there[0].get("box"):
+            return "box" if there else "nothing"
+        return "use" if s.q.cmd("click", who.cursor, *who.spot("diary"))["ok"] else "see"
+    told = lambda: next((set(n.get("can", ["box"])) for n in agent.cmd("windows")["windows"] if n["id"] == w), set())
+    assert (seen(alex), seen(kim), told()) == ("use", "use", may("all", True)), (seen(alex), seen(kim), told())
+
+    shared = lambda who, level: s.cmd("person", who, "shared", w, level)
+    shared("everyone", "see")
+    assert s.windows()[w]["shared"] == {"everyone": "see", "people": {}}
+    assert (seen(alex), seen(kim), told()) == ("use", "see", {"see"})
+    s.cmd("type", alex.cursor, text="mine\n")
+    expect_file(typed, "mine\n")
+    assert s.cmd("click", 1, s.windows()[w]["x"] + 40, s.windows()[w]["y"] + 60)["ok"], "an admin may do everything"
+    shared(kim.who, "use")
+    assert (seen(kim), told()) == ("use", {"see"})
+    shared("everyone", "nothing")
+    assert (seen(alex), seen(kim), told()) == ("use", "use", set())
+    shared(kim.who, "default")
+    assert (seen(alex), seen(kim), told()) == ("use", "nothing", set())
+    shared("everyone", "box")
+    assert (seen(alex), seen(kim)) == ("use", "box")
+
+    # An admin's word on this window counts before it: for one of them, and for all.
+    level(s, kim.cursor, "window", w, "use")
+    assert (seen(kim), told()) == ("use", {"box"})
+    level(s, kim.cursor, "window", w, "default")
+    level(s, "everyone", "window", w, "see")
+    assert (seen(alex), seen(kim), told()) == ("use", "see", {"see"})
+    level(s, "everyone", "window", w, "default")
+    assert (seen(kim), told()) == ("box", {"box"})
+
+    # And nobody gets more of it than what they may do there.
+    shared("everyone", "all")
+    level(s, kim.cursor, "level", "see")
+    level(s, share["cursor"], "desktop", screen_name(s), 1, "box")
+    assert (seen(kim), told()) == ("see", {"box"})
+    shared(kim.who, "all")
+    assert seen(kim) == "see"
+    level(s, kim.cursor, "level", "use")
+    assert seen(kim) == "use"
+    # (Of the one whose it is there is nothing to say.)
+    shared(alex.who, "nothing")
+    assert seen(alex) == "use" and str(alex.who) not in s.windows()[w]["shared"]["people"]
+    s.alive()
+
+
+test_what_somebody_shares.env = {"QOO_AGENT_WINDOWS": None}
+
+
+def test_a_dialog_is_shared_with_its_window(s):
+    """A dialog is for whom its window is, also one that came of what they did in it while they
+    still could."""
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    app = Told(s, alex.cursor)
+    letter = app.new("letter")
+    titles = lambda who: {w.get("title", "a box") for w in who.see()["windows"]}
+    assert s.windows()[letter]["opened_by"] == alex.who and titles(kim) == {"letter"}
+    s.cmd("click", kim.cursor, *kim.spot("letter"))
+    theirs = app.new("theirs", "letter")
+    wait_for(lambda: titles(kim) == {"letter", "theirs"}, "a dialog")
+    for level_, sees in (("nothing", set()), ("box", {"a box"}), ("see", {"letter", "theirs"})):
+        s.cmd("person", "everyone", "shared", letter, level_)
+        assert titles(kim) == sees and titles(alex) == {"letter", "theirs"}, (level_, titles(kim))
+        assert not s.q.cmd("focus", kim.cursor, theirs)["ok"] or s.cursors()[kim.cursor]["focus"] != theirs
+    s.cmd("person", "everyone", "shared", letter, "default")
+    # So it is with what an admin says.
+    level(s, kim.cursor, "window", letter, "nothing")
+    assert titles(kim) == set() and titles(alex) == {"letter", "theirs"}
+    level(s, kim.cursor, "window", letter, "use")
+    s.cmd("click", kim.cursor, *kim.spot("theirs"))
+    assert s.cursors()[kim.cursor]["focus"] == theirs
+    s.alive()
+
+
+def test_what_somebody_opens_is_shared_so(s):
+    """Each says for themselves what others may do with all that they open from then on, and it
+    is kept. What is open already stays as it is, until they say otherwise."""
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    gives = lambda who, *words: s.cmd("person", who.who, "gives", *words)
+    mine = lambda who: next(p for p in s.cmd("people")["people"] if p["id"] == who.who)["gives"]
+    kept = lambda: s.cmd("settings")["settings"].get("gives")
+    titles = lambda who: {w.get("title", "a box") for w in who.see()["windows"]}
+
+    def opened(who, title, x):
+        w = s.spawn_window(who.cursor, f"foot -T {title} -w 500x300 cat")["id"]
+        put(s, w, x, 150)
+        return w
+    first = opened(alex, "first", 20)
+    assert mine(alex) is None and kept() is None
+    gives(alex, "everyone", "nothing")
+    assert mine(alex) == {"everyone": "nothing", "people": {}} and kept() == "n:Alex=*=nothing"
+    second = opened(alex, "second", 540)
+    opened(kim, "third", 1060)
+    assert titles(kim) == {"first", "third"} and titles(alex) == {"first", "second", "third"}
+    gives(alex, kim.who, "see")
+    assert kept() == "n:Alex=*=nothing,n:Kim=see"
+    assert titles(kim) == {"first", "third"}
+    assert gives(alex, "now")["windows"] == 2
+    assert titles(kim) == {"first", "second", "third"}
+    assert s.windows()[first]["shared"] == s.windows()[second]["shared"] == {
+        "everyone": "nothing", "people": {str(kim.who): "see"}}
+    assert not s.q.cmd("click", kim.cursor, *kim.spot("second"))["ok"]
+    # It goes with their name, and with whoever is forgotten.
+    s.cmd("cursor-name", kim.cursor, text="Kim Two")
+    assert kept() == "n:Alex=*=nothing,n:Kim Two=see"
+    s.cmd("audience", kim.id, "end")
+    s.cmd("person", kim.who, "forget")
+    assert kept() == "n:Alex=*=nothing" and s.windows()[first]["shared"]["people"] == {}
+    # What they have open when they go for good is no more open than it was.
+    s.cmd("audience", alex.id, "end")
+    s.cmd("person", alex.who, "forget")
+    assert kept() is None and "opened_by" not in s.windows()[second]
+    robin = Own(s, "Robin")
+    assert titles(robin) == {"third"}
+    s.alive()
+
+
+def test_what_is_shared_that_cannot_be_read(s):
+    """What was kept of it and is damaged gives nobody anything, and says nothing of the others."""
+    people = {p["name"]: p for p in s.cmd("people")["people"]}
+    assert people["Alex"]["gives"]["everyone"] == "nothing"
+    assert people["Kim"]["gives"] == {"everyone": "see", "people": {str(people["Alex"]["id"]): "use"}}
+    assert people["Robin"]["gives"] is None
+    s.cmd("person", people["Robin"]["id"], "gives", "everyone", "see")
+    assert s.cmd("settings")["settings"]["gives"] == \
+        "n:Alex=*=nothing|n:Kim=*=see,n:Alex=use|n:Robin=*=see"
+    s.alive()
+
+
+test_what_is_shared_that_cannot_be_read.settings = (
+    "person.1=Alex|all|#102030\nperson.2=Kim|all|#102030\nperson.3=Robin|all|#102030\n"
+    "gives=n:Alex=*=what|n:Kim=*=see,n:Alex=use,n:Nobody=see|n:Gone=*=see\n")
+
+
 def test_each_thing_by_itself(s):
     """To move a window, to type in it and to close it are three things. Each of them can
     be said without the others, of somebody at a screen of their own and of an agent."""
@@ -25248,7 +25432,7 @@ TESTS = [
     test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
-    test_reopen_screen_round_trip, test_reopen_screen_limits, test_limits_while_a_screen_is_away, test_limits_of_a_screen_that_is_off, test_reopen_what_waited,
+    test_reopen_screen_round_trip, test_reopen_screen_limits, test_reopen_what_is_shared, test_limits_while_a_screen_is_away, test_limits_of_a_screen_that_is_off, test_reopen_what_waited,
     test_reopen_freed_while_away, test_reopen_panned_while_away,
     test_return_to_a_panned_desktop, test_reopen_old_waiting_tile,
     test_reopen_screen_overrides, test_reopen_screen_names, test_reopen_screen_old_access,
@@ -25393,7 +25577,8 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
-    test_how_much_of_a_window, test_each_thing_by_itself,
+    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_a_dialog_is_shared_with_its_window,
+    test_what_somebody_opens_is_shared_so, test_what_is_shared_that_cannot_be_read,
     test_a_window_that_is_only_to_move, test_the_overview_asks_who_may,
     test_what_is_said_is_kept_as_it_is, test_what_was_kept_is_read,
     test_a_box_is_a_box_for_their_own_windows, test_what_comes_of_a_window_they_may_use,
