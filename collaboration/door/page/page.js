@@ -713,6 +713,34 @@ function heldInput(mount) {
   };
 }
 
+// qoo draws the pointer into the picture, so noVNC hides the browser's own. Some
+// browsers on a phone with a mouse (Samsung DeX) say where it is only while a
+// button is down: the picture cannot follow it, and the browser's arrow has to
+// stay. It goes once the mouse is heard of without a button, and comes back when
+// a click turns up somewhere else without a word of the way there.
+{
+  let at, moves = 0;
+  const arrow = shown => $('display').classList.toggle('arrow', shown);
+  const far = event => !at || Math.hypot(event.clientX - at.x, event.clientY - at.y) > 8;
+  const heard = event => { at = { x: event.clientX, y: event.clientY }; };
+  const mouse = (type, then) => addEventListener(type, event => {
+    if (event.pointerType !== 'mouse') return;
+    then(event);
+    heard(event);
+  }, { capture: true, passive: true });
+  mouse('pointermove', event => {
+    if (event.buttons || (at && event.clientX === at.x && event.clientY === at.y)) return;
+    if (++moves === 3) arrow(false);
+  });
+  mouse('pointerdown', event => {
+    if (far(event)) arrow(true);
+    else if (moves >= 3) return;
+    moves = 0; // (One may come with every click. That is not following it.)
+  });
+  mouse('pointerup', () => {});
+  arrow(true);
+}
+
 function allowed(choice, data) {
   if (choice.login !== null) {
     if (data.signin !== true || data.you?.state !== 'in' || data.you.login !== choice.login) return false;

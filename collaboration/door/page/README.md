@@ -76,6 +76,10 @@ For example, if you open a screen on a phone and then join it on a laptop, the p
 
 The main screen always scales locally. Its viewers send no size requests.
 
+## The pointer
+
+qoo draws everybody's pointer into the picture, and noVNC hides the browser's own one over it. Some browsers on a phone with a mouse report where it is only while a button is down, so the pointer in the picture stays behind. The page shows the browser's arrow until three moves without a button have come in. It shows it again when a click arrives more than 8 CSS pixels from where the mouse was last reported. Fingers and pens change nothing. Without those moves, whatever appears when you point at something in qoo needs a click there.
+
 ## Typing and clipboard
 
 The toolbar identifies a personal screen as **My view · shared windows**. On small screens this shrinks to a status dot. The signed-in owner sees a gold shield and **Admin · main screen**, shortened to **Admin** on phones. Without sign-in the main screen says **Main, shared**. Both main screen labels stay visible when the toolbar collapses. Everyone watching the main screen can see what you do there. **Full screen in this browser** only changes your browser.
