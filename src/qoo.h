@@ -1501,6 +1501,9 @@ struct qoo_toplevel *qoo_window_whole(struct qoo_toplevel *toplevel);
 bool qoo_window_sharer(struct qoo_person *who, struct qoo_toplevel *toplevel);
 enum qoo_level qoo_window_lets(struct qoo_person *who, struct qoo_toplevel *toplevel);
 bool qoo_window_share(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_level level);
+enum qoo_level qoo_window_said(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who);
+bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who,
+	enum qoo_level level);
 void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like);
 void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was);
 bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level level);
@@ -1770,6 +1773,7 @@ void qoo_toplevel_hide(struct qoo_toplevel *toplevel, bool hidden);
 bool qoo_toplevel_showing(struct qoo_toplevel *toplevel);
 void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch);
 void qoo_toplevel_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor);
+void qoo_toplevel_close(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor);
 struct qoo_launch *qoo_launch_by_number(struct qoo_server *server, uint32_t number);
 enum qoo_level qoo_level_told(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 const char *qoo_window_ask(struct qoo_server *server, struct qoo_grant *grant,
@@ -1825,6 +1829,7 @@ const char *qoo_widget_ticket(const char *kept);
 bool qoo_widget_acted(struct qoo_server *server, int pid, uint32_t person, bool *all);
 bool qoo_widget_above(struct qoo_toplevel *toplevel, bool on);
 bool qoo_widget_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by);
+bool qoo_widget_asks(struct qoo_toplevel *toplevel);
 void qoo_widget_visited(struct qoo_toplevel *toplevel, struct qoo_cursor *by);
 void qoo_widget_past(struct qoo_cursor *by, struct qoo_toplevel *pressed);
 void qoo_widgets_find(struct qoo_server *server, struct qoo_cursor *by, const char *what,

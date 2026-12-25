@@ -4735,6 +4735,102 @@ def test_reopen_what_is_shared(s):
         os.path.exists(home.state) and os.unlink(home.state)
 
 
+def test_reopen_what_an_admin_shares(s):
+    """An admin lets just one person use a window of theirs, on the page or in the window's
+    menu: that person has it after a restart too, and nobody else."""
+    home = Reopening(s)
+    with home.session("old") as q:
+        kim, robin = Own(q, "Kim"), Own(q, "Robin")
+        a, b = home.launch(q, "scribble"), home.launch(q, "notebook")
+        q.cmd("sheet", 1, "mine", a)
+        click_row(q, "stop", 1)
+        click_row(q, f"let-{kim.who}", 1)
+        for can in ("see", "type"):
+            click_row(q, f"pick-{can}", 1)
+        assert mine_rows(q, 1, "let-")[f"let-{kim.who}"]["said"], mine_rows(q, 1)
+        q.cmd("sheet", 1, "close")
+        q.cmd("sheet", 1, "window", b)
+        pick(q, "who-everyone", "nothing")
+        pick(q, f"who-{kim.who}", "see")
+        assert sheet_row(q, f"who-{kim.who}")["said"] and sheet_row(q, "who-everyone")["said"]
+        assert not sheet_row(q, f"who-{robin.who}")["said"]
+        q.cmd("sheet", 1, "close")
+        for w, level in ((a, "use"), (b, "see")):
+            now = q.windows()[w]
+            assert "access" not in now and now["shared"] == {"everyone": "nothing", "people": {str(kim.who): level}}, now
+        sees = lambda who: {w["title"] for w in who.see()["windows"]}
+        assert sees(kim) == {"SCRIBBLE_MARKER", "NOTEBOOK_MARKER"} and not sees(robin)
+    with home.session("new") as q:
+        kim, robin = Own(q, "Kim"), Own(q, "Robin")
+        home.offer(q, 2)
+        home.back(q)
+        now = [titled(q, name + "_MARKER") for name in ("SCRIBBLE", "NOTEBOOK")]
+        assert sees(kim) == {"SCRIBBLE_MARKER", "NOTEBOOK_MARKER"} and not sees(robin), (now, kim.see(), read(home.state))
+        assert q.q.cmd("click", kim.cursor, *kim.spot("SCRIBBLE_MARKER"))["ok"]
+
+
+def test_an_admin_shares_more_than_there(s):
+    """Where all others see boxes only, an admin can still let them use one window of
+    their own there; and what they had said of one person stays so when it is for everyone."""
+    kim, robin = Own(s, "Kim"), Own(s, "Robin")
+    w = s.spawn_window(1, "foot -T paper -e cat")["id"]
+    s.cmd("person", "everyone", "desktop", screen_name(s), 1, "box")
+    sees = lambda who: [x.get("title", "a box") for x in who.see()["windows"]]
+    row = lambda who: sheet_row(s, f"who-{who.who}")
+    s.cmd("sheet", 1, "window", w)
+    assert sees(kim) == sees(robin) == ["a box"]
+    pick(s, f"who-{robin.who}", "nothing")
+    assert row(robin)["said"] and not sees(robin)
+    pick(s, "who-everyone", "see")
+    wait_for(lambda: sees(kim) == ["paper"], "them to see it")
+    assert not sees(robin) and row(robin)["said"] and not row(kim)["said"], sheet(s)
+    pick(s, f"who-{kim.who}", "use")
+    assert s.windows()[w]["access"]["people"][str(kim.who)] == "use", s.windows()[w]
+    reset(s, f"who-{kim.who}")
+    assert row(kim)["pick"] == "see" and not row(kim)["said"]
+    reset(s, "who-everyone")
+    reset(s, f"who-{robin.who}")
+    now = s.windows()[w]
+    assert "access" not in now and "shared" not in now and sees(kim) == ["a box"], now
+    # As it is on a desktop that is open, nothing has to be said as an admin.
+    s.cmd("person", "everyone", "desktop", screen_name(s), 1, "default")
+    pick(s, "who-everyone", "see")
+    now = s.windows()[w]
+    assert "access" not in now and now["shared"]["everyone"] == "see" and sees(robin) == ["paper"], now
+    # An admin says it of what others have opened as before.
+    theirs = s.spawn_window(kim.cursor, "foot -T kims -e cat")["id"]
+    s.cmd("sheet", 1, "window", theirs)
+    pick(s, f"who-{robin.who}", "nothing")
+    now = s.windows()[theirs]
+    assert now["access"]["people"] == {str(robin.who): "nothing"} and "shared" not in now, now
+    s.alive()
+
+
+def test_reopen_what_is_shared_damaged(s):
+    """What they had kept to themselves is not everybody's because it cannot be read any more."""
+    home = Reopening(s)
+    with home.session("old") as q:
+        alex, kim = Own(q, "Alex"), Own(q, "Kim")
+        for name in ("scribble", "notebook", "colours"):
+            w = home.launch(q, name, alex.cursor)
+            q.cmd("person", "everyone", "shared", w, "nothing" if name == "scribble" else "see")
+            if name == "colours":
+                q.cmd("person", kim.who, "shared", w, "see+move")
+    saved = read(home.state)
+    assert "|~nothing:*" in saved and saved.count("|~see:*") == 2 and "|~see+move:n:Kim" in saved, saved
+    with open(home.state, "w") as f:
+        f.write(saved.replace("|~nothing:*", "|~nothin:*").replace("|~see:*\n", "|~see\n")
+            .replace("|~see+move:n:Kim", "|~see+mo:n:Kim"))
+    with home.session("new") as q:
+        alex, kim = Own(q, "Alex"), Own(q, "Kim")
+        home.offer(q, 3, alex.cursor)
+        home.back(q, alex.cursor)
+        a, b, c = [titled(q, name + "_MARKER") for name in ("SCRIBBLE", "NOTEBOOK", "COLOURS")]
+        assert a["shared"] == b["shared"] == {"everyone": "nothing", "people": {}}, (a, b)
+        assert c["shared"] == {"everyone": "see", "people": {str(kim.who): "nothing"}}, c
+        assert not kim.see()["windows"] and len(alex.see()["windows"]) == 3
+
+
 def test_reopen_screen_limits(s):
     """Two desktops fall onto one, but their windows keep different limits."""
     home, out = Reopening(s), "HEADLESS-1"
@@ -25850,7 +25946,7 @@ TESTS = [
     test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
-    test_reopen_screen_round_trip, test_reopen_screen_limits, test_reopen_limits_of_long_names, test_reopen_what_is_shared, test_limits_while_a_screen_is_away, test_limits_of_a_screen_that_is_off, test_reopen_what_waited,
+    test_reopen_screen_round_trip, test_reopen_screen_limits, test_reopen_limits_of_long_names, test_reopen_what_is_shared, test_reopen_what_is_shared_damaged, test_reopen_what_an_admin_shares, test_an_admin_shares_more_than_there, test_limits_while_a_screen_is_away, test_limits_of_a_screen_that_is_off, test_reopen_what_waited,
     test_reopen_freed_while_away, test_reopen_panned_while_away,
     test_return_to_a_panned_desktop, test_reopen_old_waiting_tile,
     test_reopen_screen_overrides, test_reopen_screen_names, test_reopen_screen_old_access,

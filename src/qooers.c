@@ -503,7 +503,7 @@ static int add_windows(struct qoo_qooers *app, struct qoo_person *who, int x, in
 	struct qoo_toplevel *window;
 	int n = 0;
 	wl_list_for_each(window, &who->server->toplevels, link) {
-		bool said = qoo_access_said(&window->access, who->id) != QOO_UNSAID;
+		bool said = qoo_window_said(app->launcher->cursor->who, window, who->id) != QOO_UNSAID;
 		if (!window->mapped || (!said && window->opened_by != who->id)) {
 			continue;
 		} else if (n == 0) {
@@ -1749,7 +1749,7 @@ static void say(struct qoo_qooers *app, const struct piece *p) {
 		}
 	} else if (of.does == DO_ASK_WINDOW && who) {
 		struct qoo_toplevel *window = qoo_toplevel_by_id(server, of.window);
-		if (window && window->mapped && !qoo_window_say(window, who->id, undo ? level :
+		if (window && window->mapped && !qoo_window_let(by->who, window, who->id, undo ? level :
 				qoo_level_switch(qoo_level_of(who, window, NULL), can))) {
 			refused(by, QOO_WINDOW_FULL);
 		}

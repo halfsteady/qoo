@@ -1159,7 +1159,7 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 		if (toplevel && !qoo_may(cursor, toplevel, QOO_CLOSE)) {
 			qoo_panel_refused(cursor, toplevel, QOO_CLOSE);
 		} else if (toplevel) {
-			wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+			qoo_toplevel_close(toplevel, cursor);
 		}
 		return;
 	}

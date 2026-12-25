@@ -863,7 +863,7 @@ bool qoo_window_allow_one(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_
 /* ---- what they share ------------------------------------------------------- */
 
 /* May they say who else may use it? It is theirs, and no agent's or visitor's. (An admin
- * says it as such: that is qoo_window_say.) */
+ * may of every window: that is qoo_window_say.) */
 bool qoo_window_sharer(struct qoo_person *who, struct qoo_toplevel *toplevel) {
 	return who && !who->agent && !who->outside && who->entry == QOO_ENTRY_IN &&
 		toplevel == qoo_window_whole(toplevel) && qoo_window_own(who, toplevel);
@@ -881,6 +881,50 @@ bool qoo_window_share(struct qoo_toplevel *toplevel, uint32_t who, enum qoo_leve
 		qoo_reopen_access_changed(toplevel);
 	}
 	qoo_access_after(toplevel->server);
+	return done;
+}
+
+/* What one of them has said of it, as an admin or as whoever has opened it. */
+enum qoo_level qoo_window_said(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who) {
+	enum qoo_level level = by->admin ? qoo_access_said(&toplevel->access, who) : QOO_UNSAID;
+	return level || !qoo_window_sharer(by, toplevel) ? level : qoo_access_said(&toplevel->shared, who);
+}
+
+/* And they say this. What an admin says of what they have opened themselves is said as its
+ * owner, which is so again when it is opened another time; and as an admin only where that
+ * is not enough, as it is more than may be done there. False: as above. */
+bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who,
+		enum qoo_level level) {
+	struct qoo_server *server = toplevel->server;
+	struct qoo_person *of = who ? qoo_person_by_id(server, who) : NULL;
+	if (!by->admin) {
+		return qoo_window_share(toplevel, who, level);
+	} else if (!qoo_window_sharer(by, toplevel) || (of && of->admin)) {
+		return qoo_window_say(toplevel, who, level);
+	}
+	level = of_window(level);
+	qoo_access_before(server);
+	struct qoo_access shared = toplevel->shared, access = toplevel->access;
+	bool done = qoo_access_say(&toplevel->shared, who, level);
+	qoo_access_say(&toplevel->access, who, QOO_UNSAID);
+	if (done && level && level != (of ? qoo_level_of(of, toplevel, NULL) : qoo_level_everyone(toplevel))) {
+		done = qoo_access_say(&toplevel->access, who, level);
+		/* (That would come before what they have said of single people.) */
+		for (int i = 0; i < QOO_MAX_ACCESS && !who; i++) {
+			uint32_t one = shared.of[i].who;
+			if (one && !qoo_access_said(&toplevel->access, one)) {
+				done = qoo_access_say(&toplevel->access, one, shared.of[i].level) && done;
+			}
+		}
+	}
+	if (done) {
+		qoo_reopen_access_changed(toplevel);
+	} else {
+		toplevel->shared = shared;
+		toplevel->access = access;
+	}
+	qoo_access_after(server);
+	qoo_toplevel_refresh_focus(toplevel); // (its title says so)
 	return done;
 }
 
@@ -1159,11 +1203,15 @@ void qoo_access_kept(struct qoo_server *server, struct qoo_access *access, char 
 void qoo_shared_kept(struct qoo_server *server, struct qoo_access *shared, char *words) {
 	*shared = (struct qoo_access){0};
 	char *said;
+	bool all = true;
 	while ((said = strsep(&words, ","))) {
 		if (*said && !load_one(server, shared, said, false)) {
 			wlr_log(WLR_ERROR, "it is not known with whom a window was shared: %s", said);
-			qoo_access_say(shared, 0, QOO_NOTHING); // (it was a limit of some kind)
+			all = false;
 		}
+	}
+	if (!all) { // (it was a limit of some kind, whatever else is said there)
+		qoo_access_say(shared, 0, QOO_NOTHING);
 	}
 }
 
@@ -1205,11 +1253,15 @@ void qoo_gives_load(struct qoo_server *server) {
 			*words++ = '\0';
 		}
 		struct qoo_person *who = qoo_person_of_key(server, of);
+		bool all = true;
 		while (who && (said = strsep(&words, ","))) {
 			if (*said && !load_one(server, &who->gives, said, false)) {
 				wlr_log(WLR_ERROR, "what %s shares is not known: %s", who->name, said);
-				qoo_access_say(&who->gives, 0, QOO_NOTHING);
+				all = false;
 			}
+		}
+		if (!all) {
+			qoo_access_say(&who->gives, 0, QOO_NOTHING);
 		}
 	}
 	free(copy);

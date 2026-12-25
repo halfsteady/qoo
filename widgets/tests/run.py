@@ -661,6 +661,7 @@ def test_shared_is_damaged():
                 ("what", "nothing", "nothing"),
                 ("*=wat", "nothing", "nothing"),
                 ("*=use,n:Kim=se", "nothing", "nothing"),
+                ("n:Kim,*=use", "nothing", "nothing"),
                 ("*=nothing,n:Kim=see,n:Robin=", "see", "nothing"),
                 ("*=see,n:Somebody=use", "see", "see")): # (they are not known any more: that is no damage)
             q.stop()
@@ -719,6 +720,8 @@ def test_mine_has_widgets():
         click_row(q.s, "close-it", alex.cursor)
         wait_for(lambda: cards() == {todo, term}, rows)
         wait_for(lambda: ids[0] not in [w["id"] for w in q.run("list")["widgets"]], "it to be taken away")
+        # (Who took it away is known: so it is theirs to put back.)
+        wait_for(lambda: [h.get("who") for h in q.run("history")["history"] if h["what"] == "removed"] == ["Alex"], lambda: q.run("history"))
         assert q.call(op="back", id=ids[0], by=alex.cursor)["ok"]
         assert q.window(ids[0])["opened_by"] == alex.who and q.window(ids[0])["desktop"] == 3
         wait_for(lambda: len(cards()) == 3, "it to be there again")
@@ -1986,6 +1989,9 @@ export default function Reads() {
         q.shot("question")
         # It is under the widget, goes where that goes, and is no part of it: another process.
         a = question(q)
+        q.cmd("sheet", 1, "mine")
+        assert [i for i in mine_rows(q.s, 1) if i.startswith("card-")] == [f"card-{w['id']}"], sheet(q.s) # (nor something that somebody has open)
+        q.cmd("sheet", 1, "close")
         assert a["pid"] != w["pid"] and a["widget"] and a["y"] >= w["y"] + w["height"] and abs(a["x"] - w["x"]) < 40, (w, a)
         q.cmd("place", w["id"], 200, 500)
         wait_for(lambda: (a := question(q)) and a["x"] < 500 and (a["y"] >= 700 or a["x"] >= 500 or a["y"] <= 500 - a["height"]), lambda: question(q))

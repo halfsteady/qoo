@@ -740,7 +740,8 @@ open, too*.
 - That can only take away from what others may do where the window is, with one exception:
   whoever may click and type in it, you can also let move and close it.
 - What an admin says of a window counts before what its owner says, and the owner sees that
-  it does. Admins may do everything.
+  it does. Admins may do everything. With what they have opened themselves they are its
+  owner; there they can also let somebody do more than the desktop allows, until qoo ends.
 - A dialog goes with its window.
 - It is remembered: with the window when it is opened again after a restart, and what you
   said of all that you open by your name.

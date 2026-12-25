@@ -34,10 +34,10 @@ static const char *called(const struct qoo_qooers *app, struct qoo_person *who) 
 }
 
 /* Is that something somebody has opened, and not what belongs to it, or qoo's own list of
- * widgets? */
+ * widgets, or the question whether one of them may have something? */
 static bool whole(struct qoo_toplevel *window) {
 	return window->mapped && window == qoo_window_whole(window) &&
-		!(window->hands && !window->widget);
+		!(window->hands && !window->widget) && !qoo_widget_asks(window);
 }
 
 static bool theirs(const struct qoo_qooers *app, struct qoo_toplevel *window) {
@@ -377,8 +377,8 @@ static enum qoo_level usual(struct qoo_server *server) {
 static enum qoo_level said_of(const struct qoo_qooers *app, struct qoo_toplevel *window,
 		struct qoo_person *who) {
 	struct qoo_cursor *by = by_of(app);
-	return qoo_access_said(!window ? &by->who->gives : qoo_cursor_admin(by) ? &window->access :
-		&window->shared, who ? who->id : 0);
+	uint32_t id = who ? who->id : 0;
+	return window ? qoo_window_said(by->who, window, id) : qoo_access_said(&by->who->gives, id);
 }
 
 /* And what follows from all that is said. */
@@ -400,8 +400,8 @@ static bool settled(const struct qoo_qooers *app, struct qoo_toplevel *window, s
 
 static bool let(struct qoo_qooers *app, struct qoo_toplevel *window, uint32_t who, enum qoo_level level) {
 	struct qoo_cursor *by = by_of(app);
-	bool done = !window ? qoo_person_give(by->who, who, level) : qoo_cursor_admin(by) ?
-		qoo_window_say(window, who, level) : qoo_window_share(window, who, level);
+	bool done = window ? qoo_window_let(by->who, window, who, level) :
+		qoo_person_give(by->who, who, level);
 	if (!done) {
 		qoo_notify_show(by->server, by, "That was not done", QOO_WINDOW_FULL);
 	}
@@ -831,7 +831,7 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 		break;
 	case DO_WIN_CLOSE:
 		if (qoo_may(by, window, QOO_CLOSE)) {
-			wlr_xdg_toplevel_send_close(window->xdg_toplevel);
+			qoo_toplevel_close(window, by);
 		}
 		break;
 	case DO_LET:
@@ -846,13 +846,13 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 				qoo_window_share_like(window, &all);
 				break;
 			}
+			let(app, window, 0, level);
 			struct qoo_person *who;
 			wl_list_for_each(who, &server->people, link) {
-				if (qoo_access_said(&window->access, who->id)) {
-					qoo_window_say(window, who->id, QOO_UNSAID);
+				if (said_of(app, window, who)) {
+					let(app, window, who->id, QOO_UNSAID);
 				}
 			}
-			qoo_window_say(window, 0, level);
 		}
 		break;
 	case DO_GIVE_NOW: {

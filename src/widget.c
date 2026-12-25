@@ -1589,6 +1589,13 @@ bool qoo_widget_acted(struct qoo_server *server, int pid, uint32_t person, bool 
 	return false;
 }
 
+/* Is that the question whether one of them may have something? It goes with that one. (Only
+ * what comes with a ticket can be: no other program is hidden by such a name.) */
+bool qoo_widget_asks(struct qoo_toplevel *toplevel) {
+	const char *id = toplevel->xdg_toplevel->app_id;
+	return toplevel->hands && id && !strcmp(id, "qoo.widget.question");
+}
+
 /* Where one is and whose, for whoever is to bring it back. */
 char *qoo_widget_where(struct qoo_toplevel *toplevel) {
 	return toplevel->widget || toplevel->hands ? kept_words(toplevel, true) : NULL;

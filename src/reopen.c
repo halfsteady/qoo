@@ -180,7 +180,8 @@ static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *
 		*known = id != 0;
 	}
 	/* The suffix is optional. Ignore individual mistakes, and never
-	 * transfer a name's restriction to a signed-in namesake. */
+	 * transfer a name's restriction to a signed-in namesake. (But what they
+	 * shared and cannot be read is not shared: it was theirs to keep back.) */
 	while (*known && line) {
 		char *to = strsep(&line, "|");
 		bool shared = to[0] == '~'; // (said by whoever has opened it)
@@ -189,6 +190,10 @@ static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *
 			continue;
 		}
 		int level = qoo_level_by_name(strsep(&to, ":") + shared);
+		if (shared && (!to || level <= QOO_UNSAID)) {
+			level = QOO_NOTHING;
+			to = to ? to : "*";
+		}
 		if (!to || level <= QOO_UNSAID || (level == QOO_ALL && !shared)) continue;
 		uint32_t whom = 0;
 		if (strcmp(to, "*")) {
@@ -900,12 +905,13 @@ static struct offer *by_hand(struct qoo_reopen *r, struct qoo_launch *l) {
 	return NULL;
 }
 
-/* Before the window enters any list. One launch can open several
- * windows in the same client. Only the first takes the saved place. */
+/* What they had said of it themselves, or that it was nothing. */
 static void shared_again(struct qoo_toplevel *w, const struct place *p) {
 	if (p->plain || !qoo_access_none(&p->shared)) qoo_window_share_like(w, &p->shared);
 }
 
+/* Before the window enters any list. One launch can open several
+ * windows in the same client. Only the first takes the saved place. */
 void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *l) {
 	struct qoo_reopen *r = w->server->reopen;
 	if (!r || r->disabled || w->loan || w->cseat->door || w->started_by[0]) return;

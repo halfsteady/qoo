@@ -1863,11 +1863,6 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		(int)toplevel->cseat->pid, owner ? owner->id : 0);
 }
 
-/* A window that has just opened turns out to have been asked for by
- * another cursor than the one it was given to (an app that was already
- * running opened it, for a launch that was this cursor's): it goes to where
- * that cursor is, and is its. One that was open all along, or that is known
- * to be somebody's, is only gone to. */
 /* Onto the desktop that they are on, to where they point; or, in its `place`, to the same
  * one there. */
 static void to_them(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
@@ -1924,6 +1919,21 @@ void qoo_toplevel_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor
 	qoo_panel_update(toplevel->server);
 }
 
+/* They want it closed. (It was asked whether they may.) A widget is told who takes it away:
+ * they can put it back. */
+void qoo_toplevel_close(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor) {
+	if (toplevel->widget) {
+		qoo_widget_chosen(toplevel, cursor, "remove");
+	} else {
+		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+	}
+}
+
+/* A window that has just opened turns out to have been asked for by
+ * another cursor than the one it was given to (an app that was already
+ * running opened it, for a launch that was this cursor's): it goes to where
+ * that cursor is, and is its. One that was open all along, or that is known
+ * to be somebody's, is only gone to. */
 void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch) {
 	struct qoo_server *server = toplevel->server;
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, launch->cursor_id);

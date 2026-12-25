@@ -434,15 +434,16 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		&output->desktop_access[desktop];
 	add_header(sheet, toplevel ? "Who may do what with it" : "Who may do what on it");
 	enum qoo_level usual = toplevel ? qoo_level_everyone(toplevel) : qoo_level_chosen(server, false);
+	enum qoo_level all = toplevel ? qoo_window_said(by, toplevel, 0) : access->everyone;
 	struct sheet_row *row = add_level(sheet, "who-everyone", "Everyone", action,
-		access->everyone ? access->everyone : usual, access->everyone != QOO_UNSAID);
+		access->everyone ? access->everyone : usual, all != QOO_UNSAID);
 	row->window = toplevel ? toplevel->id : 0;
 	struct qoo_person *who;
 	/* (Nothing said for everyone: then it is what they all may, if that is the
 	 * same for all.) */
 	enum qoo_level first = QOO_UNSAID;
 	wl_list_for_each(who, &server->people, link) {
-		if (who == by || !is_somebody(who) || access->everyone || who->admin ||
+		if (who == by || !is_somebody(who) || all || who->admin ||
 				who->outside) { // (a guest has what was said of them, and no more)
 			continue;
 		}
@@ -468,7 +469,8 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		}
 		char id[48];
 		enum qoo_why why;
-		enum qoo_level said = qoo_access_said(access, who->id);
+		enum qoo_level said = toplevel ? qoo_window_said(by, toplevel, who->id) :
+			qoo_access_said(access, who->id);
 		enum qoo_level level = toplevel ? qoo_level_of(who, toplevel, &why) :
 			qoo_level_on(who, output, desktop, &why);
 		said = why == QOO_WHY_KEPT ? QOO_UNSAID : said; // (it does not count for now)
@@ -4280,7 +4282,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	case ACT_WIN_UNSAY:
 	case ACT_WIN_LEVEL:
-		if ((!row.a || qoo_person_by_id(server, row.a)) && !qoo_window_say(window, row.a, level)) {
+		if ((!row.a || qoo_person_by_id(server, row.a)) && !qoo_window_let(cursor->who, window, row.a, level)) {
 			qoo_notify_show(server, cursor, "That was not done", QOO_WINDOW_FULL);
 		}
 		break;
