@@ -1728,6 +1728,9 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	bool by_name = false;
 	toplevel->reopen_id[0] = '\0';
 	toplevel->reopened = 0;
+	if (qoo_widget_page_awaited(toplevel)) {
+		qoo_widget_page_came(toplevel, environ_of(toplevel->cseat->pid, "QOO_WIDGET_PAGE="));
+	}
 
 	/* Whose it is: the cursor that asked for it, if it said so (it may have
 	 * asked an app that someone else is running); or the app's own. */

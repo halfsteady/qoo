@@ -14,8 +14,8 @@
  * comes in there sees little else. (As with the door for agents: it stops accidents. What
  * keeps a widget from doing harm is the box it is run in, see widgets/src/sandbox.c.)
  *
- * Any other window can be made one too, over the control socket: a page in a browser, say.
- * That one goes on as it was, with its wl_seat.
+ * Any other window can be made one too, over the control socket. That one goes on as it was,
+ * with its wl_seat. So it is with a page in a browser, of which it is said before it comes.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -641,16 +641,26 @@ static int tell_kept(void *data) {
 #define TICKETS 256
 static struct { char name[33]; char *words; } tickets[TICKETS];
 
-const char *qoo_widget_ticket(const char *words) {
-	static int next;
+/* A name that nobody guesses. */
+static bool new_name(char name[33]) {
 	uint8_t some[16];
 	if (getrandom(some, sizeof(some), 0) != sizeof(some)) {
+		return false;
+	}
+	for (size_t i = 0; i < sizeof(some); i++) {
+		snprintf(name + 2 * i, 3, "%02x", some[i]);
+	}
+	return true;
+}
+
+const char *qoo_widget_ticket(const char *words) {
+	static int next;
+	char name[33];
+	if (!new_name(name)) {
 		return NULL;
 	}
 	int at = next++ % TICKETS; // (one that never came is forgotten in the end)
-	for (size_t i = 0; i < sizeof(some); i++) {
-		snprintf(tickets[at].name + 2 * i, 3, "%02x", some[i]);
-	}
+	memcpy(tickets[at].name, name, sizeof(name));
 	free(tickets[at].words);
 	tickets[at].words = strdup(words);
 	return tickets[at].name;
@@ -665,6 +675,41 @@ static char *ticket_take(const char *name) {
 		}
 	}
 	return NULL;
+}
+
+/* A page is a window of a browser, which knows nothing of tickets. Whoever runs the widgets
+ * says what is known of the next one, and then has the browser open it: it is laid where it
+ * goes, for whom it is, before anybody sees it. The browser is known by a mark that it was
+ * started with. That is the same for all of them, for as long as qoo runs: a second page can
+ * come from the browser that is there. */
+#define PAGE_MS 25000 // (a browser that starts for the first time takes its time)
+static struct { char mark[33]; char *words; uint32_t from, window, came; } page;
+
+/* NULL, or nothing: none is awaited any more. */
+const char *qoo_widget_page(const char *words) {
+	free(page.words);
+	page.words = words && *words ? strdup(words) : NULL;
+	page.from = qoo_now_msec();
+	page.window = page.came = 0;
+	return page.mark[0] || new_name(page.mark) ? page.mark : NULL;
+}
+
+/* The one that came of what was said last, or 0. (It may have been closed since.) */
+uint32_t qoo_widget_page_window(void) {
+	return page.came;
+}
+
+bool qoo_widget_page_awaited(struct qoo_toplevel *toplevel) {
+	return page.words && !page.window && !toplevel->hands && !toplevel->widget &&
+		qoo_now_msec() - page.from < PAGE_MS;
+}
+
+/* It is about to be shown for the first time, by a program with that mark. */
+void qoo_widget_page_came(struct qoo_toplevel *toplevel, const char *mark) {
+	if (page.mark[0] && !strcmp(mark, page.mark)) {
+		page.window = toplevel->id;
+		toplevel->widget = true;
+	}
 }
 
 /* It may be somewhere else, or somebody else's. */
@@ -686,7 +731,7 @@ void qoo_widgets_obey(struct qoo_server *server) {
 }
 
 struct kept {
-	char output[32], owner[64], *limits, *shared;
+	char output[32], owner[64], *limits, *shared, *page;
 	int desktop, x, y, width, height;
 	uint32_t by;
 	bool place, near, every, top, above, window;
@@ -734,6 +779,8 @@ static struct kept kept_read(char *words) {
 			kept.limits = value;
 		} else if (!strcmp(line, "shared")) {
 			kept.shared = value;
+		} else if (!strcmp(line, "page")) {
+			kept.page = value;
 		}
 	}
 	kept.place = x && y;
@@ -980,7 +1027,17 @@ static bool put(struct qoo_toplevel *toplevel, const char *restore);
  * before, and nobody is waiting for it. */
 bool qoo_widget_put(struct qoo_toplevel *toplevel) {
 	if (!toplevel->hands) {
-		return false;
+		char *words = page.window == toplevel->id ? page.words : NULL;
+		if (!words) {
+			return false;
+		}
+		page.words = NULL;
+		page.window = 0;
+		page.came = toplevel->id;
+		toplevel->comes_back = true;
+		bool was = put(toplevel, words);
+		free(words);
+		return was;
 	}
 	toplevel->hands->put = true;
 	return put(toplevel, toplevel->hands->restore);
@@ -995,6 +1052,7 @@ static bool put(struct qoo_toplevel *toplevel, const char *restore) {
 	struct qoo_person *owner = by ? by->who : qoo_person_of_key(server, kept.owner);
 	toplevel->loan = 0;
 	toplevel->started_by[0] = '\0';
+	snprintf(toplevel->page, sizeof(toplevel->page), "%s", kept.page ? kept.page : "");
 	toplevel->access = (struct qoo_access){0};
 	qoo_window_opened(toplevel, owner ? owner->id : 0, 0);
 	if (kept.limits) {

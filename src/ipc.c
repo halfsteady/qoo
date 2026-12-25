@@ -295,6 +295,10 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 			qoo_json_string(out, where);
 			free(where);
 		}
+		if (toplevel->widget && toplevel->page[0]) {
+			fputs(",\"page\":", out);
+			qoo_json_string(out, toplevel->page);
+		}
 		fputs(",\"seen_by\":", out);
 		qoo_json_string(out, toplevel->seen_by);
 	}
@@ -1471,6 +1475,23 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			fprintf(out, ",\"ticket\":\"%s\"", ticket);
 		}
 		fputc('}', out);
+	} else if (!strcmp(cmd, "widget-page")) {
+		/* widget-page [KEPT]: the next window of a browser that has the mark this answers
+		 * with in QOO_WIDGET_PAGE is a page, and goes where that says, before anybody sees
+		 * it. (Without KEPT none is awaited any more.) Of KEPT, page=NAME is what `windows`
+		 * will call it, for whoever runs the widgets to find it again.
+		 * widget-page came: which one was it? 0: none yet. */
+		unescape(rest);
+		if (!strcmp(rest, "came")) {
+			fprintf(out, "{\"ok\":true,\"window\":%u}", qoo_widget_page_window());
+			return;
+		}
+		const char *mark = qoo_widget_page(rest);
+		if (!mark) {
+			reply_error(out, "that cannot be done now");
+			return;
+		}
+		fprintf(out, "{\"ok\":true,\"mark\":\"%s\"}", mark);
 	} else if (!strcmp(cmd, "window-open")) {
 		/* window-open WINDOW all|CURSOR on|off: may every agent, or the one
 		 * with that cursor, use this window? */
