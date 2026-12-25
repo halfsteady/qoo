@@ -238,7 +238,8 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 #state.live.shared::before { background: currentColor }
 #bar button, #compact button { background: transparent; color: white; border-color: transparent; border-radius: 12px }
 #bar button:hover, #compact button:hover { background: #ffffff1c }
-#leave, #clipboard, #quick, #quick-clipboard { width: auto; min-height: 42px; padding: 0 12px }
+#bar #follow[aria-pressed="true"] { background: #22568a }
+#leave, #clipboard, #follow, #quick, #quick-clipboard { width: auto; min-height: 42px; padding: 0 12px }
 #handle { width: 48px; min-height: 36px; padding: 3px; opacity: .8 }
 #handle:hover, #handle:focus-visible { opacity: 1 }
 /* Leave the screen name and both text controls visible on narrow phones.

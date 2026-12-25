@@ -35,7 +35,132 @@ function screen(ws, input, probes) {
   ws.send(hello);
 }
 
-async function run(page, main) {
+async function phoneMouse(page, main, input, click, seen) {
+  const button = page.locator('#follow');
+  const canvas = page.locator('#display canvas');
+  const rect = await canvas.boundingBox();
+  const scale = rect.width / 800;
+  const point = (x, y) => [rect.x + x * scale, rect.y + y * scale];
+  const offered = () => button.evaluate(el => !el.hidden);
+  await page.touchscreen.tap(...point(100, 120));
+  await canvas.dispatchEvent('pointerdown', { pointerType: 'pen', clientX: 180, clientY: 100 });
+  await click(...point(200, 100));
+  assert(!await offered(), 'One mouse click, taps and pen should not offer capture');
+  await canvas.evaluate(el => { el.requestPointerLock = undefined; });
+  await click(...point(280, 200));
+  assert(!await offered());
+  assert.match(await page.textContent('#feedback'), /can’t let/);
+  await canvas.evaluate(el => { delete el.requestPointerLock; });
+  await click(...point(300, 200));
+  assert(await offered());
+
+  const start = async () => {
+    await button.evaluate(el => el.click());
+    await page.waitForSelector('#follow[aria-pressed=true]');
+  };
+  const unlocked = async () => {
+    await page.waitForFunction(() => !document.pointerLockElement &&
+      document.getElementById('follow').getAttribute('aria-pressed') === 'false');
+    assert.equal(await canvas.evaluate(el => getComputedStyle(el).cursor), 'default');
+  };
+  const send = (type, buttons = 0, movementX = 0, movementY = 0) =>
+    canvas.dispatchEvent(type, { clientX: 7, clientY: 9, movementX, movementY, buttons, deltaY: 100 });
+  const packets = async () => {
+    await page.waitForTimeout(60);
+    return input.splice(0).filter(m => m[0] === 5)
+      .map(([, mask, a, b, c, d]) => [mask, a * 256 + b, c * 256 + d]);
+  };
+  await button.click();
+  await page.waitForSelector('#follow[aria-pressed=true]');
+  assert.match(await page.textContent('#feedback'), /Esc/);
+  await packets();
+  await send('mousemove', 0, 40 * scale, -20 * scale);
+  await send('mousedown', 1);
+  await send('mousemove', 1, 60 * scale, 40 * scale);
+  await send('mouseup');
+  await send('wheel');
+  assert.deepEqual(await packets(), [[0, 340, 180], [1, 340, 180], [1, 400, 220],
+    [0, 400, 220], [16, 400, 220], [0, 400, 220]]);
+  await page.keyboard.press('Escape');
+  await unlocked();
+
+  // Motion is clamped to the picture. Drags are released at its edge
+  // before focus or the connection is lost, including noVNC's capture.
+  await start();
+  await packets();
+  await send('mousemove', 0, -3000, 3000);
+  await send('mousedown', 1);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await unlocked();
+  const bottom = Math.floor((rect.height - 1) / scale);
+  assert.deepEqual(await packets(), [[0, 0, bottom], [1, 0, bottom], [0, 0, bottom]]);
+  assert(!await page.locator('#noVNC_mouse_capture_elem').isVisible());
+
+  // Locked mouse events target the canvas even over the stop button.
+  await start();
+  const stop = await button.boundingBox();
+  const [x, y] = point(300, 200);
+  await send('mousemove', 0, Math.round(stop.x + stop.width / 2 - x), Math.round(stop.y + stop.height / 2 - y));
+  await send('mousedown', 1);
+  await unlocked();
+  const toolbar = await packets();
+  assert.equal(toolbar.length, 1, 'Only the move should reach the screen under the toolbar');
+  assert.equal(toolbar[0][0], 0);
+  await start();
+  await button.evaluate(el => el.click());
+  await unlocked();
+  await start();
+  await page.evaluate(() => document.exitPointerLock());
+  await unlocked();
+  await start();
+  await page.focus('#typing');
+  await unlocked();
+  await canvas.focus();
+  await start();
+  await page.locator('#clipboard').evaluate(el => el.click());
+  await unlocked();
+  await page.click('#done');
+
+  if (!main) {
+    await start();
+    await send('mousemove'); // Zero movement and drags alone don't help.
+    await send('mousedown', 1);
+    await send('mousemove', 1, 10, 10);
+    await page.waitForFunction(() => !document.pointerLockElement, null, { timeout: 9000 });
+    await unlocked();
+    assert.match(await page.textContent('#feedback'), /without a button/);
+    assert.equal((await packets()).at(-1)[0], 0);
+  }
+
+  await canvas.evaluate(el => {
+    el.requestPointerLock = () => {
+      document.dispatchEvent(new Event('pointerlockerror'));
+      return Promise.reject(new Error('refused'));
+    };
+  });
+  await button.evaluate(el => el.click());
+  await unlocked();
+  assert.match(await page.textContent('#feedback'), /didn’t let/);
+  await canvas.evaluate(el => { delete el.requestPointerLock; });
+  for (const x of [230, 240, 250]) await page.mouse.move(...point(x, 150));
+  assert(!await offered(), 'Capture still offered after ordinary hover resumed');
+  await click(...point(200, 100));
+  await click(...point(300, 200));
+  assert(await offered(), 'Capture should return when hover stops again');
+  await start();
+  await send('mousedown', 1);
+  if (main) {
+    await page.locator('#leave').evaluate(el => el.click());
+    await page.waitForFunction(() => !document.pointerLockElement);
+    assert(!await offered());
+  } else {
+    await seen(true);
+    await unlocked();
+    assert.equal((await packets()).at(-1)[0], 0);
+  }
+}
+
+async function run(page, main, phone = false) {
   const input = [], probes = [], lines = [], errors = [];
   const here = { ok: true, people: [], main: true };
   if (main) {
@@ -130,7 +255,7 @@ async function run(page, main) {
   await answer();
   // Even an unsolicited ServerCutText must leave the device clipboard alone.
   lines.at(-1).send(Buffer.from([3, 0, 0, 0, 0, 0, 0, 1, 65]));
-  await attempt(false);
+  if (!phone) await attempt(false);
 
   // The pointer is in the picture. The browser shows its own arrow as long as it
   // has not said where the mouse is while no button is down.
@@ -143,6 +268,12 @@ async function run(page, main) {
     await send('mousePressed', x, y, true);
     await send('mouseReleased', x, y, false);
   };
+  if (phone) {
+    await phoneMouse(page, main, input, click, seen);
+    assert.deepEqual(errors, []);
+    console.log('PASS', main ? 'admin' : 'personal', 'phone mouse');
+    return;
+  }
   const cursor = () => page.evaluate(() => getComputedStyle(document.querySelector('#display canvas')).cursor);
   const presses = () => input.filter(m => m[0] === 5 && m[1] === 1).length;
   const pressed = presses();
@@ -161,6 +292,7 @@ async function run(page, main) {
   await click(500, 220);
   assert.equal(await cursor(), 'none', 'The arrow came back after a drag');
   await click(120, 300);
+  assert(await page.locator('#follow').evaluate(el => el.hidden), 'Mouse capture offered on a desktop');
   assert.equal(await cursor(), 'default', 'No arrow although nobody said that the mouse went there');
   await send('mousePressed', 120, 300, true);
   for (const x of [140, 170, 200]) await send('mouseMoved', x, 300, true);
@@ -244,6 +376,10 @@ async function run(page, main) {
       const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
       await run(page, main);
       await page.close();
+      const phone = await browser.newPage({ hasTouch: true, deviceScaleFactor: 2,
+        viewport: main ? { width: 1000, height: 750 } : { width: 640, height: 360 } });
+      await run(phone, main, true);
+      await phone.close();
     }
   }
   finally { await browser.close(); }
