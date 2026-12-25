@@ -795,8 +795,9 @@ own desktop*, *Move to desktop 2*), or along with `Mod+Ctrl+Shift+0` and back wi
 - An app that goes full screen there has its desktop beside *Home*, not in anybody else's bar.
 - When somebody is forgotten, their windows are not: an admin finds them in the same list.
 
-What it is like is in `~/.config/qoo/settings.homes`, which only you can read. As everywhere in
-qoo it keeps things tidy between people who mean well: see the end of this section.
+What it is like is in `~/.config/qoo/settings.homes`, which only you can read. As with all of
+this, it keeps things tidy between people who mean well: somebody who may open a terminal has
+one as you.
 
     qooctl homes                                   # all of them, and their windows
     qooctl homes 3                                 # those that cursor 3 may go to
