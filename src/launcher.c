@@ -352,6 +352,24 @@ static void tiles_render(struct qoo_launcher *launcher, cairo_t *cr) {
 	}
 }
 
+/* The first layout at each size asks fontconfig to find a font. Do one
+ * at a time after startup, in the order Apps, Settings, Qooers. The sign
+ * for an infinite desktop can take another search for a fallback font. */
+bool qoo_prepare_popup_font(int index) {
+	static const char *const sizes[] = {
+		"Sans 13", "Sans 9.5", "Sans Bold 12", "Sans 11", "Sans Bold 11",
+		"Sans 9", "Sans Bold 13", "Sans Bold 10", "Sans 8", "Sans Bold 16",
+		"Sans Bold 18", NULL
+	};
+	int h;
+	if (sizes[index]) {
+		qoo_text_size(sizes[index], "Ag…", 0, NULL, &h);
+		return true;
+	}
+	qoo_text_size("Sans 11", "∞", 0, NULL, &h);
+	return false;
+}
+
 static void launcher_render(struct qoo_launcher *launcher) {
 	if (launcher->sheet) {
 		qoo_sheet_render(launcher);
