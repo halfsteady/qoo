@@ -320,6 +320,12 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 		app->exec = strdup("");
 		app->icon = strdup("qoo-qooers");
 		app->builtin = QOO_APP_QOOERS;
+		app = list_add(list);
+		app->name = strdup("Mine");
+		app->detail = strdup("What I have open, on every desktop, and who else may use it");
+		app->exec = strdup("");
+		app->icon = strdup("qoo-mine");
+		app->builtin = QOO_APP_MINE;
 		if (qoo_widgets_there(server)) {
 			app = list_add(list);
 			app->name = strdup("Widgets");
@@ -774,6 +780,15 @@ static bool draw_own_icon(cairo_t *cr, const char *icon, double x, double y, dou
 		cairo_stroke(cr);
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 		draw_person(cr, 8.6, 4, 3.2, 0x59d6a8);
+	} else if (!strcmp(icon, "qoo-mine")) { // a few of them, and whose they are
+		static const double at[3][2] = {{1.5, 2.5}, {13, 2.5}, {1.5, 13.2}};
+		static const unsigned shade[3] = {0x6b9eff, 0x57618a, 0x57618a};
+		for (int i = 0; i < 3; i++) {
+			qoo_rounded_rect(cr, at[i][0], at[i][1], 9.6, 8.8, 2.2);
+			ink(cr, shade[i]);
+			cairo_fill(cr);
+		}
+		draw_person(cr, 17.8, 2.5, 11.4, 0xffb85c);
 	} else if (!strcmp(icon, "qoo-settings")) {
 		ink(cr, 0xa9b1c6);
 		cairo_translate(cr, 12, 12);

@@ -78,6 +78,7 @@ enum qoo_app_builtin {
 	QOO_APP_QOOERS,
 	QOO_APP_WIDGETS,
 	QOO_APP_DESKTOPS,
+	QOO_APP_MINE,
 };
 
 struct qoo_app {
@@ -123,7 +124,7 @@ void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 #define LAUNCHER_WINDOW (-2)
 #define LAUNCHER_REOPEN (-3) // what was open before a restart
 #define LAUNCHER_WINDOWS 5
-#define LAUNCHER_TILES 6
+#define LAUNCHER_TILES 7
 struct qoo_found { // a window that is open, among what was searched for
 	uint32_t id, opening;
 	bool gone; // or not for them any more: the row stays, and says nothing of it

@@ -570,7 +570,7 @@ static bool command_runs(const char *command) {
  * result limit is reached, so the same choices fit as tiles or as rows. */
 static int tiles_take(struct qoo_launcher *launcher, int n) {
 	static const enum qoo_app_builtin order[LAUNCHER_TILES] = {QOO_APP_WIDGETS,
-		QOO_APP_DESKTOPS, QOO_APP_QOOERS, QOO_APP_SETTINGS, QOO_APP_LOCK, QOO_APP_QUIT};
+		QOO_APP_DESKTOPS, QOO_APP_MINE, QOO_APP_QOOERS, QOO_APP_SETTINGS, QOO_APP_LOCK, QOO_APP_QUIT};
 	const struct qoo_app *apps = launcher->apps->apps;
 	int count = launcher->apps->count, first = count;
 	while (first && apps[first - 1].builtin != QOO_APP_NORMAL) first--;
@@ -735,6 +735,9 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 			return false;
 		} else if (app->builtin == QOO_APP_QOOERS) {
 			qoo_qooers_open(cursor, NULL, 0);
+			return false;
+		} else if (app->builtin == QOO_APP_MINE) {
+			qoo_mine_open(cursor, NULL, 0);
 			return false;
 		} else if (app->builtin == QOO_APP_WIDGETS) {
 			qoo_launcher_close(cursor);

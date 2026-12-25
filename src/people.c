@@ -275,7 +275,7 @@ static bool make_room(struct qoo_server *server) {
 	wl_list_for_each(who, &server->people, link) {
 		if ((who->level == qoo_level_chosen(server, false) || who->level == QOO_ALL) && !who->admin &&
 				!who->account[0] && qoo_person_exceptions(who) == 0 &&
-				!who->nkeeps && !who->asked &&
+				!who->nkeeps && !who->asked && !qoo_gives_named(who) &&
 				!qoo_access_saved(server, who->name) && qoo_person_forget(who)) {
 			return true;
 		}

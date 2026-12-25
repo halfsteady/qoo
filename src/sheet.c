@@ -86,7 +86,7 @@ enum action {
 	ACT_ZOOM_IN, ACT_ZOOM_OUT, ACT_ZOOM_RESET, ACT_ZOOM_ALL,
 	ACT_NOTICES, ACT_NOTICE, ACT_CLEAR_NOTICES,
 	ACT_WIN_NEAR, ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
-	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_UNSAY, ACT_WIDGET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
+	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_UNSAY, ACT_WIN_SHARE, ACT_WIDGET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
 	ACT_WIDGET_ADD,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
 	ACT_Q_SCREEN, ACT_Q_LEVEL, ACT_Q_ADMIN, ACT_Q_DESK, ACT_Q_ONLY,
@@ -94,7 +94,7 @@ enum action {
 	ACT_LEND, ACT_LEND_BACK, ACT_LEND_TASK, ACT_LEND_MAY,
 	ACT_LEND_DESKTOP, ACT_LEND_SCREEN, ACT_LEND_APART, ACT_LEND_NAME, ACT_LEND_KEEP,
 	ACT_LEND_GO,
-	ACT_OPEN_SETTINGS, ACT_OPEN_QOOERS, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER, ACT_RESTART, ACT_QUIT,
+	ACT_OPEN_SETTINGS, ACT_OPEN_QOOERS, ACT_OPEN_MINE, ACT_OPEN_AGENTS, ACT_LOCK, ACT_LAUNCHER, ACT_RESTART, ACT_QUIT,
 	ACT_SET_MOD, ACT_SET_LOCK, ACT_SET_SLEEP, ACT_SET_FULLSCREEN, ACT_SET_KEY, ACT_SET_FLAG,
 	ACT_SET_TO, ACT_SET_BACKDROP, ACT_SET_PICTURE,
 	ACT_INSTALL_URL, ACT_INSTALL_REMOVE, ACT_INSTALL_LEND,
@@ -282,6 +282,9 @@ static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 	struct qoo_grant *grant = qoo_lent(cursor);
 	if (action == ACT_WIN_LEVEL || action == ACT_WIN_UNSAY) {
 		return !grant && qoo_cursor_admin(cursor);
+	} else if (action == ACT_WIN_SHARE) {
+		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, window);
+		return !grant && toplevel && qoo_window_sharer(cursor->who, toplevel);
 	} else if (action == ACT_WIN_NEAR) { // (it is only how they look at it)
 		return qoo_own_near_can(cursor, qoo_toplevel_by_id(server, window));
 	} else if (!grant) {
@@ -418,7 +421,7 @@ static const char *why_words(enum qoo_why why) {
 	return why == QOO_WHY_OPENED ? "opened it" :
 		why == QOO_WHY_WINDOW_ALL ? "as for everyone" : why == QOO_WHY_DESKTOP ||
 		why == QOO_WHY_DESKTOP_ALL ? "as on this desktop" :
-		why == QOO_WHY_PERSON ? "by default" : why == QOO_WHY_KEPT ? "for now" : "";
+		why == QOO_WHY_SHARED ? "as it is shared" : why == QOO_WHY_PERSON ? "by default" : why == QOO_WHY_KEPT ? "for now" : "";
 }
 
 /* Everybody, and then one by one: what they may do with a window or, with none,
@@ -428,11 +431,9 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		int desktop) {
 	int action = toplevel ? ACT_WIN_LEVEL : ACT_DESK_LEVEL;
 	const struct qoo_access *access = toplevel ? &toplevel->access :
-		&output->desktop_access[desktop], *around = toplevel ?
-		qoo_window_around(toplevel) : NULL;
+		&output->desktop_access[desktop];
 	add_header(sheet, toplevel ? "Who may do what with it" : "Who may do what on it");
-	enum qoo_level usual = around && around->everyone ? around->everyone :
-		qoo_level_chosen(server, false);
+	enum qoo_level usual = toplevel ? qoo_level_everyone(toplevel) : qoo_level_chosen(server, false);
 	struct sheet_row *row = add_level(sheet, "who-everyone", "Everyone", action,
 		access->everyone ? access->everyone : usual, access->everyone != QOO_UNSAID);
 	row->window = toplevel ? toplevel->id : 0;
@@ -953,6 +954,9 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 	}
 	if (!is_lent(server, by) && qoo_cursor_admin(by)) { // (an agent opens nothing to itself)
 		add_who_rows(sheet, server, by->who, toplevel, NULL, 0);
+	} else if (by && may_do(server, by, ACT_WIN_SHARE, toplevel->id, 0, "")) {
+		add_sep(sheet);
+		add_item(sheet, "share", "Who else may use it…", ACT_WIN_SHARE);
 	}
 	add_sep(sheet);
 	if (!toplevel->widget) {
@@ -1206,6 +1210,7 @@ static bool build_panel_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	sheet->title[0] = '\0';
 	struct sheet_row *row = add_item(sheet, "apps", "Apps…", ACT_LAUNCHER);
 	row->disabled = !qoo_may_open(by);
+	add_item(sheet, "mine", "What I have open…", ACT_OPEN_MINE);
 	if (!qoo_cursor_admin(by)) {
 		add_item(sheet, "settings", "Who is here…", ACT_OPEN_QOOERS);
 		return true;
@@ -4100,7 +4105,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			action <= ACT_DESK_LEVEL) || action == ACT_LIST_DESKTOP) &&
 			row.ref[0] && !screen_of(server, row.ref)) {
 		action = ACT_NONE; // (that screen has been turned off)
-	} else if (!admin && action != ACT_DESK_GO && action != ACT_OPEN_SETTINGS && action != ACT_OPEN_QOOERS &&
+	} else if (!admin && action != ACT_DESK_GO && action != ACT_OPEN_SETTINGS && action != ACT_OPEN_QOOERS && action != ACT_OPEN_MINE &&
 			action != ACT_LIST_DESKTOP && action != ACT_LAUNCHER && action != ACT_DESK_FIT && action != ACT_BACK &&
 			action != ACT_BACK_ONE && action != ACT_WIDGET_ADD && action != ACT_NONE) {
 		action = ACT_NONE; // (the rest is about how qoo is set up)
@@ -4169,6 +4174,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		return false;
 	case ACT_OPEN_QOOERS:
 		qoo_qooers_open(cursor, NULL, row.a);
+		return false;
+	case ACT_OPEN_MINE:
+		qoo_mine_open(cursor, NULL, 0);
 		return false;
 	case ACT_LAUNCHER:
 		qoo_launcher_close(cursor);
@@ -4302,6 +4310,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_WIN_MIN:
 		qoo_toplevel_set_minimized(window, true);
 		break;
+	case ACT_WIN_SHARE:
+		qoo_mine_open(cursor, NULL, qoo_window_whole(window)->id);
+		return false;
 	case ACT_WIN_CLOSE:
 		wlr_xdg_toplevel_send_close(window->xdg_toplevel);
 		break;

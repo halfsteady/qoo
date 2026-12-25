@@ -1671,7 +1671,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		qoo_json_string(out, server->address);
 		fprintf(out, ",\"signin\":%s}", server->address_signs ? "true" : "false");
 	} else if (!strcmp(cmd, "sheet")) {
-		/* sheet CURSOR settings [PAGE] | qooers [PAGE | PERSON] | desktop OUTPUT N |
+		/* sheet CURSOR settings [PAGE] | qooers [PAGE | PERSON] | mine [PAGE | WINDOW] | desktop OUTPUT N |
 		 * window ID | qooer ID | person ID | panel OUTPUT | close: what a right click or the
 		 * launcher would open for that cursor. */
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
@@ -1683,6 +1683,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		} else if (!strcmp(what, "qooers")) {
 			char *page = qoo_next_word(&rest);
 			qoo_qooers_open(cursor, page, (uint32_t)strtoul(page, NULL, 10));
+		} else if (!strcmp(what, "mine")) {
+			char *page = qoo_next_word(&rest);
+			qoo_mine_open(cursor, page, (uint32_t)strtoul(page, NULL, 10));
 		} else if (!strcmp(what, "desktop") || !strcmp(what, "panel")) {
 			struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
 			if (!output) {

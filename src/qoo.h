@@ -1505,6 +1505,7 @@ void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_acces
 void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was);
 bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level level);
 int qoo_person_give_now(struct qoo_person *owner);
+bool qoo_gives_named(struct qoo_person *who);
 void qoo_gives_save(struct qoo_server *server);
 void qoo_gives_load(struct qoo_server *server);
 void qoo_access_forget(struct qoo_server *server, uint32_t who);
@@ -1768,6 +1769,7 @@ void qoo_toplevel_restack(struct qoo_server *server);
 void qoo_toplevel_hide(struct qoo_toplevel *toplevel, bool hidden);
 bool qoo_toplevel_showing(struct qoo_toplevel *toplevel);
 void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch);
+void qoo_toplevel_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor);
 struct qoo_launch *qoo_launch_by_number(struct qoo_server *server, uint32_t number);
 enum qoo_level qoo_level_told(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 const char *qoo_window_ask(struct qoo_server *server, struct qoo_grant *grant,
@@ -1822,6 +1824,7 @@ const char *qoo_widget_door(void);
 const char *qoo_widget_ticket(const char *kept);
 bool qoo_widget_acted(struct qoo_server *server, int pid, uint32_t person, bool *all);
 bool qoo_widget_above(struct qoo_toplevel *toplevel, bool on);
+bool qoo_widget_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by);
 void qoo_widget_visited(struct qoo_toplevel *toplevel, struct qoo_cursor *by);
 void qoo_widget_past(struct qoo_cursor *by, struct qoo_toplevel *pressed);
 void qoo_widgets_find(struct qoo_server *server, struct qoo_cursor *by, const char *what,
@@ -2021,6 +2024,7 @@ void qoo_cursor_unpark(struct qoo_cursor *cursor);
 void qoo_sheet_renumber(struct qoo_output *output, int index, int by);
 void qoo_qooers_renumber(struct qoo_output *output, int index);
 void qoo_qooers_open(struct qoo_cursor *cursor, const char *tab, uint32_t who);
+void qoo_mine_open(struct qoo_cursor *cursor, const char *tab, uint32_t window);
 enum qoo_level qoo_agents_level(struct qoo_server *server);
 void qoo_agents_switch(struct qoo_server *server, enum qoo_can can);
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,

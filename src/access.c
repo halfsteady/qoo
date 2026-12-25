@@ -933,6 +933,17 @@ int qoo_person_give_now(struct qoo_person *owner) {
 	return n;
 }
 
+/* Is there something they share by themselves, or that is said of them in what others do? */
+bool qoo_gives_named(struct qoo_person *who) {
+	struct qoo_person *each;
+	wl_list_for_each(each, &who->server->people, link) {
+		if (qoo_access_said(&each->gives, who->id)) {
+			return true;
+		}
+	}
+	return !qoo_access_none(&who->gives);
+}
+
 /* Somebody has gone for good: their places are free for others. */
 void qoo_access_forget(struct qoo_server *server, uint32_t who) {
 	struct qoo_toplevel *toplevel;

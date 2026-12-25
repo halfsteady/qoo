@@ -1868,6 +1868,55 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
  * running opened it, for a launch that was this cursor's): it goes to where
  * that cursor is, and is its. One that was open all along, or that is known
  * to be somebody's, is only gone to. */
+/* Onto the desktop that they are on, to where they point. */
+static void to_them(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor,
+		struct qoo_output *at, int on) {
+	if (toplevel->output != at) {
+		qoo_toplevel_send_to_output(toplevel, at);
+	}
+	if (toplevel->output == at && toplevel->desktop != on) {
+		qoo_toplevel_send_to_desktop(toplevel, on);
+	}
+	struct wlr_box frame, area;
+	double x, y;
+	qoo_cursor_glass(cursor, &x, &y);
+	qoo_plane_point_for(cursor, toplevel, x, y, &x, &y);
+	toplevel_area(toplevel, &area);
+	if (cursor->own) {
+		qoo_plane_area_for(cursor, toplevel, false, &area);
+		if (!toplevel->sticky) {
+			qoo_own_spot(cursor, &x, &y);
+		}
+	}
+	qoo_toplevel_frame_box(toplevel, &frame);
+	frame.x = (int)x - frame.width / 2;
+	frame.y = (int)y - frame.height / 2;
+	put_inside(&frame, &area);
+	wlr_scene_node_set_position(&toplevel->tree->node, frame.x, frame.y);
+	qoo_toplevel_update_visibility(toplevel);
+	qoo_toplevel_refresh_focus(toplevel);
+}
+
+/* They want it where they are, from wherever it is. (It was asked whether they may.) */
+void qoo_toplevel_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *cursor) {
+	struct qoo_output *at = NULL;
+	int on = qoo_cursor_desktop(cursor, &at);
+	if (toplevel->widget) {
+		qoo_widget_bring(toplevel, cursor);
+		return;
+	} else if (!at || wlr_box_empty(&at->box) || toplevel->sticky || toplevel->fullscreen) {
+		return;
+	}
+	toplevel->home.screen[0] = '\0'; // (as when it is carried there: it stays)
+	toplevel->nparked = 0;
+	if (toplevel->minimized) {
+		qoo_toplevel_set_minimized(toplevel, false);
+	}
+	to_them(toplevel, cursor, at, on);
+	qoo_cursor_set_focus(cursor, toplevel);
+	qoo_panel_update(toplevel->server);
+}
+
 void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch) {
 	struct qoo_server *server = toplevel->server;
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, launch->cursor_id);
@@ -1897,30 +1946,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 				qoo_cursor_forget_toplevel(other, toplevel);
 			}
 		}
-		if (toplevel->output != at) {
-			qoo_toplevel_send_to_output(toplevel, at);
-		}
-		if (toplevel->output == at && toplevel->desktop != on) {
-			qoo_toplevel_send_to_desktop(toplevel, on);
-		}
-		struct wlr_box frame, area;
-		double x, y;
-		qoo_cursor_glass(cursor, &x, &y);
-		qoo_plane_point_for(cursor, toplevel, x, y, &x, &y);
-		toplevel_area(toplevel, &area);
-		if (cursor->own) {
-			qoo_plane_area_for(cursor, toplevel, false, &area);
-			if (!toplevel->sticky) {
-				qoo_own_spot(cursor, &x, &y);
-			}
-		}
-		qoo_toplevel_frame_box(toplevel, &frame);
-		frame.x = (int)x - frame.width / 2;
-		frame.y = (int)y - frame.height / 2;
-		put_inside(&frame, &area);
-		wlr_scene_node_set_position(&toplevel->tree->node, frame.x, frame.y);
-		qoo_toplevel_update_visibility(toplevel);
-		qoo_toplevel_refresh_focus(toplevel);
+		to_them(toplevel, cursor, at, on);
 	}
 	bool placed = fresh && qoo_reopen_mapped(toplevel, cursor, launch, false);
 	focus_opened(cursor, toplevel, placed);

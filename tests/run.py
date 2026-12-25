@@ -9612,7 +9612,7 @@ def test_qoos_own_apps_are_one_press_away(s):
     s.cmd("move", 1, 700, 300)
     told = s.cmd("launcher", 1, "open")["launcher"]
     own = names(told)
-    assert [n for n in own if n not in ("Widgets", "Lock screen")] == ["Desktops", "Qooers", "Settings", "Quit qoo"], own
+    assert [n for n in own if n not in ("Widgets", "Lock screen")] == ["Desktops", "Mine", "Qooers", "Settings", "Quit qoo"], own
     assert not set(own) & set(told["results"]) and told["tile"] == -1 and told["selected"] == 0, told
     assert told["y"] < told["tiles"][0]["y"] and told["tiles"][0]["y"] + told["tiles"][0]["height"] <= told["first_row_y"], told
     s.screenshot("own-apps")
@@ -15642,7 +15642,9 @@ def test_what_somebody_shares(s):
     level(s, kim.cursor, "level", "use")
     assert seen(kim) == "use"
     # (But that whoever may type in it may also move it, or close it, is for them to say.)
-    menu = lambda: {r["id"] for r in s.cmd("sheet", kim.cursor, "window", w)["sheet"]["rows"] if r.get("enabled")}
+    def menu():
+        s.cmd("sheet", kim.cursor, "window", w)
+        return {r["id"] for r in sheet(s, kim.cursor)["rows"] if r["kind"] == "item" and r["enabled"]}
     assert {"minimize", "close"} <= menu()
     shared(kim.who, "use+move")
     assert menu() & {"minimize", "close"} == {"minimize"}
@@ -15652,11 +15654,253 @@ def test_what_somebody_shares(s):
     s.cmd("sheet", kim.cursor, "close")
     # (Of the one whose it is there is nothing to say.)
     shared(alex.who, "nothing")
-    assert seen(alex) == "use" and str(alex.who) not in s.windows()[w]["shared"]["people"]
+    assert seen(alex) == "use" and "shared" not in s.windows()[w]
     s.alive()
 
 
 test_what_somebody_shares.env = {"QOO_AGENT_WINDOWS": None}
+
+
+def mine_rows(s, cursor, prefix=""):
+    """What is on the page of what somebody has open, by its name."""
+    page = sheet(s, cursor)
+    assert page and page["kind"] == "mine", page
+    return {r["id"]: r for r in page["rows"] if r["id"].startswith(prefix)}
+
+
+def test_mine_is_what_somebody_has_open(s):
+    """Whoever is here finds all that they have opened, on every desktop, and who else may use
+    it; goes there, has it come, or closes it. Admins have what is everybody's as well."""
+    s.cmd("move", 1, 1500, 850)
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    desk = s.spawn_window(1, "foot -T desk -w 420x300 -e cat")["id"]
+    put(s, desk, 1000, 100)
+    notes = s.spawn_window(alex.cursor, "foot -T notes -w 420x300 -e cat")["id"]
+    put(s, notes, 60, 100)
+    plans = s.spawn_window(alex.cursor, "foot -T plans -w 420x300 -e cat")["id"]
+    put(s, plans, 520, 100)
+    s.cmd("send", plans, "desktop", 3)
+    kims = s.spawn_window(kim.cursor, "foot -T kims -w 420x300 -e cat")["id"]
+    put(s, kims, 60, 460)
+    s.cmd("person", "everyone", "shared", plans, "nothing")
+    alex.cmd("move", 1100, 700)
+    alex.cmd("launcher", "open")
+    tile = next(t for t in sheet(s, alex.cursor)["tiles"] if t["name"] == "Mine")
+    alex.cmd("click", tile["x"] + tile["width"] // 2, tile["y"] + tile["height"] // 2)
+    rows = lambda prefix="", who=alex: mine_rows(s, who.cursor, prefix)
+    cards = lambda who=alex: {r["label"]: r["value"] for r in rows("card-", who).values()}
+    assert cards() == {"notes": "Everyone uses it", "plans": "Only you"}, cards()
+    assert "tab-all" not in rows() and [r["label"] for r in sheet(s, alex.cursor)["rows"] if r["kind"] == "header"] == \
+        ["Desktop 1  ·  1", "Desktop 3  ·  1"], sheet(s, alex.cursor)
+    s.cmd("person", kim.who, "shared", plans, "see")
+    assert wait_for(lambda: cards()["plans"] == "Kim and you" and cards(), "Kim to be on it", timeout=4)
+    s.cmd("person", "everyone", "shared", notes, "see")
+    s.cmd("person", kim.who, "shared", notes, "use")
+    wait_for(lambda: cards()["notes"] == "Everyone looks, Kim uses it", "that to be said", timeout=4)
+
+    # With keys: from one to the next, and there with Enter.
+    chosen = lambda: next(int(r["id"][5:]) for r in rows("card-").values() if r["on"])
+    assert chosen() == notes
+    alex.cmd("key", "Down")
+    alex.cmd("key", "Down")
+    assert chosen() == plans and rows()["chosen"]["label"] == "plans", rows()
+    alex.cmd("key", "Return")
+    wait_for(lambda: sheet(s, alex.cursor) is None and s.cursors()[alex.cursor]["focus"] == plans, "them to be there")
+
+    # It comes to where they are.
+    s.cmd("sheet", alex.cursor, "mine")
+    click_row(s, f"card-{notes}", alex.cursor)
+    click_row(s, "bring", alex.cursor)
+    wait_for(lambda: s.windows()[notes]["desktop"] == 3 and s.cursors()[alex.cursor]["focus"] == notes, "it to come")
+    s.cmd("minimize", plans)
+    s.cmd("sheet", alex.cursor, "mine")
+    assert "bring" not in rows()
+    # Twice is there: also what was put away.
+    x, y = (lambda r: (r["x"] + 60, r["y"] + 60))(rows()[f"card-{plans}"])
+    alex.cmd("click", x, y)
+    assert sheet(s, alex.cursor) and chosen() == plans
+    alex.cmd("click", x, y)
+    wait_for(lambda: not s.windows()[plans]["minimized"] and sheet(s, alex.cursor) is None, "it to be back")
+    # Closed from there; and what closes by itself goes from there.
+    s.cmd("sheet", alex.cursor, "mine")
+    click_row(s, f"card-{plans}", alex.cursor)
+    click_row(s, "close-it", alex.cursor)
+    wait_for(lambda: list(cards()) == ["notes"], "it to be closed", timeout=4)
+    s.cmd("close", notes)
+    wait_for(lambda: not cards(), "nothing to be left", timeout=4)
+    assert any("Nothing of yours is open" in r["value"] for r in sheet(s, alex.cursor)["rows"]), sheet(s, alex.cursor)
+    alex.cmd("key", "Escape")
+    assert sheet(s, alex.cursor) is None
+
+    # An admin has them all, by whose they are, and their own first.
+    s.cmd("sheet", 1, "mine")
+    assert list(mine_rows(s, 1, "card-")) == [f"card-{desk}"]
+    click_row(s, "tab-all")
+    told = mine_rows(s, 1)
+    assert [i for i in told if i.startswith("card-")] == [f"card-{desk}", f"card-{kims}"], told
+    click_row(s, f"card-{kims}")
+    click_row(s, "share")
+    assert sheet(s)["window"] == kims and mine_rows(s, 1)["share-title"]["label"] == "Who may use kims", sheet(s)
+    click_row(s, "all-type")
+    assert "shared" not in s.windows()[kims] and s.windows()[kims]["access"]["everyone"] != "unsaid", s.windows()[kims]
+    s.cmd("person", 1, "admin", "on")
+    # Somebody else has nothing of theirs there, by no way.
+    s.cmd("sheet", kim.cursor, "mine", "all")
+    assert sheet(s, kim.cursor)["page"] == "open" and list(cards(kim)) == ["kims"]
+    s.cmd("sheet", kim.cursor, "mine", desk)
+    assert sheet(s, kim.cursor)["window"] == 0 and "share-title" not in rows(who=kim)
+    # An agent has no such page.
+    share, agent = lend(s, "windows=all", "claude")
+    s.cmd("sheet", share["cursor"], "mine")
+    assert sheet(s, share["cursor"]) is None
+    s.alive()
+
+
+def test_share_with_switches(s):
+    """Whoever has opened it says with switches what others may do with it: all of them, or
+    one. What an admin has said of it is not for them to change."""
+    s.cmd("move", 1, 1500, 850)
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    w = s.spawn_window(alex.cursor, "foot -T diary -w 420x300 -e cat")["id"]
+    put(s, w, 60, 100)
+    rows = lambda prefix="": mine_rows(s, alex.cursor, prefix)
+    shared = lambda: s.windows()[w].get("shared", {"everyone": None, "people": {}})
+    s.cmd("sheet", alex.cursor, "window", w)
+    click_row(s, "share", alex.cursor)
+    assert sheet(s, alex.cursor)["window"] == w
+    ons = lambda: {i[4:] for i, r in rows("all-").items() if r["on"]}
+    assert ons() == {"see", "move", "type"} and f"let-{alex.who}" not in rows(), rows()
+    click_row(s, "all-type", alex.cursor)
+    assert shared()["everyone"] == "see+move" and ons() == {"see", "move"}, shared()
+    click_row(s, "all-see", alex.cursor) # (which takes along what needs it)
+    assert ons() == set() and shared()["everyone"] == "nothing", shared()
+    chip = lambda: rows()[f"let-{kim.who}"]
+    assert chip()["label"] == "as everyone: Nothing" and not chip()["said"], chip()
+    click_row(s, f"let-{kim.who}", alex.cursor)
+    click_row(s, "pick-type", alex.cursor)
+    click_row(s, "pick-close", alex.cursor)
+    assert shared() == {"everyone": "nothing", "people": {str(kim.who): "use+close"}}, shared()
+    alex.cmd("key", "Escape")
+    assert chip()["said"] and chip()["label"] == "Type, close", chip()
+
+    # An admin lets Kim only look there: then that is all there is to give.
+    level(s, kim.cursor, "level", "see")
+    alex.cmd("key", "Escape")
+    s.cmd("sheet", alex.cursor, "mine", w)
+    click_row(s, f"let-{kim.who}", alex.cursor)
+    offs = lambda: {i for i, r in rows("pick-").items() if not r["enabled"]}
+    assert {"pick-move", "pick-type", "pick-close"} <= offs() and "pick-see" not in offs(), rows("pick-")
+    level(s, kim.cursor, "level", "use")
+    wait_for(lambda: "pick-type" not in offs(), "it to be theirs to give", timeout=4)
+    click_row(s, "pick-undo", alex.cursor)
+    assert shared()["people"] == {} and not chip()["said"], shared()
+
+    # What an admin says of this window counts, and is not theirs to change.
+    level(s, "everyone", "window", w, "see")
+    wait_for(lambda: all(not r["enabled"] for r in rows("all-").values()), "that to be so", timeout=4)
+    assert "stop" not in rows() and "share-back" not in rows() and not chip()["enabled"], rows()
+    before = shared()
+    row = rows()["all-type"]
+    alex.cmd("click", row["x"] + 20, row["y"] + 20)
+    assert shared() == before
+    level(s, "everyone", "window", w, "default")
+
+    # All of it at once, both ways.
+    wait_for(lambda: "share-back" in rows(), "it to be theirs again", timeout=4)
+    time.sleep(0.6) # (what has only just come under a pointer is not pressed)
+    click_row(s, "share-back", alex.cursor)
+    assert ons() == {"see", "move", "type"}, shared()
+    s.cmd("person", kim.who, "shared", w, "see")
+    click_row(s, "stop", alex.cursor)
+    assert shared() == {"everyone": "nothing", "people": {}} and "stop" not in rows(), shared()
+    # Escape goes to all of them, if they came from there.
+    alex.cmd("key", "Escape")
+    assert sheet(s, alex.cursor) is None
+    s.cmd("sheet", alex.cursor, "mine")
+    click_row(s, "share", alex.cursor)
+    alex.cmd("key", "Escape")
+    assert f"card-{w}" in rows()
+    # It closes while they are at it.
+    click_row(s, "share", alex.cursor)
+    click_row(s, f"let-{kim.who}", alex.cursor)
+    s.cmd("close", w)
+    wait_for(lambda: sheet(s, alex.cursor)["window"] == 0 and not rows("pick-"), "the page to say so", timeout=4)
+    s.alive()
+
+
+def test_what_i_open_from_now_on(s):
+    """What somebody opens is for others as they say it is, from then on; and for what is
+    open already when they want that."""
+    s.cmd("move", 1, 1500, 850)
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    one = s.spawn_window(alex.cursor, "foot -T one -w 420x300 -e cat")["id"]
+    put(s, one, 60, 100)
+    rows = lambda prefix="": mine_rows(s, alex.cursor, prefix)
+    gives = lambda: next(p.get("gives") for p in s.cmd("people")["people"] if p["id"] == alex.who)
+    s.cmd("sheet", alex.cursor, "mine", "gives")
+    assert {i[4:] for i, r in rows("all-").items() if r["on"]} == {"see", "move", "type"} and gives() is None, gives()
+    click_row(s, "all-see", alex.cursor)
+    click_row(s, f"let-{kim.who}", alex.cursor)
+    click_row(s, "pick-see", alex.cursor)
+    alex.cmd("key", "Escape")
+    assert gives() == {"everyone": "nothing", "people": {str(kim.who): "see"}}, gives()
+    assert "shared" not in s.windows()[one]
+    alex.cmd("key", "Escape")
+    two = s.spawn_window(alex.cursor, "foot -T two -w 420x300 -e cat")["id"]
+    assert s.windows()[two]["shared"] == gives(), s.windows()[two]
+    s.cmd("sheet", alex.cursor, "mine", "gives")
+    click_row(s, "give-now", alex.cursor)
+    assert s.windows()[one]["shared"] == gives(), s.windows()[one]
+    assert any(r["value"].startswith("Done") for r in sheet(s, alex.cursor)["rows"]), sheet(s, alex.cursor)
+    s.alive()
+
+
+def test_mine_has_live_pictures(s):
+    """The picture of a window on its card is as the window is now, on whichever desktop; and it
+    is on nobody else's picture, nor there for whoever may not see it any more."""
+    s.cmd("move", 1, 1500, 850)
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    s.cmd("person", person(s, 1), "admin", "on")
+    paint = os.path.join(s.dir, "paint")
+    os.mkfifo(paint)
+    w = s.spawn_window(alex.cursor, f"foot -T paper -w 420x300 sh -c 'while :; do cat {paint}; done'")["id"]
+    put(s, w, 60, 100)
+    s.cmd("send", w, "desktop", 4)
+
+    def color(which):
+        with open(paint, "w") as f:
+            f.write(f"\033[{which}m\033[2J\033[H")
+
+    def middle(who, card):
+        x, y = card["x"] + card["width"] // 2, card["y"] + 70
+        picture = shot_image(s.cmd("shot", "audience", who.id) if who else s.cmd("shot", "screen", screen_name(s)))
+        return picture.convert("RGB").getpixel((x, y))
+    red, green = (lambda c: c[0] > 90 and c[1] < 60), (lambda c: c[1] > 90 and c[0] < 90)
+    s.cmd("sheet", alex.cursor, "mine")
+    card = mine_rows(s, alex.cursor)[f"card-{w}"]
+    color("41")
+    wait_for(lambda: red(middle(alex, card)), "it to be red on the card", timeout=5)
+    color("42")
+    wait_for(lambda: green(middle(alex, card)), "it to be green on the card", timeout=5)
+    # Under the switches that come up there is none.
+    click_row(s, "share", alex.cursor)
+    time.sleep(0.4)
+    assert not green(middle(alex, card))
+    alex.cmd("key", "Escape")
+    wait_for(lambda: green(middle(alex, card)), "it to be there again", timeout=5)
+    # An admin takes it from them: then there is nothing of it on their page.
+    level(s, alex.cursor, "window", w, "nothing")
+    wait_for(lambda: not mine_rows(s, alex.cursor, "card-") and not green(middle(alex, card)), "it to be gone", timeout=5)
+    level(s, alex.cursor, "window", w, "default")
+
+    # On the main screen, whoever has a picture of it has none of this.
+    s.cmd("sheet", 1, "mine", "all")
+    card = mine_rows(s, 1)[f"card-{w}"]
+    wait_for(lambda: green(middle(None, card)), "it to be on the main screen", timeout=5)
+    share, agent = lend(s, "windows=all", "claude")
+    seen = shot_image(agent.cmd("shot", "screen", screen_name(s))).convert("RGB")
+    assert not green(seen.getpixel((card["x"] + card["width"] // 2, card["y"] + 70)))
+    s.alive()
 
 
 def test_a_dialog_is_shared_with_its_window(s):
@@ -25626,7 +25870,8 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
-    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_a_dialog_is_shared_with_its_window,
+    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_what_i_open_from_now_on, test_mine_has_live_pictures,
+    test_a_dialog_is_shared_with_its_window,
     test_what_somebody_opens_is_shared_so, test_what_is_shared_that_cannot_be_read,
     test_a_window_that_is_only_to_move, test_the_overview_asks_who_may,
     test_what_is_said_is_kept_as_it_is, test_what_was_kept_is_read,

@@ -1257,7 +1257,7 @@ void qoo_widget_past(struct qoo_cursor *by, struct qoo_toplevel *pressed) {
 }
 
 /* It comes to them: onto the desktop they are on, near where they point. */
-static bool bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
+bool qoo_widget_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 	struct qoo_output *to = NULL;
 	int desktop = qoo_cursor_desktop(by, &to);
 	if (!to || desktop < 0 || !qoo_may(by, toplevel, QOO_MOVE) ||
@@ -1325,7 +1325,7 @@ void qoo_widgets_find(struct qoo_server *server, struct qoo_cursor *by, const ch
 	if (well && !strcmp(what, "visit")) {
 		qoo_desktop_visit(by, toplevel);
 	} else {
-		well = well && !strcmp(what, "bring") && bring(toplevel, by);
+		well = well && !strcmp(what, "bring") && qoo_widget_bring(toplevel, by);
 	}
 	fputs(well ? "{\"ok\":true}" :
 		"{\"ok\":false,\"error\":\"there is no such widget for them\"}", out);
