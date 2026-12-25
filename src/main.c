@@ -207,6 +207,7 @@ int main(int argc, char *argv[]) {
 	if (!qoo_ipc_init(&server, socket)) {
 		wlr_log(WLR_ERROR, "control socket unavailable");
 	}
+	qoo_homes_init(&server);
 	qoo_widgets_init(&server, compositor);
 
 	struct sigaction ignore = {.sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT};

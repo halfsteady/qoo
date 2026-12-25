@@ -322,6 +322,7 @@ bool qoo_person_forget(struct qoo_person *who) {
 	if (who->asked) {
 		qoo_notify_dismiss(server, who->asked);
 	}
+	qoo_home_forget(who);
 	who->stays = false;
 	qoo_person_gone(who);
 	qoo_people_save(server);
@@ -595,7 +596,7 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 			return QOO_WINDOW_FULL;
 		}
 	} else if (!strcmp(what, "desktop")) {
-		struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
+		struct qoo_output *output = qoo_place_by_name(server, qoo_next_word(&rest));
 		int desktop = atoi(qoo_next_word(&rest)) - 1;
 		int level = qoo_level_by_name(qoo_next_word(&rest));
 		if (!output || desktop < 0 || desktop >= output->ndesktops || level < 0) {

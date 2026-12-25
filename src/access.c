@@ -442,6 +442,12 @@ enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
 		*why = QOO_WHY_KEPT;
 		return QOO_NOTHING;
 	}
+	if (output && output->home) {
+		struct qoo_person *owner = qoo_home_owner(output);
+		*why = QOO_WHY_DESKTOP;
+		if (!owner || who->outside || who->agent) return QOO_NOTHING;
+		if (who == owner) return QOO_ALL;
+	}
 	return desktop_level(who, qoo_desktop_access(output, desktop), why);
 }
 
@@ -502,7 +508,9 @@ void qoo_access_away(struct qoo_output *output) {
  * put here by anybody: what was said of where it belongs goes on counting. */
 struct qoo_access *qoo_window_around(struct qoo_toplevel *toplevel) {
 	const char *screen = toplevel->home.screen;
-	if (toplevel->sticky) {
+	if (toplevel->output && toplevel->output->home) {
+		return qoo_desktop_access(toplevel->output, toplevel->desktop);
+	} else if (toplevel->sticky) {
 		return NULL;
 	} else if (!screen[0]) {
 		return qoo_desktop_access(toplevel->output, toplevel->desktop);
@@ -527,6 +535,9 @@ static enum qoo_level level_around(struct qoo_person *who, struct qoo_toplevel *
 	enum qoo_why spare;
 	why = why ? why : &spare;
 	const char *screen = toplevel->home.screen;
+	if (toplevel->output && toplevel->output->home) {
+		return qoo_level_on(who, toplevel->output, toplevel->desktop, why);
+	}
 	if (toplevel->sticky || !screen[0] || who->admin) {
 		return qoo_level_on(who, toplevel->sticky || screen[0] ? NULL : toplevel->output,
 			toplevel->desktop, why);
@@ -565,6 +576,10 @@ static enum qoo_level level_of(struct qoo_person *who, struct qoo_toplevel *topl
 	if (who->admin) {
 		*why = QOO_WHY_ADMIN;
 		return at_most(who, QOO_ALL);
+	}
+	if (toplevel->output && toplevel->output->home &&
+			qoo_level_on(who, toplevel->output, toplevel->desktop, why) <= QOO_NOTHING) {
+		return QOO_NOTHING;
 	}
 	for (struct qoo_toplevel *at = toplevel; at && depth < 16;
 			at = qoo_toplevel_parent(at), depth++) {
@@ -1082,6 +1097,9 @@ void qoo_access_forget(struct qoo_server *server, uint32_t who) {
 		qoo_access_say(&other->gives, who, QOO_UNSAID);
 	}
 	struct qoo_output *output;
+	wl_list_for_each(output, &server->homes, link) {
+		qoo_access_say(&output->desktop_access[0], who, QOO_UNSAID);
+	}
 	wl_list_for_each(output, &server->outputs, link) {
 		for (int d = 0; d < QOO_MAX_DESKTOPS; d++) {
 			qoo_access_say(&output->desktop_access[d], who, QOO_UNSAID);

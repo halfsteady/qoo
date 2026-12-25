@@ -1045,7 +1045,7 @@ static void write_audience(struct qoo_audience *audience, FILE *out) {
 	qoo_json_string(out, audience->name);
 	fputs(",\"output\":", out);
 	if (audience->output) {
-		qoo_json_string(out, audience->output->wlr_output->name);
+		qoo_home_location(out, audience->output);
 		fprintf(out, ",\"desktop\":%d", audience->desktop + 1);
 	} else {
 		fputs("null,\"desktop\":null", out);
@@ -1407,9 +1407,12 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 	if (!audience) {
 		/* Where they were; or what the main screen shows, if that is for them;
 		 * or the first that is. (Of the screens, the one there was first.) */
-		struct qoo_output *output, *on = who->was_on[0] ?
-			qoo_output_by_name(server, who->was_on) : NULL;
-		int desktop = who->was_at;
+		bool first = !qoo_home_of(who);
+		struct qoo_output *home = qoo_home_make(who);
+		if (!home) return "A home could not be made.";
+		struct qoo_output *output, *on = first ? home :
+			who->was_on[0] ? qoo_place_by_name(server, who->was_on) : NULL;
+		int desktop = first ? 0 : who->was_at;
 		struct qoo_output *any = NULL;
 		if (!on || wlr_box_empty(&on->box) || desktop >= on->ndesktops ||
 				qoo_level_on(who, on, desktop, NULL) <= QOO_NOTHING) {
@@ -1426,6 +1429,10 @@ static const char *own_screen(struct qoo_server *server, bool bound, const char 
 					desktop = d;
 				}
 			}
+		}
+		if (!on && qoo_desktop_open_to_person(home, 0, who)) {
+			on = home;
+			desktop = 0;
 		}
 		if (!on && any) { // (none is: they wait where the screen is, and see nothing)
 			on = any;

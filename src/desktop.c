@@ -22,8 +22,8 @@ struct qoo_output *qoo_cursor_output(struct qoo_cursor *cursor) {
 }
 
 bool qoo_toplevel_on_current(struct qoo_toplevel *toplevel) {
-	return !toplevel->output || toplevel->sticky ||
-		toplevel->desktop == toplevel->output->desktop;
+	return !toplevel->output || (!toplevel->output->home &&
+		(toplevel->sticky || toplevel->desktop == toplevel->output->desktop));
 }
 
 /* A window came to be drawn there, or was: on a desktop out of sight, or else on
@@ -144,11 +144,14 @@ static struct qoo_toplevel *free_window_for(struct qoo_cursor *cursor) {
 
 bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 		struct qoo_cursor *cursor) {
+	if (output && output->home && cursor && !qoo_cursor_roams(cursor)) return false;
 	return !cursor || qoo_desktop_open_to_person(output, desktop, cursor->who);
 }
 
 bool qoo_desktop_open_to_person(struct qoo_output *output, int desktop,
 		struct qoo_person *who) {
+	if (output && output->home && (who->outside || desktop < 0 ||
+			desktop >= output->ndesktops)) return false;
 	if (!output || desktop < 0 || desktop >= output->ndesktops ||
 			who->outside) { // (who is where their picture is taken)
 		return true;
@@ -222,7 +225,7 @@ int qoo_cursor_desktop(struct qoo_cursor *cursor, struct qoo_output **output) {
 /* Say which desktop of a screen a cursor is on. */
 void qoo_cursor_put(struct qoo_cursor *cursor, struct qoo_output *output,
 		int desktop) {
-	cursor->away = desktop != output->desktop;
+	cursor->away = output->home || desktop != output->desktop;
 	cursor->away_output = cursor->away ? output : NULL;
 	cursor->away_desktop = desktop;
 }
@@ -275,7 +278,7 @@ static void settle(struct qoo_server *server) {
 				qoo_cursor_park(cursor);
 			}
 		}
-		if (!cursor->away) {
+		if (!cursor->away || (cursor->away_output && cursor->away_output->home)) {
 			continue;
 		}
 		bool there = false;
@@ -602,6 +605,7 @@ static void cursor_go(struct qoo_cursor *cursor, struct qoo_output *output,
 
 void qoo_desktop_go(struct qoo_output *output, int desktop,
 		struct qoo_cursor *by, bool take) {
+	if (output->home && (!by || !qoo_cursor_roams(by))) return;
 	if (by && qoo_cursor_roams(by)) {
 		cursor_go(by, output, desktop, take, false);
 		return;
@@ -1214,6 +1218,10 @@ void qoo_desktop_describe(struct qoo_server *server, FILE *out) {
 
 /* The names of a screen's ordinary desktops, remembered between runs. */
 void qoo_desktops_save(struct qoo_output *output) {
+	if (output->home) {
+		qoo_homes_save(output->server);
+		return;
+	}
 	char key[96], value[QOO_MAX_DESKTOPS * 33 + 1] = "";
 	snprintf(key, sizeof(key), "desktops.%s", output->wlr_output->name);
 	bool first = true;
@@ -1326,6 +1334,12 @@ static const char *desktop_say(struct qoo_output *output, int desktop, struct qo
 		return "That desktop goes with another.";
 	} else if (who && who->admin && level) {
 		return "An admin may use every desktop.";
+	}
+	if (output->home) {
+		if (!qoo_home_owner(output)) return "That home has been archived.";
+		if (who && who == qoo_home_owner(output)) return "That is their home.";
+		if (!who && !level) level = QOO_NOTHING;
+		in = false; // (only here still counts)
 	}
 	struct qoo_access *access = &output->desktop_access[desktop];
 	enum qoo_level before = qoo_access_said(access, who ? who->id : 0);
@@ -1519,6 +1533,8 @@ void qoo_desktop_label(struct qoo_output *output, int desktop, char *label,
 	if (desktop >= 0 && desktop < output->ndesktops &&
 			output->desktop_names[desktop][0]) {
 		snprintf(label, size, "%s", output->desktop_names[desktop]);
+	} else if (output->home && !owner) {
+		snprintf(label, size, "Home");
 	} else if (owner) {
 		clean_name(label, size, app ? app : qoo_toplevel_title(owner));
 	} else {
@@ -1537,7 +1553,7 @@ void qoo_desktop_words(struct qoo_output *output, int desktop,
 		snprintf(text, size, capital ? "Another desktop" : "another desktop");
 	} else if (owner && reader && !qoo_may(reader, owner, QOO_SEE)) {
 		snprintf(text, size, capital ? "Full screen" : "a full-screen window");
-	} else if (owner || (desktop >= 0 && desktop < output->ndesktops &&
+	} else if (owner || output->home || (desktop >= 0 && desktop < output->ndesktops &&
 			output->desktop_names[desktop][0])) {
 		qoo_desktop_label(output, desktop, text, size);
 	} else {
@@ -1578,7 +1594,7 @@ static void homes_renumber(struct qoo_output *output, int index, int by, int tar
 int qoo_desktop_insert(struct qoo_output *output, int index, const char *name,
 		uint32_t owner) {
 	struct qoo_server *server = output->server;
-	if (output->ndesktops >= QOO_MAX_DESKTOPS) {
+	if ((output->home && !owner) || output->ndesktops >= QOO_MAX_DESKTOPS) {
 		return -1;
 	}
 	index = index < 0 ? 0 : index > output->ndesktops ? output->ndesktops : index;

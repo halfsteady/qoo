@@ -869,6 +869,7 @@ static void map_update(struct qoo_plane *plane) {
 
 /* Something about it may look different: see to it before the next picture. */
 void qoo_plane_touch(struct qoo_output *output) {
+	if (output->home) return;
 	bool on = qoo_plane_on(output, output->desktop);
 	struct qoo_plane *plane = on ? plane_get(output) : output->plane;
 	if (plane && !plane->dirty && (on || plane->active)) {
@@ -886,6 +887,7 @@ void qoo_plane_touch_all(struct qoo_server *server) {
 
 /* Make the screen show what there is. */
 void qoo_plane_sync(struct qoo_output *output) {
+	if (output->home) return;
 	bool on = qoo_plane_on(output, output->desktop) && !wlr_box_empty(&output->box) &&
 		!wlr_box_empty(&output->usable);
 	struct qoo_plane *plane = on ? plane_get(output) : output->plane;

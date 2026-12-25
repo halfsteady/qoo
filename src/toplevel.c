@@ -1776,6 +1776,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		 * need not be the one showing.) */
 		struct qoo_output *at = NULL;
 		int on = qoo_cursor_desktop(owner, &at);
+		if (at && at->home) toplevel->output = at;
 		if (at == toplevel->output) {
 			toplevel->desktop = on;
 		}

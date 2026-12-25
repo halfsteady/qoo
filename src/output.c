@@ -205,6 +205,7 @@ const char *qoo_output_add_virtual(struct qoo_server *server, int width,
 	}
 	/* (One that is called what an earlier one was is that one, come back: the
 	 * windows that were on it return to it.) */
+	if (qoo_home_name(name)) return "That name is reserved for personal desktops.";
 	if (name && (strlen(name) > 30 || strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 			"abcdefghijklmnopqrstuvwxyz0123456789-_") != strlen(name))) {
 		return "a screen's name is letters, digits and dashes, 30 at most";
@@ -606,6 +607,10 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 		}
 		wlr_output_set_name(wlr_output, name);
 	}
+	if (qoo_home_name(wlr_output->name)) {
+		wlr_log(WLR_ERROR, "Ignoring reserved output name %s", wlr_output->name);
+		return;
+	}
 	wlr_output_init_render(wlr_output, server->allocator, server->renderer);
 	/* Every cursor is drawn into the picture, never on the screen's one
 	 * hardware cursor plane: there are several of them, and a screen
@@ -722,6 +727,7 @@ void qoo_output_usable_box(struct qoo_server *server, double lx, double ly,
 
 void qoo_output_init(struct qoo_server *server) {
 	wl_list_init(&server->outputs);
+	wl_list_init(&server->homes);
 	server->output_layout = wlr_output_layout_create(server->display);
 	server->new_output.notify = server_new_output;
 	wl_signal_add(&server->backend->events.new_output, &server->new_output);

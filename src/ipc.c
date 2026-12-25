@@ -195,8 +195,9 @@ static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
 	struct qoo_output *screen = NULL;
 	int desktop = qoo_cursor_desktop(cursor, &screen);
 	if (screen) {
-		fprintf(out, ",\"output\":\"%s\",\"desktop\":%d",
-			screen->wlr_output->name, desktop + 1);
+		fputs(",\"output\":", out);
+		qoo_home_location(out, screen);
+		fprintf(out, ",\"desktop\":%d", desktop + 1);
 	} else {
 		fputs(",\"output\":null,\"desktop\":0", out);
 	}
@@ -225,7 +226,7 @@ static void write_box(FILE *out, struct qoo_toplevel *toplevel) {
 	fprintf(out, "{\"id\":%u,\"box\":true,\"title\":\"\",\"app_id\":\"\",\"usable\":false,"
 		"\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,\"output\":", toplevel->id, box.x,
 		box.y, box.width, box.height);
-	qoo_json_string(out, toplevel->output ? toplevel->output->wlr_output->name : "");
+	qoo_home_location(out, toplevel->output);
 	fprintf(out, ",\"desktop\":%d,\"visible\":%s,\"focused_by\":[]}", toplevel->desktop + 1,
 		qoo_toplevel_visible(toplevel) && qoo_toplevel_with(toplevel,
 			toplevel->server->ipc_cursor) ? "true" : "false");
@@ -297,11 +298,8 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 		fputs(",\"seen_by\":", out);
 		qoo_json_string(out, toplevel->seen_by);
 	}
-	if (toplevel->output) {
-		fprintf(out, ",\"output\":\"%s\"", toplevel->output->wlr_output->name);
-	} else {
-		fputs(",\"output\":null", out);
-	}
+	fputs(",\"output\":", out);
+	qoo_home_location(out, toplevel->output);
 	/* (Visible to whoever asks: a program sees the desktop it is on.) */
 	struct qoo_cursor *asking = toplevel->server->ipc_cursor;
 	fprintf(out, ",\"desktop\":%d,\"visible\":%s", toplevel->desktop + 1,
@@ -1506,7 +1504,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		 * desktop-open OUTPUT N CURSOR on|off (off: that cursor is kept
 		 * off it); desktop-use OUTPUT N all|CURSOR on|off (every agent, or
 		 * that one, may use the windows on it); desktop-infinite OUTPUT N|all on|off|toggle */
-		struct qoo_output *output = qoo_output_by_name(server, qoo_next_word(&rest));
+		struct qoo_output *output = qoo_place_by_name(server, qoo_next_word(&rest));
 		if (!output) {
 			reply_error(out, "no such output");
 			return;
@@ -1887,6 +1885,13 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "homes")) {
+		struct qoo_cursor *by = server->ipc_cursor;
+		if (*rest) {
+			by = arg_cursor(server, &rest, out);
+			if (!by) return;
+		}
+		qoo_homes_describe(server, by, out);
 	} else if (!strcmp(cmd, "desktops")) {
 		qoo_desktop_describe(server, out);
 	} else if (!strcmp(cmd, "overview")) {
@@ -1972,6 +1977,17 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		char *which = qoo_next_word(&rest);
+		if (!strcmp(which, "home")) {
+			char *person = qoo_next_word(&rest);
+			struct qoo_person *who = *person ? qoo_person_by_id(server,
+				(uint32_t)strtoul(person, NULL, 10)) : cursor->who;
+			if (!qoo_home_visit(cursor, who)) {
+				reply_denied(out, "That home is not available on this screen.");
+				return;
+			}
+			qoo_homes_describe(server, cursor, out);
+			return;
+		}
 		/* (From the one showing; for a program's cursor, from the one it is on.) */
 		int on = qoo_cursor_roams(cursor) ? qoo_cursor_desktop(cursor, NULL) :
 			output->desktop;
@@ -2005,7 +2021,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			}
 			qoo_toplevel_send_to_desktop(toplevel, target);
 		} else if (!strcmp(where, "screen")) {
-			struct qoo_output *output = qoo_output_by_name(server, which);
+			struct qoo_output *output = qoo_place_by_name(server, which);
 			if (!output || wlr_box_empty(&output->box)) {
 				reply_error(out, "no such screen, or it is off (see outputs)");
 				return;

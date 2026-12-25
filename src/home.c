@@ -1,0 +1,181 @@
+/*
+ * A home is a single ordinary desktop with a work area of its own. Its
+ * output is never in the monitor layout, never displayed, never rendered.
+ * The first viewer makes a shadow exactly as for an off-screen desktop.
+ */
+#include <inttypes.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/random.h>
+#include <wlr/backend/headless.h>
+
+#include "qoo.h"
+
+bool qoo_home_name(const char *name) {
+	return name && !strncmp(name, "HOME-", 5);
+}
+
+struct qoo_person *qoo_enrolled(struct qoo_server *server, uint64_t id) {
+	if (!id) return NULL;
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (who->stays && who->enrollment == id) return who;
+	}
+	return NULL;
+}
+
+static struct qoo_output *host(struct qoo_server *server, uint64_t id) {
+	if (!id) return NULL;
+	struct qoo_output *out;
+	wl_list_for_each(out, &server->homes, link) {
+		if (out->home == id) return out;
+	}
+	return NULL;
+}
+
+struct qoo_output *qoo_home_of(struct qoo_person *who) {
+	return who ? host(who->server, who->enrollment) : NULL;
+}
+
+struct qoo_person *qoo_home_owner(struct qoo_output *output) {
+	return output ? qoo_enrolled(output->server, output->home) : NULL;
+}
+
+bool qoo_home_manage(struct qoo_cursor *cursor, struct qoo_output *output) {
+	return output && output->home && (qoo_cursor_admin(cursor) ||
+		(cursor->own && cursor->who == qoo_home_owner(output) &&
+		qoo_desktop_open_to(output, 0, cursor)));
+}
+
+/* Commands can use home:PERSON. Saved places and open menus go by the
+ * stable name, which never identifies a physical or virtual monitor. */
+struct qoo_output *qoo_place_by_name(struct qoo_server *server, const char *name) {
+	if (!strncmp(name, "home:", 5)) {
+		char *end;
+		unsigned long id = strtoul(name + 5, &end, 10);
+		return !*end && id && id <= UINT32_MAX ?
+			qoo_home_of(qoo_person_by_id(server, (uint32_t)id)) : NULL;
+	}
+	if (!qoo_home_name(name)) return qoo_output_by_name(server, name);
+	struct qoo_output *out;
+	wl_list_for_each(out, &server->homes, link) {
+		if (!strcmp(out->wlr_output->name, name)) return out;
+	}
+	return NULL;
+}
+
+static struct qoo_output *make_host(struct qoo_server *server, uint64_t id) {
+	if (!server->view_backend || !id || host(server, id)) return NULL;
+	struct qoo_output *out = calloc(1, sizeof(*out));
+	if (!out) return NULL;
+	const int width = 1600, height = 900, bar = server->panel_height;
+	/* The view backend initializes rendering only for a requested picture.
+	 * This is just a name and a mode. There is no scene output or global. */
+	struct wlr_output *o = wlr_headless_add_output(server->view_backend, width, height);
+	if (!o) {
+		free(out);
+		return NULL;
+	}
+	char name[32];
+	snprintf(name, sizeof(name), "HOME-%016" PRIx64, id);
+	wlr_output_set_name(o, name);
+	out->server = server;
+	out->serial = ++server->outputs_made;
+	out->home = id;
+	out->wlr_output = o;
+	o->data = out;
+	out->box = (struct wlr_box){0, 0, width, height};
+	out->usable = (struct wlr_box){0, bar, width, height - bar};
+	out->ndesktops = 1;
+	out->planes[0] = (struct qoo_plane_state){.on = qoo_plane_usual(), .zoom = 1};
+	out->desktop_access[0].everyone = QOO_NOTHING;
+	wl_list_insert(server->homes.prev, &out->link);
+	return out;
+}
+
+struct qoo_output *qoo_home_make(struct qoo_person *who) {
+	if (!who || !who->stays || who->agent || who->outside || who->seat ||
+			who->entry != QOO_ENTRY_IN) return NULL;
+	struct qoo_output *out = qoo_home_of(who);
+	if (out) return out;
+	uint64_t id;
+	do {
+		if (getrandom(&id, sizeof(id), 0) != sizeof(id)) return NULL;
+	} while (!id || host(who->server, id));
+	out = make_host(who->server, id);
+	if (out) {
+		who->enrollment = id;
+		qoo_homes_save(who->server);
+	}
+	return out;
+}
+
+void qoo_homes_init(struct qoo_server *server) {
+	/* People who were here before keep their usual starting place. */
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		qoo_home_make(who);
+	}
+}
+
+void qoo_homes_save(struct qoo_server *server) {
+	/* Never save these desktops to the settings of a monitor. */
+}
+
+/* Retire the binding before the person number disappears. Live windows
+ * stay on their host. Nobody else inherits its invitations or its name. */
+void qoo_home_forget(struct qoo_person *who) {
+	struct qoo_server *server = who->server;
+	struct qoo_output *out = qoo_home_of(who);
+	if (out) {
+		qoo_access_before(server);
+		who->enrollment = 0;
+		out->desktop_access[0] = (struct qoo_access){.everyone = QOO_NOTHING};
+		qoo_access_after(server);
+	}
+}
+
+bool qoo_home_visit(struct qoo_cursor *cursor, struct qoo_person *who) {
+	struct qoo_output *out = qoo_home_of(who);
+	if (!cursor || !cursor->own || !out || !qoo_desktop_open_to(out, 0, cursor)) return false;
+	qoo_desktop_go(out, 0, cursor, false);
+	struct qoo_output *at;
+	return qoo_cursor_desktop(cursor, &at) == 0 && at == out && qoo_cursor_live(cursor);
+}
+
+/* After the "output" key. The connector is private to the compositor. */
+void qoo_home_location(FILE *out, struct qoo_output *output) {
+	if (!output) {
+		fputs("null", out);
+	} else if (output->home) {
+		struct qoo_person *owner = qoo_home_owner(output);
+		fprintf(out, "null,\"home\":%u", owner ? owner->id : 0);
+	} else {
+		qoo_json_string(out, output->wlr_output->name);
+	}
+}
+
+void qoo_homes_describe(struct qoo_server *server, struct qoo_cursor *by, FILE *file) {
+	fputs("{\"ok\":true,\"homes\":[", file);
+	bool first = true;
+	struct qoo_output *out;
+	wl_list_for_each(out, &server->homes, link) {
+		struct qoo_person *owner = qoo_home_owner(out);
+		if (!qoo_cursor_admin(by) && (!owner || !qoo_desktop_open_to(out, 0, by))) continue;
+		fprintf(file, "%s{\"person\":%u,\"name\":", first ? "" : ",", owner ? owner->id : 0);
+		first = false;
+		qoo_json_string(file, out->desktop_names[0]);
+		if (out->desktop_color[0]) {
+			fprintf(file, ",\"color\":\"#%06x\"", out->desktop_color[0] & 0xffffff);
+		} else {
+			fputs(",\"color\":null", file);
+		}
+		fprintf(file, ",\"infinite\":%s", out->planes[0].on ? "true" : "false");
+		if (qoo_home_manage(by, out)) {
+			fputs(",\"access\":", file);
+			qoo_access_write(file, &out->desktop_access[0]);
+		}
+		fputc('}', file);
+	}
+	fputs("]}", file);
+}

@@ -35,7 +35,7 @@ bool qoo_cursor_roams(struct qoo_cursor *cursor) {
 
 /* The shadow a desktop is kept going on, if it is not showing and is. */
 struct qoo_shadow *qoo_view_of(struct qoo_output *output, int desktop) {
-	if (!output || desktop == output->desktop) {
+	if (!output || (!output->home && desktop == output->desktop)) {
 		return NULL;
 	}
 	struct qoo_shadow *shadow;
@@ -392,7 +392,7 @@ static void views_sync_once(struct qoo_server *server) {
 		if (!cursor->away || !output || !qoo_cursor_roams(cursor) ||
 				wlr_box_empty(&output->box) || cursor->away_desktop < 0 ||
 				cursor->away_desktop >= output->ndesktops ||
-				cursor->away_desktop == output->desktop ||
+				(!output->home && cursor->away_desktop == output->desktop) ||
 				!qoo_desktop_open_to(output, cursor->away_desktop, cursor)) {
 			continue;
 		}

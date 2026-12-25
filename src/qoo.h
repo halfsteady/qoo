@@ -254,6 +254,7 @@ struct qoo_person {
 	bool agent;  // a program, that was lent a cursor
 	bool admin;  // may do everything, and say what others may
 	bool owner;  // this machine is theirs, says who signs them in: always an admin
+	uint64_t enrollment; // lasting identity, independent of the display name
 	bool stays;  // known by name: what was said of them outlasts their visit
 	uint32_t seat; // at the main screen, by the number of their cursor
 	bool outside;  // what is open to everybody is not open to them
@@ -542,6 +543,7 @@ struct qoo_server {
 
 	struct wlr_output_layout *output_layout;
 	struct wl_list outputs; // qoo_output.link
+	struct wl_list homes;   // qoo_output.link, never in the monitor layout
 	struct wl_listener new_output;
 	struct wl_listener layout_change;
 	struct wlr_output_manager_v1 *output_mgr; // display settings programs
@@ -642,6 +644,7 @@ struct qoo_output {
 	struct wlr_output *wlr_output;
 	struct qoo_panel *panel;
 	struct wlr_box box;    // where it is in the layout (empty: switched off)
+	uint64_t home;         // enrollment, zero on a public output
 	bool sleeping;         // monitor dark, still in the layout
 	unsigned viewers;      // watching this screen itself
 	uint32_t last_local;
@@ -1160,6 +1163,22 @@ void qoo_sleep_schedule(struct qoo_output *output);
 /* output.c */
 bool qoo_output_enabled(struct qoo_output *output);
 void qoo_output_init(struct qoo_server *server);
+/* Personal desktops. The server's homes are qoo_outputs on a separate
+ * list. An archived home has a nonzero home but no current owner. */
+struct qoo_output *qoo_home_of(struct qoo_person *who);
+struct qoo_person *qoo_home_owner(struct qoo_output *output);
+bool qoo_home_visit(struct qoo_cursor *cursor, struct qoo_person *who);
+bool qoo_home_manage(struct qoo_cursor *cursor, struct qoo_output *output);
+struct qoo_output *qoo_place_by_name(struct qoo_server *server, const char *name);
+bool qoo_home_name(const char *name);
+void qoo_home_location(FILE *out, struct qoo_output *output);
+struct qoo_person *qoo_enrolled(struct qoo_server *server, uint64_t id);
+void qoo_homes_init(struct qoo_server *server);
+void qoo_homes_save(struct qoo_server *server);
+struct qoo_output *qoo_home_make(struct qoo_person *who);
+void qoo_home_forget(struct qoo_person *who);
+void qoo_homes_describe(struct qoo_server *server, struct qoo_cursor *by, FILE *out);
+
 struct qoo_output *qoo_output_by_name(struct qoo_server *server,
 	const char *name);
 const char *qoo_output_configure(struct qoo_output *output,

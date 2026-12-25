@@ -5908,12 +5908,12 @@ def test_reopen_shown_out(s):
         who = q.cmd("person", "signed", "ts:8", "alex@example.com", "Alex")["person"]["id"]
         q.cmd("person", who, "enter", "on")
         q.cmd("person", who, "level", "all")
-        screen = q.cmd("audience", "new", f"person={who}", "screen=1200x760")["audience"]
+        screen = shared_start(q, q.cmd("audience", "new", f"person={who}", "screen=1200x760"))
         w = home.launch(q, "scribble", screen["cursor"])
         q.cmd("send", w, "desktop", 2)
     with home.session("again") as q:
         who = q.cmd("person", "signed", "ts:8", "alex@example.com", "Alex")["person"]["id"]
-        screen = q.cmd("audience", "new", f"person={who}", "screen=1200x760")["audience"]
+        screen = shared_start(q, q.cmd("audience", "new", f"person={who}", "screen=1200x760"))
         app = delayed_scribble(home, q, screen["cursor"])
         q.cmd("person", who, "enter", "off")
         wid = app.new("afterwards")
@@ -6105,7 +6105,7 @@ def test_reopen_named_account(s):
     home = Reopening(s)
 
     def arrive(q, who):
-        return q.cmd("audience", "new", f"person={who}", "screen=900x680")["audience"]["cursor"]
+        return shared_start(q, q.cmd("audience", "new", f"person={who}", "screen=900x680"))["cursor"]
 
     with home.session("first") as q:
         q.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
@@ -6146,7 +6146,7 @@ def test_reopen_number_as_account_name(s):
     with home.session("first") as q:
         q.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
         who = q.cmd("person", "named", "314")["person"]["id"]
-        cursor = q.cmd("audience", "new", f"person={who}", "screen=900x680")["audience"]["cursor"]
+        cursor = shared_start(q, q.cmd("audience", "new", f"person={who}", "screen=900x680"))["cursor"]
         home.launch(q, "scribble")
         home.launch(q, "notebook", cursor)
     with home.session("return", asks=True) as q:
@@ -6154,7 +6154,7 @@ def test_reopen_number_as_account_name(s):
         assert ("notebook", "314") in home.card(q)[0]["Desktop 1"], home.card(q)
         q.cmd("key", 1, "Escape")
         who = person(q, "314")
-        cursor = q.cmd("audience", "new", f"person={who}", "screen=900x680")["audience"]["cursor"]
+        cursor = shared_start(q, q.cmd("audience", "new", f"person={who}", "screen=900x680"))["cursor"]
         q.cmd("move", cursor, 300, 300)
         wait_for(lambda: home.card(q, cursor), "the numbered account's question")
         assert sheet(q, cursor)["title"] == "Welcome back, 314", sheet(q, cursor)
@@ -6394,7 +6394,7 @@ def test_reopen_signed_in(s):
 
     def sign_in(q, login):
         who = q.cmd("person", "signed", "owner", "ts:7", login, "Sam")["person"]
-        return q.cmd("audience", "new", f"person={who['id']}", "screen=390x750")["audience"]["cursor"]
+        return shared_start(q, q.cmd("audience", "new", f"person={who['id']}", "screen=390x750"))["cursor"]
 
     with home.session("first") as q:
         cursor = sign_in(q, "sam@example.com")
@@ -12736,7 +12736,7 @@ def test_infinite_views_by_person(s):
 
     def signed(q, login, size):
         who = q.cmd("person", "signed", "owner", "ts:7", login, "Sam")["person"]
-        return q.cmd("audience", "new", f"person={who['id']}", "screen=" + size)["audience"]["cursor"]
+        return shared_start(q, q.cmd("audience", "new", f"person={who['id']}", "screen=" + size))["cursor"]
 
     with home.session("first") as q:
         for d in (1, 2):
@@ -17578,9 +17578,12 @@ def test_one_address(s):
     assert (alex.width, alex.height, robin.width, robin.height) == (1000, 700, 800, 600)
     people = lambda: {p["name"]: p for p in json.loads(get("/api/here")[1])["people"]}
     wait_for(lambda: {"Alex", "Robin B"} <= set(people()), "them to be here", timeout=5)
-    assert people()["1"]["admin"] and not people()["Alex"]["admin"] and people()["Alex"]["desktop"] == "Desktop 1"
     their = {p["name"]: p for p in s.cmd("people")["people"]}
     cursor, other = their["Alex"]["cursor"], their["Robin B"]["cursor"]
+    for c in (cursor, other):
+        s.cmd("desktop", c, 1)
+    wait_for(lambda: people()["Alex"]["desktop"] == "Desktop 1", "Alex on the public desktop")
+    assert people()["1"]["admin"] and not people()["Alex"]["admin"]
     wait_for(lambda: s.cursors()[cursor]["devices"] and s.cursors()[other]["devices"], "their mice")
     at = lambda who: s.cursors()[who]["desktop"]
     item = lambda who, n: next((i["x"] + 8, i["y"] + 12) for i in s.cmd("panel", who)["items"]
@@ -17692,12 +17695,24 @@ def test_one_address(s):
     s.alive()
 
 
+def shared_start(s, reply):
+    """Tests of a public desktop take a new arrival there. A second device
+    joins the screen as it is, and a returning public visitor stays put."""
+    one = reply["audience"]
+    if not reply["joined"] and one.get("home"):
+        screen = s.cmd("desktops")["screens"][0]
+        s.cmd("desktop", one["cursor"], screen["current"])
+        return next(a for a in s.cmd("audiences")["audiences"] if a["id"] == one["id"])
+    return one
+
+
 class Own:
     """Somebody with a screen of their own, and what is where on it."""
 
-    def __init__(self, s, name, size="1200x760", by=None):
+    def __init__(self, s, name, size="1200x760", by=None, *, home=False):
         self.s = s
-        self.told = (by or s).cmd("audience", "new", f"screen={size}", name)["audience"]
+        reply = (by or s).cmd("audience", "new", f"screen={size}", name)
+        self.told = reply["audience"] if home else shared_start(s, reply)
         self.dense = self.told["dense"]
         self.id, self.cursor, self.who = self.told["id"], self.told["cursor"], self.told["person"]
 
@@ -17738,6 +17753,131 @@ class Own:
 
     def desktop(self):
         return self.s.cursors()[self.cursor]["desktop"]
+
+
+def homes(s, *cursor):
+    """The homes offered to one cursor, or all of them at the control socket."""
+    return {row["person"]: row for row in s.cmd("homes", *cursor)["homes"]}
+
+
+def test_homes_first_visit(s):
+    """The first visit starts at home. Turning a desktop, joining twice and
+    coming back leave the other screens where they are."""
+    s.cmd("desktop", 1, 2)
+    s.new_cursor("Pat")
+    s.cmd("share", "new", "Helper")
+    s.cmd("audience", "new", "HEADLESS-1", 2, "Bea")
+    assert not homes(s)
+    alex = Own(s, "Alex", home=True)
+    assert alex.told["home"] == alex.who and alex.told["output"] is None
+    assert s.cursors()[alex.cursor]["home"] == alex.who
+    assert list(homes(s)) == [alex.who] and not s.q.cmd("desktop", 1, "home")["ok"]
+    assert [o["name"] for o in s.cmd("outputs")["outputs"]] == ["HEADLESS-1"]
+    [screen] = s.cmd("desktops")["screens"]
+    assert screen["current"] == 2 and len(screen["names"]) == 4
+
+    again = s.cmd("audience", "new", "screen=800x600", "Alex")
+    assert again["joined"] and again["audience"]["id"] == alex.id and again["audience"]["home"] == alex.who
+    alex.cmd("desktop", 3)
+    assert alex.now()["output"] == "HEADLESS-1" and alex.desktop() == 3
+    s.cmd("audience", alex.id, "end")
+    back = Own(s, "Alex", home=True)
+    assert back.who == alex.who and back.told["output"] == "HEADLESS-1" and back.desktop() == 3
+    back.cmd("desktop", "home")
+    assert back.now()["home"] == alex.who and s.cursors()[1]["desktop"] == 2
+    s.cmd("audience", back.id, "end")
+    assert Own(s, "Alex", home=True).told["home"] == alex.who
+
+
+def test_homes_already_known(s):
+    """A person known before this version can visit home and starts where they used to."""
+    s.cmd("desktop", 1, 2)
+    alex = Own(s, "Alex", home=True)
+    assert alex.told["output"] == "HEADLESS-1" and alex.desktop() == 2
+    assert set(homes(s, alex.cursor)) == {alex.who}
+    alex.cmd("desktop", "home")
+    assert alex.now()["home"] == alex.who
+
+
+test_homes_already_known.settings = "person.1=Alex|all|#102030\n"
+
+
+def test_homes_accounts(s):
+    """The machine owner's screen, a named account and an admitted login each have a home."""
+    owner = s.cmd("person", "signed", "owner", "ts:7", "me@example.com", "Sam")["person"]["id"]
+    named = s.cmd("person", "named", "Studio")["person"]["id"]
+    waiting = s.cmd("person", "signed", "ts:8", "kim@example.com", "Kim")["person"]["id"]
+    assert not homes(s)
+    assert not s.q.cmd("audience", "new", f"person={waiting}", "screen=800x600")["ok"]
+    for who in (owner, named, waiting):
+        if who == waiting:
+            assert set(homes(s)) == {owner, named}
+            s.cmd("person", waiting, "enter", "on")
+        one = s.cmd("audience", "new", f"person={who}", "screen=800x600")["audience"]
+        assert one["home"] == one["person"] == who, one
+    assert set(homes(s)) == {owner, named, waiting}
+    assert not s.cursors()[1].get("home")
+
+
+def test_homes_sharing(s):
+    """By default only the owner and admins visit. What they allow on the
+    desktop reaches windows too, up to what the opener chose to share."""
+    alex = Own(s, "Alex", home=True)
+    kim = Own(s, "Kim", home=True)
+    admin = Own(s, "Sam", home=True)
+    s.cmd("person", admin.who, "admin", "on")
+    assert set(homes(s, admin.cursor)) == {alex.who, kim.who, admin.who}
+    assert set(homes(s, kim.cursor)) == {kim.who}
+    assert not s.q.cmd("desktop", kim.cursor, "home", alex.who)["ok"]
+    assert kim.now()["home"] == kim.who
+    level(s, alex.cursor, "level", "see")
+    w = s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")["id"]
+    record = s.windows()[w]
+    assert record["home"] == alex.who and record["output"] is None and record["opened_by"] == alex.who
+    shown = lambda one: any(i.get("title") == "notebook" for i in one.see()["windows"])
+    admin.cmd("desktop", "home", alex.who)
+    assert shown(admin) and shown(alex)
+    place = f"home:{alex.who}"
+    level(s, kim.cursor, "desktop", place, 1, "see")
+    assert set(homes(s, kim.cursor)) == {kim.who, alex.who}
+    kim.cmd("desktop", "home", alex.who)
+    assert shown(kim) and not s.q.cmd("click", kim.cursor, *kim.spot("notebook"))["ok"]
+    level(s, kim.cursor, "desktop", place, 1, "use")
+    kim.cmd("click", *kim.spot("notebook"))
+    assert s.cursors()[kim.cursor]["focus"] == w
+    level(s, kim.cursor, "shared", w, "nothing")
+    assert not shown(kim) and shown(admin) and shown(alex)
+    level(s, kim.cursor, "shared", w, "default")
+    assert shown(kim)
+    level(s, kim.cursor, "desktop", place, 1, "default")
+    assert not shown(kim) and set(homes(s, kim.cursor)) == {kim.who}
+    level(s, "everyone", "desktop", place, 1, "see")
+    kim.cmd("desktop", "home", alex.who)
+    assert shown(kim)
+    level(s, kim.cursor, "desktop", place, 1, "nothing")
+    assert not shown(kim) and not s.q.cmd("desktop", kim.cursor, "home", alex.who)["ok"]
+
+
+def test_homes_kept_and_customized(s):
+    """A home has its own settings and cannot be removed. Being kept to
+    a public desktop also keeps its owner away from home."""
+    alex = Own(s, "Alex", home=True)
+    place = f"home:{alex.who}"
+    s.cmd("desktop-name", place, 1, text="Study")
+    s.cmd("desktop-color", place, 1, "#34c28a")
+    s.cmd("desktop-infinite", place, 1, "on")
+    home = homes(s, alex.cursor)[alex.who]
+    assert (home["name"], home["color"], home["infinite"]) == ("Study", "#34c28a", True), home
+    assert not s.q.cmd("desktop-remove", place, 1)["ok"]
+    assert alex.now()["home"] == alex.who and "Study" not in desktop_names(s)
+    alex.cmd("desktop", 1)
+    s.cmd("sheet", 1, "person", alex.who)
+    click_row(s, "only")
+    assert not s.q.cmd("desktop", alex.cursor, "home")["ok"]
+    assert alex.now()["output"] == "HEADLESS-1"
+    click_row(s, "all")
+    alex.cmd("desktop", "home")
+    assert alex.now()["home"] == alex.who
 
 
 def test_a_screen_of_ones_own(s):
@@ -18707,6 +18847,8 @@ def test_no_room_for_one_more_screen(s):
     s.alive()
 
 
+# Start on the public desktop so the budget measures the viewer without a home shadow.
+test_no_room_for_one_more_screen.settings = "person.1=Alex|all|#102030\nperson.2=Robin|all|#405060\n"
 test_no_room_for_one_more_screen.env = {"QOO_PICTURE_MEMORY": "66"}
 
 
@@ -18820,6 +18962,8 @@ def test_as_sharp_as_there_is_memory_for(s):
     s.alive()
 
 
+# Start on the public desktop so the budget measures the viewer without a home shadow.
+test_as_sharp_as_there_is_memory_for.settings = "person.1=SIZE|all|#102030\nperson.2=Kim|all|#405060\n"
 test_as_sharp_as_there_is_memory_for.env = {"QOO_PICTURE_MEMORY": "66"}
 
 
@@ -20433,6 +20577,7 @@ def test_one_of_two_tabs_is_closed(s):
     come = lambda: Browser(port, "screen=own&name=Alex&width=1000&height=700").viewer()
     first, second = come(), come()
     alex = next(c for c in s.cursors().values() if c["name"] == "Alex")["id"]
+    s.cmd("desktop", alex, 1)
     mine = next(x["id"] for x in s.cmd("audiences")["audiences"])
     place = lambda title: next(w for w in s.cmd("audience", mine, "see")["windows"] if w["title"] == title)
     s.cmd("focus", alex, titled(s, "one")["id"])
@@ -21852,7 +21997,7 @@ def test_which_windows_a_named_account_opened(s):
     work = s.cmd("person", "named", "Studio")["person"]["id"]
 
     def join(who):
-        return s.cmd("audience", "new", f"person={who}", "screen=1000x700")["audience"]
+        return shared_start(s, s.cmd("audience", "new", f"person={who}", "screen=1000x700"))
 
     own, studio = join(owner), join(work)
     main = person(s, 1)
@@ -26124,6 +26269,8 @@ TESTS = [
     test_people_are_known_by_name,
     test_what_was_closed_before_is_closed,
     test_lending_says_yes_once,
+    test_homes_first_visit, test_homes_already_known, test_homes_accounts,
+    test_homes_sharing, test_homes_kept_and_customized,
     test_a_screen_of_ones_own,
     test_a_screen_just_larger_than_the_desktop, test_windows_on_a_screen_of_ones_own,
     test_an_infinite_desktop_on_ones_own_screen,

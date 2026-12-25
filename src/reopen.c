@@ -495,7 +495,7 @@ static bool ordinary(struct qoo_toplevel *w) {
 
 /* Whose it is, and where it is, if it is to be remembered. */
 static bool describe(struct qoo_toplevel *w, struct place *p) {
-	if (!w->reopen_id[0] || !ordinary(w)) return false;
+	if (!w->reopen_id[0] || !ordinary(w) || (w->output && w->output->home)) return false;
 	struct qoo_person *who = qoo_person_by_id(w->server, w->opened_by);
 	struct qoo_output *out = w->output;
 	if (!person(who) || !out || !word(out->wlr_output->name, sizeof(p->screen)) ||
