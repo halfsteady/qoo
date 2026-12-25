@@ -13129,6 +13129,68 @@ bool wlr_scene_output_commit(void *output, const void *options) {
         q.close()
 
 
+def test_pictures_for_a_monitor(s):
+    """What a monitor shows is drawn in ordinary memory, and the graphics card is given it
+    whole: to read there, as for all that one can see through, takes very long. A screen
+    that is on no monitor has nothing on the card."""
+    made = tempfile.mkdtemp(prefix="qoo-card-")
+    library, told, full = (os.path.join(made, name) for name in ("card.so", "told", "full"))
+    flags = subprocess.run(["pkg-config", "--cflags", "wlroots-0.19", "libdrm"],
+                           capture_output=True, text=True, check=True).stdout.split()
+    subprocess.run(["cc", "-g", "-Wall", "-shared", "-fPIC", "-DWLR_USE_UNSTABLE", *flags, "-o", library,
+                    os.path.join(ROOT, "tests", "card.c"), "-ldl"], check=True)
+    said = lambda: read(told).splitlines()
+    shown = lambda: [line for line in said() if line in ("same", "differs", "none")]
+    there = lambda: sum(line.startswith("made") for line in said()) - said().count("gone")
+
+    def next_shown(do):
+        before = len(shown())
+        do()
+        return wait_for(lambda: shown()[before:], "the monitor to show it")
+    q = Session(s.name + "-card", env={
+        "LD_PRELOAD": library, "TOLD": told, "FULL": full,
+        "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"})
+    try:
+        window = q.spawn_window(1, "foot -w 300x200")["id"]
+        for x in (100, 400, 700):
+            next_shown(lambda: q.cmd("place", window, x, 200))
+        next_shown(lambda: q.cmd("launcher", 1, "open"))
+        next_shown(lambda: q.cmd("launcher", 1, "close"))
+        next_shown(lambda: q.cmd("overview", 1, "on"))
+        next_shown(lambda: q.cmd("overview", 1, "off"))
+        # Whoever looks at it from elsewhere has the same.
+        q.screenshot("card")
+        q.cmd("shot", "screen", "HEADLESS-1")
+        assert set(shown()) == {"same"} and "read" not in said(), said()
+        assert {line for line in said() if line.startswith("made")} == {"made 1600x900"}, said()
+        assert 1 <= there() <= 4, said()
+        # Screens that are on no monitor.
+        before = len([line for line in said() if line.startswith("made")])
+        alex = Own(q, "Alex", "1000x700")
+        assert alex.picture().size == (1000, 700)
+        q.cmd("output-add", "900x600")
+        next_shown(lambda: q.cmd("place", window, 300, 300))
+        assert not [line for line in said() if line in ("made 1000x700", "made 900x600")], said()
+        assert len([line for line in said() if line.startswith("made")]) <= max(before, 4), said()
+        # Another size: the ones from before go.
+        next_shown(lambda: q.cmd("output", "HEADLESS-1", "mode", "1200x800"))
+        next_shown(lambda: q.cmd("place", window, 320, 300))
+        assert "made 1200x800" in said() and there() <= 4, said()
+        # No room on the card for a while.
+        open(full, "w").close()
+        next_shown(lambda: q.cmd("output", "HEADLESS-1", "mode", "1100x700"))
+        assert shown()[-1] == "none", said()
+        q.screenshot("card-full")
+        os.unlink(full)
+        assert next_shown(lambda: q.cmd("place", window, 340, 300))[-1] == "same", said()
+        assert "differs" not in said() and "read" not in said(), said()
+        q.alive()
+        q.cmd("quit")
+        assert q.proc.wait(timeout=10) == 0
+    finally:
+        q.close()
+
+
 def test_waking_a_monitor(s):
     """A key or button wakes without a press or a release at the app.
     The lock can still hear the first letter of the password."""
@@ -24797,7 +24859,8 @@ TESTS = [
     test_a_screen_goes_from_under_a_pointer,
     test_a_screen_goes_from_under_an_agent,
     test_a_desktop_is_closed_while_an_agent_types_in_it,
-    test_a_picture_the_monitor_refuses, test_monitor_sleep_is_a_choice, test_waking_a_monitor, test_watching_a_sleeping_screen,
+    test_a_picture_the_monitor_refuses, test_pictures_for_a_monitor,
+    test_monitor_sleep_is_a_choice, test_waking_a_monitor, test_watching_a_sleeping_screen,
     test_an_own_screen_while_the_monitor_sleeps, test_the_only_screen_stays_on,
     test_an_agent_whose_desktop_goes,
     test_an_agents_programs_leave_the_keys_alone,

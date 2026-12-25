@@ -1677,6 +1677,7 @@ void qoo_guest_on(struct qoo_cursor *cursor, struct wlr_surface *surface,
 /* buffers.c: memory for the pictures of screens */
 struct wlr_allocator *qoo_allocator_create(struct wlr_backend *backend,
 	struct wlr_renderer *renderer);
+struct wlr_allocator *qoo_allocator_over(struct wlr_allocator *card);
 
 /* view.c: desktops that carry on while they are not on their screen */
 void qoo_view_init(struct qoo_server *server);
