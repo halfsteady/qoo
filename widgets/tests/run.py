@@ -885,6 +885,91 @@ export default () => <Col><Button h={200} onClick={() => asPage("example.com/")}
         assert pages()[0]["shared"] == {"everyone": "nothing", "people": {str(kim.who): "see"}}, pages()
 
 
+def test_page_unseen():
+    """A page that is not for somebody is not seen by them as it opens either: qoo lays it down before it is
+    shown, the first time and when it comes again. What runs them is held here until it is there."""
+    os.environ["QOO_WIDGETS_BROWSER"] = f"{HERE}/fake-browser"
+    with Session("page_unseen") as q:
+        alex, kim = Own(q.s, "Alex"), Own(q.s, "Kim")
+        q.cmd("person", alex.who, "gives", "everyone", "nothing")
+        id = q.call(op="add", id="note", by=alex.cursor, place={"output": "HEADLESS-1", "desktop": 1, "x": 300, "y": 200})["id"]
+        q.window(id)
+        wait_for(lambda: "near" not in q.about(id).get("kept", "near"), "where it is")
+        q.stop()
+        about, told, go = f"{q.dir}/data/on/{id}/about.json", f"{q.dir}/data/browser/told", f"{q.dir}/go"
+        q.env["QOO_FAKE_BROWSER_WAITS"] = go
+        browsers = lambda: [w for w in q.cmd("windows")["windows"] if w["app_id"].startswith("chrome-")]
+        titles = lambda who: [w["title"] for w in who.see()["windows"] if "https" in w["title"]]
+        known = lambda w: f"{id} (page https://example.com/): window {w}\n" in open(q.log).read()
+
+        def comes(held=None, **more):
+            for path in (told, go):
+                os.path.exists(path) and os.unlink(path)
+            is_ = {**q.about(id), **more}
+            with open(about, "w") as f:
+                json.dump(is_, f)
+            q.serve()
+            wait_for(lambda: os.path.exists(told), "the browser")
+            os.kill(q.hub.pid, 19)
+            try:
+                open(go, "w").close()
+                w = wait_for(browsers, "its window")[0]
+                assert w.get("widget") and w["opened_by"] == alex.who, w
+                assert w["shared"] == {"everyone": "nothing", "people": {}} and 380 < w["width"] < 420, w
+                assert not titles(kim) and titles(alex) == ["https://example.com/"], (titles(kim), titles(alex))
+                if held:
+                    return held(w["id"])
+            finally:
+                q.hub.send_signal(18) # (nothing, if it is there no more)
+            wait_for(lambda: known(w["id"]), "that to be known")
+            assert [n["id"] for n in browsers()] == [w["id"]] and not titles(kim), browsers()
+            return w
+        site = {"url": "https://example.com/"}
+        w = comes(page=site, size=[400, 300], kept=f"near=1\nby={alex.cursor}\nwidth=400\nheight=300\n") # (as one that Alex has just asked for)
+        wait_for(lambda: "owner=n:Alex" in q.about(id)["kept"], lambda: q.about(id))
+        q.cmd("place", w["id"], 420, 260)
+        q.stop()
+        wait_for(lambda: not browsers(), "it to go")
+        w = comes()
+        assert (w["x"], w["y"]) == (420, 260), w
+        q.stop()
+        wait_for(lambda: not browsers(), "it to go")
+        # What runs them fails before it has seen that one: then it is found by the next.
+        w = comes(held=lambda w: q.hub.kill() or q.hub.wait() and w)
+        q.serve()
+        wait_for(lambda: known(w), "that to be known")
+        time.sleep(0.5)
+        assert [n["id"] for n in browsers()] == [w] and not titles(kim), browsers()
+        # An ordinary window of a browser of ours, when no page is awaited, is one.
+        mark = q.cmd("widget-page", text="near=1")["mark"]
+        q.cmd("widget-page")
+        n = q.s.spawn_window(1, f"env QOO_WIDGET_PAGE={mark} foot -T other cat")
+        assert not n.get("widget"), n
+        # And so is any other while one is.
+        q.cmd("widget-page", text="near=1")
+        assert not q.s.spawn_window(1, "env QOO_WIDGET_PAGE=no foot -T more cat").get("widget")
+        assert q.s.spawn_window(1, f"env QOO_WIDGET_PAGE={mark} foot -T page cat").get("widget")
+        assert not q.s.spawn_window(1, f"env QOO_WIDGET_PAGE={mark} foot -T popup cat").get("widget")
+        # One that is taken away before it has come is not left there.
+        q.stop()
+        os.unlink(go)
+        os.unlink(told)
+        q.serve()
+        wait_for(lambda: os.path.exists(told), "the browser")
+        q.call(op="do", id=id, what="remove", by=alex.cursor)
+        open(go, "w").close()
+        time.sleep(1)
+        wait_for(lambda: not browsers(), browsers)
+        # One that is closed before it was seen by what runs them is gone, as any that is closed.
+        assert q.call(op="back", id=id, by=alex.cursor).get("ok"), q.run("list")
+        wait_for(lambda: os.path.exists(about) and browsers(), "it to be back")
+        wait_for(lambda: "owner=n:Alex" in q.about(id)["kept"], lambda: q.about(id))
+        q.stop()
+        wait_for(lambda: not browsers(), "it to go")
+        comes(held=lambda w: q.cmd("close", w) and wait_for(lambda: not browsers(), "it to close"))
+        wait_for(lambda: not q.run("list")["widgets"], lambda: f"it to be forgotten: {q.run('list')}", timeout=8)
+
+
 def test_fast():
     """Keys and presses that come faster than it is drawn: each finds what the one before it did."""
     with Session("fast") as q:
@@ -1797,7 +1882,7 @@ def test_agents():
         wait_for(lambda: q.heard(id, "click"), "its press")
         who = q.heard(id, "click")[0][1]
         assert "Robin" in who, q.heard(id)
-        for line in ("widget-door", f"widget {w['id']} off", f"widget {w['id']} on", f"widget {w['id']} choose remove"):
+        for line in ("widget-door", "widget-page", "widget-page near=1", f"widget {w['id']} off", f"widget {w['id']} on", f"widget {w['id']} choose remove"):
             assert agent.raw(line)["ok"] is False, line
         assert q.cmd("windows")["windows"][0]["widget"]
         # What it puts somewhere stays on the screen it is on.

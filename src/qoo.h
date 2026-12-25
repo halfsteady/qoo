@@ -929,6 +929,7 @@ struct qoo_toplevel {
 	uint32_t reopened; // the launch that placed it, if any
 	bool widget;             // it lies on the desktop, below the windows (widget.c)
 	bool comes_back;         // ... where the program that laid it there will have it again
+	char page[32];           // ... which of its pages that program says this is
 	struct qoo_hands *hands; // several people are in it at once, each by themselves
 
 	struct wlr_box counted; // where it was when a picture of that was last made old
@@ -1826,6 +1827,10 @@ void qoo_widgets_start(struct qoo_server *server);
 void qoo_widgets_finish(void);
 const char *qoo_widget_door(void);
 const char *qoo_widget_ticket(const char *kept);
+const char *qoo_widget_page(const char *kept);
+uint32_t qoo_widget_page_window(void);
+bool qoo_widget_page_awaited(struct qoo_toplevel *toplevel);
+void qoo_widget_page_came(struct qoo_toplevel *toplevel, const char *mark);
 bool qoo_widget_acted(struct qoo_server *server, int pid, uint32_t person, bool *all);
 bool qoo_widget_above(struct qoo_toplevel *toplevel, bool on);
 bool qoo_widget_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by);

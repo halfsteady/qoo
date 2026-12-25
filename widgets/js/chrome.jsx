@@ -110,7 +110,7 @@ export default function Chrome({ settings, width, height }) {
     case "ask":
       return <Ask now={now} height={height} />;
     case "kept":
-      return <Said now={now} height={height} text="Kept"><Button size="sm" icon="bookmark" onClick={() => hub({ op: "save" })}>Save</Button><Button size="sm" icon="share-2" onClick={() => hub({ op: "share" })}>Share…</Button></Said>;
+      return <Said now={now} height={height} text="Kept"><Button size="sm" icon="bookmark" onClick={() => hub({ op: "save" })}>Save</Button><Button size="sm" icon="share-2" onClick={() => hub({ op: "share" })}>Give a copy…</Button></Said>;
     case "saved":
       return <Said now={now} height={height} text="Saved to your widgets"><Button size="sm" kind="quiet" onClick={() => hub({ op: "done" })}>Done</Button></Said>;
     case "said":
