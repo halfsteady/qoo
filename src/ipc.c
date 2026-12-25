@@ -1461,15 +1461,25 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			all ? "true" : "false");
 	} else if (!strcmp(cmd, "widget-door")) {
 		/* widget-door [KEPT]: where the program that runs the widgets has them come in,
-		 * and a ticket for one of which this is known (see `restore` in the protocol). */
+		 * and a ticket for one of which this is known (see `restore` in the protocol).
+		 * `home`: that leads to a desktop of somebody's own, and home=THAT is what to keep
+		 * of it. If KEPT names one that there is not, there is no ticket. */
 		const char *door = qoo_widget_door();
+		char home[17];
 		if (!door) {
 			reply_error(out, "there is no door for widgets");
 			return;
 		}
+		unescape(rest);
+		if (!qoo_widget_home(server, rest, home)) {
+			reply_error(out, "there is no such desktop");
+			return;
+		}
 		fputs("{\"ok\":true,\"path\":", out);
 		qoo_json_string(out, door);
-		unescape(rest);
+		if (home[0]) {
+			fprintf(out, ",\"home\":\"%s\"", home);
+		}
 		const char *ticket = rest[0] ? qoo_widget_ticket(rest) : NULL;
 		if (ticket) {
 			fprintf(out, ",\"ticket\":\"%s\"", ticket);
@@ -1486,12 +1496,18 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			fprintf(out, "{\"ok\":true,\"window\":%u}", qoo_widget_page_window());
 			return;
 		}
-		const char *mark = qoo_widget_page(rest);
-		if (!mark) {
-			reply_error(out, "that cannot be done now");
+		char home[17];
+		bool there = qoo_widget_home(server, rest, home);
+		const char *mark = qoo_widget_page(there ? rest : NULL);
+		if (!there || !mark) {
+			reply_error(out, there ? "that cannot be done now" : "there is no such desktop");
 			return;
 		}
-		fprintf(out, "{\"ok\":true,\"mark\":\"%s\"}", mark);
+		fprintf(out, "{\"ok\":true,\"mark\":\"%s\"", mark);
+		if (home[0]) {
+			fprintf(out, ",\"home\":\"%s\"", home);
+		}
+		fputc('}', out);
 	} else if (!strcmp(cmd, "window-open")) {
 		/* window-open WINDOW all|CURSOR on|off: may every agent, or the one
 		 * with that cursor, use this window? */
@@ -1839,10 +1855,17 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	} else if (!strcmp(cmd, "locked")) {
 		qoo_lock_describe(server, out);
 	} else if (!strcmp(cmd, "notify")) {
-		/* notify CURSOR|0 SUMMARY[\nBODY] */
+		/* notify CURSOR|0|window:ID SUMMARY[\nBODY] (window: for those who may find it) */
 		char *word = qoo_next_word(&rest);
 		struct qoo_cursor *cursor = NULL;
-		if (strcmp(word, "0")) {
+		struct qoo_toplevel *window = NULL;
+		if (!strncmp(word, "window:", 7)) {
+			window = qoo_toplevel_by_id(server, (uint32_t)atoi(word + 7));
+			if (!window || !window->mapped) {
+				reply_error(out, "no such window");
+				return;
+			}
+		} else if (strcmp(word, "0")) {
 			cursor = qoo_cursor_by_id(server, (uint32_t)atoi(word));
 			if (!cursor) {
 				reply_error(out, "no such cursor");
@@ -1854,7 +1877,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (body) {
 			*body++ = '\0';
 		}
-		uint32_t id = qoo_notify_show(server, cursor, rest, body);
+		uint32_t id = window ? qoo_notify_from(window, rest, body) :
+			qoo_notify_show(server, cursor, rest, body);
 		fprintf(out, "{\"ok\":true,\"id\":%u}", id);
 	} else if (!strcmp(cmd, "notify-bus")) {
 		/* notify-bus /path/to/a/bus/socket: be the notification service

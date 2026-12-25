@@ -584,7 +584,7 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid) {
 	 * to a monitor. Replacing it cannot make it public either. */
 	struct qoo_cseat *client = NULL;
 	struct qoo_output *home = NULL;
-	bool known = !toast->bus || qoo_notice_origin(server, pid, &client, &home);
+	bool known = (!toast->bus && pid <= 0) || qoo_notice_origin(server, pid, &client, &home);
 	struct qoo_toplevel *w;
 	struct qoo_output *out = NULL;
 	int d = from ? qoo_cursor_desktop(from, &out) : 0;
@@ -967,6 +967,16 @@ void qoo_notify_private(struct qoo_server *server, pixman_region32_t *hidden) {
 	}
 }
 
+/* What a window has to say, said for it by whoever runs it. It is for those who may find
+ * that window, as if its program had sent it on the bus. */
+uint32_t qoo_notify_from(struct qoo_toplevel *toplevel, const char *summary,
+		const char *body) {
+	struct qoo_server *server = toplevel->server;
+	struct qoo_person *owner = qoo_person_by_id(server, toplevel->opened_by);
+	return server->notify ? notify_show(server->notify, NULL, owner ? qoo_person_cursor(owner) :
+		NULL, 0, "", "", summary, body, -1, false, false, toplevel->cseat->pid) : 0;
+}
+
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 		const char *summary, const char *body) {
 	return server->notify ? notify_show(server->notify, NULL, cursor, 0, "", "",
@@ -1087,7 +1097,11 @@ void qoo_notify_describe(struct qoo_server *server, FILE *out) {
 			}
 			struct qoo_output *output = toast_output(toast);
 			fputs(",\"output\":", out);
-			qoo_json_string(out, output ? output->wlr_output->name : "");
+			if (output && output->home) {
+				qoo_home_location(out, output);
+			} else {
+				qoo_json_string(out, output ? output->wlr_output->name : "");
+			}
 			fprintf(out, ",\"visible\":%s,\"x\":%d,\"y\":%d,\"width\":%d,"
 				"\"height\":%d", toast->node->node.enabled ? "true" : "false",
 				toast->box.x, toast->box.y, toast->box.width, toast->box.height);

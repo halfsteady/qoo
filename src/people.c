@@ -536,7 +536,7 @@ static void write_person(struct qoo_person *who, FILE *out) {
 		}
 		fprintf(out, ",\"desktop_open\":%s", open ? "true" : "false");
 		fputs(",\"output\":", out);
-		qoo_json_string(out, output->wlr_output->name);
+		qoo_home_location(out, output);
 		fprintf(out, ",\"desktop\":%d,\"desktop_name\":", desktop + 1);
 		qoo_json_string(out, name);
 		fputc('}', out);

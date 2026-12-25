@@ -19,6 +19,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdio.h>
@@ -89,6 +90,7 @@ struct qoo_hands {
 	struct wl_event_source *tell;
 	uint32_t tell_from; // since when that is due
 	bool tell_now; // what somebody may do with it has changed: that does not wait
+	uint64_t told_home; // whose own desktop it was on then, if on one
 };
 
 /* A surface of one that came in by the door: there is a lid on what it can be. */
@@ -545,8 +547,15 @@ static void corner(struct qoo_output *output, int desktop, bool glass, double *x
 	*y = output->box.y - floor(gone_y);
 }
 
+/* Whose own desktop it is on, or 0. */
+static uint64_t home_id(struct qoo_toplevel *toplevel) {
+	return toplevel->output ? toplevel->output->home : 0;
+}
+
 /* Lines of WHAT=VALUE, for another time. The widget itself is told only the place (`all`
- * false): whose it is, and who may do less with it, is not for a program somebody wrote. */
+ * false): whose it is, and who may do less with it, is not for a program somebody wrote.
+ * A desktop of somebody's own goes by their enrollment, and not as a screen: an older qoo
+ * would wait for a monitor of that name, and show it to everybody until then. */
 static char *kept_words(struct qoo_toplevel *toplevel, bool all) {
 	struct qoo_output *output = toplevel->output;
 	char *words = NULL;
@@ -555,7 +564,7 @@ static char *kept_words(struct qoo_toplevel *toplevel, bool all) {
 	if (!out) {
 		return NULL;
 	}
-	if (toplevel->home.screen[0]) { // (it is only here until that one is back)
+	if (toplevel->home.screen[0] && !home_id(toplevel)) { // (it is only here until that one is back)
 		fprintf(out, "output=%s\ndesktop=%d\nx=%d\ny=%d\n", toplevel->home.screen,
 			toplevel->home.desktop + 1, toplevel->home.x, toplevel->home.y);
 	} else if (output) {
@@ -567,9 +576,15 @@ static char *kept_words(struct qoo_toplevel *toplevel, bool all) {
 			at_y = hands->aside.from_y;
 		}
 		corner(output, toplevel->desktop, toplevel->sticky, &x, &y);
-		fprintf(out, "output=%s\ndesktop=%d\nx=%d\ny=%d\n", output->wlr_output->name,
-			qoo_ordinary_number(output, toplevel->desktop) + 1,
-			at_x - (int)x, at_y - (int)y);
+		if (output->home && all) {
+			fprintf(out, "home=%016" PRIx64 "\n", output->home);
+		} else if (output->home) {
+			fputs("home=yes\n", out);
+		} else {
+			fprintf(out, "output=%s\ndesktop=%d\n", output->wlr_output->name,
+				qoo_ordinary_number(output, toplevel->desktop) + 1);
+		}
+		fprintf(out, "x=%d\ny=%d\n", at_x - (int)x, at_y - (int)y);
 	}
 	if (!toplevel->hands) { // (another program's window: it does not remember its size)
 		struct wlr_box box;
@@ -623,6 +638,7 @@ static int tell_kept(void *data) {
 	if (!hands->toplevel || !hands->toplevel->mapped) {
 		return 0;
 	}
+	hands->told_home = home_id(hands->toplevel);
 	char *words = kept_words(hands->toplevel, true);
 	if (words && (!hands->kept || strcmp(words, hands->kept))) {
 		free(hands->kept);
@@ -712,10 +728,17 @@ void qoo_widget_page_came(struct qoo_toplevel *toplevel, const char *mark) {
 	}
 }
 
-/* It may be somewhere else, or somebody else's. */
+/* It may be somewhere else, or somebody else's. (Onto a desktop of somebody's own, or away
+ * from one: if qoo ended before that is kept, it would come back where others are.) */
 void qoo_widget_moved(struct qoo_toplevel *toplevel) {
-	if (toplevel->hands && toplevel->hands->tell && !toplevel->hands->tell_now) {
-		once_still(toplevel->hands->tell, &toplevel->hands->tell_from, TOLD_MS);
+	struct qoo_hands *hands = toplevel->hands;
+	if (!hands || !hands->tell || hands->tell_now) {
+		return;
+	} else if (home_id(toplevel) != hands->told_home) {
+		hands->tell_now = true;
+		wl_event_source_timer_update(hands->tell, 1);
+	} else {
+		once_still(hands->tell, &hands->tell_from, TOLD_MS);
 	}
 }
 
@@ -731,7 +754,7 @@ void qoo_widgets_obey(struct qoo_server *server) {
 }
 
 struct kept {
-	char output[32], owner[64], *limits, *shared, *page;
+	char output[32], owner[64], *limits, *shared, *page, *home;
 	int desktop, x, y, width, height;
 	uint32_t by;
 	bool place, near, every, top, above, window;
@@ -781,10 +804,75 @@ static struct kept kept_read(char *words) {
 			kept.shared = value;
 		} else if (!strcmp(line, "page")) {
 			kept.page = value;
+		} else if (!strcmp(line, "home")) {
+			kept.home = value;
 		}
 	}
 	kept.place = x && y;
 	return kept;
+}
+
+/* A desktop of somebody's own, by their enrollment; or, for as long as qoo runs, by their
+ * number (person:N). When they are forgotten, what is on it waits there for an admin: if
+ * nothing has kept that desktop until now, it is made again, for nobody else. NULL: that
+ * is no name of one. */
+static struct qoo_output *home_named(struct qoo_server *server, const char *name) {
+	if (!strncmp(name, "person:", 7)) {
+		return qoo_home_of(qoo_person_by_id(server, (uint32_t)strtoul(name + 7, NULL, 10)));
+	} else if (strlen(name) != 16 || strspn(name, "0123456789abcdef") != 16) {
+		return NULL;
+	}
+	uint64_t id = strtoull(name, NULL, 16);
+	struct qoo_output *home = qoo_home_host(server, id);
+	return home ? home : qoo_home_create(server, id);
+}
+
+/* The desktop that was said, or the one `by` is on. False: a desktop of somebody's own was
+ * said, and there is none, or it is closed to `by`. No other will do then. (*output stays
+ * as it is if nothing is known.) */
+static bool place_of(struct qoo_server *server, const struct kept *kept, struct qoo_cursor *by,
+		struct qoo_output **output, int *desktop) {
+	struct qoo_output *at = NULL, *to;
+	int here = by ? qoo_cursor_desktop(by, &at) : 0, on;
+	if (kept->home) {
+		to = home_named(server, kept->home);
+		if (!to || (by && !qoo_desktop_open_to(to, qoo_ordinary_desktop(to, 0), by))) {
+			return false;
+		}
+		*output = to;
+		*desktop = qoo_ordinary_desktop(to, 0);
+		return true;
+	}
+	to = kept->output[0] ? qoo_output_by_name(server, kept->output) : NULL;
+	if (to && !wlr_box_empty(&to->box)) {
+		on = kept->desktop >= 0 ? qoo_ordinary_desktop(to, kept->desktop) : -1;
+		if (by && !(on >= 0 && qoo_desktop_open_to(to, on, by))) {
+			on = at == to ? here : to->desktop;
+		}
+		*output = to;
+		*desktop = on >= 0 ? on : to->desktop;
+	} else if (at) {
+		*output = at;
+		*desktop = here;
+	}
+	return true;
+}
+
+/* Do these words lead to a desktop of somebody's own? `id` is what to keep of it then, and
+ * else "". False: they name one that is none, and nothing is to be shown for them. */
+bool qoo_widget_home(struct qoo_server *server, const char *said, char id[17]) {
+	char *words = strdup(said);
+	struct kept kept = kept_read(words);
+	struct qoo_output *output = NULL;
+	int desktop;
+	bool known = place_of(server, &kept, kept.by ? qoo_cursor_by_id(server, kept.by) : NULL,
+		&output, &desktop);
+	id[0] = '\0';
+	if (known && output && output->home) {
+		snprintf(id, 17, "%016" PRIx64, output->home);
+	}
+	free(words);
+	return known;
 }
 
 static bool other_widget(struct qoo_toplevel *other, struct qoo_toplevel *toplevel) {
@@ -1049,7 +1137,9 @@ static bool put(struct qoo_toplevel *toplevel, const char *restore) {
 	char *words = strdup(restore ? restore : "");
 	struct kept kept = kept_read(words);
 	struct qoo_cursor *by = kept.by ? qoo_cursor_by_id(server, kept.by) : NULL;
-	struct qoo_person *owner = by ? by->who : qoo_person_of_key(server, kept.owner);
+	/* (Both: `by` puts it there, and it stays whose it was.) */
+	struct qoo_person *owner = kept.owner[0] ? qoo_person_of_key(server, kept.owner) : NULL;
+	owner = owner || !by ? owner : by->who;
 	toplevel->loan = 0;
 	toplevel->started_by[0] = '\0';
 	snprintf(toplevel->page, sizeof(toplevel->page), "%s", kept.page ? kept.page : "");
@@ -1061,26 +1151,14 @@ static bool put(struct qoo_toplevel *toplevel, const char *restore) {
 	if (kept.shared) {
 		qoo_shared_kept(server, &toplevel->shared, kept.shared);
 	}
-	struct qoo_output *output = kept.output[0] ? qoo_output_by_name(server, kept.output) : NULL;
 	struct wlr_box box;
 	double x = 0, y = 0;
-	if (output && !wlr_box_empty(&output->box)) {
-		int desktop = kept.desktop >= 0 ? qoo_ordinary_desktop(output, kept.desktop) : -1;
-		if (by && !(desktop >= 0 && qoo_desktop_open_to(output, desktop, by))) {
-			desktop = qoo_cursor_output(by) == output ? qoo_cursor_desktop(by, NULL) :
-				output->desktop;
-		}
-		toplevel->output = output;
-		toplevel->desktop = desktop >= 0 ? desktop : output->desktop;
-	} else if (by) {
-		struct qoo_output *at = NULL;
-		int desktop = qoo_cursor_desktop(by, &at);
-		if (at) {
-			toplevel->output = at;
-			toplevel->desktop = desktop;
-		}
+	if (!place_of(server, &kept, by, &toplevel->output, &toplevel->desktop)) {
+		/* (Whoever runs them asks first, see `widget-door`. If that desktop has gone
+		 * since, it is not shown to others in its place.) */
+		qoo_access_say(&toplevel->access, 0, QOO_NOTHING);
 	}
-	output = toplevel->output;
+	struct qoo_output *output = toplevel->output;
 	if (!output) {
 		free(words);
 		return false;
@@ -1103,7 +1181,7 @@ static bool put(struct qoo_toplevel *toplevel, const char *restore) {
 		find_room(toplevel, &box);
 	}
 	/* Its screen is not here: it goes there when that comes. */
-	if (kept.output[0] && !by && strcmp(kept.output, output->wlr_output->name)) {
+	if (kept.output[0] && !kept.home && !by && strcmp(kept.output, output->wlr_output->name)) {
 		snprintf(toplevel->home.screen, sizeof(toplevel->home.screen), "%s", kept.output);
 		toplevel->home.desktop = kept.desktop > 0 ? kept.desktop : 0;
 		toplevel->home.x = kept.x;
@@ -1339,6 +1417,18 @@ bool qoo_widget_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 	return true;
 }
 
+/* A desktop of somebody's own, in words for `by`, who may find something on it. */
+static void home_words(struct qoo_cursor *by, struct qoo_output *home, char *text, size_t size) {
+	struct qoo_person *owner = qoo_home_owner(home);
+	if (owner && owner == by->who) {
+		snprintf(text, size, "Your own desktop");
+	} else if (owner) {
+		snprintf(text, size, "%s’s own desktop", owner->name);
+	} else {
+		snprintf(text, size, "The desktop of somebody who was forgotten");
+	}
+}
+
 /* Those that this one can find, by the rules of the search in Apps: for a list of them. */
 static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *out) {
 	struct qoo_output *here = NULL;
@@ -1352,8 +1442,12 @@ static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *
 		/* The gallery groups by this label. Two screens can both
 		 * have a Desktop 1, but only one of them is here. */
 		char where[176], place[256];
-		qoo_found_where(by, toplevel, where, sizeof(where));
-		bool away = toplevel->output != here;
+		bool away = toplevel->output != here && !toplevel->output->home;
+		if (toplevel->output->home) {
+			home_words(by, toplevel->output, where, sizeof(where));
+		} else {
+			qoo_found_where(by, toplevel, where, sizeof(where));
+		}
 		if (away) {
 			snprintf(place, sizeof(place), "%s · %s", where, toplevel->output->wlr_output->name);
 		}
@@ -1812,10 +1906,17 @@ void qoo_widgets_open(struct qoo_cursor *cursor, struct qoo_output *output, int 
 			(output && !qoo_may_open_on(cursor->who, output, desktop))) {
 		return;
 	}
-	char cmd[256];
+	char cmd[256], place[64];
+	struct qoo_output *to = output ? output : at;
+	if (to && to->home) { // (others can read what a program was started with)
+		struct qoo_person *owner = qoo_home_owner(to);
+		snprintf(place, sizeof(place), "home:%u", owner ? owner->id : 0);
+	} else {
+		snprintf(place, sizeof(place), "%s", to ? to->wlr_output->name : "");
+	}
 	if (output && (output != at || desktop != here)) {
 		snprintf(cmd, sizeof(cmd), "qoo-widgets open %u %s %d", cursor->id,
-			output->wlr_output->name, qoo_ordinary_number(output, desktop) + 1);
+			place, qoo_ordinary_number(output, desktop) + 1);
 	} else if (at) {
 		double px, py, x, y;
 		qoo_cursor_glass(cursor, &px, &py);
@@ -1826,7 +1927,7 @@ void qoo_widgets_open(struct qoo_cursor *cursor, struct qoo_output *output, int 
 		}
 		corner(at, here, false, &x, &y);
 		snprintf(cmd, sizeof(cmd), "qoo-widgets open %u %s %d %d %d", cursor->id,
-			at->wlr_output->name, qoo_ordinary_number(at, here) + 1, (int)(px - x), (int)(py - y));
+			place, qoo_ordinary_number(at, here) + 1, (int)(px - x), (int)(py - y));
 	} else {
 		return;
 	}

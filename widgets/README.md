@@ -46,6 +46,11 @@ runs qoo can read; of it nothing but the last four characters is shown again. Fr
   away in the last week. The search in Apps finds them by name, too. That window is for whoever
   opened it: on the screens of others it is not there, except for admins. (At the main screen,
   whoever stands before it sees what is on it.)
+- **On a desktop of your own** a widget is there for you, and for whoever you let in; it comes back
+  there and nowhere else, and what it has to say (`notify`) is for you and them. In the lists that
+  admins have, one on somebody's own desktop has no name. If somebody is forgotten, theirs
+  wait where they are, for admins. One whose desktop cannot be told any more is not shown on
+  another in its place: it is under *Kept back*, for an admin to put somewhere.
 - **What was asked for**, by whom, what became of it, how long it took and what it cost is in
   *History* there, for admins. (With an account the cost is what it would be with a key.)
 - **Any window** can lie on the desktop like a widget, such as a terminal with a log:

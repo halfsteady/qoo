@@ -84,6 +84,10 @@ class Full(Exception):
     """There is no room for one more."""
 
 
+class Away(Exception):
+    """The desktop it belongs on is not there."""
+
+
 def log(*words):
     print(time.strftime("%H:%M:%S"), *words, file=sys.stderr, flush=True)
 
@@ -146,6 +150,8 @@ class Runner:
         if "--check" not in self.args:
             self.raised = self.is_above() # (as it is told; that can change while it starts)
             door, ticket = await self.hub.door((env.get("QOO_WIDGET_KEPT") or "near=1\n") + ("above=1\n" if self.raised else ""))
+            if not door and "home" in where(env.get("QOO_WIDGET_KEPT")): # (see `fits`: without that it would be an ordinary window, for everybody)
+                raise Away
             if door: # (whose it is and who may use it is between qoo and us)
                 keep["WAYLAND_DISPLAY"], env["QOO_WIDGET_KEPT"] = door, f"ticket={ticket}"
         try:
@@ -308,7 +314,8 @@ class Runner:
             self.notify(str(m.get("title")).replace("\n", " ")[:80], str(m.get("text") or "")[:300])
         elif op == "goto":
             if m.get("desktop") is not None:
-                await self.hub.qoo.cmd("desktop", by, int(m["desktop"]))
+                if "home" not in (await self.window() or {}): # (there is only the one, and they are there)
+                    await self.hub.qoo.cmd("desktop", by, int(m["desktop"]))
             elif m.get("window") is not None:
                 await self.hub.qoo.cmd("focus", by, int(m["window"]))
 
@@ -333,7 +340,9 @@ class Runner:
     async def keep_notifying(self):
         while self.notice:
             (title, text), self.notice = self.notice, None
-            await self.hub.qoo.cmd("notify", 0, text=f"{str((getattr(self, 'about', None) or {}).get('name') or 'A widget')[:40]}: {title}\n{text}")
+            w = await self.window() or {}
+            to = f"window:{w['id']}" if "home" in w else 0 # (on somebody's own desktop: for those who may find it there)
+            await self.hub.qoo.cmd("notify", to, text=f"{str((getattr(self, 'about', None) or {}).get('name') or 'A widget')[:40]}: {title}\n{text}")
             await asyncio.sleep(10)
         self.noticed = None
 
@@ -478,12 +487,16 @@ class Widget(Runner):
         return self.kept.about
 
     async def run(self):
-        while not self.gone:
+        while not self.gone and await self.hub.fits(self):
             size = self.about.get("size")
             self.env["QOO_WIDGET_TITLE"] = self.about.get("name", "Widget")
             self.env["QOO_WIDGET_KEPT"] = self.about.get("kept") or ""
             self.args = ["--size", f"{size[0]}x{size[1]}"] if size else []
-            await self.start()
+            try:
+                await self.start()
+            except Away: # (it has gone just now)
+                await asyncio.sleep(0.2)
+                continue
             self.send("S" + json.dumps({"store": self.kept.data, "settings": self.about["settings"]}))
             source = self.kept.source()
             if self.resting:
@@ -1109,6 +1122,8 @@ class Page:
             url, profile, places = "file://" + urllib.parse.quote(os.path.join(self.kept.dir, "page.html")), os.path.join(self.kept.dir, "browser"), self.about["page"].get("places", [])
         if not page.browser():
             return log(f"{self}: there is no browser for it")
+        if not await self.hub.fits(self):
+            return
         for w in (await self.windows()).values(): # (it is still there, from before we were started again)
             if w.get("widget") and w.get("page") == self.id:
                 self.window = w["id"]
@@ -1126,7 +1141,10 @@ class Page:
         async with self.hub.browsing: # (which window is whose can only be told one at a time)
             before, kept = await self.windows(), (self.about.get("kept") or f"width={size[0]}\nheight={size[1]}").strip() + f"\npage={self.id}\n"
             # (qoo knows of it before it comes, and lays it there, for whom it is, before anybody sees it.)
-            mark = (await self.hub.qoo.cmd("widget-page", text=kept)).get("mark", "")
+            r = await self.hub.qoo.cmd("widget-page", text=kept)
+            if "home" in where(kept) and not r.get("home"): # (that has gone since it was asked for)
+                return False
+            mark = r.get("mark", "")
             await page.start(url, size, profile, {**os.environ, "QOO_WIDGET_PAGE": mark}, places, [*SCOPE, "--"] if self.hub.lid else [])
             for _ in range(200):
                 await asyncio.sleep(0.1)
@@ -1210,7 +1228,7 @@ class Gallery(Runner):
     def __str__(self):
         return "gallery"
 
-    around = {"ask", "add", "add-link", "add-page", "forget", "closed", "view", "go", "bring", "take", "put-back"}
+    around = {"ask", "add", "add-link", "add-page", "forget", "closed", "view", "go", "bring", "take", "put-back", "put-here"}
     for_admins = {"making", "key", "who-may-ask", "try-out", "forget-history"}
     around |= for_admins
 
@@ -1257,9 +1275,11 @@ class Gallery(Runner):
                "widgets": self.ready, **self.more}
         if view == "on":
             now["on"] = list(self.on.values())
-            now["gone"] = [w for w in library.gone() if admin or self.hub.took.get(w["id"]) == self.person][:12]
+            private = {"name": "A widget of somebody’s own", "icon": "lock"} # (others may be looking at this, too)
+            now["gone"] = [{**w, **(private if library.own(w["id"]) and self.hub.took.get(w["id"]) != self.person else {})} for w in library.gone() if admin or self.hub.took.get(w["id"]) == self.person][:12]
+            now["held"] = [{"id": id, **private} for id in self.hub.held] if admin else []
         elif view == "history" and admin:
-            now.update(history=self.hub.history.last(), sums=self.hub.history.sums(), there={f["id"]: f["window"] for f in self.on.values() if f["id"]})
+            now.update(history=self.hub.history.told(who.get("name")), sums=self.hub.history.sums(), there={f["id"]: f["window"] for f in self.on.values() if f["id"]})
         elif view == "settings" and admin:
             now.update(making=self.hub.maker.describe(), only_admins=await self.hub.only_admins())
         if view == self.view and now != self.told: # (and nobody has gone on to something else meanwhile)
@@ -1410,6 +1430,9 @@ class Gallery(Runner):
             if await self.hub.is_admin(by) or who and self.hub.took.get(str(m["id"])) == who:
                 self.hub.bring_back(str(m["id"]), by)
             await self.fill()
+        elif op == "put-here" and await self.hub.is_admin(by):
+            await self.hub.put_here(str(m["id"]), self.place, by)
+            await self.fill()
         elif op == "ask" and str(m.get("text", "")).strip():
             text = str(m["text"]).strip()[:2000]
             if re.fullmatch(r"https?://\S+", text) or "export default" in text:
@@ -1485,6 +1508,7 @@ class Hub:
             self.maker = maker.Maker(f.read(), log)
         self.history = history.History(log)
         self.took = {} # id → the person who took it away, since this has been running
+        self.held = {} # id → one that is kept back (see fits)
         self.scratch = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "qoo-widgets")
         os.makedirs(self.scratch, mode=0o700, exist_ok=True)
         self.tasks = set()
@@ -1586,8 +1610,12 @@ class Hub:
         if what == "system": # (one that somebody shared does not need to know which computer this is)
             return {**all_, "host": SOME["host"]} if getattr(runner, "about", {}).get("shared") else all_
         its = next((w for w in all_["windows"] if runner.process and w.get("pid") == runner.process.pid), {})
-        screen, on = its.get("output"), its.get("desktop")
+        spot = lambda of: (of.get("output"), of.get("home"), of.get("archive")) # (a desktop of somebody's own is on no screen)
+        screen, on, there = its.get("output"), its.get("desktop"), spot(its)
         desktops = []
+        if "home" in its and "access" not in its:
+            whose = next((p.get("name") for p in all_["people"] if p.get("id") == its["home"]), None)
+            desktops.append({"name": f"{whose}’s own" if whose else "Here", "index": on, "windows": sum(spot(w) == there and w.get("desktop") == on for w in all_["windows"]), "showing": True, "here": True})
         if "access" not in its: # (or people read it who may not look at what is around it)
             for s in all_["screens"]:
                 for i, name in enumerate(s["names"]) if s["output"] == screen else ():
@@ -1595,8 +1623,8 @@ class Hub:
                     if i + 1 == on or said["everyone"] == "default" and not said["people"] and not s["closed"][i]:
                         desktops.append({"name": not s["made_for"][i] and name or str(i + 1), "index": i + 1, "windows": len(s["windows"][i]), "showing": s["current"] == i + 1, "here": i + 1 == on})
         windows = [{"id": w["id"], "title": w.get("title"), "app": w.get("app_id"), "desktop": on} for w in all_["windows"]
-                   if desktops and w.get("output") == screen and w.get("desktop") == on and not w.get("widget") and "access" not in w]
-        people = [{"name": p.get("name"), "color": p.get("color"), "here": True, "agent": bool(p.get("agent")), "desktop": p.get("desktop") if p.get("output") == screen else None}
+                   if desktops and spot(w) == there and w.get("desktop") == on and not w.get("widget") and "access" not in w]
+        people = [{"name": p.get("name"), "color": p.get("color"), "here": True, "agent": bool(p.get("agent")), "desktop": p.get("desktop") if its and spot(p) == there else None}
                   for p in all_["people"] if p.get("here")]
         return {"people": people, "desktops": desktops, "windows": windows}
 
@@ -1682,19 +1710,53 @@ class Hub:
         """A page by itself, for which there never was a widget."""
         self.room()
         name = net.host_of(url).removeprefix("www.")
-        w = self.run(library.Kept.new({"name": name, "kept": self.at(place, by) + "width=720\nheight=520\n", "trial": None, "page": {"url": url}, "size": [720, 520]}))
+        w = self.run(library.Kept.new({"name": name, "kept": await self.at(place, by) + "width=720\nheight=520\n", "trial": None, "page": {"url": url}, "size": [720, 520]}))
         self.note("added", by, id=w.id, name=name, text="a page")
 
     async def ask(self, text, by, place=None):
         self.room()
-        kept = library.Kept.new({"name": "New widget", "kept": self.at(place, by), "trial": {"base": None}})
+        kept = library.Kept.new({"name": "New widget", "kept": await self.at(place, by), "trial": {"base": None}})
         w = self.run(kept)
         self.soon(w.make(text, await self.name_of(by) if by else None))
         return w
 
-    def at(self, place, by):
-        """Where a new one goes: about there, or else near whoever asks for it."""
-        return words({**({k: place[k] for k in ("output", "desktop", "x", "y") if k in place} if place else {}), "near": 1, "by": by or None})
+    async def at(self, place, by):
+        """Where a new one goes: about there, or else near whoever asks for it. If that is a desktop
+        of somebody's own, it is kept by what qoo calls that, before anything is written."""
+        near = {"near": 1, "by": by or None}
+        for said in ({k: place[k] for k in ("output", "desktop", "home", "x", "y") if k in place} if place else {}, {}):
+            home = (await self.qoo.cmd("widget-door", text=words({**said, **near}))).get("home")
+            if home:
+                return words({"home": home, **({k: said[k] for k in ("x", "y") if k in said} if "home" in said else {}), **near})
+            if "home" not in said: # (else it has gone, or is closed to them: then where they are)
+                return words({**said, **near})
+
+    async def fits(self, w):
+        """Is the desktop there that it belongs on? One of somebody's own may be known to nobody any
+        more, or qoo is an older one that knows of none. Then it is not shown in another place, but
+        kept back; an admin finds it in the list of those on the desktops."""
+        if "home" not in where(w.about.get("kept")):
+            return True
+        if (await self.qoo.cmd("widget-door", text=w.about["kept"])).get("home"):
+            return True
+        if self.widgets.get(w.id) is w and not self.qoo.ended:
+            self.widgets.pop(w.id)
+            self.held[w.id] = w.kept
+            w.gone = True
+            log(f"{w}: is kept back, as the desktop it belongs on is not known here")
+        return False
+
+    async def put_here(self, id, place, by):
+        """One that was kept back, on a desktop there is. Whose it is, and who may do what with it, stays as it was."""
+        self.room()
+        if not (kept := self.held.get(id)):
+            return
+        said = where(kept.about["kept"])
+        kept.about["kept"] = words({k: said[k] for k in ("width", "height", "owner", "limits", "shared") if k in said}) + await self.at(place, by)
+        if self.held.pop(id, None):
+            kept.save()
+            self.note("back", by, id=id, name=kept.about.get("name"))
+            self.run(kept)
 
     async def add(self, id, place=None, settings=None, by=None):
         for w in library.library(self.built_in):
@@ -1705,7 +1767,7 @@ class Hub:
 
     async def add_source(self, source, place=None, about=None, trial=False, by=None):
         self.room()
-        kept = library.Kept.new({"kept": self.at(place, by), "trial": {"base": None} if trial else None, **(about or {})})
+        kept = library.Kept.new({"kept": await self.at(place, by), "trial": {"base": None} if trial else None, **(about or {})})
         kept.add_version(source)
         w = self.run(kept)
         self.note("added", by, id=w.id, name=kept.about["name"], text="from a link" if kept.about.get("shared") else "to try" if trial else None)
@@ -1763,7 +1825,10 @@ class Hub:
             if current.process:
                 for w in (await self.qoo.cmd("windows")).get("windows", []):
                     if w.get("pid") == current.process.pid:
-                        if place and place.get("desktop") and (w.get("output"), w.get("desktop")) != (place.get("output"), place["desktop"]):
+                        if place and place.get("home"):
+                            if place["home"] != f"person:{w.get('home')}":
+                                await self.qoo.cmd("send", w["id"], "screen", place["home"].replace("person", "home"))
+                        elif place and place.get("desktop") and (w.get("output"), w.get("desktop")) != (place.get("output"), place["desktop"]):
                             await self.qoo.cmd("send", w["id"], "screen", place["output"]) # (it was left somewhere else)
                             await self.qoo.cmd("send", w["id"], "desktop", place["desktop"])
                         return await self.qoo.cmd("focus", by, w["id"])
@@ -1779,7 +1844,7 @@ class Hub:
         if id and op not in ("add", "back") and not w:
             return {"ok": False, "error": f"there is no widget {id}"}
         if op == "list":
-            return {"ok": True, "widgets": [{"id": w.id, "name": w.about.get("name"), "from": w.about.get("from"), "place": where(w.about.get("kept")),
+            return {"ok": True, "held": list(self.held), "widgets": [{"id": w.id, "name": w.about.get("name"), "from": w.about.get("from"), "place": {k: v if k != "home" else True for k, v in where(w.about.get("kept")).items()},
                                              "version": w.about["version"], "trial": bool(w.about.get("trial")), "busy": bool(w.busy),
                                              "state": (w.chrome or {}).get("state"), "why": (w.chrome or {}).get("why"), "hosts": w.about["hosts"],
                                              "asks": [{"name": n, **{k: v for k, v in a.items() if k != "page"}} for n, a in getattr(w, "asks_for", {}).items()]} for w in self.widgets.values()]}
@@ -1893,6 +1958,8 @@ class Hub:
         for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             asyncio.get_running_loop().add_signal_handler(s, self.over.set)
         ours = {w["id"]: w["file"] for w in library.library(self.built_in) if not w["mine"]}
+        if os.path.isdir(library.home()): # (what somebody writes in one is for nobody else on this machine)
+            os.chmod(library.home(), 0o700)
         for kept in library.all_kept():
             try:
                 self.again(kept, ours)
@@ -1914,6 +1981,8 @@ class Hub:
     def again(self, kept, ours):
         """One that was there before. (`ours`: the files of those we made.)"""
         about = kept.about
+        if "home" in where(about.get("kept")): # (whose number that was, if qoo has ended since: it may be another's now)
+            about["kept"] = words({k: v for k, v in where(about["kept"]).items() if k != "by"})
         if about.get("trial") and not kept.source() and not about.get("page"): # it was still being made
             return kept.remove()
         if about.get("from") in ours and not about["asks"] and not about.get("changed"): # as we made it: the way it is made now

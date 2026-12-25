@@ -43,7 +43,7 @@ class History:
 
     def add(self, what, **said):
         n, self.next = self.next, self.next + 1
-        self.put(n, {"at": int(time.time()), "what": what, **{k: v for k, v in said.items() if v is not None}})
+        self.put(n, {"at": int(time.time()), "what": what, **({"own": True} if said.get("id") and library.own(said["id"]) else {}), **{k: v for k, v in said.items() if v is not None}})
         return n
 
     def more(self, n, **said):
@@ -52,6 +52,12 @@ class History:
 
     def last(self, most=200):
         return [{"n": n, **self.all[n]} for n in sorted(self.all, reverse=True)[:most]]
+
+    def told(self, name):
+        """For the list that `name` has open, where others may be looking too: what a widget on a
+        desktop of somebody's own is called, and what was asked of it, is only for whoever that was."""
+        return [a if not a.get("own") or a.get("who") == name else
+                {**{k: v for k, v in a.items() if k not in ("name", "text", "why")}, "name": "A widget of their own", **({"text": "Something for their own desktop"} if "model" in a else {})} for a in self.last()]
 
     def sums(self):
         """Of all that a model was asked for."""

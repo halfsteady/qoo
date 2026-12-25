@@ -137,8 +137,12 @@ class Session:
         return wait_for(there, f"the window of widget {id}")
 
     def about(self, id):
-        with open(f"{self.dir}/data/on/{id}/about.json") as f:
+        path = f"{self.dir}/data/on/{id}/"
+        with open(path + ("home.json" if os.path.exists(path + "home.json") else "about.json")) as f:
             return json.load(f)
+
+    def files(self, id):
+        return sorted(f for f in os.listdir(f"{self.dir}/data/on/{id}") if f in ("about.json", "home.json"))
 
     def data(self, id):
         try:
@@ -968,6 +972,357 @@ def test_page_unseen():
         wait_for(lambda: not browsers(), "it to go")
         comes(held=lambda w: q.cmd("close", w) and wait_for(lambda: not browsers(), "it to close"))
         wait_for(lambda: not q.run("list")["widgets"], lambda: f"it to be forgotten: {q.run('list')}", timeout=8)
+
+
+class Homes:
+    """Alex and Kim, each on the desktop of their own; and what of it is on others."""
+
+    def __init__(self, q):
+        self.q = q
+        self.come()
+
+    def come(self):
+        self.alex, self.kim = Own(self.q.s, "Alex", home=True), Own(self.q.s, "Kim", home=True)
+
+    def at_home(self, id, who):
+        w = self.q.window(id)
+        assert w["home"] == who.who and w["output"] is None and w["widget"], w
+        wait_for(lambda: self.q.files(id) == ["home.json"], lambda: self.q.files(id), timeout=0.5)
+        return w
+
+    def kept(self, id):
+        """The place that is kept, once it is."""
+        wait_for(lambda: "near" not in self.q.about(id).get("kept", "near") and self.q.about(id)["kept"] == self.q.window(id)["kept"], lambda: (self.q.about(id), self.q.window(id)))
+        return dict(line.split("=", 1) for line in self.q.about(id)["kept"].splitlines())
+
+    def titles(self, who):
+        return [w.get("title") for w in who.see()["windows"]]
+
+
+def test_home():
+    """A widget on the desktop of somebody's own is there and nowhere else, also after a restart. What is kept
+    of it is under a name that an older one of us does not look for, and nothing of it is said in the settings."""
+    with Session("home") as q:
+        h = Homes(q)
+        alex, kim = h.alex, h.kim
+        # From the menu of that desktop (which says it by the number of the person), and for whoever is there.
+        q.run("open", alex.cursor, f"home:{alex.who}", 1, 400, 300)
+        g = wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"] == "qoo.widgets"), None), "the gallery")
+        assert g["home"] == alex.who, g
+        note = q.call(op="add", id="note", by=alex.cursor, place={"home": f"person:{alex.who}", "x": 300, "y": 200})["id"]
+        clock = q.call(op="add", id="clock", by=alex.cursor)["id"]
+        w = h.at_home(note, alex)
+        h.at_home(clock, alex)
+        assert (w["x"], w["y"]) == (300, 200), w
+        kept = h.kept(note)
+        assert re.fullmatch("[0-9a-f]{16}", kept["home"]) and not {"output", "desktop"} & set(kept), kept
+        assert h.kept(clock)["home"] == kept["home"] and h.titles(alex).count("Sticky note") == 1, (h.kept(clock), h.titles(alex))
+        # Nobody else has it, and it is in none of the lists of the others.
+        found = lambda who: {w["title"]: (w["where"], w["here"]) for w in q.cmd("widgets", who.cursor)["widgets"]}
+        assert found(alex) == {"Sticky note": ("Your own desktop", True), "Clock": ("Your own desktop", True)}, found(alex)
+        assert not found(kim) and not h.titles(kim), (found(kim), h.titles(kim))
+        assert not any(q.cmd("desktops")["screens"][0]["windows"]), q.cmd("desktops")
+        # Whoever is let in there has it too, and it is not called theirs.
+        q.cmd("person", kim.who, "desktop", f"home:{alex.who}", 1, "use")
+        assert found(kim)["Sticky note"] == ("Alex’s own desktop", False), found(kim)
+        q.cmd("person", kim.who, "desktop", f"home:{alex.who}", 1, "nothing")
+        # One that is asked for by somebody for a desktop that is closed to them is where they are.
+        other = q.call(op="add", id="todo", by=kim.cursor, place={"home": f"person:{alex.who}", "x": 5, "y": 5})["id"]
+        h.at_home(other, kim)
+        assert h.kept(other)["home"] != kept["home"] and h.titles(kim) == ["To-do"], h.kept(other)
+        nowhere = q.call(op="add", id="todo", by=kim.cursor, place={"home": "person:999", "x": 5, "y": 5})["id"]
+        h.at_home(nowhere, kim)
+        # `list`, which is printed, says that it is one, and not which.
+        place = next(w["place"] for w in q.run("list")["widgets"] if w["id"] == note)
+        assert place["home"] is True, place
+        q.call(op="do", id=note, what="duplicate", by=alex.cursor)
+        wait_for(lambda: h.titles(alex).count("Sticky note") == 2, lambda: h.titles(alex))
+        q.cmd("place", w["id"], 520, 340)
+        wait_for(lambda: "x=520" in q.about(note)["kept"], lambda: q.about(note))
+        time.sleep(0.6)
+
+        q.again()
+        h.come()
+        w = h.at_home(note, h.alex)
+        assert (w["x"], w["y"]) == (520, 340) and w["opened_by"] == h.alex.who, w
+        assert h.kept(note)["home"] == kept["home"], h.kept(note)
+        wait_for(lambda: len(h.titles(h.alex)) == 3, lambda: h.titles(h.alex))
+        assert sorted(h.titles(h.kim)) == ["To-do", "To-do"], h.titles(h.kim)
+        assert not any(q.cmd("desktops")["screens"][0]["windows"]), q.cmd("desktops")
+        for folder, _, files in os.walk(q.dir):
+            for f in files:
+                if "/data/" not in folder + "/" and not f.endswith(".homes"):
+                    with open(os.path.join(folder, f), "rb") as said:
+                        assert kept["home"].encode() not in said.read().lower(), f"{folder}/{f}"
+        assert os.stat(f"{q.dir}/data").st_mode & 0o77 == 0 and os.stat(f"{q.dir}/data/on/{note}/home.json").st_mode & 0o77 == 0
+
+
+def test_home_moves():
+    """Between such a desktop and one for all, and back; pinned, too. As soon as it is there that is kept: qoo
+    can end at any time."""
+    with Session("home_moves") as q:
+        h = Homes(q)
+        id = q.call(op="add", id="note", by=1, place={"output": "HEADLESS-1", "desktop": 2, "x": 300, "y": 200})["id"]
+        w = q.window(id)["id"]
+        assert h.kept(id)["output"] == "HEADLESS-1" and q.files(id) == ["about.json"]
+        time.sleep(0.6)
+        for _ in range(2):
+            q.cmd("send", w, "screen", f"home:{h.alex.who}")
+            wait_for(lambda: q.files(id) == ["home.json"] and "home=" in q.about(id)["kept"], lambda: q.about(id), timeout=0.4)
+            assert not any(q.cmd("desktops")["screens"][0]["windows"]) and h.titles(h.alex) == ["Sticky note"], h.titles(h.alex)
+            q.cmd("send", w, "screen", "HEADLESS-1")
+            wait_for(lambda: q.files(id) == ["about.json"] and "output=HEADLESS-1" in q.about(id)["kept"], lambda: q.about(id), timeout=0.4)
+            assert "home=" not in q.about(id)["kept"] and not h.titles(h.alex), q.about(id)
+        # Brought there by whoever is there, on top, and on every desktop: it is on theirs alone.
+        q.cmd("widgets", h.alex.cursor, "bring", w)
+        h.at_home(id, h.alex)
+        q.cmd("pin", w, "desktops", "on")
+        q.cmd("widgets", h.alex.cursor, "visit", w)
+        wait_for(lambda: "every=1" in q.about(id)["kept"], lambda: q.about(id))
+        assert not h.titles(h.kim) and h.titles(h.alex) == ["Sticky note"]
+        q.again()
+        h.come()
+        w = h.at_home(id, h.alex)
+        assert w["every_desktop"] and not h.titles(h.kim) and h.titles(h.alex) == ["Sticky note"], (w, h.titles(h.kim))
+        assert not any(q.cmd("desktops")["screens"][0]["windows"]), q.cmd("desktops")
+        # Taken away from there, it is not in what an older one lists either; and it comes back there.
+        q.call(op="do", id=id, what="remove", by=h.alex.cursor)
+        gone = f"{q.dir}/data/gone/{id}"
+        wait_for(lambda: os.path.isdir(gone), "it to be taken away")
+        assert "home.json" in os.listdir(gone) and "about.json" not in os.listdir(gone), os.listdir(gone)
+        q.call(op="back", id=id, by=h.alex.cursor)
+        h.at_home(id, h.alex)
+
+
+def test_home_forgotten():
+    """When somebody is forgotten, their widgets wait where they are, for admins only: whoever was let in there is
+    not any more, and somebody new who is called the same has nothing of it. After a restart, too."""
+    with Session("home_forgotten") as q:
+        h = Homes(q)
+        id = q.call(op="add", id="note", by=h.alex.cursor)["id"]
+        w = h.at_home(id, h.alex)
+        kept = h.kept(id)["home"]
+        q.cmd("person", "everyone", "desktop", f"home:{h.alex.who}", 1, "all")
+        q.cmd("person", h.kim.who, "window", w["id"], "use")
+        found = lambda who: {n["title"]: n["where"] for n in q.cmd("widgets", who.cursor)["widgets"]}
+
+        def admin():
+            sam = Own(q.s, "Sam")
+            q.cmd("person", sam.who, "admin", "on")
+            return sam
+        sam = admin()
+        assert found(h.kim) == found(sam) == {"Sticky note": "Alex’s own desktop"}, (found(h.kim), found(sam))
+        q.cmd("audience", h.alex.id, "end")
+        q.cmd("person", h.alex.who, "forget")
+
+        def waits():
+            new = Own(q.s, "Alex", home=True)
+            for who in (new, h.kim):
+                assert not h.titles(who) and not found(who), (h.titles(who), found(who))
+            assert found(sam) == {"Sticky note": "The desktop of somebody who was forgotten"}, found(sam)
+            assert not q.cmd("widgets", 1)["widgets"], "that is on a screen for all"
+            n = q.window(id)
+            assert n["home"] == 0 and n["archive"] and q.files(id) == ["home.json"], n
+            assert h.kept(id)["home"] == kept and not any(q.cmd("desktops")["screens"][0]["windows"]), h.kept(id)
+            return n["id"]
+        waits()
+        time.sleep(0.6)
+        q.again()
+        h.kim = Own(q.s, "Kim", home=True)
+        sam = admin()
+        w = waits()
+        # An admin can have it.
+        assert not q.s.q.cmd("widgets", h.kim.cursor, "bring", w)["ok"]
+        q.cmd("widgets", sam.cursor, "bring", w)
+        wait_for(lambda: q.files(id) == ["about.json"] and "output=HEADLESS-1" in q.about(id)["kept"], lambda: q.about(id))
+
+
+def test_home_unknown():
+    """One whose place cannot be read is kept back: not guessed, and not lost. An admin finds it in the list, and has
+    it put where they are; who may do what with it stays as it was."""
+    with Session("home_unknown") as q:
+        h = Homes(q)
+        ids = [q.call(op="add", id=kind, by=h.alex.cursor)["id"] for kind in ("note", "clock")]
+        id, other = ids
+        w = h.at_home(id, h.alex)
+        q.cmd("person", "everyone", "shared", w["id"], "nothing")
+        q.cmd("person", h.kim.who, "window", w["id"], "nothing") # (as it is there; but it may go to where others are)
+        wait_for(lambda: "limits=" in q.about(id)["kept"], lambda: q.about(id))
+        h.kept(id), h.kept(other)
+        q.stop()
+        for one, is_ in ((id, "0123456789abcdeg"), (other, "")):
+            about = q.about(one)
+            about["kept"] = re.sub("home=.*", "home=" + is_, about["kept"])
+            with open(f"{q.dir}/data/on/{one}/home.json", "w") as f:
+                json.dump(about, f)
+        q.serve()
+        wait_for(lambda: sorted(q.run("list")["held"]) == sorted(ids), lambda: q.run("list"))
+        assert not q.run("list")["widgets"] and not q.cmd("windows")["windows"], q.cmd("windows")
+        assert q.files(id) == ["home.json"] and "is kept back" in open(q.log).read()
+        gallery = gallery_of(q, h.kim.cursor)
+        press = lambda who, x, y: (q.cmd("move", who, gallery["x"] + x, gallery["y"] + y), q.cmd("button", who, "left", "click"))
+        q.cmd("close", gallery["id"])
+        wait_for(lambda: not q.cmd("windows")["windows"], "that to close")
+        gallery = gallery_of(q)
+        press(1, *ON)
+        time.sleep(0.5)
+        q.shot("home-held")
+        press(1, gallery["width"] - 88, 214)
+        w = wait_for(lambda: next((w for w in q.cmd("windows")["windows"] if w["app_id"].startswith("qoo.widget.")), None), "one of them")
+        assert w["output"] == "HEADLESS-1" and len(q.run("list")["held"]) == 1, (w, q.run("list"))
+        rest = q.run("list")["held"]
+        came = next(i for i in ids if i not in rest)
+        wait_for(lambda: q.files(came) == ["about.json"], lambda: q.files(came))
+        assert w["opened_by"] == h.alex.who, w
+        if came == id:
+            assert w["access"]["people"] == {str(h.kim.who): "nothing"} and w["shared"]["everyone"] == "nothing", w
+
+
+def test_home_says_nothing():
+    """What is open on the desktop of one is not told to a widget on that of another; and what a widget on one has to
+    say is for whoever may find it there."""
+    with Session("home_says_nothing") as q:
+        h = Homes(q)
+        h.sam = Own(q.s, "Sam", home=True)
+        q.cmd("spawn", h.kim.cursor, text="foot -T Kims cat")
+        q.cmd("spawn", h.alex.cursor, text="foot -T Mine cat")
+        wait_for(lambda: len(q.cmd("windows")["windows"]) == 2, "two windows")
+        source = """
+export const widget = {name: "Tells", size: [300, 200]};
+export default function Tells() {
+  const { people, desktops, windows } = useQoo();
+  const [seen, setSeen] = useStore("seen", null);
+  useEffect(() => { if (people.length) setSeen({ people: people.map((p) => [p.name, p.desktop]), desktops: desktops.map((d) => [d.index, d.name, d.windows, d.here]), windows: windows.map((w) => w.title) }); }, [people, desktops, windows]);
+  return <Col><Button h={100} onClick={() => notify("Secret", "of mine")}>Say it</Button><Button h={100} onClick={() => goTo({ desktop: 1 })}>Go</Button></Col>;
+}
+"""
+        with open(f"{q.dir}/tells.jsx", "w") as f:
+            f.write(source)
+        id = q.call(op="try", source=source, by=h.alex.cursor)["id"]
+        w = h.at_home(id, h.alex)
+        q.run("keep", id)
+        q.run("do", id, "done")
+        seen = lambda: q.data(id).get("seen") or {}
+        wait_for(lambda: seen().get("windows") == ["Mine"], lambda: (seen(), q.cmd("windows")))
+        assert dict(seen()["people"]) == {"1": None, "Alex": 1, "Kim": None, "Sam": None}, seen()
+        assert "HOME-" not in json.dumps(q.cmd("people")), q.cmd("people")
+        assert [d[:2] for d in seen()["desktops"]] == [[1, "Alex’s own"]] and seen()["desktops"][0][3] is True, seen()
+        q.cmd("person", h.sam.who, "desktop", f"home:{h.alex.who}", 1, "see")
+        press = lambda y: h.alex.cmd("click", *h.alex.spot("Tells", 100, y))
+        q.cmd("place", w["id"], 1250, 650) # (from under the other window)
+        press(50)
+        for who in (h.alex, h.sam):
+            wait_for(lambda: qoo_tests.recent_dot(q.s, who), lambda: (who.who, q.cmd("audience", who.id, "see"), q.window(id), q.cmd("panel", who.cursor)))
+        assert not q.s.notifications() and not qoo_tests.recent_dot(q.s, h.kim)
+        h.kim.cmd("click", *h.kim.item("clock"))
+        assert "Secret" not in json.dumps(sheet(q.s, h.kim.cursor))
+        h.sam.cmd("click", *h.sam.item("clock"))
+        assert "Tells: Secret" in json.dumps(sheet(q.s, h.sam.cursor)), sheet(q.s, h.sam.cursor)
+        # There is one desktop there, and they are on it.
+        press(150)
+        time.sleep(0.3)
+        assert h.alex.now()["home"] == h.alex.who, h.alex.now()
+        # On a desktop for all it says that to all, as ever.
+        q.cmd("send", w["id"], "screen", "HEADLESS-1")
+        wait_for(lambda: len(seen().get("desktops", [])) == 4 and not seen()["windows"], seen)
+        time.sleep(10)
+        q.cmd("move", 1, *q.at(q.window(id), 100, 50))
+        q.cmd("button", 1, "left", "click")
+        wait_for(lambda: any(n["summary"] == "Tells: Secret" for n in q.s.notifications()), q.s.notifications)
+
+
+def test_home_unnamed():
+    """What an admin has in the lists of the gallery can be on a screen for all: a widget on somebody's own desktop
+    is there, and neither its name nor what was asked for. Whoever it is about has it as it is."""
+    import asyncio
+    from types import SimpleNamespace
+    with Session("home_unnamed") as q:
+        h = Homes(q)
+        ids = [q.call(op="add", id="todo", by=by, place=place)["id"] for by, place in ((h.alex.cursor, None), (1, {"output": "HEADLESS-1", "desktop": 1, "x": 9, "y": 9}))]
+        h.at_home(ids[0], h.alex)
+        for id in ids:
+            q.window(id), h.kept(id)
+            q.call(op="do", id=id, what="remove", by=h.alex.cursor if id == ids[0] else 1)
+            wait_for(lambda: os.path.isdir(f"{q.dir}/data/gone/{id}"), "it to be taken away")
+        q.stop()
+        os.environ["QOO_WIDGETS_DATA"] = f"{q.dir}/data"
+        sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+        from hub import hub, history
+        told = []
+
+        async def people():
+            return [{"id": 1, "cursor": 1, "admin": True, "name": "1"}, {"id": 2, "cursor": 2, "admin": True, "name": "Alex"}]
+
+        async def cmd(*a, **kw):
+            return {"widgets": []}
+        past = history.History()
+        n = past.add("made", id=ids[0], name="Budget", text="what I owe to whom", why="no", model="m", effort="low")
+        past.more(n, who="Alex")
+        its = SimpleNamespace(soon=lambda work: work.close(), people=people, widgets={}, held={"abc123": None}, took={ids[0]: 2}, history=past, built_in="/nowhere", qoo=SimpleNamespace(cmd=cmd),
+                              maker=SimpleNamespace(there=lambda: False))
+
+        async def lists(person):
+            g = hub.Gallery(its, person, person, None)
+            g.send = lambda line: told.append(json.loads(line[1:]))
+            for view in ("on", "history"):
+                g.view = view
+                await g.fill()
+            return told[-2], told[-1]
+        on, was = asyncio.run(lists(1))
+        assert {w["id"]: w["name"] for w in on["gone"]} == {ids[0]: "A widget of somebody’s own", ids[1]: "To-do"}, on
+        assert [w["id"] for w in on["held"]] == ["abc123"] and "abc123" not in on["held"][0]["name"], on
+        text = json.dumps(was, ensure_ascii=False)
+        assert "Budget" not in text and "owe" not in text and '"no"' not in text and "own desktop" in text, was
+        assert [a["name"] for a in was["history"] if a["id"] == ids[1]] == ["To-do"] * 2, was
+        on, was = asyncio.run(lists(2))
+        assert {w["name"] for w in on["gone"]} == {"To-do"} and "Budget" in json.dumps(was) and "owe" in json.dumps(was), (on, was)
+
+
+def test_home_page():
+    """A page in a browser on the desktop of somebody's own is laid there as it comes, and comes back there."""
+    os.environ["QOO_WIDGETS_BROWSER"] = f"{HERE}/fake-browser"
+    with Session("home_page") as q:
+        h = Homes(q)
+        id = q.call(op="add", id="note", by=h.alex.cursor)["id"]
+        h.at_home(id, h.alex)
+        h.kept(id)
+        q.stop()
+        path, go = f"{q.dir}/data/on/{id}/home.json", f"{q.dir}/go"
+        about = {**q.about(id), "page": {"url": "https://example.com/"}, "size": [400, 300]}
+        about["kept"] += "width=400\nheight=300\n"
+        with open(path, "w") as f:
+            json.dump(about, f)
+        browsers = lambda: [w for w in q.cmd("windows")["windows"] if w["app_id"].startswith("chrome-")]
+        q.env["QOO_FAKE_BROWSER_WAITS"] = go
+        q.serve()
+        wait_for(lambda: os.path.exists(f"{q.dir}/data/browser/told"), "the browser")
+        os.kill(q.hub.pid, 19) # (what is seen of it now is qoo's doing alone)
+        open(go, "w").close()
+        w = wait_for(browsers, "its window")[0]
+        assert w["home"] == h.alex.who and w["widget"] and not h.titles(h.kim) and h.titles(h.alex) == ["https://example.com/"], w
+        os.kill(q.hub.pid, 18)
+        q.cmd("place", w["id"], 420, 260)
+        wait_for(lambda: "x=420" in q.about(id)["kept"], lambda: q.about(id))
+        assert "home=" in q.about(id)["kept"]
+        q.again()
+        h.come()
+        w = wait_for(browsers, "it to come back")[0]
+        assert (w["home"], w["x"], w["y"]) == (h.alex.who, 420, 260) and not h.titles(h.kim), w
+        # On a desktop for all, and what runs them hears of that.
+        q.cmd("send", w["id"], "screen", "HEADLESS-1")
+        wait_for(lambda: q.files(id) == ["about.json"] and "output=HEADLESS-1" in q.about(id)["kept"], lambda: q.about(id))
+        # Its desktop cannot be told any more: no browser is started for it.
+        q.stop()
+        wait_for(lambda: not browsers(), "it to go")
+        about = {**q.about(id), "kept": "home=nobody\nx=1\ny=1\nwidth=400\nheight=300\n"}
+        os.unlink(f"{q.dir}/data/on/{id}/about.json")
+        with open(path, "w") as f:
+            json.dump(about, f)
+        os.unlink(f"{q.dir}/data/browser/told")
+        q.serve()
+        wait_for(lambda: q.run("list")["held"] == [id], lambda: q.run("list"))
+        time.sleep(0.3)
+        assert not os.path.exists(f"{q.dir}/data/browser/told") and not browsers()
 
 
 def test_fast():

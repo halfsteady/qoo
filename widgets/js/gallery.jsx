@@ -108,7 +108,7 @@ function On({ now, width }) {
   const [text, setText] = useState(""), all = now.on, words = text.toLowerCase().split(/\s+/).filter(Boolean);
   const found = (all ?? []).filter((w) => words.every((x) => (w.name + " " + w.where).toLowerCase().includes(x)));
   const cols = Math.max(2, Math.floor((width - 40) / 210)), wide = Math.floor((width - 48 - (cols - 1) * 14) / cols);
-  const places = [...new Set(found.map((w) => w.where))], gone = (now.gone ?? []).filter((w) => !words.length || words.every((x) => w.name.toLowerCase().includes(x)));
+  const places = [...new Set(found.map((w) => w.where))], named = (w) => words.every((x) => w.name.toLowerCase().includes(x)), gone = (now.gone ?? []).filter(named), held = (now.held ?? []).filter(named);
   return (
     <Col flex={1} gap={12}>
       <Field focus h={40} minH={40} px={14} radius={13} icon="search" value={text} onChange={setText} onSubmit={() => found[0] && hub({ op: "go", window: found[0].window })} placeholder="Find one by its name, or by its desktop" />
@@ -120,6 +120,9 @@ function On({ now, width }) {
           return <Col key={p} gap={8}><Head more={those[0].here ? "you are here" : undefined}>{p}</Head>
             <Row wrap gap={14}>{those.map((w) => <There key={w.window} w={w} width={wide} />)}</Row></Col>;
         })}
+        {held.length > 0 && <Col gap={2} pt={6}><Head more="the desktop they were on is not known here">Kept back</Head>
+          {held.map((w) => <Row key={w.id} h={36} gap={9} px={8} align="center"><Icon name={w.icon} size={15} color="dim" /><Text lines={1} color="dim" flex={1}>{w.name}</Text>
+            <Button size="sm" icon="arrow-down-to-line" onClick={() => hub({ op: "put-here", id: w.id })}>Put it here</Button></Row>)}</Col>}
         {gone.length > 0 && <Col gap={2} pt={6}><Head more="kept for a week">Taken away</Head>
           {gone.map((w) => <Row key={w.id} h={36} gap={9} px={8} align="center"><Icon name={w.icon} size={15} color="dim" /><Text lines={1} color="dim">{w.name}</Text><Text size="sm" color="faint" flex={1}>{format.ago(w.at * 1000)}</Text>
             <Button size="sm" icon="undo-2" onClick={() => hub({ op: "put-back", id: w.id })}>Put it back</Button></Row>)}</Col>}

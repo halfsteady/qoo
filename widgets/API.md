@@ -100,7 +100,8 @@ do not draw another card around everything. `look: "clear"` in `widget` leaves t
   load, battery: { level, charging } | null, temperature, uptime, host }`, every so many seconds. Shares are 0
   to 1, sizes are bytes, net is bytes a second. Null until the first is there.
 - `useQoo()` → `{ people: [{ name, color, agent, desktop }], desktops: [{ name, index, windows,
-  showing, here }], windows: [{ id, title, app, desktop }] }`: who is here, the desktops of its screen, and
+  showing, here }], windows: [{ id, title, app, desktop }] }`: who is here, the desktops of its screen (on
+  somebody's own desktop: that one), and
   the windows on its own. Only if that is what it is about: from then on they are asked about every
   address it fetches.
 - `useSmooth(value, ms)`: the value, going to a new one little by little. `useKeys((key, e) => )`: keys, for games

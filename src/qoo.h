@@ -1142,6 +1142,8 @@ uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
 uint32_t qoo_notify_window(struct qoo_server *server, const char *who, const char *summary,
 	const char *body);
 void qoo_notify_private(struct qoo_server *server, pixman_region32_t *hidden);
+uint32_t qoo_notify_from(struct qoo_toplevel *toplevel, const char *summary,
+	const char *body);
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 	const char *summary, const char *body);
 const char *qoo_notify_add_bus(struct qoo_server *server, const char *path);
@@ -1861,6 +1863,7 @@ void qoo_widgets_start(struct qoo_server *server);
 void qoo_widgets_finish(void);
 const char *qoo_widget_door(void);
 const char *qoo_widget_ticket(const char *kept);
+bool qoo_widget_home(struct qoo_server *server, const char *kept, char id[17]);
 const char *qoo_widget_page(const char *kept);
 uint32_t qoo_widget_page_window(void);
 bool qoo_widget_page_awaited(struct qoo_toplevel *toplevel);

@@ -61,7 +61,8 @@
         stands for was said there, one thing on a line: all that qoo said of it the last time
         (where it was, whose it is and who may do less with it), or where it is to go:
         output=NAME, desktop=N (from 1), x=N and y=N (from the corner of that desktop, in its
-        points), near=1 (as near to that as there is room among the other widgets); and what it
+        points), or home=WHOSE for the desktop of somebody's own, by what `widget-door` calls
+        it, near=1 (as near to that as there is room among the other widgets); and what it
         is to be: kind=window for one like any other, above=1 above the windows. What there is no
         longer is left out.
       </description>

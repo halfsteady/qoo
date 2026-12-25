@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """qoo-widgets — widgets on qoo's desktops.
 
-    qoo-widgets open [BY] [OUTPUT DESKTOP [X Y]] where they are found and asked for
+    qoo-widgets open [BY] [OUTPUT DESKTOP [X Y]] where they are found and asked for (home:PERSON
+                                                 for OUTPUT: on the desktop of their own)
     qoo-widgets ask 'the weather in Oslo'        have one made, and try it
     qoo-widgets change ID 'make it larger'       have it changed
     qoo-widgets keep ID | dismiss ID             what was made or changed: stay, or go back
@@ -98,7 +99,7 @@ def main(argv):
         return 0
     if what == "open":
         if len(rest) >= 3:
-            place = {"output": rest[1], "desktop": int(rest[2])}
+            place = {"output": rest[1], "desktop": int(rest[2])} if not rest[1].startswith("home:") else {"home": rest[1].replace("home", "person")}
         if len(rest) >= 5:
             place.update(x=int(float(rest[3])), y=int(float(rest[4])))
         r = call({"op": "open", "by": int(rest[0]) if rest else by, "place": place})

@@ -668,7 +668,10 @@ enum qoo_level qoo_level_everyone(struct qoo_toplevel *toplevel) {
  * a limit stays one, whatever they may do around it just now. */
 void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits) {
 	if (qoo_access_none(&w->access)) return;
-	struct qoo_access *desk = qoo_window_around(w);
+	/* (On a desktop of somebody's own nobody else may do anything. What was said of the
+	 * window still holds when it is sent to one that is for all.) */
+	bool home = w->output && w->output->home;
+	struct qoo_access *desk = home ? NULL : qoo_window_around(w);
 	enum qoo_level usual = of_window(desk && desk->everyone ? desk->everyone :
 		qoo_level_chosen(w->server, false));
 	enum qoo_level all = w->access.everyone;
@@ -678,8 +681,9 @@ void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits) {
 	struct qoo_person *who;
 	wl_list_for_each(who, &w->server->people, link) {
 		bool opened = qoo_window_own(who, w), limited = false;
+		enum qoo_why spare;
 		enum qoo_level base = of_window(opened ? at_most(who, QOO_ALL) :
-			level_around(who, w, NULL));
+			home ? desktop_level(who, NULL, &spare) : level_around(who, w, NULL));
 		enum qoo_level group = opened ? QOO_UNSAID : for_all(who, all);
 		enum qoo_level level = said(&w->access, who->id, true, &limited);
 		/* (What came back as a limit does not keep the rule for everybody off them.) */

@@ -1,6 +1,7 @@
 """What there is on disk.
 
     on/ID/        a widget on a desktop: widget.jsx, about.json, data.json, versions/N.jsx
+                  (home.json for about.json: it is on a desktop of somebody's own)
     gone/ID/      one that was taken away (for a week, in case it was not meant)
     mine/NAME/    one that was saved, to be added again: widget.jsx, about.json, preview.png
     making.json   what makes them, and how; key: the API key for that, if there is one
@@ -88,6 +89,19 @@ def meta(source):
     return found
 
 
+def about_file(dir):
+    """What is said of a widget is there. On a desktop of somebody's own it is under a name that an
+    older one of us passes over: that knows of no such desktops, and would have the widget on the
+    screen in front, for everybody."""
+    own = os.path.join(dir, "home.json")
+    return own if os.path.exists(own) else os.path.join(dir, "about.json")
+
+
+def own(id):
+    """Is it on a desktop of somebody's own, or was it when it was taken away?"""
+    return any(os.path.exists(os.path.join(home(), at, id, "home.json")) for at in ("on", "gone"))
+
+
 class Kept:
     """One widget on a desktop, as it is on disk."""
 
@@ -95,7 +109,7 @@ class Kept:
         self.id = id
         self.dir = os.path.join(home(), "on", id)
         if about is None:
-            about = read_json(os.path.join(self.dir, "about.json"), {})
+            about = read_json(about_file(self.dir), {})
         # (An older or a newer one of us may not have written all of these.)
         self.about = {"version": 0, "settings": {}, "hosts": [], "agreed": [], "asks": [], **about}
         self.data = read_json(os.path.join(self.dir, "data.json"), {})
@@ -111,7 +125,18 @@ class Kept:
         return kept
 
     def save(self):
-        write(os.path.join(self.dir, "about.json"), json.dumps(self.about, indent=1))
+        """(It goes under the other name before that says where it is, and back after it does: so it is
+        never there for an older one of us with a place that this does not know.)"""
+        own, plain, said = os.path.join(self.dir, "home.json"), os.path.join(self.dir, "about.json"), json.dumps(self.about, indent=1)
+        if re.search(r"^home=", self.about.get("kept") or "", re.M):
+            if os.path.exists(plain):
+                os.replace(plain, own)
+            write(own, said, 0o600)
+        elif os.path.exists(own):
+            write(own, said, 0o600)
+            os.replace(own, plain)
+        else:
+            write(plain, said)
 
     def save_data(self):
         write(os.path.join(self.dir, "data.json"), json.dumps(self.data))
@@ -156,7 +181,7 @@ def gone():
     """[{id, name, icon, at}]: those that can be brought back, the last one first."""
     found, folder = [], os.path.join(home(), "gone")
     for id in os.listdir(folder) if os.path.isdir(folder) else []:
-        about = read_json(os.path.join(folder, id, "about.json"), None)
+        about = read_json(about_file(os.path.join(folder, id)), None)
         if about and (about.get("version") or about.get("page")):
             found.append({"id": id, "name": about.get("name", "Widget"), "icon": about.get("icon", "square"), "at": int(os.stat(os.path.join(folder, id)).st_mtime)})
     return sorted(found, key=lambda w: -w["at"])
@@ -171,7 +196,7 @@ def all_kept():
     for id in os.listdir(gone) if os.path.isdir(gone) else []:
         if time.time() - os.stat(os.path.join(gone, id)).st_mtime > 7 * 86400:
             shutil.rmtree(os.path.join(gone, id), ignore_errors=True)
-    return [Kept(id) for id in ids if os.path.exists(os.path.join(home(), "on", id, "about.json"))]
+    return [Kept(id) for id in ids if os.path.exists(about_file(os.path.join(home(), "on", id)))]
 
 
 # What most people want first, first.
