@@ -352,6 +352,48 @@ static void tiles_render(struct qoo_launcher *launcher, cairo_t *cr) {
 	}
 }
 
+/* The first layout at each size asks fontconfig to find a font. Do one
+ * at a time after startup, in the order Apps, Settings, Qooers. The sign
+ * for an infinite desktop can take another search for a fallback font. */
+bool qoo_prepare_popup_font(int index) {
+	static const char *const sizes[] = {
+		"Sans 13", "Sans 9.5", "Sans Bold 12", "Sans 11", "Sans Bold 11",
+		"Sans 9", "Sans Bold 13", "Sans Bold 10", "Sans 8", "Sans Bold 16",
+		"Sans Bold 18", NULL
+	};
+	int h;
+	if (sizes[index]) {
+		qoo_text_size(sizes[index], "Ag…", 0, NULL, &h);
+		return true;
+	}
+	qoo_text_size("Sans 11", "∞", 0, NULL, &h);
+	return false;
+}
+
+/* The three popups have the same frame. Draw the opaque middle once
+ * with a plain rectangle. Only the edges need the two rounded fills. */
+void qoo_popup_frame(cairo_t *cr, int w, int h, const float *owner) {
+	cairo_save(cr);
+	if (w > 24 && h > 24) {
+		/* Use the very same pixels for the fill and the hole at any scale. */
+		cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
+		cairo_rectangle(cr, 12, 12, w - 24, h - 24);
+		cairo_set_source_rgb(cr, 0.12, 0.13, 0.16);
+		cairo_fill_preserve(cr);
+		cairo_rectangle(cr, -1, -1, w + 2, h + 2);
+		cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+		cairo_clip(cr);
+		cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+	}
+	qoo_rounded_rect(cr, 0, 0, w, h, 12);
+	cairo_set_source_rgb(cr, owner[0], owner[1], owner[2]);
+	cairo_fill(cr);
+	qoo_rounded_rect(cr, 2, 2, w - 4, h - 4, 10);
+	cairo_set_source_rgb(cr, 0.12, 0.13, 0.16);
+	cairo_fill(cr);
+	cairo_restore(cr);
+}
+
 static void launcher_render(struct qoo_launcher *launcher) {
 	if (launcher->sheet) {
 		qoo_sheet_render(launcher);
@@ -375,15 +417,7 @@ static void launcher_render(struct qoo_launcher *launcher) {
 	}
 	int w = launcher->width, h = launcher->height;
 
-	/* Frame in the owner's colour, so it is obvious whose launcher this is. */
-	qoo_rounded_rect(cr, 0, 0, w, h, 12);
-	cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
-		cursor->color[2], 1.0);
-	cairo_fill(cr);
-	qoo_rounded_rect(cr, 2, 2, w - 4, h - 4, 10);
-	cairo_set_source_rgba(cr, 0.12, 0.13, 0.16, 1.0);
-	cairo_fill(cr);
-
+	qoo_popup_frame(cr, w, h, cursor->color);
 	/* Search field. */
 	int th, tw;
 	qoo_text_size("Sans 13", "Ag", 0, &tw, &th);

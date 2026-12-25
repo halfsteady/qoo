@@ -1662,8 +1662,7 @@ void qoo_qooers_render(struct qoo_launcher *launcher) {
 		return;
 	}
 	const float *own = cursor->color;
-	fill(cr, &(struct wlr_box){0, 0, app->w, app->h}, 12, own[0], own[1], own[2], 1);
-	fill(cr, &(struct wlr_box){2, 2, app->w - 4, app->h - 4}, 10, 0.12, 0.13, 0.16, 1);
+	qoo_popup_frame(cr, app->w, app->h, own);
 	cairo_save(cr);
 	qoo_rounded_rect(cr, 2, 2, app->w - 4, app->h - 4, 10);
 	cairo_clip(cr);

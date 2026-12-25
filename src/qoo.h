@@ -1373,6 +1373,7 @@ void qoo_panel_tips(struct qoo_server *server, FILE *out);
 #define QOO_HALO_SIZE 92 // the ring that shows where a qooer is
 
 /* launcher.c: each cursor's own app launcher */
+bool qoo_prepare_popup_font(int index);
 void qoo_launcher_open(struct qoo_cursor *cursor);
 void qoo_launcher_close(struct qoo_cursor *cursor);
 void qoo_launcher_toggle(struct qoo_cursor *cursor);

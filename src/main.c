@@ -16,6 +16,23 @@
 
 #include "qoo.h"
 
+/* Leave the event loop free between font searches. */
+struct popup_fonts {
+	struct wl_event_source *timer;
+	int next;
+};
+
+static int prepare_font(void *data) {
+	struct popup_fonts *fonts = data;
+	if (qoo_prepare_popup_font(fonts->next++) &&
+			wl_event_source_timer_update(fonts->timer, 60) == 0) {
+		return 0;
+	}
+	wl_event_source_remove(fonts->timer);
+	fonts->timer = NULL;
+	return 0;
+}
+
 static int handle_signal(int signal_number, void *data) {
 	struct qoo_server *server = data;
 	wl_display_terminate(server->display);
@@ -221,7 +238,15 @@ int main(int argc, char *argv[]) {
 	wlr_log(WLR_INFO, "qoo running: WAYLAND_DISPLAY=%s QOO_SOCKET=%s", socket,
 		server.ipc_path ? server.ipc_path : "(none)");
 	qoo_sleep_init(&server);
+	struct popup_fonts fonts = {0};
+	fonts.timer = wl_event_loop_add_timer(server.loop, prepare_font, &fonts);
+	if (fonts.timer) {
+		wl_event_source_timer_update(fonts.timer, 200);
+	}
 	wl_display_run(server.display);
+	if (fonts.timer) {
+		wl_event_source_remove(fonts.timer);
+	}
 	qoo_sleep_finish(&server);
 	qoo_reopen_finish(&server);
 
