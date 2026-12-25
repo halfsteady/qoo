@@ -293,12 +293,21 @@ static struct background {
 	bool failed; // the picture could not be read: a style in its place
 } backgrounds[KEPT_BACKGROUNDS];
 
-static struct background *background_for(struct qoo_server *server, int width,
-		int height) {
+static struct background *background_for(struct qoo_server *server, struct qoo_output *output,
+		int width, int height) {
 	static uint64_t clock, made;
 	const char *path = getenv("QOO_WALLPAPER");
 	path = path ? path : "";
 	int style = qoo_backdrop_current(server);
+	if (output && output->home_backdrop[0]) {
+		for (int i = 0; i < NBACKDROPS; i++) {
+			if (!strcmp(output->home_backdrop, backdrops[i].id)) {
+				style = i;
+				path = "";
+				break;
+			}
+		}
+	}
 	double scale = qoo_draw_scale();
 	struct stat about = {0};
 	if (path[0]) {
@@ -347,10 +356,10 @@ static struct background *background_for(struct qoo_server *server, int width,
 
 /* The background of a screen that size. It is not the caller's to drop: the
  * same one is given to all who ask. */
-struct wlr_buffer *qoo_wallpaper_draw(struct qoo_server *server, int width,
-		int height) {
-	struct background *background = background_for(server, width, height);
-	if (background) {
+struct wlr_buffer *qoo_wallpaper_draw(struct qoo_server *server, struct qoo_output *output,
+		int width, int height) {
+	struct background *background = background_for(server, output, width, height);
+	if (background && (!output || !output->home)) {
 		picture_failed = background->failed;
 	}
 	return background ? background->buffer : NULL;
@@ -362,7 +371,7 @@ void qoo_wallpaper_paint(cairo_t *cr, struct qoo_output *output, double x,
 	static cairo_surface_t *small, *of;
 	static int small_w, small_h;
 	static double small_scale;
-	struct background *background = background_for(output->server,
+	struct background *background = background_for(output->server, output,
 		output->box.width, output->box.height);
 	if (!background) {
 		return;
@@ -405,7 +414,7 @@ void qoo_wallpaper_update(struct qoo_server *server) {
 			continue;
 		}
 		struct background *background =
-			background_for(server, screen.width, screen.height);
+			background_for(server, output, screen.width, screen.height);
 		if (!background) {
 			continue;
 		}

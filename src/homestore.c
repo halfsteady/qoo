@@ -77,6 +77,7 @@ static void save_home(GString *text, struct qoo_output *out) {
 	struct qoo_access *a = &out->desktop_access[0];
 	g_string_append_printf(text, "home|%016" PRIx64 "|%08x|%d|%s|%s\n", out->home,
 		out->desktop_color[0], out->planes[0].on, qoo_level_name(a->everyone), out->desktop_names[0]);
+	if (out->home_backdrop[0]) g_string_append_printf(text, "backdrop|%s\n", out->home_backdrop);
 	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
 		if (!a->of[i].who) continue;
 		struct qoo_person *who = qoo_person_by_id(out->server, a->of[i].who);
@@ -85,6 +86,16 @@ static void save_home(GString *text, struct qoo_output *out) {
 				qoo_level_name(a->of[i].level));
 		}
 	}
+}
+
+/* Keep a host alive for pointers into it until the session ends. It need
+ * not come back next time if it has neither owner nor windows to recover. */
+bool qoo_home_has_windows(struct qoo_output *out) {
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &out->server->toplevels, link) {
+		if (w->mapped && w->output == out) return true;
+	}
+	return strstr(qoo_homes_records(out->server, false), out->wlr_output->name) != NULL;
 }
 
 void qoo_homes_save(struct qoo_server *server) {
@@ -97,7 +108,7 @@ void qoo_homes_save(struct qoo_server *server) {
 	}
 	struct qoo_output *out;
 	wl_list_for_each(out, &server->homes, link) {
-		save_home(text, out);
+		if (qoo_home_owner(out) || qoo_home_has_windows(out)) save_home(text, out);
 	}
 	g_string_append(text, "views\n");
 	g_string_append(text, qoo_homes_records(server, true));
@@ -130,7 +141,7 @@ struct saved_home {
 	uint64_t id;
 	unsigned color;
 	bool infinite;
-	char *name;
+	char *name, *backdrop;
 	struct qoo_access access;
 };
 
@@ -152,6 +163,11 @@ static bool restore(struct qoo_server *server, char *text) {
 	struct saved_home *h = NULL;
 	while (text && strncmp(text, "views\n", 6)) {
 		char *line = strsep(&text, "\n"), *kind = strsep(&line, "|");
+		if (!strcmp(kind, "backdrop")) {
+			if (!h || h->backdrop || !line || strlen(line) >= 16) return false;
+			h->backdrop = line;
+			continue;
+		}
 		char *number = line ? strsep(&line, "|") : NULL;
 		if (!hex(number, 16) || !line) return false;
 		uint64_t id = strtoull(number, NULL, 16);
@@ -204,6 +220,7 @@ static bool restore(struct qoo_server *server, char *text) {
 		if (!out) continue;
 		strcpy(out->desktop_names[0], h->name);
 		out->desktop_color[0] = h->color;
+		if (h->backdrop) strcpy(out->home_backdrop, h->backdrop);
 		out->planes[0].on = h->infinite;
 		out->desktop_access[0] = h->access;
 	}

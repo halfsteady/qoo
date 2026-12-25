@@ -46,6 +46,21 @@ bool qoo_home_manage(struct qoo_cursor *cursor, struct qoo_output *output) {
 		qoo_desktop_open_to(output, 0, cursor)));
 }
 
+bool qoo_home_backdrop(struct qoo_output *out, const char *id) {
+	if (!out || !out->home) return false;
+	if (id && id[0]) {
+		int i = 0;
+		while (i < qoo_backdrop_count() && strcmp(qoo_backdrop_id(i), id)) i++;
+		if (i == qoo_backdrop_count()) return false;
+		id = qoo_backdrop_id(i);
+	}
+	snprintf(out->home_backdrop, sizeof(out->home_backdrop), "%s", id ? id : "");
+	qoo_homes_save(out->server);
+	qoo_views_repaint(out->server);
+	qoo_audience_touch(out->server);
+	return true;
+}
+
 /* Commands can use home:PERSON. Saved places and open menus go by the
  * stable name, which never identifies a physical or virtual monitor. */
 struct qoo_output *qoo_place_by_name(struct qoo_server *server, const char *name) {
@@ -98,6 +113,7 @@ void qoo_home_forget(struct qoo_person *who) {
 	struct qoo_server *server = who->server;
 	struct qoo_output *out = qoo_home_of(who);
 	if (out) {
+		qoo_grant_output_gone(out);
 		qoo_access_before(server);
 		who->enrollment = 0;
 		out->desktop_access[0] = (struct qoo_access){.everyone = QOO_NOTHING};
@@ -105,12 +121,26 @@ void qoo_home_forget(struct qoo_person *who) {
 	}
 }
 
-bool qoo_home_visit(struct qoo_cursor *cursor, struct qoo_person *who) {
-	struct qoo_output *out = qoo_home_of(who);
+static bool visit(struct qoo_cursor *cursor, struct qoo_output *out) {
 	if (!cursor || !cursor->own || !out || !qoo_desktop_open_to(out, 0, cursor)) return false;
 	qoo_desktop_go(out, 0, cursor, false);
 	struct qoo_output *at;
 	return qoo_cursor_desktop(cursor, &at) == 0 && at == out && qoo_cursor_live(cursor);
+}
+
+bool qoo_home_visit(struct qoo_cursor *cursor, struct qoo_person *who) {
+	return visit(cursor, qoo_home_of(who));
+}
+
+/* Archives have no person number. Use a session-local number, never a
+ * connector or the private enrollment, to distinguish them for an admin. */
+bool qoo_home_archive_visit(struct qoo_cursor *cursor, uint32_t serial) {
+	if (!cursor || !qoo_cursor_admin(cursor)) return false;
+	struct qoo_output *out;
+	wl_list_for_each(out, &cursor->server->homes, link) {
+		if (out->serial == serial && !qoo_home_owner(out)) return visit(cursor, out);
+	}
+	return false;
 }
 
 /* After the "output" key. The connector is private to the compositor. */
@@ -120,6 +150,7 @@ void qoo_home_location(FILE *out, struct qoo_output *output) {
 	} else if (output->home) {
 		struct qoo_person *owner = qoo_home_owner(output);
 		fprintf(out, "null,\"home\":%u", owner ? owner->id : 0);
+		if (!owner) fprintf(out, ",\"archive\":%u", output->serial);
 	} else {
 		qoo_json_string(out, output->wlr_output->name);
 	}
@@ -135,6 +166,9 @@ void qoo_homes_describe(struct qoo_server *server, struct qoo_cursor *by, FILE *
 		fprintf(file, "%s{\"person\":%u,\"name\":", first ? "" : ",", owner ? owner->id : 0);
 		first = false;
 		qoo_json_string(file, out->desktop_names[0]);
+		if (!owner) fprintf(file, ",\"archive\":%u", out->serial);
+		fputs(",\"backdrop\":", file);
+		qoo_json_string(file, out->home_backdrop);
 		if (out->desktop_color[0]) {
 			fprintf(file, ",\"color\":\"#%06x\"", out->desktop_color[0] & 0xffffff);
 		} else {

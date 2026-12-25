@@ -1397,8 +1397,9 @@ struct qoo_cursor *qoo_cursor_for_pid(struct qoo_server *server, pid_t pid,
  * belongs with the terminal. A process with multiple mapped clients
  * is ambiguous. Several windows on the same connection are fine. */
 bool qoo_notice_origin(struct qoo_server *server, pid_t pid,
-		struct qoo_cseat **client) {
+		struct qoo_cseat **client, struct qoo_output **home) {
 	*client = NULL;
+	*home = NULL;
 	for (int depth = 0; pid > 1 && depth < 32; pid = parent_pid(pid), depth++) {
 		struct qoo_toplevel *w;
 		wl_list_for_each(w, &server->toplevels, link) {
@@ -1420,6 +1421,7 @@ bool qoo_notice_origin(struct qoo_server *server, pid_t pid,
 		}
 		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
 			if (server->spawns[i].pid == pid) {
+				*home = qoo_home_host(server, server->spawns[i].home);
 				return !server->spawns[i].orphan && !server->spawns[i].used;
 			}
 		}
@@ -1782,6 +1784,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		}
 	}
 	struct qoo_output *restore = qoo_reopen_home(server, start);
+	if (!restore && start && !toplevel->widget) restore = qoo_home_host(server, start->home);
 	if (restore) {
 		toplevel->output = restore;
 		toplevel->desktop = 0;
@@ -1852,7 +1855,7 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 		qoo_reopen_mapped(toplevel, owner, start, by_name);
 	qoo_toplevel_refresh_focus(toplevel);
 	if (owner && !toplevel->widget && !(start && start->orphan && placed)) {
-		focus_opened(owner, toplevel, placed);
+		focus_opened(owner, toplevel, placed || restore);
 	}
 	if (!placed && toplevel->xdg_toplevel->requested.fullscreen && !users_doing(toplevel) &&
 			!toplevel->hands) { // (one that came by the widgets' door does not ask for that)
@@ -1958,6 +1961,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		(int32_t)(toplevel->launches - launch->number) >= 0; // (it had been started)
 	if (fresh) {
 		struct qoo_output *restore = qoo_reopen_home(server, launch);
+		if (!restore) restore = qoo_home_host(server, launch->home);
 		if (restore) {
 			at = restore;
 			on = 0;
@@ -1978,7 +1982,7 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		to_them(toplevel, cursor, at, on, false);
 	}
 	bool placed = fresh && qoo_reopen_mapped(toplevel, cursor, launch, false);
-	focus_opened(cursor, toplevel, placed);
+	focus_opened(cursor, toplevel, placed || (at && at->home));
 	qoo_panel_update(server);
 	if (fresh) {
 		qoo_launched_window(toplevel, launch->number);

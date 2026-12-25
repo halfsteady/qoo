@@ -254,6 +254,9 @@ static void people_load(struct qoo_server *server) {
 int qoo_person_exceptions(struct qoo_person *who) {
 	int n = 0;
 	struct qoo_output *output;
+	wl_list_for_each(output, &who->server->homes, link) {
+		n += qoo_access_said(&output->desktop_access[0], who->id) != QOO_UNSAID;
+	}
 	wl_list_for_each(output, &who->server->outputs, link) {
 		for (int d = 0; d < output->ndesktops; d++) {
 			n += !output->desktop_owner[d] &&
@@ -267,6 +270,20 @@ int qoo_person_exceptions(struct qoo_person *who) {
 	return n;
 }
 
+/* A customized home or one with windows or invitations isn't an
+ * unused name. Only an explicit Forget may retire it. */
+static bool has_home_contents(struct qoo_person *who) {
+	struct qoo_output *out = qoo_home_of(who);
+	if (!out) return false;
+	if (out->desktop_names[0][0] || out->desktop_color[0] || out->home_backdrop[0] ||
+			out->planes[0].on != qoo_plane_usual() ||
+			out->desktop_access[0].everyone != QOO_NOTHING) return true;
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		if (out->desktop_access[0].of[i].who) return true;
+	}
+	return qoo_home_has_windows(out);
+}
+
 /* There are as many as can be remembered: forget the one who has been gone for
  * the longest, of those about whom nobody has said anything; or else of those who
  * have asked to come in and were not answered. (They can ask again. Whoever waits at the
@@ -275,7 +292,7 @@ static bool make_room(struct qoo_server *server) {
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
 		if ((who->level == qoo_level_chosen(server, false) || who->level == QOO_ALL) && !who->admin &&
-				!who->account[0] && qoo_person_exceptions(who) == 0 &&
+				!who->account[0] && !has_home_contents(who) && qoo_person_exceptions(who) == 0 &&
 				!who->nkeeps && !who->asked && !qoo_gives_named(who) &&
 				!qoo_access_saved(server, who->name) && qoo_person_forget(who)) {
 			return true;

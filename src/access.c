@@ -289,6 +289,7 @@ bool qoo_kept_off(struct qoo_person *who, struct qoo_output *output, int desktop
 
 /* To that one (as well, if they are being kept to others already). */
 void qoo_kept_to(struct qoo_person *who, struct qoo_output *output, int desktop) {
+	if (output->home) return; // only monitors go in the public list
 	struct qoo_keep *keep = keep_on(who, output->wlr_output->name);
 	if (!keep && who->nkeeps < QOO_MAX_KEEPS) {
 		keep = &who->keep[who->nkeeps++];
@@ -391,6 +392,7 @@ void qoo_kept_load(struct qoo_server *server) {
 				continue;
 			}
 			*desktops++ = '\0';
+			if (qoo_home_name(one)) continue;
 			struct qoo_keep *keep = &who->keep[who->nkeeps++];
 			*keep = (struct qoo_keep){0};
 			snprintf(keep->screen, sizeof(keep->screen), "%s", one);
@@ -445,7 +447,11 @@ enum qoo_level qoo_level_on(struct qoo_person *who, struct qoo_output *output,
 	if (output && output->home) {
 		struct qoo_person *owner = qoo_home_owner(output);
 		*why = QOO_WHY_DESKTOP;
-		if (!owner || who->outside || who->agent) return QOO_NOTHING;
+		if (!owner || who->outside) return QOO_NOTHING;
+		if (who->agent) {
+			struct qoo_cursor *c = qoo_person_cursor(who);
+			return c && c->fence == output ? at_most(who, who->level) : QOO_NOTHING;
+		}
 		if (who == owner) return QOO_ALL;
 	}
 	return desktop_level(who, qoo_desktop_access(output, desktop), why);

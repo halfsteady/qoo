@@ -229,7 +229,11 @@ void qoo_grant_narrowed(struct qoo_server *server, uint32_t cursor) {
 void qoo_grant_set_fence(struct qoo_server *server, struct qoo_grant *grant,
 		struct qoo_output *output) {
 	struct qoo_cursor *cursor = qoo_cursor_by_id(server, grant->cursor);
-	if (!cursor || cursor->fence == output || grant->guest) {
+	/* A loan made in a home is for that one desktop for its whole life. */
+	if (!cursor || cursor->fence == output || grant->guest ||
+			(cursor->fence && cursor->fence->home) ||
+			(output && output->home && (!grant->own_cursor || !cursor->who->agent ||
+				!qoo_home_owner(output)))) {
 		return;
 	}
 	cursor->fence = output;
@@ -249,13 +253,19 @@ void qoo_grant_set_fence(struct qoo_server *server, struct qoo_grant *grant,
 	if (output) {
 		qoo_cursor_end_interactive(cursor);
 		qoo_cursor_release_buttons(cursor);
-		if (qoo_cursor_output(cursor) != output) {
+		if (output->home) {
+			qoo_cursor_put(cursor, output, 0);
+		} else if (qoo_cursor_output(cursor) != output) {
 			qoo_cursor_warp(cursor, output->box.x + output->box.width / 2.0,
 				output->box.y + output->box.height / 2.0, qoo_now_msec());
 		}
 		qoo_grant_fence_sweep(server);
 	}
 	qoo_views_sync(server);
+	if (output && output->home) {
+		qoo_cursor_warp(cursor, output->box.width / 2.0,
+			output->box.height / 2.0, qoo_now_msec());
+	}
 	qoo_cursor_default_image(cursor);
 	qoo_panel_update(server);
 }
@@ -325,12 +335,9 @@ void qoo_grant_write(struct qoo_server *server, FILE *out,
 		"\"revision\":%u,", grant->id, grant->cursor,
 		grant->view ? "view" : "act", grant->paused ? "true" : "false",
 		grant->revision);
-	if (cursor && cursor->fence) {
-		fprintf(out, "\"screen\":\"%s\",", cursor->fence->wlr_output->name);
-	} else {
-		fputs("\"screen\":null,", out);
-	}
-	fputs("\"label\":", out);
+	fputs("\"screen\":", out);
+	qoo_home_location(out, cursor ? cursor->fence : NULL);
+	fputs(",\"label\":", out);
 	qoo_json_string(out, grant->label);
 	if (with_token) {
 		fprintf(out, ",\"token\":\"%s\"", grant->token);
@@ -474,15 +481,21 @@ void qoo_frame_token_for(struct qoo_output *output, struct qoo_shadow *view,
 		char *token, size_t size) {
 	struct qoo_cursor *asks = output->server->ipc_cursor;
 	uint32_t menu = asks ? asks->menu_gen : 0;
+	char home[32];
+	const char *name = output->wlr_output->name;
+	if (output->home) {
+		snprintf(home, sizeof(home), "home.%u", output->serial);
+		name = home;
+	}
 	if (view) {
 		/* (Letters, digits and ._:- only, as for a screen: programs check.) */
 		snprintf(token, size, "F%08x-%s.d%d-%u-%u-%u.%u", qoo_epoch(output->server),
-			output->wlr_output->name, view->desktop + 1,
+			name, view->desktop + 1,
 			view->arrange, output->server->token_rev, view->bar, menu);
 		return;
 	}
 	snprintf(token, size, "F%08x-%s-%u-%u-%u.%u", qoo_epoch(output->server),
-		output->wlr_output->name, output->arrange, output->server->token_rev, output->bar, menu);
+		name, output->arrange, output->server->token_rev, output->bar, menu);
 }
 
 void qoo_frame_token(struct qoo_output *output, char *token, size_t size) {
@@ -641,8 +654,14 @@ void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow)
 	}
 	if (allow) {
 		const struct qoo_terms *terms = &ask->terms;
+		/* Only terms already agreed in the lender's own picture can
+		 * name a home. Its fence keeps it to that single desktop. */
 		struct qoo_output *screen = terms->screen[0] ?
-			qoo_output_by_name(server, terms->screen) : NULL;
+			qoo_place_by_name(server, terms->screen) : NULL;
+		if (screen && screen->home && (toast || terms->desktop != 0 ||
+				!qoo_home_owner(screen))) {
+			screen = NULL;
+		}
 		struct qoo_grant *grant = terms->screen[0] && !screen ? NULL :
 			qoo_grant_create(server, NULL, NULL, ask->label, terms->view);
 		if (grant) {
@@ -660,7 +679,7 @@ void qoo_grant_ask_answer(struct qoo_server *server, uint32_t toast, bool allow)
 		 * has the run of them. */
 		const char *keep = qoo_setting_get(server, "agent.desktop");
 		struct qoo_cursor *lent = grant ? qoo_cursor_by_id(server, grant->cursor) : NULL;
-		if (lent && terms->desktop != -1) {
+		if (lent && terms->desktop != -1 && !(screen && screen->home)) {
 			if (!screen || terms->desktop < 0 ||
 					!qoo_desktop_keep_to(lent, screen, terms->desktop)) {
 				qoo_grant_revoke(server, grant); // (not lent further than that)
@@ -691,7 +710,10 @@ void qoo_grant_ask_write(struct qoo_server *server, FILE *out) {
 		qoo_grant_by_id(server, ask->grant) : NULL;
 	fprintf(out, "{\"id\":%u,\"state\":\"%s\",\"access\":\"%s\"", ask->id,
 		states[ask->state], ask->terms.view ? "view" : "act");
-	if (ask->terms.screen[0]) {
+	if (qoo_home_name(ask->terms.screen)) {
+		fputs(",\"screen\":", out);
+		qoo_home_location(out, qoo_place_by_name(server, ask->terms.screen));
+	} else if (ask->terms.screen[0]) {
 		fprintf(out, ",\"screen\":\"%s\"", ask->terms.screen);
 	} else {
 		fputs(",\"screen\":null", out);
@@ -732,11 +754,14 @@ static const char *check_fence(struct qoo_server *server,
 	if (toplevel && toplevel->output != fence) {
 		return "that window is not on this share's screen";
 	}
+	if (fence->home && (!strcmp(word[0], "desktop") || !strcmp(word[0], "send"))) {
+		return "this share and its windows stay in this home";
+	}
 	if (!strcmp(word[0], "send") && strcmp(word[2], "desktop")) {
 		return "this share is kept to its screen, and so are its windows";
 	}
 	if (!strcmp(word[0], "shot") && !strcmp(word[1], "screen") &&
-			strcmp(word[2], fence->wlr_output->name)) {
+			(fence->home || strcmp(word[2], fence->wlr_output->name))) {
 		return "that is not this share's screen";
 	}
 	int points = !strcmp(word[0], "drag") ? 2 : !strcmp(word[0], "move") ||
@@ -762,6 +787,10 @@ static const char *check_desktops(struct qoo_server *server,
 	if (on && !qoo_desktop_open_to(on, toplevel->desktop, self)) {
 		return "that window is on a desktop this share is kept off";
 	}
+	if (self->who->agent && !strcmp(word[2], "home") &&
+			(!strcmp(word[0], "send") || !strcmp(word[0], "desktop"))) {
+		return "this share may not go to a home";
+	}
 	if (!strcmp(word[0], "send") && !strcmp(word[2], "desktop") && on &&
 			!qoo_desktop_open_to(on, atoi(word[3]) - 1, self)) {
 		return "this share is kept off that desktop";
@@ -769,8 +798,8 @@ static const char *check_desktops(struct qoo_server *server,
 	bool picture = !strcmp(word[0], "shot") && !strcmp(word[1], "screen");
 	if (picture || (!strcmp(word[0], "send") && !strcmp(word[2], "screen"))) {
 		/* Another screen is as it is showing; its own, as this cursor has it. */
-		struct qoo_output *screen =
-			qoo_output_by_name(server, picture ? word[2] : word[3]);
+		struct qoo_output *screen = picture ? qoo_output_by_name(server, word[2]) :
+			qoo_place_by_name(server, word[3]);
 		if (screen && !(picture && qoo_cursor_output(self) == screen) &&
 				!qoo_desktop_open_to(screen, screen->desktop, self)) {
 			return "this share is kept off the desktop that is showing there";

@@ -212,11 +212,7 @@ void qoo_after_write(struct qoo_after *after, struct qoo_cursor *cursor, FILE *o
 		struct qoo_output *output = NULL;
 		int desktop = qoo_cursor_desktop(cursor, &output);
 		fputs(",\"output\":", out);
-		if (output) {
-			qoo_json_string(out, output->wlr_output->name);
-		} else {
-			fputs("null", out);
-		}
+		qoo_home_location(out, output);
 		fprintf(out, ",\"desktop\":%d}", desktop + 1);
 		return;
 	} else {

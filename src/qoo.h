@@ -618,6 +618,7 @@ struct qoo_server {
 	 * of a cursor is given to the next one when it has gone. */
 	struct qoo_launch {
 		uint32_t number;
+		uint64_t home; // where a delayed first window or message belongs
 		pid_t pid;
 		uint32_t cursor_id;
 		uint32_t time;  // when
@@ -646,6 +647,7 @@ struct qoo_output {
 	struct qoo_panel *panel;
 	struct wlr_box box;    // where it is in the layout (empty: switched off)
 	uint64_t home;         // enrollment, zero on a public output
+	char home_backdrop[16]; // a built-in style, or the usual background
 	bool sleeping;         // monitor dark, still in the layout
 	unsigned viewers;      // watching this screen itself
 	uint32_t last_local;
@@ -1169,9 +1171,12 @@ void qoo_output_init(struct qoo_server *server);
 struct qoo_output *qoo_home_of(struct qoo_person *who);
 struct qoo_person *qoo_home_owner(struct qoo_output *output);
 bool qoo_home_visit(struct qoo_cursor *cursor, struct qoo_person *who);
+bool qoo_home_archive_visit(struct qoo_cursor *cursor, uint32_t serial);
 bool qoo_home_manage(struct qoo_cursor *cursor, struct qoo_output *output);
 struct qoo_output *qoo_place_by_name(struct qoo_server *server, const char *name);
 bool qoo_home_name(const char *name);
+bool qoo_home_backdrop(struct qoo_output *out, const char *id);
+bool qoo_home_has_windows(struct qoo_output *out);
 void qoo_home_location(FILE *out, struct qoo_output *output);
 struct qoo_person *qoo_enrolled(struct qoo_server *server, uint64_t id);
 void qoo_homes_init(struct qoo_server *server);
@@ -1679,6 +1684,7 @@ void qoo_audience_close(struct qoo_server *server, uint32_t id);
 void qoo_audience_leave(struct qoo_server *server, uint32_t id);
 void qoo_audience_drawn(struct qoo_server *server, struct wlr_surface *surface);
 void qoo_audience_repaint(struct qoo_server *server);
+void qoo_audience_wallpaper(struct qoo_audience *audience);
 void qoo_audience_renumber(struct qoo_output *output, int index, int by);
 struct qoo_audience *qoo_audience_by_id(struct qoo_server *server, uint32_t id);
 uint32_t qoo_audience_revision(struct qoo_audience *audience);
@@ -1793,8 +1799,8 @@ void qoo_launcher_obey(struct qoo_cursor *cursor);
 void qoo_launcher_follow(struct qoo_cursor *cursor);
 void qoo_launcher_redraw(struct qoo_cursor *cursor);
 void qoo_launcher_let_go(struct qoo_cursor *cursor);
-struct wlr_buffer *qoo_wallpaper_draw(struct qoo_server *server, int width,
-	int height);
+struct wlr_buffer *qoo_wallpaper_draw(struct qoo_server *server, struct qoo_output *output,
+	int width, int height);
 bool qoo_toplevel_apply_view(struct qoo_toplevel *toplevel);
 void qoo_toplevel_restack(struct qoo_server *server);
 void qoo_toplevel_hide(struct qoo_toplevel *toplevel, bool hidden);
@@ -2097,7 +2103,7 @@ const char *qoo_toplevel_title(struct qoo_toplevel *toplevel);
 struct qoo_toplevel *qoo_toplevel_by_id(struct qoo_server *server, uint32_t id);
 int qoo_toplevel_focus_count(struct qoo_toplevel *toplevel);
 bool qoo_notice_origin(struct qoo_server *server, pid_t pid,
-	struct qoo_cseat **client);
+	struct qoo_cseat **client, struct qoo_output **home);
 /* The cursor a process belongs to: the one that launched it (or one of its
  * ancestors), or the one typing in the terminal it was started from. */
 bool qoo_pid_orphan(struct qoo_server *server, pid_t pid);

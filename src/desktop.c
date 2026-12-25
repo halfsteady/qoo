@@ -17,6 +17,7 @@
 #include "shell.h"
 
 struct qoo_output *qoo_cursor_output(struct qoo_cursor *cursor) {
+	if (cursor->fence && cursor->fence->home) return cursor->fence;
 	return qoo_output_at(cursor->server, cursor->wlr_cursor->x,
 		cursor->wlr_cursor->y);
 }
@@ -144,6 +145,7 @@ static struct qoo_toplevel *free_window_for(struct qoo_cursor *cursor) {
 
 bool qoo_desktop_open_to(struct qoo_output *output, int desktop,
 		struct qoo_cursor *cursor) {
+	if (cursor && cursor->fence && cursor->fence->home && cursor->fence != output) return false;
 	if (output && output->home && cursor && !qoo_cursor_roams(cursor)) return false;
 	return !cursor || qoo_desktop_open_to_person(output, desktop, cursor->who);
 }
@@ -748,7 +750,7 @@ void qoo_toplevel_send_direction(struct qoo_toplevel *toplevel,
 		enum wlr_direction direction) {
 	struct qoo_server *server = toplevel->server;
 	struct qoo_output *from = toplevel->output;
-	if (!from) {
+	if (!from || from->home) {
 		return;
 	}
 	struct wlr_output *next = wlr_output_layout_adjacent_output(
@@ -760,6 +762,7 @@ void qoo_toplevel_send_direction(struct qoo_toplevel *toplevel,
 }
 
 void qoo_toplevel_follow(struct qoo_toplevel *toplevel, double lx, double ly) {
+	if (toplevel->output && toplevel->output->home) return;
 	struct qoo_output *output = qoo_output_at(toplevel->server, lx, ly);
 	if (!output || output == toplevel->output) {
 		return;
@@ -1379,6 +1382,11 @@ bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 	/* (If they are only off it for now, what was said of them there stands.) */
 	enum qoo_level said = qoo_access_said(&output->desktop_access[desktop], cursor->who->id);
 	enum qoo_level level = !open ? QOO_NOTHING : said > QOO_NOTHING ? said : QOO_UNSAID;
+	if (output->home && open && !level && output->desktop_access[desktop].everyone == QOO_NOTHING) {
+		/* Removing the exception leaves an uninvited person outside. */
+		level = cursor->who->level;
+		if (level <= QOO_NOTHING) level = QOO_SEE;
+	}
 	return open == qoo_desktop_open_to(output, desktop, cursor) ||
 		!desktop_say(output, desktop, cursor->who, level, open);
 }
@@ -1389,7 +1397,8 @@ bool qoo_desktop_set_open(struct qoo_output *output, int desktop,
 bool qoo_desktop_keep_to(struct qoo_cursor *cursor, struct qoo_output *screen,
 		int desktop) {
 	struct qoo_server *server = cursor->server;
-	if ((desktop >= 0 && (!screen || desktop >= screen->ndesktops)) ||
+	if ((screen && screen->home) ||
+			(desktop >= 0 && (!screen || desktop >= screen->ndesktops)) ||
 			(desktop != -1 && cursor->who->admin)) {
 		return false;
 	}
@@ -1785,13 +1794,9 @@ bool qoo_desktop_remove(struct qoo_output *output, int index) {
 
 /* A desktop made for a full-screen window goes once that window is no
  * longer full screen on it: closed, restored, or taken somewhere else. */
-void qoo_desktop_sweep(struct qoo_server *server) {
-	if (sweep_held) {
-		return;
-	}
-	sweep_held++;
+static void sweep_places(struct qoo_server *server, struct wl_list *places) {
 	struct qoo_output *output;
-	wl_list_for_each(output, &server->outputs, link) {
+	wl_list_for_each(output, places, link) {
 		for (int d = 0; d < output->ndesktops; d++) {
 			uint32_t owner = output->desktop_owner[d];
 			if (!owner) {
@@ -1808,6 +1813,13 @@ void qoo_desktop_sweep(struct qoo_server *server) {
 			d = -1; // the row has changed: look again from the start
 		}
 	}
+}
+
+void qoo_desktop_sweep(struct qoo_server *server) {
+	if (sweep_held) return;
+	sweep_held++;
+	sweep_places(server, &server->outputs);
+	sweep_places(server, &server->homes);
 	sweep_held--;
 }
 

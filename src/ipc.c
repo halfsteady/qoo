@@ -607,8 +607,11 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			about = rest[0];
 			char *value = strchr(qoo_next_word(&rest), '=') + 1;
 			if (about == 's') {
-				screen = qoo_output_by_name(server, value);
-				if (!screen || wlr_box_empty(&screen->box)) {
+				bool home = !strncmp(value, "home:", 5) &&
+					(!strcmp(which, "new") || !strcmp(which, "new-view"));
+				screen = home ? qoo_place_by_name(server, value) :
+					qoo_output_by_name(server, value);
+				if (!screen || (home && !qoo_home_owner(screen)) || wlr_box_empty(&screen->box)) {
 					reply_error(out, "no such screen, or it is off (see outputs)");
 					return;
 				}
@@ -738,6 +741,11 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			qoo_grant_revoke(server, grant);
 		} else if (!strcmp(cmd, "share-screen")) {
 			/* share-screen ID NAME|any: keep it to one screen, or let it go. */
+			struct qoo_cursor *its = qoo_cursor_by_id(server, grant->cursor);
+			if (its && its->fence && its->fence->home) {
+				reply_error(out, "this share stays in its home");
+				return;
+			}
 			char *name = qoo_next_word(&rest);
 			struct qoo_output *screen = qoo_output_by_name(server, name);
 			if (strcmp(name, "any") && (!screen || wlr_box_empty(&screen->box))) {
@@ -810,8 +818,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		} else if (!strcmp(kind, "cursor")) {
 			struct qoo_cursor *cursor =
 				qoo_cursor_by_id(server, (uint32_t)atoi(which));
-			output = cursor ? qoo_cursor_output(cursor) : NULL;
 			view = cursor ? qoo_cursor_view(cursor) : NULL;
+			output = view ? view->output : cursor ? qoo_cursor_output(cursor) : NULL;
 		} else if (!strcmp(kind, "window")) {
 			struct qoo_toplevel *toplevel =
 				qoo_toplevel_by_id(server, (uint32_t)atoi(which));
@@ -831,7 +839,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				}
 			}
 		}
-		if (!output) {
+		if (!output || (output->home && !view) || (view && view->output != output)) {
 			reply_error(out, "usage: shot screen NAME | window ID | cursor ID | "
 				"audience ID [FILE]  (a window must be showing)");
 			return;
@@ -874,11 +882,15 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		 * picture is ready; the frame it names is the one it shows. */
 		char frame[96];
 		qoo_frame_token_for(output, view, frame, sizeof(frame));
-		if (asprintf(&client->shot_reply, "{\"output\":\"%s\",\"x\":%d,"
-				"\"y\":%d,\"width\":%d,\"height\":%d,\"scale\":%g,\"frame\":\"%s\"",
-				output->wlr_output->name, taken.x, taken.y, width, height,
-				taken.width > 0 ? (double)width / taken.width : 1.0, frame) < 0) {
-			client->shot_reply = NULL;
+		size_t length;
+		FILE *reply = open_memstream(&client->shot_reply, &length);
+		if (reply) {
+			fputs("{\"output\":", reply);
+			qoo_home_location(reply, output);
+			fprintf(reply, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,"
+				"\"scale\":%g,\"frame\":\"%s\"", taken.x, taken.y, width, height,
+				taken.width > 0 ? (double)width / taken.width : 1.0, frame);
+			fclose(reply);
 		}
 		client->shot_path = path ? strdup(path) : NULL;
 	} else if (!strcmp(cmd, "people")) {
@@ -1885,6 +1897,13 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		fputs("{\"ok\":true}", out);
+	} else if (!strcmp(cmd, "home-backdrop")) {
+		struct qoo_output *home = qoo_place_by_name(server, qoo_next_word(&rest));
+		if (!qoo_home_backdrop(home, qoo_next_word(&rest))) {
+			reply_error(out, "usage: home-backdrop home:PERSON [STYLE]");
+			return;
+		}
+		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "homes")) {
 		struct qoo_cursor *by = server->ipc_cursor;
 		if (*rest) {
@@ -1981,7 +2000,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			char *person = qoo_next_word(&rest);
 			struct qoo_person *who = *person ? qoo_person_by_id(server,
 				(uint32_t)strtoul(person, NULL, 10)) : cursor->who;
-			if (!qoo_home_visit(cursor, who)) {
+			bool ok = !strncmp(person, "archive:", 8) ?
+				qoo_home_archive_visit(cursor, (uint32_t)strtoul(person + 8, NULL, 10)) :
+				qoo_home_visit(cursor, who);
+			if (!ok) {
 				reply_denied(out, "That home is not available on this screen.");
 				return;
 			}
@@ -2441,11 +2463,8 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 			/* Who am I: with the token for where my keys go now. */
 			fputs("{\"ok\":true,\"cursor\":", out);
 			write_cursor(out, cursor);
-			if (cursor->fence) {
-				fprintf(out, ",\"screen\":\"%s\"", cursor->fence->wlr_output->name);
-			} else {
-				fputs(",\"screen\":null", out);
-			}
+			fputs(",\"screen\":", out);
+			qoo_home_location(out, cursor->fence);
 			fprintf(out, ",\"focus_ref\":\"%s\",\"keys_to\":\"%s\",\"launcher\":%s,"
 				"\"epoch\":\"%08x\",\"paused\":%s,\"locked\":%s,\"revision\":%u,\"bound\":%s}", token,
 				qoo_cursor_keys_to(cursor), cursor->launcher ? "true" : "false", qoo_epoch(server),

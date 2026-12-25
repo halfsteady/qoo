@@ -57,6 +57,8 @@ void qoo_cursor_glass_area(struct qoo_cursor *cursor, double x, double y,
 	if (audience) {
 		int bar = audience->server->panel_height;
 		*area = (struct wlr_box){0, bar, audience->width, audience->height - bar};
+	} else if (cursor->fence && cursor->fence->home) {
+		*area = cursor->fence->usable;
 	} else {
 		qoo_output_usable_box(cursor->server, x, y, area);
 	}
@@ -365,7 +367,10 @@ static void aim(struct qoo_audience *audience) {
 /* Their cursor is on another desktop now, and so are they. */
 static void turn(struct qoo_audience *audience, struct qoo_output *output,
 		int desktop) {
+	bool repaint = audience->output != output && (output->home ||
+		(audience->output && audience->output->home));
 	audience->output = output;
+	if (repaint) qoo_audience_wallpaper(audience);
 	audience->desktop = desktop;
 	audience->near.zoom = 0; // (there is nothing there that has to stay put)
 	qoo_own_aim(audience);
@@ -1169,6 +1174,7 @@ bool qoo_own_begin(struct qoo_audience *audience) {
 		output->box.x + output->box.width / 2.0, output->box.y + output->box.height / 2.0);
 	qoo_cursor_put(cursor, output, desktop);
 	qoo_views_sync(server);
+	if (output->home && !qoo_cursor_view(cursor)) return false;
 	qoo_own_place(cursor);
 	qoo_cursor_unpark(cursor);
 	return true;

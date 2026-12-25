@@ -56,7 +56,7 @@ struct qoo_shadow *qoo_cursor_view(struct qoo_cursor *cursor) {
 }
 
 struct qoo_shadow *qoo_toplevel_view(struct qoo_toplevel *toplevel) {
-	return toplevel->output && !toplevel->sticky ?
+	return toplevel->output && (!toplevel->sticky || toplevel->output->home) ?
 		qoo_view_of(toplevel->output, toplevel->desktop) : NULL;
 }
 
@@ -208,7 +208,7 @@ struct wlr_output *qoo_view_output(struct qoo_server *server, int width, int hei
 static void shadow_wallpaper(struct qoo_shadow *shadow) {
 	struct qoo_server *server = shadow->server;
 	int w = shadow->output->box.width, h = shadow->output->box.height;
-	struct wlr_buffer *buffer = qoo_wallpaper_draw(server, w, h);
+	struct wlr_buffer *buffer = qoo_wallpaper_draw(server, shadow->output, w, h);
 	if (!buffer) {
 		return;
 	}
@@ -356,6 +356,7 @@ void qoo_views_repaint(struct qoo_server *server) {
 	struct qoo_shadow *shadow;
 	wl_list_for_each(shadow, &server->shadows, link) {
 		shadow_wallpaper(shadow);
+		qoo_view_changed(shadow);
 	}
 }
 

@@ -57,6 +57,7 @@ struct toast {
 	struct wlr_scene_buffer *node;
 	struct wlr_box box;
 	bool shown;
+	bool history_only; // never fall back to a monitor, even after the sender goes
 	struct notify_bus *bus; // where it came from; NULL: the control socket
 };
 
@@ -116,6 +117,7 @@ static int button_height(struct toast *toast) {
 }
 
 static void toast_render(struct toast *toast) {
+	if (toast->history_only) return;
 	const int pad = 12, icon = 32;
 	int text_x = pad + 4 + icon + 10, wide = toast_width(toast);
 	int text_w = wide - text_x - pad;
@@ -201,6 +203,7 @@ static void toast_render(struct toast *toast) {
 
 /* The screen a toast belongs on, if that screen is still around. */
 static struct qoo_output *toast_output(struct toast *toast) {
+	if (toast->history_only) return NULL;
 	struct qoo_server *server = toast->notify->server;
 	struct qoo_output *output, *last = NULL;
 	wl_list_for_each(output, &server->outputs, link) {
@@ -448,6 +451,7 @@ static char *clamped(const char *text, size_t most) {
 struct notice_place {
 	uint32_t output;
 	int desktop;
+	bool home;
 };
 
 struct notice_target {
@@ -487,9 +491,15 @@ void qoo_history_free(struct qoo_history *h) {
 static bool allowed_here(struct qoo_cursor *by, const struct notice_place *place,
 		bool direct, bool act) {
 	struct qoo_output *out;
-	wl_list_for_each(out, &by->server->outputs, link) {
+	struct wl_list *places = place->home ? &by->server->homes : &by->server->outputs;
+	wl_list_for_each(out, places, link) {
 		if (out->serial != place->output) {
 			continue;
+		}
+		/* Even an admin's monitor is shared. A home is read only on a
+		 * screen of one's own or by an agent lent in that home. */
+		if (out->home && (!qoo_home_owner(out) || (!by->own && by->fence != out))) {
+			return false;
 		}
 		int d = place->desktop;
 		if (out->going || wlr_box_empty(&out->box) || !qoo_desktop_named_to(out, d, by) ||
@@ -569,30 +579,50 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid) {
 		forget_version(server, toast->version);
 	}
 	toast->version = ++toast->notify->version;
+	/* Decide before checking who may keep a copy. Even when locked or
+	 * after the cursor has left, a window in a home sends no banner
+	 * to a monitor. Replacing it cannot make it public either. */
 	struct qoo_cseat *client = NULL;
-	if (!personal(from) || (toast->bus && !qoo_notice_origin(server, pid, &client))) {
-		return;
+	struct qoo_output *home = NULL;
+	bool known = !toast->bus || qoo_notice_origin(server, pid, &client, &home);
+	struct qoo_toplevel *w;
+	struct qoo_output *out = NULL;
+	int d = from ? qoo_cursor_desktop(from, &out) : 0;
+	if (home) {
+		out = home;
+		d = 0;
 	}
+	bool private = out && out->home;
+	if (client) {
+		wl_list_for_each(w, &server->toplevels, link) {
+			if (w->mapped && w->cseat == client && w->output && w->output->home) {
+				private = true;
+				break;
+			}
+		}
+	}
+	if (private || (!known && (client || (pid > 0 && qoo_pid_orphan(server, pid))))) {
+		toast->history_only = true;
+	}
+	if (!personal(from) || !known || (toast->history_only && !private)) return;
 	struct notice n = {.version = toast->version, .id = toast->id,
 		.when = time(NULL), .last_opening = server->openings,
 		.agent = from->who->agent ? from->serial : 0};
-	struct qoo_toplevel *w;
-	struct qoo_output *out = NULL;
-	int d = qoo_cursor_desktop(from, &out);
 	if (!client && !out) return;
 	if (client && !client->notice_client) client->notice_client = n.version;
 	n.client = client ? client->notice_client : 0;
-	size_t limit = client ? (size_t)wl_list_length(&server->toplevels) : 1;
+	size_t limit = client ? (size_t)wl_list_length(&server->toplevels) + 1 : 1;
 	n.places = calloc(limit, sizeof(*n.places));
 	if (!n.places) return;
 	if (client) {
 		wl_list_for_each(w, &server->toplevels, link) {
 			if (!w->mapped || w->cseat != client) continue;
 			n.places[n.nplaces++] = (struct notice_place){
-				w->output ? w->output->serial : 0, w->desktop};
+				w->output ? w->output->serial : 0, w->desktop, w->output && w->output->home};
 		}
-	} else {
-		n.places[n.nplaces++] = (struct notice_place){out->serial, d};
+	}
+	if (!client || (out && out->home)) {
+		n.places[n.nplaces++] = (struct notice_place){out->serial, d, out->home != 0};
 	}
 	snprintf(n.text, sizeof(n.text), "%s%s%s%s%s", toast->app,
 		toast->app[0] ? " · " : "", toast->summary, toast->body[0] ? "\n" : "", toast->body);
@@ -854,6 +884,15 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	toast->cursor_id = cursor ? cursor->id : 0;
 	if (!question) {
 		remember(toast, cursor, pid);
+		if (toast->history_only) {
+			/* There is no live banner to start its clock. A replacement
+			 * might still have its old, public banner on the screen. */
+			if (toast->node->node.enabled) {
+				changed_at(toast, &toast->there);
+				wlr_scene_node_set_enabled(&toast->node->node, false);
+			}
+			wl_event_source_timer_update(toast->timer, toast->timeout_ms);
+		}
 		qoo_notices_changed(server);
 	}
 	if (cursor) {
@@ -1032,6 +1071,7 @@ void qoo_notify_describe(struct qoo_server *server, FILE *out) {
 	struct toast *toast;
 	if (notify) {
 		wl_list_for_each(toast, &notify->toasts, link) {
+			if (toast->history_only) continue;
 			if (!first) fputc(',', out);
 			first = false;
 			fprintf(out, "{\"id\":%u,\"app\":", toast->id);

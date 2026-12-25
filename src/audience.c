@@ -780,8 +780,8 @@ static bool settle(struct qoo_audience *audience, bool less) {
 
 /* ---- coming and going ----------------------------------------------------- */
 
-static void wallpaper(struct qoo_audience *audience) {
-	struct wlr_buffer *buffer = qoo_wallpaper_draw(audience->server,
+void qoo_audience_wallpaper(struct qoo_audience *audience) {
+	struct wlr_buffer *buffer = qoo_wallpaper_draw(audience->server, audience->output,
 		audience->width, audience->height);
 	if (buffer) {
 		qoo_scene_set_buffer(audience->wallpaper, buffer);
@@ -791,7 +791,7 @@ static void wallpaper(struct qoo_audience *audience) {
 void qoo_audience_repaint(struct qoo_server *server) {
 	struct qoo_audience *audience;
 	wl_list_for_each(audience, &server->audiences, link) {
-		wallpaper(audience);
+		qoo_audience_wallpaper(audience);
 	}
 }
 
@@ -881,7 +881,7 @@ static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 	wlr_scene_node_set_enabled(&audience->pointer->node, false);
 	audience->scene_output =
 		wlr_scene_output_create(audience->scene, audience->wlr_output);
-	wallpaper(audience);
+	qoo_audience_wallpaper(audience);
 
 	bool ok = size_set(audience, width, height, dense);
 	audience->timer = wl_event_loop_add_timer(server->loop, audience_look, audience);
@@ -1522,7 +1522,7 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		}
 		qoo_own_resize(audience, width, height, dense);
 		wlr_scene_rect_set_size(audience->ground, width, height);
-		wallpaper(audience);
+		qoo_audience_wallpaper(audience);
 	} else if (!strcmp(what, "window")) {
 		char *window = qoo_next_word(&rest), *how = qoo_next_word(&rest);
 		int sight = !strcmp(how, "hidden") ? QOO_NOTHING : !strcmp(how, "shown") ? QOO_SEE :

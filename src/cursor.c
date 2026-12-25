@@ -619,9 +619,14 @@ static void cursor_update_snap(struct qoo_cursor *cursor) {
 		return;
 	}
 	cursor->edging = false;
-	qoo_output_usable_box(server, lx, ly, &area);
-	wlr_output_layout_get_box(server->output_layout,
-		wlr_output_layout_output_at(server->output_layout, lx, ly), &screen);
+	if (at && at->home) {
+		area = at->usable;
+		screen = at->box;
+	} else {
+		qoo_output_usable_box(server, lx, ly, &area);
+		wlr_output_layout_get_box(server->output_layout,
+			wlr_output_layout_output_at(server->output_layout, lx, ly), &screen);
+	}
 	enum qoo_tile snap = QOO_TILE_NONE;
 	if (area.width > 0 && screen.width > 0) {
 		/* The top edge maximizes, a side edge takes that half, and a corner
@@ -679,8 +684,9 @@ static void cursor_process_move(struct qoo_cursor *cursor) {
 	qoo_plane_area_for(cursor, cursor->grabbed, true, &area);
 	if (area.height > 0) {
 		bool there = cursor->grab_above && qoo_toplevel_on_plane(cursor->grabbed) &&
-			(cursor->own || qoo_output_at(cursor->server, cursor->wlr_cursor->x,
-			cursor->wlr_cursor->y) == cursor->grabbed->output);
+			(cursor->own || cursor->grabbed->output->home ||
+			qoo_output_at(cursor->server, cursor->wlr_cursor->x,
+				cursor->wlr_cursor->y) == cursor->grabbed->output);
 		int least = there && cursor->grab_box.y < area.y ? cursor->grab_box.y : area.y;
 		box.y = box.y < least ? least : box.y;
 	}
@@ -834,8 +840,12 @@ void qoo_cursor_hit_there(struct qoo_cursor *cursor, double lx, double ly,
 		/* (It does not leave the screen it is kept to, nor the desktop out of sight.) */
 		struct qoo_shadow *view = qoo_cursor_view(cursor);
 		struct qoo_output *on = view ? view->output : cursor->fence;
-		wlr_output_layout_closest_point(cursor->server->output_layout,
-			on ? on->wlr_output : NULL, lx, ly, &lx, &ly);
+		if (on && on->home) {
+			wlr_box_closest_point(&on->box, lx, ly, &lx, &ly);
+		} else {
+			wlr_output_layout_closest_point(cursor->server->output_layout,
+				on ? on->wlr_output : NULL, lx, ly, &lx, &ly);
+		}
 		cursor_hit_test(cursor, lx, ly, hit);
 	}
 }
@@ -851,6 +861,7 @@ static bool turned_away(struct qoo_cursor *cursor) {
 /* Its pointer does not leave this screen. (NULL: it goes anywhere. A screen that
  * goes is to be let go of here first: wlroots does not do that by itself.) */
 void qoo_cursor_keep_on(struct qoo_cursor *cursor, struct qoo_output *output) {
+	if (output && output->home) output = NULL; // (outside the monitor layout)
 	if (cursor->kept_on != output) {
 		cursor->kept_on = output;
 		wlr_cursor_map_to_output(cursor->wlr_cursor, output ? output->wlr_output : NULL);
@@ -1126,8 +1137,12 @@ void qoo_cursor_end_interactive(struct qoo_cursor *cursor) {
 		 * that is wholly on it. */
 		struct wlr_box box, area;
 		qoo_toplevel_frame_box(dropped, &box);
-		qoo_output_usable_box(cursor->server, cursor->wlr_cursor->x,
-			cursor->wlr_cursor->y, &area);
+		if (dropped->output && dropped->output->home) {
+			area = dropped->output->usable;
+		} else {
+			qoo_output_usable_box(cursor->server, cursor->wlr_cursor->x,
+				cursor->wlr_cursor->y, &area);
+		}
 		if (area.width > 0) {
 			if (box.x + box.width > area.x + area.width) {
 				box.x = area.x + area.width - box.width;
@@ -1657,6 +1672,11 @@ void qoo_cursor_warp(struct qoo_cursor *cursor, double lx, double ly,
 		qoo_audience_size(cursor->server, cursor->guest, &width, &height);
 		cursor->guest_x = fmax(0, fmin(width - 1, lx));
 		cursor->guest_y = fmax(0, fmin(height - 1, ly));
+	} else if (cursor->fence && cursor->fence->home) {
+		/* An agent here points only into the shadow. A warp through
+		 * wlroots would keep its coordinates on a physical monitor. */
+		wlr_box_closest_point(&cursor->fence->box, lx, ly,
+			&cursor->wlr_cursor->x, &cursor->wlr_cursor->y);
 	} else {
 		wlr_cursor_warp_closest(cursor->wlr_cursor, NULL, lx, ly);
 		qoo_sleep_schedule(qoo_cursor_output(cursor));

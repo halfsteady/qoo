@@ -157,6 +157,10 @@ static void one_line(char *to, size_t size, const char *from) {
 const char *qoo_window_ask(struct qoo_server *server, struct qoo_grant *grant,
 		struct qoo_toplevel *window, enum qoo_level to, const char *reason,
 		const char **why_not) {
+	if (window->output && window->output->home) {
+		*why_not = "a question about a home cannot go to the main screen";
+		return NULL;
+	}
 	struct qoo_window_request *slot = NULL;
 	uint64_t now = now_ms();
 	int refused = 0;

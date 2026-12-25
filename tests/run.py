@@ -17802,6 +17802,360 @@ def test_homes_already_known(s):
 test_homes_already_known.settings = "person.1=Alex|all|#102030\n"
 
 
+def test_homes_lending(s):
+    """A cursor lent in a home works there for the whole loan. No home
+    turns up on the list of monitors or in a public agent's pictures."""
+    alex = Own(s, "Alex", home=True)
+    kim = Own(s, "Kim", home=True)
+    public = s.spawn_window(1, "foot -T public -w 360x240 -e cat")["id"]
+    mine = s.spawn_window(alex.cursor, "foot -T mine -w 360x240 -e cat")["id"]
+    other = s.spawn_window(kim.cursor, "foot -T other -w 360x240 -e cat")["id"]
+    here = f"home:{alex.who}"
+    assert not s.q.cmd("share", 1, f"screen={here}")["ok"]
+    assert not s.q.cmd("share", "new", "screen=home:0")["ok"]
+    assert not s.q.cmd("shot", "screen", here)["ok"]
+    share, agent = lend(s, f"screen={here}", "windows=all", "Helper")
+    cid = share["cursor"]
+    assert share["screen"] is None and share["home"] == alex.who
+    me = agent.cmd("me")
+    assert me["cursor"]["live"] and me["cursor"]["home"] == alex.who
+    assert me["screen"] is None and "HOME-" not in str(me)
+    assert agent.cmd("outputs")["outputs"] == []
+    assert agent.cmd("desktops")["screens"] == []
+    assert [w["id"] for w in agent.cmd("windows")["windows"]] == [mine]
+    for kind, which in (("cursor", cid), ("window", mine)):
+        shot = agent.cmd("shot", kind, which)
+        assert shot["png"] and shot["output"] is None and shot["home"] == alex.who
+        assert "HOME-" not in shot["frame"]
+    for args in (("shot", "screen", "HEADLESS-1"), ("shot", "window", public),
+                 ("shot", "window", other), ("focus", cid, other), ("desktop", cid, 1),
+                 ("desktop", cid, "home", kim.who), ("send", mine, "screen", "HEADLESS-1"),
+                 ("send", mine, "home", kim.who)):
+        assert not agent.cmd(*args)["ok"], args
+    for to in ("any", "HEADLESS-1"):
+        assert not s.q.cmd("share-screen", share["id"], to)["ok"]
+
+    # Dragging the title never carries it onto the monitor at those coordinates.
+    assert agent.cmd("spawn", cid, text="foot -T helper -w 380x240 -e cat")["ok"]
+    w = titled(s, "helper")
+    assert w["home"] == alex.who and w["output"] is None
+    assert agent.cmd("drag", cid, w["x"] + 60, w["y"] + 10, 160, 140)["ok"]
+    moved = s.windows()[w["id"]]
+    assert (moved["x"], moved["y"], moved["home"]) == (100, 130, alex.who)
+
+    # Even an invitation to everybody does not send ordinary agents there.
+    level(s, "everyone", "desktop", here, 1, "all")
+    desk, ordinary = lend(s, "windows=all", "Desk")
+    assert [w["id"] for w in ordinary.cmd("windows")["windows"]] == [public]
+    assert not ordinary.cmd("shot", "window", mine)["ok"]
+    assert not ordinary.cmd("desktop", desk["cursor"], "home", alex.who)["ok"]
+    assert not ordinary.cmd("send", public, "home", alex.who)["ok"]
+    assert not ordinary.cmd("send", public, "screen", here)["ok"]
+    assert ordinary.cmd("shot", "screen", "HEADLESS-1")["png"]
+
+    s.cmd("audience", alex.id, "end")
+    assert agent.cmd("shot", "cursor", cid)["home"] == alex.who
+    s.cmd("person", alex.who, "forget")
+    assert agent.cmd("me")["code"] == "ended"
+    assert cid not in s.cursors() and ordinary.cmd("me")["ok"]
+    s.alive()
+
+
+
+
+def test_homes_full_and_pinned(s):
+    """Pins belong to this home, and full screen makes a row only there."""
+    one = Own(s, "Alex", "1600x900", home=True)
+    pin = s.spawn_window(one.cursor, "foot -T pinned -w 340x220 -e cat")["id"]
+    s.cmd("pin", pin, "desktops", "on")
+    assert one.spot("pinned")
+    one.cmd("desktop", 1)
+    assert not one.see()["windows"] and not s.windows()[pin]["visible"]
+    one.cmd("desktop", "home")
+    assert one.spot("pinned")
+    full = s.spawn_window(one.cursor, "foot -T full -w 420x240 -e cat")["id"]
+    public = s.cmd("desktops")
+    for _ in range(2):
+        one.cmd("key", "alt+shift+f")
+        wait_for(lambda: s.windows()[full]["fullscreen"], "full screen at home")
+        assert one.desktop() == 2 and s.windows()[full]["home"] == one.who
+        assert s.cmd("desktops") == public and one.spot("full")
+        one.cmd("key", "alt+shift+f")
+        wait_for(lambda: one.desktop() == 1, "back to the ordinary row")
+        assert one.spot("pinned") and one.spot("full")
+    s.cmd("send", full, "screen", "HEADLESS-1")
+    assert "home" not in s.windows()[full] and s.windows()[full]["visible"]
+    assert not any(w.get("title") == "full" for w in one.see()["windows"])
+    s.cmd("send", full, "screen", f"home:{one.who}")
+    assert s.windows()[full]["home"] == one.who and one.spot("full")
+    s.alive()
+
+
+def test_homes_change_of_screen(s):
+    """Only physical outputs come and go. A visitor can resize, lock and
+    disconnect while on somebody else's desktop."""
+    alex = Own(s, "Alex", home=True)
+    kim = Own(s, "Kim", home=True)
+    s.cmd("person", kim.who, "admin", "on")
+    kim.cmd("desktop", "home", alex.who)
+    w = s.spawn_window(alex.cursor, "foot -T study -w 300x180 -e cat")["id"]
+    assert kim.spot("study")
+    assert not s.q.cmd("output-add", "1280x720", "HOME-test")["ok"]
+    dock = s.cmd("output-add", "1280x720", "DOCK")["name"]
+    assert "HOME-" not in s.run("wlr-randr")
+    for size in ("390x750", "1280x720"):
+        s.cmd("audience", kim.id, "size", size)
+        assert kim.spot("study") and kim.now()["home"] == alex.who
+    s.cmd("output-remove", dock)
+    assert kim.spot("study") and s.windows()[w]["home"] == alex.who
+    s.cmd("lock")
+    for one in (alex, kim):
+        assert not one.see()["windows"] and not one.see()["there"]
+    s.type(1, "open sesame\n")
+    wait_for(lambda: not s.cmd("locked")["locked"], "unlock")
+    assert kim.spot("study")
+    s.cmd("audience", kim.id, "end")
+    kim = Own(s, "Kim", home=True)
+    assert kim.now()["home"] == alex.who and kim.spot("study")
+    s.cmd("person", kim.who, "admin", "off")
+    assert kim.now().get("home") != alex.who
+    assert not any(w.get("title") == "study" for w in kim.see()["windows"])
+    assert not s.q.cmd("desktop", kim.cursor, "home", alex.who)["ok"]
+    assert alex.spot("study") and s.windows()[w]["home"] == alex.who
+    s.alive()
+
+
+test_homes_change_of_screen.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_homes_sleep(s):
+    """A sleeping monitor does not stop an app at home."""
+    one = Own(s, "Alex", "1600x900", home=True)
+    app = Told(s, one.cursor)
+    app.new("paper")
+    one.cmd("move", 1300, 750)
+    wait_for(lambda: s.outputs()["HEADLESS-1"].get("sleeping"), "the monitor to sleep")
+    app.do("frames", "paper", "993366", 20)
+    wait_for(lambda: len(app.heard("painted")) == 20, "frames at home")
+    assert one.pixel(*one.spot("paper", 60, 60)) == (0x99, 0x33, 0x66)
+    assert s.outputs()["HEADLESS-1"]["sleeping"]
+
+
+test_homes_sleep.env = {"QOO_TEST_SLEEP_MS": "800"}
+test_homes_sleep.settings = "sleep_after=5\n"
+
+
+def test_homes_twenty(s):
+    """Twenty homes, three pictures, still just one monitor."""
+    assert len(homes(s)) == 20
+    people = [Own(s, f"Person{i}", "800x600", home=True) for i in range(1, 4)]
+    for one in people:
+        one.cmd("desktop", "home")
+        assert one.now()["home"] == one.who and one.picture().size == (800, 600)
+        assert list(homes(s, one.cursor)) == [one.who]
+    assert list(s.outputs()) == ["HEADLESS-1"] and len(homes(s)) == 20
+    for one in people:
+        s.cmd("audience", one.id, "end")
+    assert len(homes(s)) == 20
+    s.alive()
+
+
+test_homes_twenty.settings = "".join(f"person.{i}=Person{i}|all|#123456\n" for i in range(1, 21))
+
+
+def test_homes_notifications(s):
+    """A message sent at home stays off the monitors, including after a
+    move, a new monitor or a disconnected cursor. The owner keeps a copy."""
+    alex = Own(s, "Alex", home=True)
+    here = f"home:{alex.who}"
+    desk, public = lend(s, "windows=all", "Desk")
+    loan, helper = lend(s, f"screen={here}", "windows=all", "Helper")
+
+    def corner(agent, share):
+        shot = agent.cmd("shot", "cursor", share["cursor"])
+        return shot_image(shot).crop((1260, 45, 1580, 105)).tobytes()
+
+    before = corner(public, desk)
+    mine = s.cmd("notify", alex.cursor, text="Private")
+    s.cmd("notify", loan["cursor"], text="For helper")
+    assert not s.notifications() and corner(public, desk) == before
+    for agent in (public, helper):
+        assert not agent.cmd("notifications")["ok"] and not agent.cmd("notices")["ok"]
+
+    # A live banner at the desk does not appear in the home's shadow.
+    home_before = corner(helper, loan)
+    shared = s.cmd("notify", 1, text="At the desk")["id"]
+    assert [n["id"] for n in s.notifications()] == [shared]
+    assert corner(helper, loan) == home_before
+    s.cmd("dismiss", shared)
+    alex.cmd("desktop", 1)
+    alex.cmd("click", *alex.item("clock"))
+    rows = [r["label"] for r in sheet(s, alex.cursor)["rows"] if r["id"].startswith("notice-")]
+    assert rows == ["Private"], rows
+    alex.cmd("sheet", "close")
+    s.cmd("audience", alex.id, "end")
+    s.cmd("unshare", loan["id"])
+    s.cmd("output-add", "1280x720")
+    assert not s.notifications()
+    s.cmd("dismiss", mine["id"])
+
+
+def test_homes_notices_from_apps(s):
+    """An app still in a home sends its messages there after the sender
+    leaves. Losing access closes the list and hides its earlier text."""
+    alex = Own(s, "Alex", home=True)
+    kim = Own(s, "Kim", home=True)
+    app = Told(s, alex.cursor)
+    app.new("Workshop")
+    here = f"home:{alex.who}"
+    level(s, kim.cursor, "desktop", here, 1, "see")
+    alex.cmd("desktop", 1)
+    app.do("notify", "Workshop", "InWorkshop")
+    wait_for(lambda: recent_dot(s, kim), "a private notice for Kim")
+    assert not s.notifications()
+    kim.cmd("click", *kim.item("clock"))
+    assert "InWorkshop" in sheet_row(s, "notice-1", kim.cursor)["label"]
+    level(s, kim.cursor, "desktop", here, 1, "nothing")
+    wait_for(lambda: not sheet(s, kim.cursor), "the revoked notice to close")
+    kim.cmd("click", *kim.item("clock"))
+    assert "InWorkshop" not in json.dumps(sheet(s, kim.cursor))
+    assert not s.notifications()
+    s.cmd("click", 1, *panel_item(s, "clock"))
+    assert "InWorkshop" not in json.dumps(sheet(s))
+
+
+test_homes_notices_from_apps.dbus = True
+
+
+def test_homes_archive(s):
+    """After Forget an admin can still recover the window. Nobody inherits it."""
+    alex, sam, kim = (Own(s, name, home=True) for name in ("Alex", "Sam", "Kim"))
+    s.cmd("person", sam.who, "admin", "on")
+    s.cmd("person", "everyone", "desktop", f"home:{alex.who}", 1, "all")
+    w = s.spawn_window(alex.cursor, "foot -T retained -w 300x180 -e cat")["id"]
+    kim.cmd("desktop", "home", alex.who)
+    assert kim.spot("retained")
+    s.cmd("audience", alex.id, "end")
+    s.cmd("person", alex.who, "forget")
+    archived = homes(s, sam.cursor)[0]["archive"]
+    assert s.windows()[w]["archive"] == archived and s.windows()[w]["home"] == 0
+    assert not kim.see()["windows"] and not homes(s, kim.cursor).get(0)
+    new = Own(s, "Alex", home=True)
+    assert not new.see()["windows"] and new.who != alex.who
+    for one in (new, kim):
+        assert not s.q.cmd("desktop", one.cursor, "home", f"archive:{archived}")["ok"]
+    sam.cmd("desktop", "home", f"archive:{archived}")
+    assert sam.spot("retained") and sam.now()["archive"] == archived
+    s.cmd("send", w, "screen", "HEADLESS-1")
+    assert s.windows()[w]["visible"] and s.windows()[w]["output"] == "HEADLESS-1"
+
+
+def test_homes_slow_start(s):
+    """The first window belongs to the home it was launched in, even
+    if its owner has already moved back to the monitor or disconnected."""
+    one = Own(s, "Alex", home=True)
+    app = Told(s, one.cursor)
+    one.cmd("desktop", 1)
+    w = app.new("waiting")
+    assert s.windows()[w]["home"] == one.who and not s.windows()[w]["visible"]
+    assert one.now()["output"] == "HEADLESS-1"
+    one.cmd("desktop", "home")
+    assert one.spot("waiting")
+    second = Told(s, one.cursor)
+    s.cmd("audience", one.id, "end")
+    w = second.new("late")
+    assert s.windows()[w]["home"] == one.who and not s.windows()[w]["visible"]
+    assert Own(s, "Alex", home=True).spot("late")
+
+
+def test_homes_foreign(s):
+    """An external taskbar only receives handles for public windows."""
+    one = Own(s, "Alex", home=True)
+    w = s.spawn_window(one.cursor, "foot -T HomeOnly -w 300x180 -e cat")["id"]
+    s.spawn_window(1, "foot -T PublicTitle -w 300x180 -e cat")
+    config, log = (os.path.join(s.dir, name) for name in ("taskbar.json", "protocol.log"))
+    with open(config, "w") as f:
+        json.dump({"position": "bottom", "modules-center": ["wlr/taskbar"],
+                   "wlr/taskbar": {"all-outputs": True, "format": "{title}"}}, f)
+    s.cmd("spawn", 1, text=f"WAYLAND_DEBUG=client waybar -c {config} 2>{log}")
+
+    def events():
+        return [l for l in read(log).splitlines() if "zwlr_foreign_toplevel_handle_v1" in l]
+
+    wait_for(lambda: any("PublicTitle" in l for l in events()), "a public handle", timeout=15)
+    assert not any("HomeOnly" in l for l in events())
+    s.cmd("send", w, "screen", "HEADLESS-1")
+    wait_for(lambda: any("HomeOnly" in l for l in events()), "a newly published handle")
+    s.cmd("send", w, "screen", f"home:{one.who}")
+    wait_for(lambda: any(".closed(" in l for l in events()), "the handle to close")
+
+
+test_homes_foreign.dbus = True
+
+
+def test_homes_invited_people_stay(s):
+    """Making room for new names keeps the home and its invitations together."""
+    alex, kim = Own(s, "Alex", home=True), Own(s, "Kim", home=True)
+    place = f"home:{alex.who}"
+    s.cmd("desktop-name", place, 1, text="Study")
+    s.cmd("desktop-open", place, 1, kim.cursor, "on")
+    kim.cmd("desktop", "home", alex.who)
+    for one in (alex, kim):
+        s.cmd("audience", one.id, "end")
+    for n in range(68):
+        s.cmd("person", "new", text=f"New {n}")
+    assert person(s, "Alex") == alex.who and person(s, "Kim") == kim.who
+    assert Own(s, "Kim", home=True).now()["home"] == alex.who
+    assert homes(s)[alex.who]["name"] == "Study"
+
+
+def test_homes_move_offer(s):
+    """An explicit move updates the offer immediately in both directions."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex")
+        w = home.launch(q, "notebook", alex.cursor)
+        place = f"home:{alex.who}"
+        q.cmd("send", w, "screen", place)
+        private = home.env["QOO_SETTINGS"] + ".homes"
+        assert "notebook" in read(private) and "notebook" not in read(home.state)
+        q.cmd("send", w, "screen", "HEADLESS-1")
+        assert "notebook" not in read(private) and "notebook" in read(home.state)
+        q.cmd("send", w, "screen", place)
+        assert "notebook" in read(private) and "notebook" not in read(home.state)
+    with home.session("again") as q:
+        home.offer(q, 0)
+        alex = Own(q, "Alex")
+        home.offer(q, 1, alex.cursor)
+        home.back(q, alex.cursor)
+        assert titled(q, "NOTEBOOK_MARKER")["home"] == alex.who
+
+
+def test_homes_backdrop(s):
+    """The built-in style goes with this home and no other screen."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex, kim = (Own(q, name, "1600x900", home=True) for name in ("Alex", "Kim"))
+        study = f"home:{alex.who}"
+        level(q, kim.cursor, "desktop", study, 1, "see")
+        before = alex.pixel(160, 360)
+        assert not q.q.cmd("home-backdrop", study, "absent")["ok"]
+        q.cmd("home-backdrop", study, "mist")
+        after = alex.pixel(160, 360)
+        assert after != before and kim.pixel(160, 360) == before
+        assert homes(q)[alex.who]["backdrop"] == "mist"
+        kim.cmd("desktop", "home", alex.who)
+        assert kim.pixel(160, 360) == after
+        kim.cmd("desktop", 1)
+        assert kim.pixel(160, 360) == before
+        assert "mist" not in read(home.env["QOO_SETTINGS"])
+    with home.session("again") as q:
+        alex = Own(q, "Alex", "1600x900", home=True)
+        assert alex.pixel(160, 360) == after
+        q.cmd("home-backdrop", f"home:{alex.who}")
+        assert alex.pixel(160, 360) == before
+
+
 def test_homes_accounts(s):
     """The machine owner's screen, a named account and an admitted login each have a home."""
     owner = s.cmd("person", "signed", "owner", "ts:7", "me@example.com", "Sam")["person"]["id"]
@@ -26426,7 +26780,12 @@ TESTS = [
     test_people_are_known_by_name,
     test_what_was_closed_before_is_closed,
     test_lending_says_yes_once,
-    test_homes_first_visit, test_homes_already_known, test_homes_accounts,
+    test_homes_full_and_pinned, test_homes_change_of_screen, test_homes_sleep, test_homes_twenty,
+    test_homes_notifications, test_homes_notices_from_apps,
+    test_homes_archive, test_homes_slow_start, test_homes_foreign,
+    test_homes_invited_people_stay, test_homes_move_offer,
+    test_homes_backdrop,
+    test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
     test_homes_reopen_and_views, test_homes_reopen_after_leaving, test_homes_reopen_namesake,

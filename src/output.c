@@ -691,6 +691,7 @@ static void server_layout_change(struct wl_listener *listener, void *data) {
 	/* No cursor is left behind on a part of the desktop that is gone. */
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
+		if (cursor->fence && cursor->fence->home) continue;
 		wlr_cursor_warp_closest(cursor->wlr_cursor, NULL, cursor->wlr_cursor->x,
 			cursor->wlr_cursor->y);
 		qoo_launcher_refit(cursor);

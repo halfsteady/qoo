@@ -270,6 +270,10 @@ void qoo_plane_area(struct qoo_cursor *cursor, struct wlr_box *area) {
 		qoo_own_area(cursor, false, area);
 		return;
 	}
+	if (cursor->fence && cursor->fence->home) {
+		*area = cursor->fence->usable;
+		return;
+	}
 	double lx = cursor->wlr_cursor->x, ly = cursor->wlr_cursor->y;
 	qoo_output_usable_box(cursor->server, lx, ly, area);
 	struct qoo_output *output = qoo_cursor_view(cursor) ? NULL :
@@ -1946,7 +1950,7 @@ void qoo_plane_describe(struct qoo_cursor *cursor, FILE *out) {
 	struct qoo_output *output = NULL;
 	int desktop = qoo_cursor_desktop(cursor, &output);
 	fprintf(out, "{\"ok\":true,\"output\":");
-	qoo_json_string(out, output ? output->wlr_output->name : "");
+	qoo_home_location(out, output);
 	fprintf(out, ",\"desktop\":%d,\"infinite\":%s,\"view\":", desktop + 1,
 		qoo_plane_on(output, desktop) ? "true" : "false");
 	if (cursor->own && qoo_plane_on(output, desktop)) {
