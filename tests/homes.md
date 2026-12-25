@@ -58,6 +58,10 @@ then arrange several people around the same windows.
 | `single_writer` | A second session cannot read or replace a locked home file. The first session's name survives a restart. |
 | `reserved_records` | A saved public view and offer naming a reserved connector are ignored and removed. |
 | `widget_page` | A marked page opens on the requesting person's home even when launched from the main screen. It is absent from the monitor and another person's picture. The requester can leave and return to it. |
+| `limit_leaving` | Moving an app to a monitor before a crash keeps its view-only rule on restart. A new visitor can see the window but cannot click in it. |
+| `limit_arriving` | A personal restriction follows a window into a closed home, through a crash and back to a monitor. Removing it makes the window visible again. |
+| `limit_after_revoke` | After an invitation is withdrawn and qoo restarts, inviting the visitor back restores the window’s general view-only rule. The old personal grant is gone. |
+| `unwatched` | A monitor window continues to paint while an unattended home holds a pending frame callback. The home app resumes on return without another request. |
 
 Two tests outside this group also exercise the transition to a monitor.
 `test_a_screen_goes_from_under_an_agent` checks that a visitor denied
@@ -68,12 +72,33 @@ before they visit public desktops.
 ## Checks outside this suite
 
 The menu controls for owners and admins need checks with the UI integrated.
-At the merge with 9184a91, a page's saved placement (`kept`) can still
-contain a private `HOME-` identifier. The widget service needs a separate
-check that saving and restoring a page keeps it off public monitors.
+The [widget tests](../widgets/tests/run.py) cover the service separately.
+`test_home_page` checks a browser page across restarts and moves.
+`test_home` and `test_home_moves` check the switch between `home.json` and
+`about.json`. The service keeps the enrollment in the home record. The
+widget itself gets only an indication that it is at home.
 
 The crash in `atomic_save` comes after a successful command. It does not
 simulate a disk error or a crash in the middle of a write.
+
+## Measuring idle homes
+
+In the test image, run `python3 -Bu tests/homes-cost.py`. The six JSON
+rows cover 1, 10 and 40 people with either no windows or five foot
+terminals on one unattended home. One person is viewing the monitor.
+Use a normal build and run without other tests for comparable figures.
+
+- `rss_kib` and `private_kib` are for qoo alone. `idle_cpu_percent` is
+  the percentage of one CPU used by qoo over 30 seconds, excluding children.
+- `first_ms` is the median time from starting the session to receiving
+  the first monitor PNG over three launches. `ready_ms` measures the last
+  launch through connecting the viewer, opening any terminals at home
+  and receiving the first viewer picture back on the monitor.
+- `round_trip_ms` is the median of 11 trips home and back by command.
+  `pictured_trip_ms` is the median of five trips with a PNG at each stop.
+- `hidden` and `visible` count completed Wayland frame callbacks per
+  terminal during separate bursts of 80 lines at 25 ms intervals. These
+  bursts come after the idle and travel measurements.
 
 ## Checking an older version
 
