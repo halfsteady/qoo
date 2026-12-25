@@ -1558,7 +1558,7 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		bool editing = p->does != DO_FIND || (lit && app->keys && !app->typing);
 		qoo_page_frame(cr, b, 7, 1.5, own, editing ? 1 : lit ? 0.65 : 0.24);
 		if (p->does == DO_FIND && !p->label[0]) {
-			qoo_page_line(cr, FONT, "Find people", b->x + 14, b, b->width - 22, dim_color);
+			qoo_page_line(cr, FONT, app->mine ? "Find a window" : "Find people", b->x + 14, b, b->width - 22, dim_color);
 		}
 		// Editing happens at the end. Keep the last letter and caret together.
 		w = qoo_page_wide(FONT, p->label);
