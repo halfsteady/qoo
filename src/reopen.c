@@ -15,7 +15,7 @@
 #include "shell.h"
 
 #define TERMINAL "qoo.terminal"
-enum { LIMIT = QOO_SPAWN_TABLE, LINE = 320, FIELD = 54,
+enum { LIMIT = QOO_SPAWN_TABLE, LINE = 320, FIELD = 66,
 	RECORD = LINE + FIELD * (QOO_MAX_ACCESS + 1) };
 enum { ABOVE = 1, STICKY = 2, PLANE = 4, DESK_POS = 8 };
 

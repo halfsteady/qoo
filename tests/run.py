@@ -4730,6 +4730,25 @@ def test_reopen_screen_limits(s):
         assert seen.get("box"), seen
 
 
+def test_reopen_limits_of_long_names(s):
+    """The longest name there can be, with the longest word for what they may do: all of it is kept."""
+    home, name = Reopening(s), "Alexandra Constantina of the long names"
+    assert len(name) == 39
+    with home.session("old") as q:
+        two = q.new_cursor("two")
+        level(q, two, "admin", "off")
+        long = q.cmd("person", "new", text=name)["person"]
+        assert long["name"] == name
+        w = home.launch(q, "scribble")
+        q.cmd("person", long["id"], "window", w, "see+move+close")
+    assert f"see+move+close:n:{name}" in read(home.state), read(home.state)
+    with home.session("new") as q:
+        long = str(person(q, name))
+        home.offer(q, 1)
+        home.back(q)
+        assert titled(q, "SCRIBBLE_MARKER")["access"]["people"][long] == "see+move+close"
+
+
 def test_reopen_screen_overrides(s):
     """An open destination cannot grant what the person's own rules kept closed."""
     home, out = Reopening(s), "HEADLESS-1"
@@ -16644,7 +16663,7 @@ def test_people_are_known_by_name(s):
 
 test_people_are_known_by_name.settings = (
     "desktops.HEADLESS-1=|||\ndesktop_access.HEADLESS-1=*=see|||\n"
-    "person.1=Alex|see|#102030\nperson.2=Robin|what|\n")
+    "person.1=Alex|see|#102030\nperson.2=Robin||\n")
 
 
 def test_what_was_closed_before_is_closed(s):
@@ -25248,7 +25267,7 @@ TESTS = [
     test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
-    test_reopen_screen_round_trip, test_reopen_screen_limits, test_limits_while_a_screen_is_away, test_limits_of_a_screen_that_is_off, test_reopen_what_waited,
+    test_reopen_screen_round_trip, test_reopen_screen_limits, test_reopen_limits_of_long_names, test_limits_while_a_screen_is_away, test_limits_of_a_screen_that_is_off, test_reopen_what_waited,
     test_reopen_freed_while_away, test_reopen_panned_while_away,
     test_return_to_a_panned_desktop, test_reopen_old_waiting_tile,
     test_reopen_screen_overrides, test_reopen_screen_names, test_reopen_screen_old_access,
