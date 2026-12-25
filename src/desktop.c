@@ -793,11 +793,22 @@ static void remember_home(struct qoo_toplevel *toplevel) {
 	snprintf(toplevel->home.screen, sizeof(toplevel->home.screen), "%s",
 		output->wlr_output->name);
 	toplevel->home.desktop = qoo_ordinary_number(output, toplevel->desktop);
-	toplevel->home.x = toplevel->tree->node.x - x;
-	toplevel->home.y = toplevel->tree->node.y - y;
+	int desk = qoo_ordinary_desktop(output, toplevel->home.desktop);
+	toplevel->home.plane = !toplevel->sticky && qoo_plane_on(output, desk);
+	if (toplevel->home.plane) {
+		/* Only whole points of a pan move the windows and their tile anchors. */
+		x -= (int)output->planes[desk].x;
+		y -= (int)output->planes[desk].y;
+	}
+	struct wlr_box box;
+	qoo_toplevel_floating_box(toplevel, &box);
+	toplevel->home.x = box.x - x;
+	toplevel->home.y = box.y - y;
 	toplevel->home.saved = moved_box(toplevel->saved, -x, -y);
-	toplevel->home.tile_x = toplevel->tile_x - x;
-	toplevel->home.tile_y = toplevel->tile_y - y;
+	/* If first tiled while away, use the room its own desktop had for a tile. */
+	bool tiled = toplevel->tile != QOO_TILE_NONE;
+	toplevel->home.tile_x = (tiled ? toplevel->tile_x : output->usable.x) - x;
+	toplevel->home.tile_y = (tiled ? toplevel->tile_y : output->usable.y) - y;
 	toplevel->home.unfull = moved_box(toplevel->unfull, -x, -y);
 	toplevel->home.tile = toplevel->tile;
 	toplevel->home.fullscreen = toplevel->fullscreen;
@@ -807,6 +818,12 @@ static void remember_home(struct qoo_toplevel *toplevel) {
 static void go_home(struct qoo_toplevel *toplevel, struct qoo_output *output) {
 	struct qoo_server *server = toplevel->server;
 	int x = output->box.x, y = output->box.y;
+	int desk = toplevel->sticky ? output->desktop :
+		qoo_ordinary_desktop(output, toplevel->home.desktop);
+	if (toplevel->home.plane && !toplevel->sticky && qoo_plane_on(output, desk)) {
+		x -= (int)output->planes[desk].x;
+		y -= (int)output->planes[desk].y;
+	}
 	struct wlr_box from = toplevel->output ? toplevel->output->box : output->box;
 	qoo_arrange_changed(server, NULL);
 	wlr_scene_node_set_position(&toplevel->tree->node, x + toplevel->home.x,
@@ -815,13 +832,16 @@ static void go_home(struct qoo_toplevel *toplevel, struct qoo_output *output) {
 		toplevel->fullscreen == toplevel->home.fullscreen;
 	toplevel->saved = same ? moved_box(toplevel->home.saved, x, y) :
 		moved_box(toplevel->saved, x - from.x, y - from.y);
+	if (!same && toplevel->tile != QOO_TILE_NONE) {
+		toplevel->saved.x = x + toplevel->home.x;
+		toplevel->saved.y = y + toplevel->home.y;
+	}
 	toplevel->unfull = same ? moved_box(toplevel->home.unfull, x, y) :
 		moved_box(toplevel->unfull, x - from.x, y - from.y);
 	toplevel->tile_x = x + toplevel->home.tile_x;
 	toplevel->tile_y = y + toplevel->home.tile_y;
 	toplevel->output = output;
-	toplevel->desktop = toplevel->sticky ? output->desktop :
-		qoo_ordinary_desktop(output, toplevel->home.desktop);
+	toplevel->desktop = desk;
 	toplevel->home.screen[0] = '\0';
 	toplevel->nparked = 0;
 	struct qoo_cursor *cursor;

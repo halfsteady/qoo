@@ -488,9 +488,7 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 	if (!person(who) || !out || !word(out->wlr_output->name, sizeof(p->screen)) ||
 			qoo_level_of(who, w, NULL) < QOO_USE) return false;
 	struct wlr_box box;
-	qoo_toplevel_frame_box(w, &box);
-	if (w->tile != QOO_TILE_NONE) box = w->saved;
-	else if (w->fullscreen) box = w->unfull;
+	qoo_toplevel_floating_box(w, &box);
 	*p = (struct place){
 		.desk = qoo_ordinary_number(out, w->desktop),
 		.x = box.x - out->box.x, .y = box.y - out->box.y,
@@ -498,7 +496,25 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 		.flags = (w->on_top ? ABOVE : 0) | (w->sticky ? STICKY : 0),
 	};
 	int desk = qoo_ordinary_desktop(out, p->desk);
-	if (!w->sticky && qoo_plane_on(out, desk)) {
+	if (w->home.screen[0]) {
+		/* Its own desktop, even if the temporary screen had to bring it into view. */
+		p->desk = w->home.desktop;
+		p->x = w->home.x;
+		p->y = w->home.y;
+		/* Freed just before we quit, the app may still be drawing at tile size.
+		 * Fitting that much on the screen would push it out of its place. */
+		const struct wlr_xdg_toplevel_state *state = &w->xdg_toplevel->current;
+		if (w->home.tile != QOO_TILE_NONE && w->tile == QOO_TILE_NONE &&
+				!w->fullscreen && (state->tiled || state->maximized)) {
+			p->width = w->home.saved.width;
+			p->height = w->home.saved.height;
+		}
+		if (w->home.plane && !w->sticky) {
+			p->flags |= DESK_POS;
+			p->tile_x = w->home.tile_x;
+			p->tile_y = w->home.tile_y;
+		}
+	} else if (!w->sticky && qoo_plane_on(out, desk)) {
 		/* Panning moves the nodes by whole points. The fraction and
 		 * the zoom are only for drawing, never for placing a window. */
 		const struct qoo_plane_state *view = &out->planes[desk];
@@ -508,22 +524,8 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 		p->tile_x = w->tile_x - out->box.x + (int)view->x;
 		p->tile_y = w->tile_y - out->box.y + (int)view->y;
 	}
-	strcpy(p->screen, out->wlr_output->name);
-	if (w->home.screen[0]) {
-		/* It is only here until its own screen is back, and belongs there. */
-		bool same = w->tile == w->home.tile && w->fullscreen == w->home.fullscreen;
-		p->desk = w->home.desktop;
-		p->flags &= ~DESK_POS;
-		if (w->tile == QOO_TILE_NONE && !w->fullscreen) {
-			p->x = w->home.x;
-			p->y = w->home.y;
-		} else {
-			struct wlr_box *was = w->tile != QOO_TILE_NONE ? &w->home.saved : &w->home.unfull;
-			p->x = same ? was->x : box.x - out->box.x;
-			p->y = same ? was->y : box.y - out->box.y;
-		}
-		snprintf(p->screen, sizeof(p->screen), "%s", w->home.screen);
-	}
+	snprintf(p->screen, sizeof(p->screen), "%s", w->home.screen[0] ?
+		w->home.screen : out->wlr_output->name);
 	qoo_window_limits(w, &p->limits);
 	identify(p->person, who);
 	strcpy(p->id, w->reopen_id);

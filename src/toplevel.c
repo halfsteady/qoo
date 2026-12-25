@@ -248,6 +248,17 @@ void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box) 
 	box->height = toplevel->content_h + titlebar_height(toplevel) + 2 * b;
 }
 
+/* Where it floats when it is neither tiled nor full screen. */
+void qoo_toplevel_floating_box(struct qoo_toplevel *toplevel, struct wlr_box *box) {
+	if (toplevel->tile != QOO_TILE_NONE) {
+		*box = toplevel->saved;
+	} else if (toplevel->fullscreen) {
+		*box = toplevel->unfull;
+	} else {
+		qoo_toplevel_frame_box(toplevel, box);
+	}
+}
+
 void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,
 		const struct wlr_box *box) {
 	toplevel->anchored = 0;
