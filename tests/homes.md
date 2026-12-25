@@ -1,0 +1,90 @@
+# Home desktop tests
+
+The tests in [run.py](run.py) start isolated qoo sessions. Select them with
+`python3 tests/run.py test_homes_` in the test container. Each name below
+has the prefix `test_homes_`. Use `Own(..., home=True)` to observe where qoo
+actually started a person. For a new arrival, plain `Own(...)` goes to the
+shared desktop and clears any focus acquired on the way. Older tests can
+then arrange several people around the same windows.
+
+## Who gets a home and who can visit
+
+| Test | What it checks |
+| --- | --- |
+| `first_visit` | A new person starts at home. A second tab joins the same screen. Reconnecting returns to the last desktop. A borrowed pointer, an agent and a guest get no home. The monitor stays on its original desktop. |
+| `already_known` | A name from settings that predate homes gets a home without being moved there. |
+| `accounts` | The machine owner, a named account and an admitted sign-in get homes on their own screens. A pending person and the main screen have none. |
+| `sharing` | Owners and admins have access. Invitations to one person or everyone, a personal exception and the opener's sharing limit affect what a visitor can see and use. Revocation takes effect during the visit. |
+| `kept_and_customized` | The home has its own name, colour and infinite setting. It cannot be removed. “Only here” on a monitor keeps its owner off it too. |
+| `invited_people_stay` | Filling the list of remembered people preserves a customized home, the invited person and the visit. |
+| `archive` | Forget sends visitors away. Only an admin may return for a live window and send it to a monitor. A namesake starts empty. |
+| `signed_again` | Renaming a signed-in owner preserves the home across restart. Forgetting and admitting the same account creates a fresh home on its next visit. |
+| `reopen_namesake` | A reused name inherits neither a saved view nor an offer to reopen an app. |
+
+## Pictures and windows
+
+| Test | What it checks |
+| --- | --- |
+| `twenty` | Twenty homes and three simultaneous pictures still leave just one monitor. Ending the pictures preserves the homes. |
+| `change_of_screen` | Resizing a visit, adding and removing a monitor, locking, unlocking and reconnecting preserve the visit. Removing admin rights ends it. A monitor cannot claim a reserved name. |
+| `sleep` | The private app keeps painting while the physical monitor sleeps. A pixel check verifies the result. |
+| `backdrop` | A built-in style follows a visitor and survives restart. The public desktop retains its background. The owner can return to the usual style. |
+| `full_and_pinned` | A pin stays inside the home. Full screen adds and removes its temporary row there. Explicit sends move windows between home and a monitor. |
+| `slow_start` | An ordinary first window arriving after its owner left or disconnected stays at home. |
+| `foreign` | Waybar receives no private window title. Sending the window out publishes a handle and sending it back closes it. |
+| `lending` | A loan in a home can see, capture, launch and drag there. It cannot change screens or send windows out. A monitor loan cannot enter. Forget ends the home loan. |
+| `notifications` | Private messages stay out of monitor banners, lists and pictures, even after disconnect or hotplug. The owner can read the history. |
+| `notices_from_apps` | A D-Bus notification follows the app even when its sender leaves. Losing access removes it from a visitor's history. |
+
+## Saving and opening again
+
+| Test | What it checks |
+| --- | --- |
+| `reopen_and_views` | The private file has mode 0600. A renamed visitor retains the invitation and the window's own limit. Zoom and pan return. The monitor offers only the public app. Public settings, views and offers omit private details. |
+| `reopen_after_leaving` | Opening the same app on a monitor leaves the home offer intact. A slow restore stays home after its owner leaves. |
+| `move_offer` | An explicit send updates both offer files immediately, in both directions. After restart the app reopens at its last destination. |
+| `unreadable` | A newer, truncated, altered or overly readable file is left untouched. No saved app is offered in public or to a new home. |
+| `unbound` | A missing owner leaves an archive even if everyone was invited. A replacement name gets no old app. A reserved connector in the public settings is ignored. |
+
+## Cases added after the first review
+
+| Test | What it checks |
+| --- | --- |
+| `admitted_later` | Waiting and admission survive restarts. The first visit creates the home. Keeping a person out ends their visit. Letting them back in restores access to their named home. |
+| `invitation_after_forget` | A new person with the same name cannot use the old invitation. Even a grant on a particular window cannot open the home. |
+| `switches` | After two renames and a restart, the general rule allows moving and a personal exception allows closing instead. Both visitors are denied clicks inside the app. |
+| `reopen_full_and_pinned` | Both apps reopen at home. The pin stays pinned and the full-screen app returns to the ordinary row. Neither appears on a monitor. |
+| `atomic_save` | An open reader keeps the previous file. A new reader sees the replacement with mode 0600. The last completed change survives a crash. |
+| `single_writer` | A second session cannot read or replace a locked home file. The first session's name survives a restart. |
+| `reserved_records` | A saved public view and offer naming a reserved connector are ignored and removed. |
+| `widget_page` | A marked page opens on the requesting person's home even when launched from the main screen. It is absent from the monitor and another person's picture. The requester can leave and return to it. |
+
+Two tests outside this group also exercise the transition to a monitor.
+`test_a_screen_goes_from_under_an_agent` checks that a visitor denied
+the first monitor can go straight to an allowed desktop on another one.
+`test_coming_in_as_somebody_else` checks the starting homes of two accounts
+before they visit public desktops.
+
+## Checks outside this suite
+
+The menu controls for owners and admins need checks with the UI integrated.
+At the merge with 9184a91, a page's saved placement (`kept`) can still
+contain a private `HOME-` identifier. The widget service needs a separate
+check that saving and restoring a page keeps it off public monitors.
+
+The crash in `atomic_save` comes after a successful command. It does not
+simulate a disk error or a crash in the middle of a write.
+
+## Checking an older version
+
+Use a disposable copy. In a new version, give a home a distinctive name,
+pan its infinite desktop and open an app from Apps. Stop qoo and copy the
+entire test profile. Start the older executable on the copy. Check that
+the name and view have not appeared on the monitor and that neither the
+main screen nor the same person gets the private offer. Stop it and compare
+the private file with the original byte for byte. Start the new executable
+on that copy and check that the view and app return only at home.
+
+This needs a separate old executable. The automated tests use the selected
+build. An old version cannot record that it forgot and recreated an identical
+person. See [the downgrade instructions](../README.md) before going back.

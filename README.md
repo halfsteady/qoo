@@ -620,10 +620,17 @@ an invitation that is used once. They open `http://<this-machine>.<tailnet>.ts.n
 and ask to come in. (*Invite…* in *Qooers* has that address, to copy.) Sharing is about the whole machine, so look at your access rules
 first: port 6082 is all they need. To end it, end the sharing there, and *Keep out* here.
 
-**Going back to an older qoo**, put back the settings from before as well
-(`~/.config/qoo/settings`; keep a copy when you update). One that knows nothing of
-signing in takes everybody in that file for a name that anybody can use, also those
-you have not let in.
+**Going back to an older qoo** — before updating, keep a copy of
+`~/.config/qoo/settings` and the files beside it, including `settings.homes`
+if present. Put the matching settings back when you go back. A version that
+predates sign-in treats every person in the file as a name anybody can use,
+including people you have kept out.
+
+A version that predates homes leaves `settings.homes` alone. If it forgets
+someone and adds the same name or account again, a newer qoo cannot tell
+the two people apart. It may give the new person the old home and its
+invitations. Before reusing a name or account, return to the newer version
+with the matching files and use *Forget* there first.
 
 It is as good as Tailscale's word: whoever is at an unlocked laptop of yours is
 you. And an agent that runs on this machine as you is not kept out by any of it.
