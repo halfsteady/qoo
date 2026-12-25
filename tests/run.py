@@ -2132,8 +2132,8 @@ def test_desktop_menu(s):
 
     # The bar has a menu of its own, and a lent cursor gets none of these.
     assert s.cmd("sheet", 1, "panel", out)["open"]
-    assert [r["id"] for r in sheet(s)["rows"] if r["kind"] == "item"][:3] == \
-        ["apps", "add", "settings"]
+    assert [r["id"] for r in sheet(s)["rows"] if r["kind"] == "item"][:4] == \
+        ["apps", "mine", "add", "settings"]
     click_row(s, "add")
     wait_for(lambda: len(desktop_names(s)) == 2, "a desktop from the bar's menu")
     lent = s.cmd("share", "new", "bot")["share"]["cursor"]
