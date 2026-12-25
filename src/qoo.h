@@ -957,12 +957,13 @@ struct qoo_toplevel {
 	struct qoo_output *output;
 	int desktop;
 	/* Where it was when its screen went (switched off or unplugged),
-	 * to be put back when that screen returns. Places are from the screen's
-	 * corner, and the desktop is counted among the ordinary ones. */
+	 * to be put back when that screen returns. Places are from the desktop's
+	 * origin, and the desktop is counted among the ordinary ones. */
 	struct {
 		char screen[32]; // "" = it is where it was put
 		int desktop;
-		int x, y;
+		int x, y; // where it floats, also when freed while it waits
+		bool plane;
 		struct wlr_box saved, unfull;
 		int tile_x, tile_y;
 		enum qoo_tile tile;
@@ -1917,6 +1918,7 @@ int qoo_toplevels_in_order(struct qoo_server *server, struct qoo_toplevel **orde
 void qoo_toplevels_ask_first(struct qoo_toplevel **order, int n, bool anywhere);
 struct qoo_toplevel *qoo_toplevel_parent(struct qoo_toplevel *toplevel);
 void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
+void qoo_toplevel_floating_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
 void qoo_toplevel_resize(struct qoo_toplevel *toplevel, const struct wlr_box *box,
 	uint32_t edges);
 void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,

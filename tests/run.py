@@ -4529,6 +4529,126 @@ def test_reopen_what_waited(s):
         assert two_may(q, "NOTEBOOK")
 
 
+def test_reopen_freed_while_away(s):
+    """A window freed from its tile while the screen is away goes back to its floating place."""
+    home, dock = Reopening(s), "DOCK"
+    with home.session("first") as q:
+        q.cmd("desktop-name", "HEADLESS-1", 1, "Desk")
+        q.cmd("output-add", "1280x720", dock)
+        x = q.outputs()[dock]["x"]
+        w = home.launch(q, "scribble")
+        q.cmd("send", w, "screen", dock)
+        put(q, w, x + 260, 120)
+        q.cmd("tile", w, "right")
+        wait_for(lambda: q.windows()[w]["width"] == 640, "the right half")
+        q.cmd("output", dock, "off")
+        q.cmd("tile", w, "none")
+        wait_for(lambda: place(q, w) == (260, 120), "the window to be free")
+        settled(q)
+    with home.session("away") as q:
+        home.offer(q, 1)  # Leave the offer for when the screen is back.
+    with home.session("back") as q:
+        q.cmd("output-add", "1280x720", dock)
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        assert place(q, w) == (q.outputs()[dock]["x"] + 260, 120), q.windows()[w]
+
+
+def test_reopen_panned_while_away(s):
+    """Where the windows were on the missing desktop, even if it is seen from elsewhere now."""
+    home, dock = Reopening(s), "DOCK"
+    with home.session("first") as q:
+        q.cmd("desktop-name", "HEADLESS-1", 1, "Desk")
+        q.cmd("output-add", "1280x720", dock)
+        q.cmd("desktop-infinite", dock, 1, "on")
+        x = q.outputs()[dock]["x"]
+        for name, left in (("scribble", 260), ("colours", 420), ("notebook", 340)):
+            q.cmd("move", 1, 400, 300)
+            w = home.launch(q, name)
+            q.cmd("send", w, "screen", dock)
+            put(q, w, x + left, 120)
+        q.cmd("move", 1, x + 600, 300)
+        anchor = look(q, 1, "pan", 120, 40)
+        q.cmd("tile", w, "right")
+        wait_for(lambda: q.windows()[w]["width"] == 640, "the right half")
+        last = look(q, 1, "pan", 850, 90)
+        assert place(q, w)[0] < x
+        q.cmd("output-remove", dock)
+        # A window first tiled here has no old tile anchor.
+        q.cmd("tile", titled(q, "COLOURS_MARKER")["id"], "left")
+    with home.session("away") as q:
+        home.offer(q, 3)
+    with home.session("back") as q:
+        q.cmd("output-add", "1280x720", dock)
+        x = q.outputs()[dock]["x"]
+        q.cmd("move", 1, x + 500, 300)
+        now = look(q, 1, "pan", -100, 75)
+        q.cmd("move", 1, 400, 300)
+        home.offer(q, 3)
+        home.back(q)
+        a, b, c = [titled(q, name + "_MARKER")["id"] for name in ("SCRIBBLE", "NOTEBOOK", "COLOURS")]
+        wait_for(lambda: all(q.windows()[w]["width"] == 640 for w in (b, c)), "the tiles to come back")
+        left, top = x - now["x"], -now["y"]
+        assert place(q, a) == (left + 260, top + 120), q.windows()[a]
+        panel = q.cmd("panel")["height"]
+        assert place(q, b) == (left + anchor["x"] + 640, top + anchor["y"] + panel), q.windows()[b]
+        assert place(q, c) == (left + last["x"], top + last["y"] + panel), q.windows()[c]
+        q.cmd("tile", b, "none")
+        assert place(q, b) == (left + 340, top + 120), q.windows()[b]
+        q.cmd("tile", c, "none")
+        assert place(q, c) == (left + 420, top + 120), q.windows()[c]
+
+
+def test_return_to_a_panned_desktop(s):
+    """Also without a restart, returning uses the floating place and the tile's own anchor."""
+    dock = s.cmd("output-add", "1280x720", "DOCK")["name"]
+    x = s.outputs()[dock]["x"]
+    s.cmd("desktop-infinite", dock, 1, "on")
+    s.cmd("move", 1, x + 400, 300)
+    w = s.spawn_window(1, "foot -W 36x10 -e cat")["id"]
+    put(s, w, x + 260, 120)
+    s.cmd("tile", w, "right")
+    wait_for(lambda: s.windows()[w]["width"] == 640, "the right half")
+    look(s, 1, "pan", 850, 90)
+    s.cmd("output-remove", dock)
+    s.cmd("output-add", "1280x720", dock)
+    x = s.outputs()[dock]["x"]
+    s.cmd("move", 1, x + 400, 300)
+    now = look(s)
+    assert place(s, w) == (x + 640 - now["x"], s.cmd("panel")["height"] - now["y"]), s.windows()[w]
+    s.cmd("output", dock, "off")
+    s.cmd("tile", w, "none")
+    s.cmd("output", dock, "on")
+    assert place(s, w) == (s.outputs()[dock]["x"] + 260 - now["x"], 120 - now["y"]), s.windows()[w]
+    s.cmd("move", 1, s.outputs()[dock]["x"] + 400, 300)
+    look(s, 1, "pan", 850, 90)
+    s.cmd("output", dock, "off")
+    s.cmd("tile", w, "left")
+    s.cmd("output", dock, "on")
+    x = s.outputs()[dock]["x"]
+    assert place(s, w) == (x, s.cmd("panel")["height"]), s.windows()[w]
+    s.cmd("tile", w, "none")
+    assert place(s, w) == (x + 260 - now["x"] - 850, 120 - now["y"] - 90), s.windows()[w]
+
+
+def test_reopen_old_waiting_tile(s):
+    """A tile saved while its screen was missing used to have no desktop coordinates."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+    with open(home.state, "w") as f:
+        f.write("c:1|HEADLESS-1|1|260 120 540 380 3 0|scribble\n")
+    os.chmod(home.state, 0o600)
+    with home.session("back") as q:
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "SCRIBBLE_MARKER")["id"]
+        wait_for(lambda: q.windows()[w]["width"] == 800, "the right half")
+        q.cmd("tile", w, "none")
+        assert place(q, w) == (260, 120), q.windows()[w]
+
+
 def test_reopen_screen_limits(s):
     """Two desktops fall onto one, but their windows keep different limits."""
     home, out = Reopening(s), "HEADLESS-1"
@@ -24658,6 +24778,8 @@ TESTS = [
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
     test_reopen_screen_round_trip, test_reopen_screen_limits, test_limits_while_a_screen_is_away, test_limits_of_a_screen_that_is_off, test_reopen_what_waited,
+    test_reopen_freed_while_away, test_reopen_panned_while_away,
+    test_return_to_a_panned_desktop, test_reopen_old_waiting_tile,
     test_reopen_screen_overrides, test_reopen_screen_names, test_reopen_screen_old_access,
     test_reopen_screen_usual,
     test_reopen_apps, test_reopen_by_hand, test_reopen_after_a_crash,
