@@ -10,6 +10,7 @@
 #include <wlr/backend/headless.h>
 
 #include "qoo.h"
+#include "shell.h"
 
 bool qoo_home_name(const char *name) {
 	return name && !strncmp(name, "HOME-", 5);
@@ -102,6 +103,30 @@ bool qoo_home_shared(struct qoo_output *home) {
 		}
 	}
 	return home->desktop_access[0].everyone > QOO_NOTHING;
+}
+
+/* Something is about to be said of who may come there, and then it has been: whoever can come
+ * now, and could not, finds a word about it on their own screen. */
+void qoo_home_letting(struct qoo_output *home) {
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &home->server->cursors, link) {
+		cursor->comes_in = qoo_desktop_open_to(home, 0, cursor);
+	}
+}
+
+void qoo_home_let(struct qoo_output *home) {
+	struct qoo_person *owner = qoo_home_owner(home);
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &home->server->cursors, link) {
+		if (!owner || !cursor->own || cursor->comes_in || cursor->who == owner || cursor->who->admin ||
+				!qoo_desktop_open_to(home, 0, cursor)) {
+			continue;
+		}
+		char summary[160];
+		snprintf(summary, sizeof(summary), "%.100s shares their desktop with you", qoo_person_called(owner));
+		qoo_notice_home(cursor, home, summary, "Press this to go there. It is beside the desktops "
+			"in your bar, too.");
+	}
 }
 
 /* Is that window not to be named on the screen of `reader`? A main screen is for all who are

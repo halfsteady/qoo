@@ -449,6 +449,9 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 	struct sheet_row *row = add_level(sheet, "who-everyone", "Everyone", action,
 		access->everyone ? access->everyone : usual, all != QOO_UNSAID);
 	row->window = toplevel ? toplevel->id : 0;
+	if (home && access->everyone <= QOO_NOTHING) {
+		snprintf(row->value, sizeof(row->value), "not shared");
+	}
 	struct qoo_person *who;
 	/* (Nothing said for everyone: then it is what they all may, if that is the
 	 * same for all.) */
@@ -491,6 +494,7 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		who_is(row, who);
 		row->window = toplevel ? toplevel->id : 0;
 		snprintf(row->value, sizeof(row->value), "%s", said ? "" :
+			home && level <= QOO_NOTHING ? "not shared" :
 			!toplevel && why == QOO_WHY_DESKTOP_ALL ? "as for everyone" : why_words(why));
 	}
 	if (admins) {
@@ -718,8 +722,19 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	}
 	bool own = by && by->own, admin = qoo_cursor_admin(by);
 	bool there = before_them(by, output, d);
-	struct sheet_row *row = add_item(sheet, "go", "Go to this desktop", ACT_DESK_GO);
-	row->disabled = there;
+	/* (Whoever is there already and has nothing to say about it gets the way back.) */
+	struct qoo_output *back = output->home && !manage && there && own ? qoo_home_of(by->who) : NULL;
+	struct sheet_row *row = add_item(sheet, back ? "back" : "go", back ? "Back to your own desktop" :
+		"Go to this desktop", ACT_DESK_GO);
+	row->disabled = there && !back;
+	if (home && !manage && qoo_home_owner(output)) {
+		char line[120];
+		snprintf(line, sizeof(line), "It is shared with you. What you may do here: %s.",
+			qoo_level_short(qoo_level_on(by->who, output, d, NULL)));
+		add_text(sheet, line);
+	} else if (home && manage && qoo_home_owner(output) == by->who && !qoo_home_shared(output)) {
+		add_text(sheet, "Only you and admins can see what is here.");
+	}
 	if (output->home ? manage : admin) {
 		add_item(sheet, "rename", "Rename…", ACT_DESK_RENAME);
 		row = add_item(sheet, "colour", "Colour", ACT_DESK_COLOR);
@@ -778,6 +793,9 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 		row->b = row->action == ACT_OPEN_SETTINGS ? PAGE_DESKTOPS : d;
 		if (row->action == ACT_WIN_FULL) {
 			row->window = row->a;
+		} else if (back && !strcmp(row->id, "back")) {
+			snprintf(row->ref, sizeof(row->ref), "%s", back->wlr_output->name);
+			row->b = 0;
 		}
 	}
 	return true;
@@ -792,8 +810,14 @@ static void windows_there(struct sheet_row *row, struct qoo_cursor *by, struct q
 		windows += toplevel->mapped && !toplevel->widget && toplevel->output == output &&
 			toplevel->desktop == desktop && qoo_may(by, toplevel, QOO_BOX);
 	}
-	snprintf(row->value, sizeof(row->value), windows == 1 ? "%d window" :
+	int n = snprintf(row->value, sizeof(row->value), windows == 1 ? "%d window" :
 		windows ? "%d windows" : "empty", windows);
+	enum qoo_level level = output->home && by && by->who != qoo_home_owner(output) ?
+		qoo_level_on(by->who, output, desktop, NULL) : QOO_ALL;
+	if (!qoo_has(level, QOO_MOVE) && !qoo_has(level, QOO_USE) && !qoo_has(level, QOO_CLOSE) &&
+			!qoo_has(level, QOO_OPEN)) {
+		snprintf(row->value + n, sizeof(row->value) - (size_t)n, "  ·  look only");
+	}
 }
 
 /* A row for each desktop of a screen, or of somebody's own. Returns which row of all is of
@@ -844,8 +868,10 @@ static bool build_desktop_list(struct qoo_sheet *sheet, struct qoo_server *serve
 	here = add_places(sheet, by, output, here);
 	if (here >= 0 && !is_lent(server, by)) {
 		add_sep(sheet);
-		row = add_item(sheet, "this", qoo_cursor_admin(by) ? "More for this desktop…" :
-			"This desktop and people…", ACT_LIST_DESKTOP);
+		struct qoo_output *on = screen_of(server, sheet->rows[here].ref);
+		row = add_item(sheet, "this", own && on == own ? "Settings and sharing…" : on && on->home &&
+			!qoo_home_manage(by, on) ? "About this desktop…" : qoo_cursor_admin(by) ?
+			"More for this desktop…" : "This desktop and people…", ACT_LIST_DESKTOP);
 		row->b = sheet->rows[here].b;
 		snprintf(row->ref, sizeof(row->ref), "%s", sheet->rows[here].ref);
 	}
@@ -1020,7 +1046,7 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 	}
 	if (!toplevel->widget) {
 		add_item(sheet, "fullscreen", toplevel->fullscreen ? "Leave full screen" :
-			qoo_toplevel_full_apart(toplevel) ? "Full screen, on its own desktop" :
+			qoo_toplevel_full_apart(toplevel) ? "Full screen, on a separate desktop" :
 			"Full screen", ACT_WIN_FULL);
 	}
 	if (!toplevel->widget && !toplevel->fullscreen && !plane) {
@@ -1067,6 +1093,7 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 			row = add_item(sheet, "send-home", "Move to your own desktop", ACT_WIN_SEND_PLACE);
 			snprintf(row->ref, sizeof(row->ref), "%s", own->wlr_output->name);
 		}
+		bool said = false;
 		for (int d = 0; desks && d < desks->ndesktops; d++) {
 			if (!may_do(server, by, ACT_WIN_SEND_PLACE, toplevel->id, d, desks->wlr_output->name)) {
 				continue;
@@ -1074,8 +1101,12 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 			char id[48], label[96], name[40];
 			qoo_desktop_label(desks, d, name, sizeof(name));
 			snprintf(id, sizeof(id), "out-%d", d + 1);
-			snprintf(label, sizeof(label), desks->desktop_names[d][0] ? "Move to %s" :
-				"Move to desktop %s", name);
+			snprintf(label, sizeof(label), desks->desktop_names[d][0] ? "%s" : "Desktop %s", name);
+			if (!said) {
+				add_header(sheet, "Move to a desktop for all");
+				add_text(sheet, "Others can see it there, unless you keep it to yourself.");
+				said = true;
+			}
 			row = add_item(sheet, id, label, ACT_WIN_SEND_PLACE);
 			row->b = d;
 			snprintf(row->ref, sizeof(row->ref), "%s", desks->wlr_output->name);

@@ -442,8 +442,11 @@ static void launcher_render(struct qoo_launcher *launcher) {
 		cairo_restore(cr);
 		tx += tw - shift;
 	} else {
-		qoo_text_draw(cr, "Sans 13", launcher->find_only ? "Search open windows" :
-			"Search windows and apps, or type a command", tx + 6,
+		const char *hint = launcher->find_only ? "Search open windows" :
+			"Search windows and apps, or type a command";
+		int wide = 0;
+		qoo_text_size("Sans 13", hint, 0, &wide, NULL);
+		qoo_text_draw(cr, "Sans 13", wide <= w - 40 ? hint : "Search windows and apps", tx + 6,
 			ty, w - 40, dim_color);
 	}
 	cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],

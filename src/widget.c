@@ -575,6 +575,7 @@ static char *kept_words(struct qoo_toplevel *toplevel, bool all) {
 			at_x = hands->aside.from_x; // (it goes back there)
 			at_y = hands->aside.from_y;
 		}
+		qoo_home_original(toplevel, &at_x, &at_y);
 		corner(output, toplevel->desktop, toplevel->sticky, &x, &y);
 		if (output->home && all) {
 			fprintf(out, "home=%016" PRIx64 "\n", output->home);

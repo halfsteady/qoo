@@ -223,6 +223,8 @@ void qoo_menu_notices(struct qoo_cursor *cursor, int x, int y);
 void qoo_menu_back(struct qoo_cursor *cursor, bool returned);
 bool qoo_sheet_settles(struct qoo_cursor *cursor);
 void qoo_notices_changed(struct qoo_server *server);
+void qoo_notice_home(struct qoo_cursor *by, struct qoo_output *home, const char *summary,
+	const char *body);
 void qoo_sheet_render(struct qoo_launcher *launcher);
 uint64_t qoo_sheet_does(const struct qoo_sheet *sheet);
 bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,

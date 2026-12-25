@@ -17087,7 +17087,7 @@ def test_full_screen_from_an_infinite_desktop(s):
         assert sheet_row(s, "fullscreen", cursor)["label"] == label, sheet(s, cursor)
         s.screenshot(f"menu-{cursor}") if cursor == 1 else None
         click_row(s, "fullscreen", cursor)
-    full(1, "Full screen, on its own desktop")
+    full(1, "Full screen, on a separate desktop")
     w = wait_for(lambda: s.windows()[a]["fullscreen"] and s.windows()[a], "it to fill the screen")
     assert w["desktop"] == 2 and s.cmd("desktops")["screens"][0]["current"] == 2, w
     full(1, "Leave full screen")
@@ -17097,7 +17097,7 @@ def test_full_screen_from_an_infinite_desktop(s):
     alex = Own(s, "Alex")
     s.spawn_window(1, "foot -T mine")  # (whoever is in the one that does it goes along)
     s.cmd("focus", alex.cursor, a)
-    full(alex.cursor, "Full screen, on its own desktop")
+    full(alex.cursor, "Full screen, on a separate desktop")
     wait_for(lambda: s.windows()[a]["fullscreen"], "it to fill their screen")
     assert alex.desktop() == 2 and s.cmd("desktops")["screens"][0]["current"] == 1
     full(alex.cursor, "Leave full screen")
@@ -18737,6 +18737,61 @@ def test_homes_carry(s):
     s.alive()
 
 
+def test_homes_shared_with_somebody(s):
+    """Whoever is let into a home hears of it on their own screen, once, and can go there from
+    that; a visitor's menu says what they may do and has the way back."""
+    alex, kim, sam = [Own(s, n, home=True) for n in ("Alex", "Kim", "Sam")]
+    here = f"home:{alex.who}"
+    notes = lambda one: [(r["id"], r["label"].split("\n")[0]) for r in sheet(s, one.cursor)["rows"]
+        if r["id"].startswith("notice-")]
+
+    def told(one):
+        one.cmd("click", *one.item("clock"))
+        rows = notes(one)
+        one.cmd("sheet", "close")
+        return [label for _, label in rows]
+    tap(alex, "home", 1, "right")
+    page = sheet(s, alex.cursor)["rows"]
+    assert any("Only you and admins" in r["label"] for r in page), page
+    assert next(r for r in page if r["id"] == "who-everyone")["value"] == "not shared"
+    pick(s, f"who-{kim.who}", "see", alex.cursor)
+    assert not any("Only you and admins" in r["label"] for r in sheet(s, alex.cursor)["rows"])
+    pick(s, f"who-{kim.who}", "use", alex.cursor)  # (more than before is no news)
+    alex.cmd("sheet", "close")
+    want = "Alex shares their desktop with you"
+    assert told(kim) == [want] and not told(sam) and not told(alex) and not s.notifications()
+
+    # Taken back it is nowhere to be read, and then there is one again and not two.
+    level(s, kim.cursor, "desktop", here, 1, "nothing")
+    assert not told(kim)
+    level(s, "everyone", "desktop", here, 1, "see")
+    assert told(sam) == [want]
+    level(s, kim.cursor, "desktop", here, 1, "see")
+    assert told(kim) == [want]
+
+    # It is the way there, and the menu there the way back.
+    kim.cmd("click", *kim.item("clock"))
+    click_row(s, notes(kim)[0][0], kim.cursor)
+    assert where(s, kim) == (alex.who, 1)
+    tap(kim, "homes", 1, "right")
+    rows = sheet(s, kim.cursor)["rows"]
+    assert any(r["label"] == "It is shared with you. What you may do here: Look only." for r in rows), rows
+    assert not [r for r in rows if r["id"] == "go"]
+    click_row(s, "back", kim.cursor)
+    assert where(s, kim) == (kim.who, 1)
+    tap(kim, "homes", 0)
+    row = next(r for r in sheet(s, kim.cursor)["rows"] if r["id"] == f"home-of-{alex.who}")
+    assert row["value"] == "empty  ·  look only", row
+    kim.cmd("sheet", "close")
+
+    # Nobody hears of it at the main screen, and an admin could go there anyway.
+    s.cmd("person", sam.who, "admin", "on")
+    level(s, "everyone", "desktop", here, 1, "nothing")
+    level(s, "everyone", "desktop", here, 1, "see")
+    assert not s.notifications() and told(sam) in ([], [want])
+    s.alive()
+
+
 def test_homes_on_a_phone(s):
     """In a narrow bar the one button is of where they are, with home first in its list."""
     alex = Own(s, "Alex", "390x760", home=True)
@@ -18862,7 +18917,7 @@ def test_homes_left_behind(s):
     click_row(s, row["id"], sam.cursor)
     assert bar(s, sam, "homes") == [("homes", 1, 0)]
     tap(sam, "homes", 1, "right")
-    assert not ids(s, sam), sheet(s, sam.cursor)
+    assert ids(s, sam) == ["back"], sheet(s, sam.cursor)
     s.cmd("sheet", sam.cursor, "window", w)
     click_row(s, "out-2", sam.cursor)
     assert s.windows()[w]["desktop"] == 2 and s.windows()[w]["output"] == screen_name(s)
@@ -27546,7 +27601,7 @@ TESTS = [
     test_homes_reopen_full_and_pinned, test_homes_atomic_save, test_homes_single_writer,
     test_homes_reserved_records, test_homes_widget_page,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
-    test_homes_in_the_bar, test_homes_menu, test_homes_carry, test_homes_on_a_phone,
+    test_homes_in_the_bar, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,

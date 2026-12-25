@@ -121,6 +121,7 @@ person. See [the downgrade instructions](../README.md) before going back.
 | `in_the_bar` | Home is the first button of the owner's bar and leads there and back. Admins and invited people have one button more, with a list by name, and it says whose home they are on. It goes with the invitation. The main screen has neither. |
 | `menu` | The owner and admins name it, change its background, make it infinite and let people in. A visitor finds only what looking takes, and somebody who is no admin any more changes nothing, even from a menu that was open. |
 | `carry` | A window goes home and back by its menu and along with the keys, past desktops that are closed. Nobody takes somebody else's window home. Whoever lives there can put a visitor's window out. |
+| `shared_with_somebody` | Whoever is let in finds one note about it, on their own screen and nowhere else, that leads there and goes when the invitation does. The menu there says what they may do and has the way back. |
 | `on_a_phone` | The one button of a narrow bar is of the place they are on, and its list starts with home. |
 | `in_mine` | Mine starts with what is at home. Sharing leads to who may come there, and can keep a window from them again. |
 | `stay_unnamed` | What somebody calls their home, and the name qoo has for it, is in nobody else's bar, menus, pages or search results. The main screen, which others can see, does not name what is open there either. |

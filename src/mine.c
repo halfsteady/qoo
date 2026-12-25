@@ -507,7 +507,8 @@ static int add_others(struct qoo_qooers *app, struct qoo_toplevel *window, int x
 		if (!other(who, owner) || (home && !qoo_desktop_open_to_person(home, 0, who))) {
 			continue;
 		} else if (n++ == 0) {
-			y = qoo_page_head(app, PANE_PAGE, window ? "Single people" : "Always different for", x, y, w);
+			y = qoo_page_head(app, PANE_PAGE, home ? "People who may come there" : window ?
+				"One by one" : "Always different for", x, y, w);
 		}
 		char id[48], label[80];
 		enum qoo_level level = level_for(app, window, who);
@@ -603,15 +604,22 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 			"It is on %.100s: this is for those who may come there.", whose);
 		y = qoo_page_text(app, PANE_PAGE, title, x, y, w) + 10;
 		if (manage) {
-			const char *label = "Who may come there…";
+			const char *label = shut ? "Share the whole desktop…" : "Who may come there…";
 			qoo_page_button(app, PANE_PAGE, DO_HOME_WHO, "home-who", label, shut ? STRONG : PLAIN, x, y,
 				qoo_page_button_width(app, label))->window = window->id;
-			y += h + 14;
+			y += h + 8;
+			y = qoo_page_text(app, PANE_PAGE, "That counts for all that is on it.", x, y, w) + 14;
 		}
 	}
 	if (shut) {
-		qoo_page_text(app, PANE_PAGE, manage ? "To share only this one, move it to a desktop in the bar: "
-			"right-click its title bar." : "", x, y, w);
+		if (manage) { // (its menu has the ways out)
+			const char *label = "Move only this one…";
+			qoo_page_button(app, PANE_PAGE, DO_WIN_MENU, "move", label, PLAIN, x, y,
+				qoo_page_button_width(app, label))->window = window->id;
+			y += h + 8;
+			qoo_page_text(app, PANE_PAGE, "On a desktop for all, others can have it without the rest.",
+				x, y, w);
+		}
 		app->full[PANE_PAGE] += 12;
 		add_last(app, mine ? "Only you have it." : "Nobody else has it.", DO_NOTHING, "", "", window->id);
 		return;
@@ -631,7 +639,8 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	bool only = only_theirs(app, window);
 	add_last(app, only && mine ? "Only you have it." : only ? "Nobody else has it." : "It counts at once.",
 		fixed ? DO_NOTHING : only ? DO_SHARE_BACK : DO_STOP, only ? "share-back" : "stop",
-		only ? some ? "Share with them" : "Share with everyone" : "Stop sharing", window->id);
+		only ? some ? "Share with them" : "Share with everyone" : home ?
+		"Stop sharing this window" : "Stop sharing", window->id);
 }
 
 static void build_gives(struct qoo_qooers *app) {
@@ -882,6 +891,10 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 			return false;
 		}
 		break;
+	case DO_WIN_MENU:
+		qoo_launcher_close(by);
+		qoo_menu_window(by, window);
+		return false;
 	case DO_WIN_CLOSE:
 		if (qoo_may(by, window, QOO_CLOSE)) {
 			qoo_toplevel_close(window, by);

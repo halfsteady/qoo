@@ -765,6 +765,7 @@ struct qoo_cursor {
 	struct qoo_output *away_output;
 	int away_desktop;
 	uint32_t desks; // the serial of the last screen it was on that is not somebody's own
+	bool comes_in; // they could go to the home that something is being said of (home.c)
 	bool shown;                  // it can do things, and its pointer is drawn
 	struct qoo_output *kept_on;  // its pointer stays on this screen (NULL: on any)
 	bool in_view;                // ...on a desktop kept going out of sight
@@ -1200,6 +1201,8 @@ void qoo_homes_init(struct qoo_server *server);
 void qoo_homes_finish(struct qoo_server *server);
 struct qoo_output *qoo_home_host(struct qoo_server *server, uint64_t id);
 struct qoo_output *qoo_home_create(struct qoo_server *server, uint64_t id);
+void qoo_home_letting(struct qoo_output *home);
+void qoo_home_let(struct qoo_output *home);
 bool qoo_home_size_valid(int width, int height);
 bool qoo_home_resize(struct qoo_output *out, int width, int height);
 bool qoo_view_home_room(struct qoo_output *out, int width, int height);

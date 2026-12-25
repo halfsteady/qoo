@@ -462,6 +462,7 @@ struct notice_target {
 struct notice {
 	uint64_t version;
 	uint32_t id, last_opening, agent;
+	bool go; // it is about its place, and takes whoever presses it there
 	uint64_t client;
 	time_t when;
 	struct notice_place *places;
@@ -573,6 +574,26 @@ static void forget_version(struct qoo_server *server, uint64_t version) {
 	}
 }
 
+/* One more for a person, before the others. It takes `n->places` over. */
+static void keep(struct qoo_person *who, const struct notice *n) {
+	struct qoo_history *h = who->history;
+	if (!h) {
+		h = who->history = calloc(1, sizeof(*h));
+	}
+	if (!h) {
+		free(n->places);
+		return;
+	}
+	if (h->count == QOO_RECENT) {
+		free(h->recent[h->count - 1].places);
+	} else {
+		h->count++;
+	}
+	memmove(h->recent + 1, h->recent, (size_t)(h->count - 1) * sizeof(*n));
+	h->recent[0] = *n;
+	qoo_panel_notices(qoo_person_cursor(who));
+}
+
 static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid) {
 	struct qoo_server *server = toast->notify->server;
 	if (toast->version) {
@@ -633,27 +654,44 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid) {
 			continue;
 		}
 		struct qoo_history *h = by->who->history;
-		if (!h) {
-			h = by->who->history = calloc(1, sizeof(*h));
-		}
-		if (!h || (h->count && h->recent[0].version == n.version)) {
+		if (h && h->count && h->recent[0].version == n.version) {
 			continue;
 		}
 		size_t bytes = (size_t)n.nplaces * sizeof(*n.places);
-		struct notice_place *copy = malloc(bytes);
-		if (!copy) continue;
-		memcpy(copy, n.places, bytes);
-		if (h->count == QOO_RECENT) {
-			free(h->recent[h->count - 1].places);
-		} else {
-			h->count++;
-		}
-		memmove(h->recent + 1, h->recent, (size_t)(h->count - 1) * sizeof(n));
-		h->recent[0] = n;
-		h->recent[0].places = copy;
-		qoo_panel_notices(by);
+		struct notice copy = n;
+		copy.places = malloc(bytes);
+		if (!copy.places) continue;
+		memcpy(copy.places, n.places, bytes);
+		keep(by->who, &copy);
 	}
 	free(n.places);
+}
+
+/* A word to one person about a desktop of somebody else's own, on no screen but theirs and
+ * for as long as they may go there. There is one of these for each such desktop. */
+void qoo_notice_home(struct qoo_cursor *by, struct qoo_output *home, const char *summary,
+		const char *body) {
+	struct qoo_notify *notify = by->server->notify;
+	if (!notify || !personal(by) || !by->own) {
+		return;
+	}
+	struct qoo_history *h = by->who->history;
+	for (int i = 0; h && i < h->count; i++) {
+		if (h->recent[i].go && h->recent[i].places[0].output == home->serial) {
+			forget_version(by->server, h->recent[i].version);
+			break;
+		}
+	}
+	struct notice n = {.version = ++notify->version, .when = time(NULL), .go = true,
+		.last_opening = by->server->openings, .agent = by->who->agent ? by->serial : 0,
+		.places = calloc(1, sizeof(*n.places)), .nplaces = 1};
+	if (!n.places) {
+		return;
+	}
+	n.places[0] = (struct notice_place){home->serial, 0, true};
+	snprintf(n.text, sizeof(n.text), "%s\n%s", summary, body);
+	keep(by->who, &n);
+	qoo_notices_changed(by->server);
 }
 
 void qoo_notices_renumber(struct qoo_output *output, int index, int by) {
@@ -732,7 +770,9 @@ static const char *notice_text(struct qoo_cursor *by, const struct notice *n,
 		if (target->gone && action) *action = NOTICE_GONE;
 		return target->gone ? "Window closed" : NULL;
 	}
-	if (action) {
+	if (action && n->go) {
+		*action = NOTICE_VISIT;
+	} else if (action) {
 		struct toast *t = toast_by_id(by->server->notify, n->id);
 		if (!t || t->version != n->version) {
 			if (target->only) *action = NOTICE_VISIT;
@@ -760,6 +800,14 @@ void qoo_notice_press(struct qoo_cursor *by, uint64_t version,
 	}
 	if (action == NOTICE_CLICK) {
 		qoo_notify_click(by, n->id, BTN_LEFT, 0, 0);
+	} else if (action == NOTICE_VISIT && n->go) {
+		struct qoo_output *home;
+		wl_list_for_each(home, &by->server->homes, link) {
+			if (home->serial == n->places[0].output) {
+				qoo_desktop_go(home, 0, by, false); // (which asks whether they may)
+				return;
+			}
+		}
 	} else if (action == NOTICE_VISIT) {
 		/* readable checked this opening and qoo_may_find. Visit checks
 		 * again and gives no focus to someone who may only look. */

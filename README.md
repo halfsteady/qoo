@@ -777,10 +777,10 @@ stays there: others do not see it, nor that it is there.
 
 Right-click *Home* to give it a name, a colour or a background of its own, to make it
 infinite, and to say **who else may come**, with the same switches as everywhere: everyone,
-or one of them. Whoever was let in finds it behind the button with the two houses at the
-end of the row. A window of yours goes from one to the other in its own menu (*Move to your
-own desktop*, *Move to desktop 2*), or along with `Mod+Ctrl+Shift+0` and back with
-`Mod+Ctrl+Shift+1`…`9`.
+or one of them. Whoever you let in finds a note about it under *Notifications* that leads
+there, and the button with the two houses at the end of the row. A window of yours goes from
+one to the other in its own menu (*Move to your own desktop*, *Move to a desktop for all*),
+or along with `Mod+Ctrl+Shift+0` and back with `Mod+Ctrl+Shift+1`…`9`.
 
 - Admins can go to everybody's, from a screen of their own: the same button lists them, and
   so does somebody's page in *Qooers*. They can change there what the owner can.
@@ -790,6 +790,8 @@ own desktop*, *Move to desktop 2*), or along with `Mod+Ctrl+Shift+0` and back wi
 - A window can be taken home, or away from a home, by whoever opened it, by whoever's home it
   is on, and by admins.
 - What you call your home, only you see. To others it is by your name.
+- It is as large as your screen, and changes with it. On a phone it stays as you left it on a
+  larger one, and what a smaller screen had to move goes back afterwards.
 - A window at home is for those who may come there. *Share…* on it can keep it from them, and
   not let others see it: for that, move it to a desktop for all.
 - An app that goes full screen there has its desktop beside *Home*, not in anybody else's bar.

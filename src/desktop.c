@@ -1364,6 +1364,9 @@ static const char *desktop_say(struct qoo_output *output, int desktop, struct qo
 		return NULL;
 	}
 	int had = who ? left_to(who, output) : 0;
+	if (output->home) {
+		qoo_home_letting(output);
+	}
 	qoo_access_before(output->server);
 	if (!qoo_access_say(access, who ? who->id : 0, level)) {
 		return "The list of permissions for this desktop is full. Remove one before adding another.";
@@ -1377,6 +1380,9 @@ static const char *desktop_say(struct qoo_output *output, int desktop, struct qo
 		qoo_kept_to(who, output, desktop);
 	}
 	desktops_said(output, who && level <= QOO_NOTHING ? who->id : 0);
+	if (output->home) {
+		qoo_home_let(output);
+	}
 	return NULL;
 }
 
