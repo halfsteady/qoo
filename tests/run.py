@@ -18115,6 +18115,86 @@ def test_homes_invited_people_stay(s):
     assert homes(s)[alex.who]["name"] == "Study"
 
 
+def test_homes_limit_leaving(s):
+    """A window sent out before restart keeps its limit on the monitor."""
+    home = Reopening(s)
+    with home.session("first", crash=True) as q:
+        alex = Own(q, "Alex", home=True)
+        w = home.launch(q, "notebook", alex.cursor)
+        level(q, "everyone", "window", w, "see")
+        q.cmd("send", w, "screen", "HEADLESS-1")
+    with home.session("again") as q:
+        kim = Own(q, "Kim")
+        home.offer(q, 1)
+        home.back(q)
+        w = titled(q, "NOTEBOOK_MARKER")
+        assert w["output"] == "HEADLESS-1" and w["access"]["everyone"] == "see", w
+        assert refused(q.q.cmd("click", kim.cursor, *kim.spot("NOTEBOOK_MARKER")))
+
+
+def test_homes_limit_arriving(s):
+    """A limit follows an app into a closed home, through restart and back out."""
+    home = Reopening(s)
+    with home.session("first", crash=True) as q:
+        alex, kim = Own(q, "Alex"), Own(q, "Kim")
+        w = home.launch(q, "notebook", alex.cursor)
+        level(q, kim.cursor, "window", w, "nothing")
+        q.cmd("send", w, "screen", f"home:{alex.who}")
+    with home.session("again") as q:
+        home.offer(q, 0)
+        kim, alex = Own(q, "Kim"), Own(q, "Alex", home=True)
+        home.offer(q, 1, alex.cursor)
+        home.back(q, alex.cursor)
+        w = titled(q, "NOTEBOOK_MARKER")
+        assert w["home"] == alex.who and w["access"]["people"] == {str(kim.who): "nothing"}, w
+        q.cmd("send", w["id"], "screen", "HEADLESS-1")
+        assert not kim.see()["windows"]
+        level(q, kim.cursor, "window", w["id"], "default")
+        assert kim.spot("NOTEBOOK_MARKER")
+
+
+def test_homes_limit_after_revoke(s):
+    """Withdrawing an invitation preserves the window limit, but not a grant."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex, kim = (Own(q, name, home=True) for name in ("Alex", "Kim"))
+        study = f"home:{alex.who}"
+        level(q, kim.cursor, "desktop", study, 1, "all")
+        kim.cmd("desktop", "home", alex.who)
+        w = home.launch(q, "notebook", alex.cursor)
+        level(q, "everyone", "window", w, "see")
+        level(q, kim.cursor, "window", w, "all")
+        kim.cmd("click", *kim.spot("NOTEBOOK_MARKER"))
+        level(q, kim.cursor, "desktop", study, 1, "nothing")
+        assert not kim.see()["windows"]
+    with home.session("again") as q:
+        alex, kim = (Own(q, name, home=True) for name in ("Alex", "Kim"))
+        home.offer(q, 1, alex.cursor)
+        home.back(q, alex.cursor)
+        w = titled(q, "NOTEBOOK_MARKER")
+        assert w["access"] == {"everyone": "see", "people": {}}, w
+        assert refused(q.q.cmd("desktop", kim.cursor, "home", alex.who))
+        level(q, kim.cursor, "desktop", f"home:{alex.who}", 1, "all")
+        kim.cmd("desktop", "home", alex.who)
+        assert refused(q.q.cmd("click", kim.cursor, *kim.spot("NOTEBOOK_MARKER")))
+
+
+def test_homes_unwatched(s):
+    """A home holds frame callbacks until somebody looks at it again."""
+    alex = Own(s, "Alex", home=True)
+    app = Told(s, alex.cursor)
+    app.new("paper")
+    alex.cmd("desktop", 1)
+    clock = Told(s, 1)
+    clock.new("clock")
+    app.do("frames", "paper", "993366", 12)
+    clock.do("frames", "clock", "336699", 20)
+    wait_for(lambda: len(clock.heard("painted")) == 20, "frames on the monitor")
+    assert not app.heard("painted")
+    alex.cmd("desktop", "home")
+    wait_for(lambda: len(app.heard("painted")) == 12, "frames to resume at home")
+
+
 def test_homes_move_offer(s):
     """An explicit move updates the offer immediately in both directions."""
     home = Reopening(s)
@@ -27308,6 +27388,8 @@ TESTS = [
     test_homes_notifications, test_homes_notices_from_apps,
     test_homes_archive, test_homes_slow_start, test_homes_foreign,
     test_homes_invited_people_stay, test_homes_move_offer,
+    test_homes_limit_leaving, test_homes_limit_arriving,
+    test_homes_limit_after_revoke, test_homes_unwatched,
     test_homes_backdrop,
     test_homes_admitted_later, test_homes_invitation_after_forget, test_homes_switches,
     test_homes_reopen_full_and_pinned, test_homes_atomic_save, test_homes_single_writer,
