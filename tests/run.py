@@ -24839,10 +24839,10 @@ def test_a_bar_with_little_room(s):
     alex.cmd("click", *alex.item("desktops", 1))
     told = inside(sheet(s, alex.cursor))
     assert [(r["id"], r["label"], r["value"]) for r in told["rows"] if r["id"]] == [
-        ("desktop-1", "Main", "6 windows"), ("desktop-2", "Workshop", "empty"),
+        ("home-1", "Home", "empty"), ("desktop-1", "Main", "6 windows"), ("desktop-2", "Workshop", "empty"),
         ("desktop-3", "Mail", "empty"), ("this", "This desktop and people…", ""),
         ("notices", "Notifications…", "")], told
-    assert "Payroll" not in json.dumps(told) and told["selected"] == 0
+    assert "Payroll" not in json.dumps(told) and told["rows"][told["selected"]]["id"] == "desktop-1"
     s.cmd("key", alex.cursor, "Down")
     s.cmd("key", alex.cursor, "Return")
     assert alex.desktop() == 2 and not sheet(s, alex.cursor)
