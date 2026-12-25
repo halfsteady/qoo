@@ -414,6 +414,7 @@ static void gather(struct qoo_output *output, int desktop, struct spot *spot) {
 /* ---- drawing it ----------------------------------------------------------- */
 
 static void copies_clear(struct qoo_plane *plane) {
+	wlr_scene_node_set_enabled(&plane->copies->node, false);
 	for (int i = 0; i < plane->ncopies; i++) {
 		qoo_mirror_destroy(plane->copy[i].mirror);
 	}
@@ -926,7 +927,13 @@ void qoo_plane_sync(struct qoo_output *output) {
 		qoo_toplevel_restack(plane->server);
 	}
 	if (copying && !output->overview && !output->slide) {
+		/* All the copies move during a glide. Update their visibility
+		 * together. Leave them up for ordinary damage from a client. */
+		if (plane->glide || !plane->ncopies) {
+			wlr_scene_node_set_enabled(&plane->copies->node, false);
+		}
 		copies_refresh(plane);
+		wlr_scene_node_set_enabled(&plane->copies->node, true);
 	}
 	wlr_scene_node_set_enabled(&plane->holder->node, !copying);
 	wlr_scene_node_set_enabled(&plane->grid->node, true);
