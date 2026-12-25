@@ -344,8 +344,8 @@ void qoo_grant_write(struct qoo_server *server, FILE *out,
 		fprintf(out, ",\"windows\":\"%s\"", !cursor || !qoo_held(cursor) ? "all" : "own");
 	}
 	if (cursor) {
-		fprintf(out, ",\"person\":%u,\"level\":\"%s\"", cursor->who->id,
-			qoo_level_name(cursor->who->admin ? QOO_ALL : cursor->who->level));
+		fprintf(out, ",\"person\":%u,", cursor->who->id);
+		qoo_level_write(out, cursor->who->admin ? QOO_ALL : cursor->who->level, false);
 	}
 	if (grant->clip_reads || grant->clip_writes) {
 		fprintf(out, ",\"clipboard\":{\"reads\":%u,\"writes\":%u,\"last\":\"%s\"}",

@@ -1134,8 +1134,13 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 		}
 		return;
 	}
+	/* (They are the same here for whoever comes to this screen: what somebody may do with
+	 * them is asked as it is on the desktop, and what the desktops are is for admins.) */
+	bool admin = qoo_cursor_admin(cursor);
 	if (button == BTN_MIDDLE) {
-		if (toplevel) {
+		if (toplevel && !qoo_may(cursor, toplevel, QOO_CLOSE)) {
+			qoo_panel_refused(cursor, toplevel, QOO_CLOSE);
+		} else if (toplevel) {
 			wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 		}
 		return;
@@ -1168,14 +1173,18 @@ void qoo_overview_press(struct qoo_cursor *cursor, uint32_t button, double lx,
 		break;
 	case OV_CROSS:
 		owner = qoo_toplevel_by_id(ov->server, output->desktop_owner[id]);
-		if (owner) {
+		if (owner && !qoo_may(cursor, owner, QOO_MOVE)) {
+			qoo_panel_refused(cursor, owner, QOO_MOVE);
+		} else if (owner) {
 			qoo_toplevel_set_fullscreen(owner, false, false); // (its desktop goes by itself)
-		} else {
+		} else if (admin) {
 			qoo_desktop_remove(output, (int)id);
 		}
 		break;
 	case OV_PLUS:
-		qoo_desktop_insert(output, output->ndesktops, "", 0);
+		if (admin) {
+			qoo_desktop_insert(output, output->ndesktops, "", 0);
+		}
 		break;
 	default:
 		qoo_overview_close(output);
@@ -1254,7 +1263,12 @@ void qoo_overview_release(struct qoo_cursor *cursor) {
 		int to = part == OV_DESKTOP || part == OV_CROSS ? (int)over :
 			part == OV_PLUS ? ov->ndesktops : -1;
 		bool goes = here && carried && !toplevel->sticky && !toplevel->fullscreen;
-		if (goes && to == ov->ndesktops && !wlr_box_empty(&ov->plus_box)) {
+		if (goes && to >= 0 && !qoo_may(cursor, toplevel, QOO_MOVE)) {
+			qoo_panel_refused(cursor, toplevel, QOO_MOVE);
+			goes = false;
+		}
+		if (goes && to == ov->ndesktops && qoo_cursor_admin(cursor) &&
+				!wlr_box_empty(&ov->plus_box)) {
 			to = qoo_desktop_insert(output, output->ndesktops, "", 0);
 		}
 		if (goes && to >= 0 && qoo_desktop_open_to(output, to, cursor)) {

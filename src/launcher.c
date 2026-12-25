@@ -197,7 +197,8 @@ bool qoo_may_find(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
 			!window->mapped || !window->output || window->output->going ||
 			wlr_box_empty(&window->output->box) || window->desktop < 0 ||
 			window->desktop >= window->output->ndesktops || !qoo_sees(cursor, window) ||
-			(window->minimized && !qoo_may_use(cursor, window))) {
+			(window->minimized && !qoo_may_use(cursor, window) &&
+			!qoo_may(cursor, window, QOO_MOVE))) {
 		return false;
 	}
 	return cursor->own || public_here(cursor, window);
@@ -246,7 +247,7 @@ static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w
 	f->id = w->id;
 	f->opening = w->opening;
 	f->minimized = w->minimized;
-	f->usable = qoo_may_use(cursor, w);
+	f->usable = qoo_may_touch(cursor, w);
 	qoo_text_copy(f->title, sizeof(f->title), qoo_toplevel_title(w));
 	const char *id = w->xdg_toplevel->app_id;
 	const struct qoo_app *app = window_app(launcher, id);

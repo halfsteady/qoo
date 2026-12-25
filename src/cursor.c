@@ -290,12 +290,23 @@ void qoo_cursor_redraw(struct qoo_cursor *cursor) {
 /* A cursor is kept to one screen, or a program's cursor off a desktop: the
  * windows there are not for it, not even one its own program has opened. Nor
  * is one that is somebody else's, unless it has been opened to it. */
-bool qoo_cursor_kept_from(struct qoo_cursor *cursor,
-		struct qoo_toplevel *toplevel) {
-	return !qoo_may_use(cursor, toplevel) ||
-		(cursor->fence && toplevel->output != cursor->fence) ||
+static bool out_of_reach(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	return (cursor->fence && toplevel->output != cursor->fence) ||
 		(qoo_cursor_roams(cursor) && toplevel->output &&
 		!qoo_desktop_open_to(toplevel->output, toplevel->desktop, cursor));
+}
+
+bool qoo_cursor_kept_from(struct qoo_cursor *cursor,
+		struct qoo_toplevel *toplevel) {
+	return !qoo_may_use(cursor, toplevel) || out_of_reach(cursor, toplevel);
+}
+
+/* Not to type in, but to move: it comes to the front, and their keys stay where they are. */
+static void cursor_lift(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	if (qoo_may(cursor, toplevel, QOO_MOVE) && !out_of_reach(cursor, toplevel)) {
+		qoo_toplevel_set_minimized(toplevel, false);
+		qoo_toplevel_raise(toplevel);
+	}
 }
 
 void qoo_cursor_set_focus_quiet(struct qoo_cursor *cursor,
@@ -332,6 +343,7 @@ static void cursor_take(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel
 		return; // (what is in front is not theirs to say)
 	}
 	if (toplevel && qoo_cursor_kept_from(cursor, toplevel)) {
+		cursor_lift(cursor, toplevel);
 		return;
 	}
 	if (toplevel && qoo_cursor_roams(cursor)) {
@@ -715,6 +727,22 @@ static void cursor_process_resize(struct qoo_cursor *cursor) {
 	qoo_toplevel_resize(toplevel, &box, cursor->resize_edges);
 }
 
+/* What somebody may do with a window goes by what of it is under their pointer. Where they
+ * may not click in it, but move or close it, all of it is what its title is otherwise.
+ * False: there is nothing they may do. */
+bool qoo_hit_settle(struct qoo_cursor *cursor, struct qoo_hit *hit) {
+	if (qoo_may_use(cursor, hit->toplevel)) {
+		return true;
+	} else if (!qoo_may_touch(cursor, hit->toplevel)) {
+		return false;
+	}
+	if (hit->part == QOO_HIT_SURFACE) {
+		*hit = (struct qoo_hit){.toplevel = hit->toplevel, .part = QOO_HIT_TITLEBAR,
+			.whole = true};
+	}
+	return true;
+}
+
 /* What is under this cursor. A cursor kept to one screen does not touch a
  * window of another screen that hangs over onto its own. */
 static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
@@ -727,7 +755,7 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 	if (cursor->fence && hit->toplevel && hit->toplevel->output != cursor->fence) {
 		memset(hit, 0, sizeof(*hit));
 	}
-	if ((hit->toplevel && !qoo_may_use(cursor, hit->toplevel)) ||
+	if ((hit->toplevel && !qoo_hit_settle(cursor, hit)) ||
 			(hit->layer && !qoo_may_use_layer(cursor, hit->layer)) ||
 			(hit->part == QOO_HIT_TOAST && !qoo_notify_may(cursor, hit->toast_id))) {
 		/* (It is in the way, all the same. But what draws the desktop is no
@@ -750,8 +778,19 @@ static void cursor_hit_test(struct qoo_cursor *cursor, double lx, double ly,
 	}
 }
 
-/* Why what is there is not for this cursor to press; NULL: it is. */
-const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
+/* What it takes to do what that button does there, on a window's frame, if they may not. */
+static enum qoo_level frame_needs(struct qoo_cursor *cursor, struct qoo_hit *hit,
+		uint32_t button) {
+	bool title = hit->part == QOO_HIT_TITLEBAR;
+	enum qoo_level what = title && hit->control == QOO_CONTROL_CLOSE ? QOO_CLOSE : QOO_MOVE;
+	return qoo_may(cursor, hit->toplevel, what) || (title && button == BTN_RIGHT &&
+		!hit->control && qoo_may(cursor, hit->toplevel, QOO_CLOSE)) ? QOO_UNSAID : what;
+}
+
+/* Why what is there is not for this cursor to press with that button (0: to scroll); NULL:
+ * it is. `held`: it may well be carried somewhere. */
+const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly,
+		uint32_t button, bool held) {
 	struct qoo_hit hit;
 	qoo_cursor_hit_there(cursor, lx, ly, &hit);
 	struct qoo_server *server = cursor->server;
@@ -774,9 +813,11 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 	} else if (!hit.toplevel || hit.part == QOO_HIT_SURFACE) {
 		return NULL;
 	}
-	bool close = hit.part == QOO_HIT_TITLEBAR && hit.control == QOO_CONTROL_CLOSE;
-	return qoo_may(cursor, hit.toplevel, close ? QOO_CLOSE : QOO_MOVE) ? NULL :
-		close ? QOO_NOT_TO_CLOSE : QOO_NOT_TO_MOVE;
+	if (hit.whole && button != BTN_RIGHT && !held) {
+		return QOO_NOT_TO_TYPE;
+	}
+	enum qoo_level what = frame_needs(cursor, &hit, button);
+	return !what ? NULL : what == QOO_CLOSE ? QOO_NOT_TO_CLOSE : QOO_NOT_TO_MOVE;
 }
 
 /* What it would be at, if it went there. */
@@ -910,7 +951,9 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		} else if (hit.part == QOO_HIT_BORDER) {
 			shape = qoo_may(cursor, hit.toplevel, QOO_MOVE) ?
 				qoo_shape_for_edges(hit.edges) : QOO_SHAPE_ARROW;
-		} else if (hit.part == QOO_HIT_BARRED) {
+		} else if (hit.whole && qoo_may(cursor, hit.toplevel, QOO_MOVE)) {
+			shape = QOO_SHAPE_MOVE;
+		} else if (hit.part == QOO_HIT_BARRED || hit.whole) {
 			shape = QOO_SHAPE_NOT_ALLOWED;
 		} else if (hit.part == QOO_HIT_LAUNCHER && hit.launcher_owner == cursor) {
 			/* (Over the shell or a title bar, the pointer belongs to no app.) */
@@ -1321,6 +1364,13 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 			break;
 		}
 		if (cursor->buttons_down == 0) {
+			struct qoo_toplevel *whole = qoo_toplevel_by_id(server, cursor->held_whole);
+			cursor->held_whole = 0;
+			double x, y;
+			qoo_cursor_glass(cursor, &x, &y);
+			if (whole && fabs(x - cursor->press_x) < 6 && fabs(y - cursor->press_y) < 6) {
+				qoo_panel_refused(cursor, whole, QOO_USE); // (it was to click in it)
+			}
 			qoo_cursor_end_interactive(cursor);
 			cursor_clear_grab(cursor);
 			qoo_overview_release(cursor);
@@ -1406,7 +1456,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		return;
 	}
 	if (hit.part == QOO_HIT_BARRED) {
-		qoo_panel_refused(cursor, hit.barred);
+		qoo_panel_refused(cursor, hit.barred, QOO_USE);
 		return;
 	}
 	uint32_t mods = wlr_keyboard_get_modifiers(qoo_cursor_keyboard(cursor));
@@ -1456,10 +1506,14 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	cursor->desktop_click_time = 0;
 	/* Clicking a window focuses it for this cursor, and only this cursor. */
 	cursor_take(cursor, hit.toplevel);
-	bool closes = hit.part == QOO_HIT_TITLEBAR && hit.control == QOO_CONTROL_CLOSE;
-	if (hit.part != QOO_HIT_SURFACE &&
-			!qoo_may(cursor, hit.toplevel, closes ? QOO_CLOSE : QOO_MOVE)) {
-		return; // (what its frame does is not theirs to do)
+	enum qoo_level what = hit.part == QOO_HIT_SURFACE ? QOO_UNSAID :
+		frame_needs(cursor, &hit, button);
+	cursor->held_whole = hit.whole && button == BTN_LEFT ? hit.toplevel->id : 0;
+	if (what) { // (what its frame does is not theirs to do)
+		if (button == BTN_LEFT && !hit.whole) {
+			qoo_panel_refused(cursor, hit.toplevel, what);
+		}
+		return;
 	}
 
 	if (mods & server->mod) {
@@ -1480,7 +1534,7 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 		}
 		bool again = cursor->title_click_toplevel == hit.toplevel && same_spot &&
 			time - cursor->title_click_time < 400;
-		cursor->title_click_toplevel = again ? NULL : hit.toplevel;
+		cursor->title_click_toplevel = again || hit.whole ? NULL : hit.toplevel;
 		cursor->title_click_time = time;
 		if (hit.control == QOO_CONTROL_CLOSE) {
 			wlr_xdg_toplevel_send_close(hit.toplevel->xdg_toplevel);

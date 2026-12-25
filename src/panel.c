@@ -1092,6 +1092,12 @@ static struct qoo_output *name_goes_to(struct qoo_cursor *cursor, struct qoo_cur
 		(qoo_cursor_desktop(cursor, &here) != *desktop || here != at) ? at : NULL;
 }
 
+/* What little they may do with that window, if they may not click in it. */
+static const char *only(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	bool move = qoo_may(cursor, toplevel, QOO_MOVE), close = qoo_may(cursor, toplevel, QOO_CLOSE);
+	return move && close ? "move and close" : move ? "move" : close ? "close" : "look at";
+}
+
 /* What there is to say about the thing a cursor is pointing at. */
 static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 	struct qoo_toplevel *refused = qoo_toplevel_by_id(cursor->server, cursor->refused);
@@ -1104,11 +1110,18 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		if (n >= size) n = size - 1; \
 	} while (0)
 	if (cursor->refused) {
-		if (!refused || !refused->mapped || qoo_may_use(cursor, refused)) {
+		enum qoo_level to = cursor->refused_to;
+		if (!refused || !refused->mapped || qoo_may(cursor, refused, to)) {
 			return;
+		} else if (!qoo_may(cursor, refused, QOO_SEE)) {
+			SAY("This window is not open to you\nAn admin can let you use it");
+		} else if (to == QOO_USE) {
+			SAY("You can only %s this window\nAn admin can let you use it", only(cursor, refused));
+		} else {
+			SAY("You cannot %s this window\nAn admin can let you",
+				to == QOO_CLOSE ? "close" : "move");
+			return; // (that they type in it, or somewhere else, was not the question)
 		}
-		SAY("%s\nAn admin can let you use it", qoo_may(cursor, refused, QOO_SEE) ?
-			"You can only look at this window" : "This window is not open to you");
 		/* (On their own screen: on another, somebody else may read it.) */
 		if (cursor->glass && cursor->focus && qoo_may_use(cursor, cursor->focus)) {
 			SAY("\nWhat you type goes to “%.60s”", qoo_toplevel_title(cursor->focus));
@@ -1138,7 +1151,7 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		struct qoo_output *at = NULL;
 		int on = qoo_cursor_desktop(about, &at);
 		enum qoo_level usual = about->who->level & about->who->most;
-		bool own = !qoo_has(usual, QOO_USE) && about->who->opens;
+		bool own = usual == (QOO_SEE | QOO_OPEN);
 		char does[96];
 		qoo_level_words(usual, "windows", "them", does, sizeof(does));
 		if (about->who->admin || own) {
@@ -1239,8 +1252,9 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		SAY("%.120s", qoo_toplevel_title(toplevel));
 		if (cursor->own) {
 			if (!qoo_may_use(cursor, toplevel)) {
-				SAY("\nYou can only look at it. An admin can let you use it");
-			} else {
+				SAY("\nYou can only %s it. An admin can let you use it", only(cursor, toplevel));
+			}
+			if (qoo_may_touch(cursor, toplevel)) {
 				SAY("\nRight-click for window options");
 			}
 		}
@@ -1483,7 +1497,8 @@ static int tip_show(void *data) {
 
 /* They pressed something that they may only look at. Without a word they would wonder;
  * and type, into the window that they were in before. */
-void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
+		enum qoo_level what) {
 	if (!toplevel || qoo_cursor_program(cursor)) {
 		return;
 	}
@@ -1495,6 +1510,7 @@ void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel)
 		return; // (it would stay)
 	}
 	cursor->refused = toplevel->id;
+	cursor->refused_to = what;
 	cursor->refused_till = till;
 	qoo_cursor_glass(cursor, &cursor->refused_x, &cursor->refused_y);
 	tip_hide(cursor);
@@ -1926,7 +1942,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 		} else if (item->kind == PANEL_MENU ||
 				(item->kind == PANEL_WINDOW && button == BTN_RIGHT)) {
 			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
-			if (toplevel && qoo_may_use(cursor, toplevel)) {
+			if (toplevel && qoo_may_touch(cursor, toplevel)) {
 				qoo_menu_window(cursor, toplevel);
 			} else if (toplevel) {
 				tip_show(cursor);
@@ -1984,26 +2000,31 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			qoo_desktop_go(panel->output, (int)item->id - 1, cursor, false);
 		} else if (item->kind == PANEL_WINDOW) {
 			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
-			if (!toplevel || !qoo_may_use(cursor, toplevel)) {
+			if (!toplevel || !qoo_may_touch(cursor, toplevel)) {
 				tip_show(cursor);
 				return;
 			}
-			bool own = qoo_may(cursor, toplevel, QOO_MOVE);
+			bool own = qoo_may(cursor, toplevel, QOO_MOVE), use = qoo_may_use(cursor, toplevel);
 			if (button == BTN_MIDDLE) {
 				if (qoo_may(cursor, toplevel, QOO_CLOSE)) {
 					wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+				} else {
+					qoo_panel_refused(cursor, toplevel, QOO_CLOSE);
 				}
 			} else if (button != BTN_LEFT) {
 				return;
-			} else if (cursor->focus == toplevel && panel_is_frontmost(toplevel)) {
+			} else if ((cursor->focus == toplevel || !use) && panel_is_frontmost(toplevel)) {
 				/* Clicking the button of the window I am already in, and
 				 * can see, tucks it away, unless someone else is working
 				 * in it too. */
-				if (qoo_toplevel_focus_count(toplevel) == 1 && own) {
+				if (qoo_toplevel_focus_count(toplevel) == (use ? 1 : 0) && own) {
 					qoo_toplevel_set_minimized(toplevel, true);
 				}
 			} else {
 				qoo_cursor_set_focus(cursor, toplevel); // restores and raises
+				if (!use) {
+					qoo_plane_reveal(cursor, toplevel);
+				}
 			}
 		}
 		return;

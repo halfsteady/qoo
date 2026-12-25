@@ -132,8 +132,9 @@ static void reply_busy(FILE *out, const char *message) {
 
 /* A press is refused, rather than coming to nothing, on what is not this
  * cursor's to use. */
-static bool barred(struct qoo_cursor *cursor, double x, double y, FILE *out) {
-	const char *why = qoo_cursor_barred(cursor, x, y);
+static bool barred(struct qoo_cursor *cursor, double x, double y, uint32_t button, bool held,
+		FILE *out) {
+	const char *why = qoo_cursor_barred(cursor, x, y, button, held);
 	if (why && (!strcmp(why, QOO_BAR_OLD) || !strcmp(why, QOO_NOT_IN_PICTURE) ||
 			!strcmp(why, QOO_MENU_OLD))) {
 		reply_stale(out, !strcmp(why, QOO_BAR_OLD) ? "bar" : "frame", why, false);
@@ -157,10 +158,10 @@ static void write_place(FILE *out, struct qoo_cursor *cursor) {
 	fprintf(out, "{\"ok\":true,\"x\":%d,\"y\":%d}", (int)x, (int)y);
 }
 
-static bool barred_here(struct qoo_cursor *cursor, FILE *out) {
+static bool barred_here(struct qoo_cursor *cursor, uint32_t button, bool held, FILE *out) {
 	double x, y;
 	qoo_cursor_glass(cursor, &x, &y);
-	return barred(cursor, x, y, out);
+	return barred(cursor, x, y, button, held, out);
 }
 
 static void write_cursor(FILE *out, struct qoo_cursor *cursor) {
@@ -257,6 +258,9 @@ static void write_window(FILE *out, struct qoo_toplevel *toplevel) {
 	if (toplevel->server->ipc_cursor) {
 		fprintf(out, ",\"usable\":%s", qoo_may_use(toplevel->server->ipc_cursor,
 			toplevel) ? "true" : "false");
+		struct qoo_cursor *by = toplevel->server->ipc_cursor;
+		fputc(',', out);
+		qoo_level_write(out, qoo_level_of(by->who, toplevel, NULL), true);
 	} else if (!qoo_access_none(&toplevel->access)) {
 		fputs(",\"open_to\":", out);
 		qoo_access_cursors(toplevel->server, out, &toplevel->access);
@@ -607,12 +611,13 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 					return;
 				}
 			} else if (about == 'w') {
-				if (strcmp(value, "own") && strcmp(value, "all") && strcmp(value, "use")) {
-					reply_error(out, "windows is own, use or all");
+				int asked = qoo_level_lent(value);
+				if (asked <= QOO_BOX && !(asked > 0 && qoo_has((enum qoo_level)asked, QOO_OPEN))) {
+					reply_error(out, "windows is own, use, all, or what it may do, as in "
+						"see+move+type");
 					return;
 				}
-				level = !strcmp(value, "own") ? QOO_SEE :
-					!strcmp(value, "use") ? QOO_USE | QOO_OPEN : QOO_ALL;
+				level = (enum qoo_level)asked;
 				said = true;
 			} else if (about == 'f') {
 				/* (Not for one who asks: the question does not say so.) */
@@ -754,8 +759,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			struct qoo_cursor *its = qoo_cursor_by_id(server, grant->cursor);
 			if (!grant->guest && its) {
 				bool all = !strcmp(which, "all");
-				qoo_person_level(its->who, all ? QOO_ALL : QOO_SEE,
-					!all && !grant->view);
+				qoo_person_level(its->who, all ? QOO_ALL : grant->view ? QOO_SEE :
+					QOO_SEE | QOO_OPEN);
 			}
 		} else {
 			qoo_grant_set_paused(server, grant, strcmp(qoo_next_word(&rest), "off"));
@@ -936,7 +941,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		char *action = qoo_next_word(&rest);
 		uint32_t button = !strcmp(which, "right") ? BTN_RIGHT :
 			!strcmp(which, "middle") ? BTN_MIDDLE : BTN_LEFT;
-		if (strcmp(action, "up") && barred_here(cursor, out)) return;
+		if (strcmp(action, "up") && barred_here(cursor, button, !strcmp(action, "down"), out)) {
+			return;
+		}
 		if (!strcmp(action, "down") || !action[0] || !strcmp(action, "click")) {
 			qoo_cursor_button(cursor, now, button, WL_POINTER_BUTTON_STATE_PRESSED);
 			qoo_cursor_frame(cursor);
@@ -962,11 +969,17 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 				!arg_number(&rest, &to_y, out))) return;
 		if (!strcmp(cmd, "scroll-at") && (!arg_optional(&rest, &amounts[0], out) ||
 				!arg_optional(&rest, &amounts[1], out))) return;
-		if (barred(cursor, x, y, out)) return;
-		if (!strcmp(cmd, "drag")) { // (it may end on another screen, but not in a bar that is another)
+		char *which = strcmp(cmd, "scroll-at") ? qoo_next_word(&rest) : NULL;
+		uint32_t button = !which ? 0 : !strcmp(which, "right") ? BTN_RIGHT :
+			!strcmp(which, "middle") ? BTN_MIDDLE : BTN_LEFT;
+		bool drag = !strcmp(cmd, "drag");
+		if (barred(cursor, x, y, button, drag, out)) return;
+		if (drag) { // (it may end on another screen, but not in a bar that is another)
 			struct qoo_hit end;
 			qoo_cursor_hit_there(cursor, to_x, to_y, &end);
-			if (end.part == QOO_HIT_PANEL && barred(cursor, to_x, to_y, out)) return;
+			if (end.part == QOO_HIT_PANEL && barred(cursor, to_x, to_y, button, true, out)) {
+				return;
+			}
 		}
 		struct qoo_hit meant, there, still;
 		qoo_cursor_hit_there(cursor, x, y, &meant);
@@ -990,13 +1003,10 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			}
 			qoo_cursor_frame(cursor);
 		} else {
-			char *which = qoo_next_word(&rest);
-			uint32_t button = !strcmp(which, "right") ? BTN_RIGHT :
-				!strcmp(which, "middle") ? BTN_MIDDLE : BTN_LEFT;
-			int count = !strcmp(cmd, "click") ? atoi(qoo_next_word(&rest)) : 1;
+			int count = !drag ? atoi(qoo_next_word(&rest)) : 1;
 			count = count < 1 ? 1 : count > 3 ? 3 : count;
 			struct ipc_client *client = server->ipc_current;
-			if (!strcmp(cmd, "drag")) {
+			if (drag) {
 				/* Press now; ipc_drag_step does the rest and answers. */
 				qoo_cursor_button(cursor, now, button,
 					WL_POINTER_BUTTON_STATE_PRESSED);
@@ -1039,7 +1049,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		/* scroll CURSOR DOWN [RIGHT]: wheel clicks, negative for up / left */
 		double amount, across;
 		if (!arg_optional(&rest, &amount, out) || !arg_optional(&rest, &across, out)) return;
-		if (barred_here(cursor, out)) return;
+		if (barred_here(cursor, 0, false, out)) return;
 		if (amount != 0 || across == 0) {
 			qoo_cursor_axis(cursor, now, WL_POINTER_AXIS_VERTICAL_SCROLL,
 				amount * 15, (int32_t)(amount * 120), WL_POINTER_AXIS_SOURCE_WHEEL,

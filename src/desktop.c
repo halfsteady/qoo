@@ -661,7 +661,9 @@ void qoo_desktop_visit(struct qoo_cursor *cursor, struct qoo_toplevel *window) {
 	if (qoo_may_use(cursor, window)) {
 		qoo_cursor_set_focus(cursor, window);
 	} else {
-		/* Looking gives no keys to the window and does not restack it. */
+		/* Looking gives no keys to the window and does not restack it. (Whoever may
+		 * move it has it in front.) */
+		qoo_cursor_set_focus(cursor, window);
 		qoo_plane_reveal(cursor, window);
 	}
 	qoo_widget_visited(window, cursor);

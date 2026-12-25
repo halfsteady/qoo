@@ -82,14 +82,14 @@ enum action {
 	ACT_NONE,
 	ACT_DESK_GO, ACT_DESK_RENAME, ACT_DESK_NAME_SET, ACT_DESK_ADD,
 	ACT_DESK_REMOVE, ACT_DESK_COLOR, ACT_DESK_INFINITE, ACT_DESK_ALL_INFINITE,
-	ACT_DESK_FIT, ACT_DESK_LEVEL,
+	ACT_DESK_FIT, ACT_DESK_UNSAY, ACT_DESK_LEVEL,
 	ACT_ZOOM_IN, ACT_ZOOM_OUT, ACT_ZOOM_RESET, ACT_ZOOM_ALL,
 	ACT_NOTICES, ACT_NOTICE, ACT_CLEAR_NOTICES,
 	ACT_WIN_NEAR, ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
-	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIDGET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
+	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_UNSAY, ACT_WIDGET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_SCREEN,
 	ACT_WIDGET_ADD,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
-	ACT_Q_SCREEN, ACT_Q_LEVEL, ACT_Q_OPENS, ACT_Q_ADMIN, ACT_Q_DESK, ACT_Q_ONLY,
+	ACT_Q_SCREEN, ACT_Q_LEVEL, ACT_Q_ADMIN, ACT_Q_DESK, ACT_Q_ONLY,
 	ACT_Q_MORE, ACT_Q_FORGET, ACT_Q_ENTER, ACT_Q_END,
 	ACT_LEND, ACT_LEND_BACK, ACT_LEND_TASK, ACT_LEND_MAY,
 	ACT_LEND_DESKTOP, ACT_LEND_SCREEN, ACT_LEND_APART, ACT_LEND_NAME, ACT_LEND_KEEP,
@@ -136,8 +136,13 @@ struct sheet_row {
 	int nchoices, pick, cell;
 	int edge[CHOICES + 1]; // where each begins, from the first
 	bool implied;     // nobody has said so: it follows from something else
-	bool undo;        // chosen again, it is taken back
-	enum { NO_LEVELS, LEVELS, LEVELS_OWN } levels; // the first `rungs`, or all
+	/* Or its choices are switches, each on or off: those of `level`. In general there is a
+	 * page of them for where there is little room. */
+	enum { NO_LEVELS, LEVELS, LEVELS_OWN } levels;
+	enum qoo_level level;
+	enum qoo_can cans[CHOICES];
+	int ncans;
+	unsigned on;      // by bit
 	unsigned not;     // the ones that cannot be chosen, by bit
 	char never[48];   // and why
 	uint32_t window;  // the window it is about, where `a` is somebody
@@ -275,7 +280,7 @@ static bool is_lent(struct qoo_server *server, struct qoo_cursor *cursor) {
 static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 		int action, uint32_t window, int b, const char *ref) {
 	struct qoo_grant *grant = qoo_lent(cursor);
-	if (action == ACT_WIN_LEVEL) {
+	if (action == ACT_WIN_LEVEL || action == ACT_WIN_UNSAY) {
 		return !grant && qoo_cursor_admin(cursor);
 	} else if (action == ACT_WIN_NEAR) { // (it is only how they look at it)
 		return qoo_own_near_can(cursor, qoo_toplevel_by_id(server, window));
@@ -346,37 +351,32 @@ static void add_grant_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 
 /* ---- who may do what ------------------------------------------------------ */
 
-/* The levels of access.c as they are offered. For somebody in general there is
- * one more: to look at what is there, and use what they open themselves. */
-static const struct {
-	enum qoo_level level;
-	bool opens;
-	const char *word, *name;
-} rungs[] = {{QOO_NOTHING, false, "Nothing", "nothing"}, {QOO_BOX, false, "Box", "box"},
-	{QOO_SEE, false, "Look", "see"}, {QOO_SEE, true, "Own apps", "own"},
-	{QOO_USE | QOO_OPEN, false, "Use", "use"}, {QOO_ALL, false, "All", "all"}};
-#define RUNG_OWN 3
-
-/* The nearest there is, for now. */
-static int ladder(enum qoo_level level) {
-	return qoo_has(level, QOO_ALL) ? 4 : qoo_has(level, QOO_USE) ? 3 : level >= QOO_SEE ? 2 :
-		level >= QOO_BOX ? 1 : 0;
+/* What there is to switch for somebody, with `level` as it is now. */
+static void offer(struct sheet_row *row, enum qoo_level level, bool window) {
+	row->ncans = row->nchoices = qoo_cans_of(window, row->cans);
+	row->level = level;
+	row->on = 0;
+	for (int cell = 0; cell < row->ncans; cell++) {
+		snprintf(row->choice[cell], sizeof(row->choice[0]), "%s", qoo_cans[row->cans[cell]].word);
+		row->on |= qoo_level_on_for(level, row->cans[cell]) ? 1u << cell : 0;
+	}
 }
 
-static int rung_of(const struct sheet_row *row, int cell) {
-	return cell + (row->levels == LEVELS && cell >= RUNG_OWN);
-}
-
-/* A row that says how much somebody may do, and lets that be said: `level` it
- * is now, `said` in so many words or because of something else. */
+/* A row that says what somebody may do, and lets that be said: `level` it is now,
+ * `said` in so many words or because of something else. What was said can be taken
+ * back; what they may do is then as it would be. */
 static struct sheet_row *add_level(struct qoo_sheet *sheet, const char *id,
 		const char *label, int action, enum qoo_level level, bool said) {
-	static const char *const words[] = {"Nothing", "Box", "Look", "Use", "All", NULL};
-	struct sheet_row *row = add_choice(sheet, id, label, action, words);
+	static const char *const none[] = {NULL};
+	struct sheet_row *row = add_choice(sheet, id, label, action, none);
 	row->levels = LEVELS;
-	row->pick = ladder(level);
+	offer(row, level, action == ACT_WIN_LEVEL);
 	row->implied = !said;
-	row->undo = said;
+	if (said) {
+		snprintf(row->tail, sizeof(row->tail), "Reset");
+		row->tail_action = action == ACT_WIN_LEVEL ? ACT_WIN_UNSAY : ACT_DESK_UNSAY;
+		row->plain_tail = true;
+	}
 	return row;
 }
 
@@ -385,39 +385,26 @@ static void who_is(struct sheet_row *row, struct qoo_person *who) {
 	row->swatch = true;
 	row->agent = who->agent;
 	memcpy(row->color, who->color, sizeof(row->color));
-	/* (Of one who only looks, no more can be said.) */
-	for (int cell = 0; cell < row->nchoices; cell++) {
-		int rung = rung_of(row, cell);
-		if (rungs[rung].level & ~who->most || (rungs[rung].opens && !qoo_has(who->most, QOO_USE))) {
+	for (int cell = 0; cell < row->ncans; cell++) {
+		const char *why = qoo_can_never(who, row->cans[cell], row->action == ACT_WIN_LEVEL);
+		if (why) {
 			row->not |= 1u << cell;
-			snprintf(row->never, sizeof(row->never), "it was lent to look only");
+			snprintf(row->never, sizeof(row->never), "%s", why);
 		}
-	}
-}
-
-/* There is one picture on the main screen, for all who are at it. */
-static void one_picture(struct sheet_row *row, struct qoo_person *who, bool nothing) {
-	if (who->seat) {
-		row->not |= 1u << 1 | (nothing ? 1u : 0);
-		snprintf(row->never, sizeof(row->never), "the main screen looks the same to all");
 	}
 }
 
 /* What somebody may do unless something else was said. */
 static struct sheet_row *add_usual(struct qoo_sheet *sheet, const char *id,
 		const char *label, struct qoo_person *who) {
-	static const char *const words[] = {"Nothing", "Box", "Look", "Own apps", "Use", "All",
-		NULL};
-	struct sheet_row *row = add_choice(sheet, id, label, ACT_Q_LEVEL, words);
+	static const char *const none[] = {NULL};
+	struct sheet_row *row = add_choice(sheet, id, label, ACT_Q_LEVEL, none);
 	enum qoo_level level = who->level & who->most;
 	row->levels = LEVELS_OWN;
-	row->pick = level == QOO_SEE && who->opens ? RUNG_OWN :
-		ladder(level) + (ladder(level) >= 3);
+	offer(row, level, false);
 	who_is(row, who);
-	one_picture(row, who, false);
-	snprintf(row->hint, sizeof(row->hint), "%s · %s%s  ›",
-		who->entry == QOO_ENTRY_OUT ? "If let in" : "Permissions", row->pick >= 0 ? rungs[row->pick].word : "Default",
-		level < QOO_SEE && who->opens ? " + own apps" : "");
+	snprintf(row->hint, sizeof(row->hint), "%s · %s  ›",
+		who->entry == QOO_ENTRY_OUT ? "If let in" : "Permissions", qoo_level_short(level));
 	return row;
 }
 
@@ -443,7 +430,7 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 	const struct qoo_access *access = toplevel ? &toplevel->access :
 		&output->desktop_access[desktop], *around = toplevel ?
 		qoo_window_around(toplevel) : NULL;
-	add_header(sheet, toplevel ? "Who can use it" : "Who can use what is on it");
+	add_header(sheet, toplevel ? "Who may do what with it" : "Who may do what on it");
 	enum qoo_level usual = around && around->everyone ? around->everyone :
 		qoo_level_chosen(server, false);
 	struct sheet_row *row = add_level(sheet, "who-everyone", "Everyone", action,
@@ -452,17 +439,19 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 	struct qoo_person *who;
 	/* (Nothing said for everyone: then it is what they all may, if that is the
 	 * same for all.) */
-	int first = -1;
+	enum qoo_level first = QOO_UNSAID;
 	wl_list_for_each(who, &server->people, link) {
 		if (who == by || !is_somebody(who) || access->everyone || who->admin ||
 				who->outside) { // (a guest has what was said of them, and no more)
 			continue;
 		}
-		int level = ladder(toplevel ? qoo_level_of(who, toplevel, NULL) :
-			qoo_level_on(who, output, desktop, NULL));
-		row->pick = first < 0 ? level : row->pick;
-		if (first >= 0 && level != first) {
-			row->pick = -1;
+		enum qoo_level level = toplevel ? qoo_level_of(who, toplevel, NULL) :
+			qoo_level_on(who, output, desktop, NULL);
+		if (!first) {
+			offer(row, level, toplevel != NULL);
+		} else if (level != first) {
+			offer(row, usual, toplevel != NULL);
+			row->on = 0;
 			snprintf(row->value, sizeof(row->value), "each as below");
 			break;
 		}
@@ -486,7 +475,6 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		row = add_level(sheet, id, who->name, action, level, said != QOO_UNSAID);
 		who_is(row, who);
 		row->window = toplevel ? toplevel->id : 0;
-		one_picture(row, who, toplevel != NULL); // (off a desktop they can be kept)
 		snprintf(row->value, sizeof(row->value), "%s", said ? "" :
 			!toplevel && why == QOO_WHY_DESKTOP_ALL ? "as for everyone" : why_words(why));
 	}
@@ -630,7 +618,7 @@ static void add_widget_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		snprintf(id, sizeof(id), "widget-%u", toplevel->id);
 		struct sheet_row *row = add_item(sheet, id, qoo_toplevel_title(toplevel), ACT_LIST_MENU);
 		row->window = toplevel->id;
-		row->disabled = !qoo_may_use(by, toplevel);
+		row->disabled = !qoo_may_touch(by, toplevel);
 	}
 	if (qoo_widgets_there(server) && !is_lent(server, by) && by &&
 			qoo_may_open_on(by->who, output, desktop)) {
@@ -806,7 +794,7 @@ static bool build_window_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 			ACT_LIST_WINDOW);
 		const char *app_id = windows[i]->xdg_toplevel->app_id;
 		row->window = windows[i]->id;
-		row->disabled = !qoo_may_use(by, windows[i]);
+		row->disabled = !qoo_may_touch(by, windows[i]);
 		snprintf(row->app, sizeof(row->app), "%s", app_id && app_id[0] ? app_id : "?");
 		if (row->disabled) {
 			snprintf(row->value, sizeof(row->value), "view only");
@@ -1090,12 +1078,6 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		if (!who->admin) {
 			row = add_usual(sheet, "level", "By default", who);
 			row->swatch = row->agent = false;
-			if (who->level < QOO_SEE && qoo_has(who->most, QOO_USE) && !who->outside) {
-				row = add_item(sheet, "opens", "But open apps, and use those", ACT_Q_OPENS);
-				row->a = who->id;
-				row->stay = true;
-				row->check = who->opens;
-			}
 		}
 	}
 	/* (An admin may be anywhere, and do everything there: that is all there is to it.) */
@@ -1158,7 +1140,6 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 			who_is(row, who);
 			row->agent = false;
 			row->b = d;
-			one_picture(row, who, false);
 			color_of(row, output->desktop_color[d]);
 			bool here = output == at && d == on;
 			snprintf(row->value, sizeof(row->value), "%s%s%s", here ?
@@ -1190,7 +1171,6 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		who_is(row, who);
 		row->swatch = row->agent = false;
 		row->window = toplevel->id;
-		one_picture(row, who, true);
 		snprintf(row->value, sizeof(row->value), "%s", said ? "" : why_words(why));
 	}
 	add_sep(sheet);
@@ -1723,7 +1703,6 @@ static void add_person(struct qoo_sheet *sheet, struct qoo_person *who,
 	}
 }
 
-static const char *const may_words[] = {"Look", "Own apps", "Use", "All", NULL};
 static void build_lend(struct qoo_sheet *sheet, struct qoo_server *server,
 	struct qoo_cursor *by);
 
@@ -2280,7 +2259,7 @@ static bool lend_acts(struct qoo_server *server) {
 /* What is lent if nobody says anything else. */
 static void terms_usual(struct qoo_server *server, struct qoo_terms *terms) {
 	*terms = (struct qoo_terms){.view = !lend_acts(server), .desktop = -1,
-		.level = qoo_level_chosen(server, true), .apart = qoo_apart_chosen(server)};
+		.level = qoo_agents_level(server), .apart = qoo_apart_chosen(server)};
 	snprintf(terms->screen, sizeof(terms->screen), "%s",
 		setting_or_env(server, "agent.screen", NULL));
 	/* Only the initial choice, visible before lending. A screen lost
@@ -2311,16 +2290,14 @@ static void terms_here(struct qoo_sheet *sheet, struct qoo_terms *terms,
 	snprintf(terms->screen, sizeof(terms->screen), "%s", at ? at->wlr_output->name : "");
 }
 
-/* What it may do then, as one of `may_words`. */
-static int terms_may(const struct qoo_terms *terms) {
-	return terms->view ? 0 : terms->level == QOO_ALL ? 3 : qoo_has(terms->level, QOO_USE) ? 2 : 1;
-}
-
-static void terms_set_may(struct qoo_terms *terms, int may) {
-	terms->view = may == 0;
-	if (may > 0) {
-		terms->level = may == 3 ? QOO_ALL : may == 2 ? QOO_USE | QOO_OPEN : QOO_SEE;
+/* With one of the switches the other way. Whoever is lent a cursor sees what is there, or
+ * opens apps of their own: with neither there would be nothing for them. */
+static void terms_switch(struct qoo_terms *terms, enum qoo_can can) {
+	terms->level = qoo_level_switch(terms->level, can);
+	if (terms->level < QOO_SEE && !qoo_has(terms->level, QOO_OPEN)) {
+		terms->level |= QOO_OPEN;
 	}
+	terms->view = terms->level == QOO_SEE; // (they do nothing, then)
 }
 
 static bool usually_here(struct qoo_server *server) {
@@ -2330,7 +2307,7 @@ static bool usually_here(struct qoo_server *server) {
 static bool terms_are_usual(struct qoo_server *server, const struct qoo_terms *terms) {
 	struct qoo_terms usual;
 	terms_usual(server, &usual);
-	return terms_may(terms) == terms_may(&usual) && !strcmp(terms->name, usual.name) &&
+	return terms->level == usual.level && !strcmp(terms->name, usual.name) &&
 		(terms->view || terms->apart == usual.apart) &&
 		(terms->desktop >= 0) == usually_here(server) &&
 		(terms->desktop >= 0 || !strcmp(terms->screen, usual.screen));
@@ -2340,16 +2317,22 @@ static bool terms_are_usual(struct qoo_server *server, const struct qoo_terms *t
 static void may_keep(struct qoo_server *server, const struct qoo_terms *terms) {
 	qoo_setting_set(server, "agent.control", terms->view ? "off" : "on");
 	if (!terms->view) {
-		qoo_setting_set(server, "agent.windows", terms->level == QOO_ALL ? "all" :
-			qoo_has(terms->level, QOO_USE) ? "use" : "own");
+		qoo_setting_set(server, "agent.windows", terms->level == (QOO_SEE | QOO_OPEN) ? "own" :
+			qoo_level_name(terms->level));
 	}
 }
 
-/* The same, as one of `may_words`. */
-void qoo_agents_usually(struct qoo_server *server, int may) {
+/* What an agent may do, unless something else is said when it is lent a cursor. */
+enum qoo_level qoo_agents_level(struct qoo_server *server) {
+	enum qoo_level level = qoo_level_chosen(server, true);
+	return !lend_acts(server) || (level < QOO_SEE && !qoo_has(level, QOO_OPEN)) ? QOO_SEE : level;
+}
+
+/* From now on, with one of the switches the other way. */
+void qoo_agents_switch(struct qoo_server *server, enum qoo_can can) {
 	struct qoo_terms usual;
 	terms_usual(server, &usual);
-	terms_set_may(&usual, may);
+	terms_switch(&usual, can);
 	may_keep(server, &usual);
 }
 
@@ -2658,15 +2641,18 @@ static bool lend_summary(struct qoo_sheet *sheet, bool picked, char *text, size_
 		snprintf(where, sizeof(where), "on all desktops on %s",
 			t->screen[0] ? t->screen : "all screens");
 	}
-	static const char *const may[] = {"only look at windows",
-		"see windows and use its own apps", "click and type in windows",
-		"use, move, resize and close windows"};
+	char may[128];
+	qoo_level_words(t->level, "windows", "them", may, sizeof(may));
+	if (!t->view && qoo_has(t->level, QOO_OPEN)) {
+		size_t n = strlen(may);
+		snprintf(may + n, sizeof(may) - n, ", and open its own apps");
+	}
 	const char *apps = t->view ? "" : t->apart == QOO_APART_BOX ?
 		" Programs it starts through qoo run in a container with the loan’s folder,"
 		" without your home folder or external network access. Existing apps keep their access." :
 		" Programs it starts through qoo run as you, with your file and network access.";
 	snprintf(text, size, "Every terminal in %s can %s %s. Window and desktop rules apply.%s",
-		sheet->task, may[terms_may(t)], where, apps);
+		sheet->task, may, where, apps);
 	return true;
 }
 
@@ -2674,13 +2660,13 @@ static bool lend_summary(struct qoo_sheet *sheet, bool picked, char *text, size_
 static void add_lend_options(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
 	struct qoo_terms *terms = &sheet->terms;
-	struct sheet_row *row = add_choice(sheet, "lend-may", "It may", ACT_LEND_MAY,
-		may_words);
-	row->pick = terms_may(terms);
-	snprintf(row->value, sizeof(row->value), "%s", row->pick == 0 ? "look, not touch" :
-		row->pick == 1 ? "yours only to look at" : row->pick == 2 ? "click and type anywhere" :
-		"manage windows and open apps");
-	bool acts = row->pick > 0;
+	static const char *const none[] = {NULL};
+	struct sheet_row *row = add_choice(sheet, "lend-may", "It may", ACT_LEND_MAY, none);
+	row->levels = LEVELS;
+	offer(row, terms->level, false);
+	snprintf(row->value, sizeof(row->value), "%s", terms->view ? "look, not touch" :
+		"what it opens is its own");
+	bool acts = !terms->view;
 
 	/* (The one it was chosen for; or that it would be, where whoever lends is.) */
 	struct qoo_terms one = *terms;
@@ -2961,11 +2947,6 @@ static const char *page_label(struct qoo_cursor *cursor, int page) {
 /* Build the parent first, even while looking at the list. This keeps the
  * same eligibility, defaults and unavailable choices as the wider sheet. */
 static void permission_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
-	static const char *const explains[] = {
-		"Hide other people’s windows.", "Show windows as grey boxes.",
-		"See windows without using them.", "See others’ apps and use their own.",
-		"Click, type and open apps.", "Also move, resize and close windows.",
-	};
 	struct qoo_person *who = qoo_person_by_id(by->server, sheet->permissions);
 	struct sheet_row model = {0};
 	for (int i = 0; i < sheet->nrows; i++) {
@@ -2987,18 +2968,17 @@ static void permission_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	snprintf(heading, sizeof(heading), who->entry == QOO_ENTRY_OUT ?
 		"If %s is let in" : "Permissions for %s", who->name);
 	add_header(sheet, heading);
-	for (int i = 0; i < model.nchoices; i++) {
+	for (int i = 0; i < model.ncans; i++) {
 		char id[48];
-		snprintf(id, sizeof(id), "permission-%s", rungs[i].name);
-		struct sheet_row *r = add_item(sheet, id, rungs[i].word, ACT_PERMISSION);
+		const struct qoo_can_words *can = &qoo_cans[model.cans[i]];
+		snprintf(id, sizeof(id), "permission-%s", can->name);
+		struct sheet_row *r = add_item(sheet, id, can->label, ACT_PERMISSION);
 		r->a = who->id;
-		r->b = i;
-		r->mark = model.pick == i ? 2 : 1;
+		r->b = (int)model.cans[i];
+		r->check = (model.on >> i) & 1;
+		r->stay = true;
 		r->disabled = model.not & (1u << i);
-		snprintf(r->value, sizeof(r->value), "%s", r->disabled ? model.never : explains[i]);
-	}
-	if (who->level < QOO_SEE && who->opens) {
-		add_text(sheet, "They can also open and use their own apps.");
+		snprintf(r->value, sizeof(r->value), "%s", r->disabled ? model.never : can->says);
 	}
 	add_text(sheet, "Window and desktop rules can change this.");
 }
@@ -3172,9 +3152,8 @@ static int touch_choice_height(struct qoo_sheet *sheet, struct sheet_row *row) {
 		int why = qoo_text_block(NULL, "Sans 9", row->never, 0, 0, room, 2, NULL);
 		if (why > note) note = why;
 	}
-	if (row->undo && note < 16) note = 16;
 	int head = 10 + row->label_h + note;
-	if (head < 48 && !row->nchoices) head = 48;
+	if (head < 48 && (!row->nchoices || row->tail[0])) head = 48;
 	return head + (row->nchoices || row->levels == LEVELS_OWN ? 48 : 0);
 }
 
@@ -3297,17 +3276,17 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 				if ((small && row->cell > 0) || (!small && !row->nchoices)) {
 					row->cell = -1;
 				}
-				row->nchoices = small ? 0 : (int)(sizeof(rungs) / sizeof(rungs[0]));
+				row->nchoices = small ? 0 : row->ncans;
 			}
 			row->h = sheet->touch ? touch_choice_height(sheet, row) :
 				beside(sheet) || row->nchoices == 0 ? CHOICE_H :
-				CHOICE_TALL + (row->tail[0] ? LABEL_H : 0);
+				CHOICE_TALL + (row->tail[0] && row->levels != LEVELS ? LABEL_H : 0);
 			lay_choices(sheet, row);
 			break;
 		default:
 			if (row->action == ACT_PERMISSION) {
 				int height_needed = qoo_text_block(NULL, FONT_SMALL, row->value, 0, 0,
-					sheet->cw - 48, 12, NULL) + 32;
+					sheet->cw - 68, 12, NULL) + 32;
 				row->h = height_needed < 52 ? 52 : height_needed;
 			} else {
 				row->h = sheet->touch ? touch_item_height(sheet, row) : ITEM_H;
@@ -3379,7 +3358,13 @@ static void tail_box(const struct qoo_sheet *sheet, const struct sheet_row *row,
 		y = row->kind == ROW_FIELD ? row->h - h - 4 :
 			row->kind == ROW_CHOICE ? 4 : (row->h - h) / 2;
 	}
-	*box = (struct wlr_box){sheet->cw - 8 - TAIL_W, y, TAIL_W, h};
+	int w = TAIL_W;
+	if (row->levels == LEVELS && !sheet->touch) {
+		h = 21;
+		y = beside(sheet) ? (row->h - h) / 2 : 5;
+		w = TAIL_W - 24;
+	}
+	*box = (struct wlr_box){sheet->cw - 8 - w - (row->levels == LEVELS && !beside(sheet) ? 4 : 0), y, w, h};
 }
 
 /* "agent", small, after a name. */
@@ -3394,16 +3379,17 @@ static double draw_tag(cairo_t *cr, double x, double middle, const float *color)
 }
 
 static void draw_tail(cairo_t *cr, const struct sheet_row *row, double x, double y,
-		int h, bool at) {
+		int w, int h, bool at) {
 	int tw, th;
 	bool more = row->tail_action == ACT_Q_MORE && h == ITEM_TALL;
 	int inset = more ? 4 : 0;
-	qoo_rounded_rect(cr, x, y + inset, TAIL_W, h - 2 * inset, 6);
+	qoo_rounded_rect(cr, x, y + inset, w, h - 2 * inset, 6);
 	cairo_set_source_rgba(cr, 1, 1, 1, at ? 0.20 : more ? 0.05 : 0.08);
 	cairo_fill(cr);
-	qoo_text_size(FONT_SMALL, row->tail, 0, &tw, &th);
-	qoo_text_draw(cr, FONT_SMALL, row->tail, x + (TAIL_W - tw) / 2.0, y + (h - th) / 2.0,
-		TAIL_W, row->plain_tail ? text_color : danger_color);
+	const char *font = h < 24 ? "Sans 9" : FONT_SMALL;
+	qoo_text_size(font, row->tail, 0, &tw, &th);
+	qoo_text_draw(cr, font, row->tail, x + (w - tw) / 2.0, y + (h - th) / 2.0,
+		w, row->plain_tail ? text_color : danger_color);
 }
 
 static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
@@ -3413,7 +3399,8 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	const float *owner = launcher->cursor->color;
 	bool selected = index == sheet->selected;
 	/* (What is said of it is under the name, or in a menu beside it.) */
-	bool wide = sheet->touch || beside(sheet) || row->nchoices == 0 || row->tail[0];
+	bool wide = sheet->touch || beside(sheet) || row->nchoices == 0 ||
+		(row->tail[0] && row->levels != LEVELS);
 	struct wlr_box first, tail;
 	choice_box(sheet, row, 0, &first);
 	tail_box(sheet, row, &tail);
@@ -3424,7 +3411,7 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	const char *says = choice_note(sheet, row);
 	if (selected && row->cell >= 0 && row->cell < row->nchoices) {
 		says = row->not & (1u << row->cell) ? row->never[0] ? row->never : says :
-			row->undo && row->cell == row->pick ? "again, to take it back" : says;
+			row->levels ? qoo_cans[row->cans[row->cell]].says : says;
 	}
 	if (selected) {
 		qoo_rounded_rect(cr, x + 2, y + 1, sheet->cw - 4, row->h - 2, 7);
@@ -3480,7 +3467,7 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	} else if (says[0] && wide) {
 		qoo_text_draw(cr, "Sans 9", says, lx, top + th + 1, room, dim_color);
 	} else if (says[0]) {
-		qoo_text_draw(cr, "Sans 9", says, x + sheet->cw - 12 - value_w, top + 2,
+		qoo_text_draw(cr, "Sans 9", says, x + right - (row->tail[0] ? 8 : 0) - value_w, top + 2,
 			value_w + 2, dim_color);
 	}
 	if (row->nchoices > 0) {
@@ -3492,8 +3479,8 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	for (int cell = 0; cell < row->nchoices; cell++) {
 		struct wlr_box box;
 		choice_box(sheet, row, cell, &box);
-		bool on = cell == row->pick, never = row->not & (1u << cell);
-		bool at = selected && cell == row->cell && !never;
+		bool on = row->levels ? row->on & (1u << cell) : cell == row->pick;
+		bool never = row->not & (1u << cell), at = selected && cell == row->cell && !never;
 		if (on || at) {
 			qoo_rounded_rect(cr, x + box.x + 1.5, y + box.y + 1.5, box.width - 3,
 				box.height - 3, 5);
@@ -3516,7 +3503,7 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 			on ? text_color : dim_color);
 	}
 	if (row->tail[0]) {
-		draw_tail(cr, row, x + tail.x, y + tail.y, tail.height,
+		draw_tail(cr, row, x + tail.x, y + tail.y, tail.width, tail.height,
 			selected && row->cell == row->nchoices);
 	}
 }
@@ -3727,16 +3714,11 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		}
 		lx += 24;
 	}
-	if (row->action == ACT_PERMISSION) {
-		qoo_text_draw(cr, FONT, row->label, lx, y + 5, w - 48, color);
-		qoo_text_block(cr, FONT_SMALL, row->value, lx, y + 25, w - 48, 12, dim_color);
-		return;
-	}
 	double right = x + w - 12;
 	if (row->tail[0]) {
 		struct wlr_box tail;
 		tail_box(sheet, row, &tail);
-		draw_tail(cr, row, x + tail.x, y + tail.y, tail.height, false);
+		draw_tail(cr, row, x + tail.x, y + tail.y, tail.width, tail.height, false);
 		right = x + tail.x - 8;
 	}
 	if (row->kind == ROW_FIELD) {
@@ -3800,6 +3782,11 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		cairo_set_source_rgba(cr, 1, 1, 1, row->disabled ? 0.5 : 0.95);
 		cairo_fill(cr);
 		right = sx - 10;
+	}
+	if (row->action == ACT_PERMISSION) {
+		qoo_text_draw(cr, FONT, row->label, lx, y + 5, (int)(right - lx), color);
+		qoo_text_block(cr, FONT_SMALL, row->value, lx, y + 25, (int)(right - lx), 12, dim_color);
+		return;
 	}
 	if (row->label_h) {
 		qoo_text_block(cr, FONT, row->label, lx, y + 6, (int)(right - lx), 2, color);
@@ -3993,13 +3980,14 @@ static bool permissions_run(struct qoo_launcher *launcher, const struct sheet_ro
 	struct qoo_sheet *sheet = launcher->sheet;
 	struct qoo_cursor *by = launcher->cursor;
 	bool opening = row && row->action == ACT_Q_LEVEL;
+	bool switching = row && row->action == ACT_PERMISSION && row->a == sheet->permissions;
 	if (opening) {
 		sheet->permissions = row->a;
 		snprintf(sheet->permission_row, sizeof(sheet->permission_row), "%s", row->id);
 		sheet->permission_scroll = sheet->scroll;
 		sheet->scroll = 0;
 	} else {
-		if (row && row->action == ACT_PERMISSION && row->a == sheet->permissions) {
+		if (switching) {
 			/* Ask again before applying, including before the next timer tick. */
 			if (!sheet_rebuild(launcher)) {
 				qoo_launcher_close(by);
@@ -4008,10 +3996,11 @@ static bool permissions_run(struct qoo_launcher *launcher, const struct sheet_ro
 			for (int i = 0; i < sheet->nrows; i++) {
 				struct sheet_row *now = &sheet->rows[i];
 				if (now->action == ACT_PERMISSION && now->a == row->a &&
-						now->b == row->b && !now->disabled && now->mark != 2) {
+						now->b == row->b && !now->disabled && now->check == row->check) {
 					struct qoo_person *who = qoo_person_by_id(by->server, now->a);
 					if (who) {
-						qoo_person_level(who, rungs[now->b].level, rungs[now->b].opens);
+						qoo_person_level(who, qoo_level_switch(who->level & who->most,
+							(enum qoo_can)now->b));
 					}
 					break;
 				}
@@ -4020,8 +4009,10 @@ static bool permissions_run(struct qoo_launcher *launcher, const struct sheet_ro
 				return false;
 			}
 		}
-		sheet->permissions = 0;
-		sheet->scroll = sheet->permission_scroll;
+		if (!switching) {
+			sheet->permissions = 0;
+			sheet->scroll = sheet->permission_scroll;
+		}
 	}
 	sheet->selected = -1;
 	if (!sheet_rebuild(launcher)) {
@@ -4030,8 +4021,8 @@ static bool permissions_run(struct qoo_launcher *launcher, const struct sheet_ro
 	}
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *r = &sheet->rows[i];
-		if (row_selectable(r) && (opening ? r->mark == 2 :
-				!strcmp(r->id, sheet->permission_row))) {
+		if (row_selectable(r) && (opening ? r->action == ACT_PERMISSION :
+				!strcmp(r->id, switching ? row->id : sheet->permission_row))) {
 			sheet->selected = i;
 			break;
 		}
@@ -4107,7 +4098,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 	} else if (action == ACT_LIST_WINDOW || action == ACT_LIST_MENU) {
 		window = qoo_toplevel_by_id(server, row.window);
-		if (!window || !window->mapped || !qoo_may_use(cursor, window)) {
+		if (!window || !window->mapped || !qoo_may_touch(cursor, window)) {
 			action = ACT_NONE;
 		}
 	} else if (sheet->kind != SHEET_SETTINGS && ((action >= ACT_DESK_GO &&
@@ -4119,12 +4110,11 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			action != ACT_BACK_ONE && action != ACT_WIDGET_ADD && action != ACT_NONE) {
 		action = ACT_NONE; // (the rest is about how qoo is set up)
 	}
-	/* What was chosen, of what there is to choose from. Pressed again, it is
-	 * taken back, and what they may do is as it would be. */
+	/* What was chosen, of what there is to choose from; or what they may do now, with one
+	 * of its switches the other way. */
 	bool chose = row.cell >= 0 && row.cell < row.nchoices && !(row.not & (1u << row.cell));
-	int rung = chose && row.levels ? rung_of(&row, row.cell) : 0;
-	enum qoo_level level = !chose || (row.cell == row.pick && !row.implied) ?
-		QOO_UNSAID : rungs[rung].level;
+	enum qoo_level level = chose && row.levels ?
+		qoo_level_switch(row.level, row.cans[row.cell]) : QOO_UNSAID;
 	if (row.kind == ROW_CHOICE && action != ACT_NONE && action != row.tail_action && !chose) {
 		action = ACT_NONE;
 	}
@@ -4275,6 +4265,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	case ACT_DESK_FIT:
 		qoo_plane_toggle(cursor, false);
 		break;
+	case ACT_DESK_UNSAY: // (then `level` is none)
 	case ACT_DESK_LEVEL:
 		if (output) {
 			struct qoo_person *of = row.a ? qoo_person_by_id(server, row.a) : NULL;
@@ -4284,6 +4275,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			}
 		}
 		break;
+	case ACT_WIN_UNSAY:
 	case ACT_WIN_LEVEL:
 		if ((!row.a || qoo_person_by_id(server, row.a)) && !qoo_window_say(window, row.a, level)) {
 			qoo_notify_show(server, cursor, "That was not done", QOO_WINDOW_FULL);
@@ -4374,11 +4366,8 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		break;
 	case ACT_Q_LEVEL:
 		if (level) { // (there is nothing for it to follow from)
-			qoo_person_level(who, level, rungs[rung].opens);
+			qoo_person_level(who, level);
 		}
-		break;
-	case ACT_Q_OPENS:
-		qoo_person_level(who, who->level, !who->opens);
 		break;
 	case ACT_Q_ADMIN:
 		qoo_person_admin(who, !who->admin);
@@ -4441,7 +4430,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	 * started.) */
 	case ACT_LEND_MAY: {
 		bool view = terms->view;
-		terms_set_may(terms, row.cell);
+		if (row.cell >= 0 && row.cell < row.ncans) {
+			terms_switch(terms, row.cans[row.cell]);
+		}
 		if (view != terms->view) {
 			lend_afresh(server, sheet);
 		}
@@ -5624,15 +5615,18 @@ void qoo_sheet_describe(struct qoo_launcher *launcher, FILE *out) {
 		}
 		if (row->nchoices > 0) {
 			fputs(",\"pick\":", out);
-			qoo_json_string(out, row->pick < 0 ? "" : row->levels ?
-				rungs[rung_of(row, row->pick)].name : row->choice[row->pick]);
+			qoo_json_string(out, row->levels ? row->on || row->level < QOO_SEE ?
+				qoo_level_name(row->level) : "" : row->pick < 0 ? "" : row->choice[row->pick]);
 			fprintf(out, ",\"said\":%s,\"cells\":[", row->implied ? "false" : "true");
 			for (int cell = 0; cell < row->nchoices; cell++) {
 				struct wlr_box box;
 				choice_box(sheet, row, cell, &box);
 				fprintf(out, "%s{\"name\":", cell ? "," : "");
-				qoo_json_string(out, row->levels ? rungs[rung_of(row, cell)].name :
+				qoo_json_string(out, row->levels ? qoo_cans[row->cans[cell]].name :
 					row->choice[cell]);
+				if (row->levels) {
+					fprintf(out, ",\"on\":%s", row->on & (1u << cell) ? "true" : "false");
+				}
 				fprintf(out, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,"
 					"\"enabled\":%s}", launcher->x + sheet->cx + box.x,
 					launcher->y + y + box.y, box.width, box.height,

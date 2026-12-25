@@ -160,12 +160,12 @@ static void ask(struct qoo_person *who) {
 	char summary[96], body[560];
 	enum qoo_level level = who->level;
 	char can[96];
-	qoo_level_words(level, "every window", "it", can, sizeof(can));
+	qoo_level_words(level, "every window", "them", can, sizeof(can));
 	snprintf(summary, sizeof(summary), "Let %s in?", who->name);
 	/* (By default: a desktop or a window can say otherwise.) */
 	snprintf(body, sizeof(body), "%s\n%sBy default, %s can %s%s. You can change this in "
 		"Qooers.\nThey wait until you answer: here, or there later.", who->login, same, who->name,
-		can, qoo_has(level, QOO_OPEN) || who->opens ? " and open apps, with access to your files" :
+		can, qoo_has(level, QOO_OPEN) ? ". They can open apps, with access to your files" :
 		level == QOO_SEE ? ", and do nothing else" : "");
 	/* (What is on the button says whom it is for: there may be two of these.) */
 	char yes[24];

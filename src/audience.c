@@ -1532,7 +1532,7 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 			return "that is said of one window at a time: new ones are never theirs "
 				"to use from the start";
 		} else if (others) {
-			qoo_person_level(audience->who, (enum qoo_level)sight, audience->who->opens);
+			qoo_person_level(audience->who, (enum qoo_level)sight);
 		} else if (!toplevel || !toplevel->mapped) {
 			return "no such window";
 		} else if (!qoo_window_say(toplevel, audience->who->id, (enum qoo_level)sight)) {

@@ -15,9 +15,9 @@
  *   what this person may do in general
  *
  * So a box is a box, also of what they have opened there before that was said.
- * "Own apps" (`opens`: they may open some, and those are theirs, though they do no
- * more than look at the others) is something said of a person in general, so it
- * counts where nothing was said of the desktop. What comes of a window that they were let use, where they may open
+ * To open apps is said of a desktop, or of a person in general, which counts where
+ * nothing was said of the desktop: those are theirs then, though they may do no more
+ * than look at the others. What comes of a window that they were let use, where they may open
  * none, is theirs because that is said of it as it comes (toplevel.c).
  *
  * An admin may do everything, whatever was said: of everybody, or of them
@@ -49,12 +49,17 @@ static const struct {
 	{"type", QOO_USE}, {"close", QOO_CLOSE}, {"open", QOO_OPEN}};
 #define NAMES ((int)(sizeof(names) / sizeof(names[0])))
 
-const char *qoo_level_name(enum qoo_level level) {
-	static char joined[QOO_ALL + 1][32]; // (each is made once, and stays)
+static int base_of(enum qoo_level level) {
 	int base = 0;
 	for (int i = 1; i < 6; i++) {
 		base = qoo_has(level, names[i].level) ? i : base;
 	}
+	return base;
+}
+
+const char *qoo_level_name(enum qoo_level level) {
+	static char joined[QOO_ALL + 1][32]; // (each is made once, and stays)
+	int base = base_of(level);
 	if (names[base].level == level) {
 		return names[base].word;
 	}
@@ -501,7 +506,7 @@ static enum qoo_level level_around(struct qoo_person *who, struct qoo_toplevel *
 /* Have they opened it, where that makes it theirs? */
 /* May they open apps where this is the level, for that reason? */
 static bool may_open(struct qoo_person *who, enum qoo_level level, enum qoo_why why) {
-	return qoo_has(level, QOO_OPEN) || (who->opens && why == QOO_WHY_PERSON);
+	return qoo_has(level, QOO_OPEN);
 }
 
 bool qoo_window_own(struct qoo_person *who, struct qoo_toplevel *toplevel) {
@@ -615,6 +620,12 @@ bool qoo_may(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 
 bool qoo_may_use(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	return qoo_may(cursor, toplevel, QOO_USE);
+}
+
+/* Is there anything they may do with it, other than look? */
+bool qoo_may_touch(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
+	return qoo_may(cursor, toplevel, QOO_USE) || qoo_may(cursor, toplevel, QOO_MOVE) ||
+		qoo_may(cursor, toplevel, QOO_CLOSE);
 }
 
 /* May it open apps where it is? (One who may do no more than look opens
@@ -1090,6 +1101,82 @@ void qoo_access_write(FILE *out, const struct qoo_access *access) {
 		}
 	}
 	fputs("}}", out);
+}
+
+const struct qoo_can_words qoo_cans[QOO_CANS] = {
+	{QOO_SEE, "see", "See", "See", "What is in a window"},
+	{QOO_MOVE, "move", "Move", "Move & resize", "Also tile, minimize and pin"},
+	{QOO_USE, "type", "Type", "Click & type", "Work in the window"},
+	{QOO_CLOSE, "close", "Close", "Close", "By the window’s X, a key or a menu"},
+	{QOO_OPEN, "open", "Open", "Open apps", "Their own, to do anything with"},
+	{QOO_BOX, "box", "Grey box", "Show a grey box", "There is something, not what it is"},
+};
+
+/* Is that one on? (A grey box is for where they see nothing else.) */
+bool qoo_level_on_for(enum qoo_level level, enum qoo_can can) {
+	return qoo_has(level, qoo_cans[can].level) && !(can == QOO_CAN_BOX && level >= QOO_SEE);
+}
+
+/* The ones there are to switch, whatever is on: each stays in its place under the pointer.
+ * (To open apps is not something for a window.) */
+int qoo_cans_of(bool window, enum qoo_can which[QOO_CANS]) {
+	int n = 0;
+	for (int can = 0; can < QOO_CANS; can++) {
+		if (!(can == QOO_CAN_OPEN && window)) {
+			which[n++] = (enum qoo_can)can;
+		}
+	}
+	return n;
+}
+
+/* With that one switched. What needs to be seen brings that along, and goes with it. A
+ * box is in place of it, in one go: in between there would be nothing, and who finds
+ * nothing on a desktop is taken off it. */
+enum qoo_level qoo_level_switch(enum qoo_level level, enum qoo_can can) {
+	enum qoo_level open = level & QOO_OPEN;
+	if (!qoo_level_on_for(level, can)) {
+		return can == QOO_CAN_BOX ? QOO_BOX | open : level | qoo_cans[can].level;
+	}
+	return can == QOO_CAN_SEE || can == QOO_CAN_BOX ? QOO_NOTHING | open :
+		(level & ~qoo_cans[can].level) | (qoo_cans[can].level & (can == QOO_CAN_OPEN ?
+			QOO_NOTHING : QOO_SEE));
+}
+
+/* Why that cannot be switched for them, if it cannot. */
+const char *qoo_can_never(struct qoo_person *who, enum qoo_can can, bool window) {
+	return !who ? NULL :
+		who->outside && qoo_has(who->most, QOO_USE) && (can == QOO_CAN_OPEN ||
+			!qoo_has(who->most, qoo_cans[can].level)) ? "A guest only clicks and types" :
+		!qoo_has(who->most, qoo_cans[can].level) ? "It was lent to look only" :
+		who->seat && (can == QOO_CAN_BOX || (window && can == QOO_CAN_SEE)) ?
+		"The main screen looks the same to all" : NULL;
+}
+
+/* For programs: `level` is one of the words there have always been, the last that is in it;
+ * and `can` is all of it. */
+void qoo_level_write(FILE *out, enum qoo_level level, bool window) {
+	fprintf(out, "\"level\":\"%s\",\"can\":[", names[base_of(level)].word);
+	const char *comma = "";
+	for (int can = 0; can < QOO_CANS; can++) {
+		if (qoo_level_on_for(level, (enum qoo_can)can) && !(can == QOO_CAN_OPEN && window)) {
+			fprintf(out, "%s\"%s\"", comma, qoo_cans[can].name);
+			comma = ",";
+		}
+	}
+	fputc(']', out);
+}
+
+/* All of it, as short as it goes. */
+const char *qoo_level_short(enum qoo_level level) {
+	bool open = qoo_has(level, QOO_OPEN);
+	if (level < QOO_SEE) {
+		return level >= QOO_BOX ? open ? "Box, own apps" : "Grey box" :
+			open ? "Own apps only" : "Nothing";
+	}
+	static const char *const words[] = {"Look only", "Move", "Type", "All but close", "Close",
+		"Move, close", "Type, close", "Everything"};
+	int which = qoo_has(level, QOO_MOVE) | qoo_has(level, QOO_USE) << 1 | qoo_has(level, QOO_CLOSE) << 2;
+	return which == 0 && open ? "Look, own apps" : words[which];
 }
 
 /* What that lets somebody do, in a sentence: "click and type in windows, and move and

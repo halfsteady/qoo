@@ -200,6 +200,9 @@ enum qoo_level {
 static inline bool qoo_has(enum qoo_level level, enum qoo_level what) {
 	return (level & what) == what;
 }
+/* What anybody may do of whom, of what and where nothing else was said: everything, but to
+ * close what others have opened. */
+#define QOO_USUAL (QOO_MOVE | QOO_USE | QOO_OPEN)
 
 /* What was said of a window, or of what is on a desktop: for everybody, and
  * for some by name (0: nobody in that place). */
@@ -259,7 +262,6 @@ struct qoo_person {
 	uint32_t asked, asked_at; // the notification that asks about it, and since when
 	enum qoo_level level; // in general
 	enum qoo_level most;  // and never more than this
-	bool opens; // may open apps even where they may only look, and use those
 	struct qoo_keep keep[QOO_MAX_KEEPS]; // where they are kept to, and nowhere
 	int nkeeps;                          // else (0: they are not being kept)
 	struct qoo_had *had; // what they may do, before something was said (access.c)
@@ -423,6 +425,7 @@ struct qoo_hit {
 	double sx, sy;
 	uint32_t edges;
 	enum qoo_control control;
+	bool whole; // a title, and all of the window is that: they may not click in it
 	struct qoo_layer *layer;           // surface belongs to a layer-shell client
 	struct qoo_cursor *launcher_owner;
 	uint32_t toast_id;
@@ -769,6 +772,8 @@ struct qoo_cursor {
 	/* The window that they pressed and may not use, where, and until when they
 	 * are told so there. (0: none.) */
 	uint32_t refused, refused_till;
+	enum qoo_level refused_to; // what they may not do with it: use, move or close
+	uint32_t held_whole; // pressed as something to take, and not to click in
 	double refused_x, refused_y;
 	struct wl_event_source *tip_timer;
 	/* Someone is pointing at its name in the panel: a ring shows where it is. */
@@ -1358,7 +1363,8 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE *out);
 void qoo_panel_hover(struct qoo_cursor *cursor);
 void qoo_panel_drag_end(struct qoo_cursor *cursor);
-void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+void qoo_panel_refused(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
+	enum qoo_level what);
 void qoo_panel_cursor_gone(struct qoo_cursor *cursor);
 void qoo_panel_tips(struct qoo_server *server, FILE *out);
 #define QOO_HALO_SIZE 92 // the ring that shows where a qooer is
@@ -1419,10 +1425,26 @@ struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark)
 #define QOO_NOT_IN_PICTURE "that place is on another screen than the one in that picture"
 #define QOO_NOT_TO_MOVE "this qooer may not move, resize or put away that window"
 #define QOO_NOT_TO_CLOSE "this qooer may not close that window"
+#define QOO_NOT_TO_TYPE "this qooer may not click, scroll or type in that window"
 struct qoo_grant *qoo_lent(struct qoo_cursor *cursor);
 bool qoo_cursor_program(struct qoo_cursor *cursor);
 const char *qoo_level_name(enum qoo_level level);
+void qoo_level_write(FILE *out, enum qoo_level level, bool window);
 int qoo_level_by_name(const char *name);
+int qoo_level_lent(const char *how);
+/* Each of the things that is switched on or off for somebody, as it is offered in the
+ * menus, in Qooers and where a cursor is lent. */
+enum qoo_can { QOO_CAN_SEE, QOO_CAN_MOVE, QOO_CAN_TYPE, QOO_CAN_CLOSE, QOO_CAN_OPEN,
+	QOO_CAN_BOX, QOO_CANS };
+extern const struct qoo_can_words {
+	enum qoo_level level;
+	const char *name, *word, *label, *says;
+} qoo_cans[QOO_CANS];
+int qoo_cans_of(bool window, enum qoo_can which[QOO_CANS]);
+bool qoo_level_on_for(enum qoo_level level, enum qoo_can can);
+enum qoo_level qoo_level_switch(enum qoo_level level, enum qoo_can can);
+const char *qoo_level_short(enum qoo_level level);
+const char *qoo_can_never(struct qoo_person *who, enum qoo_can can, bool window);
 void qoo_level_words(enum qoo_level level, const char *what, const char *it, char *text,
 	size_t size);
 enum qoo_level qoo_access_said(const struct qoo_access *access, uint32_t who);
@@ -1456,6 +1478,7 @@ enum qoo_level qoo_level_of(struct qoo_person *who, struct qoo_toplevel *topleve
 bool qoo_may(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel,
 	enum qoo_level level);
 bool qoo_may_use(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
+bool qoo_may_touch(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 bool qoo_may_open(struct qoo_cursor *cursor);
 bool qoo_may_open_on(struct qoo_person *who, struct qoo_output *output, int desktop);
 bool qoo_window_own(struct qoo_person *who, struct qoo_toplevel *toplevel);
@@ -1512,7 +1535,7 @@ bool qoo_person_forget(struct qoo_person *who);
 void qoo_person_clean(char *to, size_t size, const char *from);
 struct qoo_cursor *qoo_person_cursor(struct qoo_person *who);
 enum qoo_level qoo_level_chosen(struct qoo_server *server, bool agent);
-void qoo_person_level(struct qoo_person *who, enum qoo_level level, bool opens);
+void qoo_person_level(struct qoo_person *who, enum qoo_level level);
 void qoo_person_lent(struct qoo_person *who, enum qoo_level level, bool view);
 bool qoo_person_admin(struct qoo_person *who, bool admin);
 bool qoo_people_owned(struct qoo_server *server);
@@ -1855,7 +1878,9 @@ void qoo_capture_init(struct qoo_server *server);
 struct qoo_cseat *qoo_cursor_typing_target(struct qoo_cursor *cursor,
 	struct wlr_surface **surface);
 struct qoo_cursor *qoo_cursor_most_recent(struct qoo_server *server);
-const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly);
+const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly,
+	uint32_t button, bool held);
+bool qoo_hit_settle(struct qoo_cursor *cursor, struct qoo_hit *hit);
 bool qoo_cursor_unheard(struct qoo_cursor *cursor);
 const char *qoo_cursor_keys_to(struct qoo_cursor *cursor);
 void qoo_cursor_hit_there(struct qoo_cursor *cursor, double lx, double ly,
@@ -1979,7 +2004,8 @@ void qoo_cursor_unpark(struct qoo_cursor *cursor);
 void qoo_sheet_renumber(struct qoo_output *output, int index, int by);
 void qoo_qooers_renumber(struct qoo_output *output, int index);
 void qoo_qooers_open(struct qoo_cursor *cursor, const char *tab, uint32_t who);
-void qoo_agents_usually(struct qoo_server *server, int may);
+enum qoo_level qoo_agents_level(struct qoo_server *server);
+void qoo_agents_switch(struct qoo_server *server, enum qoo_can can);
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);

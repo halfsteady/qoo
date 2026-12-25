@@ -250,7 +250,8 @@ the main screen, and may decide that, is asked on the desktop, with what the win
 called, what the agent could do then, and what it says for itself (at most 120 bytes).
 
 - It asks to `see` it, to `use` it (to click and type in it as well; also if it says
-  nothing), or for `all` of it (to move, resize and close it as well). It can be any window
+  nothing), or for `all` of it (to move, resize and close it as well); or for some of that,
+  as in `see+move`. What it may do already stays. It can be any window
   that `windows` tells it of, also one that is only a box there. An agent that only watches
   can ask to see one, and no more.
 - The answer is a name for the question, at once: `"request": "W…", "state": "pending"`.
@@ -342,8 +343,8 @@ whatever the screen is showing.
     qooctl audiences ; qooctl audience 1 end
 
 Once somebody looks at a desktop they are in the menu of each window on it
-(right-click its title), with a row of what they may see of it: *Nothing*, a
-grey *Box*, or *Look*. A window that is shown to somebody has *Seen by Robin* in
+(right-click its title), with a row of what they may do with it: *See* it, or a
+*Grey box* in its place, or neither. A window that is shown to somebody has *Seen by Robin* in
 its title and an eye on its button in the bar. What they see of all the windows
 you have not chosen for, also ones you open later, is on their page in **Qooers**
 (in *Apps*), where *Show out* ends their view.
@@ -379,7 +380,7 @@ though not what.
 start the VNC server without `-d`:
 
     qooctl audience new input=on HEADLESS-1 1 Robin   # → its "id" and "socket"
-    qooctl audience 1 window 5 use                  # or, from its menu: *Use*
+    qooctl audience 1 window 5 use                  # or, from its menu: *Type*
 
 (`new-bound` and `new-strict` are for a program that stays connected: `qooctl`
 leaves once it has its answer, and such an audience ends with that.)
@@ -465,7 +466,7 @@ it. If you lend your own cursor (`qooctl share 1 ...`) none of this applies:
 whose click it is cannot be told.
 
 To keep it from even seeing what is yours, **keep it to a desktop**:
-right-click its pill in the panel and choose *Nothing* for the desktops it
+right-click its pill in the panel and turn *See* off for the desktops it
 should not use, or *Keep it to* the one it is on (`qooctl desktop-open
 HEADLESS-1 2 3 off` keeps cursor 3 off desktop 2). It is then told nothing about the windows on
 the others and cannot go there or send a window there; on the ones it may
@@ -653,27 +654,34 @@ otherwise). Whoever sits at the main screen is an **admin**: they may do
 everything, and say what the others may. Nothing that is said of everybody takes
 that from an admin, and nothing can be said of them by name: to limit somebody, turn
 off *Admin* first. (The first one at the main screen always starts as an admin. Of
-the others there it is remembered.) For all others there is one ladder:
+the others there it is remembered.) For all others there are switches, each on or off, in
+whatever combination you like:
 
 | | |
 |---|---|
-| *Nothing* | it is not there for them: no window, no name, no picture (in a picture of a screen where it is, that place is grey) |
-| *Box* | a grey box where it is, and nothing of what is in it |
-| *Look* | they see it |
-| *Use* | they click, scroll and type in it |
-| *All* | they move, resize, minimize and close it too |
+| *See* | what is in a window, and where it is |
+| *Move & resize* | also tile it, minimize it, pin it, send it to another desktop |
+| *Click & type* | work in it: click, scroll, type, drop things into it |
+| *Close* | close it from qoo |
+| *Open apps* | open their own. Those are theirs, and they do all of this with them |
 
-In general, though not of one window or desktop, there is a step between *Look*
-and *Use*: with **Own apps** somebody may open apps and do everything with those,
-and only looks at the rest. With *Look* alone they open nothing.
+To move, use or close something one has to see it: turn one of those on and *See* comes
+along, turn *See* off and they go. With *See* off it is not there for them: no window, no
+name, no picture (in a picture of a screen where it is, that place is grey). Or turn on
+*Show a grey box*, and they see that there is something, and nothing of what is in it.
+In a window that they may move and not click in, any place of it does what its title does.
+*Close* is about qoo's own ways to close a window: an app that has a *Quit* of its own can
+be closed by whoever may click in it. *Open apps* is said of somebody in general or of a
+desktop, not of a single window.
 
-As it comes, everybody may do **all**. To say something else:
+As it comes, everybody may do everything but **close** what others have opened. To say
+something else:
 
 - in general: on their page in **Qooers**, or right-click somebody's pill. There you
   also make somebody an admin;
 - on a **desktop**: right-click it in the bar, for everybody or one of them. A
-  desktop of somebody's own is one where the others may do *Nothing*, or only
-  *Look*. Who is on a desktop that is closed to them is taken to one that is not,
+  desktop of somebody's own is one that the others do not *See*, or where that is
+  all that is on. Who is on a desktop that is closed to them is taken to one that is not,
   and somebody with a screen of their own waits there if there is none;
 - for a while: *Keep them to* the desktop they are on, in their menu: off all
   others, of every screen, also ones that are added later. *Remove this limit* is
@@ -681,17 +689,23 @@ As it comes, everybody may do **all**. To say something else:
 - for a **window**: right-click its title, for everybody or one of them.
 
 What is nearest counts: a window before its desktop, and that before what is
-said in general; somebody by name before everybody. What somebody has opened is
+said in general; somebody by name before everybody. *Reset* takes back what was said, and
+then the next of these counts again. What somebody has opened is
 theirs, all of it, where they may open apps. On a desktop where they may only look,
 or see boxes, that goes for their own windows too, unless something else is said
-of them in that very window. *Own apps* is said of somebody in general: it counts on
-every desktop of which nothing else was said. Take something away and it is so at
+of them in that very window. So for somebody to work in their own apps and only see the
+rest, leave *See* and *Open apps* on for them in general, and nothing else. Take something away and it is so at
 once, in the middle of a word if need be.
 
     qooctl people                                  # everybody, and what they may do
-    qooctl person everyone window 5 see            # nothing, box, see, use, all; default
+    qooctl person everyone window 5 see            # see, move, type, close, open: with a + between
+    qooctl person 3 window 5 see+move              # or nothing, box, all; default: nothing is said
     qooctl person 3 desktop HEADLESS-1 2 nothing
-    qooctl person 3 level see ; qooctl person 3 admin on
+    qooctl person 3 level use+move ; qooctl person 3 admin on       # (use is see+type+open)
+
+In what `people`, `shares` and an agent's `windows` answer, `can` is the list of what is on:
+`["see", "move", "type", "open"]`. `level` beside it is one word, for programs from before
+there were switches: the last of *nothing*, *box*, *see*, *use* and *all* that is in it whole.
 
 **Qooers** has all of it in one place. It is an app for admins, in *Apps* and, on
 the main screen, behind *Admin* in the bar:
