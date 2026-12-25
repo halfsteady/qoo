@@ -976,6 +976,11 @@ struct qoo_toplevel {
 	bool sticky;           // pinned to every desktop of its screen
 	char seen_by[96];      // the audiences that are shown it, by name
 	struct wlr_box unfull; // frame box from before it went full screen
+	/* A smaller home brought it within reach. Return it unless it has moved. */
+	struct {
+		uint64_t home;
+		int x, y, from_x, from_y;
+	} fitted;
 
 	/* The screen and desktop it lives on. It is on screen only while that
 	 * desktop is the one its screen is showing. */
@@ -1194,6 +1199,10 @@ void qoo_homes_init(struct qoo_server *server);
 void qoo_homes_finish(struct qoo_server *server);
 struct qoo_output *qoo_home_host(struct qoo_server *server, uint64_t id);
 struct qoo_output *qoo_home_create(struct qoo_server *server, uint64_t id);
+bool qoo_home_size_valid(int width, int height);
+bool qoo_home_resize(struct qoo_output *out, int width, int height);
+bool qoo_view_home_room(struct qoo_output *out, int width, int height);
+void qoo_own_match_home(struct qoo_cursor *cursor, struct qoo_output *out);
 const char *qoo_homes_records(struct qoo_server *server, bool views);
 void qoo_homes_update(struct qoo_server *server, bool views, const char *records);
 struct qoo_output *qoo_reopen_home(struct qoo_server *server, struct qoo_launch *launch);
@@ -2032,6 +2041,10 @@ void qoo_toplevels_ask_first(struct qoo_toplevel **order, int n, bool anywhere);
 struct qoo_toplevel *qoo_toplevel_parent(struct qoo_toplevel *toplevel);
 void qoo_toplevel_frame_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
 void qoo_toplevel_floating_box(struct qoo_toplevel *toplevel, struct wlr_box *box);
+/* Recover the position before a smaller home moved this window into
+ * reach. Leaves x and y alone off a home, on a home that hasn't shrunk,
+ * or if the window has since been moved by hand. */
+void qoo_home_original(struct qoo_toplevel *w, int *x, int *y);
 void qoo_toplevel_resize(struct qoo_toplevel *toplevel, const struct wlr_box *box,
 	uint32_t edges);
 void qoo_toplevel_set_frame_box(struct qoo_toplevel *toplevel,

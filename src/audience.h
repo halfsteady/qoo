@@ -110,6 +110,7 @@ struct qoo_audience {
 	/* A screen of somebody's own (own.c): what there is on it besides. */
 	bool own;
 	struct qoo_cursor *cursor;     // theirs, for as long as there is this
+	struct wl_event_source *home_size; // let a resize settle before moving windows
 	struct wlr_scene_tree *over;   // all that is in front of the windows
 	struct wlr_scene_rect *side[4]; // round a desktop that ends in the picture
 	struct wlr_scene_rect *snap;   // where the window they carry would go
