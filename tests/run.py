@@ -5725,8 +5725,9 @@ def test_reopen_window_limit_changed(s):
         q.cmd("person", robin.who, "level", "nothing")
         assert not robin.see()["windows"], w
     with home.session("third") as q:
-        robin = Own(q, "Robin")
+        robin = Own(q, "Robin", home=True)
         q.cmd("person", robin.who, "level", "all")
+        robin.cmd("desktop", 1)
         home.offer(q, 1)
         home.back(q)
         w = titled(q, "SCRIBBLE_MARKER")
@@ -13318,7 +13319,9 @@ def test_a_screen_goes_from_under_an_agent(s):
         who = s.cmd("person", "new", text=f"Alex {n}")["person"]["id"]
         s.cmd("person", who, "level", "nothing")
         s.cmd("person", who, "desktop", "SIDE", 2, "use")
-        alex = Own(s, f"Alex {n}")
+        alex = Own(s, f"Alex {n}", home=True)
+        assert not s.q.cmd("desktop", alex.cursor, "screen", home, 1)["ok"]
+        alex.cmd("desktop", "screen", "SIDE", 2)
         alex.cmd("move", 300, 300)
         assert s.cursors()[alex.cursor]["output"] == "SIDE", s.cursors()
         share, agent = lend(s, f"agent {n}")
@@ -17702,6 +17705,9 @@ def shared_start(s, reply):
     if not reply["joined"] and one.get("home"):
         screen = s.cmd("desktops")["screens"][0]
         s.cmd("desktop", one["cursor"], screen["current"])
+        # Turning to a desktop can focus a spare window. These tests
+        # start with a new viewer who hasn't chosen a window yet.
+        s.cmd("focus", one["cursor"], "none")
         return next(a for a in s.cmd("audiences")["audiences"] if a["id"] == one["id"])
     return one
 
@@ -18154,6 +18160,177 @@ def test_homes_backdrop(s):
         assert alex.pixel(160, 360) == after
         q.cmd("home-backdrop", f"home:{alex.who}")
         assert alex.pixel(160, 360) == before
+
+
+def test_homes_admitted_later(s):
+    """Waiting, admission, a first visit and being kept out can span restarts."""
+    home = Reopening(s)
+    with home.session("pending") as q:
+        q.cmd("person", "signed", "ts:9", "alex@example.com", "Alex")
+        assert not homes(q)
+    with home.session("admit") as q:
+        who = person(q, "Alex")
+        assert not homes(q)
+        q.cmd("person", who, "enter", "on")
+        assert not homes(q)
+    with home.session("first") as q:
+        who = person(q, "Alex")
+        assert not homes(q)
+        a = q.cmd("audience", "new", f"person={who}", "screen=800x600")["audience"]
+        assert a["home"] == who
+        q.cmd("desktop-name", f"home:{who}", 1, text="Studio")
+        q.cmd("person", who, "enter", "off")
+        assert a["cursor"] not in q.cursors()
+    with home.session("again") as q:
+        who = person(q, "Alex")
+        assert not q.q.cmd("audience", "new", f"person={who}", "screen=800x600")["ok"]
+        q.cmd("person", who, "enter", "on")
+        a = q.cmd("audience", "new", f"person={who}", "screen=800x600")["audience"]
+        assert a["home"] == who and homes(q)[who]["name"] == "Studio"
+
+
+def test_homes_invitation_after_forget(s):
+    """An invitation is for one enrollment. A new Kim cannot use the old Kim's place."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex, kim = Own(q, "Alex", home=True), Own(q, "Kim", home=True)
+        level(q, kim.cursor, "desktop", f"home:{alex.who}", 1, "all")
+        kim.cmd("desktop", "home", alex.who)
+        q.cmd("cursor-name", alex.cursor, text="Alex Two")
+        q.cmd("audience", kim.id, "end")
+        q.cmd("person", kim.who, "forget")
+    with home.session("again") as q:
+        alex = Own(q, "Alex Two", home=True)
+        kim = Own(q, "Kim", home=True)
+        assert set(homes(q, kim.cursor)) == {kim.who}
+        assert not q.q.cmd("desktop", kim.cursor, "home", alex.who)["ok"]
+        w = q.spawn_window(alex.cursor, "foot -T private -w 340x220 -e cat")["id"]
+        level(q, kim.cursor, "window", w, "all")
+        assert not q.q.cmd("desktop", kim.cursor, "home", alex.who)["ok"]
+        assert not kim.see()["windows"]
+
+
+def test_homes_switches(s):
+    """After restart Kim can move and Sam can close. Neither can type."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex, kim, sam = (Own(q, name, home=True) for name in ("Alex", "Kim", "Sam"))
+        study = f"home:{alex.who}"
+        level(q, "everyone", "desktop", study, 1, "see+move")
+        level(q, sam.cursor, "desktop", study, 1, "see+close")
+        q.cmd("cursor-name", alex.cursor, text="Alex Two")
+        q.cmd("cursor-name", sam.cursor, text="Sam Two")
+    with home.session("again") as q:
+        alex, kim, sam = (Own(q, name, "1600x900", home=True) for name in ("Alex Two", "Kim", "Sam Two"))
+        w = q.spawn_window(alex.cursor, "foot -T paper -w 400x250 -e cat")["id"]
+        q.cmd("place", w, 300, 200)
+        for one in (kim, sam):
+            one.cmd("desktop", "home", alex.who)
+            assert not q.q.cmd("click", one.cursor, *one.spot("paper", 100, 100))["ok"]
+        for one in (sam, kim):
+            x, y = one.spot("paper", 100, 12)
+            q.q.cmd("drag", one.cursor, x, y, x + 60, y + 40)
+            assert place(q, w) == ((300, 200) if one is sam else (360, 240))
+        denied = q.q.cmd("click", kim.cursor, *kim.spot("paper", -18, 14))
+        assert denied["code"] == "denied" and w in q.windows()
+        sam.cmd("click", *sam.spot("paper", -18, 14))
+        wait_for(lambda: w not in q.windows(), "Sam to close the window")
+
+
+def test_homes_reopen_full_and_pinned(s):
+    """Reopening a pin and a full-screen window recreates no public row or offer."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        one = Own(q, "Alex", home=True)
+        pin = home.launch(q, "notebook", one.cursor)
+        q.cmd("pin", pin, "desktops", "on")
+        full = home.launch(q, "scribble", one.cursor)
+        q.cmd("fullscreen", full, "on")
+        assert q.windows()[full]["desktop"] == 2
+    assert not read(home.state)
+    with home.session("again") as q:
+        home.offer(q, 0)
+        one = Own(q, "Alex", home=True)
+        home.offer(q, 2, one.cursor)
+        home.back(q, one.cursor)
+        pin = titled(q, "NOTEBOOK_MARKER")
+        other = titled(q, "SCRIBBLE_MARKER")
+        assert pin["every_desktop"] and pin["home"] == other["home"] == one.who
+        assert other["desktop"] == 1 and not other["fullscreen"]
+        one.cmd("desktop", 1)
+        assert not one.see()["windows"]
+
+
+def test_homes_atomic_save(s):
+    """An open reader keeps the old snapshot. Restart after a crash gets the new one."""
+    home = Reopening(s)
+    path = home.env["QOO_SETTINGS"] + ".homes"
+    with home.session("first", crash=True) as q:
+        alex = Own(q, "Alex", home=True)
+        study = f"home:{alex.who}"
+        q.cmd("desktop-name", study, 1, text="First")
+        with open(path) as old:
+            q.cmd("desktop-name", study, 1, text="Second")
+            assert os.fstat(old.fileno()).st_ino != os.stat(path).st_ino
+            assert "First" in old.read() and "Second" in read(path)
+            assert os.stat(path).st_mode & 0o777 == 0o600
+    with home.session("again") as q:
+        assert homes(q)[person(q, "Alex")]["name"] == "Second"
+
+
+def test_homes_single_writer(s):
+    """While the private store is locked, a second session cannot read or replace it."""
+    home = Reopening(s)
+    path = home.env["QOO_SETTINGS"] + ".homes"
+    with home.session("first") as q:
+        alex = Own(q, "Alex", home=True)
+        q.cmd("desktop-name", f"home:{alex.who}", 1, text="First")
+        good = read(path)
+        with home.session("second") as other:
+            second = Own(other, "Alex", home=True)
+            assert not homes(other)[second.who]["name"]
+            other.cmd("desktop-name", f"home:{second.who}", 1, text="Temporary")
+        assert read(path) == good
+    with home.session("again") as q:
+        assert homes(q)[person(q, "Alex")]["name"] == "First"
+
+
+def test_homes_reserved_records(s):
+    """Old public files cannot supply a view or an offer for a reserved connector."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        q.cmd("desktop-infinite", "HEADLESS-1", 1, "on")
+        look(q, 1, "pan", 300, -170)
+        home.launch(q, "scribble")
+    for path in (home.views, home.state):
+        text = read(path)
+        assert "HEADLESS-1" in text
+        with open(path, "w") as f:
+            f.write(text.replace("HEADLESS-1", "HOME-0000000000000001"))
+    with home.session("again") as q:
+        home.offer(q, 0)
+        assert look(q, 1)["x"] == 0
+        one = Own(q, "Alex", home=True)
+        home.offer(q, 0, one.cursor)
+        assert not q.windows()
+    assert "HOME-" not in read(home.state) + read(home.views)
+
+
+def test_homes_widget_page(s):
+    """A marked page requested from home arrives on that desktop from its first map."""
+    alex, kim = (Own(s, name, home=True) for name in ("Alex", "Kim"))
+    mark = s.cmd("widget-page", text=f"by={alex.cursor}\nnear=1\npage=study\nwidth=400\nheight=300\n")["mark"]
+    w = s.spawn_window(1, f"env QOO_WIDGET_PAGE={mark} foot -T StudyPage -w 400x300 -e cat")
+    assert w.get("widget") and w["page"] == "study" and w["opened_by"] == alex.who, w
+    assert w["output"] is None and w["home"] == alex.who, w
+    assert s.cmd("widget-page", "came")["window"] == w["id"]
+    assert alex.spot("StudyPage") and not kim.see()["windows"]
+    assert not any(w["id"] in row for row in s.cmd("desktops")["screens"][0]["windows"])
+    assert not s.q.cmd("shot", "screen", f"home:{alex.who}")["ok"]
+    alex.cmd("desktop", 1)
+    assert not alex.see()["windows"]
+    alex.cmd("desktop", "home")
+    assert alex.spot("StudyPage")
 
 
 def test_homes_accounts(s):
@@ -21751,7 +21928,7 @@ def test_coming_in_as_somebody_else(s):
     assert people()["Sam"]["audience"] is None and not people()["Sam"]["named"]
     one = wait_for(lambda: yours().get("Work one"), "it to be told")
     assert one == {"id": told["account"][4:], "name": "Work one", "color": told["color"], "here": True,
-                   "desktop": "Desktop 1"}, one
+                   "desktop": "Home"}, one
     # As themselves beside it, and as another: each has a screen, and what is said of one is so for that.
     mine, films = come(me, "name=x").viewer(), come(me, "new=Films").viewer()
     # The page hears which one it is, for coming back when it was new. As themselves they are none.
@@ -21763,6 +21940,9 @@ def test_coming_in_as_somebody_else(s):
         assert (said.get("as"), said.get("color")) == which, said
     assert len({people()[n]["audience"] for n in ("Sam", "Work one", "Films")}) == 3
     out = screen_name(s)
+    assert yours()["Films"]["desktop"] == "Home"
+    for name in ("Work one", "Films"):
+        s.cmd("desktop", people()[name]["cursor"], 1)
     s.cmd("person", people()["Work one"]["id"], "level", "nothing")
     s.cmd("person", people()["Work one"]["id"], "desktop", out, 2, "all")
     wait_for(lambda: yours()["Work one"]["desktop"] == "Desktop 2", "it to be where it may be")
@@ -24193,6 +24373,11 @@ def test_waiting_for_a_desktop(s):
     assert alex.desktop() == 2 and kim.desktop() == 1
     assert red in s.windows()
     s.alive()
+
+
+# Kim is kept to a monitor. A new visitor without that restriction
+# would still have an open desktop at home.
+test_waiting_for_a_desktop.settings = "person.1=Kim|all|#123456\nkept=n:Kim=HEADLESS-1:1\n"
 
 
 def items(s, cursor=None):
@@ -26785,6 +26970,9 @@ TESTS = [
     test_homes_archive, test_homes_slow_start, test_homes_foreign,
     test_homes_invited_people_stay, test_homes_move_offer,
     test_homes_backdrop,
+    test_homes_admitted_later, test_homes_invitation_after_forget, test_homes_switches,
+    test_homes_reopen_full_and_pinned, test_homes_atomic_save, test_homes_single_writer,
+    test_homes_reserved_records, test_homes_widget_page,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,

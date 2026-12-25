@@ -2008,7 +2008,8 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			scale, dx, dy);
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "desktop")) {
-		/* desktop CURSOR N|next|prev [take]: on the screen that cursor is at */
+		/* desktop CURSOR N|next|prev [take], home [PERSON], or
+		 * screen NAME N to visit a particular monitor from one's own screen. */
 		struct qoo_cursor *cursor = arg_cursor(server, &rest, out);
 		if (!cursor) return;
 		struct qoo_output *output = qoo_cursor_output(cursor);
@@ -2030,6 +2031,14 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			}
 			qoo_homes_describe(server, cursor, out);
 			return;
+		}
+		if (!strcmp(which, "screen") && cursor->own) {
+			output = qoo_output_by_name(server, qoo_next_word(&rest));
+			if (!output || wlr_box_empty(&output->box)) {
+				reply_error(out, "no such screen, or it is off (see outputs)");
+				return;
+			}
+			which = qoo_next_word(&rest);
 		}
 		/* (From the one showing; for a program's cursor, from the one it is on.) */
 		int on = qoo_cursor_roams(cursor) ? qoo_cursor_desktop(cursor, NULL) :
