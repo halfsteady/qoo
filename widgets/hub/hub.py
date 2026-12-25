@@ -1110,13 +1110,15 @@ class Page:
         if not page.browser():
             return log(f"{self}: there is no browser for it")
         for w in (await self.windows()).values(): # (it is still there, from before we were started again)
-            if w.get("kept") and w["kept"] == self.about.get("kept"):
+            if w.get("widget") and [w["id"], w.get("pid")] == self.about["page"].get("window"):
                 self.window = w["id"]
+                self.look(w)
         if not self.window and not await self.start(url, size, profile, places):
             if self.soon_gone:
                 await self.hub.remove(self)
             return
         self.about["page"]["shown"] = True
+        self.about["page"]["window"] = [self.window, (await self.windows()).get(self.window, {}).get("pid")]
         self.kept.save()
         log(f"{self}: window {self.window}")
         await self.follow()
@@ -1154,13 +1156,19 @@ class Page:
                     self.window = None
                     await self.hub.remove(self)
                 return
-            if w.get("kept") and w["kept"] != self.about.get("kept"):
-                self.about["kept"], self.about["size"] = w["kept"], [w["width"], w["height"]]
-                self.kept.save()
+            self.look(w)
+
+    def look(self, w):
+        """Where it is, and who may do what with it."""
+        if w and w.get("kept") and w["kept"] != self.about.get("kept"):
+            self.about["kept"], self.about["size"] = w["kept"], [w["width"], w["height"]]
+            self.kept.save()
 
     async def end(self):
         self.gone = True
         if self.window:
+            if not self.hub.qoo.ended: # (something may have been said of it since the last time)
+                self.look((await self.windows()).get(self.window))
             await self.hub.qoo.cmd("close", self.window)
 
 

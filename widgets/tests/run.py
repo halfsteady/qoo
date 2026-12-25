@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import run as qoo_tests  # noqa: E402
-from run import pick, sheet, sheet_row, click_row  # noqa: E402
+from run import Own, pick, mine_rows, sheet, sheet_row, click_row  # noqa: E402
 
 OUT = os.environ.get("OUT", "/out")
 FROM = os.environ.get("QOO_WIDGETS_FROM") or os.path.join(ROOT, "widgets") # (or a bundle's bin)
@@ -58,6 +58,7 @@ class Session:
     """A qoo with a hub beside it."""
 
     def __init__(self, name, **kw):
+        self.name, self.how = name, kw
         os.environ["PATH"] = f"{FROM}:" + os.environ["PATH"].replace(f"{FROM}:", "") # (as it is installed)
         self.s = qoo_tests.Session(name, **kw)
         self.dir = self.s.dir
@@ -88,6 +89,15 @@ class Session:
         if self.hub.poll() is None:
             self.run("quit")
             self.hub.wait(6)
+
+    def again(self):
+        """qoo ends, and what runs them with it; both start anew, with what was kept."""
+        self.s.cmd("quit")
+        self.hub.wait(6)
+        self.s.proc.wait(6)
+        self.s = qoo_tests.Session(f"{self.name}-again", **{**self.how, "env": {**(self.how.get("env") or {}), "HOME": self.dir}})
+        self.env.update({k: self.s.env[k] for k in ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "QOO_SOCKET")})
+        self.serve()
 
     def run(self, *words):
         r = subprocess.run([f"{FROM}/qoo-widgets", *map(str, words)], env=self.env, capture_output=True, text=True)
@@ -560,6 +570,160 @@ def test_rights_stay():
         assert "limits=" not in q.about(id)["kept"], q.about(id) # (that is said of the desktop, and not of this one)
 
 
+class Shared:
+    """A widget of Alex's, whom it was shared with, and what each of them can do with it."""
+
+    def __init__(self, q, kind="note"):
+        self.q = q
+        self.come()
+        self.id = q.call(op="add", id=kind, by=self.alex.cursor, place={"output": "HEADLESS-1", "desktop": 1, "x": 300, "y": 200})["id"]
+        q.window(self.id)
+        wait_for(lambda: "near" not in q.about(self.id).get("kept", "near"), "where it is")
+
+    def come(self):
+        self.alex, self.kim, self.robin = (Own(self.q.s, name) for name in ("Alex", "Kim", "Robin"))
+
+    def say(self, who, level):
+        self.q.cmd("person", who if who == "everyone" else who.who, "shared", self.q.window(self.id)["id"], level)
+
+    def may(self):
+        """What Alex, Kim and Robin may, and nobody else is asked."""
+        title = self.q.window(self.id)["title"]
+
+        def one(who):
+            there = [w for w in who.see()["windows"] if w.get("title") == title]
+            return there and ("use" if self.q.s.q.cmd("click", who.cursor, *who.spot(title))["ok"] else "see") or "nothing"
+        return one(self.alex), one(self.kim), one(self.robin)
+
+    def with_kim_only(self, when):
+        w = self.q.window(self.id)
+        assert w["opened_by"] == self.alex.who and "access" not in w, (when, w)
+        assert w.get("shared") == {"everyone": "nothing", "people": {str(self.kim.who): "use"}}, (when, w)
+        assert self.may() == ("use", "use", "nothing"), (when, self.may())
+
+
+def test_shared_stays():
+    """Whom somebody shared theirs with, and nobody else, has it however it comes again: changed,
+    fallen over, put back, after an error of what runs it, and when qoo starts anew."""
+    with Session("shared_stays") as q:
+        it = Shared(q)
+        id = it.id
+        assert it.may() == ("use", "use", "use")
+        it.say("everyone", "nothing")
+        it.say(it.kim, "use")
+        it.with_kim_only("at first")
+        q.stop() # (at once)
+        q.serve()
+        it.with_kim_only("started again")
+        first = q.window(id)["pid"]
+        os.kill(first, 9)
+        wait_for(lambda: q.window(id)["pid"] != first, "it to come again")
+        it.with_kim_only("fallen over")
+        q.call(op="do", id=id, what="remove", by=it.alex.cursor)
+        wait_for(lambda: not q.cmd("windows")["windows"], "it to go")
+        q.call(op="back", id=id, by=1) # (by somebody else: it is still Alex's)
+        q.window(id)
+        it.with_kim_only("put back")
+        q.source(HEARS, id)
+        q.kept(id)
+        wait_for(lambda: q.window(id)["title"] == "Hears", "it to be another")
+        it.with_kim_only("changed")
+        q.hub.kill()
+        q.hub.wait()
+        wait_for(lambda: not q.cmd("windows")["windows"], "it to go")
+        q.serve()
+        it.with_kim_only("after an error")
+        q.again()
+        it.come()
+        it.with_kim_only("in another run of qoo")
+
+        # It is still theirs to change, and what they say of all that they open is not of this one.
+        it.say("everyone", "see")
+        it.say(it.kim, "default")
+        assert it.may() == ("use", "see", "see")
+        it.say("everyone", "default")
+        q.cmd("person", it.alex.who, "gives", "everyone", "nothing")
+        assert it.may() == ("use", "use", "use")
+        q.stop()
+        q.serve()
+        assert "shared" not in q.window(id) and it.may() == ("use", "use", "use"), q.window(id)
+        other = q.window(q.call(op="add", id="note", by=it.alex.cursor)["id"])
+        assert other["shared"] == {"everyone": "nothing", "people": {}}, other
+
+
+def test_shared_is_damaged():
+    """What cannot be read of whom one is shared with gives it to nobody; it is still its owner's,
+    who can say again what it is, and an admin's."""
+    with Session("shared_damaged") as q:
+        it = Shared(q)
+        path = os.path.join(q.dir, "data", "on", it.id, "about.json")
+        for said, kim, robin in (
+                ("what", "nothing", "nothing"),
+                ("*=wat", "nothing", "nothing"),
+                ("*=use,n:Kim=se", "nothing", "nothing"),
+                ("*=nothing,n:Kim=see,n:Robin=", "see", "nothing"),
+                ("*=see,n:Somebody=use", "see", "see")): # (they are not known any more: that is no damage)
+            q.stop()
+            about = q.about(it.id)
+            assert re.search(r"^shared=", about["kept"], re.M), about
+            about["kept"] = re.sub(r"(?m)^shared=.*$", f"shared={said}", about["kept"])
+            with open(path, "w") as f:
+                json.dump(about, f)
+            q.serve()
+            w = q.window(it.id)
+            assert it.may() == ("use", kim, robin), (said, it.may(), w)
+            assert w["opened_by"] == it.alex.who and q.cmd("click", 1, w["x"] + 60, w["y"] + 60)["ok"], (said, w)
+        it.say("everyone", "nothing")
+        it.say(it.kim, "use")
+        it.with_kim_only("said again")
+
+
+def test_mine_has_widgets():
+    """What somebody has open, in Mine: widgets and windows each by themselves; one is gone to, brought and
+    taken away from there."""
+    with Session("mine") as q:
+        alex = Own(q.s, "Alex", "1600x900")
+        ids = [q.call(op="add", id=kind, by=alex.cursor, place={"output": "HEADLESS-1", "desktop": d, "x": 60, "y": 80})["id"]
+               for kind, d in (("clock", 1), ("todo", 3))]
+        clock, todo = (q.window(id)["id"] for id in ids)
+        term = q.s.spawn_window(alex.cursor, "foot -T plans -w 420x300 -e cat")["id"]
+        q.window(q.call(op="add", id="note", by=1)["id"]) # (somebody else's)
+        rows = lambda prefix="": mine_rows(q.s, alex.cursor, prefix)
+        cards = lambda: {int(i[5:]) for i in rows("card-")}
+        alex.cmd("sheet", "mine")
+        chips = {i: r["label"].split() for i, r in rows("kind-").items()}
+        assert chips == {"kind-all": ["All", "3"], "kind-apps": ["Apps", "1"], "kind-widgets": ["Widgets", "2"]}, chips
+        assert cards() == {clock, todo, term}, rows()
+        click_row(q.s, "kind-apps", alex.cursor)
+        assert cards() == {term}, rows()
+        click_row(q.s, "kind-widgets", alex.cursor)
+        assert cards() == {clock, todo}, rows()
+
+        # There: it is above the windows, as from the list of widgets.
+        click_row(q.s, f"card-{todo}", alex.cursor)
+        click_row(q.s, "go", alex.cursor)
+        wait_for(lambda: alex.desktop() == 3 and sheet(q.s, alex.cursor) is None, "them to be there")
+        assert q.window(ids[1])["on_top"] and q.window(ids[1])["desktop"] == 3, q.window(ids[1])
+        # Here: about where they point.
+        alex.cmd("sheet", "mine")
+        click_row(q.s, "kind-widgets", alex.cursor)
+        click_row(q.s, f"card-{todo}", alex.cursor)
+        assert "bring" not in rows(), rows()
+        click_row(q.s, f"card-{clock}", alex.cursor)
+        click_row(q.s, "bring", alex.cursor)
+        wait_for(lambda: q.window(ids[0])["desktop"] == 3 and sheet(q.s, alex.cursor) is None, "it to come")
+        wait_for(lambda: "desktop=3" in q.about(ids[0])["kept"], "that to be kept")
+        # Away, and that one alone.
+        alex.cmd("sheet", "mine")
+        click_row(q.s, f"card-{clock}", alex.cursor)
+        click_row(q.s, "close-it", alex.cursor)
+        wait_for(lambda: cards() == {todo, term}, rows)
+        wait_for(lambda: ids[0] not in [w["id"] for w in q.run("list")["widgets"]], "it to be taken away")
+        assert q.call(op="back", id=ids[0], by=alex.cursor)["ok"]
+        assert q.window(ids[0])["opened_by"] == alex.who and q.window(ids[0])["desktop"] == 3
+        wait_for(lambda: len(cards()) == 3, "it to be there again")
+
+
 def test_from_its_menu():
     with Session("menu") as q:
         id = q.source(HEARS)
@@ -679,6 +843,43 @@ export default () => <Col><Button h={200} onClick={() => asPage("example.com/a?b
         assert p["desktop"] == 2 and p["kept"] == kept, (p, kept)
         q.cmd("close", p["id"])
         wait_for(lambda: not q.run("list")["widgets"], "it to be forgotten", timeout=8)
+
+
+def test_page_shared():
+    """What is said of a page counts too when it is taken away, or what runs them fails, right after; and
+    then it is not there twice."""
+    os.environ["QOO_WIDGETS_BROWSER"] = f"{HERE}/fake-browser"
+    with Session("page_shared") as q:
+        alex, kim = Own(q.s, "Alex"), Own(q.s, "Kim")
+        id = q.source("""
+export const widget = {name: "Site", size: [300, 200]};
+export default () => <Col><Button h={200} onClick={() => asPage("example.com/")}>Go</Button></Col>;
+""")
+        w = q.kept(id)
+        q.cmd("move", 1, *q.at(w, 150, 100))
+        q.cmd("button", 1, "left", "click")
+        pages = lambda: [w for w in q.cmd("windows")["windows"] if w["app_id"].startswith("chrome-") and w.get("widget")]
+        wait_for(pages, "the page")
+        wait_for(lambda: q.about(id)["page"].get("shown"), "it to be known")
+        sees = lambda who: [w["title"] for w in who.see()["windows"]]
+        say = lambda who, level: q.cmd("person", who, "shared", pages()[0]["id"], level)
+        say("everyone", "nothing")
+        q.call(op="do", id=id, what="remove", by=1)
+        wait_for(lambda: not pages(), "it to go")
+        q.call(op="back", id=id, by=1)
+        wait_for(pages, "it to come back")
+        assert pages()[0].get("shared") == {"everyone": "nothing", "people": {}} and not sees(kim), pages()
+        wait_for(lambda: q.about(id)["kept"] == pages()[0]["kept"], "that to be known", timeout=5)
+
+        q.hub.kill() # (the browser is not its child: the page stays)
+        q.hub.wait()
+        it = pages()[0]["id"]
+        say(kim.who, "see")
+        q.serve()
+        wait_for(lambda: q.about(id)["kept"] == pages()[0]["kept"], "that to be known", timeout=5)
+        time.sleep(1)
+        assert [w["id"] for w in pages()] == [it] and len(sees(kim)) == 1, (it, pages())
+        assert pages()[0]["shared"] == {"everyone": "nothing", "people": {str(kim.who): "see"}}, pages()
 
 
 def test_fast():
