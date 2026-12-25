@@ -564,7 +564,7 @@ class Widget(Runner):
             items.append("settings=Settings…")
         if len(self.about["asks"]) > 1 or self.about["version"] > 1:
             items.append("versions=Earlier versions…")
-        items += ["duplicate=Duplicate", "save=Save to my widgets", "share=Share…"]
+        items += ["duplicate=Duplicate", "save=Save to my widgets", "share=Give a copy…"]
         items = "\n".join(items).encode()
         self.send(f"M {len(items)}", items)
 
@@ -1110,38 +1110,50 @@ class Page:
         if not page.browser():
             return log(f"{self}: there is no browser for it")
         for w in (await self.windows()).values(): # (it is still there, from before we were started again)
-            if w.get("widget") and [w["id"], w.get("pid")] == self.about["page"].get("window"):
+            if w.get("widget") and w.get("page") == self.id:
                 self.window = w["id"]
-                self.look(w)
         if not self.window and not await self.start(url, size, profile, places):
             if self.soon_gone:
                 await self.hub.remove(self)
             return
         self.about["page"]["shown"] = True
-        self.about["page"]["window"] = [self.window, (await self.windows()).get(self.window, {}).get("pid")]
         self.kept.save()
+        self.look((await self.windows()).get(self.window))
         log(f"{self}: window {self.window}")
         await self.follow()
 
     async def start(self, url, size, profile, places):
         async with self.hub.browsing: # (which window is whose can only be told one at a time)
-            before = await self.windows()
-            await page.start(url, size, profile, {**os.environ}, places, [*SCOPE, "--"] if self.hub.lid else [])
+            before, kept = await self.windows(), (self.about.get("kept") or f"width={size[0]}\nheight={size[1]}").strip() + f"\npage={self.id}\n"
+            # (qoo knows of it before it comes, and lays it there, for whom it is, before anybody sees it.)
+            mark = (await self.hub.qoo.cmd("widget-page", text=kept)).get("mark", "")
+            await page.start(url, size, profile, {**os.environ, "QOO_WIDGET_PAGE": mark}, places, [*SCOPE, "--"] if self.hub.lid else [])
             for _ in range(200):
                 await asyncio.sleep(0.1)
-                new = [w for id, w in (await self.windows()).items() if id not in before and str(w.get("app_id")).startswith(("chrome-", "chromium", "msedge-", "brave-", "vivaldi-", "lmnop"))]
-                if new or self.gone:
+                came = (await self.hub.qoo.cmd("widget-page", "came")).get("window")
+                if came or self.hub.qoo.ended:
+                    break
+                # (An older qoo; or one that could not tell whose window that is.)
+                new = [id for id, w in (await self.windows()).items() if id not in before and not w.get("widget") and str(w.get("app_id")).startswith(("chrome-", "chromium", "msedge-", "brave-", "vivaldi-", "lmnop"))]
+                if new:
                     break
             else:
+                await self.hub.qoo.cmd("widget-page")
                 log(f"{self}: no window came")
                 if not self.about["page"].get("shown"): # (it never worked: it is not there to be tried for ever)
                     await self.hub.qoo.cmd("notify", 0, text="The page did not open\nThe browser that was to show it did not come.")
                     self.soon_gone = True
                 return False
-            if self.gone:
+            if self.hub.qoo.ended:
                 return False
-            self.window = new[0]["id"]
-            await self.hub.qoo.cmd("widget", self.window, "on", text=self.about.get("kept") or f"width={size[0]}\nheight={size[1]}\n")
+            window = came or new[0]
+            if self.gone: # (it was taken away before it had come)
+                await self.hub.qoo.cmd("close", window)
+                return False
+            self.window = window # (if somebody has closed it meanwhile: see follow)
+            if not came:
+                await self.hub.qoo.cmd("widget-page")
+                await self.hub.qoo.cmd("widget", self.window, "on", text=kept)
         return True
 
     async def follow(self):
