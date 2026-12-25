@@ -364,7 +364,7 @@ function collapseLater() {
   clearTimeout(hideTimer);
   if (!active?.live) return;
   hideTimer = setTimeout(() => {
-    if ($('bar').matches(':focus-within, :hover')) return;
+    if (following || $('bar').matches(':focus-within, :hover')) return;
     controls(false);
   }, 3000);
 }
@@ -443,6 +443,7 @@ $('outgoing').oninput = () => {
 };
 $('quick-clipboard').onclick = $('clipboard').onclick = () => {
   if (!active?.live || active.paused) return;
+  stopFollowing();
   panel = {};
   $('get').disabled = !!active.copy;
   updateSend();
@@ -547,6 +548,7 @@ function typingControls(session) {
     input.setSelectionRange(input.value.length, input.value.length);
   };
   input.onfocus = () => {
+    stopFollowing();
     reset();
     $('keys').hidden = false;
     tip('Select a text field in the remote app, then choose Type. Your words go straight into the app.', 'seenTypeTip');
@@ -676,6 +678,13 @@ function watchSize(session, mount, openingSize) {
   };
 }
 
+// During a drag noVNC's window listener forwards the up to the canvas
+// and removes its capture layer. Otherwise go straight to the canvas.
+function releaseMouse(canvas, init) {
+  if (window.dispatchEvent(new MouseEvent('mouseup', init)))
+    canvas?.dispatchEvent(new MouseEvent('mouseup', init));
+}
+
 // Track only currently held input. Release through the same canvas before
 // switching noVNC to view-only, including a drag started by a touch gesture.
 function heldInput(mount) {
@@ -702,15 +711,135 @@ function heldInput(mount) {
     const canvas = mount.querySelector('canvas');
     for (const key of keys.values()) canvas?.dispatchEvent(new KeyboardEvent('keyup', key));
     keys.clear();
-    if (drag) {
-      // The canvas releases the remote button and consumes the event.
-      // noVNC's page-wide capture layer also needs its own mouseup.
-      const up = { ...drag, buttons: 0 };
-      canvas?.dispatchEvent(new MouseEvent('mouseup', up));
-      window.dispatchEvent(new MouseEvent('mouseup', up));
-    }
+    if (drag) releaseMouse(canvas, { ...drag, buttons: 0, cancelable: true });
     drag = null;
   };
+}
+
+// A phone can identify itself as a desktop. Look for touch support as well
+// as Android, then wait for mouse clicks in different places without hover.
+let following, mousePlace, warned;
+const phoneMouse = navigator.maxTouchPoints || navigator.userAgentData?.platform === 'Android' ||
+  /Android/.test(navigator.userAgent);
+const follow = $('follow');
+function offerMouse(event) {
+  if (!phoneMouse || !active?.live || active.paused || !event.target.matches?.('#display canvas')) return;
+  const { left, top, width, height } = event.target.getBoundingClientRect();
+  const x = (event.clientX - left) / width, y = (event.clientY - top) / height;
+  const moved = mousePlace && Math.hypot((x - mousePlace.x) * width, (y - mousePlace.y) * height) > 8;
+  mousePlace = { x, y, canvas: event.target };
+  if (!moved) return;
+  if (event.target.requestPointerLock && document.exitPointerLock) follow.hidden = false;
+  else if (!warned) {
+    warned = true;
+    feedback('This browser can’t let qoo follow the mouse. Keep using the browser arrow.');
+  }
+}
+
+const mouseHelp = 'Press Esc or choose Stop following the mouse to get the browser arrow back.';
+function stopFollowing(message) {
+  const lock = following;
+  if (!lock) return;
+  following = null;
+  clearTimeout(lock.timer);
+  if (lock.events) {
+    lock.events.abort();
+    lock.session.release();
+  }
+  if (document.pointerLockElement === lock.canvas) document.exitPointerLock();
+  follow.textContent = 'Let qoo follow the mouse';
+  follow.setAttribute('aria-pressed', 'false');
+  if (message || $('feedback').textContent === mouseHelp) feedback(message || '');
+  collapseLater();
+}
+function refused(lock) {
+  if (lock && lock === following && !lock.events)
+    stopFollowing('The browser didn’t let qoo follow the mouse. Keep using the browser arrow.');
+}
+follow.onclick = () => {
+  if (following) return stopFollowing();
+  if (follow.hidden || !active?.live || active.paused || document.hidden || $('transfer').open) return;
+  const lock = following = { ...mousePlace, session: active };
+  lock.timer = setTimeout(() => refused(lock), 6000);
+  try {
+    // Some browsers signal failure only by event, others also reject.
+    lock.canvas.requestPointerLock()?.catch(() => refused(lock));
+  } catch { refused(lock); }
+};
+document.addEventListener('pointerlockerror', () => refused(following));
+document.addEventListener('pointerlockchange', () => {
+  const lock = following;
+  const canvas = document.pointerLockElement;
+  if (!canvas) {
+    if (lock?.events) stopFollowing();
+    return;
+  }
+  if (!lock || lock.canvas !== canvas) return document.exitPointerLock(); // Late grant after leaving.
+  if (lock.events) return;
+  clearTimeout(lock.timer);
+  lock.events = new AbortController();
+  // Intercept before heldInput on the mount sees the fixed coordinates.
+  for (const type of ['mousemove', 'mousedown', 'mouseup', 'wheel'])
+    addEventListener(type, relativeMouse, { capture: true, passive: false, signal: lock.events.signal });
+  follow.textContent = 'Stop following the mouse';
+  follow.setAttribute('aria-pressed', 'true');
+  controls(true);
+  lock.session.rfb.focus();
+  feedback(mouseHelp);
+  lock.timer = setTimeout(() => {
+    if (lock === following) stopFollowing('The browser didn’t report mouse movement without a button. The browser arrow is back.');
+  }, 6000);
+});
+addEventListener('blur', () => stopFollowing());
+addEventListener('keydown', event => {
+  if (following && event.key === 'Escape') {
+    event.stopImmediatePropagation();
+    stopFollowing();
+  }
+}, true);
+
+// Locked events have fixed client coordinates. Feed noVNC coordinates in
+// CSS pixels and let it do its usual conversion to the remote screen. Keep
+// fractions between events so a resized canvas keeps the same position.
+function relativeMouse(event) {
+  const lock = following;
+  if (lock.sending || event.target !== lock.canvas) return;
+  event.stopImmediatePropagation();
+  event.preventDefault();
+  const { left, top, width, height } = lock.canvas.getBoundingClientRect();
+  if (!width || !height) return stopFollowing();
+  const move = event.type === 'mousemove';
+  if (move && !event.buttons && (event.movementX || event.movementY)) clearTimeout(lock.timer);
+  const x = Math.max(0, Math.min(width - 1, lock.x * width + (move ? event.movementX : 0)));
+  const y = Math.max(0, Math.min(height - 1, lock.y * height + (move ? event.movementY : 0)));
+  lock.x = x / width;
+  lock.y = y / height;
+  const clientX = left + x, clientY = top + y;
+
+  // Pointer Lock targets the canvas even over the toolbar.
+  if (event.type === 'mousedown' && event.button === 0 && event.buttons === 1) {
+    const over = element => {
+      const r = element.getBoundingClientRect();
+      return clientX >= r.left && clientX < r.right && clientY >= r.top && clientY < r.bottom;
+    };
+    if (over($('bar'))) {
+      const control = [...$('bar').querySelectorAll('button, label')].find(over);
+      stopFollowing();
+      if (control && control !== follow) control.click();
+      return;
+    }
+  }
+  const init = { clientX, clientY, buttons: event.buttons, button: event.button,
+    ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey,
+    bubbles: true, cancelable: true };
+  lock.sending = true;
+  try {
+    if (event.type === 'mouseup') return releaseMouse(lock.canvas, init);
+    if (event.type === 'wheel') {
+      lock.canvas.dispatchEvent(new WheelEvent('wheel', { ...init, deltaMode: event.deltaMode,
+        deltaX: event.deltaX, deltaY: event.deltaY }));
+    } else lock.canvas.dispatchEvent(new MouseEvent(event.type, init));
+  } finally { lock.sending = false; }
 }
 
 // qoo draws the pointer into the picture, so noVNC hides the browser's own. Some
@@ -724,17 +853,22 @@ function heldInput(mount) {
   const far = event => !at || Math.hypot(event.clientX - at.x, event.clientY - at.y) > 8;
   const heard = event => { at = { x: event.clientX, y: event.clientY }; };
   const mouse = (type, then) => addEventListener(type, event => {
-    if (event.pointerType !== 'mouse') return;
+    if (following || event.pointerType !== 'mouse') return;
     then(event);
     heard(event);
   }, { capture: true, passive: true });
   mouse('pointermove', event => {
     if (event.buttons || (at && event.clientX === at.x && event.clientY === at.y)) return;
-    if (++moves === 3) arrow(false);
+    if (++moves === 3) {
+      arrow(false);
+      follow.hidden = true;
+      mousePlace = null;
+    }
   });
   mouse('pointerdown', event => {
     if (far(event)) arrow(true);
     else if (moves >= 3) return;
+    offerMouse(event);
     moves = 0; // (One may come with every click. That is not following it.)
   });
   mouse('pointerup', () => {});
@@ -770,6 +904,7 @@ function suspend(session) {
   session.id = null;
   if (session.paused) return;
   session.paused = true;
+  stopFollowing();
   clearTransfer();
   feedback('');
   $('typing').blur();
@@ -855,6 +990,9 @@ function wake(session, checkedAccess) {
 function stop({ keepFullscreen = false } = {}) {
   const session = active;
   active = null;
+  stopFollowing();
+  mousePlace = null;
+  follow.hidden = true;
   session?.release();
   $('state').classList.remove('live');
   $('screen').classList.remove('keyboard');

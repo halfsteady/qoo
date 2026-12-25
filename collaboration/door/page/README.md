@@ -80,6 +80,10 @@ The main screen always scales locally. Its viewers send no size requests.
 
 qoo draws everybody's pointer into the picture, and noVNC hides the browser's own one over it. Some browsers on a phone with a mouse report where it is only while a button is down, so the pointer in the picture stays behind. The page shows the browser's arrow until three moves without a button have come in. It shows it again when a click arrives more than 8 CSS pixels from where the mouse was last reported. Fingers and pens change nothing. Without those moves, whatever appears when you point at something in qoo needs a click there.
 
+On a touch device or Android, try **Let qoo follow the mouse** in the toolbar. It appears if the browser supports Pointer Lock and the arrow is still showing after two mouse clicks more than 8 CSS pixels apart in the picture. Move the mouse without pressing a button. qoo starts at the last click and uses relative movement for pointing, dragging and scrolling. Press **Esc** or choose **Stop following the mouse** to get the browser arrow back. Leaving the screen, switching away, opening **Clipboard** or choosing **Type** also ends capture.
+
+This is an experiment. We don’t know whether Samsung DeX reports movement without a button under Pointer Lock. If the browser refuses or sends no such movement in the first six seconds, the page explains what happened and leaves you with the browser arrow.
+
 ## Typing and clipboard
 
 The toolbar identifies a personal screen as **My view · shared windows**. On small screens this shrinks to a status dot. The signed-in owner sees a gold shield and **Admin · main screen**, shortened to **Admin** on phones. Without sign-in the main screen says **Main, shared**. Both main screen labels stay visible when the toolbar collapses. Everyone watching the main screen can see what you do there. **Full screen in this browser** only changes your browser.
@@ -114,4 +118,4 @@ To inspect actual keyboard, pointer and text messages, run the third offline tes
 NOVNC=/usr/share/novnc node collaboration/door/page/tests/input.cjs
 ```
 
-The browser loads the real viewer against a simulated RFB server. The test runs on both a personal view and the signed-in owner’s admin screen. It records outgoing messages while the access and screen checks finish in either order and while a replacement connects. It substitutes a recorder for the device clipboard and checks that only explicit transfer requests reach the server.
+The browser loads the real viewer against a simulated RFB server. The test runs on both a personal view and the signed-in owner’s admin screen. It records outgoing messages while the access and screen checks finish in either order and while a replacement connects. It substitutes a recorder for the device clipboard and checks that only explicit transfer requests reach the server. It also exercises Chromium’s Pointer Lock with simulated relative movement at two scales. Checking for movement from a real mouse on DeX still needs the device.
