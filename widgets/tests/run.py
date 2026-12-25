@@ -1185,7 +1185,7 @@ def test_home_says_nothing():
         h = Homes(q)
         h.sam = Own(q.s, "Sam", home=True)
         q.cmd("spawn", h.kim.cursor, text="foot -T Kims cat")
-        q.cmd("spawn", h.alex.cursor, text="foot -T Mine cat")
+        q.cmd("spawn", h.alex.cursor, text="foot -T Mine -w 300x200 cat")
         wait_for(lambda: len(q.cmd("windows")["windows"]) == 2, "two windows")
         source = """
 export const widget = {name: "Tells", size: [300, 200]};
@@ -1209,7 +1209,8 @@ export default function Tells() {
         assert [d[:2] for d in seen()["desktops"]] == [[1, "Alex’s own"]] and seen()["desktops"][0][3] is True, seen()
         q.cmd("person", h.sam.who, "desktop", f"home:{h.alex.who}", 1, "see")
         press = lambda y: h.alex.cmd("click", *h.alex.spot("Tells", 100, y))
-        q.cmd("place", w["id"], 1250, 650) # (from under the other window)
+        room = next(o for o in q.cmd("homes")["homes"] if o["person"] == h.alex.who)
+        q.cmd("place", w["id"], room["width"] - 310, room["height"] - 210) # (from under the other window)
         press(50)
         for who in (h.alex, h.sam):
             wait_for(lambda: qoo_tests.recent_dot(q.s, who), lambda: (who.who, q.cmd("audience", who.id, "see"), q.window(id), q.cmd("panel", who.cursor)))
