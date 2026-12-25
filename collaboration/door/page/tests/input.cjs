@@ -132,6 +132,43 @@ async function run(page, main) {
   lines.at(-1).send(Buffer.from([3, 0, 0, 0, 0, 0, 0, 1, 65]));
   await attempt(false);
 
+  // The pointer is in the picture. The browser shows its own arrow as long as it
+  // has not said where the mouse is while no button is down.
+  const mouse = await page.context().newCDPSession(page);
+  const send = (type, x, y, down) => mouse.send('Input.dispatchMouseEvent', {
+    type, x, y, button: type === 'mouseMoved' && !down ? 'none' : 'left', buttons: down ? 1 : 0,
+    clickCount: type === 'mouseMoved' ? 0 : 1, pointerType: 'mouse'
+  });
+  const click = async (x, y) => {
+    await send('mousePressed', x, y, true);
+    await send('mouseReleased', x, y, false);
+  };
+  const cursor = () => page.evaluate(() => getComputedStyle(document.querySelector('#display canvas')).cursor);
+  const presses = () => input.filter(m => m[0] === 5 && m[1] === 1).length;
+  const pressed = presses();
+  assert.equal(await cursor(), 'default', 'No arrow before the mouse was heard of');
+  for (const x of [200, 260, 320, 380]) { // One word with each click, as a phone may do it.
+    await send('mouseMoved', x, 200, false);
+    await click(x, 200);
+  }
+  assert.equal(await cursor(), 'default', 'The arrow went although the mouse is heard of only with a click');
+  for (const x of [390, 400, 410]) await send('mouseMoved', x, 200, false);
+  assert.equal(await cursor(), 'none', 'Two pointers where the picture follows the mouse');
+  await click(410, 200);
+  await send('mousePressed', 410, 200, true);
+  for (const x of [430, 470, 500]) await send('mouseMoved', x, 220, true);
+  await send('mouseReleased', 500, 220, false);
+  await click(500, 220);
+  assert.equal(await cursor(), 'none', 'The arrow came back after a drag');
+  await click(120, 300);
+  assert.equal(await cursor(), 'default', 'No arrow although nobody said that the mouse went there');
+  await send('mousePressed', 120, 300, true);
+  for (const x of [140, 170, 200]) await send('mouseMoved', x, 300, true);
+  await send('mouseReleased', 200, 300, false);
+  assert.equal(await cursor(), 'default', 'The arrow went with a drag');
+  await page.waitForTimeout(60); // Flush noVNC's throttled mouse events.
+  const extra = presses() - pressed;
+
   // Transfers require a deliberate request. Leave one reply in flight.
   await page.click('#clipboard');
   await page.fill('#outgoing', 'sample');
@@ -192,7 +229,7 @@ async function run(page, main) {
   assert.deepEqual(input.filter(m => typeof m === 'string'),
     ['type q', 'clip sample', 'copy', 'copy', 'type q', 'type q', 'type q'], 'No deferred or repeated transfers');
   assert.equal(input.filter(m => m[0] === 4 && m[1] === 1).length, 4);
-  assert.equal(input.filter(m => m[0] === 5 && m[1] === 1).length, 4);
+  assert.equal(presses() - extra, 4);
   assert(!input.some(m => m[0] === 6), 'Unexpected RFB clipboard write');
   assert.deepEqual(await page.evaluate(() => clipboardCalls), []);
   assert.deepEqual(errors, []);
