@@ -1508,6 +1508,13 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 	}
 	for (int i = 0; i < sheet->nback; i++) {
 		struct qoo_back *b = &sheet->back[i];
+		if (b->home) {
+			struct qoo_output *out = qoo_home_host(cursor->server, b->home);
+			if (!out || !qoo_home_owner(out) || !qoo_desktop_open_to(out, 0, cursor) ||
+					!qoo_may_open_on(cursor->who, out, 0)) return false;
+			/* No live offer left in this group to refresh the invitation list. */
+			if (b->at < 0) qoo_home_words(out, cursor, b->desktop, sizeof(b->desktop), false);
+		}
 		all += !b->done;
 		mine += !b->done && b->mine;
 	}
@@ -1534,7 +1541,8 @@ static bool build_back(struct qoo_sheet *sheet, struct qoo_cursor *cursor) {
 		struct sheet_row *row = add_item(sheet, id, b->name, ACT_BACK_ONE);
 		row->back = i + 1;
 		row->disabled = b->done;
-		snprintf(row->value, sizeof(row->value), "%s", b->done ? "Opened" : b->whose);
+		snprintf(row->value, sizeof(row->value), "%s%s", b->done ? "Opened" : b->whose,
+			!b->done && b->minimized ? " · minimized" : "");
 		memcpy(row->color, b->color, sizeof(row->color));
 	}
 	add_sep(sheet);
@@ -3719,13 +3727,14 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
 		cairo_rectangle(cr, x + 8, y - 1, sheet->cw - 16, 1);
 		cairo_fill(cr);
+		bool settling = qoo_sheet_settles(launcher->cursor);
 		for (int cell = 0; cell < row->nchoices; cell++) {
 			struct wlr_box box;
 			choice_box(sheet, row, cell, &box);
-			bool never = row->not & (1u << cell);
+			bool never = settling || (row->not & (1u << cell));
 			bool main = cell == row->nchoices - 1, at = selected && cell == row->cell && !never;
 			qoo_rounded_rect(cr, x + box.x, y + box.y, box.width, box.height, 9);
-			if (main) {
+			if (main && !never) {
 				cairo_set_source_rgb(cr, at ? 0.36 : 0.27, at ? 0.57 : 0.49, at ? 0.99 : 0.93);
 			} else {
 				cairo_set_source_rgba(cr, 1, 1, 1, (at ? 0.20 : 0.09) - (cell ? 0 : 0.03));
@@ -3750,8 +3759,9 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	}
 	const struct qoo_back *b = &sheet->back[row->back - 1];
 	if (row->kind == ROW_HEADER) {
-		qoo_text_size(FONT_HEAD, row->label, 0, &tw, &th);
-		double end = lx + qoo_text_draw(cr, FONT_HEAD, row->label, lx, y + 2,
+		char where[128];
+		snprintf(where, sizeof(where), "On %s", b->desktop);
+		double end = lx + qoo_text_draw(cr, FONT_HEAD, where, lx, y + 2,
 			(int)(right - lx), text_color);
 		if (b->plane && right - end > 60 && !strcasestr(row->label, "infini")) {
 			qoo_text_draw(cr, "Sans 9", "infinite", end + 9, y + 4, (int)(right - end) - 9,
@@ -3769,7 +3779,8 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	cairo_pop_group_to_source(cr);
 	cairo_paint_with_alpha(cr, row->disabled ? 0.4 : 1);
 	/* (At the one that is pointed at it says what a click does.) */
-	const char *says = selected && !row->disabled ? "Open just this" : row->value;
+	const char *says = selected && !row->disabled ?
+		(b->minimized ? "Open minimized" : "Open just this") : row->value;
 	int room = (int)(right - lx) / 2 + 10;
 	qoo_text_size("Sans 9", says, room, &tw, &th);
 	qoo_text_draw(cr, "Sans 9", says, right - tw, y + (row->h - th) / 2.0, room,
@@ -4996,7 +5007,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		return false;
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
-		if (!row) {
+		if (!row || qoo_sheet_settles(launcher->cursor)) {
 			return true;
 		}
 		row->dirty = false;
@@ -5693,6 +5704,15 @@ void qoo_menu_quit(struct qoo_cursor *cursor) {
 	}
 }
 
+/* Repaint once when a press can be an answer. The timer belongs to
+ * this card and is removed with it even if they dismiss it at once. */
+enum { BACK_SETTLE_MS = 500 };
+static int back_ready(void *data) {
+	struct qoo_sheet *sheet = data;
+	qoo_sheet_render(sheet->launcher);
+	return 0;
+}
+
 /* What was open before qoo restarted: again? If they have just `returned`, nobody asked
  * for this, and no key does anything until they have gone to one of the rows. */
 void qoo_menu_back(struct qoo_cursor *cursor, bool returned) {
@@ -5709,7 +5729,10 @@ void qoo_menu_back(struct qoo_cursor *cursor, bool returned) {
 		qoo_launcher_close(cursor);
 		return;
 	}
-	if (!returned) { // (Enter in Apps, and Enter again)
+	if (returned) {
+		sheet->timer = wl_event_loop_add_timer(cursor->server->loop, back_ready, sheet);
+		if (sheet->timer) wl_event_source_timer_update(sheet->timer, BACK_SETTLE_MS);
+	} else { // (Enter in Apps, and Enter again)
 		sheet->selected = sheet->nrows - 1;
 		sheet->rows[sheet->selected].cell = sheet->rows[sheet->selected].nchoices - 1;
 	}
@@ -5724,7 +5747,7 @@ void qoo_menu_back(struct qoo_cursor *cursor, bool returned) {
 bool qoo_sheet_settles(struct qoo_cursor *cursor) {
 	struct qoo_sheet *sheet = cursor->launcher ? cursor->launcher->sheet : NULL;
 	return sheet && sheet->kind == SHEET_MENU && sheet->menu == MENU_BACK && sheet->returned &&
-		qoo_now_msec() - sheet->since < 500;
+		qoo_now_msec() - sheet->since < BACK_SETTLE_MS;
 }
 
 void qoo_menu_panel(struct qoo_cursor *cursor, struct qoo_output *output) {

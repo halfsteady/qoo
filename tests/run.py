@@ -19034,6 +19034,104 @@ def test_homes_kept_and_customized(s):
     assert alex.now()["home"] == alex.who
 
 
+def test_homes_first_hint(s):
+    """Only the owner sees the hint. It lasts across restarts until first use."""
+    home = Reopening(s)
+
+    def hint(one):
+        # White letters above the middle of the picture, well away from the bar.
+        one.cmd("move", 20, 90)
+        image = one.picture()
+        w, h = image.size
+        band = image.crop((0, h // 2 - 78, w, h // 2 - 22))
+        return sum(band.convert('L').histogram()[180:]) > 100
+
+    with home.session("new") as q:
+        alex = Own(q, "Alex", "390x760", home=True)
+        assert hint(alex)
+        kim = Own(q, "Kim", "390x760", home=True)
+        level(q, kim.cursor, "desktop", f"home:{alex.who}", 1, "see")
+        kim.cmd("desktop", "home", alex.who)
+        assert hint(alex) and not hint(kim)
+    with home.session("still-new") as q:
+        alex = Own(q, "Alex", home=True)
+        assert hint(alex)
+        alex.cmd("desktop", 1)
+        assert not hint(alex)
+        # A launcher app closed just before shutdown would put a welcome
+        # card across the same part of the picture at the next pointer move.
+        w = q.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")["id"]
+        q.cmd("send", w, "screen", f"home:{alex.who}")
+        q.cmd("close", w)
+        wait_for(lambda: not q.windows(), "the first app to close")
+        alex.cmd("desktop", "home")
+        assert not hint(alex)
+    with home.session("used") as q:
+        alex = Own(q, "Alex", "390x760", home=True)
+        assert not hint(alex) and not sheet(q, alex.cursor)
+
+
+def test_homes_reopen_minimized(s):
+    """The card follows invitations, and both public and home windows stay put away."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex, kim = Own(q, "Alex", home=True), Own(q, "Kim", home=True)
+        level(q, kim.cursor, "desktop", f"home:{alex.who}", 1, "see")
+        q.cmd("minimize", home.launch(q, "notebook", alex.cursor))
+        alex.cmd("desktop", 1)
+        q.cmd("minimize", home.launch(q, "scribble", alex.cursor))
+        alex.cmd("desktop", "home")
+    with home.session("back", asks=True) as q:
+        kim = Own(q, "Kim", "390x760", home=True)
+        alex = Own(q, "Alex", "390x760", home=True)
+        study = f"home:{alex.who}"
+        alex.cmd("move", 20, 80)
+        card = lambda: home.card(q, alex.cursor)[0]
+        assert card() == {"Home, shared with Kim": [("notebook", "You · minimized")],
+                          "Desktop 1": [("scribble", "You · minimized")]}, card()
+        alex.cmd("key", "Return")
+        assert not q.windows() and card()
+        level(q, kim.cursor, "desktop", study, 1, "nothing")
+        assert "Home" in card() and "Kim" not in str(card()), card()
+        level(q, kim.cursor, "desktop", study, 1, "see")
+        kim.cmd("desktop", "home", alex.who)
+        assert "Home, shared with Kim" in card()
+        time.sleep(0.6)
+        pick(q, "answer", "Open all (2)", alex.cursor)
+        wait_for(lambda: len(q.windows()) == 2, "both minimized windows")
+        settled(q)
+        assert all(w["minimized"] and not w["focused_by"] for w in q.windows().values()), q.windows()
+        assert titled(q, "NOTEBOOK_MARKER")["home"] == alex.who
+        assert not kim.see()["windows"] and not alex.see()["windows"]
+        assert titled(q, "SCRIBBLE_MARKER")["output"] == "HEADLESS-1"
+        alex.cmd("desktop", 1)
+        assert not alex.see()["windows"]
+
+
+def test_homes_reopen_visitor(s):
+    """The visitor sees whose home, never its private label. The open card follows a revocation."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex, kim = Own(q, "Alex", home=True), Own(q, "Kim", home=True)
+        place = f"home:{alex.who}"
+        q.cmd("desktop-name", place, 1, text="Study")
+        level(q, kim.cursor, "desktop", place, 1, "all")
+        kim.cmd("desktop", "home", alex.who)
+        home.launch(q, "notebook", kim.cursor)
+        kim.cmd("desktop", 1)
+        home.launch(q, "scribble", kim.cursor)
+    with home.session("again", asks=True) as q:
+        kim = Own(q, "Kim", home=True)
+        kim.cmd("move", 20, 80)
+        card = home.card(q, kim.cursor)
+        assert "Alex’s own desktop" in card[0] and "Study" not in str(card), card
+        level(q, kim.cursor, "desktop", f"home:{person(q, 'Alex')}", 1, "nothing")
+        assert not home.card(q, kim.cursor)
+        home.offer(q, 1, kim.cursor)
+        home.back(q, kim.cursor)
+        assert titled(q, "SCRIBBLE_MARKER") and len(q.windows()) == 1
+
+
 def test_homes_reopen_and_views(s):
     """Only the two people at home can see the notebook. The main screen
     offers the public app, and its files have no trace of the home."""
@@ -27605,6 +27703,7 @@ TESTS = [
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
+    test_homes_first_hint, test_homes_reopen_minimized, test_homes_reopen_visitor,
     test_homes_reopen_and_views, test_homes_reopen_after_leaving, test_homes_reopen_namesake,
     test_a_screen_of_ones_own,
     test_a_screen_just_larger_than_the_desktop, test_windows_on_a_screen_of_ones_own,

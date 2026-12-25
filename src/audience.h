@@ -116,7 +116,7 @@ struct qoo_audience {
 	struct wlr_scene_rect *snap;   // where the window they carry would go
 	struct wlr_scene_tree *people;
 	struct wlr_scene_buffer *notice;
-	int noticed; // which of the two things it says (own.c)
+	int noticed; // which message it says (own.c)
 	struct other *other;           // the pointers of others who are there
 	int nother;
 	struct near near;

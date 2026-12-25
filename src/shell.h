@@ -189,7 +189,8 @@ struct qoo_back {
 	int offer;        // which one that is,
 	char id[128];     // and of which app: it may be another's by now
 	const char *name, *icon; // (in the launcher's list of apps)
-	bool mine, done;
+	bool mine, done, minimized;
+	uint64_t home;    // recheck access while the card is open
 	bool blank;       // no more is shown than that something is there
 	char whose[48];
 	float color[3];   // that person's

@@ -56,6 +56,7 @@ struct qoo_output *qoo_home_make(struct qoo_person *who) {
 	if (!out) {
 		out = qoo_home_create(who->server, who->enrollment);
 		if (out) {
+			out->home_new = true;
 			snprintf(who->was_on, sizeof(who->was_on), "%s", out->wlr_output->name);
 			who->was_at = 0;
 			qoo_homes_save(who->server);
@@ -75,10 +76,16 @@ static void save_person(GString *text, struct qoo_person *who) {
 
 /* The v1 roster rejects unknown records. Put sizes first among the views,
  * under names no home can have. Older readers ignore these absent screens
- * and use 1600x900. Rewriting views there may discard the sizes. */
+ * and use 1600x900. Keep the first-use markers after all sizes, so a reader
+ * that knows only sizes can still read them. Without a marker we cannot
+ * know that a home has never been used, so leave it quiet. */
 #define SIZE_VIEW "main|HOME-size-"
+#define NEW_VIEW "main|HOME-new-"
 
-static void save_home(GString *text, GString *sizes, struct qoo_output *out) {
+static void save_home(GString *text, GString *sizes, GString *fresh, struct qoo_output *out) {
+	if (out->home_new) {
+		g_string_append_printf(fresh, NEW_VIEW "%016" PRIx64 "|1|0 0 1\n", out->home);
+	}
 	if (out->box.width != 1600 || out->box.height != 900) {
 		g_string_append_printf(sizes, SIZE_VIEW "%016" PRIx64 "|1|%d %d 1\n",
 			out->home, out->box.width, out->box.height);
@@ -116,11 +123,13 @@ void qoo_homes_save(struct qoo_server *server) {
 		if (who->stays && enroll(who)) save_person(text, who);
 	}
 	g_autoptr(GString) sizes = g_string_new("views\n");
+	g_autoptr(GString) fresh = g_string_new(NULL);
 	struct qoo_output *out;
 	wl_list_for_each(out, &server->homes, link) {
-		if (qoo_home_owner(out) || qoo_home_has_windows(out)) save_home(text, sizes, out);
+		if (qoo_home_owner(out) || qoo_home_has_windows(out)) save_home(text, sizes, fresh, out);
 	}
 	g_string_append(text, sizes->str);
+	g_string_append(text, fresh->str);
 	g_string_append(text, qoo_homes_records(server, true));
 	g_string_append(text, "reopen\n");
 	g_string_append(text, qoo_homes_records(server, false));
@@ -151,7 +160,7 @@ struct saved_home {
 	uint64_t id;
 	unsigned color;
 	int width, height;
-	bool infinite;
+	bool infinite, fresh;
 	char *name, *backdrop;
 	struct qoo_access access;
 };
@@ -225,24 +234,33 @@ static bool restore(struct qoo_server *server, char *text) {
 	*++reopen = '\0';
 	/* An older writer may have forgotten a home since it last saved views.
 	 * Ignore its stale size rather than applying it to a different home. */
-	for (int i = 0; g_str_has_prefix(views, SIZE_VIEW); i++) {
-		char *line = strsep(&views, "\n") + strlen(SIZE_VIEW);
+	for (int i = 0; g_str_has_prefix(views, SIZE_VIEW) || g_str_has_prefix(views, NEW_VIEW); i++) {
+		bool fresh = g_str_has_prefix(views, NEW_VIEW);
+		char *line = strsep(&views, "\n") + strlen(fresh ? NEW_VIEW : SIZE_VIEW);
 		char *number = strsep(&line, "|");
-		if (i >= MAX_HOMES || !views || !hex(number, 16) ||
+		if (i >= 2 * MAX_HOMES || !views || !hex(number, 16) ||
 				!line || strncmp(line, "1|", 2)) return false;
 		line += 2;
-		char *x = strsep(&line, " "), *y = strsep(&line, " ");
-		guint64 width, height;
-		if (!line || strcmp(line, "1") ||
-				!g_ascii_string_to_unsigned(x, 10, 1, G_MAXINT, &width, NULL) ||
-				!g_ascii_string_to_unsigned(y, 10, 1, G_MAXINT, &height, NULL) ||
-				!qoo_home_size_valid(width, height)) return false;
+		guint64 width = 0, height = 0;
+		if (fresh) {
+			if (strcmp(line, "0 0 1")) return false;
+		} else {
+			char *x = strsep(&line, " "), *y = strsep(&line, " ");
+			if (!line || strcmp(line, "1") ||
+					!g_ascii_string_to_unsigned(x, 10, 1, G_MAXINT, &width, NULL) ||
+					!g_ascii_string_to_unsigned(y, 10, 1, G_MAXINT, &height, NULL) ||
+					!qoo_home_size_valid(width, height)) return false;
+		}
 		uint64_t id = strtoull(number, NULL, 16);
 		for (int j = 0; j < count; j++) {
 			h = &g_array_index(homes, struct saved_home, j);
 			if (h->id != id) continue;
-			h->width = width;
-			h->height = height;
+			if (fresh) {
+				h->fresh = true;
+			} else {
+				h->width = width;
+				h->height = height;
+			}
 			break;
 		}
 	}
@@ -252,6 +270,7 @@ static bool restore(struct qoo_server *server, char *text) {
 		h = &g_array_index(homes, struct saved_home, i);
 		struct qoo_output *out = qoo_home_create(server, h->id);
 		if (!out) continue;
+		out->home_new = h->fresh;
 		strcpy(out->desktop_names[0], h->name);
 		out->desktop_color[0] = h->color;
 		if (h->backdrop) strcpy(out->home_backdrop, h->backdrop);
