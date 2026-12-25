@@ -113,7 +113,7 @@ static const struct {
 	{QOO_BOX, false, "Box", "box", "A grey box, not what is in it"},
 	{QOO_SEE, false, "Look", "see", "They see it"},
 	{QOO_SEE, true, "Own apps", "own", "They look, and use what they open"},
-	{QOO_USE, false, "Use", "use", "They click, scroll and type"},
+	{QOO_USE | QOO_OPEN, false, "Use", "use", "They click, scroll and type"},
 	{QOO_ALL, false, "All", "all", "They move and close it too"},
 };
 #define RUNGS 6
@@ -202,12 +202,13 @@ static void whereabouts(struct qoo_person *who, struct qoo_cursor *by, char *tex
 }
 
 static int rung_for(enum qoo_level level, bool opens) {
-	return level == QOO_SEE && opens ? RUNG_OWN : (int)level - 1 + (level >= QOO_USE);
+	return level == QOO_SEE && opens ? RUNG_OWN : qoo_has(level, QOO_ALL) ? 5 :
+		qoo_has(level, QOO_USE) ? 4 : level >= QOO_SEE ? 2 : level >= QOO_BOX ? 1 : 0;
 }
 
 /* What they may do in general. */
 static int rung_of(struct qoo_person *who) {
-	return rung_for(who->level > who->most ? who->most : who->level, who->opens);
+	return rung_for(who->level & who->most, who->opens);
 }
 
 /* On how many of the ordinary desktops there is something for them. */
@@ -250,7 +251,7 @@ static int rung_on(struct qoo_server *server, struct qoo_person *who, struct qoo
 static const char *never(struct qoo_person *who, int rung, bool window) {
 	if (!who) {
 		return NULL;
-	} else if (rungs[rung].level > who->most || (rungs[rung].opens && who->most < QOO_USE)) {
+	} else if (rungs[rung].level & ~who->most || (rungs[rung].opens && !qoo_has(who->most, QOO_USE))) {
 		return "It was lent to look only";
 	} else if (who->seat && (rungs[rung].level == QOO_BOX ||
 			(window && rungs[rung].level == QOO_NOTHING))) {
@@ -749,7 +750,7 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 		static const int which[] = {0, 1, 2, 3, 4, 5};
 		if (!who->admin) {
 			y = add_ladder(app, DO_LEVEL, "level", who->id, which, RUNGS, rung_of(who), x, y, w) + GAP;
-			if (who->level < QOO_SEE && who->most >= QOO_USE && !who->outside) {
+			if (who->level < QOO_SEE && qoo_has(who->most, QOO_USE) && !who->outside) {
 				y = add_switch(app, DO_OPENS, "opens", "Open apps all the same",
 					"Those they open are theirs, and they use them.", who->id, who->opens, x, y, w) + GAP;
 			}
@@ -2040,7 +2041,7 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		}
 		break;
 	case DO_OPENS:
-		if (who && can_limit(app, who) && who->most >= QOO_USE && !who->outside) {
+		if (who && can_limit(app, who) && qoo_has(who->most, QOO_USE) && !who->outside) {
 			qoo_person_level(who, who->level, !who->opens);
 		}
 		break;

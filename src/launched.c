@@ -185,12 +185,17 @@ const char *qoo_window_ask(struct qoo_server *server, struct qoo_grant *grant,
 	one_line(title, sizeof(title), qoo_toplevel_title(window));
 	one_line(why, sizeof(why), reason);
 	enum qoo_level from = qoo_level_told(server->ipc_cursor, window);
-	snprintf(wants, sizeof(wants), to == QOO_SEE ? "see “%s”. It could not click or type there" :
-		from == QOO_USE ? "move, resize and close “%s”" :
-		to == QOO_USE && from == QOO_SEE ? "click and type in “%s”" :
-		to == QOO_USE ? "see “%s”, and to click and type in it" :
-		from == QOO_SEE ? "click and type in “%s”, and to move, resize and close it" :
-		"see “%s”, to click and type in it, and to move, resize and close it", title);
+	char named[100];
+	snprintf(named, sizeof(named), "“%s”", title);
+	if (to == QOO_SEE) {
+		snprintf(wants, sizeof(wants), "see %s. It could not click or type there", named);
+	} else { // (what is new for it)
+		size_t n = (size_t)snprintf(wants, sizeof(wants), "%s%s", from >= QOO_SEE ? "" : "see ",
+			from >= QOO_SEE ? "" : named);
+		n += (size_t)snprintf(wants + n, sizeof(wants) - n, "%s", n ? ", and to " : "");
+		qoo_level_words(QOO_SEE | (to & ~from), from >= QOO_SEE ? named : "it", "it",
+			wants + n, sizeof(wants) - n);
+	}
 	/* (What it says for itself comes last: that pushes nothing out of sight.) */
 	snprintf(body, sizeof(body), "“%s” wants to %s.\n"
 		"That is for this window only, until it closes or the share ends.\n"
@@ -241,7 +246,7 @@ void qoo_window_answer(struct qoo_server *server, uint32_t toast, bool allow) {
 					w && w->mapped && w->opening == r->opening &&
 					grant->revision == r->revision && server->locks == r->locks &&
 					qoo_level_told(cursor, w) == r->from && r->from >= QOO_BOX &&
-					r->to > r->from && r->to <= cursor->who->most) {
+					r->to != r->from && !(r->to & ~cursor->who->most)) {
 				r->allowed = qoo_window_allow_one(w, cursor->who->id, r->to);
 			}
 			return;

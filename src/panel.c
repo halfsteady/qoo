@@ -1137,13 +1137,14 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		struct qoo_grant *grant = qoo_grant_for_cursor(server, about->id);
 		struct qoo_output *at = NULL;
 		int on = qoo_cursor_desktop(about, &at);
-		static const char *const may[] = {"", "see no windows",
-			"see grey boxes in place of windows", "look at windows",
-			"click and type in windows", "control windows"};
-		const char *does = about->who->admin ? "control windows and set permissions" :
-			about->who->level < QOO_USE && about->who->opens ?
-			"open apps and work in them" : may[about->who->level < about->who->most ?
-			about->who->level : about->who->most];
+		enum qoo_level usual = about->who->level & about->who->most;
+		bool own = !qoo_has(usual, QOO_USE) && about->who->opens;
+		char does[96];
+		qoo_level_words(usual, "windows", "them", does, sizeof(does));
+		if (about->who->admin || own) {
+			snprintf(does, sizeof(does), about->who->admin ? "control windows and set permissions" :
+				"open apps and work in them");
+		}
 		char where[40] = "";
 		if (at) {
 			qoo_desktop_words(at, on, cursor, where, sizeof(where), false);
@@ -1159,7 +1160,7 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 				grant->paused ? " (paused now)" : "");
 		} else if (grant) {
 			SAY("\nAn agent, lent to %s\nIt may %s%s", grant->label, grant->view ?
-				"look, not touch" : about->who->level < QOO_USE && about->who->opens ?
+				"look, not touch" : own ?
 				"look, and use what it opens" : does, grant->paused ? " (paused now)" : "");
 		} else if (about != cursor) {
 			SAY("\nThey may %s", does);
@@ -1987,9 +1988,9 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 				tip_show(cursor);
 				return;
 			}
-			bool own = qoo_may(cursor, toplevel, QOO_ALL);
+			bool own = qoo_may(cursor, toplevel, QOO_MOVE);
 			if (button == BTN_MIDDLE) {
-				if (own) {
+				if (qoo_may(cursor, toplevel, QOO_CLOSE)) {
 					wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 				}
 			} else if (button != BTN_LEFT) {

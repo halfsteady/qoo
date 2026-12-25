@@ -181,16 +181,25 @@ enum qoo_apart {
 	QOO_APART_BOX,  // ... and a container that holds nothing else
 };
 
-/* How much somebody may do with a window, each more than the one before
- * (access.c). */
+/* What somebody may do with a window: a set, in which each is there or not (access.c).
+ * Whoever may do something with it sees it, and what is said has the first bit, so what
+ * two rules have in common is something that is said, too. The bits are in this order so
+ * that whoever sees it has QOO_SEE or more, and who sees something is there, QOO_BOX. */
 enum qoo_level {
-	QOO_UNSAID,  // nothing was said: as in general
-	QOO_NOTHING, // it is not there, for them
-	QOO_BOX,     // something is there
-	QOO_SEE,
-	QOO_USE,     // click and type in it
-	QOO_ALL,     // move, resize and close it too
+	QOO_UNSAID = 0,                // nothing was said: as in general
+	QOO_NOTHING = 1 << 0,          // it is not there, for them
+	QOO_OPEN = QOO_NOTHING | 1 << 1, // of a desktop, or in general: open apps there
+	QOO_BOX = QOO_NOTHING | 1 << 2, // something is there
+	QOO_SEE = QOO_BOX | 1 << 3,
+	QOO_MOVE = QOO_SEE | 1 << 4,   // move, resize, tile it, and put it away
+	QOO_USE = QOO_SEE | 1 << 5,    // click and type in it
+	QOO_CLOSE = QOO_SEE | 1 << 6,
+	QOO_ALL = QOO_MOVE | QOO_USE | QOO_CLOSE | QOO_OPEN,
 };
+
+static inline bool qoo_has(enum qoo_level level, enum qoo_level what) {
+	return (level & what) == what;
+}
 
 /* What was said of a window, or of what is on a desktop: for everybody, and
  * for some by name (0: nobody in that place). */
@@ -1408,12 +1417,14 @@ struct qoo_grant *qoo_grant_by_mark(struct qoo_server *server, const char *mark)
 #define QOO_BAR_OLD "what is in the bar is not where it was in that picture; look again"
 #define QOO_MENU_OLD "what is in that menu is not what it was in that picture; look again"
 #define QOO_NOT_IN_PICTURE "that place is on another screen than the one in that picture"
-#define QOO_NOT_TO_MOVE "this qooer may click and type in that window, and not move, " \
-	"resize or close it"
+#define QOO_NOT_TO_MOVE "this qooer may not move, resize or put away that window"
+#define QOO_NOT_TO_CLOSE "this qooer may not close that window"
 struct qoo_grant *qoo_lent(struct qoo_cursor *cursor);
 bool qoo_cursor_program(struct qoo_cursor *cursor);
 const char *qoo_level_name(enum qoo_level level);
 int qoo_level_by_name(const char *name);
+void qoo_level_words(enum qoo_level level, const char *what, const char *it, char *text,
+	size_t size);
 enum qoo_level qoo_access_said(const struct qoo_access *access, uint32_t who);
 bool qoo_access_say(struct qoo_access *access, uint32_t who, enum qoo_level level);
 void qoo_person_key(FILE *out, struct qoo_person *who);

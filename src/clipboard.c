@@ -235,7 +235,7 @@ static bool clip_window(struct qoo_cursor *cursor, struct qoo_toplevel *window) 
 	struct qoo_toplevel *other;
 	wl_list_for_each(other, &cs->server->toplevels, link) {
 		if (other->cseat == cs && other->mapped &&
-				(!other->output || qoo_level_told(cursor, other) < QOO_USE)) {
+				(!other->output || !qoo_has(qoo_level_told(cursor, other), QOO_USE))) {
 			return false;
 		}
 	}
@@ -780,7 +780,7 @@ static struct qoo_cursor *primary_owner(struct qoo_server *server,
 		}
 		struct qoo_toplevel *w = qoo_toplevel_by_id(server, e->window);
 		return w && w->mapped && w->opening == e->opening && w->output &&
-			qoo_may_use(by, w) && qoo_level_told(by, w) >= QOO_USE ? by : NULL;
+			qoo_may_use(by, w) && qoo_has(qoo_level_told(by, w), QOO_USE) ? by : NULL;
 	}
 	return NULL;
 }

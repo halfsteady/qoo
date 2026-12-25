@@ -182,7 +182,7 @@ static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *
 	while (*known && line) {
 		char *to = strsep(&line, "|");
 		int level = qoo_level_by_name(strsep(&to, ":"));
-		if (!to || level <= QOO_UNSAID || level >= QOO_ALL) continue;
+		if (!to || level <= QOO_UNSAID || level == QOO_ALL) continue;
 		uint32_t whom = 0;
 		if (strcmp(to, "*")) {
 			if (!resolve(server, to, &whom)) continue;
@@ -486,7 +486,7 @@ static bool describe(struct qoo_toplevel *w, struct place *p) {
 	struct qoo_person *who = qoo_person_by_id(w->server, w->opened_by);
 	struct qoo_output *out = w->output;
 	if (!person(who) || !out || !word(out->wlr_output->name, sizeof(p->screen)) ||
-			qoo_level_of(who, w, NULL) < QOO_USE) return false;
+			!qoo_has(qoo_level_of(who, w, NULL), QOO_USE)) return false;
 	struct wlr_box box;
 	qoo_toplevel_floating_box(w, &box);
 	*p = (struct place){

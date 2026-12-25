@@ -493,7 +493,7 @@ static bool allowed_here(struct qoo_cursor *by, const struct notice_place *place
 		}
 		int d = place->desktop;
 		if (out->going || wlr_box_empty(&out->box) || !qoo_desktop_named_to(out, d, by) ||
-				qoo_level_on(by->who, out, d, NULL) < (act ? QOO_USE : QOO_SEE)) {
+				!qoo_has(qoo_level_on(by->who, out, d, NULL), act ? QOO_USE : QOO_SEE)) {
 			return false;
 		}
 		/* A message to one cursor, with no window. On a shared monitor

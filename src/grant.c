@@ -580,8 +580,8 @@ bool qoo_grant_ask(struct qoo_server *server, const char *label,
 			"It can use: %s.\n"
 			"Its programs: %s.\n"
 			"Leave this alone to refuse.",
-			ask->label, where, level >= QOO_ALL ? "every window it can see" :
-			level == QOO_USE ? "every window it can see, by clicking and typing in it" :
+			ask->label, where, level == QOO_ALL ? "every window it can see" :
+			qoo_has(level, QOO_USE) ? "every window it can see, by clicking and typing in it" :
 			"the windows it opens, and those you open to it",
 			terms->apart == QOO_APART_BOX ? "in a container, without your files or a network" :
 			"run as you, with your files and network");
@@ -819,10 +819,14 @@ static const char *check_window(struct qoo_server *server, struct qoo_cursor *se
 		return "there is no such window"; // (it is not told that there is one)
 	} else if (!strcmp(word[0], "shot")) {
 		return level < QOO_SEE ? "that window is not this share's to see" : NULL;
-	} else if (level < QOO_USE) {
+	} else if (level <= QOO_SEE || (!strcmp(word[0], "focus") && !qoo_has(level, QOO_USE))) {
 		return QOO_NOT_ITS;
+	} else if (!strcmp(word[0], "focus")) {
+		return NULL;
+	} else if (!strcmp(word[0], "close")) {
+		return qoo_has(level, QOO_CLOSE) ? NULL : QOO_NOT_TO_CLOSE;
 	}
-	return level < QOO_ALL && strcmp(word[0], "focus") ? QOO_NOT_TO_MOVE : NULL;
+	return qoo_has(level, QOO_MOVE) ? NULL : QOO_NOT_TO_MOVE;
 }
 
 /* `word` is the command and what follows it, "" where there is no more. */

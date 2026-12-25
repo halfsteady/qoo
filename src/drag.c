@@ -34,7 +34,7 @@ static int finish_ms(void) {
  * every other one of the app. */
 static bool usable(struct qoo_cursor *by, struct qoo_toplevel *window) {
 	return window && window->mapped && window->output && qoo_may_use(by, window) &&
-		qoo_level_told(by, window) >= QOO_USE;
+		qoo_has(qoo_level_told(by, window), QOO_USE);
 }
 
 static bool available(struct qoo_cseat *to, struct qoo_cursor *by) {

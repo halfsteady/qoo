@@ -409,14 +409,14 @@ static bool arg_agent(struct qoo_server *server, char **rest, struct qoo_person 
 static bool say_on(struct qoo_access *access, struct qoo_person *who, bool on,
 		enum qoo_level *level) {
 	*level = on ? QOO_ALL : QOO_UNSAID;
-	return on || qoo_access_said(access, who ? who->id : 0) >= QOO_USE;
+	return on || qoo_has(qoo_access_said(access, who ? who->id : 0), QOO_USE);
 }
 
 /* And with "all off", from each it was opened to by name. The next of those. */
 static struct qoo_person *still_open(struct qoo_server *server,
 		struct qoo_access *access) {
 	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
-		if (access->of[i].who && access->of[i].level >= QOO_USE) {
+		if (access->of[i].who && qoo_has(access->of[i].level, QOO_USE)) {
 			return qoo_person_by_id(server, access->of[i].who);
 		}
 	}
@@ -612,7 +612,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 					return;
 				}
 				level = !strcmp(value, "own") ? QOO_SEE :
-					!strcmp(value, "use") ? QOO_USE : QOO_ALL;
+					!strcmp(value, "use") ? QOO_USE | QOO_OPEN : QOO_ALL;
 				said = true;
 			} else if (about == 'f') {
 				/* (Not for one who asks: the question does not say so.) */
@@ -682,7 +682,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 					"[windows=own|use|all] [apart=on|off] [folder=NAME] [LABEL]");
 				return;
 			}
-			if (screen || (said && level < QOO_ALL)) {
+			if (screen || (said && level != QOO_ALL)) {
 				/* (A cursor with a mouse of its own goes where the mouse goes,
 				 * and whose click it is cannot be told.) */
 				reply_error(out, "only a cursor made for the share can be kept to a "
@@ -1278,19 +1278,15 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			return;
 		}
 		char *word = qoo_next_word(&rest);
-		enum qoo_level to = QOO_SEE;
-		while (to <= QOO_ALL && strcmp(word, qoo_level_name(to))) {
-			to++;
-		}
-		if (!word[0]) {
-			to = QOO_USE;
-		} else if (to > QOO_ALL) {
+		int asked = word[0] ? qoo_level_by_name(word) : QOO_USE | QOO_OPEN;
+		if (asked < QOO_SEE) {
 			reply_error(out, "usage: ask-window ID [see|use|all [REASON]]");
 			return;
 		}
+		enum qoo_level to = from | (enum qoo_level)asked;
 		while (*rest == ' ') rest++;
-		if (to <= from || to > cursor->who->most || (grant->view && to > QOO_SEE)) {
-			reply_denied(out, to <= from ? "you may do that already" :
+		if (to == from || to & ~cursor->who->most || (grant->view && to > QOO_SEE)) {
+			reply_denied(out, to == from ? "you may do that already" :
 				"that is more than this share can have");
 			return;
 		}

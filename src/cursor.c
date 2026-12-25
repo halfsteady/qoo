@@ -769,9 +769,14 @@ const char *qoo_cursor_barred(struct qoo_cursor *cursor, double lx, double ly) {
 		 * screen or another, that is not what is wanted.) */
 		return server->ipc_menu_old ? QOO_MENU_OLD : NULL;
 	}
-	return hit.part == QOO_HIT_BARRED ? QOO_NOT_ITS :
-		hit.toplevel && hit.part != QOO_HIT_SURFACE &&
-		!qoo_may(cursor, hit.toplevel, QOO_ALL) ? QOO_NOT_TO_MOVE : NULL; // (its frame)
+	if (hit.part == QOO_HIT_BARRED) {
+		return QOO_NOT_ITS;
+	} else if (!hit.toplevel || hit.part == QOO_HIT_SURFACE) {
+		return NULL;
+	}
+	bool close = hit.part == QOO_HIT_TITLEBAR && hit.control == QOO_CONTROL_CLOSE;
+	return qoo_may(cursor, hit.toplevel, close ? QOO_CLOSE : QOO_MOVE) ? NULL :
+		close ? QOO_NOT_TO_CLOSE : QOO_NOT_TO_MOVE;
 }
 
 /* What it would be at, if it went there. */
@@ -903,7 +908,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 			sx = hit.sx;
 			sy = hit.sy;
 		} else if (hit.part == QOO_HIT_BORDER) {
-			shape = qoo_may(cursor, hit.toplevel, QOO_ALL) ?
+			shape = qoo_may(cursor, hit.toplevel, QOO_MOVE) ?
 				qoo_shape_for_edges(hit.edges) : QOO_SHAPE_ARROW;
 		} else if (hit.part == QOO_HIT_BARRED) {
 			shape = QOO_SHAPE_NOT_ALLOWED;
@@ -977,7 +982,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 void qoo_cursor_begin_interactive(struct qoo_cursor *cursor,
 		struct qoo_toplevel *toplevel, enum qoo_cursor_mode mode,
 		uint32_t edges) {
-	if ((cursor->guest && !cursor->own) || !qoo_may(cursor, toplevel, QOO_ALL)) {
+	if ((cursor->guest && !cursor->own) || !qoo_may(cursor, toplevel, QOO_MOVE)) {
 		return; // (to use a window is not to move it)
 	}
 	/* One cursor per window at a time for move/resize. */
@@ -1451,7 +1456,9 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	cursor->desktop_click_time = 0;
 	/* Clicking a window focuses it for this cursor, and only this cursor. */
 	cursor_take(cursor, hit.toplevel);
-	if (hit.part != QOO_HIT_SURFACE && !qoo_may(cursor, hit.toplevel, QOO_ALL)) {
+	bool closes = hit.part == QOO_HIT_TITLEBAR && hit.control == QOO_CONTROL_CLOSE;
+	if (hit.part != QOO_HIT_SURFACE &&
+			!qoo_may(cursor, hit.toplevel, closes ? QOO_CLOSE : QOO_MOVE)) {
 		return; // (what its frame does is not theirs to do)
 	}
 

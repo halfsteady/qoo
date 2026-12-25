@@ -76,7 +76,7 @@ enum qoo_level qoo_level_chosen(struct qoo_server *server, bool agent) {
 		const char *how = qoo_setting_get(server, "agent.windows");
 		how = how && how[0] ? how : getenv("QOO_AGENT_WINDOWS");
 		return !how ? QOO_ALL : !strcmp(how, "own") ? QOO_SEE :
-			!strcmp(how, "use") ? QOO_USE : QOO_ALL;
+			!strcmp(how, "use") ? QOO_USE | QOO_OPEN : QOO_ALL;
 	}
 	const char *how = qoo_setting_get(server, "people.level");
 	int level = how ? qoo_level_by_name(how) : -1;
@@ -214,10 +214,10 @@ static void people_load(struct qoo_server *server) {
 		if (!bar) {
 			break;
 		}
-		char level[16] = "";
+		char level[32] = "";
 		unsigned r = 128, g = 128, b = 128;
 		snprintf(name, sizeof(name), "%.*s", (int)(bar - saved), saved);
-		sscanf(bar + 1, "%15[a-z]|#%2x%2x%2x", level, &r, &g, &b);
+		sscanf(bar + 1, "%31[a-z+]|#%2x%2x%2x", level, &r, &g, &b);
 		if (name[0] && !qoo_person_by_name(server, name)) {
 			struct qoo_person *who = qoo_person_new(server, name);
 			who->color[0] = r / 255.0f;

@@ -56,8 +56,9 @@
 #define LOOK_MS 100      // how often to see whether anything has changed
 
 /* (What the levels of access.c are called for an audience.) */
-static const char *const sight_names[] = {"", "hidden", "box", "shown", "use", "all",
-	NULL};
+static const char *sight_name(enum qoo_level level) {
+	return level == QOO_NOTHING ? "hidden" : level == QOO_SEE ? "shown" : qoo_level_name(level);
+}
 
 static double within(double v, double low, double high) {
 	return v < low ? low : v > high ? high : v;
@@ -265,7 +266,7 @@ static bool item_make(struct qoo_audience *audience, struct item *item,
 			item->edge[i] = wlr_scene_rect_create(item->tree, 0, 0, edge);
 		}
 	}
-	bool use = !audience->own && audience->input && sight_of(audience, toplevel) >= QOO_USE;
+	bool use = !audience->own && audience->input && qoo_has(sight_of(audience, toplevel), QOO_USE);
 	if (use != item->use) {
 		item->use = use;
 		for (int i = 0; i < 4; i++) {
@@ -509,7 +510,7 @@ static void tell_owner(struct qoo_server *server) {
 					sees(audience, toplevel) && look_of(audience, toplevel) == QOO_SEE) {
 				n += (size_t)snprintf(names + n, sizeof(names) - n, "%s%s%s",
 					n > 0 ? ", " : "", audience->name[0] ? audience->name : "somebody",
-					sight_of(audience, toplevel) >= QOO_USE ? " (may use it)" : "");
+					qoo_has(sight_of(audience, toplevel), QOO_USE) ? " (may use it)" : "");
 			}
 		}
 		if (strcmp(names, toplevel->seen_by)) {
@@ -1064,14 +1065,14 @@ static void write_audience(struct qoo_audience *audience, FILE *out) {
 		"\"height\":%d,\"dense\":%d,\"others\":\"%s\",\"windows\":{",
 		audience->keeper ? "true" : "false", audience->strict ? "true" : "false",
 		wl_list_length(&audience->watchers), audience->width, audience->height,
-		audience->dense, sight_names[audience->who->level]);
+		audience->dense, sight_name(audience->who->level));
 	bool first = true;
 	struct qoo_toplevel *toplevel;
 	wl_list_for_each(toplevel, &audience->server->toplevels, link) {
 		enum qoo_level said = qoo_access_said(&toplevel->access, audience->who->id);
 		if (said) {
 			fprintf(out, "%s\"%u\":\"%s\"", first ? "" : ",", toplevel->id,
-				sight_names[said]);
+				sight_name(said));
 			first = false;
 		}
 	}
@@ -1287,7 +1288,7 @@ void qoo_audience_at(struct qoo_server *server, uint32_t id, double px, double p
 			if (surface) {
 				hit->part = QOO_HIT_BARRED;
 				if (qoo_audience_has(server, id, toplevel) &&
-						sight_of(audience, toplevel) >= QOO_USE) {
+						qoo_has(sight_of(audience, toplevel), QOO_USE)) {
 					hit->part = QOO_HIT_SURFACE;
 					hit->toplevel = toplevel;
 					hit->surface = surface->surface;
@@ -1475,7 +1476,7 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		struct qoo_person *who = qoo_person_new(server, rest[0] ? rest : "guest");
 		who->outside = true;
 		who->level = QOO_NOTHING;
-		who->most = input ? QOO_USE : QOO_SEE;
+		who->most = input ? QOO_USE | QOO_OPEN : QOO_SEE;
 		struct qoo_audience *audience = audience_new(output, desktop, who, rest, input,
 			false, output->box.width, output->box.height, 1);
 		if (!audience) {
@@ -1517,19 +1518,17 @@ const char *qoo_audience_command(struct qoo_server *server, char *rest, FILE *ou
 		wallpaper(audience);
 	} else if (!strcmp(what, "window")) {
 		char *window = qoo_next_word(&rest), *how = qoo_next_word(&rest);
-		int sight = QOO_NOTHING;
-		while (sight_names[sight] && strcmp(sight_names[sight], how)) {
-			sight++;
-		}
-		if (!sight_names[sight]) {
+		int sight = !strcmp(how, "hidden") ? QOO_NOTHING : !strcmp(how, "shown") ? QOO_SEE :
+			qoo_level_by_name(how);
+		if (sight <= QOO_UNSAID || !strcmp(how, "nothing") || !strcmp(how, "see")) {
 			return USAGE;
 		}
 		bool others = !strcmp(window, "others");
 		struct qoo_toplevel *toplevel = others ? NULL :
 			qoo_toplevel_by_id(server, (uint32_t)atoi(window));
-		if (sight >= QOO_USE && !audience->input) {
+		if (sight > QOO_SEE && !audience->input) {
 			return "they only look: an audience that may use windows is made with input=on";
-		} else if (others && sight >= QOO_USE && audience->who->outside) {
+		} else if (others && sight > QOO_SEE && audience->who->outside) {
 			return "that is said of one window at a time: new ones are never theirs "
 				"to use from the start";
 		} else if (others) {

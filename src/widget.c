@@ -1213,7 +1213,7 @@ static void show_to(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 	qoo_widget_past(by, toplevel);
 	/* (A large one is not put before everybody by who only looks at it.) */
 	if (visit_timer && (!toplevel->on_top || visiting(toplevel->id)) &&
-			(can_be_over(toplevel) || qoo_may(by, toplevel, QOO_ALL))) {
+			(can_be_over(toplevel) || qoo_may(by, toplevel, QOO_MOVE))) {
 		struct visit *v = visit_by(by);
 		if (!v) {
 			v = calloc(1, sizeof(*v));
@@ -1247,7 +1247,7 @@ void qoo_widget_past(struct qoo_cursor *by, struct qoo_toplevel *pressed) {
 static bool bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 	struct qoo_output *to = NULL;
 	int desktop = qoo_cursor_desktop(by, &to);
-	if (!to || desktop < 0 || !qoo_may(by, toplevel, QOO_ALL) ||
+	if (!to || desktop < 0 || !qoo_may(by, toplevel, QOO_MOVE) ||
 			!qoo_desktop_open_to(to, desktop, by)) {
 		return false;
 	}
@@ -1293,7 +1293,7 @@ static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *
 		qoo_json_string(out, away ? place : where);
 		fprintf(out, ",\"desktop\":%d,\"here\":%s,\"all\":%s}", toplevel->desktop + 1,
 			qoo_toplevel_with(toplevel, by) ? "true" : "false",
-			qoo_may(by, toplevel, QOO_ALL) ? "true" : "false");
+			qoo_may(by, toplevel, QOO_CLOSE) ? "true" : "false");
 		first = false;
 	}
 }
@@ -1370,7 +1370,7 @@ static void take_hold(struct wl_resource *resource, uint32_t person,
 	struct qoo_cursor *cursor = hand && hands->toplevel ?
 		qoo_cursor_by_id(hands->toplevel->server, person) : NULL;
 	if (cursor && cursor->in == hands->toplevel && cursor->nforwarded > 0 &&
-			cursor->mode == QOO_MODE_PASSTHROUGH && may(hands, cursor, QOO_ALL)) {
+			cursor->mode == QOO_MODE_PASSTHROUGH && may(hands, cursor, QOO_MOVE)) {
 		qoo_cursor_begin_interactive(cursor, hands->toplevel, mode, edges);
 	}
 }
@@ -1568,7 +1568,7 @@ bool qoo_widget_acted(struct qoo_server *server, int pid, uint32_t person, bool 
 				hand->spent = true;
 			}
 			struct qoo_cursor *cursor = qoo_cursor_by_id(server, person);
-			*all = !person || (cursor && may(hands, cursor, QOO_ALL));
+			*all = !person || (cursor && may(hands, cursor, QOO_MOVE | QOO_CLOSE));
 			return true;
 		}
 	}

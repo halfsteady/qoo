@@ -284,7 +284,8 @@ static bool may_do(struct qoo_server *server, struct qoo_cursor *cursor,
 		struct qoo_output *to = action == ACT_WIN_SEND_SCREEN ?
 			qoo_output_by_name(server, ref) : toplevel ? toplevel->output : NULL;
 		/* (Nor is anything put where they may not be themselves.) */
-		return toplevel && qoo_may(cursor, toplevel, QOO_ALL) &&
+		return toplevel && qoo_may(cursor, toplevel, action == ACT_WIN_CLOSE ||
+			action == ACT_WIDGET ? QOO_CLOSE : QOO_MOVE) &&
 			(action != ACT_WIN_STICKY || toplevel->sticky || !qoo_cursor_restricted(cursor)) &&
 			(action != ACT_WIN_SEND_DESK || qoo_desktop_open_to(to, b, cursor)) &&
 			(action != ACT_WIN_SEND_SCREEN || !to ||
@@ -353,8 +354,14 @@ static const struct {
 	const char *word, *name;
 } rungs[] = {{QOO_NOTHING, false, "Nothing", "nothing"}, {QOO_BOX, false, "Box", "box"},
 	{QOO_SEE, false, "Look", "see"}, {QOO_SEE, true, "Own apps", "own"},
-	{QOO_USE, false, "Use", "use"}, {QOO_ALL, false, "All", "all"}};
+	{QOO_USE | QOO_OPEN, false, "Use", "use"}, {QOO_ALL, false, "All", "all"}};
 #define RUNG_OWN 3
+
+/* The nearest there is, for now. */
+static int ladder(enum qoo_level level) {
+	return qoo_has(level, QOO_ALL) ? 4 : qoo_has(level, QOO_USE) ? 3 : level >= QOO_SEE ? 2 :
+		level >= QOO_BOX ? 1 : 0;
+}
 
 static int rung_of(const struct sheet_row *row, int cell) {
 	return cell + (row->levels == LEVELS && cell >= RUNG_OWN);
@@ -367,7 +374,7 @@ static struct sheet_row *add_level(struct qoo_sheet *sheet, const char *id,
 	static const char *const words[] = {"Nothing", "Box", "Look", "Use", "All", NULL};
 	struct sheet_row *row = add_choice(sheet, id, label, action, words);
 	row->levels = LEVELS;
-	row->pick = (int)level - 1;
+	row->pick = ladder(level);
 	row->implied = !said;
 	row->undo = said;
 	return row;
@@ -381,7 +388,7 @@ static void who_is(struct sheet_row *row, struct qoo_person *who) {
 	/* (Of one who only looks, no more can be said.) */
 	for (int cell = 0; cell < row->nchoices; cell++) {
 		int rung = rung_of(row, cell);
-		if (rungs[rung].level > who->most || (rungs[rung].opens && who->most < QOO_USE)) {
+		if (rungs[rung].level & ~who->most || (rungs[rung].opens && !qoo_has(who->most, QOO_USE))) {
 			row->not |= 1u << cell;
 			snprintf(row->never, sizeof(row->never), "it was lent to look only");
 		}
@@ -391,7 +398,7 @@ static void who_is(struct sheet_row *row, struct qoo_person *who) {
 /* There is one picture on the main screen, for all who are at it. */
 static void one_picture(struct sheet_row *row, struct qoo_person *who, bool nothing) {
 	if (who->seat) {
-		row->not |= 1u << (QOO_BOX - 1) | (nothing ? 1u << (QOO_NOTHING - 1) : 0);
+		row->not |= 1u << 1 | (nothing ? 1u : 0);
 		snprintf(row->never, sizeof(row->never), "the main screen looks the same to all");
 	}
 }
@@ -402,10 +409,10 @@ static struct sheet_row *add_usual(struct qoo_sheet *sheet, const char *id,
 	static const char *const words[] = {"Nothing", "Box", "Look", "Own apps", "Use", "All",
 		NULL};
 	struct sheet_row *row = add_choice(sheet, id, label, ACT_Q_LEVEL, words);
-	enum qoo_level level = who->level > who->most ? who->most : who->level;
+	enum qoo_level level = who->level & who->most;
 	row->levels = LEVELS_OWN;
 	row->pick = level == QOO_SEE && who->opens ? RUNG_OWN :
-		(int)level - 1 + (level >= QOO_USE);
+		ladder(level) + (ladder(level) >= 3);
 	who_is(row, who);
 	one_picture(row, who, false);
 	snprintf(row->hint, sizeof(row->hint), "%s · %s%s  ›",
@@ -451,8 +458,8 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 				who->outside) { // (a guest has what was said of them, and no more)
 			continue;
 		}
-		int level = (toplevel ? qoo_level_of(who, toplevel, NULL) :
-			qoo_level_on(who, output, desktop, NULL)) - 1;
+		int level = ladder(toplevel ? qoo_level_of(who, toplevel, NULL) :
+			qoo_level_on(who, output, desktop, NULL));
 		row->pick = first < 0 ? level : row->pick;
 		if (first >= 0 && level != first) {
 			row->pick = -1;
@@ -1083,7 +1090,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		if (!who->admin) {
 			row = add_usual(sheet, "level", "By default", who);
 			row->swatch = row->agent = false;
-			if (who->level < QOO_SEE && who->most >= QOO_USE && !who->outside) {
+			if (who->level < QOO_SEE && qoo_has(who->most, QOO_USE) && !who->outside) {
 				row = add_item(sheet, "opens", "But open apps, and use those", ACT_Q_OPENS);
 				row->a = who->id;
 				row->stay = true;
@@ -2306,13 +2313,13 @@ static void terms_here(struct qoo_sheet *sheet, struct qoo_terms *terms,
 
 /* What it may do then, as one of `may_words`. */
 static int terms_may(const struct qoo_terms *terms) {
-	return terms->view ? 0 : terms->level == QOO_ALL ? 3 : terms->level == QOO_USE ? 2 : 1;
+	return terms->view ? 0 : terms->level == QOO_ALL ? 3 : qoo_has(terms->level, QOO_USE) ? 2 : 1;
 }
 
 static void terms_set_may(struct qoo_terms *terms, int may) {
 	terms->view = may == 0;
 	if (may > 0) {
-		terms->level = may == 3 ? QOO_ALL : may == 2 ? QOO_USE : QOO_SEE;
+		terms->level = may == 3 ? QOO_ALL : may == 2 ? QOO_USE | QOO_OPEN : QOO_SEE;
 	}
 }
 
@@ -2334,7 +2341,7 @@ static void may_keep(struct qoo_server *server, const struct qoo_terms *terms) {
 	qoo_setting_set(server, "agent.control", terms->view ? "off" : "on");
 	if (!terms->view) {
 		qoo_setting_set(server, "agent.windows", terms->level == QOO_ALL ? "all" :
-			terms->level == QOO_USE ? "use" : "own");
+			qoo_has(terms->level, QOO_USE) ? "use" : "own");
 	}
 }
 

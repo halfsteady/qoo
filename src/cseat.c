@@ -170,7 +170,7 @@ void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 	cs->copy_locks = cs->server->locks;
 	cs->copy_window = in ? in->id : 0;
 	cs->guests = cursor->guest && !cursor->own;
-	cs->user = in ? !qoo_may(cursor, in, QOO_ALL) : cs->guests;
+	cs->user = in ? !qoo_may(cursor, in, QOO_MOVE) : cs->guests;
 }
 
 /* The app has just been told of something this cursor did. Which serials it got with

@@ -357,9 +357,9 @@ static bool takes_devices(struct qoo_cursor *cursor) {
 	return !qoo_grant_dedicated(cursor->server, cursor);
 }
 
-/* The window it is in, if that is its to move about and to close. */
-static struct qoo_toplevel *in_hand(struct qoo_cursor *cursor) {
-	return cursor && cursor->focus && qoo_may(cursor, cursor->focus, QOO_ALL) ?
+/* The window it is in, if that is its to move about (or to close). */
+static struct qoo_toplevel *in_hand(struct qoo_cursor *cursor, enum qoo_level what) {
+	return cursor && cursor->focus && qoo_may(cursor, cursor->focus, what) ?
 		cursor->focus : NULL;
 }
 
@@ -416,8 +416,8 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	}
 	bool shift = mods & WLR_MODIFIER_SHIFT;
 	/* The window these keys are about: the one it is in, if that is its to move
-	 * about and to close, and not only to type in. */
-	struct qoo_toplevel *window = in_hand(cursor);
+	 * about, and not only to type in. */
+	struct qoo_toplevel *window = in_hand(cursor, QOO_MOVE);
 	bool plane = window && qoo_toplevel_on_plane(window);
 
 	xkb_layout_index_t layout = xkb_state_key_get_layout(kb->xkb_state, xkb_code);
@@ -454,7 +454,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 			return false;
 		}
 		if (output) {
-			qoo_desktop_go(output, target, cursor, shift && in_hand(cursor));
+			qoo_desktop_go(output, target, cursor, shift && in_hand(cursor, QOO_MOVE));
 		}
 		return true;
 	}
@@ -571,6 +571,7 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		}
 		return true;
 	case XKB_KEY_q:
+		window = in_hand(cursor, QOO_CLOSE);
 		if (window && !window->widget) { // (that is taken away by its menu)
 			wlr_xdg_toplevel_send_close(window->xdg_toplevel);
 		}
