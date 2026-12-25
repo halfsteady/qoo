@@ -6,6 +6,7 @@
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <wlr/backend/headless.h>
 
 #include "qoo.h"
@@ -38,6 +39,95 @@ struct qoo_output *qoo_home_of(struct qoo_person *who) {
 
 struct qoo_person *qoo_home_owner(struct qoo_output *output) {
 	return output ? qoo_enrolled(output->server, output->home) : NULL;
+}
+
+/* The screen whose row of desktops the bar of somebody has: the one they are on or, for
+ * who is on a desktop of somebody's own, the one they were on before. */
+struct qoo_output *qoo_cursor_desks(struct qoo_cursor *cursor) {
+	struct qoo_output *at = NULL, *out, *any = NULL;
+	qoo_cursor_desktop(cursor, &at);
+	if (!at || !at->home) return at;
+	bool some = false;
+	wl_list_for_each_reverse(out, &cursor->server->outputs, link) {
+		if (out->going || wlr_box_empty(&out->box)) continue;
+		if (out->serial == cursor->desks) return out;
+		for (int d = 0; d < out->ndesktops && !some; d++) {
+			if (qoo_desktop_open_to(out, d, cursor)) {
+				some = true;
+				any = out;
+			}
+		}
+		any = any ? any : out;
+	}
+	return any;
+}
+
+/* Whose it is, for a list. (An archived one keeps no name.) */
+const char *qoo_home_owner_name(struct qoo_output *home) {
+	struct qoo_person *owner = qoo_home_owner(home);
+	return owner ? qoo_person_called(owner) : "Somebody who was forgotten";
+}
+
+static int by_owner(const void *a, const void *b) {
+	struct qoo_output *x = *(struct qoo_output *const *)a, *y = *(struct qoo_output *const *)b;
+	bool old_x = !qoo_home_owner(x), old_y = !qoo_home_owner(y);
+	int order = old_x != old_y ? old_x - old_y :
+		strcasecmp(qoo_home_owner_name(x), qoo_home_owner_name(y));
+	return order ? order : x->serial < y->serial ? -1 : 1;
+}
+
+/* The desktops of others that `by` may go to, by name. Returns how many there are, which
+ * can be more than fit. (An archived one that is empty is of no use to anybody.) */
+int qoo_homes_for(struct qoo_cursor *by, struct qoo_output **homes, int most) {
+	int n = 0;
+	struct qoo_output *out;
+	if (!by || !by->own) return 0;
+	wl_list_for_each(out, &by->server->homes, link) {
+		struct qoo_person *owner = qoo_home_owner(out);
+		if ((owner && owner == by->who) || !qoo_desktop_open_to(out, 0, by) ||
+				(!owner && !qoo_home_has_windows(out))) continue;
+		if (n < most) homes[n] = out;
+		n++;
+	}
+	if (most > 1) qsort(homes, (size_t)(n < most ? n : most), sizeof(*homes), by_owner);
+	return n;
+}
+
+/* Has it been opened to anybody? (Admins may go everywhere.) */
+bool qoo_home_shared(struct qoo_output *home) {
+	struct qoo_person *who, *owner = qoo_home_owner(home);
+	wl_list_for_each(who, &home->server->people, link) {
+		if (who != owner && !who->admin && !who->agent && qoo_desktop_open_to_person(home, 0, who)) {
+			return true;
+		}
+	}
+	return home->desktop_access[0].everyone > QOO_NOTHING;
+}
+
+/* A desktop of somebody's own in a sentence for `by`, who may know of it. */
+void qoo_home_words(struct qoo_output *home, struct qoo_cursor *by, char *text, size_t size,
+		bool capital) {
+	struct qoo_person *owner = qoo_home_owner(home);
+	char words[160];
+	if (owner && by && owner == by->who) {
+		snprintf(words, sizeof(words), "%cour own desktop", capital ? 'Y' : 'y');
+	} else if (owner) {
+		snprintf(words, sizeof(words), "%.100s’s own desktop", qoo_person_called(owner));
+	} else {
+		snprintf(words, sizeof(words), "%che desktop of somebody who was forgotten",
+			capital ? 'T' : 't');
+	}
+	qoo_text_copy(text, size, words);
+}
+
+/* May `by` take that window onto a desktop of somebody's own, or away from one? Others lose
+ * it by the first and can see it after the second. So that is for whoever has opened it,
+ * whoever's desktop it is on, and admins. */
+bool qoo_window_carry(struct qoo_cursor *by, struct qoo_toplevel *window, struct qoo_output *to) {
+	struct qoo_output *from = window->output;
+	return from == to || !by || !((from && from->home) || (to && to->home)) ||
+		qoo_cursor_admin(by) || window->opened_by == by->who->id ||
+		(from && from->home && qoo_home_owner(from) == by->who);
 }
 
 bool qoo_home_manage(struct qoo_cursor *cursor, struct qoo_output *output) {

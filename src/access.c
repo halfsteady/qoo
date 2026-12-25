@@ -1000,9 +1000,31 @@ static bool same(const struct qoo_access *a, const struct qoo_access *b) {
 	return so;
 }
 
+/* On a desktop of somebody's own only those have it who may come there. What was said of the
+ * others is not so there, and of those it is no more than they may do on it. */
+static void told_at_home(struct qoo_toplevel *toplevel, struct qoo_access *told) {
+	struct qoo_output *home = toplevel->output;
+	if (!qoo_home_shared(home)) {
+		*told = (struct qoo_access){0};
+		return;
+	}
+	if (told->everyone > QOO_NOTHING && home->desktop_access[0].everyone <= QOO_NOTHING) {
+		told->everyone = QOO_UNSAID;
+	}
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		struct qoo_person *who = told->of[i].who ?
+			qoo_person_by_id(toplevel->server, told->of[i].who) : NULL;
+		if (who && qoo_desktop_open_to_person(home, 0, who)) {
+			told->of[i].level = qoo_level_of(who, toplevel, NULL);
+		} else {
+			told->of[i].who = 0;
+		}
+	}
+}
+
 /* What is out of the ordinary with it, for its title: what was said by admins, and by
  * whoever has opened it if that is not so of all they open. */
-void qoo_window_told(struct qoo_toplevel *toplevel, struct qoo_access *told) {
+static void told_anywhere(struct qoo_toplevel *toplevel, struct qoo_access *told) {
 	*told = toplevel->access;
 	struct qoo_person *owner = qoo_person_by_id(toplevel->server, toplevel->opened_by);
 	if (!owner || same(&toplevel->shared, &owner->gives)) {
@@ -1014,6 +1036,13 @@ void qoo_window_told(struct qoo_toplevel *toplevel, struct qoo_access *told) {
 		if (who && !qoo_access_said(told, who)) {
 			qoo_access_say(told, who, toplevel->shared.of[i].level);
 		}
+	}
+}
+
+void qoo_window_told(struct qoo_toplevel *toplevel, struct qoo_access *told) {
+	told_anywhere(toplevel, told);
+	if (toplevel->output && toplevel->output->home) {
+		told_at_home(toplevel, told);
 	}
 }
 

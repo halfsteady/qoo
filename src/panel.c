@@ -36,6 +36,8 @@
 #define PANEL_TITLE_LEAST 64 // of a window's name, before "3 windows" is only "3"
 #define PANEL_GAP 5      // between those of windows
 #define PANEL_ZOOM_W 52  // how big things are on an infinite desktop
+#define PANEL_HOUSE_W 17 // before the name of a desktop of somebody's own
+#define PANEL_HOMES_W 48 // the button of those that others have
 #define PANEL_NAME_W 96  // the most that is said of a desktop's name,
 #define PANEL_NAME_LEAST 48 // and what it has before there is a clock
 #define PANEL_PILL_LEAST 60 // somebody's pill, with a little of their name
@@ -53,18 +55,22 @@ enum panel_item_kind {
 	PANEL_MENU,     // the menu of the window they are in: id
 	PANEL_NEAR,     // that window as wide as their screen, and back: id
 	PANEL_ADMIN,    // on the main screen: it is an admin's, and all qooers
+	PANEL_HOME,     // a desktop of somebody's own: its number there, from 1
+	PANEL_HOMES,    // the list of those that others have
 };
 
 struct panel_item {
 	enum panel_item_kind kind;
 	uint32_t id;
 	uint32_t serial; // whose it is, of a cursor (a number is given to the next one)
+	struct qoo_output *output; // what a desktop is one of (none, or off: NULL)
 	struct wlr_box box; // layout coordinates
 };
 
 struct qoo_panel {
 	struct qoo_server *server;
 	struct qoo_output *output;
+	struct qoo_output *desks; // whose row of desktops is in it: not of a desktop of somebody's own
 	struct qoo_shadow *view; // for a desktop kept going out of sight: its own
 	struct qoo_cursor *own;  // on a screen of somebody's own (own.c): theirs
 	struct wlr_scene_buffer *node;
@@ -83,18 +89,21 @@ static const float color_text[4] = {0.92f, 0.93f, 0.95f, 1.0f};
 static const float color_dim[4] = {0.62f, 0.64f, 0.69f, 1.0f};
 static const float color_admin[4] = {0.96f, 0.77f, 0.38f, 1.0f};
 
-static void panel_add_item(struct qoo_panel *panel, enum panel_item_kind kind,
+static struct panel_item *panel_add_item(struct qoo_panel *panel, enum panel_item_kind kind,
 		uint32_t id, int x, int y, int w, int h) {
+	static struct panel_item spare;
 	if (panel->nitems >= PANEL_MAX_ITEMS) {
-		return;
+		return &spare;
 	}
 	struct panel_item *item = &panel->items[panel->nitems++];
 	item->kind = kind;
 	item->id = id;
+	item->output = panel->output;
 	struct qoo_cursor *cursor = kind == PANEL_CURSOR ?
 		qoo_cursor_by_id(panel->server, id) : NULL;
 	item->serial = cursor ? cursor->serial : 0;
 	item->box = (struct wlr_box){panel->box.x + x, panel->box.y + y, w, h};
+	return item;
 }
 
 /* "Mon 21 Dec  16:05", or as Settings has it: a 12-hour clock, no date. */
@@ -223,28 +232,74 @@ void qoo_button_label(struct qoo_output *output, int desktop, struct qoo_cursor 
 	}
 }
 
+/* A desktop of somebody's own, and not one made there for a full-screen window? */
+static bool home_button(struct qoo_output *output, int d) {
+	return output && output->home && d >= 0 && !output->desktop_owner[d];
+}
+
+/* A house, 12 by 11, for a desktop of somebody's own; `full` for the one they are on. */
+static void draw_house(cairo_t *cr, double x, double y, bool full) {
+	cairo_new_path(cr);
+	cairo_move_to(cr, x + 0.6, y + 5.6);
+	cairo_line_to(cr, x + 6, y + 0.8);
+	cairo_line_to(cr, x + 11.4, y + 5.6);
+	cairo_set_line_width(cr, 1.3);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	cairo_stroke(cr);
+	cairo_move_to(cr, x + 2.2, y + 4.8);
+	cairo_line_to(cr, x + 2.2, y + 10.4);
+	cairo_line_to(cr, x + 9.8, y + 10.4);
+	cairo_line_to(cr, x + 9.8, y + 4.8);
+	if (full) {
+		cairo_line_to(cr, x + 6, y + 1.4);
+		cairo_close_path(cr);
+		cairo_fill(cr);
+	} else {
+		cairo_stroke(cr);
+	}
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+	cairo_set_line_join(cr, CAIRO_LINE_JOIN_MITER);
+}
+
 /* What is on the button of a desktop, and how wide that is, with no more than
  * `most` for its name. */
-static int desktop_button(struct qoo_panel *panel, int d, int most, char *label,
-		size_t size, int *text_width) {
-	struct qoo_output *output = panel->output;
-	qoo_button_label(output, d, panel->own, label, size);
+static int desktop_button(struct qoo_panel *panel, struct qoo_output *output, int d, int most,
+		char *label, size_t size, int *text_width) {
+	bool home = home_button(output, d);
+	if (d < 0) { // (they are on none of these just now)
+		snprintf(label, size, output ? "Desktops" : "");
+	} else if (home && panel->own && qoo_home_owner(output) != panel->own->who) {
+		qoo_text_copy(label, size, qoo_home_owner(output) ? qoo_home_owner_name(output) : "Forgotten");
+	} else {
+		qoo_button_label(output, d, panel->own, label, size);
+	}
 	qoo_text_size(PANEL_FONT, label, 0, text_width, NULL);
 	/* A number gets a square; a name gets the room it needs. */
-	int width = output->desktop_names[d][0] || output->desktop_owner[d] ?
+	int width = d < 0 || home || output->desktop_names[d][0] || output->desktop_owner[d] ?
 		(*text_width > most ? most : *text_width) + 16 : 24;
-	return width + (output->planes[d].on ? 14 : 0);
+	return width + (home ? PANEL_HOUSE_W : 0) + (d >= 0 && output->planes[d].on ? 14 : 0);
 }
 
 /* Would they take more than this? */
-static bool desktops_crowd(struct qoo_panel *panel, int room) {
-	int all = 0;
-	for (int d = 0; d < panel->output->ndesktops; d++) {
-		char label[160];
-		int tw;
-		if (!panel->own || qoo_desktop_open_to(panel->output, d, panel->own)) {
-			all += desktop_button(panel, d, PANEL_NAME_W, label, sizeof(label), &tw) + 2;
+static bool desktops_crowd(struct qoo_panel *panel, struct qoo_output *home, bool others, int room) {
+	struct qoo_output *at = panel->output;
+	char label[160];
+	int all = 0, tw;
+	for (int d = 0; panel->desks && d < panel->desks->ndesktops; d++) {
+		if (!panel->own || qoo_desktop_open_to(panel->desks, d, panel->own)) {
+			all += desktop_button(panel, panel->desks, d, PANEL_NAME_W, label, sizeof(label), &tw) + 2;
 		}
+	}
+	if (home) {
+		all += desktop_button(panel, home, 0, PANEL_NAME_W, label, sizeof(label), &tw) + 6;
+	}
+	for (int d = 1; at->home && d < at->ndesktops; d++) {
+		all += desktop_button(panel, at, d, PANEL_NAME_W, label, sizeof(label), &tw) + 2;
+	}
+	if (others) {
+		all += (at->home && at != home ? desktop_button(panel, at, 0, PANEL_NAME_W, label,
+			sizeof(label), &tw) + 16 : PANEL_HOMES_W) + 6;
 	}
 	return all > room;
 }
@@ -266,17 +321,112 @@ static void cursor_devices(struct qoo_cursor *cursor, bool *mouse,
 }
 
 /* Is some pointer on this item? Then it is drawn a little lighter. */
-static bool panel_hot(struct qoo_panel *panel, enum panel_item_kind kind,
-		uint32_t id) {
+static bool panel_hot_at(struct qoo_panel *panel, struct qoo_output *output,
+		enum panel_item_kind kind, uint32_t id) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &panel->server->cursors, link) {
-		if (cursor->hover_output == panel->output && !panel->view &&
+		if (cursor->hover_output == output && !panel->view &&
 				(cursor->own ? cursor : NULL) == panel->own &&
 				cursor->hover_kind == (int)kind && cursor->hover_id == id) {
 			return true;
 		}
 	}
 	return false;
+}
+
+static bool panel_hot(struct qoo_panel *panel, enum panel_item_kind kind, uint32_t id) {
+	return panel_hot_at(panel, panel->output, kind, id);
+}
+
+/* The button of a desktop: in its own colour, with what it is called and who is on it.
+ * With `kind` it is the one before the list of all, in which `d` can be none of them (-1); or
+ * that of the desktops that others have, with no `output` for somebody who is on none of
+ * those. Returns how wide it is. */
+static int draw_place(cairo_t *cr, struct qoo_panel *panel, struct qoo_output *output, int d,
+		enum panel_item_kind kind, int x, int most, double ty) {
+	struct qoo_server *server = panel->server;
+	int h = panel->box.height, by = (h - PANEL_BUTTON_H) / 2, tw = 0;
+	bool listed = kind == PANEL_DESKTOPS || kind == PANEL_HOMES;
+	bool current = output && output == panel->output && d == panel_desktop(panel);
+	bool home = home_button(output, d);
+	uint32_t id = output && d >= 0 ? (uint32_t)d + 1 : 0;
+	bool hot = panel_hot_at(panel, output ? output : panel->output, kind, id);
+	char label[160] = "";
+	int dw = output ? desktop_button(panel, output, d, most, label, sizeof(label), &tw) :
+		PANEL_HOMES_W - 16;
+	int sign = output && d >= 0 && output->planes[d].on ? 14 : 0, house = home ? PANEL_HOUSE_W : 0;
+	int full = dw + (listed ? 16 : 0);
+	uint32_t tint = output && d >= 0 ? output->desktop_color[d] : 0;
+	bool occupied = false;
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		occupied = occupied || (d >= 0 && !toplevel->widget && output &&
+			toplevel->output == output && toplevel->desktop == d &&
+			(!panel->own || qoo_may(panel->own, toplevel, QOO_BOX)));
+	}
+	qoo_rounded_rect(cr, x, by, full, PANEL_BUTTON_H, 7);
+	if (tint) {
+		/* Its own colour: strong while it is the one showing. */
+		cairo_set_source_rgba(cr, ((tint >> 16) & 0xff) / 255.0,
+			((tint >> 8) & 0xff) / 255.0, (tint & 0xff) / 255.0,
+			(current ? 0.62 : 0.22) + (hot ? 0.10 : 0));
+		cairo_fill(cr);
+	} else if (current || hot || d < 0) {
+		cairo_set_source_rgba(cr, 1, 1, 1, current ? (hot ? 0.22 : 0.16) : 0.08);
+		cairo_fill(cr);
+	}
+	cairo_new_path(cr);
+	if (listed) {
+		draw_more(cr, x + full - 12, h / 2.0);
+	}
+	if (tw > dw - sign - house - 8) {
+		tw = dw - sign - house - 8;
+	}
+	const float *color = current || occupied || tint || home ? color_text : color_dim;
+	if (house) {
+		cairo_set_source_rgba(cr, color[0], color[1], color[2], current || hot ? 1 : 0.75);
+		draw_house(cr, x + 8, h / 2.0 - 6, current);
+	} else if (!output) { // (more than one house)
+		cairo_set_source_rgba(cr, color[0], color[1], color[2], hot ? 1 : 0.9);
+		draw_house(cr, x + 6, h / 2.0 - 3, false);
+		draw_house(cr, x + 13, h / 2.0 - 9, false);
+	}
+	if (sign) {
+		cairo_set_source_rgba(cr, 0.92, 0.93, 0.95, current ? 0.85 : 0.50);
+		draw_infinite(cr, x + dw - sign - 1.5 + 5, h / 2.0);
+	}
+	int text = x + house + (dw - house - sign - tw) / 2;
+	qoo_text_draw(cr, PANEL_FONT, label, text, ty - 1, dw - sign - house - 8, color);
+	/* Who is on it: a dot each, in their colours; and a ring in the colour of one
+	 * somebody is pointing at in the panel. */
+	int dots = 0;
+	struct qoo_cursor *on;
+	wl_list_for_each(on, &server->cursors, link) {
+		struct qoo_output *at = NULL;
+		if (!output || qoo_cursor_desktop(on, &at) != d || at != output) {
+			continue;
+		}
+		if (dots < 4) {
+			cairo_arc(cr, x + full - 4.5 - dots * 5, by + 4.5, 1.9, 0, 6.2832);
+			cairo_set_source_rgba(cr, on->color[0], on->color[1], on->color[2], 1.0);
+			cairo_fill(cr);
+			dots++;
+		}
+		if (on->located) {
+			qoo_rounded_rect(cr, x + 0.75, by + 0.75, full - 1.5, PANEL_BUTTON_H - 1.5, 7);
+			cairo_set_source_rgba(cr, on->color[0], on->color[1], on->color[2], 1.0);
+			cairo_set_line_width(cr, 1.5);
+			cairo_stroke(cr);
+		}
+	}
+	if (occupied) {
+		cairo_arc(cr, x + house + (dw - house - sign) / 2.0, by + PANEL_BUTTON_H - 4.5, 1.6, 0, 6.2832);
+		cairo_set_source_rgba(cr, 0.92, 0.93, 0.95, current ? 0.95 : 0.60);
+		cairo_fill(cr);
+	}
+	struct panel_item *item = panel_add_item(panel, kind, id, x, 0, full, h);
+	item->output = output ? output : panel->output;
+	return full;
 }
 
 /* The button of the list of windows: of the one they are in, or how many. */
@@ -354,6 +504,10 @@ static void panel_render(struct qoo_panel *panel) {
 			return;
 		}
 	}
+	panel->desks = panel->own ? qoo_cursor_desks(panel->own) : panel->output;
+	struct qoo_output *home = panel->own ? qoo_home_of(panel->own->who) : NULL;
+	bool others = panel->own && ((panel->output->home && panel->output != home) ||
+		qoo_homes_for(panel->own, NULL, 0) > 0);
 	int w = panel->box.width, h = panel->box.height;
 	struct wlr_buffer *buffer;
 	cairo_t *cr = qoo_canvas_begin_at(panel->own ? qoo_own_dense(panel->own) : 1, w, h, &buffer);
@@ -433,7 +587,8 @@ static void panel_render(struct qoo_panel *panel) {
 	if (narrow) {
 		char label[160];
 		int room = w - x - after - need - 2 * edge - clock_w - 2;
-		int full = desktop_button(panel, panel_desktop(panel), name_w, label, sizeof(label), &tw) + 16;
+		int full = desktop_button(panel, panel->output, panel_desktop(panel), name_w, label, sizeof(label),
+			&tw) + 16;
 		int has = tw < name_w ? tw : name_w; // (what there is to take from)
 		int least = full - has + PANEL_NAME_LEAST;
 		if (room < full && room < least && !fit) {
@@ -443,91 +598,40 @@ static void panel_render(struct qoo_panel *panel) {
 		name_w = room >= full ? name_w : has - (full - room) > 8 ? has - (full - room) : 8;
 	} else {
 		int room = w - x - after - need - 2 * edge - clock_w - PANEL_PILL_LEAST - 12;
-		listed = desktops_crowd(panel, room < w / 2 ? room : w / 2);
+		listed = desktops_crowd(panel, home, others, room < w / 2 ? room : w / 2);
 	}
 
-	/* This screen's desktops: the one showing is lit, ones with windows on
-	 * them are marked with a dot. */
+	/* The desktops: the one showing is lit, ones with windows on them are marked with a
+	 * dot. On a screen of somebody's own theirs is the first, and those of others are behind
+	 * one button at the end. (On a narrow one all are in the list of the one showing.) */
 	{
-		struct qoo_output *output = panel->output;
-		bool occupied[QOO_MAX_DESKTOPS] = {false};
-		struct qoo_toplevel *toplevel;
-		wl_list_for_each(toplevel, &server->toplevels, link) {
-			if (!toplevel->widget && toplevel->output == panel->output && toplevel->desktop >= 0 &&
-					toplevel->desktop < QOO_MAX_DESKTOPS &&
-					(!panel->own || qoo_may(panel->own, toplevel, QOO_BOX))) {
-				occupied[toplevel->desktop] = true;
-			}
+		struct qoo_output *output = panel->output, *desks = panel->desks;
+		int on = panel_desktop(panel);
+		if (narrow) {
+			x += draw_place(cr, panel, output, on, PANEL_DESKTOPS, x, name_w, ty) + 2;
 		}
-		for (int d = 0; d < output->ndesktops; d++) {
-			bool current = d == panel_desktop(panel);
-			if ((listed && !current) ||
-					(panel->own && !qoo_desktop_open_to(output, d, panel->own))) {
-				continue; // (not for them: nor is what it is called)
+		for (int d = 0; home && !narrow && d < (output == home ? home->ndesktops : 1); d++) {
+			x += draw_place(cr, panel, home, d, PANEL_HOME, x, name_w, ty) + 2;
+		}
+		if (home && !narrow) {
+			x += 4; // (they are of another kind)
+		}
+		if (listed && !narrow && desks) {
+			x += draw_place(cr, panel, desks, desks == output ? on : -1, PANEL_DESKTOPS, x, name_w,
+				ty) + 2;
+		}
+		for (int d = 0; desks && !listed && d < desks->ndesktops; d++) {
+			if (!panel->own || qoo_desktop_open_to(desks, d, panel->own)) {
+				x += draw_place(cr, panel, desks, d, PANEL_DESKTOP, x, name_w, ty) + 2;
+			} // (else it is not for them: nor is what it is called)
+		}
+		if (others && !narrow) {
+			x += 4;
+			bool there = output->home && output != home;
+			x += draw_place(cr, panel, there ? output : NULL, 0, PANEL_HOMES, x, name_w, ty) + 2;
+			for (int d = 1; there && d < output->ndesktops; d++) {
+				x += draw_place(cr, panel, output, d, PANEL_HOME, x, name_w, ty) + 2;
 			}
-			char label[160];
-			int dw = desktop_button(panel, d, name_w, label, sizeof(label), &tw);
-			int sign = output->planes[d].on ? 14 : 0;
-			enum panel_item_kind kind = listed ? PANEL_DESKTOPS : PANEL_DESKTOP;
-			bool hot = panel_hot(panel, kind, (uint32_t)d + 1);
-			int full = dw + (listed ? 16 : 0);
-			uint32_t tint = output->desktop_color[d];
-			qoo_rounded_rect(cr, x, by, full, PANEL_BUTTON_H, 7);
-			if (tint) {
-				/* Its own colour: strong while it is the one showing. */
-				cairo_set_source_rgba(cr, ((tint >> 16) & 0xff) / 255.0,
-					((tint >> 8) & 0xff) / 255.0, (tint & 0xff) / 255.0,
-					(current ? 0.62 : 0.22) + (hot ? 0.10 : 0));
-				cairo_fill(cr);
-			} else if (current || hot) {
-				cairo_set_source_rgba(cr, 1, 1, 1, current ? (hot ? 0.22 : 0.16) : 0.08);
-				cairo_fill(cr);
-			}
-			cairo_new_path(cr);
-			if (listed) {
-				draw_more(cr, x + full - 12, h / 2.0);
-			}
-			if (tw > dw - sign - 8) {
-				tw = dw - sign - 8;
-			}
-			if (sign) {
-				cairo_set_source_rgba(cr, 0.92, 0.93, 0.95, current ? 0.85 : 0.50);
-				draw_infinite(cr, x + dw - sign - 1.5 + 5, h / 2.0);
-			}
-			qoo_text_draw(cr, PANEL_FONT, label, x + (dw - sign - tw) / 2.0, ty - 1,
-				dw - sign - 8, current || occupied[d] || tint ? color_text : color_dim);
-			/* Who is on it: a dot each, in their colours; and a ring in the
-			 * colour of one somebody is pointing at in the panel. */
-			int dots = 0;
-			struct qoo_cursor *on;
-			wl_list_for_each(on, &server->cursors, link) {
-				struct qoo_output *at = NULL;
-				if (qoo_cursor_desktop(on, &at) != d || at != output) {
-					continue;
-				}
-				if (dots < 4) {
-					cairo_arc(cr, x + full - 4.5 - dots * 5, by + 4.5, 1.9, 0, 6.2832);
-					cairo_set_source_rgba(cr, on->color[0], on->color[1],
-						on->color[2], 1.0);
-					cairo_fill(cr);
-					dots++;
-				}
-				if (on->located) {
-					qoo_rounded_rect(cr, x + 0.75, by + 0.75, full - 1.5,
-						PANEL_BUTTON_H - 1.5, 7);
-					cairo_set_source_rgba(cr, on->color[0], on->color[1],
-						on->color[2], 1.0);
-					cairo_set_line_width(cr, 1.5);
-					cairo_stroke(cr);
-				}
-			}
-			if (occupied[d]) {
-				cairo_arc(cr, x + (dw - sign) / 2.0, by + PANEL_BUTTON_H - 4.5, 1.6, 0, 6.2832);
-				cairo_set_source_rgba(cr, 0.92, 0.93, 0.95, current ? 0.95 : 0.60);
-				cairo_fill(cr);
-			}
-			panel_add_item(panel, kind, (uint32_t)d + 1, x, 0, full, h);
-			x += full + 2;
 		}
 		/* All of them at once: two over one another. */
 		bool hot = false;
@@ -641,8 +745,11 @@ zoom:
 		bool here = panel->view || panel->own ? at == panel->output &&
 			on == panel_desktop(panel) : qoo_cursor_here(cursor);
 		if (!here && at) {
-			char where[40];
-			if (panel->own && !qoo_desktop_open_to(at, on, panel->own)) {
+			char where[64];
+			if (at->home && qoo_home_owner(at) == cursor->who) {
+				snprintf(where, sizeof(where), "at home"); // (what they call it is theirs)
+			} else if (at->home ? !panel->own || !qoo_desktop_open_to(at, on, panel->own) :
+					panel->own && !qoo_desktop_open_to(at, on, panel->own)) {
 				snprintf(where, sizeof(where), "elsewhere");
 			} else {
 				qoo_desktop_words(at, on, panel->own, where, sizeof(where), false);
@@ -820,11 +927,12 @@ done:
 	/* A short line in the carrier's colour while the choice is pending. */
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_dwell *d = &cursor->dwell;
-		if (!d->pending || d->row || panel->view || d->screen != panel->output->serial ||
+		if (!d->pending || d->row || panel->view ||
 				(cursor->own ? cursor : NULL) != panel->own) continue;
 		for (int i = 0; i < panel->nitems; i++) {
 			struct panel_item *item = &panel->items[i];
-			if ((int)item->kind != d->kind || item->id != d->id) continue;
+			if ((int)item->kind != d->kind || item->id != d->id || !item->output ||
+					item->output->serial != d->screen) continue;
 			cairo_set_source_rgb(cr, cursor->color[0], cursor->color[1], cursor->color[2]);
 			cairo_rectangle(cr, item->box.x - panel->box.x + 3, h - 3, item->box.width - 6, 3);
 			cairo_fill(cr);
@@ -845,7 +953,7 @@ static void panel_redraw(struct qoo_panel *panel) {
 	bool same = n == panel->nitems;
 	for (int i = 0; i < n && same; i++) {
 		struct panel_item *a = &was[i], *b = &panel->items[i];
-		same = a->kind == b->kind && a->id == b->id && a->serial == b->serial &&
+		same = a->kind == b->kind && a->id == b->id && a->serial == b->serial && a->output == b->output &&
 			wlr_box_equal(&a->box, &b->box);
 	}
 	if (!same && panel->view) {
@@ -1051,9 +1159,10 @@ static struct qoo_panel *panel_at(struct qoo_server *server,
 /* ---- pointing at things in the panel ------------------------------------- */
 
 static struct panel_item *panel_find(struct qoo_panel *panel, int kind,
-		uint32_t id) {
+		uint32_t id, struct qoo_output *output) {
 	for (int i = 0; panel && i < panel->nitems; i++) {
-		if ((int)panel->items[i].kind == kind && panel->items[i].id == id) {
+		if ((int)panel->items[i].kind == kind && panel->items[i].id == id &&
+				panel->items[i].output == output) {
 			return &panel->items[i];
 		}
 	}
@@ -1096,6 +1205,52 @@ static struct qoo_output *name_goes_to(struct qoo_cursor *cursor, struct qoo_cur
 static const char *only(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel) {
 	bool move = qoo_may(cursor, toplevel, QOO_MOVE), close = qoo_may(cursor, toplevel, QOO_CLOSE);
 	return move && close ? "move and close" : move ? "move" : close ? "close" : "look at";
+}
+
+/* What there is to say of a desktop of somebody's own, or of one made there for a
+ * full-screen window. */
+static void home_text(struct qoo_cursor *cursor, struct qoo_output *home, int d, char *text,
+		size_t size) {
+	struct qoo_server *server = cursor->server;
+	struct qoo_person *owner = qoo_home_owner(home);
+	bool own = owner && owner == cursor->who;
+	if (d < 0 || d >= home->ndesktops || !qoo_desktop_open_to(home, d, cursor)) {
+		return;
+	}
+	char label[160], whose[160], names[200], here[200] = "";
+	int windows = 0;
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		windows += toplevel->mapped && !toplevel->widget && toplevel->output == home &&
+			toplevel->desktop == d && qoo_may(cursor, toplevel, QOO_BOX);
+	}
+	struct qoo_cursor *on;
+	size_t n = 0;
+	wl_list_for_each(on, &server->cursors, link) {
+		struct qoo_output *at = NULL;
+		if (qoo_cursor_desktop(on, &at) == d && at == home && n < sizeof(here)) {
+			n += (size_t)snprintf(here + n, sizeof(here) - n, "%s%s", n ? ", " : "\nHere: ",
+				qoo_cursor_called(on));
+		}
+	}
+	qoo_desktop_words(home, d, cursor, label, sizeof(label), true);
+	qoo_home_words(home, cursor, whose, sizeof(whose), true);
+	n = (size_t)snprintf(text, size, "%s%s%s", label, strcmp(label, whose) ? "\n" : "",
+		strcmp(label, whose) ? whose : "");
+	char count[32];
+	snprintf(count, sizeof(count), windows == 1 ? "%d window" : windows ? "%d windows" : "Empty", windows);
+	if (n < size) {
+		n += (size_t)snprintf(text + n, size - n, "\n%s%s%s", count, qoo_desktop_full(home, d) ?
+			", full screen" : home->planes[d].on ? ", infinite" : "", here);
+	}
+	qoo_access_words(server, &home->desktop_access[0], names, sizeof(names));
+	if (n < size && owner && (own || qoo_cursor_admin(cursor))) {
+		n += (size_t)snprintf(text + n, size - n, qoo_home_shared(home) ? "\nOf the others, %s" : own ?
+			"\nOnly you can come here, and admins" : "\nNobody else can come here, but admins", names);
+	}
+	if (n < size && qoo_home_manage(cursor, home) && !home->desktop_owner[d]) {
+		snprintf(text + n, size - n, "\nRight-click to name it, colour it or share it");
+	}
 }
 
 /* What there is to say about the thing a cursor is pointing at. */
@@ -1201,6 +1356,11 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 		SAY(qoo_lent(about) && !qoo_lent(cursor) && qoo_cursor_admin(cursor) ?
 			"\nClick to pause, right-click for more" : name_goes_to(cursor, about, &on) ?
 			"\nClick to go there, right-click for more" : "\nRight-click for more");
+	} else if (cursor->hover_kind == PANEL_HOMES && !cursor->hover_id) {
+		SAY("Desktops that are somebody’s own\n%s", qoo_cursor_admin(cursor) ?
+			"As an admin you can go to each of them" : "Those that are shared with you");
+	} else if ((cursor->hover_kind == PANEL_HOME || cursor->hover_kind == PANEL_HOMES) && output) {
+		home_text(cursor, output, (int)cursor->hover_id - 1, text, size);
 	} else if (cursor->hover_kind == PANEL_DESKTOP && output) {
 		int d = (int)cursor->hover_id - 1, windows = 0;
 		if (d < 0 || d >= output->ndesktops) {
@@ -1314,8 +1474,8 @@ void qoo_panel_output_destroy(struct qoo_output *output) {
 			cursor->hover_output = NULL;
 			cursor->hover_kind = -1;
 		}
-		if (cursor->panel && cursor->panel->output == output) {
-			cursor->panel->output = NULL; // (until it is known where they are now)
+		if (cursor->panel && (cursor->panel->output == output || cursor->panel->desks == output)) {
+			cursor->panel->output = cursor->panel->desks = NULL; // (until it is known where they are now)
 			cursor->panel->nitems = 0;
 		}
 	}
@@ -1406,12 +1566,12 @@ static int tip_show(void *data) {
 	struct qoo_output *output = cursor->hover_output;
 	struct qoo_panel *panel = hover_panel(cursor);
 	struct panel_item *item = output && !cursor->refused ?
-		panel_find(panel, cursor->hover_kind, cursor->hover_id) : NULL;
+		panel_find(panel, cursor->hover_kind, cursor->hover_id, output) : NULL;
 	char text[480];
 	tip_text(cursor, text, sizeof(text));
 	/* (Not for a program with a lent cursor, nor of a desktop that is closed
 	 * to whoever is asking.) */
-	bool preview = item && cursor->hover_kind == PANEL_DESKTOP &&
+	bool preview = item && (cursor->hover_kind == PANEL_DESKTOP || cursor->hover_kind == PANEL_HOME) &&
 		!qoo_cursor_program(cursor) && !wlr_box_empty(&output->box) &&
 		qoo_desktop_open_to(output, (int)cursor->hover_id - 1, cursor) &&
 		!(cursor->own && qoo_hides_any(cursor));
@@ -1653,7 +1813,7 @@ static void drag_hover(struct qoo_cursor *cursor, struct qoo_output *output,
 			int desktop = -1;
 			output = qoo_sheet_drag_at(list, x, y, &window, &desktop);
 			row = true;
-			kind = window ? PANEL_WINDOW : PANEL_DESKTOP;
+			kind = window ? PANEL_WINDOW : output && output->home ? PANEL_HOME : PANEL_DESKTOP;
 			id = window ? window : (uint32_t)(desktop + 1);
 		}
 	}
@@ -1662,10 +1822,11 @@ static void drag_hover(struct qoo_cursor *cursor, struct qoo_output *output,
 		w = qoo_toplevel_by_id(server, id);
 		if (!w || !w->mapped || w->output != output || !qoo_toplevel_with(w, cursor) ||
 				qoo_cursor_kept_from(cursor, w)) output = NULL;
-	} else if (output && kind == PANEL_DESKTOP) {
+	} else if (output && (kind == PANEL_DESKTOP || kind == PANEL_HOME)) {
 		int to = (int)id - 1;
+		struct qoo_output *at = NULL;
 		if (to < 0 || to >= output->ndesktops || !qoo_desktop_open_to(output, to, cursor) ||
-				(!row && to == qoo_cursor_desktop(cursor, NULL))) output = NULL;
+				(!row && to == qoo_cursor_desktop(cursor, &at) && at == output)) output = NULL;
 	} else if (kind != PANEL_WINDOWS && kind != PANEL_DESKTOPS) {
 		output = NULL;
 	}
@@ -1696,13 +1857,13 @@ static void drag_hover(struct qoo_cursor *cursor, struct qoo_output *output,
 	if (cursor->launcher) qoo_launcher_close(cursor);
 	if (kind == PANEL_WINDOW) {
 		qoo_cursor_set_focus(cursor, w); // restore and raise, never minimize
-	} else if (kind == PANEL_DESKTOP) {
+	} else if (kind == PANEL_DESKTOP || kind == PANEL_HOME) {
 		qoo_desktop_go(output, (int)id - 1, cursor, false);
 	} else {
-		struct panel_item *item = panel_find(panel, kind, id);
+		struct panel_item *item = panel_find(panel, kind, id, output);
 		if (!item) return;
-		qoo_menu_list(cursor, output, kind == PANEL_WINDOWS, item->box.x,
-			item->box.y + item->box.height + 4);
+		qoo_menu_list(cursor, kind == PANEL_WINDOWS ? output : panel->desks, kind == PANEL_WINDOWS ?
+			QOO_LIST_WINDOWS : QOO_LIST_DESKTOPS, item->box.x, item->box.y + item->box.height + 4);
 		if (cursor->launcher) cursor->launcher->drag_list = true;
 	}
 	qoo_cursor_update_pointer(cursor, now);
@@ -1720,6 +1881,7 @@ static void panel_point(struct qoo_cursor *cursor, bool expired) {
 	int kind = -1;
 	uint32_t id = 0;
 	struct qoo_panel *panel = NULL;
+	struct qoo_output *output = NULL;
 	if (cursor->mode != QOO_MODE_PASSTHROUGH || server->locked) {
 		// (it has something in its hand)
 	} else if (cursor->own) {
@@ -1733,10 +1895,10 @@ static void panel_point(struct qoo_cursor *cursor, bool expired) {
 		if (wlr_box_contains_point(&panel->items[i].box, lx, ly)) {
 			kind = (int)panel->items[i].kind;
 			id = panel->items[i].id;
+			output = panel->items[i].output;
 			break;
 		}
 	}
-	struct qoo_output *output = kind >= 0 ? panel->output : NULL;
 	bool dragging = qoo_drag_in_hand(cursor);
 	if (dragging) drag_hover(cursor, output, kind, id, lx, ly, expired);
 	else if (cursor->dwell.kind) dwell_clear(cursor);
@@ -1754,7 +1916,8 @@ static void panel_point(struct qoo_cursor *cursor, bool expired) {
 	tip_hide(cursor);
 	if (!dragging && (kind == PANEL_APPS || kind == PANEL_CURSOR ||
 			kind == PANEL_DESKTOP || kind == PANEL_WINDOW || kind == PANEL_OVERVIEW ||
-			kind == PANEL_ZOOM || kind == PANEL_CLOCK || kind == PANEL_ADMIN)) {
+			kind == PANEL_ZOOM || kind == PANEL_CLOCK || kind == PANEL_ADMIN ||
+			kind == PANEL_HOME || kind == PANEL_HOMES)) {
 		if (!cursor->tip_timer) {
 			cursor->tip_timer = wl_event_loop_add_timer(server->loop, tip_show, cursor);
 		}
@@ -1795,7 +1958,7 @@ void qoo_panel_cursor_gone(struct qoo_cursor *cursor) {
  * a ring is round it. */
 void qoo_panel_tips(struct qoo_server *server, FILE *out) {
 	static const char *kinds[] = {"apps", "window", "cursor", "clock", "desktop",
-		"overview", "zoom", "desktops", "windows", "menu", "near", "admin"};
+		"overview", "zoom", "desktops", "windows", "menu", "near", "admin", "home", "homes"};
 	fputs("{\"ok\":true,\"cursors\":[", out);
 	struct qoo_cursor *cursor;
 	bool first = true;
@@ -1884,7 +2047,7 @@ void qoo_panel_own_end(struct qoo_cursor *cursor) {
 bool qoo_panel_button_box(struct qoo_toplevel *toplevel, struct wlr_box *box) {
 	struct qoo_output *output = toplevel->output;
 	struct panel_item *item = output && !output->covered ?
-		panel_find(output->panel, PANEL_WINDOW, toplevel->id) : NULL;
+		panel_find(output->panel, PANEL_WINDOW, toplevel->id, output) : NULL;
 	if (item) {
 		*box = item->box;
 	}
@@ -1926,20 +2089,26 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 			return;
 		} else if (item->kind == PANEL_WINDOWS || (item->kind == PANEL_DESKTOPS &&
 				button != BTN_RIGHT)) {
-			qoo_menu_list(cursor, panel->output, item->kind == PANEL_WINDOWS, item->box.x,
+			qoo_menu_list(cursor, item->kind == PANEL_WINDOWS ? panel->output : panel->desks,
+				item->kind == PANEL_WINDOWS ? QOO_LIST_WINDOWS : QOO_LIST_DESKTOPS, item->box.x,
 				item->box.y + item->box.height + 4);
 			return;
-		} else if (item->kind == PANEL_DESKTOPS) {
-			qoo_menu_desktop(cursor, panel->output, (int)item->id - 1);
+		} else if (item->kind == PANEL_HOMES && (button != BTN_RIGHT || !item->id)) {
+			tip_hide(cursor);
+			qoo_menu_list(cursor, NULL, QOO_LIST_HOMES, item->box.x, item->box.y + item->box.height + 4);
+			return;
+		} else if (item->kind == PANEL_DESKTOPS || ((item->kind == PANEL_DESKTOP ||
+				item->kind == PANEL_HOME || item->kind == PANEL_HOMES) && button == BTN_RIGHT)) {
+			tip_hide(cursor);
+			if (item->output && item->id > 0) {
+				qoo_menu_desktop(cursor, item->output, (int)item->id - 1);
+			}
 			return;
 		} else if (item->kind == PANEL_CURSOR && button == BTN_RIGHT) {
 			struct qoo_cursor *about = qoo_cursor_by_id(server, item->id);
 			if (about) {
 				qoo_menu_qooer(cursor, about->who);
 			}
-			return;
-		} else if (item->kind == PANEL_DESKTOP && button == BTN_RIGHT) {
-			qoo_menu_desktop(cursor, panel->output, (int)item->id - 1);
 			return;
 		} else if (item->kind == PANEL_MENU ||
 				(item->kind == PANEL_WINDOW && button == BTN_RIGHT)) {
@@ -1997,9 +2166,11 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 				qoo_menu_desktop(cursor, panel->output, panel_desktop(panel));
 			}
 			return;
-		} else if (item->kind == PANEL_DESKTOP && button == BTN_LEFT) {
+		} else if ((item->kind == PANEL_DESKTOP || item->kind == PANEL_HOME) && button == BTN_LEFT) {
 			tip_hide(cursor);
-			qoo_desktop_go(panel->output, (int)item->id - 1, cursor, false);
+			if (item->output) {
+				qoo_desktop_go(item->output, (int)item->id - 1, cursor, false);
+			}
 		} else if (item->kind == PANEL_WINDOW) {
 			struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
 			if (!toplevel || !qoo_may_touch(cursor, toplevel)) {
@@ -2032,7 +2203,7 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
 		return;
 	}
 	if (button == BTN_RIGHT) {
-		qoo_menu_panel(cursor, panel->output); // (the empty part of the bar)
+		qoo_menu_panel(cursor, panel->desks ? panel->desks : panel->output); // (the empty part of the bar)
 	}
 }
 
@@ -2040,15 +2211,21 @@ void qoo_panel_click(struct qoo_cursor *cursor, uint32_t button, double lx,
  * somebody has. */
 void qoo_panel_describe(struct qoo_server *server, struct qoo_cursor *own, FILE *out) {
 	static const char *kinds[] = {"apps", "window", "cursor", "clock", "desktop",
-		"overview", "zoom", "desktops", "windows", "menu", "near", "admin"};
+		"overview", "zoom", "desktops", "windows", "menu", "near", "admin", "home", "homes"};
 	if (own) {
 		struct qoo_panel *panel = own->panel;
 		fprintf(out, "{\"ok\":true,\"height\":%d,\"items\":[", server->panel_height);
 		for (int i = 0; panel && i < panel->nitems; i++) {
 			struct panel_item *item = &panel->items[i];
 			fprintf(out, "%s{\"kind\":\"%s\",\"id\":%u,\"x\":%d,\"y\":%d,"
-				"\"width\":%d,\"height\":%d}", i ? "," : "", kinds[item->kind],
+				"\"width\":%d,\"height\":%d", i ? "," : "", kinds[item->kind],
 				item->id, item->box.x, item->box.y, item->box.width, item->box.height);
+			if (item->id && item->output && item->output->home && (item->kind == PANEL_HOME ||
+					item->kind == PANEL_HOMES || item->kind == PANEL_DESKTOPS)) {
+				struct qoo_person *owner = qoo_home_owner(item->output);
+				fprintf(out, ",\"person\":%u", owner ? owner->id : 0);
+			}
+			fputc('}', out);
 		}
 		fputs("]}", out);
 		return;

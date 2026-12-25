@@ -230,6 +230,7 @@ void qoo_cursor_put(struct qoo_cursor *cursor, struct qoo_output *output,
 	cursor->away = output->home || desktop != output->desktop;
 	cursor->away_output = cursor->away ? output : NULL;
 	cursor->away_desktop = desktop;
+	if (!output->home) cursor->desks = output->serial;
 }
 
 /* It is on a desktop of this screen from now on: so its pointer is there. */
@@ -704,9 +705,18 @@ void qoo_toplevel_send_to_desktop(struct qoo_toplevel *toplevel, int desktop) {
  * keeping its place relative to the screen's corner. */
 void qoo_toplevel_send_to_output(struct qoo_toplevel *toplevel,
 		struct qoo_output *output) {
+	if (output) qoo_toplevel_send_to(toplevel, output, output->desktop);
+}
+
+/* Or onto that one of its desktops, whichever it is showing. */
+void qoo_toplevel_send_to(struct qoo_toplevel *toplevel, struct qoo_output *output, int desktop) {
+	if (toplevel->output == output) {
+		qoo_toplevel_send_to_desktop(toplevel, desktop);
+		return;
+	}
 	struct qoo_server *server = toplevel->server;
 	struct qoo_output *old = toplevel->output;
-	if (!output || old == output || wlr_box_empty(&output->box)) {
+	if (desktop < 0 || desktop >= output->ndesktops || wlr_box_empty(&output->box)) {
 		return;
 	}
 	struct wlr_box frame;
@@ -716,7 +726,7 @@ void qoo_toplevel_send_to_output(struct qoo_toplevel *toplevel,
 	bool was_visible = qoo_toplevel_visible(toplevel);
 	toplevel->home.screen[0] = '\0';
 	toplevel->output = output;
-	toplevel->desktop = output->desktop;
+	toplevel->desktop = desktop;
 	toplevel->nparked = 0;
 	toplevel->saved.x += dx;
 	toplevel->saved.y += dy;
@@ -1561,6 +1571,9 @@ void qoo_desktop_words(struct qoo_output *output, int desktop,
 		qoo_toplevel_by_id(output->server, output->desktop_owner[desktop]) : NULL;
 	if (reader && !qoo_desktop_open_to(output, desktop, reader)) {
 		snprintf(text, size, capital ? "Another desktop" : "another desktop");
+	} else if (output->home && !owner && (!reader || reader->who != qoo_home_owner(output) ||
+			!output->desktop_names[desktop][0])) {
+		qoo_home_words(output, reader, text, size, capital); // (what they call it is theirs)
 	} else if (owner && reader && !qoo_may(reader, owner, QOO_SEE)) {
 		snprintf(text, size, capital ? "Full screen" : "a full-screen window");
 	} else if (owner || output->home || (desktop >= 0 && desktop < output->ndesktops &&

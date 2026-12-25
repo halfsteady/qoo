@@ -195,6 +195,7 @@ static bool can_bring(struct qoo_cursor *by, struct qoo_toplevel *window) {
 	int on;
 	struct qoo_output *at = here(by, &on);
 	return at && !at->desktop_owner[on] && !window->sticky && !window->fullscreen &&
+		qoo_window_carry(by, window, at) &&
 		(window->output != at || window->desktop != on) && qoo_desktop_open_to(at, on, by) &&
 		qoo_may(by, window, QOO_MOVE);
 }
@@ -339,8 +340,11 @@ static void build_all(struct qoo_qooers *app, struct qoo_server *server) {
 		}
 		y = add_group(app, all, n, of_any, NULL, "Nobody’s", NULL, x, y, w);
 	} else {
-		struct place places[MOST_PLACES];
-		int k = qoo_page_places(server, places, MOST_PLACES);
+		struct place places[MOST_PLACES + 1];
+		struct qoo_output *own = qoo_home_of(me);
+		int k = own ? 1 : 0;
+		places[0] = (struct place){own, 0};
+		k += qoo_page_places(server, places + k, MOST_PLACES);
 		y = add_group(app, all, n, on_every, NULL, "On every desktop", NULL, x, y, w);
 		for (int i = 0; i < k; i++) {
 			char name[96];
@@ -484,9 +488,10 @@ static int add_others(struct qoo_qooers *app, struct qoo_toplevel *window, int x
 	struct qoo_server *server = by_of(app)->server;
 	struct qoo_person *who, *me = by_of(app)->who;
 	uint32_t owner = window ? window->opened_by : me->id;
+	struct qoo_output *home = window && window->output && window->output->home ? window->output : NULL;
 	int n = 0, h = app->touch ? 56 : 46, face = 30;
 	wl_list_for_each(who, &server->people, link) {
-		if (!other(who, owner)) {
+		if (!other(who, owner) || (home && !qoo_desktop_open_to_person(home, 0, who))) {
 			continue;
 		} else if (n++ == 0) {
 			y = qoo_page_head(app, PANE_PAGE, window ? "Single people" : "Always different for", x, y, w);
@@ -574,19 +579,46 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 			"Whoever has opened it is not known here any more.", owner ? qoo_person_called(owner) : "");
 		y = qoo_page_text(app, PANE_PAGE, title, x, y, w) + 10;
 	}
-	y = qoo_page_head(app, PANE_PAGE, "Everyone", x, y, w);
+	/* (On a desktop of somebody's own nobody has it who may not come there. What is said
+	 * here takes from that, and never adds to it.) */
+	struct qoo_output *home = window->output && window->output->home ? window->output : NULL;
+	bool shut = home && !qoo_home_shared(home), manage = home && qoo_home_manage(by_of(app), home);
+	if (home) {
+		char whose[140];
+		qoo_home_words(home, by_of(app), whose, sizeof(whose), false);
+		snprintf(title, sizeof(title), shut ? "It is on %.100s, where nobody else can come but admins." :
+			"It is on %.100s: this is for those who may come there.", whose);
+		y = qoo_page_text(app, PANE_PAGE, title, x, y, w) + 10;
+		if (manage) {
+			const char *label = "Who may come there…";
+			qoo_page_button(app, PANE_PAGE, DO_HOME_WHO, "home-who", label, shut ? STRONG : PLAIN, x, y,
+				qoo_page_button_width(app, label))->window = window->id;
+			y += h + 14;
+		}
+	}
+	if (shut) {
+		qoo_page_text(app, PANE_PAGE, manage ? "To share only this one, move it to a desktop in the bar: "
+			"right-click its title bar." : "", x, y, w);
+		app->full[PANE_PAGE] += 12;
+		add_last(app, mine ? "Only you have it." : "Nobody else has it.", DO_NOTHING, "", "", window->id);
+		return;
+	}
+	bool some = home && home->desktop_access[0].everyone <= QOO_NOTHING; // (single people come there)
+	if (!some) {
+		y = qoo_page_head(app, PANE_PAGE, "Everyone", x, y, w);
+	}
 	if (fixed) {
 		y = qoo_page_text(app, PANE_PAGE, "An admin has said what everyone may do with this one. "
 			"It is so until they take that back.", x, y - 5, w) + 8;
 	}
-	y = add_everyone(app, window, x, y, w) + 10;
+	y = some ? y : add_everyone(app, window, x, y, w) + 10;
 	y = add_others(app, window, x, y, w);
 	qoo_page_text(app, PANE_PAGE, "Admins may do everything, whatever it says here.", x, y, w);
 	app->full[PANE_PAGE] += 12;
 	bool only = only_theirs(app, window);
 	add_last(app, only && mine ? "Only you have it." : only ? "Nobody else has it." : "It counts at once.",
 		fixed ? DO_NOTHING : only ? DO_SHARE_BACK : DO_STOP, only ? "share-back" : "stop",
-		only ? "Share with everyone" : "Stop sharing", window->id);
+		only ? some ? "Share with them" : "Share with everyone" : "Stop sharing", window->id);
 }
 
 static void build_gives(struct qoo_qooers *app) {
@@ -829,6 +861,14 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 		app->page = true; // (Escape is back to all of them)
 		app->lit[0] = '\0';
 		break;
+	case DO_HOME_WHO:
+		if (window->output && qoo_home_manage(by, window->output)) {
+			struct qoo_output *home = window->output;
+			qoo_launcher_close(by);
+			qoo_menu_desktop(by, home, 0);
+			return false;
+		}
+		break;
 	case DO_WIN_CLOSE:
 		if (qoo_may(by, window, QOO_CLOSE)) {
 			qoo_toplevel_close(window, by);
@@ -840,7 +880,10 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 	case DO_STOP:
 	case DO_SHARE_BACK:
 		if (may_share(app, window) && !settled(app, window, NULL)) {
-			enum qoo_level level = p->does == DO_STOP ? QOO_NOTHING : usual(server);
+			/* (Those who may come to a desktop of somebody's own have it by that.) */
+			struct qoo_output *at = window->output;
+			enum qoo_level level = p->does == DO_STOP ? QOO_NOTHING : at && at->home &&
+				at->desktop_access[0].everyone <= QOO_NOTHING ? QOO_UNSAID : usual(server);
 			if (!qoo_cursor_admin(by)) {
 				struct qoo_access all = {.everyone = level};
 				qoo_window_share_like(window, &all);

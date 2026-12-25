@@ -234,6 +234,10 @@ void qoo_found_where(struct qoo_cursor *cursor, struct qoo_toplevel *w, char *wh
 		snprintf(where, size, "On every desktop");
 		return;
 	}
+	if (w->output->home) {
+		qoo_desktop_words(w->output, w->desktop, cursor, where, size, true);
+		return;
+	}
 	qoo_button_label(w->output, w->desktop, cursor->own ? cursor : NULL, label, sizeof(label));
 	bool number = label[strspn(label, "0123456789")] == '\0'; // (it has no name)
 	snprintf(where, size, "%s%s", number ? "Desktop " : "", label);

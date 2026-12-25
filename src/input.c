@@ -27,6 +27,7 @@
 #include <wlr/types/wlr_xdg_activation_v1.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
+#include "shell.h"
 #include "qoo.h"
 
 uint32_t qoo_now_msec(void) {
@@ -366,6 +367,52 @@ static struct qoo_toplevel *in_hand(struct qoo_cursor *cursor, enum qoo_level wh
 		cursor->focus : NULL;
 }
 
+/* On a screen of somebody's own: along the row in their bar, where their own desktop comes
+ * before the others, or straight to one. The window they are in comes along, if that is
+ * asked for and it is theirs to take there. */
+static void own_desktop(struct qoo_cursor *cursor, xkb_keysym_t sym, bool take) {
+	struct qoo_output *at = NULL, *home = qoo_home_of(cursor->who), *to = qoo_cursor_desks(cursor);
+	int on = qoo_cursor_desktop(cursor, &at), step = sym == XKB_KEY_Left ? -1 : 1, target;
+	if (!at || !to) {
+		return;
+	}
+	if (sym == XKB_KEY_0) {
+		to = home;
+		target = 0;
+	} else if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+		target = sym - XKB_KEY_1;
+	} else {
+		target = on + step;
+		if (at->home && target >= 0 && target < at->ndesktops) {
+			to = at; // (one that was made there for a full-screen window)
+		} else if (at->home && step < 0) {
+			to = at == home ? NULL : home;
+			target = 0;
+		} else {
+			target = at->home ? 0 : target;
+			while (target >= 0 && target < to->ndesktops && !qoo_desktop_open_to(to, target, cursor)) {
+				target += step; // (those that are not for them are not in the bar)
+			}
+			to = target < 0 ? home : to;
+			target = target < 0 ? 0 : target;
+		}
+	}
+	if (!to || target >= to->ndesktops || !qoo_desktop_open_to(to, target, cursor)) {
+		return;
+	}
+	struct qoo_toplevel *window = take ? in_hand(cursor, QOO_MOVE) : NULL;
+	if (window && to != at) {
+		if (window->fullscreen || window->sticky || window->widget || to->desktop_owner[target] ||
+				!qoo_window_carry(cursor, window, to)) {
+			return; // (it is meant to come along: going without it would only surprise)
+		}
+		qoo_toplevel_send_to(window, to, target);
+		qoo_desktop_visit(cursor, window);
+	} else {
+		qoo_desktop_go(to, target, cursor, window != NULL);
+	}
+}
+
 static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 	struct qoo_server *server = device->server;
 	struct qoo_cursor *cursor = device->cursor;
@@ -437,6 +484,11 @@ static bool handle_binding(struct qoo_device *device, uint32_t keycode) {
 		 * the cursor is at, and no other. */
 		struct qoo_output *output = qoo_cursor_output(cursor);
 		int target;
+		if (cursor && cursor->own && (sym == XKB_KEY_Left || sym == XKB_KEY_Right ||
+				(sym >= XKB_KEY_0 && sym <= XKB_KEY_9))) {
+			own_desktop(cursor, sym, shift);
+			return true;
+		}
 		if (sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
 			target = (!output ? 0 : qoo_cursor_roams(cursor) ?
 				qoo_cursor_desktop(cursor, NULL) : output->desktop) +

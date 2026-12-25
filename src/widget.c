@@ -1417,18 +1417,6 @@ bool qoo_widget_bring(struct qoo_toplevel *toplevel, struct qoo_cursor *by) {
 	return true;
 }
 
-/* A desktop of somebody's own, in words for `by`, who may find something on it. */
-static void home_words(struct qoo_cursor *by, struct qoo_output *home, char *text, size_t size) {
-	struct qoo_person *owner = qoo_home_owner(home);
-	if (owner && owner == by->who) {
-		snprintf(text, size, "Your own desktop");
-	} else if (owner) {
-		snprintf(text, size, "%s’s own desktop", owner->name);
-	} else {
-		snprintf(text, size, "The desktop of somebody who was forgotten");
-	}
-}
-
 /* Those that this one can find, by the rules of the search in Apps: for a list of them. */
 static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *out) {
 	struct qoo_output *here = NULL;
@@ -1443,11 +1431,7 @@ static void write_found(struct qoo_server *server, struct qoo_cursor *by, FILE *
 		 * have a Desktop 1, but only one of them is here. */
 		char where[176], place[256];
 		bool away = toplevel->output != here && !toplevel->output->home;
-		if (toplevel->output->home) {
-			home_words(by, toplevel->output, where, sizeof(where));
-		} else {
-			qoo_found_where(by, toplevel, where, sizeof(where));
-		}
+		qoo_found_where(by, toplevel, where, sizeof(where));
 		if (away) {
 			snprintf(place, sizeof(place), "%s · %s", where, toplevel->output->wlr_output->name);
 		}

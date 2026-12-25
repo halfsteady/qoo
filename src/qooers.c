@@ -88,7 +88,9 @@ static void whereabouts(struct qoo_person *who, struct qoo_cursor *by, char *tex
 	struct qoo_output *at = NULL;
 	int on = cursor ? qoo_cursor_desktop(cursor, &at) : 0;
 	char where[64] = "", in[80] = "";
-	if (at) {
+	if (at && at->home && qoo_home_owner(at) == who) {
+		snprintf(where, sizeof(where), "At home");
+	} else if (at) {
 		qoo_desktop_words(at, on, by, where, sizeof(where), true);
 	}
 	if (cursor && cursor->focus && !is_main(who)) {
@@ -222,9 +224,9 @@ void qoo_page_desktop(struct piece *p, struct qoo_output *output, int desktop) {
 
 void qoo_page_desktop_name(struct qoo_qooers *app, struct qoo_output *output, int desktop,
 		char *name, size_t size) {
-	char words[64];
+	char words[96];
 	qoo_desktop_words(output, desktop, app->launcher->cursor, words, sizeof(words), true);
-	bool more = wl_list_length(&output->server->outputs) > 1;
+	bool more = !output->home && wl_list_length(&output->server->outputs) > 1;
 	snprintf(name, size, "%s%s%s%s", words, qoo_plane_on(output, desktop) &&
 		!strcasestr(words, "infini") ? " ∞" : "", more ? " · " : "",
 		more ? output->wlr_output->name : "");
@@ -664,7 +666,11 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 	}
 	/* The rest, which is seldom needed. */
 	struct qoo_grant *grant = lent_to(who);
+	struct qoo_output *own = by->own ? qoo_home_of(who) : NULL, *here = NULL;
+	bool there = own && (at == own || (qoo_cursor_desktop(by, &here) == 0 && here == own));
 	const struct { bool there; enum does does; const char *id, *label; int how; } last[] = {
+		{own && !there && qoo_desktop_open_to(own, 0, by), DO_GO, "home", self ? "Go to your own desktop" :
+			"Go to their own desktop", QUIET},
 		{(about && !is_main(who)) || qoo_person_named(who), DO_RENAME, "rename", "Rename", QUIET},
 		{about != NULL, DO_COLOR, "colour", "Change colour", QUIET},
 		{grant && change, DO_PAUSE, "pause", grant && grant->paused ? "Go on" : "Pause", QUIET},
@@ -684,6 +690,9 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 		}
 		p = qoo_page_button(app, PANE_PAGE, last[i].does, last[i].id, last[i].label, last[i].how, lx, y, bw);
 		p->who = who->id;
+		if (last[i].does == DO_GO) {
+			qoo_page_desktop(p, own, 0);
+		}
 		lx += bw + GAP;
 	}
 	app->full[PANE_PAGE] += 18;
@@ -1941,8 +1950,15 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		}
 		break;
 	case DO_GO: {
-		struct qoo_output *output = qoo_output_by_name(server, p.screen);
+		struct qoo_output *output = qoo_place_by_name(server, p.screen);
 		int desktop;
+		bool theirs = output && output->home && by->own && p.desktop == 0 && who &&
+			qoo_home_owner(output) == who && qoo_desktop_open_to(output, 0, by);
+		if (theirs && !strcmp(p.id, "home")) { // (whether they are there or not)
+			qoo_launcher_close(by);
+			qoo_desktop_go(output, 0, by, false);
+			return false;
+		}
 		if (who && output && elsewhere(app, who, &desktop) == output && desktop == p.desktop) {
 			qoo_launcher_close(by);
 			qoo_desktop_go(output, desktop, by, false);

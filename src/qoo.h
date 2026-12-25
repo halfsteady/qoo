@@ -764,6 +764,7 @@ struct qoo_cursor {
 	bool away;
 	struct qoo_output *away_output;
 	int away_desktop;
+	uint32_t desks; // the serial of the last screen it was on that is not somebody's own
 	bool shown;                  // it can do things, and its pointer is drawn
 	struct qoo_output *kept_on;  // its pointer stays on this screen (NULL: on any)
 	bool in_view;                // ...on a desktop kept going out of sight
@@ -1172,6 +1173,13 @@ void qoo_output_init(struct qoo_server *server);
 /* Personal desktops. The server's homes are qoo_outputs on a separate
  * list. An archived home has a nonzero home but no current owner. */
 struct qoo_output *qoo_home_of(struct qoo_person *who);
+struct qoo_output *qoo_cursor_desks(struct qoo_cursor *cursor);
+int qoo_homes_for(struct qoo_cursor *by, struct qoo_output **homes, int most);
+void qoo_home_words(struct qoo_output *home, struct qoo_cursor *by, char *text, size_t size,
+	bool capital);
+const char *qoo_home_owner_name(struct qoo_output *home);
+bool qoo_home_shared(struct qoo_output *home);
+bool qoo_window_carry(struct qoo_cursor *by, struct qoo_toplevel *window, struct qoo_output *to);
 struct qoo_person *qoo_home_owner(struct qoo_output *output);
 bool qoo_home_visit(struct qoo_cursor *cursor, struct qoo_person *who);
 bool qoo_home_archive_visit(struct qoo_cursor *cursor, uint32_t serial);
@@ -1234,6 +1242,7 @@ void qoo_desktop_go(struct qoo_output *output, int desktop,
 void qoo_toplevel_send_to_desktop(struct qoo_toplevel *toplevel, int desktop);
 void qoo_toplevel_send_to_output(struct qoo_toplevel *toplevel,
 	struct qoo_output *output);
+void qoo_toplevel_send_to(struct qoo_toplevel *toplevel, struct qoo_output *output, int desktop);
 void qoo_toplevel_send_direction(struct qoo_toplevel *toplevel,
 	enum wlr_direction direction);
 /* A window is being dragged: it belongs to the screen it is dragged onto. */
@@ -2078,7 +2087,8 @@ void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_menu_zoom(struct qoo_cursor *cursor, struct qoo_output *output, int x, int y);
-void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, bool windows,
+enum qoo_list { QOO_LIST_WINDOWS, QOO_LIST_DESKTOPS, QOO_LIST_HOMES };
+void qoo_menu_list(struct qoo_cursor *cursor, struct qoo_output *output, enum qoo_list list,
 	int x, int y);
 #define QOO_LISTED_MAX 160 // as many windows as a list has room for
 void qoo_menu_qooer(struct qoo_cursor *cursor, struct qoo_person *about);
