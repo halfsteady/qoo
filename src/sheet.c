@@ -698,7 +698,8 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	if (!output || d < 0 || d >= output->ndesktops) {
 		return false;
 	}
-	bool home = output->home && !output->desktop_owner[d], manage = home && qoo_home_manage(by, output);
+	bool home = output->home && !output->desktop_owner[d];
+	bool manage = home && qoo_home_owner(output) && qoo_home_manage(by, output);
 	if (output->home) {
 		char called[80], whose[128];
 		qoo_desktop_words(output, d, by, called, sizeof(called), true);
@@ -765,7 +766,7 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	}
 	add_widget_rows(sheet, server, by, output, d);
 	add_sep(sheet);
-	if (admin) {
+	if (admin && (!output->home || qoo_home_owner(output))) {
 		add_item(sheet, "share", "Lend a cursor to an agent…", ACT_OPEN_AGENTS);
 	}
 	if (!output->home) {
@@ -1315,7 +1316,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		bool said = (by ? qoo_window_said(by->who, toplevel, who->id) :
 			qoo_access_said(&toplevel->access, who->id)) != QOO_UNSAID;
 		if (!limits || !toplevel->mapped || n > WINDOWS_MOST ||
-				(!said && toplevel->opened_by != who->id)) {
+				(!said && toplevel->opened_by != who->id) || qoo_home_untold(by, toplevel)) {
 			continue;
 		} else if (n++ == 0) {
 			add_header(sheet, "Single windows");
@@ -2835,7 +2836,7 @@ static void add_lend_options(struct qoo_sheet *sheet, struct qoo_server *server,
 	}
 	struct qoo_output *output = qoo_place_by_name(server, one.screen);
 	char called[48] = "This one", here[16];
-	if (output && one.desktop >= 0 && one.desktop < output->ndesktops) {
+	if (output && !output->home && one.desktop >= 0 && one.desktop < output->ndesktops) {
 		qoo_desktop_words(output, one.desktop, NULL, called, sizeof(called), true);
 	}
 	qoo_text_copy(here, sizeof(here), called);

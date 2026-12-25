@@ -104,6 +104,13 @@ bool qoo_home_shared(struct qoo_output *home) {
 	return home->desktop_access[0].everyone > QOO_NOTHING;
 }
 
+/* Is that window not to be named on the screen of `reader`? A main screen is for all who are
+ * in the room, and what is on somebody's own desktop is not. (Admins have a screen of their
+ * own for that.) */
+bool qoo_home_untold(struct qoo_cursor *reader, struct qoo_toplevel *window) {
+	return reader && !reader->own && window->output && window->output->home;
+}
+
 /* A desktop of somebody's own in a sentence for `by`, who may know of it. */
 void qoo_home_words(struct qoo_output *home, struct qoo_cursor *by, char *text, size_t size,
 		bool capital) {

@@ -506,7 +506,8 @@ static int add_windows(struct qoo_qooers *app, struct qoo_person *who, int x, in
 	int n = 0;
 	wl_list_for_each(window, &who->server->toplevels, link) {
 		bool said = qoo_window_said(app->launcher->cursor->who, window, who->id) != QOO_UNSAID;
-		if (!window->mapped || (!said && window->opened_by != who->id)) {
+		if (!window->mapped || (!said && window->opened_by != who->id) ||
+				qoo_home_untold(app->launcher->cursor, window)) {
 			continue;
 		} else if (n == 0) {
 			y = qoo_page_head(app, PANE_PAGE, "Single windows", x, y, w);

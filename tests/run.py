@@ -18608,7 +18608,68 @@ def test_homes_stay_unnamed(s):
     for what, text in said.items():
         assert "Hideaway" not in text and "HOME-" not in text, (what, text)
     assert "Alex’s own desktop" in said["apps"], said["apps"]
+    # (The main screen is for all who are in the room: what is at home is not named there at all.)
+    for what in ("qooers", "person", "mine"):
+        assert "notebook" not in said[f"1: {what}"], said[f"1: {what}"]
+    assert "notebook" in said[f"{sam.cursor}: qooers"] and "notebook" in said[f"{sam.cursor}: person"]
+    s.cmd("sheet", 1, "mine")
+    click_row(s, "tab-all")
+    assert "not listed here" in json.dumps(sheet(s)) and "notebook" not in json.dumps(sheet(s))
     s.alive()
+
+
+def test_homes_left_behind(s):
+    """When somebody is forgotten, an admin finds what they had open in the list, can go there
+    and send it out; there is nothing else to do with that desktop, and then it is gone."""
+    alex = Own(s, "Alex", home=True)
+    sam = Own(s, "Sam", home=True)
+    s.cmd("person", sam.who, "admin", "on")
+    w = s.spawn_window(alex.cursor, "foot -T notebook -w 420x300 -e cat")["id"]
+    s.cmd("audience", alex.id, "end")
+    s.cmd("person", alex.who, "forget")
+    tap(sam, "homes")
+    [row] = [r for r in sheet(s, sam.cursor)["rows"] if r["id"].startswith("home-")]
+    assert (row["label"], row["value"]) == ("Somebody who was forgotten", "1 window"), row
+    click_row(s, row["id"], sam.cursor)
+    assert bar(s, sam, "homes") == [("homes", 1, 0)]
+    tap(sam, "homes", 1, "right")
+    assert not ids(s, sam), sheet(s, sam.cursor)
+    s.cmd("sheet", sam.cursor, "window", w)
+    click_row(s, "out-2", sam.cursor)
+    assert s.windows()[w]["desktop"] == 2 and s.windows()[w]["output"] == screen_name(s)
+    tap(sam, "home", 1)
+    assert where(s, sam) == (sam.who, 1) and not bar(s, sam, "homes")
+    s.alive()
+
+
+def test_homes_lend_page(s):
+    """An admin who lends a cursor from the menu of a home lends it for that one, by whose it
+    is, and never for another when that is no choice any more."""
+    adapter = os.path.join(s.dir, "adapter")
+    with open(adapter, "w") as f:
+        f.write("#!/bin/sh\nprintf 'Choose a task on x\\n  1  demo/main\\nTask number (Enter to cancel) '\nread line\n"
+                f"echo \"$line $*\" > {s.dir}/chosen\n")
+    os.chmod(adapter, 0o755)
+    s.cmd("set", "agent.command", text=adapter)
+    alex = Own(s, "Alex", home=True)
+    sam = Own(s, "Sam", home=True)
+    s.cmd("person", sam.who, "admin", "on")
+    tap(sam, "homes")
+    click_row(s, f"home-of-{alex.who}", sam.cursor)
+    tap(sam, "homes", 1, "right")
+    click_row(s, "share", sam.cursor)
+    click_row(s, "lend-1", sam.cursor)
+    assert sheet_row(s, "lend-desktop", sam.cursor)["pick"] == "This one"
+    click_row(s, "task-1", sam.cursor)
+    said = sheet_row(s, "lend-summary", sam.cursor)["label"]
+    assert "on Alex’s own desktop only" in said and "HOME-" not in json.dumps(sheet(s, sam.cursor)), said
+    row_in_view(s, "lend-go", sam.cursor)
+    click_row(s, "lend-go", sam.cursor)
+    wait_for(lambda: os.path.exists(os.path.join(s.dir, "chosen")), "the task to be chosen")
+    s.alive()
+
+
+test_homes_lend_page.settings = "installs=1\ninstall.1=Here|http://127.0.0.1:1||\n"
 
 
 def test_homes_accounts(s):
@@ -27253,7 +27314,7 @@ TESTS = [
     test_homes_reserved_records, test_homes_widget_page,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
     test_homes_in_the_bar, test_homes_menu, test_homes_carry, test_homes_on_a_phone,
-    test_homes_in_mine, test_homes_stay_unnamed,
+    test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
     test_homes_reopen_and_views, test_homes_reopen_after_leaving, test_homes_reopen_namesake,

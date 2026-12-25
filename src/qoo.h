@@ -1179,6 +1179,7 @@ void qoo_home_words(struct qoo_output *home, struct qoo_cursor *by, char *text, 
 	bool capital);
 const char *qoo_home_owner_name(struct qoo_output *home);
 bool qoo_home_shared(struct qoo_output *home);
+bool qoo_home_untold(struct qoo_cursor *reader, struct qoo_toplevel *window);
 bool qoo_window_carry(struct qoo_cursor *by, struct qoo_toplevel *window, struct qoo_output *to);
 struct qoo_person *qoo_home_owner(struct qoo_output *output);
 bool qoo_home_visit(struct qoo_cursor *cursor, struct qoo_person *who);

@@ -98,4 +98,6 @@ person. See [the downgrade instructions](../README.md) before going back.
 | `carry` | A window goes home and back by its menu and along with the keys, past desktops that are closed. Nobody takes somebody else's window home. Whoever lives there can put a visitor's window out. |
 | `on_a_phone` | The one button of a narrow bar is of the place they are on, and its list starts with home. |
 | `in_mine` | Mine starts with what is at home. Sharing leads to who may come there, and can keep a window from them again. |
-| `stay_unnamed` | What somebody calls their home, and the name qoo has for it, is in nobody else's bar, menus, pages or search results. |
+| `stay_unnamed` | What somebody calls their home, and the name qoo has for it, is in nobody else's bar, menus, pages or search results. The main screen, which others can see, does not name what is open there either. |
+| `left_behind` | An admin finds the windows of somebody who was forgotten in the list, and sends them out. That desktop can neither be shared nor changed. |
+| `lend_page` | A cursor lent from the menu of a home is for that home, which is called by whose it is. |

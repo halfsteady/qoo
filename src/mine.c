@@ -320,13 +320,23 @@ static void build_all(struct qoo_qooers *app, struct qoo_server *server) {
 	if (!chosen) { // (there is always one, for the keys and for what is at the foot)
 		app->picked = 0;
 	}
+	/* (On a main screen, that others may be looking at.) */
+	int home = 0;
+	wl_list_for_each(window, &server->toplevels, link) {
+		home += app->tab == TAB_ALL && !app->find[0] && whole(window) && qoo_home_untold(by_of(app), window);
+	}
+	const char *untold = !home ? NULL : "What people have on desktops of their own is not listed here: "
+		"others can see this screen. As an admin you can go there from a screen of your own.";
 	if (!n) {
 		if (some && little) {
 			y = add_controls(app, PANE_PAGE, total, widgets, x, y, w);
 		}
-		qoo_page_text(app, PANE_PAGE, app->find[0] ? "No window is called that." : app->tab == TAB_ALL ?
+		y = qoo_page_text(app, PANE_PAGE, app->find[0] ? "No window is called that." : app->tab == TAB_ALL ?
 			"Nothing is open." : "Nothing of yours is open. What you open is here then, on whichever "
 			"desktop it is, and you can say who else may use it.", x, y + 6, w);
+		if (untold) {
+			qoo_page_text(app, PANE_PAGE, untold, x, y + 8, w);
+		}
 		return;
 	}
 	struct qoo_person *me = by_of(app)->who, *who;
@@ -339,6 +349,9 @@ static void build_all(struct qoo_qooers *app, struct qoo_server *server) {
 			y = add_group(app, all, n, of_person, who, qoo_person_called(who), who, x, y, w);
 		}
 		y = add_group(app, all, n, of_any, NULL, "Nobody’s", NULL, x, y, w);
+		if (untold) {
+			y = qoo_page_text(app, PANE_PAGE, untold, x, y + 4, w) + 8;
+		}
 	} else {
 		struct place places[MOST_PLACES + 1];
 		struct qoo_output *own = qoo_home_of(me);
