@@ -1,0 +1,50 @@
+# Qoo Mac Host, built from what is here: nobody needs Xcode to try it. The signature is an
+# ad hoc one, so macOS asks before it opens a copy that a browser has fetched.
+name: Mac app
+
+on:
+  push:
+    paths: ["mac/host/**", ".github/workflows/mac-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27 # (this one runs on macOS 27)
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mac/host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What it is built with
+        run: sw_vers && uname -m && swiftc --version
+      - name: Build
+        run: make host-app
+      - name: Check
+        run: make check-menu check-install check-foreground
+      - name: Pack
+        run: |
+          mkdir -p build/out
+          ditto -c -k --keepParent "build/Qoo Mac Host.app" build/out/Qoo-Mac-Host.zip
+          cd build/out
+          mkdir ../again && ditto -x -k Qoo-Mac-Host.zip ../again
+          codesign --verify --deep --strict "../again/Qoo Mac Host.app"
+          printf '{"commit": "%s", "sha256": "%s", "arch": "%s", "least": "%s"}\n' "$GITHUB_SHA" \
+            "$(shasum -a 256 Qoo-Mac-Host.zip | cut -d ' ' -f 1)" "$(lipo -archs "../Qoo Mac Host.app/Contents/MacOS/QooMacHost")" \
+            "$(plutil -extract LSMinimumSystemVersion raw ../../menu/Info.plist)" > Qoo-Mac-Host.json
+          cat Qoo-Mac-Host.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Qoo-Mac-Host
+          path: mac/host/build/out/
+          if-no-files-found: error
+          retention-days: 14
