@@ -4303,6 +4303,25 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 			action == ACT_PERMISSION_BACK) {
 		return permissions_run(launcher, &row);
 	}
+	if (action == ACT_Q_LEVEL || action == ACT_Q_DESK || action == ACT_DESK_LEVEL ||
+			action == ACT_WIN_LEVEL) {
+		/* Another admin may have changed this row. Use the same source as
+		 * the menu, including what Everyone means when settings vary. */
+		if (!sheet_rebuild(launcher)) {
+			qoo_launcher_close(cursor);
+			return false;
+		}
+		const struct sheet_row *now = sheet->selected < 0 ? NULL : &sheet->rows[sheet->selected];
+		int cell = row.cell;
+		if (!now || now->action != action || now->a != row.a || now->b != row.b ||
+				now->window != row.window || strcmp(now->ref, row.ref) ||
+				cell < 0 || cell >= now->ncans || now->cans[cell] != row.cans[cell] ||
+				((now->not | (row.on ^ now->on)) & (1u << cell))) {
+			qoo_sheet_render(launcher); // (unavailable, or already the way they asked)
+			return true;
+		}
+		row.level = now->level;
+	}
 	bool keep = sheet->kind == SHEET_SETTINGS || row.stay;
 	struct qoo_output *output = row.ref[0] ? qoo_place_by_name(server, row.ref) :
 		NULL;
@@ -4617,8 +4636,8 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		qoo_person_forget(who);
 		break;
 	case ACT_Q_PAUSE:
-		if (grant) {
-			qoo_grant_set_paused(server, grant, !grant->paused);
+		if (grant && grant->paused == row.check) {
+			qoo_grant_set_paused(server, grant, !row.check);
 		}
 		break;
 	case ACT_Q_SCREEN:
@@ -4642,7 +4661,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 		break;
 	case ACT_Q_ADMIN:
-		qoo_person_admin(who, !who->admin);
+		if (who->admin == row.check) {
+			qoo_person_admin(who, !row.check);
+		}
 		break;
 	case ACT_Q_DESK:
 		if (output && !who->admin) {
@@ -4671,8 +4692,8 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 		break;
 	case ACT_Q_ENTER:
-		if (row.check >= 0) {
-			qoo_person_enter(who, who->entry == QOO_ENTRY_IN ? QOO_ENTRY_OUT : QOO_ENTRY_IN);
+		if ((who->entry == QOO_ENTRY_IN) == row.check) {
+			qoo_person_enter(who, row.check ? QOO_ENTRY_OUT : QOO_ENTRY_IN);
 		}
 		break;
 

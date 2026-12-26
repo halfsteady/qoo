@@ -696,6 +696,7 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 		}
 		p = qoo_page_button(app, PANE_PAGE, last[i].does, last[i].id, last[i].label, last[i].how, lx, y, bw);
 		p->who = who->id;
+		if (last[i].does == DO_PAUSE) p->on = grant->paused;
 		if (last[i].does == DO_GO) {
 			qoo_page_desktop(p, own, 0);
 		}
@@ -1883,6 +1884,20 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 			return false;
 		}
 	}
+	/* A second admin can press the same switch before the next update.
+	 * Change only a choice still offered in the state that was shown. */
+	if (p.look == LOOK_SWITCH && !app->mine && p.does != DO_ADMIN) {
+		if (!build(app)) {
+			qoo_launcher_close(by);
+			return false;
+		}
+		const struct piece *now = piece_named(app, p.id);
+		if (!now || now->does != p.does || now->who != p.who || now->on != p.on) {
+			follow_keys(app);
+			qoo_qooers_render(launcher);
+			return true;
+		}
+	}
 	struct qoo_person *who = p.who ? qoo_person_by_id(server, p.who) : NULL;
 	struct qoo_cursor *about = who ? qoo_person_cursor(who) : NULL;
 	struct qoo_grant *grant = who ? lent_to(who) : NULL;
@@ -2014,12 +2029,12 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		}
 		break;
 	case DO_PAUSE:
-		if (change && grant) {
-			qoo_grant_set_paused(server, grant, !grant->paused);
+		if (change && grant && grant->paused == p.on) {
+			qoo_grant_set_paused(server, grant, !p.on);
 		}
 		break;
 	case DO_ADMIN:
-		if (change && !who->agent && !who->outside && !qoo_person_admin(who, !who->admin)) {
+		if (change && !who->agent && !who->outside && who->admin == p.on && !qoo_person_admin(who, !p.on)) {
 			refused(by, "They are the only admin.");
 		}
 		break;

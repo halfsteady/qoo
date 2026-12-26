@@ -25322,6 +25322,92 @@ def test_the_qooers_app_is_for_admins(s):
     s.alive()
 
 
+def test_two_admins_check_the_same_box(s):
+    """Both see the same Admin, May come in or Paused switch. Two people
+    asking for it to change the same way must have that effect once."""
+    alex = Own(s, "Alex")
+    s.cmd("person", alex.who, "admin", "on")
+    robin = s.cmd("person", "signed", "ts:7", "robin@example.invalid", "Robin")["person"]["id"]
+    share, _ = lend(s, "helper")
+    agent = person(s, share["cursor"])
+
+    def both(menu, who, name):
+        for c in (1, alex.cursor):
+            s.cmd("sheet", c, menu, who)
+            row_in_view(s, name, c)
+        was = sheet_row(s, name, alex.cursor)
+        click_row(s, name)
+        latest = sheet_row(s, name, alex.cursor)
+        if (was["on"], was["label"]) == (latest["on"], latest["label"]):
+            click_row(s, name, alex.cursor)  # (the same request is still offered)
+
+    def now():
+        return next(p for p in s.cmd("people")["people"] if p["id"] == robin)
+
+    wrong = []
+    s.cmd("person", robin, "enter", "on")
+    both("person", robin, "enter")
+    if now()["entry"] != "out":
+        wrong.append("enter")
+    s.cmd("person", robin, "enter", "on")
+    for menu in ("person", "qooers"):
+        s.cmd("person", robin, "admin", "off")
+        both(menu, robin, "admin")
+        if not now()["admin"]:
+            wrong.append((menu, "admin"))
+        s.cmd("share-pause", share["id"], "off")
+        both(menu, agent, "pause")
+        if not s.cursors()[share["cursor"]]["shared"]["paused"]:
+            wrong.append((menu, "pause"))
+    assert not wrong, wrong
+
+
+def test_two_admins_change_permissions(s):
+    """The second click should never undo the first person's other choice.
+    In particular the Everyone row may come from several people's settings."""
+    alex, robin = Own(s, "Alex"), Own(s, "Robin")
+    s.cmd("person", alex.who, "admin", "on")
+    window = s.spawn_window(alex.cursor, "foot -T notes")["id"]
+    out = screen_name(s)
+    target = f"who-{robin.who}"
+    wrong = []
+    for menu, row in [(("person", robin.who), "level"), (("person", robin.who), "desk-2"),
+                      (("desktop", out, 3), target), (("desktop", out, 4), "who-everyone"),
+                      (("window", window), target), (("window", window), "who-everyone")]:
+        for c in (1, alex.cursor):
+            s.cmd("sheet", c, *menu)
+        before = {cell["name"] for cell in row_in_view(s, row, alex.cursor)["cells"] if cell["on"]}
+        press(s, row, "move")
+        press(s, row, "close", alex.cursor)
+        after = {cell["name"] for cell in sheet_row(s, row, alex.cursor)["cells"] if cell["on"]}
+        if after != before ^ {"move", "close"}:
+            wrong.append((menu[0], row, before, after))
+    assert not wrong, wrong
+
+
+def test_two_admins_choose_the_same_permission(s):
+    """Until a second Qooers page catches up, the same press should
+    have the same effect. An updated page already shows the new state."""
+    alex, robin = Own(s, "Alex"), Own(s, "Robin")
+    s.cmd("person", alex.who, "admin", "on")
+    wrong = []
+    for tab, first, switch_id in [(robin.who, None, "level-move"),
+                                  (robin.who, "desk-2", "pick-move"),
+                                  ("new", None, "new-move"), ("new", None, "agents-move")]:
+        for c in (1, alex.cursor):
+            qooers(s, tab, c)
+            if first:
+                click_row(s, first, c)
+            row_in_view(s, switch_id, c)
+        was = sheet_row(s, switch_id, alex.cursor)["on"]
+        click_row(s, switch_id)
+        if sheet_row(s, switch_id, alex.cursor)["on"] == was:
+            click_row(s, switch_id, alex.cursor)
+        if sheet_row(s, switch_id, alex.cursor)["on"] == was:
+            wrong.append(switch_id)
+    assert not wrong, wrong
+
+
 def test_two_admins_with_the_qooers_app(s):
     """What one of them has open says what the other has done, and a click in it is not
     about what was there before."""
@@ -28834,6 +28920,7 @@ TESTS = [
     test_what_somebody_may_on_their_own_screen, test_why_a_click_does_nothing,
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
+    test_two_admins_check_the_same_box, test_two_admins_change_permissions, test_two_admins_choose_the_same_permission,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
     test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
