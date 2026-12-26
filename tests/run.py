@@ -16215,6 +16215,34 @@ def test_mine_fixed_sharing_on_a_phone(s):
     assert not any(r["label"] == "Set by an admin" for r in sheet(s, alex.cursor)["rows"])
 
 
+def test_mine_after_an_app_arrives(s):
+    """Mac windows can arrive before the launcher entry that names the app."""
+    editor = Told(s, 1, "org.example.Writer")
+    first = editor.new("Untitled")
+    second = editor.new("Field")
+    other = Told(s, 1, "org.example.Other")
+    for i in range(8):
+        other.new(f"Other-{i}")
+
+    def find():
+        s.cmd("sheet", 1, "mine")
+        s.type(1, "Field")
+        found = set(mine_rows(s, 1, "card-"))
+        s.cmd("sheet", 1, "close")
+        return found
+
+    assert find() == {f"card-{second}"}
+    folder = os.path.join(s.dir, ".local", "share", "applications")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "qoo-mac.example.desktop"), "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Field Notes\nExec=true\nStartupWMClass=org.example.Writer\n")
+    s.cmd("launcher", 1, "open")
+    s.type(1, "Field Notes")
+    assert "Field Notes" in sheet(s)["results"]
+    s.cmd("launcher", 1, "close")
+    assert find() == {f"card-{first}", f"card-{second}"}
+
+
 def test_mine_with_many_windows(s):
     """There is a field to find one, the keys go through them all, and on the smallest screen
     there is one in sight, too."""
@@ -30044,6 +30072,7 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
+    test_mine_after_an_app_arrives,
     test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_apply_over_window_exceptions, test_mine_has_live_pictures,
     test_a_dialog_is_shared_with_its_window,
     test_unreadable_desktop_permissions, test_incomplete_sharing_defaults,

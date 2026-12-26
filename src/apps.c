@@ -271,7 +271,7 @@ static int compare_names(const void *a, const void *b) {
  * for whoever is there or has the say) or ends it ("ends", for admins); one that goes from
  * desktop to desktop by itself, the picture of all of them ("overview"); and
  * where what it starts runs in a container ("contained"), what is not there. */
-struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
+static struct qoo_app_list *read_apps(struct qoo_server *server, bool session,
 		bool locks, bool ends, bool overview, bool contained) {
 	struct qoo_app_list *list = calloc(1, sizeof(*list));
 
@@ -623,19 +623,12 @@ struct known {
 	char *name; // NULL: not an app there is an entry for
 };
 
-static struct known *known_app(struct qoo_server *server, const char *app_id) {
-	static struct known *known;
-	static int nknown;
-	if (!app_id || !app_id[0]) {
-		return NULL;
-	}
-	for (int i = 0; i < nknown; i++) {
-		if (!strcmp(known[i].app_id, app_id)) {
-			return &known[i];
-		}
-	}
+static struct known *known;
+static int nknown;
+
+static void look_up(struct known *entry, struct qoo_app_list *list) {
+	const char *app_id = entry->app_id;
 	const char *icon = NULL, *name = NULL;
-	struct qoo_app_list *list = qoo_apps_load(server, true, true, true, true, false);
 	for (int pass = 0; pass < 3 && !name; pass++) {
 		for (int i = 0; i < list->count && !name; i++) {
 			struct qoo_app *app = &list->apps[i];
@@ -677,6 +670,31 @@ static struct known *known_app(struct qoo_server *server, const char *app_id) {
 	if (!icon && !strchr(app_id, '/') && qoo_icon(app_id)) {
 		icon = app_id; // no launcher entry, but an icon of that name exists
 	}
+	free(entry->icon);
+	entry->icon = icon ? strdup(icon) : NULL;
+	entry->name = name && name[0] ? strdup(name) : NULL;
+}
+
+struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
+		bool locks, bool ends, bool overview, bool contained) {
+	struct qoo_app_list *list = read_apps(server, session, locks, ends, overview, contained);
+	/* A Mac window can arrive before its launcher entry. Look again for
+	 * missing names and icons when Apps has read the full list anyway. */
+	for (int i = 0; !contained && i < nknown; i++) {
+		if (!known[i].name) look_up(&known[i], list);
+	}
+	return list;
+}
+
+static struct known *known_app(struct qoo_server *server, const char *app_id) {
+	if (!app_id || !app_id[0]) {
+		return NULL;
+	}
+	for (int i = 0; i < nknown; i++) {
+		if (!strcmp(known[i].app_id, app_id)) {
+			return &known[i];
+		}
+	}
 	if (nknown == ICON_CACHE_MOST) {
 		free(known[0].app_id);
 		free(known[0].icon);
@@ -684,9 +702,9 @@ static struct known *known_app(struct qoo_server *server, const char *app_id) {
 		memmove(known, known + 1, --nknown * sizeof(*known));
 	}
 	known = realloc(known, (nknown + 1) * sizeof(*known));
-	known[nknown].app_id = strdup(app_id);
-	known[nknown].icon = icon ? strdup(icon) : NULL;
-	known[nknown].name = name && name[0] ? strdup(name) : NULL;
+	known[nknown] = (struct known){ .app_id = strdup(app_id) };
+	struct qoo_app_list *list = read_apps(server, true, true, true, true, false);
+	look_up(&known[nknown], list);
 	qoo_apps_free(list);
 	return &known[nknown++];
 }
