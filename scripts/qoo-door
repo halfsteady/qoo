@@ -533,7 +533,10 @@ class Macs:
                 about = json.loads(file.read(4096))
             size = os.path.getsize(self.app + ".zip")
             if 0 < size <= MAC_APP and isinstance(about["least"], str) and isinstance(about["arch"], str):
-                return dict(size=size, least=about["least"], arch=about["arch"], signed=about.get("signed") is True)
+                built = about.get("built") # (not known of one from before this was written down)
+                known = isinstance(built, str) and re.fullmatch(r"20\d\d-[01]\d-[0-3]\d", built, re.ASCII)
+                return dict(size=size, least=about["least"], arch=about["arch"], signed=about.get("signed") is True,
+                            **({"built": built} if known else {}))
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             pass
         return None

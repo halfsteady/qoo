@@ -3070,6 +3070,10 @@ def test_mac_door_app(s):
     with open(app + ".json", "w") as f:
         json.dump(dict(commit="0" * 40, least="15.2", arch="arm64", signed=False), f)
     assert page(port)["app"] == dict(size=len(data), least="15.2", arch="arm64", signed=False)
+    for built, known in (("2026-12-26", True), ("2026-12-26<b>", False), ("yesterday", False), (20261226, False)):
+        with open(app + ".json", "w") as f:
+            json.dump(dict(least="15.2", arch="arm64", built=built), f)
+        assert page(port)["app"].get("built") == (built if known else None), built
     assert page(port, "/mac/app") == data
     for source in ("127.0.0.2", "127.0.0.3"):
         page(port, "/mac/app", source, 403)

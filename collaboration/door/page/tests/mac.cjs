@@ -81,6 +81,8 @@ async function pairing(page, width) {
   assert(await page.isHidden('#make'));
   assert.equal(await page.getAttribute('#get a', 'href'), '/mac/app');
   assert.equal(await page.innerText('#about'), 'macOS 15.2 or later, Apple silicon, 2.4 MB');
+  state.app = { ...state.app, built: '2026-12-01' };
+  await page.getByText('macOS 15.2 or later, Apple silicon, 2.4 MB, built on December 1', { exact: true }).waitFor();
   assert.match(await page.innerText('#unsigned'), /Open Anyway/);
   await fits();
   state.app = { ...state.app, signed: true };

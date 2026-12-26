@@ -38,7 +38,7 @@
 - Fixed: after a restart, sharing one window of an app shared its other windows with the same people as well. And a second window that was kept from somebody no longer was. What you share is that window alone, and what you keep back stays so for each.
 - **Letters in the bar** for apps without an icon come from the app's name, not from its technical one, and an icon that comes later is shown by itself.
 - **Mac windows are found by their app's name** in *Mine* when they were there before their app was in *Apps*.
-- **The Mac's app is a download.** *Connect a Mac* hands out the finished app, so nobody needs git or Xcode at the Mac. macOS asks once before it opens it: the page says where.
+- **The Mac's app is a download.** *Connect a Mac* hands out the finished app, so nobody needs git or Xcode at the Mac. The page says when it was built. macOS asks once before it opens it: the page says where.
 - **One command for the Mac's app.** `make -C mac/host install` builds it with pairing, and says so at the end. `PAIRING=1` is no longer needed.
 - **The Mac's app is one window that stays the same.** It opens each time you open Qoo Mac Host, with everything in its place: what is shared, your apps, typing and clicking, and the access it needs. What cannot be used now says why. Each app says whether you can type in it or only look. The address of qoo is remembered, and ⌘V works. Its menu has the same few rows always.
 - **Copy and paste with one press.** Where qoo's page comes by https, *Clipboard* has *Paste from this device* and *Copy to this device*. The browser may ask the first time. Nothing is passed on unless you press. If the browser does not allow it, the text boxes are there as before.

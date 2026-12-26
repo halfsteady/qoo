@@ -59,9 +59,9 @@ jobs:
           cd build/out
           mkdir ../again && ditto -x -k Qoo-Mac-Host.zip ../again
           codesign --verify --deep --strict "../again/Qoo Mac Host.app"
-          printf '{"commit": "%s", "sha256": "%s", "arch": "%s", "least": "%s", "signed": false}\n' "$GITHUB_SHA" \
+          printf '{"commit": "%s", "sha256": "%s", "arch": "%s", "least": "%s", "built": "%s", "signed": false}\n' "$GITHUB_SHA" \
             "$(shasum -a 256 Qoo-Mac-Host.zip | cut -d ' ' -f 1)" "$(lipo -archs "../Qoo Mac Host.app/Contents/MacOS/QooMacHost")" \
-            "$(plutil -extract LSMinimumSystemVersion raw ../../menu/Info.plist)" > Qoo-Mac-Host.json
+            "$(plutil -extract LSMinimumSystemVersion raw ../../menu/Info.plist)" "$(date -u +%Y-%m-%d)" > Qoo-Mac-Host.json
           cat Qoo-Mac-Host.json
       - name: Pack the test of what a Mac lets through
         run: |

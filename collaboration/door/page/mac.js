@@ -37,8 +37,10 @@ function showApp(app) {
   $('make').hidden = !!app;
   if (!app) return;
   const chip = app.arch === 'arm64' ? 'Apple silicon' : app.arch.includes('arm64') ? 'any Mac' : 'Intel';
+  const day = new Date(app.built || NaN); // a date alone is midnight in UTC
   $('about').textContent = 'macOS ' + app.least + ' or later, ' + chip + ', ' +
-    Math.max(app.size / 1048576, 0.1).toFixed(1) + ' MB';
+    Math.max(app.size / 1048576, 0.1).toFixed(1) + ' MB' + (isNaN(day) ? '' : ', built on ' +
+    day.toLocaleDateString('en', { day: 'numeric', month: 'long', timeZone: 'UTC' }));
   $('unsigned').hidden = app.signed;
 }
 
