@@ -40,6 +40,9 @@
 - A Mac whose video encoder is taken by something else keeps the last picture and goes on when it is free. Before, such a window got smaller, and could close.
 - **Letters in the bar** for apps without an icon come from the app's name, not from its technical one, and an icon that comes later is shown by itself.
 - **Mac windows are found by their app's name** in *Mine* when they were there before their app was in *Apps*.
+- **More with the keyboard alone.** *Escape* in *Invite* goes back to the list in *Qooers*, with your search as it was. In *Settings*, *Right* in a field goes to its *Remove*, and *Page Up* and *Page Down* take the selection along. In the browser, *Shift+Tab* from *Type* reaches the extra keys, and closing the clipboard returns to its button.
+- *Welcome back* shows how many windows an app had beside a long name, too. *Settings*, *Connect a Mac* and the clipboard say things in fewer and plainer words.
+- Fixed: cancelling *Forget* or *Remove* returns to the person it was about. *Space*, like *Enter*, does nothing in the first half second of *Welcome back*, when somebody may still be typing elsewhere.
 - **The Mac's app is a download.** *Connect a Mac* hands out the finished app, so nobody needs git or Xcode at the Mac. The page says when it was built. macOS asks once before it opens it: the page says where.
 - **One command for the Mac's app.** `make -C mac/host install` builds it with pairing, and says so at the end. `PAIRING=1` is no longer needed.
 - **The Mac's app is one window that stays the same.** It opens each time you open Qoo Mac Host, with everything in its place: what is shared, your apps, typing and clicking, and the access it needs. What cannot be used now says why. Each app says whether you can type in it or only look. The address of qoo is remembered, and ⌘V works. Its menu has the same few rows always.
