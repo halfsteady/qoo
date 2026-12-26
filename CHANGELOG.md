@@ -34,6 +34,8 @@
 - What is found in Apps has a readable name for each window, also of an app that Apps does not know.
 - **At the Mac, one page for the access it needs.** *Permissions…* in the menu of Qoo Mac Host says what is on and what is missing. Press a row, and System Settings opens at the right place, with the app beside it to drag into the list. Its menu is shorter: what is needed seldom is under *More*.
 - **After an update of the Mac's app** its window says so when an access that worked before no longer does, and what to check. If the saved pairing cannot be read, *Try Again* is beside what you started.
+- **Every window goes back to its own place after a restart.** When an app had several windows open, such as those of a Mac, opening it again put the first where it was and the rest beside it. Now each returns to its own desktop and place, if the app says which is which. *Welcome back* says how many there are.
+- Fixed: after a restart, sharing one window of an app shared its other windows with the same people as well. And a second window that was kept from somebody no longer was. What you share is that window alone, and what you keep back stays so for each.
 - **Letters in the bar** for apps without an icon come from the app's name, not from its technical one, and an icon that comes later is shown by itself.
 - **Mac windows are found by their app's name** in *Mine* when they were there before their app was in *Apps*.
 - **The Mac's app is a download.** *Connect a Mac* hands out the finished app, so nobody needs git or Xcode at the Mac. macOS asks once before it opens it: the page says where.

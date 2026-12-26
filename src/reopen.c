@@ -67,10 +67,11 @@ struct views {
 	bool ok;
 };
 
-/* A tag is a position within an offer. There are no grants, limits,
- * commands or titles in this file. The first window uses the offer's
+/* A tag is a position within an offer, and what was said of that window:
+ * that only ever keeps it back from somebody, never gives it to them. There
+ * are no commands or titles in this file. The first window uses the offer's
  * own position, so its tag costs no extra place. */
-enum { TAG_LINE = 576, TAG_BYTES = 4 + LIMIT * TAG_LINE };
+enum { TAG_HEAD = 448, TAG_LINE = RECORD - LINE + TAG_HEAD + 136, TAG_BYTES = 4 + LIMIT * TAG_LINE };
 struct companion {
 	int offer;
 	struct place place;
@@ -180,41 +181,11 @@ static bool resolve(struct qoo_server *server, char *key, uint32_t *person_id, b
 	return true;
 }
 
-/* One complete record per line. No part of a bad file makes an offer; a line about
- * somebody who is not known here any more is passed over, and says nothing of the rest. */
-static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *known, bool home) {
-	*known = true;
-	struct place *p = &o->place;
-	char *key = strsep(&line, "|"), *screen = strsep(&line, "|");
-	if (!screen || !line || strlen(key) >= sizeof(p->person) ||
-			!word(screen, sizeof(p->screen)) ||
-			!number(&line, '|', &p->desk) || !number(&line, ' ', &p->x) ||
-			!number(&line, ' ', &p->y) || !number(&line, ' ', &p->width) ||
-			!number(&line, ' ', &p->height) || !number(&line, ' ', &p->tile) ||
-			!number(&line, '|', &p->flags)) return false;
-	if ((p->flags & DESK_POS) && p->tile != QOO_TILE_NONE &&
-			(!number(&line, ' ', &p->tile_x) || !number(&line, '|', &p->tile_y))) return false;
-	char *app = strsep(&line, "|");
-	if (!word(app, sizeof(p->id))) return false;
-	p->desk--; // numbered from one in the file
-	strcpy(p->id, app);
-	strcpy(p->screen, screen);
-	strcpy(p->person, key);
-	if (!valid(p)) return false;
-	uint32_t id = 0;
-	if (qoo_home_name(screen) != home) {
-		*known = false;
-		return !home; // never take a home offer from the public file
-	}
-	if (!resolve(server, key, &id, home)) return false;
-	if (key[0] != 'c') {
-		o->who = id;
-		*known = id != 0;
-	}
-	/* The suffix is optional. Ignore individual mistakes, and never
-	 * transfer a name's restriction to a signed-in namesake. (But what they
-	 * shared and cannot be read is not shared: it was theirs to keep back.) */
-	while (*known && line) {
+/* What was said of a window, after its place. The suffix is optional. Ignore individual
+ * mistakes, and never transfer a name's restriction to a signed-in namesake. (But what they
+ * shared and cannot be read is not shared: it was theirs to keep back.) */
+static bool rules(struct qoo_server *server, char *line, struct place *p, bool home) {
+	while (line) {
 		char *to = strsep(&line, "|");
 		/* An optional suffix so older readers of the public file still
 		 * recognize every offer and all of its limits. */
@@ -251,6 +222,40 @@ static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *
 		if (!ok && home) return false;
 	}
 	return true;
+}
+
+/* One complete record per line. No part of a bad file makes an offer; a line about
+ * somebody who is not known here any more is passed over, and says nothing of the rest. */
+static bool parse(struct qoo_server *server, char *line, struct offer *o, bool *known, bool home) {
+	*known = true;
+	struct place *p = &o->place;
+	char *key = strsep(&line, "|"), *screen = strsep(&line, "|");
+	if (!screen || !line || strlen(key) >= sizeof(p->person) ||
+			!word(screen, sizeof(p->screen)) ||
+			!number(&line, '|', &p->desk) || !number(&line, ' ', &p->x) ||
+			!number(&line, ' ', &p->y) || !number(&line, ' ', &p->width) ||
+			!number(&line, ' ', &p->height) || !number(&line, ' ', &p->tile) ||
+			!number(&line, '|', &p->flags)) return false;
+	if ((p->flags & DESK_POS) && p->tile != QOO_TILE_NONE &&
+			(!number(&line, ' ', &p->tile_x) || !number(&line, '|', &p->tile_y))) return false;
+	char *app = strsep(&line, "|");
+	if (!word(app, sizeof(p->id))) return false;
+	p->desk--; // numbered from one in the file
+	strcpy(p->id, app);
+	strcpy(p->screen, screen);
+	strcpy(p->person, key);
+	if (!valid(p)) return false;
+	uint32_t id = 0;
+	if (qoo_home_name(screen) != home) {
+		*known = false;
+		return !home; // never take a home offer from the public file
+	}
+	if (!resolve(server, key, &id, home)) return false;
+	if (key[0] != 'c') {
+		o->who = id;
+		*known = id != 0;
+	}
+	return !*known || rules(server, line, p, home);
 }
 
 static bool read_file(const char *path, char *text, size_t size) {
@@ -346,13 +351,18 @@ static bool load_tags(struct qoo_reopen *r) {
 		bool first = !strcmp(rest, "first");
 		if (!first) {
 			char *where = strsep(&rest, "|");
-			int minimized;
+			bool minimized;
 			if (!rest || !word(where, sizeof(p.screen)) || !number(&rest, ' ', &p.desk) ||
 					!number(&rest, ' ', &p.x) || !number(&rest, ' ', &p.y) ||
 					!number(&rest, ' ', &p.width) || !number(&rest, ' ', &p.height) ||
 					!number(&rest, ' ', &p.tile) || !number(&rest, ' ', &p.flags) ||
 					!number(&rest, ' ', &p.tile_x) || !number(&rest, ' ', &p.tile_y) ||
-					!number(&rest, '\0', &minimized) || (minimized != 0 && minimized != 1)) return false;
+					strspn(rest, "01") != 1 || (rest[1] && rest[1] != '|')) return false;
+			minimized = rest[0] == '1';
+			/* Not to be made out: then it is only for whoever opened it. */
+			if (!rules(r->server, rest[1] ? rest + 2 : NULL, &p, qoo_home_name(screen))) {
+				p.shared = (struct qoo_access){.everyone = QOO_NOTHING};
+			}
 			p.minimized = minimized;
 			strcpy(p.screen, where);
 			strcpy(p.id, id);
@@ -795,7 +805,8 @@ static void write_tags(struct qoo_reopen *r, struct place *places, int n) {
 		extra[count++].source = c->offer + 1;
 	}
 	qsort(extra, count, sizeof(*extra), compare);
-	char text[TAG_BYTES] = "v1\n";
+	char text[TAG_BYTES];
+	strcpy(text, "v1\n");
 	size_t used = 3;
 	for (int i = 0; i < n; i++) {
 		struct place *base = &places[i];
@@ -817,10 +828,13 @@ static void write_tags(struct qoo_reopen *r, struct place *places, int n) {
 					p->screen, p->desk, p->x, p->y, p->width, p->height, p->tile, p->flags,
 					p->tile_x, p->tile_y, p->minimized);
 			}
-			int len = snprintf(text + used, sizeof(text) - used, "%s|%s|%s|%s\t%s\n",
-				base->person, base->screen, base->id, position, p->tag);
-			if (len < 0 || len >= TAG_LINE || (size_t)len >= sizeof(text) - used) return;
-			used += len;
+			if (sizeof(text) - used < TAG_LINE) return;
+			bool home = qoo_home_name(base->screen);
+			used += snprintf(text + used, TAG_HEAD, "%s|%s|%s|%s",
+				base->person, base->screen, base->id, position);
+			if (j >= 0 && (!write_said(r->server, &p->limits, home, "", text, &used) ||
+					!write_said(r->server, &p->shared, home, "~", text, &used))) return;
+			used += snprintf(text + used, sizeof(p->tag) + 2, "\t%s\n", p->tag);
 		}
 	}
 	if (used == 3) text[0] = '\0';
@@ -1166,6 +1180,49 @@ static void shared_again(struct qoo_toplevel *w, const struct place *p) {
 	if (p->plain || !qoo_access_none(&p->shared)) qoo_window_share_like(w, &p->shared);
 }
 
+static enum qoo_level common(const struct qoo_access *a, const struct qoo_access *b, uint32_t who) {
+	enum qoo_level x = qoo_access_said(a, who), y = qoo_access_said(b, who);
+	x = x ? x : a->everyone;
+	y = y ? y : b->everyone;
+	/* (Closing what others opened is something that is given: it is not so in general.) */
+	return x && y ? x & y : x ? x : y & ~(QOO_CLOSE & ~QOO_SEE);
+}
+
+/* It was said of one window, and this is another of the same launch. What was kept back
+ * there is kept back here as well, but nothing is given that its opener does not give of
+ * all they open: nobody has said that this one may be seen. */
+static void shared_less(struct qoo_toplevel *w, const struct place *p) {
+	const struct qoo_access *of[] = {&w->shared, &p->shared};
+	struct qoo_access both = {.everyone = common(of[0], of[1], 0)};
+	if (!w->shared.everyone && qoo_has(both.everyone, QOO_USE | QOO_MOVE)) {
+		both.everyone = QOO_UNSAID; // (that keeps back nothing)
+	}
+	bool room = true;
+	for (int i = 0; i < 2 * QOO_MAX_ACCESS; i++) {
+		uint32_t who = of[i / QOO_MAX_ACCESS]->of[i % QOO_MAX_ACCESS].who;
+		room = room && (!who || qoo_access_say(&both, who, common(of[0], of[1], who)));
+	}
+	if (!room) both = (struct qoo_access){.everyone = QOO_NOTHING};
+	qoo_window_share_like(w, &both);
+}
+
+static void limited_again(struct qoo_toplevel *w, const struct place *p) {
+	const struct qoo_access *limits = &p->limits;
+	if (limits->everyone) qoo_access_limit(&w->access, 0, limits->everyone);
+	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
+		uint32_t id = limits->of[i].who;
+		if (id && qoo_person_by_id(w->server, id)) {
+			qoo_access_limit(&w->access, id, limits->of[i].level);
+		}
+	}
+}
+
+/* Is it the window that the offer speaks of? With a tag that says so; without, it is
+ * the one that was started for it. */
+static bool its_window(struct qoo_toplevel *w, const struct offer *o, bool started) {
+	return o->place.tag[0] ? !strcmp(o->place.tag, w->reopen_tag) : started;
+}
+
 /* Several Wayland clients can belong to one viewer. A launch token
  * identifies just its own connection. Only a direct start can include
  * others from that same process, and never one with a launch of its own. */
@@ -1188,6 +1245,7 @@ static struct qoo_toplevel *primary_window(struct qoo_toplevel *w) {
 void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *l) {
 	struct qoo_reopen *r = w->server->reopen;
 	if (!r || r->disabled || w->loan || w->cseat->door || w->started_by[0]) return;
+	bool started = l != NULL;
 	if (l) w->cseat->reopen_launch = l->number;
 	else {
 		/* The process determines the inherited limits, independently
@@ -1200,13 +1258,16 @@ void qoo_reopen_limits(struct qoo_toplevel *w, struct qoo_launch *l) {
 	struct offer *o = for_launch(r, l);
 	if (!o) o = by_hand(r, l);
 	if (!o) return;
-	shared_again(w, &o->place);
-	struct qoo_access *limits = &o->place.limits;
-	if (limits->everyone) qoo_access_limit(&w->access, 0, limits->everyone);
-	for (int i = 0; i < QOO_MAX_ACCESS; i++) {
-		uint32_t id = limits->of[i].who;
-		if (id && qoo_person_by_id(w->server, id)) {
-			qoo_access_limit(&w->access, id, limits->of[i].level);
+	if (its_window(w, o, started)) shared_again(w, &o->place);
+	else shared_less(w, &o->place);
+	limited_again(w, &o->place);
+	/* Its number may be another document's by now. So what was given to somebody of the one
+	 * that had it is not given again, and what was kept from them is. */
+	for (int i = 0; i < r->nextra && w->reopen_tag[0]; i++) {
+		struct companion *item = &r->extra[i];
+		if (&r->offers[item->offer] == o && !strcmp(item->place.tag, w->reopen_tag)) {
+			shared_less(w, &item->place);
+			limited_again(w, &item->place);
 		}
 	}
 	/* (What was on every desktop was under the rules of none.) */
@@ -1313,6 +1374,7 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 		return false;
 	}
 	bool exact = !by_name && !l->orphan && (!o || mine(o, starter));
+	bool its = o && its_window(w, o, true); // (its tag counts once: so ask before)
 	bool placed = o && ((exact && tagged(w, c, o)) ||
 		place_window(w, starter, l->orphan ? NULL : c->fence, o));
 	if (l->orphan && !placed) return false;
@@ -1332,7 +1394,8 @@ bool qoo_reopen_mapped(struct qoo_toplevel *w, struct qoo_cursor *c,
 			if (l->orphan) qoo_access_keep_limits(&w->access);
 			struct qoo_person *who = whose(w->server, o);
 			qoo_window_opened(w, person(who) ? who->id : starter->id, w->opened_by);
-			shared_again(w, &o->place);
+			if (its) shared_again(w, &o->place);
+			else shared_less(w, &o->place);
 			w->reopened = l->number;
 		}
 	} else {

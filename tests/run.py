@@ -5612,8 +5612,8 @@ def test_reopen_tags_visibility(s):
 
 
 def test_reopen_tags_sharing(s):
-    """Only the offer carries what was said of the app. A companion
-    supplies no individual grant, even if its number comes back first."""
+    """What an admin kept back of the first window is so for all of its launch, and a
+    companion undoes none of it, even if its number comes back first."""
     home = Reopening(s)
     with home.session("first") as q:
         alex, kim = Own(q, "Alex"), Own(q, "Kim")
@@ -5624,8 +5624,7 @@ def test_reopen_tags_sharing(s):
         q.cmd("person", kim.who, "shared", back, "use")
         q.cmd("person", kim.who, "window", front, "nothing")
         assert "|nothing:n:Kim" in read(home.state)
-        tags = read(home.state + ".places")
-        assert "\ttwo\n" in tags and "Kim" not in tags
+        assert "\ttwo\n" in read(home.state + ".places")
     with home.session("again") as q:
         alex, kim = Own(q, "Alex"), Own(q, "Kim")
         app = delayed_scribble(home, q, alex.cursor)
@@ -5633,9 +5632,76 @@ def test_reopen_tags_sharing(s):
         app.new("Another", "tag=one")
         assert q.windows()[back]["desktop"] == 2
         for w in q.windows().values():
-            assert w["access"]["people"] == {str(kim.who): "nothing"} and "shared" not in w, w
+            assert w["access"]["people"] == {str(kim.who): "nothing"}, w
+        kim.cmd("desktop", 2)
+        assert not kim.see()["windows"]
         q.cmd("set", "reopen", "off")
         assert not os.path.exists(home.state + ".places")
+
+
+def test_reopen_tags_shared_one(s):
+    """What was shared was one window. Those beside it stay as private as they were,
+    whichever comes first, and also one that nobody knows."""
+    home = Reopening(s)
+    for turn, order in (("first", ("Note", "Letter")), ("again", ("Note", "Letter")), ("last", ("Letter", "Note"))):
+        with home.session(turn) as q:
+            alex, kim = Own(q, "Alex"), Own(q, "Kim")
+            q.cmd("person", alex.who, "gives", "everyone", "nothing")
+            app = delayed_scribble(home, q, alex.cursor, count=int(turn != "first"))
+            windows = {title: app.new(title, "tag=" + title) for title in order}
+            if turn == "first":
+                q.cmd("person", kim.who, "shared", windows["Note"], "use")
+            seen = lambda: [w["title"] for w in kim.see()["windows"]]
+            assert seen() == ["Note"], (turn, seen(), read(home.state))
+            app.new("Unknown", "tag=other")
+            assert seen() == ["Note"], (turn, seen(), read(home.state))
+            app.do("hide", "Unknown")
+
+
+def test_reopen_tags_kept_back(s):
+    """What was kept from somebody of a second window still is after a restart, and from
+    the first moment. What was given of it is not: the number may be another document's."""
+    home = Reopening(s)
+    for turn, order in (("first", "abcde"), ("again", "edcba"), ("last", "caebd")):
+        with home.session(turn) as q:
+            alex, kim, sam = Own(q, "Alex"), Own(q, "Kim"), Own(q, "Sam")
+            app = delayed_scribble(home, q, alex.cursor, count=int(turn != "first"))
+            at = {which: app.new(which, "tag=" + which) for which in order}
+            if turn == "first":
+                q.cmd("person", "everyone", "shared", at["b"], "nothing")  # only Alex
+                q.cmd("person", kim.who, "shared", at["c"], "nothing")
+                q.cmd("person", sam.who, "window", at["d"], "see")
+                q.cmd("person", kim.who, "shared", at["e"], "all")
+            sees = lambda who: {w["title"] for w in who.see()["windows"]}
+            assert sees(alex) == set("abcde"), (turn, sees(alex))
+            assert sees(kim) == set("ade"), (turn, sees(kim), read(home.state + ".places"))
+            assert sees(sam) == set("acde"), (turn, sees(sam), read(home.state + ".places"))
+            now = {w["title"]: w for w in q.windows().values()}
+            assert now["d"]["access"]["people"] == {str(sam.who): "see"}, (turn, now["d"])
+            assert all("access" not in now[w] for w in "abce"), (turn, now)
+            given = now["e"].get("shared", {"people": {}})["people"].get(str(kim.who), "")
+            assert (given == "all") == (turn == "first"), (turn, now["e"])
+
+
+def test_reopen_tags_kept_back_unread(s):
+    """If it cannot be made out what was kept back, it is only for whoever opened it."""
+    home = Reopening(s)
+    path = home.state + ".places"
+    with home.session("first") as q:
+        alex, kim = Own(q, "Alex"), Own(q, "Kim")
+        app = delayed_scribble(home, q, alex.cursor, count=0)
+        app.new("a", "tag=a")
+        q.cmd("person", kim.who, "shared", app.new("b", "tag=b"), "see")
+    assert "|~see:n:Kim\tb\n" in read(path), read(path)
+    data = read(path).replace("~see:n:Kim", "~sew:n:Kim")
+    with open(path, "w") as f:
+        f.write(data)
+    with home.session("again") as q:
+        alex, kim = Own(q, "Alex"), Own(q, "Kim")
+        app = delayed_scribble(home, q, alex.cursor)
+        app.new("b", "tag=b")
+        app.new("a", "tag=a")
+        assert [w["title"] for w in kim.see()["windows"]] == ["a"], q.windows()
 
 
 def test_reopen_tags_into_home(s):
@@ -30240,7 +30306,7 @@ TESTS = [
     test_reopen_window_limit_first_frame,
     test_reopen_window_limit_save_failed, test_reopen_window_limit_locked,
     test_reopen_tags, test_reopen_tags_first_closed, test_reopen_tags_own, test_reopen_tags_home, test_reopen_tags_visibility,
-    test_reopen_tags_sharing, test_reopen_tags_into_home,
+    test_reopen_tags_sharing, test_reopen_tags_shared_one, test_reopen_tags_kept_back, test_reopen_tags_kept_back_unread, test_reopen_tags_into_home,
     test_reopen_tags_protocol, test_reopen_tags_record, test_reopen_tags_damaged, test_reopen_tags_limit,
     test_reopen_extra_window, test_reopen_token_over_guess, test_reopen_after_forgetting,
     test_reopen_shown_out, test_reopen_desktop_closed, test_reopen_no_focus_after_leaving,
