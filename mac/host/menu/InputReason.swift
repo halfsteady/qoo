@@ -34,8 +34,8 @@ enum InputReason: String, Error, CaseIterable {
             return "Click inside the TextEdit document, then switch to another app on this Mac and check again."
         case .scope: return "Check TextEdit in the Apps menu before testing typing."
         case .nodocument: return "Open one disposable TextEdit document and leave it visible."
-        case .accessibility: return "Check Accessibility access for Qoo Mac Host in System Settings."
-        case .capture: return "Check Screen Recording access for Qoo Mac Host in System Settings."
+        case .accessibility: return "Open Qoo → Permissions and check TextEdit control."
+        case .capture: return "Open Qoo → Permissions and check screen access."
         case .session: return "Return to the active Mac session and restart app sharing."
         case .process, .bundle, .path, .launch, .signature:
             return "The host could not verify TextEdit, so reselect the system copy in Apps and try again."

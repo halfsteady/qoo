@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 @MainActor final class HostMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let host = Sharing()
     private let library = AppLibrary()
+    private let guide = PermissionGuide()
+    private let permissions = NSMenuItem(title: "Permissions…", action: #selector(showGuide), keyEquivalent: "")
     private let choices = NSMenu(title: "Apps")
     private let choose = NSMenuItem(title: "Apps", action: nil, keyEquivalent: "")
     private let input = NSMenuItem(title: "Allow typing and clicking from qoo",
@@ -37,22 +39,23 @@ import UniformTypeIdentifiers
         }
         menu.autoenablesItems = false
         menu.delegate = self
-        for row in [state, account, viewer, selection, error] {
-            row.isEnabled = false
-            menu.addItem(row)
-        }
-        menu.addItem(.separator())
+        guide.changed = { [weak self] in self?.update() }
+        for row in [state, account, viewer, selection, error, hint, report] { row.isEnabled = false }
         choose.submenu = choices
-        menu.addItem(choose)
         choices.autoenablesItems = false
         rebuild()
-        hint.isEnabled = false
-        report.isEnabled = false
-        for row in [input, hint, check, report, awake, onLaunch, startApps, start, stop] {
+        for row in [state, error, report, permissions, choose, startApps, stop, input, check] {
             row.target = self
             menu.addItem(row)
         }
+        let more = NSMenu(title: "More")
+        more.autoenablesItems = false
+        for row in [start, onLaunch, awake, account, viewer, selection, hint] {
+            row.target = self
+            more.addItem(row)
+        }
         menu.addItem(.separator())
+        menu.addItem(withTitle: "More", action: nil, keyEquivalent: "").submenu = more
         menu.addItem(withTitle: "Quit Qoo Mac Host", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         host.changed = { [weak self] in self?.update() }
@@ -63,6 +66,7 @@ import UniformTypeIdentifiers
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(unavailable), name: Notification.Name("com.apple.screenIsLocked"),
             object: nil, suspensionBehavior: .deliverImmediately)
+        guide.start()
         if library.readyAtLaunch() { host.start(apps: library) }
         update()
     }
@@ -212,7 +216,8 @@ import UniformTypeIdentifiers
 
     @objc private func checkTyping() { host.checkTyping() }
     @objc private func toggleInput() { host.setAllowInput(!host.allowInput) }
-    func menuWillOpen(_ menu: NSMenu) { update() }
+    @objc private func showGuide() { guide.show() }
+    func menuWillOpen(_ menu: NSMenu) { guide.recheck(); update() }
 
     @objc private func begin() { host.start() }
     @objc private func end() { host.stop() }
@@ -235,8 +240,15 @@ import UniformTypeIdentifiers
         report.isHidden = host.typingReport == nil && !host.checkingTyping
         report.title = host.typingReport ?? "Click another app within three seconds and reopen this menu."
         button?.toolTip = "Qoo Mac Host — \(host.phase.rawValue)"
-        state.title = host.phase == .connected && host.viewer == nil
-            ? "Connected · Waiting for viewer greeting…" : host.phase.rawValue
+        let access = guide.report
+        let trusted = access?.control == true
+        let chosen = library.choices.contains(where: { $0.enabled })
+        let typing = host.allowInput && trusted
+        state.title = host.headline(chosen: chosen, access: access)
+        permissions.title = access?.screen == false ? "Permissions…  ·  Check screen access" : "Permissions…"
+        if access?.screen == true && !trusted && host.canEnableInput {
+            permissions.title = "Permissions…  ·  Set up TextEdit input"
+        }
         account.isHidden = !connected
         account.title = "Local account · \(NSUserName())"
         viewer.isHidden = host.viewer == nil
@@ -244,13 +256,12 @@ import UniformTypeIdentifiers
         input.isHidden = !host.sharingApps
         hint.isHidden = input.isHidden
         input.state = host.allowInput ? .on : .off
-        let trusted = host.sharingApps && host.trusted()
         input.isEnabled = host.allowInput || (host.canEnableInput && trusted)
         if host.catalogExpired { hint.title = "The Mac cannot check its shared apps. Retrying…" }
-        else if !trusted { hint.title = "TextEdit only · Accessibility required for Qoo Mac Host" }
+        else if !trusted { hint.title = "TextEdit only · Check Permissions…" }
         else if !host.canEnableInput { hint.title = "TextEdit only · Connect a viewer first" }
         else { hint.title = "Background TextEdit documents only · Resets on disconnect" }
-        let scope = host.inputStatus == .allowed ? "TextEdit input enabled" : "Checked apps · View only"
+        let scope = typing ? "TextEdit input enabled" : "Checked apps · View only"
         selection.title = host.sharingApps ? scope : (host.selection ?? "No window shared")
         selection.isHidden = idle
         error.isHidden = host.problem == nil
@@ -259,7 +270,7 @@ import UniformTypeIdentifiers
         onLaunch.state = library.shareOnLaunch ? .on : .off
         onLaunch.isEnabled = library.shareOnLaunch || library.choices.contains(where: { $0.enabled })
         startApps.isHidden = !idle
-        startApps.isEnabled = library.choices.contains(where: { $0.enabled })
+        startApps.isEnabled = chosen
         start.isHidden = !idle
         stop.isHidden = idle
         stop.isEnabled = host.phase != .stopping

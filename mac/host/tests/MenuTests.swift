@@ -26,7 +26,36 @@ import Foundation
         catch { diagnostic(String(describing: error)); exit(1) }
     }
 
+    static func guideChecks() throws {
+        let full = AccessReport(screen: true, control: true)
+        let view = AccessReport(screen: true, control: false)
+        let missing = AccessReport(screen: false, control: true)
+        try check(full.showOnLaunch(first: true, usedControl: false))
+        try check(!full.showOnLaunch(first: false, usedControl: true))
+        try check(!view.showOnLaunch(first: false, usedControl: false))
+        try check(view.showOnLaunch(first: false, usedControl: true))
+        try check(missing.showOnLaunch(first: false, usedControl: true))
+        let old = OperatingSystemVersion(majorVersion: 15, minorVersion: 2, patchVersion: 0)
+        let current = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 1)
+        let split = OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)
+        try check(missing.status(.screen, os: current) == "Needed")
+        try check(view.status(.control, os: current) == "Needed")
+        try check(view.status(.control, os: split) == "Check")
+        try check(full.status(.control, os: current) == "On")
+        try check(AccessKind.control.title(old) == "Accessibility")
+        try check(AccessKind.control.title(current) == "Device Control and Data Access")
+        try check(AccessKind.screen.settings(current).query == "Privacy_ScreenCapture")
+        try check(AccessKind.control.settings(current).query == "Privacy_Accessibility")
+        try check(AccessKind.control.settings(split).query == nil && AccessReport.usesAppList(split))
+        let host = Sharing()
+        try check(host.headline(chosen: false, access: nil).contains("Add Apps"))
+        try check(host.headline(chosen: true, access: full).contains("Start App Sharing"))
+        try check(host.headline(chosen: true, access: missing).contains("Permissions"))
+        print("PASS simulated first run, view-only, lost grants, Settings labels and menu guidance")
+    }
+
     static func run() async throws {
+        try guideChecks()
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("qoo-" + UUID().uuidString.prefix(8))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
