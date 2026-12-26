@@ -50,6 +50,7 @@ enum AccessKind {
     @Published private(set) var checking = false
     @Published private(set) var selected: AccessKind?
     var changed: (() -> Void)?
+    @Published var backToPairing: (() -> Void)?
     let os = ProcessInfo.processInfo.operatingSystemVersion
     private var window: NSWindow?
     private var panel: NSPanel?
@@ -138,6 +139,9 @@ enum AccessKind {
             poll?.cancel()
             poll = nil
             hidePanel()
+            let back = backToPairing
+            backToPairing = nil
+            back?()
         } else { selected = nil }
     }
 
@@ -186,7 +190,15 @@ struct AccessView: View {
         VStack(alignment: .leading, spacing: 16) {
             Label("Set up this Mac", systemImage: "macwindow")
                 .font(.title.bold()).accessibilityAddTraits(.isHeader)
-            Text("Choose a row to open Privacy & Security. Share One Window works without either permission.")
+            if guide.backToPairing != nil {
+                if guide.report?.screen == true {
+                    Text("App windows are ready to share. Control is optional.")
+                } else {
+                    Text("Choose Screen & System Audio Recording and enable Qoo Mac Host to show app windows. Control is optional.")
+                }
+            } else {
+                Text("Choose a row to open Privacy & Security. Share One Window works without either permission.")
+            }
             VStack(spacing: 0) {
                 row(.screen, "Show all windows of checked apps. Audio stays off.", "macwindow")
                 Divider().padding(.leading, 52)
@@ -194,7 +206,9 @@ struct AccessView: View {
             }
             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
             if guide.report?.screen == true {
-                Text("Ready to show app windows. Choose what to share from the Qoo menu.")
+                Text(guide.backToPairing == nil
+                     ? "Ready to show app windows. Choose what to share from the Qoo menu."
+                     : "Choose Back to Pairing, then Start App Sharing to review the app list.")
             }
             if guide.showHelp { adviceView }
             HStack {
@@ -207,7 +221,8 @@ struct AccessView: View {
                     .buttonStyle(.link).keyboardShortcut("?", modifiers: [.command])
                 }
                 Spacer()
-                Button("Done") { guide.done() }.keyboardShortcut(.defaultAction)
+                Button(guide.backToPairing == nil ? "Done" : "Back to Pairing") { guide.done() }
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24).frame(width: 500)

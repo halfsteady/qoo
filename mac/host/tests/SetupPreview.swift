@@ -64,6 +64,11 @@ private struct UnusedStore: PairStore {
                 guide.preview(AccessReport(screen: screen, control: control))
                 let content = AccessView(guide: guide)
                 try snapshot("permissions-" + name, content)
+                if name == "needed" || name == "screen" {
+                    guide.backToPairing = {}
+                    try snapshot("return-" + name, content)
+                    guide.backToPairing = nil
+                }
                 if name == "needed" {
                     guide.showHelp = true
                     try snapshot("restart-help", content)

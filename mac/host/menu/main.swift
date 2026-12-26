@@ -64,8 +64,26 @@ import UniformTypeIdentifiers
         menu.addItem(paired)
         pairing.share = { [weak self] site, id, store, apps in
             guard let self, self.host.phase == .idle else { return false }
-            if apps && !self.confirmApps(site: site.origin) { return false }
-            guard self.pairing.reviewing(site, id: id), self.host.phase == .idle else { return false }
+            let current = {
+                self.host.phase == .idle && self.pairing.reviewing(site, id: id)
+            }
+            if apps {
+                let ready = PairedApps.prepare(current: current,
+                    checked: { self.library.choices.contains(where: { $0.enabled }) },
+                    choose: { self.addApps() },
+                    screen: { self.guide.report?.screen == true },
+                    permissions: {
+                        self.guide.backToPairing = { [weak self] in
+                            guard let self, self.host.phase == .idle,
+                                  self.pairing.reviewing(site, id: id) else { return }
+                            self.pairing.show()
+                        }
+                        self.guide.show()
+                    },
+                    confirm: { self.confirmApps(site: site.origin) })
+                guard ready else { return false }
+            }
+            guard current() else { return false }
             self.host.startDoor(site: site, id: id, store: store, apps: apps ? self.library : nil)
             return true
         }

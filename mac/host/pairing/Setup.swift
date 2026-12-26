@@ -141,3 +141,20 @@ protocol PairStore: Sendable {
         }
     }
 }
+
+// Synchronous chooser and confirmation can run nested event loops.
+// Recheck the selected pairing each time control returns to the host.
+// Opening the permission guide always ends this attempt to share.
+@MainActor enum PairedApps {
+    static func prepare(current: () -> Bool, checked: () -> Bool, choose: () -> Void,
+                        screen: () -> Bool, permissions: () -> Void, confirm: () -> Bool) -> Bool {
+        guard current() else { return false }
+        if !checked() { choose() }
+        guard current(), checked() else { return false }
+        guard screen() else {
+            permissions()
+            return false
+        }
+        return confirm() && current()
+    }
+}

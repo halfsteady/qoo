@@ -42,14 +42,16 @@ The SSH menu actions stay separate. Stop any active sharing first.
    to connect, then **Apps → Mac windows** on the intended qoo desktop.
    Choose one window on the Mac when the viewer arrives. This is view only.
    Anyone sharing that desktop can see it.
-5. For whole apps, first choose **Apps → Add Apps…** in the Mac menu.
-   Check screen access in **Permissions…**. Review the paired site again,
-   choose **Start App Sharing…** in the pairing window and confirm the list.
-   The same per-viewer control switch and restrictions apply as with SSH.
+5. For whole apps, choose **Start App Sharing…** in the pairing window.
+   If no apps are checked, choose which to allow. If screen access is
+   missing, the permission guide opens. After granting it, choose **Back
+   to Pairing** and **Start App Sharing…** again. Confirm the app list
+   for this site. The same per-viewer control restrictions apply as with SSH.
 
-Only the two sharing buttons in the pairing window read the saved credential
-and start a connection to the site. A single session holds the account lock,
-without a local SSH listener. **Stop Sharing**, lock, sleep and switching
+The host reads the saved credential only when starting a share from the
+pairing window. Closing setup or granting access never starts sharing.
+A single session holds the account lock without a local SSH listener.
+**Stop Sharing**, lock, sleep and switching
 users end the connection. A viewer leaving ends a single-window share.
 App sharing waits for another viewer with input off. A network failure
 retries with backoff while sharing is still on. A new single-window session
@@ -130,8 +132,8 @@ then checks binary pipes and exit statuses with a local test directory.
 
 ### Set up access
 
-Open **Qoo → Permissions…**. The guide appears on first launch, on
-launch without screen access and when previously available control
+Open **Qoo → Permissions…**. In the default build the guide appears on
+first launch, on launch without screen access and when previously available control
 access goes missing. You can dismiss it for view-only or picker use.
 The app checks its own access in the background while the guide is
 visible. A check never switches on sharing or grants input.
@@ -139,7 +141,8 @@ visible. A check never switches on sharing or grants input.
 Choose a row to open Privacy & Security. If Settings opens at a different
 page, follow the name in the guide. Use the floating icon to drag the
 running app into the list where supported. **Show in Finder** identifies
-the exact copy for the Add button. Choose **Already Enabled?** for update help. If a switch already appears on, quit
+the exact copy for the Add button. Choose **Already Enabled?** for
+update help. If a switch already appears on, quit
 and reopen Qoo Mac Host. If this copy still lacks access after a rebuild,
 remove the old entry and add this one. The host cannot inspect the list
 or tell whether a restart will be needed.

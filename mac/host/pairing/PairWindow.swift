@@ -144,7 +144,7 @@ struct PairView: View {
                 Button("Start App Sharing…") { share(true) }.keyboardShortcut("2")
                     .accessibilityHint("Review access to all windows of the selected apps.")
             }
-            Text("One window is view only. For whole apps, choose Apps → Add Apps… in the Qoo menu and check Permissions… first.")
+            Text("One window is view only. App sharing guides you through setup and asks you to confirm the apps before sharing.")
             Divider()
             HStack {
                 Button("Forget…") { model.requestForget() }
