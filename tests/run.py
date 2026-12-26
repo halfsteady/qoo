@@ -17744,6 +17744,7 @@ def test_people_are_known_by_name(s):
     assert chosen_of(s, "level-") == {"box"}
     click_row(s, f"person-{who['Alex']['id']}")
     click_row(s, "forget")
+    click_row(s, "confirm")
     assert "Alex" not in {p["name"] for p in s.cmd("people")["people"]}
     assert settings()["person.1"].startswith("Robin|") and "person.3" not in settings()
     assert settings()["desktop_access." + screen_name(s)] == "*=see|||"
@@ -25269,6 +25270,7 @@ def test_the_qooers_app(s):
     click_row(s, "door")
     assert people()["Robin"]["entry"] == "out" and ids()["door"]["label"] == "Let in"
     click_row(s, "forget")
+    click_row(s, "confirm")
     assert "Robin" not in people() and sheet(s)["person"] != robin
     s.alive()
 
@@ -25514,6 +25516,10 @@ def test_keys_in_a_long_list_of_accounts(s):
         click_row(s, table, c)
         reach("forget")
         key("Return")
+        assert at() == "cancel" and row("confirm")["visible"]
+        key("Tab")
+        assert at() == "confirm"
+        key("Return")
         assert all(p["id"] != who for p in s.cmd("people")["people"])
         people.remove(who)
     s.alive()
@@ -25564,6 +25570,32 @@ def test_named_accounts_on_a_phone(s):
     assert sheet_row(s, cell, c)["label"] == "Look only"
     assert not sheet_row(s, f"cell-{accounts[-2]['id']}-4", c)["said"]
     s.alive()
+
+
+def test_confirm_forgetting(s):
+    """Only an explicit second choice removes an account or forgets a person."""
+    s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
+    for name, kind, verb in (("Studio", "named", "Remove"), ("Robin", "new", "Forget")):
+        who = s.cmd("person", kind, text=name)["person"]["id"]
+        here = lambda: any(p["id"] == who for p in s.cmd("people")["people"])
+        for page in ("qooers", "person"):
+            for key in ("Escape", "Return"):
+                s.cmd("sheet", 1, page, who)
+                click_row(s, "forget")
+                assert here()
+                now = sheet(s)
+                label = f"{verb} {name}"
+                assert sheet_row(s, "confirm")["label"] == label
+                if page == "qooers":
+                    assert now["at"] == "cancel" and sheet_row(s, "pick-title")["label"] == label + "?"
+                else:
+                    assert now["rows"][now["selected"]]["id"] == "cancel" and now["title"] == label + "?"
+                s.cmd("key", 1, key)
+                assert here() and not any(r["id"] == "confirm" for r in (sheet(s) or {}).get("rows", []))
+        s.cmd("sheet", 1, "person", who)
+        click_row(s, "forget")
+        click_row(s, "confirm")
+        assert not here()
 
 
 def test_the_qooers_app_makes_accounts(s):
@@ -25635,6 +25667,7 @@ def test_the_qooers_app_makes_accounts(s):
     assert told["id"] not in [a["id"] for a in s.cmd("audiences")["audiences"]] and people()["Work one"]["entry"] == "in"
     assert ids()["forget"]["label"] == "Remove this account"
     click_row(s, "forget")
+    click_row(s, "confirm")
     assert "Work one" not in people() and "has gone" in ids()["gone"]["label"]
     # On a phone it is a page of its own, with a way back.
     c = s.cmd("audience", "new", f"person={people()['Sam']['id']}", "screen=390x750")["audience"]["cursor"]
@@ -26541,6 +26574,7 @@ def test_what_somebody_is_called(s):
     s.cmd("audience", robin.id, "end")
     s.cmd("sheet", 1, "person", robin.who)
     click_row(s, "forget")
+    click_row(s, "confirm")
     assert settings()["desktop_access.HDMI-A-1"] == "n:Robin B=use|*=see||", settings()
     assert "kept" not in settings()
     s.alive()
@@ -29464,7 +29498,7 @@ TESTS = [
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
     test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
-    test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
+    test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,

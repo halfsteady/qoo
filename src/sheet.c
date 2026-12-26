@@ -90,7 +90,7 @@ enum action {
 	ACT_WIDGET_ADD,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
 	ACT_Q_SCREEN, ACT_Q_LEVEL, ACT_Q_ADMIN, ACT_Q_DESK, ACT_Q_ONLY,
-	ACT_Q_MORE, ACT_Q_FORGET, ACT_Q_ENTER, ACT_Q_END,
+	ACT_Q_MORE, ACT_Q_FORGET, ACT_Q_FORGET_CONFIRM, ACT_Q_ENTER, ACT_Q_END,
 	ACT_LEND, ACT_LEND_BACK, ACT_LEND_TASK, ACT_LEND_MAY,
 	ACT_LEND_DESKTOP, ACT_LEND_SCREEN, ACT_LEND_APART, ACT_LEND_NAME, ACT_LEND_KEEP,
 	ACT_LEND_GO,
@@ -191,6 +191,7 @@ struct qoo_sheet {
 	uint32_t zoom_screen;
 	int desktop;
 	uint32_t window, qooer;
+	char forget[40]; // the name being confirmed
 	uint32_t home_of; // whose own desktop that is
 	struct qoo_back *back; // what was open, that could be again,
 	int nback;
@@ -1216,6 +1217,20 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	snprintf(sheet->title, sizeof(sheet->title), "%s%s", qoo_person_called(who), self ? "  ·  you" :
 		who->agent ? "  ·  agent" : who->outside ? "  ·  a guest" : "");
 	struct sheet_row *row;
+	if (sheet->forget[0]) {
+		if (!admin || strcmp(sheet->forget, who->name) || about || qoo_audience_of(who) ||
+				!who->stays || who->owner || qoo_homes_stuck(server)) {
+			return false;
+		}
+		char label[64];
+		snprintf(label, sizeof(label), "%s %s", qoo_person_named(who) ? "Remove" : "Forget", who->name);
+		snprintf(sheet->title, sizeof(sheet->title), "%s?", label);
+		add_item(sheet, "cancel", "Cancel", ACT_NONE);
+		row = add_item(sheet, "confirm", label, ACT_Q_FORGET_CONFIRM);
+		row->a = who->id;
+		row->danger = true;
+		return true;
+	}
 	if (admin && grant && (grant->clip_reads || grant->clip_writes)) {
 		char summary[112];
 		snprintf(summary, sizeof(summary), "Text taken from its clipboard: %u×, put there: %u×",
@@ -4639,7 +4654,14 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 		break;
 	case ACT_Q_FORGET:
-		qoo_person_forget(who);
+		qoo_text_copy(sheet->forget, sizeof(sheet->forget), who->name);
+		sheet->scroll = 0;
+		keep = true;
+		break;
+	case ACT_Q_FORGET_CONFIRM:
+		if (!strcmp(sheet->forget, who->name)) {
+			qoo_person_forget(who);
+		}
 		break;
 	case ACT_Q_PAUSE:
 		if (grant && grant->paused == row.check) {
@@ -4973,6 +4995,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	if (!sheet_rebuild(launcher)) {
 		qoo_launcher_close(cursor);
 		return false;
+	}
+	if (action == ACT_Q_FORGET) {
+		sheet->selected = 0; // Cancel
 	}
 	qoo_sheet_render(launcher);
 	return true;
