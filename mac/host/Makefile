@@ -150,9 +150,9 @@ build/input-order-tests: src/Framing.swift src/Host.swift src/Viewer.swift tests
 
 # A separate, synthetic loopback trial. Never linked into Qoo Mac Host.
 .PHONY: check-door
-build/door-tests: src/Framing.swift src/Host.swift src/Viewer.swift src/Connection.swift trial/Door.swift tests/DoorTests.swift Makefile
+build/door-tests: src/Framing.swift src/Host.swift src/Viewer.swift src/Connection.swift pairing/Site.swift pairing/Door.swift tests/TrialTrust.swift tests/DoorTests.swift Makefile
 	mkdir -p build
-	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+	$(SWIFTC) $(FLAGS) -D QOO_DOOR_TRIAL $(filter %.swift,$^) -o $@
 
 check-door: build/door-tests
 	python3 -B tests/check_door.py

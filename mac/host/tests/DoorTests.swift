@@ -1,12 +1,25 @@
 import Foundation
+import Security
 
 // The test process has no path to a real account, desktop or Keychain.
 @main struct DoorTests {
     static func main() async {
         do {
-            guard CommandLine.arguments.count == 2, let port = UInt16(CommandLine.arguments[1]), port != 0
+            for address in ["ws://qoo.example", "http://qoo.example", "wss://qoo.example",
+                            "https://bad@qoo.example", "https://qoo.example/other", "https://qoo.example?",
+                            "https://qoo.example:0", "https://qoo.example:65536", "https://qoo.example#end",
+                            "https://qoo.example%2F", "https://qoo.example:", "https://127.0.0.1"] {
+                guard DoorSite(address) == nil else { throw DoorFailure.unexpected }
+            }
+            guard let valid = DoorSite(" https://QOO.example:6082/ "),
+                  valid.endpoint(pair: true).absoluteString == "wss://qoo.example:6082/mac/pair",
+                  valid.approvalPage.absoluteString == "https://qoo.example:6082/mac",
+                  DoorSite("https://qoo.example:443") == DoorSite("https://qoo.example"),
+                  (2...4).contains(CommandLine.arguments.count), let port = UInt16(CommandLine.arguments[1]), port != 0
             else { throw DoorFailure.unexpected }
-            let pair = try await DoorLink.pair(port: port) { offer in
+            let anchor = try CommandLine.arguments.dropFirst(2).first.map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+            let site = DoorSite(loopback: port, anchor: anchor)
+            let pair = try await DoorLink.pair(site: site, name: "Disposable Mac") { offer in
                 FileHandle.standardOutput.write(Data((offer.code + "\n").utf8))
             }
             let link = try await DoorLink.connect(pair)
@@ -34,6 +47,14 @@ import Foundation
                 reply.removeAll()
                 input = try await link.read()
             }
+        } catch DoorFailure.handshake where CommandLine.arguments.count == 4 {
+            let wrongName = CommandLine.arguments[3] == "name"
+            guard let error = TrialTrust.rejection.withLock({ $0 }),
+                  (error == Int(errSecHostNameMismatch)) == wrongName else {
+                print("Expected a trust rejection", TrialTrust.rejection.withLock { $0 ?? 0 })
+                exit(1)
+            }
+            print("PASS TLS rejection")
         } catch DoorFailure.closed(4001) {
             print("PASS removal signaled")
         } catch {

@@ -25,19 +25,20 @@ the same socket and lock. Starting a second host leaves the first alone.
 
 ### Loopback door trial
 
-Run `make -C mac/host check-door` on a branch with the Linux
-[door endpoints](../door.md). This separate Swift test uses a disposable
-identity in memory and the Python door on 127.0.0.1. It uses the real
-host wire parser and synthetic messages. It checks pairing, idle ping
-replies, a busy connection, split records, a multi-message response and
-removal. The test never opens the menu app, Keychain or a viewer.
+Run `make -C mac/host check-door` on a Mac. The Swift trial talks to
+the Python gateway and [door](../door.md) on 127.0.0.1. It uses a
+simulated owner, synthetic messages and the real host wire parser.
+It tests both WS and WSS, compares pairing codes, checks idle pongs,
+a busy connection, split records, a multi-message response and removal.
 
-The installed host still uses SSH. The trial does not implement a
-production sign-in or forward windows. A deployable connection needs
-an authenticated encrypted path to the gate that preserves the peer
-identity, local confirmation of the site and a decision about signing
-and Keychain persistence. The native client can offer compression. The
-test requires the door to leave it unnegotiated.
+The TLS test creates temporary test certificates with OpenSSL. Only
+the test client can add an anchor to a single loopback trust evaluation.
+It checks refusal of a wrong hostname and an unrelated issuer. No system
+trust changes, Keychain writes or GUI launch are involved. On macOS the
+fixture supplies the server TLS context from temporary files, supplies
+a synthetic owner instead of calling Tailscale and skips the Linux TCP
+timeout option. It exercises the actual gateway protocol selection and
+forwarding. Certificate renewal and a real tailnet are outside this test.
 
 ### Install for this Mac account
 
