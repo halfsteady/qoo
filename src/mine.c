@@ -916,21 +916,25 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 			struct qoo_output *at = window->output;
 			enum qoo_level level = p->does == DO_STOP ? QOO_NOTHING : at && at->home &&
 				at->desktop_access[0].everyone <= QOO_NOTHING ? QOO_UNSAID : usual(server);
-			if (!qoo_cursor_admin(by)) {
-				struct qoo_access all = {.everyone = level};
-				qoo_window_share_like(window, &all);
-				break;
-			}
-			let(app, window, 0, level);
-			struct qoo_person *who;
-			wl_list_for_each(who, &server->people, link) {
-				if (said_of(app, window, who)) {
-					let(app, window, who->id, QOO_UNSAID);
-				}
+			if (!qoo_window_let_all(by->who, window, level)) {
+				qoo_notify_show(server, by, "That was not done", QOO_WINDOW_FULL);
 			}
 		}
 		break;
-	case DO_GIVE_NOW: {
+	case DO_GIVE_NOW:
+	case DO_GIVE_CONFIRM: {
+		int count = qoo_sharing_exceptions(by->who);
+		if (count && (p->does != DO_GIVE_CONFIRM || count != p->n)) {
+			char question[160];
+			snprintf(question, sizeof(question), count == 1 ?
+				"Apply to all open windows? This replaces the sharing settings for 1 window." :
+				"Apply to all open windows? This replaces the sharing settings for %d windows.", count);
+			struct piece ask = *p;
+			ask.does = DO_GIVE_NOW;
+			ask.n = count;
+			qoo_page_confirm(app, &ask, question, "Apply");
+			break;
+		}
 		int n = qoo_person_give_now(by->who);
 		snprintf(app->copied, sizeof(app->copied), n == 1 ? "Done. Updated 1 window." :
 			"Done. Updated %d windows.", n);

@@ -902,6 +902,11 @@ void qoo_own_hit(struct qoo_cursor *cursor, struct qoo_hit *hit) {
 	if (audience->dirty) {
 		qoo_audience_refresh(audience);
 	}
+	hit->toast_id = qoo_banner_at(audience, px, py);
+	if (hit->toast_id) {
+		hit->part = QOO_HIT_TOAST;
+		return;
+	}
 	for (int i = audience->nitem - 1; i >= 0; i--) {
 		struct item *item = &audience->item[i];
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, item->id);
@@ -1003,6 +1008,9 @@ void qoo_own_people(struct qoo_audience *audience) {
 	audience->moved = false;
 	if (!own || !audience->people) {
 		return;
+	}
+	if (audience->nbanners && audience->banners_hidden != (own->launcher != NULL)) {
+		qoo_banners_layout(audience);
 	}
 	wl_list_for_each(cursor, &server->cursors, link) {
 		struct qoo_output *at = NULL;
@@ -1175,6 +1183,7 @@ void qoo_own_drawn(struct qoo_audience *audience, bool dark) {
 	}
 	wlr_scene_node_set_enabled(&audience->over->node, !dark);
 	notice(audience);
+	if (audience->nbanners) qoo_banners_layout(audience);
 	sides(audience, !dark);
 	qoo_own_people(audience);
 }
@@ -1294,6 +1303,7 @@ void qoo_own_end(struct qoo_audience *audience) {
 	audience->pointer_shown = (struct shown){0};
 	free(audience->other);
 	audience->other = NULL;
+	audience->nbanners = 0;
 	audience->people = NULL;
 	audience->over = NULL; // (all of it goes with the picture)
 	audience->snap = NULL;

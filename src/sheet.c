@@ -90,7 +90,7 @@ enum action {
 	ACT_WIDGET_ADD,
 	ACT_Q_RENAME, ACT_Q_NAME_SET, ACT_Q_COLOR, ACT_Q_REMOVE, ACT_Q_PAUSE,
 	ACT_Q_SCREEN, ACT_Q_LEVEL, ACT_Q_ADMIN, ACT_Q_DESK, ACT_Q_ONLY,
-	ACT_Q_MORE, ACT_Q_FORGET, ACT_Q_ENTER, ACT_Q_END,
+	ACT_Q_MORE, ACT_Q_FORGET, ACT_Q_FORGET_CONFIRM, ACT_Q_ENTER, ACT_Q_END,
 	ACT_LEND, ACT_LEND_BACK, ACT_LEND_TASK, ACT_LEND_MAY,
 	ACT_LEND_DESKTOP, ACT_LEND_SCREEN, ACT_LEND_APART, ACT_LEND_NAME, ACT_LEND_KEEP,
 	ACT_LEND_GO,
@@ -191,6 +191,7 @@ struct qoo_sheet {
 	uint32_t zoom_screen;
 	int desktop;
 	uint32_t window, qooer;
+	char forget[40]; // the name being confirmed
 	uint32_t home_of; // whose own desktop that is
 	struct qoo_back *back; // what was open, that could be again,
 	int nback;
@@ -1216,6 +1217,20 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	snprintf(sheet->title, sizeof(sheet->title), "%s%s", qoo_person_called(who), self ? "  ·  you" :
 		who->agent ? "  ·  agent" : who->outside ? "  ·  a guest" : "");
 	struct sheet_row *row;
+	if (sheet->forget[0]) {
+		if (!admin || strcmp(sheet->forget, who->name) || about || qoo_audience_of(who) ||
+				!who->stays || who->owner || qoo_homes_stuck(server)) {
+			return false;
+		}
+		char label[64];
+		snprintf(label, sizeof(label), "%s %s", qoo_person_named(who) ? "Remove" : "Forget", who->name);
+		snprintf(sheet->title, sizeof(sheet->title), "%s?", label);
+		add_item(sheet, "cancel", "Cancel", ACT_NONE);
+		row = add_item(sheet, "confirm", label, ACT_Q_FORGET_CONFIRM);
+		row->a = who->id;
+		row->danger = true;
+		return true;
+	}
 	if (admin && grant && (grant->clip_reads || grant->clip_writes)) {
 		char summary[112];
 		snprintf(summary, sizeof(summary), "Text taken from its clipboard: %u×, put there: %u×",
@@ -3721,7 +3736,12 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		if (on || at) {
 			qoo_rounded_rect(cr, x + box.x + 1.5, y + box.y + 1.5, box.width - 3,
 				box.height - 3, 5);
-			if (on && !row->implied) {
+			if (on && never) {
+				/* Fixed on: a neutral ground keeps the word readable
+				 * regardless of the cursor colour. */
+				cairo_set_source_rgb(cr, 0.23, 0.25, 0.30);
+				cairo_fill(cr);
+			} else if (on && !row->implied) {
 				cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], at ? 0.80 : 0.62);
 				cairo_fill(cr);
 			} else {
@@ -3736,8 +3756,8 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		const char *font = sheet->touch ? FONT_SMALL : "Sans 9";
 		qoo_text_size(font, row->choice[cell], box.width - 4, &tw, &th);
 		qoo_text_draw(cr, font, row->choice[cell], x + box.x + (box.width - tw) / 2.0,
-			y + box.y + (box.height - th) / 2.0, box.width - 4, never ? faint_color :
-			on ? text_color : dim_color);
+			y + box.y + (box.height - th) / 2.0, box.width - 4, on ? text_color :
+			never ? dim_color : (const float[]){0.79f, 0.81f, 0.86f, 1});
 	}
 	if (row->tail[0]) {
 		draw_tail(cr, row, x + tail.x, y + tail.y, tail.width, tail.height,
@@ -3922,7 +3942,8 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		notice_draw(cr, sheet, row, x + 12, y + 9);
 		return;
 	}
-	const float *color = row->disabled ? faint_color : row->danger ? danger_color :
+	/* A fixed switch still has to be read. Its track and thumb stay dim. */
+	const float *color = row->disabled ? (row->check >= 0 ? dim_color : faint_color) : row->danger ? danger_color :
 		text_color;
 	qoo_text_size(FONT, "Ag", 0, &tw, &th);
 	double ty = y + (row->h - th) / 2.0;
@@ -4633,7 +4654,14 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 		}
 		break;
 	case ACT_Q_FORGET:
-		qoo_person_forget(who);
+		qoo_text_copy(sheet->forget, sizeof(sheet->forget), who->name);
+		sheet->scroll = 0;
+		keep = true;
+		break;
+	case ACT_Q_FORGET_CONFIRM:
+		if (!strcmp(sheet->forget, who->name)) {
+			qoo_person_forget(who);
+		}
 		break;
 	case ACT_Q_PAUSE:
 		if (grant && grant->paused == row.check) {
@@ -4967,6 +4995,9 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	if (!sheet_rebuild(launcher)) {
 		qoo_launcher_close(cursor);
 		return false;
+	}
+	if (action == ACT_Q_FORGET) {
+		sheet->selected = 0; // Cancel
 	}
 	qoo_sheet_render(launcher);
 	return true;

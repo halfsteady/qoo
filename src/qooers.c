@@ -964,7 +964,18 @@ static void build_new(struct qoo_qooers *app, struct qoo_server *server) {
 	app->full[PANE_PAGE] += 18;
 }
 
-/* ---- the switches that come up for one of them -------------------------------- */
+/* ---- switches and questions --------------------------------------------------- */
+
+void qoo_page_confirm(struct qoo_qooers *app, const struct piece *p, const char *question,
+		const char *label) {
+	app->asks = *p;
+	qoo_text_copy(app->question, sizeof(app->question), question);
+	qoo_text_copy(app->yes, sizeof(app->yes), label);
+	app->scroll[PANE_PICK] = 0;
+	strcpy(app->lit, "cancel");
+	app->keys = true;
+	qoo_cursor_glass(app->launcher->cursor, &app->key_x, &app->key_y);
+}
 
 static void build_pick(struct qoo_qooers *app) {
 	struct qoo_server *server = app->launcher->cursor->server;
@@ -977,7 +988,9 @@ static void build_pick(struct qoo_qooers *app) {
 		from = !strcmp(app->pieces[i].id, of->id) ? &app->pieces[i] : from;
 	}
 	/* (What it was about may have gone.) */
-	if (!from || from->off || (of->who && !who) || (of->does == DO_ASK_DESK && (!output ||
+	if (!from || from->off || from->does != of->does || (of->who && !who) ||
+			(of->does == DO_FORGET && (!who || from->who != of->who || strcmp(who->name, of->note))) ||
+			(of->does == DO_ASK_DESK && (!output ||
 			of->desktop >= output->ndesktops || output->desktop_owner[of->desktop])) ||
 			(of->window && (!window || !window->mapped))) {
 		app->asks.does = DO_NOTHING;
@@ -992,8 +1005,11 @@ static void build_pick(struct qoo_qooers *app) {
 		of->does == DO_ASK_LEVEL ? ", in general" : of->does == DO_ASK_WINDOW ? " and " : " on ",
 		of->does == DO_ASK_WINDOW ? qoo_toplevel_title(window) : name);
 	/* What follows, if nothing is said of this alone. */
-	bool can_undo = of->does != DO_ASK_LEVEL;
-	if (of->does == DO_ASK_LET) {
+	bool confirm = of->does == DO_FORGET || of->does == DO_GIVE_NOW;
+	bool can_undo = !confirm && of->does != DO_ASK_LEVEL;
+	if (confirm) {
+		qoo_text_copy(title, sizeof(title), app->question);
+	} else if (of->does == DO_ASK_LET) {
 		qoo_mine_asks(app, of, title, sizeof(title), undo, sizeof(undo));
 	} else if (of->does == DO_ASK_DESK) {
 		enum qoo_level all = output->desktop_access[of->desktop].everyone;
@@ -1012,7 +1028,13 @@ static void build_pick(struct qoo_qooers *app) {
 	int heading = heading_height(title, w - 28);
 	qoo_page_add(app, PANE_PICK, LOOK_HEAD, DO_NOTHING, "pick-title", title, 14, y, w - 28, heading);
 	y += heading + 4;
-	if (can_undo) {
+	if (confirm) {
+		qoo_page_button(app, PANE_PICK, DO_CANCEL, "cancel", "Cancel", PLAIN, 10, y, w - 20);
+		y += qoo_page_button_height(app) + GAP;
+		qoo_page_button(app, PANE_PICK, DO_CONFIRM, "confirm", app->yes,
+			of->does == DO_FORGET ? DANGER : STRONG, 10, y, w - 20);
+		y += qoo_page_button_height(app);
+	} else if (can_undo) {
 		struct piece *p = qoo_page_add(app, PANE_PICK, LOOK_OPTION, DO_PICK, "pick-undo", undo, 6, y, w - 12, 34);
 		p->n = -1;
 		p->on = !at.said;
@@ -1020,7 +1042,7 @@ static void build_pick(struct qoo_qooers *app) {
 	}
 	enum qoo_can which[QOO_CANS];
 	bool single = of->does == DO_ASK_WINDOW || of->does == DO_ASK_LET;
-	int n = qoo_cans_of(single, which);
+	int n = confirm ? 0 : qoo_cans_of(single, which);
 	for (int i = 0; i < n; i++, y += row) {
 		qoo_page_switch(app, PANE_PICK, DO_PICK, "pick", which[i], (enum qoo_level)at.n,
 			of->does == DO_ASK_LET ? qoo_mine_never(app, of, which[i]) :
@@ -1488,13 +1510,13 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		if (page) {
 			qoo_page_fill(cr, b, 9, 1, 1, 1, p->off ? 0.02 : 0.05);
 		}
-		qoo_text_draw(cr, FONT, p->label, b->x + 12, top, b->width - SWITCH_ROOM, p->off ? faint_color : text_color);
+		qoo_text_draw(cr, FONT, p->label, b->x + 12, top, b->width - SWITCH_ROOM, p->off ? dim_color : text_color);
 		if (page) {
 			qoo_text_block(cr, FONT_SMALL, p->note, b->x + 12, top + 1 + qoo_page_high(FONT), b->width - SWITCH_ROOM, 3,
-				p->off ? faint_color : dim_color);
+				dim_color);
 		} else {
 			qoo_text_draw(cr, FONT_SMALL, p->note, b->x + 12, top + qoo_page_high(FONT), b->width - SWITCH_ROOM,
-				p->off ? faint_color : dim_color);
+				dim_color);
 		}
 		struct wlr_box track = {b->x + b->width - 52, b->y + (b->height - 22) / 2, 40, 22};
 		if (p->on) {
@@ -1504,7 +1526,7 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		}
 		cairo_new_path(cr);
 		cairo_arc(cr, track.x + (p->on ? 29 : 11), track.y + 11, 8, 0, 2 * M_PI);
-		cairo_set_source_rgb(cr, 0.95, 0.96, 0.98);
+		cairo_set_source_rgba(cr, 0.95, 0.96, 0.98, p->off ? 0.5 : 1);
 		cairo_fill(cr);
 		break;
 	}
@@ -1991,9 +2013,34 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		break;
 	case DO_FORGET:
 		if (change) {
-			qoo_person_forget(who);
+			char label[64], question[72];
+			snprintf(label, sizeof(label), "%s %s", qoo_person_named(who) ? "Remove" : "Forget", who->name);
+			snprintf(question, sizeof(question), "%s?", label);
+			qoo_text_copy(p.note, sizeof(p.note), who->name);
+			qoo_page_confirm(app, &p, question, label);
 		}
 		break;
+	case DO_CANCEL:
+	case DO_CONFIRM: {
+		struct piece of = app->asks;
+		app->asks.does = DO_NOTHING;
+		strcpy(app->lit, of.id);
+		if (p.does == DO_CANCEL) {
+			break;
+		}
+		if (of.does == DO_FORGET) {
+			who = qoo_person_by_id(server, of.who);
+			if (who && can_change(app, who) && !strcmp(who->name, of.note)) {
+				qoo_person_forget(who);
+			}
+		} else if (app->mine && of.does == DO_GIVE_NOW) {
+			of.does = DO_GIVE_CONFIRM;
+			if (!qoo_mine_run(app, &of)) {
+				return false;
+			}
+		}
+		break;
+	}
 	case DO_GO: {
 		struct qoo_output *output = qoo_place_by_name(server, p.screen);
 		int desktop;

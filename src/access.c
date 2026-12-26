@@ -938,17 +938,14 @@ static bool matters(struct qoo_toplevel *toplevel, const struct qoo_access *acce
  * owner, which is so again when it is opened another time; and as an admin too only where
  * that is not enough, as it is more than somebody may do there. (Of an agent or a guest
  * nothing is kept: that is an admin's to say, as ever.) False: as above. */
-bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who,
+static bool admin_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who,
 		enum qoo_level level) {
 	struct qoo_server *server = toplevel->server;
 	struct qoo_person *of = who ? qoo_person_by_id(server, who) : NULL;
-	if (!by->admin) {
-		return qoo_window_share(toplevel, who, level);
-	} else if (!qoo_window_sharer(by, toplevel) || (of && (of->admin || of->agent || of->outside))) {
-		return qoo_window_say(toplevel, who, level);
-	}
 	level = of_window(level);
-	qoo_access_before(server);
+	if (!qoo_window_sharer(by, toplevel) || (of && (of->admin || of->agent || of->outside))) {
+		return !(of && of->admin && level) && qoo_access_say(&toplevel->access, who, level);
+	}
 	struct qoo_access shared = toplevel->shared, access = toplevel->access;
 	bool done = qoo_access_say(&toplevel->shared, who, level);
 	qoo_access_say(&toplevel->access, who, QOO_UNSAID);
@@ -965,14 +962,45 @@ bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32
 		done = room;
 		toplevel->access = as_admin;
 	}
-	if (done) {
-		qoo_reopen_access_changed(toplevel);
-	} else {
+	if (!done) {
 		toplevel->shared = shared;
 		toplevel->access = access;
 	}
+	return done;
+}
+
+bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who,
+		enum qoo_level level) {
+	if (!by->admin) return qoo_window_share(toplevel, who, level);
+	qoo_access_before(toplevel->server);
+	bool done = admin_let(by, toplevel, who, level);
+	if (done) qoo_reopen_access_changed(toplevel);
+	qoo_access_after(toplevel->server);
+	qoo_toplevel_refresh_focus(toplevel);
+	return done;
+}
+
+/* Stop sharing or go back to the usual rule. Clear the exceptions with
+ * the same authority as for one switch, then save and show only the result. */
+bool qoo_window_let_all(struct qoo_person *by, struct qoo_toplevel *toplevel,
+		enum qoo_level level) {
+	if (!by->admin) {
+		struct qoo_access all = {.everyone = level};
+		qoo_window_share_like(toplevel, &all);
+		return true;
+	}
+	struct qoo_server *server = toplevel->server;
+	qoo_access_before(server);
+	bool done = admin_let(by, toplevel, 0, level);
+	struct qoo_person *who;
+	wl_list_for_each(who, &server->people, link) {
+		if (qoo_window_said(by, toplevel, who->id)) {
+			admin_let(by, toplevel, who->id, QOO_UNSAID);
+		}
+	}
+	qoo_reopen_access_changed(toplevel);
 	qoo_access_after(server);
-	qoo_toplevel_refresh_focus(toplevel); // (its title says so)
+	qoo_toplevel_refresh_focus(toplevel);
 	return done;
 }
 
@@ -1085,19 +1113,35 @@ bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level leve
 	return done;
 }
 
+/* Count just the settings that Apply would replace. An admin's rules
+ * stay in place. A window with no sharing settings needs no warning. */
+int qoo_sharing_exceptions(struct qoo_person *owner) {
+	int count = 0;
+	struct qoo_toplevel *window;
+	wl_list_for_each(window, &owner->server->toplevels, link) {
+		if (window->mapped && qoo_window_sharer(owner, window) &&
+				!qoo_access_none(&window->shared) && !same(&window->shared, &owner->gives)) {
+			count++;
+		}
+	}
+	return count;
+}
+
 /* And what they have open is so, too. How many that are. (Not what an admin has said
  * something else of: there it is their word that counts, and it stays.) */
 int qoo_person_give_now(struct qoo_person *owner) {
 	int n = 0;
 	qoo_access_before(owner->server);
-	struct qoo_toplevel *toplevel;
+	struct qoo_toplevel *toplevel, *remember = NULL;
 	wl_list_for_each(toplevel, &owner->server->toplevels, link) {
 		if (toplevel->mapped && qoo_window_sharer(owner, toplevel)) {
 			toplevel->shared = owner->gives;
-			qoo_reopen_access_changed(toplevel);
+			if (toplevel->reopen_id[0]) remember = toplevel;
 			n++;
 		}
 	}
+	/* One remembered window saves the offers for all of them. */
+	if (remember) qoo_reopen_access_changed(remember);
 	qoo_access_after(owner->server);
 	tell_titles(owner);
 	return n;

@@ -35,12 +35,12 @@ enum look { LOOK_TAB, LOOK_CLOSE, LOOK_HEAD, LOOK_TITLE, LOOK_TEXT, LOOK_LINE, L
 	LOOK_CELL, LOOK_OPTION, LOOK_FIELD, LOOK_PLATE, LOOK_SHOT };
 
 enum does { DO_NOTHING, DO_TAB, DO_CLOSE, DO_BACK, DO_PERSON, DO_LET_IN, DO_KEEP_OUT, DO_END,
-	DO_FORGET, DO_GO, DO_RENAME, DO_COLOR, DO_PAUSE, DO_MORE, DO_ADMIN, DO_LEVEL,
+	DO_FORGET, DO_CANCEL, DO_CONFIRM, DO_GO, DO_RENAME, DO_COLOR, DO_PAUSE, DO_MORE, DO_ADMIN, DO_LEVEL,
 	DO_ASK_DESK, DO_ASK_WINDOW, DO_ASK_LEVEL, DO_PICK, DO_COLUMNS, DO_INVITE, DO_LEND,
 	DO_DROP, DO_COPY, DO_NEW_ENTRY, DO_NEW_PEOPLE, DO_NEW_AGENTS, DO_ADD, DO_NAME, DO_MAKE,
 	DO_FIND, DO_CLEAR_FIND, DO_ASK_LET,
 	DO_CARD, DO_KIND, DO_WIN_GO, DO_WIN_BRING, DO_WIN_SHARE, DO_HOME_WHO, DO_WIN_MENU, DO_WIN_CLOSE, DO_LET,
-	DO_STOP, DO_GIVE_NOW, DO_SHARE_BACK }; // (from the cards on: mine.c)
+	DO_STOP, DO_GIVE_NOW, DO_GIVE_CONFIRM, DO_SHARE_BACK }; // (from the cards on: mine.c)
 
 enum aside { ASIDE_NONE, ASIDE_INVITE, ASIDE_MAKE }; // instead of somebody's page
 
@@ -88,7 +88,8 @@ struct qoo_qooers {
 	bool typing;   // a new name
 	char text[40];
 	char was[40];  // (they may be called something else by now)
-	struct piece asks; // what the switches that came up are about (DO_NOTHING: there are none)
+	struct piece asks; // what came up (DO_NOTHING: nothing)
+	char question[160], yes[160];
 
 	/* "Mine" */
 	bool mine;
@@ -115,6 +116,8 @@ bool qoo_page_somebody(struct qoo_person *who);
 const char *qoo_page_app_of(struct qoo_toplevel *window);
 struct piece *qoo_page_add(struct qoo_qooers *app, enum pane pane, enum look look, enum does does,
 	const char *id, const char *label, int x, int y, int w, int h);
+void qoo_page_confirm(struct qoo_qooers *app, const struct piece *p, const char *question,
+		const char *label);
 int qoo_page_button_width(struct qoo_qooers *app, const char *label);
 int qoo_page_button_height(const struct qoo_qooers *app);
 struct piece *qoo_page_button(struct qoo_qooers *app, enum pane pane, enum does does,

@@ -1162,7 +1162,7 @@ uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
 	const char *body, int timeout_ms);
 uint32_t qoo_notify_window(struct qoo_server *server, const char *who, const char *summary,
 	const char *body);
-void qoo_notify_private(struct qoo_server *server, pixman_region32_t *hidden);
+void qoo_notify_private(struct qoo_cursor *cursor, pixman_region32_t *hidden);
 uint32_t qoo_notify_from(struct qoo_toplevel *toplevel, const char *summary,
 	const char *body);
 uint32_t qoo_notify_self(struct qoo_server *server, pid_t pid, const char *about,
@@ -1174,6 +1174,7 @@ void qoo_notify_dismiss(struct qoo_server *server, uint32_t id);
 void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 	double lx, double ly);
 uint32_t qoo_notify_at(struct qoo_server *server, double lx, double ly);
+void qoo_banner_press(struct qoo_cursor *cursor, uint32_t id, uint32_t button);
 bool qoo_notify_may(struct qoo_cursor *cursor, uint32_t id);
 void qoo_notify_forget_cursor(struct qoo_server *server, uint32_t cursor);
 void qoo_notify_relayout(struct qoo_server *server, bool redraw);
@@ -1587,9 +1588,11 @@ void qoo_window_told(struct qoo_toplevel *toplevel, struct qoo_access *told);
 bool qoo_window_kept_back(struct qoo_toplevel *toplevel);
 bool qoo_window_let(struct qoo_person *by, struct qoo_toplevel *toplevel, uint32_t who,
 	enum qoo_level level);
+bool qoo_window_let_all(struct qoo_person *by, struct qoo_toplevel *toplevel, enum qoo_level level);
 void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like);
 void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was);
 bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level level);
+int qoo_sharing_exceptions(struct qoo_person *owner);
 int qoo_person_give_now(struct qoo_person *owner);
 bool qoo_gives_named(struct qoo_person *who);
 void qoo_gives_save(struct qoo_server *server);

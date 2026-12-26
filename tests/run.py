@@ -3198,7 +3198,7 @@ def test_recent_notifications(s):
     wait_for(lambda: not recent_dot(s, alex), "opening the list to clear the dot")
     assert not sheet_row(s, "notice-1", alex.cursor)["enabled"]
     click_row(s, "clear", alex.cursor)
-    assert any(n["id"] == mine for n in s.notifications())
+    assert not any(n["id"] == mine for n in s.notifications())
     s.cmd("dismiss", mine)
     assert not recent(alex.cursor)
     alex.cmd("sheet", "close")
@@ -3360,6 +3360,57 @@ def test_recent_desktop_access(s):
     s.cmd("desktop-remove", out, 2)
     level(s, "Alex", "desktop", out, 3, "nothing")
     assert listed()
+
+
+def test_banner_follows_the_apps_windows(s):
+    """A monitor picture covers the whole banner when one of the app's
+    windows is hidden, even a window that opened after the message."""
+    app = Told(s, 1)
+    app.new("first")
+    share, agent = lend(s, "windows=all", "helper")
+    cid = share["cursor"]
+    app.do("notify", "first", "Printing")
+    note = wait_for(s.notifications, "the app's notification")[0]
+    assert note["visible"] and note["summary"] == "Printing"
+    x, y = note["x"], note["y"]
+    box = (x, y, x + note["width"], y + note["height"])
+
+    def covered():
+        picture = shot_image(agent.cmd("shot", "cursor", cid))
+        return picture.crop(box).getcolors(1) == [(note["width"] * note["height"], (0x33, 0x38, 0x45))]
+
+    assert not covered()
+    second = app.new("second")
+    level(s, cid, "window", second, "box")
+    assert covered()
+    level(s, cid, "window", second, "see")
+    assert not covered()
+    app.do("hide", "first")
+    assert covered()  # A later window cannot stand in for the one that sent it.
+
+
+test_banner_follows_the_apps_windows.dbus = True
+
+
+def test_banner_action_needs_permission_to_use_the_app(s):
+    """A person who can only look does not invoke the app's default action."""
+    window = s.spawn_window(1, "foot")["id"]
+    share, agent = lend(s, "windows=all", "helper")
+    cid = share["cursor"]
+    clicked = os.path.join(s.dir, "clicked")
+    s.type(1, f"notify-send -t 0 -A default=Open Review > {clicked}\n")
+    note = wait_for(s.notifications, "the clickable notification")[0]
+    at = note["x"] + 50, note["y"] + 20
+    for allowed in ("nothing", "see"):
+        level(s, cid, "window", window, allowed)
+        assert refused(agent.cmd("click", cid, *at))
+        assert s.notifications() and not read(clicked)
+    level(s, cid, "window", window, "use")
+    assert agent.cmd("click", cid, *at)["ok"]
+    expect_file(clicked, "default\n")
+
+
+test_banner_action_needs_permission_to_use_the_app.dbus = True
 
 
 def test_recent_several_windows(s):
@@ -4735,6 +4786,50 @@ def test_reopen_what_is_shared(s):
             wait_for(lambda: not q.windows(), "them to go")
             time.sleep(0.6)
         os.path.exists(home.state) and os.unlink(home.state)
+
+
+@contextlib.contextmanager
+def one_replacement(path):
+    """A single save by atomic rename, before the action returns."""
+    import ctypes
+    libc = ctypes.CDLL(None)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    assert fd >= 0
+    try:
+        assert libc.inotify_add_watch(fd, os.fsencode(os.path.dirname(path)), 0xc0) >= 0  # both ends of each rename
+        yield
+        records = os.read(fd, 65536)
+        assert records.count(os.fsencode(os.path.basename(path)) + b"\0") == 1, records
+    finally:
+        os.close(fd)
+
+
+def test_sharing_is_written_together(s):
+    """Apply to open windows and Stop sharing each save the full result once.
+    Only the windows picked from Apps are remembered."""
+    home = Reopening(s)
+    with home.session("sharing") as q:
+        q.spawn_window(1, "foot -T temporary cat")
+        a = home.launch(q, "scribble")
+        home.launch(q, "notebook")
+        q.spawn_window(1, "foot -T another cat")
+        me = person(q, 1)
+        q.cmd("person", me, "gives", "everyone", "box")
+        with one_replacement(home.state):
+            assert q.cmd("person", me, "gives", "now")["windows"] == 4
+        assert read(home.state).count("|~box:*") == 2
+
+        for name in ("Robin", "Kim"):
+            who = q.cmd("person", "new", text=name)["person"]["id"]
+            q.cmd("person", who, "shared", a, "see")
+        assert read(home.state).count("|~see:n:") == 2
+        q.cmd("sheet", 1, "mine", a)
+        row_in_view(q, "stop")
+        with one_replacement(home.state):
+            click_row(q, "stop")
+        assert q.windows()[a]["shared"] == {"everyone": "nothing", "people": {}}
+        saved = read(home.state)
+        assert "|~nothing:*" in saved and "|~box:*" in saved and "|~see:n:" not in saved, saved
 
 
 def test_reopen_what_an_admin_shares(s):
@@ -16258,6 +16353,38 @@ def test_mine_with_a_guest_who_may_only_look(s):
     assert rows()[f"let-{guest}"]["value"] == "see"
 
 
+def test_apply_over_window_exceptions(s):
+    """One warning covers only the windows whose own settings would change.
+    Escape and the default button both keep those settings intact."""
+    alex = Own(s, "Alex", "390x844")
+    kim = Own(s, "Kim")
+    one, two, plain = [s.spawn_window(alex.cursor, f"foot -T {title} -w 300x220 -e cat")["id"]
+                       for title in ("one", "two", "plain")]
+    s.cmd("person", alex.who, "gives", "everyone", "box")
+    s.cmd("person", kim.who, "shared", one, "see")
+    s.cmd("person", alex.who, "window", plain, "see")
+    s.cmd("sheet", alex.cursor, "mine", "gives")
+    click = lambda name: click_row(s, name, alex.cursor)
+    page = lambda: sheet(s, alex.cursor)
+    for key in ("Escape", "Return"):
+        click("give-now")
+        assert "1 window" in json.dumps(page()), page()
+        alex.cmd("key", key)
+        assert not mine_rows(s, alex.cursor, "confirm")
+        assert s.windows()[one]["shared"]["people"] == {str(kim.who): "see"}
+        assert "shared" not in s.windows()[plain]
+    click("give-now")
+    s.cmd("person", kim.who, "shared", two, "see")
+    click("confirm")
+    assert "2 windows" in json.dumps(page()), page()
+    assert s.windows()[one]["shared"]["people"] == {str(kim.who): "see"}
+    click("confirm")
+    for w in (one, two, plain):
+        assert s.windows()[w]["shared"] == {"everyone": "box", "people": {}}
+    click("give-now")
+    assert not mine_rows(s, alex.cursor, "confirm")
+
+
 def test_what_i_open_from_now_on(s):
     """What somebody opens is for others as they say it is, from then on; and for what is
     open already when they want that."""
@@ -17495,19 +17622,10 @@ test_people_without_a_level.settings = (
 
 def test_people_are_written_together(s):
     """One change in a list of people replaces the settings file just once."""
-    import ctypes
     people = [s.cmd("person", "new", text=f"Desk {n}")["person"] for n in range(6)]
     path = s.env["QOO_SETTINGS"]
-    libc = ctypes.CDLL(None)
-    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
-    assert fd >= 0
-    try:
-        assert libc.inotify_add_watch(fd, os.fsencode(os.path.dirname(path)), 0xc0) >= 0  # both ends of each rename
+    with one_replacement(path):
         s.cmd("person", people[2]["id"], "level", "see")
-        records = os.read(fd, 65536)
-        assert records.count(os.fsencode(os.path.basename(path)) + b"\0") == 1, records
-    finally:
-        os.close(fd)
     saved = read(path)
     assert saved.count("person.") == len(people) and "Desk 2|see|" in saved
     s.alive()
@@ -17626,6 +17744,7 @@ def test_people_are_known_by_name(s):
     assert chosen_of(s, "level-") == {"box"}
     click_row(s, f"person-{who['Alex']['id']}")
     click_row(s, "forget")
+    click_row(s, "confirm")
     assert "Alex" not in {p["name"] for p in s.cmd("people")["people"]}
     assert settings()["person.1"].startswith("Robin|") and "person.3" not in settings()
     assert settings()["desktop_access." + screen_name(s)] == "*=see|||"
@@ -20275,6 +20394,144 @@ def test_notify_self(s):
     assert any("still-there" in l for l in labels), labels
     s.cmd("click", 1, *panel_item(s, "clock"))
     assert "still-there" not in json.dumps(sheet(s))
+
+
+def app_banner(image):
+    """The text area of the first banner, clear of the bar and the sender's icon."""
+    return image.crop((image.width - 300, 54, image.width - 32, 96)).tobytes()
+
+
+def test_banner_on_a_shared_desktop(s):
+    """Direct mail follows a person's screen even on a shared desktop.
+    A guest looking at that desktop sees nothing of it."""
+    from PIL import ImageChops
+    alex = Own(s, "Alex", "390x844")
+    alex.cmd("move", 30, 750)
+    guest = s.cmd("audience", "new", "HEADLESS-1", 1, "Bea")["audience"]["id"]
+    other = lambda: app_banner(shot_image(s.cmd("shot", "audience", guest)))
+    top = lambda: alex.picture().crop((0, 36, 390, 340))
+    empty, before = top(), other()
+    s.cmd("notify", alex.cursor, text="Draft saved")
+    assert not s.notifications() and other() == before
+    box = wait_for(lambda: ImageChops.difference(empty, top()).getbbox(), "the private banner")
+    assert box[0] == 12 and box[2] == 378 and 0 < box[1] < 25, box
+    alex.cmd("click", 160, 36 + (box[1] + box[3]) // 2)
+    alex.cmd("move", 30, 750)
+    wait_for(lambda: top().tobytes() == empty.tobytes(), "the banner to go", timeout=1)
+    assert recent_dot(s, alex)
+    alex.cmd("click", *alex.item("clock"))
+    assert "Draft saved" in sheet_row(s, "notice-1", alex.cursor)["label"]
+
+
+def test_three_banners(s):
+    """The fourth sender displaces the oldest card. All three expire,
+    leaving just the unread dot and the entries in the clock."""
+    alex = Own(s, "Alex", "390x844", home=True)
+    apps = [Told(s, alex.cursor) for _ in range(4)]
+    # Two independent senders have not opened windows yet.
+    for i, app in enumerate(apps[2:]):
+        app.new(f"Window-{i}")
+    alex.cmd("move", 30, 750)
+    region = lambda: alex.picture().crop((24, 44, 366, 370))
+    empty = region()
+    for i, app in enumerate(apps):
+        app.do("tell", "self:told", f"Update-{i}")
+        assert app.heard("told")
+        if i == 2:
+            first = region()
+    after = region()
+    def row(image, i):
+        return image.crop((0, 10 + 64 * i, 342, 52 + 64 * i)).tobytes()
+    for i in range(3):
+        assert row(after, i) != row(empty, i)
+        assert row(after, i) != row(first, i)  # every sender shifted up one place
+    assert row(after, 3) == row(empty, 3)
+    wait_for(lambda: region().tobytes() == empty.tobytes(), "the three cards to expire", timeout=8)
+    assert recent_dot(s, alex)
+    alex.cmd("desktop", 1)  # the clock is tucked away while a window fills the phone
+    alex.cmd("click", *alex.item("clock"))
+    for i in range(4):
+        assert f"Update-{3 - i}" in sheet_row(s, f"notice-{i + 1}", alex.cursor)["label"]
+
+
+def test_own_app_banner(s):
+    """An update from one app replaces its banner. The right button puts it
+    away and the left one also takes this person to the app."""
+    alex = Own(s, "Alex", "1920x1080", home=True)
+    diary = Told(s, alex.cursor)
+    window = diary.new("Diary")
+    other = Told(s, alex.cursor).new("Notes")
+    alex.cmd("focus", other)
+    alex.cmd("move", 100, 500)
+    focus = lambda: s.cursors()[alex.cursor]["focus"]
+    assert focus() == other
+    empty = alex.picture()
+
+    def update(word, before):
+        diary.do("tell", "self:told", word)
+        assert diary.heard("told")
+
+        def changed():
+            image = alex.picture()
+            return image if app_banner(image) != app_banner(before) else None
+
+        return wait_for(changed, f"the top banner to show {word}", timeout=2)
+
+    first = update("Saving", empty)
+    replaced = update("Everything-saved", first)
+    assert app_banner(replaced) != app_banner(empty)
+    below = (1920 - 360, 112, 1920 - 20, 155)
+    assert replaced.crop(below).tobytes() == empty.crop(below).tobytes()
+    assert focus() == other
+
+    point = (1920 - 200, 72)
+    right_click(s, alex.cursor, *point)
+    alex.cmd("move", 100, 500)
+    wait_for(lambda: app_banner(alex.picture()) == app_banner(empty), "the update to go", timeout=2)
+    assert focus() == other and not sheet(s, alex.cursor)
+    alex.cmd("click", *alex.item("clock"))
+    labels = [r["label"] for r in sheet(s, alex.cursor)["rows"] if r["id"].startswith("notice-")]
+    assert len(labels) == 1 and "Everything-saved" in labels[0], labels
+    alex.cmd("sheet", "close")
+    alex.cmd("move", 100, 500)
+    update("New-entry", empty)
+    alex.cmd("click", *point)
+    alex.cmd("move", 100, 500)
+    wait_for(lambda: focus() == window and app_banner(alex.picture()) == app_banner(empty),
+             "Diary to have focus and the banner to go", timeout=2)
+
+
+def test_shared_home_app_banner(s):
+    """A phone user invited to look can read the app's banner until access
+    ends. A loan in that very home, another viewer and the monitor see none."""
+    alex = Own(s, "Alex", "1920x1080", home=True)
+    app = Told(s, alex.cursor)
+    app.new("Planner")
+    here = f"home:{alex.who}"
+    kim = Own(s, "Kim", "390x844", home=True)
+    s.cmd("audience", kim.id, "end")
+    s.cmd("person", kim.who, "desktop", here, 1, "see")
+    kim = Own(s, "Kim", "390x844", home=True)
+    jo = Own(s, "Jo", "390x844", home=True)
+    loan, agent = lend(s, f"screen={here}", "windows=all", "Helper")
+
+    def others():
+        monitor = shot_image(s.cmd("shot", "screen", screen_name(s)))
+        borrowed = shot_image(agent.cmd("shot", "cursor", loan["cursor"]))
+        return app_banner(monitor), app_banner(borrowed), app_banner(jo.picture())
+
+    before = others()
+    phone = app_banner(kim.picture())
+    own = app_banner(alex.picture())
+    app.do("tell", "self:told", "Private-appointment")
+    wait_for(lambda: recent_dot(s, kim), "Kim to be able to read the notice", timeout=2)
+    assert not s.notifications() and others() == before
+    wait_for(lambda: app_banner(kim.picture()) != phone, "the app banner on Kim's phone", timeout=2)
+    wait_for(lambda: app_banner(alex.picture()) != own, "the app banner for Alex", timeout=2)
+    level(s, kim.cursor, "desktop", here, 1, "nothing")
+    wait_for(lambda: app_banner(kim.picture()) == phone, "the revoked banner to disappear", timeout=2)
+    assert app_banner(alex.picture()) != own and not recent_dot(s, kim)
+    assert not s.notifications() and others() == before
 
 
 def test_homes_later_windows(s):
@@ -25013,6 +25270,7 @@ def test_the_qooers_app(s):
     click_row(s, "door")
     assert people()["Robin"]["entry"] == "out" and ids()["door"]["label"] == "Let in"
     click_row(s, "forget")
+    click_row(s, "confirm")
     assert "Robin" not in people() and sheet(s)["person"] != robin
     s.alive()
 
@@ -25258,6 +25516,10 @@ def test_keys_in_a_long_list_of_accounts(s):
         click_row(s, table, c)
         reach("forget")
         key("Return")
+        assert at() == "cancel" and row("confirm")["visible"]
+        key("Tab")
+        assert at() == "confirm"
+        key("Return")
         assert all(p["id"] != who for p in s.cmd("people")["people"])
         people.remove(who)
     s.alive()
@@ -25308,6 +25570,32 @@ def test_named_accounts_on_a_phone(s):
     assert sheet_row(s, cell, c)["label"] == "Look only"
     assert not sheet_row(s, f"cell-{accounts[-2]['id']}-4", c)["said"]
     s.alive()
+
+
+def test_confirm_forgetting(s):
+    """Only an explicit second choice removes an account or forgets a person."""
+    s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")
+    for name, kind, verb in (("Studio", "named", "Remove"), ("Robin", "new", "Forget")):
+        who = s.cmd("person", kind, text=name)["person"]["id"]
+        here = lambda: any(p["id"] == who for p in s.cmd("people")["people"])
+        for page in ("qooers", "person"):
+            for key in ("Escape", "Return"):
+                s.cmd("sheet", 1, page, who)
+                click_row(s, "forget")
+                assert here()
+                now = sheet(s)
+                label = f"{verb} {name}"
+                assert sheet_row(s, "confirm")["label"] == label
+                if page == "qooers":
+                    assert now["at"] == "cancel" and sheet_row(s, "pick-title")["label"] == label + "?"
+                else:
+                    assert now["rows"][now["selected"]]["id"] == "cancel" and now["title"] == label + "?"
+                s.cmd("key", 1, key)
+                assert here() and not any(r["id"] == "confirm" for r in (sheet(s) or {}).get("rows", []))
+        s.cmd("sheet", 1, "person", who)
+        click_row(s, "forget")
+        click_row(s, "confirm")
+        assert not here()
 
 
 def test_the_qooers_app_makes_accounts(s):
@@ -25379,6 +25667,7 @@ def test_the_qooers_app_makes_accounts(s):
     assert told["id"] not in [a["id"] for a in s.cmd("audiences")["audiences"]] and people()["Work one"]["entry"] == "in"
     assert ids()["forget"]["label"] == "Remove this account"
     click_row(s, "forget")
+    click_row(s, "confirm")
     assert "Work one" not in people() and "has gone" in ids()["gone"]["label"]
     # On a phone it is a page of its own, with a way back.
     c = s.cmd("audience", "new", f"person={people()['Sam']['id']}", "screen=390x750")["audience"]["cursor"]
@@ -26285,6 +26574,7 @@ def test_what_somebody_is_called(s):
     s.cmd("audience", robin.id, "end")
     s.cmd("sheet", 1, "person", robin.who)
     click_row(s, "forget")
+    click_row(s, "confirm")
     assert settings()["desktop_access.HDMI-A-1"] == "n:Robin B=use|*=see||", settings()
     assert "kept" not in settings()
     s.alive()
@@ -28975,6 +29265,7 @@ TESTS = [
     test_recent_from_apps,
     test_recent_window_access,
     test_recent_desktop_access,
+    test_banner_follows_the_apps_windows, test_banner_action_needs_permission_to_use_the_app,
     test_recent_several_windows,
     test_lock_screen,
     test_display_settings,
@@ -28987,6 +29278,7 @@ TESTS = [
     test_a_picture_of_a_desktop_by_itself, test_a_picture_from_a_moment_ago,
     test_a_running_app_opens_a_window_for_whoever_asked,
     test_picking_a_running_app_opens_another_window,
+    test_sharing_is_written_together,
     test_reopen_screen_round_trip, test_reopen_screen_limits, test_reopen_limits_of_long_names, test_reopen_what_is_shared, test_reopen_what_is_shared_damaged, test_reopen_what_an_admin_shares, test_an_admin_shares_more_than_there, test_limits_while_a_screen_is_away, test_limits_of_a_screen_that_is_off, test_reopen_what_waited,
     test_reopen_freed_while_away, test_reopen_panned_while_away,
     test_return_to_a_panned_desktop, test_reopen_old_waiting_tile,
@@ -29136,7 +29428,7 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
-    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_mine_has_live_pictures,
+    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_apply_over_window_exceptions, test_mine_has_live_pictures,
     test_a_dialog_is_shared_with_its_window,
     test_unreadable_desktop_permissions, test_incomplete_sharing_defaults,
     test_what_somebody_opens_is_shared_so, test_what_is_shared_that_cannot_be_read,
@@ -29181,6 +29473,8 @@ TESTS = [
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
     test_homes_first_hint, test_homes_reopen_minimized, test_homes_reopen_visitor,
+    test_own_app_banner, test_shared_home_app_banner,
+    test_banner_on_a_shared_desktop, test_three_banners,
     test_notify_self, test_homes_later_windows, test_take_needs_the_right_to_move,
     test_visit_leaves_what_others_hold, test_homes_and_no_shared_desktop, test_unplugged_while_visiting,
     test_an_old_apps_list_locks_nothing, test_view_to_nothing, test_settings_unread,
@@ -29204,7 +29498,7 @@ TESTS = [
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
     test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
-    test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
+    test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
