@@ -8,7 +8,7 @@ async function pairing(page, width) {
   const you = { login: 'sam@example.invalid', name: 'Sam', state: 'in', admin: true, owner: true };
   const here = { ok: true, signin: true, you, people: [], yours: [] };
   const name = 'Studio Mac', first = 'a'.repeat(24), second = 'b'.repeat(24), third = 'c'.repeat(24);
-  const state = { token: 'test-token', pending: { name, id: second, code: '012345' },
+  const state = { token: 'test-token', app: null, pending: { name, id: second, code: '012345' },
     macs: [{ id: first, name, connected: false }] };
   const errors = [], posts = [], questions = [];
   let unavailable = false;
@@ -72,8 +72,21 @@ async function pairing(page, width) {
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base);
   assert.equal(await page.innerText('#code'), '012345');
   assert.equal(await page.innerText('#macs .status'), 'Offline');
-  assert.match(await page.innerText('.build'), /make -C mac\/host install/);
+  // Without a copy to hand out it says how to build one. With one, that is all it offers.
+  assert.match(await page.innerText('#make'), /make -C mac\/host install/);
+  assert(await page.isHidden('#get'));
   await fits();
+  state.app = { size: 2516582, least: '15.2', arch: 'arm64', signed: false };
+  await visible('#get');
+  assert(await page.isHidden('#make'));
+  assert.equal(await page.getAttribute('#get a', 'href'), '/mac/app');
+  assert.equal(await page.innerText('#about'), 'macOS 15.2 or later, Apple silicon, 2.4 MB');
+  assert.match(await page.innerText('#unsigned'), /Open Anyway/);
+  await fits();
+  state.app = { ...state.app, signed: true };
+  await hidden('#unsigned');
+  state.app = { ...state.app, signed: false };
+  await visible('#unsigned');
 
   await page.click('#approve');
   await hidden('#approve');

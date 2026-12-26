@@ -45,13 +45,22 @@ out of the menu again.
 Without ssh: the Mac comes to qoo's own address, by https, and nothing listens on
 the Mac. Off by default, and tried so far with pretend windows only.
 
-1. **Here**: `./dev mac bundle`, then share with
+1. **Here**: `sh mac/get-app.sh` if the page is to hand out the finished app for the Mac
+   (GitHub builds it from the same source, see below), `./dev mac bundle`, then share with
    `qoo-share --door --tailnet --macs` (or write `macs` into `~/.config/qoo/share`,
    which counts each time). That turns on https as well: the machine's name is
    public then, as that of every machine with a certificate.
-2. **At the Mac**: `make -C mac/host install`. Its last line says **pairing and SSH**.
-3. In the browser, as the owner of this machine: **Connect a Mac**. The page says
-   the rest.
+2. In the Mac's browser, as the owner of this machine: **Connect a Mac**. The page has
+   the app to download and says the rest. Without a finished app it says how to build
+   one: `make -C mac/host install`, whose last line says **pairing and SSH**.
+
+The finished app comes from [a workflow](../.github/workflows/mac-app.yml): each push that
+changes `mac/host` is built, checked and packed on GitHub's macOS 27. `get-app.sh`
+takes the one that was built from exactly the `mac/host` you have, checks its sum and
+leaves it for the bundle. It is for Apple silicon. Its signature is an ad hoc one, so a
+Mac asks before it opens the app for the first time (**System Settings → Privacy &
+Security → Open Anyway**), and wants its permissions given again after each new version.
+A Developer ID and Apple's notarization will end both.
 
 The Mac's side of the talk is in [door.md](door.md). Here `qoo-share` starts a
 second `qoo-door` for Macs, beside `qoo-gate` and outside of the container:

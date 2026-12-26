@@ -17,6 +17,12 @@ done
 # (An old-style rpath, which counts for the libraries' libraries too. It is not
 # passed on: ssh runs with the machine's own.)
 patchelf --force-rpath --set-rpath '$ORIGIN/../lib' "$D/bin/qoo-mac"
+# The app for the Mac itself, if it was fetched (see get-app.sh): the page hands it out.
+if [ -s /src/build-mac/app/Qoo-Mac-Host.zip ]; then
+	mkdir -p "$D/share/qoo-mac"
+	cp /src/build-mac/app/Qoo-Mac-Host.zip /src/build-mac/app/Qoo-Mac-Host.json "$D/share/qoo-mac/"
+	echo "bundle: with the app for the Mac"
+fi
 rm -rf /src/dist-mac.old
 [ ! -e /src/dist-mac ] || mv /src/dist-mac /src/dist-mac.old
 mv "$D" /src/dist-mac

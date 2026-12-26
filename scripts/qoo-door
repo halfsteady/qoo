@@ -397,6 +397,7 @@ class Screen:
 MAC_PROTOCOL = "qoo-mac-v1"
 MAC_PAGE = {"/mac": "mac.html", "/mac.css": "mac.css", "/mac.js": "mac.js"}
 MAC_MOST, MAC_WAIT = 8, 120
+MAC_APP = 64 << 20  # no app is as big as that
 
 
 def mac_name(name):
@@ -431,6 +432,8 @@ class Macs:
         for path, name in MAC_PAGE.items():
             with open(os.path.join(options.page, name), "rb") as file:
                 self.pages[path] = TYPES[os.path.splitext(name)[1]], file.read()
+        # The app for the Mac, where it was packed beside the viewer (see mac/bundle.sh).
+        self.app = os.path.join(os.path.dirname(options.macs), "..", "share", "qoo-mac", "Qoo-Mac-Host")
         self.pending = None
         self.live = {}
         self.token = secrets.token_hex(24)
@@ -523,9 +526,21 @@ class Macs:
         one = self.pending
         return one and one["account"] == account and one["until"] > time.monotonic() and not one["answer"].done()
 
+    def about_app(self):
+        """What there is to be had, or nothing: then the page says how to build it."""
+        try:
+            with open(self.app + ".json", "rb") as file:
+                about = json.loads(file.read(4096))
+            size = os.path.getsize(self.app + ".zip")
+            if 0 < size <= MAC_APP and isinstance(about["least"], str) and isinstance(about["arch"], str):
+                return dict(size=size, least=about["least"], arch=about["arch"], signed=about.get("signed") is True)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            pass
+        return None
+
     def state(self, account):
         pending = {k: self.pending[k] for k in ("id", "name", "code")} if self.waiting(account) else None
-        return dict(token=self.token, pending=pending, macs=[
+        return dict(token=self.token, pending=pending, app=self.about_app(), macs=[
             dict(id=device, name=row["name"], connected=device in self.live)
             for device, row in self.load().items() if row["account"] == account])
 
@@ -586,6 +601,14 @@ class Macs:
             raise Refused("That is not a page.", 405)
         if path in self.pages:
             return self.pages[path]
+        if path == "/mac/app":
+            try:
+                if not self.about_app():
+                    raise FileNotFoundError
+                with open(self.app + ".zip", "rb") as file:
+                    return "application/zip", file.read(MAC_APP)
+            except OSError:
+                raise Refused("The app is not here. The page says how to build it.", 404) from None
         return "application/json", json.dumps(self.state(account)).encode()
 
     @staticmethod
@@ -836,7 +859,7 @@ class Door:
 
     async def answer(self, reader, writer, visitor, method, target, headers):
         if self.macs:
-            if target not in MAC_PAGE and target not in ("/api/macs", "/mac/pair", "/mac/v1"):
+            if target not in MAC_PAGE and target not in ("/api/macs", "/mac/app", "/mac/pair", "/mac/v1"):
                 raise Refused("there is no such thing here", 404)
             return await self.mac(reader, writer, visitor, method, target, headers)
         if method not in ("GET", "HEAD"):
@@ -884,8 +907,10 @@ class Door:
                 f"Content-Length: {len(body)}", "Cache-Control: no-store" if private else "Cache-Control: no-cache", "Connection: close"]
         head += [f"{name}: {value}" for name, value in SAFE.items()]
         head += [f"Location: {to}"] if to else []
+        app = kind == "application/zip"
+        head += ['Content-Disposition: attachment; filename="Qoo-Mac-Host.zip"'] if app else []
         writer.write("\r\n".join(head).encode() + b"\r\n\r\n" + (b"" if method == "HEAD" else body))
-        await asyncio.wait_for(writer.drain(), 20)
+        await asyncio.wait_for(writer.drain(), 300 if app else 20)
 
     async def who_is_here(self, visitor):
         """Everybody, and the desktop each of them is on; and with a sign-in who

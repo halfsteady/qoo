@@ -2723,8 +2723,8 @@ def test_mac_copy_stays_there(s):
     assert pastes(s, mac, b) == "again from qoo"
 
 
-def private_door(s, enabled=True, brief=False, quiet=False):
-    proc = subprocess.Popen([sys.executable, os.path.join(HERE, "bydoor.py"), *([BIN] if enabled else [])],
+def private_door(s, enabled=True, brief=False, quiet=False, viewer=BIN):
+    proc = subprocess.Popen([sys.executable, os.path.join(HERE, "bydoor.py"), *([viewer] if enabled else [])],
                             env={**s.env, "BRIEF": str(int(brief)), "QUIET": str(int(quiet))}, stdout=subprocess.PIPE, stderr=s.log, text=True)
     s.helpers.append(proc)
     s.private_door = proc
@@ -2940,7 +2940,7 @@ def test_mac_door_expire(s):
 def test_mac_door_off(s):
     port = private_door(s, False)
     assert "macs" not in page(port, "/api/here")
-    for path in ("/mac", "/mac.js", "/mac.css", "/api/macs"):
+    for path in ("/mac", "/mac.js", "/mac.css", "/mac/app", "/api/macs"):
         page(port, path, status=404)
     assert MacLine(port).status == 404
     assert not os.path.exists(s.saved)
@@ -2973,6 +2973,34 @@ def test_mac_door_owner(s):
         colour(s, "first", *spot(s, a), BLUE)
     finally:
         mac.close()
+
+
+def test_mac_door_app(s):
+    """The app for the Mac is to be had from the page, by the owner, when it was packed with the viewer."""
+    here = os.path.join(s.dir, "packed")
+    os.makedirs(os.path.join(here, "bin"))
+    os.makedirs(os.path.join(here, "share", "qoo-mac"))
+    os.symlink(BIN, os.path.join(here, "bin", "qoo-mac"))
+    app = os.path.join(here, "share", "qoo-mac", "Qoo-Mac-Host")
+    port = private_door(s, viewer=os.path.join(here, "bin", "qoo-mac"))
+    assert page(port)["app"] is None
+    page(port, "/mac/app", status=404)
+    data = os.urandom(3 << 20)
+    with open(app + ".zip", "wb") as f:
+        f.write(data)
+    page(port, "/mac/app", status=404)  # (nobody knows what that is)
+    for bad in ("", "[]", "{}", '{"least": 15, "arch": "arm64"}', "[" * 4000):
+        with open(app + ".json", "w") as f:
+            f.write(bad)
+        assert page(port)["app"] is None, bad[:40]
+    with open(app + ".json", "w") as f:
+        json.dump(dict(commit="0" * 40, least="15.2", arch="arm64", signed=False), f)
+    assert page(port)["app"] == dict(size=len(data), least="15.2", arch="arm64", signed=False)
+    assert page(port, "/mac/app") == data
+    for source in ("127.0.0.2", "127.0.0.3"):
+        page(port, "/mac/app", source, 403)
+    page(port, "/mac/app", status=403, **{"Sec-Fetch-Site": "cross-site"})
+    page(port, "/mac/app/", status=404)
 
 
 def test_mac_door_pending(s):

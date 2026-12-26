@@ -11,6 +11,9 @@ header { margin-bottom: 26px }
 #match { color: #c2d4f6; font-size: 14px; margin-bottom: 12px }
 #macs .badge { font: 13px ui-monospace, monospace; padding: 2px 6px; margin-left: 0 }
 #pending section, .build, #plain { background: var(--hover); border-radius: 14px; margin-top: 18px; padding: 16px }
+#get .primary { display: flex; align-items: center; justify-content: center; min-height: 48px; margin: 0 0 8px; border-radius: 12px; font-weight: 650; text-decoration: none }
+#get p + p { margin-top: 10px }
+#about { font-size: 14px }
 #pending h2 { display: block; font-size: 18px; overflow-wrap: anywhere; margin-bottom: 6px }
 #code { display: block; font-size: 30px; font-variant-numeric: tabular-nums; letter-spacing: .12em; text-align: center; margin: 12px 0 }
 .actions { display: flex; gap: 10px; flex-wrap: wrap }

@@ -104,7 +104,7 @@ async def who_is(path, host, port):
 
 
 # What the door for Macs answers, when there is one: its page, and the Macs themselves.
-FOR_MACS = re.compile(rb"[A-Z]+ (?:/mac(?:\.css|\.js|/pair|/v1)?|/api/macs) HTTP/1\.[01]\r?\n")
+FOR_MACS = re.compile(rb"[A-Z]+ (?:/mac(?:\.css|\.js|/app|/pair|/v1)?|/api/macs) HTTP/1\.[01]\r?\n")
 
 
 def near(line):

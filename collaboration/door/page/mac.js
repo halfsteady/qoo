@@ -32,6 +32,16 @@ function showRequest(next) {
   $('pending').append(panel);
 }
 
+function showApp(app) {
+  $('get').hidden = !app;
+  $('make').hidden = !!app;
+  if (!app) return;
+  const chip = app.arch === 'arm64' ? 'Apple silicon' : app.arch.includes('arm64') ? 'any Mac' : 'Intel';
+  $('about').textContent = 'macOS ' + app.least + ' or later, ' + chip + ', ' +
+    Math.max(app.size / 1048576, 0.1).toFixed(1) + ' MB';
+  $('unsigned').hidden = app.signed;
+}
+
 let firstList = true;
 function showMacs(macs) {
   // On a phone, show returning visitors their Macs first. Never fold the
@@ -112,6 +122,7 @@ async function update(action, id) {
     if (current !== request) return;
     token = state.token;
     showRequest(state.pending);
+    showApp(state.app);
     showMacs(state.macs);
     $('notice').hidden = true;
   } catch (error) {
