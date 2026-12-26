@@ -38,7 +38,7 @@ function Making({ now, width, height }) {
           return <Box key={i} h={6} radius={3} w={24 + ((k * 37) % 60) + "%"} ml={(k * 13) % 3 * 12} bg={i ? "text/9" : "accent/50"} />;
         })}
       </Col>}
-      <Row align="center"><Text size="sm" color="faint" flex={1} tabular lines={1}>{now.lines ? now.lines + " lines" : seconds > 1 ? seconds + " s" : " "}</Text>
+      <Row align="center"><Text size="sm" color="faint" flex={1} tabular lines={1}>{[now.lines > 0 && now.lines + " lines", seconds > 1 && seconds + " s"].filter(Boolean).join("  ·  ")}</Text>
         <Button size="sm" kind="quiet" onClick={() => hub({ op: "stop" })}>Stop</Button></Row>
     </Col>
   );
@@ -129,7 +129,7 @@ export default function Chrome({ settings, width, height }) {
     case "failed":
     case "broken": {
       const broken = now.state === "broken", body = <>
-        <Row gap={10} align="center"><Icon name="circle-alert" size={18} color="warn" /><Text weight="semibold" flex={1} lines={1}>{broken ? "It stopped working" : "That did not work out"}</Text></Row>
+        <Row gap={10} align="center"><Icon name="circle-alert" size={18} color="warn" /><Text weight="semibold" flex={1} lines={1}>{broken ? "It stopped working" : "Couldn’t make this widget"}</Text></Row>
         {(broken || now.new) && <Text color="dim" size="sm" lines={4}>{now.why}</Text>}
         <Spacer />
         <Row gap={8}><Button size="sm" kind="primary" icon={broken ? "wrench" : "rotate-cw"} onClick={() => hub({ op: broken ? "fix" : "again" })}>{broken ? "Fix it" : "Try again"}</Button>

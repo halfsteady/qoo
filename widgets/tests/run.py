@@ -1094,6 +1094,108 @@ def test_home_moves():
         h.at_home(id, h.alex)
 
 
+def test_home_bring_back():
+    """The owner brings a widget out of their home from Mine, then back in. Its data travels with it."""
+    with Session("home_bring_back") as q:
+        h = Homes(q)
+        alex = h.alex
+        id = q.call(op="try", source=HEARS, by=alex.cursor)["id"]
+        w = q.kept(id)["id"]
+        h.at_home(id, alex)
+        alex.cmd("click", *alex.spot("Hears", 150, 36))
+        first = wait_for(lambda: q.heard(id, "click"), "Alex's click")
+        alex.cmd("desktop", 2)
+        alex.cmd("sheet", "mine")
+        click_row(q.s, f"card-{w}", alex.cursor)
+        click_row(q.s, "bring", alex.cursor)
+        wait_for(lambda: q.files(id) == ["about.json"], lambda: q.files(id))
+        assert h.kept(id)["desktop"] == "2" and h.titles(alex) == ["Hears"], q.window(id)
+        alex.cmd("desktop", "home", alex.who)
+        alex.cmd("widgets", "bring", w)
+        h.at_home(id, alex)
+        assert "home" in h.kept(id), q.about(id)
+        q.again()
+        h.come()
+        w = h.at_home(id, h.alex)
+        assert w["opened_by"] == h.alex.who and h.titles(h.alex) == ["Hears"], w
+        h.alex.cmd("click", *h.alex.spot("Hears", 150, 36))
+        wait_for(lambda: len(q.heard(id, "click")) == 2, lambda: q.heard(id))
+        assert [x[1] for x in q.heard(id, "click")] == ["Alex", "Alex"], q.heard(id)
+        assert q.heard(id, "click")[:1] == first, q.heard(id)
+
+
+def test_home_quit():
+    """Quit as soon as a widget goes home and sharing stops on another. Neither comes back in public."""
+    with Session("home_quit") as q:
+        h = Homes(q)
+        alex = h.alex
+        place = {"output": "HEADLESS-1", "desktop": 2, "x": 300, "y": 200}
+        note, clock = [q.call(op="add", id=kind, by=alex.cursor, place=place)["id"] for kind in ("note", "clock")]
+        for id in (note, clock):
+            assert h.kept(id)["desktop"] == "2", q.about(id)
+        q.cmd("person", "everyone", "shared", q.window(clock)["id"], "nothing")
+        alex.cmd("widgets", "bring", q.window(note)["id"])
+        q.again()
+        h.come()
+        assert h.at_home(note, h.alex)["opened_by"] == h.alex.who
+        assert h.titles(h.alex) == ["Sticky note"]
+        assert q.window(clock)["shared"]["everyone"] == "nothing", q.window(clock)
+        h.kim.cmd("desktop", 2)
+        assert not h.titles(h.kim) and not h.kim.cmd("widgets")["widgets"]
+
+
+def test_home_sharing():
+    """Whoever is invited to the home also needs a share of the widget, even after a restart."""
+    with Session("home_sharing") as q:
+        h = Homes(q)
+        alex, kim = h.alex, h.kim
+        robin = Own(q.s, "Robin", home=True)
+        id = q.call(op="try", source=HEARS, by=alex.cursor)["id"]
+        w = q.kept(id)["id"]
+        h.at_home(id, alex)
+        alex.cmd("sheet", "mine", w)
+        rows = mine_rows(q.s, alex.cursor)
+        assert "home-who" in rows and "stop" not in rows, rows
+        click_row(q.s, "home-who", alex.cursor)
+        for one in (kim, robin):
+            pick(q.s, f"who-{one.who}", "use", alex.cursor)
+            one.cmd("desktop", "home", alex.who)
+        alex.cmd("sheet", "close")
+        alex.cmd("sheet", "mine", w)
+        click_row(q.s, "stop", alex.cursor)
+        click_row(q.s, f"let-{kim.who}", alex.cursor)
+        click_row(q.s, "pick-see", alex.cursor)
+        assert not h.titles(robin) and not robin.cmd("widgets")["widgets"]
+        assert not q.s.q.cmd("click", kim.cursor, *kim.spot("Hears", 150, 36))["ok"]
+        click_row(q.s, "pick-type", alex.cursor)
+        alex.cmd("sheet", "close")
+        kim.cmd("click", *kim.spot("Hears", 150, 36))
+        wait_for(lambda: q.heard(id, "click"), "Kim's click")
+        assert [x[1] for x in q.heard(id, "click")] == ["Kim"], q.heard(id)
+        assert h.kept(id)["shared"] == "*=nothing,n:Kim=use", q.about(id)
+        q.again()
+        h.come()
+        alex, kim = h.alex, h.kim
+        robin = Own(q.s, "Robin", home=True)
+        w = h.at_home(id, alex)
+        kim.cmd("widgets", "visit", w["id"])
+        kim.cmd("click", *kim.spot("Hears", 150, 36))
+        wait_for(lambda: len(q.heard(id, "click")) == 2, lambda: q.heard(id))
+        robin.cmd("desktop", "home", alex.who)
+        assert not h.titles(robin) and not robin.cmd("widgets")["widgets"]
+        q.cmd("person", kim.who, "desktop", f"home:{alex.who}", 1, "nothing")
+        assert not h.titles(kim) and not kim.cmd("widgets")["widgets"]
+        assert h.titles(alex) == ["Hears"]
+        # Sharing the source gives away none of the stored clicks or the home and its guests.
+        with open(f"{q.dir}/data/on/{id}/versions/1.jsx") as f:
+            source = f.read()
+        q.call(op="do", id=id, what="share-copy", by=alex.cursor)
+        wait_for(lambda: q.cmd("clip", alex.cursor).get("text") == source, "the source on Alex's clipboard")
+        q.call(op="do", id=id, what="share-file", by=alex.cursor)
+        with open(f"{q.dir}/Downloads/hears.widget.jsx") as f:
+            assert f.read() == source
+
+
 def test_home_forgotten():
     """When somebody is forgotten, their widgets wait where they are, for admins only: whoever was let in there is
     not any more, and somebody new who is called the same has nothing of it. After a restart, too."""
@@ -1305,10 +1407,11 @@ def test_home_page():
         q.cmd("place", w["id"], 420, 260)
         wait_for(lambda: "x=420" in q.about(id)["kept"], lambda: q.about(id))
         assert "home=" in q.about(id)["kept"]
+        q.cmd("place", w["id"], 450, 280) # quit before the hub asks where the page is again
         q.again()
         h.come()
         w = wait_for(browsers, "it to come back")[0]
-        assert (w["home"], w["x"], w["y"]) == (h.alex.who, 420, 260) and not h.titles(h.kim), w
+        assert (w["home"], w["x"], w["y"]) == (h.alex.who, 450, 280) and not h.titles(h.kim), w
         # On a desktop for all, and what runs them hears of that.
         q.cmd("send", w["id"], "screen", "HEADLESS-1")
         wait_for(lambda: q.files(id) == ["about.json"] and "output=HEADLESS-1" in q.about(id)["kept"], lambda: q.about(id))
@@ -1517,6 +1620,94 @@ def test_gallery_pictures():
     asyncio.run(run())
 
 
+def test_animation_rests():
+    """Frame callbacks wait for the screen. Ordinary timers keep working."""
+    with Session("animation-rests", env={"QOO_TEST_SLEEP_MS": "600"}) as q:
+        w = q.kept(q.source("""
+export const widget = {name: "Frames", size: [300, 210]};
+export default function Frames() {
+  useInterval(() => console.log("timer"), 80);
+  useEffect(() => {
+    function step() {
+      console.log("frame");
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+    cancelAnimationFrame(requestAnimationFrame(() => console.log("cancelled")));
+  }, []);
+  return <Text>Unchanged picture</Text>;
+}
+"""))
+        q.cmd("place", w["id"], 200, 180)
+
+        def counts():
+            with open(q.log) as f:
+                log = f.read()
+            assert "widget: cancelled" not in log
+            return log.count("widget: frame"), log.count("widget: timer")
+
+        def running():
+            before, _ = counts()
+            wait_for(lambda: counts()[0] >= before + 4, "frames again")
+
+        def resting():
+            time.sleep(.25)
+            frames, timers = counts()
+            wait_for(lambda: counts()[1] >= timers + 4, "ordinary timers")
+            assert counts()[0] == frames, (frames, counts())
+
+        running()
+        cover = q.s.spawn_window(1, "foot -w 660x500 -e cat")["id"]
+        q.cmd("place", cover, 100, 100)
+        resting()
+        q.cmd("minimize", cover)
+        running()
+        q.cmd("desktop", 1, 2)
+        resting()
+        q.cmd("desktop", 1, 1)
+        running()
+        q.cmd("set", "sleep_after", 5)
+        wait_for(lambda: q.s.outputs()["HEADLESS-1"].get("sleeping"), "monitor asleep")
+        resting()
+        q.cmd("set", "sleep_after", 0)
+        running()
+
+
+def test_clock_rests():
+    """A hidden useNow clock sleeps after one pending render, then reads the current time."""
+    with Session("clock-rests") as q:
+        w = q.kept(q.source("""
+export const widget = {name: "Ticks", size: [300, 210]};
+export default function Ticks() {
+  const t = +useNow("second");
+  console.log("tick", t);
+  return <Text>{t}</Text>;
+}
+"""))
+
+        def ticks():
+            with open(q.log) as f:
+                return [int(t) for t in re.findall(r"widget: tick (\d+)", f.read())]
+
+        def sleeps():
+            with open(f"/proc/{w['pid']}/status") as f:
+                return int(re.search(r"\nvoluntary_ctxt_switches:\s*(\d+)", f.read())[1])
+
+        before = len(ticks())
+        wait_for(lambda: len(ticks()) > before, "the clock to tick")
+        q.cmd("desktop", 1, 2)
+        time.sleep(2.4)  # one outstanding frame and the next tick
+        hidden, start = len(ticks()), sleeps()
+        time.sleep(2.3)
+        assert len(ticks()) == hidden
+        assert sleeps() - start <= 1, "the hidden clock kept waking every second"
+        back = int(time.time() * 1000)
+        q.cmd("desktop", 1, 1)
+        wait_for(lambda: len(ticks()) >= hidden + 2, "the clock to resume and tick again")
+        first, second = ticks()[hidden:hidden + 2]
+        assert back <= first < second, (back, first, second)
+
+
 def test_gallery_rests():
     """Count actual list and picture requests across minimize, restore and close."""
     with Session("gallery_rests") as q:
@@ -1564,6 +1755,31 @@ asyncio.run(hub.Hub().serve())
         before = counts()
         time.sleep(2)
         assert counts() == before, (before, counts())
+
+
+def test_gallery_phone():
+    """The last category and the choices in Settings fit even with a personal library."""
+    with Session("gallery_phone", env={"QOO_HEADLESS_SIZE": "390x844"}) as q:
+        first = q.source(HEARS)
+        q.kept(first)
+        q.call(op="do", id=first, what="save")  # one more category, Yours
+        w = gallery_of(q)
+        assert w["width"] <= 390, w
+
+        def press(x, y):
+            q.cmd("click", 1, w["x"] + x, w["y"] + y)
+            time.sleep(.5)
+
+        press(330, 58)  # Settings
+        q.shot("gallery-phone-settings")
+        press(228, 382)  # second model
+        wait_for(lambda: q.run("settings")["settings"]["model"] == "claude-opus-5-6", "Opus")
+        press(40, 58)  # Add
+        press(337, 285)  # Numbers
+        q.shot("gallery-phone-numbers")
+        press(230, 405)
+        added = wait_for(lambda: next((w for w in q.run("list")["widgets"] if w["id"] != first), None), "a new widget")
+        assert added["name"] == "This computer", added
 
 
 def test_gallery_window():
@@ -1860,6 +2076,77 @@ def test_taken_away_twice():
         time.sleep(0.5)
         assert q.call(op="back", id=id, by=1)["ok"] and q.window(id), q.run("list")
         assert [h["what"] for h in q.run("history")["history"]] == ["back", "removed", "added"], q.run("history")
+
+
+def test_maker_interruptions():
+    """A partial stream cannot become a widget. Explain what to do after
+    losing the connection, signing out or waiting too long."""
+    import asyncio
+    import tempfile
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import maker
+
+    async def run(work):
+        os.environ.update(QOO_WIDGETS_DATA=work, QOO_WIDGETS_MAKER=f"{HERE}/fake-maker", QOO_FAKE_ANSWERS=work)
+        m = maker.Maker("")
+        for i, (failure, hint) in enumerate([("interrupted", "interrupted"), ("signed-out", "sign in"),
+                                              ("offline", "connection"), ("slow", "too long")], 1):
+            with open(f"{work}/{i}", "w") as f:
+                f.write(HEARS)
+            os.environ.update(QOO_FAKE_FAILURE=failure, QOO_FAKE_PACE="5" if failure == "slow" else "0.01")
+            try:
+                await m.ask("A test", timeout=0.5 if failure == "slow" else 5)
+            except maker.Failed as e:
+                assert hint in str(e).lower(), (failure, str(e))
+            else:
+                raise AssertionError(failure)
+        m.program = f"{work}/missing"
+        await m.warm()
+        assert not m.ready
+
+    with tempfile.TemporaryDirectory() as work:
+        asyncio.run(run(work))
+
+
+def test_gallery_offline():
+    """An unreachable link gives a useful error without guessing it was a page."""
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub, net
+
+    gallery = Mock()
+    gallery.hub.in_a_thread = AsyncMock(side_effect=net.Unreachable("offline"))
+    gallery.fill = AsyncMock()
+    asyncio.run(hub.Gallery.bring(gallery, "https://example.invalid/clock"))
+    assert "connection" in gallery.fill.call_args.kwargs["trouble"]
+    assert not gallery.page and not gallery.brought
+
+
+def test_gallery_without_maker():
+    """Submitting a description without a maker leaves the gallery open.
+    Pasting an existing widget still works with the same button."""
+    with Session("without-maker") as q:
+        q.stop()
+        q.env["QOO_WIDGETS_MAKER"] = f"{q.dir}/missing"
+        q.serve()
+        g = gallery_of(q)
+        q.cmd("type", 1, text="a little clock")
+        q.cmd("key", 1, "Return")
+        time.sleep(0.3)
+        assert any(w["id"] == g["id"] for w in q.cmd("windows")["windows"])
+        assert not q.run("list")["widgets"]
+        q.shot("without-maker")
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("type", 1, text='export default () => <Text>Ready</Text>')
+        click = lambda x, y: q.cmd("click", 1, g["x"] + x, g["y"] + y)
+        click(g["width"] - 80, BAR + 80)
+        time.sleep(0.6)
+        q.shot("without-maker-import")
+        click(420, BAR + 405)  # Add it
+        w = wait_for(lambda: q.run("list")["widgets"], "the pasted widget")[0]
+        assert "Ready" in q.call(op="source", id=w["id"])["source"]
+        assert not os.path.exists(q.answers + "/asked1")
 
 
 def test_one_that_waits():

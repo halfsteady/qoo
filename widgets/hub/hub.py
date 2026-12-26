@@ -759,7 +759,7 @@ class Widget(Runner):
                 if not report["error"]:
                     break
                 if attempt == 2:
-                    raise maker.Failed("It did not work, twice. Say it in another way?")
+                    raise maker.Failed("The widget still failed after two repairs. Try describing it another way.")
                 log(f"{self}: {report['error'].splitlines()[0]}")
                 answer, more = await self.hub.maker.ask(f"The file:\n\n{new}\n\nIt was to be: {text}\n\nWhen it ran, this went wrong:\n{report['error']}\n" + "\n".join(report["warnings"]))
                 spent(more, attempt + 2)
@@ -960,7 +960,10 @@ class Widget(Runner):
         if not final:
             await asyncio.sleep(0.1)
             self.looking = False
-        w = await self.window()
+        if final and self.hub.qoo.ended:
+            w = self.hub.last_widgets.get(self.process.pid) if self.process else None
+        else:
+            w = await self.window()
         if w and w.get("kept") and w["kept"] != self.about.get("kept") and (final or not self.gone):
             self.about["kept"] = w["kept"]
             self.kept.save()
@@ -999,8 +1002,7 @@ class Widget(Runner):
 
     async def end(self):
         self.gone = True
-        if not self.hub.qoo.ended: # before the delayed notice of where it is, or who may use it, arrived
-            await self.look(final=True)
+        await self.look(final=True)
         if self.question:
             await self.question.stop()
         if self.noticed:
@@ -1197,9 +1199,11 @@ class Page:
     async def end(self):
         self.gone = True
         if self.window:
-            if not self.hub.qoo.ended: # (something may have been said of it since the last time)
+            if self.hub.qoo.ended:
+                self.look(self.hub.last_pages.get(self.window))
+            else:
                 self.look((await self.windows()).get(self.window))
-            await self.hub.qoo.cmd("close", self.window)
+                await self.hub.qoo.cmd("close", self.window)
 
 
 def grown(source, needs):
@@ -1271,7 +1275,9 @@ class Gallery(Runner):
         if not who:
             return
         admin = bool(who.get("admin"))
-        now = {"state": "gallery", "view": view, "admin": admin, "maker": self.hub.maker.there() and await self.hub.may_have_made(self.by), "count": len(await self.look()),
+        installed = self.hub.maker.there()
+        now = {"state": "gallery", "view": view, "admin": admin, "installed": installed,
+               "maker": installed and await self.hub.may_have_made(self.by), "count": len(await self.look()),
                "widgets": self.ready, **self.more}
         if view == "on":
             now["on"] = list(self.on.values())
@@ -1439,6 +1445,8 @@ class Gallery(Runner):
                 return await self.bring(text)
             if not await self.hub.may_have_made(by):
                 return await self.fill(trouble="Only an admin can have widgets made here")
+            if not self.hub.maker.there():
+                return await self.fill(trouble="Making new widgets needs Claude Code. Choose a ready widget or paste one here.")
             self.send("Q")
             await self.hub.ask(text, by, self.place)
         elif op == "add":
@@ -1464,6 +1472,7 @@ class Gallery(Runner):
 
     async def bring(self, text):
         """One that somebody shared: looked at before it is added."""
+        self.brought = self.page = None
         link, asked = None, text
         try:
             if "export default" not in text:
@@ -1475,6 +1484,8 @@ class Gallery(Runner):
             report = await Check(self.hub, text, {}, {}).run()
             if report["error"]:
                 raise ValueError("it does not run: " + report["error"].split("\n")[0])
+        except net.Unreachable:
+            return await self.fill(trouble="Couldn’t open this link. Check the address and your connection, then try again.")
         except (net.Refused, net.NotAllowed, ValueError) as e:
             self.page = page.address(asked) if link else None
             if self.page: # (then it is the page itself they mean)
@@ -1503,6 +1514,7 @@ class Hub:
     def __init__(self):
         self.qoo = qoo.Qoo()
         self.widgets, self.galleries = {}, {}
+        self.last_widgets, self.last_pages = {}, {}
         self.built_in = os.path.join(HERE, "library")
         with open(os.path.join(HERE, "API.md")) as f:
             self.maker = maker.Maker(f.read(), log)
@@ -2020,14 +2032,20 @@ class Hub:
         """A replacement can have the same socket name. Stay with this connection."""
         for _ in range(3):
             try:
-                reader, writer = await asyncio.open_unix_connection(qoo.path())
+                reader, writer = await asyncio.open_unix_connection(qoo.path(), limit=1 << 24)
             except OSError:
                 # The command line can also start the hub before qoo is up.
                 await asyncio.sleep(4)
                 continue
             try:
-                await reader.read(1)
-            except OSError:
+                # An older qoo just answers once. A newer one also tells us the final
+                # places at shutdown, when we can no longer ask for the windows.
+                writer.write(b"widget-door final\n")
+                await writer.drain()
+                async for line in reader:
+                    for w in json.loads(line).get("widgets", []):
+                        self.last_widgets[w["pid"]] = self.last_pages[w["id"]] = w
+            except (OSError, ValueError):
                 pass
             finally:
                 writer.close()

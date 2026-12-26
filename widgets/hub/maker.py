@@ -205,7 +205,7 @@ class Maker:
         if self.ready and self.ready.returncode is None:
             self.since = time.monotonic()
             return
-        if self.starting:
+        if self.starting or not self.there():
             return
         self.starting, turn = True, self.turn
         try:
@@ -247,24 +247,33 @@ class Maker:
                             text += d["text"]
                             progress(text)
                     elif j.get("type") == "result":
-                        if j.get("api_error_status") == 401 and self.account == "key":
-                            raise Failed("The API key in the widget settings is not accepted.")
+                        if j.get("api_error_status") == 401:
+                            if self.account == "key":
+                                raise Failed("The API key in the widget settings is not accepted.")
+                            raise Failed("Run claude in a terminal on this computer and sign in. Then try again.")
                         if j.get("is_error"):
-                            raise Failed(str(j.get("result") or "it did not work out")[:200])
+                            reason = str(j.get("result") or "The model could not finish this request.")
+                            if "connection error" in reason.lower():
+                                raise Failed("Check your internet connection and try again.")
+                            raise Failed(reason[:200])
                         used = j.get("usage") or {}
                         took.update({"in": sum(used.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
                                      "out": used.get("output_tokens") or 0, "cost": round(j.get("total_cost_usd") or 0, 5)})
                         text = j.get("result") or text
                         break
+                else:
+                    # Streamed fragments are for progress only. Even valid
+                    # code may be missing the last part of the answer.
+                    raise Failed("The reply was interrupted. Check your connection and try again.")
         except TimeoutError:
-            raise Failed("It took too long.") from None
+            raise Failed("The model took too long. Try again or ask for a smaller change.") from None
         except (OSError, ConnectionError):
             raise Failed("The model could not be reached.") from None
         finally:
             stop(process)
         self.log(f"model: {time.monotonic() - began:.1f} s, {len(text)} characters")
         if not text.strip():
-            raise Failed("The model could not be reached. Is `claude` signed in?")
+            raise Failed("The model returned an empty reply. Try again.")
         return text, {**took, "seconds": round(time.monotonic() - began, 1)}
 
 

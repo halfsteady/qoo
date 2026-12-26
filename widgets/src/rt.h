@@ -174,7 +174,7 @@ struct scene {
 	cairo_region_t *damage; // in points
 	struct kept *kept;
 	int nkept;
-	double wake; // when it wants to be called (0: not)
+	bool animation, smooth; // callbacks or a useSmooth render on the next frame
 	double slice_until;
 	int renders;
 	double spent; // ms in the script
@@ -201,7 +201,7 @@ void scene_size(struct scene *scene, float w, float h);
 bool scene_update(struct scene *scene); // run and lay out what has changed: is there anything to paint?
 void scene_paint(struct scene *scene, cairo_t *cr, const cairo_rectangle_int_t *only);
 void scene_tell(struct scene *scene, const char *json); // from the hub
-void scene_wake(struct scene *scene);
+void scene_wake(struct scene *scene, bool frame);
 void scene_free(struct scene *scene);
 void scene_damage_all(struct scene *scene);
 double scene_next(struct scene *scene); // ms until it wants to be called (0: it does not)

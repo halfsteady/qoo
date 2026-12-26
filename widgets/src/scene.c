@@ -154,7 +154,8 @@ static JSValue n_dirty(JSContext *ctx, JSValueConst self, int argc, JSValueConst
 }
 
 static JSValue n_frame(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
-	of(ctx)->wake = -1; // (with the next picture)
+	if (argc && JS_ToBool(ctx, argv[0])) of(ctx)->animation = true;
+	else of(ctx)->smooth = true;
 	return JS_UNDEFINED;
 }
 
@@ -1089,7 +1090,7 @@ bool scene_update(struct scene *scene) {
 	JSContext *ctx = scene->ctx;
 	for (int turn = 0; scene->dirty && !scene->error && turn < 8; turn++) {
 		scene->dirty = false;
-		if (scene->wake < 0) scene->wake = 0;
+		scene->smooth = false;
 		scene->renders++;
 		slice(scene, true);
 		JSValue list = api_call(scene, "render", 0, NULL);
@@ -1681,10 +1682,15 @@ double scene_next(struct scene *scene) {
 	return d;
 }
 
-void scene_wake(struct scene *scene) {
+void scene_wake(struct scene *scene, bool frame) {
 	if (scene->error) return;
 	slice(scene, true);
-	JSValue v = api_call(scene, "wake", 0, NULL);
+	JSValue ready = JS_NewBool(scene->ctx, frame && scene->animation);
+	if (frame) {
+		scene->animation = false;
+		if (scene->smooth) scene->dirty = true;
+	}
+	JSValue v = api_call(scene, "wake", 1, &ready);
 	if (JS_IsException(v)) {
 		fail(scene);
 		scene_damage_all(scene);

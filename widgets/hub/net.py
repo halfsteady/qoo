@@ -17,6 +17,10 @@ class Refused(Exception):
     pass
 
 
+class Unreachable(Refused):
+    """The address could not be reached, so we cannot say what is there."""
+
+
 class NotAllowed(Exception):
     """Nobody has agreed to that address yet."""
 
@@ -56,7 +60,7 @@ def addresses(host, port):
     try:
         found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError):
-        raise Refused(f"{host} cannot be found") from None
+        raise Unreachable(f"{host} cannot be found") from None
     at_home = False
     for _, _, _, _, address in found:
         ip = ipaddress.ip_address(address[0].split("%")[0])
@@ -141,7 +145,7 @@ def fetch(url, allowed, most=MOST, timeout=15, accept="*/*"):
                 raise Refused(f"{host} said {r.status} {r.reason}")
             return data, (r.headers.get("Content-Type") or "").lower()
         except (OSError, http.client.HTTPException, zlib.error, EOFError) as e:
-            raise Refused(f"{host} does not answer ({type(e).__name__})") from None
+            raise Unreachable(f"{host} does not answer ({type(e).__name__})") from None
         finally:
             end.cancel()
             c.close()
