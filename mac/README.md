@@ -338,7 +338,8 @@ which process and Mac window an id stands for.
 
 WINDOW: `u32 app`, `u32 instance`, `u32 geometry`, `u32 parent` (0 none; else a
 window of the same instance, named before), `u8 role`, `u8 can` (1 resize,
-2 close, 4 minimise), `f32 x, y` from the parent's corner, `f32 width, height`,
+2 close, 4 minimise, 8 only for looking: this window takes no input from qoo
+whatever is switched on at the Mac), `f32 x, y` from the parent's corner, `f32 width, height`,
 `f32` least width, least height, most width, most height (0 = not known),
 `f32 corner` (radius of its round corners, 0 to half the shorter side; 0 = square
 or not known), `str title`. Roles: 0 window, 1 dialog or sheet, 2 menu,

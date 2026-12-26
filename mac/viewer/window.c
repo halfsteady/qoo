@@ -532,7 +532,12 @@ void window_result(struct window *window, enum wire_result result) {
 		return;
 	}
 	window->said |= (uint8_t)(1 << result);
-	if (window->instance->viewer->said.input == WIRE_INPUT_NEVER) {
+	if (window->can & WIRE_ONLY_SHOWN) {
+		/* (The switch at the Mac would not help here: so not a word of it.) */
+		window->said |= 1 << WIRE_RESULT_NO_TURN | 1 << WIRE_RESULT_UNSUPPORTED;
+		say_of(app->bundle, "%s can only be looked at from here for now. To use it, go to the "
+			"Mac", name);
+	} else if (window->instance->viewer->said.input == WIRE_INPUT_NEVER) {
 		window->said |= 1 << WIRE_RESULT_NO_TURN | 1 << WIRE_RESULT_UNSUPPORTED;
 		say_of(app->bundle, "you can only look at %s for now. To use it from here, switch on "
 			"Allow typing and clicking from qoo in the Qoo menu at the Mac", name);
@@ -785,6 +790,9 @@ bool window_told(struct viewer *viewer, uint32_t id, const struct wire_window *a
 	bool moved = !fresh && (window->x != (double)about->x ||
 		window->y != (double)about->y || window->width != (double)about->width ||
 		window->height != (double)about->height);
+	if ((window->can ^ about->can) & WIRE_ONLY_SHOWN) {
+		window->said = 0;
+	}
 	window->can = about->can;
 	window->x = (double)about->x;
 	window->y = (double)about->y;

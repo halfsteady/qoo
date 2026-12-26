@@ -988,6 +988,36 @@ def test_mac_lets_one_type_later(s):
     assert not mac.said("focus") and s.viewer.poll() is None, mac.heard
 
 
+def test_mac_app_only_for_looking(s):
+    """An app that takes no input from here says so, once for each window. It does not
+    send anybody to a switch at the Mac that would change nothing."""
+    mac = fakemac.FakeMac(os.path.join(s.runtime, "mac.sock"))
+    s.macs = [mac]
+    mac.input = 2
+    mac.app(1, "com.example.Terminal", "Terminal")
+    connect(s, mac)
+    can = fakemac.RESIZE | fakemac.CLOSE
+    w = opened(s, mac, 11, 1, title="A", w=300, h=200, can=can | fakemac.ONLY_SHOWN)
+    mac.answer = fakemac.UNSUPPORTED
+    log = lambda: run.read(s.mac_log)
+    only, switch, cannot = "Terminal can only be looked at from here", "switch on", "did not take that"
+    s.click_window(1, w.here)
+    s.type(1, "a")
+    wait_for(lambda: only in log(), "a word about it")
+    mac.input = 1
+    mac.status()
+    s.type(1, "b")
+    s.click_window(1, w.here)
+    s.type(1, "c")
+    wait_for(lambda: mac.said("key", 11, text="c"), "the last letter to be asked for")
+    assert log().count(only) == 1 and switch not in log() and cannot not in log(), log()
+    # The app has learned it since: then it is like any other.
+    mac.change(w, can=can)
+    s.type(1, "d")
+    wait_for(lambda: mac.said("key", 11, text="d"), "a letter")
+    assert log().count(only) == 1, log()
+
+
 def recorded():
     """What a real Mac's encoder made: name -> size, key picture or not, data."""
     pictures = {}

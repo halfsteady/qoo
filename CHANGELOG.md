@@ -33,6 +33,7 @@
 - *Mine* says *You and admins* for what only you have, since admins can always see it. The page for choosing a screen says what Home is, and the first tip where to share.
 - What is found in Apps has a readable name for each window, also of an app that Apps does not know.
 - **At the Mac, one page for the access it needs.** *Permissions…* in the menu of Qoo Mac Host says what is on and what is missing. Press a row, and System Settings opens at the right place, with the app beside it to drag into the list. Its menu is shorter: what is needed seldom is under *More*.
+- **A Mac app that can only be looked at says so.** Before, qoo sent you to a switch at the Mac that would not have helped.
 - **Several Macs at once.** Each has six characters of its own, which the page, *Mac windows* and each of its apps in Apps show: two of the same name can be told apart. On a phone the page begins with the Macs there are. And a Mac is told whether a person or an agent clicks and types in its windows; the one before lets go first when another goes on in the same window.
 - **Connect a Mac from the browser, a trial.** The page has *Connect a Mac* for the owner of the machine: the Mac's app takes the address, both show a code, and from then on it can share one window or whole apps without ssh. After a break in the line it comes back by itself. Off unless you share with `qoo-share --macs`; tried with pretend windows so far. See `mac/README.md`.
 - What `qoo-share` is always to do can be written down in `~/.config/qoo/share`: `secure`, `macs`.

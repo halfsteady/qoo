@@ -92,6 +92,7 @@ enum wire_can {
 	WIRE_CAN_RESIZE = 1,
 	WIRE_CAN_CLOSE = 2,
 	WIRE_CAN_MINIMIZE = 4,
+	WIRE_ONLY_SHOWN = 8, // takes no input from here, whatever is switched on
 };
 
 enum wire_ask {

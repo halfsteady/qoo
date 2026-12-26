@@ -529,7 +529,9 @@ void apps_can_type(struct viewer *viewer) {
 		input_say_focus(instance->input);
 		struct window *window;
 		wl_list_for_each(window, &instance->windows, link) {
-			window->said = 0; // (what it could not do then it may be able to now)
+			if (!(window->can & WIRE_ONLY_SHOWN)) {
+				window->said = 0; // (what it could not do then it may be able to now)
+			}
 		}
 	}
 }
