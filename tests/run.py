@@ -26420,7 +26420,7 @@ def test_inviting_somebody(s):
     s.cmd("sheet", 1, "qooers")
     click_row(s, "invite")
     assert "called" in ids()["step-2"]["label"]
-    long = "http://a-machine-with-a-long-name.tail0123456.ts.net:6082/"
+    long = "https://a-machine-with-a-long-name.tail0123456.ts.net:6082/"
     assert s.cmd("address", long, "signin")["signin"] is True
     alex = Own(s, "Alex", "390x750")
     s.cmd("person", alex.who, "admin", "on")

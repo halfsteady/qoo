@@ -1716,7 +1716,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		}
 		if (url[0] && strcmp(url, "none") && ((strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) ||
 				url[plain] || plain >= sizeof(server->address))) {
-			reply_error(out, "usage: address [http://… [signin] | none]");
+			reply_error(out, "usage: address [URL [signin] | none] (http:// or https://)");
 			return;
 		} else if (url[0]) {
 			snprintf(server->address, sizeof(server->address), "%s", strcmp(url, "none") ? url : "");
