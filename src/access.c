@@ -1115,7 +1115,7 @@ bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level leve
 
 /* Count just the settings that Apply would replace. An admin's rules
  * stay in place. A window with no sharing settings needs no warning. */
-int qoo_person_exceptions(struct qoo_person *owner) {
+int qoo_sharing_exceptions(struct qoo_person *owner) {
 	int count = 0;
 	struct qoo_toplevel *window;
 	wl_list_for_each(window, &owner->server->toplevels, link) {

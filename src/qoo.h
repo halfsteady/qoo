@@ -1592,7 +1592,7 @@ bool qoo_window_let_all(struct qoo_person *by, struct qoo_toplevel *toplevel, en
 void qoo_window_share_like(struct qoo_toplevel *toplevel, const struct qoo_access *like);
 void qoo_window_opened(struct qoo_toplevel *toplevel, uint32_t by, uint32_t was);
 bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level level);
-int qoo_person_exceptions(struct qoo_person *owner);
+int qoo_sharing_exceptions(struct qoo_person *owner);
 int qoo_person_give_now(struct qoo_person *owner);
 bool qoo_gives_named(struct qoo_person *who);
 void qoo_gives_save(struct qoo_server *server);

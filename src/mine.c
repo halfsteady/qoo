@@ -923,7 +923,7 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 		break;
 	case DO_GIVE_NOW:
 	case DO_GIVE_CONFIRM: {
-		int count = qoo_person_exceptions(by->who);
+		int count = qoo_sharing_exceptions(by->who);
 		if (count && (p->does != DO_GIVE_CONFIRM || count != p->n)) {
 			char question[160];
 			snprintf(question, sizeof(question), count == 1 ?
