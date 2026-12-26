@@ -2393,6 +2393,62 @@ def test_full_screen_desktop(s):
     s.alive()
 
 
+def test_settings_remove_keys(s):
+    """Reach Remove from a field, and leave it without removing anything."""
+    key = lambda name: s.cmd("key", 1, name)
+
+    def focus(page, name):
+        s.cmd("sheet", 1, "settings", page)
+        for _ in range(len(sheet(s)["rows"])):
+            key("Tab")
+            now = sheet(s)
+            row = now["rows"][now["selected"]]
+            if row["id"] == name:
+                assert row["visible"] and not row["tail"]["at"], row
+                return
+        raise AssertionError(name)
+
+    desk = "desk-HEADLESS-1-2"
+    focus("desktops", desk)
+    s.type(1, "Work")
+    key("Delete")
+    assert len(desktop_names(s)) == 4 and sheet_row(s, desk)["value"] == "Work"
+    for leave in ("Left", "Escape"):
+        key("Right")
+        assert sheet_row(s, desk)["tail"]["at"]
+        key(leave)
+        assert not sheet_row(s, desk)["tail"]["at"]
+    key("Right")
+    key("Tab")
+    key("Up")
+    assert not sheet_row(s, desk)["tail"]["at"]
+    key("Return")
+    assert desktop_names(s) == ["", "Work", "", ""]
+    key("Right")
+    s.type(1, "s")
+    key("Return")
+    assert desktop_names(s) == ["", "Works", "", ""]
+    key("Right")
+    key("Return")
+    assert desktop_names(s) == ["", "", ""]
+    assert not sheet_row(s, desk)["tail"]["at"]
+    key("Return")
+    assert len(desktop_names(s)) == 3
+
+    focus("agents", "install-2")
+    key("Right")
+    assert sheet_row(s, "install-2")["tail"]["at"]
+    click_row(s, "install-2")
+    assert not sheet_row(s, "install-2")["tail"]["at"]
+    key("Right")
+    key("Return")
+    assert s.cmd("settings")["settings"]["installs"] == "1"
+
+
+test_settings_remove_keys.settings = (
+    "installs=2\ninstall.1=Here|http://127.0.0.1:1||\ninstall.2=Studio|https://studio.example||\n")
+
+
 def test_settings_page(s):
     """Settings: a page drawn by qoo, for the cursor that opened it. What is
     chosen takes effect at once and is kept for next time."""
@@ -30258,6 +30314,7 @@ TESTS = [
     test_desktop_menu,
     test_snap_and_pin,
     test_settings_page,
+    test_settings_remove_keys,
     test_appearance,
     test_settings_are_read_at_start,
     test_remote_viewers_use_the_shell,

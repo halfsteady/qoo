@@ -4049,7 +4049,15 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	if (row->tail[0]) {
 		struct wlr_box tail;
 		tail_box(sheet, row, &tail);
-		draw_tail(cr, row, x + tail.x, y + tail.y, tail.width, tail.height, false);
+		bool remove = selected && row->kind == ROW_FIELD && row->cell == 0;
+		draw_tail(cr, row, x + tail.x, y + tail.y, tail.width, tail.height, remove);
+		if (remove) {
+			qoo_rounded_rect(cr, x + tail.x + 1, y + tail.y + 1, tail.width - 2, tail.height - 2, 6);
+			cairo_set_source_rgb(cr, owner[0], owner[1], owner[2]);
+			cairo_set_line_width(cr, 2);
+			cairo_stroke(cr);
+			selected = false; // no caret while the button has the keys
+		}
 		right = x + tail.x - 8;
 	}
 	if (row->kind == ROW_FIELD) {
@@ -5104,6 +5112,7 @@ static bool sheet_commit(struct qoo_launcher *launcher) {
 		return true;
 	}
 	struct sheet_row *row = &sheet->rows[sheet->selected];
+	if (row->kind == ROW_FIELD) row->cell = -1; // Tab or a click leaves Remove behind
 	if (row->kind != ROW_FIELD || !row->dirty || sheet->kind == SHEET_PROMPT) {
 		return true;
 	}
@@ -5178,6 +5187,22 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		&sheet->rows[sheet->selected] : NULL;
 	bool field = row && row->kind == ROW_FIELD;
 	size_t len = field ? strlen(row->value) : 0;
+	/* Right goes to Remove. Only Enter there takes something away.
+	 * Return to the text on Left, Escape or when typing resumes. */
+	if (field && row->tail_action && !row->plain_tail) {
+		if (sym == XKB_KEY_Right || (row->cell == 0 &&
+				(sym == XKB_KEY_Left || sym == XKB_KEY_Escape))) {
+			row->cell = sym == XKB_KEY_Right ? 0 : -1;
+			qoo_sheet_render(launcher);
+			return true;
+		}
+		if (row->cell == 0 && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) {
+			row->cell = -1; // another field may take this one's place
+			return sheet_run(launcher, row->tail_action, row);
+		}
+		if (sym == XKB_KEY_BackSpace || (text && (unsigned char)text[0] >= 0x20 &&
+				text[0] != 0x7f)) row->cell = -1;
+	}
 	if (sheet->menu == MENU_HOMES && sheet->nrows && sheet->rows[0].kind == ROW_FIELD) {
 		if (field && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) {
 			return sheet->nrows < 2 || sheet->rows[1].action != ACT_DESK_GO ||
@@ -5251,8 +5276,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		qoo_sheet_scroll(launcher, sym == XKB_KEY_Page_Down ? 6 : -6);
 		return true;
 	case XKB_KEY_Delete:
-		/* (Not from a box being typed in, where it would be meant for the
-		 * text: "Remove" is a click there.) */
+		/* In a text field Delete is never a request to remove the row. */
 		if (row && row->tail_action && !row->plain_tail && !field) {
 			return sheet_run(launcher, row->tail_action, row);
 		}
