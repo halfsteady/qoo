@@ -240,8 +240,7 @@ class Gate:
                 if writer.is_closing():
                     break  # (they have just gone: nobody takes this any more)
                 writer.write(piece)
-                if writer.transport.get_write_buffer_size() > PIECE // 4:
-                    await asyncio.wait_for(writer.drain(), SLOW)
+                await asyncio.wait_for(writer.drain(), SLOW)  # (at once, unless too much is waiting)
         finally:
             if not writer.is_closing() and writer.can_write_eof():  # (however it ended: the other side
                 writer.write_eof()  # is told. With TLS there is no half of an end: it is closed.)
