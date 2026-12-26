@@ -759,7 +759,7 @@ class Widget(Runner):
                 if not report["error"]:
                     break
                 if attempt == 2:
-                    raise maker.Failed("It did not work, twice. Say it in another way?")
+                    raise maker.Failed("The widget still failed after two repairs. Try describing it another way.")
                 log(f"{self}: {report['error'].splitlines()[0]}")
                 answer, more = await self.hub.maker.ask(f"The file:\n\n{new}\n\nIt was to be: {text}\n\nWhen it ran, this went wrong:\n{report['error']}\n" + "\n".join(report["warnings"]))
                 spent(more, attempt + 2)
@@ -1271,7 +1271,9 @@ class Gallery(Runner):
         if not who:
             return
         admin = bool(who.get("admin"))
-        now = {"state": "gallery", "view": view, "admin": admin, "maker": self.hub.maker.there() and await self.hub.may_have_made(self.by), "count": len(await self.look()),
+        installed = self.hub.maker.there()
+        now = {"state": "gallery", "view": view, "admin": admin, "installed": installed,
+               "maker": installed and await self.hub.may_have_made(self.by), "count": len(await self.look()),
                "widgets": self.ready, **self.more}
         if view == "on":
             now["on"] = list(self.on.values())
@@ -1439,6 +1441,8 @@ class Gallery(Runner):
                 return await self.bring(text)
             if not await self.hub.may_have_made(by):
                 return await self.fill(trouble="Only an admin can have widgets made here")
+            if not self.hub.maker.there():
+                return await self.fill(trouble="Making new widgets needs Claude Code. Choose a ready widget or paste one here.")
             self.send("Q")
             await self.hub.ask(text, by, self.place)
         elif op == "add":
@@ -1464,6 +1468,7 @@ class Gallery(Runner):
 
     async def bring(self, text):
         """One that somebody shared: looked at before it is added."""
+        self.brought = self.page = None
         link, asked = None, text
         try:
             if "export default" not in text:
@@ -1475,6 +1480,8 @@ class Gallery(Runner):
             report = await Check(self.hub, text, {}, {}).run()
             if report["error"]:
                 raise ValueError("it does not run: " + report["error"].split("\n")[0])
+        except net.Unreachable:
+            return await self.fill(trouble="Couldn’t open this link. Check the address and your connection, then try again.")
         except (net.Refused, net.NotAllowed, ValueError) as e:
             self.page = page.address(asked) if link else None
             if self.page: # (then it is the page itself they mean)

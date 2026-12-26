@@ -23,6 +23,13 @@ while True: # (several can be asked at the same time)
         n += 1
 with open(os.path.join(folder, f"started{n}"), "w") as f:
     json.dump({"args": sys.argv[1:], "key": key}, f)
+failure = os.environ.get("QOO_FAKE_FAILURE")
+if failure == "signed-out":
+    print(json.dumps({"type": "result", "is_error": True, "api_error_status": 401, "result": "Unauthorized"}))
+    sys.exit()
+if failure == "offline":
+    print(json.dumps({"type": "result", "is_error": True, "result": "Connection error."}))
+    sys.exit()
 if key and "good" not in key:
     print(json.dumps({"type": "result", "is_error": True, "api_error_status": 401, "result": "Invalid API key"}), flush=True)
     sys.exit()
@@ -34,6 +41,8 @@ except OSError:
     sys.exit()
 for at in range(0, len(answer), 200):
     print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": answer[at:at + 200]}}}), flush=True)
+    if failure == "interrupted":
+        sys.exit()
     time.sleep(float(os.environ.get("QOO_FAKE_PACE", "0.05")))
 print(json.dumps({"type": "result", "is_error": False, "result": answer, "total_cost_usd": 0.0125,
                   "usage": {"input_tokens": 2, "cache_read_input_tokens": 9000, "output_tokens": 700}}), flush=True)

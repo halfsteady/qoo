@@ -48,8 +48,12 @@ function Brought({ b }) {
 function Add({ now, width }) {
   const [text, setText] = useState(""), [tab, setTab] = useState("All");
   const ideas = useMemo(() => IDEAS.map((t) => [Math.random(), t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).slice(0, 3), []);
-  const go = () => { if (text.trim()) hub({ op: "ask", text }); };
-  const words = /^https?:|export default/.test(text.trim()) ? [] : text.toLowerCase().split(/\s+/).filter(Boolean);
+  const shared = /^https?:\/\/\S+$|export default/.test(text.trim());
+  const ready = text.trim() && (shared || now.maker);
+  const go = () => { if (ready) hub({ op: "ask", text }); };
+  const hint = now.installed ? "Only admins can request new widgets. Choose one below or paste a shared widget."
+    : "Making new widgets needs Claude Code. Choose one below or paste a shared widget.";
+  const words = shared ? [] : text.toLowerCase().split(/\s+/).filter(Boolean);
   const mine = now.widgets.filter((w) => w.mine), all = tab === "All" ? now.widgets : tab === "Yours" ? mine : now.widgets.filter((w) => w.kind === tab);
   const tabs = ["All", ...(mine.length ? ["Yours"] : []), ...new Set(now.widgets.filter((w) => !w.mine && w.kind).map((w) => w.kind))];
   const found = words.length ? all.filter((w) => words.some((x) => x.length > 2 && says(w).includes(x))) : all;
@@ -59,9 +63,11 @@ function Add({ now, width }) {
       <Col gap={12} p={4}>
         <Text size="2xl" weight="semibold">What do you want here?</Text>
         <Field focus size={16} h={52} minH={52} px={16} radius={16} icon="sparkles" value={text} onChange={setText} onSubmit={go} border="accent/55" placeholder="Say it in your own words, or paste one that somebody shared">
-          <Button kind="primary" icon="arrow-up" disabled={!text.trim() || !now.maker} onClick={go} tip={now.maker ? undefined : "This needs the claude program, signed in, and may be for admins only"}>Make it</Button>
+          <Button kind="primary" icon="arrow-up" disabled={!ready} onClick={go}>{shared ? "Preview" : "Make it"}</Button>
         </Field>
         {now.trouble ? <Text color="warn">{now.trouble}</Text>
+          : shared ? <Text size="sm" color="dim">Review the widget before adding it.</Text>
+          : !now.maker ? <Text size="sm" color="dim">{hint}</Text>
           : <Row gap={8} align="center" clip><Text size="sm" color="faint">Such as</Text>{ideas.map((t) => <Row key={t} h={26} px={11} radius={13} bg="text/7" align="center" onClick={() => setText(t)}><Text size="sm" color="dim" lines={1}>{t}</Text></Row>)}</Row>}
       </Col>
       {now.page && <Row gap={14} p={16} radius={16} bg="text/6" border="accent/40" align="center">
@@ -71,7 +77,7 @@ function Add({ now, width }) {
         <Row align="center" gap={2}><Text weight="semibold">{words.length && found.length ? "Or one of these" : "Ready to use"}</Text><Spacer />
           {tabs.map((t) => <Row key={t} h={27} px={11} radius={14} align="center" bg={t === tab ? "accent/26" : undefined} onClick={() => setTab(t)}><Text size="sm" weight="medium" color={t === tab ? "accent" : "dim"}>{t}</Text></Row>)}</Row>
         <Scroll flex={1} pb={24}>
-          {found.length === 0 && !now.waiting && <Text color="dim">{words.length ? "None of those is like it. Press Enter, and it is made." : "Nothing here yet."}</Text>}
+          {found.length === 0 && !now.waiting && <Text color="dim">{!words.length ? "No widgets in this category." : now.maker ? "No matches. Press Enter to request a new widget." : "No matches. Try another search or clear the field to see all widgets."}</Text>}
           <Row wrap gap={14}>{found.map((w) => <Card key={w.id} w={w} width={wide} />)}</Row>
         </Scroll></>}
     </Col>
@@ -179,16 +185,16 @@ function Past({ now }) {
 
 // ---- how they are made (admins)
 
-const ABOUT = { "claude-sonnet-5-6": "Quick, and good at this", "claude-opus-5-6": "For what is complicated", "claude-fable-5-2": "The most capable, and dearest", "claude-haiku-5-5": "The cheapest, for simple ones" };
-const EFFORT = { low: "It begins at once. Right for most widgets.", medium: "It thinks a little first.", high: "It thinks before it writes: for something with a lot to it.", xhigh: "It thinks for long. You wait some minutes.", max: "As much as it can. You wait for long, and it takes the most." };
+const ABOUT = { "claude-sonnet-5-6": "For everyday widgets", "claude-opus-5-6": "For complex widgets", "claude-fable-5-2": "For demanding tasks", "claude-haiku-5-5": "The cheapest, for simple ones" };
+const EFFORT = { low: "A quick response for most widgets.", medium: "Allows more time for planning.", high: "Useful for widgets with several parts.", xhigh: "Complex requests may take several minutes.", max: "The longest wait and the highest usage." };
 const Part = ({ name, about, children }) => <Row gap={20} py={13} align="start"><Col w={190} gap={3} pt={5}><Text weight="medium">{name}</Text>{about && <Text size="sm" color="dim" lines={5}>{about}</Text>}</Col><Col flex={1} gap={8}>{children}</Col></Row>;
 
 function account(s) { // what `claude` said of itself
-  if (s === undefined) return ["loader-circle", "dim", "…"];
-  if (s === null) return ["circle-alert", "warn", "The claude program does not say who it is signed in as."];
-  if (!s.signed) return ["circle-alert", "warn", "It is not signed in. Run claude in a terminal on this computer, and sign in there."];
-  if (s.how === "api_key") return ["key-round", "good", "It has an API key from the environment that qoo was started in. What is asked for is charged to that."];
-  if (s.how === "claude.ai") return ["circle-check", "good", `Signed in${s.plan ? " with a " + s.plan[0].toUpperCase() + s.plan.slice(1) + " plan" : ""}. No API key: it counts on what that plan may use.`];
+  if (s === undefined) return ["loader-circle", "dim", "Checking your account…"];
+  if (s === null) return ["circle-alert", "warn", "Could not check the account. Run claude in a terminal to check your sign-in."];
+  if (!s.signed) return ["circle-alert", "warn", "Run claude in a terminal on this computer and sign in to make new widgets."];
+  if (s.how === "api_key") return ["key-round", "good", "Requests use the API key from the environment where qoo started."];
+  if (s.how === "claude.ai") return ["circle-check", "good", `Signed in${s.plan ? " with a " + s.plan[0].toUpperCase() + s.plan.slice(1) + " plan" : ""}. Requests count toward your plan’s usage limits.`];
   return ["circle-check", "good", "Signed in (" + s.how + ")."];
 }
 
@@ -199,8 +205,8 @@ function How({ now }) {
   return (
     <Scroll flex={1} pb={24}>
       {now.trouble && <Text color="warn">{now.trouble}</Text>}
-      <Part name="Who pays for it" about="The claude program on this computer makes them.">
-        <Choice options={[{ value: "claude", label: "The account it is signed in to" }, { value: "key", label: "An API key" }]} value={with_key || other ? "key" : "claude"}
+      <Part name="Account" about="Claude Code makes custom widgets on this computer.">
+        <Choice options={[{ value: "claude", label: "Signed-in account" }, { value: "key", label: "An API key" }]} value={with_key || other ? "key" : "claude"}
           onChange={(v) => { if (v === "key" && !m.key) return setOther(true); setOther(false); if (v !== m.account) hub({ op: "making", account: v }); }} />
         {!with_key && !other && <Row gap={8} align="start"><Icon name={icon} size={15} color={color} mt={1} /><Text size="sm" color="dim" flex={1} lines={3}>{says}</Text></Row>}
         {(with_key || other) && (m.key ? <Row gap={10} align="center"><Icon name="key-round" size={15} color="good" /><Text size="sm" font="mono" flex={1}>{m.key}</Text><Button size="sm" kind="quiet" onClick={() => { setOther(false); hub({ op: "key", value: "" }); }}>Take it out</Button></Row>
@@ -208,12 +214,12 @@ function How({ now }) {
         {(with_key || other) && <Text size="sm" color="faint" lines={2}>It stays on this computer, in a file that only whoever runs qoo can read. What is asked for is charged to that key.</Text>}
       </Part>
       <Divider />
-      <Part name="Model" about="Which Claude writes them.">
+      <Part name="Model" about="Choose a model for custom widgets.">
         <Grid cols={2} gap={8}>{m.models.map(([id, name]) => <Row key={id} px={12} py={9} gap={10} radius={11} align="center" bg={id === m.model ? "accent/16" : "text/5"} border={id === m.model ? "accent/70" : "text/8"} onClick={() => id !== m.model && hub({ op: "making", model: id })}>
           <Col flex={1} gap={1}><Text weight="medium" lines={1}>{name}</Text><Text size="sm" color="dim" lines={1}>{ABOUT[id] ?? "Chosen by its name"}</Text></Col>{id === m.model && <Icon name="check" size={16} color="accent" />}</Row>)}</Grid>
       </Part>
       <Divider />
-      <Part name="Effort" about="How much it thinks first.">
+      <Part name="Effort" about="How much time to spend on a request.">
         <Choice options={m.efforts.map((e) => ({ value: e, label: e === "xhigh" ? "Very high" : e[0].toUpperCase() + e.slice(1) }))} value={m.effort} onChange={(effort) => effort !== m.effort && hub({ op: "making", effort })} />
         <Text size="sm" color="dim" lines={2}>{EFFORT[m.effort]}</Text>
       </Part>
@@ -222,9 +228,9 @@ function How({ now }) {
         <Choice options={["Everybody", "Admins only"]} value={now.only_admins ? "Admins only" : "Everybody"} onChange={(v) => hub({ op: "who-may-ask", value: v === "Everybody" ? "all" : "admins" })} />
       </Part>
       <Divider />
-      <Part name="Does it work?" about="Asks the model one word, as it is set above.">
+      <Part name="Does it work?" about="Ask for a one-word reply using these settings.">
         <Row gap={12} align="center"><Button icon="zap" disabled={!!now.trying || !m.there} onClick={() => hub({ op: "try-out" })}>{now.trying ? "Asking…" : "Try it"}</Button>
-          {!m.there ? <Text size="sm" color="warn" flex={1} lines={2}>There is no claude program on this computer.</Text> : tried && <Text size="sm" color={tried.well ? "good" : "bad"} flex={1} lines={3}>{tried.well ? `It answered in ${tried.seconds} s.` : tried.why}</Text>}</Row>
+          {!m.there ? <Text size="sm" color="warn" flex={1} lines={2}>Claude Code is unavailable on this computer.</Text> : tried && <Text size="sm" color={tried.well ? "good" : "bad"} flex={1} lines={3}>{tried.well ? `It answered in ${tried.seconds} s.` : tried.why}</Text>}</Row>
       </Part>
     </Scroll>
   );

@@ -1862,6 +1862,77 @@ def test_taken_away_twice():
         assert [h["what"] for h in q.run("history")["history"]] == ["back", "removed", "added"], q.run("history")
 
 
+def test_maker_interruptions():
+    """A partial stream cannot become a widget. Explain what to do after
+    losing the connection, signing out or waiting too long."""
+    import asyncio
+    import tempfile
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import maker
+
+    async def run(work):
+        os.environ.update(QOO_WIDGETS_DATA=work, QOO_WIDGETS_MAKER=f"{HERE}/fake-maker", QOO_FAKE_ANSWERS=work)
+        m = maker.Maker("")
+        for i, (failure, hint) in enumerate([("interrupted", "interrupted"), ("signed-out", "sign in"),
+                                              ("offline", "connection"), ("slow", "too long")], 1):
+            with open(f"{work}/{i}", "w") as f:
+                f.write(HEARS)
+            os.environ.update(QOO_FAKE_FAILURE=failure, QOO_FAKE_PACE="5" if failure == "slow" else "0.01")
+            try:
+                await m.ask("A test", timeout=0.5 if failure == "slow" else 5)
+            except maker.Failed as e:
+                assert hint in str(e).lower(), (failure, str(e))
+            else:
+                raise AssertionError(failure)
+        m.program = f"{work}/missing"
+        await m.warm()
+        assert not m.ready
+
+    with tempfile.TemporaryDirectory() as work:
+        asyncio.run(run(work))
+
+
+def test_gallery_offline():
+    """An unreachable link gives a useful error without guessing it was a page."""
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub, net
+
+    gallery = Mock()
+    gallery.hub.in_a_thread = AsyncMock(side_effect=net.Unreachable("offline"))
+    gallery.fill = AsyncMock()
+    asyncio.run(hub.Gallery.bring(gallery, "https://example.invalid/clock"))
+    assert "connection" in gallery.fill.call_args.kwargs["trouble"]
+    assert not gallery.page and not gallery.brought
+
+
+def test_gallery_without_maker():
+    """Submitting a description without a maker leaves the gallery open.
+    Pasting an existing widget still works with the same button."""
+    with Session("without-maker") as q:
+        q.stop()
+        q.env["QOO_WIDGETS_MAKER"] = f"{q.dir}/missing"
+        q.serve()
+        g = gallery_of(q)
+        q.cmd("type", 1, text="a little clock")
+        q.cmd("key", 1, "Return")
+        time.sleep(0.3)
+        assert any(w["id"] == g["id"] for w in q.cmd("windows")["windows"])
+        assert not q.run("list")["widgets"]
+        q.shot("without-maker")
+        q.cmd("key", 1, "ctrl+a")
+        q.cmd("type", 1, text='export default () => <Text>Ready</Text>')
+        click = lambda x, y: q.cmd("click", 1, g["x"] + x, g["y"] + y)
+        click(g["width"] - 80, BAR + 80)
+        time.sleep(0.6)
+        q.shot("without-maker-import")
+        click(420, BAR + 405)  # Add it
+        w = wait_for(lambda: q.run("list")["widgets"], "the pasted widget")[0]
+        assert "Ready" in q.call(op="source", id=w["id"])["source"]
+        assert not os.path.exists(q.answers + "/asked1")
+
+
 def test_one_that_waits():
     """Of those that wait to be asked there is one, however often it is called for, and none that was started as things were."""
     import asyncio
