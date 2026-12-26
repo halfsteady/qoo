@@ -34,6 +34,7 @@
 - What is found in Apps has a readable name for each window, also of an app that Apps does not know.
 - **At the Mac, one page for the access it needs.** *Permissions…* in the menu of Qoo Mac Host says what is on and what is missing. Press a row, and System Settings opens at the right place, with the app beside it to drag into the list. Its menu is shorter: what is needed seldom is under *More*.
 - **After an update of the Mac's app** its window says so when an access that worked before no longer does, and what to check. If the saved pairing cannot be read, *Try Again* is beside what you started.
+- **Letters in the bar** for apps without an icon come from the app's name, not from its technical one, and an icon that comes later is shown by itself.
 - **Mac windows are found by their app's name** in *Mine* when they were there before their app was in *Apps*.
 - **One command for the Mac's app.** `make -C mac/host install` builds it with pairing, and says so at the end. `PAIRING=1` is no longer needed.
 - **The Mac's app is one window that stays the same.** It opens each time you open Qoo Mac Host, with everything in its place: what is shared, your apps, typing and clicking, and the access it needs. What cannot be used now says why. Each app says whether you can type in it or only look. The address of qoo is remembered, and ⌘V works. Its menu has the same few rows always.
