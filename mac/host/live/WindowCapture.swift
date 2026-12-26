@@ -13,7 +13,7 @@ import AppKit
     private var dropsSince: TimeInterval?
     private var latest: (CVPixelBuffer, UInt64)?
     private var pending = false
-    private var encoding = false
+    private var busy = false
     private var first = true
     private var pts: Int64 = 0
     private var submittedAt: TimeInterval?
@@ -30,7 +30,7 @@ import AppKit
     func reset() {
         pts += 1
         submittedAt = nil
-        encoding = false
+        busy = false
         encoder = nil
         preparation = WindowPixels()
         retried = false
@@ -60,10 +60,10 @@ import AppKit
     }
 
     func sendIfReady() {
-        guard pending, !encoding, session.ready, let layout = session.layout,
+        guard pending, !busy, session.ready, let layout = session.layout,
               let (frame, captured) = latest else { return }
         pending = false
-        encoding = true
+        busy = true
         let token = session.generation
         let force = first || session.needsKey
         pts += 1
@@ -91,7 +91,7 @@ import AppKit
     private func completed(_ unit: AccessUnit?, token: UInt64, captured: UInt64, force: Bool,
                            dropped: Bool = false) {
         submittedAt = nil
-        encoding = false
+        busy = false
         guard token == session.generation else {
             first = true
             sendIfReady()
@@ -111,9 +111,13 @@ import AppKit
                 // A busy encoder may drop a good frame. Retry the newest
                 // capture even if the desktop has stopped changing.
                 pending = true
+                // New captures and SHOWN must not bypass the retry delay.
+                // Keep only the newest image and invalidate on reset().
+                busy = true
                 let retry = pts
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(33)) { [weak self] in
                     guard let self, retry == self.pts else { return }
+                    self.busy = false
                     self.sendIfReady()
                 }
                 return
