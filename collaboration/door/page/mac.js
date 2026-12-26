@@ -1,0 +1,102 @@
+const $ = id => document.getElementById(id);
+let theme;
+try { theme = localStorage.getItem('qoo.theme'); } catch { /* Storage is optional. */ }
+if (theme !== 'dark' && theme !== 'light') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+document.documentElement.dataset.theme = theme;
+$('address').textContent = location.origin;
+
+let token, pending, timer, request, sending = false;
+
+function showRequest(next) {
+  if (pending?.id === next?.id && pending?.code === next?.code) return;
+  pending = next;
+  $('pending').replaceChildren();
+  if (!next) return;
+  // Use new buttons for each request. A click must only ever approve the
+  // request whose code was on the screen when the button was pressed.
+  const panel = $('request').content.cloneNode(true);
+  panel.querySelector('bdi').textContent = next.name;
+  panel.querySelector('#code').textContent = next.code;
+  panel.querySelector('#approve').onclick = () => update('approve', next.id);
+  panel.querySelector('#deny').onclick = () => update('deny', next.id);
+  $('pending').append(panel);
+}
+
+function showMacs(macs) {
+  $('count').hidden = false;
+  $('count').textContent = macs.length;
+  $('list-status').hidden = !!macs.length;
+  if (!macs.length) $('list-status').textContent = 'No Macs paired yet.';
+  // Keep focus on the same Mac when another connects or goes away.
+  const rows = new Map([...$('macs').children].map(row => [row.dataset.id, row]));
+  for (const mac of macs) {
+    let row = rows.get(mac.id);
+    if (!row) {
+      row = $('mac').content.firstElementChild.cloneNode(true);
+      row.dataset.id = mac.id;
+      const tag = mac.id.slice(-6);
+      const label = mac.name + ' (' + tag + ')';
+      row.querySelector('bdi').textContent = mac.name;
+      row.querySelector('.badge').textContent = tag;
+      const remove = row.querySelector('button');
+      remove.setAttribute('aria-label', 'Remove ' + label);
+      remove.onclick = () => {
+        if (confirm('Remove ' + label + '?\nThis disconnects the Mac. You’ll need to pair it again.')) {
+          update('remove', mac.id);
+        }
+      };
+      $('macs').append(row);
+    }
+    const status = row.querySelector('.status');
+    status.classList.toggle('live', mac.connected);
+    status.textContent = mac.connected ? 'Connected' : 'Offline';
+    rows.delete(mac.id);
+  }
+  for (const row of rows.values()) row.remove();
+}
+
+async function update(action, id) {
+  if (sending) return;
+  clearTimeout(timer);
+  request?.abort();
+  const current = request = new AbortController();
+  const timeout = setTimeout(() => current.abort(), 12000);
+  const options = {cache: 'no-store', signal: current.signal};
+  if (action) {
+    sending = true;
+    for (const button of document.querySelectorAll('button')) button.disabled = true;
+    options.method = 'POST';
+    options.headers = {'Content-Type': 'application/json', 'X-Qoo-Token': token};
+    options.body = JSON.stringify({action, id});
+  }
+  try {
+    const response = await fetch('/api/macs', options);
+    if (!response.ok) throw new Error(await response.text());
+    const state = await response.json();
+    if (current !== request) return;
+    token = state.token;
+    showRequest(state.pending);
+    showMacs(state.macs);
+    $('notice').hidden = true;
+  } catch (error) {
+    if (current !== request) return;
+    showRequest(null);
+    $('macs').replaceChildren();
+    $('count').hidden = true;
+    $('list-status').hidden = false;
+    $('list-status').textContent = 'Checking connections…';
+    $('notice').textContent = error.name === 'Error' && error.message
+      ? error.message : 'Can’t reach qoo. Trying again…';
+    $('notice').hidden = false;
+  } finally {
+    clearTimeout(timeout);
+    if (current === request) {
+      sending = false;
+      request = null;
+      for (const button of document.querySelectorAll('button')) button.disabled = false;
+      timer = setTimeout(update, 3000);
+    }
+  }
+}
+
+update();

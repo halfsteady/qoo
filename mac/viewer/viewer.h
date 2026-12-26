@@ -82,6 +82,7 @@ struct viewer {
 	bool known;        // the line has worked: if it breaks it is worth mending
 	bool parted;       // it has just broken
 	bool lost;         // and is being mended; meanwhile all windows are grey
+	bool paired;       // the door keeps its launcher entry until it is unpaired
 	bool stay;         // wait for sharing to be started at the Mac, or started again
 	int staying;       // seconds left for that; 0: there is no need
 	int tries;         // to mend it, since it last held for a while

@@ -1,7 +1,6 @@
 # Mac apps inside qoo (alpha)
 
-> **This is an alpha.** Nothing outside this folder needs it, builds it or
-> installs it: without `mac/setup.sh`, qoo has nothing of it. Windows of a real Mac
+> **This is an alpha.** Mac windows are off by default. Windows of a real Mac
 > can be looked at. Typing and clicking in them is for TextEdit only so far, and has
 > not worked on a real Mac yet. The wire can still change from one day to the next.
 
@@ -39,6 +38,25 @@ How to get to the Mac is kept in `~/.config/qoo/mac.ssh`, in the way ssh writes 
 things down, with the key of the Mac beside it. ssh reads that in place of
 `~/.ssh/config`, which stays as it is. `qoo-mac --no-launcher NAME` takes everything
 out of the menu again.
+
+### Pairing through the door (Linux trial)
+
+The outbound connection is off by default. The [Mac app protocol](door.md)
+is implemented here by the pretend Mac. The current Swift host still needs SSH.
+
+With a signed-in door, add `--macs /absolute/path/to/qoo-mac` to
+`qoo-door --gate SOCKET`. Use the same user, executable path, runtime,
+settings and data directories as the viewer. The owner sees **Connect a Mac**
+at the usual address and can compare codes, approve, deny and remove Macs.
+The door stores IDs, names, owner IDs and credential hashes in a private
+`macs.json` beside qoo's settings. Only one door can use that file at a time.
+
+Approval adds **Mac windows** in Apps with the short ID and name. Open it
+on the desktop you want. The same rules for launching apps and sharing a
+desktop apply as with SSH. The viewer waits up to ten minutes if opened
+first. The Mac controls which apps or window to share and whether to allow
+input. Removal disconnects the Mac and takes its launcher entries away.
+SSH entries and `mac.ssh` stay separate.
 
 ### By hand
 

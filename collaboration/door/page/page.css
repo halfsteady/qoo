@@ -271,3 +271,6 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
   ul { max-height: none }
   li { min-height: 54px }
 }
+
+#connect-mac { display: inline-block; margin-top: 16px; color: inherit; font-weight: 600; }
+#connect-mac[hidden] { display: none; }

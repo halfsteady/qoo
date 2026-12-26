@@ -137,6 +137,22 @@ bool launcher_possible(const struct launcher *launcher, FILE *err) {
 	return true;
 }
 
+/* A label from a Mac can be shown, never used as a command or a file name. */
+static void put_name(FILE *out, const char *name, const char *fallback) {
+	bool named = false;
+	for (const char *c = name; *c; c++) {
+		/* (A backslash would be the start of something in this format.) */
+		unsigned char u = (unsigned char)*c;
+		if (u >= 0x20 && u != 0x7f && u != '\\') {
+			named = true;
+			fputc(u, out);
+		}
+	}
+	if (!named) {
+		fputs(fallback, out);
+	}
+}
+
 bool launcher_add(const struct launcher *launcher, const char *bundle, const char *name,
 		const uint8_t *icon, size_t size, FILE *err) {
 	char home[700], folder[800], path[1100], entry[256];
@@ -159,18 +175,7 @@ bool launcher_add(const struct launcher *launcher, const char *bundle, const cha
 		pictured = make_folders(folder) && put_file(image, icon, size, err);
 	}
 	fputs("[Desktop Entry]\nType=Application\nName=", out);
-	bool named = false;
-	for (const char *c = name; *c; c++) {
-		/* (A backslash would be the start of something in this format.) */
-		unsigned char u = (unsigned char)*c;
-		if (u >= 0x20 && u != 0x7f && u != '\\') {
-			named = true;
-			fputc(u, out);
-		}
-	}
-	if (!named) {
-		fputs(bundle, out);
-	}
+	put_name(out, name, bundle);
 	fprintf(out, "\nComment=On the Mac %s\nExec=", launcher->mac);
 	for (const char *const *word = launcher->words; *word; word++) {
 		fprintf(out, "\"%s\" ", *word);
@@ -200,7 +205,7 @@ static bool mac_path(char *to, size_t size, const char *mac) {
 		"%s/applications/" PREFIX "%08x.desktop", home, sum(mac)) < (int)size;
 }
 
-bool launcher_add_mac(const struct launcher *launcher, FILE *err) {
+bool launcher_add_mac(const struct launcher *launcher, const char *label, FILE *err) {
 	char path[1100], *text = NULL;
 	size_t length = 0;
 	FILE *out = mac_path(path, sizeof(path), launcher->mac) ?
@@ -208,8 +213,13 @@ bool launcher_add_mac(const struct launcher *launcher, FILE *err) {
 	if (!out) {
 		return false;
 	}
-	fprintf(out, "[Desktop Entry]\nType=Application\nName=Mac windows\n"
-		"Comment=What %s shares\nKeywords=mac;apple;\nIcon=computer\nExec=", launcher->mac);
+	fputs("[Desktop Entry]\nType=Application\nName=Mac windows\nComment=", out);
+	if (label) {
+		put_name(out, label, launcher->mac);
+	} else {
+		fprintf(out, "What %s shares", launcher->mac);
+	}
+	fputs("\nKeywords=mac;apple;\nIcon=computer\nExec=", out);
 	for (const char *const *word = launcher->words; *word; word++) {
 		fprintf(out, "%s\"%s\"", word == launcher->words ? "" : " ", *word);
 	}

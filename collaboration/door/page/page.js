@@ -258,6 +258,7 @@ function present(data) {
   const you = signed ? data.you : null;
   if (signed && you !== null && (typeof you?.login !== 'string' || typeof you.name !== 'string' ||
       !['new', 'asked', 'in', 'out'].includes(you.state))) throw Error();
+  $('connect-mac').hidden = !(you?.owner === true && you.state === 'in' && data.macs === true);
   login = you?.state === 'in' ? you.login : null;
   if (signed && you?.state !== 'in') {
     showPeople([], '');

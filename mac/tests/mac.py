@@ -5,8 +5,11 @@ Run with ./dev mac test [NAME...]. They use the helpers of qoo's own tests.
 """
 import base64
 import functools
+import http.client
+import json
 import os
 import re
+import shlex
 import signal
 import socket
 import struct
@@ -2580,6 +2583,403 @@ def test_mac_copy_stays_there(s):
     copied_in_qoo(s, 1, b"again from qoo")
     on_the_mac(s, mac, b, fakemac.TEXT)
     assert pastes(s, mac, b) == "again from qoo"
+
+
+def private_door(s, enabled=True, brief=False):
+    proc = subprocess.Popen([sys.executable, os.path.join(HERE, "bydoor.py"), *([BIN] if enabled else [])],
+                            env={**s.env, "BRIEF": str(int(brief))}, stdout=subprocess.PIPE, stderr=s.log, text=True)
+    s.helpers.append(proc)
+    s.private_door = proc
+    s.saved = os.path.join(s.dir, ".config", "qoo", "macs.json")
+    port = int(proc.stdout.readline())
+    assert proc.stdout.readline().startswith("qoo-door: ")
+    return port
+
+
+def page(port, path="/api/macs", source="127.0.0.1", status=200, action=None, device=None, **headers):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10, source_address=(source, 0))
+    try:
+        data = None
+        if action:
+            headers.setdefault("Origin", f"http://127.0.0.1:{port}")
+            headers.setdefault("X-Qoo-Token", page(port)["token"])
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(dict(action=action, id=device))
+        conn.request("POST" if action else "GET", path, body=data, headers=headers)
+        response = conn.getresponse()
+        body = response.read()
+        assert response.status == status, (response.status, body[:150])
+        if status == 200 and path == "/api/macs":
+            assert response.getheader("Cache-Control") == "no-store"
+        return json.loads(body) if response.getheader("Content-Type") == "application/json" else body
+    finally:
+        conn.close()
+
+
+class MacLine(run.Browser):
+    """The pretend host dials out. The same WebSocket framing as our browser tests."""
+
+    def __init__(self, port, device=None, source="127.0.0.1", extra="", name="Studio"):
+        self.line = socket.create_connection(("127.0.0.1", port), timeout=10, source_address=(source, 0))
+        if device:
+            path = "/mac/v1"
+            fields = f"Qoo-Mac-ID: {device['id']}\r\nAuthorization: Bearer {device['credential']}"
+        else:
+            path = "/mac/pair"
+            fields = "Qoo-Mac-Name: " + base64.b64encode(name.encode()).decode()
+        self.line.sendall((f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: Upgrade\r\n"
+                           "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+                           "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: qoo-mac-v1\r\n"
+                           f"{fields}\r\n{extra}\r\n").encode())
+        self.left, self.over, self.why = b"", b"", None
+        while b"\r\n\r\n" not in self.left:
+            data = self.line.recv(4096)
+            assert data, "no upgrade reply"
+            self.left += data
+        head, _, self.left = self.left.partition(b"\r\n\r\n")
+        self.status = int(head.split()[1])
+        if self.status == 101:
+            assert b"Sec-WebSocket-Protocol: qoo-mac-v1" in head
+            assert b"Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" in head
+        else:
+            self.close()
+
+    def notice(self):
+        assert self.status == 101, self.status
+        kind, data = self.message()
+        assert kind == 1
+        return json.loads(data)
+
+
+    def makefile(self, mode):
+        assert mode == "rb"
+        return self
+
+    def read(self, size):
+        result = bytearray()
+        while len(result) < size:
+            part = self.recv(size - len(result))
+            if not part:
+                raise EOFError
+            result.extend(part)
+        return bytes(result)
+
+    def sendall(self, data):
+        # Deliberately split wire records independently of the frame boundaries.
+        for i in range(0, len(data), 8192):
+            self.send(2, data[i:i + 8192], mask=os.urandom(4))
+
+
+class OutboundMac(fakemac.FakeMac):
+    def listen(self):
+        pass  # no listening socket at the Mac
+
+    def start(self, port, device):
+        self.web = MacLine(port, device)
+        assert self.web.status == 101, self.web.status
+
+        def serve():
+            try:
+                self._talk(self.web)
+            except (OSError, EOFError):
+                pass
+            finally:
+                self.web.close()
+                self.conn = None
+        self.thread = threading.Thread(target=serve, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        try:
+            self.web.line.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.thread.join(3)
+        assert not self.thread.is_alive()
+
+
+def pair(port, name="Studio"):
+    line = MacLine(port, name=name)
+    try:
+        request = line.notice()
+        assert re.fullmatch("[0-9]{6}", request["code"])
+        assert page(port)["pending"] == dict(request, name=name)
+        state = page(port, action="approve", device=request["id"])
+        assert state["pending"] is None
+        grant = line.notice()
+        assert grant["id"] == request["id"]
+        assert dict(name=name, id=request["id"], connected=False) in state["macs"]
+        assert grant["credential"] not in json.dumps(state)
+        return grant
+    finally:
+        line.close()
+
+
+def launch(s, device):
+    entries = os.path.join(s.dir, ".local", "share", "applications")
+    for file in os.listdir(entries):
+        text = run.read(os.path.join(entries, file))
+        if "Name=Mac windows\n" in text and device["id"] in text:
+            assert "Comment=" + device["id"][-6:] in text
+            command = shlex.split(re.search("^Exec=(.*)$", text, re.M)[1])
+            assert command == [BIN, "--notify", "--stay", "--paired", "--socket",
+                               os.path.join(s.runtime, "qoo-macs", device["id"])]
+            s.viewer = subprocess.Popen(command, env=s.env, stdout=s.log, stderr=s.log)
+            s.helpers.append(s.viewer)
+            return
+    raise AssertionError("No launcher for this Mac")
+
+
+def by_door(s, port, name, before=False):
+    device = pair(port, name)
+    mac = OutboundMac(os.path.join(s.runtime, "qoo-macs", device["id"]))
+    mac.device = device
+    s.macs = getattr(s, "macs", []) + [mac]
+    mac.app(1, "com.example.Notes", "Notes")
+    if before:
+        launch(s, device)
+        wait_for(lambda: s.cmd("notifications")["notifications"], "waiting for the Mac")
+    mac.start(port, device)
+    if not before:
+        launch(s, device)
+    wait_for(lambda: mac.said("show"), "the viewer's hello and request through the door")
+    return mac
+
+
+def test_mac_door_desktop(s):
+    """Use the Apps menu itself on desktop 2, then click and type there."""
+    port = private_door(s)
+    device = pair(port, "Café")
+    mac = OutboundMac(os.path.join(s.runtime, "qoo-macs", device["id"]))
+    s.macs = [mac]
+    mac.app(1, "com.example.Notes", "Notes")
+    mac.start(port, device)
+    try:
+        s.cmd("desktop", 1, 2)
+        s.cmd("key", 1, "alt+space")
+        s.type(1, "mac windows")
+        wait_for(lambda: "Mac windows" in str(s.cmd("launcher", 1)), "Mac windows in Apps")
+        s.type(1, "\n")
+        wait_for(lambda: mac.said("show"), "the Mac to hear the viewer")
+        a = opened(s, mac, 1, 1, title="Notebook", color=GREEN)
+        assert run.desktops(s)["HEADLESS-1"][1][1] == [a.here]
+        s.click_window(1, a.here)
+        s.type(1, "Hello")
+        wait_for(lambda: a.text == "Hello" and mac.said("button", 1, down=0), "the click and text")
+        page(port, action="remove", device=device["id"])
+        wait_for(lambda: not s.windows(), "the Mac windows to close")
+    finally:
+        mac.close()
+
+
+def test_mac_door_capacity(s):
+    port = private_door(s)
+    for n in range(8):
+        if n == 4:  # clear the per-minute attempt counter
+            s.private_door.terminate()
+            assert s.private_door.wait(timeout=5) == 0
+            port = private_door(s)
+        pair(port)
+    assert MacLine(port).status == 409
+    state = page(port)
+    assert len(state["macs"]) == 8
+    page(port, action="remove", device=state["macs"][0]["id"])
+    pair(port)
+
+
+def test_mac_door_expire(s):
+    port = private_door(s, brief=True)
+    line = MacLine(port)
+    device = line.notice()["id"]
+    assert line.reason() and line.code == 1008
+    line.close()
+    page(port, action="approve", device=device, status=409)
+    assert not page(port)["pending"] and not os.path.exists(s.saved)
+
+
+
+def test_mac_door_off(s):
+    port = private_door(s, False)
+    assert "macs" not in page(port, "/api/here")
+    for path in ("/mac", "/mac.js", "/mac.css", "/api/macs"):
+        page(port, path, status=404)
+    assert MacLine(port).status == 404
+    assert not os.path.exists(s.saved)
+
+
+def test_mac_door_owner(s):
+    port = private_door(s)
+    guest = s.cmd("person", "signed", "ts:2", "guest@example.invalid", "Guest")["person"]["id"]
+    s.cmd("person", guest, "enter", "on")
+    s.cmd("person", guest, "admin", "on")
+    assert page(port, "/api/here", "127.0.0.2")["you"]["admin"]
+    assert page(port, "/api/here")["macs"]
+    assert b"make -C mac/host install" in page(port, "/mac")
+    assert page(port, "/mac.js") and page(port, "/mac.css")
+    for source in ("127.0.0.2", "127.0.0.3"):
+        assert "macs" not in page(port, "/api/here", source)
+        for path in ("/mac", "/mac.js", "/mac.css", "/api/macs"):
+            page(port, path, source, 403)
+        assert MacLine(port, source=source).status == 403
+    assert MacLine(port, extra="Origin: http://127.0.0.1\r\n").status == 403
+    page(port, Origin="https://elsewhere.invalid", status=403)
+    mac = by_door(s, port, "Studio")
+    try:
+        assert MacLine(port, mac.device, "127.0.0.2").status == 403
+        assert MacLine(port, mac.device).status == 409
+        with socket.socket(socket.AF_UNIX) as other:
+            other.settimeout(2)
+            other.connect(mac.path)
+            assert other.recv(1) == b""
+        a = opened(s, mac, 1, 1, title="First", color=BLUE)
+        colour(s, "first", *spot(s, a), BLUE)
+    finally:
+        mac.close()
+
+
+def test_mac_door_pending(s):
+    port = private_door(s)
+    line = MacLine(port)
+    device = line.notice()["id"]
+    assert MacLine(port).status == 409
+    for fields in (dict(Origin="https://elsewhere.invalid"), {"X-Qoo-Token": "old"}, {"Sec-Fetch-Site": "cross-site"}):
+        page(port, action="approve", device=device, status=403, **fields)
+    page(port, source="127.0.0.2", action="approve", device=device, status=403)
+    assert page(port)["pending"]["id"] == device
+    page(port, action="deny", device=device)
+    assert line.reason() and line.code == 1008
+    line.close()
+    page(port, action="approve", device=device, status=409)
+    line = MacLine(port)
+    device = line.notice()["id"]
+    s.private_door.terminate()
+    assert s.private_door.wait(timeout=5) == 0
+    line.close()
+    port = private_door(s)
+    assert not page(port)["pending"]
+    page(port, action="approve", device=device, status=409)
+    assert not page(port)["macs"] and not os.path.exists(s.saved)
+    pair(port)
+
+
+def test_mac_door_limit(s):
+    port = private_door(s)
+    for _ in range(6):
+        assert MacLine(port, name="\n").status == 400
+    assert MacLine(port).status == 429
+    for _ in range(12):
+        assert MacLine(port, dict(id="absent", credential="0" * 64)).status == 403
+    assert MacLine(port, dict(id="absent", credential="0" * 64)).status == 429
+
+
+def test_mac_door_private(s):
+    port = private_door(s)
+    device = pair(port)
+    saved = run.read(s.saved)
+    assert device["credential"] not in saved and device["id"] in saved
+    assert os.stat(s.saved).st_mode & 0o777 == 0o600
+    os.chmod(s.saved, 0)
+    try:
+        page(port, status=503)
+        assert MacLine(port, device).status == 503
+    finally:
+        os.chmod(s.saved, 0o600)
+    line = MacLine(port)
+    waiting = line.notice()["id"]
+    os.chmod(os.path.dirname(s.saved), 0o500)
+    try:
+        page(port, action="approve", device=waiting, status=503)
+        page(port, action="remove", device=device["id"], status=503)
+        assert run.read(s.saved) == saved
+        assert page(port)["pending"]["id"] == waiting
+    finally:
+        os.chmod(os.path.dirname(s.saved), 0o700)
+        line.close()
+    with open(s.saved, "w") as file:
+        file.write("broken")
+    assert MacLine(port, device).status == 503
+    assert MacLine(port).status == 503
+    assert run.read(s.saved) == "broken"
+
+
+def test_mac_door_remove(s):
+    port = private_door(s)
+    mac = by_door(s, port, "Mac", before=True)
+    try:
+        opened(s, mac, 1, 1, title="First", color=BLUE)
+        assert page(port)["macs"][0]["connected"]
+        assert MacLine(port, dict(mac.device, credential="a" * 64)).status == 403
+        assert not page(port, action="remove", device=mac.device["id"])["macs"]
+        wait_for(lambda: not s.windows() and s.viewer.poll() is not None, "the removed Mac to close", 3)
+        wait_for(lambda: getattr(mac.web, "code", None) == 4001, "the Mac to hear it was removed", 3)
+        assert not os.path.exists(mac.path)
+        assert MacLine(port, mac.device).status == 403
+        other = pair(port, "Mac")
+        assert other["id"] != mac.device["id"]
+        assert MacLine(port, dict(other, credential=mac.device["credential"])).status == 403
+    finally:
+        mac.close()
+
+
+
+def test_mac_door_reconnect(s):
+    """A new outbound stream resumes the same window and brings fresh pixels."""
+    port = private_door(s)
+    mac = by_door(s, port, "studio")
+    try:
+        a = opened(s, mac, 1, 1, title="Draft", color=BLUE)
+        colour(s, "before", *spot(s, a), BLUE)
+        mac.close()
+        wait_for(lambda: titles(s) == ["Draft" + AWAY], "the grey window")
+        a.color = GREEN
+        mac.start(port, mac.device)
+        wait_for(lambda: mac.viewers == 2 and titles(s) == ["Draft"], "the Mac to reconnect")
+        assert list(s.windows()) == [a.here]
+        colour(s, "after", *spot(s, a), GREEN)
+    finally:
+        mac.close()
+
+
+def test_mac_door_restart(s):
+    """The local socket returns under the same name after the door goes away."""
+    port = private_door(s)
+    mac = by_door(s, port, "book")
+    try:
+        a = opened(s, mac, 1, 1, title="Drawing", color=BLUE)
+        s.private_door.terminate()
+        assert s.private_door.wait(timeout=5) == 0
+        wait_for(lambda: titles(s) == ["Drawing" + AWAY], "the viewer to notice")
+        mac.close()
+        mac.start(private_door(s), mac.device)
+        wait_for(lambda: mac.viewers == 2 and titles(s) == ["Drawing"], "the new door", 15)
+        assert list(s.windows()) == [a.here]
+        colour(s, "again", *spot(s, a), BLUE)
+    finally:
+        mac.close()
+
+
+def test_mac_door_two(s):
+    """Identical app and window numbers on two Macs stay separate."""
+    port = private_door(s)
+    first = by_door(s, port, "studio")
+    try:
+        a = opened(s, first, 1, 1, title="Studio", w=320, h=240, color=BLUE)
+        s.cmd("place", a.here, 50, 100)
+        second = by_door(s, port, "studio")
+        try:
+            b = opened(s, second, 1, 1, title="Book", w=320, h=240, color=RED)
+            s.cmd("place", b.here, 700, 100)
+            assert titles(s) == ["Book", "Studio"]
+            colour(s, "studio", *spot(s, a), BLUE)
+            colour(s, "book", *spot(s, b), RED)
+            first.close()
+            wait_for(lambda: titles(s) == ["Book", "Studio" + AWAY], "only one line to end")
+            second.change(b, color=GREEN)
+            colour(s, "book-live", *spot(s, b), GREEN)
+        finally:
+            second.close()
+    finally:
+        first.close()
 
 
 TESTS = [honest(v) for k, v in list(globals().items()) if k.startswith("test_")]
