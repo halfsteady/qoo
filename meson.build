@@ -57,6 +57,7 @@ protocol_xmls = {
   'wlr-output-management-unstable-v1': 'protocol/wlr-output-management-unstable-v1.xml',
   'virtual-keyboard-unstable-v1': 'protocol/virtual-keyboard-unstable-v1.xml',
   'qoo-widget-v1': 'protocol/qoo-widget-v1.xml',
+  'qoo-hands-v1': 'protocol/qoo-hands-v1.xml',
 }
 
 protocol_headers = []
@@ -85,6 +86,13 @@ foreach name : ['qoo-widget-v1', 'xdg-shell']
     command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
   )
 endforeach
+
+# (And who does what in the windows of a program that passes it on, see src/hands.c.)
+hands_protocol_c = custom_target('qoo-hands-v1-protocol-c',
+  input: 'protocol/qoo-hands-v1.xml',
+  output: 'qoo-hands-v1-protocol.c',
+  command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
 
 # (And this, for the screens of their own that people have, see src/capture.c.)
 capture_protocol_c = []
@@ -153,6 +161,7 @@ executable('qoo',
     'src/people.c',
     'src/signin.c',
     'src/foreign.c',
+    'src/hands.c',
     'src/view.c',
     'src/visit.c',
     'src/vkbd.c',
@@ -160,6 +169,7 @@ executable('qoo',
     protocol_headers,
     vkbd_protocol_c,
     widget_protocol_c,
+    hands_protocol_c,
     capture_protocol_c,
     changelog_h,
   ],

@@ -236,6 +236,7 @@ bool qoo_drag_motion(struct qoo_cursor *by, struct qoo_cseat *to,
 	if (to == from) return false; // native drag
 	wlr_seat_pointer_notify_clear_focus(from->seat);
 	if (!to || (!from->outgoing && !enter(by, to, target))) return false;
+	qoo_hands_point(to, by);
 	wlr_seat_pointer_notify_enter(to->seat, surface, sx, sy);
 	wlr_seat_pointer_notify_motion(to->seat, time, sx, sy);
 	return true;

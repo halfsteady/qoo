@@ -98,6 +98,7 @@ void qoo_cseat_sync_keyboard(struct qoo_cseat *cs, int skip_key) {
 	}
 	if (owner && owner != cs->keyboard_owner) qoo_drag_busy(cs);
 	cs->keyboard_owner = owner;
+	qoo_hands_type(cs, owner);
 	qoo_clip_others(cs, owner);
 	qoo_primary_focus(cs, owner);
 	if (!owner) {
@@ -164,6 +165,9 @@ void qoo_cseat_acted(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
 
 /* Somebody has clicked or typed there: what the app does next is theirs. */
 void qoo_cseat_by(struct qoo_cseat *cs, struct qoo_cursor *cursor) {
+	/* (The same cursor may have been lent since, or is so no more.) */
+	qoo_hands_point(cs, cs->pointer_owner);
+	qoo_hands_type(cs, cs->keyboard_owner);
 	struct qoo_toplevel *in = cursor->focus && cursor->focus->cseat == cs ?
 		cursor->focus : NULL;
 	/* A selection arrives later and names a client, not a window. Remember

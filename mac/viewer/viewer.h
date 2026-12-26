@@ -139,6 +139,7 @@ struct instance {
 	struct wp_single_pixel_buffer_manager_v1 *pixels;
 	struct xdg_wm_base *wm;
 	struct wp_cursor_shape_manager_v1 *shapes;
+	struct qoo_hands_manager_v1 *hands; // NULL: nobody says who does what
 	struct xdg_activation_v1 *activation;
 	struct wl_seat *seat;
 	struct wl_data_device_manager *clipboards;

@@ -25,6 +25,7 @@ foreach name, xml : {
   'cursor-shape-v1': 'staging/cursor-shape/cursor-shape-v1.xml',
   'xdg-activation-v1': 'staging/xdg-activation/xdg-activation-v1.xml',
   'single-pixel-buffer-v1': 'staging/single-pixel-buffer/single-pixel-buffer-v1.xml',
+  'qoo-hands-v1': meson.current_source_dir() / '../../protocol/qoo-hands-v1.xml',
 }
   generated += custom_target(name + '-client-h',
     input: protocols / xml, output: name + '-client.h',

@@ -209,6 +209,7 @@ int main(int argc, char *argv[]) {
 	}
 	qoo_homes_init(&server);
 	qoo_widgets_init(&server, compositor);
+	qoo_hands_init(&server);
 
 	struct sigaction ignore = {.sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT};
 	sigaction(SIGCHLD, &ignore, NULL);

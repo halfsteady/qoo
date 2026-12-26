@@ -14604,7 +14604,7 @@ def test_an_agents_programs_have_a_door_of_their_own(s):
     found = set(re.findall(r"interface: '(\w+)'", read(seen + ".globals")))
     assert {"wl_compositor", "xdg_wm_base", "wl_seat", "wl_shm", "wl_output"} <= found, found
     assert not [g for g in found if re.search("capture|screencopy|virtual|toplevel|layer|"
-                                              "output_manager|transient|inhibit|lock", g)], found
+                                              "output_manager|transient|inhibit|lock|qoo", g)], found
     assert not os.path.exists(seen + ".png") and read(seen + ".grim")
     assert "QOO_SOCKET" not in read(seen + ".env") and "-agent-" in read(seen + ".env")
     door = re.search("WAYLAND_DISPLAY=(.*)", read(seen + ".env")).group(1)

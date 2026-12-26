@@ -1056,6 +1056,7 @@ void qoo_cursor_update_pointer(struct qoo_cursor *cursor, uint32_t time) {
 		}
 		cs->pointer_owner = cursor;
 		cursor->pointer_cseat = cs;
+		qoo_hands_point(cs, cursor);
 		qoo_cursor_default_image(cursor);
 		qoo_clip_others(cs, cursor);
 		qoo_primary_near(cs, cursor, false);
@@ -1627,6 +1628,7 @@ static void cursor_scroll_app(struct qoo_cursor *cursor, uint32_t time,
 	struct qoo_cseat *cs = cursor->pointer_cseat;
 	qoo_widget_scroll(cursor, orientation, delta);
 	if (cs && cs->pointer_owner == cursor) {
+		qoo_hands_point(cs, cursor);
 		struct wlr_seat_pointer_state *state = &cs->seat->pointer_state;
 		if (state->sent_axis_source && state->cached_axis_source != source) {
 			/* (Two kinds of wheel in one go. A program can say that, and

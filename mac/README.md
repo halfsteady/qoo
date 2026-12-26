@@ -400,6 +400,13 @@ is (0 = not known), and 0 not known, 1 a person, 2 an agent. `held` is what is
 held down besides the key or button itself: 1 shift, 2 control, 4 option,
 8 command, and 16 when the light of caps lock is on.
 
+qoo tells the viewer whose hands these are by `protocol/qoo-hands-v1.xml`. Somebody
+on a screen of their own or a guest is a person; a cursor that is lent is an
+agent's, also when it is a person's own, for as long as it is lent. An older qoo
+does not say, nor does qoo to a viewer that an agent has started: both are 0 then.
+When somebody else goes on in the same window, whoever was there lets go first
+(LEAVE, or FOCUS 0), in their name.
+
 | Kind | id | Rest of the body |
 |---|---|---|
 | `0x130` FOCUS | window | `u8 on` |
@@ -568,8 +575,6 @@ Eight seconds without a PONG, or without a PING, and the other side is gone.
 ## Not in version 1
 
 - On the clipboard: pictures, styled text and files.
-- **Who is who.** A Wayland seat does not say which qoo cursor is behind it, so
-  for now `cursor` and `who` are 0. qoo will get a small protocol to tell.
 - The Mac's menu bar (its shortcuts work), sound, files and dragging between
   apps, input methods, 4:4:4 colour. Each has room in the wire.
 

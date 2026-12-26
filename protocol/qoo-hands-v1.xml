@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="qoo_hands_v1">
+  <copyright>
+    MIT License, as the rest of qoo.
+  </copyright>
+
+  <description summary="whose hands a program has in its windows">
+    A wl_seat has one pointer and one keyboard. In qoo several people and agents use one
+    program through it, one after the other, and to most programs that makes no difference.
+    To one that passes on what is done in its windows it does: these events say who it is.
+
+    They say it only of what the program is told by its wl_seat, and no names. A program that
+    was started by an agent does not find this.
+  </description>
+
+  <interface name="qoo_hands_manager_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="get_hands">
+      <description summary="whose they are, from now on"/>
+      <arg name="id" type="new_id" interface="qoo_hands_v1"/>
+    </request>
+  </interface>
+
+  <interface name="qoo_hands_v1" version="1">
+    <enum name="kind">
+      <entry name="unknown" value="0" summary="qoo cannot tell: not to be taken for a person"/>
+      <entry name="person" value="1" summary="somebody who came by themselves"/>
+      <entry name="agent" value="2" summary="a program that was lent this cursor"/>
+    </enum>
+
+    <request name="destroy" type="destructor"/>
+    <event name="pointer">
+      <description summary="who points">
+        What comes from wl_pointer after this is done by the cursor with that number, until
+        this says another. It comes before the enter event, and again when the one who points
+        has become another kind.
+      </description>
+      <arg name="cursor" type="uint"/>
+      <arg name="kind" type="uint" enum="kind"/>
+    </event>
+    <event name="keyboard">
+      <description summary="who types">
+        The same for wl_keyboard. The window can stay the one it was: then this is all that
+        says that somebody else types in it now.
+      </description>
+      <arg name="cursor" type="uint"/>
+      <arg name="kind" type="uint" enum="kind"/>
+    </event>
+  </interface>
+</protocol>

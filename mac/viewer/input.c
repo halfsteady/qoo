@@ -8,6 +8,7 @@
 #include <xkbcommon/xkbcommon-compose.h>
 
 #include "cursor-shape-v1-client.h"
+#include "qoo-hands-v1-client.h"
 #include "viewer.h"
 #include "xdg-shell-client.h"
 
@@ -15,8 +16,15 @@
 #define TITLE 28  // points: how high a Mac title bar is at least
 #define STILL 4   // no further than this, and it was a click
 
+struct actor {
+	uint32_t cursor; // of qoo's; 0: not known
+	uint8_t kind;    // 0 not known, 1 a person, 2 an agent, as the wire has it
+};
+
 struct input {
 	struct instance *instance;
+	struct qoo_hands_v1 *hands;
+	struct actor points, types; // whose pointer and whose keyboard this is now
 	struct wl_pointer *pointer;
 	struct wl_keyboard *keyboard;
 	struct wp_cursor_shape_device_v1 *shape;
@@ -53,7 +61,8 @@ struct input {
 	int repeat_every, repeat_after; // milliseconds
 };
 
-/* Every message about input begins with whose it is. qoo does not tell yet. */
+/* Every message about input begins with whose it is. (An older qoo, or another compositor,
+ * does not say, nor does qoo to what an agent has started: then nobody vouches for it.) */
 static struct wire_out *begin(struct input *input, enum wire_kind kind,
 		struct window *window) {
 	struct link *link = input->instance->viewer->link;
@@ -61,8 +70,10 @@ static struct wire_out *begin(struct input *input, enum wire_kind kind,
 		return NULL; // (the Mac does not know it, or not yet again; or is locked)
 	}
 	struct wire_out *out = link_begin(link, kind, window->id);
-	wire_put_u32(out, 0);
-	wire_put_u8(out, 0);
+	const struct actor *actor = kind == WIRE_V_FOCUS || kind == WIRE_V_KEY ?
+		&input->types : &input->points;
+	wire_put_u32(out, actor->cursor);
+	wire_put_u8(out, actor->kind);
 	return out;
 }
 
@@ -538,6 +549,38 @@ static const struct wl_keyboard_listener keyboard_listener = {
 	.repeat_info = keyboard_repeat_info,
 };
 
+/* ---- whose hands ---------------------------------------------------------- */
+
+/* What they held is let go of by them, and not by whoever comes now. The window may stay
+ * the same: then the Mac has to be told of the next one, as qoo only says it here. */
+static void hands_pointer(void *data, struct qoo_hands_v1 *hands, uint32_t cursor,
+		uint32_t kind) {
+	struct input *input = data;
+	if (input->over) {
+		send_leave(input);
+		input->moved = true;
+	}
+	input->points = (struct actor){cursor, kind <= 2 ? (uint8_t)kind : 0};
+}
+
+static void hands_keyboard(void *data, struct qoo_hands_v1 *hands, uint32_t cursor,
+		uint32_t kind) {
+	struct input *input = data;
+	if (input->focus) {
+		let_go_keys(input);
+	}
+	input->types = (struct actor){cursor, kind <= 2 ? (uint8_t)kind : 0};
+	if (input->focus) {
+		clip_tell(input->instance->clip);
+		send_focus(input, input->focus, true);
+	}
+}
+
+static const struct qoo_hands_v1_listener hands_listener = {
+	.pointer = hands_pointer,
+	.keyboard = hands_keyboard,
+};
+
 /* ---- the seat ------------------------------------------------------------- */
 
 static void pointer_drop(struct input *input) {
@@ -608,6 +651,10 @@ struct input *input_create(struct instance *instance) {
 		input->compositions, XKB_COMPOSE_STATE_NO_FLAGS) : NULL;
 	input->repeat = wl_event_loop_add_timer(instance->viewer->loop, repeat_due, input);
 	wl_seat_add_listener(instance->seat, &seat_listener, input);
+	if (instance->hands) {
+		input->hands = qoo_hands_manager_v1_get_hands(instance->hands);
+		qoo_hands_v1_add_listener(input->hands, &hands_listener, input);
+	}
 	return input;
 }
 
@@ -617,6 +664,9 @@ void input_destroy(struct input *input) {
 	}
 	pointer_drop(input);
 	keyboard_drop(input);
+	if (input->hands) {
+		qoo_hands_v1_destroy(input->hands);
+	}
 	wl_event_source_remove(input->repeat);
 	xkb_compose_state_unref(input->compose);
 	xkb_compose_table_unref(input->compositions);

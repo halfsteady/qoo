@@ -160,6 +160,52 @@ def test_mac_two_cursors_two_apps(s):
     assert sum(x != y for x, y in zip(order, order[1:])) > 4, "they did not type at once"
 
 
+def test_mac_is_told_who_it_is(s):
+    """Everything that is done in a window goes over with whose cursor did it, and whether
+    that is a person or an agent: also when one takes over from the other in one window."""
+    person, agent = 1, 2
+    mac = start(s)
+    w = opened(s, mac, 11, 1, title="A", w=500, h=300)
+    put(s, mac, w, 100, 100)
+    x, y, _, _ = content(s, w)
+    who = lambda name, **like: {(m["cursor"], m["who"]) for m in mac.said(name, 11, **like)}
+    s.click_window(1, w.here)
+    s.type(1, "a")
+    wait_for(lambda: mac.said("key", 11, down=0), "a letter")
+    for name in ("focus", "motion", "button", "key"):
+        assert who(name) == {(1, person)}, (name, who(name))
+    share, loan = run.lend(s, "claude")
+    its = share["cursor"]
+    s.cmd("window-open", w.here, its, "on")
+    mac.heard.clear()
+    # It clicks and types in the same window: the one before lets go of it first.
+    assert loan.cmd("click", its, x + 50, y + 60)["ok"]
+    assert loan.cmd("type", its, text="b")["ok"]
+    wait_for(lambda: mac.said("key", 11, text="b", down=0) or mac.said("key", 11, down=0), "its letter")
+    assert who("button") == who("key") == {(its, agent)}, mac.heard
+    assert [(m["cursor"], m["who"], m["on"]) for m in mac.said("focus", 11)] == \
+        [(1, person, 0), (its, agent, 1)], mac.said("focus", 11)
+    # And back again, without another window in between.
+    mac.heard.clear()
+    s.click_window(1, w.here)
+    s.type(1, "c")
+    wait_for(lambda: mac.said("key", 11, down=0), "the next letter")
+    assert who("button") == who("key") == {(1, person)}, mac.heard
+    # A person's own cursor counts as an agent's for as long as one has it.
+    share = s.cmd("share", "1", "codex")["share"]
+    loan = run.qooctl.Qoo(s.env["QOO_SOCKET"])
+    assert loan.raw("as " + share["token"])["ok"]
+    mac.heard.clear()
+    assert loan.cmd("click", 1, x + 50, y + 60)["ok"]
+    wait_for(lambda: mac.said("button", 11, down=0), "a click by it")
+    assert who("button") == {(1, agent)}, mac.heard
+    s.cmd("unshare", share["id"])
+    mac.heard.clear()
+    s.click_window(1, w.here)
+    wait_for(lambda: mac.said("button", 11, down=0), "a click by hand")
+    assert who("button") == {(1, person)}, mac.heard
+
+
 def test_mac_window_sizes(s):
     """qoo decides; what the Mac app cannot fill is left plain, not stretched."""
     mac = start(s)

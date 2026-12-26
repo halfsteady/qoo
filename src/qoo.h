@@ -2003,6 +2003,11 @@ void qoo_widgets_open(struct qoo_cursor *cursor, struct qoo_output *output, int 
 
 /* cseat.c */
 void qoo_cseat_init(struct qoo_server *server);
+
+/* hands.c */
+void qoo_hands_init(struct qoo_server *server);
+void qoo_hands_point(struct qoo_cseat *cs, struct qoo_cursor *cursor);
+void qoo_hands_type(struct qoo_cseat *cs, struct qoo_cursor *cursor);
 void qoo_cseat_handle(struct qoo_server *server, struct wl_client *client);
 struct qoo_cseat *qoo_cseat_for_client(struct qoo_server *server,
 	struct wl_client *client);

@@ -6,6 +6,7 @@
 #include <strings.h>
 
 #include "cursor-shape-v1-client.h"
+#include "qoo-hands-v1-client.h"
 #include "single-pixel-buffer-v1-client.h"
 #include "viewer.h"
 #include "viewporter-client.h"
@@ -296,6 +297,7 @@ static void registry_global(void *data, struct wl_registry *registry,
 		{ &wp_viewporter_interface, 1, (void **)&instance->viewporter },
 		{ &wp_single_pixel_buffer_manager_v1_interface, 1, (void **)&instance->pixels },
 		{ &wp_cursor_shape_manager_v1_interface, 1, (void **)&instance->shapes },
+		{ &qoo_hands_manager_v1_interface, 1, (void **)&instance->hands },
 		{ &xdg_wm_base_interface, 3, (void **)&instance->wm },
 		{ &xdg_activation_v1_interface, 1, (void **)&instance->activation },
 	};
@@ -345,6 +347,7 @@ static void instance_disconnect(struct instance *instance) {
 	DROP(seat, wl_seat_release)
 	DROP(activation, xdg_activation_v1_destroy)
 	DROP(shapes, wp_cursor_shape_manager_v1_destroy)
+	DROP(hands, qoo_hands_manager_v1_destroy)
 	DROP(pixels, wp_single_pixel_buffer_manager_v1_destroy)
 	DROP(viewporter, wp_viewporter_destroy)
 	DROP(wm, xdg_wm_base_destroy)
