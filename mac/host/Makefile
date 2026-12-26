@@ -96,16 +96,27 @@ input-app: build/qoo-input-probe input/Info.plist
 
 # The menu-bar host and the command-line picker share a session implementation.
 MENU = $(filter-out live/main.swift,$(LIVE)) $(filter-out menu/main.swift,$(wildcard menu/*.swift))
+# Separate binary paths prevent an opt-in build from leaking into a
+# subsequent ordinary build, even when the source timestamps match.
+PAIRING ?= 0
+HOST_BINARY = build/QooMacHost
+ifeq ($(PAIRING),1)
+HOST_BINARY = build/QooMacHostPairing
+endif
 HOST_APP = build/Qoo Mac Host.app
 .PHONY: host-app check-menu
 build/QooMacHost: $(MENU) menu/main.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 
-host-app: build/QooMacHost build/qoo-mac-host menu/Info.plist
+build/QooMacHostPairing: $(MENU) menu/main.swift $(wildcard pairing/*.swift) Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) -D QOO_PAIRING $(filter %.swift,$^) -o $@
+
+host-app: $(HOST_BINARY) build/qoo-mac-host menu/Info.plist
 	mkdir -p "$(HOST_APP)/Contents/MacOS"
 	cp menu/Info.plist "$(HOST_APP)/Contents/Info.plist"
-	cp build/QooMacHost "$(HOST_APP)/Contents/MacOS/QooMacHost"
+	cp $(HOST_BINARY) "$(HOST_APP)/Contents/MacOS/QooMacHost"
 	cp build/qoo-mac-host "$(HOST_APP)/Contents/MacOS/qoo-mac-host"
 	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(HOST_APP)/Contents/MacOS/qoo-mac-host"
 	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" "$(HOST_APP)"
@@ -150,9 +161,9 @@ build/input-order-tests: src/Framing.swift src/Host.swift src/Viewer.swift tests
 
 # A separate, synthetic loopback trial. Never linked into Qoo Mac Host.
 .PHONY: check-door
-build/door-tests: src/Framing.swift src/Host.swift src/Viewer.swift src/Connection.swift trial/Door.swift tests/DoorTests.swift Makefile
+build/door-tests: src/Framing.swift src/Host.swift src/Viewer.swift src/Connection.swift pairing/Site.swift pairing/Door.swift pairing/Setup.swift tests/TrialTrust.swift tests/DoorTests.swift Makefile
 	mkdir -p build
-	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+	$(SWIFTC) $(FLAGS) -D QOO_DOOR_TRIAL $(filter %.swift,$^) -o $@
 
 check-door: build/door-tests
 	python3 -B tests/check_door.py

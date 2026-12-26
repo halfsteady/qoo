@@ -23,21 +23,45 @@ From the repository root on the Mac, `make -C mac/host host` builds
 identifier is `com.halfsteady.qoo.mac-host`. The two desktop hosts share
 the same socket and lock. Starting a second host leaves the first alone.
 
+### Optional Mac pairing
+
+Pairing is off by default. To compile the optional binary alone, run
+`make -C mac/host build/QooMacHostPairing`. To package it instead, use
+`make -C mac/host PAIRING=1 host-app`. Pairing saves a device identity
+only. Sharing still uses SSH.
+
+1. Choose **More → Pair with qoo…**. Enter the full HTTPS site, such as
+   `https://computer.example:6082`, without a page or sign-in details.
+2. Choose **Review Site** to check for a local pairing. For a new pairing,
+   verify the site and Mac name before choosing **Get Pairing Code**.
+3. Compare the six digits in the app with the approval page that opens in
+   your browser. Approve only if the site, name and digits match.
+
+The app stores one pairing per HTTPS origin in the local Keychain with
+sync disabled. Review the same site and choose **Forget…** to delete the
+local copy. Remove the Mac separately on the qoo site to revoke it there.
+If you cancel after approving or saving fails, check for a leftover entry
+on the site before retrying.
+
 ### Loopback door trial
 
-Run `make -C mac/host check-door` on a branch with the Linux
-[door endpoints](../door.md). This separate Swift test uses a disposable
-identity in memory and the Python door on 127.0.0.1. It uses the real
-host wire parser and synthetic messages. It checks pairing, idle ping
-replies, a busy connection, split records, a multi-message response and
-removal. The test never opens the menu app, Keychain or a viewer.
+Run `make -C mac/host check-door` on a Mac. The Swift trial talks to
+the Python gateway and [door](../door.md) on 127.0.0.1. It uses a
+simulated owner, synthetic messages and the real host wire parser.
+It exercises the setup steps and Forget with an in-memory store and
+records the approval URL in place of opening a browser. The live UI and
+Keychain remain untested. Both WS and WSS trials compare pairing codes
+and check idle pongs, a busy connection, split records, a multi-message
+response and removal.
 
-The installed host still uses SSH. The trial does not implement a
-production sign-in or forward windows. A deployable connection needs
-an authenticated encrypted path to the gate that preserves the peer
-identity, local confirmation of the site and a decision about signing
-and Keychain persistence. The native client can offer compression. The
-test requires the door to leave it unnegotiated.
+The TLS test creates temporary test certificates with OpenSSL. Only
+the test client can add an anchor to a single loopback trust evaluation.
+It checks refusal of a wrong hostname and an unrelated issuer. No system
+trust changes, Keychain writes or GUI launch are involved. On macOS the
+fixture supplies the server TLS context from temporary files, supplies
+a synthetic owner instead of calling Tailscale and skips the Linux TCP
+timeout option. It exercises the actual gateway protocol selection and
+forwarding. Certificate renewal and a real tailnet are outside this test.
 
 ### Install for this Mac account
 

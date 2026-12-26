@@ -1,12 +1,27 @@
 import Foundation
 
-// This target is deliberately outside the installed app. No address input,
-// browser state, permission checks, persistent credentials or app discovery.
 enum DoorFailure: Error, Equatable {
     case handshake(Int), unexpected, closed(Int)
 }
 
 private final class Handshake: NSObject, URLSessionWebSocketDelegate {
+    private let site: DoorSite
+
+    init(site: DoorSite) { self.site = site }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
+            return completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+        #if QOO_DOOR_TRIAL
+        if let anchor = site.anchor {
+            return TrialTrust.evaluate(challenge, anchor: anchor, completion: completionHandler)
+        }
+        #endif
+        completionHandler(.performDefaultHandling, nil)
+    }
+
     let opened = AsyncThrowingStream<Void, Error>.makeStream()
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -45,10 +60,10 @@ struct PairOffer: Decodable {
     }
 }
 
-struct TrialPair {
+struct DevicePair: Sendable {
     let id: String
-    fileprivate let credential: String
-    fileprivate let port: UInt16
+    let credential: String
+    let site: DoorSite
 
     private struct Approval: Decodable { let id, credential: String }
 
@@ -59,7 +74,7 @@ struct TrialPair {
         }
         id = offer.id
         credential = reply.credential
-        port = link.port
+        site = link.site
     }
 }
 
@@ -68,22 +83,24 @@ final class DoorLink: Sendable {
     private static let limit = 65_536
     private let session: URLSession
     private let web: URLSessionWebSocketTask
-    fileprivate let port: UInt16
+    fileprivate let site: DoorSite
 
-    private init(port: UInt16, path: String, fields: [String: String]) async throws {
-        let delegate = Handshake()
+    private init(site: DoorSite, pairing: Bool, fields: [String: String]) async throws {
+        let delegate = Handshake(site: site)
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
+        #if QOO_DOOR_TRIAL
         config.connectionProxyDictionary = [:]
+        #endif
         config.urlCache = nil
         config.timeoutIntervalForRequest = 130
-        let url = URL(string: "ws://127.0.0.1:\(port)/mac/\(path)")!
+        let url = site.endpoint(pair: pairing)
         var request = URLRequest(url: url)
         request.setValue(Self.name, forHTTPHeaderField: "Sec-WebSocket-Protocol")
         for (key, value) in fields { request.setValue(value, forHTTPHeaderField: key) }
-        self.port = port
+        self.site = site
         session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         web = session.webSocketTask(with: request)
         web.maximumMessageSize = Self.limit
@@ -91,8 +108,10 @@ final class DoorLink: Sendable {
         let timer = deadline(10)
         defer { timer.cancel() }
         do {
-            for try await _ in delegate.opened.stream { return }
-            throw DoorFailure.unexpected
+            try await withTaskCancellationHandler {
+                for try await _ in delegate.opened.stream { return }
+                throw DoorFailure.unexpected
+            } onCancel: { [web] in web.cancel() }
         } catch {
             close()
             throw error
@@ -123,20 +142,36 @@ final class DoorLink: Sendable {
         return try JSONDecoder().decode(type, from: Data(data.utf8))
     }
 
-    static func pair(port: UInt16, display: @Sendable (PairOffer) -> Void) async throws -> TrialPair {
-        let name = Data("Disposable Mac".utf8).base64EncodedString()
-        let link = try await DoorLink(port: port, path: "pair", fields: ["Qoo-Mac-Name": name])
+    static func pair(site: DoorSite, name: String,
+                     display: @escaping @Sendable (PairOffer) async -> Void) async throws -> DevicePair {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...64).contains(trimmed.unicodeScalars.count),
+              trimmed.unicodeScalars.allSatisfy({ scalar in
+                  switch scalar.properties.generalCategory {
+                  case .control, .format, .surrogate, .privateUse, .unassigned,
+                       .lineSeparator, .paragraphSeparator: return false
+                  case .spaceSeparator: return scalar == " "
+                  default: return true
+                  }
+              }) else { throw DoorFailure.unexpected }
+        let link = try await DoorLink(site: site, pairing: true,
+                                      fields: ["Qoo-Mac-Name": Data(trimmed.utf8).base64EncodedString()])
         defer { link.close() }
-        let timer = link.deadline(120)
-        defer { timer.cancel() }
-        let offer = try await link.text(PairOffer.self)
-        guard offer.valid else { throw DoorFailure.unexpected }
-        display(offer)
-        return try await TrialPair(link: link, offer: offer)
+        return try await withTaskCancellationHandler {
+            let timer = link.deadline(120)
+            defer { timer.cancel() }
+            let offer = try await link.text(PairOffer.self)
+            guard offer.valid else { throw DoorFailure.unexpected }
+            try Task.checkCancellation()
+            await display(offer)
+            try Task.checkCancellation()
+            return try await DevicePair(link: link, offer: offer)
+        } onCancel: { link.close() }
     }
 
-    static func connect(_ pair: TrialPair) async throws -> DoorLink {
-        try await DoorLink(port: pair.port, path: "v1", fields: [
+    #if QOO_DOOR_TRIAL
+    static func connect(_ pair: DevicePair) async throws -> DoorLink {
+        try await DoorLink(site: pair.site, pairing: false, fields: [
             "Qoo-Mac-ID": pair.id, "Authorization": "Bearer " + pair.credential
         ])
     }
@@ -158,4 +193,5 @@ final class DoorLink: Sendable {
             rest.removeFirst(chunk.count)
         }
     }
+    #endif
 }

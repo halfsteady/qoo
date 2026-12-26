@@ -10,6 +10,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 import run
+import loopback_gate
 
 door = run.script("qoo-door")
 OWNER = {"owner": True, "account": "test", "name": "Fixture", "login": "fixture@example.invalid"}
@@ -34,7 +35,7 @@ def frame(kind, data=b"", target=0, more=0):
     return struct.pack(">IHHI", len(data), kind, more, target) + data
 
 
-async def trial(folder):
+async def trial(folder, secure):
     os.environ.update(XDG_RUNTIME_DIR=folder, QOO_SETTINGS=folder + "/settings")
     options = SimpleNamespace(page=str(ROOT / "collaboration/door/page"), macs="fixture")
     site = Trial(options, PretendDesktop())
@@ -42,9 +43,6 @@ async def trial(folder):
 
     async def no_launcher(*args):
         pass
-
-    async def meet(reader, writer):
-        await site.meet(reader, writer, OWNER)
 
     # Observe the real bridge, including its automatic WebSocket pings.
     connected = asyncio.get_running_loop().create_future()
@@ -57,10 +55,26 @@ async def trial(folder):
     door.PING = 0.1
     macs.bridge = observe
     macs.menu = no_launcher
-    server = await asyncio.start_server(meet, "127.0.0.1", 0)
-    port = server.sockets[0].getsockname()[1]
-    async with server:
-        test = await asyncio.create_subprocess_exec("build/door-tests", str(port), stdout=asyncio.subprocess.PIPE)
+    async with loopback_gate.loopback(run.script("qoo-gate"), site, OWNER, folder) as (front, port):
+        args = ["build/door-tests", port]
+        if secure:
+            path = Path(folder)
+            loopback_gate.fixtures(path)
+            for label, ca, expectation in [("wrong", "trial", "name"), ("leaf", "other", "chain")]:
+                front.secure = loopback_gate.context(path, label)
+                reject = await asyncio.create_subprocess_exec(*args, str(path / (ca + ".der")), expectation,
+                                                              stdout=asyncio.subprocess.PIPE)
+                try:
+                    output, _ = await reject.communicate()
+                    assert reject.returncode == 0 and output == b"PASS TLS rejection\n", output[:100]
+                    assert not macs.pending and not macs.attempts
+                finally:
+                    if reject.returncode is None:
+                        reject.kill()
+                        await reject.wait()
+            print("PASS Swift client rejected wrong hostname and untrusted issuer before pairing")
+            args.append(str(path / "trial.der"))
+        test = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE)
         try:
             code = (await test.stdout.readline()).decode().strip()
             assert macs.waiting(OWNER["account"]), "No pairing offer. " + (code if code.startswith("Upgrade failed") else "")
@@ -105,9 +119,11 @@ async def trial(folder):
             if macs.lock:
                 macs.lock.close()
             os.rmdir(site.folder)
-    print("PASS loopback pairing, idle pong, busy status, split HELLO, STATUS, PONG, 140000-byte response and removal")
+    print("PASS", "WSS" if secure else "WS", "loopback pairing, idle pong, busy status, split HELLO, STATUS, PONG, 140000-byte response and removal")
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(dir="/tmp") as folder:
-        asyncio.run(asyncio.wait_for(trial(folder), 18))
+    os.umask(0o077)
+    for secure in (False, True):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            asyncio.run(asyncio.wait_for(trial(folder, secure), 35))

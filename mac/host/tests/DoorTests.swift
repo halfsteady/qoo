@@ -1,14 +1,81 @@
 import Foundation
+import Security
+
+private actor MemoryPairs: PairStore {
+    private(set) var pair: DevicePair?
+    func identifier(for site: DoorSite) -> String? { pair?.site == site ? pair?.id : nil }
+    func add(_ value: DevicePair) throws {
+        guard pair == nil else { throw DoorFailure.unexpected }
+        pair = value
+    }
+    func forget(_ site: DoorSite, id: String) throws {
+        guard pair?.site == site, pair?.id == id else { throw DoorFailure.unexpected }
+        pair = nil
+    }
+}
 
 // The test process has no path to a real account, desktop or Keychain.
 @main struct DoorTests {
+    @MainActor static func simulate(_ site: DoorSite) async throws -> DevicePair {
+        let store = MemoryPairs()
+        var pages = [URL]()
+        let setup = PairSetup(store: store) { pages.append($0) }
+        func wait(_ expected: () -> Bool) async throws {
+            for _ in 0..<1000 {
+                if expected() { return }
+                if case .failed = setup.step { throw DoorFailure.unexpected }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            throw DoorFailure.unexpected
+        }
+        setup.address = "http://qoo.example:6082"
+        setup.review()
+        guard case .failed = setup.step, pages.isEmpty else { throw DoorFailure.unexpected }
+        setup.reset()
+        setup.review(site)
+        try await wait { setup.step == .review }
+        setup.device = "Disposable Mac"
+        setup.pair()
+        try await wait { !pages.isEmpty }
+        guard case .compare(let code) = setup.step, pages == [site.approvalPage],
+              await store.pair == nil else { throw DoorFailure.unexpected }
+        FileHandle.standardOutput.write(Data((code + "\n").utf8))
+        try await wait { if case .saved = setup.step { return true }; return false }
+        guard let pair = await store.pair, pair.site == site, setup.step == .saved(pair.id),
+              let other = DoorSite("https://qoo.example:6082"),
+              await store.identifier(for: other) == nil else { throw DoorFailure.unexpected }
+        setup.reset()
+        setup.review(site)
+        try await wait { setup.step == .saved(pair.id) }
+        setup.pair()
+        guard pages.count == 1 && setup.step == .saved(pair.id) else { throw DoorFailure.unexpected }
+        setup.forget()
+        try await wait { setup.step == .review }
+        guard await store.pair == nil else { throw DoorFailure.unexpected }
+        return pair
+    }
+
     static func main() async {
         do {
-            guard CommandLine.arguments.count == 2, let port = UInt16(CommandLine.arguments[1]), port != 0
-            else { throw DoorFailure.unexpected }
-            let pair = try await DoorLink.pair(port: port) { offer in
-                FileHandle.standardOutput.write(Data((offer.code + "\n").utf8))
+            for address in ["ws://qoo.example", "http://qoo.example", "wss://qoo.example",
+                            "https://bad@qoo.example", "https://qoo.example/other", "https://qoo.example?",
+                            "https://qoo.example:0", "https://qoo.example:65536", "https://qoo.example#end",
+                            "https://qoo.example%2F", "https://qoo.example:", "https://127.0.0.1"] {
+                guard DoorSite(address) == nil else { throw DoorFailure.unexpected }
             }
+            guard let valid = DoorSite(" https://QOO.example:6082/ "),
+                  valid.endpoint(pair: true).absoluteString == "wss://qoo.example:6082/mac/pair",
+                  valid.approvalPage.absoluteString == "https://qoo.example:6082/mac",
+                  DoorSite("https://qoo.example:443") == DoorSite("https://qoo.example"),
+                  (2...4).contains(CommandLine.arguments.count), let port = UInt16(CommandLine.arguments[1]), port != 0
+            else { throw DoorFailure.unexpected }
+            let anchor = try CommandLine.arguments.dropFirst(2).first.map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+            let site = DoorSite(loopback: port, anchor: anchor)
+            if CommandLine.arguments.count == 4 {
+                _ = try await DoorLink.pair(site: site, name: "Disposable Mac") { _ in }
+                throw DoorFailure.unexpected
+            }
+            let pair = try await simulate(site)
             let link = try await DoorLink.connect(pair)
             defer { link.close() }
             do {
@@ -34,6 +101,14 @@ import Foundation
                 reply.removeAll()
                 input = try await link.read()
             }
+        } catch DoorFailure.handshake where CommandLine.arguments.count == 4 {
+            let wrongName = CommandLine.arguments[3] == "name"
+            guard let error = TrialTrust.rejection.withLock({ $0 }),
+                  (error == Int(errSecHostNameMismatch)) == wrongName else {
+                print("Expected a trust rejection", TrialTrust.rejection.withLock { $0 ?? 0 })
+                exit(1)
+            }
+            print("PASS TLS rejection")
         } catch DoorFailure.closed(4001) {
             print("PASS removal signaled")
         } catch {
