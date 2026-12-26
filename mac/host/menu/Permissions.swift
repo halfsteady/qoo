@@ -76,6 +76,7 @@ enum AccessKind {
             let defaults = UserDefaults.standard
             let previous = defaults.bool(forKey: "QooControlPreviouslyAvailable")
             if result.control != previous { defaults.set(result.control, forKey: "QooControlPreviouslyAvailable") }
+            if result.screen && result.control { self.showHelp = false }
             if self.report != result { self.report = result; self.changed?() }
             if let kind = self.selected, self.granted(kind) == true { self.hidePanel() }
             if self.launching {
@@ -183,30 +184,27 @@ struct AccessView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Set up this Mac").font(.title.bold())
-            Text("Choose a row to open Privacy & Security. Input is optional.")
-                .foregroundStyle(.secondary)
+            Label("Set up this Mac", systemImage: "macwindow")
+                .font(.title.bold()).accessibilityAddTraits(.isHeader)
+            Text("Choose a row to open Privacy & Security. Share One Window works without either permission.")
             VStack(spacing: 0) {
-                row(.screen, "Show windows of checked apps. Audio stays off.", "macwindow")
+                row(.screen, "Show all windows of checked apps. Audio stays off.", "macwindow")
                 Divider().padding(.leading, 52)
-                row(.control, "Lets you type and click from qoo. TextEdit only for now.", "keyboard")
+                row(.control, "Optional typing and clicking in TextEdit. Starts off for each viewer.", "keyboard")
             }
             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
-            if let report = guide.report, report.screen && report.control {
-                Text("Ready. Choose apps from Qoo in the menu bar. Typing starts off.")
-                    .foregroundStyle(.secondary)
+            if guide.report?.screen == true {
+                Text("Ready to show app windows. Choose what to share from the Qoo menu.")
             }
+            if guide.showHelp { adviceView }
             HStack {
                 if guide.checking { ProgressView().controlSize(.small) }
-                Button("Recheck") { guide.recheck() }.disabled(guide.checking)
+                Button("Recheck") { guide.recheck() }.disabled(guide.checking).keyboardShortcut("r")
                 if let report = guide.report, !report.screen || !report.control {
-                    Button(report.screen && AccessReport.usesAppList(guide.os) ? "Check access…" : "Still says Needed?") {
+                    Button(guide.showHelp ? "Hide Help" : "Already Enabled?") {
                         guide.showHelp.toggle()
                     }
-                    .buttonStyle(.link)
-                    .popover(isPresented: $guide.showHelp) {
-                        adviceView
-                    }
+                    .buttonStyle(.link).keyboardShortcut("?", modifiers: [.command])
                 }
                 Spacer()
                 Button("Done") { guide.done() }.keyboardShortcut(.defaultAction)
@@ -215,9 +213,10 @@ struct AccessView: View {
         .padding(24).frame(width: 500)
     }
 
-    var adviceView: some View {
-        Text(advice).frame(width: 270, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true).padding()
+    private var adviceView: some View {
+        Text(advice).fixedSize(horizontal: false, vertical: true)
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private var advice: String {
@@ -229,13 +228,14 @@ struct AccessView: View {
 
     private func row(_ kind: AccessKind, _ reason: String, _ icon: String) -> some View {
         let granted = guide.granted(kind)
-        let status = guide.report?.status(kind, os: guide.os) ?? "Checking…"
+        let state = guide.report?.status(kind, os: guide.os) ?? "Checking…"
+        let status = kind == .control && state == "Needed" ? "Off" : state
         return Button { guide.open(kind) } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon).font(.title2).frame(width: 26).foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(kind.title(guide.os)).font(.headline)
-                    Text(reason).font(.callout).foregroundStyle(.secondary)
+                    Text(reason).font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 if granted == true { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
@@ -243,6 +243,10 @@ struct AccessView: View {
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
             }.padding(14).contentShape(Rectangle())
         }.buttonStyle(.plain)
+            .accessibilityLabel(kind.title(guide.os))
+            .accessibilityValue(status)
+            .accessibilityHint("Opens Privacy & Security. " + reason)
+            .keyboardShortcut(kind == .screen ? "1" : "2")
     }
 }
 

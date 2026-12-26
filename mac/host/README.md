@@ -75,6 +75,12 @@ with invented values, including a long site and Mac name, every pairing
 error and the restart help. It creates no window. It cannot check live
 keyboard focus, VoiceOver speech, or the system’s permission prompts.
 
+In the pairing window, Return reviews the address or requests a code.
+Escape goes back or closes the window. On the paired screen use ⌘1 for
+one window or ⌘2 for apps. Return alone never starts sharing or confirms
+Forget. In Permissions, ⌘1 and ⌘2 open the screen and control settings
+respectively, and ⌘R rechecks them.
+
 ### Loopback door trial
 
 Run `make -C mac/host check-door` on a Mac. The Swift trial talks to
@@ -133,7 +139,7 @@ visible. A check never switches on sharing or grants input.
 Choose a row to open Privacy & Security. If Settings opens at a different
 page, follow the name in the guide. Use the floating icon to drag the
 running app into the list where supported. **Show in Finder** identifies
-the exact copy for the Add button. Choose **Still says Needed?** for update help. If a switch already appears on, quit
+the exact copy for the Add button. Choose **Already Enabled?** for update help. If a switch already appears on, quit
 and reopen Qoo Mac Host. If this copy still lacks access after a rebuild,
 remove the old entry and add this one. The host cannot inspect the list
 or tell whether a restart will be needed.

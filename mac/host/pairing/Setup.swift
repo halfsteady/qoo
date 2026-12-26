@@ -11,21 +11,21 @@ protocol PairStore: Sendable {
 @MainActor final class PairSetup: ObservableObject {
     enum Issue: String, CaseIterable {
         case http = "Set up HTTPS on qoo first, then paste the HTTPS address here."
-        case address = "Enter the full HTTPS site and port without a page, query or sign-in details."
-        case lookup = "Couldn’t check the local Keychain. No request was sent."
+        case address = "Use Copy on the qoo setup page. Paste the HTTPS address and port here without a page name or sign-in details."
+        case lookup = "Couldn’t check the Keychain. Unlock your login keychain and review the site again. Nothing was sent."
         case save = "Couldn’t save to Keychain. Remove this Mac on the qoo page before trying again."
         case owner = "Sign in to Tailscale on this Mac with the qoo owner’s account."
-        case busy = "Another request is pending or the Mac list is full."
+        case busy = "Finish the pending request on qoo. If the Mac list is full, remove an unused Mac before trying again."
         case limited = "Wait at least a minute before another request."
-        case declined = "Pairing was declined or expired."
+        case declined = "The request was declined or expired. Review the site again to get a new code."
         case invalid = "Check the Mac name and the qoo site. Use 1–64 printable characters."
         case connection = "Couldn’t finish pairing. Check the HTTPS site. If you already approved, remove that entry before retrying."
-        case forget = "Couldn’t remove the local pairing. Check Keychain access."
+        case forget = "Couldn’t remove the pairing. Unlock your login keychain, review this site again and choose Forget."
     }
 
     enum Step: Equatable {
         case edit, looking, review, connecting, compare(String), saving, saved(String), forgetting
-        case failed(Issue)
+        case failed(Issue), confirmForget(String)
     }
     @Published var address = ""
     @Published var device: String
@@ -120,8 +120,16 @@ protocol PairStore: Sendable {
         }
     }
 
+    func requestForget() {
+        if case .saved(let id) = step { step = .confirmForget(id) }
+    }
+
+    func cancelForget() {
+        if case .confirmForget(let id) = step { step = .saved(id) }
+    }
+
     func forget() {
-        guard case .saved(let id) = step, let site else { return }
+        guard case .confirmForget(let id) = step, let site else { return }
         step = .forgetting
         task = Task {
             do {

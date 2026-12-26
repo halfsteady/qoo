@@ -41,7 +41,7 @@ private struct UnusedStore: PairStore {
                 let setup = PairSetup(store: UnusedStore(), computerName: device) { _ in fatalError() }
                 setup.address = address
                 setup.preview(step, site: origin)
-                try snapshot(name, PairView(model: setup, close: {}, confirm: {}, share: { _ in }))
+                try snapshot(name, PairView(model: setup, close: {}, share: { _ in }))
             }
             try pair("address", .edit, origin: nil)
             try pair("address-long", .edit, origin: nil, address: long.origin)
@@ -53,6 +53,7 @@ private struct UnusedStore: PairStore {
             try pair("saving", .saving, origin: site)
             try pair("paired", saved, origin: site)
             try pair("paired-long", saved, origin: long)
+            try pair("confirm-forget", .confirmForget("0123456789abcdef01234567"), origin: site)
             try pair("forgetting", .forgetting, origin: site)
             for issue in PairSetup.Issue.allCases {
                 try pair("error-\(issue)", .failed(issue), origin: [.http, .address].contains(issue) ? nil : site)
@@ -63,7 +64,10 @@ private struct UnusedStore: PairStore {
                 guide.preview(AccessReport(screen: screen, control: control))
                 let content = AccessView(guide: guide)
                 try snapshot("permissions-" + name, content)
-                if name == "needed" { try snapshot("restart-help", content.adviceView) }
+                if name == "needed" {
+                    guide.showHelp = true
+                    try snapshot("restart-help", content)
+                }
             }
         }
         precondition(app.windows.isEmpty)
