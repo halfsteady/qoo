@@ -54,6 +54,7 @@ struct ipc_client {
 	uint32_t type_cursor, type_serial, type_gen;
 	int typed; // characters of it, so far
 	uint32_t type_theirs; // (as in arg_typist)
+	bool type_locked; // it began as the password, or it did not
 	uint32_t type_in; // the one that has the window: another, in a home on a monitor
 	/* What is on a clipboard, being read; or put there, in several pieces. */
 	struct qoo_clip_read *clip;
@@ -367,13 +368,16 @@ static struct qoo_cursor *arg_cursor(struct qoo_server *server, char **rest,
 }
 
 /* The cursor of somebody with a screen of their own, for what they do themselves: it
- * counts only when what they do with a mouse and a keyboard would. NULL, and why. */
+ * counts only when what they do with a mouse and a keyboard would. NULL, and why. (While
+ * the screen is locked their keyboard is for the password, as everybody's is.) */
 static struct qoo_cursor *their_cursor(struct qoo_server *server, uint32_t id,
 		const char **why) {
 	struct qoo_audience *audience = qoo_audience_by_id(server, id);
 	struct qoo_cursor *cursor = audience ? qoo_audience_cursor(audience) : NULL;
+	struct qoo_grant *grant = cursor ? qoo_grant_for_cursor(server, cursor->id) : NULL;
+	bool password = server->locked && grant && cursor->own && !grant->paused;
 	*why = !cursor ? "nobody has a screen of their own by that number" :
-		!qoo_guest_heard(cursor) || qoo_audience_waits(audience) ?
+		!password && (!qoo_guest_heard(cursor) || qoo_audience_waits(audience)) ?
 		"nothing they do counts now" : NULL;
 	return *why ? NULL : cursor;
 }
@@ -1200,13 +1204,13 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		fputs("{\"ok\":true}", out);
 	} else if (!strcmp(cmd, "type")) {
 		uint32_t theirs;
-		bool looks = !strncmp(rest, "viewer=", 7); // (who may unlock the screen by it, too)
+		bool looks = !strncmp(rest, "viewer=", 7);
 		struct qoo_cursor *cursor = arg_typist(server, &rest, &theirs, out);
 		if (!cursor) return;
 		struct qoo_cursor *in = qoo_visit_typing(cursor); // (whose window it is)
 		unescape(rest);
-		if ((theirs || (looks && !server->locked)) && !in->launcher &&
-				!qoo_cursor_typing_target(in, NULL)) {
+		if ((theirs || looks) && !server->locked && !in->launcher &&
+				!qoo_cursor_typing_target(in, NULL)) { // (locked, it is the password)
 			reply_error(out, "they are in no window to type in");
 			return;
 		} else if (server->ipc_cursor && !cursor->launcher &&
@@ -1231,6 +1235,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			client->type_cursor = cursor->id;
 			client->type_serial = cursor->serial;
 			client->type_theirs = theirs;
+			client->type_locked = server->locked;
 			client->type_in = in->serial;
 			client->type_gen = in->focus_gen;
 			client->typed = characters(rest, typed);
@@ -2722,7 +2727,8 @@ static int ipc_type_step(void *data) {
 		code = "paused";
 	}
 	struct qoo_cursor *in = cursor ? qoo_visit_typing(cursor) : NULL;
-	if (!code && (in->serial != client->type_in || in->focus_gen != client->type_gen)) {
+	if (!code && (in->serial != client->type_in || in->focus_gen != client->type_gen ||
+			client->type_locked != client->server->locked)) {
 		code = KEYS_OLD;
 	}
 	if (!code && qoo_cursor_unheard(in)) {

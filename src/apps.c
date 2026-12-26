@@ -310,13 +310,15 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 	if (session) {
 		app = list_add(list);
 		app->name = strdup("Settings");
-		app->detail = strdup("Desktops, qooers, agents and the rest of qoo");
+		app->detail = strdup(ends ? "Desktops, qooers, agents and the rest of qoo" :
+			"Who is here, and about qoo") /* (which is all there is of it for others) */;
 		app->exec = strdup("");
 		app->icon = strdup("qoo-settings");
 		app->builtin = QOO_APP_SETTINGS;
 		app = list_add(list);
 		app->name = strdup("Qooers");
-		app->detail = strdup("Who is here, and what each of them may do");
+		app->detail = strdup(ends ? "Who is here, and what each of them may do" :
+			"Who is here");
 		app->exec = strdup("");
 		app->icon = strdup("qoo-qooers");
 		app->builtin = QOO_APP_QOOERS;

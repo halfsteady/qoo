@@ -24652,6 +24652,41 @@ def test_sign_in_while_locked(s):
 test_sign_in_while_locked.env = {"QOO_LOCK_PASSWORD": "pw"}
 
 
+def test_type_unlocks_on_an_own_screen(s):
+    """What somebody types by the page is the password while the screen is locked, as it is
+    from their keyboard, wherever they are: also on a desktop that is closed to them. What
+    was meant for a window before is not, and the other way round."""
+    locked = lambda: s.cmd("locked")["locked"]
+    alex, guest = Own(s, "Alex"), s.cmd("audience", "new", "input=on", "HEADLESS-1", 2, "Guest")["audience"]
+    typed = os.path.join(s.dir, "typed.txt")
+    s.terminal(alex.cursor, typed)
+    say = lambda who, text: s.q.cmd("type", f"audience={who}", qooctl.escape(text))
+    s.cmd("lock")
+    no = s.q.cmd("clip", f"audience={alex.id}")
+    assert "not while the screen is locked" in no["error"], no
+    assert not say(guest["id"], "pw\n")["ok"] and locked()
+    assert say(alex.id, "wrong\n")["ok"]
+    time.sleep(0.3)
+    assert locked()
+    # What comes after the password is not for the window behind the lock.
+    wait_for(lambda: say(alex.id, "pw\nand more") and not locked(), "unlock")
+    assert "more" not in read(typed)
+    s.cmd("person", alex.who, "level", "see")
+    s.cmd("lock")
+    assert say(alex.id, "pw\n")["ok"]
+    wait_for(lambda: not locked(), "unlock by somebody who may only look")
+    s.cmd("person", alex.who, "level", "all")
+    # Paused, nothing of theirs is heard.
+    s.cmd("share-pause", next(x["id"] for x in s.cmd("shares")["shares"] if x["cursor"] == alex.cursor), "on")
+    s.cmd("lock")
+    assert "nothing they do counts" in say(alex.id, "pw\n")["error"] and locked()
+    s.type(1, "pw\n")
+    wait_for(lambda: not locked(), "unlock at the monitor")
+
+
+test_type_unlocks_on_an_own_screen.env = {"QOO_LOCK_PASSWORD": "pw"}
+
+
 def test_somebody_who_signs_in(s):
     """Who has proved who they are is that person wherever they come from and
     whatever they are called. Somebody new is asked about first; nobody gets what
@@ -30094,7 +30129,7 @@ TESTS = [
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,
          test_a_viewer_that_hangs, test_one_of_two_tabs_is_closed, test_words_by_the_door, test_door_at_restart, test_words_at_the_main_screen, test_a_door_without_the_main_screen,
-    test_sign_in_while_locked,
+    test_sign_in_while_locked, test_type_unlocks_on_an_own_screen,
     test_demo_screen_addresses,
     test_told_to_stop, test_a_session_that_dies, test_sharing_by_https, test_sharing_with_macs, test_serving_a_session, test_somebody_who_signs_in, test_who_signed_in_is_known_again,
     test_named_tabs_and_devices,
