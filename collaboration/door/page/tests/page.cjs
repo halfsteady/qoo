@@ -895,7 +895,7 @@ async function signIn(page, base, remembered) {
   assert.equal(await page.innerText('#identity'), '');
   assert.equal(page.url(), base + '/');
   assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), {
-    'qoo.name': remembered, 'qoo.lastConnectedName': remembered, 'qoo.theme': 'dark', 'qoo.seenWindowsTip': '1'
+    'qoo.name': remembered, 'qoo.lastConnectedName': remembered, 'qoo.theme': 'dark', 'qoo.seenWindowsTip': '1', 'qoo.lastScreen': 'own'
   });
 }
 

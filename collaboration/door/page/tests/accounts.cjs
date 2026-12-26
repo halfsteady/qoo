@@ -71,6 +71,13 @@ async function accounts(page, phone) {
     assert.equal(probes.length, count);
   };
   const stored = () => page.evaluate(() => JSON.stringify([localStorage, sessionStorage, location.href]));
+  const last = () => page.evaluate(() => localStorage.getItem('qoo.lastScreen'));
+  const first = async selector => {
+    await visible(selector + '.primary');
+    const choices = page.locator('#recent button:visible, #join button:visible, #main:visible');
+    assert(await choices.first().evaluate(button => button.classList.contains('primary')));
+    assert.equal(await page.locator('.entry .primary:visible').count(), 1);
+  };
   const picture = async name => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ' fits across');
     if (process.env.QOO_PREVIEW) await page.screenshot({
@@ -163,6 +170,24 @@ async function accounts(page, phone) {
   await visible(`[data-id="${id('a')}"]:focus`);
   assert.equal(await page.title(), 'qoo · Choose a screen');
 
+  assert.equal(await last(), id('a'));
+  assert.doesNotMatch(await stored(), /Coding|Music|key-|example/);
+  const attempts = sockets.length;
+  await page.reload();
+  await first('#recent button');
+  assert.equal(await page.locator(`[data-id="${id('a')}"]`).count(), 1);
+  assert.equal(await page.innerText('#recent bdi:first-child'), 'Coding');
+  await picture('named-first');
+  here.yours[0].name = 'Writing';
+  await poll();
+  await visible('#recent bdi:text-is("Writing")');
+  const removed = here.yours.shift();
+  await poll();
+  await first('#join button');
+  assert.equal(await page.locator('#recent button').count(), 0);
+  assert.equal(sockets.length, attempts, 'a preference never opens a screen');
+  here.yours.unshift(removed);
+
   // My own view is my own again.
   await page.click('#join button');
   await opened(3);
@@ -172,6 +197,8 @@ async function accounts(page, phone) {
   assert(await page.isHidden('#shared'));
   await page.click('#leave');
   await visible('#join button:focus');
+  await first('#join button');
+  assert.equal(await last(), 'own');
 
   // A name that cannot be is said at once, one that qoo refuses is kept to be changed.
   await page.fill('#account', 'a|b');
@@ -191,6 +218,7 @@ async function accounts(page, phone) {
   await page.waitForFunction(() => document.querySelector('#account-error').getBoundingClientRect().bottom <= innerHeight);
   assert.equal(asked().get('new'), 'Sam');
   assert.equal(await page.inputValue('#account'), '  Sam ');
+  assert.equal(await last(), 'own', 'refusing a name left the choice alone');
   refuse = '';
 
   // One step for a new one. It comes back as that one, not as another new one.
@@ -201,6 +229,7 @@ async function accounts(page, phone) {
   await answer('two', 'key-three', { as: id('c'), color: '#17ad9a' });
   await page.locator('#state svg[style*="rgb(23, 173, 154)"]').waitFor({ state: 'attached' });
   assert.equal(await page.title(), 'qoo · Ausgänge');
+  assert.equal(await last(), id('c'));
   // (Renamed since, in Qooers: it is known by its number.)
   here.yours.push({ id: id('c'), name: 'Outings', color: '#ffffff', here: true, desktop: null });
   await sockets.at(-1).close({ code: 1013 });
@@ -275,6 +304,8 @@ async function accounts(page, phone) {
   await page.click('#retry');
   await visible('#join button');
   assert(await page.isHidden('#accounts'));
+  assert.equal(await page.locator('#recent button').count(), 0);
+  await first('#join button');
   assert.equal(sockets.length, before);
 
   // A long account name leaves room for the desktop. Tab through a scrolling
@@ -327,6 +358,8 @@ async function accounts(page, phone) {
   await sockets.at(-1).close({ code: 1011 });
   await visible('#join button');
   assert.equal(probes.length, 13, 'Removed named account stays removed');
+  await first('#join button');
+  assert.equal(await page.locator('#recent button').count(), 0);
 
   await page.click('#main');
   await opened(14);
@@ -349,6 +382,16 @@ async function accounts(page, phone) {
   await page.click('#back');
   await visible('#join button');
   assert.equal(probes.length, 15, 'Back cancels the wait');
+
+  await first('#main');
+  assert.equal(await last(), 'main');
+  assert(await page.isVisible('#main + #admin-note'));
+  await picture('admin-first');
+  here.main = false;
+  await poll();
+  await first('#join button');
+  assert(await page.isHidden('#main'));
+  here.main = true;
 
   // A stopped picture sender can be the first sign of a full restart.
   await page.click('#join button');
