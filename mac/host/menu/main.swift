@@ -243,8 +243,8 @@ import UniformTypeIdentifiers
         let access = guide.report
         let trusted = access?.control == true
         let chosen = library.choices.contains(where: { $0.enabled })
-        let typing = host.allowInput && trusted
-        state.title = host.headline(chosen: chosen, access: access)
+        let status = host.inputStatus
+        state.title = host.headline(chosen: chosen, access: access, status: status)
         permissions.title = access?.screen == false ? "Permissions…  ·  Check screen access" : "Permissions…"
         if access?.screen == true && !trusted && host.canEnableInput {
             permissions.title = "Permissions…  ·  Set up TextEdit input"
@@ -261,7 +261,7 @@ import UniformTypeIdentifiers
         else if !trusted { hint.title = "TextEdit only · Check Permissions…" }
         else if !host.canEnableInput { hint.title = "TextEdit only · Connect a viewer first" }
         else { hint.title = "Background TextEdit documents only · Resets on disconnect" }
-        let scope = typing ? "TextEdit input enabled" : "Checked apps · View only"
+        let scope = status == .allowed ? "TextEdit input enabled" : "Checked apps · View only"
         selection.title = host.sharingApps ? scope : (host.selection ?? "No window shared")
         selection.isHidden = idle
         error.isHidden = host.problem == nil
