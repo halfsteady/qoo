@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qoo · Offline editor check</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --ink: #172f2e; --muted: #496462; --paper: #f4f7f5; --surface: #fff;
+    --line: #c6d6d1; --accent: #006857; --tag: #e2f4ec;
+    font: 16px/1.5 system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #eefff9; --muted: #adc8be; --paper: #101c1b; --surface: #192a28;
+      --line: #405b56; --accent: #75e1c9; --tag: #243f37; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); }
+  main { width: min(42rem, 92%); margin: 5vh auto; }
+  header, .line { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
+  header { color: var(--accent); font-weight: 650; }
+  h1 { font-size: clamp(1.7rem, 5vw, 2.3rem); letter-spacing: -.04em; margin: .8rem 0 .2rem; }
+  p { margin: .3rem 0 1rem; color: var(--muted); }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: 1rem; }
+  article { padding: 1rem 1.3rem; }
+  article + article { border-top: 1px solid var(--line); }
+  label, #editor-label { font-weight: 600; }
+  output { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--accent);
+    background: var(--tag); padding: .12rem .65rem; border-radius: 2rem; font-size: .87rem; }
+  input, textarea, [contenteditable] { display: block; margin-top: .6rem; width: 100%;
+    background: var(--paper); color: var(--ink); padding: .65rem .8rem; border: 1px solid var(--line);
+    border-radius: .45rem; font: inherit; overflow-wrap: anywhere; }
+  textarea { resize: vertical; min-height: 5rem; }
+  [contenteditable] { min-height: 5rem; white-space: pre-wrap; }
+  button { appearance: none; border: none; background: transparent; color: var(--accent);
+    font: inherit; font-weight: 650; padding: .3rem 0; cursor: pointer; text-align: left; }
+  button::before { content: "›"; margin-right: .65rem; display: inline-block; }
+  button[aria-expanded=true]::before { transform: rotate(90deg); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  #instructions { margin: .6rem 0 0; }
+  footer { margin: 1rem 0; font-size: .88rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header><span>Qoo / Mac</span><span>Offline</span></header>
+  <h1>Check one action at a time</h1>
+  <p>Use disposable text only. Compare the same steps in each browser.</p>
+  <section aria-label="Test controls">
+    <article>
+      <div class="line">
+        <button type="button" id="disclosure" aria-expanded="false" aria-controls="instructions">Show instructions</button>
+        <output for="disclosure" id="toggles" aria-label="Disclosure changes">0 changes</output>
+      </div>
+      <p hidden id="instructions">Click once in each empty field. Type one letter, then delete it.
+      Check for one increment after each change. Moving the caret should leave the count alone.</p>
+    </article>
+    <article>
+      <div class="line"><label for="single">Single line</label>
+        <output for="single" id="single-count" aria-label="Single line changes">0 changes</output></div>
+      <input id="single" type="text" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off">
+    </article>
+    <article>
+      <div class="line"><label for="multiple">Text area</label>
+        <output for="multiple" id="multiple-count" aria-label="Text area changes">0 changes</output></div>
+      <textarea id="multiple" rows="2" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off"></textarea>
+    </article>
+    <article>
+      <div class="line"><span id="editor-label">Editable region</span>
+        <output id="editor-count" aria-label="Editable region changes">0 changes</output></div>
+      <div id="editor" contenteditable="plaintext-only" role="textbox" aria-labelledby="editor-label"
+           aria-multiline="true" spellcheck="false" autocorrect="off" autocapitalize="off"></div>
+    </article>
+  </section>
+  <footer>Each field counts browser input events. No form, submission or network requests.
+    Reload to clear the counters.</footer>
+</main>
+<script>
+  "use strict";
+  const byId = id => document.getElementById(id);
+  function counter(id) {
+    const output = byId(id);
+    let count = 0;
+    return () => {
+      count += 1;
+      output.textContent = count === 1 ? "1 change" : count + " changes";
+    };
+  }
+  const disclosure = byId("disclosure");
+  const instructions = byId("instructions");
+  const toggled = counter("toggles");
+  disclosure.addEventListener("click", () => {
+    instructions.hidden = !instructions.hidden;
+    disclosure.setAttribute("aria-expanded", String(!instructions.hidden));
+    disclosure.textContent = instructions.hidden ? "Show instructions" : "Hide instructions";
+    toggled();
+  });
+  for (const id of ["single", "multiple", "editor"]) {
+    byId(id).addEventListener("input", counter(id + "-count"));
+  }
+</script>
+</body>
+</html>
