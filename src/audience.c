@@ -456,7 +456,7 @@ static void frame_done(struct wlr_scene_node *node, bool on_screen,
 }
 
 /* The picture as things are, now, and not when the next one is due. */
-static bool present(struct qoo_audience *audience) {
+bool qoo_audience_present(struct qoo_audience *audience) {
 	refresh(audience);
 	audience->behind = !wlr_scene_output_commit(audience->scene_output, NULL);
 	return !audience->behind && audience->shown;
@@ -469,7 +469,18 @@ static void audience_frame(struct wl_listener *listener, void *data) {
 	} else if (audience->moved) {
 		qoo_own_people(audience); // (that is all that is another)
 	}
-	audience->behind = !wlr_scene_output_commit(audience->scene_output, NULL);
+	if (audience->visit && qoo_visit_asleep(audience->visit)) {
+		/* As for a shadow, pace the apps without drawing a buffer.
+		 * Damage stays until somebody asks or the monitor wakes. */
+		if (audience->wlr_output->needs_frame) {
+			struct wlr_output_state state;
+			wlr_output_state_init(&state);
+			wlr_output_commit_state(audience->wlr_output, &state);
+			wlr_output_state_finish(&state);
+		}
+	} else {
+		audience->behind = !wlr_scene_output_commit(audience->scene_output, NULL);
+	}
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	for (int i = 0; i < audience->nitem; i++) {
@@ -531,7 +542,7 @@ static int audience_look(void *data) {
 	refresh(audience); // (if it is another picture now, a frame follows)
 	tell_owner(audience->server);
 	if (!audience->door && !audience->visiting) {
-		if (present(audience)) { // (shown out, and nothing to be let in to till now)
+		if (qoo_audience_present(audience)) { // (shown out, and nothing to be let in to till now)
 			door_make(audience);
 		}
 	} else if (audience->behind) {
@@ -777,7 +788,7 @@ static bool settle(struct qoo_audience *audience, bool less) {
 	}
 	/* (Never in before it is so: if it could not be made so, they wait at
 	 * no door until it can, see audience_look.) */
-	bool done = present(audience) && (!out || door_make(audience));
+	bool done = qoo_audience_present(audience) && (!out || door_make(audience));
 	qoo_guest_look(audience->server, audience->id);
 	return done;
 }
@@ -897,7 +908,7 @@ static struct qoo_audience *audience_new(struct qoo_output *output, int desktop,
 	audience->timer = wl_event_loop_add_timer(server->loop, audience_look, audience);
 	ok = ok && (!own || qoo_own_begin(audience));
 	/* (There is a picture before there is a way in to it.) */
-	if (!ok || !audience->timer || !present(audience) || (!visit && !door_make(audience))) {
+	if (!ok || !audience->timer || !qoo_audience_present(audience) || (!visit && !door_make(audience))) {
 		audience->visit = NULL; // (it has not begun)
 		audience_end(audience);
 		return NULL;
@@ -1034,7 +1045,7 @@ void qoo_audience_finish(struct qoo_server *server) {
  * cannot be made.) */
 struct qoo_shot_job *qoo_audience_shot(struct qoo_audience *audience,
 		const char *path, int *width, int *height, qoo_shot_done done, void *data) {
-	if (!present(audience)) {
+	if (!qoo_audience_present(audience)) {
 		return NULL;
 	}
 	struct wlr_box all = {0, 0, audience->width, audience->height}, taken;

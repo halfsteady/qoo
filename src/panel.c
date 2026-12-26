@@ -756,8 +756,14 @@ zoom:
 			continue; // (they are there as the one who is in that home)
 		}
 		int on = qoo_cursor_desktop(cursor, &at);
-		at = at && qoo_visit_covers(cursor) && qoo_visit_home(at) ? qoo_visit_home(at) : at;
-		on = at && at->home && !cursor->own && qoo_visit_covers(cursor) ? 0 : on;
+		if (qoo_visit_covers(cursor)) {
+			struct qoo_output *home;
+			int desktop = qoo_visit_desktop(at, &home);
+			if (home && home->home) {
+				at = home;
+				on = desktop;
+			}
+		}
 		/* (On the panel of a desktop out of sight: the ones on that one.) */
 		bool here = panel->view || panel->own ? at == panel->output &&
 			on == panel_desktop(panel) : qoo_cursor_here(cursor);

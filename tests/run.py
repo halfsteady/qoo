@@ -19375,6 +19375,85 @@ def test_visit_locked(s):
 test_visit_locked.env = {"QOO_LOCK_PASSWORD": "open sesame"}
 
 
+def test_visit_full_screen_cursors(s):
+    """The other mouse on this monitor is still here in a full-screen window."""
+    alex = Own(s, "Alex", home=True)
+    desk = Desk(s)
+    other = s.new_cursor("Pat")
+    app = Told(s, alex.cursor)
+    win = app.new("draft")
+    at_desk_visit(s, desk, alex.who)
+    desk.cmd("click", *desk.spot("draft"))
+    inside = desk.visit()["id"]
+
+    def width():
+        return next(i["width"] for i in s.cmd("panel", inside)["items"]
+                    if i["kind"] == "cursor" and i["id"] == other)
+
+    s.cmd("move", other, 640, 400)
+    assert s.cursors()[other]["here"]
+    before = width()
+    desk.cmd("key", "alt+shift+f")
+    wait_for(lambda: s.windows()[win]["fullscreen"], "the home window to fill the monitor")
+    s.cmd("click", other, 660, 440)
+    assert desk.visit()["desktop"] != 1
+    assert width() == before
+    desk.cmd("key", "alt+shift+f")
+    assert width() == before
+
+
+def test_visit_notices(s):
+    """Messages to the monitor cursor stay in its clock through a visit."""
+    alex = Own(s, "Alex", home=True)
+    desk = Desk(s)
+
+    def message(text):
+        s.cmd("dismiss", s.cmd("notify", 1, text=text)["id"])
+
+    def recent(cursor):
+        desk.cmd("click", *desk.item("clock"))
+        rows = [r["label"] for r in sheet(s, cursor)["rows"] if r["id"].startswith("notice-")]
+        desk.cmd("key", "Escape")
+        return rows
+
+    message("Before")
+    at_desk_visit(s, desk, alex.who)
+    message("During")
+    assert recent(desk.visit()["id"]) == ["During", "Before"]
+    desk.cmd("key", "alt+ctrl+1")
+    message("After")
+    assert recent(1) == ["After", "During", "Before"]
+
+
+def test_visit_asleep(s):
+    """An app keeps its pace while a monitor sleeps. A shot and the first
+    frame on wake must include changes made while the monitor was off."""
+    desk = Desk(s)
+    alex = Own(s, "Alex", "3384x1440", home=True)
+    app = Told(s, alex.cursor)
+    app.new("paper")
+    at_desk_visit(s, desk, alex.who)
+    s.cmd("audience", alex.id, "end")
+    x, y = desk.spot("paper", 55, 60)
+    output = screen_name(s)
+    sleeping = lambda: s.outputs()[output].get("sleeping")
+    s.cmd("set", "sleep_after", 5)
+    wait_for(sleeping, "the monitor to sleep")
+    app.do("frames", "paper", "993366", 12)
+    wait_for(lambda: len(app.heard("painted")) == 12, "frame callbacks during sleep")
+    pixel = lambda: shot_pixel(s.cmd("shot", "screen", output), x, y)
+    assert pixel() == (0x99, 0x33, 0x66) and sleeping()
+    app.do("frames", "paper", "336699", 3)
+    wait_for(lambda: len(app.heard("painted")) == 3, "another picture while asleep")
+    assert sleeping()
+    s.cmd("set", "sleep_after", 0)
+    assert not sleeping() and pixel() == (0x33, 0x66, 0x99)
+    assert desk.whose() == alex.who
+
+
+test_visit_asleep.env = {"QOO_TEST_SLEEP_MS": "550"}
+
+
 def test_visit_drag_icon(s):
     """The pointer on a monitor belongs to the monitor, but the icon it carries
     must still move in the picture of the home, even if nobody else is there."""
@@ -28264,6 +28343,7 @@ TESTS = [
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
     test_homes_in_the_bar, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
+    test_visit_full_screen_cursors, test_visit_notices, test_visit_asleep,
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
