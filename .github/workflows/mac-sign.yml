@@ -70,17 +70,21 @@ jobs:
         env:
           KEY: ${{ secrets.NOTARY_KEY }}
           KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
-          ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          ISSUER: ${{ secrets.NOTARY_ISSUER }} # (a team's key has one: one person's own does not do here)
         run: |
           umask 077
           cd "$RUNNER_TEMP/app"
           printf '%s\n' "$KEY" > "$RUNNER_TEMP/notary.p8"
           ditto -c -k --keepParent "Qoo Mac Host.app" send.zip
           apple() { xcrun notarytool "$@" --key "$RUNNER_TEMP/notary.p8" --key-id "$KEY_ID" --issuer "$ISSUER"; }
-          apple submit send.zip --wait --timeout 30m --output-format json > told.json || true
-          id=$(plutil -extract id raw told.json) status=$(plutil -extract status raw told.json)
-          echo "Apple says: $status"
-          [ "$status" = Accepted ] || { apple log "$id"; exit 1; }
+          sent=0; apple submit send.zip --wait --timeout 30m --output-format json > told.json || sent=$?
+          said() { plutil -extract "$1" raw told.json 2>/dev/null || echo "not known"; }
+          echo "Apple says: $(said status) (submission $(said id), notarytool ended with $sent)"
+          case "$(said status)" in
+            Accepted) [ "$sent" = 0 ] ;;
+            Invalid|Rejected) apple log "$(said id)"; exit 1 ;;
+            *) echo "::error::No answer from Apple yet, or none that can be read. Start this again later"; exit 1 ;;
+          esac
           xcrun stapler staple "Qoo Mac Host.app"
           xcrun stapler validate "Qoo Mac Host.app"
           spctl --assess --type execute --verbose=2 "Qoo Mac Host.app"
@@ -93,6 +97,10 @@ jobs:
             was/Qoo-Mac-Host.json > out/Qoo-Mac-Host.json
           grep -q "$sum.*\"signed\": true" out/Qoo-Mac-Host.json
           cat out/Qoo-Mac-Host.json
+          # What somebody gets who downloads it: that has to be right, not what it was packed from.
+          mkdir again && ditto -x -k out/Qoo-Mac-Host.zip again
+          xcrun stapler validate "again/Qoo Mac Host.app"
+          codesign --verify --deep --strict "again/Qoo Mac Host.app"
       - name: Leave nothing behind
         if: always()
         run: |
