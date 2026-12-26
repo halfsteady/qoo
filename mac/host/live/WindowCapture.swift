@@ -11,6 +11,10 @@ import AppKit
     private var encoder: PictureEncoder?
     private var retried = false
     private var dropsSince: TimeInterval?
+    private var unavailableDelay = 0
+    var schedule: (Int, @escaping @MainActor () -> Void) -> Void = { delay, retry in
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay), execute: retry)
+    }
     private var latest: (CVPixelBuffer, UInt64)?
     private var pending = false
     private var busy = false
@@ -35,6 +39,7 @@ import AppKit
         preparation = WindowPixels()
         retried = false
         dropsSince = nil
+        unavailableDelay = 0
         first = true
         latest = nil
         pending = false
@@ -74,22 +79,27 @@ import AppKit
             let prepared = try preparation.prepare(frame, layout: layout)
             try encoder?.encode(prepared, pts: CMTime(value: pts, timescale: 60), forceKey: force) { [self] result in
                 let unit: AccessUnit?
-                let dropped: Bool
+                let issue: Issue
                 switch result {
-                case .picture(let sample): unit = try? AccessUnit(sample: sample); dropped = false
-                case .dropped: unit = nil; dropped = true
-                case .failed: unit = nil; dropped = false
+                case .picture(let sample): unit = try? AccessUnit(sample: sample); issue = .other
+                case .dropped: unit = nil; issue = .dropped
+                case .unavailable: unit = nil; issue = .unavailable
+                case .failed: unit = nil; issue = .other
                 }
                 DispatchQueue.main.async { [self] in
                     guard submission == pts else { return }
-                    completed(unit, token: token, captured: captured, force: force, dropped: dropped)
+                    completed(unit, token: token, captured: captured, force: force, issue: issue)
                 }
             }
+        } catch EncoderError.unavailable {
+            completed(nil, token: token, captured: captured, force: force, issue: .unavailable)
         } catch { completed(nil, token: token, captured: captured, force: force) }
     }
 
+    private enum Issue { case dropped, unavailable, other }
+
     private func completed(_ unit: AccessUnit?, token: UInt64, captured: UInt64, force: Bool,
-                           dropped: Bool = false) {
+                           issue: Issue = .other) {
         submittedAt = nil
         busy = false
         guard token == session.generation else {
@@ -99,14 +109,25 @@ import AppKit
         }
         do {
             guard let unit, !force || unit.key else {
-                let now = ProcessInfo.processInfo.systemUptime
-                if dropped && dropsSince == nil { dropsSince = now }
-                if !dropped || now - (dropsSince ?? now) >= 3 {
+                if issue == .unavailable {
+                    // A session slot may be occupied at every resolution.
+                    // Keep the last displayed picture and force a key on wake.
+                    if unavailableDelay == 0 { try session.waitingForEncoder() }
+                    unavailableDelay = min(2000, max(100, unavailableDelay * 2))
                     dropsSince = nil
-                    guard !retried else { return try session.failedEncoding() }
-                    retried = true
                     encoder = nil
                     first = true
+                } else {
+                    unavailableDelay = 0
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if issue == .dropped && dropsSince == nil { dropsSince = now }
+                    if issue != .dropped || now - (dropsSince ?? now) >= 3 {
+                        dropsSince = nil
+                        guard !retried else { return try session.failedEncoding() }
+                        retried = true
+                        encoder = nil
+                        first = true
+                    }
                 }
                 // A busy encoder may drop a good frame. Retry the newest
                 // capture even if the desktop has stopped changing.
@@ -115,7 +136,7 @@ import AppKit
                 // Keep only the newest image and invalidate on reset().
                 busy = true
                 let retry = pts
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(33)) { [weak self] in
+                schedule(max(33, unavailableDelay)) { [weak self] in
                     guard let self, retry == self.pts else { return }
                     self.busy = false
                     self.sendIfReady()
@@ -124,6 +145,7 @@ import AppKit
             }
             try session.publish(unit, captured: captured, generation: token)
             dropsSince = nil
+            unavailableDelay = 0
             retried = false
             first = false
             sendIfReady()

@@ -540,8 +540,13 @@ At encoder limits, tiny dimensions and in this fallback, the viewer
 stretches the picture to the original window size.
 
 The host fits even pixel dimensions within 4096 per side and 34,560
-16×16 blocks, the low-latency H.264 limits measured on one Mac. Dropped
-frames retry at the same resolution. Three seconds of consecutive drops
+16×16 blocks, the low-latency H.264 limits measured on one Mac. If the
+Mac reports its encoder temporarily unavailable, the host keeps the window,
+issues one notice and retries the latest capture at the same size. The delay
+doubles from 100 ms up to two seconds. A successful retry starts with a
+keyframe. Other failures follow the rules below.
+
+Dropped frames retry after 33 ms at the same resolution. Three seconds of consecutive drops
 count as an encoder error. On an encoder error the host retries
 once with a fresh encoder before reducing pixel dimensions. A resize
 or scale change restores the original budget. The host stops on repeated

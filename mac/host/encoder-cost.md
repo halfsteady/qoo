@@ -80,18 +80,19 @@ same VideoToolbox encoder ID.
 
 Each stream has one encode in progress, one latest input and two picture
 credits. When the encoder falls behind, newer frames replace pending
-input. Under a sustained shortage a window can still disappear. The
-host retries a dropped frame, treats three seconds of continuous drops
-or a three-second encode timeout as failure, rebuilds the encoder once,
-then retries at a smaller resolution. Repeated failure at the smallest
-size ends that stream. The viewer can request it again.
+input. If VideoToolbox reports [temporary unavailability](https://developer.apple.com/documentation/videotoolbox/kvtvideoencodernotavailablenowerr),
+the viewer keeps its last picture. The host sends one notice, releases
+the encoder and retries with the newest frame after 100 ms, then doubles
+the interval up to two seconds. Recovery forces a keyframe at the same
+resolution. Pausing or retiring a stream clears its pending work. The
+host does not estimate machine load or apply a global rate limit.
 
-A follow-up could distinguish [temporary unavailability](https://developer.apple.com/documentation/videotoolbox/kvtvideoencodernotavailablenowerr)
-from a bad configuration. Rate limiting can relieve throughput pressure.
-If all session slots are occupied, consider releasing an idle encoder
-and forcing a new reference picture when it resumes. Keep a waiting
-window visible, bound retries and cancel them when sharing stops or
-access changes. This is a proposal only.
+Other errors retain their existing behavior. Three seconds of continuous
+drops or a three-second encode timeout count as a failure. The host
+rebuilds once, then retries at fewer pixels. Repeated failure at the
+smallest size ends that stream. If all encoder slots remain occupied,
+a waiting window can stay frozen. Only if that becomes a problem,
+consider releasing an idle encoder and forcing a keyframe on resume.
 
 ## Reproduce
 

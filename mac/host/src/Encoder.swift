@@ -6,13 +6,14 @@ struct VideoError: Error, CustomStringConvertible {
 }
 
 func requireOK(_ status: OSStatus, _ operation: String) throws {
+    if status == kVTVideoEncoderNotAvailableNowErr { throw EncoderError.unavailable }
     if status != noErr { throw VideoError("\(operation) failed (\(status))") }
 }
 
-enum EncoderError: Error { case sliceLimitUnsupported }
+enum EncoderError: Error { case sliceLimitUnsupported, unavailable }
 
 enum EncodeResult {
-    case picture(CMSampleBuffer), dropped, failed
+    case picture(CMSampleBuffer), dropped, unavailable, failed
 }
 
 protocol PictureEncoder: AnyObject {
@@ -92,7 +93,8 @@ final class Encoder: PictureEncoder {
             session, imageBuffer: frame, presentationTimeStamp: pts, duration: .invalid,
             frameProperties: options, infoFlagsOut: nil
         ) { status, flags, output in
-            if flags.contains(.frameDropped) { done(.dropped) }
+            if status == kVTVideoEncoderNotAvailableNowErr { done(.unavailable) }
+            else if flags.contains(.frameDropped) { done(.dropped) }
             else if status == noErr, let output, output.totalSampleSize > 0 { done(.picture(output)) }
             else { done(.failed) }
         }, "Encode frame")

@@ -121,6 +121,57 @@ private final class Faults: PictureEncoder {
         print("PASS empty list, deferred picker, immediate heartbeat, single selection and lock/unknown shutdown")
     }
 
+    @MainActor static func testCapacity() async throws {
+        let replies = Replies()
+        let session = try WindowSession(output: replies.write)
+        var retry: (@MainActor () -> Void)?
+        var delay = 0, builds = 0
+        var available = false
+        let pump = FramePump(session, makeEncoder: { pixels in
+            builds += 1
+            if !available { try requireOK(kVTVideoEncoderNotAvailableNowErr, "Busy") }
+            return try Encoder(width: pixels.width, height: pixels.height)
+        }, failed: { fatalError("Capacity recovery failed: \($0)") })
+        pump.schedule = { ms, callback in
+            precondition(retry == nil)
+            delay = ms
+            retry = callback
+        }
+        func advance(_ expected: Int) throws {
+            try check(delay == expected)
+            guard let next = retry else { throw VideoError("No pending retry") }
+            retry = nil
+            next()
+        }
+        session.configure = { _ in pump.reset() }
+        session.pictureDue = { _ in pump.resend() }
+        try session.receive(id: 0, message: .hello(0, "test", 0, 0, 1, [1]))
+        try session.receive(id: 0, message: .show(true))
+        let points = CGSize(width: 320, height: 200)
+        try session.select(bundle: "example", name: "test", window: WindowInfo(points: points, title: "test"))
+        let full = Pixels(width: 320, height: 200)
+        pump.accept(try synthetic(full, luma: 100))
+        for ms in [100, 200, 400, 800, 1600, 2000, 2000] {
+            pump.accept(try synthetic(full, luma: 110))
+            try advance(ms)
+        }
+        try check(builds == 8 && !session.ended && session.pixels == full)
+        try check(replies.packets.filter { $0.kind == 0x25 }.count == 1)
+        available = true
+        try advance(2000)
+        try await replies.waitForPicture(1, key: true, geometry: 1, serial: 0, pixels: full, points: points)
+        try session.receive(id: 1, message: .live(false))
+        try session.receive(id: 1, message: .live(true))
+        available = false
+        pump.accept(try synthetic(full, luma: 120))
+        try session.receive(id: 1, message: .live(false))
+        let before = builds
+        try advance(100)
+        try check(builds == before && retry == nil && session.pixels == nil)
+        try session.end()
+        print("PASS temporary unavailability backs off without resizing, resumes with keyframe and cancels on pause")
+    }
+
     @MainActor static func testFailures() async throws {
         for mode in ["busy", "drop", "transient", "persistent", "stalled"] {
             let replies = Replies()
@@ -189,6 +240,7 @@ private final class Faults: PictureEncoder {
         }
         try await testAppearance(writeVideo: false)
         try testCatalogue()
+        try await testCapacity()
         try await testFailures()
         for points in [CGSize(width: 5120, height: 2880), CGSize(width: 2960, height: 2976),
                        CGSize(width: 1, height: 32768), CGSize(width: 32768, height: 32768)] {
