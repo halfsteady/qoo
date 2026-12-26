@@ -670,8 +670,9 @@ their own, agents (which have that written beside their name, and are the same
 otherwise). Whoever sits at the main screen is an **admin**: they may do
 everything, and say what the others may. Nothing that is said of everybody takes
 that from an admin, and nothing can be said of them by name: to limit somebody, turn
-off *Admin* first. (The first one at the main screen always starts as an admin. Of
-the others there it is remembered.) For all others there are switches, each on or off, in
+off *Admin* first. (The first one at the main screen always starts as an admin, and
+so does whoever this machine belongs to, by a browser. Of the others there it is
+remembered.) For all others there are switches, each on or off, in
 whatever combination you like:
 
 | | |

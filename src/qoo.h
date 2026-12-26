@@ -255,6 +255,7 @@ struct qoo_person {
 	bool agent;  // a program, that was lent a cursor
 	bool admin;  // may do everything, and say what others may
 	bool owner;  // this machine is theirs, says who signs them in: always an admin
+	bool vouched; // at the main screen by a browser that is the owner's, for as long as that is there
 	uint64_t enrollment; // lasting identity, independent of the display name
 	bool stays;  // known by name: what was said of them outlasts their visit
 	uint32_t seat; // at the main screen, by the number of their cursor
@@ -465,6 +466,8 @@ struct qoo_server {
 	bool view_no_room;         // for the last screen that was asked for
 	struct wl_list people; // qoo_person.link: whoever is here, or was
 	uint32_t next_person_id;
+	char owners[24][36];   // viewers of the main screen that are the owner's, by name
+	unsigned nowners;      // (how many there were: the oldest one goes first)
 	struct wl_list audiences; // qoo_audience.link: other people's pictures
 	struct wl_list captures;  // capture.link: how those get to them
 	struct wl_global *capture_global; // partial copies for viewers
@@ -1080,6 +1083,7 @@ struct qoo_device {
 	void *group;
 	bool virtual_device;
 	struct wl_client *by; // the program that made it, if one did
+	bool owners; // and that shows the main screen to whoever this machine belongs to
 	bool synthetic;
 	uint32_t guest; // it came in by this audience's door, and moves no other cursor
 	struct wl_listener guest_on[QOO_GUEST_HEARS], guest_going;
@@ -1645,6 +1649,7 @@ enum qoo_level qoo_level_chosen(struct qoo_server *server, bool agent);
 void qoo_person_level(struct qoo_person *who, enum qoo_level level);
 void qoo_person_lent(struct qoo_person *who, enum qoo_level level, bool view);
 bool qoo_person_admin(struct qoo_person *who, bool admin);
+void qoo_person_vouched(struct qoo_person *who, bool here);
 bool qoo_people_owned(struct qoo_server *server);
 bool qoo_person_head(struct qoo_person *who);
 const char *qoo_person_called(struct qoo_person *who);
@@ -2046,6 +2051,7 @@ int qoo_cursor_count(struct qoo_server *server);
 struct qoo_cursor *qoo_cursor_first(struct qoo_server *server);
 bool qoo_viewer_line(const struct wl_client *client);
 struct qoo_cursor *qoo_viewer_cursor(struct qoo_server *server, const char *name);
+bool qoo_viewer_owner(struct qoo_server *server, const char *name);
 void qoo_vkbd_init(struct qoo_server *server);
 void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
 	struct wlr_seat *seat, struct wl_resource *resource);

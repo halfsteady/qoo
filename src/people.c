@@ -137,6 +137,9 @@ struct qoo_person *qoo_person_at(struct qoo_server *server, uint32_t seat) {
 
 /* Their cursor has gone, or their loan, or their picture. */
 void qoo_person_gone(struct qoo_person *who) {
+	if (who && who->vouched && !qoo_person_cursor(who)) {
+		qoo_person_vouched(who, false);
+	}
 	if (who && who->stays && !qoo_audience_any(who)) {
 		/* (The last of those who are known: the first has been gone longest.) */
 		wl_list_remove(&who->link);
@@ -396,7 +399,7 @@ bool qoo_people_owned(struct qoo_server *server) {
 /* The one whose machine it is, or who is at the main screen, which is then only
  * theirs to join: an admin for good, whatever another admin says. */
 bool qoo_person_head(struct qoo_person *who) {
-	return who->owner || (who->seat == 1 && qoo_people_owned(who->server));
+	return who->owner || who->vouched || (who->seat == 1 && qoo_people_owned(who->server));
 }
 
 /* What somebody is called, wherever that is read. (Whoever is at the main screen has no
@@ -411,11 +414,39 @@ const char *qoo_cursor_called(struct qoo_cursor *cursor) {
 	return cursor->who && cursor->who->seat ? qoo_person_called(cursor->who) : cursor->name;
 }
 
+static void set_admin(struct qoo_person *who, bool admin) {
+	qoo_access_before(who->server);
+	who->admin = admin;
+	qoo_access_after(who->server);
+	struct qoo_toplevel *toplevel;
+	wl_list_for_each(toplevel, &who->server->toplevels, link) {
+		if (qoo_access_said(&toplevel->access, who->id) || qoo_access_said(&toplevel->shared, who->id)) {
+			qoo_toplevel_refresh_focus(toplevel); // (its title says so, or does no longer)
+		}
+	}
+}
+
+/* Whoever has that place at the main screen is the owner of this machine, by a browser:
+ * an admin while they are there, whatever was said of somebody else who had that number.
+ * That is not kept: the next one there may be anybody. */
+void qoo_person_vouched(struct qoo_person *who, bool here) {
+	if (!who || who->vouched == here || (here && (!who->seat || who->agent || who->outside))) {
+		return;
+	}
+	who->vouched = here;
+	bool admin = here || seat_admin(who->server, who->seat);
+	if (who->admin != admin) {
+		set_admin(who, admin);
+	}
+}
+
 /* Make somebody an admin, or not one. There is always one left here: false, when
  * this is the last. */
 bool qoo_person_admin(struct qoo_person *who, bool admin) {
 	if (admin ? who->outside : qoo_person_head(who)) {
 		return false;
+	} else if (who->vouched) {
+		return true; // (they are, and it is not to be kept for others)
 	}
 	int others = 0;
 	struct qoo_person *other;
@@ -425,15 +456,7 @@ bool qoo_person_admin(struct qoo_person *who, bool admin) {
 	if (!admin && who->admin && others == 0 && qoo_person_cursor(who)) {
 		return false;
 	}
-	qoo_access_before(who->server);
-	who->admin = admin && !who->agent && who->entry == QOO_ENTRY_IN;
-	qoo_access_after(who->server);
-	struct qoo_toplevel *toplevel;
-	wl_list_for_each(toplevel, &who->server->toplevels, link) {
-		if (qoo_access_said(&toplevel->access, who->id) || qoo_access_said(&toplevel->shared, who->id)) {
-			qoo_toplevel_refresh_focus(toplevel); // (its title says so, or does no longer)
-		}
-	}
+	set_admin(who, admin && !who->agent && who->entry == QOO_ENTRY_IN);
 	if (who->account[0]) { // (of anybody else it is not certain, the next time)
 		qoo_people_save(who->server);
 	}
@@ -577,6 +600,7 @@ void qoo_people_write(struct qoo_server *server, FILE *out) {
 }
 
 #define USAGE "usage: person new NAME | person named NAME | person signed [owner] ACCOUNT LOGIN NAME | " \
+	"person viewer NAME | " \
 	"person ID|everyone window WINDOW LEVEL | " \
 	"person ID|everyone desktop OUTPUT N LEVEL | person ID level LEVEL | " \
 	"person ID|everyone shared WINDOW LEVEL | person ID gives ID|everyone LEVEL | person ID gives now | " \
@@ -606,6 +630,11 @@ const char *qoo_person_command(struct qoo_server *server, char *rest, FILE *out)
 		fputs("{\"ok\":true,\"person\":", out);
 		write_person(who, out);
 		fputc('}', out);
+		return NULL;
+	}
+	if (!strcmp(which, "viewer")) { // (said by the door, before that program is started)
+		if (!qoo_viewer_owner(server, qoo_next_word(&rest))) return "a viewer has no such name";
+		fputs("{\"ok\":true}", out);
 		return NULL;
 	}
 	bool all = !strcmp(which, "everyone");

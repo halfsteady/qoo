@@ -1075,7 +1075,7 @@ class Door:
             if not screens:
                 raise Refused("There is no screen now.")
             output = screens[0]["output"]
-        shown = asyncio.ensure_future(self.show(web, said, self.options.display, ["-t", "-o", output], None))
+        shown = asyncio.ensure_future(self.show(web, said, self.options.display, ["-t", "-o", output], None, bool(who)))
         asked = None
         try:
             while not (await asyncio.wait([shown], timeout=LOOK_AGAIN if who else None))[0]:
@@ -1230,7 +1230,7 @@ class Door:
 
     # ---- a viewer
 
-    async def show(self, web, said, display, words, screen):
+    async def show(self, web, said, display, words, screen, owner=False):
         """A VNC server for this one browser, until either of them goes."""
         self.count += 1
         at = os.path.join(self.folder, str(self.count))
@@ -1242,6 +1242,8 @@ class Door:
         with contextlib.nullcontext() if screen else self.line(env, name) as line:
             if line:
                 whose, env["WAYLAND_SOCKET"] = "viewer=" + name, str(line.fileno())
+                if owner:  # (an admin there, whatever was said of others who had that number)
+                    await self.soon(web, self.qoo.cmd("person", "viewer", name))
             # -R: how big a screen is is not for a viewer to say to it.
             server = await asyncio.create_subprocess_exec(
                 self.options.wayvnc, "-R", "-f", "60", "-S", at + ".ctl", *words, "-u", at, env=env,

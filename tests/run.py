@@ -24224,6 +24224,60 @@ gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.
     return port, here, inside, server, alive
 
 
+def test_owner_at_the_main_screen(s):
+    """The owner is an admin there by a browser, whatever was said of somebody else who had
+    that place: for as long as they are there, and nothing of it is kept."""
+    port, here, inside, server, alive = door_with_a_sign_in(s, {
+        "127.0.0.2": machine("127.0.0.2", 7, "me@example.com", "Sam")})
+    alex = Own(s, "Alex", home=True)
+    at = lambda: {p["cursor"]: p for p in s.cmd("people")["people"] if p["here"] and p["cursor"]}
+
+    def comes():
+        """Somebody with a mouse of their own, and the cursor they are given."""
+        before, wire = set(at()), Wire(os.path.join(s.runtime, "wayland-0"))
+        wire.mouse()
+        wire.move(400, 300)
+        return wire, max(wait_for(lambda: set(at()) - before, "another mouse"))
+
+    def saved():
+        with open(os.path.join(s.dir, ".config", "qoo", "settings")) as file:
+            return [line for line in file if line.startswith("seat.")]
+
+    # (The first mouse is that of whoever is there already.)
+    first = Wire(os.path.join(s.runtime, "wayland-0"))
+    first.mouse()
+    first.move(300, 300)
+    wait_for(lambda: round(s.cursors()[1]["x"]) == 300, "the first mouse")
+    wire, two = comes()
+    s.cmd("person", at()[two]["id"], "admin", "off")
+    before = saved()
+    assert before == [f"seat.{two} = plain\n"], before
+    wire.line.close()
+    wait_for(lambda: two not in at(), "them to be gone")
+    # Whoever comes next has that place as it was left.
+    wire, again = comes()
+    assert again == two and not at()[two]["admin"]
+    wire.line.close()
+    wait_for(lambda: two not in at(), "them to be gone")
+    mine = Browser(port, "screen=main", come_from="127.0.0.2")
+    view = mine.viewer()
+    view.pointer(500, 400)
+    wait_for(lambda: two in at(), "the owner at the main screen")
+    assert at()[two]["admin"], at()
+    # So the homes of others are theirs to go to, by the button for it.
+    desk = Desk(s, two)
+    at_desk_visit(s, desk, "Alex")
+    # Nobody takes it from them; and it is not kept for whoever is there next.
+    assert not s.q.cmd("person", at()[two]["id"], "admin", "off")["ok"]
+    assert s.q.cmd("person", at()[two]["id"], "admin", "on")["ok"] and saved() == before
+    mine.close()
+    wait_for(lambda: two not in at(), "the owner to leave")
+    wire, again = comes()
+    assert again == two and not at()[two]["admin"] and saved() == before
+    for name in ("", "qoo-viewer-", "x" * 35):
+        assert not s.q.cmd("person", "viewer", name)["ok"], name
+
+
 def test_signing_in_at_the_door(s):
     """With a sign-in, the page is told who somebody is by where they come from.
     What they say themselves counts for nothing."""
@@ -29937,7 +29991,7 @@ TESTS = [
     test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
-    test_who_is_at_the_other_end, test_the_gate_closes, test_https_at_the_door, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
+    test_who_is_at_the_other_end, test_the_gate_closes, test_https_at_the_door, test_owner_at_the_main_screen, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
     test_a_copy_starts_in_its_place,
     test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_fit_the_whole_window, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,

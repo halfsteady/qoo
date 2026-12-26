@@ -158,6 +158,16 @@ static struct qoo_cursor *keys_of(struct qoo_device *device) {
 	return in;
 }
 
+/* Is the owner of this machine at that cursor, by a browser that shows the main screen? */
+static void owner_here(struct qoo_cursor *cursor) {
+	struct qoo_device *device;
+	bool here = false;
+	wl_list_for_each(device, &cursor->server->devices, link) {
+		here = here || (device->owners && device->cursor == cursor);
+	}
+	qoo_person_vouched(cursor->who, here);
+}
+
 void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	if (device->guest) {
 		return; // (a guest's never moves any cursor but theirs)
@@ -185,6 +195,7 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	device->cursor = cursor;
 	wlr_log(WLR_INFO, "device %u (%s) -> cursor %u", device->id,
 		device->wlr_device->name ? device->wlr_device->name : "?", cursor->id);
+	owner_here(cursor);
 	qoo_panel_update(device->server);
 
 	if (!old) {
@@ -200,6 +211,8 @@ void qoo_device_assign(struct qoo_device *device, struct qoo_cursor *cursor) {
 	keys_follow(device, NULL);
 	if (!old->persistent && !qoo_cursor_has_devices(old)) {
 		qoo_cursor_destroy(old);
+	} else {
+		owner_here(old);
 	}
 }
 
@@ -1055,6 +1068,8 @@ static void device_handle_destroy(struct wl_listener *listener, void *data) {
 		keys_follow(device, NULL);
 		if (!cursor->persistent && !qoo_cursor_has_devices(cursor)) {
 			qoo_cursor_destroy(cursor);
+		} else {
+			owner_here(cursor);
 		}
 	}
 	if (device->guest) {
@@ -1129,6 +1144,8 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 	device_create(server, wlr_device, group, false);
 }
 
+static bool is_owners(struct qoo_server *server, struct wl_client *client);
+
 void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
 		struct wlr_seat *seat, struct wl_resource *resource) {
 	struct wl_client *client = wl_resource_get_client(resource);
@@ -1137,6 +1154,7 @@ void qoo_vkbd_new(struct qoo_server *server, struct wlr_keyboard *keyboard,
 	uint32_t audience = qoo_audience_let_act(server, client);
 	if (device) {
 		device->by = client;
+		device->owners = !audience && is_owners(server, client);
 	}
 	if (device && audience) {
 		qoo_guest_take(device, audience, resource);
@@ -1153,6 +1171,7 @@ static void server_new_vptr(struct wl_listener *listener, void *data) {
 	uint32_t audience = qoo_audience_let_act(server, client);
 	if (device) {
 		device->by = client;
+		device->owners = !audience && is_owners(server, client);
 	}
 	if (device && audience) {
 		pointer_remove_wake(device);
@@ -1192,6 +1211,25 @@ bool qoo_viewer_line(const struct wl_client *client) {
 	struct sockaddr_un at;
 	return abstract_name((struct wl_client *)client, &at) == sizeof(prefix) - 1 + 24 &&
 		!memcmp(at.sun_path + 1, prefix, sizeof(prefix) - 1);
+}
+
+/* The program of that name, which is not there yet, shows the main screen to whoever this
+ * machine belongs to. (The name is a new one each time, made up by whoever starts it: so
+ * nobody else has it.) */
+bool qoo_viewer_owner(struct qoo_server *server, const char *name) {
+	if (strncmp(name, "qoo-viewer-", 11) || strlen(name) != sizeof(server->owners[0]) - 1) {
+		return false;
+	}
+	strcpy(server->owners[server->nowners++ % 24], name);
+	return true;
+}
+
+static bool is_owners(struct qoo_server *server, struct wl_client *client) {
+	bool is = false;
+	for (int i = 0; i < 24; i++) {
+		is = is || (server->owners[i][0] && came_from(client, server->owners[i]));
+	}
+	return is;
 }
 
 /* The cursor of somebody who looks at a screen from elsewhere, by the program that shows
