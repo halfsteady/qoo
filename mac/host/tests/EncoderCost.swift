@@ -189,6 +189,8 @@ private func frame(_ pixels: Pixels, phase: Int, scroll: Bool) throws -> CVPixel
 }
 
 @main @MainActor struct EncoderCost {
+    nonisolated static let requireHardware = CommandLine.arguments.last == "--hardware"
+
     static func main() async {
         do { try await measure() }
         catch {
@@ -199,14 +201,12 @@ private func frame(_ pixels: Pixels, phase: Int, scroll: Bool) throws -> CVPixel
 
     static func measure() async throws {
         let args = CommandLine.arguments
-        guard args.count == 5, let n = Int(args[1]), [1, 4, 8].contains(n),
+        guard args.count == (requireHardware ? 6 : 5), let n = Int(args[1]), [1, 4, 8].contains(n),
               let w = Int(args[2]), [1280, 2560].contains(w), ["caret", "scroll", "idle", "link"].contains(args[3]),
               let seconds = Int(args[4]), (1...60).contains(seconds) else {
-            throw VideoError("encoder-cost 1|4|8 1280|2560 caret|scroll|idle|link seconds")
+            throw VideoError("encoder-cost 1|4|8 1280|2560 caret|scroll|idle|link seconds [--hardware]")
         }
-        #if QOO_REQUIRE_HARDWARE
-        print("Hardware encoding explicitly required")
-        #endif
+        if requireHardware { print("Hardware encoding explicitly required") }
         let pixels = Pixels(width: w, height: w == 1280 ? 800 : 1440)
         let bank = try (0..<8).map { try frame(pixels, phase: $0, scroll: args[3] == "scroll" || args[3] == "link") }
         let baseline = footprint()

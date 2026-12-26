@@ -112,8 +112,8 @@ consider releasing an idle encoder and forcing a keyframe on resume.
 
 ## Reproduce
 
-From `mac/host`, build the headless executables with
-`make build/encoder-cost build/encoder-hardware-check`. Run one at a time.
+From `mac/host`, build the headless executable with `make build/encoder-cost`.
+Run one case at a time.
 
 ```sh
 build/encoder-cost 4 1280 caret 55
@@ -121,7 +121,7 @@ build/encoder-cost 8 2560 scroll 55
 build/encoder-cost 8 2560 idle 28
 build/encoder-cost 1 2560 link 18
 build/encoder-cost 8 2560 link 35
-build/encoder-hardware-check 8 2560 scroll 4
+build/encoder-cost 8 2560 scroll 4 --hardware
 ```
 
 Choose 1, 4 or 8 streams, width 1280 or 2560, then the pattern and

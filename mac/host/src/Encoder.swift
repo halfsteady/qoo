@@ -31,11 +31,14 @@ final class Encoder: PictureEncoder {
             throw VideoError("NV12 dimensions must be positive even integers within Int32")
         }
         var result: VTCompressionSession?
-        #if QOO_REQUIRE_HARDWARE
-        let spec = [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true,
-                    kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
+        let options = lowLatency ? [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary : nil
+        #if QOO_ENCODER_COST
+        let spec = EncoderCost.requireHardware
+            ? [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true,
+               kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
+            : options
         #else
-        let spec = lowLatency ? [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary : nil
+        let spec = options
         #endif
         try requireOK(VTCompressionSessionCreate(
             allocator: nil, width: w, height: h,
