@@ -565,9 +565,9 @@ is the memory for it. By hand: `qooctl audience 1 size 390x750@3`.
 A page that is reloaded, or a laptop that was shut for a moment, finds its
 screen as it was. Who comes back later starts on the desktop they were on, and
 the windows they had are still there: windows belong to the desktops. On the
-own screens there is no overview of all desktops, map or live notification
-banner. Tap the clock or choose *Notifications* in the desktop list to
-catch up.
+own screens there is no overview of all desktops or map. Notifications from
+apps appear in the corner. Tap the clock or choose *Notifications* in the
+desktop list to catch up.
 
 *Clipboard* at the bottom takes text from the device you are at to your clipboard in
 qoo, and the other way, each time you say so. Nothing is passed on by itself. *Type*

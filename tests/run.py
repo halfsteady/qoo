@@ -17781,6 +17781,33 @@ test_people_are_known_by_name.settings = (
     "person.1=Alex|see|#102030\nperson.2=Robin|#102030\n")
 
 
+def test_removing_a_place_forgets_its_name_and_colour(s):
+    """Whoever is given the number next is somebody else."""
+    two = s.new_cursor()
+    before = s.cursors()[two]
+    s.cmd("cursor-name", two, "Bench")
+    s.cmd("cursor-color", two, "#123456")
+    assert s.cmd("settings")["settings"][f"qooer.{two}"] == "Bench|#123456"
+    s.cmd("cursor-remove", two)
+
+    def check(q):
+        assert q.new_cursor() == two
+        now = q.cursors()[two]
+        assert (now["name"], now["color"]) == (before["name"], before["color"]), now
+        settings = q.cmd("settings")["settings"]
+        assert f"qooer.{two}" not in settings and settings["qooer.3"] == "Desk|#102030"
+
+    check(s)
+    again = Session("removed-name", settings=read(s.env["QOO_SETTINGS"]))
+    try:
+        check(again)
+    finally:
+        again.close()
+
+
+test_removing_a_place_forgets_its_name_and_colour.settings = "qooer.3=Desk|#102030\n"
+
+
 def test_cursor_removed_while_a_monitor_is_away(s):
     """Removing a seat also removes its exceptions on unplugged monitors.
     A new mouse with the same number starts fresh."""
@@ -17797,6 +17824,8 @@ def test_cursor_removed_while_a_monitor_is_away(s):
         assert settings["desktop_access.HDMI-A-1"] == "n:c:2=see,c:20=box||*=see|", settings
         assert "desktop_access.DP-1" not in settings
         assert "desktop_access.HEADLESS-1" not in settings
+        assert settings["desktop_closed.DP-2"] == "|20||12", settings
+        assert "desktop_closed.DP-3" not in settings
         another = q.new_cursor("Another")
         assert another == two and admin(q, another)
 
@@ -17811,7 +17840,8 @@ def test_cursor_removed_while_a_monitor_is_away(s):
 test_cursor_removed_while_a_monitor_is_away.settings = (
     "person.1=c:2|see|#123456\ndesktops.HEADLESS-1=|||\ndesktop_access.HEADLESS-1=|c:2=nothing||\n"
     "desktop_access.HDMI-A-1=n:c:2=see,c:2=use,c:20=box|c:2=see|*=see,c:2=nothing|\n"
-    "desktop_access.DP-1=||c:2=see|\n")
+    "desktop_access.DP-1=||c:2=see|\n"
+    "desktop_closed.DP-2=2|2,20,2||12,2\ndesktop_closed.DP-3=||2|\n")
 
 
 def test_what_was_closed_before_is_closed(s):
@@ -26319,6 +26349,22 @@ def test_the_qooers_app_pictures(s):
     s.alive()
 
 
+def test_admin_button_at_a_limited_place(s):
+    """The same button opens different pages for two people at the monitor."""
+    s.cmd("person", "signed", "owner", "ts:7", "sam@example.com", "Sam")
+    two = s.new_cursor("Bench")
+    s.cmd("person", person(s, two), "admin", "off")
+    for cursor, page, words in [(1, "qooers", "all qooers"), (two, "settings", "who is here")]:
+        x, y = panel_item(s, "admin")
+        s.cmd("move", cursor, x, y)
+        tip = wait_for(lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == cursor)["text"], "Admin tip")
+        s.cmd("click", cursor, x, y)
+        assert sheet(s, cursor)["kind"] == page
+        assert words in tip, tip
+        s.cmd("key", cursor, "Escape")
+        s.cmd("move", cursor, 250, 300)
+
+
 def test_the_qooers_app_is_for_admins(s):
     """Others get to see who is here, and nothing of what an admin has open; and somebody
     who is no admin any more has it no longer."""
@@ -29983,6 +30029,7 @@ TESTS = [
     test_many_named_accounts,
     test_first_owner_at_capacity,
     test_people_are_known_by_name,
+    test_removing_a_place_forgets_its_name_and_colour,
     test_cursor_removed_while_a_monitor_is_away,
     test_what_was_closed_before_is_closed,
     test_lending_is_an_admin_page,
@@ -30033,6 +30080,7 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_two_admins_check_the_same_box, test_two_admins_change_permissions, test_two_admins_choose_the_same_permission,
+    test_admin_button_at_a_limited_place,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
     test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,

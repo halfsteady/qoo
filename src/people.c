@@ -173,6 +173,11 @@ void qoo_person_removed(struct qoo_server *server, uint32_t seat) {
 			qoo_kept_save(server);
 			qoo_gives_save(server);
 			seat_save(server, seat, NULL);
+			char key[32];
+			snprintf(key, sizeof(key), "qooer.%u", seat);
+			if (qoo_setting_get(server, key)) {
+				qoo_setting_set(server, key, NULL);
+			}
 			qoo_reopen_removed(server, seat);
 			return;
 		}

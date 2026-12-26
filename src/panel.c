@@ -1333,7 +1333,11 @@ static void tip_text(struct qoo_cursor *cursor, char *text, size_t size) {
 	} else if (cursor->hover_kind == PANEL_CLOCK) {
 		SAY("Recent notifications");
 	} else if (cursor->hover_kind == PANEL_ADMIN) {
-		SAY("This is the admin screen: only you can join it\nClick for all qooers and what they may do");
+		if (qoo_cursor_admin(cursor)) {
+			SAY("This is the admin screen: only you can join it\nClick for all qooers and what they may do");
+		} else {
+			SAY("This is the admin screen\nClick to see who is here");
+		}
 	} else if (cursor->hover_kind == PANEL_OVERVIEW) {
 		SAY("All desktops\n%s+Ctrl+Up, or three fingers up on a touchpad",
 			server->mod == WLR_MODIFIER_ALT ? "Alt" : "Super");

@@ -1294,16 +1294,18 @@ bool qoo_access_saved_at(struct qoo_server *server, uint32_t seat) {
 }
 
 /* Rename or forget an entry on every saved desktop, including those of
- * monitors that are not connected. The prefix includes the '='. */
+ * monitors that are not connected. The old lists hold just the numbers,
+ * the others have a prefix ending in '='. */
 static void update_saved(struct qoo_server *server, const char *its, const char *name) {
-	static const char desktops[] = "desktop_access.";
+	bool old = !strchr(its, '=');
+	const char *desktops = old ? "desktop_closed." : "desktop_access.";
 	size_t n = strlen(its);
 	bool save = false;
 	/* Deleting a setting moves the last one into its place. */
 	for (int i = server->nkv - 1; i >= 0; i--) {
 		char *text = NULL, *said;
 		size_t size;
-		if (strncmp(server->kv[i].key, desktops, sizeof(desktops) - 1) ||
+		if (strncmp(server->kv[i].key, desktops, strlen(desktops)) ||
 				!strstr(server->kv[i].value, its)) {
 			continue;
 		}
@@ -1314,7 +1316,7 @@ static void update_saved(struct qoo_server *server, const char *its, const char 
 			fputs(d ? "|" : "", out);
 			bool first = true;
 			while ((said = strsep(&row, ","))) {
-				bool this = !strncmp(said, its, n);
+				bool this = old ? !strcmp(said, its) : !strncmp(said, its, n);
 				changed = changed || this;
 				if (!said[0] || (this && !name)) {
 					continue;
@@ -1348,6 +1350,8 @@ void qoo_access_renamed(struct qoo_server *server, const char *was, const char *
 void qoo_access_removed(struct qoo_server *server, uint32_t seat) {
 	char its[32];
 	snprintf(its, sizeof(its), "c:%u=", seat);
+	update_saved(server, its, NULL);
+	snprintf(its, sizeof(its), "%u", seat);
 	update_saved(server, its, NULL);
 }
 
