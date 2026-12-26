@@ -244,8 +244,7 @@ extension WindowSession: DesktopSession {
             }
             return
         }
-        capture = WindowCapture(filter: filter, window: window, session: session) { [weak self] error in
-            diagnostic("Window stream failed: \(error)")
+        capture = WindowCapture(filter: filter, window: window, session: session) { [weak self] _ in
             self?.stop("Window stream stopped")
         }
         do {
@@ -254,8 +253,7 @@ extension WindowSession: DesktopSession {
             if socket != nil && !session.peer.ended {
                 event?(.sharing(app.applicationName, window.windowID))
                 if event == nil {
-                    let name = app.applicationName.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
-                    diagnostic("Sharing \(String(name.prefix(80))) window \(window.windowID). Ctrl-C stops sharing.")
+                    diagnostic("Sharing one window. Ctrl-C stops sharing.")
                 }
             }
         } catch { stop("Cannot publish window") }

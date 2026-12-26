@@ -68,6 +68,8 @@ extension DoorTests {
         for mode in ["viewer", "stop", "apps", "brief", "replace", "refused", "limited", "remove"] {
             try await command(mode)
             let apps = ["apps", "brief"].contains(mode) ? TrialApps() : nil
+            var stages = [TrialStage]()
+            host.progress = { stages.append($0) }
             host.startDoor(site: site, id: id, store: store, apps: apps, folder: folder)
             presses += 1
             if mode == "limited" {
@@ -123,6 +125,12 @@ extension DoorTests {
             }
             try await wait { host.phase == .idle }
             try check(host.doorOrigin == nil && host.viewer == nil && host.selection == nil && !host.allowInput)
+            if apps != nil { try check(stages.isEmpty) }
+            if mode == "stop" {
+                try check(stages.first == .starting && stages.contains(.waiting)
+                    && stages.contains(.sharing) && stages.last == .ended)
+            }
+            if mode == "refused" { try check(stages == [.starting, .shareFailed]) }
             try check(await store.loads == presses)
             if mode == "refused" { try check(host.problem?.contains("Tailscale") == true) }
             if mode == "remove" {

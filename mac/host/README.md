@@ -25,12 +25,17 @@ the same socket and lock. Starting a second host leaves the first alone.
 
 ### Optional pairing and sharing over HTTPS
 
+For a first test, follow [Five minutes with one Mac window](first-try.md).
+
 Pairing is off by default. To compile the optional binary alone, run
 `make -C mac/host build/QooMacHostPairing`. To package it instead, use
 `make -C mac/host PAIRING=1 host-app`. To build and install this variant
 use `make -C mac/host PAIRING=1 install`. It opens the pairing window on
 launch unless you previously chose to start SSH app sharing automatically.
 The SSH menu actions stay separate. Stop any active sharing first.
+Both builds keep the same app list and SSH relay path. As in the default
+build, a changed list or an app that fails identity verification clears
+automatic sharing on launch. Review your choices before enabling it again.
 
 1. Choose **Qoo → Pair or Share via qoo…**. Enter the full HTTPS site, such as
    `https://computer.example:6082`, without a page or sign-in details.
@@ -92,8 +97,9 @@ It exercises the setup steps and Forget with an in-memory store and
 records the approval URL in place of opening a browser. The live UI and
 Keychain remain untested. Both WS and WSS trials compare pairing codes
 and check idle pongs, split records, a multi-message response and removal.
-They also exercise the menu host with a simulated
-picker, two synthetic frame payloads, a second viewer, both stop directions,
+Sharing tests route both Mac endpoints through the separate `--macs`
+socket and leave the ordinary socket absent. They exercise the menu
+host with a simulated picker, two synthetic frame payloads, a second viewer, both stop directions,
 a new selection after a lost connection, input reset after an app disconnect,
 the short-session pause, connection replacement and removal during sharing.
 The trial simulates HTTP 403, 409 (older doors), 429 and 503 at the door
@@ -330,6 +336,13 @@ requests no activation. The app itself can still take focus or decide
 whether to create a window.
 
 ### Local window diagnostics
+
+The pairing build records fixed `trial=` stages at launch, during setup
+and when sharing a single window via qoo. From the repository root,
+`python3 mac/host/first_try.py` prints up to 16 recognized stages since
+the last recorded launch, without timestamps or values from the session.
+It may miss stages if the log rolled over or writing failed. Keep the
+raw log private. App diagnostics can identify installed apps.
 
 In app mode the host writes changes to `~/.qoo-share/windows.log` on the
 Mac. Each window entry includes the time in Unix seconds, the app bundle ID,

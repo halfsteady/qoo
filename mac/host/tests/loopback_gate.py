@@ -51,7 +51,7 @@ def context(directory, label):
 
 
 @contextlib.asynccontextmanager
-async def loopback(gate, site, owner, folder):
+async def loopback(gate, site, owner, folder, *, split=False):
     # The production gate reads Linux TCP_USER_TIMEOUT. macOS lacks it.
     if not hasattr(socket, "TCP_USER_TIMEOUT"):
         gate.socket = SimpleNamespace(**vars(socket), TCP_USER_TIMEOUT=-1)
@@ -67,7 +67,13 @@ async def loopback(gate, site, owner, folder):
 
     gate.who_is = identity
     path = str(Path(folder) / "door")
-    front = gate.Gate(SimpleNamespace(door=path, tailscaled=None))
+    options = SimpleNamespace(door=path, tailscaled=None)
+    if split:
+        # Leave the ordinary socket absent. Both Mac endpoints must route
+        # through the separate --macs socket for the trial to succeed.
+        options.door = str(Path(folder) / "unused")
+        options.macs = path
+    front = gate.Gate(options)
     back = await asyncio.start_unix_server(site.meet_from_gate, path)
     active = set()
     errors = []

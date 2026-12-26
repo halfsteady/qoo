@@ -4,6 +4,7 @@ import SystemConfiguration
 
 #if !QOO_PREVIEW
 @MainActor final class PairWindow: NSObject, NSWindowDelegate {
+    var progress: (TrialStage) -> Void = { _ in }
     var share: ((DoorSite, String, any PairStore, Bool) -> Bool)?
     private let store = LocalPairs()
     private lazy var setup = PairSetup(
@@ -13,6 +14,7 @@ import SystemConfiguration
 
     func show() {
         if window == nil {
+            setup.progress = progress
             let view = PairView(model: setup, close: { [weak self] in self?.close() },
                                 share: { [weak self] apps in self?.start(apps: apps) })
             let controller = NSHostingController(rootView: view)
