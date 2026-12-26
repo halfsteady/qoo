@@ -71,7 +71,7 @@ async function pairing(page, width) {
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base);
   assert.equal(await page.innerText('#code'), '012345');
   assert.equal(await page.innerText('#macs .status'), 'Offline');
-  assert.match(await page.innerText('.build'), /make -C mac\/host install/);
+  assert.match(await page.innerText('.build'), /make -C mac\/host PAIRING=1 install/);
   await fits();
 
   await page.click('#approve');

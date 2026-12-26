@@ -1,8 +1,8 @@
 # Qoo Mac Host through the door, v1
 
-This is the contract for the Mac app. The Linux side is there. On the Mac, pairing
-is in the host only when it is built with `PAIRING=1`, and windows still go over
-SSH: nothing is shared this way yet.
+This is the contract for the Mac app. Both sides are there. On the Mac it is in the
+host only when that is built with `PAIRING=1`, and it has been tried with pretend
+windows only, not yet from a real Mac.
 Use the owner's qoo address including its port. Both Mac and browser must
 reach the same qoo-gate signed in as the machine owner. The gate supplies
 identity on every connection. Never send a browser cookie or follow redirects

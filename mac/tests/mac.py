@@ -2876,7 +2876,7 @@ def test_mac_door_owner(s):
     s.cmd("person", guest, "admin", "on")
     assert page(port, "/api/here", "127.0.0.2")["you"]["admin"]
     assert page(port, "/api/here")["macs"]
-    assert b"make -C mac/host install" in page(port, "/mac")
+    assert b"make -C mac/host PAIRING=1 install" in page(port, "/mac")
     assert page(port, "/mac.js") and page(port, "/mac.css")
     for source in ("127.0.0.2", "127.0.0.3"):
         assert "macs" not in page(port, "/api/here", source)

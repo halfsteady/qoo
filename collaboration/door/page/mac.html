@@ -51,14 +51,14 @@
           </section>
         </template>
         <div class="build">
-          <p>You’ll need an upcoming version of Qoo Mac Host to connect here. To build today’s version, run this in the qoo folder on your Mac.</p>
-          <code>make -C mac/host install</code>
+          <p>Get the app first. Run this in the qoo folder on your Mac. It builds <strong>Qoo Mac Host</strong> and puts it into Applications in your home folder.</p>
+          <code>make -C mac/host PAIRING=1 install</code>
         </div>
         <ol>
-          <li><div>Open <strong>Qoo Mac Host</strong> on your Mac. Enter this address.<div class="copy"><code id="address"></code><button id="copy" type="button">Copy</button></div><span id="copied" role="status"></span></div></li>
-          <li><div>Compare the codes on both screens. If they match, approve the request here.</div></li>
-          <li><div>On the Mac, choose what to share. Start with <strong>Share One Window…</strong>: it needs no permissions. To share whole apps, the Mac asks for access first. Use the switch on the Mac to allow typing and clicking where supported.</div></li>
-          <li><div>In qoo, open <strong>Apps → Mac windows</strong> on the desktop you want. Anyone who shares that desktop may see the windows.</div></li>
+          <li><div>Open <strong>Qoo Mac Host</strong>. In <strong>Pair with qoo</strong>, enter this address.<div class="copy"><code id="address"></code><button id="copy" type="button">Copy</button></div><span id="copied" role="status"></span></div></li>
+          <li><div>Press <strong>Review Site</strong>, then <strong>Get Pairing Code</strong>. This page opens on the Mac. If both codes match, approve.</div></li>
+          <li><div>On the Mac, <strong>Share One Window…</strong> lets you look at a window. <strong>Start App Sharing…</strong> is for whole apps, and for typing where it works. It needs access on the Mac first.</div></li>
+          <li><div>In qoo, open <strong>Apps → Mac windows</strong> on the desktop you want, then choose the window on the Mac. Anyone who shares that desktop may see it.</div></li>
         </ol>
         <a class="back" href="/">← Back to qoo</a>
       </section>
