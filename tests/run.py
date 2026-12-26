@@ -17824,6 +17824,8 @@ def test_cursor_removed_while_a_monitor_is_away(s):
         assert settings["desktop_access.HDMI-A-1"] == "n:c:2=see,c:20=box||*=see|", settings
         assert "desktop_access.DP-1" not in settings
         assert "desktop_access.HEADLESS-1" not in settings
+        assert settings["desktop_closed.DP-2"] == "|20||12", settings
+        assert "desktop_closed.DP-3" not in settings
         another = q.new_cursor("Another")
         assert another == two and admin(q, another)
 
@@ -17838,7 +17840,8 @@ def test_cursor_removed_while_a_monitor_is_away(s):
 test_cursor_removed_while_a_monitor_is_away.settings = (
     "person.1=c:2|see|#123456\ndesktops.HEADLESS-1=|||\ndesktop_access.HEADLESS-1=|c:2=nothing||\n"
     "desktop_access.HDMI-A-1=n:c:2=see,c:2=use,c:20=box|c:2=see|*=see,c:2=nothing|\n"
-    "desktop_access.DP-1=||c:2=see|\n")
+    "desktop_access.DP-1=||c:2=see|\n"
+    "desktop_closed.DP-2=2|2,20,2||12,2\ndesktop_closed.DP-3=||2|\n")
 
 
 def test_what_was_closed_before_is_closed(s):
