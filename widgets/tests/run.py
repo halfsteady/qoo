@@ -1634,6 +1634,55 @@ def test_failed_widget_checks():
         asyncio.run(run(folder))
 
 
+def test_gallery_removed():
+    """A gallery refresh need only read the last twelve removals its owner may see."""
+    import asyncio
+    import tempfile
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub, library
+
+    async def run():
+        who = {"id": 1, "cursor": 1, "admin": True}
+        h = SimpleNamespace(widgets={}, held={}, took={}, people=AsyncMock(return_value=[who]),
+                            qoo=SimpleNamespace(cmd=AsyncMock(return_value={})),
+                            maker=SimpleNamespace(there=lambda: False))
+        g = hub.Gallery(h, 1, 1, None)
+        g.view = "on"
+        for n in range(24):
+            kept = library.Kept.new({"version": 1, "name": str(n)})
+            kept.remove()
+            os.utime(os.path.join(library.home(), "gone", kept.id), (n + 1, n + 1))
+            if not n:
+                first = kept.id
+                h.took[first] = 1
+        with patch.object(library, "read_json", wraps=library.read_json) as read:
+            await g.put()
+            assert [r["name"] for r in g.told["gone"]] == [str(i) for i in range(23, 11, -1)]
+            read.reset_mock()
+            with patch.object(os, "listdir", wraps=os.listdir) as scan:
+                await g.put()
+                assert read.call_count <= 12, read.call_count
+                scan.assert_not_called()
+        who["admin"] = False
+        await g.put()
+        assert [r["id"] for r in g.told["gone"]] == [first]
+        library.Kept.back(first)
+        await g.put()
+        assert not g.told["gone"]
+        who["admin"] = True
+        await g.put()
+        kept = library.Kept.new({"version": 1, "name": "Latest", "kept": "home=person:2"})
+        kept.remove()
+        await g.put()
+        assert g.told["gone"][0]["id"] == kept.id
+        assert g.told["gone"][0]["icon"] == "lock"
+
+    with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, QOO_WIDGETS_DATA=folder):
+        asyncio.run(run())
+
+
 def test_gallery_pictures():
     """The limit is on outstanding requests, including local thumbnails."""
     import asyncio

@@ -177,14 +177,45 @@ class Kept:
         return cls(id)
 
 
-def gone():
-    """[{id, name, icon, at}]: those that can be brought back, the last one first."""
-    found, folder = [], os.path.join(home(), "gone")
-    for id in os.listdir(folder) if os.path.isdir(folder) else []:
-        about = read_json(about_file(os.path.join(folder, id)), None)
-        if about and (about.get("version") or about.get("page")):
-            found.append({"id": id, "name": about.get("name", "Widget"), "icon": about.get("icon", "square"), "at": int(os.stat(os.path.join(folder, id)).st_mtime)})
-    return sorted(found, key=lambda w: -w["at"])
+class Removed:
+    """The last twelve removed widgets for one gallery."""
+
+    def __init__(self):
+        self.stamp = self.ids = None
+
+    def recent(self, admin, mine):
+        folder = os.path.join(home(), "gone")
+        try:
+            info = os.stat(folder)
+        except FileNotFoundError:
+            self.stamp = self.ids = None
+            return []
+        # A removal or a restore moves a directory in or out of gone/.
+        # Between changes keep just the IDs, never the names or permissions.
+        stamp = (info.st_ino, info.st_mtime_ns, info.st_nlink, admin)
+        if self.stamp == stamp:
+            ids = self.ids
+        else:
+            ids = os.listdir(folder)
+        times = {}
+        for id in ids:
+            if not admin and not mine(id):
+                continue
+            try:
+                times[id] = os.stat(os.path.join(folder, id)).st_mtime_ns
+            except FileNotFoundError:
+                continue
+        found = []
+        for id in sorted(times, key=times.get, reverse=True):
+            about = read_json(about_file(os.path.join(folder, id)), None)
+            if about and (about.get("version") or about.get("page")):
+                found.append({"id": id, "name": about.get("name", "Widget"),
+                              "icon": about.get("icon", "square"), "at": times[id] // 10**9})
+                if len(found) == 12:
+                    break
+        self.stamp = stamp if len(found) == min(12, len(times)) else None
+        self.ids = [w["id"] for w in found]
+        return found
 
 
 def all_kept():
