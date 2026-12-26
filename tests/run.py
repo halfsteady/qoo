@@ -20253,6 +20253,91 @@ def test_notify_self(s):
     assert "still-there" not in json.dumps(sheet(s))
 
 
+def app_banner(image):
+    """The text area of the first banner, clear of the bar and the sender's icon."""
+    return image.crop((image.width - 300, 54, image.width - 32, 96)).tobytes()
+
+
+def test_own_app_banner(s):
+    """An update from one app replaces its banner. The right button puts it
+    away and the left one also takes this person to the app."""
+    alex = Own(s, "Alex", "1920x1080", home=True)
+    diary = Told(s, alex.cursor)
+    window = diary.new("Diary")
+    other = Told(s, alex.cursor).new("Notes")
+    alex.cmd("focus", other)
+    alex.cmd("move", 100, 500)
+    focus = lambda: s.cursors()[alex.cursor]["focus"]
+    assert focus() == other
+    empty = alex.picture()
+
+    def update(word, before):
+        diary.do("tell", "self:told", word)
+        assert diary.heard("told")
+
+        def changed():
+            image = alex.picture()
+            return image if app_banner(image) != app_banner(before) else None
+
+        return wait_for(changed, f"the top banner to show {word}", timeout=2)
+
+    first = update("Saving", empty)
+    replaced = update("Everything-saved", first)
+    assert app_banner(replaced) != app_banner(empty)
+    below = (1920 - 360, 112, 1920 - 20, 155)
+    assert replaced.crop(below).tobytes() == empty.crop(below).tobytes()
+    assert focus() == other
+
+    point = (1920 - 200, 72)
+    right_click(s, alex.cursor, *point)
+    alex.cmd("move", 100, 500)
+    wait_for(lambda: app_banner(alex.picture()) == app_banner(empty), "the update to go", timeout=2)
+    assert focus() == other and not sheet(s, alex.cursor)
+    alex.cmd("click", *alex.item("clock"))
+    labels = [r["label"] for r in sheet(s, alex.cursor)["rows"] if r["id"].startswith("notice-")]
+    assert len(labels) == 1 and "Everything-saved" in labels[0], labels
+    alex.cmd("sheet", "close")
+    alex.cmd("move", 100, 500)
+    update("New-entry", empty)
+    alex.cmd("click", *point)
+    alex.cmd("move", 100, 500)
+    wait_for(lambda: focus() == window and app_banner(alex.picture()) == app_banner(empty),
+             "Diary to have focus and the banner to go", timeout=2)
+
+
+def test_shared_home_app_banner(s):
+    """A phone user invited to look can read the app's banner until access
+    ends. A loan in that very home, another viewer and the monitor see none."""
+    alex = Own(s, "Alex", "1920x1080", home=True)
+    app = Told(s, alex.cursor)
+    app.new("Planner")
+    here = f"home:{alex.who}"
+    kim = Own(s, "Kim", "390x844", home=True)
+    s.cmd("audience", kim.id, "end")
+    s.cmd("person", kim.who, "desktop", here, 1, "see")
+    kim = Own(s, "Kim", "390x844", home=True)
+    jo = Own(s, "Jo", "390x844", home=True)
+    loan, agent = lend(s, f"screen={here}", "windows=all", "Helper")
+
+    def others():
+        monitor = shot_image(s.cmd("shot", "screen", screen_name(s)))
+        borrowed = shot_image(agent.cmd("shot", "cursor", loan["cursor"]))
+        return app_banner(monitor), app_banner(borrowed), app_banner(jo.picture())
+
+    before = others()
+    phone = app_banner(kim.picture())
+    own = app_banner(alex.picture())
+    app.do("tell", "self:told", "Private-appointment")
+    wait_for(lambda: recent_dot(s, kim), "Kim to be able to read the notice", timeout=2)
+    assert not s.notifications() and others() == before
+    wait_for(lambda: app_banner(kim.picture()) != phone, "the app banner on Kim's phone", timeout=2)
+    wait_for(lambda: app_banner(alex.picture()) != own, "the app banner for Alex", timeout=2)
+    level(s, kim.cursor, "desktop", here, 1, "nothing")
+    wait_for(lambda: app_banner(kim.picture()) == phone, "the revoked banner to disappear", timeout=2)
+    assert app_banner(alex.picture()) != own and not recent_dot(s, kim)
+    assert not s.notifications() and others() == before
+
+
 def test_homes_later_windows(s):
     """An app at home opens more windows after its owner has left, or while they are on a
     shared desktop: those are at home as well, and nobody at the monitor is given them."""
@@ -29156,6 +29241,7 @@ TESTS = [
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
     test_homes_first_hint, test_homes_reopen_minimized, test_homes_reopen_visitor,
+    test_own_app_banner, test_shared_home_app_banner,
     test_notify_self, test_homes_later_windows, test_take_needs_the_right_to_move,
     test_visit_leaves_what_others_hold, test_homes_and_no_shared_desktop, test_unplugged_while_visiting,
     test_an_old_apps_list_locks_nothing, test_view_to_nothing, test_settings_unread,
