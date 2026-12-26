@@ -381,7 +381,7 @@ struct link *link_to_socket(struct wl_event_loop *loop, const char *path,
 	return link;
 }
 
-struct link *link_to_program(struct wl_event_loop *loop, char *const argv[],
+struct link *link_to_program(struct wl_event_loop *loop, char *const argv[], bool quiet,
 		const struct link_handler *handler, void *data) {
 	int pair[2];
 	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) != 0) {
@@ -394,6 +394,10 @@ struct link *link_to_program(struct wl_event_loop *loop, char *const argv[],
 		sigprocmask(SIG_SETMASK, &none, NULL);
 		dup2(pair[1], STDIN_FILENO);
 		dup2(pair[1], STDOUT_FILENO);
+		int nowhere = quiet ? open("/dev/null", O_WRONLY) : -1;
+		if (nowhere >= 0) {
+			dup2(nowhere, STDERR_FILENO); // (it has said the same a few times)
+		}
 		execvp(argv[0], argv);
 		fprintf(stderr, "qoo-mac: cannot run %s: %s\n", argv[0], strerror(errno));
 		_exit(127);

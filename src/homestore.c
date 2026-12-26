@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <glib.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
@@ -24,6 +25,16 @@ struct qoo_home_store {
 	int lock;
 	bool ready;
 	char *records[2], *last;
+	/* Where windows and views are is written every few seconds while somebody moves
+	 * them, and a disk can take its time: so that is not waited for. One at a time;
+	 * what may no longer be so waits until it is written, and comes after it. */
+	struct writing {
+		pthread_t thread;
+		char *path, *text, *sum; // (`text` is NULL: nothing is being written)
+		size_t length;
+		bool ok;
+	} writing;
+	bool late; // there is something newer than what is being written
 };
 
 const char *qoo_homes_records(struct qoo_server *server, bool views) {
@@ -31,12 +42,25 @@ const char *qoo_homes_records(struct qoo_server *server, bool views) {
 	return s && s->records[views] ? s->records[views] : "";
 }
 
-void qoo_homes_update(struct qoo_server *server, bool views, const char *records) {
+static void save(struct qoo_server *server, bool later);
+
+/* What is where. It is in the file when this returns, unless it may be `later`. */
+void qoo_homes_update(struct qoo_server *server, bool views, const char *records, bool later) {
 	struct qoo_home_store *s = server->home_store;
-	if (!s || !s->ready || !strcmp(records, qoo_homes_records(server, views))) return;
-	g_free(s->records[views]);
-	s->records[views] = g_strdup(records);
-	qoo_homes_save(server);
+	if (!s || !s->ready) return;
+	bool same = !strcmp(records, qoo_homes_records(server, views));
+	if (same && (later || (!s->late && !s->writing.text))) return;
+	if (!same) {
+		g_free(s->records[views]);
+		s->records[views] = g_strdup(records);
+	}
+	save(server, later);
+}
+
+/* Every now and then: is there something left to write? */
+void qoo_homes_tick(struct qoo_server *server) {
+	struct qoo_home_store *s = server->home_store;
+	if (s && (s->late || s->writing.text)) save(server, true);
 }
 
 static bool enroll(struct qoo_person *who) {
@@ -114,9 +138,38 @@ bool qoo_home_has_windows(struct qoo_output *out) {
 	return strstr(qoo_homes_records(out->server, false), out->wlr_output->name) != NULL;
 }
 
-void qoo_homes_save(struct qoo_server *server) {
+static bool put(const char *path, const char *text, size_t length) {
+	return g_file_set_contents_full(path, text, length, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+}
+
+static void *put_later(void *data) {
+	struct writing *w = data;
+	w->ok = put(w->path, w->text, w->length);
+	return NULL;
+}
+
+/* What was being written is, or it is not known what is there. False: it still is. */
+static bool written(struct qoo_home_store *s, bool wait) {
+	struct writing *w = &s->writing;
+	if (!w->text) return true;
+	if (wait) pthread_join(w->thread, NULL);
+	else if (pthread_tryjoin_np(w->thread, NULL)) return false;
+	g_free(s->last);
+	s->last = w->ok ? g_steal_pointer(&w->sum) : NULL;
+	if (!w->ok) wlr_log(WLR_ERROR, "Could not save homes");
+	g_clear_pointer(&w->sum, g_free);
+	g_clear_pointer(&w->text, g_free);
+	return true;
+}
+
+static void save(struct qoo_server *server, bool later) {
 	struct qoo_home_store *s = server->home_store;
 	if (!s || !s->ready) return;
+	if (!written(s, !later)) {
+		s->late = true;
+		return;
+	}
+	s->late = false;
 	GString *text = g_string_new(NULL);
 	struct qoo_person *who;
 	wl_list_for_each(who, &server->people, link) {
@@ -138,15 +191,28 @@ void qoo_homes_save(struct qoo_server *server) {
 		g_string_prepend_c(text, '\n');
 		g_string_prepend(text, sum);
 		g_string_prepend(text, MAGIC);
-		if (text->len > MAX_BYTES || !g_file_set_contents_full(s->path, text->str, text->len,
-				G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL)) {
-			wlr_log(WLR_ERROR, "Could not save homes");
+		struct writing *w = &s->writing;
+		*w = (struct writing){.path = s->path, .length = text->len};
+		if (text->len > MAX_BYTES) {
+			wlr_log(WLR_ERROR, "Could not save homes: there is too much of them");
+		} else if (later && (w->text = g_strndup(text->str, text->len)) &&
+				!pthread_create(&w->thread, NULL, put_later, w)) {
+			w->sum = g_steal_pointer(&sum);
 		} else {
-			g_free(s->last);
-			s->last = g_steal_pointer(&sum);
+			g_clear_pointer(&w->text, g_free);
+			if (put(s->path, text->str, text->len)) {
+				g_free(s->last);
+				s->last = g_steal_pointer(&sum);
+			} else {
+				wlr_log(WLR_ERROR, "Could not save homes");
+			}
 		}
 	}
 	g_string_free(text, true);
+}
+
+void qoo_homes_save(struct qoo_server *server) {
+	save(server, false);
 }
 
 /* Parse the whole roster into temporary records. Unrecognized identities stay
@@ -269,7 +335,7 @@ static bool restore(struct qoo_server *server, char *text) {
 	for (int i = 0; i < count; i++) {
 		h = &g_array_index(homes, struct saved_home, i);
 		struct qoo_output *out = qoo_home_create(server, h->id);
-		if (!out) continue;
+		if (!out) return false; // (rather than write a file without it)
 		out->home_new = h->fresh;
 		strcpy(out->desktop_names[0], h->name);
 		out->desktop_color[0] = h->color;
@@ -324,7 +390,8 @@ void qoo_homes_init(struct qoo_server *server) {
 	struct qoo_home_store *s = server->home_store = g_new0(struct qoo_home_store, 1);
 	bool missing = false;
 	s->lock = -1;
-	bool ok = load_store(server, &missing);
+	/* (Without the settings it is not known who is who, and they would lose what is theirs.) */
+	bool ok = !server->settings_unread && load_store(server, &missing);
 	if (!ok) wlr_log(WLR_ERROR, "Cannot read homes, leaving the file alone");
 	/* Before this version, everyone started on a shared desktop. A person
 	 * enrolled since then may still be waiting for their first screen. */

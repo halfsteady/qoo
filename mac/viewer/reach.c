@@ -69,9 +69,10 @@ static bool wait_to_share(struct viewer *viewer) {
 	if (!viewer->staying) {
 		viewer->staying = STAY_SECONDS;
 		say(viewer->paired ?
-			"waiting ten minutes for this Mac. Open Qoo Mac Host and choose what to share" :
-			"it shares nothing now. At the Mac: Qoo in the menu bar, then Start "
-			"App Sharing. Its windows come here by themselves (waiting ten minutes)");
+			"it is not here yet. Open Qoo Mac Host there and choose what to share. "
+			"Its windows open here by themselves in the next ten minutes" :
+			"it shares nothing yet. In the Qoo menu at the Mac choose Start App "
+			"Sharing. Its windows open here by themselves in the next ten minutes");
 	}
 	viewer->parted = true;
 	return true;
@@ -104,7 +105,8 @@ bool reach(struct viewer *viewer) {
 		*word++ = "--stdio";
 		viewer->patience = LOGIN_SECONDS;
 		viewer->link = program ?
-			link_to_program(viewer->loop, ssh, &host_handler, viewer) : NULL;
+			link_to_program(viewer->loop, ssh, viewer->tries >= TRIES_TOLD,
+				&host_handler, viewer) : NULL;
 		free(program);
 	}
 	if (viewer->link) {
@@ -138,8 +140,8 @@ static void parted(struct viewer *viewer, const char *why, bool again) {
 		if (viewer->socket || viewer->met) {
 			say_apart("the connection is over: %s", why);
 		} else {
-			say_apart("it cannot be reached. This, in a terminal, says why:\n"
-				"qoo-mac %s", viewer->mac);
+			say_apart("it cannot be reached. Is it on and awake, with Remote Login "
+				"switched on? In a terminal this says more: qoo-mac %s", viewer->mac);
 		}
 		viewer->status = 1;
 		viewer->done = true;
@@ -275,7 +277,7 @@ void reach_second(struct viewer *viewer) {
 		return;
 	}
 	if (viewer->staying && !--viewer->staying) {
-		fprintf(stderr, "qoo-mac: sharing was not started\n");
+		say("nothing was shared in ten minutes. Choose Mac windows in Apps to try again");
 		viewer->done = true;
 	}
 	if (viewer->refresh && !--viewer->refresh) {

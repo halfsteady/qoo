@@ -2046,7 +2046,8 @@ const char *qoo_plane_command(struct qoo_cursor *cursor, char *rest) {
 	} else if (!strcmp(what, "to")) {
 		struct qoo_toplevel *toplevel = qoo_toplevel_by_id(cursor->server,
 			(uint32_t)atoi(qoo_next_word(&rest)));
-		if (!toplevel || !lies_on(toplevel, output, desktop)) {
+		if (!toplevel || !lies_on(toplevel, output, desktop) ||
+				!qoo_may(cursor, toplevel, QOO_BOX)) {
 			return "no such window on that desktop";
 		}
 		qoo_plane_reveal(cursor, toplevel);

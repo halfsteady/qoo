@@ -477,6 +477,7 @@ struct qoo_server {
 	int desktops;                 // how many a screen starts with
 	struct qoo_kv *kv;            // settings chosen while running (config.c)
 	int nkv;
+	bool settings_unread;         // there is a file of them, and it could not be read
 	bool fullscreen_desktop;      // a full-screen window gets a desktop of its own
 	bool any_full_top;            // some screen has a full-screen window on top
 	/* Controlplaine installs to lend this desktop to (sheet.c). */
@@ -888,6 +889,8 @@ struct qoo_cseat {
 	struct qoo_cursor *keyboard_owner;
 	uint32_t reopen_launch; // other windows of the same launch
 	bool had_window; // it has opened one before: an app that is running
+	uint64_t left_home; // the home (or 0) that its last window to go was on,
+	uint32_t left_by, left_at; // whose that was, and when
 	uint64_t notice_client; // a notification can outlast the connection
 	uint32_t pressed_at; // when a button was last pressed in it
 	/* The cursor that last did something there that can open a window. */
@@ -1105,6 +1108,7 @@ struct qoo_device {
 
 /* config.c */
 void qoo_config_load(struct qoo_server *server);
+void qoo_config_say(struct qoo_server *server);
 const char *qoo_setting_get(struct qoo_server *server, const char *key);
 const char *qoo_desktop_setting_screen(const char *key);
 void qoo_copy_desktop_settings(struct qoo_output *out, const char *from);
@@ -1160,6 +1164,8 @@ uint32_t qoo_notify_window(struct qoo_server *server, const char *who, const cha
 void qoo_notify_private(struct qoo_server *server, pixman_region32_t *hidden);
 uint32_t qoo_notify_from(struct qoo_toplevel *toplevel, const char *summary,
 	const char *body);
+uint32_t qoo_notify_self(struct qoo_server *server, pid_t pid, const char *about,
+	const char *summary, const char *body);
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 	const char *summary, const char *body);
 const char *qoo_notify_add_bus(struct qoo_server *server, const char *path);
@@ -1221,7 +1227,8 @@ bool qoo_home_resize(struct qoo_output *out, int width, int height);
 bool qoo_view_home_room(struct qoo_output *out, int width, int height);
 void qoo_own_match_home(struct qoo_cursor *cursor, struct qoo_output *out);
 const char *qoo_homes_records(struct qoo_server *server, bool views);
-void qoo_homes_update(struct qoo_server *server, bool views, const char *records);
+void qoo_homes_update(struct qoo_server *server, bool views, const char *records, bool later);
+void qoo_homes_tick(struct qoo_server *server);
 struct qoo_output *qoo_reopen_home(struct qoo_server *server, struct qoo_launch *launch);
 void qoo_homes_save(struct qoo_server *server);
 struct qoo_output *qoo_home_make(struct qoo_person *who);
@@ -2193,7 +2200,7 @@ bool qoo_notice_origin(struct qoo_server *server, pid_t pid,
 bool qoo_pid_orphan(struct qoo_server *server, pid_t pid);
 struct qoo_cursor *qoo_cursor_for_pid(struct qoo_server *server, pid_t pid,
 	struct qoo_cseat *self);
-struct qoo_cursor *qoo_cseat_owner_cursor(struct qoo_cseat *cs);
+struct qoo_cursor *qoo_cseat_owner_cursor(struct qoo_cseat *cs, bool certain);
 
 /* foreign.c: what other programs may know and ask about windows */
 void qoo_foreign_init(struct qoo_server *server);

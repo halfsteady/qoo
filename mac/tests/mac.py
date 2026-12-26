@@ -824,7 +824,7 @@ def test_mac_examples(s):
                 assert m[key] == want, (name, field, m)
     opened(s, mac, 51, 1, title="Still here", w=300, h=200)  # (so it took them all)
     assert s.viewer.poll() is None, run.read(s.mac_log)
-    assert "from the Mac: A dialog is open on the Mac" in run.read(s.mac_log)
+    assert "qoo-mac: A dialog is open on the Mac" in run.read(s.mac_log)
 
     def refused(name, data):
         path = os.path.join(s.runtime, name)
@@ -882,7 +882,7 @@ def test_mac_says_why_not(s):
     s.type(1, "abc")
     mac.notice("Open \033]0;x\007 the dialog", 11)
     said = wait_for(lambda: "the dialog" in (t := run.read(s.mac_log)) and t, "the notice")
-    assert said.count("Notes does not get your keys") == 1, said
+    assert said.count("Notes did not take that. If it is in front") == 1, said
     # Where the Mac has said why itself, that is enough.
     b = opened(s, mac, 12, 1, title="B", w=300, h=200)
     mac.notice("Notes is in front on the Mac", 12)
@@ -890,7 +890,7 @@ def test_mac_says_why_not(s):
     s.click_window(1, b.here)
     wait_for(lambda: mac.said("button", 12, down=0), "the click")
     time.sleep(0.2)
-    assert run.read(s.mac_log).count("Notes does not get your keys") == 1, run.read(s.mac_log)
+    assert run.read(s.mac_log).count("Notes did not take that") == 1, run.read(s.mac_log)
     assert "\033" not in said and "\007" not in said, repr(said)
 
 
@@ -908,9 +908,13 @@ def test_mac_lets_one_type_later(s):
     s.click_window(1, w.here)
     s.type(1, "a")
     log = lambda: run.read(s.mac_log)
-    cannot, on, off = "cannot do everything", "lets you type and click", "was switched off at the Mac"
-    wait_for(lambda: cannot in log(), "a word about it")
+    look, cannot = "you can only look at Notes for now", "Notes did not take that. Some things"
+    on, off = "you can type and click in its windows now", "was switched off at the Mac"
+    wait_for(lambda: look in log(), "a word about it")
+    s.type(1, "a")
+    s.click_window(1, w.here)
     assert "only for looking" in log() and on not in log() and off not in log(), log()
+    assert log().count(look) == 1 and cannot not in log(), log()
     mac.heard.clear()
     mac.input, mac.answer = 1, fakemac.PASSED_ON
     mac.status()
@@ -918,10 +922,10 @@ def test_mac_lets_one_type_later(s):
     mac.status()
     s.type(1, "b")
     wait_for(lambda: mac.said("key", 11, text="b"), "a letter")
-    assert len(mac.said("focus")) == 1 and log().count(on) == 1 and log().count(cannot) == 1, log()
+    assert len(mac.said("focus")) == 1 and log().count(on) == 1 and cannot not in log(), log()
     mac.answer = fakemac.UNSUPPORTED
     s.type(1, "cd")
-    wait_for(lambda: log().count(cannot) == 2, "the same word again")
+    wait_for(lambda: log().count(cannot) == 1, "what is so now")
     mac.input = 2
     mac.status()
     wait_for(lambda: off in log(), "a word about that")
@@ -2140,20 +2144,21 @@ def test_mac_says_it_in_qoo(s):
         f.write("#!/bin/sh\nexit 255\n")
     os.chmod(f.name, 0o755)
     assert subprocess.run([BIN, "--notify", "me@mac", "Notes"], env=s.env, timeout=5).returncode == 1
-    wait_for(lambda: said() == [("The Mac me@mac", "It cannot be reached. This, in a terminal, "
-                                 "says why:\nqoo-mac me@mac")], f"the word: {said()}")
+    wait_for(lambda: said() == [("The Mac me@mac", "It cannot be reached. Is it on and awake, with "
+                                 "Remote Login switched on? In a terminal this says more: qoo-mac me@mac")],
+             f"the word: {said()}")
     s.screenshot("word")
     clear()
     mac = mac_with_apps(s)
     mac.input = 0
     connect(s, mac, "--notify", "Notes")
     opened(s, mac, 11, 1, title="A", w=300, h=200)
-    title = "The Mac " + mac.path
+    title = "Mac windows"
     wait_for(lambda: len(said()) == 1 and "Accessibility" in said()[0][1], "a word about input")
     clear()
     mac.notice("Something \\n opened \u00e9\n" + "\u00fc" * 400)
     wait_for(lambda: said(), "the Mac's word")
-    assert said()[0][0] == title and said()[0][1].startswith("From the Mac: Something \\n opened \u00e9 \u00fc"), said()
+    assert said()[0][0] == title and said()[0][1].startswith("Something \\n opened \u00e9 \u00fc"), said()
     clear()
     done = subprocess.run([BIN, "--socket", mac.path, "--notify", "Nonesuch"], env=s.env, timeout=5)
     wait_for(lambda: said(), "the word about Nonesuch")
@@ -2164,11 +2169,39 @@ def test_mac_says_it_in_qoo(s):
     wait_for(lambda: said(), "a word with odd letters")
     assert "called \\nowhere\nnow," in said()[0][1], said()
     clear()
+    # What it says next takes the place of what it said before, and is not lost among it.
+    mac.notice("First")
+    wait_for(lambda: [x[1] for x in said()] == ["First"], "the first word")
+    mac.notice("Second", 11)
+    wait_for(lambda: [x[1] for x in said()] == ["Second"], "the second in its place")
+    mac.answer = fakemac.NO_TURN
+    s.click_window(1, next(iter(s.windows())))
+    mac.notice("Third")
+    wait_for(lambda: [x[1] for x in said()] == ["Third"], "the third")
     for i in range(50):
         mac.notice(f"Complaint {i}")
     wait_for(lambda: "Complaint 49" in run.read(s.mac_log), "all to be read")
     time.sleep(0.2)
-    assert 1 <= len(said()) <= 4, said()
+    assert len(said()) == 1 and int(said()[0][1].split()[1]) < 20, said()
+
+
+def test_mac_says_it_at_home(s):
+    """What there is to say of windows on somebody's own desktop is said to them, not on
+    the monitor."""
+    alex = run.Own(s, "Alex", home=True)
+    mac = mac_with_apps(s)
+    mac.input = 2
+    mac.windows[11] = fakemac.Window(mac, 11, 1, "Page", w=300, h=200, color=GREEN)
+    s.cmd("spawn", alex.cursor, text=f"exec {BIN} --socket {mac.path} --notify Notes")
+    w = wait_for(lambda: next((w for w in s.windows().values() if w["title"] == "Page"), None), "it at home")
+    assert w["home"] == alex.who, w
+    before = s.pixel("before", 1500, 70)
+    mac.notice("A dialog is open", 11)
+    wait_for(lambda: run.recent_dot(s, alex), "a word for Alex")
+    assert not s.cmd("notifications")["notifications"] and s.pixel("after", 1500, 70) == before
+    alex.cmd("click", *alex.item("clock"))
+    rows = [r["label"] for r in run.sheet(s, alex.cursor)["rows"] if r["id"].startswith("notice-")]
+    assert any("A dialog is open" in r for r in rows), rows
 
 
 def test_mac_options(s):

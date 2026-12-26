@@ -13,13 +13,13 @@
 
 #define WORDS_MAX 400 // of a notification
 #define QUIET_SECONDS 30
-#define AT_ONCE 4 // in that time: a Mac that complains without end is heard so often
+#define AT_ONCE 12 // in that time: a Mac that complains without end is heard so often
 
 static const char NAME[] = "qoo-mac: ";
-static const char *about; // NULL: no notifications
+static char title[100]; // empty: no notifications
 
 void say_with_notifications(const char *mac) {
-	about = mac;
+	snprintf(title, sizeof(title), "%s%s", mac ? "The Mac " : "Mac windows", mac ? mac : "");
 }
 
 /* It says something new, and has not said much lately. */
@@ -67,11 +67,13 @@ static void whole_letters(char *text) {
 	text[length] = '\0';
 }
 
-static void show(char *text) {
+/* (qoo shows it to whoever the windows are for, and only the last of them: what
+ * was said before is not true any more, as often as not.) */
+static void show(const char *bundle, char *text) {
 	whole_letters(text);
 	const char *path = getenv("QOO_SOCKET");
 	struct sockaddr_un qoo = { .sun_family = AF_UNIX };
-	if (!about || !path || strlen(path) >= sizeof(qoo.sun_path) || !worth_it(text)) {
+	if (!title[0] || !path || strlen(path) >= sizeof(qoo.sun_path) || !worth_it(text)) {
 		return;
 	}
 	strcpy(qoo.sun_path, path);
@@ -81,8 +83,8 @@ static void show(char *text) {
 	if (!out) {
 		return;
 	}
-	fputs("notify 0 The Mac ", out);
-	put_escaped(out, about);
+	fprintf(out, "notify self:%s ", bundle && !strpbrk(bundle, " \n") ? bundle : "computer");
+	put_escaped(out, title);
 	fputs("\\n", out);
 	text[0] = (char)toupper((unsigned char)text[0]);
 	put_escaped(out, text);
@@ -107,7 +109,17 @@ void say(const char *format, ...) {
 	vsnprintf(text, sizeof(text), format, args);
 	va_end(args);
 	fprintf(stderr, "%s%s\n", NAME, text);
-	show(text);
+	show(NULL, text);
+}
+
+void say_of(const char *bundle, const char *format, ...) {
+	char text[WORDS_MAX];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(text, sizeof(text), format, args);
+	va_end(args);
+	fprintf(stderr, "%s%s\n", NAME, text);
+	show(bundle, text);
 }
 
 void say_apart(const char *format, ...) {
@@ -116,7 +128,7 @@ void say_apart(const char *format, ...) {
 	va_start(args, format);
 	vsnprintf(text, sizeof(text), format, args);
 	va_end(args);
-	show(text);
+	show(NULL, text);
 }
 
 void say_lines(const char *text) {
@@ -134,6 +146,6 @@ void say_lines(const char *text) {
 	}
 	words[length] = '\0';
 	if (length > 0) {
-		show(words);
+		show(NULL, words);
 	}
 }

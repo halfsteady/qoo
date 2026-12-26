@@ -1647,9 +1647,10 @@ static struct qoo_cursor *launched_elsewhere(struct qoo_toplevel *toplevel,
  * nobody else. In order: the cursor that has just done something in this app;
  * the one typing in it; the cursor
  * that launched this process (or typed the command in a terminal that did);
- * the cursor recorded in the process's environment.
+ * the cursor recorded in the process's environment. If there is but one, it can
+ * only be that; unless it has to be `certain`.
  */
-struct qoo_cursor *qoo_cseat_owner_cursor(struct qoo_cseat *cs) {
+struct qoo_cursor *qoo_cseat_owner_cursor(struct qoo_cseat *cs, bool certain) {
 	struct qoo_server *server = cs->server;
 	struct qoo_cursor *actor = qoo_cseat_actor(cs);
 	if (actor || cs->keyboard_owner) {
@@ -1662,7 +1663,34 @@ struct qoo_cursor *qoo_cseat_owner_cursor(struct qoo_cseat *cs) {
 	if (cursor) {
 		return cursor;
 	}
-	return qoo_cursor_count(server) == 1 ? qoo_cursor_first(server) : NULL;
+	return !certain && qoo_cursor_count(server) == 1 ? qoo_cursor_first(server) : NULL;
+}
+
+/* The app has a window on somebody's own desktop, and none anywhere else (or had one a
+ * moment ago, before this). Then what it opens by itself belongs there too, even if
+ * nobody of that home is here now: not on a monitor, before whoever looks at that. */
+static struct qoo_output *at_home(struct qoo_toplevel *toplevel, int *desktop, uint32_t *by) {
+	struct qoo_toplevel *kin = qoo_toplevel_parent(toplevel), *other;
+	struct qoo_cseat *cs = toplevel->cseat;
+	*desktop = 0;
+	if (kin && kin->mapped && kin->output) {
+		*desktop = kin->desktop;
+		*by = kin->opened_by;
+		return kin->output->home ? kin->output : NULL;
+	}
+	kin = NULL;
+	wl_list_for_each(other, &toplevel->server->toplevels, link) {
+		if (other == toplevel || !other->mapped || other->cseat != cs) {
+			continue;
+		}
+		if (!other->output || !other->output->home || (kin && other->output != kin->output)) {
+			return NULL;
+		}
+		kin = kin ? kin : other;
+	}
+	*by = kin ? kin->opened_by : cs->left_by;
+	return kin ? kin->output : cs->left_home && qoo_now_msec() - cs->left_at < 5000 ?
+		qoo_home_host(toplevel->server, cs->left_home) : NULL;
 }
 
 /*
@@ -1791,8 +1819,12 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	 * of yet. The first window of a program is that program's own.) */
 	toplevel->asked = owner || !toplevel->cseat->had_window ||
 		(actor && !qoo_cursor_program(actor));
+	int home_desktop = 0;
+	uint32_t home_by = 0;
+	struct qoo_output *home = launch || toplevel->widget ? NULL :
+		at_home(toplevel, &home_desktop, &home_by);
 	if (!owner && !toplevel->widget) {
-		owner = qoo_cseat_owner_cursor(toplevel->cseat);
+		owner = qoo_cseat_owner_cursor(toplevel->cseat, home != NULL);
 		opened_for(toplevel, owner, OPENED_THERE);
 		struct qoo_cursor *other = launched_elsewhere(toplevel, owner, &direct, &by_name);
 		if (other) {
@@ -1840,6 +1872,12 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	if (restore) {
 		toplevel->output = restore;
 		toplevel->desktop = 0;
+	} else if (home && !start && toplevel->output != home) {
+		toplevel->output = restore = home;
+		toplevel->desktop = home_desktop;
+		if (!owner && !toplevel->loan && !toplevel->opened_by) {
+			qoo_window_opened(toplevel, home_by, 0);
+		}
 	}
 	toplevel->nparked = 0;
 	qoo_toplevel_apply_view(toplevel);
@@ -2049,6 +2087,10 @@ static void toplevel_handle_unmap(struct wl_listener *listener, void *data) {
 	qoo_arrange_changed_of(toplevel);
 	struct qoo_server *server = toplevel->server;
 
+	struct qoo_cseat *cs = toplevel->cseat;
+	cs->left_home = toplevel->output ? toplevel->output->home : 0;
+	cs->left_by = toplevel->opened_by;
+	cs->left_at = qoo_now_msec();
 	qoo_drag_unmap(toplevel);
 	qoo_effect_close(toplevel);
 	qoo_widget_closed(toplevel, false);

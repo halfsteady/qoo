@@ -688,8 +688,9 @@ something else:
   also make somebody an admin;
 - on a **desktop**: right-click it in the bar, for everybody or one of them. A
   desktop of somebody's own is one that the others do not *See*, or where that is
-  all that is on. Who is on a desktop that is closed to them is taken to one that is not,
-  and somebody with a screen of their own waits there if there is none;
+  all that is on. Who is on a desktop that is closed to them is taken to one that is not.
+  If there is none, whoever has a desktop of their own goes there, and anybody else with
+  a screen of their own waits;
 - for a while: *Keep them to* the desktop they are on, in their menu: off all
   others, of every screen, also ones that are added later. *Remove this limit* is
   below it then, and what was said of those before is so again;
@@ -1001,7 +1002,9 @@ each panel lists only what is on the desktop its screen is showing.*
   so `notify-send` and anything using libnotify just works; a notification
   from a program belongs to the cursor that started it. Click one to put it
   away (and to tell the app, if it asked to hear about clicks). From a
-  script: `qooctl notify 2 'Build finished' 'All tests passed'`.
+  script: `qooctl notify 2 'Build finished' 'All tests passed'`. A program that is
+  connected to the control socket itself can say `notify self` and what it has to say:
+  that goes to whoever its window is for, and takes the place of what it said before.
   Click the clock or choose *Notifications* in the desktop list on a narrow
   bar. Each person has up to 20 recent messages in memory. On your own
   screen a dot marks new messages by the clock, or on the desktop list

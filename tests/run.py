@@ -5719,7 +5719,9 @@ def test_reopen_window_limit_changed(s):
         home.back(q)
         w = titled(q, "SCRIBBLE_MARKER")
         assert not robin.see()["windows"], w
+        assert robin.now()["home"] == robin.who, "with nothing shared left, they are at home"
         q.cmd("person", robin.who, "level", "all")
+        robin.cmd("desktop", 1)
         seen, = robin.see()["windows"]
         assert seen["title"] == "SCRIBBLE_MARKER" and "use" not in seen, seen
         q.cmd("person", robin.who, "level", "nothing")
@@ -19730,6 +19732,245 @@ def test_homes_reopen_after_leaving(s):
         assert alex.now()["output"] == "HEADLESS-1"
 
 
+def test_notify_self(s):
+    """What a program says of itself goes to whoever its window is for, one card at a time:
+    the next word takes the place of the one before. Of a window at home nothing is on a
+    monitor."""
+    said = lambda: [(n["summary"], n["body"], n["cursor"]) for n in s.notifications()]
+    app = Told(s, 1)
+    app.do("tell", "self", "early")
+    assert app.heard("told") and said() == [("early", "", 1)], said()
+    app.new("Workshop")
+    app.do("tell", "self:told", "first\\nIt\\sworks.")
+    assert [x[0] for x in said()] == ["first"] and said()[0][2] == 1, said()
+    app.do("tell", "self:nobody", "second")
+    assert [x[0] for x in said()] == ["second"], said()
+    # Another program's stays beside it, and so does a question of qoo's.
+    other = Told(s, 1)
+    other.do("tell", "self", "theirs")
+    s.cmd("notify", 1, text="mine")
+    app.do("tell", "self", "third")
+    assert sorted(x[0] for x in said()) == ["mine", "theirs", "third"], said()
+    [s.cmd("dismiss", n["id"]) for n in s.notifications()]
+
+    alex = Own(s, "Alex", home=True)
+    before = s.pixel("before", 1500, 70)
+    program = Told(s, alex.cursor)
+    program.new("Diary")
+    program.do("tell", "self:told", "at-home")
+    wait_for(lambda: recent_dot(s, alex), "a private notice for Alex")
+    assert not s.notifications() and s.pixel("after", 1500, 70) == before
+    program.do("tell", "self:told", "still-there")
+    alex.cmd("click", *alex.item("clock"))
+    labels = [r["label"] for r in sheet(s, alex.cursor)["rows"] if r["id"].startswith("notice-")]
+    assert any("still-there" in l for l in labels), labels
+    s.cmd("click", 1, *panel_item(s, "clock"))
+    assert "still-there" not in json.dumps(sheet(s))
+
+
+def test_homes_later_windows(s):
+    """An app at home opens more windows after its owner has left, or while they are on a
+    shared desktop: those are at home as well, and nobody at the monitor is given them."""
+    typed = os.path.join(s.dir, "typed")
+    mine = s.spawn_window(1, f"foot -T mine -w 420x300 -e sh -c 'cat > {typed}'")["id"]
+    alex = Own(s, "Alex", home=True)
+    app = Told(s, alex.cursor)
+    first = app.new("diary")
+    splash = Told(s, alex.cursor)
+    splash.new("splash")
+
+    def private(w, what):
+        w = s.windows()[w]
+        assert w["home"] == alex.who and w["output"] is None and not w["visible"], (what, w)
+        assert s.cursors()[1]["focus"] == mine, what
+        assert w["opened_by"] == alex.who, (what, w)
+
+    s.cmd("focus", 1, mine)
+    time.sleep(2.2)  # (what they last did in it is no sign any more)
+    alex.cmd("desktop", 1)
+    private(app.new("page"), "from a shared desktop")
+    s.cmd("audience", alex.id, "end")
+    private(app.new("later"), "after they have left")
+    private(app.new("asks", "diary"), "a dialog")
+    # The first window of a program that shows another one first, too.
+    splash.do("hide", "splash")
+    wait_for(lambda: all(w["title"] != "splash" for w in s.windows().values()), "it to go")
+    private(splash.new("main"), "after a first one that has gone")
+    s.type(1, "for me")
+    s.cmd("key", 1, "Return")
+    wait_for(lambda: os.path.exists(typed) and read(typed) == "for me\n", "what was typed")
+    again = Own(s, "Alex", home=True)
+    again.cmd("desktop", "home")
+    there = {w.get("title") for w in again.see()["windows"]}
+    assert there >= {"diary", "page", "later", "main"}, there
+    # One that is on a shared desktop opens the next one there, as ever.
+    public = Told(s, 1)
+    public.new("board")
+    more = public.new("more")
+    assert s.windows()[more]["visible"] and s.windows()[first]["home"] == alex.who
+
+
+def test_take_needs_the_right_to_move(s):
+    """To take a window along to another desktop is to move it."""
+    app = Told(s, 1)
+    w = app.new("mine")
+    share, agent = lend(s, "windows=all", "Helper")
+    cid = share["cursor"]
+    level(s, cid, "window", w, "see+use")
+    assert agent.cmd("focus", cid, w)["ok"]
+    assert refused(agent.cmd("desktop", cid, 2, "take"), "denied")
+    assert s.windows()[w]["desktop"] == 1 and s.cursors()[cid]["desktop"] == 1
+    assert agent.cmd("desktop", cid, 2)["ok"] and s.windows()[w]["desktop"] == 1
+    assert agent.cmd("desktop", cid, 1)["ok"] and agent.cmd("focus", cid, w)["ok"]
+    level(s, cid, "window", w, "see+move+use")
+    assert agent.cmd("desktop", cid, 2, "take")["ok"]
+    assert s.windows()[w]["desktop"] == 2 and s.cursors()[cid]["desktop"] == 2
+
+
+def test_visit_leaves_what_others_hold(s):
+    """Somebody drags a window as another one at that monitor goes to a home: it stays on
+    its desktop, and is there afterwards."""
+    alex, desk = Own(s, "Alex", home=True), Desk(s)
+    w = s.spawn_window(1, "foot -T held -w 420x300 -e cat")["id"]
+    two = s.new_cursor("Two")
+    x, y = s.windows()[w]["x"], s.windows()[w]["y"]
+    s.cmd("move", two, x + 200, y + 12)
+    s.cmd("button", two, "left", "down")
+    s.cmd("move", two, x + 260, y + 60)
+    at_desk_visit(s, desk, alex.who)
+    assert s.windows()[w]["desktop"] == 1 and not s.windows()[w]["visible"], s.windows()[w]
+    s.cmd("button", two, "left", "up")
+    desk.cmd("desktop", 1)
+    wait_for(lambda: desk.visit() is None and s.windows()[w]["visible"], "the window on its desktop")
+    assert s.windows()[w]["desktop"] == 1
+
+
+def test_homes_and_no_shared_desktop(s):
+    """Somebody with a desktop of their own can be kept off every shared one: they are at
+    home then. And whoever was let into a home can be kept off that one again."""
+    out = screen_name(s)
+    alex, kim = Own(s, "Alex", home=True), Own(s, "Kim", home=True)
+    alex.cmd("desktop", 2)
+    count = len(s.cmd("desktops")["screens"][0]["windows"])
+    for d in range(1, count + 1):
+        s.cmd("person", alex.who, "desktop", out, d, "nothing")
+    wait_for(lambda: alex.now()["home"] == alex.who, "Alex to be at home")
+    assert s.cursors()[alex.cursor]["live"] and not s.q.cmd("desktop", alex.cursor, 1)["ok"]
+    two = s.new_cursor("Two")
+    who = person(s, two)
+    s.cmd("person", who, "admin", "off")
+    s.cmd("person", who, "desktop", f"home:{kim.who}", 1, "see")
+    s.cmd("person", who, "desktop", f"home:{kim.who}", 1, "nothing")
+
+
+def test_unplugged_while_visiting(s):
+    """The other monitor shows somebody's own desktop as the one goes that somebody with a
+    screen of their own was on: they are on a desktop that is open to them at once."""
+    first = screen_name(s)
+    second = s.cmd("output-add", "1280x720")["name"]
+    alex, kim, desk = Own(s, "Alex", home=True), Own(s, "Kim", home=True), Desk(s)
+    s.cmd("desktop", kim.cursor, "screen", first, 2)
+    s.cmd("move", 1, 1900, 300)
+    at_desk_visit(s, desk, alex.who)
+    assert s.cursors()[1]["output"] == second and kim.now()["output"] == first
+    s.cmd("output-remove", first)
+    c = s.cursors()[kim.cursor]
+    assert c["live"] and kim.now()["output"] == second and desk.visit(), (c, kim.now())
+    shown = s.cmd("desktops")["screens"][0]
+    assert not shown["made_for"][c["desktop"] - 1] and c["desktop"] != shown["current"], (c, shown)
+    w = s.spawn_window(kim.cursor, "foot -T hers -w 420x300 -e cat")["id"]
+    assert s.windows()[w]["desktop"] == c["desktop"] and kim.spot("hers")
+
+
+def test_an_old_apps_list_locks_nothing(s):
+    """Lock screen is for an admin when it is picked, not when the list was opened."""
+    alex = Own(s, "Alex")
+    s.cmd("person", alex.who, "admin", "on")
+    alex.cmd("launcher", "open")
+    s.type(alex.cursor, "Lock screen")
+    assert sheet(s, alex.cursor)["results"][0] == "Lock screen", sheet(s, alex.cursor)
+    s.cmd("person", alex.who, "admin", "off")
+    s.cmd("key", alex.cursor, "Return")
+    assert s.cmd("locked")["locked"] is False
+
+
+test_an_old_apps_list_locks_nothing.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_view_to_nothing(s):
+    """The view goes to no window that this cursor is not to know of."""
+    w = s.spawn_window(1, "foot -T secret -w 420x300 -e cat")["id"]
+    s.cmd("desktop-infinite", screen_name(s), 2, "on")
+    s.cmd("send", w, "desktop", 2)
+    share, agent = lend(s, "windows=all", "Helper")
+    cid = share["cursor"]
+    assert agent.cmd("desktop", cid, 2)["ok"]
+    reply = agent.cmd("view", cid, "to", w)
+    assert reply["ok"], reply
+    level(s, cid, "window", w, "nothing")
+    assert not agent.cmd("view", cid, "to", w)["ok"]
+
+
+def test_settings_unread(s):
+    """Settings that are there but cannot be opened are not written over, and nobody has
+    more for it: those who come wait for an admin at the main screen."""
+    home = Reopening(s)
+    path = home.env["QOO_SETTINGS"]
+    with home.session("first") as q:
+        alex = Own(q, "Alex", home=True)
+        q.cmd("person", alex.who, "level", "see")
+        q.cmd("desktop-name", f"home:{alex.who}", 1, text="Study")
+    good, homes_file = read(path), read(path + ".homes")
+    assert "Alex" in good and "Study" in homes_file
+    os.chmod(path, 0)
+    with home.session("shut") as q:
+        assert [n["summary"] for n in q.notifications()] == ["Your settings could not be read"]
+        alex = Own(q, "Alex", home=True)
+        assert not q.q.cmd("desktop", alex.cursor, 1)["ok"], "a shared desktop"
+        q.cmd("set", "clock", "12")
+        q.cmd("person", alex.who, "level", "use")
+        q.cmd("desktop", alex.cursor, 1)
+    os.chmod(path, 0o600)
+    assert read(path) == good and read(path + ".homes") == homes_file
+    with home.session("again") as q:
+        alex = Own(q, "Alex", home=True)
+        assert homes(q)[alex.who]["name"] == "Study"
+
+
+def test_homes_slow_disk(s):
+    """What moves at home is written without anybody waiting for the disk; what is taken
+    away from somebody is there before it is said to be done."""
+    home = Reopening(s)
+    shim = os.path.join(s.dir, "slow")
+    with open(shim + ".c", "w") as f:
+        f.write("#include <time.h>\nint fsync(int fd) { (void)fd; struct timespec t = {0, 900000000};\n"
+                "nanosleep(&t, 0); return 0; }\n")
+    subprocess.run(["cc", "-shared", "-fPIC", "-o", shim + ".so", shim + ".c"], check=True)
+    asan = os.environ.get("ASAN_OPTIONS", "") + ":verify_asan_link_order=0"
+    path = home.env["QOO_SETTINGS"] + ".homes"
+    with home.session("slow", LD_PRELOAD=shim + ".so", ASAN_OPTIONS=asan) as q:
+        alex = Own(q, "Alex", home=True)
+        w = home.launch(q, "scribble", alex.cursor)
+        time.sleep(5)
+        was, longest = read(path), 0
+        for i in range(90):
+            if i % 6 == 0 and i < 60:
+                q.cmd("place", w, 100 + i, 90)
+            began = time.monotonic()
+            q.cmd("windows")
+            longest = max(longest, time.monotonic() - began)
+            time.sleep(0.1)
+        assert longest < 0.6, longest
+        wait_for(lambda: re.search(r"HOME-\w+\|1\|154 ", read(path)), "the last place in the file", 12)
+        assert read(path) != was
+        q.cmd("person", "everyone", "desktop", f"home:{alex.who}", 1, "see")
+        assert "|see|" in re.search("^home.*$", read(path), re.M)[0], read(path)
+        q.cmd("person", "everyone", "desktop", f"home:{alex.who}", 1, "nothing")
+        assert "|nothing|" in re.search("^home.*$", read(path), re.M)[0], read(path)
+        q.cmd("place", w, 333, 90)
+    assert re.search(r"HOME-\w+\|1\|333 ", read(path)), read(path)
+
+
 def test_homes_unreadable(s):
     """Never interpret, overwrite or publish a home we cannot read."""
     home = Reopening(s)
@@ -25234,12 +25475,13 @@ def test_an_agent_that_is_off_a_desktop(s):
     assert s.q.cmd("person", who, "desktop", out, 1, "nothing")["ok"] is False
     for n in (1, 2, 3, 4):
         assert s.q.cmd("person", who, "desktop", other, n, "nothing")["ok"], n
-    # A screen that is off is no place to be left with.
+    # A screen that is off is no place to be left with; one's own desktop is.
     alex = Own(s, "Alex")
     s.cmd("output", other, "off")
-    for n in (2, 3, 4, 5):
+    for n in (2, 3, 4, 5, 1):
+        assert alex.now()["output"] == out, n
         s.cmd("person", alex.who, "desktop", out, n, "nothing")
-    assert s.q.cmd("person", alex.who, "desktop", out, 1, "nothing")["ok"] is False
+    assert alex.now()["home"] == alex.who
     s.cmd("output", other, "on")
     # Lent to the desktop that each screen shows: so it is on one that comes after.
     s.cmd("unshare", share["id"])
@@ -25638,9 +25880,9 @@ def test_waiting_for_a_desktop(s):
     s.alive()
 
 
-# Kim is kept to a monitor. A new visitor without that restriction
-# would still have an open desktop at home.
-test_waiting_for_a_desktop.settings = "person.1=Kim|all|#123456\nkept=n:Kim=HEADLESS-1:1\n"
+# Both are kept to a monitor. Anybody else would still have an open desktop at home.
+test_waiting_for_a_desktop.settings = ("person.1=Kim|all|#123456\nperson.2=Alex|all|#654321\n"
+                                       "kept=n:Kim=HEADLESS-1:1|n:Alex=HEADLESS-1:1\n")
 
 
 def items(s, cursor=None):
@@ -28248,6 +28490,10 @@ TESTS = [
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
     test_homes_first_hint, test_homes_reopen_minimized, test_homes_reopen_visitor,
+    test_notify_self, test_homes_later_windows, test_take_needs_the_right_to_move,
+    test_visit_leaves_what_others_hold, test_homes_and_no_shared_desktop, test_unplugged_while_visiting,
+    test_an_old_apps_list_locks_nothing, test_view_to_nothing, test_settings_unread,
+    test_homes_slow_disk,
     test_homes_reopen_and_views, test_homes_reopen_after_leaving, test_homes_reopen_namesake,
     test_a_screen_of_ones_own,
     test_a_screen_just_larger_than_the_desktop, test_windows_on_a_screen_of_ones_own,

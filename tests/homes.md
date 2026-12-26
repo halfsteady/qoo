@@ -140,6 +140,9 @@ person. See [the downgrade instructions](../README.md) before going back.
 | `reopen_visitor` | The card names a desktop by whose it is and closes when the invitation is taken back. |
 | `stay_unnamed` | What somebody calls their home, and the name qoo has for it, is in nobody else's bar, menus, pages or search results. An admin finds the windows there from the main screen as well, as long as everybody at it is an admin. |
 | `left_behind` | An admin finds the windows of somebody who was forgotten in the list, and sends them out. That desktop can neither be shared nor changed. |
+| `later_windows` | An app there opens more windows, a dialog and a main window after its splash screen while its owner is elsewhere or gone: all of them there, none on the monitor. |
+| `and_no_shared_desktop` | Whoever is kept off every shared desktop is at home then. |
+| `slow_disk` | With a disk that takes a second, nobody waits for what moves there to be written. An invitation is in the file before it is said to be done. |
 | `lend_page` | A cursor lent from the menu of a home is for that home, which is called by whose it is. |
 
 ## On the main screen
@@ -156,6 +159,7 @@ says whose home is on it and finds buttons and windows in that picture.
 | `leaves_others_alone` | An agent on the desktop behind works on and is not told whose home it is. New windows go to the desktop behind. Adding and removing desktops keeps the way back. |
 | `only_for_admins` | Somebody at the main screen who is no admin has no way there, and their clicks and keys do nothing. The visit ends when no admin is left in it. |
 | `ends` | Changes of the monitor's size, forgetting the owner, a full-screen app, and leaving with a button held. |
+| `leaves_what_others_hold` | A window that somebody else at that monitor drags as it begins stays on its desktop. |
 | `locked` | The lock screen covers it. The password reaches no app there. |
 | `drag` | A drag between two apps there arrives. Leaving ends it. |
 | `other_monitor` | With two monitors the other one stays as it was, and typing follows the click. |

@@ -1862,11 +1862,21 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 	} else if (!strcmp(cmd, "locked")) {
 		qoo_lock_describe(server, out);
 	} else if (!strcmp(cmd, "notify")) {
-		/* notify CURSOR|0|window:ID SUMMARY[\nBODY] (window: for those who may find it) */
+		/* notify CURSOR|0|window:ID|self[:APP] SUMMARY[\nBODY] (window: for those who
+		 * may find it; self: what a program says of itself, or of its window APP) */
 		char *word = qoo_next_word(&rest);
 		struct qoo_cursor *cursor = NULL;
 		struct qoo_toplevel *window = NULL;
-		if (!strncmp(word, "window:", 7)) {
+		struct ucred from = {0};
+		if (!strcmp(word, "self") || !strncmp(word, "self:", 5)) {
+			struct ipc_client *client = server->ipc_current;
+			socklen_t size = sizeof(from);
+			if (!client || getsockopt(client->fd, SOL_SOCKET, SO_PEERCRED, &from,
+					&size) != 0 || from.pid <= 0) {
+				reply_error(out, "it is not known which program that is");
+				return;
+			}
+		} else if (!strncmp(word, "window:", 7)) {
 			window = qoo_toplevel_by_id(server, (uint32_t)atoi(word + 7));
 			if (!window || !window->mapped) {
 				reply_error(out, "no such window");
@@ -1884,7 +1894,9 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 		if (body) {
 			*body++ = '\0';
 		}
-		uint32_t id = window ? qoo_notify_from(window, rest, body) :
+		uint32_t id = from.pid > 0 ? qoo_notify_self(server, from.pid,
+				word[4] ? word + 5 : NULL, rest, body) :
+			window ? qoo_notify_from(window, rest, body) :
 			qoo_notify_show(server, cursor, rest, body);
 		fprintf(out, "{\"ok\":true,\"id\":%u}", id);
 	} else if (!strcmp(cmd, "notify-bus")) {
@@ -2084,7 +2096,12 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
 			reply_denied(out, "that desktop is not open to this cursor");
 			return;
 		}
-		qoo_desktop_go(output, target, cursor, !strcmp(qoo_next_word(&rest), "take"));
+		bool take = !strcmp(qoo_next_word(&rest), "take");
+		if (take && cursor->focus && !qoo_may(cursor, cursor->focus, QOO_MOVE)) {
+			reply_denied(out, "the window that this cursor is in is not for it to move");
+			return;
+		}
+		qoo_desktop_go(output, target, cursor, take);
 		qoo_desktop_describe(server, out);
 	} else if (!strcmp(cmd, "send")) {
 		/* send WINDOW desktop N | send WINDOW screen NAME */
