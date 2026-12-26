@@ -4388,6 +4388,27 @@ static bool find_homes(struct qoo_launcher *launcher) {
 	return true;
 }
 
+/* Cancelling a confirmation returns to the action that opened it. */
+static bool cancel_forget(struct qoo_launcher *launcher) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	sheet->forget[0] = '\0';
+	if (!sheet_rebuild(launcher)) {
+		qoo_launcher_close(launcher->cursor);
+		return false;
+	}
+	int width, height;
+	sheet_layout(launcher, &width, &height);
+	for (int i = 0; i < sheet->nrows; i++) {
+		if (sheet->rows[i].action == ACT_Q_FORGET) {
+			sheet->selected = i;
+			sheet_show(launcher, i);
+			break;
+		}
+	}
+	qoo_sheet_render(launcher);
+	return true;
+}
+
 /* Do what a row is for. Returns false if the sheet is gone as a result. */
 static bool sheet_run(struct qoo_launcher *launcher, int action,
 		const struct sheet_row *from) {
@@ -4395,6 +4416,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_server *server = cursor->server;
 	struct sheet_row row = *from; // (the rows are about to be made again)
+	if (sheet->forget[0] && action == ACT_NONE) return cancel_forget(launcher);
 	if (action == ACT_CLEAR_FIND) {
 		sheet->find[0] = '\0';
 		return find_homes(launcher);
@@ -5224,6 +5246,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	}
 	switch (sym) {
 	case XKB_KEY_Escape:
+		if (sheet->forget[0]) return cancel_forget(launcher);
 		qoo_launcher_close(launcher->cursor);
 		return false;
 	case XKB_KEY_Return:

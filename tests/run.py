@@ -26599,6 +26599,12 @@ def test_confirm_forgetting(s):
                     assert now["rows"][now["selected"]]["id"] == "cancel" and now["title"] == label + "?"
                 s.cmd("key", 1, key)
                 assert here() and not any(r["id"] == "confirm" for r in (sheet(s) or {}).get("rows", []))
+                if page == "person":
+                    back = sheet(s)
+                    assert back and back["rows"][back["selected"]]["id"] == "forget"
+                    assert sheet_row(s, "forget")["visible"]
+                    s.cmd("key", 1, "Escape")
+                    assert not sheet(s)
         s.cmd("sheet", 1, "person", who)
         click_row(s, "forget")
         click_row(s, "confirm")
