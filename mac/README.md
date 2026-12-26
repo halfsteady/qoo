@@ -49,7 +49,7 @@ the Mac. Off by default, and tried so far with pretend windows only.
    `qoo-share --door --tailnet --macs` (or write `macs` into `~/.config/qoo/share`,
    which counts each time). That turns on https as well: the machine's name is
    public then, as that of every machine with a certificate.
-2. **At the Mac**: `make -C mac/host PAIRING=1 install`.
+2. **At the Mac**: `make -C mac/host install`. Its last line says **pairing and SSH**.
 3. In the browser, as the owner of this machine: **Connect a Mac**. The page says
    the rest.
 

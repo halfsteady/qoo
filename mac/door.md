@@ -1,8 +1,8 @@
 # Qoo Mac Host through the door, v1
 
-This is the contract for the Mac app. Both sides are there. On the Mac it is in the
-host only when that is built with `PAIRING=1`, and it has been tried with pretend
-windows only, not yet from a real Mac.
+This is the contract for the Mac app. Both sides are there. The host has it unless it is
+built with `PAIRING=0`. A first real Mac has been paired and has shown windows this way;
+the rest has been tried with pretend ones.
 Use the owner's qoo address including its port. Both Mac and browser must
 reach the same qoo-gate signed in as the machine owner. The gate supplies
 identity on every connection. Never send a browser cookie or follow redirects
