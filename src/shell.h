@@ -254,6 +254,8 @@ int qoo_loans_begun(struct qoo_server *server, struct qoo_loan *loans, int most)
 void qoo_loan_drop(struct qoo_server *server, uint32_t install, pid_t pid);
 
 /* qooers.c: the same, of the Qooers app */
+bool qoo_name_matches(const char *find, const char *text);
+bool qoo_find_key(char *find, size_t size, bool field, xkb_keysym_t sym, const char *text);
 void qoo_qooers_render(struct qoo_launcher *launcher);
 uint64_t qoo_qooers_does(const struct qoo_qooers *app);
 bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char *text);

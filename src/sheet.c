@@ -84,7 +84,7 @@ enum action {
 	ACT_DESK_REMOVE, ACT_DESK_COLOR, ACT_DESK_INFINITE, ACT_DESK_ALL_INFINITE,
 	ACT_DESK_FIT, ACT_DESK_BACKDROP, ACT_DESK_UNSAY, ACT_DESK_LEVEL,
 	ACT_ZOOM_IN, ACT_ZOOM_OUT, ACT_ZOOM_RESET, ACT_ZOOM_ALL,
-	ACT_NOTICES, ACT_NOTICE, ACT_CLEAR_NOTICES,
+	ACT_NOTICES, ACT_NOTICE, ACT_CLEAR_NOTICES, ACT_CLEAR_FIND,
 	ACT_WIN_NEAR, ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_UNSAY, ACT_WIN_SHARE, ACT_WIDGET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_PLACE, ACT_WIN_SEND_SCREEN,
 	ACT_WIDGET_ADD,
@@ -192,6 +192,7 @@ struct qoo_sheet {
 	int desktop;
 	uint32_t window, qooer;
 	char forget[40]; // the name being confirmed
+	char find[64]; // part of a name in Desktops of others
 	uint32_t home_of; // whose own desktop that is
 	struct qoo_back *back; // what was open, that could be again,
 	int nback;
@@ -917,7 +918,16 @@ static bool build_home_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 		return false;
 	}
 	snprintf(sheet->title, sizeof(sheet->title), "Desktops of others");
+	if (n >= 10 || sheet->find[0]) {
+		struct sheet_row *field = add_field(sheet, "find", "", sheet->find, "Find people", ACT_NONE);
+		if (sheet->find[0]) {
+			strcpy(field->tail, "Clear");
+			field->tail_action = ACT_CLEAR_FIND;
+			field->plain_tail = true;
+		}
+	}
 	for (int i = 0; i < n && i < most; i++) {
+		if (!qoo_name_matches(sheet->find, qoo_home_owner_name(homes[i]))) continue;
 		struct qoo_person *owner = qoo_home_owner(homes[i]);
 		char id[48];
 		snprintf(id, sizeof(id), owner ? "home-of-%u" : "home-left-%u", owner ? owner->id :
@@ -935,6 +945,8 @@ static bool build_home_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	}
 	if (n > most) {
 		add_text(sheet, "There are more. The page of somebody in Qooers has a way to theirs.");
+	} else if (sheet->find[0] && sheet->nrows == 1) {
+		add_text(sheet, "No desktops match that name.");
 	} else if (!qoo_cursor_admin(by)) {
 		add_text(sheet, "These are shared with you.");
 	}
@@ -3473,6 +3485,7 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 					(sheet->touch && sheet->rows[i].kind == ROW_SNAP)) w = MENU_WIDE;
 		}
 		if (sheet->menu == MENU_HOMES) {
+			if (sheet->find[0] && launcher->width > w) w = launcher->width;
 			for (int i = 0; i < sheet->nrows && w < 420; i++) {
 				if (sheet->rows[i].action != ACT_DESK_GO) continue;
 				int need = item_width(&sheet->rows[i]) + 2 * PAD;
@@ -4317,6 +4330,18 @@ static bool permissions_run(struct qoo_launcher *launcher, const struct sheet_ro
 	return true;
 }
 
+static bool find_homes(struct qoo_launcher *launcher) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	sheet->selected = 0;
+	sheet->scroll = 0;
+	if (!sheet_rebuild(launcher)) {
+		qoo_launcher_close(launcher->cursor);
+		return false;
+	}
+	qoo_sheet_render(launcher);
+	return true;
+}
+
 /* Do what a row is for. Returns false if the sheet is gone as a result. */
 static bool sheet_run(struct qoo_launcher *launcher, int action,
 		const struct sheet_row *from) {
@@ -4324,6 +4349,10 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_server *server = cursor->server;
 	struct sheet_row row = *from; // (the rows are about to be made again)
+	if (action == ACT_CLEAR_FIND) {
+		sheet->find[0] = '\0';
+		return find_homes(launcher);
+	}
 	if (action == ACT_NOTICES) {
 		qoo_menu_notices(cursor, sheet->ax, sheet->ay);
 		return false;
@@ -5103,6 +5132,15 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		&sheet->rows[sheet->selected] : NULL;
 	bool field = row && row->kind == ROW_FIELD;
 	size_t len = field ? strlen(row->value) : 0;
+	if (sheet->menu == MENU_HOMES && sheet->nrows && sheet->rows[0].kind == ROW_FIELD) {
+		if (field && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) {
+			return sheet->nrows < 2 || sheet->rows[1].action != ACT_DESK_GO ||
+				sheet_run(launcher, ACT_DESK_GO, &sheet->rows[1]);
+		}
+		if (qoo_find_key(sheet->find, sizeof(sheet->find), field, sym, text)) {
+			return find_homes(launcher);
+		}
+	}
 	if (sheet->permissions) {
 		if (sym == XKB_KEY_Escape || sym == XKB_KEY_Left) {
 			return permissions_run(launcher, NULL);

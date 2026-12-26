@@ -292,14 +292,18 @@ static int add_person(struct qoo_qooers *app, struct qoo_person *who, int y) {
 }
 
 /* Looking for a person by any part of the name on the screen. */
-bool qoo_page_matches(const struct qoo_qooers *app, const char *text) {
-	if (!app->find[0]) return true;
+bool qoo_name_matches(const char *find, const char *text) {
+	if (!find[0]) return true;
 	char *name = g_utf8_casefold(text, -1);
-	char *part = g_utf8_casefold(app->find, -1);
+	char *part = g_utf8_casefold(find, -1);
 	bool found = strstr(name, part) != NULL;
 	g_free(part);
 	g_free(name);
 	return found;
+}
+
+bool qoo_page_matches(const struct qoo_qooers *app, const char *text) {
+	return qoo_name_matches(app->find, text);
 }
 
 static bool matches(const struct qoo_qooers *app, struct qoo_person *who) {
@@ -2248,6 +2252,20 @@ static void erase_last(char *text) {
 	if (last) *last = '\0';
 }
 
+bool qoo_find_key(char *find, size_t size, bool field, xkb_keysym_t sym, const char *text) {
+	if (sym == XKB_KEY_Escape && find[0]) {
+		find[0] = '\0';
+	} else if (sym == XKB_KEY_BackSpace && (find[0] || field)) {
+		erase_last(find);
+	} else if (text && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f &&
+			(sym != XKB_KEY_space || field)) {
+		if (strlen(find) + strlen(text) < size) strcat(find, text);
+	} else {
+		return false;
+	}
+	return true;
+}
+
 /* One key. False if it has closed as a result. */
 bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char *text) {
 	struct qoo_qooers *app = launcher->qooers;
@@ -2294,18 +2312,7 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 			}
 			return true;
 		}
-		bool changed = true;
-		if (sym == XKB_KEY_Escape && app->find[0]) {
-			app->find[0] = '\0';
-		} else if (sym == XKB_KEY_BackSpace && app->find[0]) {
-			erase_last(app->find);
-		} else if (text && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f &&
-				(sym != XKB_KEY_space || field)) {
-			if (strlen(app->find) + strlen(text) < sizeof(app->find)) strcat(app->find, text);
-		} else {
-			changed = false;
-		}
-		if (changed) {
+		if (qoo_find_key(app->find, sizeof(app->find), field, sym, text)) {
 			find_changed(app);
 			return anew(launcher);
 		}

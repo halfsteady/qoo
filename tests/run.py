@@ -19164,6 +19164,39 @@ def test_others_menu_width(s):
         assert where(s, visitor) == (team.who, 1)
 
 
+def test_find_others(s):
+    """The search follows the list one may visit. An empty result never opens a desktop."""
+    kim = Own(s, "Kim", "390x844", home=True)
+    who = [person(s, f"Team {i:02d}") for i in range(1, 11)]
+    share = lambda i, allow: level(s, kim.cursor, "desktop", f"home:{who[i]}", 1, "see" if allow else "default")
+    for i in range(9):
+        share(i, True)
+    tap(kim, "desktops", 1)
+    click_row(s, "homes", kim.cursor)
+    assert "find" not in ids(s, kim)
+    share(9, True)
+    wait_for(lambda: "find" in ids(s, kim), "the tenth desktop")
+    s.type(kim.cursor, "team 09")
+    assert ids(s, kim) == ["find", f"home-of-{who[8]}"]
+    share(8, False)
+    wait_for(lambda: ids(s, kim) == ["find"], "no matches after sharing ends")
+    kim.cmd("key", "Return")
+    assert where(s, kim) == (kim.who, 1)
+    kim.cmd("key", "Escape")
+    assert "find" not in ids(s, kim) and len(ids(s, kim)) == 9
+    share(8, True)
+    click_row(s, "find", kim.cursor)
+    s.type(kim.cursor, "10")
+    click_row(s, "find", kim.cursor, "tail")
+    assert len(ids(s, kim)) == 11
+    s.type(kim.cursor, "09")
+    kim.cmd("key", "Return")
+    assert where(s, kim) == (who[8], 1)
+
+
+test_find_others.settings = "".join(f"person.{i}=Team {i:02d}|all|#336699\n" for i in range(1, 11))
+
+
 def test_home_menu_names(s):
     """An existing destination says why Go is unavailable. Another person's
     long name leaves room for the full description of their desktop."""
@@ -29497,7 +29530,7 @@ TESTS = [
     test_homes_reopen_full_and_pinned, test_homes_atomic_save, test_homes_single_writer,
     test_homes_reserved_records, test_homes_widget_page,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
-    test_homes_in_the_bar, test_others_menu_width, test_home_menu_names, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
+    test_homes_in_the_bar, test_others_menu_width, test_find_others, test_home_menu_names, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
     test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
