@@ -775,19 +775,17 @@ static void build_make(struct qoo_qooers *app, struct qoo_cursor *by) {
 		x, y, w, 28);
 	p->n = 1;
 	char line[256];
-	snprintf(line, sizeof(line), "It has a screen and rights of its own: one for work, say, that has only "
-		"the desktops for that. %s can come in as it, on the page where %s a screen.",
-		qoo_person_head(by->who) ? "Only you" : "Only the owner",
-		qoo_person_head(by->who) ? "you choose" : "they choose");
+	snprintf(line, sizeof(line), "A named account has its own screen and permissions. "
+		"%s can use it from the list of screens.", qoo_person_head(by->who) ? "Only you" : "Only the owner");
 	y = qoo_page_text(app, PANE_PAGE, line, x, y + 38, w) + 18;
-	y = qoo_page_head(app, PANE_PAGE, "What it is called", x, y, w);
-	int bw = qoo_page_button_width(app, "Make it"), room = w - bw - GAP;
+	y = qoo_page_head(app, PANE_PAGE, "Account name", x, y, w);
+	int bw = qoo_page_button_width(app, "Create"), room = w - bw - GAP;
 	app->typing = true;
 	qoo_page_add(app, PANE_PAGE, LOOK_FIELD, DO_NOTHING, "make-name", app->text, x, y, room > 260 ? 260 : room,
 		qoo_page_button_height(app));
-	p = qoo_page_button(app, PANE_PAGE, DO_MAKE, "make", "Make it", STRONG, x + (room > 260 ? 260 : room) + GAP, y, bw);
+	p = qoo_page_button(app, PANE_PAGE, DO_MAKE, "make", "Create", STRONG, x + (room > 260 ? 260 : room) + GAP, y, bw);
 	p->off = !app->text[0];
-	qoo_page_text(app, PANE_PAGE, "What it may do is next.", x, y + qoo_page_button_height(app) + 12, w);
+	qoo_page_text(app, PANE_PAGE, "You can set permissions next.", x, y + qoo_page_button_height(app) + 12, w);
 }
 
 /* ---- the table -------------------------------------------------------------------- */
