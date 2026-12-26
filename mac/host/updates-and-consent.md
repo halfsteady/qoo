@@ -31,8 +31,11 @@ The guide opens help automatically and adds “Qoo has changed since this
 access last worked” only with evidence for that particular access. The
 [local baseline](menu/BuildAccess.swift) is one
 [code hash](https://developer.apple.com/documentation/security/kseccodeinfounique)
-and one byte recording which checks passed. There is no comparison on
-the first tracked launch or when the running hash is unavailable.
+and one byte recording which checks passed in that build and which
+worked in an earlier build but still need attention. Confirming a share
+keeps these reminders across restarts. Each successful check clears its
+own reminder. There is no comparison on the first tracked launch or
+when the running hash is unavailable.
 
 A changed build displays a Keychain reminder before the first confirmed
 paired share. For apps it appears in the existing confirmation. For one

@@ -57,7 +57,53 @@ import CoreGraphics
 }
 
 extension MenuTests {
+    // Simulate a surviving WindowServer window. The host can only prefer
+    // the number it is given. A remapped wire ID belongs to one connection.
+    static func placementChecks() async throws {
+        let app = SharedApp(bundle: "test.app", name: "Sample", path: "/fake", requirement: Data([1]))
+        let owner = WindowOwner(app: 1, pid: 7, launched: .distantPast)
+        let info = WindowInfo(points: CGSize(width: 600, height: 500), title: "Sample")
+        let row = ListedWindow(number: 34, owner: owner, info: info)
+        let original = FakeApps()
+        // Reconnect with the old history, then construct a fresh host model.
+        for (index, apps) in [original, original, FakeApps()].enumerated() {
+            let source = FakeWindows()
+            source.authorized = true
+            source.rows = [row]
+            apps.allowed = [app]
+            apps.source = source
+            var ids = [UInt32]()
+            var reader = Framer()
+            let session = try AppSession(apps: apps, available: { true }) { data in
+                try reader.feed(data) { packet in
+                    if packet.kind == 0x20 { ids.append(packet.id) }
+                    return true
+                }
+            }
+            defer { session.shutdown() }
+            try session.receive(id: 0, message: .hello(0, "fake", 0, 0, 1, [1]))
+            try session.receive(id: 0, message: .show(true))
+            try session.tick()
+            try await wait { !ids.isEmpty }
+            try check(ids == [row.number])
+            if index == 0 {
+                try session.receive(id: 1, message: .show(false))
+                try session.receive(id: 1, message: .show(true))
+                try session.tick()
+                try await wait { ids.count == 2 }
+                try check(ids[1] != row.number && ids[1] != 0)
+                // A real number can collide with an earlier fallback.
+                source.rows.append(ListedWindow(number: ids[1], owner: owner, info: info))
+                try session.tick()
+                try await wait { ids.count == 3 }
+                try check(Set(ids).count == 3 && !ids.contains(0))
+            }
+        }
+        print("PASS window placement hint on reconnect and fresh host, hide and show, fallback collision")
+    }
+
     static func windowChecks() async throws {
+        try await placementChecks()
         let source = FakeWindows()
         let apps = FakeApps()
         apps.source = source
