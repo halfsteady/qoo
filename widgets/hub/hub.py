@@ -1688,8 +1688,13 @@ class Hub:
                         if report.get("picture") and not report["error"]:
                             library.write(path, report["picture"])
                     self.previews[key] = asyncio.ensure_future(make())
-                await self.previews[key]
-                self.previews.pop(key, None)
+                task = self.previews[key]
+                try:
+                    await task
+                finally:
+                    # Other waiters may already have retried a failed preview.
+                    if self.previews.get(key) is task:
+                        del self.previews[key]
             try:
                 with open(path, "rb") as f:
                     return f.read()
@@ -1889,8 +1894,10 @@ class Hub:
         elif op == "check":
             check = Check(self, m["source"], {}, m.get("data") or {}, sample=bool(m.get("sample")))
             self.checks = (*self.checks, check)
-            report = await check.run()
-            self.checks = tuple(c for c in self.checks if c is not check)
+            try:
+                report = await check.run()
+            finally:
+                self.checks = tuple(c for c in self.checks if c is not check)
             if report.get("picture") and m.get("shot"):
                 library.write(m["shot"], report["picture"])
             report.pop("picture", None)

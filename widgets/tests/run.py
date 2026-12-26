@@ -1598,6 +1598,42 @@ def gallery_of(q, cursor=1):
     return next(n for n in q.cmd("windows")["windows"] if n["id"] == w["id"])
 
 
+def test_failed_widget_checks():
+    """A missing renderer must not pin a check or prevent retrying the same preview."""
+    import asyncio
+    import tempfile
+    from unittest.mock import patch
+    sys.path.insert(0, os.path.dirname(os.path.realpath(os.path.join(FROM, "qoo-widgets"))))
+    from hub import hub
+
+    async def run(folder):
+        h = hub.Hub()
+        h.built_in, h.few = folder, asyncio.Semaphore(1)
+        source = "export default () => null"
+        with open(os.path.join(folder, "clock.jsx"), "w") as f:
+            f.write(source)
+        try:
+            with patch.object(hub.Runner, "start", side_effect=FileNotFoundError) as start:
+                for _ in range(2):
+                    try:
+                        await h.command({"op": "check", "source": source})
+                    except FileNotFoundError:
+                        pass
+                    try:
+                        await h.preview("clock")
+                    except FileNotFoundError:
+                        pass
+                assert not h.checks and not h.previews, (len(h.checks), len(h.previews))
+                assert start.await_count == 4
+        finally:
+            h.threads.shutdown()
+
+    with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, HOME=folder,
+            XDG_RUNTIME_DIR=folder, XDG_CACHE_HOME=folder, QOO_WIDGET_BIN=sys.executable,
+            QOO_WIDGETS_DATA=folder, QOO_SOCKET=os.path.join(folder, "none")):
+        asyncio.run(run(folder))
+
+
 def test_gallery_pictures():
     """The limit is on outstanding requests, including local thumbnails."""
     import asyncio
