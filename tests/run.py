@@ -6754,6 +6754,11 @@ def test_reopen_asks(s):
         # Enter that was on its way is not an answer; nor is a press (see below).
         q.cmd("key", 1, "Return")
         assert home.card(q) and not q.windows()
+        q.cmd("key", 1, "Down")
+        now = sheet(q)
+        assert now["rows"][now["selected"]]["id"] == "window-1"
+        q.cmd("key", 1, "space")
+        assert home.card(q) and not q.windows()
         press(q, "Only mine (2)")
         wait_for(lambda: len(q.windows()) == 2, "their own two")
         settled(q)

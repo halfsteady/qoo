@@ -5325,7 +5325,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 			return true;
 		}
 		if (!field) {
-			if (text[0] == ' ' && row) {
+			if (text[0] == ' ' && row && !qoo_sheet_settles(launcher->cursor)) {
 				return sheet_run(launcher, row->action, row);
 			}
 			return true;
