@@ -570,7 +570,8 @@ apps appear in the corner. Tap the clock or choose *Notifications* in the
 desktop list to catch up.
 
 *Clipboard* at the bottom takes text from the device you are at to your clipboard in
-qoo, and the other way, each time you say so. Nothing is passed on by itself. *Type*
+qoo, and the other way, each time you say so: with one press where the page comes by
+https and the browser allows it. Nothing is passed on by itself. *Type*
 beside it is a field for any letter there is, whatever keyboard you have. Both are at
 the main screen as well, for the cursor that is yours there.
 Whoever comes back to the page, to another tab or with a phone from their pocket,
