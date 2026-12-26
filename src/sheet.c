@@ -3835,7 +3835,7 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	}
 }
 
-/* The card has a row for every window that was open: which app, and whose it was. */
+/* Each launch gets a row, even if it opened several windows. */
 static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		double x, double y) {
 	struct qoo_sheet *sheet = launcher->sheet;
@@ -3906,21 +3906,40 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	/* (At the one that is pointed at it says what a click does.) */
 	const char *says = selected && !row->disabled ?
 		(b->minimized ? "Open minimized" : "Open just this") : row->value;
+	/* Keep the count readable even when the app name has to be shortened.
+	 * On a phone use the second line for both the count and the owner. */
+	bool split = b->windows > 1 && row->h >= ITEM_TALL;
+	double name_end = right, mid = y + row->h / 2.0, detail = mid + (split ? 9 : 0);
 	int room = (int)(right - lx) / 2 + 10;
+	lx += 29;
+	char count[32];
+	int count_w = 0, count_h = 0;
+	if (b->windows > 1) {
+		snprintf(count, sizeof(count), "%d windows", b->windows);
+		qoo_text_size("Sans 9", count, 0, &count_w, &count_h);
+		/* Leave a gap and, beside a name, room for the coloured dot. */
+		int spare = (int)(right - lx) - count_w - (selected || row->disabled ? 9 : 22);
+		if (split && spare < room) room = spare < 16 ? 16 : spare;
+	}
 	qoo_text_size("Sans 9", says, room, &tw, &th);
-	qoo_text_draw(cr, "Sans 9", says, right - tw, y + (row->h - th) / 2.0, room,
+	qoo_text_draw(cr, "Sans 9", says, right - tw, detail - th / 2.0, room,
 		selected && !row->disabled ? text_color : row->disabled ? faint_color : dim_color);
 	right -= tw + 9;
 	if (!row->disabled && !selected) {
 		cairo_new_path(cr);
-		cairo_arc(cr, right - 1, y + row->h / 2.0, 4, 0, 2 * M_PI);
+		cairo_arc(cr, right - 1, detail, 4, 0, 2 * M_PI);
 		cairo_set_source_rgb(cr, row->color[0], row->color[1], row->color[2]);
 		cairo_fill(cr);
 		right -= 13;
 	}
+	if (count_w && right > lx) {
+		qoo_text_draw(cr, "Sans 9", count, split ? lx : right - count_w, detail - count_h / 2.0,
+			(int)(right - lx), row->disabled ? faint_color : dim_color);
+		right -= count_w + 10;
+	}
 	qoo_text_size(FONT, "Ag", 0, NULL, &th);
-	qoo_text_draw(cr, FONT, row->label, lx + 29, y + (row->h - th) / 2.0,
-		(int)(right - lx) - 33, row->disabled ? faint_color : text_color);
+	qoo_text_name(cr, FONT, b->name, lx, mid - th / 2.0 - (split ? 8 : 0),
+		(int)((split ? name_end : right) - lx) - 4, row->disabled ? faint_color : text_color);
 }
 
 /* Each desktop, as it was, beside what was open on it. */
