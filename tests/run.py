@@ -2393,6 +2393,88 @@ def test_full_screen_desktop(s):
     s.alive()
 
 
+def test_settings_remove_keys(s):
+    """Reach Remove from a field, and leave it without removing anything."""
+    key = lambda name: s.cmd("key", 1, name)
+
+    def focus(page, name):
+        s.cmd("sheet", 1, "settings", page)
+        for _ in range(len(sheet(s)["rows"])):
+            key("Tab")
+            now = sheet(s)
+            row = now["rows"][now["selected"]]
+            if row["id"] == name:
+                assert row["visible"] and not row["tail"]["at"], row
+                return
+        raise AssertionError(name)
+
+    desk = "desk-HEADLESS-1-2"
+    focus("desktops", desk)
+    s.type(1, "Work")
+    key("Delete")
+    assert len(desktop_names(s)) == 4 and sheet_row(s, desk)["value"] == "Work"
+    for leave in ("Left", "Escape"):
+        key("Right")
+        assert sheet_row(s, desk)["tail"]["at"]
+        key(leave)
+        assert not sheet_row(s, desk)["tail"]["at"]
+    key("Right")
+    key("Tab")
+    key("Up")
+    assert not sheet_row(s, desk)["tail"]["at"]
+    key("Return")
+    assert desktop_names(s) == ["", "Work", "", ""]
+    key("Right")
+    s.type(1, "s")
+    key("Return")
+    assert desktop_names(s) == ["", "Works", "", ""]
+    key("Right")
+    key("Return")
+    assert desktop_names(s) == ["", "", ""]
+    assert not sheet_row(s, desk)["tail"]["at"]
+    key("Return")
+    assert len(desktop_names(s)) == 3
+
+    focus("agents", "install-2")
+    key("Right")
+    assert sheet_row(s, "install-2")["tail"]["at"]
+    click_row(s, "install-2")
+    assert not sheet_row(s, "install-2")["tail"]["at"]
+    key("Right")
+    key("Return")
+    assert s.cmd("settings")["settings"]["installs"] == "1"
+
+
+test_settings_remove_keys.settings = (
+    "installs=2\ninstall.1=Here|http://127.0.0.1:1||\ninstall.2=Studio|https://studio.example||\n")
+
+
+def test_settings_paging(s):
+    """After paging with the keyboard the selection is still in sight."""
+    alex = Own(s, "Alex", "390x844")
+    s.cmd("person", alex.who, "admin", "on")
+    c = alex.cursor
+    s.cmd("sheet", c, "settings", "general")
+    s.cmd("key", c, "Down")
+    for key in ("Page_Down", "Page_Down", "Page_Up", "Page_Up"):
+        s.cmd("key", c, key)
+        now = sheet(s, c)
+        assert now["selected"] >= 0, key
+        row = now["rows"][now["selected"]]
+        assert row["visible"], (key, row)
+
+    # Only help text fits at the bottom of this page. When the switch
+    # comes back into view it should have the keyboard again.
+    s.cmd("audience", alex.id, "size", "390x480")
+    s.cmd("sheet", c, "settings", "windows")
+    s.cmd("key", c, "Down")
+    s.cmd("key", c, "Page_Down")
+    assert sheet(s, c)["selected"] < 0 and not sheet_row(s, "fullscreen", c)["visible"]
+    s.cmd("key", c, "Page_Up")
+    now = sheet(s, c)
+    assert now["selected"] >= 0 and now["rows"][now["selected"]]["id"] == "fullscreen"
+
+
 def test_settings_page(s):
     """Settings: a page drawn by qoo, for the cursor that opened it. What is
     chosen takes effect at once and is kept for next time."""
@@ -6682,6 +6764,11 @@ def test_reopen_asks(s):
             ("notebook", "You"), ("colours", "Alex")]}, ["Not now", "Only mine (2)", "Open everything (3)"])
         # Enter that was on its way is not an answer; nor is a press (see below).
         q.cmd("key", 1, "Return")
+        assert home.card(q) and not q.windows()
+        q.cmd("key", 1, "Down")
+        now = sheet(q)
+        assert now["rows"][now["selected"]]["id"] == "window-1"
+        q.cmd("key", 1, "space")
         assert home.card(q) and not q.windows()
         press(q, "Only mine (2)")
         wait_for(lambda: len(q.windows()) == 2, "their own two")
@@ -26528,6 +26615,12 @@ def test_confirm_forgetting(s):
                     assert now["rows"][now["selected"]]["id"] == "cancel" and now["title"] == label + "?"
                 s.cmd("key", 1, key)
                 assert here() and not any(r["id"] == "confirm" for r in (sheet(s) or {}).get("rows", []))
+                if page == "person":
+                    back = sheet(s)
+                    assert back and back["rows"][back["selected"]]["id"] == "forget"
+                    assert sheet_row(s, "forget")["visible"]
+                    s.cmd("key", 1, "Escape")
+                    assert not sheet(s)
         s.cmd("sheet", 1, "person", who)
         click_row(s, "forget")
         click_row(s, "confirm")
@@ -27047,6 +27140,30 @@ def test_the_table_of_qooers_keeps_its_headings(s):
         # What is out of sight under them is not pressed through them.
         s.cmd("click", c, now["column-1"]["x"] + 5, now["column-1"]["y"] + 5)
         assert "pick-title" not in ids(), size
+
+
+def test_invite_escape(s):
+    """Escape returns to the Invite button, also with a filter on the list."""
+    for i in range(12):
+        s.cmd("person", "new", text=f"Person {i}")
+    phone = Own(s, "Alex", "390x844")
+    s.cmd("person", phone.who, "admin", "on")
+    for c in (1, phone.cursor):
+        for find in ("", "Person"):
+            qooers(s, cursor=c)
+            if find:
+                s.type(c, find)
+            click_row(s, "invite", c)
+            assert sheet_row(s, "step-1", c)
+            s.cmd("key", c, "Escape")
+            back = sheet(s, c)
+            assert back and back["at"] == "invite", back
+            assert sheet_row(s, "invite", c)["visible"]
+            if find:
+                assert sheet_row(s, "find", c)["label"] == find
+                s.cmd("key", c, "Escape")
+            s.cmd("key", c, "Escape")
+            assert not sheet(s, c)
 
 
 def test_inviting_somebody(s):
@@ -30257,7 +30374,8 @@ TESTS = [
     test_full_screen_desktop,
     test_desktop_menu,
     test_snap_and_pin,
-    test_settings_page,
+    test_settings_paging, test_settings_page,
+    test_settings_remove_keys,
     test_appearance,
     test_settings_are_read_at_start,
     test_remote_viewers_use_the_shell,
@@ -30512,7 +30630,7 @@ TESTS = [
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
     test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
-    test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
+    test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_invite_escape, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_the_gate_closes, test_https_at_the_door, test_owner_at_the_main_screen, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,

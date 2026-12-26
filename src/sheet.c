@@ -1682,9 +1682,10 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	row = add_field(sheet, "terminal", "Terminal",
 		setting_or_env(server, "terminal", "QOO_TERMINAL"), "foot", ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "terminal");
+	char screenshot[64];
+	snprintf(screenshot, sizeof(screenshot), "Command for Print or %s+Shift+S", mod_name(server));
 	row = add_field(sheet, "screenshot", "Screenshot",
-		setting_or_env(server, "screenshot", "QOO_SCREENSHOT"),
-		"the command Mod+Shift+S runs", ACT_SET_KEY);
+		setting_or_env(server, "screenshot", "QOO_SCREENSHOT"), screenshot, ACT_SET_KEY);
 	snprintf(row->ref, sizeof(row->ref), "screenshot");
 	row = add_item(sheet, "lock_after", "Lock when nobody is here", ACT_SET_LOCK);
 	double minutes = atof(setting_or_env(server, "lock_after", "QOO_LOCK_AFTER"));
@@ -1711,14 +1712,13 @@ static void build_general(struct qoo_sheet *sheet, struct qoo_server *server) {
 	row = add_choice(sheet, "reopen", "Open again what was open", ACT_SET_REOPEN, reopen);
 	row->pick = !strcmp(how, "off") ? 2 : !strcmp(how, "apps");
 	snprintf(row->value, sizeof(row->value), "%s", row->pick == 2 ?
-		"qoo does not keep what is open" : row->pick ? "after a restart, if you look there" :
+		"qoo does not keep what is open" : row->pick ? "Find Open again in Apps after a restart" :
 		"when you come back after a restart");
 	row = add_item(sheet, "look", "Background, clock and pointers…", ACT_OPEN_SETTINGS);
 	row->b = PAGE_LOOK;
-	add_text(sheet, "Type in a box and press Enter. What you choose here is kept "
-		"in ~/.config/qoo/settings and comes back next time; your own "
-		"~/.config/qoo/config still works, and anything set in the environment "
-		"when qoo starts wins over both.");
+	add_text(sheet, "Press Enter to save a text field. qoo saves changes in "
+		"~/.config/qoo/settings. You can still use ~/.config/qoo/config. "
+		"Environment variables set at startup override both files.");
 }
 
 /* The pictures in the usual places, newest first. (Top level only; a folder
@@ -1818,12 +1818,10 @@ static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
 		row->b = i;
 		row->check = pictured && !strcmp(picture, path);
 	}
-	add_text(sheet, n ? "Pictures in ~/Pictures, ~/Pictures/Wallpapers and "
-		"/usr/share/backgrounds are listed here. A picture is scaled to cover "
-		"each screen; choosing a style puts the picture away." :
-		"Pictures put in ~/Pictures or ~/Pictures/Wallpapers are listed here. "
-		"A picture is scaled to cover each screen; choosing a style puts the "
-		"picture away.");
+	add_text(sheet, n ? "qoo lists pictures from ~/Pictures, ~/Pictures/Wallpapers and "
+		"/usr/share/backgrounds. Pictures fill each screen. Choose a style to replace the picture." :
+		"Put pictures in ~/Pictures or ~/Pictures/Wallpapers to see them here. "
+		"Pictures fill each screen. Choose a style to replace the picture.");
 
 	add_header(sheet, "Clock");
 	const char *hours = setting_or_env(server, "clock", "QOO_CLOCK");
@@ -1843,8 +1841,7 @@ static void build_look(struct qoo_sheet *sheet, struct qoo_server *server) {
 	snprintf(row->ref, sizeof(row->ref), "animations");
 	row->check = strcmp(setting_or_env(server, "animations", "QOO_ANIMATIONS"), "off") != 0;
 	snprintf(row->hint, sizeof(row->hint), "%s", row->check ? "off" : "on");
-	add_text(sheet, "Desktops slide past, and windows grow, shrink and fade as "
-		"they open and close. Off, everything is simply where it goes.");
+	add_text(sheet, "Turn off animations to switch desktops and open or close windows instantly.");
 
 	add_header(sheet, "Pointers");
 	static const int sizes[] = {24, 32, 48, 64};
@@ -1948,17 +1945,16 @@ static void build_windows(struct qoo_sheet *sheet, struct qoo_server *server) {
 	struct sheet_row *row = add_item(sheet, "fullscreen",
 		"A full-screen app gets a desktop of its own", ACT_SET_FULLSCREEN);
 	row->check = server->fullscreen_desktop;
-	add_text(sheet, "As on a Mac: the app moves to a new desktop next to the "
-		"one it was on, named after it, and that desktop goes when it leaves "
-		"full screen. Switched off, it covers the desktop it is on. Either "
-		"way, push the pointer against the top edge to get the bar back.");
+	add_text(sheet, "The new desktop takes the app’s name and disappears when you leave "
+		"full screen. Turn this off to stay on the current desktop. Move the pointer "
+		"to the top edge to show the bar.");
 	add_header(sheet, "Snapping");
-	snprintf(line, sizeof(line), "Drag a window to a side for half the screen, "
-		"to a corner for a quarter, to the top to fill it. %s+Left and Right "
-		"take a half; from a half, %s+Up and Down take a quarter.", mod, mod);
+	snprintf(line, sizeof(line), "Drag a window to a side to fill half the screen, "
+		"to a corner for a quarter or to the top to fill the screen. "
+		"Press %s+Left or %s+Right for a half, then %s+Up or %s+Down for a quarter.",
+		mod, mod, mod, mod);
 	add_text(sheet, line);
-	add_text(sheet, "None of that is on an infinite desktop: there is no screen "
-		"to fill there.");
+	add_text(sheet, "Snapping is unavailable on infinite desktops.");
 	add_header(sheet, "Pinning");
 	snprintf(line, sizeof(line), "%s+P keeps a window on top of the others.", mod);
 	add_text(sheet, line);
@@ -2003,9 +1999,8 @@ static void build_qooers(struct qoo_sheet *sheet, struct qoo_server *server,
 	if (qoo_cursor_admin(by)) {
 		struct sheet_row *row = add_item(sheet, "qooers", "Open Qooers", ACT_OPEN_QOOERS);
 		row->button = true;
-		add_text(sheet, "Who is here, what each of them may do and on which desktops, who may "
-			"come in, and what somebody new may do. It is in Apps as well and, on the main "
-			"screen, behind Admin in the bar.");
+		add_text(sheet, "See who’s here, invite people and choose which desktops they can use. "
+			"Open Qooers from Apps or from Admin in the bar on the main screen.");
 		add_sep(sheet);
 		add_item(sheet, "lend", "Lend a cursor to an agent…", ACT_LEND);
 		return;
@@ -3835,7 +3830,7 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	}
 }
 
-/* The card has a row for every window that was open: which app, and whose it was. */
+/* Each launch gets a row, even if it opened several windows. */
 static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		double x, double y) {
 	struct qoo_sheet *sheet = launcher->sheet;
@@ -3906,21 +3901,40 @@ static void draw_back(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	/* (At the one that is pointed at it says what a click does.) */
 	const char *says = selected && !row->disabled ?
 		(b->minimized ? "Open minimized" : "Open just this") : row->value;
+	/* Keep the count readable even when the app name has to be shortened.
+	 * On a phone use the second line for both the count and the owner. */
+	bool split = b->windows > 1 && row->h >= ITEM_TALL;
+	double name_end = right, mid = y + row->h / 2.0, detail = mid + (split ? 9 : 0);
 	int room = (int)(right - lx) / 2 + 10;
+	lx += 29;
+	char count[32];
+	int count_w = 0, count_h = 0;
+	if (b->windows > 1) {
+		snprintf(count, sizeof(count), "%d windows", b->windows);
+		qoo_text_size("Sans 9", count, 0, &count_w, &count_h);
+		/* Leave a gap and, beside a name, room for the coloured dot. */
+		int spare = (int)(right - lx) - count_w - (selected || row->disabled ? 9 : 22);
+		if (split && spare < room) room = spare < 16 ? 16 : spare;
+	}
 	qoo_text_size("Sans 9", says, room, &tw, &th);
-	qoo_text_draw(cr, "Sans 9", says, right - tw, y + (row->h - th) / 2.0, room,
+	qoo_text_draw(cr, "Sans 9", says, right - tw, detail - th / 2.0, room,
 		selected && !row->disabled ? text_color : row->disabled ? faint_color : dim_color);
 	right -= tw + 9;
 	if (!row->disabled && !selected) {
 		cairo_new_path(cr);
-		cairo_arc(cr, right - 1, y + row->h / 2.0, 4, 0, 2 * M_PI);
+		cairo_arc(cr, right - 1, detail, 4, 0, 2 * M_PI);
 		cairo_set_source_rgb(cr, row->color[0], row->color[1], row->color[2]);
 		cairo_fill(cr);
 		right -= 13;
 	}
+	if (count_w && right > lx) {
+		qoo_text_draw(cr, "Sans 9", count, split ? lx : right - count_w, detail - count_h / 2.0,
+			(int)(right - lx), row->disabled ? faint_color : dim_color);
+		right -= count_w + 10;
+	}
 	qoo_text_size(FONT, "Ag", 0, NULL, &th);
-	qoo_text_draw(cr, FONT, row->label, lx + 29, y + (row->h - th) / 2.0,
-		(int)(right - lx) - 33, row->disabled ? faint_color : text_color);
+	qoo_text_name(cr, FONT, b->name, lx, mid - th / 2.0 - (split ? 8 : 0),
+		(int)((split ? name_end : right) - lx) - 4, row->disabled ? faint_color : text_color);
 }
 
 /* Each desktop, as it was, beside what was open on it. */
@@ -4049,7 +4063,15 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 	if (row->tail[0]) {
 		struct wlr_box tail;
 		tail_box(sheet, row, &tail);
-		draw_tail(cr, row, x + tail.x, y + tail.y, tail.width, tail.height, false);
+		bool remove = selected && row->kind == ROW_FIELD && row->cell == 0;
+		draw_tail(cr, row, x + tail.x, y + tail.y, tail.width, tail.height, remove);
+		if (remove) {
+			qoo_rounded_rect(cr, x + tail.x + 1, y + tail.y + 1, tail.width - 2, tail.height - 2, 6);
+			cairo_set_source_rgb(cr, owner[0], owner[1], owner[2]);
+			cairo_set_line_width(cr, 2);
+			cairo_stroke(cr);
+			selected = false; // no caret while the button has the keys
+		}
 		right = x + tail.x - 8;
 	}
 	if (row->kind == ROW_FIELD) {
@@ -4380,6 +4402,27 @@ static bool find_homes(struct qoo_launcher *launcher) {
 	return true;
 }
 
+/* Cancelling a confirmation returns to the action that opened it. */
+static bool cancel_forget(struct qoo_launcher *launcher) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	sheet->forget[0] = '\0';
+	if (!sheet_rebuild(launcher)) {
+		qoo_launcher_close(launcher->cursor);
+		return false;
+	}
+	int width, height;
+	sheet_layout(launcher, &width, &height);
+	for (int i = 0; i < sheet->nrows; i++) {
+		if (sheet->rows[i].action == ACT_Q_FORGET) {
+			sheet->selected = i;
+			sheet_show(launcher, i);
+			break;
+		}
+	}
+	qoo_sheet_render(launcher);
+	return true;
+}
+
 /* Do what a row is for. Returns false if the sheet is gone as a result. */
 static bool sheet_run(struct qoo_launcher *launcher, int action,
 		const struct sheet_row *from) {
@@ -4387,6 +4430,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_server *server = cursor->server;
 	struct sheet_row row = *from; // (the rows are about to be made again)
+	if (sheet->forget[0] && action == ACT_NONE) return cancel_forget(launcher);
 	if (action == ACT_CLEAR_FIND) {
 		sheet->find[0] = '\0';
 		return find_homes(launcher);
@@ -5104,6 +5148,7 @@ static bool sheet_commit(struct qoo_launcher *launcher) {
 		return true;
 	}
 	struct sheet_row *row = &sheet->rows[sheet->selected];
+	if (row->kind == ROW_FIELD) row->cell = -1; // Tab or a click leaves Remove behind
 	if (row->kind != ROW_FIELD || !row->dirty || sheet->kind == SHEET_PROMPT) {
 		return true;
 	}
@@ -5171,6 +5216,8 @@ static void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	qoo_sheet_render(launcher);
 }
 
+static void sheet_scroll(struct qoo_launcher *launcher, int rows, bool keys);
+
 bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		const char *text) {
 	struct qoo_sheet *sheet = launcher->sheet;
@@ -5178,6 +5225,22 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		&sheet->rows[sheet->selected] : NULL;
 	bool field = row && row->kind == ROW_FIELD;
 	size_t len = field ? strlen(row->value) : 0;
+	/* Right goes to Remove. Only Enter there takes something away.
+	 * Return to the text on Left, Escape or when typing resumes. */
+	if (field && row->tail_action && !row->plain_tail) {
+		if (sym == XKB_KEY_Right || (row->cell == 0 &&
+				(sym == XKB_KEY_Left || sym == XKB_KEY_Escape))) {
+			row->cell = sym == XKB_KEY_Right ? 0 : -1;
+			qoo_sheet_render(launcher);
+			return true;
+		}
+		if (row->cell == 0 && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) {
+			row->cell = -1; // another field may take this one's place
+			return sheet_run(launcher, row->tail_action, row);
+		}
+		if (sym == XKB_KEY_BackSpace || (text && (unsigned char)text[0] >= 0x20 &&
+				text[0] != 0x7f)) row->cell = -1;
+	}
 	if (sheet->menu == MENU_HOMES && sheet->nrows && sheet->rows[0].kind == ROW_FIELD) {
 		if (field && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) {
 			return sheet->nrows < 2 || sheet->rows[1].action != ACT_DESK_GO ||
@@ -5197,6 +5260,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 	}
 	switch (sym) {
 	case XKB_KEY_Escape:
+		if (sheet->forget[0]) return cancel_forget(launcher);
 		qoo_launcher_close(launcher->cursor);
 		return false;
 	case XKB_KEY_Return:
@@ -5248,11 +5312,11 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		break;
 	case XKB_KEY_Page_Down:
 	case XKB_KEY_Page_Up:
-		qoo_sheet_scroll(launcher, sym == XKB_KEY_Page_Down ? 6 : -6);
+		if (!sheet_commit(launcher)) return false;
+		sheet_scroll(launcher, sym == XKB_KEY_Page_Down ? 6 : -6, true);
 		return true;
 	case XKB_KEY_Delete:
-		/* (Not from a box being typed in, where it would be meant for the
-		 * text: "Remove" is a click there.) */
+		/* In a text field Delete is never a request to remove the row. */
 		if (row && row->tail_action && !row->plain_tail && !field) {
 			return sheet_run(launcher, row->tail_action, row);
 		}
@@ -5275,7 +5339,7 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 			return true;
 		}
 		if (!field) {
-			if (text[0] == ' ' && row) {
+			if (text[0] == ' ' && row && !qoo_sheet_settles(launcher->cursor)) {
 				return sheet_run(launcher, row->action, row);
 			}
 			return true;
@@ -5490,40 +5554,45 @@ void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	}
 }
 
-/* In a list, Enter is for a row that can be seen: when the one it was for has gone
- * out of sight, it is for the nearest that has not. (Elsewhere the rows are of all
- * kinds, and what is chosen stays what somebody chose.) */
-static void sheet_keep_in_sight(struct qoo_sheet *sheet) {
-	if (sheet->kind != SHEET_MENU || (sheet->menu != MENU_DESKTOPS &&
-			sheet->menu != MENU_WINDOWS && sheet->menu != MENU_HOMES) || sheet->selected < 0 ||
-			sheet->selected >= sheet->nrows) {
-		return;
-	}
-	int top = sheet->scroll, bottom = top + sheet->ch, best = -1;
-	struct sheet_row *was = &sheet->rows[sheet->selected];
+/* Keep a keyboard selection on a row the person can see. A wheel
+ * scroll in Settings should leave the field being edited alone. */
+static void sheet_keep_in_sight(struct qoo_sheet *sheet, bool keys) {
+	bool list = sheet->kind == SHEET_MENU && (sheet->menu == MENU_DESKTOPS ||
+		sheet->menu == MENU_WINDOWS || sheet->menu == MENU_HOMES);
+	if (!keys && !list) return;
+	int top = sheet->scroll, bottom = top + sheet->ch - foot_height(sheet), best = -1;
+	struct sheet_row *was = sheet->selected >= 0 && sheet->selected < sheet->nrows ?
+		&sheet->rows[sheet->selected] : NULL;
+	if (was ? was->foot : sheet->kind != SHEET_SETTINGS) return;
+	int target = was ? was->y : top;
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];
-		if (row_selectable(row) && row->y >= top &&
+		if (!row->foot && row_selectable(row) && row->y >= top &&
 				row->y + row->h <= bottom && (best < 0 ||
-				abs(row->y - was->y) < abs(sheet->rows[best].y - was->y))) {
+				abs(row->y - target) < abs(sheet->rows[best].y - target))) {
 			best = i;
 		}
 	}
 	if (best != sheet->selected) {
-		was->cell = -1;
+		if (was) was->cell = -1;
 		sheet->selected = best;
 	}
 }
 
 void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
+	sheet_scroll(launcher, rows, false);
+}
+
+static void sheet_scroll(struct qoo_launcher *launcher, int rows, bool keys) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	int max = sheet->content_h - sheet->ch;
 	int scroll = sheet->scroll + rows * ITEM_H;
 	if (scroll > max) scroll = max;
 	if (scroll < 0) scroll = 0;
-	if (scroll != sheet->scroll) {
+	/* A key can also leave a field or its Remove button at the end of a page. */
+	if (scroll != sheet->scroll || keys) {
 		sheet->scroll = scroll;
-		sheet_keep_in_sight(sheet);
+		sheet_keep_in_sight(sheet, keys);
 		qoo_sheet_render(launcher);
 		/* The pointer has stayed put but it can be on another row. */
 		if (launcher->drag_list) {
