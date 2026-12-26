@@ -305,6 +305,18 @@ others connected. Unchecking an app removes its queued pictures and
 windows before its app listing. If a revoked picture has already started
 to go out, the host disconnects to avoid sending the rest.
 
+For app shares, each new connection prefers the current Mac window
+number as its wire ID. A surviving window can therefore return to its
+place across reconnects or a host restart. Scope this hint to the Mac
+and app. [Window numbers](https://developer.apple.com/documentation/coregraphics/kcgwindownumber)
+are local to the login session. Never use them to identify a document
+or authorize input. The one-window picker always uses ID 1.
+
+Within one connection a published ID stays spent. Reoffering a removed
+window, changing owner, role or parent, or colliding with an earlier
+fallback can give the same number a new ID. A fresh connection can
+return to the original number. Resizing a retained window keeps its ID.
+
 Closing a window in qoo leaves it open on the Mac. Another SHOW 1 or
 OPEN for the app brings back closed or failed windows with fresh IDs.
 The host keeps existing windows through brief lookup failures. After
