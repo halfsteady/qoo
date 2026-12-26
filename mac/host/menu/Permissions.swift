@@ -16,10 +16,15 @@ struct AccessReport: Sendable, Equatable {
         first || !screen || (usedControl && !control)
     }
 
+    func status(_ kind: AccessKind, os: OperatingSystemVersion) -> String {
+        if kind == .screen ? screen : control { return "On" }
+        return kind == .control && Self.usesAppList(os) ? "Check" : "Needed"
+    }
+
     static func controlTitle(_ os: OperatingSystemVersion) -> String {
         if os.majorVersion < 27 { return "Accessibility" }
         if os.majorVersion == 27 && os.minorVersion < 3 { return "Device Control and Data Access" }
-        return "TextEdit control"
+        return "App control"
     }
 
     static func usesAppList(_ os: OperatingSystemVersion) -> Bool {
@@ -41,6 +46,7 @@ enum AccessKind {
 
 @MainActor final class PermissionGuide: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var report: AccessReport?
+    @Published var showHelp = false
     @Published private(set) var checking = false
     @Published private(set) var selected: AccessKind?
     var changed: (() -> Void)?
@@ -85,7 +91,9 @@ enum AccessKind {
         launching = false
         if window == nil {
             let view = AccessView(guide: self)
-            let box = NSWindow(contentViewController: NSHostingController(rootView: view))
+            let content = NSHostingController(rootView: view)
+            content.sizingOptions = [.minSize, .maxSize, .preferredContentSize]
+            let box = NSWindow(contentViewController: content)
             box.title = "Qoo Mac Host"
             box.styleMask = [.titled, .closable]
             box.isReleasedWhenClosed = false
@@ -111,6 +119,7 @@ enum AccessKind {
 
     func windowWillClose(_ notification: Notification) {
         if notification.object as? NSWindow === window {
+            showHelp = false
             poll?.cancel()
             poll = nil
             hidePanel()
@@ -136,7 +145,10 @@ enum AccessKind {
             let floating = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .utilityWindow],
                                    backing: .buffered, defer: false)
             floating.title = "Qoo Mac Host"
-            floating.contentViewController = NSHostingController(rootView: DropGuide(guide: self))
+            let content = NSHostingController(rootView: DropGuide(guide: self))
+            content.sizingOptions = [.minSize, .maxSize, .preferredContentSize]
+            floating.contentViewController = content
+            floating.setContentSize(content.view.fittingSize)
             floating.isReleasedWhenClosed = false
             floating.hidesOnDeactivate = false
             floating.isFloatingPanel = true
@@ -158,19 +170,31 @@ private struct AccessView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Set up this Mac").font(.title.bold())
-            Text("Choose a row to open Privacy & Security. You decide what to share.")
+            Text("Choose a row to open Privacy & Security. Input is optional.")
                 .foregroundStyle(.secondary)
             VStack(spacing: 0) {
                 row(.screen, "Show windows of checked apps. Audio stays off.", "macwindow")
                 Divider().padding(.leading, 52)
-                row(.control, "Optional for typing and clicking in TextEdit.", "keyboard")
+                row(.control, "Lets you type and click from qoo. TextEdit only for now.", "keyboard")
             }
             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
-            Text(advice).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: 60, alignment: .topLeading)
+            if let report = guide.report, report.screen && report.control {
+                Text("Ready. Choose apps from Qoo in the menu bar. Typing starts off.")
+                    .foregroundStyle(.secondary)
+            }
             HStack {
                 if guide.checking { ProgressView().controlSize(.small) }
                 Button("Recheck") { guide.recheck() }.disabled(guide.checking)
+                if let report = guide.report, !report.screen || !report.control {
+                    Button(report.screen && AccessReport.usesAppList(guide.os) ? "Check access…" : "Still says Needed?") {
+                        guide.showHelp.toggle()
+                    }
+                    .buttonStyle(.link)
+                    .popover(isPresented: $guide.showHelp) {
+                        Text(advice).frame(width: 270, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true).padding()
+                    }
+                }
                 Spacer()
                 Button("Done") { guide.done() }.keyboardShortcut(.defaultAction)
             }
@@ -179,11 +203,7 @@ private struct AccessView: View {
     }
 
     private var advice: String {
-        guard let result = guide.report else { return "Checking access for this copy of Qoo Mac Host…" }
-        if result.screen && result.control {
-            return "Both checks passed. Use Qoo in the menu bar to choose apps. Typing stays off until you allow it for a connected viewer."
-        }
-        if result.screen && AccessReport.usesAppList(guide.os) {
+        if guide.report?.screen == true && AccessReport.usesAppList(guide.os) {
             return "View only is fine. For input, check access for TextEdit in System & App Protection Override. Limited access may not show here."
         }
         return "Already on in Settings? Quit and reopen Qoo Mac Host. If access is still off after an update, remove the old entry with − and add this copy."
@@ -191,8 +211,7 @@ private struct AccessView: View {
 
     private func row(_ kind: AccessKind, _ reason: String, _ icon: String) -> some View {
         let granted = guide.granted(kind)
-        let status = granted == true ? "On" : granted == nil ? "Checking…" :
-            (kind == .control && AccessReport.usesAppList(guide.os) ? "Check" : "Off")
+        let status = guide.report?.status(kind, os: guide.os) ?? "Checking…"
         return Button { guide.open(kind) } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon).font(.title2).frame(width: 26).foregroundStyle(Color.accentColor)

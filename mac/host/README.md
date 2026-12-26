@@ -72,7 +72,7 @@ visible. A check never switches on sharing or grants input.
 Choose a row to open Privacy & Security. If Settings opens at a different
 page, follow the name in the guide. Use the floating icon to drag the
 running app into the list where supported. **Show in Finder** identifies
-the exact copy for the Add button. If a switch already appears on, quit
+the exact copy for the Add button. Choose **Still says Needed?** for update help. If a switch already appears on, quit
 and reopen Qoo Mac Host. If this copy still lacks access after a rebuild,
 remove the old entry and add this one. The host cannot inspect the list
 or tell whether a restart will be needed.
