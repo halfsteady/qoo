@@ -1599,6 +1599,59 @@ def test_gallery_pictures():
     asyncio.run(run())
 
 
+def test_animation_rests():
+    """Frame callbacks wait for the screen. Ordinary timers keep working."""
+    with Session("animation-rests", env={"QOO_TEST_SLEEP_MS": "600"}) as q:
+        w = q.kept(q.source("""
+export const widget = {name: "Frames", size: [300, 210]};
+export default function Frames() {
+  useInterval(() => console.log("timer"), 80);
+  useEffect(() => {
+    function step() {
+      console.log("frame");
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+    cancelAnimationFrame(requestAnimationFrame(() => console.log("cancelled")));
+  }, []);
+  return <Text>Unchanged picture</Text>;
+}
+"""))
+        q.cmd("place", w["id"], 200, 180)
+
+        def counts():
+            with open(q.log) as f:
+                log = f.read()
+            assert "widget: cancelled" not in log
+            return log.count("widget: frame"), log.count("widget: timer")
+
+        def running():
+            before, _ = counts()
+            wait_for(lambda: counts()[0] >= before + 4, "frames again")
+
+        def resting():
+            time.sleep(.25)
+            frames, timers = counts()
+            wait_for(lambda: counts()[1] >= timers + 4, "ordinary timers")
+            assert counts()[0] == frames, (frames, counts())
+
+        running()
+        cover = q.s.spawn_window(1, "foot -w 660x500 -e cat")["id"]
+        q.cmd("place", cover, 100, 100)
+        resting()
+        q.cmd("minimize", cover)
+        running()
+        q.cmd("desktop", 1, 2)
+        resting()
+        q.cmd("desktop", 1, 1)
+        running()
+        q.cmd("set", "sleep_after", 5)
+        wait_for(lambda: q.s.outputs()["HEADLESS-1"].get("sleeping"), "monitor asleep")
+        resting()
+        q.cmd("set", "sleep_after", 0)
+        running()
+
+
 def test_gallery_rests():
     """Count actual list and picture requests across minimize, restore and close."""
     with Session("gallery_rests") as q:

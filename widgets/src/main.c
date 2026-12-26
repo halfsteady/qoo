@@ -100,17 +100,20 @@ static void say_out(void *data, const char *line) {
 
 /* Without a window: run it until nothing comes any more, or for so long. */
 static void settle(struct scene *scene, int hub, double ms) {
+	double frame_at = 0;
 	double until = now_ms() + ms, quiet = now_ms() + (hub < 0 ? 0 : 400);
 	struct str in = {0};
 	for (;;) {
-		for (int i = 0; i < 40 && (scene->dirty || scene->wake < 0) && !scene->error; i++) {
-			if (scene->wake < 0) scene->dirty = true; // (something is on its way: let it arrive)
+		for (int i = 0; i < 40 && (scene->dirty || scene->smooth) && !scene->error; i++) {
+			if (scene->smooth) scene->dirty = true; // (something is on its way: let it arrive)
 			scene_update(scene);
-			if (scene->wake < 0) usleep(20000);
+			if (scene->smooth) usleep(20000);
 		}
 		double now = now_ms(), left = fmin(until, quiet) - now;
 		if (left <= 0 || scene->error) break;
 		double next = scene_next(scene);
+		if (scene->animation && !frame_at) frame_at = now + 16; // simulate a screen
+		if (frame_at) left = fmin(left, fmax(0, frame_at - now));
 		struct pollfd p = {.fd = hub, .events = POLLIN};
 		poll(&p, hub >= 0, ceil(next > 0 ? fmin(next, left) : left));
 		if (p.revents & POLLIN) {
@@ -122,7 +125,9 @@ static void settle(struct scene *scene, int hub, double ms) {
 		} else if (p.revents) {
 			break;
 		}
-		scene_wake(scene);
+		bool frame = frame_at && now_ms() >= frame_at;
+		if (frame) frame_at = 0;
+		scene_wake(scene, frame);
 	}
 	free(in.s);
 }

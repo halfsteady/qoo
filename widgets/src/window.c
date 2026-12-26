@@ -54,7 +54,7 @@ static struct win {
 	struct qoo_widget_v1 *widget;
 	struct wl_callback *frame;
 	struct buffer buffers[BUFFERS];
-	bool configured, quit, shown, asked_frame;
+	bool configured, quit, shown, asked_frame, frame_ready;
 	float scale;           // pixels to a point
 	float fine;            // the same, as it was asked for
 	float cw, ch;          // the widget's own part of it
@@ -186,12 +186,23 @@ static struct buffer *buffer_get(int w, int h) {
 static void frame_done(void *data, struct wl_callback *callback, uint32_t time) {
 	wl_callback_destroy(callback);
 	win.frame = NULL;
+	win.frame_ready = true;
 	if (win.asked_frame) {
 		win.asked_frame = false;
 		hub_line("r", "{\"op\":\"frame\"}");
 	}
 }
 static const struct wl_callback_listener frame_listener = {frame_done};
+
+static void commit_frame(void) {
+	win.frame = wl_surface_frame(win.surface);
+	wl_callback_add_listener(win.frame, &frame_listener, NULL);
+	wl_surface_commit(win.surface);
+}
+
+static bool wants_frame(struct scene *scene) {
+	return scene && !scene->error && (scene->animation || scene->smooth);
+}
 
 static void to_px(struct scene *scene, float ox, float oy) { // what a scene has to paint again
 	int n = cairo_region_num_rectangles(scene->damage);
@@ -287,9 +298,7 @@ static void draw(void) {
 	b->busy = true;
 	if (win.viewport) wp_viewport_set_destination(win.viewport, ceilf(win.w), ceilf(win.h));
 	wl_surface_attach(win.surface, b->wl, 0, 0);
-	win.frame = wl_surface_frame(win.surface);
-	wl_callback_add_listener(win.frame, &frame_listener, NULL);
-	wl_surface_commit(win.surface);
+	commit_frame();
 	if (!win.shown) {
 		win.shown = true;
 		report("shown");
@@ -537,11 +546,7 @@ static void from_hub(void) {
 			break;
 		case 'F': // refresh the gallery only when the compositor wants a frame
 			win.asked_frame = true;
-			if (!win.frame) {
-				win.frame = wl_surface_frame(win.surface);
-				wl_callback_add_listener(win.frame, &frame_listener, NULL);
-				wl_surface_commit(win.surface);
-			}
+			if (!win.frame) commit_frame();
 			break;
 		case 'P': // are you there?
 			hub_line("r", "{\"op\":\"pong\"}");
@@ -1001,6 +1006,8 @@ int window_run(struct options *options, const char *prelude, const char *chrome)
 	while (!win.quit) {
 		if (wl_display_dispatch_pending(win.display) < 0) break;
 		draw();
+		// Even without damage, let the compositor pace animation and pause it out of sight.
+		if (win.shown && !win.frame && (wants_frame(win.scene) || wants_frame(win.chrome))) commit_frame();
 		if (wl_display_flush(win.display) < 0 && errno != EAGAIN) break;
 		/* How long it can sleep. */
 		double now = now_ms(), wait = 0;
@@ -1009,7 +1016,6 @@ int window_run(struct options *options, const char *prelude, const char *chrome)
 		if (win.repeat_at > 0) wait = sooner(wait, fmax(win.repeat_at - now, 1));
 		if (win.size_at > 0) wait = sooner(wait, fmax(win.size_at - now, 1));
 		if (win.tip.text[0] && win.tip.at > 0) wait = sooner(wait, fmax(win.tip.at - now, 1));
-		if ((win.scene->wake < 0 || (win.chrome && win.chrome->wake < 0)) && !win.frame) wait = 1;
 		if (!!win.scene->error != win.was_error && !win.frame) wait = 1; // (that went wrong just now)
 		struct pollfd fds[2] = {{.fd = wl_display_get_fd(win.display), .events = POLLIN}, {.fd = win.hub, .events = POLLIN}};
 		while (wl_display_prepare_read(win.display) != 0) wl_display_dispatch_pending(win.display);
@@ -1019,11 +1025,9 @@ int window_run(struct options *options, const char *prelude, const char *chrome)
 		if (fds[0].revents & (POLLERR | POLLHUP)) break;
 		if (n > 0 && win.hub >= 0 && fds[1].revents) from_hub();
 		wl_display_dispatch_pending(win.display);
-		scene_wake(win.scene);
-		if (win.chrome) scene_wake(win.chrome);
-		/* What is on its way somewhere goes on with the next picture. */
-		if (!win.frame && win.scene->wake < 0) win.scene->dirty = true;
-		if (!win.frame && win.chrome && win.chrome->wake < 0) win.chrome->dirty = true;
+		scene_wake(win.scene, win.frame_ready);
+		if (win.chrome) scene_wake(win.chrome, win.frame_ready);
+		win.frame_ready = false;
 		now = now_ms();
 		if (win.repeat_at > 0 && now >= win.repeat_at) {
 			win.repeat_at = now + 33;

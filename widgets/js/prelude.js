@@ -136,6 +136,16 @@ function later(fn, ms, again, args) {
 const setTimeout = (fn, ms, ...args) => later(fn, ms, false, args);
 const setInterval = (fn, ms, ...args) => later(fn, ms, true, args);
 const clearTimeout = (id) => { timers = timers.filter((t) => t.id !== id); };
+const frames = new Map();
+function requestAnimationFrame(fn) {
+	const id = ++timerId;
+	frames.set(id, fn);
+	native.frame(true);
+	return id;
+}
+function cancelAnimationFrame(id) {
+	frames.delete(id);
+}
 function useInterval(fn, ms) {
 	const r = useRef(fn);
 	r.current = fn;
@@ -156,8 +166,15 @@ function next() {
 	}
 	return at === Infinity ? 0 : Math.max(at, 1);
 }
-function wake() {
+function wake(frame) {
 	const t = native.now();
+	if (frame) {
+		// A callback can cancel a later one. New requests wait for the next picture.
+		for (const id of [...frames.keys()]) {
+			const fn = frames.get(id);
+			if (frames.delete(id)) fn(t);
+		}
+	}
 	if (savedAt && t >= savedAt - 1) save();
 	const due = timers.filter((x) => x.at <= t + 1);
 	for (const x of due) {
@@ -655,7 +672,7 @@ for (const k of ["log", "info", "warn", "error", "debug"]) console[k] = (...a) =
 
 Object.assign(globalThis, known, { h, $h: h, $Fragment: Fragment, Fragment, useState, useReducer, useRef, useMemo, useCallback, useEffect, useLayoutEffect: useEffect, useId,
 	createContext, useContext, memo, forwardRef, useStore, useNow, useInterval, useFetch, useSystem, useQoo, useSize, useKeys, useSmooth,
-	setTimeout, setInterval, clearTimeout, clearInterval: clearTimeout, requestAnimationFrame: (f) => setTimeout(() => f(native.now()), 16), cancelAnimationFrame: clearTimeout,
+	setTimeout, setInterval, clearTimeout, clearInterval: clearTimeout, requestAnimationFrame, cancelAnimationFrame,
 	open, asPage, copy, notify, goTo, format, inZone, console });
 if (native.trusted) Object.assign(globalThis, { hub: say, Field });
 
