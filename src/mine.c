@@ -90,7 +90,11 @@ static int who_words(const struct qoo_qooers *app, struct qoo_toplevel *window, 
 		}
 	}
 	if (!usual && !n) {
-		snprintf(text, size, "Only %.40s", called(app, owner));
+		if (!owner || owner->admin) {
+			qoo_text_copy(text, size, "Admins only");
+		} else {
+			snprintf(text, size, "%.40s and admins", owner == by_of(app)->who ? "You" : qoo_person_called(owner));
+		}
 	} else if (!usual && n == 1) {
 		snprintf(text, size, "%.30s and %.30s", qoo_person_called(one), called(app, owner));
 	} else if (!usual) {
@@ -643,8 +647,9 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	qoo_page_text(app, PANE_PAGE, "Admins always have full control.", x, y, w);
 	app->full[PANE_PAGE] += 12;
 	bool only = only_theirs(app, window);
-	add_last(app, fixed ? "Only an admin can change these settings." : only && mine ? "Only you have it." :
-		only ? "Nobody else has it." : "Changes apply immediately.",
+	add_last(app, fixed ? "Only an admin can change these settings." :
+		!only ? "Changes apply immediately." : !owner || owner->admin ? "Admins only." :
+		mine ? "You and admins have access." : "Only the owner and admins have access.",
 		fixed ? DO_NOTHING : only ? DO_SHARE_BACK : DO_STOP, only ? "share-back" : "stop",
 		only ? some ? "Share with them" : "Share with everyone" : home ?
 		"Stop sharing this window" : "Stop sharing", window->id);

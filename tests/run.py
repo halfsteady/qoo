@@ -16055,7 +16055,7 @@ def test_mine_is_what_somebody_has_open(s):
     alex.cmd("click", tile["x"] + tile["width"] // 2, tile["y"] + tile["height"] // 2)
     rows = lambda prefix="", who=alex: mine_rows(s, who.cursor, prefix)
     cards = lambda who=alex: {r["label"]: r["value"] for r in rows("card-", who).values()}
-    assert cards() == {"notes": "Everyone uses it", "plans": "Only you"}, cards()
+    assert cards() == {"notes": "Everyone uses it", "plans": "You and admins"}, cards()
     assert "tab-all" not in rows() and [r["label"] for r in sheet(s, alex.cursor)["rows"] if r["kind"] == "header"] == \
         ["Desktop 1  ·  1", "Desktop 3  ·  1"], sheet(s, alex.cursor)
     s.cmd("person", kim.who, "shared", plans, "see")
@@ -16104,6 +16104,8 @@ def test_mine_is_what_somebody_has_open(s):
     click_row(s, "tab-all")
     told = mine_rows(s, 1)
     assert [i for i in told if i.startswith("card-")] == [f"card-{desk}", f"card-{kims}"], told
+    level(s, "everyone", "window", desk, "nothing")
+    wait_for(lambda: mine_rows(s, 1)[f"card-{desk}"]["value"] == "Admins only", "the admin exception")
     click_row(s, f"card-{kims}")
     click_row(s, "share")
     assert sheet(s)["window"] == kims and mine_rows(s, 1)["share-title"]["label"] == "Who may use kims", sheet(s)
@@ -19457,8 +19459,8 @@ def test_homes_in_mine(s):
     assert out != w
     s.cmd("sheet", alex.cursor, "mine")
     page = sheet(s, alex.cursor)
-    assert [r["label"] for r in page["rows"] if "own desktop  ·" in r["label"]] == ["Your own desktop  ·  1"]
-    assert mine_rows(s, alex.cursor)[f"card-{w}"]["value"] == "Only you"
+    assert [r["label"] for r in page["rows"] if r["kind"] == "header"] == ["Home  ·  1"]
+    assert mine_rows(s, alex.cursor)[f"card-{w}"]["value"] == "You and admins"
     click_row(s, "share", alex.cursor)
     assert not {"stop", "share-back", "all-see"} & set(mine_rows(s, alex.cursor))
     click_row(s, "home-who", alex.cursor)

@@ -225,7 +225,12 @@ void qoo_page_desktop(struct piece *p, struct qoo_output *output, int desktop) {
 void qoo_page_desktop_name(struct qoo_qooers *app, struct qoo_output *output, int desktop,
 		char *name, size_t size) {
 	char words[96];
-	qoo_desktop_words(output, desktop, app->launcher->cursor, words, sizeof(words), true);
+	struct qoo_cursor *by = app->launcher->cursor;
+	if (app->mine && output->home && qoo_home_owner(output) == by->who && !desktop) {
+		qoo_desktop_label(output, desktop, words, sizeof(words)); // as in their own bar
+	} else {
+		qoo_desktop_words(output, desktop, by, words, sizeof(words), true);
+	}
 	bool more = !output->home && wl_list_length(&output->server->outputs) > 1;
 	snprintf(name, size, "%s%s%s%s", words, qoo_plane_on(output, desktop) &&
 		!strcasestr(words, "infini") ? " ∞" : "", more ? " · " : "",
