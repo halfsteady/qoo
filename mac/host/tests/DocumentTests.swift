@@ -1,5 +1,19 @@
 import Foundation
 import CoreGraphics
+import Synchronization
+
+// Move time forward only when the driver polls. A stalled CI worker
+// cannot consume the simulated window's focus budget.
+private final class FocusClock: Clock {
+    private let instant = Mutex(ContinuousClock.now)
+    var now: ContinuousClock.Instant { instant.withLock { $0 } }
+    var minimumResolution: Duration { .nanoseconds(1) }
+
+    func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration?) async throws {
+        try Task.checkCancellation()
+        instant.withLock { $0 = max($0, deadline) }
+    }
+}
 
 // A two-window AX tree. Read and write counters detect attempts before
 // window, role and focus checks. No NSApplication or live AX objects.
@@ -122,8 +136,9 @@ extension MenuTests {
         tree = FakeDocument()
         let key = DocumentAction.key(TextKey(0, letter: 0, held: 0, text: "É")!)
         let p = CGPoint(x: 21, y: 5), click = DocumentAction.click(p, p)
+        let clock = FocusClock()
         @MainActor func outcome(_ action: DocumentAction) async throws -> InputOutcome {
-            do { _ = try await tree.apply(action, anchor: nil); return .passed }
+            do { _ = try await tree.apply(action, anchor: nil, clock: clock); return .passed }
             catch let error as InputReason { return error.outcome }
             catch let error as InputOutcome { return error }
         }
@@ -155,7 +170,16 @@ extension MenuTests {
         tree = FakeDocument()
         tree.main = 2
         tree.delay = 3
+        let start = clock.now
         try check(await outcome(click) == .passed && tree.writes == ["main", "select"])
+        try check(start.duration(to: clock.now) == .milliseconds(30))
+        tree = FakeDocument()
+        tree.main = 2
+        tree.delay = 100
+        let timeout = clock.now
+        try check(await outcome(click) == .denied && tree.writes == ["main"])
+        try check(timeout.duration(to: clock.now) == .milliseconds(100))
+        print("PASS focus settles after three polls or times out without editing")
         for role in [FakeDocument.Role.secure, .popup, .button, .menu, .combo, .unknown] {
             tree = FakeDocument()
             tree.role = role
