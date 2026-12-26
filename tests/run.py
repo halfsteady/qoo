@@ -7477,6 +7477,54 @@ def test_a_search_in_somebody_elses_picture(s):
     s.alive()
 
 
+def test_private_sheets(s):
+    """Private menus, settings and text prompts stay covered in the
+    other viewer's picture. The regular desktop menu can still be shared."""
+    out = screen_name(s)
+    share, viewer = lend(s, "windows=all", "review")
+    c = share["cursor"]
+    viewer.cmd("move", c, 50, 800)
+    s.cmd("move", 1, 700, 400)
+
+    def covered():
+        page = sheet(s)
+        x, y = page["x"] + 20, page["y"] + 20
+        return shot_pixel(viewer.cmd("shot", "cursor", c), x, y) == (51, 56, 69)
+
+    results = []
+    for what in (("person", person(s, 1)), ("settings", "desktops"), ("desktop", out, 1)):
+        s.cmd("sheet", 1, *what)
+        results.append(covered())
+        if what[0] == "person":
+            click_row(s, "rename")
+            assert sheet(s)["kind"] == "prompt"
+            results.append(covered())
+        s.cmd("sheet", 1, "close")
+    assert results == [True, True, True, False], results
+
+
+def test_desktop_menu_widget_visibility(s):
+    """The menu follows the visibility of all the widgets it lists."""
+    out = screen_name(s)
+    widget = s.spawn_window(1, "foot -T clock -e cat")["id"]
+    s.cmd("widget", widget, "on")
+    share, viewer = lend(s, "windows=all", "review")
+    c = share["cursor"]
+    viewer.cmd("move", c, 50, 800)
+    s.cmd("move", 1, 700, 400)
+    s.cmd("sheet", 1, "desktop", out, 1)
+
+    def covered():
+        row = sheet_row(s, f"widget-{widget}")
+        return shot_pixel(viewer.cmd("shot", "cursor", c), row["x"] + 8, row["y"] + 8) == (51, 56, 69)
+
+    assert not covered()
+    level(s, c, "window", widget, "box")
+    assert covered()
+    level(s, c, "window", widget, "see")
+    assert not covered()
+
+
 def test_names_in_somebody_elses_picture(s):
     """What a desktop that is closed to an agent is called is nowhere in its pictures: not
     in the bar, beside a pointer, or in a menu that somebody has open. Nor is what a
@@ -28467,6 +28515,7 @@ TESTS = [
     test_control_socket_takes_anything,
     test_typing_text, test_typed_for_where_it_began, test_a_press_on_somebody_elses_launcher,
     test_a_search_in_somebody_elses_picture,
+    test_private_sheets, test_desktop_menu_widget_visibility,
     test_names_in_somebody_elses_picture,
     test_only_the_desktops_in_the_list_count,
     test_nothing_is_left_held,

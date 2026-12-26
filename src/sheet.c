@@ -5401,14 +5401,29 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 	if (sheet->kind == SHEET_MENU && sheet->menu == MENU_ZOOM) {
 		return zoom_here(sheet, reader);
 	}
-	if (sheet->kind == SHEET_MENU && sheet->menu == MENU_BACK) { // (what others had open)
+	if (sheet->kind == SHEET_PROMPT || sheet->kind == SHEET_SETTINGS ||
+			(sheet->kind == SHEET_MENU && (sheet->menu == MENU_BACK ||
+			sheet->menu == MENU_HOMES || sheet->menu == MENU_QOOER))) {
 		return sheet->launcher->cursor == reader || qoo_cursor_admin(reader);
 	}
 	if (sheet->kind == SHEET_MENU && sheet->launcher->cursor != reader &&
 			(sheet->menu == MENU_DESKTOPS || sheet->menu == MENU_DESKTOP)) {
 		struct qoo_output *output = screen_of(reader->server, sheet->output);
 		if (sheet->menu == MENU_DESKTOP) {
-			return qoo_desktop_named_to(output, sheet->desktop, reader);
+			if (!qoo_desktop_named_to(output, sheet->desktop, reader)) {
+				return false;
+			}
+			/* The desktop menu names the widgets, too. */
+			for (int i = 0; i < sheet->nrows; i++) {
+				uint32_t id = sheet->rows[i].window;
+				if (id) {
+					struct qoo_toplevel *widget = qoo_toplevel_by_id(reader->server, id);
+					if (!widget || !qoo_sees(reader, widget)) {
+						return false;
+					}
+				}
+			}
+			return true;
 		}
 		for (int i = 0; i < sheet->nrows; i++) {
 			const struct sheet_row *row = &sheet->rows[i];
@@ -5419,9 +5434,6 @@ bool qoo_sheet_shows(const struct qoo_sheet *sheet, struct qoo_cursor *reader) {
 			}
 		}
 		return output != NULL;
-	}
-	if (sheet->kind == SHEET_MENU && sheet->menu == MENU_HOMES) {
-		return sheet->launcher->cursor == reader || qoo_cursor_admin(reader);
 	}
 	bool list = sheet->kind == SHEET_MENU && sheet->menu == MENU_WINDOWS;
 	if (!list && (sheet->kind != SHEET_MENU || sheet->menu != MENU_WINDOW)) {
