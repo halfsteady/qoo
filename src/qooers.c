@@ -1447,6 +1447,10 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		break;
 	}
 	case LOOK_CHIP: {
+		if (p->off) { // (a limit an admin set, not a choice)
+			qoo_page_line(cr, FONT_SMALL, p->label, b->x + 10, b, b->width - 12, dim_color);
+			return;
+		}
 		if (p->said) {
 			qoo_page_fill(cr, b, 8, 0.15, 0.25, 0.37, 1);
 		} else {
