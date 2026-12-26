@@ -1,0 +1,104 @@
+import Foundation
+
+@MainActor private final class TrialApps: AppAccess {
+    let history = WindowHistory()
+    var watch: ShareWatch?
+    var localCatalog: AppCatalog? { AppCatalog(apps: [], running: [], capture: false) }
+    func lookupCatalog() async -> AppCatalog? { localCatalog }
+    func makeSource(capture: @escaping () -> Bool) -> (any WindowSource)? { nil }
+    func enabled(_ app: SharedApp) -> Bool { false }
+    func icon(_ app: SharedApp) -> Data { Data() }
+    func validateForOpen(_ app: SharedApp) async -> Bool { false }
+    func open(_ app: SharedApp, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        fatalError("Unexpected open")
+    }
+}
+
+extension DoorTests {
+    @MainActor static func sharing(_ site: DoorSite, id: String, store: MemoryPairs, folder: String) async throws {
+        let host = Sharing()
+        host.screen = { .available }
+        host.trusted = { true }
+        func check(_ value: Bool, line: Int = #line) throws {
+            if !value {
+                diagnostic("Door host check failed at line \(line)")
+                throw DoorFailure.unexpected
+            }
+        }
+        func wait(_ ready: () -> Bool, line: Int = #line) async throws {
+            for _ in 0..<700 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            diagnostic("Timeout at \(line), phase \(host.phase), \(host.problem ?? "no problem")")
+            throw DoorFailure.unexpected
+        }
+        func signal(_ word: String) { FileHandle.standardOutput.write(Data((word + "\n").utf8)) }
+        func command(_ word: String) async throws {
+            let value = await withCheckedContinuation { done in
+                DispatchQueue.global().async { done.resume(returning: readLine()) }
+            }
+            try check(value == word)
+        }
+        try check(DoorEnd(DoorFailure.handshake(429)).delay(attempt: 0) >= .seconds(60))
+        try check(DoorEnd(DoorFailure.closed(1006)) == .retry)
+        try check(DoorEnd(DoorFailure.handshake(409)) == .busy)
+        try check(DoorEnd.retry.delay(attempt: 10) <= .seconds(30))
+        try check(await store.loads == 0 && host.phase == .idle)
+        signal("paired")
+        var presses = 0
+        for mode in ["viewer", "stop", "apps", "refused", "limited", "remove"] {
+            try await command(mode)
+            let apps = mode == "apps" ? TrialApps() : nil
+            host.startDoor(site: site, id: id, store: store, apps: apps, folder: folder)
+            presses += 1
+            if mode == "limited" {
+                try await wait { host.problem?.contains("minute") == true }
+                host.stop()
+            } else if mode != "refused" {
+                try await wait { host.phase == .waiting }
+                try check(host.doorOrigin == site.origin && host.viewer == nil && !host.allowInput)
+                do {
+                    let fd = try Local(folder: folder).connectViewer()
+                    close(fd)
+                    throw DoorFailure.unexpected
+                } catch let error as LocalError { try check(error.viewerMessage != nil) }
+                signal("waiting")
+                if mode == "apps" {
+                    try await wait { host.canEnableInput }
+                    host.setAllowInput(true)
+                    try check(host.allowInput)
+                    signal("connected")
+                    try await wait { host.phase == .waiting }
+                    try check(!host.allowInput && host.viewer == nil)
+                    host.stopListener()
+                } else {
+                    try await wait { host.phase == .sharing }
+                    try check(!host.canEnableInput && host.viewer == "demo")
+                    signal("sharing")
+                    if mode == "viewer" {
+                        try await wait { host.phase == .waiting }
+                        try check(host.viewer == nil && host.selection == nil && !host.allowInput)
+                        signal("waiting")
+                        try await wait { host.phase == .sharing }
+                        signal("sharing")
+                    }
+                    if mode == "stop" {
+                        try await command("stop")
+                        host.stop()
+                    }
+                }
+            }
+            try await wait { host.phase == .idle }
+            try check(host.doorOrigin == nil && host.viewer == nil && host.selection == nil && !host.allowInput)
+            try check(await store.loads == presses)
+            if mode == "refused" { try check(host.problem?.contains("Tailscale") == true) }
+            if mode == "remove" {
+                try check(await store.pair == nil && host.problem?.contains("forgot") == true)
+            } else {
+                try check(await store.identifier(for: site) == id)
+            }
+            signal("ended")
+        }
+    }
+}

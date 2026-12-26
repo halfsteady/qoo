@@ -67,14 +67,17 @@ struct DevicePair: Sendable {
 
     private struct Approval: Decodable { let id, credential: String }
 
+    init(site: DoorSite, id: String, credential: String) throws {
+        guard hex(id, count: 24), hex(credential, count: 64) else { throw DoorFailure.unexpected }
+        self.site = site
+        self.id = id
+        self.credential = credential
+    }
+
     fileprivate init(link: DoorLink, offer: PairOffer) async throws {
         let reply = try await link.text(Approval.self)
-        guard offer.valid, reply.id == offer.id, hex(reply.credential, count: 64) else {
-            throw DoorFailure.unexpected
-        }
-        id = offer.id
-        credential = reply.credential
-        site = link.site
+        guard offer.valid, reply.id == offer.id else { throw DoorFailure.unexpected }
+        try self.init(site: link.site, id: offer.id, credential: reply.credential)
     }
 }
 
@@ -174,7 +177,8 @@ final class DoorLink: Sendable {
         } onCancel: { link.close() }
     }
 
-    #if QOO_DOOR_TRIAL
+    var closeCode: Int { web.closeCode.rawValue }
+
     static func connect(_ pair: DevicePair) async throws -> DoorLink {
         try await DoorLink(site: pair.site, pairing: false, fields: [
             "Qoo-Mac-ID": pair.id, "Authorization": "Bearer " + pair.credential
@@ -198,5 +202,4 @@ final class DoorLink: Sendable {
             rest.removeFirst(chunk.count)
         }
     }
-    #endif
 }

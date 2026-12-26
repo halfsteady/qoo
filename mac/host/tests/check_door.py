@@ -35,7 +35,88 @@ def frame(kind, data=b"", target=0, more=0):
     return struct.pack(">IHHI", len(data), kind, more, target) + data
 
 
-async def trial(folder, secure):
+async def exercise_host(test, macs, device, calls, failures):
+    async def expect(word):
+        line = (await test.stdout.readline()).strip()
+        assert line == word.encode(), (word, line[:60])
+
+    def press(word):
+        test.stdin.write(word.encode() + b"\n")
+
+    async def packet(reader, kind, target=0):
+        n, k, flags, wid = struct.unpack(">IHHI", await reader.readexactly(12))
+        assert (k, flags, wid) == (kind, 0, target) and n < 4096, (k, flags, wid, n)
+        return await reader.readexactly(n)
+
+    async def gone():
+        while device in macs.live:
+            await asyncio.sleep(.01)
+
+    async def view(mode, quiet):
+        await expect("waiting")
+        reader, writer = await asyncio.open_unix_connection(path)
+        try:
+            hello = frame(0x101, struct.pack(">IHHH4sfffBB", 0x514d4143, 1, 0, 4, b"demo", 0, 0, 1, 1, 1))
+            writer.write(hello[:5])
+            assert (await packet(reader, 1)).endswith(b"qoo-mac/1")
+            token = struct.pack(">Q", 37)
+            writer.write(hello[5:] + frame(0x150, token))
+            assert await packet(reader, 3) == bytes([int(mode != "apps"), 2, 0, 0])
+            assert await packet(reader, 0x50) == token
+            second, extra = await asyncio.open_unix_connection(path)
+            assert await second.read(1) == b""
+            extra.close()
+            await extra.wait_closed()
+            if mode == "apps":
+                await expect("connected")
+            else:
+                writer.write(frame(0x110, b"\1"))
+                assert b"Fixture" in await packet(reader, 0x10, 1)
+                assert b"Sample" in await packet(reader, 0x20, 1)
+                for number, flag, last in [(1, 1, 0x65), (2, 0, 0x41)]:
+                    image = await packet(reader, 0x22, 1)
+                    assert struct.unpack(">II", image[:8]) == (number, 1)
+                    assert image[13] == flag and image[-1] == last
+                await expect("sharing")
+            if quiet:
+                # Trigger the door's 1011 close before the next viewer.
+                previous = door.SILENT
+                door.SILENT = 0
+                try:
+                    assert await reader.read(1) == b""
+                finally:
+                    door.SILENT = previous
+            elif mode == "stop":
+                press("stop")
+                assert await reader.read() == b""
+            elif mode == "remove":
+                await macs.change(OWNER["account"], "remove", device)
+                assert await reader.read() == b""
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    await expect("paired")
+    assert not calls and not macs.live
+    path = macs.path(device)
+    for mode in ("viewer", "stop", "apps", "refused", "limited", "remove"):
+        count = len(calls)
+        if mode in ("viewer", "refused", "limited"):
+            failures.append({"viewer": 503, "refused": 403, "limited": 429}[mode])
+        press(mode)
+        if mode not in ("limited", "refused"):
+            await view(mode, quiet=mode in ("viewer", "apps"))
+            if mode == "viewer":
+                # A second session requires a new SHOW and a fresh choice.
+                await view(mode, quiet=False)
+                assert calls[count + 1] - calls[count] >= .95
+        await expect("ended")
+        await gone()
+        assert len(calls) == count + {"viewer": 3, "apps": 2}.get(mode, 1), mode
+        assert not os.path.exists(path)
+
+
+async def trial(folder, secure, sharing=False):
     os.environ.update(XDG_RUNTIME_DIR=folder, QOO_SETTINGS=folder + "/settings")
     options = SimpleNamespace(page=str(ROOT / "collaboration/door/page"), macs="fixture")
     site = Trial(options, PretendDesktop())
@@ -53,14 +134,26 @@ async def trial(folder, secure):
         await bridge(web, head, path)
 
     door.PING = 0.1
-    macs.bridge = observe
+    calls, failures = [], []
+    if sharing:
+        connect = macs.connect
+
+        async def record(*args):
+            calls.append(asyncio.get_running_loop().time())
+            if failures:
+                raise door.Refused("Fixture", failures.pop())
+            await connect(*args)
+
+        macs.connect = record
+    else:
+        macs.bridge = observe
     macs.menu = no_launcher
     async with loopback_gate.loopback(run.script("qoo-gate"), site, OWNER, folder) as (front, port):
         args = ["build/door-tests", port]
         if secure:
             path = Path(folder)
             loopback_gate.fixtures(path)
-            for label, ca, expectation in [("wrong", "trial", "name"), ("leaf", "other", "chain")]:
+            for label, ca, expectation in [] if sharing else [("wrong", "trial", "name"), ("leaf", "other", "chain")]:
                 front.secure = loopback_gate.context(path, label)
                 reject = await asyncio.create_subprocess_exec(*args, str(path / (ca + ".der")), expectation,
                                                               stdout=asyncio.subprocess.PIPE)
@@ -72,9 +165,16 @@ async def trial(folder, secure):
                     if reject.returncode is None:
                         reject.kill()
                         await reject.wait()
-            print("PASS Swift client rejected wrong hostname and untrusted issuer before pairing")
+            if not sharing:
+                print("PASS Swift client rejected wrong hostname and untrusted issuer before pairing")
+            front.secure = loopback_gate.context(path, "leaf")
             args.append(str(path / "trial.der"))
-        test = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.PIPE)
+        env = os.environ.copy()
+        env.pop("QOO_DOOR_FIXTURE", None)
+        if sharing:
+            env["QOO_DOOR_FIXTURE"] = folder + "/local"
+        test = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.PIPE,
+                                                    stdout=asyncio.subprocess.PIPE, env=env)
         try:
             code = (await test.stdout.readline()).decode().strip()
             assert macs.waiting(OWNER["account"]), "No pairing offer. " + (code if code.startswith("Upgrade failed") else "")
@@ -82,6 +182,11 @@ async def trial(folder, secure):
             assert macs.pending["name"] == "Disposable Mac"
             device = macs.pending["id"]
             await macs.change(OWNER["account"], "approve", device)
+            if sharing:
+                await exercise_host(test, macs, device, calls, failures)
+                assert await test.wait() == 0
+                return ("explicit press, shared Server, two frames, second viewer refused, both stops, "
+                        "removal, fresh picker, app reconnect, 1011, 503, 403, 429")
             web, initial = await connected
             # No viewer yet. A client that sends early data is disconnected.
             while web.heard == initial or not os.path.exists(macs.path(device)):
@@ -119,11 +224,13 @@ async def trial(folder, secure):
             if macs.lock:
                 macs.lock.close()
             os.rmdir(site.folder)
-    print("PASS", "WSS" if secure else "WS", "loopback pairing, idle pong, busy status, split HELLO, STATUS, PONG, 140000-byte response and removal")
+    return "loopback pairing, idle pong, busy status, split HELLO, STATUS, PONG, 140000-byte response and removal"
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     for secure in (False, True):
-        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
-            asyncio.run(asyncio.wait_for(trial(folder, secure), 35))
+        for sharing in (False, True):
+            with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+                result = asyncio.run(asyncio.wait_for(trial(folder, secure, sharing), 35))
+                print("PASS", "WSS" if secure else "WS", result)

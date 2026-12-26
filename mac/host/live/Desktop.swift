@@ -182,9 +182,17 @@ extension WindowSession: DesktopSession {
         output.completed = { [weak self] code in self?.closed(code) }
         (session as? WindowSession)?.choose = { [weak self] in
             guard let self, self.canShare() else { return }
-            if self.socket != nil { diagnostic("Choose one window on this Mac, or cancel to disconnect.") }
             self.event?(.choosing)
+            #if QOO_DOOR_TRIAL
+            guard let session = self.session as? WindowSession else { return self.stop("Missing window") }
+            do {
+                try DoorTests.selectFixture(session)
+                self.event?(.sharing("Fixture", 1))
+            } catch { self.stop("Fixture failed") }
+            #else
+            if self.socket != nil { diagnostic("Choose one window on this Mac, or cancel to disconnect.") }
             self.picker.present()
+            #endif
         }
         picker.cancelled = { [weak self] in self?.stop("Window sharing cancelled") }
         picker.selected = { [weak self] filter, window in self?.begin(filter, window) }

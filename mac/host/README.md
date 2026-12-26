@@ -23,25 +23,45 @@ From the repository root on the Mac, `make -C mac/host host` builds
 identifier is `com.halfsteady.qoo.mac-host`. The two desktop hosts share
 the same socket and lock. Starting a second host leaves the first alone.
 
-### Optional Mac pairing
+### Optional pairing and sharing over HTTPS
 
 Pairing is off by default. To compile the optional binary alone, run
 `make -C mac/host build/QooMacHostPairing`. To package it instead, use
-`make -C mac/host PAIRING=1 host-app`. Pairing saves a device identity
-only. Sharing still uses SSH.
+`make -C mac/host PAIRING=1 host-app`. To build and install this variant
+use `make -C mac/host PAIRING=1 install`. It opens the pairing window on
+launch unless you previously chose to start SSH app sharing automatically.
+The SSH menu actions stay separate. Stop any active sharing first.
 
-1. Choose **More → Pair with qoo…**. Enter the full HTTPS site, such as
+1. Choose **Qoo → Pair or Share via qoo…**. Enter the full HTTPS site, such as
    `https://computer.example:6082`, without a page or sign-in details.
 2. Choose **Review Site** to check for a local pairing. For a new pairing,
    verify the site and Mac name before choosing **Get Pairing Code**.
 3. Compare the six digits in the app with the approval page that opens in
    your browser. Approve only if the site, name and digits match.
+4. **Paired** means that the identity is saved. Choose **Share One Window…**
+   to connect, then **Apps → Mac windows** on the intended qoo desktop.
+   Choose one window on the Mac when the viewer arrives. This is view only.
+   Anyone sharing that desktop can see it.
+5. For whole apps, first choose **Apps → Add Apps…** in the Mac menu.
+   Check screen access in **Permissions…**. Review the paired site again,
+   choose **Start App Sharing…** in the pairing window and confirm the list.
+   The same per-viewer control switch and restrictions apply as with SSH.
+
+Only the two sharing buttons in the pairing window read the saved credential
+and start a connection to the site. A single session holds the account lock,
+without a local SSH listener. **Stop Sharing**, lock, sleep and switching
+users end the connection. A viewer leaving ends a single-window share.
+App sharing waits for another viewer with input off. A network failure
+retries with backoff while sharing is still on. A new single-window session
+requires another picker choice.
 
 The app stores one pairing per HTTPS origin in the local Keychain with
 sync disabled. Review the same site and choose **Forget…** to delete the
 local copy. Remove the Mac separately on the qoo site to revoke it there.
 If you cancel after approving or saving fails, check for a leftover entry
-on the site before retrying.
+on the site before retrying. Removing a connected Mac on qoo stops the
+session and tells the host to forget that pairing. If the Mac was offline,
+a refused connection stops sharing and leaves the local copy for review.
 
 ### Loopback door trial
 
@@ -52,7 +72,11 @@ It exercises the setup steps and Forget with an in-memory store and
 records the approval URL in place of opening a browser. The live UI and
 Keychain remain untested. Both WS and WSS trials compare pairing codes
 and check idle pongs, a busy connection, split records, a multi-message
-response and removal.
+response and removal. They also exercise the menu host with a simulated
+picker, two synthetic frame payloads, a second viewer, both stop directions,
+a new selection after a lost connection, input reset after an app disconnect,
+and removal during sharing. The trial simulates HTTP 403, 429 and 503 at
+the door and cancels the minute-long wait after checking its duration.
 
 The TLS test creates temporary test certificates with OpenSSL. Only
 the test client can add an anchor to a single loopback trust evaluation.

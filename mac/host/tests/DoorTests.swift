@@ -1,9 +1,15 @@
 import Foundation
 import Security
 
-private actor MemoryPairs: PairStore {
+actor MemoryPairs: PairStore {
     private(set) var pair: DevicePair?
     func identifier(for site: DoorSite) -> String? { pair?.site == site ? pair?.id : nil }
+    private(set) var loads = 0
+    func load(_ site: DoorSite, id: String) throws -> DevicePair {
+        loads += 1
+        guard let pair, pair.site == site, pair.id == id else { throw DoorFailure.unexpected }
+        return pair
+    }
     func add(_ value: DevicePair) throws {
         guard pair == nil else { throw DoorFailure.unexpected }
         pair = value
@@ -16,8 +22,16 @@ private actor MemoryPairs: PairStore {
 
 // The test process has no path to a real account, desktop or Keychain.
 @main struct DoorTests {
-    @MainActor static func simulate(_ site: DoorSite) async throws -> DevicePair {
-        let store = MemoryPairs()
+    @MainActor static func selectFixture(_ session: WindowSession) throws {
+        try session.select(bundle: "invalid.example.fixture", name: "Fixture",
+                           window: WindowInfo(points: CGSize(width: 320, height: 240), title: "Sample"))
+        let key = try AccessUnit(avc: [1, 0x65], prefix: 1) { [Data([7]), Data([8])] }
+        try session.publish(key, captured: 123, generation: session.generation)
+        let delta = try AccessUnit(avc: [1, 0x41], prefix: 1) { [] }
+        try session.publish(delta, captured: 456, generation: session.generation)
+    }
+
+    @MainActor static func simulate(_ site: DoorSite, store: MemoryPairs, keep: Bool) async throws -> DevicePair {
         var pages = [URL]()
         let setup = PairSetup(store: store, computerName: "  Office Mac  ") { pages.append($0) }
         guard setup.device == "Office Mac" else { throw DoorFailure.unexpected }
@@ -62,6 +76,7 @@ private actor MemoryPairs: PairStore {
         try await wait { setup.step == .saved(pair.id) }
         setup.pair()
         guard pages.count == 1 && setup.step == .saved(pair.id) else { throw DoorFailure.unexpected }
+        if keep { return pair }
         setup.forget()
         try await wait { setup.step == .review }
         guard await store.pair == nil else { throw DoorFailure.unexpected }
@@ -88,7 +103,13 @@ private actor MemoryPairs: PairStore {
                 _ = try await DoorLink.pair(site: site, name: "Disposable Mac") { _ in }
                 throw DoorFailure.unexpected
             }
-            let pair = try await simulate(site)
+            let store = MemoryPairs()
+            let folder = ProcessInfo.processInfo.environment["QOO_DOOR_FIXTURE"]
+            let pair = try await simulate(site, store: store, keep: folder != nil)
+            if let folder {
+                try await sharing(site, id: pair.id, store: store, folder: folder)
+                return
+            }
             let link = try await DoorLink.connect(pair)
             defer { link.close() }
             do {

@@ -3,15 +3,18 @@ import SwiftUI
 import SystemConfiguration
 
 @MainActor final class PairWindow: NSObject, NSWindowDelegate {
+    var share: ((DoorSite, String, any PairStore, Bool) -> Bool)?
+    private let store = LocalPairs()
     private lazy var setup = PairSetup(
-        store: LocalPairs(), computerName: SCDynamicStoreCopyComputerName(nil, nil) as String?
+        store: store, computerName: SCDynamicStoreCopyComputerName(nil, nil) as String?
     ) { _ = NSWorkspace.shared.open($0) }
     private var window: NSWindow?
 
     func show() {
         if window == nil {
             let view = PairView(model: setup, close: { [weak self] in self?.close() },
-                                confirm: { [weak self] in self?.confirmForget() })
+                                confirm: { [weak self] in self?.confirmForget() },
+                                share: { [weak self] apps in self?.start(apps: apps) })
             let controller = NSHostingController(rootView: view)
             controller.sizingOptions = [.minSize, .maxSize, .preferredContentSize]
             let box = NSWindow(contentViewController: controller)
@@ -26,8 +29,17 @@ import SystemConfiguration
         window?.makeKeyAndOrderFront(nil)
     }
 
-    func close() { window?.close() }
+    func reviewing(_ site: DoorSite, id: String) -> Bool {
+        window?.isVisible == true && setup.site == site && setup.step == .saved(id)
+    }
+
+    func close() { if window?.isVisible == true { window?.close() } }
     func windowWillClose(_ notification: Notification) { setup.reset() }
+
+    private func start(apps: Bool) {
+        guard let site = setup.site, case .saved(let id) = setup.step else { return }
+        if share?(site, id, store, apps) == true { close() }
+    }
 
     private func confirmForget() {
         guard let site = setup.site, case .saved(let id) = setup.step else { return }
@@ -46,11 +58,12 @@ private struct PairView: View {
     @ObservedObject var model: PairSetup
     let close: () -> Void
     let confirm: () -> Void
+    let share: (Bool) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Pair with qoo").font(.title.bold())
-            Text("Pairing saves this Mac’s identity. Sharing still uses SSH.").foregroundStyle(.secondary)
+            Text("Pairing saves this Mac’s identity. You choose when to share.").foregroundStyle(.secondary)
             if let site = model.site {
                 Text(site.origin).font(.headline).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -89,7 +102,14 @@ private struct PairView: View {
                 ProgressView(model.step == .saving ? "Saving to Keychain…" : "Forgetting this pairing…")
             case .saved(let id):
                 Text("Paired · \(id.suffix(6))").font(.headline)
-                Text("The pairing is stored in this Mac’s Keychain. To remove this Mac from qoo as well, remove its entry on the site.")
+                Text("In qoo, open Apps → Mac windows to connect. Anyone sharing that desktop may see your windows.")
+                HStack {
+                    Button("Share One Window…") { share(false) }
+                    Button("Start App Sharing…") { share(true) }
+                }
+                Text("One window is view only. For whole apps, choose Apps → Add Apps… in the Qoo menu and check Permissions… first.").foregroundStyle(.secondary)
+                Divider()
+                Text("Forget removes the local copy. Remove this Mac on the site to revoke it there.")
                 if let site = model.site { Link("Manage Macs on qoo", destination: site.approvalPage) }
                 HStack {
                     Button("Forget…", action: confirm)

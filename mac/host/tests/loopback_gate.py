@@ -70,6 +70,13 @@ async def loopback(gate, site, owner, folder):
     front = gate.Gate(SimpleNamespace(door=path, tailscaled=None))
     back = await asyncio.start_unix_server(site.meet_from_gate, path)
     active = set()
+    errors = []
+
+    def finished(task):
+        active.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            errors.append(task.exception())
+
     loop = asyncio.get_running_loop()
 
     async def accept(server):
@@ -78,7 +85,7 @@ async def loopback(gate, site, owner, folder):
             line = Accepted(fileno=client.detach())
             task = asyncio.create_task(front.meet(line, address))
             active.add(task)
-            task.add_done_callback(active.discard)
+            task.add_done_callback(finished)
 
     async with back:
         with socket.socket() as server:
@@ -94,3 +101,6 @@ async def loopback(gate, site, owner, folder):
                 for task in active:
                     task.cancel()
                 await asyncio.gather(*active, return_exceptions=True)
+                await asyncio.sleep(0)  # include queued completion callbacks
+            if errors:
+                raise errors[0]

@@ -4,7 +4,10 @@ import UniformTypeIdentifiers
 @MainActor final class HostMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #if QOO_PAIRING
     private let pairing = PairWindow()
-    @objc private func pairMac() { pairing.show() }
+    private let paired = NSMenuItem(title: "Pair or Share via qoo…", action: #selector(pairMac), keyEquivalent: "")
+    @objc private func pairMac() {
+        if host.phase == .idle { pairing.show() }
+    }
     #endif
     private let host = Sharing()
     private let library = AppLibrary()
@@ -55,7 +58,17 @@ import UniformTypeIdentifiers
         let more = NSMenu(title: "More")
         more.autoenablesItems = false
         #if QOO_PAIRING
-        more.addItem(withTitle: "Pair with qoo…", action: #selector(pairMac), keyEquivalent: "").target = self
+        start.title = "Share One Window via SSH…"
+        startApps.title = "Start App Sharing via SSH…"
+        paired.target = self
+        menu.addItem(paired)
+        pairing.share = { [weak self] site, id, store, apps in
+            guard let self, self.host.phase == .idle else { return false }
+            if apps && !self.confirmApps(site: site.origin) { return false }
+            guard self.pairing.reviewing(site, id: id), self.host.phase == .idle else { return false }
+            self.host.startDoor(site: site, id: id, store: store, apps: apps ? self.library : nil)
+            return true
+        }
         #endif
         for row in [start, onLaunch, awake, account, viewer, selection, hint] {
             row.target = self
@@ -73,8 +86,16 @@ import UniformTypeIdentifiers
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(unavailable), name: Notification.Name("com.apple.screenIsLocked"),
             object: nil, suspensionBehavior: .deliverImmediately)
+        let launchSSH = library.readyAtLaunch()
+        #if QOO_PAIRING
+        if !launchSSH {
+            guide.recheck()
+            pairing.show()
+        } else { guide.start() }
+        #else
         guide.start()
-        if library.readyAtLaunch() { host.start(apps: library) }
+        #endif
+        if launchSSH { host.start(apps: library) }
         update()
     }
 
@@ -91,6 +112,9 @@ import UniformTypeIdentifiers
     private func rebuild() {
         let launch = library.launchMenu
         onLaunch.title = launch.title
+        #if QOO_PAIRING
+        onLaunch.title += " · SSH"
+        #endif
         onLaunch.toolTip = launch.details
         choices.removeAllItems()
         choices.addItem(withTitle: "Add Apps…", action: #selector(addApps), keyEquivalent: "").target = self
@@ -174,23 +198,32 @@ import UniformTypeIdentifiers
             : " Typing and clicking in shared TextEdit documents require a separate switch on this Mac."
     }
 
-    private func confirm(_ apps: [SharedApp]) -> Bool {
+    private func confirm(_ apps: [SharedApp], site: String? = nil) -> Bool {
+        #if QOO_PAIRING
+        let site = site ?? host.doorOrigin
+        #endif
         let alert = NSAlert()
-        alert.messageText = "Share these apps and all their windows?"
+        alert.messageText = site.map { "Share these apps and all their windows with \($0)?" }
+            ?? "Share these apps and all their windows?"
         let names = apps.map { Sharing.label($0.name) }.joined(separator: ", ")
-        alert.informativeText = names + "\n\nViewers using this Mac account can list and open these apps. With Screen Recording access they can see all their windows, including ones opened later. Sharing stays on after a viewer disconnects." + inputNotice
+        let audience = site == nil ? "Viewers using this Mac account" : "People on the shared qoo desktop"
+        alert.informativeText = names + "\n\n" + audience + " can list and open these apps. With Screen Recording access they can see all their windows, including ones opened later. Sharing stays on after a viewer disconnects." + inputNotice
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    @objc private func beginApps() {
+    private func confirmApps(site: String? = nil) -> Bool {
         let apps = library.allowed
         guard !apps.isEmpty, apps.count == library.choices.filter(\.enabled).count else {
             explain("Check the app list", "Check at least one available app. Uncheck or replace apps that have moved or changed identity.")
-            return
+            return false
         }
-        if confirm(apps) { host.start(apps: library) }
+        return confirm(apps, site: site)
+    }
+
+    @objc private func beginApps() {
+        if confirmApps() { host.start(apps: library) }
     }
 
     @objc private func toggleLaunch() {
@@ -203,7 +236,7 @@ import UniformTypeIdentifiers
                 return
             }
             let alert = NSAlert()
-            alert.messageText = "Automatically share these apps every time Qoo Mac Host opens?"
+            alert.messageText = "Automatically share these apps via SSH every time Qoo Mac Host opens?"
             let names = library.launchMenu.details ?? ""
             alert.informativeText = names + "\n\nViewers using this Mac account can list and open these apps and see all their windows with Screen Recording access. Sharing starts view only. Stop Sharing lasts until the next launch. Changing the checked apps turns this setting off."
             alert.addButton(withTitle: "Cancel")
@@ -263,6 +296,15 @@ import UniformTypeIdentifiers
         }
         account.isHidden = !connected
         account.title = "Local account · \(NSUserName())"
+        #if QOO_PAIRING
+        paired.isEnabled = idle
+        if !idle { pairing.close() }
+        else if host.problem == nil { state.title = "Not sharing · Choose Pair or Share via qoo…" }
+        if let origin = host.doorOrigin {
+            account.isHidden = false
+            account.title = "Sharing via " + origin
+        }
+        #endif
         viewer.isHidden = host.viewer == nil
         viewer.title = "Viewer reports · \(host.viewer ?? "")"
         input.isHidden = !host.sharingApps

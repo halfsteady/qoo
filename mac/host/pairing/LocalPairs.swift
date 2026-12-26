@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 // The origin is the account. Only the device ID is returned for display.
-// The pairing flow never needs to read a saved bearer credential.
+// Only an explicit sharing request calls load. Read ID and data together.
 actor LocalPairs: PairStore {
     private enum Failure: Error { case keychain }
 
@@ -26,6 +26,22 @@ actor LocalPairs: PairStore {
               id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
         else { throw Failure.keychain }
         return id
+    }
+
+    func load(_ site: DoorSite, id: String) throws -> DevicePair {
+        var request = query(site)
+        request[kSecReturnAttributes as String] = true
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        try Task.checkCancellation()
+        guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess,
+              let row = result as? [String: Any],
+              row[kSecAttrGeneric as String] as? Data == Data(id.utf8),
+              let bytes = row[kSecValueData as String] as? Data,
+              let credential = String(data: bytes, encoding: .utf8)
+        else { throw Failure.keychain }
+        return try DevicePair(site: site, id: id, credential: credential)
     }
 
     func add(_ pair: DevicePair) throws {

@@ -3,6 +3,7 @@ import Combine
 
 protocol PairStore: Sendable {
     func identifier(for site: DoorSite) async throws -> String?
+    func load(_ site: DoorSite, id: String) async throws -> DevicePair
     func add(_ pair: DevicePair) async throws
     func forget(_ site: DoorSite, id: String) async throws
 }

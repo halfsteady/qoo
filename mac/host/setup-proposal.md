@@ -1,9 +1,9 @@
 # From the qoo page to one Mac window
 
 **Proposal for macOS 27.2.1.** Start with a free local build and one
-view-only window. Today pairing is opt-in and saves an identity. Sharing
-still uses SSH. The flow below needs HTTPS and a future viewer connection
-through the door. It has not been tried on a live Mac.
+view-only window. See the [current opt-in flow](README.md#optional-pairing-and-sharing-over-https)
+for the pairing build. The viewer still opens from **Apps → Mac windows**
+in qoo. The full flow has not been tried on a live Mac.
 
 ## First visit
 
@@ -16,8 +16,8 @@ through the door. It has not been tried on a live Mac.
    [Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools)
    first. This needs Swift 6, make and Python 3. The local build signs ad hoc
    and installs without launching. Open `~/Applications/Qoo Mac Host.app`.
-3. **Pair.** Put pairing first in the setup window. Today, dismiss the
-   permission guide and choose **Qoo → More → Pair with qoo…**. Paste the
+3. **Pair.** Start in the pairing window. To return to it, choose
+   **Qoo → Pair or Share via qoo…**. Paste the
    address, review the site and editable Mac name, then get the code. The
    browser opens the same site. Approve only matching names and six digits
    within two minutes. Save to local Keychain. Show **Paired** separately

@@ -198,13 +198,17 @@ import IOKit.pwr_mgt
 
     func start(folder: String? = nil, apps: (any AppAccess)? = nil) {
         guard phase == .idle else { return }
+        beginSharing(apps)
+        listen(folder)
+    }
+
+    private func beginSharing(_ apps: (any AppAccess)?) {
         self.apps = apps
         if let apps {
             apps.watch = makeWatch?()
             stopWatch = apps.watch?.start()
             endActivity = beginActivity?()
         }
-        listen(folder)
     }
 
     func appsChanged() {
@@ -240,25 +244,7 @@ import IOKit.pwr_mgt
                         self.changed?()
                     }
                 } serve: { fd in
-                    // The worker owns the socket and account lock until the
-                    // last dispatch source retires. Never block the UI.
-                    let done = DispatchSemaphore(value: 0)
-                    if let timeout {
-                        let start = ViewerStart(timeout: timeout)
-                        guard try start.greet(fd) else { return }
-                        DispatchQueue.main.async { self.prepare(fd, start: start, done: done) }
-                        switch start.wait(fd) {
-                        case .claimed:
-                            if start.awaitServer(fd, done: done, watch: watch) { failure = .expired }
-                        case .failed(let reason):
-                            failure = reason
-                            start.refuse(fd, reason)
-                        case .disconnected, .cancelled: return
-                        }
-                    } else {
-                        DispatchQueue.main.async { self.serve(fd, done: done) }
-                        done.wait()
-                    }
+                    failure = try self.serveViewer(fd, timeout: timeout, watch: watch)
                 }
                 DispatchQueue.main.async { [failure] in self.finish(nil, folder: folder, failure: failure) }
             } catch {
@@ -266,6 +252,29 @@ import IOKit.pwr_mgt
                 DispatchQueue.main.async { self.finish(message, folder: folder) }
             }
         }
+    }
+
+    nonisolated private func serveViewer(_ fd: Int32, timeout: Duration?, watch: ShareWatch?) throws -> ViewerStart.Failure? {
+        // The worker owns the socket and account lock until the
+        // last dispatch source retires. Never block the UI.
+        let done = DispatchSemaphore(value: 0)
+        if let timeout {
+            let start = ViewerStart(timeout: timeout)
+            guard try start.greet(fd) else { return nil }
+            DispatchQueue.main.async { self.prepare(fd, start: start, done: done) }
+            switch start.wait(fd) {
+            case .claimed:
+                if start.awaitServer(fd, done: done, watch: watch) { return .expired }
+            case .failed(let reason):
+                start.refuse(fd, reason)
+                return reason
+            case .disconnected, .cancelled: return nil
+            }
+        } else {
+            DispatchQueue.main.async { self.serve(fd, done: done) }
+            done.wait()
+        }
+        return nil
     }
 
     private func prepare(_ fd: Int32, start: ViewerStart, done: DispatchSemaphore) {
@@ -313,6 +322,9 @@ import IOKit.pwr_mgt
                                output: writer)
             }
         }
+        #if QOO_DOOR_TRIAL
+        next.screen = screen
+        #endif
         next.event = { [weak self] event in
             guard let self, self.phase != .stopping else { return }
             switch event {
@@ -326,6 +338,9 @@ import IOKit.pwr_mgt
                 self.allowInput = false
                 self.phase = .stopping
                 self.problem = "Mac session unavailable"
+                #if QOO_PAIRING
+                self.doorTask?.cancel()
+                #endif
             case .sharing(let name, let id):
                 self.selection = "\(Self.label(name)) · window \(id)"
                 self.phase = .sharing
@@ -354,6 +369,9 @@ import IOKit.pwr_mgt
     }
 
     func stopListener() {
+        #if QOO_PAIRING
+        if doorTask != nil { return stop() }
+        #endif
         if server == nil { stop() }
     }
 
@@ -365,12 +383,25 @@ import IOKit.pwr_mgt
         updateDisplay()
         startup?.cancel()
         catalogTask?.cancel()
+        #if QOO_PAIRING
+        doorTask?.cancel()
+        #endif
         cancelWait?.signal()
         server?.cancel()
         changed?()
     }
 
     private func finish(_ error: String?, folder: String?, failure: ViewerStart.Failure? = nil) {
+        releaseViewer(error, failure: failure)
+        if sharingApps && phase != .stopping && error == nil {
+            listen(folder, failure: failure)
+            return
+        }
+        endSharing()
+        changed?()
+    }
+
+    private func releaseViewer(_ error: String?, failure: ViewerStart.Failure? = nil) {
         if let failure { apps?.history.viewer(failure == .expired ? .expired : .unavailable) }
         else if startup != nil { apps?.history.viewer(phase == .stopping ? .cancelled : .left) }
         startup = nil
@@ -385,11 +416,133 @@ import IOKit.pwr_mgt
         catalogExpired = false
         server = nil
         cancelWait = nil
-        if sharingApps && phase != .stopping && error == nil {
-            listen(folder, failure: failure)
+    }
+
+    #if QOO_PAIRING
+    private var doorTask: Task<Void, Never>?
+    private(set) var doorOrigin: String?
+    #endif
+}
+
+#if QOO_PAIRING
+extension Sharing {
+    // Only a local button can enter this path. Pairing, launch and the
+    // SSH listener never supply an origin or start a door task.
+    func startDoor(site: DoorSite, id: String, store: any PairStore,
+                   apps: (any AppAccess)? = nil, folder: String? = nil) {
+        guard phase == .idle else { return }
+        guard checkScreen() == .available else {
+            problem = "Mac session unavailable"
+            changed?()
             return
         }
-        endSharing()
+        beginSharing(apps)
+        phase = .starting
+        doorOrigin = site.origin
+        problem = nil
+        doorTask = Task {
+            defer {
+                doorTask = nil
+                doorOrigin = nil
+                endSharing()
+                changed?()
+            }
+            do {
+                try Task.checkCancellation()
+                let lock = try Local(folder: folder).directory(create: true)
+                defer { close(lock) }
+                guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+                    problem = "A sharing session is already running"
+                    return
+                }
+                let pair = try await store.load(site, id: id)
+                guard pair.site == site, pair.id == id else { throw DoorFailure.unexpected }
+                await shareThroughDoor(pair, store: store)
+            } catch {
+                if !Task.isCancelled {
+                    problem = (error as? LocalError)?.description ?? "Check this Mac’s pairing and Keychain access."
+                }
+            }
+        }
         changed?()
     }
+
+    private func visitDoor(_ pair: DevicePair) async throws -> ViewerStart.Failure? {
+        let link = try await DoorLink.connect(pair)
+        defer { link.close() }
+        try Task.checkCancellation()
+        phase = .waiting
+        problem = nil
+        changed?()
+        // The door has no attached viewer until the first binary data.
+        // Do not emit HELLO or start the viewer timeout before then.
+        let first = try await withTaskCancellationHandler {
+            try await link.read()
+        } onCancel: { link.close() }
+        try Task.checkCancellation()
+        guard checkScreen() == .available else {
+            problem = "Mac session unavailable"
+            stop()
+            return nil
+        }
+        let timeout = sharingApps ? startupTimeout : nil
+        let watch = apps?.watch
+        return try await DoorPipe.run(link, first: first) { [self] fd in
+            try serveViewer(fd, timeout: timeout, watch: watch)
+        }
+    }
+
+    private func shareThroughDoor(_ pair: DevicePair, store: any PairStore) async {
+        var attempt = 0
+        while !Task.isCancelled && phase != .stopping {
+            guard checkScreen() == .available else {
+                problem = "Mac session unavailable"
+                return
+            }
+            let began = ContinuousClock.now
+            let end: DoorEnd
+            var failure: ViewerStart.Failure?
+            do {
+                failure = try await visitDoor(pair)
+                end = .finished
+            } catch { end = DoorEnd(error) }
+            releaseViewer(nil, failure: failure)
+            if end == .removed {
+                phase = .stopping
+                changed?()
+                do {
+                    try await store.forget(pair.site, id: pair.id)
+                    problem = "Removed by qoo. This Mac forgot the pairing."
+                } catch { problem = "Removed by qoo. Forget this pairing on the Mac too." }
+                return
+            }
+            guard !Task.isCancelled, phase != .stopping else { return }
+            switch end {
+            case .finished:
+                guard sharingApps else { return }
+                attempt = 0
+            case .retry, .limited:
+                if ContinuousClock.now - began > .seconds(30) { attempt = 0 }
+                let delay = end.delay(attempt: attempt)
+                attempt = min(attempt + 1, 5)
+                problem = end == .limited ? "Too many requests. Retrying in a minute." : "Connection lost. Retrying…"
+                phase = .starting
+                changed?()
+                do { try await Task.sleep(for: delay) } catch { return }
+            case .refused:
+                problem = "Check the Tailscale owner account and pairing on qoo."
+                return
+            case .busy:
+                problem = "This Mac is already connected to qoo."
+                return
+            case .invalid:
+                problem = "Couldn’t start a viewer. Check the site and pairing."
+                return
+            case .removed: return
+            }
+            phase = .starting
+            changed?()
+        }
+    }
 }
+#endif
