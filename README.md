@@ -615,6 +615,14 @@ nobody can say they are somebody else.
   not let in. Nor is a browser on this machine itself: any program here could
   be behind that. (It has the VNC port, which is for this machine only.)
 
+**By https as well**: `qoo-share --door --tailnet --secure` (or `QOO_SECURE=1`) has the same
+port answer `https://<this-machine>.<tailnet>.ts.net:6082/` too, with the certificate that
+Tailscale gets for this machine's name. HTTPS certificates have to be on in Tailscale's admin
+page, and that name is then in the public list of certificates, as for any website. What goes
+over Tailscale is encrypted either way; but browsers keep their clipboard and some keys for
+pages that came by https. Plain `http://` stays, by address and by name. A newer certificate
+is taken on by itself. If there is none, only `http://` is there, and qoo says why.
+
 To **invite somebody** who is not on your tailnet, [share this machine with
 them](https://tailscale.com/docs/features/sharing) in Tailscale: only this one, and
 an invitation that is used once. They open `http://<this-machine>.<tailnet>.ts.net:6082/`

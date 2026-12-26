@@ -3,6 +3,8 @@
 
     qoo-gate --listen 192.0.2.7:6082 --door SOCKET
     qoo-gate --while PATH ...       end when that file is gone (or is another one)
+    qoo-gate --certificate NAME ... at the same ports, https as well: with the
+                                    certificate that Tailscale has for that name
 
 Whoever connects is passed on to qoo-door, which listens at that socket. Before
 anything of theirs goes a line of JSON, with whose machine it is that they come
@@ -21,6 +23,11 @@ that is not theirs, so that is as good as their signing in; and only what comes 
 by Tailscale's own interface is taken. An address of this machine itself says
 nothing of who is at it: any program here has that. Nor does one of a machine that
 has a tag, and so belongs to nobody. Those are passed on as nobody.
+
+What goes over Tailscale is encrypted already. But browsers keep some things for
+pages that came by https (the clipboard, all of the keyboard), and a program on a
+Mac may be allowed nothing else. This is not done by a proxy in front of the gate:
+everybody would come from this machine then.
 """
 import argparse
 import asyncio
@@ -30,6 +37,7 @@ import json
 import os
 import signal
 import socket
+import ssl
 import struct
 import sys
 from urllib.parse import quote
@@ -39,13 +47,16 @@ MOST, MOST_EACH = 200, 50     # connections at once: all, and from one address
 SLOW = 70                     # seconds: how long somebody may take none of what is theirs
 PIECE = 256 * 1024
 SIOCGIFADDR = 0x8915
+HELLO = b"\x16"               # what TLS begins with, and no HTTP does
+FIRST = 20                    # seconds: how long somebody may take to say anything
+RENEW, AGAIN = 12 * 3600, 60  # seconds: to the next look for a newer certificate; after none came
 
 
 class Nobody(Exception):
     pass
 
 
-async def ask(path, what):
+async def ask(path, what, plain=False):
     """Tailscale's own interface: HTTP, over a socket on this machine."""
     reader, writer = await asyncio.open_unix_connection(path)
     try:
@@ -56,7 +67,7 @@ async def ask(path, what):
         writer.close()
     if head.split(b" ")[1:2] != [b"200"]:
         raise Nobody("Tailscale does not know that address")
-    return json.loads(body)
+    return body if plain else json.loads(body)
 
 
 async def owner_of(path, host, port):
@@ -101,22 +112,100 @@ def near(line):
         return False
 
 
+def with_certificate(pair):
+    """What speaks TLS with that key and certificate. They are in no file."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.set_alpn_protocols(["http/1.1"])
+    held = os.memfd_create("certificate")
+    try:
+        with open(held, "wb", closefd=False) as file:
+            file.write(pair)
+        context.load_cert_chain(f"/proc/self/fd/{held}")
+    finally:
+        os.close(held)
+    return context
+
+
+async def first_byte(line):
+    """What somebody begins with, which stays there to be read. (b"": they left.)"""
+    loop = asyncio.get_running_loop()
+    while True:
+        try:
+            return line.recv(1, socket.MSG_PEEK)
+        except BlockingIOError:
+            ready = loop.create_future()
+            loop.add_reader(line, lambda: ready.done() or ready.set_result(None))
+            try:
+                await ready
+            finally:
+                loop.remove_reader(line)
+
+
 class Gate:
     def __init__(self, chosen):
         self.chosen = chosen
         self.inside = {}  # how many there are, by address
+        self.here = set()  # what is being done
+        self.secure = None  # (with the certificate, once there is one)
+        self.pair = b""
 
-    async def meet(self, reader, writer):
-        host, port = writer.get_extra_info("peername")[:2]
+    async def certificate(self):
+        """Have the one for our name, and the next one before it ends. (Tailscale sees to
+        it that there is one, and has it made: the first time that takes a while.)"""
+        name, said = self.chosen.certificate, None
+        while True:
+            try:
+                pair = await asyncio.wait_for(ask(self.chosen.tailscaled, f"cert/{quote(name, safe='')}?type=pair", True), 120)
+                if pair != self.pair:
+                    self.secure, self.pair = with_certificate(pair), pair
+                    for host, port in self.chosen.at:
+                        print(f"qoo-gate: https://{name}:{port}/ is {host}:{port}", flush=True)
+                wait, why = RENEW, None
+            except Nobody:
+                why = "Tailscale has none for it (are HTTPS certificates on, in its admin page?)"
+            except (OSError, ValueError, asyncio.TimeoutError):  # (an ssl.SSLError is an OSError)
+                why = "Tailscale did not give one that is of use"
+            if why:
+                wait = AGAIN
+                if why != said:
+                    print(f"qoo-gate: no {'newer ' if self.secure else ''}certificate for {name}: {why}", flush=True)
+            said = why
+            await asyncio.sleep(wait)
+
+    async def meet(self, line, at):
+        host, port = at[:2]
         if self.inside.get(host, 0) >= MOST_EACH or sum(self.inside.values()) >= MOST:
-            writer.transport.abort()
+            line.close()
             return
         self.inside[host] = self.inside.get(host, 0) + 1
+        try:
+            line.setblocking(False)
+            line.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            line.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, SLOW * 1000)
+            begins = await asyncio.wait_for(first_byte(line), FIRST)
+            if not begins or (begins == HELLO and not self.secure):
+                return
+            reader = asyncio.StreamReader(limit=PIECE)
+            protocol = asyncio.StreamReaderProtocol(reader)
+            loop = asyncio.get_running_loop()
+            how = {"ssl": self.secure, "ssl_handshake_timeout": FIRST} if begins == HELLO else {}
+            transport, _ = await loop.connect_accepted_socket(lambda: protocol, line, **how)
+            line = None  # (it is the transport's from now on)
+            await self.bring_in(reader, asyncio.StreamWriter(transport, protocol, reader, loop), host, port)
+        except (OSError, asyncio.TimeoutError):
+            pass  # (they said nothing, or nothing that is TLS, or are gone)
+        finally:
+            if line:
+                line.close()
+            self.inside[host] -= 1
+            if not self.inside[host]:
+                del self.inside[host]
+
+    async def bring_in(self, reader, writer, host, port):
         there = None
         try:
             line = writer.get_extra_info("socket")
-            line.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-            line.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, SLOW * 1000)
             who = await who_is(self.chosen.tailscaled, host, port)
             if near(line):
                 who["near"] = True
@@ -132,9 +221,6 @@ class Gate:
         except (OSError, asyncio.TimeoutError):
             pass  # (one of the two is gone)
         finally:
-            self.inside[host] -= 1
-            if not self.inside[host]:
-                del self.inside[host]
             for one in (writer, there):
                 if one:
                     one.close()
@@ -151,8 +237,8 @@ class Gate:
                 if writer.transport.get_write_buffer_size() > PIECE // 4:
                     await asyncio.wait_for(writer.drain(), SLOW)
         finally:
-            if not writer.is_closing():  # (however it ended: the other side is told)
-                writer.write_eof()
+            if not writer.is_closing() and writer.can_write_eof():  # (however it ended: the other side
+                writer.write_eof()  # is told. With TLS there is no half of an end: it is closed.)
 
 
 def brought_by(host):
@@ -199,10 +285,25 @@ class Way:
 
     async def open(self):
         interface = brought_by(self.host)
-        self.server = await asyncio.start_server(
-            self.gate.meet, sock=await listen(self.host, self.port, interface), limit=PIECE)
+        line = await listen(self.host, self.port, interface)
+        line.setblocking(False)
+        line.listen(100)
+        self.server = asyncio.ensure_future(self.serve(line))
         self.interface = interface
-        self.port = self.server.sockets[0].getsockname()[1]
+        self.port = line.getsockname()[1]
+
+    async def serve(self, line):
+        loop = asyncio.get_running_loop()
+        with line:
+            while True:
+                try:
+                    came, at = await loop.sock_accept(line)
+                except OSError:  # (gone before we looked; or too many files are open)
+                    await asyncio.sleep(0.1)
+                    continue
+                task = asyncio.ensure_future(self.gate.meet(came, at))
+                self.gate.here.add(task)  # (nobody else holds on to it)
+                task.add_done_callback(self.gate.here.discard)
 
     async def look(self):
         """Tailscale that was started anew has another interface, by the same name.
@@ -221,7 +322,7 @@ class Way:
 
     def close(self):
         if self.server:
-            self.server.close()
+            self.server.cancel()
             self.server = None
 
 
@@ -242,6 +343,9 @@ async def run(chosen):
     for way in ways:
         await way.open()
         print(f"qoo-gate: http://{way.host}:{way.port}/", flush=True)
+    chosen.at = [(way.host, way.port) for way in ways]
+    if chosen.certificate:
+        gate.here.add(asyncio.ensure_future(gate.certificate()))
     while not stop.is_set() and all(was and number_of(path) == was for path, was in watched.items()):
         try:
             await asyncio.wait_for(stop.wait(), 0.5)
@@ -289,6 +393,7 @@ def main():
     parser.add_argument("--listen", type=address, action="append", required=True, help=argparse.SUPPRESS)
     parser.add_argument("--door", required=True, help=argparse.SUPPRESS)
     parser.add_argument("--while", dest="watch", action="append", default=[], help=argparse.SUPPRESS)
+    parser.add_argument("--certificate", help=argparse.SUPPRESS)
     parser.add_argument("--tailscaled", default="/var/run/tailscale/tailscaled.sock", help=argparse.SUPPRESS)
     parser.add_argument("--check", action="store_true", help=argparse.SUPPRESS)
     chosen = parser.parse_args()

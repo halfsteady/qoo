@@ -14,11 +14,13 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import queue
 import re
 import select
 import shutil
 import signal
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -17935,8 +17937,8 @@ class Browser:
     """What a page does at the one address (scripts/qoo-door): it opens a
     WebSocket there, and speaks VNC over it. To Vnc it is a socket."""
 
-    def __init__(self, port, query, come_from="127.0.0.1", **headers):
-        self.line = socket.create_connection(("127.0.0.1", port), timeout=10, source_address=(come_from, 0))
+    def __init__(self, port, query, come_from="127.0.0.1", line=None, **headers):
+        self.line = line or socket.create_connection(("127.0.0.1", port), timeout=10, source_address=(come_from, 0))
         said = {"Host": f"127.0.0.1:{port}", "Origin": f"http://127.0.0.1:{port}", "Upgrade": "websocket",
                 "Connection": "Upgrade", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Protocol": "binary",
                 "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
@@ -22128,15 +22130,19 @@ class Asked:
             line.close()
 
 
-def tailscale(path, known, me=7, status=None):
+def tailscale(path, known, me=7, status=None, pairs=None):
     """Something that answers as Tailscale does on a machine: `known` is who has
-    which address."""
+    which address, `pairs` the certificates it has for names."""
     http = lambda told: b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + json.dumps(told).encode()
 
     def answer(said):
         what = said.split(" ")[1]
         if what.startswith("/localapi/v0/status"):
             return http(status if status is not None else {"Self": {"UserID": me, "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"]}})
+        if what.startswith("/localapi/v0/cert/"):
+            name, _, asked = what.rpartition("/")[2].partition("?")
+            pair = (pairs or {}).get(name)
+            return b"HTTP/1.0 200 OK\r\n\r\n" + pair if pair and asked == "type=pair" else b"HTTP/1.0 500 No\r\n\r\nno"
         host = urllib.parse.unquote(what.split("addr=")[1]).rpartition(":")[0].strip("[]")
         return http(known[host]) if host in known else b"HTTP/1.0 404 Not Found\r\n\r\nno match"
     return Asked(path, answer)
@@ -24053,7 +24059,7 @@ def test_who_is_at_the_other_end(s):
         gate.listen = not_yet
         for _ in range(5):
             await way.look()
-        assert len(tried) == 3 and way.server.is_serving(), tried
+        assert len(tried) == 3 and not way.server.done(), tried
         way.close()
 
     asyncio.run(again())
@@ -24063,14 +24069,15 @@ def test_who_is_at_the_other_end(s):
     s.alive()
 
 
-def door_with_a_sign_in(s, known):
+def door_with_a_sign_in(s, known, *more, **as_tailscale):
     """What people come in by who are known to Tailscale. Returns its port, what asks it who
     is there, both programs, and the file it ends with."""
     door, alive = os.path.join(s.dir, "door"), os.path.join(s.dir, "on")
     open(alive, "w").close()
-    tailscale(os.path.join(s.dir, "tailscaled"), known)
+    tailscale(os.path.join(s.dir, "tailscaled"), known, **as_tailscale)
     inside = subprocess.Popen([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-door"), "--gate", door,
-                               "--stay", "1"], env=s.env, text=True, stdout=subprocess.PIPE, stderr=s.log)
+                               "--stay", "1", "--name", "qoo.example.invalid"], env=s.env, text=True,
+                              stdout=subprocess.PIPE, stderr=s.log)
     s.helpers.append(inside)
     assert inside.stdout.readline().strip() == f"qoo-door: {door}" and os.stat(door).st_mode & 0o077 == 0
     # (Here everybody comes from an address of this machine, so those have to do.)
@@ -24083,8 +24090,9 @@ gate.THEIRS.append(ipaddress.ip_network("127.0.0.0/8"))
 gate.brought_by = lambda host: ("lo", len(open(sys.argv[-1]).read()))
 # These connections are all local. Simulate one near device and one farther away.
 gate.near = lambda line: line.getpeername()[0] == "127.0.0.3"
+gate.FIRST, gate.RENEW, gate.AGAIN = 1, 0.5, 0.5
 gate.main()""", os.path.join(ROOT, "scripts", "qoo-gate"), "--listen", "127.0.0.1:0", "--door", door,
-                               "--tailscaled", os.path.join(s.dir, "tailscaled"), "--while", alive],
+                               "--tailscaled", os.path.join(s.dir, "tailscaled"), *more, "--while", alive],
                               text=True, stdout=subprocess.PIPE, stderr=s.log)
     s.helpers.append(server)
     port = int(server.stdout.readline().rsplit(":", 1)[1].strip("/\n"))
@@ -24214,6 +24222,87 @@ def test_signing_in_at_the_door(s):
     page = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/page.js"), timeout=10).read()
     with open(os.path.join(ROOT, "collaboration", "door", "page", "page.js"), "rb") as file:
         assert page == file.read()
+    os.unlink(alive)
+    assert server.wait(8) == 0
+    s.alive()
+
+
+def certificate(s, name, number):
+    """A key and a certificate for that name, as Tailscale hands them out: the key first."""
+    key, cert = (os.path.join(s.dir, f"{kind}-{number}.pem") for kind in ("key", "cert"))
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
+                    "-subj", f"/CN={name}", "-addext", f"subjectAltName=DNS:{name}", "-set_serial", str(number),
+                    "-keyout", key, "-out", cert], check=True, capture_output=True)
+    return read(key).encode() + read(cert).encode(), cert
+
+
+def test_https_at_the_door(s):
+    """With a certificate the same address is there by https too, and who somebody is
+    is known as before. Without one there is only http. A newer one is taken on."""
+    name = "qoo.example.invalid"
+    me, alex = "127.0.0.2", "127.0.0.3"
+    first, second = certificate(s, name, 1), certificate(s, name, 2)
+    pairs = {}
+    port, here, inside, server, alive = door_with_a_sign_in(
+        s, {me: machine(me, 7, "me@example.com", "Sam"), alex: machine(alex, 8, "alex@example.com", "Alex")},
+        "--certificate", name, pairs=pairs)
+    lines = queue.Queue()
+    threading.Thread(target=lambda: [lines.put(line.strip()) for line in server.stdout], daemon=True).start()
+
+    def secure(come_from, trusts):
+        context = ssl.create_default_context(cafile=trusts)
+        return context.wrap_socket(socket.create_connection(("127.0.0.1", port), 10, (come_from, 0)), server_hostname=name)
+
+    def asks(line, path):
+        line.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\nOrigin: https://{name}:{port}\r\n\r\n".encode())
+        said = b""
+        while more := line.recv(65536):
+            said += more
+        return said.partition(b"\r\n\r\n")[2]
+
+    # None yet: it says so once, and http is there. Who begins with TLS is not kept waiting.
+    assert "no certificate for " + name in lines.get(timeout=10)
+    assert here(me)["you"]["name"] == "Sam"
+    try:
+        secure(me, first[1])
+        raise AssertionError("it speaks TLS without a certificate")
+    except OSError:
+        pass
+    pairs[name] = first[0]
+    assert lines.get(timeout=10) == f"qoo-gate: https://{name}:{port}/ is 127.0.0.1:{port}"
+    # Who they are is where they come from, also this way; and http is as it was.
+    for host, called in ((me, "Sam"), (alex, "Alex")):
+        assert json.loads(asks(secure(host, first[1]), "/api/here"))["you"]["name"] == called == here(host)["you"]["name"]
+    page = asks(secure(me, first[1]), "/page.js")
+    with open(os.path.join(ROOT, "collaboration", "door", "page", "page.js"), "rb") as file:
+        assert page == file.read()
+    # A screen of their own, with pictures going down and keys going up.
+    line = secure(me, first[1])
+    own = Browser(port, "screen=own&name=Sam&width=1000&height=700", line=line,
+                  Host=f"{name}:{port}", Origin=f"https://{name}:{port}")
+    viewer = own.viewer()
+    assert (viewer.width, viewer.height) == (1000, 700)
+    viewer.frame()
+    # The next one is for those who come from then on.
+    pairs[name] = second[0]
+    assert "https://" in lines.get(timeout=10)
+    asks(secure(me, second[1]), "/api/here")
+    viewer.frame()
+    # One that is of no use changes nothing.
+    pairs[name] = b"nothing"
+    assert "no newer certificate" in lines.get(timeout=10)
+    asks(secure(me, second[1]), "/api/here")
+    # Who says nothing, and who stops in the middle of it, is let go of; nobody waits for them.
+    silent = [socket.create_connection(("127.0.0.1", port), 10) for _ in range(2)]
+    silent[1].sendall(b"\x16\x03")
+    began = time.monotonic()
+    assert here(me)["you"]["name"] == "Sam" and time.monotonic() - began < 0.9
+    for one in silent:
+        one.settimeout(6)
+        assert one.recv(1) == b""
+    held = os.listdir(f"/proc/{server.pid}/fd")
+    assert not any("certificate" in os.readlink(f"/proc/{server.pid}/fd/{fd}") for fd in held if os.path.lexists(f"/proc/{server.pid}/fd/{fd}"))
+    own.close()
     os.unlink(alive)
     assert server.wait(8) == 0
     s.alive()
@@ -29586,7 +29675,7 @@ TESTS = [
     test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
-    test_who_is_at_the_other_end, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
+    test_who_is_at_the_other_end, test_https_at_the_door, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
     test_a_copy_starts_in_its_place,
     test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_fit_the_whole_window, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,

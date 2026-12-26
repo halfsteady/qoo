@@ -11,6 +11,10 @@
 #   qoo-share --door ...         in a browser, ask who they are: they have a
 #                                screen of their own, or join this one (qoo-door)
 #   qoo-share --no-signin ...    with --door and --tailnet: take their word for it
+#   qoo-share --secure ...       with a sign-in: https at the same address, too, with
+#                                the certificate Tailscale has for this machine
+#                                (or QOO_SECURE=1). Its name is public then, as that
+#                                of every machine with a certificate.
 #   qoo-share --check ...        say what is in the way of that, and do nothing
 #   qoo-share stop               stop sharing everything
 #
@@ -98,7 +102,7 @@ if [ "${1:-}" = stop ]; then
 	exit 0
 fi
 
-SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR= SIGNIN=1 CHECK=
+SCREEN= SIZE=1920x1080 PORT= TAILNET= DOOR= SIGNIN=1 CHECK= SECURE=${QOO_SECURE:-}
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--new) SIZE=${2:?--new wants WIDTHxHEIGHT}; shift ;;
@@ -106,6 +110,7 @@ while [ $# -gt 0 ]; do
 	--tailnet) TAILNET=1 ;;
 	--door) DOOR=1 ;;
 	--no-signin) SIGNIN= ;;
+	--secure) SECURE=1 ;;
 	--check) CHECK=1 ;;
 	-*) echo "qoo-share: unknown option $1" >&2; exit 1 ;;
 	*) SCREEN=$1 ;;
@@ -289,6 +294,7 @@ print(name, name if (told.get("CurrentTailnet") or {}).get("MagicDNSEnabled") el
 		setsid python3 -B "$SELF/qoo-gate" --listen "$TS:$WEB" --listen "127.0.0.1:$WEB" \
 			--door "$GATE/door" --while "$GATE/on" \
 			--while "$SOCKET" ${QOO_TAILSCALED:+--tailscaled "$QOO_TAILSCALED"} \
+			${SECURE:+${FULL:+--certificate "$FULL"}} \
 			>"$GATE/log" 2>&1 </dev/null &
 		GATE_PID=$!
 		echo "$GATE_PID" >"$GATE/pid"
@@ -341,14 +347,25 @@ if [ -n "$GATE_PID" ] && ! kill -0 "$GATE_PID" 2>/dev/null; then
 	READY=
 	fail "nobody can be let in any more: $(tail -1 "$GATE/log")"
 fi
+# With a certificate the name is what counts: there is none for an address. (The first
+# time it can take longer than this. It is told again whenever this is shared.)
+HTTP=http
+if [ -n "$SECURE" ] && [ -n "$GATE" ] && [ -n "$CALLED" ]; then
+	for i in $(seq 50); do
+		! grep -q '^qoo-gate: https:' "$GATE/log" || { HTTP=https HOST=$CALLED; break; }
+		! grep -q 'no certificate' "$GATE/log" || break
+		sleep 0.1
+	done
+	[ "$HTTP" = https ] || echo "qoo-share: https is not there yet: $(grep certificate "$GATE/log" | tail -1 || true)" >&2
+fi
 # (For whoever wants to invite somebody. A qoo from before that is told nothing.)
-[ -z "$DOOR" ] || timeout 5 qooctl address "http://${CALLED:-$HOST}:$WEB/" ${SIGNIN:+signin} >/dev/null 2>&1 || true
+[ -z "$DOOR" ] || timeout 5 qooctl address "$HTTP://${CALLED:-$HOST}:$WEB/" ${SIGNIN:+signin} >/dev/null 2>&1 || true
 AT="$HOST:$PORT   (no password)"
 [ -z "$SIGNIN" ] || AT="localhost:$PORT   (from this machine only: no password)"
 cat <<MSG
 $SCREEN is shared.
 
-  Browser:     http://$HOST:$WEB$WHERE
+  Browser:     $HTTP://$HOST:$WEB$WHERE
   VNC viewer:  $AT
 
   qoo-share stop    stop sharing

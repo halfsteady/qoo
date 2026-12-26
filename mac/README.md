@@ -1,8 +1,8 @@
 # Mac apps inside qoo (alpha)
 
 > **This is an alpha.** Mac windows are off by default. Windows of a real Mac
-> can be looked at. Typing and clicking in them is for TextEdit only so far, and has
-> not worked on a real Mac yet. The wire can still change from one day to the next.
+> can be looked at. Typing and clicking in them is for TextEdit only so far: every other
+> app is for looking. The wire can still change from one day to the next.
 
 | | |
 |---|---|
@@ -13,7 +13,7 @@
 | "Mac windows" in the launcher: waits until something is shared at the Mac | works, with a pretend Mac |
 | When the line breaks: windows turn grey, and go on where they were | works, with a pretend Mac |
 | Windows of a real Mac: one picked there, or all those of an app | works, for looking |
-| Typing and clicking in a real Mac's windows | TextEdit only, being tried |
+| Typing and clicking in a real Mac's windows | works in TextEdit; no other app takes it yet |
 | Two people, or a person and an agent, in two Mac apps of one login | an open question: see Turns |
 | Clipboard, pointers an app draws itself | not yet |
 | Sound, the Mac's menu bar, files, dragging between apps | later |
