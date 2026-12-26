@@ -2570,6 +2570,8 @@ echo eof > {said}.end
     assert "can look at windows" in words and "Programs" not in words, words
     press(s, "lend-may", "see")  # (with neither there would be nothing for it)
     assert sheet_row(s, "lend-may")["pick"] == "nothing+open"
+    row = sheet_row(s, "lend-may")
+    assert not next(c for c in row["cells"] if c["name"] == "open")["enabled"] and "See" in row["value"]
     press(s, "lend-may", "open")
     assert sheet_row(s, "lend-may")["pick"] == "nothing+open"
     pick(s, "lend-may", "all")
@@ -7475,6 +7477,90 @@ def test_a_search_in_somebody_elses_picture(s):
     image = agent.cmd("shot", "cursor", c)
     assert shot_pixel(image, menu["x"] + 25, menu["y"] + 21) != grey, menu
     s.alive()
+
+
+def test_private_sheets(s):
+    """Private menus, settings and text prompts stay covered in the
+    other viewer's picture. The regular desktop menu can still be shared."""
+    out = screen_name(s)
+    share, viewer = lend(s, "windows=all", "review")
+    c = share["cursor"]
+    viewer.cmd("move", c, 50, 800)
+    s.cmd("move", 1, 700, 400)
+
+    def covered():
+        page = sheet(s)
+        x, y = page["x"] + 20, page["y"] + 20
+        return shot_pixel(viewer.cmd("shot", "cursor", c), x, y) == (51, 56, 69)
+
+    results = []
+    for what in (("person", person(s, 1)), ("settings", "desktops"), ("desktop", out, 1)):
+        s.cmd("sheet", 1, *what)
+        results.append(covered())
+        if what[0] == "person":
+            click_row(s, "rename")
+            assert sheet(s)["kind"] == "prompt"
+            results.append(covered())
+        s.cmd("sheet", 1, "close")
+    assert results == [True, True, True, False], results
+
+
+def test_desktop_menu_widget_visibility(s):
+    """The menu follows the visibility of all the widgets it lists."""
+    out = screen_name(s)
+    widget = s.spawn_window(1, "foot -T clock -e cat")["id"]
+    s.cmd("widget", widget, "on")
+    share, viewer = lend(s, "windows=all", "review")
+    c = share["cursor"]
+    viewer.cmd("move", c, 50, 800)
+    s.cmd("move", 1, 700, 400)
+    s.cmd("sheet", 1, "desktop", out, 1)
+
+    def covered():
+        row = sheet_row(s, f"widget-{widget}")
+        return shot_pixel(viewer.cmd("shot", "cursor", c), row["x"] + 8, row["y"] + 8) == (51, 56, 69)
+
+    assert not covered()
+    level(s, c, "window", widget, "box")
+    assert covered()
+    level(s, c, "window", widget, "see")
+    assert not covered()
+
+
+def test_home_cards_at_the_monitor(s):
+    """A seat joining a shared monitor changes the home windows that
+    can be named or pictured there. Private admin screens are independent."""
+    alex = Own(s, "Alex", home=True)
+    sam = Own(s, "Sam", home=True)
+    s.cmd("person", sam.who, "admin", "on")
+    app = Told(s, alex.cursor)
+    paper = app.new("notebook")
+    app.do("spot", "notebook", 0, 0, 300, 200, "22cc22")
+    s.cmd("move", 1, 1500, 850)
+    s.cmd("sheet", 1, "mine", "all")
+    card = mine_rows(s, 1)[f"card-{paper}"]
+
+    def green():
+        pixel = shot_pixel(s.cmd("shot", "screen", screen_name(s)),
+                           card["x"] + card["width"] // 2, card["y"] + 70)
+        return near(pixel, (34, 204, 34), 8)
+
+    wait_for(green, "the live card")
+    pat = s.new_cursor("Pat")
+    level(s, pat, "admin", "off")
+    wait_for(lambda: not mine_rows(s, 1, "card-") and not green(), "the private card to go", timeout=2)
+    for cursor in (1, sam.cursor):
+        for what in (("mine", "all"), ("qooers", alex.who), ("person", alex.who)):
+            s.cmd("sheet", cursor, *what)
+            assert ("notebook" in json.dumps(sheet(s, cursor))) == (cursor == sam.cursor), what
+            s.cmd("sheet", cursor, "close")
+    level(s, pat, "desktop", f"home:{alex.who}", 1, "see")
+    s.cmd("sheet", 1, "mine", "all")
+    assert f"card-{paper}" in mine_rows(s, 1)
+    level(s, pat, "window", paper, "box")
+    wait_for(lambda: not mine_rows(s, 1, "card-"), "the window limit to apply", timeout=2)
+    level(s, pat, "admin", "on")
+    wait_for(lambda: f"card-{paper}" in mine_rows(s, 1), "all admins again", timeout=2)
 
 
 def test_names_in_somebody_elses_picture(s):
@@ -14215,6 +14301,60 @@ def test_an_agent_may_use_every_window(s):
     s.alive()
 
 
+def test_window_permissions_stay_under_the_keys(s):
+    """Changing permissions checks what is under every pointer. A pointer
+    that has not moved must not choose what the next Enter will do."""
+    admin = Own(s, "Admin", "390x844")
+    s.cmd("person", admin.who, "admin", "on")
+    alex = Own(s, "Alex")
+    w = s.spawn_window(alex.cursor, "foot -T report")["id"]
+    c = admin.cursor
+    s.cmd("sheet", c, "window", w)
+    full = sheet_row(s, "fullscreen", c)
+    admin.cmd("move", full["x"] + 50, full["y"] + 20)
+
+    def selected():
+        menu = sheet(s, c)
+        return menu["rows"][menu["selected"]]["id"] if menu["selected"] >= 0 else None
+
+    target = f"who-{alex.who}"
+    for _ in range(30):
+        if selected() == target:
+            break
+        admin.cmd("key", "Down")
+    assert selected() == target
+    admin.cmd("key", "Right")
+    admin.cmd("key", "Return")
+    assert sheet_row(s, target, c)["said"] and selected() == target, selected()
+    admin.cmd("key", "Return")
+    assert selected() == target and sheet_row(s, target, c)["cells"][0]["on"]
+
+
+def test_everyone_switches_show_their_start(s):
+    """With different permissions below, each switch for Everyone still shows
+    which way pressing it will go. Reset brings those starting values back."""
+    alex = Own(s, "Alex")
+    kim = Own(s, "Kim")
+    s.cmd("person", kim.who, "level", "see")
+    w = s.spawn_window(1, "foot -T notes")["id"]
+
+    def chosen():
+        return {c["name"] for c in sheet_row(s, "who-everyone")["cells"] if c["on"]}
+
+    for which, args in (("window", [w]), ("desktop", [screen_name(s), 1])):
+        s.cmd("sheet", 1, which, *args)
+        row = sheet_row(s, "who-everyone")
+        assert not row["said"] and row["value"] and "tail" not in row
+        usual = may("use+move", window=which == "window")
+        assert chosen() == usual, row
+        press(s, "who-everyone", "move")
+        assert chosen() == usual - {"move"} and sheet_row(s, "who-everyone")["said"]
+        reset(s, "who-everyone")
+        assert chosen() == usual and not sheet_row(s, "who-everyone")["said"]
+        assert sheet_row(s, f"who-{kim.who}")["pick"] == "see"
+        assert sheet_row(s, f"who-{alex.who}")["pick"] != "see"
+
+
 def test_the_menus_open_windows_to_agents(s):
     """A right click on a window, or on a desktop, says which agents can use
     it, and changes that."""
@@ -14292,9 +14432,11 @@ def test_the_menus_open_windows_to_agents(s):
         assert (now()["agent.windows"], now()["agent.control"]) == (kept, "on"), (kept, now())
     # One of the two it needs, or there would be nothing for it: with the last of them off
     # the other is on. Only to look is a loan of its own.
-    click_row(s, "agents-open")
+    row = sheet_row(s, "agents-open")
+    assert not row["enabled"] and "See" in row["value"]
     assert chosen_of(s, "agents-") == {"open"}
     switch(s, "agents-", "see")
+    assert sheet_row(s, "agents-open")["enabled"]
     assert now()["agent.control"] == "off"
     click_row(s, "agents-see")
     assert chosen_of(s, "agents-") == {"open"} and now()["agent.control"] == "on"
@@ -15902,6 +16044,7 @@ def test_share_with_switches(s):
     level(s, "everyone", "window", w, "see")
     wait_for(lambda: all(not r["enabled"] for r in rows("all-").values()), "that to be so", timeout=4)
     assert "stop" not in rows() and "share-back" not in rows() and not chip()["enabled"], rows()
+    assert any("Only an admin can change" in r["value"] for r in sheet(s, alex.cursor)["rows"])
     before = shared()
     row = rows()["all-type"]
     alex.cmd("click", row["x"] + 20, row["y"] + 20)
@@ -15931,6 +16074,22 @@ def test_share_with_switches(s):
     alex.cmd("key", "Escape") # (there is nothing to go back to)
     assert sheet(s, alex.cursor) is None
     s.alive()
+
+
+def test_mine_fixed_sharing_on_a_phone(s):
+    """A disabled row on a small screen still explains who controls it."""
+    alex = Own(s, "Alex", "390x844")
+    kim = Own(s, "Kim")
+    window = Told(s, alex.cursor).new("Notes")
+    level(s, kim.cursor, "window", window, "see")
+    s.cmd("sheet", alex.cursor, "mine", window)
+    rows = lambda: mine_rows(s, alex.cursor)
+    row = f"let-{kim.who}"
+    assert not rows()[row]["enabled"] and rows()[row]["label"] == "Look only"
+    assert any(r["label"] == "Set by an admin" for r in sheet(s, alex.cursor)["rows"])
+    level(s, kim.cursor, "window", window, "default")
+    wait_for(lambda: rows()[row]["enabled"], "the row to be available")
+    assert not any(r["label"] == "Set by an admin" for r in sheet(s, alex.cursor)["rows"])
 
 
 def test_mine_with_many_windows(s):
@@ -16056,6 +16215,25 @@ def test_mine_while_people_go(s):
     s.alive()
 
 
+def test_mine_with_a_guest_who_may_only_look(s):
+    """A window may be for everyone to type in, but never a guest who may only look."""
+    alex = Own(s, "Alex")
+    s.cmd("audience", "new", "input=off", screen_name(s), 1, "Robin")
+    guest = next(p["id"] for p in s.cmd("people")["people"] if p["name"] == "Robin")
+    s.cmd("sheet", alex.cursor, "mine", "gives")
+    rows = lambda: mine_rows(s, alex.cursor)
+    assert rows()["all-type"]["on"] and rows()[f"let-{guest}"]["value"] == "see"
+    click_row(s, f"let-{guest}", alex.cursor)
+    assert rows()["pick-see"]["on"]
+    for action in ("type", "move", "close"):
+        switch = rows()[f"pick-{action}"]
+        assert not switch["on"] and not switch["enabled"], switch
+    click_row(s, "pick-see", alex.cursor)
+    assert not rows()["pick-see"]["on"]
+    click_row(s, "pick-undo", alex.cursor)
+    assert rows()[f"let-{guest}"]["value"] == "see"
+
+
 def test_what_i_open_from_now_on(s):
     """What somebody opens is for others as they say it is, from then on; and for what is
     open already when they want that."""
@@ -16079,7 +16257,11 @@ def test_what_i_open_from_now_on(s):
     s.cmd("sheet", alex.cursor, "mine", "gives")
     click_row(s, "give-now", alex.cursor)
     assert s.windows()[one]["shared"] == gives(), s.windows()[one]
-    assert any(r["value"].startswith("Done") for r in sheet(s, alex.cursor)["rows"]), sheet(s, alex.cursor)
+    done = lambda: any(r["value"].startswith("Done") for r in sheet(s, alex.cursor)["rows"])
+    assert done()
+    click_row(s, "all-see", alex.cursor)
+    assert not done()
+    assert s.windows()[one]["shared"] != gives()
     s.alive()
 
 
@@ -16197,6 +16379,41 @@ def test_what_somebody_opens_is_shared_so(s):
     robin = Own(s, "Robin")
     assert titles(robin) == {"third"}
     s.alive()
+
+
+def test_unreadable_desktop_permissions(s):
+    """A damaged row closes just that desktop, including after saving another
+    row. No named permissions from either side of the error survive."""
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    for who in (alex, kim):
+        assert not s.q.cmd("desktop", who.cursor, 2)["ok"]
+        assert not s.q.cmd("desktop", who.cursor, 3)["ok"]
+        who.cmd("desktop", 4)
+    s.cmd("desktop", 1, 2)  # (an admin is still free to put things right)
+    s.cmd("person", alex.who, "desktop", screen_name(s), 1, "see")
+    assert s.cmd("settings")["settings"]["desktop_access.HEADLESS-1"] == \
+        "n:Alex=see|*=nothing|*=nothing|*=see,n:Kim=use"
+
+
+test_unreadable_desktop_permissions.settings = (
+    "person.1=Alex|all|#102030\nperson.2=Kim|all|#102030\n"
+    "desktop_access.HEADLESS-1=|*=see,n:Alex=all,n:Kim=bad|*=bad,n:Kim=use|*=see,n:Kim=use\n")
+
+
+def test_incomplete_sharing_defaults(s):
+    """A name with its sharing instructions missing is a limit. It still
+    applies to new windows and survives an unrelated edit."""
+    alex, kim = Own(s, "Alex"), Own(s, "Kim")
+    w = s.spawn_window(alex.cursor, "foot -T private -w 500x300 cat")["id"]
+    assert s.windows()[w].get("shared") == {"everyone": "nothing", "people": {}}
+    assert "private" not in {item.get("title") for item in kim.see()["windows"]}
+    s.cmd("person", kim.who, "gives", "everyone", "box")
+    assert s.cmd("settings")["settings"]["gives"] == "n:Alex=*=nothing|n:Kim=*=box|n:Sam=*=see"
+
+
+test_incomplete_sharing_defaults.settings = (
+    "person.1=Alex|all|#102030\nperson.2=Kim|all|#102030\nperson.3=Sam|all|#102030\n"
+    "gives=n:Alex|n:Gone|n:Sam=*=see\n")
 
 
 def test_what_is_shared_that_cannot_be_read(s):
@@ -16484,7 +16701,7 @@ def test_what_is_said_is_kept_as_it_is(s):
 
 def test_what_was_kept_is_read(s):
     """After a restart it is so as well; what is there from before there were switches
-    says what it said then, and what cannot be read lets nobody do more than look."""
+    says what it said then. A broken desktop row closes that desktop."""
     people = {p["name"]: p for p in s.cmd("people")["people"]}
     want = {"Alex": "see+move", "Robin": "own", "Kim": "all", "Lou": "nothing+open", "Jo": "box+open",
             "Sam": "see", "Max": "see", "Pat": "use"}
@@ -16496,11 +16713,11 @@ def test_what_was_kept_is_read(s):
     qooers(s, people["Alex"]["id"])
     assert chosen_of(s, "level-") == {"see", "move"}
     labels = [sheet_row(s, f"desk-{n}")["label"] for n in (1, 2, 3, 4)]
-    assert labels == ["Close", "Box, own apps", "Move", "All but close"], labels
+    assert labels == ["Close", "Box, own apps", "Nothing", "All but close"], labels
     s.cmd("sheet", 1, "close")
     s.cmd("person", people["Alex"]["id"], "desktop", screen_name(s), 3, "nothing")
     kept = s.cmd("settings")["settings"]["desktop_access." + screen_name(s)]
-    assert kept == "*=see+close|n:Alex=box+open|n:Alex=nothing|n:Alex=use+move", kept
+    assert kept == "*=see+close|n:Alex=box+open|*=nothing,n:Alex=nothing|n:Alex=use+move", kept
     s.alive()
 
 
@@ -16815,6 +17032,27 @@ def test_what_is_said_of_whom(s):
     assert refused(one.cmd("person", person(s, first), "level", "all"), "denied")
     assert one.cmd("people")["ok"] is False
     s.alive()
+
+
+def test_who_is_here_on_a_phone(s):
+    """A viewer has no cursor. Only your own row opens a menu, with a tap
+    anywhere in it or by going there with the keys."""
+    alex = Own(s, "Alex", "390x844", home=True)
+    s.cmd("audience", "new", "input=off", screen_name(s), 1, "Robin")
+    c = alex.cursor
+    for keys in (False, True):
+        alex.cmd("sheet", "qooers")
+        people = [r for r in sheet(s, c)["rows"] if r["id"].startswith("person-")]
+        viewer = next(r for r in people if r["label"] == "Robin")
+        assert viewer["value"] == "Look only", viewer
+        assert [r["id"] for r in people if r["enabled"]] == [f"person-{alex.who}"]
+        if keys:
+            alex.cmd("key", "Tab")
+            alex.cmd("key", "Return")
+        else:
+            click_row(s, f"person-{alex.who}", c)
+        assert {"rename", "colour"} <= set(ids(s, alex))
+        alex.cmd("key", "Escape")
 
 
 def test_somebody_who_is_no_admin(s):
@@ -17187,6 +17425,50 @@ def test_somebody_shows_themselves_out(s):
     s.alive()
 
 
+def test_people_after_a_missing_row(s):
+    """A gap or a broken line does not end the list. Saving compacts it,
+    so an old copy at the far end cannot bring somebody back."""
+    known = lambda q: {p["name"]: p for p in q.cmd("people")["people"] if p["known"]}
+    assert set(known(s)) == {"Alex", "Sam", "Robin"}
+    s.cmd("person", known(s)["Alex"]["id"], "level", "box")
+    saved = read(s.env["QOO_SETTINGS"])
+    assert saved.count("person.") == 3 and "person.65" not in saved
+    again = Session("people-after-gap", settings=saved)
+    try:
+        levels = {name: p["level"] for name, p in known(again).items()}
+        assert levels == {"Alex": "box", "Sam": "see", "Robin": "nothing"}, levels
+    finally:
+        again.close()
+
+
+test_people_after_a_missing_row.settings = (
+    "person.1=Alex|all|#102030\nperson.2=broken\nperson.3=Sam|see|#324567\n"
+    "person.65=Robin|nothing|#987654\n")
+
+
+def test_people_without_a_level(s):
+    """Only the old name and colour together meant full access."""
+    def check(q):
+        people = {p["name"]: p for p in q.cmd("people")["people"] if p["known"]}
+        assert people["Robin"]["level"] == "all"
+        for name in ("Empty", "Short", "Extra", "Unknown", "Partial", "Missing"):
+            assert set(people[name]["can"]) == may("see"), people[name]
+        assert people["Robin"]["color"] == "#abcdef"
+    check(s)
+    s.cmd("person", "new", "Kim")
+    again = Session("people-no-level", settings=read(s.env["QOO_SETTINGS"]))
+    try:
+        check(again)
+    finally:
+        again.close()
+
+
+test_people_without_a_level.settings = (
+    "person.1=Robin|#aBcDeF\nperson.2=Empty||\nperson.3=Short|#abc\n"
+    "person.4=Extra|#123456|opens\nperson.5=Unknown|#12g456\n"
+    "person.6=Partial|all?|#123456\nperson.7=Missing||#123456|opens\n")
+
+
 def test_people_are_written_together(s):
     """One change in a list of people replaces the settings file just once."""
     import ctypes
@@ -17349,7 +17631,40 @@ def test_people_are_known_by_name(s):
 
 test_people_are_known_by_name.settings = (
     "desktops.HEADLESS-1=|||\ndesktop_access.HEADLESS-1=*=see|||\n"
-    "person.1=Alex|see|#102030\nperson.2=Robin||\n")
+    "person.1=Alex|see|#102030\nperson.2=Robin|#102030\n")
+
+
+def test_cursor_removed_while_a_monitor_is_away(s):
+    """Removing a seat also removes its exceptions on unplugged monitors.
+    A new mouse with the same number starts fresh."""
+    def admin(q, cursor):
+        who = person(q, cursor)
+        return next(p["admin"] for p in q.cmd("people")["people"] if p["id"] == who)
+
+    two = s.new_cursor("Second")
+    assert two == 2 and not admin(s, two)
+    s.cmd("cursor-remove", two)
+
+    def check(q):
+        settings = q.cmd("settings")["settings"]
+        assert settings["desktop_access.HDMI-A-1"] == "n:c:2=see,c:20=box||*=see|", settings
+        assert "desktop_access.DP-1" not in settings
+        assert "desktop_access.HEADLESS-1" not in settings
+        another = q.new_cursor("Another")
+        assert another == two and admin(q, another)
+
+    check(s)
+    again = Session("removed-seat", settings=read(s.env["QOO_SETTINGS"]))
+    try:
+        check(again)
+    finally:
+        again.close()
+
+
+test_cursor_removed_while_a_monitor_is_away.settings = (
+    "person.1=c:2|see|#123456\ndesktops.HEADLESS-1=|||\ndesktop_access.HEADLESS-1=|c:2=nothing||\n"
+    "desktop_access.HDMI-A-1=n:c:2=see,c:2=use,c:20=box|c:2=see|*=see,c:2=nothing|\n"
+    "desktop_access.DP-1=||c:2=see|\n")
 
 
 def test_what_was_closed_before_is_closed(s):
@@ -17366,6 +17681,27 @@ def test_what_was_closed_before_is_closed(s):
 
 test_what_was_closed_before_is_closed.settings = (
     "desktops.HEADLESS-1=|||\ndesktop_closed.HEADLESS-1=|2||\nqooer.2=two|#34c759\n")
+
+
+def test_lending_is_an_admin_page(s):
+    """The shortcut to lending follows the same rule as Settings. Somebody
+    who is not an admin gets Who is here, without inactive loan controls."""
+    alex = Own(s, "Alex", "390x844")
+    c = alex.cursor
+
+    def rows():
+        return {r["id"] for r in sheet(s, c)["rows"] if r["id"]}
+
+    s.cmd("sheet", c, "settings", "qooers")
+    usual = rows()
+    assert usual and "lend" not in usual
+    s.cmd("sheet", c, "settings", "agents")
+    assert rows() == usual
+    s.cmd("person", alex.who, "admin", "on")
+    s.cmd("sheet", c, "settings", "agents")
+    assert "lend-1" in rows()
+    s.cmd("person", alex.who, "admin", "off")
+    wait_for(lambda: not sheet(s, c) or rows() == usual, "lending to go")
 
 
 def test_lending_says_yes_once(s):
@@ -18667,6 +19003,19 @@ def test_homes_in_the_bar(s):
     s.alive()
 
 
+def test_home_menu_names(s):
+    """An existing destination says why Go is unavailable. Another person's
+    long name leaves room for the full description of their desktop."""
+    name = "Alexandra Chen-Henderson Rodriguez"
+    alex = Own(s, name, "390x844", home=True)
+    tap(alex, "desktops", 1)
+    click_row(s, "this", alex.cursor)
+    here = sheet_row(s, "go", alex.cursor)
+    assert not here["enabled"] and here["label"] == "You’re here", here
+    s.cmd("sheet", 1, "person", alex.who)
+    assert f"{name}’s own desktop" in sheet_row(s, "go")["label"]
+
+
 def test_homes_menu(s):
     """How a home is, is for its owner and admins to say, in its menu; a visitor can only go
     there. Nobody can remove one, or make a second."""
@@ -18828,7 +19177,7 @@ def test_homes_shared_with_somebody(s):
     assert where(s, kim) == (alex.who, 1)
     tap(kim, "homes", 1, "right")
     rows = sheet(s, kim.cursor)["rows"]
-    assert any(r["label"] == "It is shared with you. What you may do here: Look only." for r in rows), rows
+    assert any(r["label"] == "Shared with you  ·  Look only" for r in rows), rows
     assert not [r for r in rows if r["id"] == "go"]
     click_row(s, "back", kim.cursor)
     assert where(s, kim) == (kim.who, 1)
@@ -19375,6 +19724,142 @@ def test_visit_locked(s):
 
 
 test_visit_locked.env = {"QOO_LOCK_PASSWORD": "open sesame"}
+
+
+def test_visit_full_screen_cursors(s):
+    """The other mouse on this monitor is still here in a full-screen window."""
+    alex = Own(s, "Alex", home=True)
+    desk = Desk(s)
+    other = s.new_cursor("Pat")
+    app = Told(s, alex.cursor)
+    win = app.new("draft")
+    at_desk_visit(s, desk, alex.who)
+    desk.cmd("click", *desk.spot("draft"))
+    inside = desk.visit()["id"]
+
+    def width():
+        return next(i["width"] for i in s.cmd("panel", inside)["items"]
+                    if i["kind"] == "cursor" and i["id"] == other)
+
+    s.cmd("move", other, 640, 400)
+    assert s.cursors()[other]["here"]
+    before = width()
+    desk.cmd("key", "alt+shift+f")
+    wait_for(lambda: s.windows()[win]["fullscreen"], "the home window to fill the monitor")
+    s.cmd("click", other, 660, 440)
+    assert desk.visit()["desktop"] != 1
+    assert width() == before
+    desk.cmd("key", "alt+shift+f")
+    assert width() == before
+
+
+def test_visit_notices(s):
+    """Messages to the monitor cursor stay in its clock through a visit."""
+    alex = Own(s, "Alex", home=True)
+    desk = Desk(s)
+
+    def message(text):
+        s.cmd("dismiss", s.cmd("notify", 1, text=text)["id"])
+
+    def recent(cursor):
+        desk.cmd("click", *desk.item("clock"))
+        rows = [r["label"] for r in sheet(s, cursor)["rows"] if r["id"].startswith("notice-")]
+        desk.cmd("key", "Escape")
+        return rows
+
+    message("Before")
+    at_desk_visit(s, desk, alex.who)
+    message("During")
+    assert recent(desk.visit()["id"]) == ["During", "Before"]
+    desk.cmd("key", "alt+ctrl+1")
+    message("After")
+    assert recent(1) == ["After", "During", "Before"]
+
+
+def test_visit_panel(s):
+    """The home button says how to return. A banner leaves the clock menu
+    readable. A focused window has an underline even behind the count."""
+    alex = Own(s, "Alex", "3384x1440", home=True)
+    desk = Desk(s)
+    at_desk_visit(s, desk, alex.who)
+    inside = desk.visit()["id"]
+    desk.cmd("move", *desk.item("homes", 1))
+    tip = lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == inside)
+    wait_for(lambda: tip()["showing"], "the note on the home button")
+    assert "numbered desktop" in tip()["text"], tip()
+    banner = s.cmd("notify", 1, text="Meeting")["id"]
+    desk.cmd("click", *desk.item("clock"))
+    page = sheet(s, inside)
+    assert page["title"] == "Notifications"
+    assert page["x"] + page["width"] <= next(n["x"] for n in s.notifications() if n["id"] == banner)
+    desk.cmd("key", "Escape")
+    s.cmd("dismiss", banner)
+
+    app = Told(s, alex.cursor)
+    windows = [app.new(f"Draft-{n}") for n in range(24)]
+    s.cmd("audience", alex.id, "end")
+    desk.cmd("move", 500, 500)
+    shown = [i["id"] for i in s.cmd("panel", inside)["items"] if i["kind"] == "window"]
+    colour = bytes.fromhex(s.cursors()[inside]["color"][1:])
+
+    def underlined():
+        x, y = desk.item("windows")
+        return near(shot_pixel(s.cmd("shot", "screen", screen_name(s)), x, y + 11), colour, 6)
+
+    s.cmd("focus", inside, next(w for w in windows if w not in shown))
+    wait_for(underlined, "a line under the count")
+    s.cmd("focus", inside, shown[0])
+    wait_for(lambda: not underlined(), "the line to follow focus")
+
+
+def test_visit_asleep(s):
+    """An app keeps its pace while a monitor sleeps. A shot and the first
+    frame on wake must include changes made while the monitor was off."""
+    desk = Desk(s)
+    alex = Own(s, "Alex", "3384x1440", home=True)
+    app = Told(s, alex.cursor)
+    app.new("paper")
+    at_desk_visit(s, desk, alex.who)
+    s.cmd("audience", alex.id, "end")
+    x, y = desk.spot("paper", 55, 60)
+    output = screen_name(s)
+    sleeping = lambda: s.outputs()[output].get("sleeping")
+    s.cmd("set", "sleep_after", 5)
+    wait_for(sleeping, "the monitor to sleep")
+    app.do("frames", "paper", "993366", 12)
+    wait_for(lambda: len(app.heard("painted")) == 12, "frame callbacks during sleep")
+    pixel = lambda: shot_pixel(s.cmd("shot", "screen", output), x, y)
+    assert pixel() == (0x99, 0x33, 0x66) and sleeping()
+    app.do("frames", "paper", "336699", 3)
+    wait_for(lambda: len(app.heard("painted")) == 3, "another picture while asleep")
+    assert sleeping()
+    s.cmd("set", "sleep_after", 0)
+    assert not sleeping() and pixel() == (0x33, 0x66, 0x99)
+    assert desk.whose() == alex.who
+
+
+test_visit_asleep.env = {"QOO_TEST_SLEEP_MS": "550"}
+
+
+def test_visit_drag_icon(s):
+    """The pointer on a monitor belongs to the monitor, but the icon it carries
+    must still move in the picture of the home, even if nobody else is there."""
+    alex = Own(s, "Alex", "1600x900", home=True)
+    paper = Told(s, alex.cursor)
+    paper.new("draft")
+    desk = Desk(s)
+    at_desk_visit(s, desk, alex.who)
+    s.cmd("audience", alex.id, "end")
+    paper.do("icon", "draft", "f11bc5")
+    start_carry(s, paper, "draft", desk.spot("draft", 90, 90))
+    for x, y in [(550, 300), (780, 550)]:
+        desk.cmd("move", x, y)
+        wait_for(lambda: near(shot_pixel(s.cmd("shot", "screen", "HEADLESS-1"), x + 60, y + 5), ICON, 3),
+                 "the drag icon to follow the monitor pointer")
+    drag_picture(s, (550, 300), showing=False)
+    desk.cmd("key", "Escape")
+    desk.cmd("button", "left", "up")
+    wait_for(lambda: not has_icon(shot_image(s.cmd("shot", "screen", "HEADLESS-1"))), "the icon to go")
 
 
 def test_visit_drag(s):
@@ -21060,7 +21545,7 @@ def test_titles_are_as_sharp_as_the_screen(s):
     names = os.path.join(s.dir, "names")
     os.mkfifo(names)
     # (Whoever reads may open it again before whoever wrote has closed it, and find nothing.)
-    a = s.spawn_window(1, f"foot -T Notes -w 340x260 sh -c 'while [ -p {names} ]; do read n < {names} && printf \"\\033]2;%s\\007\" \"$n\"; done'")["id"]
+    a = s.spawn_window(1, f"foot -T Notes -w 460x260 sh -c 'while [ -p {names} ]; do read n < {names} && printf \"\\033]2;%s\\007\" \"$n\"; done'")["id"]
 
     def call(name):
         with open(names, "w") as f:
@@ -21077,7 +21562,7 @@ def test_titles_are_as_sharp_as_the_screen(s):
     wait_for(lambda: in_picture(alex, "Notes")[2] > 350, "Notes up close", timeout=0.8)
     x, y, w, h = in_picture(alex, "Notes")
     zoom = w / s.windows()[a]["width"]
-    assert w > 350 and zoom > 1, (x, y, w, h)
+    assert w > 350 and 0.75 < zoom < 1, (x, y, w, h)
     px, py = x + 60 * zoom, y + 80 * zoom
     parts = {"title": (x + 8, y + 6, 90, 24 * zoom), "buttons": (x + w - 100 * zoom, y + 6, 90 * zoom, 22 * zoom),
              "name": (px + 18, py + 29, 26, 10), "pointer": (px - 1, py - 1, 14, 18), "own": (194, 690, 16, 24)}
@@ -24532,6 +25017,36 @@ def test_qooers_table_explains_the_order(s):
         assert rule()["visible"] and rule()["y"] == text["y"]
 
 
+def test_qooers_keys_after_a_change(s):
+    """Keys stay with the person just admitted or declined and with the
+    desktop arrows at the ends of the permissions table."""
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
+    phone = s.cmd("audience", "new", f"person={owner['id']}", "screen=390x844")["audience"]["cursor"]
+
+    def reach(name):
+        for _ in range(30):
+            if sheet(s, c)["at"] == name:
+                return
+            s.cmd("key", c, "Tab")
+        raise AssertionError(name)
+
+    def press_and_check(name, expected):
+        reach(name)
+        s.cmd("key", c, "Return")
+        assert sheet(s, c)["at"] == expected and sheet_row(s, expected, c)["visible"], sheet(s, c)["at"]
+
+    for c in (1, phone):
+        for decision in ("in", "out"):
+            who = s.cmd("person", "signed", f"ts:{c}-{decision}", f"{c}-{decision}@example.invalid", "Jess")["person"]
+            qooers(s, cursor=c)
+            press_and_check(f"{decision}-{who['id']}", f"person-{who['id']}")
+    qooers(s, "table", phone)
+    assert not sheet_row(s, "before", phone)["enabled"]
+    press_and_check("after", "before")
+    assert not sheet_row(s, "after", phone)["enabled"]
+    press_and_check("before", "after")
+
+
 def test_qooers_new_is_always_in_reach(s):
     """The owner can start a new account at either end of a long list."""
     owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
@@ -25046,6 +25561,101 @@ def test_the_qooers_app_is_for_admins(s):
     wait_for(lambda: (sheet(s, alex.cursor) or {}).get("kind") != "qooers", "it to close")
     assert next(p for p in s.cmd("people")["people"] if p["id"] == robin.who)["level"] == "use"
     s.alive()
+
+
+def test_two_admins_check_the_same_box(s):
+    """Both see the same Admin, May come in or Paused switch. Two people
+    asking for it to change the same way must have that effect once."""
+    alex = Own(s, "Alex")
+    s.cmd("person", alex.who, "admin", "on")
+    robin = s.cmd("person", "signed", "ts:7", "robin@example.invalid", "Robin")["person"]["id"]
+    share, _ = lend(s, "helper")
+    agent = person(s, share["cursor"])
+
+    def both(menu, who, name):
+        for c in (1, alex.cursor):
+            s.cmd("sheet", c, menu, who)
+            row_in_view(s, name, c)
+        was = sheet_row(s, name, alex.cursor)
+        click_row(s, name)
+        latest = sheet_row(s, name, alex.cursor)
+        if (was["on"], was["label"]) == (latest["on"], latest["label"]):
+            click_row(s, name, alex.cursor)  # (the same request is still offered)
+
+    def now():
+        return next(p for p in s.cmd("people")["people"] if p["id"] == robin)
+
+    wrong = []
+    s.cmd("person", robin, "enter", "on")
+    both("person", robin, "enter")
+    if now()["entry"] != "out":
+        wrong.append("enter")
+    s.cmd("person", robin, "enter", "on")
+    for menu in ("person", "qooers"):
+        s.cmd("person", robin, "admin", "off")
+        both(menu, robin, "admin")
+        if not now()["admin"]:
+            wrong.append((menu, "admin"))
+        s.cmd("share-pause", share["id"], "off")
+        both(menu, agent, "pause")
+        if not s.cursors()[share["cursor"]]["shared"]["paused"]:
+            wrong.append((menu, "pause"))
+    assert not wrong, wrong
+
+
+def test_two_admins_change_permissions(s):
+    """The second click should never undo the first person's other choice.
+    In particular the Everyone row may come from several people's settings."""
+    alex, robin = Own(s, "Alex"), Own(s, "Robin")
+    s.cmd("person", alex.who, "admin", "on")
+    window = s.spawn_window(alex.cursor, "foot -T notes")["id"]
+    out = screen_name(s)
+    target = f"who-{robin.who}"
+    wrong = []
+    for menu, row in [(("person", robin.who), "level"), (("person", robin.who), "desk-2"),
+                      (("desktop", out, 3), target), (("desktop", out, 4), "who-everyone"),
+                      (("window", window), target), (("window", window), "who-everyone")]:
+        for c in (1, alex.cursor):
+            s.cmd("sheet", c, *menu)
+        before = {cell["name"] for cell in row_in_view(s, row, alex.cursor)["cells"] if cell["on"]}
+        press(s, row, "move")
+        press(s, row, "close", alex.cursor)
+        after = {cell["name"] for cell in sheet_row(s, row, alex.cursor)["cells"] if cell["on"]}
+        if after != before ^ {"move", "close"}:
+            wrong.append((menu[0], row, before, after))
+    assert not wrong, wrong
+
+    # A click on Reset still means Reset when the keys last chose a switch.
+    for menu in (("desktop", out, 3), ("window", window)):
+        s.cmd("sheet", alex.cursor, *menu)
+        tail = row_in_view(s, target, alex.cursor)["tail"]
+        alex.cmd("move", tail["x"] + tail["width"] // 2, tail["y"] + tail["height"] // 2)
+        alex.cmd("key", "Left")
+        alex.cmd("button", "left")
+        assert not sheet_row(s, target, alex.cursor)["said"]
+
+
+def test_two_admins_choose_the_same_permission(s):
+    """Until a second Qooers page catches up, the same press should
+    have the same effect. An updated page already shows the new state."""
+    alex, robin = Own(s, "Alex"), Own(s, "Robin")
+    s.cmd("person", alex.who, "admin", "on")
+    wrong = []
+    for tab, first, switch_id in [(robin.who, None, "level-move"),
+                                  (robin.who, "desk-2", "pick-move"),
+                                  ("new", None, "new-move"), ("new", None, "agents-move")]:
+        for c in (1, alex.cursor):
+            qooers(s, tab, c)
+            if first:
+                click_row(s, first, c)
+            row_in_view(s, switch_id, c)
+        was = sheet_row(s, switch_id, alex.cursor)["on"]
+        click_row(s, switch_id)
+        if sheet_row(s, switch_id, alex.cursor)["on"] == was:
+            click_row(s, switch_id, alex.cursor)
+        if sheet_row(s, switch_id, alex.cursor)["on"] == was:
+            wrong.append(switch_id)
+    assert not wrong, wrong
 
 
 def test_two_admins_with_the_qooers_app(s):
@@ -27040,6 +27650,44 @@ def test_how_many_there_are_is_not_told(s):
     s.alive()
 
 
+def test_fit_the_whole_window(s):
+    """On a monitor or a screen of one's own, keep the whole frame below
+    the bar when it fits at three quarters or more. Back restores the view."""
+    alex = Own(s, "Alex", "3384x1440", home=True)
+    wait_for_home_size(s, alex.who, 3384, 1440)
+    window = s.spawn_window(alex.cursor, "foot -T notes -w 1150x840 sleep 1000")["id"]
+    s.cmd("place", window, 128, 150)
+    desk = Desk(s)
+    at_desk_visit(s, desk, alex.who)
+    ben = Own(s, "Ben", "1920x1080", home=True)
+    s.cmd("person", ben.who, "admin", "on")
+    ben.cmd("desktop", "home", alex.who)
+
+    def check(cursor, audience, width, height):
+        def picture():
+            view = s.cmd("audience", audience, "see")
+            frame = next(w for w in view["windows"] if w.get("title") == "notes")
+            return view["zoom"], tuple(frame[k] for k in ("x", "y", "width", "height"))
+
+        before = picture()
+        s.cmd("view", cursor, "near", window)
+        zoom, (x, y, w, h) = picture()
+        assert abs(zoom - min(1, (height - 34) / 864)) < .001, zoom
+        assert abs(2 * x + w - width) <= 2 and abs(2 * y + h - height - 34) <= 2, picture()
+        assert y >= 34 and y + h <= height
+        s.cmd("view", cursor, "back")
+        assert picture() == before
+
+    inside = desk.visit()
+    check(inside["id"], inside["own"]["audience"], 1920, 1080)
+    for width, height in ((1920, 1080), (1280, 800), (1280, 682)):
+        s.cmd("audience", ben.id, "size", f"{width}x{height}")
+        check(ben.cursor, ben.id, width, height)
+
+
+test_fit_the_whole_window.env = {"QOO_HEADLESS_SIZE": "1920x1080"}
+
+
 def test_a_window_as_wide_as_a_phone(s):
     """A desktop on a phone is small. One window can be brought up to its width: only
     the picture of whoever wants that is another. And back it is as it was."""
@@ -27100,7 +27748,8 @@ def test_a_window_as_wide_as_a_phone(s):
     click_row(s, "near", robin.cursor)
     assert s.cmd("view", robin.cursor)["near"] == b == s.cursors()[robin.cursor]["focus"], (s.cmd("view", robin.cursor), s.cursors()[robin.cursor], a, b)
     x, y, w, h = in_picture(robin, "other")
-    assert w > 900 and h <= 667 and x >= -1 and y >= 33, (x, y, w, h)
+    assert robin.see()["zoom"] == 1 and abs(2 * x + w - 1000) <= 2
+    assert abs(2 * y + h - 734) <= 2, (x, y, w, h)
     s.cmd("sheet", robin.cursor, "window", b)
     assert next(r for r in sheet(s, robin.cursor)["rows"] if r["id"] == "near")["label"].startswith("Back")
     click_row(s, "near", robin.cursor)
@@ -27187,6 +27836,11 @@ def test_what_is_near_goes_with_them(s):
     assert near() == b
     time.sleep(0.6)
     assert near() == b
+    # These smaller windows fit at their native size.
+    def centred(title):
+        x, _, w, _ = in_picture(alex, title)
+        return alex.see()["zoom"] == 1 and abs(2 * x + w - 390) <= 2
+
     # One that comes from it, and goes: they are back at that.
     app = Told(s, alex.cursor)
     app.new("main")
@@ -27196,7 +27850,7 @@ def test_what_is_near_goes_with_them(s):
     app.new("asks", "main")
     asks = next(n for n, w in s.windows().items() if w["title"] == "asks")
     s.cmd("focus", alex.cursor, asks)
-    wait_for(lambda: near() == asks and in_picture(alex, "asks")[2] > 350, "the one that asks")
+    wait_for(lambda: near() == asks and centred("asks"), "the one that asks")
     # (Somebody else is in that, and there is one that nobody is in.)
     s.cmd("focus", 1, main)
     s.cmd("focus", alex.cursor, asks)
@@ -27205,13 +27859,13 @@ def test_what_is_near_goes_with_them(s):
     s.cmd("focus", 1, main)
     wait_for(lambda: near() == asks, "it to be as it was")
     app.do("hide", "asks")
-    wait_for(lambda: near() == main and in_picture(alex, "main")[2] > 350, "the one it came from")
+    wait_for(lambda: near() == main and centred("main"), "the one it came from")
     assert s.cursors()[alex.cursor]["focus"] == main
     # Closed under their finger, and nothing moves until they let go.
     app.new("again", "main")
     again = next(n for n, w in s.windows().items() if w["title"] == "again")
     s.cmd("focus", alex.cursor, again)
-    wait_for(lambda: near() == again and in_picture(alex, "again")[2] > 350, "one more")
+    wait_for(lambda: near() == again and centred("again"), "one more")
     time.sleep(0.5)
     alex.cmd("move", *alex.spot("again", 60, 60))
     alex.cmd("button", "left", "down")
@@ -27222,13 +27876,13 @@ def test_what_is_near_goes_with_them(s):
     alex.cmd("button", "left", "up")
     time.sleep(0.2)
     assert in_picture(alex, "main") == was
-    wait_for(lambda: near() == main and in_picture(alex, "main")[2] > 350, "the one it came from")
+    wait_for(lambda: near() == main and centred("main"), "the one it came from")
     # Two, one after the other, and it is what both came from.
     for name, of in (("first", "main"), ("second", "first")):
         app.new(name, of)
     second = next(n for n, w in s.windows().items() if w["title"] == "second")
     s.cmd("focus", alex.cursor, second)
-    wait_for(lambda: near() == second and in_picture(alex, "second")[2] > 350, "the last one")
+    wait_for(lambda: near() == second and centred("second"), "the last one")
     time.sleep(0.5)
     alex.cmd("move", *alex.spot("second", 60, 60))
     alex.cmd("button", "left", "down")
@@ -27236,7 +27890,7 @@ def test_what_is_near_goes_with_them(s):
     app.do("hide", "first")
     assert s.cursors()[alex.cursor]["focus"] == main, s.cursors()[alex.cursor]
     alex.cmd("button", "left", "up")
-    wait_for(lambda: near() == main and in_picture(alex, "main")[2] > 350, "what both came from")
+    wait_for(lambda: near() == main and centred("main"), "what both came from")
     # What they go to while they press is the next, whichever goes away meanwhile.
     for turn in (("focus", "gone"), ("gone", "focus")):
         s.cmd("focus", 1, a)
@@ -27589,7 +28243,11 @@ def test_near_and_the_desktop_it_is_on(s):
     s.cmd("move", 1, 1580, 880)
     alex, robin = Own(s, "Alex", "390x750"), Own(s, "Robin", "700x600")
     near = lambda one: s.cmd("view", one.cursor)["near"]
-    wide = lambda one, title, w: abs(in_picture(one, title)[2] - w) <= 2 and abs(in_picture(one, title)[0]) <= 1
+
+    def wide(one, title, width):
+        x, _, w, _ = in_picture(one, title)
+        return abs(w - min(width, s.windows()[a]["width"])) <= 2 and abs(2 * x + w - width) <= 2
+
     for one in (alex, robin):
         s.cmd("focus", one.cursor, a)
         one.cmd("view", "near", a)
@@ -28166,7 +28824,7 @@ def test_near_on_an_infinite_desktop(s):
     alex.cmd("view", "zoom", 0.5)
     alex.cmd("view", "near", a)
     c = s.spawn_window(alex.cursor, "foot -T three -w 300x500 sh -c 'sleep 1000'")["id"]
-    wait_for(lambda: near() == c and in_picture(alex, "three")[2] > 350, "it to be the new one")
+    wait_for(lambda: near() == c and in_picture(alex, "three")[2] == s.windows()[c]["width"], "it to be the new one")
     alex.cmd("view", "back")
     x, y, w, h = in_picture(alex, "three")
     assert alex.see()["zoom"] == 0.5 and x >= 0 and y >= 34 and x + w <= 390 and y + h <= 750, (x, y, w, h)
@@ -28342,6 +29000,7 @@ TESTS = [
     test_control_socket_takes_anything,
     test_typing_text, test_typed_for_where_it_began, test_a_press_on_somebody_elses_launcher,
     test_a_search_in_somebody_elses_picture,
+    test_private_sheets, test_desktop_menu_widget_visibility, test_home_cards_at_the_monitor,
     test_names_in_somebody_elses_picture,
     test_only_the_desktops_in_the_list_count,
     test_nothing_is_left_held,
@@ -28428,6 +29087,8 @@ TESTS = [
     test_a_window_is_opened_to_an_agent,
     test_a_desktop_is_opened_to_agents,
     test_an_agent_may_use_every_window,
+    test_window_permissions_stay_under_the_keys,
+    test_everyone_switches_show_their_start,
     test_the_menus_open_windows_to_agents,
     test_an_agents_dialogs_are_its_own,
     test_an_agents_programs_have_a_door_of_their_own,
@@ -28450,25 +29111,29 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
-    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_what_i_open_from_now_on, test_mine_has_live_pictures,
+    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_mine_has_live_pictures,
     test_a_dialog_is_shared_with_its_window,
+    test_unreadable_desktop_permissions, test_incomplete_sharing_defaults,
     test_what_somebody_opens_is_shared_so, test_what_is_shared_that_cannot_be_read,
     test_a_window_that_is_only_to_move, test_the_overview_asks_who_may,
     test_what_is_said_is_kept_as_it_is, test_what_was_kept_is_read,
     test_a_box_is_a_box_for_their_own_windows, test_what_comes_of_a_window_they_may_use,
     test_what_is_said_of_whom,
-    test_somebody_who_is_no_admin,
+    test_who_is_here_on_a_phone, test_somebody_who_is_no_admin,
     test_nobody_is_stuck_on_a_closed_desktop,
     test_an_admin_is_not_limited, test_what_sleeps_is_not_told, test_who_is_no_admin_is_none_the_next_time,
     test_the_main_screen_has_one_name, test_full_screen_from_an_infinite_desktop,
     test_nobody_is_left_behind_by_what_is_said_of_them,
     test_somebody_shows_themselves_out,
+    test_people_after_a_missing_row, test_people_without_a_level,
     test_people_are_written_together,
     test_qooers_says_when_a_list_is_full,
     test_many_named_accounts,
     test_first_owner_at_capacity,
     test_people_are_known_by_name,
+    test_cursor_removed_while_a_monitor_is_away,
     test_what_was_closed_before_is_closed,
+    test_lending_is_an_admin_page,
     test_lending_says_yes_once,
     test_homes_full_and_pinned, test_homes_change_of_screen, test_homes_sleep, test_homes_twenty,
     test_homes_size_owner, test_homes_size_restart, test_homes_size_pixels,
@@ -28483,9 +29148,10 @@ TESTS = [
     test_homes_reopen_full_and_pinned, test_homes_atomic_save, test_homes_single_writer,
     test_homes_reserved_records, test_homes_widget_page,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
-    test_homes_in_the_bar, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
+    test_homes_in_the_bar, test_home_menu_names, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
-    test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag, test_visit_other_monitor,
+    test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
+    test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
@@ -28509,15 +29175,16 @@ TESTS = [
     test_what_somebody_may_on_their_own_screen, test_why_a_click_does_nothing,
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
+    test_two_admins_check_the_same_box, test_two_admins_change_permissions, test_two_admins_choose_the_same_permission,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
-    test_qooers_table_explains_the_order, test_qooers_new_is_always_in_reach, test_qooers_find_people,
+    test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
     test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
     test_a_copy_starts_in_its_place,
-    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
+    test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_fit_the_whole_window, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
          test_the_door_when_qoo_does_not_answer, test_a_picture_that_does_not_come,
          test_who_has_gone_from_the_main_screen, test_a_screen_that_does_not_get_its_size,

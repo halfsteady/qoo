@@ -31,6 +31,12 @@ static bool picture(struct qoo_output *output, struct wlr_output_mode *mode,
 	if (!scene) {
 		return false;
 	}
+	if (output->visit && !qoo_visit_ready(output->visit)) {
+		if (!wake) {
+			return false;
+		}
+		wlr_log(WLR_ERROR, "%s waking with the last picture of the visit", o->name);
+	}
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 	wlr_output_state_set_enabled(&state, true);

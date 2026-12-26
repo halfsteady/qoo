@@ -53,7 +53,7 @@ enum panel_item_kind {
 	PANEL_DESKTOPS, // the one showing, and the list of them
 	PANEL_WINDOWS,  // the list of the windows
 	PANEL_MENU,     // the menu of the window they are in: id
-	PANEL_NEAR,     // that window as wide as their screen, and back: id
+	PANEL_NEAR,     // fit that window to their screen, and back: id
 	PANEL_ADMIN,    // on the main screen: it is an admin's, and all qooers
 	PANEL_HOME,     // a desktop of somebody's own: its number there, from 1
 	PANEL_HOMES,    // the list of those that others have
@@ -429,6 +429,12 @@ static int draw_place(cairo_t *cr, struct qoo_panel *panel, struct qoo_output *o
 	return full;
 }
 
+static void underline(cairo_t *cr, struct qoo_cursor *cursor, double x, int by, double width) {
+	qoo_rounded_rect(cr, x + 1, by + PANEL_BUTTON_H - 3, width - 2, 3, 1.5);
+	cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1], cursor->color[2], 1.0);
+	cairo_fill(cr);
+}
+
 /* The button of the list of windows: of the one they are in, or how many. */
 static void list_button(cairo_t *cr, struct qoo_panel *panel,
 		struct qoo_toplevel *in, const char *count, int x, int width, double ty) {
@@ -756,8 +762,14 @@ zoom:
 			continue; // (they are there as the one who is in that home)
 		}
 		int on = qoo_cursor_desktop(cursor, &at);
-		at = at && qoo_visit_covers(cursor) && qoo_visit_home(at) ? qoo_visit_home(at) : at;
-		on = at && at->home && !cursor->own && qoo_visit_covers(cursor) ? 0 : on;
+		if (qoo_visit_covers(cursor)) {
+			struct qoo_output *home;
+			int desktop = qoo_visit_desktop(at, &home);
+			if (home && home->home) {
+				at = home;
+				on = desktop;
+			}
+		}
 		/* (On the panel of a desktop out of sight: the ones on that one.) */
 		bool here = panel->view || panel->own ? at == panel->output &&
 			on == panel_desktop(panel) : qoo_cursor_here(cursor);
@@ -907,11 +919,7 @@ zoom:
 					if (cursor->focus != toplevel) {
 						continue;
 					}
-					qoo_rounded_rect(cr, sx + 1, by + PANEL_BUTTON_H - 3,
-						seg - 2, 3, 1.5);
-					cairo_set_source_rgba(cr, cursor->color[0], cursor->color[1],
-						cursor->color[2], 1.0);
-					cairo_fill(cr);
+					underline(cr, cursor, sx, by, seg);
 					sx += seg;
 				}
 			}
@@ -922,6 +930,23 @@ zoom:
 			char more[16];
 			snprintf(more, sizeof(more), shown && n - shown < 100 ? "+%d" : "%d", n - shown);
 			list_button(cr, panel, NULL, more, x, PANEL_LIST_W, ty);
+			/* The list stands in for the buttons that did not fit. */
+			struct qoo_cursor *latest = NULL;
+			wl_list_for_each(cursor, &server->cursors, link) {
+				if ((panel->own && cursor != panel->own) || !cursor->focus ||
+						(latest && latest->focus_seq >= cursor->focus_seq)) {
+					continue;
+				}
+				for (int i = shown; i < n; i++) {
+					if (cursor->focus == windows[i]) {
+						latest = cursor;
+						break;
+					}
+				}
+			}
+			if (latest) {
+				underline(cr, latest, x + 8, by, PANEL_LIST_W - 16);
+			}
 		}
 	}
 
@@ -1267,7 +1292,10 @@ static void home_text(struct qoo_cursor *cursor, struct qoo_output *home, int d,
 			"\nOnly you can come here, and admins" : "\nNobody else can come here, but admins", names);
 	}
 	if (n < size && qoo_home_manage(cursor, home) && !home->desktop_owner[d]) {
-		snprintf(text + n, size - n, "\nRight-click to name it, colour it or share it");
+		n += (size_t)snprintf(text + n, size - n, "\nRight-click to name it, colour it or share it");
+	}
+	if (n < size && cursor->visits) {
+		snprintf(text + n, size - n, "\nChoose a numbered desktop to use Desktops again");
 	}
 }
 

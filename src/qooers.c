@@ -17,7 +17,7 @@
 
 #include "qooers.h"
 
-static const char *const tab_names[TABS] = {"People", "Who may what", "Somebody new", "Open now",
+static const char *const tab_names[TABS] = {"People", "Permissions", "Somebody new", "Open now",
 	"Everybody’s", "What I open"};
 static const char *const tab_ids[TABS] = {"people", "table", "new", "open", "all", "gives"};
 static const char *const look_names[] = {"tab", "close", "header", "title", "text", "line",
@@ -98,8 +98,8 @@ static void whereabouts(struct qoo_person *who, struct qoo_cursor *by, char *tex
 	}
 	const char *how = who->entry == QOO_ENTRY_OUT ? "Is not let in" : !qoo_page_here(who) ?
 		"Not here now" : grant && grant->paused ? "paused" : cursor && cursor == by ?
-		"you" : is_main(who) ? "only the owner can join it" : in[0] ? in :
-		grant && grant->view ? "looks only" : qoo_audience_of(who) ? "own screen" :
+		"you" : is_main(who) ? "owner only" : in[0] ? in :
+		!cursor || (grant && grant->view) ? "Look only" : cursor->own ? "own screen" :
 		cursor && !qoo_cursor_has_devices(cursor) && !who->agent ? "no mouse or keyboard" : "";
 	const char *from = grant && who->agent ? strstr(grant->label, " @ ") : NULL;
 	char line[240];
@@ -416,15 +416,17 @@ static int add_switches(struct qoo_qooers *app, enum does does, const char *id, 
 	enum qoo_can which[QOO_CANS];
 	int n = qoo_cans_of(false, which), across = w >= 690 ? 3 : w >= 400 ? 2 : 1;
 	int each = (w - (across - 1) * GAP) / across, note = 0;
+	const char *no[QOO_CANS];
 	for (int i = 0; i < n; i++) {
-		const char *no = qoo_can_never(who, which[i], false);
-		int h = qoo_text_block(NULL, FONT_SMALL, no ? no : qoo_cans[which[i]].says, 0, 0,
+		no[i] = does == DO_NEW_AGENTS ? qoo_agent_never(level, which[i]) :
+			qoo_can_never(who, which[i], false);
+		int h = qoo_text_block(NULL, FONT_SMALL, no[i] ? no[i] : qoo_cans[which[i]].says, 0, 0,
 			each - SWITCH_ROOM, 3, NULL);
 		note = h > note ? h : note;
 	}
 	int h = 11 + qoo_page_high(FONT) + note + 11;
 	for (int i = 0; i < n; i++) {
-		qoo_page_switch(app, PANE_PAGE, does, id, which[i], level, qoo_can_never(who, which[i], false),
+		qoo_page_switch(app, PANE_PAGE, does, id, which[i], level, no[i],
 			x + i % across * (w + GAP) / across, y + i / across * (h + GAP), each, h)->who = of;
 	}
 	return y + (n + across - 1) / across * (h + GAP) - GAP;
@@ -637,15 +639,14 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 			"they can open the admin screen." : "The admin screen of this machine. Only whoever it "
 			"belongs to can open it, and what is done there is done as admin.", x, y, w) + 18;
 	} else {
-		snprintf(line, sizeof(line), who->entry == QOO_ENTRY_OUT ? "What %.40s may do, if let in" :
-			"What %.40s may do in general", qoo_person_called(who));
-		y = qoo_page_head(app, PANE_PAGE, line, x, y, w);
+		y = qoo_page_head(app, PANE_PAGE, who->entry == QOO_ENTRY_OUT ?
+			"Permissions if let in" : "General permissions", x, y, w);
 		if (!who->admin) {
 			y = add_switches(app, DO_LEVEL, "level", who->id, usually(who), x, y, w) + GAP;
 		}
 		if (!who->agent && !who->outside && who->entry == QOO_ENTRY_IN) {
-			y = add_switch(app, DO_ADMIN, "admin", "Admin", "May do everything, and change what "
-				"others may. Not open the admin screen: that is the owner’s.", who->id, who->admin,
+			y = add_switch(app, DO_ADMIN, "admin", "Admin", "Can do everything and change "
+				"other people’s permissions. Only the owner can open the admin screen.", who->id, who->admin,
 				x, y, w) + GAP;
 		}
 		y += 10;
@@ -695,6 +696,7 @@ static void build_page(struct qoo_qooers *app, struct qoo_person *who) {
 		}
 		p = qoo_page_button(app, PANE_PAGE, last[i].does, last[i].id, last[i].label, last[i].how, lx, y, bw);
 		p->who = who->id;
+		if (last[i].does == DO_PAUSE) p->on = grant->paused;
 		if (last[i].does == DO_GO) {
 			qoo_page_desktop(p, own, 0);
 		}
@@ -776,19 +778,17 @@ static void build_make(struct qoo_qooers *app, struct qoo_cursor *by) {
 		x, y, w, 28);
 	p->n = 1;
 	char line[256];
-	snprintf(line, sizeof(line), "It has a screen and rights of its own: one for work, say, that has only "
-		"the desktops for that. %s can come in as it, on the page where %s a screen.",
-		qoo_person_head(by->who) ? "Only you" : "Only the owner",
-		qoo_person_head(by->who) ? "you choose" : "they choose");
+	snprintf(line, sizeof(line), "A named account has its own screen and permissions. "
+		"%s can use it from the list of screens.", qoo_person_head(by->who) ? "Only you" : "Only the owner");
 	y = qoo_page_text(app, PANE_PAGE, line, x, y + 38, w) + 18;
-	y = qoo_page_head(app, PANE_PAGE, "What it is called", x, y, w);
-	int bw = qoo_page_button_width(app, "Make it"), room = w - bw - GAP;
+	y = qoo_page_head(app, PANE_PAGE, "Account name", x, y, w);
+	int bw = qoo_page_button_width(app, "Create"), room = w - bw - GAP;
 	app->typing = true;
 	qoo_page_add(app, PANE_PAGE, LOOK_FIELD, DO_NOTHING, "make-name", app->text, x, y, room > 260 ? 260 : room,
 		qoo_page_button_height(app));
-	p = qoo_page_button(app, PANE_PAGE, DO_MAKE, "make", "Make it", STRONG, x + (room > 260 ? 260 : room) + GAP, y, bw);
+	p = qoo_page_button(app, PANE_PAGE, DO_MAKE, "make", "Create", STRONG, x + (room > 260 ? 260 : room) + GAP, y, bw);
 	p->off = !app->text[0];
-	qoo_page_text(app, PANE_PAGE, "What it may do is next.", x, y + qoo_page_button_height(app) + 12, w);
+	qoo_page_text(app, PANE_PAGE, "You can set permissions next.", x, y + qoo_page_button_height(app) + 12, w);
 }
 
 /* ---- the table -------------------------------------------------------------------- */
@@ -949,10 +949,10 @@ static void build_new(struct qoo_qooers *app, struct qoo_server *server) {
 	y += 26 + qoo_page_high(FONT_BOLD) + note + 22;
 	y = qoo_page_head(app, PANE_PAGE, "What somebody new may do", x, y, w);
 	y = add_switches(app, DO_NEW_PEOPLE, "new", 0, qoo_level_chosen(server, false), x, y, w) + 22;
-	y = qoo_page_head(app, PANE_PAGE, "What an agent may do, if you say nothing else when you lend", x, y, w);
+	y = qoo_page_head(app, PANE_PAGE, "Default permissions for agents", x, y, w);
 	y = add_switches(app, DO_NEW_AGENTS, "agents", 0, qoo_agents_level(server), x, y, w) + 22;
-	y = qoo_page_text(app, PANE_PAGE, "What is said of somebody, of a desktop or of a window comes before "
-		"this. And what somebody has opened is theirs.", x, y, w) + 22;
+	y = qoo_page_text(app, PANE_PAGE, "Settings for a person, desktop or window override these defaults. "
+		"People control the apps they open.", x, y, w) + 22;
 	y = qoo_page_head(app, PANE_PAGE, "Another mouse or keyboard at this machine", x, y, w);
 	qoo_page_button(app, PANE_PAGE, DO_ADD, "add", "+  A qooer for it", QUIET, x, y,
 		qoo_page_button_width(app, "+  A qooer for it"));
@@ -1447,6 +1447,10 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		break;
 	}
 	case LOOK_CHIP: {
+		if (p->off) { // (a limit an admin set, not a choice)
+			qoo_page_line(cr, FONT_SMALL, p->label, b->x + 10, b, b->width - 12, dim_color);
+			return;
+		}
 		if (p->said) {
 			qoo_page_fill(cr, b, 8, 0.15, 0.25, 0.37, 1);
 		} else {
@@ -1532,12 +1536,23 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		if (p->said) {
 			qoo_page_frame(cr, b, 8, 2, blue, 0.9);
 		}
-		const char *font = p->said || p->on ? "Sans Bold 10" : "Sans 10";
-		if (qoo_page_wide(font, p->label) > b->width - 8) {
-			font = p->said || p->on ? "Sans Bold 8" : "Sans 8";
+		bool bold = p->said || p->on;
+		const float *ink = p->off ? dim_color : text_color;
+		const char *font = bold ? "Sans Bold 10" : "Sans 10";
+		int room = b->width - 6;
+		w = qoo_page_wide(font, p->label);
+		if (w > room) {
+			font = bold ? "Sans Bold 8" : "Sans 8";
+			w = qoo_page_wide(font, p->label);
 		}
-		qoo_text_size(font, p->label, b->width - 6, &w, NULL);
-		qoo_page_line(cr, font, p->label, b->x + (b->width - w) / 2.0, b, b->width - 6, p->n < (int)QOO_BOX ? faint_color : p->said || p->on ? text_color : dim_color);
+		if (w > room && strchr(p->label, ' ')) {
+			/* On a phone the end of “All but close” is the important part. */
+			font = bold ? "Sans Bold 9" : "Sans 9";
+			int h = qoo_text_block(NULL, font, p->label, 0, 0, room, 2, NULL);
+			qoo_text_block(cr, font, p->label, b->x + 4, b->y + (b->height - h) / 2.0, room, 2, ink);
+		} else {
+			qoo_page_line(cr, font, p->label, b->x + (b->width - (w < room ? w : room)) / 2.0, b, room, ink);
+		}
 		radius = 9;
 		break;
 	}
@@ -1703,6 +1718,12 @@ static void show(struct qoo_qooers *app) {
 /* A person can move between groups while the keys are still on them. */
 static void follow_keys(struct qoo_qooers *app) {
 	const struct piece *p = piece_named(app, app->lit);
+	if (!p && app->keys && app->tab == TAB_TABLE &&
+			(!strcmp(app->lit, "before") || !strcmp(app->lit, "after"))) {
+		/* At the last group of desktops only the way back is still in reach. */
+		p = piece_named(app, !strcmp(app->lit, "after") ? "before" : "after");
+		if (p) strcpy(app->lit, p->id);
+	}
 	if (!p) {
 		app->lit[0] = '\0';
 	} else if (app->keys && !app->typing && (p->box.y < app->scroll[p->pane] ||
@@ -1863,6 +1884,20 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 			return false;
 		}
 	}
+	/* A second admin can press the same switch before the next update.
+	 * Change only a choice still offered in the state that was shown. */
+	if (p.look == LOOK_SWITCH && !app->mine && p.does != DO_ADMIN) {
+		if (!build(app)) {
+			qoo_launcher_close(by);
+			return false;
+		}
+		const struct piece *now = piece_named(app, p.id);
+		if (!now || now->does != p.does || now->who != p.who || now->on != p.on) {
+			follow_keys(app);
+			qoo_qooers_render(launcher);
+			return true;
+		}
+	}
 	struct qoo_person *who = p.who ? qoo_person_by_id(server, p.who) : NULL;
 	struct qoo_cursor *about = who ? qoo_person_cursor(who) : NULL;
 	struct qoo_grant *grant = who ? lent_to(who) : NULL;
@@ -1936,10 +1971,15 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 	case DO_KEEP_OUT:
 		if (change && !qoo_person_enter(who, p.does == DO_LET_IN ? QOO_ENTRY_IN : QOO_ENTRY_OUT)) {
 			refused(by, "They are the only admin.");
-		} else if (change && p.does == DO_LET_IN && !app->narrow) {
-			app->who = who->id; // (what they may do is next)
-			app->aside = ASIDE_NONE;
-			app->scroll[PANE_PAGE] = 0;
+		} else if (change) {
+			if (keys && p.pane == PANE_LIST) { // (the question has become a name)
+				snprintf(app->lit, sizeof(app->lit), "person-%u", p.who);
+			}
+			if (p.does == DO_LET_IN && !app->narrow) {
+				app->who = who->id; // (what they may do is next)
+				app->aside = ASIDE_NONE;
+				app->scroll[PANE_PAGE] = 0;
+			}
 		}
 		break;
 	case DO_END:
@@ -1989,12 +2029,12 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 		}
 		break;
 	case DO_PAUSE:
-		if (change && grant) {
-			qoo_grant_set_paused(server, grant, !grant->paused);
+		if (change && grant && grant->paused == p.on) {
+			qoo_grant_set_paused(server, grant, !p.on);
 		}
 		break;
 	case DO_ADMIN:
-		if (change && !who->agent && !who->outside && !qoo_person_admin(who, !who->admin)) {
+		if (change && !who->agent && !who->outside && who->admin == p.on && !qoo_person_admin(who, !p.on)) {
 			refused(by, "They are the only admin.");
 		}
 		break;

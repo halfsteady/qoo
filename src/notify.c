@@ -633,6 +633,10 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid,
 	if (home) {
 		out = home;
 		d = 0;
+	} else if (!client && out && out->visit && d == out->desktop) {
+		/* A message for the monitor cursor belongs with the desktop
+		 * it returns to. The temporary visit is never in history. */
+		d = qoo_output_front(out);
 	}
 	bool private = out && out->home;
 	if (client) {

@@ -74,13 +74,17 @@ bool qoo_visit_at(struct qoo_server *server, double lx, double ly) {
 	return output && output->visit;
 }
 
-/* The home a monitor shows, or NULL. */
-struct qoo_output *qoo_visit_home(struct qoo_output *output) {
+/* The desktop that is actually on the monitor, including a full-screen
+ * window at home. */
+int qoo_visit_desktop(struct qoo_output *output, struct qoo_output **home) {
 	struct qoo_cursor *cursor = output ? inside(output->visit) : NULL;
-	struct qoo_output *home = NULL;
-	if (cursor) {
-		qoo_cursor_desktop(cursor, &home);
-	}
+	*home = NULL;
+	return cursor ? qoo_cursor_desktop(cursor, home) : 0;
+}
+
+struct qoo_output *qoo_visit_home(struct qoo_output *output) {
+	struct qoo_output *home;
+	qoo_visit_desktop(output, &home);
 	return home && home->home ? home : NULL;
 }
 
@@ -251,6 +255,17 @@ void qoo_visit_let_go(struct qoo_cursor *cursor) {
 }
 
 /* ---- the picture ------------------------------------------------------------- */
+
+bool qoo_visit_asleep(struct qoo_visit *visit) {
+	return visit->output->sleeping;
+}
+
+/* A shot of a sleeping monitor or the first picture on waking needs
+ * everything that changed in the home while the monitor was dark. */
+bool qoo_visit_ready(struct qoo_visit *visit) {
+	struct qoo_audience *audience = picture_of(visit);
+	return audience && qoo_audience_present(audience);
+}
 
 /* There is a new one. (`damage`: what is another in it; NULL: all of it may be.) */
 void qoo_visit_drawn(struct qoo_visit *visit, struct wlr_buffer *buffer,

@@ -166,6 +166,7 @@ void qoo_person_removed(struct qoo_server *server, uint32_t seat) {
 			wl_list_for_each(output, &server->outputs, link) {
 				qoo_desktops_save(output);
 			}
+			qoo_access_removed(server, seat);
 			qoo_kept_save(server);
 			qoo_gives_save(server);
 			seat_save(server, seat, NULL);
@@ -204,8 +205,9 @@ void qoo_people_save(struct qoo_server *server) {
 			qoo_setting_put(server, key, value);
 		}
 	}
-	for (snprintf(key, sizeof(key), "person.%d", ++n); qoo_setting_get(server, key);
-			snprintf(key, sizeof(key), "person.%d", ++n)) {
+	/* A row may have moved up past a gap. Remove its old copy too. */
+	while (n < QOO_PEOPLE_SLOTS) {
+		snprintf(key, sizeof(key), "person.%d", ++n);
 		qoo_setting_put(server, key, NULL);
 	}
 	qoo_homes_save(server);
@@ -219,29 +221,37 @@ static void people_load(struct qoo_server *server) {
 		const char *saved = qoo_setting_get(server, key);
 		const char *bar = saved ? strchr(saved, '|') : NULL;
 		if (!bar) {
-			break;
+			continue;
 		}
-		char level[32] = "";
-		unsigned r = 128, g = 128, b = 128;
 		snprintf(name, sizeof(name), "%.*s", (int)(bar - saved), saved);
-		sscanf(bar + 1, "%31[a-z+]|#%2x%2x%2x", level, &r, &g, &b);
+		/* Only the old name|#rrggbb form meant everything. Read a whole
+		 * level word, never just the part that looks familiar. */
+		const char *color = strchr(bar + 1, '|');
+		bool old = !color && bar[1] == '#' && strlen(bar + 2) == 6 &&
+			strspn(bar + 2, "0123456789abcdefABCDEF") == 6;
+		char level[32] = "";
+		size_t len = strcspn(bar + 1, "|");
+		if (len < sizeof(level)) {
+			memcpy(level, bar + 1, len);
+		}
+		unsigned r = 128, g = 128, b = 128;
+		if (color || old) {
+			sscanf((color ? color : bar) + 1, "#%2x%2x%2x", &r, &g, &b);
+		}
 		if (name[0] && !qoo_person_by_name(server, name)) {
 			struct qoo_person *who = qoo_person_new(server, name);
 			who->color[0] = r / 255.0f;
 			who->color[1] = g / 255.0f;
 			who->color[2] = b / 255.0f;
-			/* (Once there was no such word: they could do everything. One that cannot be
-			 * read was a limit of some kind.) */
-			int at = level[0] ? qoo_level_by_name(level) : QOO_ALL;
+			int at = old ? QOO_ALL : qoo_level_by_name(level);
 			who->level = at > QOO_UNSAID ? (enum qoo_level)at : QOO_SEE;
-			const char *more = strchr(bar + 1, '|');
-			more = more ? strchr(more + 1, '|') : NULL;
+			const char *more = color ? strchr(color + 1, '|') : NULL;
 			while (more) {
 				char word[80];
 				const char *next = strchr(++more, '|');
 				snprintf(word, sizeof(word), "%.*s", next ? (int)(next - more) :
 					(int)strlen(more), more);
-				if (!strcmp(word, "opens")) { // (it was a word of its own once)
+				if (at > QOO_UNSAID && !strcmp(word, "opens")) { // (it was a word of its own once)
 					who->level |= QOO_OPEN;
 				}
 				qoo_signin_load(who, word);

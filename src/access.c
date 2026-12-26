@@ -1249,21 +1249,20 @@ bool qoo_access_saved_at(struct qoo_server *server, uint32_t seat) {
 	return kept_there(server, "desktop_closed.", its);
 }
 
-/* Somebody who is known by name is called something else from now on, or (NULL)
- * is not known any more. So it is in what is remembered of the desktops, and of
- * those of screens that are not here just now. */
-void qoo_access_renamed(struct qoo_server *server, const char *was, const char *name) {
+/* Rename or forget an entry on every saved desktop, including those of
+ * monitors that are not connected. The prefix includes the '='. */
+static void update_saved(struct qoo_server *server, const char *its, const char *name) {
 	static const char desktops[] = "desktop_access.";
-	char its[64];
-	int n = snprintf(its, sizeof(its), "n:%s=", was);
-	for (int i = 0; i < server->nkv; i++) {
-		char key[96], *text = NULL, *said;
+	size_t n = strlen(its);
+	bool save = false;
+	/* Deleting a setting moves the last one into its place. */
+	for (int i = server->nkv - 1; i >= 0; i--) {
+		char *text = NULL, *said;
 		size_t size;
 		if (strncmp(server->kv[i].key, desktops, sizeof(desktops) - 1) ||
 				!strstr(server->kv[i].value, its)) {
 			continue;
 		}
-		snprintf(key, sizeof(key), "%s", server->kv[i].key);
 		char *copy = strdup(server->kv[i].value), *rest = copy, *row;
 		FILE *out = copy ? open_memstream(&text, &size) : NULL;
 		bool any = false, changed = false;
@@ -1271,7 +1270,7 @@ void qoo_access_renamed(struct qoo_server *server, const char *was, const char *
 			fputs(d ? "|" : "", out);
 			bool first = true;
 			while ((said = strsep(&row, ","))) {
-				bool this = !strncmp(said, its, (size_t)n);
+				bool this = !strncmp(said, its, n);
 				changed = changed || this;
 				if (!said[0] || (this && !name)) {
 					continue;
@@ -1287,12 +1286,25 @@ void qoo_access_renamed(struct qoo_server *server, const char *was, const char *
 			}
 		}
 		if (out && fclose(out) == 0 && text && changed) {
-			qoo_setting_set(server, key, any ? text : NULL);
-			i = -1; // (they are in another order now)
+			qoo_setting_put(server, server->kv[i].key, any ? text : NULL);
+			save = true;
 		}
 		free(text);
 		free(copy);
 	}
+	if (save) qoo_settings_save(server);
+}
+
+void qoo_access_renamed(struct qoo_server *server, const char *was, const char *name) {
+	char its[64];
+	snprintf(its, sizeof(its), "n:%s=", was);
+	update_saved(server, its, name);
+}
+
+void qoo_access_removed(struct qoo_server *server, uint32_t seat) {
+	char its[32];
+	snprintf(its, sizeof(its), "c:%u=", seat);
+	update_saved(server, its, NULL);
 }
 
 static bool load_one(struct qoo_server *server, struct qoo_access *access, char *said, bool old) {
@@ -1388,8 +1400,9 @@ void qoo_gives_load(struct qoo_server *server) {
 			*words++ = '\0';
 		}
 		struct qoo_person *who = qoo_person_of_key(server, of);
-		bool all = true;
-		while (who && (said = strsep(&words, ","))) {
+		if (!who) continue;
+		bool all = words && *words;
+		while ((said = strsep(&words, ","))) {
 			if (*said && !load_one(server, &who->gives, said, false)) {
 				wlr_log(WLR_ERROR, "what %s shares is not known: %s", who->name, said);
 				all = false;
@@ -1416,13 +1429,25 @@ static bool read_desktops(struct qoo_server *server, const char *screen, int fir
 	}
 	if (!saved) return true;
 	char *copy = strdup(saved), *rest = copy, *row;
-	if (!copy) return false;
+	if (!copy) {
+		for (int i = 0; i < count; i++) {
+			access[i] = (struct qoo_access){.everyone = QOO_NOTHING};
+		}
+		return false;
+	}
 	bool ok = true;
 	for (int d = 0; d < first + count && (row = strsep(&rest, "|")); d++) {
-		if (d < first) continue;
+		if (d < first || !*row) continue;
 		char *said;
 		while ((said = strsep(&row, ","))) {
-			if (*said && !load_one(server, &access[d - first], said, old)) ok = false;
+			if (!load_one(server, &access[d - first], said, old)) {
+				/* A damaged row closes just this desktop. A named
+				 * exception would take precedence over that limit. */
+				access[d - first] = (struct qoo_access){.everyone = QOO_NOTHING};
+				wlr_log(WLR_ERROR, "cannot read desktop %d of %s in %s", d + 1, screen, key);
+				ok = false;
+				break;
+			}
 		}
 	}
 	free(copy);
@@ -1514,8 +1539,8 @@ const struct qoo_can_words qoo_cans[QOO_CANS] = {
 	{QOO_MOVE, "move", "Move", "Move & resize", "Also tile, minimize and pin"},
 	{QOO_USE, "type", "Type", "Click & type", "Work in the window"},
 	{QOO_CLOSE, "close", "Close", "Close", "By the window’s X, a key or a menu"},
-	{QOO_OPEN, "open", "Open", "Open apps", "Their own, to do anything with"},
-	{QOO_BOX, "box", "Grey box", "Show a grey box", "There is something, not what it is"},
+	{QOO_OPEN, "open", "Open", "Open apps", "Control the apps they open"},
+	{QOO_BOX, "box", "Grey box", "Show a grey box", "Hide window contents"},
 };
 
 /* Is that one on? (A grey box is for where they see nothing else.) */
@@ -1548,12 +1573,20 @@ enum qoo_level qoo_level_switch(enum qoo_level level, enum qoo_can can) {
 			QOO_NOTHING : QOO_SEE));
 }
 
+/* As in terms_switch: a loan must at least let the agent see windows
+ * or open apps of its own. */
+const char *qoo_agent_never(enum qoo_level level, enum qoo_can can) {
+	return can == QOO_CAN_OPEN && level < QOO_SEE ?
+		"Turn on See before turning off Open" : NULL;
+}
+
 /* Why that cannot be switched for them, if it cannot. */
 const char *qoo_can_never(struct qoo_person *who, enum qoo_can can, bool window) {
 	return !who ? NULL :
 		who->outside && qoo_has(who->most, QOO_USE) && (can == QOO_CAN_OPEN ||
 			!qoo_has(who->most, qoo_cans[can].level)) ? "A guest only clicks and types" :
-		!qoo_has(who->most, qoo_cans[can].level) ? "It was lent to look only" :
+		!qoo_has(who->most, qoo_cans[can].level) ?
+			(who->agent ? "This agent can look only" : "This guest can look only") :
 		who->seat && (can == QOO_CAN_BOX || (window && can == QOO_CAN_SEE)) ?
 		"The main screen looks the same to all" : NULL;
 }
