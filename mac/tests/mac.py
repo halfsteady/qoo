@@ -1735,6 +1735,35 @@ def mac_with_apps(s):
     return mac
 
 
+def test_mac_windows_again(s):
+    """Mac windows is chosen again while all of it is here: that leads to the window that
+    was typed in last. With no window open there, it says so."""
+    mac = mac_with_apps(s)
+    for i, app in ((11, 1), (12, 2)):
+        mac.windows[i] = fakemac.Window(mac, i, app, f"W{i}", w=300, h=200, color=GREEN)
+    command = f"{BIN} --notify --stay --socket {mac.path}"
+    s.cmd("spawn", 1, text=command)
+    wait_for(lambda: len(s.windows()) == 2, "both windows")
+    here = {w["title"]: i for i, w in s.windows().items()}
+    s.cmd("focus", 1, here["W11"])
+    s.cmd("desktop", 1, 2)
+    assert s.cursors()[1]["focus"] is None
+    s.cmd("spawn", 1, text=command)
+    wait_for(lambda: s.cursors()[1]["focus"] == here["W11"], "to be back in the last one")
+    assert s.cursors()[1]["desktop"] == 1 and mac.viewers == 1 and len(s.windows()) == 2
+    # Somebody else goes there on a screen of their own.
+    alex = run.Own(s, "Alex", home=True)
+    s.cmd("spawn", alex.cursor, text=command)
+    wait_for(lambda: s.cursors()[alex.cursor]["focus"] == here["W11"], "Alex to be there, too")
+    for w in list(mac.windows.values()):
+        mac.gone(w)
+    wait_for(lambda: not s.windows(), "them to go")
+    time.sleep(4.2)  # (in the first seconds they may still be on their way)
+    s.cmd("spawn", 1, text=command)
+    said = wait_for(lambda: s.cmd("notifications")["notifications"], "a word about it")
+    assert said[0]["body"].startswith("None of the apps that the Mac shares has a window open"), said
+
+
 def test_mac_one_connection(s):
     """Who starts another app of the same Mac gets it through the qoo-mac that
     is running, and the window is theirs: on their desktop, with their keys."""

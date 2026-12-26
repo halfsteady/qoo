@@ -1,6 +1,7 @@
 #include "say.h"
 
 #include <ctype.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -17,8 +18,18 @@
 
 static const char NAME[] = "qoo-mac: ";
 static char title[100]; // empty: no notifications
+static int told = -1;   // where the last one was said, till it is heard
+
+/* qoo finds out whose we are when it hears us, so we are not to be gone before that. */
+static void wait_heard(void) {
+	struct pollfd answer = { .fd = told, .events = POLLIN };
+	if (told >= 0) {
+		poll(&answer, 1, 1000);
+	}
+}
 
 void say_with_notifications(const char *mac) {
+	atexit(wait_heard);
 	snprintf(title, sizeof(title), "%s%s", mac ? "The Mac " : "Mac windows", mac ? mac : "");
 }
 
@@ -90,14 +101,14 @@ static void show(const char *bundle, char *text) {
 	put_escaped(out, text);
 	fputc('\n', out);
 	if (fclose(out) == 0) {
-		/* (It is heard even if we are gone by then; no need to wait.) */
 		int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 		if (fd >= 0 && connect(fd, (struct sockaddr *)&qoo, sizeof(qoo)) == 0) {
 			send(fd, line, size, MSG_NOSIGNAL);
 		}
-		if (fd >= 0) {
-			close(fd);
+		if (told >= 0) {
+			close(told);
 		}
+		told = fd;
 	}
 	free(line);
 }

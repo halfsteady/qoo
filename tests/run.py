@@ -6260,6 +6260,30 @@ def test_reopen_number_as_account_name(s):
         assert sheet(q, cursor)["title"] == "Welcome back, 314", sheet(q, cursor)
 
 
+def test_reopen_after_somebody_is_removed(s):
+    """Who is taken away from the main screen takes along what they had open: the next
+    one with that number is somebody else."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "scribble")
+        home.launch(q, "notebook", q.new_cursor())
+    good = read(home.state)
+    assert "\nc:2|" in "\n" + good, good
+    with home.session("second") as q:
+        second = q.new_cursor()
+        q.cmd("person", person(q, second), "admin", "off")
+        home.offer(q, 1, second)
+        home.offer(q, 2)
+        q.cmd("launcher", 1, "close")
+        q.cmd("cursor-remove", second)
+        third = q.new_cursor()
+        assert third == second, q.cursors()
+        q.cmd("person", person(q, third), "admin", "off")
+        home.offer(q, 0, third)
+        home.offer(q, 1)
+    assert read(home.state) == "".join(row for row in good.splitlines(True) if row.startswith("c:1|"))
+
+
 def test_reopen_somebody_forgotten(s):
     """A line about somebody nobody here knows says nothing of what others had open."""
     home = Reopening(s)
@@ -29205,6 +29229,7 @@ TESTS = [
     test_reopen_people, test_reopen_asks, test_reopen_card_follows, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
     test_reopen_named_account, test_reopen_number_as_account_name,
+    test_reopen_after_somebody_is_removed,
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
     test_reopen_interrupted_launch, test_reopen_after_leaving, test_reopen_two_answers, test_reopen_two_owners,
     test_reopen_window_limit, test_reopen_window_limit_account, test_reopen_window_limit_damaged,

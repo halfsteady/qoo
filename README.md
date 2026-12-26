@@ -545,8 +545,9 @@ name of the window for all windows on it, the ones opened last first. *More* bes
 one, or **…** for the one you are in, is its menu, with *Close* and *Maximize*. What
 is open, like *Apps* or a name you are typing, stays open when the phone is turned.
 
-*Fit*, in the corner of the bar, makes the window you are in as wide as the phone,
-and *Back* returns to where you were, also when the phone has been turned. Only your
+*Fit*, in the corner of the bar, brings the window you are in up close: all of it if it
+can be read like that, else as wide as the phone. *Back* returns to where you were, also
+when the phone has been turned. Only your
 view is another: the window stays as it is, for everybody who may see it. It is
 before all others for you then, also when somebody puts
 one over it. Go to another window and that one is fitted. Of one that is
@@ -723,7 +724,7 @@ the main screen, behind *Admin* in the bar:
   they get to see it with what they may do there under it, and lists the windows of
   which something else was said and those they have opened. From there you go to
   where they are, change their name or colour, pause a loan, or show them out.
-- *Who may what*: everybody and every desktop in one table. Press a square to change
+- *Permissions*: everybody and every desktop in one table. Press a square to change
   it; one with a frame was chosen for that desktop.
   With ten people or more there is a field here and above the list to find them by name.
 - *Somebody new*: whether they are asked about, and what new people and agents may do.
