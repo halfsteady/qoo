@@ -2,6 +2,7 @@ import Foundation
 import Combine
 
 protocol PairStore: Sendable {
+    func sites() async throws -> [DoorSite]
     func identifier(for site: DoorSite) async throws -> String?
     func load(_ site: DoorSite, id: String) async throws -> DevicePair
     func add(_ pair: DevicePair) async throws
@@ -34,6 +35,7 @@ enum TrialStage: String {
         case edit, looking, review, connecting, compare(String), saving, saved(String), forgetting
         case failed(Issue), confirmForget(String)
     }
+    @Published private(set) var sites = [DoorSite]()
     @Published var address = ""
     @Published var device: String
     var progress: (TrialStage) -> Void = { _ in }
@@ -75,6 +77,22 @@ enum TrialStage: String {
         step = .edit
     }
 
+    func discover() {
+        guard step == .edit else { return }
+        step = .looking
+        task = Task {
+            do {
+                let found = try await store.sites()
+                guard !Task.isCancelled else { return }
+                sites = found
+                step = .edit
+                if found.count == 1, let only = found.first { review(only) }
+            } catch {
+                if !Task.isCancelled { step = .failed(.lookup) }
+            }
+        }
+    }
+
     func review() {
         guard step == .edit else { return }
         if address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") {
@@ -91,6 +109,7 @@ enum TrialStage: String {
     func review(_ value: DoorSite) {
         guard step == .edit else { return }
         site = value
+        address = value.origin
         step = .looking
         task = Task {
             do {
@@ -121,7 +140,10 @@ enum TrialStage: String {
                 guard case .compare = step else { return }
                 step = .saving
                 try await store.add(pair)
-                if !Task.isCancelled { step = .saved(pair.id) }
+                if !Task.isCancelled {
+                    if !sites.contains(site) { sites.append(site) }
+                    step = .saved(pair.id)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 if step == .saving {
@@ -154,7 +176,10 @@ enum TrialStage: String {
         task = Task {
             do {
                 try await store.forget(site, id: id)
-                if !Task.isCancelled { step = .review }
+                if !Task.isCancelled {
+                    sites.removeAll { $0 == site }
+                    step = .review
+                }
             } catch {
                 if !Task.isCancelled { step = .failed(.forget) }
             }

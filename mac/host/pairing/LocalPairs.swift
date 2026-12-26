@@ -8,9 +8,17 @@ actor LocalPairs: PairStore {
 
     private func query(_ site: DoorSite) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "com.halfsteady.qoo.mac-host.door.v1",
+         kSecAttrService as String: PairIndex.service,
          kSecAttrAccount as String: site.origin,
          kSecAttrSynchronizable as String: false]
+    }
+
+    func sites() throws -> [DoorSite] {
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(PairIndex.query as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let rows = result as? [[String: Any]] else { throw Failure.keychain }
+        return PairIndex.sites(rows)
     }
 
     func identifier(for site: DoorSite) throws -> String? {

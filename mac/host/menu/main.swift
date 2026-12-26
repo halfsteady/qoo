@@ -367,6 +367,7 @@ import UniformTypeIdentifiers
 guard Bundle.main.bundleIdentifier == "com.halfsteady.qoo.mac-host" else { exit(2) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+app.mainMenu = HostCommands.menu()
 let delegate = HostMenu()
 app.delegate = delegate
 withExtendedLifetime(delegate) { app.run() }

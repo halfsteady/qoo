@@ -27,6 +27,7 @@ import SystemConfiguration
             box.center()
             window = box
         }
+        if window?.isVisible != true { setup.discover() }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
@@ -90,7 +91,20 @@ struct PairView: View {
         case .edit:
             Text("Copy the HTTPS address from the qoo setup page. Pairing saves this Mac’s identity. Sharing starts only when you choose it.")
             VStack(alignment: .leading, spacing: 6) {
-                Text("qoo site").font(.headline)
+                HStack {
+                    Text("qoo site").font(.headline)
+                    Spacer()
+                    if !model.sites.isEmpty {
+                        Menu("Saved Sites") {
+                            ForEach(model.sites, id: \.origin) { site in
+                                Button(site.origin) { model.review(site) }
+                            }
+                        }.fixedSize()
+                    }
+                    Button("Paste") {
+                        if let text = NSPasteboard.general.string(forType: .string) { model.address = text }
+                    }
+                }
                 TextField("qoo site", text: $model.address,
                           prompt: Text(verbatim: "https://computer.example:6082"), axis: .vertical)
                     .textFieldStyle(.roundedBorder).lineLimit(1...12)
@@ -153,7 +167,7 @@ struct PairView: View {
                     .accessibilityLabel("Review forgetting this pairing").keyboardShortcut("f", modifiers: [.command, .shift])
                 if let site = model.site { Link("Manage Macs on qoo", destination: site.approvalPage).keyboardShortcut("o") }
                 Spacer()
-                Button("Another Site") { model.reset() }.keyboardShortcut("n")
+                Button("Another Site") { model.reset(); model.address = "" }.keyboardShortcut("n")
                 Button("Done", action: close).keyboardShortcut(.cancelAction)
             }
         case .confirmForget(let id):

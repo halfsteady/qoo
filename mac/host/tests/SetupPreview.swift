@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 private struct UnusedStore: PairStore {
+    func sites() async throws -> [DoorSite] { fatalError() }
     func identifier(for site: DoorSite) async throws -> String? { fatalError() }
     func add(_ pair: DevicePair) async throws { fatalError() }
     func load(_ site: DoorSite, id: String) async throws -> DevicePair { fatalError() }
@@ -14,6 +15,12 @@ private struct UnusedStore: PairStore {
     static func main() throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
+        let commands = HostCommands.menu()
+        let paste = commands.item(withTitle: "Edit")?.submenu?.item(withTitle: "Paste")
+        guard let paste, paste.action == #selector(NSText.paste(_:)), paste.target == nil,
+              paste.keyEquivalent == "v", paste.keyEquivalentModifierMask == .command
+        else { throw VideoError("Missing Paste command") }
+        print("PASS Command-V resolves to paste: on the responder chain")
         for scheme in [ColorScheme.light, .dark] {
             let folder = URL(filePath: "build/preview/" + (scheme == .dark ? "dark" : "light"))
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
