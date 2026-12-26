@@ -237,6 +237,8 @@ class Gate:
     async def pass_on(reader, writer):
         try:
             while piece := await reader.read(PIECE):
+                if writer.is_closing():
+                    break  # (they have just gone: nobody takes this any more)
                 writer.write(piece)
                 if writer.transport.get_write_buffer_size() > PIECE // 4:
                     await asyncio.wait_for(writer.drain(), SLOW)
