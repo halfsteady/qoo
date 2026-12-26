@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import SystemConfiguration
 
+#if !QOO_PREVIEW
 @MainActor final class PairWindow: NSObject, NSWindowDelegate {
     var share: ((DoorSite, String, any PairStore, Bool) -> Bool)?
     private let store = LocalPairs()
@@ -54,7 +55,9 @@ import SystemConfiguration
     }
 }
 
-private struct PairView: View {
+#endif
+
+struct PairView: View {
     @ObservedObject var model: PairSetup
     let close: () -> Void
     let confirm: () -> Void
@@ -118,7 +121,7 @@ private struct PairView: View {
                     Button("Done", action: close).keyboardShortcut(.defaultAction)
                 }
             case .failed(let message):
-                Text(message).fixedSize(horizontal: false, vertical: true)
+                Text(message.rawValue).fixedSize(horizontal: false, vertical: true)
                 Button("Back") { model.reset() }
             }
         }.padding(24).frame(width: 476)

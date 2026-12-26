@@ -50,13 +50,13 @@ actor MemoryPairs: PairStore {
         for address in ["http://qoo.example:6082", " HTTP://qoo.example:6082/\n"] {
             setup.address = address
             setup.review()
-            guard case .failed(let message) = setup.step, message.contains("Set up HTTPS"),
+            guard setup.step == .failed(.http),
                   pages.isEmpty else { throw DoorFailure.unexpected }
             setup.reset()
         }
         setup.address = "https://qoo.example/wrong"
         setup.review()
-        guard case .failed(let message) = setup.step, message.contains("full HTTPS site"),
+        guard setup.step == .failed(.address),
               pages.isEmpty else { throw DoorFailure.unexpected }
         setup.reset()
         setup.review(site)

@@ -176,3 +176,12 @@ check-foreground: build/foreground-tests
 build/foreground-tests: tests/ForegroundTests.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) -parse-as-library $< -o $@
+
+# Render SwiftUI content into memory with synthetic state. No NSWindow.
+.PHONY: preview-setup
+build/preview-setup: $(MENU) pairing/Site.swift pairing/Door.swift pairing/Setup.swift pairing/PairWindow.swift tests/SetupPreview.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(filter-out -O,$(FLAGS)) -D QOO_PREVIEW $(filter %.swift,$^) -o $@
+
+preview-setup: build/preview-setup
+	build/preview-setup

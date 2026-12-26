@@ -67,6 +67,14 @@ on the site before retrying. Removing a connected Mac on qoo stops the
 session and tells the host to forget that pairing. If the Mac was offline,
 a refused connection stops sharing and leaves the local copy for review.
 
+### Offscreen setup review
+
+`make -C mac/host preview-setup` writes light and dark PNGs to the ignored
+`mac/host/build/preview/` folder. The preview renders SwiftUI content
+with invented values, including a long site and Mac name, every pairing
+error and the restart help. It creates no window. It cannot check live
+keyboard focus, VoiceOver speech, or the system’s permission prompts.
+
 ### Loopback door trial
 
 Run `make -C mac/host check-door` on a Mac. The Swift trial talks to

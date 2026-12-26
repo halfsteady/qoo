@@ -56,6 +56,10 @@ enum AccessKind {
     private var poll: Task<Void, Never>?
     private var launching = false
 
+    #if QOO_PREVIEW
+    func preview(_ report: AccessReport?) { self.report = report }
+    #endif
+
     func start() {
         if !UserDefaults.standard.bool(forKey: "QooSetupSeen") { return show() }
         launching = true
@@ -174,7 +178,7 @@ enum AccessKind {
     }
 }
 
-private struct AccessView: View {
+struct AccessView: View {
     @ObservedObject var guide: PermissionGuide
 
     var body: some View {
@@ -201,8 +205,7 @@ private struct AccessView: View {
                     }
                     .buttonStyle(.link)
                     .popover(isPresented: $guide.showHelp) {
-                        Text(advice).frame(width: 270, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true).padding()
+                        adviceView
                     }
                 }
                 Spacer()
@@ -210,6 +213,11 @@ private struct AccessView: View {
             }
         }
         .padding(24).frame(width: 500)
+    }
+
+    var adviceView: some View {
+        Text(advice).frame(width: 270, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true).padding()
     }
 
     private var advice: String {
