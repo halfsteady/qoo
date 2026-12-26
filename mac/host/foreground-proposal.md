@@ -34,6 +34,14 @@ click even if the original app returns. A verified menu or popup of the
 same app launch and parent keeps the turn. Suspend parent input while
 it is open. A menu that closes on deactivation stays closed.
 
+**Gestures.** Only a click can request activation. Scroll, including
+horizontal and end-of-gesture messages, stays in the current window.
+A selection drag checks the press, each move and the release against
+that window. On loss of focus, cancel the selection without releasing
+into another app. Count a second nearby primary click using the Mac’s
+double-click interval, even during activation. A right click can open
+a verified attached menu. Choosing an item never raises another app.
+
 **Never** handle secure fields, secure input, permission windows, ambiguous
 controls or unknown overlays. Stop on lock, sleep, user change, lost access,
 disconnect or local switch-off. Never wake or unlock the Mac.
@@ -52,6 +60,6 @@ of these results establish foreground delivery in another app.
 **Simulation only.** `make check-foreground` tests the model and input queue.
 `make build/QooMacHostForeground` compiles the separate adapter with
 `QOO_FOREGROUND`. Only tests supply a driver. There is no live switch,
-activation, monitoring or event posting for this mode. Popup association
-is modeled only. The queue accepts simple primary clicks and supported
-text keys with no held input, drags or scrolling.
+activation, monitoring or event posting for this mode. Only the tests
+supply verified menu and popover windows. Real popup capture, selection
+cancellation and delivery remain unproven.

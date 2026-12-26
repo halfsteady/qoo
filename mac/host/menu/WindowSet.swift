@@ -130,14 +130,25 @@ struct ListedWindow {
     private func inputWindow(_ id: UInt32) -> InputWindow? {
         guard !stopped, !peer.ended, permission == true, source.authorized, available(), inputStatus() == .allowed,
               let (number, entry) = entries.first(where: { $0.value.id == id }),
-              !entry.session.ended, entry.route.parent == 0, entry.route.role == 0,
+              !entry.session.ended,
               let size = entry.session.points, entry.session.pixels != nil,
               let app = apps[entry.owner.app], permitted(app) else { return nil }
+        let root = entry.route.parent == 0 && entry.route.role == 0
         #if QOO_FOREGROUND
-        guard InputWindow.eligible(app) || input?.foreground.permits(app) == true else { return nil }
-        #else
-        guard InputWindow.eligible(app) else { return nil }
+        if !InputWindow.eligible(app), input?.foreground.permits(app) == true {
+            var window = InputWindow(id: id, number: number, owner: entry.owner, app: app,
+                                     size: size, geometry: entry.session.geometry)
+            if !root {
+                guard [2, 3].contains(entry.route.role), entry.route.parent != 0,
+                      let parent = entries.values.first(where: { $0.id == entry.route.parent }),
+                      parent.owner == entry.owner, parent.route.parent == 0, parent.route.role == 0,
+                      !parent.session.ended, parent.session.pixels != nil else { return nil }
+                window.popupParent = parent.id
+            }
+            return window
+        }
         #endif
+        guard root, InputWindow.eligible(app) else { return nil }
         return InputWindow(id: id, number: number, owner: entry.owner, app: app, size: size, geometry: entry.session.geometry)
     }
 

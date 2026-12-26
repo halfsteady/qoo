@@ -14,6 +14,9 @@ struct InputWindow: Sendable, Equatable {
     let app: SharedApp
     let size: CGSize
     let geometry: UInt32
+    #if QOO_FOREGROUND
+    var popupParent: UInt32?
+    #endif
 }
 
 enum InputOutcome: UInt8, Error { case passed, denied, stale, unsupported, dropped }
