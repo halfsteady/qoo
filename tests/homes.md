@@ -135,6 +135,9 @@ person. See [the downgrade instructions](../README.md) before going back.
 | `shared_with_somebody` | Whoever is let in finds one note about it, on their own screen and nowhere else, that leads there and goes when the invitation does. The menu there says what they may do and has the way back. |
 | `on_a_phone` | The one button of a narrow bar is of the place they are on, and its list starts with home. |
 | `in_mine` | Mine starts with what is at home. Sharing leads to who may come there, and can keep a window from them again. |
+| `first_hint` | An empty new Home says in a line who sees it, on its owner's screen only, until the first window. |
+| `reopen_minimized` | What was minimized is so again after a restart, and the card says so. |
+| `reopen_visitor` | The card names a desktop by whose it is and closes when the invitation is taken back. |
 | `stay_unnamed` | What somebody calls their home, and the name qoo has for it, is in nobody else's bar, menus, pages or search results. An admin finds the windows there from the main screen as well, as long as everybody at it is an admin. |
 | `left_behind` | An admin finds the windows of somebody who was forgotten in the list, and sends them out. That desktop can neither be shared nor changed. |
 | `lend_page` | A cursor lent from the menu of a home is for that home, which is called by whose it is. |
