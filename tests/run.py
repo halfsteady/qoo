@@ -19465,6 +19465,28 @@ def test_move_just_one_window(s):
     s.alive()
 
 
+def test_one_window_destinations(s):
+    """Moving one private window shows only destinations, with a way back."""
+    alex = Own(s, "Alex", "390x844", home=True)
+    c = alex.cursor
+    w = s.spawn_window(c, "foot -T notebook -w 320x250 -e cat")["id"]
+    level(s, c, "desktop", screen_name(s), 1, "nothing")
+    level(s, c, "desktop", screen_name(s), 2, "see")
+    s.cmd("desktop-name", screen_name(s), 3, "Workshop")
+    s.cmd("sheet", c, "mine", w)
+    click_row(s, "move", c)
+    rows = {r["id"]: r for r in sheet(s, c)["rows"] if r["id"]}
+    assert set(rows) == {"out-2", "out-3", "out-4", "back"}, rows
+    assert rows["out-2"]["value"] == "Limited control" and rows["out-3"]["label"] == "Workshop"
+    click_row(s, "back", c)
+    assert "move" in mine_rows(s, c) and s.windows()[w]["home"] == alex.who
+    click_row(s, "move", c)
+    level(s, c, "desktop", screen_name(s), 3, "nothing")
+    click_row(s, "out-3", c)
+    assert s.windows()[w]["home"] == alex.who
+    s.alive()
+
+
 def test_homes_in_mine(s):
     """Mine has what is at home first. Sharing one of those starts with who may come there;
     then it can still be kept from them, or from one of them."""
@@ -29787,6 +29809,7 @@ TESTS = [
     test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
     test_move_just_one_window,
+    test_one_window_destinations,
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,

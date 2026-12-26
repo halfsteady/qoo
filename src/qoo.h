@@ -2167,6 +2167,7 @@ void qoo_agents_switch(struct qoo_server *server, enum qoo_can can);
 void qoo_menu_desktop(struct qoo_cursor *cursor, struct qoo_output *output,
 	int desktop);
 bool qoo_window_can_move_out(struct qoo_cursor *by, struct qoo_toplevel *window);
+void qoo_menu_move_out(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_menu_window(struct qoo_cursor *cursor, struct qoo_toplevel *toplevel);
 void qoo_menu_zoom(struct qoo_cursor *cursor, struct qoo_output *output, int x, int y);
 enum qoo_list { QOO_LIST_WINDOWS, QOO_LIST_DESKTOPS, QOO_LIST_HOMES };

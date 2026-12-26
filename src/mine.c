@@ -912,7 +912,7 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 		break;
 	case DO_WIN_MENU:
 		qoo_launcher_close(by);
-		qoo_menu_window(by, window);
+		qoo_menu_move_out(by, window);
 		return false;
 	case DO_WIN_CLOSE:
 		if (qoo_may(by, window, QOO_CLOSE)) {
