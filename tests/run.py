@@ -26349,6 +26349,22 @@ def test_the_qooers_app_pictures(s):
     s.alive()
 
 
+def test_admin_button_at_a_limited_place(s):
+    """The same button opens different pages for two people at the monitor."""
+    s.cmd("person", "signed", "owner", "ts:7", "sam@example.com", "Sam")
+    two = s.new_cursor("Bench")
+    s.cmd("person", person(s, two), "admin", "off")
+    for cursor, page, words in [(1, "qooers", "all qooers"), (two, "settings", "who is here")]:
+        x, y = panel_item(s, "admin")
+        s.cmd("move", cursor, x, y)
+        tip = wait_for(lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == cursor)["text"], "Admin tip")
+        s.cmd("click", cursor, x, y)
+        assert sheet(s, cursor)["kind"] == page
+        assert words in tip, tip
+        s.cmd("key", cursor, "Escape")
+        s.cmd("move", cursor, 250, 300)
+
+
 def test_the_qooers_app_is_for_admins(s):
     """Others get to see who is here, and nothing of what an admin has open; and somebody
     who is no admin any more has it no longer."""
@@ -30064,6 +30080,7 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_two_admins_check_the_same_box, test_two_admins_change_permissions, test_two_admins_choose_the_same_permission,
+    test_admin_button_at_a_limited_place,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
     test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
