@@ -1124,6 +1124,26 @@ def test_home_bring_back():
         assert q.heard(id, "click")[:1] == first, q.heard(id)
 
 
+def test_home_quit():
+    """Quit as soon as a widget goes home and sharing stops on another. Neither comes back in public."""
+    with Session("home_quit") as q:
+        h = Homes(q)
+        alex = h.alex
+        place = {"output": "HEADLESS-1", "desktop": 2, "x": 300, "y": 200}
+        note, clock = [q.call(op="add", id=kind, by=alex.cursor, place=place)["id"] for kind in ("note", "clock")]
+        for id in (note, clock):
+            assert h.kept(id)["desktop"] == "2", q.about(id)
+        q.cmd("person", "everyone", "shared", q.window(clock)["id"], "nothing")
+        alex.cmd("widgets", "bring", q.window(note)["id"])
+        q.again()
+        h.come()
+        assert h.at_home(note, h.alex)["opened_by"] == h.alex.who
+        assert h.titles(h.alex) == ["Sticky note"]
+        assert q.window(clock)["shared"]["everyone"] == "nothing", q.window(clock)
+        h.kim.cmd("desktop", 2)
+        assert not h.titles(h.kim) and not h.kim.cmd("widgets")["widgets"]
+
+
 def test_home_sharing():
     """Whoever is invited to the home also needs a share of the widget, even after a restart."""
     with Session("home_sharing") as q:
@@ -1387,10 +1407,11 @@ def test_home_page():
         q.cmd("place", w["id"], 420, 260)
         wait_for(lambda: "x=420" in q.about(id)["kept"], lambda: q.about(id))
         assert "home=" in q.about(id)["kept"]
+        q.cmd("place", w["id"], 450, 280) # quit before the hub asks where the page is again
         q.again()
         h.come()
         w = wait_for(browsers, "it to come back")[0]
-        assert (w["home"], w["x"], w["y"]) == (h.alex.who, 420, 260) and not h.titles(h.kim), w
+        assert (w["home"], w["x"], w["y"]) == (h.alex.who, 450, 280) and not h.titles(h.kim), w
         # On a desktop for all, and what runs them hears of that.
         q.cmd("send", w["id"], "screen", "HEADLESS-1")
         wait_for(lambda: q.files(id) == ["about.json"] and "output=HEADLESS-1" in q.about(id)["kept"], lambda: q.about(id))

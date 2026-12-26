@@ -960,7 +960,10 @@ class Widget(Runner):
         if not final:
             await asyncio.sleep(0.1)
             self.looking = False
-        w = await self.window()
+        if final and self.hub.qoo.ended:
+            w = self.hub.last_widgets.get(self.process.pid) if self.process else None
+        else:
+            w = await self.window()
         if w and w.get("kept") and w["kept"] != self.about.get("kept") and (final or not self.gone):
             self.about["kept"] = w["kept"]
             self.kept.save()
@@ -999,8 +1002,7 @@ class Widget(Runner):
 
     async def end(self):
         self.gone = True
-        if not self.hub.qoo.ended: # before the delayed notice of where it is, or who may use it, arrived
-            await self.look(final=True)
+        await self.look(final=True)
         if self.question:
             await self.question.stop()
         if self.noticed:
@@ -1197,9 +1199,11 @@ class Page:
     async def end(self):
         self.gone = True
         if self.window:
-            if not self.hub.qoo.ended: # (something may have been said of it since the last time)
+            if self.hub.qoo.ended:
+                self.look(self.hub.last_pages.get(self.window))
+            else:
                 self.look((await self.windows()).get(self.window))
-            await self.hub.qoo.cmd("close", self.window)
+                await self.hub.qoo.cmd("close", self.window)
 
 
 def grown(source, needs):
@@ -1510,6 +1514,7 @@ class Hub:
     def __init__(self):
         self.qoo = qoo.Qoo()
         self.widgets, self.galleries = {}, {}
+        self.last_widgets, self.last_pages = {}, {}
         self.built_in = os.path.join(HERE, "library")
         with open(os.path.join(HERE, "API.md")) as f:
             self.maker = maker.Maker(f.read(), log)
@@ -2027,14 +2032,20 @@ class Hub:
         """A replacement can have the same socket name. Stay with this connection."""
         for _ in range(3):
             try:
-                reader, writer = await asyncio.open_unix_connection(qoo.path())
+                reader, writer = await asyncio.open_unix_connection(qoo.path(), limit=1 << 24)
             except OSError:
                 # The command line can also start the hub before qoo is up.
                 await asyncio.sleep(4)
                 continue
             try:
-                await reader.read(1)
-            except OSError:
+                # An older qoo just answers once. A newer one also tells us the final
+                # places at shutdown, when we can no longer ask for the windows.
+                writer.write(b"widget-door final\n")
+                await writer.drain()
+                async for line in reader:
+                    for w in json.loads(line).get("widgets", []):
+                        self.last_widgets[w["pid"]] = self.last_pages[w["id"]] = w
+            except (OSError, ValueError):
                 pass
             finally:
                 writer.close()

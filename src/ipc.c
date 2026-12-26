@@ -27,6 +27,7 @@ struct ipc_client {
 	size_t len;
 	uint32_t grant; // not 0: this connection may only act as a shared cursor
 	bool bound;     // ...and that share ends when this connection does
+	bool widget_final; // the hub asks for where its widgets are when qoo ends
 	/* A reply it has not read all of yet. qoo does not wait for it, and does
 	 * nothing more for it until it has. */
 	char *unsent;
@@ -2159,7 +2160,7 @@ static void handle_command(struct qoo_server *server, char *line, FILE *out) {
  * last answer: what it asks next waits its turn. */
 static bool ipc_client_busy(struct ipc_client *client) {
 	return client->drag_timer || client->shot || client->type_timer || client->clip ||
-		client->again || client->after_reply || client->unsent;
+		client->again || client->after_reply || client->unsent || client->widget_final;
 }
 
 /* What to listen for on its connection, as things are. */
@@ -2565,6 +2566,8 @@ static void ipc_run_line(struct ipc_client *client, char *line) {
 		server->ipc_cursor = NULL;
 		server->ipc_frame = NULL;
 		server->ipc_bar_old = server->ipc_menu_old = false;
+	} else if (!strcmp(line, "widget-door final")) {
+		client->widget_final = true; // (answered once, on the way out)
 	} else {
 		/* Someone at the desk speaking for a cursor: it comes over to the
 		 * desktop that is showing, as it would for its own mouse. */
@@ -2999,6 +3002,49 @@ bool qoo_ipc_init(struct qoo_server *server, const char *socket_name) {
 }
 
 void qoo_ipc_finish(struct qoo_server *server) {
+	/* The last change of home or sharing may still be on its way. Give the hub the
+	 * final places on its own connection, never via the widgets themselves. */
+	struct ipc_client *client;
+	wl_list_for_each(client, &server->ipc_clients, link) {
+		if (!client->widget_final || client->grant) {
+			continue;
+		}
+		char *lines = NULL;
+		size_t size = 0;
+		FILE *out = open_memstream(&lines, &size);
+		if (!out) continue;
+		fputs("{\"ok\":true,\"widgets\":[", out);
+		bool first = true;
+		struct qoo_toplevel *w;
+		wl_list_for_each(w, &server->toplevels, link) {
+			if (!w->hands && !w->page[0]) {
+				continue;
+			}
+			char *place = qoo_widget_where(w);
+			if (place) {
+				if (!first) fputc(',', out);
+				first = false;
+				struct wlr_box box;
+				qoo_toplevel_frame_box(w, &box);
+				fprintf(out, "{\"id\":%u,\"pid\":%d,\"width\":%d,\"height\":%d,\"kept\":",
+					w->id, (int)w->cseat->pid, box.width, box.height);
+				qoo_json_string(out, place);
+				fputc('}', out);
+				free(place);
+			}
+		}
+		fputs("]}\n", out);
+		fclose(out);
+		/* No more turns around the event loop to send what did not fit. */
+		if (size > 65536) {
+			int room = size;
+			setsockopt(client->fd, SOL_SOCKET, SO_SNDBUF, &room, sizeof(room));
+		}
+		if (ipc_write(client, lines, size) < size) {
+			wlr_log(WLR_ERROR, "could not send the final places of the widgets");
+		}
+		free(lines);
+	}
 	if (server->ipc_path) {
 		unlink(server->ipc_path);
 		free(server->ipc_path);
