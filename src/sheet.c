@@ -3411,17 +3411,27 @@ static int touch_choice_height(struct qoo_sheet *sheet, struct sheet_row *row) {
 	return head + (row->nchoices || row->levels == LEVELS_OWN ? 48 : 0);
 }
 
-/* Leave single-line items alone when both the name and its value fit. */
-static int touch_item_height(struct qoo_sheet *sheet, struct sheet_row *row) {
-	int room = sheet->cw - 24 - (row->swatch ? 20 : 0) - (row->app[0] ? 30 : 0) -
-		(row->mark ? 24 : 0) - (row->tail[0] ? TAIL_W + 4 : 0) - (row->check >= 0 ? 44 : 0);
+static int item_sides(const struct sheet_row *row) {
+	return 24 + (row->swatch ? 20 : 0) + (row->app[0] ? 30 : 0) +
+		(row->mark ? 24 : 0) + (row->tail[0] ? TAIL_W + 4 : 0) + (row->check >= 0 ? 44 : 0);
+}
+
+static int item_width(const struct sheet_row *row) {
 	int name, value = 0;
 	qoo_text_size(FONT, row->label, 0, &name, NULL);
 	if (row->value[0]) qoo_text_size(FONT_SMALL, row->value, 0, &value, NULL);
-	if (name + (value ? 12 + value : 0) <= room && value <= room / 2 + 40) return ITEM_TALL;
-	row->label_h = qoo_text_block(NULL, FONT, row->label, 0, 0, room, 2, NULL);
-	int h = 12 + row->label_h + (value ? 18 : 0);
-	return h < ITEM_TALL ? ITEM_TALL : h;
+	int both = name + (value ? 12 + value : 0);
+	/* The detail at the right gets at most half the room plus 40. */
+	return item_sides(row) + (both > 2 * (value - 40) ? both : 2 * (value - 40));
+}
+
+/* Leave single-line items alone when both the name and its value fit. */
+static int item_height(struct qoo_sheet *sheet, struct sheet_row *row) {
+	int one = sheet->touch ? ITEM_TALL : ITEM_H;
+	if ((!sheet->touch && sheet->menu != MENU_HOMES) || item_width(row) <= sheet->cw) return one;
+	row->label_h = qoo_text_block(NULL, FONT, row->label, 0, 0, sheet->cw - item_sides(row), 2, NULL);
+	int h = 12 + row->label_h + (row->value[0] ? 18 : 0);
+	return h < one ? one : h;
 }
 
 static int field_height(const struct qoo_sheet *sheet) {
@@ -3461,6 +3471,13 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 		for (int i = 0; i < sheet->nrows; i++) {
 			if (sheet->rows[i].kind == ROW_CHOICE || sheet->rows[i].app[0] ||
 					(sheet->touch && sheet->rows[i].kind == ROW_SNAP)) w = MENU_WIDE;
+		}
+		if (sheet->menu == MENU_HOMES) {
+			for (int i = 0; i < sheet->nrows && w < 420; i++) {
+				if (sheet->rows[i].action != ACT_DESK_GO) continue;
+				int need = item_width(&sheet->rows[i]) + 2 * PAD;
+				if (need > w) w = need > 420 ? 420 : need;
+			}
 		}
 		w = sheet->menu == MENU_BACK ? CARD_W : w;
 		w = w > area.width - 16 ? area.width - 16 : w;
@@ -3543,7 +3560,7 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 					sheet->cw - 68, 12, NULL) + 32;
 				row->h = height_needed < 52 ? 52 : height_needed;
 			} else {
-				row->h = sheet->touch ? touch_item_height(sheet, row) : ITEM_H;
+				row->h = item_height(sheet, row);
 			}
 			break;
 		}
