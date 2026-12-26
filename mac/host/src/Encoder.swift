@@ -30,7 +30,12 @@ final class Encoder: PictureEncoder {
             throw VideoError("NV12 dimensions must be positive even integers within Int32")
         }
         var result: VTCompressionSession?
+        #if QOO_REQUIRE_HARDWARE
+        let spec = [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true,
+                    kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
+        #else
         let spec = lowLatency ? [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary : nil
+        #endif
         try requireOK(VTCompressionSessionCreate(
             allocator: nil, width: w, height: h,
             codecType: kCMVideoCodecType_H264, encoderSpecification: spec,
@@ -58,6 +63,17 @@ final class Encoder: PictureEncoder {
         }
         try requireOK(VTCompressionSessionPrepareToEncodeFrames(session), "Prepare H.264")
     }
+
+    #if QOO_ENCODER_COST
+    var encoderID: String? {
+        var value: CFTypeRef?
+        let status = withUnsafeMutablePointer(to: &value) {
+            VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_EncoderID,
+                                  allocator: nil, valueOut: $0)
+        }
+        return status == noErr ? value as? String : nil
+    }
+    #endif
 
     deinit { VTCompressionSessionInvalidate(session) }
 

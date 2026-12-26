@@ -652,6 +652,10 @@ the viewer test, run `build/qoo-probe fixture-video`. Each line gives a
 name, pixel width, pixel height, key flag and one base64 Annex B access
 unit. Feed the decoded bytes as one packet per picture.
 
+[Mac encoder cost](encoder-cost.md) measures the production H.264 and
+packet path with one, four or eight synthetic windows. It includes idle
+and paused trials and a separate hardware-required check.
+
 `encode` times 60 generated 1920×1200 NV12 frames at 15 Mbps.
 Each submission waits for the H.264 callback before reusing the buffer. This
 includes the first frame and scheduling overhead. It excludes drawing,
