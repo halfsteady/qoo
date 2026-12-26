@@ -27,11 +27,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Compile the tests
-        run: make -j3 build/menu-tests build/QooMacHost build/relay-tests build/qoo-mac-host build/foreground-tests build/foreground-queue-tests
+        run: make -j3 build/menu-tests build/QooMacHost build/relay-tests build/qoo-mac-host build/foreground-tests build/foreground-queue-tests build/input-tests build/qoo-input-probe
       - name: Check
         # Some of them wait for a tenth of a second at most, and this machine is shared: three tries.
         run: |
-          for check in check-install check-foreground check-menu; do
+          for check in check-install check-input check-foreground check-menu; do
             for try in 1 2 3; do
               if make "$check"; then echo "$check: went well at try $try"; continue 2; fi
             done
@@ -51,7 +51,7 @@ jobs:
       - name: What it is built with
         run: sw_vers && uname -m && swiftc --version
       - name: Build
-        run: make host-app
+        run: make -j3 host-app input-app
       - name: Pack
         run: |
           mkdir -p build/out
@@ -63,9 +63,19 @@ jobs:
             "$(shasum -a 256 Qoo-Mac-Host.zip | cut -d ' ' -f 1)" "$(lipo -archs "../Qoo Mac Host.app/Contents/MacOS/QooMacHost")" \
             "$(plutil -extract LSMinimumSystemVersion raw ../../menu/Info.plist)" > Qoo-Mac-Host.json
           cat Qoo-Mac-Host.json
+      - name: Pack the test of what a Mac lets through
+        run: |
+          mkdir -p build/probe
+          ditto -c -k --keepParent "build/Qoo Input Probe.app" build/probe/Qoo-Input-Probe.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Qoo-Mac-Host
           path: mac/host/build/out/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Qoo-Input-Probe
+          path: mac/host/build/probe/
           if-no-files-found: error
           retention-days: 14
