@@ -201,7 +201,7 @@ import SystemConfiguration
             alert.informativeText = reminder
             alert.addButton(withTitle: "Continue")
             alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard present(alert) == .alertFirstButtonReturn else { return }
         }
         guard current() else { return }
         guide.confirmedShare()
@@ -241,7 +241,7 @@ import SystemConfiguration
             alert.addButton(withTitle: "Allow These Apps")
             alert.addButton(withTitle: "Add Without Allowing")
             alert.addButton(withTitle: "Cancel")
-            let answer = alert.runModal()
+            let answer = present(alert)
             guard answer == .alertFirstButtonReturn || answer == .alertSecondButtonReturn else { return }
             for app in selected { library.add(app, enabled: answer == .alertFirstButtonReturn) }
         }
@@ -250,11 +250,18 @@ import SystemConfiguration
         if missed { explain("Some apps could not be verified", "Choose signed applications other than this host.") }
     }
 
+    // A status-item action can arrive while another app is active.
+    @discardableResult
+    private func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        if !NSApp.isActive { NSApp.activate() }
+        return alert.runModal()
+    }
+
     private func explain(_ title: String, _ message: String) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
-        alert.runModal()
+        present(alert)
     }
 
     @objc private func forget() {
@@ -299,7 +306,7 @@ import SystemConfiguration
         }
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
+        return present(alert) == .alertFirstButtonReturn
     }
 
     private func confirmApps(site: String? = nil) -> Bool {
@@ -326,7 +333,7 @@ import SystemConfiguration
             alert.informativeText = names + "\n\nViewers using this Mac account can list and open these apps and see all their windows with Screen Recording access. Sharing starts view only. Stop Sharing lasts until the next launch. Changing the checked apps turns this setting off."
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Share on Launch")
-            guard alert.runModal() == .alertSecondButtonReturn else { return }
+            guard present(alert) == .alertSecondButtonReturn else { return }
             library.setLaunchApps(apps)
         }
         update()
@@ -339,7 +346,7 @@ import SystemConfiguration
             alert.informativeText = "This can leave the Mac unlocked and visible longer and use more battery. Locking the Mac still stops sharing. The setting resets when you quit."
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Keep Awake")
-            guard alert.runModal() == .alertSecondButtonReturn else { return }
+            guard present(alert) == .alertSecondButtonReturn else { return }
         }
         host.setKeepAwake(!host.keepAwake)
     }

@@ -24,11 +24,16 @@ struct BuildAccess {
 
     init(hash: Data, previous: Data?) {
         self.hash = hash
-        guard let previous, previous.count > 1, let flags = previous.last, flags <= 3 else { return }
+        // Bits 0–1 are successes in the recorded build. Bits 2–3 carry
+        // earlier successes still missing there. Older records use only 0–1.
+        guard let previous, previous.count > 1, let flags = previous.last, flags <= 0x0f else { return }
+        let current = flags & 3
+        let pending = flags >> 2
         if previous.dropLast() == hash {
-            worked = flags
+            worked = current
+            earlier = pending & ~current
         } else {
-            earlier = flags
+            earlier = current | pending
             needsNotice = true
         }
     }
@@ -36,15 +41,16 @@ struct BuildAccess {
     mutating func observe(_ report: AccessReport) {
         if report.screen { worked |= 1 }
         if report.control { worked |= 2 }
+        earlier &= ~worked
     }
 
     func changedSinceSuccess(_ kind: AccessKind) -> Bool {
         let bit: UInt8 = kind == .screen ? 1 : 2
-        return earlier & bit != 0 && worked & bit == 0
+        return earlier & bit != 0
     }
 
     // Leave the previous record in place until the first confirmed share.
     // Closing and relaunching before sharing must not consume the reminder.
-    var record: Data? { needsNotice ? nil : hash + Data([worked]) }
+    var record: Data? { needsNotice ? nil : hash + Data([worked | (earlier << 2)]) }
     mutating func acknowledge() { needsNotice = false }
 }
