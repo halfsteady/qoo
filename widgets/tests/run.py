@@ -1094,6 +1094,88 @@ def test_home_moves():
         h.at_home(id, h.alex)
 
 
+def test_home_bring_back():
+    """The owner brings a widget out of their home from Mine, then back in. Its data travels with it."""
+    with Session("home_bring_back") as q:
+        h = Homes(q)
+        alex = h.alex
+        id = q.call(op="try", source=HEARS, by=alex.cursor)["id"]
+        w = q.kept(id)["id"]
+        h.at_home(id, alex)
+        alex.cmd("click", *alex.spot("Hears", 150, 36))
+        first = wait_for(lambda: q.heard(id, "click"), "Alex's click")
+        alex.cmd("desktop", 2)
+        alex.cmd("sheet", "mine")
+        click_row(q.s, f"card-{w}", alex.cursor)
+        click_row(q.s, "bring", alex.cursor)
+        wait_for(lambda: q.files(id) == ["about.json"], lambda: q.files(id))
+        assert h.kept(id)["desktop"] == "2" and h.titles(alex) == ["Hears"], q.window(id)
+        alex.cmd("desktop", "home", alex.who)
+        alex.cmd("widgets", "bring", w)
+        h.at_home(id, alex)
+        assert "home" in h.kept(id), q.about(id)
+        q.again()
+        h.come()
+        w = h.at_home(id, h.alex)
+        assert w["opened_by"] == h.alex.who and h.titles(h.alex) == ["Hears"], w
+        h.alex.cmd("click", *h.alex.spot("Hears", 150, 36))
+        wait_for(lambda: len(q.heard(id, "click")) == 2, lambda: q.heard(id))
+        assert [x[1] for x in q.heard(id, "click")] == ["Alex", "Alex"], q.heard(id)
+        assert q.heard(id, "click")[:1] == first, q.heard(id)
+
+
+def test_home_sharing():
+    """Whoever is invited to the home also needs a share of the widget, even after a restart."""
+    with Session("home_sharing") as q:
+        h = Homes(q)
+        alex, kim = h.alex, h.kim
+        robin = Own(q.s, "Robin", home=True)
+        id = q.call(op="try", source=HEARS, by=alex.cursor)["id"]
+        w = q.kept(id)["id"]
+        h.at_home(id, alex)
+        alex.cmd("sheet", "mine", w)
+        rows = mine_rows(q.s, alex.cursor)
+        assert "home-who" in rows and "stop" not in rows, rows
+        click_row(q.s, "home-who", alex.cursor)
+        for one in (kim, robin):
+            pick(q.s, f"who-{one.who}", "use", alex.cursor)
+            one.cmd("desktop", "home", alex.who)
+        alex.cmd("sheet", "close")
+        alex.cmd("sheet", "mine", w)
+        click_row(q.s, "stop", alex.cursor)
+        click_row(q.s, f"let-{kim.who}", alex.cursor)
+        click_row(q.s, "pick-see", alex.cursor)
+        assert not h.titles(robin) and not robin.cmd("widgets")["widgets"]
+        assert not q.s.q.cmd("click", kim.cursor, *kim.spot("Hears", 150, 36))["ok"]
+        click_row(q.s, "pick-type", alex.cursor)
+        alex.cmd("sheet", "close")
+        kim.cmd("click", *kim.spot("Hears", 150, 36))
+        wait_for(lambda: q.heard(id, "click"), "Kim's click")
+        assert [x[1] for x in q.heard(id, "click")] == ["Kim"], q.heard(id)
+        assert h.kept(id)["shared"] == "*=nothing,n:Kim=use", q.about(id)
+        q.again()
+        h.come()
+        alex, kim = h.alex, h.kim
+        robin = Own(q.s, "Robin", home=True)
+        w = h.at_home(id, alex)
+        kim.cmd("widgets", "visit", w["id"])
+        kim.cmd("click", *kim.spot("Hears", 150, 36))
+        wait_for(lambda: len(q.heard(id, "click")) == 2, lambda: q.heard(id))
+        robin.cmd("desktop", "home", alex.who)
+        assert not h.titles(robin) and not robin.cmd("widgets")["widgets"]
+        q.cmd("person", kim.who, "desktop", f"home:{alex.who}", 1, "nothing")
+        assert not h.titles(kim) and not kim.cmd("widgets")["widgets"]
+        assert h.titles(alex) == ["Hears"]
+        # Sharing the source gives away none of the stored clicks or the home and its guests.
+        with open(f"{q.dir}/data/on/{id}/versions/1.jsx") as f:
+            source = f.read()
+        q.call(op="do", id=id, what="share-copy", by=alex.cursor)
+        wait_for(lambda: q.cmd("clip", alex.cursor).get("text") == source, "the source on Alex's clipboard")
+        q.call(op="do", id=id, what="share-file", by=alex.cursor)
+        with open(f"{q.dir}/Downloads/hears.widget.jsx") as f:
+            assert f.read() == source
+
+
 def test_home_forgotten():
     """When somebody is forgotten, their widgets wait where they are, for admins only: whoever was let in there is
     not any more, and somebody new who is called the same has nothing of it. After a restart, too."""
