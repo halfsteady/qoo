@@ -23,6 +23,22 @@ From the repository root on the Mac, `make -C mac/host host` builds
 identifier is `com.halfsteady.qoo.mac-host`. The two desktop hosts share
 the same socket and lock. Starting a second host leaves the first alone.
 
+### Loopback door trial
+
+Run `make -C mac/host check-door` on a branch with the Linux
+[door endpoints](../door.md). This separate Swift test uses a disposable
+identity in memory and the Python door on 127.0.0.1. It uses the real
+host wire parser and synthetic messages. It checks pairing, idle ping
+replies, a busy connection, split records, a multi-message response and
+removal. The test never opens the menu app, Keychain or a viewer.
+
+The installed host still uses SSH. The trial does not implement a
+production sign-in or forward windows. A deployable connection needs
+an authenticated encrypted path to the gate that preserves the peer
+identity, local confirmation of the site and a decision about signing
+and Keychain persistence. The native client can offer compression. The
+test requires the door to leave it unnegotiated.
+
 ### Install for this Mac account
 
 Quit Qoo Mac Host first. From the repository root, `make -C mac/host install`

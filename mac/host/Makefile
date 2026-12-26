@@ -147,3 +147,12 @@ check-input-order: build/input-order-tests
 build/input-order-tests: src/Framing.swift src/Host.swift src/Viewer.swift tests/order/Order.swift tests/order/Decisions.swift tests/order/Checks.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+# A separate, synthetic loopback trial. Never linked into Qoo Mac Host.
+.PHONY: check-door
+build/door-tests: src/Framing.swift src/Host.swift src/Viewer.swift src/Connection.swift trial/Door.swift tests/DoorTests.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
+
+check-door: build/door-tests
+	python3 -B tests/check_door.py
