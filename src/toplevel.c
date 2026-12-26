@@ -1947,6 +1947,9 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	qoo_toplevel_refresh_focus(toplevel);
 	if (owner && !toplevel->widget && !(start && start->orphan && placed)) {
 		focus_opened(owner, toplevel, placed || restore);
+		if (start && start->cursor_id == owner->id && !start->orphan && !placed) {
+			qoo_own_opened(owner, toplevel);
+		}
 	}
 	if (!placed && toplevel->xdg_toplevel->requested.fullscreen && !users_doing(toplevel) &&
 			!toplevel->hands) { // (one that came by the widgets' door does not ask for that)
@@ -2078,6 +2081,9 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		qoo_desktop_visit(cursor, toplevel);
 	} else {
 		focus_opened(cursor, toplevel, placed || (at && at->home));
+		if (fresh && !placed) {
+			qoo_own_opened(cursor, toplevel);
+		}
 	}
 	qoo_panel_update(server);
 	if (fresh) {

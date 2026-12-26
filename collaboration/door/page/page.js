@@ -119,20 +119,46 @@ function showPeople(rows, status) {
   $('people').replaceChildren(...rows.map(person));
 }
 
+// A hint for the signed-in chooser on this device. A new account has no
+// number until the gateway answers. A reconnect is still the same choice.
+let lastScreen = read('lastScreen');
+function rememberScreen(choice) {
+  if (choice.login === null || choice.create || choice.remembered) return;
+  choice.remembered = true;
+  lastScreen = choice.as || choice.screen;
+  save('lastScreen', lastScreen);
+}
+
+function accountId(id) {
+  return typeof id === 'string' && /^[0-9a-f]{16}$/.test(id);
+}
+
+function accountButton(id) {
+  return document.querySelector(`button[data-id="${id}"]`) || $('accounts').firstElementChild;
+}
+
 // The owner's own accounts for this and that. Nobody else is sent any.
 function showAccounts(rows) {
   const before = JSON.stringify(yours);
   yours = rows || [];
   $('accounts').hidden = !rows;
-  // Leave the list alone while nothing changes: somebody may be on a button of it.
-  if (JSON.stringify(yours) === before) return;
-  const focused = $('yours').contains(document.activeElement) && document.activeElement.dataset.id;
-  $('accounts-count').hidden = !yours.length;
-  $('accounts-count').textContent = yours.length;
-  $('yours').replaceChildren(...yours.map(row => {
+  // Only promote a choice in the current offer. Keep the other buttons in
+  // order, and leave them alone across polls while nothing has changed.
+  const recent = yours.find(row => row.id === lastScreen);
+  if (JSON.stringify(yours) === before && recent?.id === $('recent').firstElementChild?.dataset.id) return;
+  const focused = document.activeElement.dataset.id;
+  const others = yours.filter(row => row !== recent);
+  $('accounts-count').hidden = !others.length;
+  $('accounts-count').textContent = others.length;
+  function option(row) {
     const button = label('button', '');
     button.dataset.id = row.id;
-    button.append(pointer(row.color), label('bdi', row.name));
+    if (row === recent) {
+      button.className = 'primary';
+      button.append('Open as ', label('bdi', row.name));
+    } else {
+      button.append(pointer(row.color), label('bdi', row.name));
+    }
     if (row.here === true) {
       const place = label('span', '', 'place');
       place.append(icon('monitor'), label('bdi', row.desktop || 'Already open'));
@@ -140,17 +166,22 @@ function showAccounts(rows) {
     }
     button.ariaLabel = 'Open as ' + row.name + (row.here !== true ? '' : row.desktop ? ', on ' + row.desktop : ', already open');
     button.onclick = () => openAccount(row);
+    return button;
+  }
+  $('recent').replaceChildren();
+  if (recent) $('recent').append(option(recent));
+  $('yours').replaceChildren(...others.map(row => {
     const li = document.createElement('li');
-    li.append(button);
+    li.append(option(row));
     return li;
   }));
-  if (focused) ($('yours').querySelector(`[data-id="${focused}"]`) || $('accounts').firstElementChild).focus();
-  if (yours.length && !accountsShown) $('accounts').open = accountsShown = true;
+  if (focused) accountButton(focused).focus();
+  if (others.length && !accountsShown) $('accounts').open = accountsShown = true;
 }
 
 function accountsOf(data) {
   if (data.signin !== true || data.you?.state !== 'in' || data.you.owner !== true || !Array.isArray(data.yours)) return null;
-  return data.yours.filter(row => typeof row?.name === 'string' && /^[0-9a-f]{16}$/.test(row.id));
+  return data.yours.filter(row => typeof row?.name === 'string' && accountId(row.id));
 }
 
 function accountError(message) {
@@ -177,7 +208,7 @@ function backToButton() {
   const from = returning;
   returning = null;
   if (!from || !$('notice').hidden || document.activeElement !== document.body) return;
-  if (from.who) ($('yours').querySelector(`[data-id="${from.as}"]`) || $('accounts').firstElementChild).focus();
+  if (from.who) accountButton(from.as).focus();
   else if (from.screen === 'main') $('main').focus();
   else $('join').lastElementChild.focus();
 }
@@ -218,6 +249,14 @@ function entry(next, title, intro, main = false, accounts = null) {
   $('main').hidden = !main;
   $('admin-note').hidden = !main || manual;
   showAccounts(accounts);
+  const adminFirst = main && !manual && lastScreen === 'main';
+  if ($('main').classList.contains('primary') !== adminFirst) {
+    // Move the form so the button and its warning always stay together.
+    if (adminFirst) $('admin-note').after($('join'));
+    else $('main').before($('join'));
+    $('main').classList.toggle('primary', adminFirst);
+  }
+  $('join').lastElementChild.classList.toggle('primary', !adminFirst && !$('recent').firstElementChild);
   if ($('title').textContent !== title) $('title').textContent = title;
   if ($('intro').textContent !== intro) $('intro').textContent = intro;
   // A new tab may already find a pending request. Its age is unknown.
@@ -417,10 +456,10 @@ function tip(message, once) {
 }
 
 function windowTip(width) {
-  // Match PANEL_NARROW in src/panel.c. Fit depends on the selected window.
+  // Match QOO_PANEL_NARROW in src/qoo.h.
   if (!width || document.activeElement === $('typing')) return;
   if (width < 640) {
-    tip('Tap Apps or the grid to start. If a window looks small, tap Fit. To share it, open Apps → Mine.', 'seenWindowsTip');
+    tip('Tap Apps or the grid to start. Back shows the whole desktop. Share a window in Apps → Mine.', 'seenWindowsTip');
   } else {
     tip('Open Apps to get started. To find or share a window, choose Apps → Mine.', 'seenDesktopTip');
   }
@@ -932,10 +971,11 @@ function hereReply(session, reply) {
   session.id = null;
   if (typeof reply.session === 'string') session.generation = reply.session;
   if (session.own && typeof reply.key === 'string') previous.key = reply.key;
-  if (previous.create && typeof reply.as === 'string') {
+  if (previous.create && accountId(reply.as)) {
     previous.as = reply.as;
     previous.color = reply.color;
     delete previous.create;
+    rememberScreen(previous);
     showScreenLabel(session);
   }
   if (session.check) {
@@ -1225,6 +1265,7 @@ async function openScreen(choice, restarting = false, checkedAccess, generation)
       clearTimeout(session.deadline);
       session.live = true;
       choice.connected = true;
+      rememberScreen(choice);
       session.connectedAt = performance.now();
       session.restarting = false;
       delete choice.key; // The new line gets its own key in the next here reply.

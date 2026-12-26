@@ -315,7 +315,7 @@ async function run(page, phone) {
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('name'), limit);
   assert.equal(new URL(sockets.at(-1).url()).searchParams.get('scale'), '3');
   assert.equal(await page.innerText('#state'), 'My view · shared windows');
-  assert.match(await page.innerText('#feedback'), /Tap Apps or the grid.*Fit.*Apps → Mine/);
+  assert.match(await page.innerText('#feedback'), /Tap Apps or the grid.*Back.*Apps → Mine/);
   const checkTip = () => page.evaluate(() => {
     const tip = document.querySelector('#feedback').getBoundingClientRect();
     const top = document.querySelector('#keys').hidden ? '#bar' : '#keys';
@@ -895,7 +895,7 @@ async function signIn(page, base, remembered) {
   assert.equal(await page.innerText('#identity'), '');
   assert.equal(page.url(), base + '/');
   assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), {
-    'qoo.name': remembered, 'qoo.lastConnectedName': remembered, 'qoo.theme': 'dark', 'qoo.seenWindowsTip': '1'
+    'qoo.name': remembered, 'qoo.lastConnectedName': remembered, 'qoo.theme': 'dark', 'qoo.seenWindowsTip': '1', 'qoo.lastScreen': 'own'
   });
 }
 

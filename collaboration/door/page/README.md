@@ -36,7 +36,9 @@ The gateway sends the machine owner, and nobody else, a list called `yours`: acc
 
 Choosing one opens `screen=own` with `as=ID`. The name of a new one goes as `new=NAME`, which makes the account and opens its view in one step. If the owner types the name of an account in the list, the page opens that one. It checks names as described below and shows the gateway's reason when a name is refused. A refused name stays in the field, with the reason below it.
 
-The `here` reply of such a view also has `as` and `color`. From then on the page comes back with `as=ID`, so a lost connection never makes a second account. If the connection was lost before that reply, the page looks for the name in `yours` first. If a view that was open can’t be found there, the page goes back to the chooser and makes nothing. The toolbar, collapsed or not, and the title of the browser tab show the name of the account. Names and numbers of accounts are kept in memory only.
+The `here` reply of such a view also has `as` and `color`. From then on the page comes back with `as=ID`, so a lost connection never makes a second account. If the connection was lost before that reply, the page looks for the name in `yours` first. If a view that was open can’t be found there, the page goes back to the chooser and makes nothing. The toolbar, collapsed or not, and the title of the browser tab show the name of the account.
+
+After a signed-in screen opens, the chooser remembers `own`, `main` or the named account’s 16-digit ID in local storage under `qoo.lastScreen`. It puts that choice first only if the gateway still offers it. A renamed account appears under its current name. Opening a screen still takes a click.
 
 ## Without sign-in
 
