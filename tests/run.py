@@ -24060,12 +24060,64 @@ def test_who_is_at_the_other_end(s):
         for _ in range(5):
             await way.look()
         assert len(tried) == 3 and not way.server.done(), tried
-        way.close()
+        held = way.line
+        await way.close()
+        assert held.fileno() == -1  # even before the accept task first runs
 
     asyncio.run(again())
     wrong = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "scripts", "qoo-gate"), "--tailscaled", path,
                             "--listen", "100.64.0.1:0", "--door", path], capture_output=True, text=True, timeout=20)
     assert wrong.returncode and "does not have the address" in wrong.stderr, wrong
+    s.alive()
+
+
+def test_the_gate_closes(s):
+    """Reopening the listener frees the old socket. Stopping the gate closes
+    those waiting for a first byte or a TLS handshake, leaving unrelated work alone."""
+    gate = script("qoo-gate")
+    name, host = "qoo.example.invalid", "127.0.0.1"
+    pair, _ = certificate(s, name, 1)
+    path = os.path.join(s.dir, "tailscaled")
+    tailscale(path, {}, pairs={name: pair})
+    on = os.path.join(s.dir, "on")
+    open(on, "w").close()
+    chosen = types.SimpleNamespace(listen=[(host, 0)], certificate=name, tailscaled=path, watch=[on])
+    opened, greeting = [], asyncio.Event()
+    original = gate.Way.open
+
+    async def opened_here(way):
+        await original(way)
+        opened.append(way.line)
+        if len(opened) == 1:
+            gate.brought_by = lambda host: ("lo", 2)
+
+    async def end():
+        before = asyncio.all_tasks()
+        peek = gate.first_byte
+
+        async def first_byte(line):
+            byte = await peek(line)
+            if byte == gate.HELLO:
+                greeting.set()
+            return byte
+
+        gate.Way.open = opened_here
+        gate.first_byte = first_byte
+        server = asyncio.create_task(gate.run(chosen))
+        while len(opened) < 2:
+            await asyncio.sleep(0.01)
+        assert opened[0].fileno() == -1
+        at = opened[1].getsockname()
+        with socket.create_connection(at, 2) as silent, socket.create_connection(at, 2) as hello:
+            hello.sendall(b"\x16\x03")
+            await greeting.wait()
+            os.unlink(on)
+            await server
+            assert silent.recv(1) == hello.recv(1) == b""
+        assert opened[-1].fileno() == -1
+        assert asyncio.all_tasks() == before
+
+    asyncio.run(asyncio.wait_for(end(), 8))
     s.alive()
 
 
@@ -24254,18 +24306,19 @@ def test_https_at_the_door(s):
         return context.wrap_socket(socket.create_connection(("127.0.0.1", port), 10, (come_from, 0)), server_hostname=name)
 
     def asks(line, path):
-        line.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\nOrigin: https://{name}:{port}\r\n\r\n".encode())
-        said = b""
-        while more := line.recv(65536):
-            said += more
-        return said.partition(b"\r\n\r\n")[2]
+        with line:
+            line.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\nOrigin: https://{name}:{port}\r\n\r\n".encode())
+            said = b""
+            while more := line.recv(65536):
+                said += more
+            return said.partition(b"\r\n\r\n")[2]
 
     # None yet: it says so once, and http is there. Who begins with TLS is not kept waiting.
     assert "no certificate for " + name in lines.get(timeout=10)
     assert here(me)["you"]["name"] == "Sam"
     try:
-        secure(me, first[1])
-        raise AssertionError("it speaks TLS without a certificate")
+        with secure(me, first[1]):
+            raise AssertionError("it speaks TLS without a certificate")
     except OSError:
         pass
     pairs[name] = first[0]
@@ -24298,10 +24351,14 @@ def test_https_at_the_door(s):
     began = time.monotonic()
     assert here(me)["you"]["name"] == "Sam" and time.monotonic() - began < 0.9
     for one in silent:
-        one.settimeout(6)
-        assert one.recv(1) == b""
-    held = os.listdir(f"/proc/{server.pid}/fd")
-    assert not any("certificate" in os.readlink(f"/proc/{server.pid}/fd/{fd}") for fd in held if os.path.lexists(f"/proc/{server.pid}/fd/{fd}"))
+        with one:
+            one.settimeout(6)
+            assert one.recv(1) == b""
+    for fd in os.listdir(f"/proc/{server.pid}/fd"):
+        try:
+            assert "certificate" not in os.readlink(f"/proc/{server.pid}/fd/{fd}")
+        except FileNotFoundError:
+            pass  # a connection has just closed
     own.close()
     os.unlink(alive)
     assert server.wait(8) == 0
@@ -29675,7 +29732,7 @@ TESTS = [
     test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
-    test_who_is_at_the_other_end, test_https_at_the_door, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
+    test_who_is_at_the_other_end, test_the_gate_closes, test_https_at_the_door, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
     test_a_copy_starts_in_its_place,
     test_titles_are_as_sharp_as_the_screen, test_as_sharp_as_there_is_memory_for, test_only_what_is_new_is_sent, test_a_sharp_screen_too_gets_only_what_is_new, test_a_list_is_of_the_bar_it_hangs_from, test_a_list_begins_where_they_are, test_a_choice_stays_what_somebody_chose, test_two_people_in_the_overview, test_the_overview_with_somebody_elsewhere, test_a_question_there_is_no_room_for, test_a_drag_across_a_gap, test_a_drag_that_is_broken_off, test_what_is_in_a_hand_that_is_gone, test_a_question_that_moves_under_a_click, test_a_sharp_screen_of_ones_own, test_a_thin_frame_is_beside_what_is_in_it, test_a_thin_frame_at_the_edge, test_fit_the_whole_window, test_a_window_as_wide_as_a_phone, test_how_many_there_are_is_not_told, test_what_is_near_goes_with_them, test_a_dialog_stays_in_front, test_what_they_are_in_is_what_they_see, test_a_phone_is_turned_while_it_waits, test_two_viewers_miss_nothing, test_near_and_the_desktop_it_is_on, test_what_is_near_is_moved_from_where_it_is, test_carried_to_a_screen_with_edges, test_a_dialog_and_who_is_beside_it, test_the_one_they_asked_for, test_all_of_them_move, test_the_keys_go_to_what_is_in_front, test_a_free_window_they_may_use, test_in_front_where_it_is_drawn,
          test_carried_while_desktops_go, test_the_way_back_when_the_phone_is_turned, test_what_does_not_fit_beside_a_keyboard, test_near_on_an_infinite_desktop, test_copies_of_what_comes_and_goes, test_text_that_is_cut_short, test_a_pointer_that_an_app_hides, test_whose_size_it_is, test_a_line_that_is_asked_about, test_who_does_not_wait_at_the_door,
