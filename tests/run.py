@@ -17431,6 +17431,27 @@ test_what_was_closed_before_is_closed.settings = (
     "desktops.HEADLESS-1=|||\ndesktop_closed.HEADLESS-1=|2||\nqooer.2=two|#34c759\n")
 
 
+def test_lending_is_an_admin_page(s):
+    """The shortcut to lending follows the same rule as Settings. Somebody
+    who is not an admin gets Who is here, without inactive loan controls."""
+    alex = Own(s, "Alex", "390x844")
+    c = alex.cursor
+
+    def rows():
+        return {r["id"] for r in sheet(s, c)["rows"] if r["id"]}
+
+    s.cmd("sheet", c, "settings", "qooers")
+    usual = rows()
+    assert usual and "lend" not in usual
+    s.cmd("sheet", c, "settings", "agents")
+    assert rows() == usual
+    s.cmd("person", alex.who, "admin", "on")
+    s.cmd("sheet", c, "settings", "agents")
+    assert "lend-1" in rows()
+    s.cmd("person", alex.who, "admin", "off")
+    wait_for(lambda: not sheet(s, c) or rows() == usual, "lending to go")
+
+
 def test_lending_says_yes_once(s):
     """Pressing Lend, beside what is lent, is the answer to the question the
     adapter then asks: that one, for just that, and no other."""
@@ -28507,6 +28528,7 @@ TESTS = [
     test_first_owner_at_capacity,
     test_people_are_known_by_name,
     test_what_was_closed_before_is_closed,
+    test_lending_is_an_admin_page,
     test_lending_says_yes_once,
     test_homes_full_and_pinned, test_homes_change_of_screen, test_homes_sleep, test_homes_twenty,
     test_homes_size_owner, test_homes_size_restart, test_homes_size_pixels,

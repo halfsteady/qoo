@@ -3225,7 +3225,11 @@ static bool sheet_rebuild(struct qoo_launcher *launcher) {
 		snprintf(sheet->title, sizeof(sheet->title), "Settings");
 		/* (How qoo is set up is an admin's to say. Who is here anybody can
 		 * see, and what they are called themselves is theirs.) */
-		if (!page_for(cursor, sheet->page)) {
+		if (!page_for(cursor, sheet->page) || (sheet->lend && !qoo_cursor_admin(cursor))) {
+			if (sheet->install) {
+				lend_leave(server, sheet);
+				sheet->install = 0;
+			}
 			sheet->page = PAGE_QOOERS;
 			sheet->lend = false;
 		}
