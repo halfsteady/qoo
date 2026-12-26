@@ -63,6 +63,7 @@ async function pairing(page, width) {
   await page.click('#connect-mac');
   await visible('#code');
   assert.equal(page.url(), base + '/mac');
+  if (width <= 730) await page.click('#setup summary');
   assert.equal(await page.innerText('#address'), base);
   assert(await page.isHidden('#plain'));
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
@@ -76,6 +77,8 @@ async function pairing(page, width) {
 
   await page.click('#approve');
   await hidden('#approve');
+  assert.match(await page.innerText('#paired'), /Studio Mac.*bbbbbb/);
+  assert(await page.isVisible('#address'), 'Keep the steps open through approval');
   await visible('#macs .live');
   assert.deepEqual(await page.locator('#macs bdi').allTextContents(), [name, name]);
   assert.deepEqual(await page.locator('#macs .badge').allTextContents(), ['aaaaaa', 'bbbbbb']);
@@ -100,6 +103,7 @@ async function pairing(page, width) {
   await remove.click();
   await hidden('#macs .live');
   assert.equal(questions.length, 2);
+  assert.equal(await page.innerText('#paired'), '');
   assert(questions.every(text => text.includes('bbbbbb')));
   assert.equal(await page.innerText('#macs .badge'), 'aaaaaa');
   assert.deepEqual(posts, [['approve', second], ['deny', third], ['remove', second]].map(
@@ -113,6 +117,40 @@ async function pairing(page, width) {
   await visible('#macs button');
   assert(await page.isHidden('#notice'));
 
+  assert.equal(await page.innerText('#paired'), '', 'Recovery did not pair a Mac');
+
+  // The owner approves in another browser. This page may be open elsewhere,
+  // with a different Mac selected. Keep focus there while the list grows.
+  state.macs.push({ name: 'Kitchen', id: second, connected: true },
+    { name: 'Workshop', id: third, connected: false });
+  await page.reload();
+  await visible('#macs li:nth-child(3)');
+  if (width <= 730) {
+    assert(await page.isVisible('#setup summary') && await page.isHidden('#address'));
+    assert(await page.locator('#macs').evaluate(el => el.getBoundingClientRect().top < innerHeight));
+  }
+  assert.match(await page.innerText('#match'), /Mac ID/);
+  const chosen = page.getByRole('button', { name: 'Remove Kitchen (bbbbbb)' });
+  await chosen.focus();
+  const fourth = 'd'.repeat(24);
+  state.macs.push({ name, id: fourth, connected: true });
+  await visible('#macs li:nth-child(4)');
+  assert.equal(await page.innerText('#count'), '4');
+  assert.match(await page.innerText('#paired'), /Studio Mac.*dddddd/);
+  assert(await chosen.evaluate(button => document.activeElement === button));
+  assert.equal(posts.length, 3);
+  await fits();
+  state.macs[2].name = 'W'.repeat(64);
+  await page.reload();
+  await visible('#macs li:nth-child(4)');
+  await fits();
+
+  const paired = state.macs;
+  state.macs = [];
+  await visible('#list-status');
+  assert(await page.isVisible('#address') && await page.isHidden('#match'));
+  state.macs = paired;
+
   // By plain http it says what is missing, and the address can be copied by hand.
   await page.route('http://qoo.invalid/**', route => {
     const at = new URL(route.request().url()).pathname;
@@ -121,6 +159,7 @@ async function pairing(page, width) {
   });
   await page.goto('http://qoo.invalid/mac');
   await visible('#plain');
+  if (width <= 730) await page.click('#setup summary');
   await page.click('#copy');
   await page.getByText('Selected.').waitFor();
   assert.equal(await page.evaluate(() => String(getSelection())), 'http://qoo.invalid');

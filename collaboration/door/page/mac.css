@@ -6,6 +6,10 @@ header { margin-bottom: 26px }
   width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round; filter: none;
 }
+#setup summary { cursor: pointer; margin-top: 18px; padding: 12px; border-radius: 10px; background: var(--hover); font-weight: 600 }
+#paired:not(:empty) { margin-top: 16px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere }
+#match { color: #c2d4f6; font-size: 14px; margin-bottom: 12px }
+#macs .badge { font: 13px ui-monospace, monospace; padding: 2px 6px; margin-left: 0 }
 #pending section, .build, #plain { background: var(--hover); border-radius: 14px; margin-top: 18px; padding: 16px }
 #pending h2 { display: block; font-size: 18px; overflow-wrap: anywhere; margin-bottom: 6px }
 #code { display: block; font-size: 30px; font-variant-numeric: tabular-nums; letter-spacing: .12em; text-align: center; margin: 12px 0 }
@@ -40,6 +44,10 @@ ul button:hover { background: #ffffff1c }
 .help { border-top: 1px solid #ffffff1f; margin-top: 14px; padding-top: 20px; color: #c2d4f6; font-size: 14px }
 @media (min-width: 731px) {
   .entry { padding: 40px clamp(28px, 4vw, 44px) 28px }
+}
+@media (max-width: 730px) {
+  .presence:has(#macs li) .sky { display: none }
+  .roster { padding-top: 22px }
 }
 @media (max-width: 360px) {
   li > svg { display: none }
