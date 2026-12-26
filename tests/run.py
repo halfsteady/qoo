@@ -15900,6 +15900,7 @@ def test_share_with_switches(s):
     level(s, "everyone", "window", w, "see")
     wait_for(lambda: all(not r["enabled"] for r in rows("all-").values()), "that to be so", timeout=4)
     assert "stop" not in rows() and "share-back" not in rows() and not chip()["enabled"], rows()
+    assert any("Only an admin can change" in r["value"] for r in sheet(s, alex.cursor)["rows"])
     before = shared()
     row = rows()["all-type"]
     alex.cmd("click", row["x"] + 20, row["y"] + 20)
@@ -15929,6 +15930,22 @@ def test_share_with_switches(s):
     alex.cmd("key", "Escape") # (there is nothing to go back to)
     assert sheet(s, alex.cursor) is None
     s.alive()
+
+
+def test_mine_fixed_sharing_on_a_phone(s):
+    """A disabled row on a small screen still explains who controls it."""
+    alex = Own(s, "Alex", "390x844")
+    kim = Own(s, "Kim")
+    window = Told(s, alex.cursor).new("Notes")
+    level(s, kim.cursor, "window", window, "see")
+    s.cmd("sheet", alex.cursor, "mine", window)
+    rows = lambda: mine_rows(s, alex.cursor)
+    row = f"let-{kim.who}"
+    assert not rows()[row]["enabled"] and rows()[row]["label"] == "Look only"
+    assert any(r["label"] == "Set by an admin" for r in sheet(s, alex.cursor)["rows"])
+    level(s, kim.cursor, "window", window, "default")
+    wait_for(lambda: rows()[row]["enabled"], "the row to be available")
+    assert not any(r["label"] == "Set by an admin" for r in sheet(s, alex.cursor)["rows"])
 
 
 def test_mine_with_many_windows(s):
@@ -28445,7 +28462,7 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
-    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_mine_has_live_pictures,
+    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_mine_has_live_pictures,
     test_a_dialog_is_shared_with_its_window,
     test_what_somebody_opens_is_shared_so, test_what_is_shared_that_cannot_be_read,
     test_a_window_that_is_only_to_move, test_the_overview_asks_who_may,

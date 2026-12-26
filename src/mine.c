@@ -444,7 +444,7 @@ const char *qoo_mine_never(struct qoo_qooers *app, const struct piece *of, enum 
 	if (!about(app, of, &window, &who)) {
 		return "It is not there any more";
 	} else if (settled(app, window, who)) {
-		return "An admin has said what it is";
+		return "Set by an admin";
 	}
 	const char *no = qoo_can_never(who, can, true);
 	return no || !window || !who || qoo_cursor_admin(by_of(app)) || can == QOO_CAN_BOX ||
@@ -518,8 +518,8 @@ static int add_others(struct qoo_qooers *app, struct qoo_toplevel *window, int x
 		enum qoo_level level = level_for(app, window, who);
 		bool said = said_of(app, window, who) != QOO_UNSAID, fixed = settled(app, window, who);
 		/* (Of a guest there is nothing that follows from what is said for all.) */
-		snprintf(label, sizeof(label), "%s%s", said || app->narrow ? "" : fixed ? "by an admin: " :
-			who->outside ? "" : "as everyone: ", qoo_level_short(level));
+		snprintf(label, sizeof(label), "%s%s", said || app->narrow || fixed || who->outside ? "" :
+			"as everyone: ", qoo_level_short(level));
 		if (!said && !fixed && !who->outside && window && level != level_for(app, window, NULL)) {
 			snprintf(label, sizeof(label), "%s%s", app->narrow ? "" : "as they may there: ",
 				qoo_level_short(level)); // (an admin lets them do less than all others)
@@ -532,8 +532,9 @@ static int add_others(struct qoo_qooers *app, struct qoo_toplevel *window, int x
 		snprintf(id, sizeof(id), "name-%u", who->id);
 		qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, id, qoo_person_called(who), x + face + 12, top,
 			room, 20);
-		qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "", !qoo_page_here(who) ? "not here now" :
-			who->agent ? "agent" : who->outside ? "a guest" : "here now", x + face + 12, top + 20, room, 16)
+		const char *status = fixed ? "Set by an admin" : !qoo_page_here(who) ? "not here now" :
+			who->agent ? "agent" : who->outside ? "a guest" : "here now";
+		qoo_page_add(app, PANE_PAGE, LOOK_TITLE, DO_NOTHING, "", status, x + face + 12, top + 20, room, 16)
 			->n = 2;
 		snprintf(id, sizeof(id), "let-%u", who->id);
 		struct piece *p = qoo_page_add(app, PANE_PAGE, LOOK_CHIP, DO_ASK_LET, id, label, x + w - chip,
@@ -633,15 +634,15 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 		y = qoo_page_head(app, PANE_PAGE, "Everyone", x, y, w);
 	}
 	if (fixed) {
-		y = qoo_page_text(app, PANE_PAGE, "An admin has said what everyone may do with this one. "
-			"It is so until they take that back.", x, y - 5, w) + 8;
+		y = qoo_page_text(app, PANE_PAGE, "An admin controls sharing for this window.", x, y - 5, w) + 8;
 	}
 	y = some ? y : add_everyone(app, window, x, y, w) + 10;
 	y = add_others(app, window, x, y, w);
 	qoo_page_text(app, PANE_PAGE, "Admins may do everything, whatever it says here.", x, y, w);
 	app->full[PANE_PAGE] += 12;
 	bool only = only_theirs(app, window);
-	add_last(app, only && mine ? "Only you have it." : only ? "Nobody else has it." : "It counts at once.",
+	add_last(app, fixed ? "Only an admin can change these settings." : only && mine ? "Only you have it." :
+		only ? "Nobody else has it." : "Changes apply immediately.",
 		fixed ? DO_NOTHING : only ? DO_SHARE_BACK : DO_STOP, only ? "share-back" : "stop",
 		only ? some ? "Share with them" : "Share with everyone" : home ?
 		"Stop sharing this window" : "Stop sharing", window->id);
