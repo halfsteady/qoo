@@ -58,6 +58,7 @@ struct toast {
 	struct wlr_box box;
 	bool shown;
 	bool history_only; // never fall back to a monitor, even after the sender goes
+	pid_t self; // the program that said it of itself (qoo_notify_self), or 0
 	struct notify_bus *bus; // where it came from; NULL: the control socket
 };
 
@@ -608,7 +609,8 @@ static void keep(struct qoo_person *who, const struct notice *n) {
 	qoo_panel_notices(qoo_person_cursor(who));
 }
 
-static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid) {
+static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid,
+		const struct qoo_toplevel *of) {
 	struct qoo_server *server = toast->notify->server;
 	if (toast->version) {
 		forget_version(server, toast->version);
@@ -619,7 +621,12 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid) {
 	 * to a monitor. Replacing it cannot make it public either. */
 	struct qoo_cseat *client = NULL;
 	struct qoo_output *home = NULL;
-	bool known = (!toast->bus && pid <= 0) || qoo_notice_origin(server, pid, &client, &home);
+	bool known = true;
+	if (of) {
+		client = of->cseat; // (one process may have a connection for each of its apps)
+	} else if (toast->bus || pid > 0) {
+		known = qoo_notice_origin(server, pid, &client, &home);
+	}
 	struct qoo_toplevel *w;
 	struct qoo_output *out = NULL;
 	int d = from ? qoo_cursor_desktop(from, &out) : 0;
@@ -887,16 +894,16 @@ static struct qoo_cursor *at_the_desk(struct qoo_server *server) {
 /*
  * Show a notification (or replace the one with id `replaces`, if that came
  * from the same bus: nobody rewrites another's, and least of all qoo's own
- * questions). `cursor` is the cursor it belongs to, if that is known.
- * Returns its id.
+ * questions). `cursor` is the cursor it belongs to, and `of` the window it is
+ * about, if that is known. Returns its id.
  */
 static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 		struct qoo_cursor *cursor, uint32_t replaces, const char *app,
 		const char *icon, const char *summary, const char *body, int timeout_ms,
-		bool default_action, bool question, pid_t pid) {
+		bool default_action, bool question, pid_t pid, const struct qoo_toplevel *of) {
 	struct qoo_server *server = notify->server;
-	struct toast *toast = replaces && bus ? toast_by_id(notify, replaces) : NULL;
-	if (toast && toast->bus != bus) {
+	struct toast *toast = replaces ? toast_by_id(notify, replaces) : NULL;
+	if (toast && (toast->bus != bus || toast->question)) {
 		toast = NULL;
 	}
 	char *name = clamped(app, 100);
@@ -949,7 +956,7 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	toast->has_color = cursor != NULL;
 	toast->cursor_id = cursor ? cursor->id : 0;
 	if (!question) {
-		remember(toast, cursor, pid);
+		remember(toast, cursor, pid, of);
 		if (toast->history_only) {
 			/* There is no live banner to start its clock. A replacement
 			 * might still have its old, public banner on the screen. */
@@ -983,7 +990,7 @@ uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
 		return 0;
 	}
 	uint32_t id = notify_show(server->notify, NULL, NULL, 0, "", "",
-		summary, body, timeout_ms, false, true, 0);
+		summary, body, timeout_ms, false, true, 0, NULL);
 	struct toast *toast = toast_by_id(server->notify, id);
 	if (toast) {
 		toast->about = about ? strdup(about) : NULL;
@@ -1040,13 +1047,53 @@ uint32_t qoo_notify_from(struct qoo_toplevel *toplevel, const char *summary,
 	struct qoo_server *server = toplevel->server;
 	struct qoo_person *owner = qoo_person_by_id(server, toplevel->opened_by);
 	return server->notify ? notify_show(server->notify, NULL, owner ? qoo_person_cursor(owner) :
-		NULL, 0, "", "", summary, body, -1, false, false, toplevel->cseat->pid) : 0;
+		NULL, 0, "", "", summary, body, -1, false, false, toplevel->cseat->pid, toplevel) : 0;
 }
 
 uint32_t qoo_notify_show(struct qoo_server *server, struct qoo_cursor *cursor,
 		const char *summary, const char *body) {
 	return server->notify ? notify_show(server->notify, NULL, cursor, 0, "", "",
-		summary, body, -1, false, false, 0) : 0;
+		summary, body, -1, false, false, 0, NULL) : 0;
+}
+
+/* What a program says of itself through the control socket, as if it had come on
+ * the bus: for whoever the window belongs to that it is about, or else for whoever
+ * started it. `about` is what that window's program calls itself, or an icon if it
+ * is about none of them ("" or NULL: neither). A program has one of these up at a
+ * time: what it says next takes the place of what it said before. */
+uint32_t qoo_notify_self(struct qoo_server *server, pid_t pid, const char *about,
+		const char *summary, const char *body) {
+	if (!server->notify || pid <= 0) {
+		return 0;
+	}
+	struct qoo_toplevel *w, *of = NULL;
+	wl_list_for_each(w, &server->toplevels, link) {
+		const char *app = w->xdg_toplevel->app_id;
+		if (!w->mapped || !w->cseat || w->cseat->pid != pid) {
+			continue;
+		}
+		if (about && app && !strcmp(app, about)) {
+			of = w;
+			break;
+		}
+		of = of ? of : w;
+	}
+	struct qoo_person *owner = of ? qoo_person_by_id(server, of->opened_by) : NULL;
+	struct qoo_cursor *cursor = owner ? qoo_person_cursor(owner) : of ? NULL :
+		qoo_cursor_for_pid(server, pid, NULL);
+	const char *icon = about && about[0] ? qoo_icon_for_app_id(server, about) : NULL;
+	uint32_t before = 0;
+	struct toast *toast;
+	wl_list_for_each(toast, &server->notify->toasts, link) {
+		before = toast->self == pid ? toast->id : before;
+	}
+	/* (With nothing of its own on any desktop it is a message to whoever started it.) */
+	uint32_t id = notify_show(server->notify, NULL, cursor, before, "", icon ? icon : "",
+		summary, body, -1, false, false, cursor && !of ? 0 : pid, of);
+	if ((toast = toast_by_id(server->notify, id))) {
+		toast->self = pid;
+	}
+	return id;
 }
 
 /* Put a notification away. */
@@ -1289,7 +1336,7 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *e) {
 		sd_bus_creds_unref(creds);
 	}
 	uint32_t id = notify_show(notify, bus, cursor, replaces, app, icon, summary,
-		body, timeout, default_action, false, pid);
+		body, timeout, default_action, false, pid, NULL);
 	return sd_bus_reply_method_return(m, "u", id);
 }
 

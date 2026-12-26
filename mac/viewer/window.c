@@ -525,15 +525,23 @@ void window_ask(struct window *window, enum wire_ask what, uint32_t sequence) {
 
 /* A click that does nothing is a riddle, unless someone says why. */
 void window_result(struct window *window, enum wire_result result) {
-	const char *why = result == WIRE_RESULT_NO_TURN ?
-		"does not get your keys and clicks: the Mac turned them down. It may be "
-		"in front there, or on another Space" :
-		result == WIRE_RESULT_UNSUPPORTED ?
-		"cannot do everything from here: some of it has to be done at the Mac" : NULL;
-	if (why && !(window->said & 1 << result)) {
-		window->said |= (uint8_t)(1 << result);
-		const char *name = window->instance->app->name;
-		say("%s %s", name ? name : "an app", why);
+	struct app *app = window->instance->app;
+	const char *name = app->name ? app->name : "this app";
+	if ((result != WIRE_RESULT_NO_TURN && result != WIRE_RESULT_UNSUPPORTED) ||
+			window->said & 1 << result) {
+		return;
+	}
+	window->said |= (uint8_t)(1 << result);
+	if (window->instance->viewer->said.input == WIRE_INPUT_NEVER) {
+		window->said |= 1 << WIRE_RESULT_NO_TURN | 1 << WIRE_RESULT_UNSUPPORTED;
+		say_of(app->bundle, "you can only look at %s for now. To use it from here, switch on "
+			"Allow typing and clicking from qoo in the Qoo menu at the Mac", name);
+	} else if (result == WIRE_RESULT_NO_TURN) {
+		say_of(app->bundle, "%s did not take that. If it is in front on the Mac, click "
+			"another app there; if it is on another Space, bring it back", name);
+	} else {
+		say_of(app->bundle, "%s did not take that. Some things can only be done at the Mac",
+			name);
 	}
 }
 

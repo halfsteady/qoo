@@ -24,6 +24,7 @@
  * environment wins, so a one-off `QOO_MOD=alt qoo` behaves as expected.
  */
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -221,7 +222,7 @@ static int kv_compare(const void *a, const void *b) {
 static void settings_unsaved(struct qoo_server *server, const char *path) {
 	static bool said;
 	wlr_log(WLR_ERROR, "settings: cannot write %s", path);
-	if (!said && server->notify) {
+	if (!said && server->notify && !server->settings_unread) { // (else it has been said)
 		said = true;
 		char body[600];
 		snprintf(body, sizeof(body), "qoo could not write %.500s, so it will be "
@@ -234,6 +235,10 @@ void qoo_settings_save(struct qoo_server *server) {
 	char path[512], tmp[540], dir[512];
 	qoo_settings_path(path, sizeof(path));
 	if (!path[0]) {
+		return;
+	}
+	if (server->settings_unread) {
+		settings_unsaved(server, path); // (what is in it would be gone)
 		return;
 	}
 	snprintf(dir, sizeof(dir), "%s", path);
@@ -422,6 +427,11 @@ static void settings_load(struct qoo_server *server) {
 	qoo_settings_path(path, sizeof(path));
 	FILE *file = path[0] ? fopen(path, "r") : NULL;
 	if (!file) {
+		if (path[0] && errno != ENOENT && errno != ENOTDIR) {
+			/* There is one, and what it says is not known: who may do what, too. */
+			wlr_log(WLR_ERROR, "settings: cannot read %s: %s", path, strerror(errno));
+			server->settings_unread = true;
+		}
 		return;
 	}
 	char *line = NULL;
@@ -478,6 +488,19 @@ static void config_read(struct qoo_server *server) {
 	free(line);
 	fclose(file);
 	wlr_log(WLR_INFO, "config: read %s", path);
+}
+
+/* What was chosen in Settings is not known this time. */
+void qoo_config_say(struct qoo_server *server) {
+	char path[512], body[700];
+	if (!server->settings_unread) {
+		return;
+	}
+	qoo_settings_path(path, sizeof(path));
+	snprintf(body, sizeof(body), "They are in %.500s, which could not be opened. Until that is "
+		"put right and qoo is started again, whoever comes may do nothing on the shared "
+		"desktops, and nothing you choose is kept.", path);
+	qoo_notify_show(server, NULL, "Your settings could not be read", body);
 }
 
 /* In the order they count: the environment, what was chosen in Settings, the

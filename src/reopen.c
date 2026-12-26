@@ -502,7 +502,7 @@ static void remember_views(struct qoo_reopen *r, bool ending) {
 	}
 	char *homes = views_text(r->server, true);
 	if (homes) {
-		qoo_homes_update(r->server, true, homes);
+		qoo_homes_update(r->server, true, homes, !ending);
 		free(homes);
 	}
 	char *text = views_text(r->server, false);
@@ -624,10 +624,17 @@ static bool write_said(struct qoo_server *server, const struct qoo_access *acces
 }
 
 static void add(struct place *places, int *n, const struct place *p) {
-	if (*n < LIMIT) places[(*n)++] = *p;
+	static bool said;
+	if (*n < LIMIT) {
+		places[(*n)++] = *p;
+	} else if (!said) {
+		said = true;
+		wlr_log(WLR_ERROR, "More than %d windows are open: not all of them will be offered "
+			"again after a restart", LIMIT);
+	}
 }
 
-static bool write_offers(struct qoo_reopen *r, struct place *places, int n, bool home) {
+static bool write_offers(struct qoo_reopen *r, struct place *places, int n, bool home, bool later) {
 	char text[sizeof(r->last)];
 	text[0] = '\0';
 	size_t used = 0;
@@ -650,7 +657,7 @@ static bool write_offers(struct qoo_reopen *r, struct place *places, int n, bool
 		text[used] = '\0';
 	}
 	if (home) {
-		qoo_homes_update(r->server, false, text);
+		qoo_homes_update(r->server, false, text, later);
 	} else if (strcmp(text, r->last)) {
 		if (save_file(r->path, r->tmp, text)) strcpy(r->last, text);
 		else {
@@ -692,8 +699,8 @@ static bool remember(struct qoo_reopen *r, bool access_changed) {
 	}
 	/* Raising a window alone should not rewrite the file. */
 	qsort(places, n, sizeof(places[0]), compare);
-	bool ok = write_offers(r, places, n, false);
-	return write_offers(r, places, n, true) && ok;
+	bool ok = write_offers(r, places, n, false, !access_changed);
+	return write_offers(r, places, n, true, !access_changed) && ok;
 }
 
 /* Commit a change with the place, before publishing it or replying to
@@ -1325,7 +1332,7 @@ void qoo_reopen_changed(struct qoo_server *server) {
 		for (int i = 0; i < QOO_SPAWN_TABLE; i++) {
 			server->spawns[i].reopen_id[0] = '\0';
 		}
-		qoo_homes_update(server, false, "");
+		qoo_homes_update(server, false, "", false);
 		if (!save_file(r->path, r->tmp, "")) wlr_log(WLR_ERROR, "Could not forget the apps to reopen");
 		qoo_panel_update(server);
 	}
@@ -1336,6 +1343,7 @@ static int tick(void *data) {
 	qoo_plane_flush(r->server);
 	remember(r, false);
 	remember_views(r, false);
+	qoo_homes_tick(r->server);
 	wl_event_source_timer_update(r->timer, 4000);
 	return 0;
 }

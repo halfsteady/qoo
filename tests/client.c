@@ -40,7 +40,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -809,6 +811,18 @@ static void obey(struct wl_display *display, char *line) {
 	} else if (!strcmp(word[0], "env")) {
 		const char *value = getenv(word[1]);
 		say("env %s %s", word[1], value ? value : "");
+	} else if (!strcmp(word[0], "tell")) { // (qoo itself, through its control socket)
+		struct sockaddr_un at = {.sun_family = AF_UNIX};
+		char said[600], back[600];
+		const char *path = getenv("QOO_SOCKET");
+		snprintf(at.sun_path, sizeof(at.sun_path), "%s", path ? path : "");
+		int length = snprintf(said, sizeof(said), "notify %s %s\n", word[1], word[2]);
+		int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+		if (fd >= 0 && !connect(fd, (struct sockaddr *)&at, sizeof(at)) &&
+				write(fd, said, (size_t)length) == length && read(fd, back, sizeof(back) - 1) > 0) {
+			say("told");
+		}
+		if (fd >= 0) close(fd);
 	} else if (!strcmp(word[0], "panel") && layers) {
 		panel_new(word[1], word[2]);
 	} else if (!strcmp(word[0], "part") && parts && by_name(word[2])) {

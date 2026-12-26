@@ -762,8 +762,12 @@ static bool launcher_activate(struct qoo_launcher *launcher) {
 			qoo_overview_open(cursor);
 			return false;
 		} else if (app->builtin == QOO_APP_LOCK) {
+			/* (It may have been open since before they were no longer an admin.) */
+			bool may = !qoo_lent(cursor) && (!cursor->own || qoo_cursor_admin(cursor));
 			qoo_launcher_close(cursor);
-			qoo_lock(server);
+			if (may) {
+				qoo_lock(server);
+			}
 			return false;
 		} else {
 			qoo_reopen_start(cursor, app, false);

@@ -75,13 +75,13 @@ static void say_status(struct viewer *viewer, const struct wire_status *status) 
 	struct wire_status before = viewer->said;
 	viewer->said = *status;
 	if (!status->capture && before.capture) {
-		say("the Mac does not let its host see windows: allow it Screen Recording "
-			"in System Settings, Privacy & Security");
+		say("Qoo Mac Host may not see windows yet. At the Mac, allow it Screen "
+			"Recording: System Settings, Privacy & Security");
 	}
 	if (status->input == before.input) {
 		// (known)
 	} else if (status->input == WIRE_INPUT_ALLOWED) {
-		say("the Mac lets you type and click in its apps now");
+		say("you can type and click in its windows now");
 	} else if (status->input == WIRE_INPUT_NEVER && before.input == WIRE_INPUT_ALLOWED &&
 			viewer->told) {
 		say("typing and clicking from here was switched off at the Mac");
@@ -89,8 +89,8 @@ static void say_status(struct viewer *viewer, const struct wire_status *status) 
 		fprintf(stderr, "qoo-mac: this is only for looking: the Mac's host does "
 			"not type or click\n");
 	} else if (status->input == WIRE_INPUT_FORBIDDEN) {
-		say("the Mac does not let its host type and click: allow it Accessibility "
-			"in System Settings, Privacy & Security");
+		say("Qoo Mac Host may not type and click yet. At the Mac, allow it "
+			"Accessibility: System Settings, Privacy & Security");
 	}
 	if (status->session && status->session != before.session) {
 		fprintf(stderr, "qoo-mac: the Mac is %s\n",
@@ -113,15 +113,20 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		if (body.bad) {
 			return false;
 		}
+		bool waits = reason == WIRE_BYE_DONE && viewer->stay && viewer->known;
 		if (!viewer->lost && text.length) {
-			say("the Mac says goodbye: %s", words(text));
+			const char *why = words(text);
+			size_t length = strlen(why);
+			length -= waits && length && why[length - 1] == '.';
+			say(waits ? "%.*s. Its windows come back by themselves if it starts "
+				"again in the next ten minutes" : "%.*s", (int)length, why);
 		} else if (!viewer->lost) {
 			fprintf(stderr, "qoo-mac: the Mac says goodbye\n");
 		}
 		link_deafen(viewer->link);
 		if (reason == WIRE_BYE_NOT_ALLOWED && viewer->known) {
 			viewer->parted = true; // (it is busy, or nothing is shared: that may change)
-		} else if (reason == WIRE_BYE_DONE && viewer->stay && viewer->known) {
+		} else if (waits) {
 			viewer->parted = true;
 			viewer->staying = STAY_SECONDS;
 		} else {
@@ -215,9 +220,11 @@ bool host_message(void *data, uint16_t kind, uint32_t id, struct wire_in body) {
 		if (!wire_get_notice(body, &notice)) {
 			return false;
 		}
-		say("from the Mac: %s", words(notice.text));
 		if ((window = window_by_id(viewer, id))) {
 			window->said |= 1 << WIRE_RESULT_NO_TURN; // (it knows better than we do)
+			say_of(window->instance->app->bundle, "%s", words(notice.text));
+		} else {
+			say("%s", words(notice.text));
 		}
 		return true;
 	}
@@ -473,7 +480,7 @@ int main(int argc, char *argv[]) {
 	}
 	const char *whose = viewer.socket ? viewer.socket : viewer.mac;
 	if (notify) {
-		say_with_notifications(whose);
+		say_with_notifications(viewer.mac);
 	}
 	if (no_launcher) {
 		int lock = launcher_lock(false, stderr);

@@ -82,7 +82,8 @@ enum qoo_level qoo_level_chosen(struct qoo_server *server, bool agent) {
 		how = getenv("QOO_AGENT_WINDOWS");
 	}
 	int level = how ? agent ? qoo_level_lent(how) : qoo_level_by_name(how) : -1;
-	return level > QOO_UNSAID ? (enum qoo_level)level : QOO_USUAL;
+	return level > QOO_UNSAID ? (enum qoo_level)level :
+		server->settings_unread ? QOO_NOTHING : QOO_USUAL; // (it may have been a limit)
 }
 
 struct qoo_person *qoo_person_new(struct qoo_server *server, const char *name) {

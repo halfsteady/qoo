@@ -203,7 +203,9 @@ pictures at all, as a first try on a real one showed.
 **When something is wrong**, say it in words: Screen Recording not allowed,
 Accessibility not allowed, the Mac is locked, the Mac is asleep. What is started
 from a launcher has no terminal to say it in, so it says it in a notification in
-qoo (`--notify`, which launcher entries have).
+qoo (`--notify`, which launcher entries have). There is one at a time, as what was
+said before is often no longer so, and it is for whoever has that window: of windows
+on somebody's own desktop nothing is said on a monitor.
 
 **When the line breaks, the windows stay.** They turn grey where they are, and
 their titles say that the Mac cannot be reached. `qoo-mac` tries again after one

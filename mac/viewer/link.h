@@ -25,8 +25,9 @@ struct link_handler {
 /* Through a socket on this machine. */
 struct link *link_to_socket(struct wl_event_loop *loop, const char *path,
 	const struct link_handler *handler, void *data);
-/* Through a program's input and output (ssh). */
-struct link *link_to_program(struct wl_event_loop *loop, char *const argv[],
+/* Through a program's input and output (ssh). What it says of itself goes where this
+ * program's own words go, or, `quiet`, nowhere. */
+struct link *link_to_program(struct wl_event_loop *loop, char *const argv[], bool quiet,
 	const struct link_handler *handler, void *data);
 /* Says why, as far as that goes without waiting. (link_destroy is still to
  * come.) A message that makes no sense is answered like this by itself. */

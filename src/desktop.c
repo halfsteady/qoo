@@ -257,7 +257,8 @@ static void settle(struct qoo_server *server) {
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &server->cursors, link) {
 		/* A program's cursor that has been kept off the desktop it is on
-		 * moves to one it may use: the one showing, for preference. */
+		 * moves to one it may use: the one showing, for preference. (Somebody
+		 * with a desktop of their own has that, when there is no other.) */
 		struct qoo_output *at = NULL;
 		int on = qoo_cursor_desktop(cursor, &at);
 		if (qoo_cursor_roams(cursor) && at && !wlr_box_empty(&at->box) &&
@@ -273,6 +274,11 @@ static void settle(struct qoo_server *server) {
 					to = qoo_desktop_open_to(other, d, cursor) ? d : -1;
 					at = to >= 0 ? other : at;
 				}
+			}
+			if (to < 0 && cursor->own && !cursor->fence && (other = qoo_home_of(cursor->who)) &&
+					other != at && qoo_desktop_open_to(other, 0, cursor)) {
+				at = other;
+				to = 0;
 			}
 			if (to >= 0) {
 				qoo_launcher_close(cursor);
@@ -571,8 +577,8 @@ static void cursor_go(struct qoo_cursor *cursor, struct qoo_output *output,
 		return;
 	}
 	struct qoo_toplevel *with = take && at == output && cursor->focus && !cursor->focus->sticky &&
-		!cursor->focus->fullscreen && qoo_toplevel_with(cursor->focus, cursor) ?
-		cursor->focus : NULL;
+		!cursor->focus->fullscreen && qoo_toplevel_with(cursor->focus, cursor) &&
+		qoo_may(cursor, cursor->focus, QOO_MOVE) ? cursor->focus : NULL;
 	qoo_launcher_close(cursor);
 	qoo_cursor_end_interactive(cursor);
 	if (take || visit || !qoo_drag_turn(cursor)) {
@@ -620,6 +626,13 @@ static void cursor_go(struct qoo_cursor *cursor, struct qoo_output *output,
 /* The monitor shows somebody's own desktop from now on, over one that is there for that
  * alone. (`by` is the one who wants to see it.) */
 bool qoo_desktop_cover(struct qoo_output *output, struct qoo_cursor *by) {
+	/* What others here are dragging stays where it is: it has no place on that one. */
+	struct qoo_cursor *cursor;
+	wl_list_for_each(cursor, &output->server->cursors, link) {
+		if (cursor->grabbed && cursor->grabbed->output == output) {
+			qoo_cursor_end_interactive(cursor);
+		}
+	}
 	sweep_held++;
 	int made = qoo_desktop_insert(output, output->ndesktops, "", QOO_VISIT);
 	if (made >= 0) {
@@ -664,7 +677,7 @@ void qoo_desktop_go(struct qoo_output *output, int desktop,
 		return; // (kept off that one)
 	}
 	if (take && by && by->focus && by->focus->output == output &&
-			qoo_toplevel_showing(by->focus)) {
+			qoo_toplevel_showing(by->focus) && qoo_may(by, by->focus, QOO_MOVE)) {
 		by->focus->desktop = desktop; // (it is shown again in a moment)
 		by->focus->home.screen[0] = '\0';
 	}
@@ -1071,13 +1084,13 @@ static int open_count(struct qoo_output *output, struct qoo_person *who) {
 
 /* How many are left to them, if this screen's change: one who is at the main
  * screen has nothing from what another one shows. Anybody else goes to any that
- * is on, unless they are fenced in. */
+ * is on, unless they are fenced in; and to their own. */
 static int left_to(struct qoo_person *who, struct qoo_output *output) {
 	struct qoo_cursor *cursor = qoo_person_cursor(who);
 	if (who->seat) {
 		return open_count(output, who);
 	}
-	int n = 0;
+	int n = (!cursor || !cursor->fence) && qoo_home_of(who);
 	struct qoo_output *other;
 	wl_list_for_each(other, &who->server->outputs, link) {
 		n += !wlr_box_empty(&other->box) && (!cursor || !cursor->fence ||
@@ -1423,7 +1436,7 @@ static const char *desktop_say(struct qoo_output *output, int desktop, struct qo
 		return "The list of permissions for this desktop is full. Remove one before adding another.";
 	}
 	/* (Taking back that they may be here can come to the same.) */
-	if (who && !who->outside && had > 0 && left_to(who, output) == 0) {
+	if (who && !who->outside && !output->home && had > 0 && left_to(who, output) == 0) {
 		qoo_access_say(access, who->id, before);
 		return "It is the last desktop they may be on. Let them onto another one first.";
 	}
