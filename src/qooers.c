@@ -2299,6 +2299,11 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 	}
 	app->keys = true;
 	// Only a visible field can take the keys. A name editor or picker has them first.
+	if (sym == XKB_KEY_Escape && app->aside == ASIDE_INVITE && !app->asks.does) {
+		/* Leave the list and its search just as they were under Invite. */
+		back_to_list(app);
+		return anew(launcher);
+	}
 	if (app->searchable && !app->asks.does && piece_named(app, "find")) {
 		bool field = !strcmp(app->lit, "find");
 		if (field && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter || sym == XKB_KEY_Down)) {

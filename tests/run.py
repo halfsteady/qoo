@@ -27105,6 +27105,30 @@ def test_the_table_of_qooers_keeps_its_headings(s):
         assert "pick-title" not in ids(), size
 
 
+def test_invite_escape(s):
+    """Escape returns to the Invite button, also with a filter on the list."""
+    for i in range(12):
+        s.cmd("person", "new", text=f"Person {i}")
+    phone = Own(s, "Alex", "390x844")
+    s.cmd("person", phone.who, "admin", "on")
+    for c in (1, phone.cursor):
+        for find in ("", "Person"):
+            qooers(s, cursor=c)
+            if find:
+                s.type(c, find)
+            click_row(s, "invite", c)
+            assert sheet_row(s, "step-1", c)
+            s.cmd("key", c, "Escape")
+            back = sheet(s, c)
+            assert back and back["at"] == "invite", back
+            assert sheet_row(s, "invite", c)["visible"]
+            if find:
+                assert sheet_row(s, "find", c)["label"] == find
+                s.cmd("key", c, "Escape")
+            s.cmd("key", c, "Escape")
+            assert not sheet(s, c)
+
+
 def test_inviting_somebody(s):
     """How somebody else comes in is said in three steps, with the address if whoever
     opened that has said so: qoo itself does not know of it."""
@@ -30569,7 +30593,7 @@ TESTS = [
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
     test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
-    test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
+    test_confirm_forgetting, test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_invite_escape, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
     test_permissions_on_a_small_screen, test_sheets_on_a_phone, test_question_buttons_on_a_phone,
     test_who_is_at_the_other_end, test_the_gate_closes, test_https_at_the_door, test_owner_at_the_main_screen, test_signing_in_at_the_door, test_coming_in_as_somebody_else, test_text_from_outside,
