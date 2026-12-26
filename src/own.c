@@ -1054,6 +1054,13 @@ void qoo_own_moved(struct qoo_cursor *cursor) {
 		if (!audience->own || audience->moved) {
 			continue;
 		}
+		/* A visit uses the monitor's pointers. With nobody else's tag
+		 * to fade and no drag icon to move or clear, nothing in the
+		 * picture of the home changes when its pointer moves. */
+		if (audience->visiting && audience->cursor == cursor && !audience->nother &&
+				!audience->carried && !(cursor->pointer_cseat && cursor->pointer_cseat->drag_icon)) {
+			continue;
+		}
 		bool there = audience->cursor == cursor ||
 			(at && at == audience->output && desktop == audience->desktop);
 		for (int i = 0; i < audience->nother && !there; i++) {

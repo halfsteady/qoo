@@ -19375,6 +19375,27 @@ def test_visit_locked(s):
 test_visit_locked.env = {"QOO_LOCK_PASSWORD": "open sesame"}
 
 
+def test_visit_drag_icon(s):
+    """The pointer on a monitor belongs to the monitor, but the icon it carries
+    must still move in the picture of the home, even if nobody else is there."""
+    alex = Own(s, "Alex", "1600x900", home=True)
+    paper = Told(s, alex.cursor)
+    paper.new("draft")
+    desk = Desk(s)
+    at_desk_visit(s, desk, alex.who)
+    s.cmd("audience", alex.id, "end")
+    paper.do("icon", "draft", "f11bc5")
+    start_carry(s, paper, "draft", desk.spot("draft", 90, 90))
+    for x, y in [(550, 300), (780, 550)]:
+        desk.cmd("move", x, y)
+        wait_for(lambda: near(shot_pixel(s.cmd("shot", "screen", "HEADLESS-1"), x + 60, y + 5), ICON, 3),
+                 "the drag icon to follow the monitor pointer")
+    drag_picture(s, (550, 300), showing=False)
+    desk.cmd("key", "Escape")
+    desk.cmd("button", "left", "up")
+    wait_for(lambda: not has_icon(shot_image(s.cmd("shot", "screen", "HEADLESS-1"))), "the icon to go")
+
+
 def test_visit_drag(s):
     """What is dragged from one app to another in somebody's own desktop at the monitor gets
     there. If the desktop goes meanwhile the drag is off, and the mouse is free."""
@@ -28243,7 +28264,7 @@ TESTS = [
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
     test_homes_in_the_bar, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
-    test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag, test_visit_other_monitor,
+    test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
