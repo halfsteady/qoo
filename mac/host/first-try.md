@@ -6,7 +6,7 @@ wait for the [server trial with --macs](../README.md#connecting-a-mac-from-the-b
 Use a private qoo desktop. Anyone on it can see the window.
 
 **Install.** Quit Qoo Mac Host from the Qoo menu. From the root of a clean
-qoo checkout tracking the `own-secure-door` branch containing this guide, run
+qoo checkout on `main`, run
 
 ```sh
 git pull --ff-only && make -C mac/host PAIRING=1 install
