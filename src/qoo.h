@@ -1173,6 +1173,7 @@ void qoo_notify_dismiss(struct qoo_server *server, uint32_t id);
 void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 	double lx, double ly);
 uint32_t qoo_notify_at(struct qoo_server *server, double lx, double ly);
+void qoo_banner_press(struct qoo_cursor *cursor, uint32_t id, uint32_t button);
 bool qoo_notify_may(struct qoo_cursor *cursor, uint32_t id);
 void qoo_notify_forget_cursor(struct qoo_server *server, uint32_t cursor);
 void qoo_notify_relayout(struct qoo_server *server, bool redraw);

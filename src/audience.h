@@ -56,6 +56,14 @@ struct watcher { // a program that came in by their door
 	struct wl_listener destroy;
 };
 
+#define BANNER_LIMIT 3
+struct banner {
+	uint32_t id;
+	uint64_t version;
+	struct wlr_scene_buffer *node;
+	int dense;
+};
+
 struct qoo_audience {
 	struct wl_list link;
 	struct qoo_server *server;
@@ -116,6 +124,9 @@ struct qoo_audience {
 	struct wlr_scene_tree *over;   // all that is in front of the windows
 	struct wlr_scene_rect *side[4]; // round a desktop that ends in the picture
 	struct wlr_scene_rect *snap;   // where the window they carry would go
+	struct banner banners[BANNER_LIMIT]; // in order, oldest first, only in this picture
+	int nbanners;
+	bool banners_hidden;
 	struct wlr_scene_tree *people;
 	struct wlr_scene_buffer *notice;
 	int noticed; // which message it says (own.c)
@@ -135,6 +146,10 @@ bool qoo_visit_asleep(struct qoo_visit *visit);
 struct wlr_box qoo_audience_spot_of(struct qoo_audience *audience, const struct item *item);
 void qoo_audience_frame(struct qoo_audience *audience, struct qoo_toplevel *toplevel,
 	struct wlr_box *frame);
+
+/* notify.c */
+void qoo_banners_layout(struct qoo_audience *audience);
+uint32_t qoo_banner_at(struct qoo_audience *audience, double x, double y);
 
 /* own.c */
 bool qoo_own_begin(struct qoo_audience *audience);

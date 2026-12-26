@@ -3198,7 +3198,7 @@ def test_recent_notifications(s):
     wait_for(lambda: not recent_dot(s, alex), "opening the list to clear the dot")
     assert not sheet_row(s, "notice-1", alex.cursor)["enabled"]
     click_row(s, "clear", alex.cursor)
-    assert any(n["id"] == mine for n in s.notifications())
+    assert not any(n["id"] == mine for n in s.notifications())
     s.cmd("dismiss", mine)
     assert not recent(alex.cursor)
     alex.cmd("sheet", "close")
@@ -20344,6 +20344,58 @@ def app_banner(image):
     return image.crop((image.width - 300, 54, image.width - 32, 96)).tobytes()
 
 
+def test_banner_on_a_shared_desktop(s):
+    """Direct mail follows a person's screen even on a shared desktop.
+    A guest looking at that desktop sees nothing of it."""
+    from PIL import ImageChops
+    alex = Own(s, "Alex", "390x844")
+    alex.cmd("move", 30, 750)
+    guest = s.cmd("audience", "new", "HEADLESS-1", 1, "Bea")["audience"]["id"]
+    other = lambda: app_banner(shot_image(s.cmd("shot", "audience", guest)))
+    top = lambda: alex.picture().crop((0, 36, 390, 340))
+    empty, before = top(), other()
+    s.cmd("notify", alex.cursor, text="Draft saved")
+    assert not s.notifications() and other() == before
+    box = wait_for(lambda: ImageChops.difference(empty, top()).getbbox(), "the private banner")
+    assert box[0] == 12 and box[2] == 378 and 0 < box[1] < 25, box
+    alex.cmd("click", 160, 36 + (box[1] + box[3]) // 2)
+    alex.cmd("move", 30, 750)
+    wait_for(lambda: top().tobytes() == empty.tobytes(), "the banner to go", timeout=1)
+    assert recent_dot(s, alex)
+    alex.cmd("click", *alex.item("clock"))
+    assert "Draft saved" in sheet_row(s, "notice-1", alex.cursor)["label"]
+
+
+def test_three_banners(s):
+    """The fourth sender displaces the oldest card. All three expire,
+    leaving just the unread dot and the entries in the clock."""
+    alex = Own(s, "Alex", "390x844", home=True)
+    apps = [Told(s, alex.cursor) for _ in range(4)]
+    for i, app in enumerate(apps):
+        app.new(f"Window-{i}")
+    alex.cmd("move", 30, 750)
+    region = lambda: alex.picture().crop((24, 44, 366, 370))
+    empty = region()
+    for i, app in enumerate(apps):
+        app.do("tell", "self:told", f"Update-{i}")
+        assert app.heard("told")
+        if i == 2:
+            first = region()
+    after = region()
+    def row(image, i):
+        return image.crop((0, 10 + 64 * i, 342, 52 + 64 * i)).tobytes()
+    for i in range(3):
+        assert row(after, i) != row(empty, i)
+        if i < 2:
+            assert row(after, i) == row(first, i + 1)
+    assert row(after, 3) == row(empty, 3)
+    wait_for(lambda: region().tobytes() == empty.tobytes(), "the three cards to expire", timeout=8)
+    assert recent_dot(s, alex)
+    alex.cmd("click", *alex.item("clock"))
+    for i in range(4):
+        assert f"Update-{3 - i}" in sheet_row(s, f"notice-{i + 1}", alex.cursor)["label"]
+
+
 def test_own_app_banner(s):
     """An update from one app replaces its banner. The right button puts it
     away and the left one also takes this person to the app."""
@@ -29330,6 +29382,7 @@ TESTS = [
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,
     test_homes_first_hint, test_homes_reopen_minimized, test_homes_reopen_visitor,
     test_own_app_banner, test_shared_home_app_banner,
+    test_banner_on_a_shared_desktop, test_three_banners,
     test_notify_self, test_homes_later_windows, test_take_needs_the_right_to_move,
     test_visit_leaves_what_others_hold, test_homes_and_no_shared_desktop, test_unplugged_while_visiting,
     test_an_old_apps_list_locks_nothing, test_view_to_nothing, test_settings_unread,

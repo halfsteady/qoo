@@ -16,7 +16,7 @@
 #endif
 
 #include "qoo.h"
-#include "shell.h"
+#include "audience.h"
 
 #define TOAST_GAP 8
 #define TOAST_MARGIN 12
@@ -95,6 +95,7 @@ enum close_reason {
 };
 
 static void notify_layout(struct qoo_notify *notify);
+static void banners_changed(struct qoo_server *server, struct toast *arrival);
 
 /* ---- drawing ----------------------------------------------------------- */
 
@@ -119,10 +120,9 @@ static int button_height(struct toast *toast) {
 	return output && qoo_phone_area(&output->usable) ? 40 : 30;
 }
 
-static void toast_render(struct toast *toast) {
-	if (toast->history_only) return;
+static void toast_draw(struct toast *toast, int wide, double scale) {
 	const int pad = 12, icon = 32;
-	int text_x = pad + 4 + icon + 10, wide = toast_width(toast);
+	int text_x = pad + 4 + icon + 10;
 	int text_w = wide - text_x - pad;
 	bool has_app = toast->app && toast->app[0];
 	bool has_body = toast->body && toast->body[0];
@@ -143,7 +143,7 @@ static void toast_render(struct toast *toast) {
 		(toast->question ? toast->button_h + pad : 0);
 
 	struct wlr_buffer *buffer;
-	cairo_t *cr = qoo_canvas_begin(wide, height, &buffer);
+	cairo_t *cr = qoo_canvas_begin_at(scale, wide, height, &buffer);
 	if (!cr) {
 		return;
 	}
@@ -202,6 +202,10 @@ static void toast_render(struct toast *toast) {
 
 	qoo_scene_set_buffer(toast->node, buffer);
 	wlr_buffer_drop(buffer);
+}
+
+static void toast_render(struct toast *toast) {
+	if (!toast->history_only) toast_draw(toast, toast_width(toast), 1);
 }
 
 /* The screen a toast belongs on, if that screen is still around. */
@@ -383,6 +387,7 @@ static void toast_destroy(struct toast *toast, enum close_reason reason) {
 	qoo_signin_closed(notify->server, id);
 	notify_emit_closed(bus, id, reason);
 	notify_layout(notify);
+	banners_changed(notify->server, NULL);
 	qoo_notices_changed(notify->server);
 	struct qoo_cursor *cursor;
 	wl_list_for_each(cursor, &notify->server->cursors, link) {
@@ -645,7 +650,7 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid,
 		 * it returns to. The temporary visit is never in history. */
 		d = qoo_output_front(out);
 	}
-	bool private = out && out->home;
+	bool private = (out && out->home) || (from && from->own && !from->visits);
 	if (client) {
 		wl_list_for_each(w, &server->toplevels, link) {
 			if (w->mapped && w->cseat == client && w->output && w->output->home) {
@@ -767,6 +772,7 @@ int qoo_notice_open(struct qoo_cursor *by, uint64_t versions[QOO_RECENT]) {
 	}
 	if (h) {
 		h->opened = by->server->notify->version;
+		if (by->own) banners_changed(by->server, NULL);
 		qoo_panel_notices(by);
 	}
 	return count;
@@ -780,6 +786,112 @@ static struct notice *notice_of(struct qoo_cursor *by, uint64_t version) {
 		}
 	}
 	return NULL;
+}
+
+/* A private banner is a view of a live message, never a second copy of
+ * its text or an extra clock. The history belongs to this person, the
+ * scene node to this picture. Neither survives a change of recipient. */
+static void banner_drop(struct qoo_audience *a, int i) {
+	struct banner *b = a->banners + i;
+	if (b->node) wlr_scene_node_destroy(&b->node->node);
+	a->nbanners--;
+	memmove(b, b + 1, (size_t)(a->nbanners - i) * sizeof(*b));
+	a->banners[a->nbanners] = (struct banner){0};
+}
+
+void qoo_banners_layout(struct qoo_audience *a) {
+	int width = a->width - 2 * TOAST_MARGIN;
+	struct wlr_box area = {.width = a->width, .height = a->height};
+	if (width > TOAST_WIDTH && !qoo_phone_area(&area)) width = TOAST_WIDTH;
+	a->banners_hidden = a->cursor->launcher != NULL;
+	int y = a->server->panel_height + TOAST_MARGIN;
+	for (int i = 0; i < a->nbanners;) {
+		struct banner *b = a->banners + i;
+		struct toast *t = toast_by_id(a->server->notify, b->id);
+		struct notice *n = notice_of(a->cursor, b->version);
+		if (!t || t->version != b->version || !n ||
+				n->version <= a->cursor->who->history->opened || !readable(a->cursor, n, false, NULL)) {
+			banner_drop(a, i);
+			continue;
+		}
+		if (!b->node) {
+			b->node = wlr_scene_buffer_create(a->over, NULL);
+			wlr_scene_node_place_below(&b->node->node, &a->people->node);
+		}
+		if (width > 96 && (b->node->dst_width != width || b->dense != a->dense)) {
+			struct toast copy = *t;
+			copy.node = b->node;
+			toast_draw(&copy, width, a->dense);
+			b->dense = a->dense;
+		}
+		int h = b->node->dst_height;
+		wlr_scene_node_set_position(&b->node->node, a->width - TOAST_MARGIN - width, y);
+		wlr_scene_node_set_enabled(&b->node->node, !a->banners_hidden &&
+			width > 96 && h && y + h + TOAST_MARGIN <= a->height);
+		y += h + TOAST_GAP;
+		i++;
+	}
+}
+
+static void banners_changed(struct qoo_server *server, struct toast *arrival) {
+	struct qoo_audience *a;
+	wl_list_for_each(a, &server->audiences, link) {
+		if (!a->own || a->visiting || !a->cursor || !a->people) continue;
+		if (arrival && arrival->history_only && notice_of(a->cursor, arrival->version)) {
+			int i = 0;
+			for (; i < a->nbanners; i++) {
+				struct toast *old = toast_by_id(server->notify, a->banners[i].id);
+				if (old && (old == arrival || (arrival->client ?
+						old->client == arrival->client : !old->client &&
+						old->source == arrival->source && !strcmp(old->app, arrival->app)))) {
+					break;
+				}
+			}
+			if (i == a->nbanners && i == BANNER_LIMIT) {
+				banner_drop(a, 0);
+				i--;
+			}
+			if (i == a->nbanners) {
+				a->nbanners++;
+			} else if (a->banners[i].node) {
+				wlr_scene_node_destroy(&a->banners[i].node->node);
+			}
+			a->banners[i] = (struct banner){.id = arrival->id, .version = arrival->version};
+		}
+		if (a->nbanners) qoo_banners_layout(a);
+	}
+}
+
+uint32_t qoo_banner_at(struct qoo_audience *a, double x, double y) {
+	if (!a->nbanners || a->cursor->launcher || !a->over->node.enabled) return 0;
+	for (int i = 0; i < a->nbanners; i++) {
+		struct banner *b = a->banners + i;
+		struct wlr_scene_buffer *node = b->node;
+		struct wlr_box box = {node->node.x, node->node.y, node->dst_width, node->dst_height};
+		if (node->node.enabled && wlr_box_contains_point(&box, x, y)) return b->id;
+	}
+	return 0;
+}
+
+void qoo_banner_press(struct qoo_cursor *by, uint32_t id, uint32_t button) {
+	struct qoo_audience *a = qoo_audience_by_id(by->server, by->guest);
+	if (!a || a->cursor != by) return;
+	for (int i = 0; i < a->nbanners; i++) {
+		if (a->banners[i].id != id) continue;
+		uint64_t version = a->banners[i].version;
+		banner_drop(a, i);
+		qoo_banners_layout(a);
+		struct notice_target target = {0};
+		struct notice *n = notice_of(by, version);
+		struct toast *t = toast_by_id(by->server->notify, id);
+		if (button != BTN_LEFT || !t || t->version != version || !n ||
+				!readable(by, n, false, &target)) return;
+		/* A reader can go and look. Only a person allowed to use the
+		 * app may ask it to act, just as in Notifications. */
+		if (t->default_action) qoo_notice_press(by, version, NOTICE_CLICK);
+		if (target.only) qoo_desktop_visit(by, target.only);
+		return;
+	}
 }
 
 void qoo_notice_time(struct qoo_cursor *by, uint64_t version, char *buf, size_t size) {
@@ -988,6 +1100,7 @@ static uint32_t notify_show(struct qoo_notify *notify, struct notify_bus *bus,
 	toast->output = wlr_output ? wlr_output->data : NULL;
 	toast_render(toast);
 	notify_layout(notify);
+	if (!question) banners_changed(server, toast);
 	return toast->id;
 }
 

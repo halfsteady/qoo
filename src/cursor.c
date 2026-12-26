@@ -1488,7 +1488,11 @@ void qoo_cursor_button(struct qoo_cursor *cursor, uint32_t time,
 	if (hit.part == QOO_HIT_TOAST) {
 		/* (Even with a launcher of its own open: the question whether to lend
 		 * a cursor comes up while Settings is, and the answer must count.) */
-		qoo_notify_click(cursor, hit.toast_id, button, lx, ly);
+		if (cursor->own) {
+			qoo_banner_press(cursor, hit.toast_id, button);
+		} else {
+			qoo_notify_click(cursor, hit.toast_id, button, lx, ly);
+		}
 		return;
 	}
 	if (cursor->launcher) {
