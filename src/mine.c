@@ -99,7 +99,7 @@ static int who_words(const struct qoo_qooers *app, struct qoo_toplevel *window, 
 		if (n == 1) {
 			snprintf(but, sizeof(but), one_does[its], qoo_person_called(one));
 		} else if (n) {
-			snprintf(but, sizeof(but), "%d not as all", n);
+			snprintf(but, sizeof(but), "%d exceptions", n);
 		}
 		snprintf(text, size, "%s%s%s", all[usual], n ? ", " : "", but);
 	}
@@ -325,15 +325,16 @@ static void build_all(struct qoo_qooers *app, struct qoo_server *server) {
 	wl_list_for_each(window, &server->toplevels, link) {
 		home += app->tab == TAB_ALL && !app->find[0] && whole(window) && qoo_home_untold(by_of(app), window);
 	}
-	const char *untold = !home ? NULL : "What people have on desktops of their own is not listed here: "
-		"others can see this screen.";
+	const char *untold = !home ? NULL :
+		"Windows on personal desktops are hidden because others can see this screen.";
 	if (!n) {
 		if (some && little) {
 			y = add_controls(app, PANE_PAGE, total, widgets, x, y, w);
 		}
-		y = qoo_page_text(app, PANE_PAGE, app->find[0] ? "No window is called that." : app->tab == TAB_ALL ?
-			untold ? "Nothing is open on the desktops for all." : "Nothing is open." : "Nothing of yours is open. What you open is here then, on whichever "
-			"desktop it is, and you can say who else may use it.", x, y + 6, w);
+		y = qoo_page_text(app, PANE_PAGE, app->find[0] ? "No matching windows." : app->tab == TAB_ALL ?
+			untold ? "Nothing is open on the shared desktops." : "Nothing is open." :
+			"Nothing of yours is open. Windows you open on any desktop appear here. "
+			"Choose one to share it.", x, y + 6, w);
 		if (untold) {
 			qoo_page_text(app, PANE_PAGE, untold, x, y + 8, w);
 		}
@@ -511,8 +512,7 @@ static int add_others(struct qoo_qooers *app, struct qoo_toplevel *window, int x
 		if (!other(who, owner) || (home && !qoo_desktop_open_to_person(home, 0, who))) {
 			continue;
 		} else if (n++ == 0) {
-			y = qoo_page_head(app, PANE_PAGE, home ? "People who may come there" : window ?
-				"One by one" : "Always different for", x, y, w);
+			y = qoo_page_head(app, PANE_PAGE, home ? "People with desktop access" : "By person", x, y, w);
 		}
 		char id[48], label[80];
 		enum qoo_level level = level_for(app, window, who);
@@ -521,7 +521,7 @@ static int add_others(struct qoo_qooers *app, struct qoo_toplevel *window, int x
 		snprintf(label, sizeof(label), "%s%s", said || app->narrow || fixed || who->outside ? "" :
 			"as everyone: ", qoo_level_short(level));
 		if (!said && !fixed && !who->outside && window && level != level_for(app, window, NULL)) {
-			snprintf(label, sizeof(label), "%s%s", app->narrow ? "" : "as they may there: ",
+			snprintf(label, sizeof(label), "%s%s", app->narrow ? "" : "on this desktop: ",
 				qoo_level_short(level)); // (an admin lets them do less than all others)
 		}
 		int chip = qoo_page_chip_width(label), room = w - face - 12 - chip - 12;
@@ -594,8 +594,8 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	p->window = window->id;
 	y += h + 14;
 	if (!mine) {
-		snprintf(title, sizeof(title), owner ? "%.60s has opened it, and may do everything with it." :
-			"Whoever has opened it is not known here any more.", owner ? qoo_person_called(owner) : "");
+		snprintf(title, sizeof(title), owner ? "%.60s opened this window and has full control." :
+			"The person who opened this window is no longer listed.", owner ? qoo_person_called(owner) : "");
 		y = qoo_page_text(app, PANE_PAGE, title, x, y, w) + 10;
 	}
 	/* (On a desktop of somebody's own nobody has it who may not come there. What is said
@@ -605,15 +605,16 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	if (home) {
 		char whose[140];
 		qoo_home_words(home, by_of(app), whose, sizeof(whose), false);
-		snprintf(title, sizeof(title), shut ? "It is on %.100s, where nobody else can come but admins." :
-			"It is on %.100s: this is for those who may come there.", whose);
+		snprintf(title, sizeof(title), shut ?
+			"This window is on %.100s. Only the desktop owner and admins have access." :
+			"These settings apply to people with access to %.100s.", whose);
 		y = qoo_page_text(app, PANE_PAGE, title, x, y, w) + 10;
 		if (manage) {
 			const char *label = shut ? "Share the whole desktop…" : "Who may come there…";
 			qoo_page_button(app, PANE_PAGE, DO_HOME_WHO, "home-who", label, shut ? STRONG : PLAIN, x, y,
 				qoo_page_button_width(app, label))->window = window->id;
 			y += h + 8;
-			y = qoo_page_text(app, PANE_PAGE, "That counts for all that is on it.", x, y, w) + 14;
+			y = qoo_page_text(app, PANE_PAGE, "Desktop sharing applies to every window on it.", x, y, w) + 14;
 		}
 	}
 	if (shut) {
@@ -622,11 +623,11 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 			qoo_page_button(app, PANE_PAGE, DO_WIN_MENU, "move", label, PLAIN, x, y,
 				qoo_page_button_width(app, label))->window = window->id;
 			y += h + 8;
-			qoo_page_text(app, PANE_PAGE, "On a desktop for all, others can have it without the rest.",
+			qoo_page_text(app, PANE_PAGE, "Move this window to a shared desktop. The rest stay private.",
 				x, y, w);
 		}
 		app->full[PANE_PAGE] += 12;
-		add_last(app, mine ? "Only you have it." : "Nobody else has it.", DO_NOTHING, "", "", window->id);
+		add_last(app, "This desktop is private.", DO_NOTHING, "", "", window->id);
 		return;
 	}
 	bool some = home && home->desktop_access[0].everyone <= QOO_NOTHING; // (single people come there)
@@ -638,7 +639,7 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	}
 	y = some ? y : add_everyone(app, window, x, y, w) + 10;
 	y = add_others(app, window, x, y, w);
-	qoo_page_text(app, PANE_PAGE, "Admins may do everything, whatever it says here.", x, y, w);
+	qoo_page_text(app, PANE_PAGE, "Admins always have full control.", x, y, w);
 	app->full[PANE_PAGE] += 12;
 	bool only = only_theirs(app, window);
 	add_last(app, fixed ? "Only an admin can change these settings." : only && mine ? "Only you have it." :
@@ -650,20 +651,19 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 
 static void build_gives(struct qoo_qooers *app) {
 	int x = app->narrow ? EDGE : 22, w = app->view[PANE_PAGE].width - 2 * x, y = 14;
-	y = qoo_page_head(app, PANE_PAGE, "What I open is for others to…", x, y, w);
+	y = qoo_page_head(app, PANE_PAGE, "What others can do in new windows", x, y, w);
 	y = add_everyone(app, NULL, x, y, w) + 10;
 	y = add_others(app, NULL, x, y, w);
-	qoo_page_text(app, PANE_PAGE, "Nobody can do more than an admin lets them do on a desktop. Admins "
-		"may do everything.", x, y, w);
+	qoo_page_text(app, PANE_PAGE, "Desktop permissions still apply. Admins always have full control.", x, y, w);
 	app->full[PANE_PAGE] += 12;
 	int n = 0;
 	struct qoo_toplevel *window;
 	wl_list_for_each(window, &by_of(app)->server->toplevels, link) {
 		n += whole(window) && qoo_window_sharer(by_of(app)->who, window);
 	}
-	add_last(app, app->copied[0] ? app->copied : n ? "What is open already stays as it is." :
-		"It counts for all that you open from now on.", n ? DO_GIVE_NOW : DO_NOTHING, "give-now",
-		app->narrow ? "Also what is open" : "Use it for what is open, too", 0);
+	add_last(app, app->copied[0] ? app->copied : n ? "Open windows keep their settings." :
+		"Applies to new windows.", n ? DO_GIVE_NOW : DO_NOTHING, "give-now",
+		app->narrow ? "Apply to open windows" : "Apply to open windows too", 0);
 }
 
 void qoo_mine_build(struct qoo_qooers *app, struct qoo_server *server) {
@@ -719,7 +719,7 @@ void qoo_mine_draw(cairo_t *cr, struct qoo_qooers *app, const struct piece *p, c
 	}
 	int top = b->y + b->height - CARD_TEXT + 6, x = b->x + PAD + 2, room = b->width - 2 * PAD - 4;
 	qoo_icon_draw(cr, icon, name, x, top + 2, 15);
-	qoo_text_draw(cr, "Sans Bold 10", p->label, x + 21, top, room - 21, text_color);
+	qoo_text_name(cr, "Sans Bold 10", p->label, x + 21, top, room - 21, text_color);
 	const double *dot = dots[p->n < 0 || p->n > 3 ? 0 : p->n];
 	cairo_new_path(cr);
 	cairo_arc(cr, x + 7.5, top + 27, 3.6, 0, 2 * M_PI);
@@ -931,8 +931,8 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 		break;
 	case DO_GIVE_NOW: {
 		int n = qoo_person_give_now(by->who);
-		snprintf(app->copied, sizeof(app->copied), n == 1 ? "Done: it is so for the one that is open." :
-			"Done: it is so for all %d that are open.", n);
+		snprintf(app->copied, sizeof(app->copied), n == 1 ? "Done. Updated 1 window." :
+			"Done. Updated %d windows.", n);
 		break;
 	}
 	default:
