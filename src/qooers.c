@@ -1488,13 +1488,13 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		if (page) {
 			qoo_page_fill(cr, b, 9, 1, 1, 1, p->off ? 0.02 : 0.05);
 		}
-		qoo_text_draw(cr, FONT, p->label, b->x + 12, top, b->width - SWITCH_ROOM, p->off ? faint_color : text_color);
+		qoo_text_draw(cr, FONT, p->label, b->x + 12, top, b->width - SWITCH_ROOM, p->off ? dim_color : text_color);
 		if (page) {
 			qoo_text_block(cr, FONT_SMALL, p->note, b->x + 12, top + 1 + qoo_page_high(FONT), b->width - SWITCH_ROOM, 3,
-				p->off ? faint_color : dim_color);
+				dim_color);
 		} else {
 			qoo_text_draw(cr, FONT_SMALL, p->note, b->x + 12, top + qoo_page_high(FONT), b->width - SWITCH_ROOM,
-				p->off ? faint_color : dim_color);
+				dim_color);
 		}
 		struct wlr_box track = {b->x + b->width - 52, b->y + (b->height - 22) / 2, 40, 22};
 		if (p->on) {
@@ -1504,7 +1504,7 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		}
 		cairo_new_path(cr);
 		cairo_arc(cr, track.x + (p->on ? 29 : 11), track.y + 11, 8, 0, 2 * M_PI);
-		cairo_set_source_rgb(cr, 0.95, 0.96, 0.98);
+		cairo_set_source_rgba(cr, 0.95, 0.96, 0.98, p->off ? 0.5 : 1);
 		cairo_fill(cr);
 		break;
 	}

@@ -3721,7 +3721,12 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		if (on || at) {
 			qoo_rounded_rect(cr, x + box.x + 1.5, y + box.y + 1.5, box.width - 3,
 				box.height - 3, 5);
-			if (on && !row->implied) {
+			if (on && never) {
+				/* Fixed on: a neutral ground keeps the word readable
+				 * regardless of the cursor colour. */
+				cairo_set_source_rgb(cr, 0.23, 0.25, 0.30);
+				cairo_fill(cr);
+			} else if (on && !row->implied) {
 				cairo_set_source_rgba(cr, owner[0], owner[1], owner[2], at ? 0.80 : 0.62);
 				cairo_fill(cr);
 			} else {
@@ -3736,8 +3741,8 @@ static void draw_choice(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		const char *font = sheet->touch ? FONT_SMALL : "Sans 9";
 		qoo_text_size(font, row->choice[cell], box.width - 4, &tw, &th);
 		qoo_text_draw(cr, font, row->choice[cell], x + box.x + (box.width - tw) / 2.0,
-			y + box.y + (box.height - th) / 2.0, box.width - 4, never ? faint_color :
-			on ? text_color : dim_color);
+			y + box.y + (box.height - th) / 2.0, box.width - 4, on ? text_color :
+			never ? dim_color : (const float[]){0.79f, 0.81f, 0.86f, 1});
 	}
 	if (row->tail[0]) {
 		draw_tail(cr, row, x + tail.x, y + tail.y, tail.width, tail.height,
@@ -3922,7 +3927,8 @@ static void draw_row(cairo_t *cr, struct qoo_launcher *launcher, int index,
 		notice_draw(cr, sheet, row, x + 12, y + 9);
 		return;
 	}
-	const float *color = row->disabled ? faint_color : row->danger ? danger_color :
+	/* A fixed switch still has to be read. Its track and thumb stay dim. */
+	const float *color = row->disabled ? (row->check >= 0 ? dim_color : faint_color) : row->danger ? danger_color :
 		text_color;
 	qoo_text_size(FONT, "Ag", 0, &tw, &th);
 	double ty = y + (row->h - th) / 2.0;
