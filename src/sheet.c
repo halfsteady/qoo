@@ -3340,14 +3340,16 @@ static bool beside(const struct qoo_sheet *sheet) {
 /* Where each of the things to choose from begins: they are as wide as they need
  * to be, and share what is left. */
 static void lay_choices(const struct qoo_sheet *sheet, struct sheet_row *row) {
-	int width[CHOICES], all = 0;
+	int width[CHOICES], all = 0, shortest = ITEM_TALL;
 	for (int cell = 0; cell < row->nchoices; cell++) {
 		qoo_text_size(sheet->touch ? FONT_SMALL : "Sans 9", row->choice[cell], 0, &width[cell], NULL);
 		all += width[cell];
+		if (width[cell] < shortest) shortest = width[cell];
 	}
 	int room = beside(sheet) ? CHOICE_ROOM : sheet->cw - 24;
-	/* A long screen name must not take the space needed to press "Any". */
-	if (sheet->touch && all && all + row->nchoices * ITEM_TALL > room) {
+	/* Equal space round each label wherever that leaves a full touch
+	 * target. A long screen name must still leave room to press "Any". */
+	if (sheet->touch && all && all + row->nchoices * (ITEM_TALL - shortest) > room) {
 		int spare = room - row->nchoices * ITEM_TALL;
 		for (int cell = 0, before = 0; cell < row->nchoices; cell++) {
 			before += width[cell];

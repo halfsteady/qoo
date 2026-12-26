@@ -810,8 +810,7 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 	// Leave space for two whole rows on a phone on its side.
 	int gap = page->height < 330 ? 2 : GAP;
 	if (page->height < 330) y = 6;
-	y = qoo_page_text(app, PANE_TOP, "What is set for a desktop counts more than what is set in general. "
-		"What is set for a window counts most.", x, y, w) + gap;
+	y = qoo_page_text(app, PANE_TOP, "A desktop's setting counts before the general one, a window's before both.", x, y, w) + gap;
 	bool beside = app->searchable && n > app->columns && w >= 540;
 	int find_w = beside ? w - 280 : w;
 	if (find_w > 360) find_w = 360;
@@ -1553,7 +1552,7 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 			enum qoo_level level = (enum qoo_level)p->n;
 			const double *shade = shades[level < QOO_BOX ? 0 : level < QOO_SEE ? 1 : 2 +
 				qoo_has(level, QOO_MOVE) + qoo_has(level, QOO_USE) + qoo_has(level, QOO_CLOSE)];
-			qoo_page_fill(cr, b, 9, shade[0], shade[1], shade[2], 1);
+			qoo_page_fill(cr, b, 9, shade[0], shade[1], shade[2], p->said || p->on ? 1 : 0.35);
 		}
 		if (p->said) {
 			qoo_page_frame(cr, b, 8, 2, blue, 0.9);
