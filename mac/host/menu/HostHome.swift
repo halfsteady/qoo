@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum HostLocation: String {
-    case outside = "This copy is outside Applications."
+    case outside = "This copy is outside Applications. Move it there and open it again."
     case personal = "Two copies. Running from ~/Applications."
     case shared = "Two copies. Running from /Applications."
 
@@ -72,8 +72,14 @@ struct HostHome: View {
                 VStack(alignment: .leading, spacing: gap) {
                     if let location = model.location {
                         HStack(spacing: 8) {
-                            Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
-                            Text(location.rawValue).font(.callout)
+                            ViewThatFits(in: .horizontal) {
+                                HStack {
+                                    Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
+                                    Text(location.rawValue)
+                                }
+                                Text(location.rawValue).lineLimit(1).minimumScaleFactor(0.88)
+                            }
+                            .font(.callout)
                             Spacer(minLength: 0)
                             Button("Show in Finder") {
                                 NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])

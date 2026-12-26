@@ -83,6 +83,7 @@ private struct UnusedStore: PairStore {
                 model.location = location
                 var size = HostHome.size(apps: model.apps.count)
                 if let height { size.height = height }
+                if name == "outside-narrow" { size.width = 500 }
                 try snapshot(name, size: size, HostHome(model: model, guide: guide).frame(width: size.width, height: size.height))
             }
             func pair(_ name: String, _ step: PairSetup.Step, origin: DoorSite?, address: String = "") throws {
@@ -93,6 +94,7 @@ private struct UnusedStore: PairStore {
                 try home(name, pair: setup, count: 2)
             }
             try home("outside", location: .outside, screen: false)
+            try home("outside-narrow", location: .outside, screen: false)
             try home("two-copies", location: .personal)
             try pair("address", .edit, origin: nil)
             try pair("address-long", .edit, origin: nil, address: long.origin)
