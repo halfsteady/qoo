@@ -1,106 +1,58 @@
 import AppKit
 import SwiftUI
-import SystemConfiguration
 
-#if !QOO_PREVIEW
-@MainActor final class PairWindow: NSObject, NSWindowDelegate {
-    var progress: (TrialStage) -> Void = { _ in }
-    var share: ((DoorSite, String, any PairStore, Bool) -> Bool)?
-    private let store = LocalPairs()
-    private lazy var setup = PairSetup(
-        store: store, computerName: SCDynamicStoreCopyComputerName(nil, nil) as String?
-    ) { _ = NSWorkspace.shared.open($0) }
-    private var window: NSWindow?
-
-    func show() {
-        if window == nil {
-            setup.progress = progress
-            let view = PairView(model: setup, close: { [weak self] in self?.close() },
-                                share: { [weak self] apps in self?.start(apps: apps) })
-            let controller = NSHostingController(rootView: view)
-            controller.sizingOptions = [.minSize, .maxSize, .preferredContentSize]
-            let box = NSWindow(contentViewController: controller)
-            box.title = "Qoo Mac Host"
-            box.styleMask = [.titled, .closable]
-            box.isReleasedWhenClosed = false
-            box.delegate = self
-            box.center()
-            window = box
-        }
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
-    }
-
-    func reviewing(_ site: DoorSite, id: String) -> Bool {
-        window?.isVisible == true && setup.site == site && setup.step == .saved(id)
-    }
-
-    func close() { if window?.isVisible == true { window?.close() } }
-    func windowWillClose(_ notification: Notification) { setup.reset() }
-
-    private func start(apps: Bool) {
-        guard let site = setup.site, case .saved(let id) = setup.step else { return }
-        if share?(site, id, store, apps) == true { close() }
-    }
-}
-#endif
-
+// Setup lives inside the home window. Only explicit host actions share.
 struct PairView: View {
     @ObservedObject var model: PairSetup
-    let close: () -> Void
-    let share: (Bool) -> Void
-
-    private var heading: (String, String) {
-        switch model.step {
-        case .edit: ("Pair with qoo", "link")
-        case .review, .looking: ("Review this Mac", "desktopcomputer")
-        case .connecting, .compare: ("Compare the codes", "number")
-        case .saving: ("Saving this Mac", "key")
-        case .saved: ("Paired", "checkmark.circle.fill")
-        case .confirmForget, .forgetting: ("Forget this pairing?", "trash")
-        case .failed(.forget): ("Couldn’t forget this Mac", "exclamationmark.triangle")
-        case .failed: ("Pairing needs attention", "exclamationmark.triangle")
-        }
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Image(systemName: heading.1).font(.title2).foregroundStyle(Color.accentColor)
-                    .accessibilityHidden(true)
-                Text(heading.0).font(.title.bold()).accessibilityAddTraits(.isHeader)
-                if case .saved(let id) = model.step {
-                    Spacer()
-                    Text("Mac ID · \(id.suffix(6))").monospacedDigit()
-                }
-            }
+        VStack(alignment: .leading, spacing: 8) {
             if let site = model.site {
                 Text(verbatim: site.origin).font(.headline).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel("qoo site, \(site.origin)")
             }
-            content
+            if let site = model.site, case .saved = model.step {
+                HStack {
+                    Link("Manage Macs on qoo", destination: site.approvalPage)
+                    Spacer()
+                    Button("Another Site") { model.reset(); model.address = "" }
+                    Button("Forget…") { model.requestForget() }
+                }.buttonStyle(.link)
+            } else {
+                content
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(24).frame(width: 500)
     }
 
     @ViewBuilder private var content: some View {
         switch model.step {
         case .edit:
-            Text("Copy the HTTPS address from the qoo setup page. Pairing saves this Mac’s identity. Sharing starts only when you choose it.")
-            VStack(alignment: .leading, spacing: 6) {
-                Text("qoo site").font(.headline)
-                TextField("qoo site", text: $model.address,
-                          prompt: Text(verbatim: "https://computer.example:6082"), axis: .vertical)
-                    .textFieldStyle(.roundedBorder).lineLimit(1...12)
-                    .autocorrectionDisabled().accessibilityLabel("qoo HTTPS address including port")
-                    .onSubmit { model.review() }
-            }
             HStack {
-                Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+                Text("Connect to qoo").font(.headline)
                 Spacer()
-                Button("Review Site") { model.review() }.keyboardShortcut(.defaultAction)
+                if !model.sites.isEmpty {
+                    Menu("Saved Sites") {
+                        ForEach(model.sites, id: \.origin) { site in
+                            Button(site.origin) { model.review(site) }
+                        }
+                    }.fixedSize()
+                }
+            }
+            Text("Copy the HTTPS address from Connect a Mac in qoo.").foregroundStyle(.secondary)
+            HStack {
+                TextField("https://qoo.example:6082", text: Binding(get: { model.address }, set: model.enter))
+                    .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                    .accessibilityLabel("qoo HTTPS address including port")
+                    .onSubmit { model.review() }
+                #if QOO_PREVIEW
+                Button("Paste") {}.disabled(true)
+                #else
+                PasteButton(payloadType: String.self) { values in
+                    if let value = values.first { model.enter(value) }
+                }
+                #endif
+                Button("Review Site") { model.review() }.disabled(model.address.isEmpty)
             }
         case .review:
             Text("Check the site above. This name will appear on qoo when your browser opens to compare codes.")
@@ -137,25 +89,7 @@ struct PairView: View {
             }
         case .saving, .forgetting:
             progress(model.step == .saving ? "Saving to Keychain…" : "Forgetting this pairing…")
-        case .saved:
-            Text("Choose what to share, then open Apps → Mac windows in qoo. Anyone sharing that desktop may see your windows.")
-            HStack {
-                Button("Share One Window…") { share(false) }
-                    .buttonStyle(.borderedProminent).keyboardShortcut("1")
-                    .accessibilityHint("Connects to qoo. Choose one view-only window when the viewer arrives.")
-                Button("Start App Sharing…") { share(true) }.keyboardShortcut("2")
-                    .accessibilityHint("Review access to all windows of the selected apps.")
-            }
-            Text("One window is view only. App sharing guides you through setup and asks you to confirm the apps before sharing.")
-            Divider()
-            HStack {
-                Button("Forget…") { model.requestForget() }
-                    .accessibilityLabel("Review forgetting this pairing").keyboardShortcut("f", modifiers: [.command, .shift])
-                if let site = model.site { Link("Manage Macs on qoo", destination: site.approvalPage).keyboardShortcut("o") }
-                Spacer()
-                Button("Another Site") { model.reset() }.keyboardShortcut("n")
-                Button("Done", action: close).keyboardShortcut(.cancelAction)
-            }
+        case .saved: EmptyView()
         case .confirmForget(let id):
             Text("This removes Mac ID \(id.suffix(6)) from the local Keychain. To revoke the pairing on qoo, also remove the Mac on the site.")
             HStack {

@@ -141,7 +141,7 @@ extension MenuTests {
         try check(base.u32() == 1 && second.u32() == 2)
         let instance = try base.nonzero()
         try check(second.nonzero() != instance && child.u32() == 1 && child.u32() == instance)
-        try check(child.u32() == 1 && child.u32() == 11 && child.u8() == 1 && child.u8() == 0)
+        try check(child.u32() == 1 && child.u32() == 11 && child.u8() == 1 && child.u8() == 8)
         try check(child.float() == 30 && child.float() == 10)
         try check(source.streams.count == 3)
         print("PASS permission gate, two apps, confirmed sheet, ambiguous and cross-process parent rejected")
@@ -357,7 +357,7 @@ extension MenuTests {
             try check(packet.kind == 0x20 && packet.id == 12)
             var fields = Fields(packet.body)
             try check(fields.u32() == 1 && fields.u32() == 1 && fields.u32() == 1 && fields.u32() == 11)
-            try check(fields.u8() == 3 && fields.u8() == 0 && fields.float() == x && fields.float() == y)
+            try check(fields.u8() == 3 && fields.u8() == 8 && fields.float() == x && fields.float() == y)
         }
         try await scan([popup, base])
         try check(packets.map(\.id) == [11, 12])

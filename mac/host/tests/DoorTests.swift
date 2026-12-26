@@ -3,6 +3,9 @@ import Security
 
 actor MemoryPairs: PairStore {
     private(set) var pair: DevicePair?
+    private var extra = [DoorSite]()
+    func include(_ sites: [DoorSite]) { extra = sites }
+    func sites() -> [DoorSite] { (pair.map { [$0.site] } ?? []) + extra }
     func identifier(for site: DoorSite) -> String? { pair?.site == site ? pair?.id : nil }
     private(set) var loads = 0
     func load(_ site: DoorSite, id: String) throws -> DevicePair {
@@ -49,6 +52,15 @@ actor MemoryPairs: PairStore {
             }
             throw DoorFailure.unexpected
         }
+        setup.enter("  https://qoo.example:6082/ \n")
+        guard setup.address == "https://qoo.example:6082/" else { throw DoorFailure.unexpected }
+        setup.enter(String(repeating: "w", count: DoorSite.addressLimit + 1))
+        guard setup.step == .failed(.address) else { throw DoorFailure.unexpected }
+        setup.reset()
+        setup.discover()
+        try await wait { setup.step == .edit }
+        guard setup.sites.isEmpty, await store.loads == 0 else { throw DoorFailure.unexpected }
+        stages = []
         for address in ["http://qoo.example:6082", " HTTP://qoo.example:6082/\n"] {
             setup.address = address
             setup.review()
@@ -77,8 +89,16 @@ actor MemoryPairs: PairStore {
               let other = DoorSite("https://qoo.example:6082"),
               await store.identifier(for: other) == nil else { throw DoorFailure.unexpected }
         setup.reset()
-        setup.review(site)
+        setup.address = ""
+        await store.include([other])
+        setup.discover()
+        try await wait { setup.step == .edit }
+        guard setup.address.isEmpty, setup.sites == [site, other], setup.site == nil,
+              await store.loads == 0 else { throw DoorFailure.unexpected }
+        await store.include([])
+        setup.discover()
         try await wait { setup.step == .saved(pair.id) }
+        guard setup.address == site.origin, await store.loads == 0 else { throw DoorFailure.unexpected }
         setup.pair()
         guard pages.count == 1 && setup.step == .saved(pair.id) else { throw DoorFailure.unexpected }
         if keep { return pair }
@@ -96,6 +116,16 @@ actor MemoryPairs: PairStore {
 
     static func main() async {
         do {
+            let lookup = PairIndex.query
+            let rows = ["https://z.example", "https://a.example", "https://a.example", "http://bad.example"].map {
+                [kSecAttrService as String: PairIndex.service, kSecAttrAccount as String: $0]
+            }
+            guard lookup[kSecReturnAttributes as String] as? Bool == true,
+                  lookup[kSecReturnData as String] == nil, lookup[kSecValueData as String] == nil,
+                  lookup[kSecAttrService as String] as? String == PairIndex.service,
+                  PairIndex.sites(rows + [[kSecAttrService as String: "other", kSecAttrAccount as String: "https://b.example"]])
+                    .map(\.origin) == ["https://a.example", "https://z.example"]
+            else { throw DoorFailure.unexpected }
             for address in ["ws://qoo.example", "http://qoo.example", "wss://qoo.example",
                             "https://bad@qoo.example", "https://qoo.example/other", "https://qoo.example?",
                             "https://qoo.example:0", "https://qoo.example:65536", "https://qoo.example#end",

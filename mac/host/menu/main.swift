@@ -1,39 +1,28 @@
 import AppKit
+import SwiftUI
 import UniformTypeIdentifiers
+#if QOO_PAIRING
+import SystemConfiguration
+#endif
 
-@MainActor final class HostMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    #if QOO_PAIRING
-    private let pairing = PairWindow()
-    private let paired = NSMenuItem(title: "Pair or Share via qoo…", action: #selector(pairMac), keyEquivalent: "")
-    @objc private func pairMac() {
-        if host.phase == .idle { pairing.show() }
-    }
-    #endif
+@MainActor final class HostMenu: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private let host = Sharing()
     private let library = AppLibrary()
     private let guide = PermissionGuide()
-    private let permissions = NSMenuItem(title: "Permissions…", action: #selector(showGuide), keyEquivalent: "")
-    private let choices = NSMenu(title: "Apps")
-    private let choose = NSMenuItem(title: "Apps", action: nil, keyEquivalent: "")
-    private let input = NSMenuItem(title: "Allow typing and clicking from qoo",
-                                   action: #selector(toggleInput), keyEquivalent: "")
-    private let hint = NSMenuItem()
-    private let check = NSMenuItem(title: "Check Typing…", action: #selector(checkTyping), keyEquivalent: "")
-    private let report = NSMenuItem()
-    private let awake = NSMenuItem(title: "Keep Display Awake While Connected",
-                                   action: #selector(toggleAwake), keyEquivalent: "")
-    private let onLaunch = NSMenuItem(title: "", action: #selector(toggleLaunch), keyEquivalent: "")
-    private let startApps = NSMenuItem(title: "Start App Sharing…", action: #selector(beginApps), keyEquivalent: "")
+    private let home = HomeModel()
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
-    private let state = NSMenuItem()
-    private let account = NSMenuItem()
-    private let viewer = NSMenuItem()
-    private let selection = NSMenuItem()
-    private let error = NSMenuItem()
-    private let start = NSMenuItem(title: "Share One Window…", action: #selector(begin), keyEquivalent: "")
-    private let stop = NSMenuItem(title: "Stop Sharing", action: #selector(end), keyEquivalent: "")
+    private var rows = [HostState.Row: NSMenuItem]()
+    private var more = [HostState.More: NSMenuItem]()
+    private var window: NSWindow?
+    private var automatic = false
     private var quitting = false
+    #if QOO_PAIRING
+    private let store = LocalPairs()
+    private lazy var setup = PairSetup(
+        store: store, computerName: SCDynamicStoreCopyComputerName(nil, nil) as String?
+    ) { _ = NSWorkspace.shared.open($0) }
+    #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let log = WindowLog()
@@ -44,58 +33,10 @@ import UniformTypeIdentifiers
                                               reason: "Sharing selected apps with Qoo")
             return { process.endActivity(token) }
         }
-        menu.autoenablesItems = false
-        menu.delegate = self
-        guide.changed = { [weak self] in self?.update() }
-        for row in [state, account, viewer, selection, error, hint, report] { row.isEnabled = false }
-        choose.submenu = choices
-        choices.autoenablesItems = false
+        home.action = { [weak self] action in self?.handle(action) }
+        buildMenu()
         rebuild()
-        for row in [state, error, report, permissions, choose, startApps, stop, input, check] {
-            row.target = self
-            menu.addItem(row)
-        }
-        let more = NSMenu(title: "More")
-        more.autoenablesItems = false
-        #if QOO_PAIRING
-        start.title = "Share One Window via SSH…"
-        startApps.title = "Start App Sharing via SSH…"
-        paired.target = self
-        menu.addItem(paired)
-        pairing.share = { [weak self] site, id, store, apps in
-            guard let self, self.host.phase == .idle else { return false }
-            let current = {
-                self.host.phase == .idle && self.pairing.reviewing(site, id: id)
-            }
-            if apps {
-                let ready = PairedApps.prepare(current: current,
-                    checked: { self.library.choices.contains(where: { $0.enabled }) },
-                    choose: { self.addApps() },
-                    screen: { self.guide.report?.screen == true },
-                    permissions: {
-                        self.guide.backToPairing = { [weak self] in
-                            guard let self, self.host.phase == .idle,
-                                  self.pairing.reviewing(site, id: id) else { return }
-                            self.pairing.show()
-                        }
-                        self.guide.show()
-                    },
-                    confirm: { self.confirmApps(site: site.origin) })
-                guard ready else { return false }
-            }
-            guard current() else { return false }
-            self.host.startDoor(site: site, id: id, store: store, apps: apps ? self.library : nil)
-            return true
-        }
-        #endif
-        for row in [start, onLaunch, awake, account, viewer, selection, hint] {
-            row.target = self
-            more.addItem(row)
-        }
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "More", action: nil, keyEquivalent: "").submenu = more
-        menu.addItem(withTitle: "Quit Qoo Mac Host", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        item.menu = menu
+        guide.changed = { [weak self] in self?.update() }
         host.changed = { [weak self] in self?.update() }
         for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(unavailable),
@@ -104,57 +45,160 @@ import UniformTypeIdentifiers
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(unavailable), name: Notification.Name("com.apple.screenIsLocked"),
             object: nil, suspensionBehavior: .deliverImmediately)
-        let launchSSH = library.readyAtLaunch()
+        automatic = library.readyAtLaunch()
         #if QOO_PAIRING
         log.trial(.launch)
-        if launchSSH { log.trial(.automaticSSH) }
-        pairing.progress = log.trial
+        if automatic { log.trial(.automaticSSH) }
+        setup.progress = log.trial
         host.progress = log.trial
-        if !launchSSH {
-            guide.recheck()
-            pairing.show()
-        } else { guide.start() }
-        #else
-        guide.start()
+        setup.changed = { [weak self] in self?.update() }
+        home.setup = setup
         #endif
-        if launchSSH { host.start(apps: library) }
+        if automatic { host.start(apps: library) }
+        openHome()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !quitting { openHome() }
+        return false
+    }
+
+    @objc private func openHome() {
+        if window == nil {
+            let content = NSHostingController(rootView: HostHome(model: home, guide: guide))
+            content.sizingOptions = []
+            let box = NSWindow(contentViewController: content)
+            box.title = "Qoo Mac Host"
+            box.styleMask = HostHome.style
+            box.contentMinSize = NSSize(width: 500, height: 420)
+            var size = HostHome.size
+            if let screen = box.screen { size.height = min(size.height, screen.visibleFrame.height - 64) }
+            box.setContentSize(size)
+            box.isReleasedWhenClosed = false
+            box.delegate = self
+            box.center()
+            window = box
+        }
+        guard let window else { return }
+        #if QOO_PAIRING
+        if !window.isVisible && host.phase == .idle { setup.discover() }
+        #endif
         update()
+        NSApp.activate()
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        guide.watch(window)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if let window { guide.watch(window) }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guide.stopWatching()
+        #if QOO_PAIRING
+        if host.phase == .idle { setup.cancelPending() }
+        #endif
     }
 
     @objc private nonisolated func unavailable(_ note: Notification) {
-        // Also stop a listener between viewers, when there is no Server.
         Task { @MainActor in
             #if QOO_PAIRING
-            self.pairing.close()
+            self.setup.cancelPending()
             #endif
             self.host.stopListener()
         }
     }
 
-    private func rebuild() {
-        let launch = library.launchMenu
-        onLaunch.title = launch.title
-        #if QOO_PAIRING
-        onLaunch.title += " · SSH"
-        #endif
-        onLaunch.toolTip = launch.details
-        choices.removeAllItems()
-        choices.addItem(withTitle: "Add Apps…", action: #selector(addApps), keyEquivalent: "").target = self
-        if !library.choices.isEmpty { choices.addItem(.separator()) }
-        for (index, choice) in library.choices.enumerated() {
-            let name = Sharing.label(choice.app.name)
-            let row = choices.addItem(withTitle: "\(name)  ·  \(Sharing.label(choice.app.bundle))",
-                                      action: #selector(toggle(_:)), keyEquivalent: "")
+    private func buildMenu() {
+        menu.autoenablesItems = false
+        menu.delegate = self
+        let submenu = NSMenu(title: "More")
+        submenu.autoenablesItems = false
+        for key in home.state.menu {
+            if key == .open || key == .quit { menu.addItem(.separator()) }
+            let row = menu.addItem(withTitle: key.rawValue, action: nil, keyEquivalent: key == .quit ? "q" : "")
+            rows[key] = row
             row.target = self
-            row.tag = index
-            row.state = choice.enabled ? .on : .off
-            row.toolTip = choice.app.path
+            switch key {
+            case .state: row.isEnabled = false
+            case .open: row.action = #selector(openHome)
+            case .one: row.action = #selector(shareOne)
+            case .apps: row.action = #selector(shareApps)
+            case .stop: row.action = #selector(end)
+            case .more: row.submenu = submenu
+            case .quit: row.target = NSApp; row.action = #selector(NSApplication.terminate(_:))
+            }
         }
-        if library.choices.contains(where: { !$0.enabled }) {
-            choices.addItem(.separator())
-            choices.addItem(withTitle: "Forget Unchecked Apps", action: #selector(forget), keyEquivalent: "").target = self
+        for key in home.state.more {
+            if key == .one || key == .account { submenu.addItem(.separator()) }
+            let row = submenu.addItem(withTitle: key.rawValue, action: nil, keyEquivalent: "")
+            more[key] = row
+            row.target = self
+            switch key {
+            case .check: row.action = #selector(checkTyping)
+            case .awake: row.action = #selector(toggleAwake)
+            case .one: row.action = #selector(sshOne)
+            case .apps: row.action = #selector(sshApps)
+            case .launch: row.action = #selector(toggleLaunch)
+            default: row.isEnabled = false
+            }
         }
-        choose.title = "Apps · \(library.choices.filter(\.enabled).count) checked"
+        item.menu = menu
+    }
+
+    private func rebuild() {
+        home.apps = library.choices.map {
+            let app = $0.app
+            return HomeModel.App(id: app.bundle, name: Sharing.label(app.name),
+                                 icon: NSWorkspace.shared.icon(forFile: app.path),
+                                 enabled: $0.enabled, textEdit: InputWindow.eligible(app))
+        }
+        update()
+    }
+
+    private func handle(_ action: HomeModel.Action) {
+        switch action {
+        case .one: shareOne()
+        case .apps: shareApps()
+        case .add: addApps()
+        case .forget: forget()
+        case .stop: end()
+        case .toggle(let id):
+            if let index = library.choices.firstIndex(where: { $0.app.bundle == id }) { toggle(index) }
+        case .input:
+            if host.allowInput || home.state.canType { host.setAllowInput(!host.allowInput) }
+        }
+    }
+
+    @objc private func shareOne() { start(apps: false) }
+    @objc private func shareApps() { start(apps: true) }
+
+    private func start(apps: Bool) {
+        guard host.phase == .idle else { return }
+        #if QOO_PAIRING
+        guard let site = setup.site, case .saved(let id) = setup.step else { return openHome() }
+        let current = { self.host.phase == .idle && self.setup.site == site && self.setup.step == .saved(id) }
+        if apps {
+            guard PairedApps.prepare(current: current, checked: { self.library.choices.contains(where: { $0.enabled }) },
+                choose: { self.addApps() }, screen: { self.guide.report?.screen == true },
+                permissions: { self.openHome() }, confirm: { self.confirmApps(site: site.origin) }) else { return }
+        }
+        guard current() else { return }
+        host.startDoor(site: site, id: id, store: store, apps: apps ? library : nil)
+        #else
+        if apps { sshApps() } else { sshOne() }
+        #endif
+    }
+
+    @objc private func sshOne() { startSSH(apps: false) }
+    @objc private func sshApps() { startSSH(apps: true) }
+    private func startSSH(apps: Bool) {
+        guard host.phase == .idle, !apps || confirmApps() else { return }
+        #if QOO_PAIRING
+        setup.reset()
+        #endif
+        host.start(apps: apps ? library : nil)
     }
 
     @objc private func addApps() {
@@ -198,9 +242,9 @@ import UniformTypeIdentifiers
         rebuild()
     }
 
-    @objc private func toggle(_ item: NSMenuItem) {
-        guard library.choices.indices.contains(item.tag) else { return }
-        let choice = library.choices[item.tag]
+    @objc private func toggle(_ index: Int) {
+        guard library.choices.indices.contains(index) else { return }
+        let choice = library.choices[index]
         if !choice.enabled {
             library.watch?.mark(.signature)
             guard choice.app.matches() else {
@@ -209,7 +253,7 @@ import UniformTypeIdentifiers
             }
             if host.sharingApps && !confirm([choice.app]) { return }
         }
-        library.toggle(item.tag)
+        library.toggle(index)
         rebuild()
         host.appsChanged()
     }
@@ -242,10 +286,6 @@ import UniformTypeIdentifiers
             return false
         }
         return confirm(apps, site: site)
-    }
-
-    @objc private func beginApps() {
-        if confirmApps() { host.start(apps: library) }
     }
 
     @objc private func toggleLaunch() {
@@ -282,83 +322,78 @@ import UniformTypeIdentifiers
     }
 
     @objc private func checkTyping() { host.checkTyping() }
-    @objc private func toggleInput() { host.setAllowInput(!host.allowInput) }
-    @objc private func showGuide() { guide.show() }
     func menuWillOpen(_ menu: NSMenu) { guide.recheck(); update() }
-
-    @objc private func begin() { host.start() }
     @objc private func end() { host.stop() }
 
     private func update() {
-        let idle = host.phase == .idle
-        let connected = [.preparing, .connected, .choosing, .sharing].contains(host.phase)
-        let active = host.phase == .sharing || host.sharingApps
-        let icon = active ? "rectangle.inset.filled.and.person.filled" : "macwindow"
-        let button = item.button
-        button?.image = NSImage(systemSymbolName: icon, accessibilityDescription: "Qoo Mac Host")
-        button?.imagePosition = .imageLeading
-        button?.title = active ? " Qoo · Sharing" : " Qoo"
-        if host.phase == .preparing { button?.title = " Qoo · Sharing · Checking apps" }
-        else if host.checkingTyping { button?.title = " Qoo · Sharing · Switch apps now" }
-        else if host.typingReport != nil { button?.title = " Qoo · Sharing · Check ready" }
-        check.isHidden = !host.sharingApps
-        check.isEnabled = host.canCheckTyping && !host.checkingTyping
-        check.toolTip = "Click another app within three seconds, then reopen this menu for the result."
-        report.isHidden = host.typingReport == nil && !host.checkingTyping
-        report.title = host.typingReport ?? "Click another app within three seconds and reopen this menu."
-        button?.toolTip = "Qoo Mac Host — \(host.phase.rawValue)"
-        let access = guide.report
-        let trusted = access?.control == true
-        let chosen = library.choices.contains(where: { $0.enabled })
-        let status = host.inputStatus
-        state.title = host.headline(chosen: chosen, access: access, status: status)
-        permissions.title = access?.screen == false ? "Permissions…  ·  Check screen access" : "Permissions…"
-        if access?.screen == true && !trusted && host.canEnableInput {
-            permissions.title = "Permissions…  ·  Set up TextEdit input"
-        }
-        account.isHidden = !connected
-        account.title = "Local account · \(NSUserName())"
+        let stopped = !home.state.idle && host.phase == .idle
+        if stopped { automatic = false }
+        var state = HostState(phase: host.phase)
+        state.access = guide.report
+        state.automatic = automatic
+        state.sharingApps = host.sharingApps
+        state.connected = host.viewer != nil
+        state.expired = host.catalogExpired
+        state.fault = host.problem
+        state.count = home.apps.filter(\.enabled).count
+        state.hasTextEdit = home.apps.contains { $0.enabled && $0.textEdit }
+        state.ssh = !state.idle
         #if QOO_PAIRING
-        paired.isEnabled = idle
-        if !idle { pairing.close() }
-        else if host.problem == nil { state.title = "Not sharing · Choose Pair or Share via qoo…" }
-        if let origin = host.doorOrigin {
-            account.isHidden = false
-            account.title = "Sharing via " + origin
+        state.pairing = true
+        state.ssh = !state.idle && host.doorOrigin == nil
+        if case .saved(let id) = setup.step {
+            state.origin = setup.site?.origin
+            state.suffix = String(id.suffix(6))
+        }
+        if let origin = host.doorOrigin { state.origin = origin }
+        #endif
+        state.allowed = host.allowInput
+        if state != home.state { home.state = state }
+        if state.allowed && !state.canType { host.setAllowInput(false) }
+        let button = item.button
+        button?.image = NSImage(systemSymbolName: state.idle ? "macwindow" : "rectangle.inset.filled.and.person.filled",
+                                accessibilityDescription: "Qoo Mac Host")
+        button?.imagePosition = .imageLeading
+        button?.title = state.idle ? " Qoo" : " Qoo · Sharing"
+        if host.checkingTyping { button?.title = " Qoo · Switch apps now" }
+        else if host.typingReport != nil { button?.title = " Qoo · Check ready" }
+        button?.toolTip = state.detail
+        rows[.state]?.title = state.title
+        rows[.state]?.toolTip = state.detail
+        rows[.one]?.isEnabled = state.canStart
+        rows[.one]?.toolTip = state.oneReason
+        rows[.apps]?.isEnabled = state.canStartApps
+        rows[.apps]?.toolTip = state.appsReason
+        rows[.stop]?.isEnabled = state.canStop
+        more[.check]?.isEnabled = host.canCheckTyping && !host.checkingTyping
+        more[.check]?.toolTip = "Click another app within three seconds, then reopen More for the result."
+        more[.report]?.title = host.typingReport ?? (host.checkingTyping ? "Checking…" : "No typing check yet")
+        more[.awake]?.state = host.keepAwake ? .on : .off
+        more[.one]?.isEnabled = state.idle
+        more[.apps]?.isEnabled = state.idle && state.count > 0
+        more[.launch]?.state = library.shareOnLaunch ? .on : .off
+        more[.launch]?.toolTip = library.launchMenu.details
+        more[.launch]?.isEnabled = library.shareOnLaunch || state.count > 0
+        more[.account]?.title = "Local account · \(NSUserName())"
+        more[.viewer]?.title = host.viewer.map { "Viewer reports · " + $0 } ?? "No viewer connected"
+        more[.selection]?.title = host.selection ?? (state.sharingApps ? state.title : "No window selected")
+        if stopped && quitting { NSApp.reply(toApplicationShouldTerminate: true) }
+        #if QOO_PAIRING
+        if stopped && !quitting {
+            // The server can revoke and remove a pairing during a share.
+            setup.reset()
+            setup.discover()
         }
         #endif
-        viewer.isHidden = host.viewer == nil
-        viewer.title = "Viewer reports · \(host.viewer ?? "")"
-        input.isHidden = !host.sharingApps
-        hint.isHidden = input.isHidden
-        input.state = host.allowInput ? .on : .off
-        input.isEnabled = host.allowInput || (host.canEnableInput && trusted)
-        if host.catalogExpired { hint.title = "The Mac cannot check its shared apps. Retrying…" }
-        else if !trusted { hint.title = "TextEdit only · Check Permissions…" }
-        else if !host.canEnableInput { hint.title = "TextEdit only · Connect a viewer first" }
-        else { hint.title = "Background TextEdit documents only · Resets on disconnect" }
-        let scope = status == .allowed ? "TextEdit input enabled" : "Checked apps · View only"
-        selection.title = host.sharingApps ? scope : (host.selection ?? "No window shared")
-        selection.isHidden = idle
-        error.isHidden = host.problem == nil
-        error.title = host.problem ?? ""
-        awake.state = host.keepAwake ? .on : .off
-        onLaunch.state = library.shareOnLaunch ? .on : .off
-        onLaunch.isEnabled = library.shareOnLaunch || library.choices.contains(where: { $0.enabled })
-        startApps.isHidden = !idle
-        startApps.isEnabled = chosen
-        start.isHidden = !idle
-        stop.isHidden = idle
-        stop.isEnabled = host.phase != .stopping
-        if idle && quitting { NSApp.reply(toApplicationShouldTerminate: true) }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        quitting = true
+        guide.stopWatching()
         #if QOO_PAIRING
-        pairing.close()
+        setup.reset()
         #endif
         guard host.phase != .idle else { return .terminateNow }
-        quitting = true
         host.stop()
         return .terminateLater
     }
@@ -367,6 +402,7 @@ import UniformTypeIdentifiers
 guard Bundle.main.bundleIdentifier == "com.halfsteady.qoo.mac-host" else { exit(2) }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+app.mainMenu = HostCommands.menu()
 let delegate = HostMenu()
 app.delegate = delegate
 withExtendedLifetime(delegate) { app.run() }

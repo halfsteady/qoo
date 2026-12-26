@@ -75,7 +75,8 @@ async def exercise_host(test, macs, device, calls, failures):
             else:
                 writer.write(frame(0x110, b"\1"))
                 assert b"Fixture" in await packet(reader, 0x10, 1)
-                assert b"Sample" in await packet(reader, 0x20, 1)
+                window = await packet(reader, 0x20, 1)
+                assert b"Sample" in window and window[17] == 10
                 for number, flag, last in [(1, 1, 0x65), (2, 0, 0x41)]:
                     image = await packet(reader, 0x22, 1)
                     assert struct.unpack(">II", image[:8]) == (number, 1)

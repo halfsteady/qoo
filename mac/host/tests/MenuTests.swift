@@ -34,11 +34,6 @@ import Foundation
         let full = AccessReport(screen: true, control: true)
         let view = AccessReport(screen: true, control: false)
         let missing = AccessReport(screen: false, control: true)
-        try check(full.showOnLaunch(first: true, usedControl: false))
-        try check(!full.showOnLaunch(first: false, usedControl: true))
-        try check(!view.showOnLaunch(first: false, usedControl: false))
-        try check(view.showOnLaunch(first: false, usedControl: true))
-        try check(missing.showOnLaunch(first: false, usedControl: true))
         let old = OperatingSystemVersion(majorVersion: 15, minorVersion: 2, patchVersion: 0)
         let current = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 1)
         let split = OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)
@@ -51,11 +46,35 @@ import Foundation
         try check(AccessKind.screen.settings(current).query == "Privacy_ScreenCapture")
         try check(AccessKind.control.settings(current).query == "Privacy_Accessibility")
         try check(AccessKind.control.settings(split).query == nil && AccessReport.usesAppList(split))
-        let host = Sharing()
-        try check(host.headline(chosen: false, access: nil, status: host.inputStatus).contains("Add Apps"))
-        try check(host.headline(chosen: true, access: full, status: host.inputStatus).contains("Start App Sharing"))
-        try check(host.headline(chosen: true, access: missing, status: host.inputStatus).contains("Permissions"))
-        print("PASS simulated first run, view-only, lost grants, Settings labels and menu guidance")
+        let unpaired = HostState(pairing: true, count: 2, access: full)
+        try check(!unpaired.canStart && !unpaired.canStartApps)
+        try check(unpaired.oneReason.contains("Connect"))
+        try check(!HostState(pairing: true, origin: "https://qoo.example", access: full).canStartApps)
+        for phase in Sharing.Phase.allCases {
+            for sharingApps in [false, true] {
+                var state = HostState(phase: phase, pairing: true, origin: "https://qoo.example",
+                                      sharingApps: sharingApps, count: 2, hasTextEdit: true,
+                                      connected: true, access: full)
+                try check(state.sections == [.state, .share, .apps, .typing, .access])
+                try check(state.menu == [.state, .open, .one, .apps, .stop, .more, .quit])
+                try check(state.more == [.check, .report, .awake, .one, .apps, .launch, .account, .viewer, .selection])
+                try check(state.canType == (sharingApps && phase == .connected))
+                try check(state.canStartApps == (phase == .idle))
+                try check(state.canStop == (phase != .idle && phase != .stopping))
+                if !sharingApps && phase != .idle { try check(state.typingReason.contains("looking only")) }
+                state.access = view
+                try check(!state.canType)
+                state.access = missing
+                try check(!state.canStartApps)
+                state.access = full
+                state.hasTextEdit = false
+                try check(!state.canType)
+                state.ssh = true
+                state.automatic = true
+                if phase != .idle { try check(state.title.contains("SSH on launch")) }
+            }
+        }
+        print("PASS fixed window and menu order for every phase, SSH launch, view-only and access guidance")
     }
 
     static func run() async throws {

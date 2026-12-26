@@ -1,0 +1,198 @@
+import AppKit
+import SwiftUI
+
+@MainActor final class HomeModel: ObservableObject {
+    struct App: Identifiable {
+        let id: String
+        let name: String
+        let icon: NSImage?
+        let enabled: Bool
+        let textEdit: Bool
+    }
+
+    enum Action { case one, apps, stop, add, forget, toggle(String), input }
+    @Published var state = HostState()
+    @Published var apps = [App]()
+    var action: (Action) -> Void = { _ in }
+    #if QOO_PAIRING || QOO_PREVIEW
+    var setup: PairSetup?
+    #endif
+}
+
+struct HostHome: View {
+    static let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+    static let size = CGSize(width: 560, height: 650)
+
+    @ObservedObject var model: HomeModel
+    @ObservedObject var guide: PermissionGuide
+    private var state: HostState { model.state }
+    private let gap: CGFloat = 12
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header.padding(.horizontal, 20).padding(.vertical, 14)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: gap) {
+                    #if QOO_PAIRING || QOO_PREVIEW
+                    if let setup = model.setup, state.idle { PairView(model: setup) }
+                    #endif
+                    ForEach(state.sections, id: \.self) { section in
+                        switch section {
+                        case .state: EmptyView() // pinned above the scroll area
+                        case .share: group("Share") { share }
+                        case .apps: group("Apps", hint: model.apps.count > 2 ? "Scroll for all \(model.apps.count) apps" : nil) { choices }
+                        case .typing: group("Typing and clicking") { typing }
+                        case .access: access
+                        }
+                    }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: state.fault != nil ? "exclamationmark.triangle.fill" :
+                    (state.idle ? "macwindow" : "rectangle.inset.filled.and.person.filled"))
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(state.fault != nil ? Color.orange : (state.idle ? Color.secondary : .green))
+                .frame(width: 36, height: 36).background(.quaternary, in: Circle()).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(state.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(verbatim: state.detail).foregroundStyle(.secondary).lineLimit(2)
+                    .truncationMode(.middle).help(state.detail).textSelection(.enabled)
+            }
+            Spacer(minLength: 4)
+            Button("Stop Sharing", role: .destructive) { model.action(.stop) }
+                .disabled(!state.canStop).fixedSize()
+        }
+    }
+
+    private func group<Content: View>(_ title: String, hint: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                if let hint {
+                    Spacer()
+                    Label(hint, systemImage: "arrow.up.arrow.down").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            card(content)
+        }
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .frame(maxWidth: .infinity)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary, lineWidth: 1))
+    }
+
+    private func row<Right: View>(_ symbol: String, _ title: String, _ reason: String,
+                                  @ViewBuilder right: () -> Right) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).font(.title3).foregroundStyle(Color.accentColor)
+                .frame(width: 24).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).fontWeight(.medium)
+                Text(reason).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 2)
+            right().fixedSize()
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    @ViewBuilder private var share: some View {
+        row("macwindow", "One window", state.oneReason) {
+            Button("Choose…") { model.action(.one) }.disabled(!state.canStart)
+                .accessibilityLabel("Share One Window").help(state.oneReason)
+        }
+        Divider().padding(.leading, 46)
+        row("square.grid.2x2", "My apps", state.appsReason) {
+            Button("Start") { model.action(.apps) }.buttonStyle(.borderedProminent)
+                .disabled(!state.canStartApps).accessibilityLabel("Share My Apps").help(state.appsReason)
+        }
+    }
+
+    @ViewBuilder private var choices: some View {
+        if model.apps.isEmpty {
+            Text("Add the apps you want to share. You can change this list at any time.")
+                .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        } else {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(model.apps) { app in
+                        HStack(spacing: 10) {
+                            if let icon = app.icon {
+                                Image(nsImage: icon).resizable().frame(width: 24, height: 24)
+                            } else {
+                                Image(systemName: app.textEdit ? "doc.text" : "app").frame(width: 24)
+                            }
+                            Text(verbatim: app.name).lineLimit(1).truncationMode(.middle).help(app.id)
+                            Spacer(minLength: 2)
+                            Text(app.textEdit ? "Looking and typing" : "Looking only for now")
+                                .font(.callout).foregroundStyle(app.textEdit ? Color.accentColor : .secondary)
+                                .fixedSize()
+                            Toggle(app.name, isOn: Binding(get: { app.enabled }, set: { _ in model.action(.toggle(app.id)) }))
+                                .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        }
+                        .frame(height: 36).padding(.horizontal, 12)
+                    }
+                }
+            }
+            .frame(height: CGFloat(min(model.apps.count, 2)) * 36)
+        }
+        Divider()
+        HStack {
+            Button("Add Apps…", systemImage: "plus") { model.action(.add) }
+            Spacer()
+            Button("Forget Unchecked Apps") { model.action(.forget) }
+                .disabled(!model.apps.contains { !$0.enabled })
+        }.buttonStyle(.link).padding(.horizontal, 12).frame(height: 32)
+    }
+
+    private var typing: some View {
+        row("keyboard", "Let qoo type and click", state.typingReason) {
+            Toggle("Let qoo type and click", isOn: Binding(get: { state.allowed }, set: { _ in model.action(.input) }))
+                .labelsHidden().toggleStyle(.switch).disabled(!state.allowed && !state.canType)
+                .help(state.typingReason)
+        }
+    }
+
+    private var access: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("Access on this Mac").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(guide.showHelp ? "Hide Help" : "Already Enabled?") { guide.showHelp.toggle() }
+                Button("Recheck") { guide.recheck() }.keyboardShortcut("r")
+            }.buttonStyle(.link)
+            card {
+                permission(.screen, "To show app windows. Audio stays off.", "display")
+                Divider().padding(.leading, 46)
+                permission(.control, "Only for typing and clicking in TextEdit.", "hand.point.up.left")
+            }
+            if guide.showHelp { Text(guide.advice).font(.callout).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+
+    private func permission(_ kind: AccessKind, _ reason: String, _ symbol: String) -> some View {
+        let title = kind.title(guide.os)
+        let granted = guide.granted(kind) == true
+        return row(symbol, title, reason) {
+            Button { guide.open(kind) } label: {
+                if granted { Label("On", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                else { Text(guide.report == nil ? "Checking…" : "Set Up…") }
+            }
+            .disabled(guide.report == nil)
+            .accessibilityLabel(title)
+            .accessibilityValue(guide.report?.status(kind, os: guide.os) ?? "Checking")
+            .help("Open Privacy & Security")
+        }
+    }
+}
