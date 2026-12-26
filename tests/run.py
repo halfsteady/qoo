@@ -17632,6 +17632,39 @@ test_people_are_known_by_name.settings = (
     "person.1=Alex|see|#102030\nperson.2=Robin|#102030\n")
 
 
+def test_cursor_removed_while_a_monitor_is_away(s):
+    """Removing a seat also removes its exceptions on unplugged monitors.
+    A new mouse with the same number starts fresh."""
+    def admin(q, cursor):
+        who = person(q, cursor)
+        return next(p["admin"] for p in q.cmd("people")["people"] if p["id"] == who)
+
+    two = s.new_cursor("Second")
+    assert two == 2 and not admin(s, two)
+    s.cmd("cursor-remove", two)
+
+    def check(q):
+        settings = q.cmd("settings")["settings"]
+        assert settings["desktop_access.HDMI-A-1"] == "n:c:2=see,c:20=box||*=see|", settings
+        assert "desktop_access.DP-1" not in settings
+        assert "desktop_access.HEADLESS-1" not in settings
+        another = q.new_cursor("Another")
+        assert another == two and admin(q, another)
+
+    check(s)
+    again = Session("removed-seat", settings=read(s.env["QOO_SETTINGS"]))
+    try:
+        check(again)
+    finally:
+        again.close()
+
+
+test_cursor_removed_while_a_monitor_is_away.settings = (
+    "person.1=c:2|see|#123456\ndesktops.HEADLESS-1=|||\ndesktop_access.HEADLESS-1=|c:2=nothing||\n"
+    "desktop_access.HDMI-A-1=n:c:2=see,c:2=use,c:20=box|c:2=see|*=see,c:2=nothing|\n"
+    "desktop_access.DP-1=||c:2=see|\n")
+
+
 def test_what_was_closed_before_is_closed(s):
     """Settings from before there were people: a cursor that was kept off a
     desktop still is."""
@@ -28761,6 +28794,7 @@ TESTS = [
     test_many_named_accounts,
     test_first_owner_at_capacity,
     test_people_are_known_by_name,
+    test_cursor_removed_while_a_monitor_is_away,
     test_what_was_closed_before_is_closed,
     test_lending_is_an_admin_page,
     test_lending_says_yes_once,

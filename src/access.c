@@ -1249,21 +1249,20 @@ bool qoo_access_saved_at(struct qoo_server *server, uint32_t seat) {
 	return kept_there(server, "desktop_closed.", its);
 }
 
-/* Somebody who is known by name is called something else from now on, or (NULL)
- * is not known any more. So it is in what is remembered of the desktops, and of
- * those of screens that are not here just now. */
-void qoo_access_renamed(struct qoo_server *server, const char *was, const char *name) {
+/* Rename or forget an entry on every saved desktop, including those of
+ * monitors that are not connected. The prefix includes the '='. */
+static void update_saved(struct qoo_server *server, const char *its, const char *name) {
 	static const char desktops[] = "desktop_access.";
-	char its[64];
-	int n = snprintf(its, sizeof(its), "n:%s=", was);
-	for (int i = 0; i < server->nkv; i++) {
-		char key[96], *text = NULL, *said;
+	size_t n = strlen(its);
+	bool save = false;
+	/* Deleting a setting moves the last one into its place. */
+	for (int i = server->nkv - 1; i >= 0; i--) {
+		char *text = NULL, *said;
 		size_t size;
 		if (strncmp(server->kv[i].key, desktops, sizeof(desktops) - 1) ||
 				!strstr(server->kv[i].value, its)) {
 			continue;
 		}
-		snprintf(key, sizeof(key), "%s", server->kv[i].key);
 		char *copy = strdup(server->kv[i].value), *rest = copy, *row;
 		FILE *out = copy ? open_memstream(&text, &size) : NULL;
 		bool any = false, changed = false;
@@ -1271,7 +1270,7 @@ void qoo_access_renamed(struct qoo_server *server, const char *was, const char *
 			fputs(d ? "|" : "", out);
 			bool first = true;
 			while ((said = strsep(&row, ","))) {
-				bool this = !strncmp(said, its, (size_t)n);
+				bool this = !strncmp(said, its, n);
 				changed = changed || this;
 				if (!said[0] || (this && !name)) {
 					continue;
@@ -1287,12 +1286,25 @@ void qoo_access_renamed(struct qoo_server *server, const char *was, const char *
 			}
 		}
 		if (out && fclose(out) == 0 && text && changed) {
-			qoo_setting_set(server, key, any ? text : NULL);
-			i = -1; // (they are in another order now)
+			qoo_setting_put(server, server->kv[i].key, any ? text : NULL);
+			save = true;
 		}
 		free(text);
 		free(copy);
 	}
+	if (save) qoo_settings_save(server);
+}
+
+void qoo_access_renamed(struct qoo_server *server, const char *was, const char *name) {
+	char its[64];
+	snprintf(its, sizeof(its), "n:%s=", was);
+	update_saved(server, its, name);
+}
+
+void qoo_access_removed(struct qoo_server *server, uint32_t seat) {
+	char its[32];
+	snprintf(its, sizeof(its), "c:%u=", seat);
+	update_saved(server, its, NULL);
 }
 
 static bool load_one(struct qoo_server *server, struct qoo_access *access, char *said, bool old) {

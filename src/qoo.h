@@ -1539,6 +1539,7 @@ void qoo_kept_renumber(struct qoo_output *output, int index, int by);
 void qoo_kept_save(struct qoo_server *server);
 void qoo_kept_load(struct qoo_server *server);
 void qoo_access_renamed(struct qoo_server *server, const char *was, const char *name);
+void qoo_access_removed(struct qoo_server *server, uint32_t seat);
 void qoo_access_keep_limits(struct qoo_access *access);
 bool qoo_access_limit(struct qoo_access *access, uint32_t who, enum qoo_level level);
 void qoo_window_limits(struct qoo_toplevel *w, struct qoo_access *limits);
