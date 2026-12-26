@@ -2073,7 +2073,12 @@ void qoo_toplevel_claim(struct qoo_toplevel *toplevel, struct qoo_launch *launch
 		to_them(toplevel, cursor, at, on, false);
 	}
 	bool placed = fresh && qoo_reopen_mapped(toplevel, cursor, launch, false);
-	focus_opened(cursor, toplevel, placed || (at && at->home));
+	if (!fresh && !launch->used && cursor->own && !qoo_toplevel_with(toplevel, cursor)) {
+		/* What they chose in Apps is open on another desktop: that is where they go. */
+		qoo_desktop_visit(cursor, toplevel);
+	} else {
+		focus_opened(cursor, toplevel, placed || (at && at->home));
+	}
 	qoo_panel_update(server);
 	if (fresh) {
 		qoo_launched_window(toplevel, launch->number);

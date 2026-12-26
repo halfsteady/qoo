@@ -1132,6 +1132,7 @@ void qoo_reopen_plane(struct qoo_output *out, int desktop, bool on);
 int qoo_reopen_count(struct qoo_cursor *cursor);
 void qoo_reopen_answer(struct qoo_cursor *cursor, bool all);
 void qoo_reopen_forget(struct qoo_cursor *cursor);
+void qoo_reopen_removed(struct qoo_server *server, uint32_t seat);
 void qoo_reopen_ask(struct qoo_cursor *cursor);
 uint32_t qoo_reopen_start(struct qoo_cursor *cursor, const struct qoo_app *app, bool several);
 void qoo_reopen_terminal(struct qoo_cursor *cursor);

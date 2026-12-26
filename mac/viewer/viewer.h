@@ -21,6 +21,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <time.h>
 #include <stdio.h>
 #include <wayland-client.h>
 #include <wayland-server-core.h>
@@ -65,6 +66,8 @@ struct viewer {
 	double scale;      // pixels asked for, for each point
 	bool quiet;        // it shows no windows: it was only asked for a list
 	bool all;          // every app is shown
+	time_t all_since;
+	uint32_t typed;    // how often a window has been given the keys
 	struct wanted *wanted; // or these
 	int wanted_count;
 	struct door *door;
@@ -204,6 +207,7 @@ struct window {
 	int failures;               // to get a picture, one after another
 	struct wl_event_source *retry;
 	uint8_t said;               // what we told people of it, once
+	uint32_t typed;             // when it had the keys last, by a count
 	struct caret *caret;        // NULL: the Mac has never said where it is
 };
 
@@ -216,6 +220,7 @@ struct app *app_find(struct viewer *viewer, const char *name, bool *unclear);
 /* Show it, and `start` it, or have it open a window. The window that comes of
  * that is for whoever has this token (NULL: nobody in particular). */
 void app_ask_for(struct app *app, bool start, const char *token);
+bool apps_go_to(struct viewer *viewer, const char *token);
 void app_icon(struct app *app, struct wire_in body);
 /* A window of it opens: whoever asked for it is to have it. */
 void app_window_opens(struct app *app, struct window *window);

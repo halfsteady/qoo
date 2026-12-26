@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "viewer.h"
@@ -100,14 +101,22 @@ static void want(struct viewer *viewer, const char *name, struct app *app, bool 
 		.bundle = app ? strdup(app->bundle) : NULL, .unclear = unclear };
 }
 
+static bool names_none(struct viewer *viewer);
+
 static void open_apps(struct order *order, struct answer *answer) {
 	struct viewer *viewer = order->viewer;
 	struct request *request = &order->request;
 	int found = 0;
 	if (!request->count && !viewer->all) {
 		viewer->all = true;
+		viewer->all_since = time(NULL);
 		wire_put_u8(link_begin(viewer->link, WIRE_V_SHOW, 0), 1);
 		link_send(viewer->link);
+	} else if (!request->count && !apps_go_to(viewer, request->token) &&
+			time(NULL) - viewer->all_since > 3) { // (else they are still coming)
+		fprintf(answer->err, names_none(viewer) ? "qoo-mac: nothing is open that the Mac shares\n" :
+			"qoo-mac: none of the apps that the Mac shares has a window open. Open one at "
+			"the Mac, or choose the app in Apps\n");
 	}
 	for (int i = 0; i < request->count; i++) {
 		bool unclear;

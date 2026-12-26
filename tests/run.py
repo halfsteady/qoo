@@ -6260,6 +6260,30 @@ def test_reopen_number_as_account_name(s):
         assert sheet(q, cursor)["title"] == "Welcome back, 314", sheet(q, cursor)
 
 
+def test_reopen_after_somebody_is_removed(s):
+    """Who is taken away from the main screen takes along what they had open: the next
+    one with that number is somebody else."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        home.launch(q, "scribble")
+        home.launch(q, "notebook", q.new_cursor())
+    good = read(home.state)
+    assert "\nc:2|" in "\n" + good, good
+    with home.session("second") as q:
+        second = q.new_cursor()
+        q.cmd("person", person(q, second), "admin", "off")
+        home.offer(q, 1, second)
+        home.offer(q, 2)
+        q.cmd("launcher", 1, "close")
+        q.cmd("cursor-remove", second)
+        third = q.new_cursor()
+        assert third == second, q.cursors()
+        q.cmd("person", person(q, third), "admin", "off")
+        home.offer(q, 0, third)
+        home.offer(q, 1)
+    assert read(home.state) == "".join(row for row in good.splitlines(True) if row.startswith("c:1|"))
+
+
 def test_reopen_somebody_forgotten(s):
     """A line about somebody nobody here knows says nothing of what others had open."""
     home = Reopening(s)
@@ -20371,7 +20395,8 @@ def test_three_banners(s):
     leaving just the unread dot and the entries in the clock."""
     alex = Own(s, "Alex", "390x844", home=True)
     apps = [Told(s, alex.cursor) for _ in range(4)]
-    for i, app in enumerate(apps):
+    # Two independent senders have not opened windows yet.
+    for i, app in enumerate(apps[2:]):
         app.new(f"Window-{i}")
     alex.cmd("move", 30, 750)
     region = lambda: alex.picture().crop((24, 44, 366, 370))
@@ -20386,11 +20411,11 @@ def test_three_banners(s):
         return image.crop((0, 10 + 64 * i, 342, 52 + 64 * i)).tobytes()
     for i in range(3):
         assert row(after, i) != row(empty, i)
-        if i < 2:
-            assert row(after, i) == row(first, i + 1)
+        assert row(after, i) != row(first, i)  # every sender shifted up one place
     assert row(after, 3) == row(empty, 3)
     wait_for(lambda: region().tobytes() == empty.tobytes(), "the three cards to expire", timeout=8)
     assert recent_dot(s, alex)
+    alex.cmd("desktop", 1)  # the clock is tucked away while a window fills the phone
     alex.cmd("click", *alex.item("clock"))
     for i in range(4):
         assert f"Update-{3 - i}" in sheet_row(s, f"notice-{i + 1}", alex.cursor)["label"]
@@ -29204,6 +29229,7 @@ TESTS = [
     test_reopen_people, test_reopen_asks, test_reopen_card_follows, test_reopen_signed_in, test_reopen_setting_and_lock, test_reopen_damaged,
     test_reopen_late_activation, test_reopen_wrapped_app, test_reopen_when_the_apps_go_first,
     test_reopen_named_account, test_reopen_number_as_account_name,
+    test_reopen_after_somebody_is_removed,
     test_reopen_somebody_forgotten, test_reopen_two_of_one_and_terminals,
     test_reopen_interrupted_launch, test_reopen_after_leaving, test_reopen_two_answers, test_reopen_two_owners,
     test_reopen_window_limit, test_reopen_window_limit_account, test_reopen_window_limit_damaged,

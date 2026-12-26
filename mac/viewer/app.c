@@ -177,6 +177,25 @@ static int token_waits(void *data) {
 	return 0; // (or there is none yet, and it is still starting)
 }
 
+/* Whoever wants all that is shared, and has it already, is taken to where it is: to
+ * the window that somebody typed in last, or the newest. False: there is none. */
+bool apps_go_to(struct viewer *viewer, const char *token) {
+	struct instance *instance;
+	struct window *window, *last = NULL;
+	wl_list_for_each(instance, &viewer->instances, link) {
+		wl_list_for_each(window, &instance->windows, link) {
+			if (window->toplevel && window->mapped && (!last || window->typed > last->typed ||
+					(window->typed == last->typed && window->id > last->id))) {
+				last = window;
+			}
+		}
+	}
+	if (last && token && token[0] && last->instance->activation) {
+		xdg_activation_v1_activate(last->instance->activation, token, last->surface);
+	}
+	return last;
+}
+
 void app_ask_for(struct app *app, bool start, const char *token) {
 	struct link *link = app->viewer->link;
 	if (!link || !app->id || (app->shown && !start)) {
