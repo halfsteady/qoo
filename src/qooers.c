@@ -1703,6 +1703,12 @@ static void show(struct qoo_qooers *app) {
 /* A person can move between groups while the keys are still on them. */
 static void follow_keys(struct qoo_qooers *app) {
 	const struct piece *p = piece_named(app, app->lit);
+	if (!p && app->keys && app->tab == TAB_TABLE &&
+			(!strcmp(app->lit, "before") || !strcmp(app->lit, "after"))) {
+		/* At the last group of desktops only the way back is still in reach. */
+		p = piece_named(app, !strcmp(app->lit, "after") ? "before" : "after");
+		if (p) strcpy(app->lit, p->id);
+	}
 	if (!p) {
 		app->lit[0] = '\0';
 	} else if (app->keys && !app->typing && (p->box.y < app->scroll[p->pane] ||
@@ -1936,10 +1942,15 @@ static bool run(struct qoo_launcher *launcher, const struct piece *from) {
 	case DO_KEEP_OUT:
 		if (change && !qoo_person_enter(who, p.does == DO_LET_IN ? QOO_ENTRY_IN : QOO_ENTRY_OUT)) {
 			refused(by, "They are the only admin.");
-		} else if (change && p.does == DO_LET_IN && !app->narrow) {
-			app->who = who->id; // (what they may do is next)
-			app->aside = ASIDE_NONE;
-			app->scroll[PANE_PAGE] = 0;
+		} else if (change) {
+			if (keys && p.pane == PANE_LIST) { // (the question has become a name)
+				snprintf(app->lit, sizeof(app->lit), "person-%u", p.who);
+			}
+			if (p.does == DO_LET_IN && !app->narrow) {
+				app->who = who->id; // (what they may do is next)
+				app->aside = ASIDE_NONE;
+				app->scroll[PANE_PAGE] = 0;
+			}
 		}
 		break;
 	case DO_END:

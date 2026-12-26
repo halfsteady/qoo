@@ -24427,6 +24427,36 @@ def test_qooers_table_explains_the_order(s):
         assert rule()["visible"] and rule()["y"] == text["y"]
 
 
+def test_qooers_keys_after_a_change(s):
+    """Keys stay with the person just admitted or declined and with the
+    desktop arrows at the ends of the permissions table."""
+    owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
+    phone = s.cmd("audience", "new", f"person={owner['id']}", "screen=390x844")["audience"]["cursor"]
+
+    def reach(name):
+        for _ in range(30):
+            if sheet(s, c)["at"] == name:
+                return
+            s.cmd("key", c, "Tab")
+        raise AssertionError(name)
+
+    def press_and_check(name, expected):
+        reach(name)
+        s.cmd("key", c, "Return")
+        assert sheet(s, c)["at"] == expected and sheet_row(s, expected, c)["visible"], sheet(s, c)["at"]
+
+    for c in (1, phone):
+        for decision in ("in", "out"):
+            who = s.cmd("person", "signed", f"ts:{c}-{decision}", f"{c}-{decision}@example.invalid", "Jess")["person"]
+            qooers(s, cursor=c)
+            press_and_check(f"{decision}-{who['id']}", f"person-{who['id']}")
+    qooers(s, "table", phone)
+    assert not sheet_row(s, "before", phone)["enabled"]
+    press_and_check("after", "before")
+    assert not sheet_row(s, "after", phone)["enabled"]
+    press_and_check("before", "after")
+
+
 def test_qooers_new_is_always_in_reach(s):
     """The owner can start a new account at either end of a long list."""
     owner = s.cmd("person", "signed", "owner", "ts:7", "owner@example.invalid", "Owner")["person"]
@@ -28449,7 +28479,7 @@ TESTS = [
     test_no_room_for_one_more_screen,
     test_pictures_that_were_thrown_away,
     test_the_qooers_app, test_the_qooers_app_about_who_is_here, test_the_qooers_app_is_for_admins, test_two_admins_with_the_qooers_app,
-    test_qooers_table_explains_the_order, test_qooers_new_is_always_in_reach, test_qooers_find_people,
+    test_qooers_table_explains_the_order, test_qooers_keys_after_a_change, test_qooers_new_is_always_in_reach, test_qooers_find_people,
     test_long_names_in_qooers, test_keys_in_a_long_list_of_accounts, test_named_accounts_on_a_phone,
     test_the_qooers_app_makes_accounts, test_the_qooers_app_when_people_go, test_the_table_of_qooers_keeps_its_headings, test_inviting_somebody,
     test_the_qooers_app_on_two_screens, test_the_qooers_app_pictures,
