@@ -4,6 +4,16 @@ try { theme = localStorage.getItem('qoo.theme'); } catch { /* Storage is optiona
 if (theme !== 'dark' && theme !== 'light') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 document.documentElement.dataset.theme = theme;
 $('address').textContent = location.origin;
+$('plain').hidden = location.protocol === 'https:';
+$('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(location.origin);
+    $('copied').textContent = 'Copied.';
+  } catch { // (not over http, and a browser may say no: then it is there to be copied by hand)
+    getSelection().selectAllChildren($('address'));
+    $('copied').textContent = 'Selected. Copy it with ⌘C.';
+  }
+};
 
 let token, pending, timer, request, sending = false;
 

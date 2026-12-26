@@ -64,6 +64,11 @@ async function pairing(page, width) {
   await visible('#code');
   assert.equal(page.url(), base + '/mac');
   assert.equal(await page.innerText('#address'), base);
+  assert(await page.isHidden('#plain'));
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+  await page.click('#copy');
+  await page.getByText('Copied.').waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base);
   assert.equal(await page.innerText('#code'), '012345');
   assert.equal(await page.innerText('#macs .status'), 'Offline');
   assert.match(await page.innerText('.build'), /make -C mac\/host install/);
@@ -107,6 +112,19 @@ async function pairing(page, width) {
   unavailable = false;
   await visible('#macs button');
   assert(await page.isHidden('#notice'));
+
+  // By plain http it says what is missing, and the address can be copied by hand.
+  await page.route('http://qoo.invalid/**', route => {
+    const at = new URL(route.request().url()).pathname;
+    if (at === '/api/macs') return route.fulfill({ json: state });
+    return route.fulfill({ path: path.join(root, at === '/mac' ? 'mac.html' : at.slice(1)) });
+  });
+  await page.goto('http://qoo.invalid/mac');
+  await visible('#plain');
+  await page.click('#copy');
+  await page.getByText('Selected.').waitFor();
+  assert.equal(await page.evaluate(() => String(getSelection())), 'http://qoo.invalid');
+  await fits();
   assert.deepEqual(errors, []);
 }
 

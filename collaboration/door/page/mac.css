@@ -6,13 +6,17 @@ header { margin-bottom: 26px }
   width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round; filter: none;
 }
-#pending section, .build { background: var(--hover); border-radius: 14px; margin-top: 18px; padding: 16px }
+#pending section, .build, #plain { background: var(--hover); border-radius: 14px; margin-top: 18px; padding: 16px }
 #pending h2 { display: block; font-size: 18px; overflow-wrap: anywhere; margin-bottom: 6px }
 #code { display: block; font-size: 30px; font-variant-numeric: tabular-nums; letter-spacing: .12em; text-align: center; margin: 12px 0 }
 .actions { display: flex; gap: 10px; flex-wrap: wrap }
 .actions button { flex: 1; margin: 0 }
 button:disabled { cursor: default; opacity: .7 }
 code { display: block; font-size: 14px; color: var(--accent); margin-top: 5px; overflow-wrap: anywhere; user-select: all }
+.copy { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 5px }
+.copy code { margin: 0 }
+.copy button { width: auto; min-height: 44px; margin: 0; padding: 0 14px; font-size: 14px }
+#copied { display: block; font-size: 14px; min-height: 1.4em }
 .back { display: inline-block; color: var(--accent); font-size: 15px; margin-top: 16px; padding: 10px 0 }
 :root[data-theme=dark] :is(code, .back, ol li::before) { color: #abcaff }
 ol { padding: 0; margin: 22px 0 0; list-style: none; display: grid; gap: 16px; counter-reset: steps }
