@@ -405,7 +405,9 @@ static enum qoo_level level_for(const struct qoo_qooers *app, struct qoo_topleve
 	if (window) {
 		return who ? qoo_level_of(who, window, NULL) : qoo_level_everyone(window);
 	}
-	return said ? said : who ? level_for(app, NULL, NULL) : usual(by_of(app)->server);
+	/* A guest or a loan may allow less than the default for new windows. */
+	return who ? (said ? said : level_for(app, NULL, NULL)) & who->most :
+		said ? said : usual(by_of(app)->server);
 }
 
 /* An admin has said what somebody may do with this one: that is not for others to change. */
@@ -421,6 +423,8 @@ static bool let(struct qoo_qooers *app, struct qoo_toplevel *window, uint32_t wh
 		qoo_person_give(by->who, who, level);
 	if (!done) {
 		qoo_notify_show(by->server, by, "That was not done", QOO_WINDOW_FULL);
+	} else if (!window) {
+		app->copied[0] = '\0'; // (the new rules have not been applied to open windows)
 	}
 	return done;
 }

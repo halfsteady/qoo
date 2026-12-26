@@ -16054,6 +16054,25 @@ def test_mine_while_people_go(s):
     s.alive()
 
 
+def test_mine_with_a_guest_who_may_only_look(s):
+    """A window may be for everyone to type in, but never a guest who may only look."""
+    alex = Own(s, "Alex")
+    s.cmd("audience", "new", "input=off", screen_name(s), 1, "Robin")
+    guest = next(p["id"] for p in s.cmd("people")["people"] if p["name"] == "Robin")
+    s.cmd("sheet", alex.cursor, "mine", "gives")
+    rows = lambda: mine_rows(s, alex.cursor)
+    assert rows()["all-type"]["on"] and rows()[f"let-{guest}"]["value"] == "see"
+    click_row(s, f"let-{guest}", alex.cursor)
+    assert rows()["pick-see"]["on"]
+    for action in ("type", "move", "close"):
+        switch = rows()[f"pick-{action}"]
+        assert not switch["on"] and not switch["enabled"], switch
+    click_row(s, "pick-see", alex.cursor)
+    assert not rows()["pick-see"]["on"]
+    click_row(s, "pick-undo", alex.cursor)
+    assert rows()[f"let-{guest}"]["value"] == "see"
+
+
 def test_what_i_open_from_now_on(s):
     """What somebody opens is for others as they say it is, from then on; and for what is
     open already when they want that."""
@@ -16077,7 +16096,11 @@ def test_what_i_open_from_now_on(s):
     s.cmd("sheet", alex.cursor, "mine", "gives")
     click_row(s, "give-now", alex.cursor)
     assert s.windows()[one]["shared"] == gives(), s.windows()[one]
-    assert any(r["value"].startswith("Done") for r in sheet(s, alex.cursor)["rows"]), sheet(s, alex.cursor)
+    done = lambda: any(r["value"].startswith("Done") for r in sheet(s, alex.cursor)["rows"])
+    assert done()
+    click_row(s, "all-see", alex.cursor)
+    assert not done()
+    assert s.windows()[one]["shared"] != gives()
     s.alive()
 
 
@@ -28422,7 +28445,7 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
-    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_what_i_open_from_now_on, test_mine_has_live_pictures,
+    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_mine_has_live_pictures,
     test_a_dialog_is_shared_with_its_window,
     test_what_somebody_opens_is_shared_so, test_what_is_shared_that_cannot_be_read,
     test_a_window_that_is_only_to_move, test_the_overview_asks_who_may,
