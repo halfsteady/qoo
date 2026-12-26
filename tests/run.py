@@ -19141,7 +19141,8 @@ def test_visit_clipboard(s):
     x, y = desk.spot("notes", 20, 36)
     desk.cmd("click", x, y, "left", 2)
     s.cmd("key", 1, "ctrl+shift+c")
-    wait_for(lambda: s.cmd("clip", 1).get("text") == "treasure", "what was copied")
+    # (Asked for while it is being replaced, the one from before is gone.)
+    wait_for(lambda: s.q.cmd("clip", 1).get("text") == "treasure", "what was copied")
     s.cmd("key", 1, "alt+ctrl+1")
     assert desk.visit() is None
     assert s.cmd("clip", 1)["text"] == "treasure"

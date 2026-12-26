@@ -1120,7 +1120,7 @@ def test_home_forgotten():
             for who in (new, h.kim):
                 assert not h.titles(who) and not found(who), (h.titles(who), found(who))
             assert found(sam) == {"Sticky note": "A desktop left behind"}, found(sam)
-            assert not q.cmd("widgets", 1)["widgets"], "that is on a screen for all"
+            assert [n["where"] for n in q.cmd("widgets", 1)["widgets"]] == ["A desktop left behind"], "that is an admin's screen"
             n = q.window(id)
             assert n["home"] == 0 and n["archive"] and q.files(id) == ["home.json"], n
             assert h.kept(id)["home"] == kept and not any(q.cmd("desktops")["screens"][0]["windows"]), h.kept(id)
