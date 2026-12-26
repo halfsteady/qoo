@@ -25,6 +25,8 @@ async def trial():
     gate.who_is = identity
     if os.environ.get("BRIEF") == "1":
         door.MAC_WAIT = 0.5
+    if os.environ.get("QUIET") == "1":
+        door.PING, door.SILENT = 0.2, 1
     path = os.path.join(os.environ["XDG_RUNTIME_DIR"], f"gate-{os.getpid()}")
     front = gate.Gate(types.SimpleNamespace(door=path, tailscaled=None))
     way = gate.Way(front, "127.0.0.1", 0)  # (as the gate itself listens)

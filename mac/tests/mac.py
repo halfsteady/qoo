@@ -2647,9 +2647,9 @@ def test_mac_copy_stays_there(s):
     assert pastes(s, mac, b) == "again from qoo"
 
 
-def private_door(s, enabled=True, brief=False):
+def private_door(s, enabled=True, brief=False, quiet=False):
     proc = subprocess.Popen([sys.executable, os.path.join(HERE, "bydoor.py"), *([BIN] if enabled else [])],
-                            env={**s.env, "BRIEF": str(int(brief))}, stdout=subprocess.PIPE, stderr=s.log, text=True)
+                            env={**s.env, "BRIEF": str(int(brief)), "QUIET": str(int(quiet))}, stdout=subprocess.PIPE, stderr=s.log, text=True)
     s.helpers.append(proc)
     s.private_door = proc
     s.saved = os.path.join(s.dir, ".config", "qoo", "macs.json")
@@ -3000,6 +3000,35 @@ def test_mac_door_reconnect(s):
         colour(s, "after", *spot(s, a), GREEN)
     finally:
         mac.close()
+
+
+def test_mac_door_says_who_left(s):
+    """The Mac is told whether the viewer left (1000) or the line was lost (1011)."""
+    port = private_door(s, quiet=True)
+    device = pair(port)
+
+    def viewer():
+        there = socket.socket(socket.AF_UNIX)
+        there.connect(os.path.join(s.runtime, "qoo-macs", device["id"]))
+        there.sendall(b"hello")
+        return there
+
+    line = MacLine(port, device)
+    there = viewer()
+    assert line.recv(5) == b"hello"
+    there.close()
+    line.reason()
+    assert line.code == 1000
+    # One that does not answer when it is asked whether it is still there.
+    line = wait_for(lambda: next((one for one in [MacLine(port, device)] if one.status == 101), None), "a free place")
+    there = viewer()
+    heard = []
+    while not heard or heard[-1][0] != 8:
+        heard.append(line.message())
+    assert [kind for kind, _ in heard[:2]] == [2, 9], heard
+    assert struct.unpack(">H", heard[-1][1][:2])[0] == 1011, heard
+    assert there.recv(1) == b""
+    there.close()
 
 
 def test_mac_door_restart(s):

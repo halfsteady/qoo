@@ -48,6 +48,8 @@ Keep both whole-app and single-window sharing and the local input switch.
 Keep the SSH host's existing selection grace period across short breaks.
 After Stop, lock or removal require a fresh selection. On close 4001 forget
 the credential and stop. On HTTP 403 stop and check owner sign-in and pairing.
+A close with 1000 says that the viewer left of its own accord. 1011 says that the
+line went quiet or stopped taking what is sent: treat it as a disconnect.
 On disconnect or 503 retry with jitter, backing off from 1 to 30 seconds.
 409 means a busy slot or full list. 429 means wait at least a minute.
 The door permits eight Macs. Per minute it accepts six pairing attempts
