@@ -9,9 +9,23 @@ protocol PairStore: Sendable {
 }
 
 @MainActor final class PairSetup: ObservableObject {
+    enum Issue: String, CaseIterable {
+        case http = "Set up HTTPS on qoo first, then paste the HTTPS address here."
+        case address = "Use Copy on the qoo setup page. Paste the HTTPS address and port here without a page name or sign-in details."
+        case lookup = "Couldn’t check the Keychain. Unlock your login keychain and review the site again. Nothing was sent."
+        case save = "Couldn’t save to Keychain. Remove this Mac on the qoo page before trying again."
+        case owner = "Sign in to Tailscale on this Mac with the qoo owner’s account."
+        case busy = "Finish the pending request on qoo. If the Mac list is full, remove an unused Mac before trying again."
+        case limited = "Wait at least a minute before another request."
+        case declined = "The request was declined or expired. Review the site again to get a new code."
+        case invalid = "Check the Mac name and the qoo site. Use 1–64 printable characters."
+        case connection = "Couldn’t finish pairing. Check the HTTPS site. If you already approved, remove that entry before retrying."
+        case forget = "Couldn’t remove the pairing. Unlock your login keychain, review this site again and choose Forget."
+    }
+
     enum Step: Equatable {
         case edit, looking, review, connecting, compare(String), saving, saved(String), forgetting
-        case failed(String)
+        case failed(Issue), confirmForget(String)
     }
     @Published var address = ""
     @Published var device: String
@@ -27,6 +41,13 @@ protocol PairStore: Sendable {
         self.open = open
     }
 
+    #if QOO_PREVIEW
+    func preview(_ value: Step, site: DoorSite?) {
+        self.site = site
+        step = value
+    }
+    #endif
+
     func reset() {
         task?.cancel()
         task = nil
@@ -37,11 +58,11 @@ protocol PairStore: Sendable {
     func review() {
         guard step == .edit else { return }
         if address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") {
-            step = .failed("Set up HTTPS on qoo first, then paste the HTTPS address here.")
+            step = .failed(.http)
             return
         }
         guard let value = DoorSite(address) else {
-            step = .failed("Enter the full HTTPS site and port without a page, query or sign-in details.")
+            step = .failed(.address)
             return
         }
         review(value)
@@ -57,7 +78,7 @@ protocol PairStore: Sendable {
                 guard !Task.isCancelled else { return }
                 step = existing.map(Step.saved) ?? .review
             } catch {
-                if !Task.isCancelled { step = .failed("Couldn’t check the local Keychain. No request was sent.") }
+                if !Task.isCancelled { step = .failed(.lookup) }
             }
         }
     }
@@ -84,31 +105,56 @@ protocol PairStore: Sendable {
             } catch {
                 guard !Task.isCancelled else { return }
                 if step == .saving {
-                    step = .failed("Couldn’t save to Keychain. Remove this Mac on the qoo page before trying again.")
+                    step = .failed(.save)
                     return
                 }
                 switch error {
-                case DoorFailure.handshake(403): step = .failed("Sign in to Tailscale on this Mac with the qoo owner’s account.")
-                case DoorFailure.handshake(409): step = .failed("Another request is pending or the Mac list is full.")
-                case DoorFailure.handshake(429): step = .failed("Wait at least a minute before another request.")
-                case DoorFailure.closed(1008): step = .failed("Pairing was declined or expired.")
-                case DoorFailure.unexpected: step = .failed("Check the Mac name and the qoo site. Use 1–64 printable characters.")
-                default: step = .failed("Couldn’t finish pairing. Check the HTTPS site. If you already approved, remove that entry before retrying.")
+                case DoorFailure.handshake(403): step = .failed(.owner)
+                case DoorFailure.handshake(409): step = .failed(.busy)
+                case DoorFailure.handshake(429): step = .failed(.limited)
+                case DoorFailure.closed(1008): step = .failed(.declined)
+                case DoorFailure.unexpected: step = .failed(.invalid)
+                default: step = .failed(.connection)
                 }
             }
         }
     }
 
+    func requestForget() {
+        if case .saved(let id) = step { step = .confirmForget(id) }
+    }
+
+    func cancelForget() {
+        if case .confirmForget(let id) = step { step = .saved(id) }
+    }
+
     func forget() {
-        guard case .saved(let id) = step, let site else { return }
+        guard case .confirmForget(let id) = step, let site else { return }
         step = .forgetting
         task = Task {
             do {
                 try await store.forget(site, id: id)
                 if !Task.isCancelled { step = .review }
             } catch {
-                if !Task.isCancelled { step = .failed("Couldn’t remove the local pairing. Check Keychain access.") }
+                if !Task.isCancelled { step = .failed(.forget) }
             }
         }
+    }
+}
+
+// Synchronous chooser and confirmation can run nested event loops.
+// Recheck the selected pairing each time control returns to the host.
+// Opening the permission guide always ends this attempt to share.
+@MainActor enum PairedApps {
+    static func prepare(current: () -> Bool, checked: () -> Bool, choose: () -> Void,
+                        screen: () -> Bool, permissions: () -> Void, confirm: () -> Bool) -> Bool {
+        guard current() else { return false }
+        if !checked() { choose() }
+        guard current(), checked() else { return false }
+        guard screen() else {
+            permissions()
+            return false
+        }
+        return confirm() && current()
     }
 }

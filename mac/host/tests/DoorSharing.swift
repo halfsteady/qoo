@@ -40,6 +40,23 @@ extension DoorTests {
             }
             try check(value == word)
         }
+        var active = true, chosen = false, screen = false
+        var actions = [String]()
+        func prepare(choose: Bool = true, closeOnConfirm: Bool = false) -> Bool {
+            actions = []
+            return PairedApps.prepare(current: { active }, checked: { chosen },
+                choose: { actions.append("choose"); chosen = choose },
+                screen: { screen },
+                permissions: { actions.append("permissions") },
+                confirm: { actions.append("confirm"); active = !closeOnConfirm; return true })
+        }
+        try check(!prepare(choose: false) && actions == ["choose"])
+        try check(!prepare() && actions == ["choose", "permissions"])
+        try check(!prepare() && actions == ["permissions"])
+        screen = true
+        try check(prepare() && actions == ["confirm"])
+        try check(!prepare(closeOnConfirm: true) && actions == ["confirm"])
+        try check(!prepare() && actions.isEmpty)
         try check(DoorEnd(DoorFailure.handshake(429)).delay(attempt: 0) >= .seconds(60))
         try check(DoorEnd(DoorFailure.closed(1006)) == .retry)
         try check(DoorEnd(DoorFailure.handshake(409)) == .retry)

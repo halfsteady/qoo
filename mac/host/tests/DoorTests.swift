@@ -50,13 +50,13 @@ actor MemoryPairs: PairStore {
         for address in ["http://qoo.example:6082", " HTTP://qoo.example:6082/\n"] {
             setup.address = address
             setup.review()
-            guard case .failed(let message) = setup.step, message.contains("Set up HTTPS"),
+            guard setup.step == .failed(.http),
                   pages.isEmpty else { throw DoorFailure.unexpected }
             setup.reset()
         }
         setup.address = "https://qoo.example/wrong"
         setup.review()
-        guard case .failed(let message) = setup.step, message.contains("full HTTPS site"),
+        guard setup.step == .failed(.address),
               pages.isEmpty else { throw DoorFailure.unexpected }
         setup.reset()
         setup.review(site)
@@ -77,6 +77,12 @@ actor MemoryPairs: PairStore {
         setup.pair()
         guard pages.count == 1 && setup.step == .saved(pair.id) else { throw DoorFailure.unexpected }
         if keep { return pair }
+        setup.requestForget()
+        guard setup.step == .confirmForget(pair.id) else { throw DoorFailure.unexpected }
+        setup.cancelForget()
+        setup.forget()
+        guard setup.step == .saved(pair.id), await store.pair != nil else { throw DoorFailure.unexpected }
+        setup.requestForget()
         setup.forget()
         try await wait { setup.step == .review }
         guard await store.pair == nil else { throw DoorFailure.unexpected }

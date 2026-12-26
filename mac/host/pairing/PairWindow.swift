@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import SystemConfiguration
 
+#if !QOO_PREVIEW
 @MainActor final class PairWindow: NSObject, NSWindowDelegate {
     var share: ((DoorSite, String, any PairStore, Bool) -> Bool)?
     private let store = LocalPairs()
@@ -13,7 +14,6 @@ import SystemConfiguration
     func show() {
         if window == nil {
             let view = PairView(model: setup, close: { [weak self] in self?.close() },
-                                confirm: { [weak self] in self?.confirmForget() },
                                 share: { [weak self] apps in self?.start(apps: apps) })
             let controller = NSHostingController(rootView: view)
             controller.sizingOptions = [.minSize, .maxSize, .preferredContentSize]
@@ -40,87 +40,144 @@ import SystemConfiguration
         guard let site = setup.site, case .saved(let id) = setup.step else { return }
         if share?(site, id, store, apps) == true { close() }
     }
-
-    private func confirmForget() {
-        guard let site = setup.site, case .saved(let id) = setup.step else { return }
-        let alert = NSAlert()
-        alert.messageText = "Forget this pairing on the Mac?"
-        alert.informativeText = "\(site.origin) · \(id.suffix(6))\nRemove the matching entry on the qoo page separately."
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Forget on This Mac")
-        if alert.runModal() == .alertSecondButtonReturn && setup.site == site && setup.step == .saved(id) {
-            setup.forget()
-        }
-    }
 }
+#endif
 
-private struct PairView: View {
+struct PairView: View {
     @ObservedObject var model: PairSetup
     let close: () -> Void
-    let confirm: () -> Void
     let share: (Bool) -> Void
 
+    private var heading: (String, String) {
+        switch model.step {
+        case .edit: ("Pair with qoo", "link")
+        case .review, .looking: ("Review this Mac", "desktopcomputer")
+        case .connecting, .compare: ("Compare the codes", "number")
+        case .saving: ("Saving this Mac", "key")
+        case .saved: ("Paired", "checkmark.circle.fill")
+        case .confirmForget, .forgetting: ("Forget this pairing?", "trash")
+        case .failed(.forget): ("Couldn’t forget this Mac", "exclamationmark.triangle")
+        case .failed: ("Pairing needs attention", "exclamationmark.triangle")
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Pair with qoo").font(.title.bold())
-            Text("Pairing saves this Mac’s identity. You choose when to share.").foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(systemName: heading.1).font(.title2).foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
+                Text(heading.0).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                if case .saved(let id) = model.step {
+                    Spacer()
+                    Text("Mac ID · \(id.suffix(6))").monospacedDigit()
+                }
+            }
             if let site = model.site {
-                Text(site.origin).font(.headline).textSelection(.enabled)
+                Text(verbatim: site.origin).font(.headline).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("qoo site, \(site.origin)")
             }
-            switch model.step {
-            case .edit:
-                Text("Paste your qoo HTTPS address, including the port.")
-                TextField("https://computer.example:6082", text: $model.address)
-                    .textFieldStyle(.roundedBorder)
-                HStack {
-                    Button("Cancel", action: close)
-                    Spacer()
-                    Button("Review Site") { model.review() }.keyboardShortcut(.defaultAction)
-                }
-            case .review:
-                Text("Check the site above before sending your Mac name. Your browser will open to compare codes.")
-                TextField("Name for this Mac", text: $model.device).textFieldStyle(.roundedBorder)
-                HStack {
-                    Button("Change Site") { model.reset() }
-                    Spacer()
-                    Button("Get Pairing Code") { model.pair() }
-                }
-            case .connecting, .looking:
-                ProgressView(model.step == .looking ? "Checking Keychain…" : "Contacting qoo…")
-                Button("Cancel") { model.reset() }
-            case .compare(let code):
-                Text(code).font(.system(size: 36, weight: .semibold, design: .monospaced))
-                    .frame(maxWidth: .infinity)
-                Text("Approve in your browser only if the site and all six digits match. Otherwise cancel.")
-                HStack {
-                    Button("Cancel") { model.reset() }
-                    Spacer()
-                    if let site = model.site { Link("Open Approval Page", destination: site.approvalPage) }
-                }
-            case .saving, .forgetting:
-                ProgressView(model.step == .saving ? "Saving to Keychain…" : "Forgetting this pairing…")
-            case .saved(let id):
-                Text("Paired · \(id.suffix(6))").font(.headline)
-                Text("In qoo, open Apps → Mac windows to connect. Anyone sharing that desktop may see your windows.")
-                HStack {
-                    Button("Share One Window…") { share(false) }
-                    Button("Start App Sharing…") { share(true) }
-                }
-                Text("One window is view only. For whole apps, choose Apps → Add Apps… in the Qoo menu and check Permissions… first.").foregroundStyle(.secondary)
-                Divider()
-                Text("Forget removes the local copy. Remove this Mac on the site to revoke it there.")
-                if let site = model.site { Link("Manage Macs on qoo", destination: site.approvalPage) }
-                HStack {
-                    Button("Forget…", action: confirm)
-                    Button("Another Site") { model.reset() }
-                    Spacer()
-                    Button("Done", action: close).keyboardShortcut(.defaultAction)
-                }
-            case .failed(let message):
-                Text(message).fixedSize(horizontal: false, vertical: true)
-                Button("Back") { model.reset() }
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(24).frame(width: 500)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch model.step {
+        case .edit:
+            Text("Copy the HTTPS address from the qoo setup page. Pairing saves this Mac’s identity. Sharing starts only when you choose it.")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("qoo site").font(.headline)
+                TextField("qoo site", text: $model.address,
+                          prompt: Text(verbatim: "https://computer.example:6082"), axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(1...12)
+                    .autocorrectionDisabled().accessibilityLabel("qoo HTTPS address including port")
+                    .onSubmit { model.review() }
             }
-        }.padding(24).frame(width: 476)
+            HStack {
+                Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Review Site") { model.review() }.keyboardShortcut(.defaultAction)
+            }
+        case .review:
+            Text("Check the site above. This name will appear on qoo when your browser opens to compare codes.")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Name for this Mac").font(.headline)
+                TextField("Name for this Mac", text: $model.device, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(1...5)
+                    .autocorrectionDisabled().accessibilityLabel("Name for this Mac on qoo")
+                    .onSubmit { model.pair() }
+            }
+            HStack {
+                Button("Change Site") { model.reset() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Get Pairing Code") { model.pair() }.keyboardShortcut(.defaultAction)
+            }
+        case .connecting, .looking:
+            HStack {
+                progress(model.step == .looking ? "Checking Keychain…" : "Contacting qoo…")
+                Spacer()
+                Button("Cancel") { model.reset() }.keyboardShortcut(.cancelAction)
+            }
+        case .compare(let code):
+            Text(code).font(.system(size: 36, weight: .semibold, design: .monospaced))
+                .tracking(5).frame(maxWidth: .infinity).padding(.vertical, 12)
+                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityLabel("Pairing code, " + code.map(String.init).joined(separator: ", "))
+            Text("Approve in your browser only if the site and all six digits match. Otherwise cancel. The code expires in two minutes.")
+            HStack {
+                Button("Cancel") { model.reset() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                if let site = model.site {
+                    Link("Open Approval Page", destination: site.approvalPage).keyboardShortcut("o")
+                }
+            }
+        case .saving, .forgetting:
+            progress(model.step == .saving ? "Saving to Keychain…" : "Forgetting this pairing…")
+        case .saved:
+            Text("Choose what to share, then open Apps → Mac windows in qoo. Anyone sharing that desktop may see your windows.")
+            HStack {
+                Button("Share One Window…") { share(false) }
+                    .buttonStyle(.borderedProminent).keyboardShortcut("1")
+                    .accessibilityHint("Connects to qoo. Choose one view-only window when the viewer arrives.")
+                Button("Start App Sharing…") { share(true) }.keyboardShortcut("2")
+                    .accessibilityHint("Review access to all windows of the selected apps.")
+            }
+            Text("One window is view only. App sharing guides you through setup and asks you to confirm the apps before sharing.")
+            Divider()
+            HStack {
+                Button("Forget…") { model.requestForget() }
+                    .accessibilityLabel("Review forgetting this pairing").keyboardShortcut("f", modifiers: [.command, .shift])
+                if let site = model.site { Link("Manage Macs on qoo", destination: site.approvalPage).keyboardShortcut("o") }
+                Spacer()
+                Button("Another Site") { model.reset() }.keyboardShortcut("n")
+                Button("Done", action: close).keyboardShortcut(.cancelAction)
+            }
+        case .confirmForget(let id):
+            Text("This removes Mac ID \(id.suffix(6)) from the local Keychain. To revoke the pairing on qoo, also remove the Mac on the site.")
+            HStack {
+                Button("Cancel") { model.cancelForget() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Forget on This Mac", role: .destructive) { model.forget() }
+                    .keyboardShortcut("f", modifiers: [.command, .option])
+            }
+        case .failed(let issue):
+            Text(issue.rawValue).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                if let site = model.site, [.busy, .save, .connection].contains(issue) {
+                    Link("Manage Macs on qoo", destination: site.approvalPage).keyboardShortcut("o")
+                }
+                Spacer()
+                Button("Back to Address") { model.reset() }.keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private func progress(_ label: String) -> some View {
+        HStack {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text(label)
+        }
     }
 }
