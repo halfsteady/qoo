@@ -50,9 +50,45 @@ enum AccessKind {
     private weak var window: NSWindow?
     private var panel: NSPanel?
     private var poll: Task<Void, Never>?
+    private var build: BuildAccess?
+    private var saved: Data?
+
+    func beginTrackingBuild() {
+        guard let hash = BuildAccess.runningHash() else { return }
+        saved = UserDefaults.standard.data(forKey: BuildAccess.key)
+        build = BuildAccess(hash: hash, previous: saved)
+        #if !QOO_PAIRING
+        // This variant has no paired-share action.
+        build?.acknowledge()
+        #endif
+        saveBaseline()
+    }
+
+    private func saveBaseline() {
+        guard let record = build?.record, record != saved else { return }
+        UserDefaults.standard.set(record, forKey: BuildAccess.key)
+        saved = record
+    }
+
+    var pairingReminder: String? {
+        guard build?.needsNotice == true else { return nil }
+        return "After an update, macOS may ask Qoo Mac Host to use this saved pairing. Check the app and site before allowing access."
+    }
+
+    func confirmedShare() {
+        build?.acknowledge()
+        saveBaseline()
+    }
+
+    func changedSinceSuccess(_ kind: AccessKind) -> Bool {
+        build?.changedSinceSuccess(kind) == true && granted(kind) == false
+    }
 
     #if QOO_PREVIEW
-    func preview(_ report: AccessReport?) { self.report = report }
+    func preview(_ report: AccessReport?, build: BuildAccess? = nil) {
+        self.report = report
+        self.build = build
+    }
     #endif
 
     func recheck() {
@@ -62,8 +98,14 @@ enum AccessKind {
             let result = await Task.detached(priority: .utility) { AccessReport.read() }.value
             guard let self else { return }
             self.checking = false
+            self.build?.observe(result)
+            self.saveBaseline()
             if result.screen && result.control { self.showHelp = false }
-            if self.report != result { self.report = result; self.changed?() }
+            if self.report != result {
+                self.report = result
+                if self.changedSinceSuccess(.screen) || self.changedSinceSuccess(.control) { self.showHelp = true }
+                self.changed?()
+            }
             if let kind = self.selected, self.granted(kind) == true { self.hidePanel() }
         }
     }
@@ -94,7 +136,7 @@ enum AccessKind {
     }
 
     func stopWatching() {
-        showHelp = false
+        if !changedSinceSuccess(.screen) && !changedSinceSuccess(.control) { showHelp = false }
         poll?.cancel()
         poll = nil
         hidePanel()
@@ -106,7 +148,7 @@ enum AccessKind {
         if AccessReport.usesAppList(os) && report?.control != true {
             return "Check TextEdit access in System & App Protection Override. Limited access may not show here."
         }
-        return "If access looks on in Settings, quit and reopen Qoo. If this build still lacks access after an update, remove the old entry and add this copy."
+        return "Quit and reopen Qoo, then Recheck. If Settings already shows On, check this copy with Show in Finder."
     }
 
     private func hidePanel() {

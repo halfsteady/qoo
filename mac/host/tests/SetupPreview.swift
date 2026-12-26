@@ -56,10 +56,11 @@ private struct UnusedStore: PairStore {
             let saved = PairSetup.Step.saved("0123456789abcdef01234567")
             func home(_ name: String, pair: PairSetup? = nil, count: Int = 2, phase: Sharing.Phase = .idle,
                       apps: Bool = false, ssh: Bool = false, screen: Bool = true, control: Bool = false,
-                      typing: Bool = false, help: Bool = false, fault: String? = nil, height: CGFloat? = nil) throws {
+                      typing: Bool = false, help: Bool = false, updated: Bool = false, retry: HostState.Retry? = nil, fault: String? = nil, height: CGFloat? = nil) throws {
                 let guide = PermissionGuide()
                 let report = AccessReport(screen: screen, control: control)
-                guide.preview(report)
+                let build = updated ? BuildAccess(hash: Data([2]), previous: Data([1, 3])) : nil
+                guide.preview(report, build: build)
                 guide.showHelp = help
                 let model = HomeModel()
                 let setup = pair ?? PairSetup(store: UnusedStore(), computerName: "Sample Mac") { _ in fatalError() }
@@ -72,6 +73,7 @@ private struct UnusedStore: PairStore {
                 var state = HostState(phase: phase, pairing: true, ssh: ssh, automatic: ssh,
                     sharingApps: apps, count: count, hasTextEdit: count > 0,
                     connected: phase == .connected, allowed: typing, fault: fault, access: report)
+                state.retry = retry
                 state.checkingSite = setup.checkingSite
                 if let id = setup.savedID {
                     state.origin = setup.site?.origin
@@ -118,6 +120,8 @@ private struct UnusedStore: PairStore {
             try home("apps-typing", phase: .connected, apps: true, control: true, typing: true)
             try home("permissions-needed", screen: false)
             try home("restart-help", screen: false, help: true)
+            try home("changed-build", screen: false, help: true, updated: true)
+            try home("retry", retry: .one, fault: "Couldn’t read the saved pairing. Check Keychain, then choose Try Again.")
             try home("short", count: 10, height: 480)
             try home("failure", fault: "Check the Tailscale owner account and pairing on qoo.")
         }

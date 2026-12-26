@@ -20,20 +20,31 @@ denial. [Site discovery](pairing/LocalPairs.swift) asks for attributes.
 The host requests the secret only on an explicit paired share. Finding a
 saved site does not prove that the secret can be read.
 
-Suggested wording beside a failed access check, with the affected row named
-and **Show in Finder** pointing to the running copy.
+Use **Already Enabled?** for help after a failed check. **Show in Finder**
+points to the running copy. For example, the screen row and help explain
+what to check.
 
 > This copy can’t use Screen Recording. Quit and reopen Qoo, then Recheck.
 > If Settings already shows On, check the copy with Show in Finder.
 
-Only add “Qoo has changed since this access last worked” if a prior successful
-check for that permission and a different build can both be established.
-No such history is collected today. Avoid inferring cause from a version number.
+The guide opens help automatically and adds “Qoo has changed since this
+access last worked” only with evidence for that particular access. The
+[local baseline](menu/BuildAccess.swift) is one
+[code hash](https://developer.apple.com/documentation/security/kseccodeinfounique)
+and one byte recording which checks passed. There is no comparison on
+the first tracked launch or when the running hash is unavailable.
 
-Before a paired share after an update, show the selected site and “macOS may
-ask Qoo Mac Host to use this saved pairing. Check the app and site before
-allowing access.” If reading fails, keep the saved site and offer a retry.
-A local read failure alone is no reason to delete a pairing or reset grants.
+A changed build displays a Keychain reminder before the first confirmed
+paired share. For apps it appears in the existing confirmation. For one
+window it appears before connecting. Cancelling keeps the reminder pending.
+To avoid another stored preference, the previous baseline stays in place
+until confirmation. Access successes in the meantime are kept in memory
+and can be lost on quit. SSH-only builds have no paired share and record
+the new baseline immediately.
+
+If the saved credential cannot be read, **Try Again** uses the ordinary
+sharing flow, including confirmation for apps. A local read failure alone
+never deletes the pairing or resets grants.
 
 ## Remembering typing during a paired share
 
