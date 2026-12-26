@@ -1519,6 +1519,7 @@ int qoo_cans_of(bool window, enum qoo_can which[QOO_CANS]);
 bool qoo_level_on_for(enum qoo_level level, enum qoo_can can);
 enum qoo_level qoo_level_switch(enum qoo_level level, enum qoo_can can);
 const char *qoo_level_short(enum qoo_level level);
+const char *qoo_agent_never(enum qoo_level level, enum qoo_can can);
 const char *qoo_can_never(struct qoo_person *who, enum qoo_can can, bool window);
 void qoo_level_words(enum qoo_level level, const char *what, const char *it, char *text,
 	size_t size);

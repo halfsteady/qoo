@@ -2887,7 +2887,12 @@ static void add_lend_options(struct qoo_sheet *sheet, struct qoo_server *server,
 	struct sheet_row *row = add_choice(sheet, "lend-may", "It may", ACT_LEND_MAY, none);
 	row->levels = LEVELS;
 	offer(row, terms->level, false);
-	snprintf(row->value, sizeof(row->value), "%s", terms->view ? "look, not touch" :
+	const char *why = qoo_agent_never(terms->level, QOO_CAN_OPEN);
+	if (why) {
+		row->not = 1u << QOO_CAN_OPEN;
+		snprintf(row->never, sizeof(row->never), "%s", why);
+	}
+	snprintf(row->value, sizeof(row->value), "%s", why ? why : terms->view ? "look only" :
 		"what it opens is its own");
 	bool acts = !terms->view;
 

@@ -2570,6 +2570,8 @@ echo eof > {said}.end
     assert "can look at windows" in words and "Programs" not in words, words
     press(s, "lend-may", "see")  # (with neither there would be nothing for it)
     assert sheet_row(s, "lend-may")["pick"] == "nothing+open"
+    row = sheet_row(s, "lend-may")
+    assert not next(c for c in row["cells"] if c["name"] == "open")["enabled"] and "See" in row["value"]
     press(s, "lend-may", "open")
     assert sheet_row(s, "lend-may")["pick"] == "nothing+open"
     pick(s, "lend-may", "all")
@@ -14315,9 +14317,11 @@ def test_the_menus_open_windows_to_agents(s):
         assert (now()["agent.windows"], now()["agent.control"]) == (kept, "on"), (kept, now())
     # One of the two it needs, or there would be nothing for it: with the last of them off
     # the other is on. Only to look is a loan of its own.
-    click_row(s, "agents-open")
+    row = sheet_row(s, "agents-open")
+    assert not row["enabled"] and "See" in row["value"]
     assert chosen_of(s, "agents-") == {"open"}
     switch(s, "agents-", "see")
+    assert sheet_row(s, "agents-open")["enabled"]
     assert now()["agent.control"] == "off"
     click_row(s, "agents-see")
     assert chosen_of(s, "agents-") == {"open"} and now()["agent.control"] == "on"

@@ -1514,8 +1514,8 @@ const struct qoo_can_words qoo_cans[QOO_CANS] = {
 	{QOO_MOVE, "move", "Move", "Move & resize", "Also tile, minimize and pin"},
 	{QOO_USE, "type", "Type", "Click & type", "Work in the window"},
 	{QOO_CLOSE, "close", "Close", "Close", "By the window’s X, a key or a menu"},
-	{QOO_OPEN, "open", "Open", "Open apps", "Their own, to do anything with"},
-	{QOO_BOX, "box", "Grey box", "Show a grey box", "There is something, not what it is"},
+	{QOO_OPEN, "open", "Open", "Open apps", "Control the apps they open"},
+	{QOO_BOX, "box", "Grey box", "Show a grey box", "Hide window contents"},
 };
 
 /* Is that one on? (A grey box is for where they see nothing else.) */
@@ -1548,12 +1548,20 @@ enum qoo_level qoo_level_switch(enum qoo_level level, enum qoo_can can) {
 			QOO_NOTHING : QOO_SEE));
 }
 
+/* As in terms_switch: a loan must at least let the agent see windows
+ * or open apps of its own. */
+const char *qoo_agent_never(enum qoo_level level, enum qoo_can can) {
+	return can == QOO_CAN_OPEN && level < QOO_SEE ?
+		"Turn on See before turning off Open" : NULL;
+}
+
 /* Why that cannot be switched for them, if it cannot. */
 const char *qoo_can_never(struct qoo_person *who, enum qoo_can can, bool window) {
 	return !who ? NULL :
 		who->outside && qoo_has(who->most, QOO_USE) && (can == QOO_CAN_OPEN ||
 			!qoo_has(who->most, qoo_cans[can].level)) ? "A guest only clicks and types" :
-		!qoo_has(who->most, qoo_cans[can].level) ? "It was lent to look only" :
+		!qoo_has(who->most, qoo_cans[can].level) ?
+			(who->agent ? "This agent can look only" : "This guest can look only") :
 		who->seat && (can == QOO_CAN_BOX || (window && can == QOO_CAN_SEE)) ?
 		"The main screen looks the same to all" : NULL;
 }
