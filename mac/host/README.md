@@ -88,7 +88,7 @@ with invented values for each pairing step, error and sharing phase, SSH
 launch, short screens and lists of up to ten apps. The renderer uses
 placeholder icons and an inert Paste control and creates no window.
 It checks the ⌘V menu binding and reports the outer window height for
-two and ten apps. Live keyboard focus, clipboard behavior, VoiceOver
+two, five and ten apps. Live keyboard focus, clipboard behavior, VoiceOver
 speech and system prompts still need a manual check.
 
 Return reviews the address or requests a code. It never starts sharing
@@ -241,6 +241,8 @@ choices cancels an outstanding check.
    empty. Choose one or more signed applications. **Allow These Apps**
    checks them together. **Add Without Allowing** leaves them unchecked.
    The choices persist locally. Sharing starts off by default.
+   The list grows to five rows. Scroll inside the list for more apps.
+   On smaller screens scroll the window to reach the access controls.
 2. Choose **Qoo → More → Share My Apps via SSH…** and review the names. Viewers using this
    Mac account can list and open the checked apps. With Screen Recording
    access for **Qoo Mac Host** they can see **all windows of those apps**,

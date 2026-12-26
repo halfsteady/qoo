@@ -21,7 +21,20 @@ import SwiftUI
 
 struct HostHome: View {
     static let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
-    static let size = CGSize(width: 560, height: 650)
+    private static let rowHeight: CGFloat = 42
+    private static let maxRows = 5
+
+    // Use the full saved list, including disabled apps. Sharing and access
+    // changes must never resize the window.
+    static func size(apps: Int, visibleHeight: CGFloat? = nil) -> CGSize {
+        let rows = min(maxRows, max(2, apps))
+        var height = 578 + CGFloat(rows) * rowHeight
+        if let visibleHeight {
+            let titleBar = NSWindow.frameRect(forContentRect: .zero, styleMask: style).height
+            height = min(height, max(420, visibleHeight - titleBar - 16))
+        }
+        return CGSize(width: 560, height: height)
+    }
 
     @ObservedObject var model: HomeModel
     @ObservedObject var guide: PermissionGuide
@@ -41,7 +54,7 @@ struct HostHome: View {
                         switch section {
                         case .state: EmptyView() // pinned above the scroll area
                         case .share: group("Share") { share }
-                        case .apps: group("Apps", hint: model.apps.count > 2 ? "Scroll for all \(model.apps.count) apps" : nil) { choices }
+                        case .apps: group("Apps", hint: model.apps.count > Self.maxRows ? "Scroll for all \(model.apps.count) apps" : nil) { choices }
                         case .typing: group("Typing and clicking") { typing }
                         case .access: access
                         }
@@ -141,11 +154,12 @@ struct HostHome: View {
                             Toggle(app.name, isOn: Binding(get: { app.enabled }, set: { _ in model.action(.toggle(app.id)) }))
                                 .labelsHidden().toggleStyle(.switch).controlSize(.small)
                         }
-                        .frame(height: 36).padding(.horizontal, 12)
+                        .frame(height: Self.rowHeight).padding(.horizontal, 12)
                     }
                 }
             }
-            .frame(height: CGFloat(min(model.apps.count, 2)) * 36)
+            .scrollDisabled(model.apps.count <= Self.maxRows)
+            .frame(height: CGFloat(min(model.apps.count, Self.maxRows)) * Self.rowHeight)
         }
         Divider()
         HStack {

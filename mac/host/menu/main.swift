@@ -71,9 +71,7 @@ import SystemConfiguration
             box.title = "Qoo Mac Host"
             box.styleMask = HostHome.style
             box.contentMinSize = NSSize(width: 500, height: 420)
-            var size = HostHome.size
-            if let screen = box.screen { size.height = min(size.height, screen.visibleFrame.height - 64) }
-            box.setContentSize(size)
+            box.setContentSize(HostHome.size(apps: home.apps.count, visibleHeight: box.screen?.visibleFrame.height))
             box.isReleasedWhenClosed = false
             box.delegate = self
             box.center()
@@ -148,11 +146,24 @@ import SystemConfiguration
     }
 
     private func rebuild() {
+        let previous = home.apps.count
         home.apps = library.choices.map {
             let app = $0.app
             return HomeModel.App(id: app.bundle, name: Sharing.label(app.name),
                                  icon: NSWorkspace.shared.icon(forFile: app.path),
                                  enabled: $0.enabled, textEdit: InputWindow.eligible(app))
+        }
+        if previous != home.apps.count, let window, let bounds = window.screen?.visibleFrame {
+            let old = HostHome.size(apps: previous, visibleHeight: bounds.height)
+            let new = HostHome.size(apps: home.apps.count, visibleHeight: bounds.height)
+            // Respect a manual resize. Otherwise grow down from the title bar.
+            var frame = window.frame
+            if window.contentRect(forFrameRect: frame).height == old.height, old.height != new.height {
+                let top = frame.maxY
+                frame.size.height += new.height - old.height
+                frame.origin.y = max(bounds.minY, top - frame.height)
+                window.setFrame(frame, display: true)
+            }
         }
         update()
     }

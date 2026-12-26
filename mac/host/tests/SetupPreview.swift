@@ -21,10 +21,16 @@ private struct UnusedStore: PairStore {
               paste.keyEquivalent == "v", paste.keyEquivalentModifierMask == .command
         else { throw VideoError("Missing Paste command") }
         print("PASS Command-V resolves to paste: on the responder chain")
+        let heights = (0...10).map { HostHome.size(apps: $0).height }
+        precondition(heights[2] < heights[3] && heights[3] < heights[4] && heights[4] < heights[5])
+        precondition(heights[5...].allSatisfy { $0 == heights[5] })
+        let compact = HostHome.size(apps: 10, visibleHeight: 550)
+        precondition(NSWindow.frameRect(forContentRect: CGRect(origin: .zero, size: compact),
+                                        styleMask: HostHome.style).height <= 550)
         for scheme in [ColorScheme.light, .dark] {
             let folder = URL(filePath: "build/preview/" + (scheme == .dark ? "dark" : "light"))
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            func snapshot<V: View>(_ name: String, _ content: V) throws {
+            func snapshot<V: View>(_ name: String, size: CGSize, _ content: V) throws {
                 let view = NSHostingView(rootView: content
                     .background(Color(nsColor: .windowBackgroundColor))
                     .environment(\.colorScheme, scheme))
@@ -38,8 +44,8 @@ private struct UnusedStore: PairStore {
                     throw VideoError("Cannot encode \(name)")
                 }
                 try png.write(to: folder.appending(path: name + ".png"), options: .atomic)
-                if name == "paired" || name == "apps-ten" {
-                    precondition(view.bounds.size == HostHome.size)
+                precondition(view.bounds.size == size)
+                if name == "paired" || name.hasPrefix("apps-five") || name == "apps-ten" {
                     let frame = NSWindow.frameRect(forContentRect: view.bounds, styleMask: HostHome.style)
                     print(name, "outer height", frame.height)
                 }
@@ -50,7 +56,7 @@ private struct UnusedStore: PairStore {
             let saved = PairSetup.Step.saved("0123456789abcdef01234567")
             func home(_ name: String, pair: PairSetup? = nil, count: Int = 2, phase: Sharing.Phase = .idle,
                       apps: Bool = false, ssh: Bool = false, screen: Bool = true, control: Bool = false,
-                      typing: Bool = false, help: Bool = false, fault: String? = nil, height: CGFloat = HostHome.size.height) throws {
+                      typing: Bool = false, help: Bool = false, fault: String? = nil, height: CGFloat? = nil) throws {
                 let guide = PermissionGuide()
                 let report = AccessReport(screen: screen, control: control)
                 guide.preview(report)
@@ -71,7 +77,9 @@ private struct UnusedStore: PairStore {
                     state.suffix = String(id.suffix(6))
                 }
                 model.state = state
-                try snapshot(name, HostHome(model: model, guide: guide).frame(width: HostHome.size.width, height: height))
+                var size = HostHome.size(apps: model.apps.count)
+                if let height { size.height = height }
+                try snapshot(name, size: size, HostHome(model: model, guide: guide).frame(width: size.width, height: size.height))
             }
             func pair(_ name: String, _ step: PairSetup.Step, origin: DoorSite?, address: String = "") throws {
                 let device = origin == long ? String(repeating: "W", count: 64) : "Office Mac"
@@ -100,6 +108,9 @@ private struct UnusedStore: PairStore {
                 try home("apps-\(phase)", phase: phase, apps: phase != .idle, control: true)
             }
             try home("ssh-launch", phase: .waiting, apps: true, ssh: true)
+            try home("apps-five", count: 5)
+            try home("apps-five-sharing", count: 5, phase: .connected, apps: true, control: true)
+            try home("apps-six", count: 6)
             try home("apps-ten", count: 10)
             try home("apps-none", count: 0)
             try home("apps-typing", phase: .connected, apps: true, control: true, typing: true)
