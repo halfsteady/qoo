@@ -17423,6 +17423,50 @@ def test_somebody_shows_themselves_out(s):
     s.alive()
 
 
+def test_people_after_a_missing_row(s):
+    """A gap or a broken line does not end the list. Saving compacts it,
+    so an old copy at the far end cannot bring somebody back."""
+    known = lambda q: {p["name"]: p for p in q.cmd("people")["people"] if p["known"]}
+    assert set(known(s)) == {"Alex", "Sam", "Robin"}
+    s.cmd("person", known(s)["Alex"]["id"], "level", "box")
+    saved = read(s.env["QOO_SETTINGS"])
+    assert saved.count("person.") == 3 and "person.65" not in saved
+    again = Session("people-after-gap", settings=saved)
+    try:
+        levels = {name: p["level"] for name, p in known(again).items()}
+        assert levels == {"Alex": "box", "Sam": "see", "Robin": "nothing"}, levels
+    finally:
+        again.close()
+
+
+test_people_after_a_missing_row.settings = (
+    "person.1=Alex|all|#102030\nperson.2=broken\nperson.3=Sam|see|#324567\n"
+    "person.65=Robin|nothing|#987654\n")
+
+
+def test_people_without_a_level(s):
+    """Only the old name and colour together meant full access."""
+    def check(q):
+        people = {p["name"]: p for p in q.cmd("people")["people"] if p["known"]}
+        assert people["Robin"]["level"] == "all"
+        for name in ("Empty", "Short", "Extra", "Unknown", "Partial", "Missing"):
+            assert set(people[name]["can"]) == may("see"), people[name]
+        assert people["Robin"]["color"] == "#abcdef"
+    check(s)
+    s.cmd("person", "new", "Kim")
+    again = Session("people-no-level", settings=read(s.env["QOO_SETTINGS"]))
+    try:
+        check(again)
+    finally:
+        again.close()
+
+
+test_people_without_a_level.settings = (
+    "person.1=Robin|#aBcDeF\nperson.2=Empty||\nperson.3=Short|#abc\n"
+    "person.4=Extra|#123456|opens\nperson.5=Unknown|#12g456\n"
+    "person.6=Partial|all?|#123456\nperson.7=Missing||#123456|opens\n")
+
+
 def test_people_are_written_together(s):
     """One change in a list of people replaces the settings file just once."""
     import ctypes
@@ -17585,7 +17629,7 @@ def test_people_are_known_by_name(s):
 
 test_people_are_known_by_name.settings = (
     "desktops.HEADLESS-1=|||\ndesktop_access.HEADLESS-1=*=see|||\n"
-    "person.1=Alex|see|#102030\nperson.2=Robin||\n")
+    "person.1=Alex|see|#102030\nperson.2=Robin|#102030\n")
 
 
 def test_what_was_closed_before_is_closed(s):
@@ -28711,6 +28755,7 @@ TESTS = [
     test_the_main_screen_has_one_name, test_full_screen_from_an_infinite_desktop,
     test_nobody_is_left_behind_by_what_is_said_of_them,
     test_somebody_shows_themselves_out,
+    test_people_after_a_missing_row, test_people_without_a_level,
     test_people_are_written_together,
     test_qooers_says_when_a_list_is_full,
     test_many_named_accounts,
