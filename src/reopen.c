@@ -1531,6 +1531,10 @@ int qoo_reopen_list(struct qoo_cursor *cursor, struct qoo_back *items, int most)
 			.plane = qoo_plane_on(out, desk),
 			.color = {0.62f, 0.65f, 0.72f}, .box = {p->x, p->y, p->width, p->height},
 			.screen = {0, 0, out->box.width, out->box.height}};
+		b->windows = 1;
+		for (int j = 0; j < server->reopen->nextra; j++) {
+			if (server->reopen->extra[j].offer == i) b->windows++;
+		}
 		strcpy(b->id, p->id);
 		if (p->tile != QOO_TILE_NONE) {
 			struct wlr_box area = out->usable;

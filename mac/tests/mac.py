@@ -1874,7 +1874,8 @@ def reopen_windows(s, together):
         q.cmd("key", 1, "Return")
         groups, _ = home.card(q)
         names = [name for rows in groups.values() for name, _ in rows]
-        assert sorted(names) == (["Mac windows"] if together else ["Browser", "Notes"]), groups
+        expected = ["Mac windows, 4 windows"] if together else ["Browser, 2 windows", "Notes, 2 windows"]
+        assert sorted(names) == expected, groups
         q.cmd("key", 1, "Return")
         wait_for(lambda: len(q.windows()) == 4, "all four windows to reopen")
         here = {w["title"]: w["desktop"] for w in q.windows().values()}

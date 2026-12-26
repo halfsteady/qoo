@@ -187,6 +187,7 @@ void qoo_popup_place(struct qoo_launcher *launcher, int x, int y, int width,
 
 /* reopen.c, back.c: a window that was open before a restart, and could be again */
 struct qoo_back {
+	int windows;      // one row per launch, however many windows
 	int offer;        // which one that is,
 	char id[128];     // and of which app: it may be another's by now
 	const char *name, *icon; // (in the launcher's list of apps)
