@@ -1113,6 +1113,20 @@ bool qoo_person_give(struct qoo_person *owner, uint32_t who, enum qoo_level leve
 	return done;
 }
 
+/* Count just the settings that Apply would replace. An admin's rules
+ * stay in place. A window with no sharing settings needs no warning. */
+int qoo_person_exceptions(struct qoo_person *owner) {
+	int count = 0;
+	struct qoo_toplevel *window;
+	wl_list_for_each(window, &owner->server->toplevels, link) {
+		if (window->mapped && qoo_window_sharer(owner, window) &&
+				!qoo_access_none(&window->shared) && !same(&window->shared, &owner->gives)) {
+			count++;
+		}
+	}
+	return count;
+}
+
 /* And what they have open is so, too. How many that are. (Not what an admin has said
  * something else of: there it is their word that counts, and it stays.) */
 int qoo_person_give_now(struct qoo_person *owner) {

@@ -921,7 +921,20 @@ bool qoo_mine_run(struct qoo_qooers *app, const struct piece *p) {
 			}
 		}
 		break;
-	case DO_GIVE_NOW: {
+	case DO_GIVE_NOW:
+	case DO_GIVE_CONFIRM: {
+		int count = qoo_person_exceptions(by->who);
+		if (count && (p->does != DO_GIVE_CONFIRM || count != p->n)) {
+			char question[160];
+			snprintf(question, sizeof(question), count == 1 ?
+				"Apply to all open windows? This replaces the sharing settings for 1 window." :
+				"Apply to all open windows? This replaces the sharing settings for %d windows.", count);
+			struct piece ask = *p;
+			ask.does = DO_GIVE_NOW;
+			ask.n = count;
+			qoo_page_confirm(app, &ask, question, "Apply");
+			break;
+		}
 		int n = qoo_person_give_now(by->who);
 		snprintf(app->copied, sizeof(app->copied), n == 1 ? "Done. Updated 1 window." :
 			"Done. Updated %d windows.", n);

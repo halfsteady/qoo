@@ -16353,6 +16353,38 @@ def test_mine_with_a_guest_who_may_only_look(s):
     assert rows()[f"let-{guest}"]["value"] == "see"
 
 
+def test_apply_over_window_exceptions(s):
+    """One warning covers only the windows whose own settings would change.
+    Escape and the default button both keep those settings intact."""
+    alex = Own(s, "Alex", "390x844")
+    kim = Own(s, "Kim")
+    one, two, plain = [s.spawn_window(alex.cursor, f"foot -T {title} -w 300x220 -e cat")["id"]
+                       for title in ("one", "two", "plain")]
+    s.cmd("person", alex.who, "gives", "everyone", "box")
+    s.cmd("person", kim.who, "shared", one, "see")
+    s.cmd("person", alex.who, "window", plain, "see")
+    s.cmd("sheet", alex.cursor, "mine", "gives")
+    click = lambda name: click_row(s, name, alex.cursor)
+    page = lambda: sheet(s, alex.cursor)
+    for key in ("Escape", "Return"):
+        click("give-now")
+        assert "1 window" in json.dumps(page()), page()
+        alex.cmd("key", key)
+        assert not mine_rows(s, alex.cursor, "confirm")
+        assert s.windows()[one]["shared"]["people"] == {str(kim.who): "see"}
+        assert "shared" not in s.windows()[plain]
+    click("give-now")
+    s.cmd("person", kim.who, "shared", two, "see")
+    click("confirm")
+    assert "2 windows" in json.dumps(page()), page()
+    assert s.windows()[one]["shared"]["people"] == {str(kim.who): "see"}
+    click("confirm")
+    for w in (one, two, plain):
+        assert s.windows()[w]["shared"] == {"everyone": "box", "people": {}}
+    click("give-now")
+    assert not mine_rows(s, alex.cursor, "confirm")
+
+
 def test_what_i_open_from_now_on(s):
     """What somebody opens is for others as they say it is, from then on; and for what is
     open already when they want that."""
@@ -29362,7 +29394,7 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
-    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_mine_has_live_pictures,
+    test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_apply_over_window_exceptions, test_mine_has_live_pictures,
     test_a_dialog_is_shared_with_its_window,
     test_unreadable_desktop_permissions, test_incomplete_sharing_defaults,
     test_what_somebody_opens_is_shared_so, test_what_is_shared_that_cannot_be_read,
