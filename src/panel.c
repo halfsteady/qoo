@@ -883,18 +883,20 @@ zoom:
 			if (toplevel->minimized) {
 				cairo_push_group(cr);
 			}
+			bool seen = toplevel->seen_by[0] && bw > 60;
+			int room = bw - (seen ? 30 : 8) - 30;
+			bool label = room >= 34; // enough for a few letters and the ellipsis
+			int icon = label ? 6 : (bw - (seen ? 24 : 0) - 18) / 2;
 			qoo_icon_draw(cr, qoo_icon_for_app_id(server, app_id),
 				app_id && app_id[0] ? app_id : title,
-				x + 6, h / 2.0 - 9, 18);
+				x + icon, h / 2.0 - 9, 18);
 			if (toplevel->minimized) {
 				cairo_pop_group_to_source(cr);
 				cairo_paint_with_alpha(cr, 0.45);
 			}
 			cairo_restore(cr);
-			bool seen = toplevel->seen_by[0] && bw > 60;
-			if (bw - 30 - (seen ? 30 : 8) >= 20) { // (or it is an ellipsis at most)
-				qoo_text_draw(cr, PANEL_FONT, title, x + 30, ty,
-					bw - 30 - (seen ? 30 : 8),
+			if (label) {
+				qoo_text_draw(cr, PANEL_FONT, title, x + 30, ty, room,
 					toplevel->minimized ? color_dim : color_text);
 			}
 			if (seen) { // somebody else is shown it: an eye
