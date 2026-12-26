@@ -154,15 +154,27 @@
         <h2 id="clip-title">Clipboard</h2>
         <button id="done">Close</button>
       </header>
-      <label for="outgoing">Paste text here, send it, then paste in the remote app.</label>
-      <textarea id="outgoing" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
-      <button id="send" class="primary" disabled>Send to screen</button>
-      <p id="sent" role="status"></p>
-      <hr>
-      <p id="copy-help">Copy text in the remote app, then get it here.</p>
-      <button id="get" aria-describedby="copy-help">Get from screen</button>
-      <p id="received" role="status"></p>
-      <textarea id="incoming" rows="3" aria-label="Text from the screen" readonly hidden></textarea>
+      <div id="direct" hidden>
+        <button id="paste-device" class="primary" aria-describedby="paste-help">Paste from this device</button>
+        <p id="paste-help">Then paste in the app in qoo.</p>
+        <p id="sent-direct" role="status"></p>
+        <button id="copy-device" aria-describedby="device-help">Copy to this device</button>
+        <p id="device-help">First copy text in the app in qoo.</p>
+        <p id="received-direct" role="status"></p>
+      </div>
+      <p id="manual-reason" role="status"></p>
+      <details id="by-hand">
+        <summary>Transfer by hand</summary>
+        <label for="outgoing">Paste text here, send it, then paste in the remote app.</label>
+        <textarea id="outgoing" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+        <button id="send" class="primary" disabled>Send to screen</button>
+        <p id="sent" role="status"></p>
+        <hr>
+        <p id="copy-help">Copy text in the remote app, then get it here.</p>
+        <button id="get" aria-describedby="copy-help">Get from screen</button>
+        <p id="received" role="status"></p>
+        <textarea id="incoming" rows="3" aria-label="Text from the screen" readonly hidden></textarea>
+      </details>
     </dialog>
   </section>
   <main id="lost" hidden>

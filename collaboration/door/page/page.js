@@ -465,77 +465,182 @@ function windowTip(width) {
   }
 }
 
-// Each opening has a fresh token. A slow reply can unlock its button but
-// must never put an earlier clipboard into a newly opened panel.
+// A reply has no request number. Keep its slot until it arrives, even if
+// the dialog was closed. Each opening gets its own clipboard operations.
 let panel = null;
 function clearTransfer() {
+  panel?.write?.cancel();
   panel = null;
   $('transfer').close();
   $('outgoing').value = $('incoming').value = '';
-  updateSend();
   $('incoming').hidden = true;
-  $('sent').textContent = $('received').textContent = '';
+  for (const status of $('transfer').querySelectorAll('[role=status]')) status.textContent = '';
 }
-function updateSend() {
-  $('send').disabled = !panel || !!active?.clip || !$('outgoing').value;
+function updateTransfer() {
+  const sending = !!active?.clip || !!panel?.reading;
+  $('paste-device').disabled = sending;
+  $('send').disabled = sending || !$('outgoing').value;
+  $('get').disabled = $('copy-device').disabled = !!active?.copy || !!panel?.writing;
 }
 $('outgoing').oninput = () => {
-  updateSend();
+  updateTransfer();
   if (!active?.clip) $('sent').textContent = '';
 };
+function manual(reason) {
+  $('by-hand').open = true;
+  $('manual-reason').textContent = reason;
+}
 $('quick-clipboard').onclick = $('clipboard').onclick = () => {
   if (!active?.live || active.paused) return;
   stopFollowing();
   panel = {};
-  $('get').disabled = !!active.copy;
-  updateSend();
+  const secure = location.protocol === 'https:' && window.isSecureContext;
+  const device = secure && navigator.clipboard;
+  $('paste-device').hidden = !device?.readText;
+  $('copy-device').hidden = !(device?.writeText || (device?.write && window.ClipboardItem));
+  $('direct').hidden = $('paste-device').hidden && $('copy-device').hidden;
+  $('by-hand').open = false;
+  if ($('direct').hidden) manual(secure ? 'This browser needs a manual transfer.' : 'Direct transfer needs HTTPS.');
+  else if ($('paste-device').hidden) manual('This browser needs you to paste by hand.');
+  else if ($('copy-device').hidden) manual('This browser needs you to copy by hand.');
+  updateTransfer();
   $('transfer').showModal();
 };
 $('done').onclick = clearTransfer;
 $('transfer').oncancel = clearTransfer;
 
-function transfer(command) {
-  if (!panel || !active?.live || active.paused || active[command]) return;
+function current(target) {
+  return target && target === panel && active?.live && !active.paused && !document.hidden;
+}
+function exceedsLimit(text) {
+  const limit = 256 * 1024;
+  return text.length > limit * 2 || (text.length > limit && [...text].length > limit);
+}
+const tooLong = 'Send up to 262,144 characters at once.';
+function transfer(command, direct, text) {
+  if (!current(panel) || active[command]) return;
   const send = command === 'clip';
-  if (send && !$('outgoing').value) return;
-  if (send && [...$('outgoing').value].length > 256 * 1024) {
-    $('sent').textContent = 'Send up to 262,144 characters at once.';
+  const status = $((send ? 'sent' : 'received') + (direct ? '-direct' : ''));
+  if (send && !text) {
+    status.textContent = 'The device clipboard is empty.';
     return;
   }
-  active[command] = panel;
-  $(send ? 'send' : 'get').disabled = true;
-  $(send ? 'sent' : 'received').textContent = send ? 'Sending…' : 'Getting text…';
+  if (send && exceedsLimit(text)) {
+    status.textContent = tooLong;
+    return;
+  }
+  active[command] = { target: panel, direct, status };
+  updateTransfer();
+  status.textContent = send ? 'Sending…' : 'Getting text…';
   if (!send) {
     $('incoming').hidden = true;
     $('incoming').value = '';
   }
-  active.socket.send(send ? 'clip ' + $('outgoing').value : 'copy');
+  active.socket.send(send ? 'clip ' + text : 'copy');
 }
-$('send').onclick = () => transfer('clip');
-$('get').onclick = () => transfer('copy');
+$('send').onclick = () => transfer('clip', false, $('outgoing').value);
+$('get').onclick = () => transfer('copy', false);
+$('paste-device').onclick = async event => {
+  const target = panel;
+  if (!event.isTrusted || !current(target) || target.reading || active.clip) return;
+  target.reading = true;
+  updateTransfer();
+  $('sent-direct').textContent = 'Reading text…';
+  try {
+    const text = await navigator.clipboard.readText();
+    if (current(target)) transfer('clip', true, text);
+  } catch {
+    if (current(target)) {
+      $('sent-direct').textContent = '';
+      manual('The browser couldn’t read your clipboard. Paste below.');
+      $('outgoing').focus();
+    }
+  } finally {
+    target.reading = false;
+    if (current(target)) updateTransfer();
+  }
+};
 
-function textReply(session, reply) {
+// WebKit needs the write itself inside the click. Supply plain text only
+// when the gateway answers, rejecting the item on cancellation or refusal.
+function startWrite() {
+  if (!navigator.clipboard.write || !window.ClipboardItem) return null;
+  let supply, cancel;
+  const data = new Promise((resolve, reject) => {
+    supply = text => resolve(new Blob([text], { type: 'text/plain' }));
+    cancel = () => reject(new Error('Cancelled'));
+  });
+  data.catch(() => {}); // The browser may refuse before it consumes the item.
+  try {
+    const item = new ClipboardItem({ 'text/plain': data });
+    const result = navigator.clipboard.write([item]).then(() => true, () => false);
+    return { supply, cancel, result };
+  } catch {
+    cancel();
+    return null;
+  }
+}
+$('copy-device').onclick = event => {
+  if (!event.isTrusted || !current(panel) || panel.writing || active.copy) return;
+  panel.write = startWrite();
+  transfer('copy', true);
+};
+
+async function copyToDevice(target, text) {
+  target.writing = true;
+  updateTransfer();
+  try {
+    if (target.write) {
+      target.write.supply(text);
+      return await target.write.result;
+    }
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    target.writing = false;
+    target.write = null;
+    if (current(target)) updateTransfer();
+  }
+}
+
+async function textReply(session, reply) {
   const error = typeof reply.error === 'string' ? reply.error : 'The screen could not process the text.';
   if (reply.to === 'type') {
     if (reply.ok !== true) feedback(error);
     return;
   }
   if (!['copy', 'clip'].includes(reply.to) || !session[reply.to]) return;
-  const send = reply.to === 'clip';
-  const target = session[reply.to];
+  const { target, direct, status } = session[reply.to];
   session[reply.to] = null;
-  if (send) updateSend();
-  else $('get').disabled = false;
-  if (target !== panel) return;
-  if (reply.ok !== true) $(send ? 'sent' : 'received').textContent = error;
-  else if (send) $('sent').textContent = 'Sent. Paste in the remote app.';
-  else if (typeof reply.text === 'string' && reply.text) {
+  updateTransfer();
+  if (!current(target)) return;
+  if (reply.ok !== true) status.textContent = error;
+  else if (reply.to === 'clip') status.textContent = 'Sent. Paste in the remote app.';
+  else if (typeof reply.text !== 'string' || !reply.text) status.textContent = 'The screen clipboard is empty.';
+  else if (exceedsLimit(reply.text)) status.textContent = tooLong;
+  else {
+    if (direct) {
+      const copied = await copyToDevice(target, reply.text);
+      if (!current(target)) return;
+      if (copied) {
+        status.textContent = 'Copied to this device.';
+        return;
+      }
+      status.textContent = '';
+      manual('The browser couldn’t copy the text. Copy the selection below.');
+    }
     $('received').textContent = 'Copy the selected text to this device.';
     $('incoming').hidden = false;
     $('incoming').value = reply.text;
     $('incoming').focus();
     $('incoming').select();
-  } else $('received').textContent = 'The screen clipboard is empty.';
+  }
+  if (reply.to === 'copy' && target.write) {
+    target.write.cancel();
+    target.write = null;
+  }
 }
 
 const keysyms = {

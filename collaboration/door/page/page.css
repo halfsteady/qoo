@@ -208,7 +208,16 @@ li > svg { flex: none; width: 23px; height: 23px; filter: drop-shadow(0 0 1px #f
 #transfer hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0 }
 #transfer p:not(:empty) { margin-top: 10px; overflow-wrap: anywhere }
 #copy-help { margin-bottom: 7px }
-#transfer .primary, #incoming { margin: 10px 0 0 }
+#paste-device[hidden] + p, #copy-device[hidden] + p { display: none }
+#direct button { margin: 0 }
+#paste-device:not([hidden]) ~ #copy-device { margin-top: 18px }
+#direct p:not(:empty) { margin-top: 5px }
+#direct [role=status], #manual-reason { color: var(--ink); font-weight: 550 }
+#by-hand summary { cursor: pointer; color: var(--accent); font-weight: 600; padding: 12px 0 }
+#by-hand { margin-top: 16px; border-top: 1px solid var(--line) }
+#direct[hidden] ~ #by-hand { border: 0 }
+#direct[hidden] ~ #by-hand summary { display: none }
+#by-hand .primary, #incoming { margin: 10px 0 0 }
 #transfer button:disabled { opacity: .65; cursor: default }
 #touch { display: flex; align-items: center; background: #ffffff17; border-radius: 10px; padding: 0 9px; margin: 0; gap: 6px }
 #touch:focus-within { outline: 2px solid #83c6ff }
