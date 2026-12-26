@@ -185,16 +185,16 @@ extension DocumentTree {
     // AXMain can settle asynchronously. Write exactly once, then wait only
     // for readback, on the driver's executor. Hit testing before this can
     // return a different TextEdit document covering our target.
-    func apply(_ action: DocumentAction, anchor: SelectionAnchor?,
-               isolation: isolated (any Actor)? = #isolation) async throws -> DocumentResult {
+    func apply<C: Clock>(_ action: DocumentAction, anchor: SelectionAnchor?, clock: C = ContinuousClock(),
+                         isolation: isolated (any Actor)? = #isolation) async throws -> DocumentResult where C.Duration == Duration {
         try validate()
         guard let main = try mainWindow() else { throw InputReason.main }
         if main != window {
             try validate()
             try setMain()
-            let until = ContinuousClock.now + .milliseconds(100)
-            while .now < until && (try? current()) == nil {
-                try await Task.sleep(for: .milliseconds(10))
+            let until = clock.now.advanced(by: .milliseconds(100))
+            while clock.now < until && (try? current()) == nil {
+                try await clock.sleep(for: .milliseconds(10))
             }
             try validate()
         }

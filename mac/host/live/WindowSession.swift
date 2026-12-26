@@ -153,6 +153,10 @@ enum ScreenState {
         configure?(pixels)
     }
 
+    func waitingForEncoder() throws {
+        try peer.send(.notice(2, "Waiting for the Mac video encoder"), id: window)
+    }
+
     func failedEncoding() throws {
         guard let smaller = pixels?.smallerCeiling else {
             return try end("H.264 encoding failed at the smallest size")

@@ -29,6 +29,11 @@ build/window-tests: $(filter-out live/main.swift,$(LIVE)) tests/WindowTests.swif
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 
+# Synthetic BGRA frames only, never open a picker or start capture.
+build/encoder-cost: $(SHARED) live/Size.swift live/WindowSession.swift live/WindowPixels.swift live/WindowCapture.swift tests/EncoderCost.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) -D QOO_ENCODER_COST $(filter %.swift,$^) -o $@
+
 build/relay-tests: $(RELAY) tests/RelayTests.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@

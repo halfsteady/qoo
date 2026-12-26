@@ -65,6 +65,13 @@ import SystemConfiguration
     }
 
     @objc private func openHome() {
+        if let identifier = Bundle.main.bundleIdentifier {
+            home.location = HostLocation.hint(running: Bundle.main.bundleURL.resolvingSymlinksInPath(),
+                home: FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()) { other in
+                other.resolvingSymlinksInPath() != Bundle.main.bundleURL.resolvingSymlinksInPath()
+                    && Bundle(url: other)?.bundleIdentifier == identifier
+            }
+        }
         if window == nil {
             let content = NSHostingController(rootView: HostHome(model: home, guide: guide))
             content.sizingOptions = []

@@ -54,7 +54,7 @@ private struct UnusedStore: PairStore {
             let site = DoorSite("https://desktop.example:6082")!
             let long = DoorSite("https://" + String(repeating: String(repeating: "w", count: 60) + ".", count: 4) + "example:6082")!
             let saved = PairSetup.Step.saved("0123456789abcdef01234567")
-            func home(_ name: String, pair: PairSetup? = nil, count: Int = 2, phase: Sharing.Phase = .idle,
+            func home(_ name: String, location: HostLocation? = nil, pair: PairSetup? = nil, count: Int = 2, phase: Sharing.Phase = .idle,
                       apps: Bool = false, ssh: Bool = false, screen: Bool = true, control: Bool = false,
                       typing: Bool = false, help: Bool = false, updated: Bool = false, retry: HostState.Retry? = nil, fault: String? = nil, height: CGFloat? = nil) throws {
                 let guide = PermissionGuide()
@@ -80,6 +80,7 @@ private struct UnusedStore: PairStore {
                     state.suffix = String(id.suffix(6))
                 }
                 model.state = state
+                model.location = location
                 var size = HostHome.size(apps: model.apps.count)
                 if let height { size.height = height }
                 try snapshot(name, size: size, HostHome(model: model, guide: guide).frame(width: size.width, height: size.height))
@@ -91,6 +92,8 @@ private struct UnusedStore: PairStore {
                 setup.preview(step, site: origin)
                 try home(name, pair: setup, count: 2)
             }
+            try home("outside", location: .outside, screen: false)
+            try home("two-copies", location: .personal)
             try pair("address", .edit, origin: nil)
             try pair("address-long", .edit, origin: nil, address: long.origin)
             try pair("lookup", .looking, origin: site)

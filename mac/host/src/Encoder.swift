@@ -6,13 +6,14 @@ struct VideoError: Error, CustomStringConvertible {
 }
 
 func requireOK(_ status: OSStatus, _ operation: String) throws {
+    if status == kVTVideoEncoderNotAvailableNowErr { throw EncoderError.unavailable }
     if status != noErr { throw VideoError("\(operation) failed (\(status))") }
 }
 
-enum EncoderError: Error { case sliceLimitUnsupported }
+enum EncoderError: Error { case sliceLimitUnsupported, unavailable }
 
 enum EncodeResult {
-    case picture(CMSampleBuffer), dropped, failed
+    case picture(CMSampleBuffer), dropped, unavailable, failed
 }
 
 protocol PictureEncoder: AnyObject {
@@ -30,7 +31,15 @@ final class Encoder: PictureEncoder {
             throw VideoError("NV12 dimensions must be positive even integers within Int32")
         }
         var result: VTCompressionSession?
-        let spec = lowLatency ? [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary : nil
+        let options = lowLatency ? [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary : nil
+        #if QOO_ENCODER_COST
+        let spec = EncoderCost.requireHardware
+            ? [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true,
+               kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
+            : options
+        #else
+        let spec = options
+        #endif
         try requireOK(VTCompressionSessionCreate(
             allocator: nil, width: w, height: h,
             codecType: kCMVideoCodecType_H264, encoderSpecification: spec,
@@ -59,6 +68,17 @@ final class Encoder: PictureEncoder {
         try requireOK(VTCompressionSessionPrepareToEncodeFrames(session), "Prepare H.264")
     }
 
+    #if QOO_ENCODER_COST
+    var encoderID: String? {
+        var value: CFTypeRef?
+        let status = withUnsafeMutablePointer(to: &value) {
+            VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_EncoderID,
+                                  allocator: nil, valueOut: $0)
+        }
+        return status == noErr ? value as? String : nil
+    }
+    #endif
+
     deinit { VTCompressionSessionInvalidate(session) }
 
     func submit(_ frame: CVPixelBuffer, pts: CMTime, forceKey: Bool = false,
@@ -76,7 +96,8 @@ final class Encoder: PictureEncoder {
             session, imageBuffer: frame, presentationTimeStamp: pts, duration: .invalid,
             frameProperties: options, infoFlagsOut: nil
         ) { status, flags, output in
-            if flags.contains(.frameDropped) { done(.dropped) }
+            if status == kVTVideoEncoderNotAvailableNowErr { done(.unavailable) }
+            else if flags.contains(.frameDropped) { done(.dropped) }
             else if status == noErr, let output, output.totalSampleSize > 0 { done(.picture(output)) }
             else { done(.failed) }
         }, "Encode frame")

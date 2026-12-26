@@ -153,6 +153,14 @@ then checks binary pipes and exit statuses with a local test directory.
 
 ### Set up access
 
+Open the copy in `/Applications` or `~/Applications` before setting up access.
+The window flags a copy running elsewhere. If both folders contain
+Qoo Mac Host with the same bundle identifier, the window names the
+Applications folder in use. **Show in Finder** selects the running bundle.
+On a [translocated launch](https://developer.apple.com/forums/thread/724969)
+this may be a temporary location. Quit and move the original download
+to Applications yourself. Qoo never moves itself.
+
 Choose **Qoo → Open Qoo…** and scroll to **Access on this Mac**.
 The two rows stay available during sharing. The host checks access
 while its window is visible. A check never starts sharing or grants input.
@@ -562,8 +570,13 @@ At encoder limits, tiny dimensions and in this fallback, the viewer
 stretches the picture to the original window size.
 
 The host fits even pixel dimensions within 4096 per side and 34,560
-16×16 blocks, the low-latency H.264 limits measured on one Mac. Dropped
-frames retry at the same resolution. Three seconds of consecutive drops
+16×16 blocks, the low-latency H.264 limits measured on one Mac. If the
+Mac reports its encoder temporarily unavailable, the host keeps the window,
+issues one notice and retries the latest capture at the same size. The delay
+doubles from 100 ms up to two seconds. A successful retry starts with a
+keyframe. Other failures follow the rules below.
+
+Dropped frames retry after 33 ms at the same resolution. Three seconds of consecutive drops
 count as an encoder error. On an encoder error the host retries
 once with a fresh encoder before reducing pixel dimensions. A resize
 or scale change restores the original budget. The host stops on repeated
@@ -673,6 +686,10 @@ metadata, restarting the decoder at each recovery point. To reproduce
 the viewer test, run `build/qoo-probe fixture-video`. Each line gives a
 name, pixel width, pixel height, key flag and one base64 Annex B access
 unit. Feed the decoded bytes as one packet per picture.
+
+[Mac encoder cost](encoder-cost.md) measures the production H.264 and
+packet path with one, four or eight synthetic windows. It includes idle
+and paused trials and a separate hardware-required check.
 
 `encode` times 60 generated 1920×1200 NV12 frames at 15 Mbps.
 Each submission waits for the H.264 callback before reusing the buffer. This

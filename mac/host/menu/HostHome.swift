@@ -1,6 +1,28 @@
 import AppKit
 import SwiftUI
 
+enum HostLocation: String {
+    case outside = "This copy is outside Applications."
+    case personal = "Two copies. Running from ~/Applications."
+    case shared = "Two copies. Running from /Applications."
+
+    // Inspect only the two normal install paths. Never search the disk
+    // or infer a download path from a temporary Gatekeeper location.
+    static func hint(running: URL, home: URL, matches: (URL) -> Bool) -> Self? {
+        let path = running.standardizedFileURL.pathComponents
+        let personal = home.appending(path: "Applications", directoryHint: .isDirectory).standardizedFileURL
+        let shared = URL(filePath: "/Applications", directoryHint: .isDirectory)
+        let app = "Qoo Mac Host.app"
+        if path.starts(with: personal.pathComponents) {
+            return matches(shared.appending(path: app)) ? .personal : nil
+        }
+        if path.starts(with: shared.pathComponents) {
+            return matches(personal.appending(path: app)) ? .shared : nil
+        }
+        return .outside
+    }
+}
+
 @MainActor final class HomeModel: ObservableObject {
     struct App: Identifiable {
         let id: String
@@ -13,6 +35,7 @@ import SwiftUI
     enum Action { case one, apps, stop, add, forget, toggle(String), input }
     @Published var state = HostState()
     @Published var apps = [App]()
+    @Published var location: HostLocation?
     var action: (Action) -> Void = { _ in }
     #if QOO_PAIRING || QOO_PREVIEW
     var setup: PairSetup?
@@ -47,6 +70,16 @@ struct HostHome: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: gap) {
+                    if let location = model.location {
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
+                            Text(location.rawValue).font(.callout)
+                            Spacer(minLength: 0)
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                            }.buttonStyle(.link).fixedSize()
+                        }
+                    }
                     #if QOO_PAIRING || QOO_PREVIEW
                     if let setup = model.setup { PairView(model: setup, state: state) }
                     #endif
