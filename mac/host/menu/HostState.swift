@@ -1,6 +1,7 @@
 // Value-only projection shared by the window, status menu and previews.
 struct HostState: Equatable {
     enum Section: CaseIterable { case state, share, apps, typing, access }
+    enum SiteRow: CaseIterable { case address, actions }
     enum Row: String, CaseIterable {
         case state = "Not sharing", open = "Open Qoo…", one = "Share One Window…"
         case apps = "Share My Apps", stop = "Stop Sharing", more = "More", quit = "Quit Qoo Mac Host"
@@ -17,6 +18,7 @@ struct HostState: Equatable {
     var pairing = false
     var origin: String?
     var suffix: String?
+    var checkingSite = false
     var ssh = false
     var automatic = false
     var sharingApps = false
@@ -28,11 +30,13 @@ struct HostState: Equatable {
     var fault: String?
     var access: AccessReport?
     var sections: [Section] { Section.allCases }
+    var siteRows: [SiteRow] { pairing && origin != nil ? SiteRow.allCases : [] }
+    var canEditSite: Bool { idle && !checkingSite }
     var menu: [Row] { Row.allCases }
     var more: [More] { More.allCases }
     var idle: Bool { phase == .idle }
     var canStop: Bool { !idle && phase != .stopping }
-    var canStart: Bool { idle && (!pairing || origin != nil) }
+    var canStart: Bool { canEditSite && (!pairing || origin != nil) }
     var canStartApps: Bool { canStart && count > 0 && (!pairing || access?.screen == true) }
     var canType: Bool {
         sharingApps && phase == .connected && connected && !expired && hasTextEdit &&
@@ -56,6 +60,7 @@ struct HostState: Equatable {
         switch phase {
         case .idle:
             if !pairing { return "SSH sharing is available for this Mac account." }
+            if checkingSite { return "Checking saved sites…" }
             guard origin != nil, let suffix else { return "Connect to qoo below, or use SSH from More." }
             return "Paired · Mac ID \(suffix)"
         case .waiting: return "Waiting · Open Apps → Mac windows in qoo."
@@ -69,15 +74,18 @@ struct HostState: Equatable {
 
     var oneReason: String {
         if !idle { return sharingApps ? "Stop app sharing first." : "One window is for looking only." }
+        if checkingSite { return "Checking saved sites…" }
         if !canStart { return "Connect to qoo first." }
         return "Choose it on this Mac. For looking only."
     }
 
     var appsReason: String {
         if !idle { return sharingApps ? "Sharing all windows of enabled apps." : "Stop sharing this window first." }
+        if checkingSite { return "Checking saved sites…" }
         if !canStart { return "Connect to qoo first." }
         if count == 0 { return "Add or switch on an app below." }
-        if access?.screen != true {
+        guard let access else { return "Checking access on this Mac…" }
+        if !access.screen {
             return pairing ? "Set up Screen Recording below to show app windows."
                 : "Without screen access, viewers can only list and open apps."
         }

@@ -79,7 +79,7 @@ import SystemConfiguration
         }
         guard let window else { return }
         #if QOO_PAIRING
-        if !window.isVisible && host.phase == .idle { setup.discover() }
+        if !window.isVisible && (host.phase == .idle || setup.step == .edit) { setup.discover() }
         #endif
         update()
         NSApp.activate()
@@ -207,7 +207,7 @@ import SystemConfiguration
     private func startSSH(apps: Bool) {
         guard host.phase == .idle, !apps || confirmApps() else { return }
         #if QOO_PAIRING
-        setup.reset()
+        setup.cancelPending()
         #endif
         host.start(apps: apps ? library : nil)
     }
@@ -352,7 +352,8 @@ import SystemConfiguration
         #if QOO_PAIRING
         state.pairing = true
         state.ssh = !state.idle && host.doorOrigin == nil
-        if case .saved(let id) = setup.step {
+        state.checkingSite = setup.checkingSite
+        if let id = setup.savedID {
             state.origin = setup.site?.origin
             state.suffix = String(id.suffix(6))
         }
@@ -390,11 +391,7 @@ import SystemConfiguration
         more[.selection]?.title = host.selection ?? (state.sharingApps ? state.title : "No window selected")
         if stopped && quitting { NSApp.reply(toApplicationShouldTerminate: true) }
         #if QOO_PAIRING
-        if stopped && !quitting {
-            // The server can revoke and remove a pairing during a share.
-            setup.reset()
-            setup.discover()
-        }
+        if stopped && !quitting { setup.discover() }
         #endif
     }
 

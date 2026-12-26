@@ -42,8 +42,11 @@ automatic sharing on launch. Review your choices before enabling it again.
 
 1. With one saved site, check its address and Mac ID, then skip to step 4.
    With several, choose from **Saved Sites** and skip to step 4.
-   To switch, use **Another Site**.
-   Discovery looks up the attributes of this host’s Keychain items.
+   The site stays visible during sharing. After you stop, the host checks
+   that the site is still saved and keeps it selected. To switch sites,
+   choose **Another Site** while idle. Closing the window lets a pending
+   site lookup finish so you can use the menu. These lookups read only
+   the attributes of this host’s Keychain items.
 2. For a new site use **Paste** or ⌘V under **Connect to qoo**. Enter the
    full HTTPS site, such as `https://computer.example:6082`, without a page
    or sign-in details. Choose **Review Site**. Check the site and Mac name

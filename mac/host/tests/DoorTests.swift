@@ -95,8 +95,21 @@ actor MemoryPairs: PairStore {
         try await wait { setup.step == .edit }
         guard setup.address.isEmpty, setup.sites == [site, other], setup.site == nil,
               await store.loads == 0 else { throw DoorFailure.unexpected }
+        setup.review(site)
+        setup.cancelPending() // close during the manual site's attribute lookup
+        try await wait { setup.step == .saved(pair.id) }
+        setup.discover() // refresh after sharing with two saved sites
+        setup.cancelPending()
+        guard setup.checkingSite, setup.savedID == pair.id, setup.site == site else { throw DoorFailure.unexpected }
+        try await wait { setup.step == .saved(pair.id) }
+        guard setup.site == site, setup.sites == [site, other], await store.loads == 0 else {
+            throw DoorFailure.unexpected
+        }
         await store.include([])
+        setup.reset()
+        setup.address = ""
         setup.discover()
+        setup.cancelPending() // close during initial discovery
         try await wait { setup.step == .saved(pair.id) }
         guard setup.address == site.origin, await store.loads == 0 else { throw DoorFailure.unexpected }
         setup.pair()
@@ -111,6 +124,17 @@ actor MemoryPairs: PairStore {
         setup.forget()
         try await wait { setup.step == .review }
         guard await store.pair == nil else { throw DoorFailure.unexpected }
+        // If a site disappears during sharing, leave the other site unselected.
+        try await store.add(pair)
+        setup.reset()
+        setup.review(site)
+        try await wait { setup.step == .saved(pair.id) }
+        try await store.forget(site, id: pair.id)
+        await store.include([other])
+        setup.discover()
+        try await wait { setup.step == .edit }
+        guard setup.site == nil, setup.sites == [other], await store.loads == 0 else { throw DoorFailure.unexpected }
+        await store.include([])
         return pair
     }
 

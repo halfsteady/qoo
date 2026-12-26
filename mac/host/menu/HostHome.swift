@@ -48,7 +48,7 @@ struct HostHome: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: gap) {
                     #if QOO_PAIRING || QOO_PREVIEW
-                    if let setup = model.setup, state.idle { PairView(model: setup) }
+                    if let setup = model.setup { PairView(model: setup, state: state) }
                     #endif
                     ForEach(state.sections, id: \.self) { section in
                         switch section {
@@ -75,7 +75,7 @@ struct HostHome: View {
                 .frame(width: 36, height: 36).background(.quaternary, in: Circle()).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(state.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text(verbatim: state.detail).foregroundStyle(.secondary).lineLimit(2)
+                Text(verbatim: state.detail).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
                     .truncationMode(.middle).help(state.detail).textSelection(.enabled)
             }
             Spacer(minLength: 4)

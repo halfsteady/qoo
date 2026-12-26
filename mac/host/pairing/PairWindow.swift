@@ -4,25 +4,36 @@ import SwiftUI
 // Setup lives inside the home window. Only explicit host actions share.
 struct PairView: View {
     @ObservedObject var model: PairSetup
+    let state: HostState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let site = model.site {
-                Text(verbatim: site.origin).font(.headline).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let site = model.site, case .saved = model.step {
-                HStack {
-                    Link("Manage Macs on qoo", destination: site.approvalPage)
-                    Spacer()
-                    Button("Another Site") { model.reset(); model.address = "" }
-                    Button("Forget…") { model.requestForget() }
-                }.buttonStyle(.link)
+            if let site = model.site, !state.siteRows.isEmpty {
+                ForEach(state.siteRows, id: \.self) { row in
+                    switch row {
+                    case .address: address(site)
+                    case .actions:
+                        HStack {
+                            Link("Manage Macs on qoo", destination: site.approvalPage)
+                            Spacer()
+                            Button("Another Site") { model.reset(); model.address = "" }
+                                .disabled(!state.canEditSite)
+                            Button("Forget…") { model.requestForget() }
+                                .disabled(!state.canEditSite)
+                        }.buttonStyle(.link)
+                    }
+                }
             } else {
-                content
+                if let site = model.site { address(site) }
+                content.disabled(!state.idle)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func address(_ site: DoorSite) -> some View {
+        Text(verbatim: site.origin).font(.headline).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var content: some View {
@@ -89,7 +100,7 @@ struct PairView: View {
             }
         case .saving, .forgetting:
             progress(model.step == .saving ? "Saving to Keychain…" : "Forgetting this pairing…")
-        case .saved: EmptyView()
+        case .saved, .checkingSaved: EmptyView()
         case .confirmForget(let id):
             Text("This removes Mac ID \(id.suffix(6)) from the local Keychain. To revoke the pairing on qoo, also remove the Mac on the site.")
             HStack {

@@ -72,7 +72,8 @@ private struct UnusedStore: PairStore {
                 var state = HostState(phase: phase, pairing: true, ssh: ssh, automatic: ssh,
                     sharingApps: apps, count: count, hasTextEdit: count > 0,
                     connected: phase == .connected, allowed: typing, fault: fault, access: report)
-                if case .saved(let id) = setup.step {
+                state.checkingSite = setup.checkingSite
+                if let id = setup.savedID {
                     state.origin = setup.site?.origin
                     state.suffix = String(id.suffix(6))
                 }
@@ -97,6 +98,7 @@ private struct UnusedStore: PairStore {
             try pair("code", .compare("012345"), origin: site)
             try pair("saving", .saving, origin: site)
             try pair("paired", saved, origin: site)
+            try pair("paired-checking", .checkingSaved("0123456789abcdef01234567"), origin: site)
             try pair("paired-long", saved, origin: long)
             try pair("confirm-forget", .confirmForget("0123456789abcdef01234567"), origin: site)
             try pair("forgetting", .forgetting, origin: site)
