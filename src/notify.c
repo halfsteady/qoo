@@ -1274,7 +1274,10 @@ void qoo_notify_click(struct qoo_cursor *cursor, uint32_t id, uint32_t button,
 		if (pressed) { // (else it is only put away, and they go on waiting)
 			qoo_signin_answer(cursor->server, id, allow);
 		}
-	} else if (button == BTN_LEFT && toast->default_action) {
+	} else if (button == BTN_LEFT && toast->default_action &&
+			client_visible(cursor, toast->client, toast->last_opening, true, NULL)) {
+		/* A sender with no original window left may still be listening.
+		 * Let the card go without asking that program to act. */
 		notify_emit_action(toast->bus, id);
 	}
 	toast_destroy(toast, CLOSE_DISMISSED);

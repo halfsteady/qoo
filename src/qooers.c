@@ -292,14 +292,18 @@ static int add_person(struct qoo_qooers *app, struct qoo_person *who, int y) {
 }
 
 /* Looking for a person by any part of the name on the screen. */
-bool qoo_page_matches(const struct qoo_qooers *app, const char *text) {
-	if (!app->find[0]) return true;
+bool qoo_name_matches(const char *find, const char *text) {
+	if (!find[0]) return true;
 	char *name = g_utf8_casefold(text, -1);
-	char *part = g_utf8_casefold(app->find, -1);
+	char *part = g_utf8_casefold(find, -1);
 	bool found = strstr(name, part) != NULL;
 	g_free(part);
 	g_free(name);
 	return found;
+}
+
+bool qoo_page_matches(const struct qoo_qooers *app, const char *text) {
+	return qoo_name_matches(app->find, text);
 }
 
 static bool matches(const struct qoo_qooers *app, struct qoo_person *who) {
@@ -810,8 +814,7 @@ static void build_table(struct qoo_qooers *app, struct qoo_server *server) {
 	// Leave space for two whole rows on a phone on its side.
 	int gap = page->height < 330 ? 2 : GAP;
 	if (page->height < 330) y = 6;
-	y = qoo_page_text(app, PANE_TOP, "What is set for a desktop counts more than what is set in general. "
-		"What is set for a window counts most.", x, y, w) + gap;
+	y = qoo_page_text(app, PANE_TOP, "A desktop's setting counts before the general one, a window's before both.", x, y, w) + gap;
 	bool beside = app->searchable && n > app->columns && w >= 540;
 	int find_w = beside ? w - 280 : w;
 	if (find_w > 360) find_w = 360;
@@ -1553,7 +1556,7 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 			enum qoo_level level = (enum qoo_level)p->n;
 			const double *shade = shades[level < QOO_BOX ? 0 : level < QOO_SEE ? 1 : 2 +
 				qoo_has(level, QOO_MOVE) + qoo_has(level, QOO_USE) + qoo_has(level, QOO_CLOSE)];
-			qoo_page_fill(cr, b, 9, shade[0], shade[1], shade[2], 1);
+			qoo_page_fill(cr, b, 9, shade[0], shade[1], shade[2], p->said || p->on ? 1 : 0.35);
 		}
 		if (p->said) {
 			qoo_page_frame(cr, b, 8, 2, blue, 0.9);
@@ -2249,6 +2252,20 @@ static void erase_last(char *text) {
 	if (last) *last = '\0';
 }
 
+bool qoo_find_key(char *find, size_t size, bool field, xkb_keysym_t sym, const char *text) {
+	if (sym == XKB_KEY_Escape && find[0]) {
+		find[0] = '\0';
+	} else if (sym == XKB_KEY_BackSpace && (find[0] || field)) {
+		erase_last(find);
+	} else if (text && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f &&
+			(sym != XKB_KEY_space || field)) {
+		if (strlen(find) + strlen(text) < size) strcat(find, text);
+	} else {
+		return false;
+	}
+	return true;
+}
+
 /* One key. False if it has closed as a result. */
 bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char *text) {
 	struct qoo_qooers *app = launcher->qooers;
@@ -2295,18 +2312,7 @@ bool qoo_qooers_key(struct qoo_launcher *launcher, xkb_keysym_t sym, const char 
 			}
 			return true;
 		}
-		bool changed = true;
-		if (sym == XKB_KEY_Escape && app->find[0]) {
-			app->find[0] = '\0';
-		} else if (sym == XKB_KEY_BackSpace && app->find[0]) {
-			erase_last(app->find);
-		} else if (text && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f &&
-				(sym != XKB_KEY_space || field)) {
-			if (strlen(app->find) + strlen(text) < sizeof(app->find)) strcat(app->find, text);
-		} else {
-			changed = false;
-		}
-		if (changed) {
+		if (qoo_find_key(app->find, sizeof(app->find), field, sym, text)) {
 			find_changed(app);
 			return anew(launcher);
 		}

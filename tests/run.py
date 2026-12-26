@@ -19144,6 +19144,59 @@ def test_homes_in_the_bar(s):
     s.alive()
 
 
+def test_others_menu_width(s):
+    """Long names have room beside their details, or the details go underneath."""
+    name = "Team 01 communications and operations"
+    team = Own(s, name, home=True)
+    for size, width in (("1280x800", 420), ("390x844", 374)):
+        visitor = Own(s, "Sam" if width == 420 else "Kim", size, home=True)
+        level(s, visitor.cursor, "desktop", f"home:{team.who}", 1, "see")
+        if width == 420:
+            tap(visitor, "homes")
+        else:
+            tap(visitor, "desktops", 1)
+            click_row(s, "homes", visitor.cursor)
+        menu = sheet(s, visitor.cursor)
+        assert menu["width"] == width and menu["x"] >= 0, menu
+        row = sheet_row(s, f"home-of-{team.who}", visitor.cursor)
+        assert row["label"] == name and row["height"] > 40 and row["visible"], row
+        click_row(s, row["id"], visitor.cursor)
+        assert where(s, visitor) == (team.who, 1)
+
+
+def test_find_others(s):
+    """The search follows the list one may visit. An empty result never opens a desktop."""
+    kim = Own(s, "Kim", "390x844", home=True)
+    who = [person(s, f"Team {i:02d}") for i in range(1, 11)]
+    share = lambda i, allow: level(s, kim.cursor, "desktop", f"home:{who[i]}", 1, "see" if allow else "default")
+    for i in range(9):
+        share(i, True)
+    tap(kim, "desktops", 1)
+    click_row(s, "homes", kim.cursor)
+    assert "find" not in ids(s, kim)
+    share(9, True)
+    wait_for(lambda: "find" in ids(s, kim), "the tenth desktop")
+    s.type(kim.cursor, "team 09")
+    assert ids(s, kim) == ["find", f"home-of-{who[8]}"]
+    share(8, False)
+    wait_for(lambda: ids(s, kim) == ["find"], "no matches after sharing ends")
+    kim.cmd("key", "Return")
+    assert where(s, kim) == (kim.who, 1)
+    kim.cmd("key", "Escape")
+    assert "find" not in ids(s, kim) and len(ids(s, kim)) == 9
+    share(8, True)
+    click_row(s, "find", kim.cursor)
+    s.type(kim.cursor, "10")
+    click_row(s, "find", kim.cursor, "tail")
+    assert len(ids(s, kim)) == 11
+    s.type(kim.cursor, "09")
+    kim.cmd("key", "Return")
+    assert where(s, kim) == (who[8], 1)
+
+
+test_find_others.settings = "".join(f"person.{i}=Team {i:02d}|all|#336699\n" for i in range(1, 11))
+
+
 def test_home_menu_names(s):
     """An existing destination says why Go is unavailable. Another person's
     long name leaves room for the full description of their desktop."""
@@ -20392,6 +20445,26 @@ def test_notify_self(s):
     assert any("still-there" in l for l in labels), labels
     s.cmd("click", 1, *panel_item(s, "clock"))
     assert "still-there" not in json.dumps(sheet(s))
+
+
+def test_dismiss_after_last_window(s):
+    """A program may still be listening after its last window closes.
+    Its old card can be dismissed without asking the program to act."""
+    window = s.spawn_window(1, "foot")["id"]
+    result = os.path.join(s.dir, "reply")
+    s.type(1, f"(trap '' HUP; notify-send -t 0 -A default=Open Save > {result}; "
+              f"touch {result}.done) </dev/null >/dev/null 2>&1 &\n")
+    card = wait_for(s.notifications, "the app notification")[0]
+    s.type(1, "exit\n")
+    wait_for(lambda: window not in s.windows(), "the last window to close")
+    assert not os.path.exists(result + ".done")
+    s.cmd("click", 1, card["x"] + 50, card["y"] + 20)
+    wait_for(lambda: os.path.exists(result + ".done"), "the app to hear about dismissal")
+    assert not s.notifications()
+    assert not read(result), read(result)
+
+
+test_dismiss_after_last_window.dbus = True
 
 
 def test_card_of_an_app_that_has_closed(s):
@@ -25299,10 +25372,10 @@ def test_qooers_table_explains_the_order(s):
         def rule():
             rows = sheet(s, c)["rows"]
             assert not any("follow from the first column" in r["value"] for r in rows)
-            return next(r for r in rows if "window counts most" in r["value"])
+            return next(r for r in rows if "before both" in r["value"])
 
         text = rule()
-        assert "in general" in text["value"] and "desktop counts more" in text["value"]
+        assert text["value"] == "A desktop's setting counts before the general one, a window's before both."
         assert text["visible"] and text["height"] <= (22 if c == 1 else 40), text
         assert text["y"] + text["height"] <= sheet_row(s, "column-0", c)["y"]
         for _ in range(8):
@@ -29477,7 +29550,7 @@ TESTS = [
     test_homes_reopen_full_and_pinned, test_homes_atomic_save, test_homes_single_writer,
     test_homes_reserved_records, test_homes_widget_page,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
-    test_homes_in_the_bar, test_home_menu_names, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
+    test_homes_in_the_bar, test_others_menu_width, test_find_others, test_home_menu_names, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
     test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
@@ -29487,7 +29560,7 @@ TESTS = [
     test_homes_first_hint, test_homes_reopen_minimized, test_homes_reopen_visitor,
     test_own_app_banner, test_shared_home_app_banner,
     test_banner_on_a_shared_desktop, test_three_banners,
-    test_notify_self, test_card_of_an_app_that_has_closed, test_homes_later_windows, test_take_needs_the_right_to_move,
+    test_notify_self, test_dismiss_after_last_window, test_card_of_an_app_that_has_closed, test_homes_later_windows, test_take_needs_the_right_to_move,
     test_visit_leaves_what_others_hold, test_homes_and_no_shared_desktop, test_unplugged_while_visiting,
     test_an_old_apps_list_locks_nothing, test_view_to_nothing, test_settings_unread,
     test_homes_slow_disk,

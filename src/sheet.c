@@ -84,7 +84,7 @@ enum action {
 	ACT_DESK_REMOVE, ACT_DESK_COLOR, ACT_DESK_INFINITE, ACT_DESK_ALL_INFINITE,
 	ACT_DESK_FIT, ACT_DESK_BACKDROP, ACT_DESK_UNSAY, ACT_DESK_LEVEL,
 	ACT_ZOOM_IN, ACT_ZOOM_OUT, ACT_ZOOM_RESET, ACT_ZOOM_ALL,
-	ACT_NOTICES, ACT_NOTICE, ACT_CLEAR_NOTICES,
+	ACT_NOTICES, ACT_NOTICE, ACT_CLEAR_NOTICES, ACT_CLEAR_FIND,
 	ACT_WIN_NEAR, ACT_WIN_MAX, ACT_WIN_FULL, ACT_WIN_TILE, ACT_WIN_TOP, ACT_WIN_STICKY,
 	ACT_WIN_MIN, ACT_WIN_CLOSE, ACT_WIN_LEVEL, ACT_WIN_UNSAY, ACT_WIN_SHARE, ACT_WIDGET, ACT_WIN_SEND_DESK, ACT_WIN_SEND_PLACE, ACT_WIN_SEND_SCREEN,
 	ACT_WIDGET_ADD,
@@ -192,6 +192,7 @@ struct qoo_sheet {
 	int desktop;
 	uint32_t window, qooer;
 	char forget[40]; // the name being confirmed
+	char find[64]; // part of a name in Desktops of others
 	uint32_t home_of; // whose own desktop that is
 	struct qoo_back *back; // what was open, that could be again,
 	int nback;
@@ -917,7 +918,16 @@ static bool build_home_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 		return false;
 	}
 	snprintf(sheet->title, sizeof(sheet->title), "Desktops of others");
+	if (n >= 10 || sheet->find[0]) {
+		struct sheet_row *field = add_field(sheet, "find", "", sheet->find, "Find people", ACT_NONE);
+		if (sheet->find[0]) {
+			strcpy(field->tail, "Clear");
+			field->tail_action = ACT_CLEAR_FIND;
+			field->plain_tail = true;
+		}
+	}
 	for (int i = 0; i < n && i < most; i++) {
+		if (!qoo_name_matches(sheet->find, qoo_home_owner_name(homes[i]))) continue;
 		struct qoo_person *owner = qoo_home_owner(homes[i]);
 		char id[48];
 		snprintf(id, sizeof(id), owner ? "home-of-%u" : "home-left-%u", owner ? owner->id :
@@ -935,6 +945,8 @@ static bool build_home_list(struct qoo_sheet *sheet, struct qoo_cursor *by) {
 	}
 	if (n > most) {
 		add_text(sheet, "There are more. The page of somebody in Qooers has a way to theirs.");
+	} else if (sheet->find[0] && sheet->nrows == 1) {
+		add_text(sheet, "No desktops match that name.");
 	} else if (!qoo_cursor_admin(by)) {
 		add_text(sheet, "These are shared with you.");
 	}
@@ -3340,14 +3352,16 @@ static bool beside(const struct qoo_sheet *sheet) {
 /* Where each of the things to choose from begins: they are as wide as they need
  * to be, and share what is left. */
 static void lay_choices(const struct qoo_sheet *sheet, struct sheet_row *row) {
-	int width[CHOICES], all = 0;
+	int width[CHOICES], all = 0, shortest = ITEM_TALL;
 	for (int cell = 0; cell < row->nchoices; cell++) {
 		qoo_text_size(sheet->touch ? FONT_SMALL : "Sans 9", row->choice[cell], 0, &width[cell], NULL);
 		all += width[cell];
+		if (width[cell] < shortest) shortest = width[cell];
 	}
 	int room = beside(sheet) ? CHOICE_ROOM : sheet->cw - 24;
-	/* A long screen name must not take the space needed to press "Any". */
-	if (sheet->touch && all && all + row->nchoices * ITEM_TALL > room) {
+	/* Equal space round each label wherever that leaves a full touch
+	 * target. A long screen name must still leave room to press "Any". */
+	if (sheet->touch && all && all + row->nchoices * (ITEM_TALL - shortest) > room) {
 		int spare = room - row->nchoices * ITEM_TALL;
 		for (int cell = 0, before = 0; cell < row->nchoices; cell++) {
 			before += width[cell];
@@ -3409,17 +3423,27 @@ static int touch_choice_height(struct qoo_sheet *sheet, struct sheet_row *row) {
 	return head + (row->nchoices || row->levels == LEVELS_OWN ? 48 : 0);
 }
 
-/* Leave single-line items alone when both the name and its value fit. */
-static int touch_item_height(struct qoo_sheet *sheet, struct sheet_row *row) {
-	int room = sheet->cw - 24 - (row->swatch ? 20 : 0) - (row->app[0] ? 30 : 0) -
-		(row->mark ? 24 : 0) - (row->tail[0] ? TAIL_W + 4 : 0) - (row->check >= 0 ? 44 : 0);
+static int item_sides(const struct sheet_row *row) {
+	return 24 + (row->swatch ? 20 : 0) + (row->app[0] ? 30 : 0) +
+		(row->mark ? 24 : 0) + (row->tail[0] ? TAIL_W + 4 : 0) + (row->check >= 0 ? 44 : 0);
+}
+
+static int item_width(const struct sheet_row *row) {
 	int name, value = 0;
 	qoo_text_size(FONT, row->label, 0, &name, NULL);
 	if (row->value[0]) qoo_text_size(FONT_SMALL, row->value, 0, &value, NULL);
-	if (name + (value ? 12 + value : 0) <= room && value <= room / 2 + 40) return ITEM_TALL;
-	row->label_h = qoo_text_block(NULL, FONT, row->label, 0, 0, room, 2, NULL);
-	int h = 12 + row->label_h + (value ? 18 : 0);
-	return h < ITEM_TALL ? ITEM_TALL : h;
+	int both = name + (value ? 12 + value : 0);
+	/* The detail at the right gets at most half the room plus 40. */
+	return item_sides(row) + (both > 2 * (value - 40) ? both : 2 * (value - 40));
+}
+
+/* Leave single-line items alone when both the name and its value fit. */
+static int item_height(struct qoo_sheet *sheet, struct sheet_row *row) {
+	int one = sheet->touch ? ITEM_TALL : ITEM_H;
+	if ((!sheet->touch && sheet->menu != MENU_HOMES) || item_width(row) <= sheet->cw) return one;
+	row->label_h = qoo_text_block(NULL, FONT, row->label, 0, 0, sheet->cw - item_sides(row), 2, NULL);
+	int h = 12 + row->label_h + (row->value[0] ? 18 : 0);
+	return h < one ? one : h;
 }
 
 static int field_height(const struct qoo_sheet *sheet) {
@@ -3459,6 +3483,14 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 		for (int i = 0; i < sheet->nrows; i++) {
 			if (sheet->rows[i].kind == ROW_CHOICE || sheet->rows[i].app[0] ||
 					(sheet->touch && sheet->rows[i].kind == ROW_SNAP)) w = MENU_WIDE;
+		}
+		if (sheet->menu == MENU_HOMES) {
+			if (sheet->find[0] && launcher->width > w) w = launcher->width;
+			for (int i = 0; i < sheet->nrows && w < 420; i++) {
+				if (sheet->rows[i].action != ACT_DESK_GO) continue;
+				int need = item_width(&sheet->rows[i]) + 2 * PAD;
+				if (need > w) w = need > 420 ? 420 : need;
+			}
 		}
 		w = sheet->menu == MENU_BACK ? CARD_W : w;
 		w = w > area.width - 16 ? area.width - 16 : w;
@@ -3541,7 +3573,7 @@ static void sheet_layout(struct qoo_launcher *launcher, int *width, int *height)
 					sheet->cw - 68, 12, NULL) + 32;
 				row->h = height_needed < 52 ? 52 : height_needed;
 			} else {
-				row->h = sheet->touch ? touch_item_height(sheet, row) : ITEM_H;
+				row->h = item_height(sheet, row);
 			}
 			break;
 		}
@@ -4298,6 +4330,18 @@ static bool permissions_run(struct qoo_launcher *launcher, const struct sheet_ro
 	return true;
 }
 
+static bool find_homes(struct qoo_launcher *launcher) {
+	struct qoo_sheet *sheet = launcher->sheet;
+	sheet->selected = 0;
+	sheet->scroll = 0;
+	if (!sheet_rebuild(launcher)) {
+		qoo_launcher_close(launcher->cursor);
+		return false;
+	}
+	qoo_sheet_render(launcher);
+	return true;
+}
+
 /* Do what a row is for. Returns false if the sheet is gone as a result. */
 static bool sheet_run(struct qoo_launcher *launcher, int action,
 		const struct sheet_row *from) {
@@ -4305,6 +4349,10 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	struct qoo_cursor *cursor = launcher->cursor;
 	struct qoo_server *server = cursor->server;
 	struct sheet_row row = *from; // (the rows are about to be made again)
+	if (action == ACT_CLEAR_FIND) {
+		sheet->find[0] = '\0';
+		return find_homes(launcher);
+	}
 	if (action == ACT_NOTICES) {
 		qoo_menu_notices(cursor, sheet->ax, sheet->ay);
 		return false;
@@ -5084,6 +5132,15 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		&sheet->rows[sheet->selected] : NULL;
 	bool field = row && row->kind == ROW_FIELD;
 	size_t len = field ? strlen(row->value) : 0;
+	if (sheet->menu == MENU_HOMES && sheet->nrows && sheet->rows[0].kind == ROW_FIELD) {
+		if (field && (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter)) {
+			return sheet->nrows < 2 || sheet->rows[1].action != ACT_DESK_GO ||
+				sheet_run(launcher, ACT_DESK_GO, &sheet->rows[1]);
+		}
+		if (qoo_find_key(sheet->find, sizeof(sheet->find), field, sym, text)) {
+			return find_homes(launcher);
+		}
+	}
 	if (sheet->permissions) {
 		if (sym == XKB_KEY_Escape || sym == XKB_KEY_Left) {
 			return permissions_run(launcher, NULL);

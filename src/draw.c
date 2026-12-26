@@ -331,11 +331,42 @@ void qoo_text_size(const char *font, const char *text, int max_width,
 	cairo_destroy(cr);
 }
 
+/* Pango widens its middle ellipsis to fill the line. Keep its cluster-safe
+ * cut, but typeset a real ellipsis. Prefer a nearby whole word on either side. */
+static void shorten_name(PangoLayout *layout) {
+	pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_MIDDLE);
+	if (!pango_layout_is_ellipsized(layout)) return;
+	PangoLayoutLine *line = pango_layout_get_line_readonly(layout, 0);
+	for (GSList *run = line->runs; run; run = run->next) {
+		PangoItem *item = ((PangoGlyphItem *)run->data)->item;
+		if (!(item->analysis.flags & PANGO_ANALYSIS_FLAG_IS_ELLIPSIS)) continue;
+
+		const char *text = pango_layout_get_text(layout);
+		int n;
+		const PangoLogAttr *at = pango_layout_get_log_attrs_readonly(layout, &n);
+		int left = g_utf8_pointer_to_offset(text, text + item->offset);
+		int right = g_utf8_pointer_to_offset(text, text + item->offset + item->length);
+		for (int i = left; i > 0 && left - i <= 3; i--) {
+			if (at[i].is_word_end) { left = i; break; }
+		}
+		for (int i = right; i < n - 1 && i - right <= 3; i++) {
+			if (at[i].is_word_start) { right = i; break; }
+		}
+		while (left && at[left - 1].is_white) left--;
+		while (right < n - 1 && at[right].is_white) right++;
+		int bytes = g_utf8_offset_to_pointer(text, left) - text;
+		char *name = g_strdup_printf("%.*s…%s", bytes, text, g_utf8_offset_to_pointer(text, right));
+		pango_layout_set_text(layout, name, -1);
+		g_free(name);
+		return;
+	}
+}
+
 /* Draw one line of text with its top-left at (x, y). Returns its width. */
 static int draw_line(cairo_t *cr, const char *font, const char *text, double x,
 		double y, int max_width, const float rgba[4], bool keep_end) {
 	PangoLayout *layout = text_layout(cr, font, text, max_width);
-	if (keep_end && max_width > 0) pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_MIDDLE);
+	if (keep_end && max_width > 0) shorten_name(layout);
 	int width = 0, height = 0;
 	pango_layout_get_pixel_size(layout, &width, &height);
 	cairo_set_source_rgba(cr, rgba[0], rgba[1], rgba[2], rgba[3]);
