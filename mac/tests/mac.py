@@ -2888,7 +2888,6 @@ def test_mac_door_owner(s):
     mac = by_door(s, port, "Studio")
     try:
         assert MacLine(port, mac.device, "127.0.0.2").status == 403
-        assert MacLine(port, mac.device).status == 409
         with socket.socket(socket.AF_UNIX) as other:
             other.settimeout(2)
             other.connect(mac.path)
@@ -3029,6 +3028,70 @@ def test_mac_door_says_who_left(s):
     assert struct.unpack(">H", heard[-1][1][:2])[0] == 1011, heard
     assert there.recv(1) == b""
     there.close()
+
+
+def test_mac_door_comes_back(s):
+    """A Mac whose line broke need not wait until the old one is found dead:
+    the new line takes its place, however often it does so."""
+    port = private_door(s)
+    device = pair(port)
+    path = os.path.join(s.runtime, "qoo-macs", device["id"])
+
+    def viewer(line):
+        there = socket.socket(socket.AF_UNIX)
+        there.settimeout(5)
+        wait_for(lambda: os.path.exists(path), "the place for a viewer")
+        there.connect(path)
+        there.sendall(b"hello")
+        assert line.recv(5) == b"hello"
+        return there
+
+    line = MacLine(port, device)
+    there = viewer(line)
+    for _ in range(3):
+        before, line = line, MacLine(port, device)
+        assert line.status == 101
+        assert there.recv(1) == b""
+        there.close()
+        assert before.reason() and before.code == 4002, before.why
+        there = viewer(line)
+        assert [m["connected"] for m in page(port)["macs"]] == [True]
+    # With the wrong key it takes nobody's place.
+    assert MacLine(port, dict(device, credential="0" * 64)).status == 403
+    there.sendall(b"still")
+    assert line.recv(5) == b"still"
+    # Several at the same time: one of them stays, and it works. (One that is
+    # overtaken before it was let in is hung up on without an answer.)
+    new, ended = [], []
+
+    def another():
+        try:
+            one = MacLine(port, device)
+        except (OSError, EOFError, AssertionError, ValueError, IndexError):
+            return ended.append(None)
+        new.append(one)
+
+    threads = [threading.Thread(target=another) for _ in range(5)]
+    [t.start() for t in threads]
+    [t.join(15) for t in threads]
+    there.close()
+    assert len(new) + len(ended) == 5 and new, (new, ended)
+    left = []
+    for one in new:
+        assert one.status == 101
+        one.settimeout(1)
+        try:
+            one.reason()
+            assert one.code == 4002, one.why
+        except TimeoutError:
+            left.append(one)
+    assert len(left) == 1, left
+    line, = left
+    line.settimeout(10)
+    viewer(line).close()
+    assert line.reason() == "" and line.code == 1000
+    wait_for(lambda: not page(port)["macs"][0]["connected"], "the end of it")
+    assert not os.path.exists(path)
 
 
 def test_mac_door_restart(s):

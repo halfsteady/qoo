@@ -634,13 +634,19 @@ class Macs:
                 not secrets.compare_digest(row["hash"], mac_hash(key[1])):
             self.limit(self.failures, 12)
             raise Refused("Pair this Mac again.", 403)
-        if device in self.live:
-            raise Refused("Already connected.", 409)
-        self.live[device] = asyncio.current_task()
+        # A Mac whose line broke is back long before the old one is known to be
+        # dead. It proved who it is: this one takes over.
+        old, me = self.live.get(device), asyncio.current_task()
+        self.live[device] = me
         try:
+            if old:
+                old.cancel("replaced")
+                if not (await asyncio.wait([old], timeout=5))[0]:
+                    raise Refused("Still connected. Try again.", 503)
             await self.bridge(web, head, self.path(device))
         finally:
-            del self.live[device]
+            if self.live.get(device) is me:
+                del self.live[device]
 
     async def bridge(self, web, head, path):
         """The viewer sends the first bytes. Only one can use this connection."""
@@ -673,12 +679,12 @@ class Macs:
             raise Refused("Can’t open the local Mac socket.", 503) from None
         self.begin(web, head)
         tasks = [asyncio.create_task(work) for work in (to_mac(), to_viewer(), Door.watch(web))]
-        removed = left = False
+        why, left = None, False
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             left = tasks[0].done() and not tasks[0].exception()  # (the viewer, of its own accord)
-        except asyncio.CancelledError as why:
-            removed = why.args == ("removed",)
+        except asyncio.CancelledError as stopped:
+            why = stopped.args[0] if stopped.args else None
             raise
         finally:
             server.close()
@@ -690,8 +696,10 @@ class Macs:
                 waiting.result()[1].close()
             waiting.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            if removed:
+            if why == "removed":
                 await web.close("Removed", 4001)
+            elif why == "replaced":
+                await web.close("Connected again elsewhere.", 4002)
             elif left:
                 await web.close()
             else:  # it went quiet, or stopped taking what is sent: worth another try
