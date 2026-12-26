@@ -262,7 +262,8 @@ static bool found_describe(struct qoo_launcher *launcher, struct qoo_toplevel *w
 	qoo_text_copy(f->title, sizeof(f->title), qoo_toplevel_title(w));
 	const char *id = w->xdg_toplevel->app_id;
 	const struct qoo_app *app = window_app(launcher, id);
-	qoo_text_copy(f->app, sizeof(f->app), w->widget ? "Widget" : app ? app->name : id ? id : "");
+	qoo_text_copy(f->app, sizeof(f->app), w->widget ? "Widget" : app ? app->name :
+		id && id[0] ? qoo_app_name_for_id(cursor->server, id) : "");
 	f->icon = w->widget ? "qoo-widgets" : app ? app->icon : NULL;
 	qoo_found_where(cursor, w, f->desktop, sizeof(f->desktop));
 	return true;

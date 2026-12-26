@@ -27802,6 +27802,10 @@ def test_find_a_window_or_start_an_app(s):
     assert s.cursors()[1]["output"] == out and s.cursors()[1]["focus"] == titled(s, "topaz")["id"]
     share, agent = lend(s, "windows=all", f"screen={out}", "limited")
     assert not find_rows(s, share["cursor"], "invoice", agent)["windows"]
+    # An app that Apps does not know, as one of a Mac may be, still has a name.
+    Told(s, 1, "com.example.paintbox").new("sunset")
+    menu = find_rows(s, 1, "paintbox")
+    assert [(r["title"], r["app"]) for r in menu["windows"]] == [("sunset", "Paintbox")], menu
 
 
 def test_find_what_can_be_said_in_public(s):
@@ -27874,7 +27878,7 @@ def test_find_only_what_i_can_see(s):
     limited = sheet(s, alex.cursor)
     assert limited and not limited["results"] and limited["run_row"] == -1, limited
     first = find_rows(s, alex.cursor, "needle")
-    assert first["windows"] == [{"title": "needlework", "app": "privatemarker",
+    assert first["windows"] == [{"title": "needlework", "app": "Privatemarker",
                                  "desktop": "Desktop 3", "minimized": False, "usable": False,
                                  "gone": False}], first
     absent = find_rows(s, alex.cursor, "needlesecret")
