@@ -1161,7 +1161,7 @@ uint32_t qoo_notify_ask(struct qoo_server *server, const char *about,
 	const char *body, int timeout_ms);
 uint32_t qoo_notify_window(struct qoo_server *server, const char *who, const char *summary,
 	const char *body);
-void qoo_notify_private(struct qoo_server *server, pixman_region32_t *hidden);
+void qoo_notify_private(struct qoo_cursor *cursor, pixman_region32_t *hidden);
 uint32_t qoo_notify_from(struct qoo_toplevel *toplevel, const char *summary,
 	const char *body);
 uint32_t qoo_notify_self(struct qoo_server *server, pid_t pid, const char *about,

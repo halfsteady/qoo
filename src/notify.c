@@ -35,6 +35,8 @@ struct toast {
 	struct qoo_notify *notify;
 	uint32_t id;
 	uint64_t version;
+	uint64_t client; // the sending connection, if known, as in its history entry
+	uint32_t last_opening;
 	char *app, *icon, *summary, *body;
 	uint32_t cursor_id;
 	uint32_t source; // cursor serial, as its number may be used again
@@ -542,6 +544,27 @@ static bool invited(struct qoo_cursor *by, const struct notice_place *place) {
 /* The sender identified a client. Every mapped window must be
  * readable, even one that opened later. Only an opening that existed
  * at arrival can keep the message alive or be visited from it. */
+static bool client_visible(struct qoo_cursor *by, uint64_t client, uint32_t last_opening,
+		bool act, struct notice_target *target) {
+	if (!client) return true;
+	struct qoo_toplevel *w, *original = NULL;
+	int count = 0;
+	wl_list_for_each(w, &by->server->toplevels, link) {
+		if (!w->mapped || !w->cseat || w->cseat->notice_client != client) continue;
+		if (!qoo_may_find(by, w) || (act && !qoo_may_use(by, w)) ||
+				((w->loan || w->cseat->door) && w->opened_by != by->who->id)) {
+			return false;
+		}
+		count++;
+		if ((int32_t)(last_opening - w->opening) >= 0) original = w;
+	}
+	if (target) {
+		target->gone = !original;
+		target->only = count == 1 ? original : NULL;
+	}
+	return original != NULL;
+}
+
 static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
 		struct notice_target *target) {
 	if (!personal(by) || n->agent != (by->who->agent ? by->serial : 0)) {
@@ -552,23 +575,7 @@ static bool readable(struct qoo_cursor *by, const struct notice *n, bool act,
 	for (int i = 0; i < n->nplaces; i++) {
 		if (!allowed_here(by, &n->places[i], !n->client, act)) return false;
 	}
-	if (!n->client) return true;
-	struct qoo_toplevel *w, *original = NULL;
-	int count = 0;
-	wl_list_for_each(w, &by->server->toplevels, link) {
-		if (!w->mapped || !w->cseat || w->cseat->notice_client != n->client) continue;
-		if (!qoo_may_find(by, w) || (act && !qoo_may_use(by, w)) ||
-				((w->loan || w->cseat->door) && w->opened_by != by->who->id)) {
-			return false;
-		}
-		count++;
-		if ((int32_t)(n->last_opening - w->opening) >= 0) original = w;
-	}
-	if (target) {
-		target->gone = !original;
-		target->only = count == 1 ? original : NULL;
-	}
-	return original != NULL;
+	return client_visible(by, n->client, n->last_opening, act, target);
 }
 
 static void forget_version(struct qoo_server *server, uint64_t version) {
@@ -650,13 +657,16 @@ static void remember(struct toast *toast, struct qoo_cursor *from, pid_t pid,
 	if (private || (!known && (client || (pid > 0 && qoo_pid_orphan(server, pid))))) {
 		toast->history_only = true;
 	}
+	/* A banner can outlive its sender and be replaced in place, even
+	 * when nobody gets a copy in their history. */
+	if (client && !client->notice_client) client->notice_client = toast->version;
+	toast->client = client ? client->notice_client : 0;
+	toast->last_opening = server->openings;
 	if (!personal(from) || !known || (toast->history_only && !private)) return;
-	struct notice n = {.version = toast->version, .id = toast->id,
-		.when = time(NULL), .last_opening = server->openings,
+	struct notice n = {.version = toast->version, .id = toast->id, .client = toast->client,
+		.when = time(NULL), .last_opening = toast->last_opening,
 		.agent = from->who->agent ? from->serial : 0};
 	if (!client && !out) return;
-	if (client && !client->notice_client) client->notice_client = n.version;
-	n.client = client ? client->notice_client : 0;
 	size_t limit = client ? (size_t)wl_list_length(&server->toplevels) + 1 : 1;
 	n.places = calloc(limit, sizeof(*n.places));
 	if (!n.places) return;
@@ -1025,15 +1035,16 @@ uint32_t qoo_notify_window(struct qoo_server *server, const char *who, const cha
 	return toast ? id : 0;
 }
 
-/* What a window is called, that an agent may only know is there, is in no picture for
- * it: not in the question about it either. */
-void qoo_notify_private(struct qoo_server *server, pixman_region32_t *hidden) {
+/* Cover questions about windows and messages from apps this viewer cannot see. */
+void qoo_notify_private(struct qoo_cursor *cursor, pixman_region32_t *hidden) {
+	struct qoo_server *server = cursor->server;
 	if (!server->notify) {
 		return;
 	}
 	struct toast *toast;
 	wl_list_for_each(toast, &server->notify->toasts, link) {
-		if (toast->window_request && toast->node->node.enabled) {
+		if (toast->node->node.enabled && (toast->window_request ||
+				!client_visible(cursor, toast->client, toast->last_opening, false, NULL))) {
 			struct wlr_box b = toast->there;
 			pixman_region32_union_rect(hidden, hidden, b.x, b.y, b.width, b.height);
 		}
@@ -1166,7 +1177,8 @@ void qoo_notify_forget_cursor(struct qoo_server *server, uint32_t cursor) {
 bool qoo_notify_may(struct qoo_cursor *cursor, uint32_t id) {
 	struct qoo_notify *notify = cursor->server->notify;
 	struct toast *toast = notify ? toast_by_id(notify, id) : NULL;
-	return !qoo_held(cursor) || (toast && toast->cursor_id == cursor->id);
+	return toast && (!qoo_held(cursor) || toast->cursor_id == cursor->id) &&
+		client_visible(cursor, toast->client, toast->last_opening, true, NULL);
 }
 
 /* The id of the notification under a point, or 0. */

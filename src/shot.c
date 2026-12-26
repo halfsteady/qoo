@@ -271,7 +271,7 @@ static void not_for(struct qoo_cursor *cursor, struct qoo_output *output,
 	}
 	qoo_panel_not_for(cursor, output, view, hidden);
 	if (!view) {
-		qoo_notify_private(server, hidden);
+		qoo_notify_private(cursor, hidden);
 	}
 	struct qoo_cursor *other;
 	wl_list_for_each(other, &server->cursors, link) {

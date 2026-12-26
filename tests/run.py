@@ -3362,6 +3362,57 @@ def test_recent_desktop_access(s):
     assert listed()
 
 
+def test_banner_follows_the_apps_windows(s):
+    """A monitor picture covers the whole banner when one of the app's
+    windows is hidden, even a window that opened after the message."""
+    app = Told(s, 1)
+    app.new("first")
+    share, agent = lend(s, "windows=all", "helper")
+    cid = share["cursor"]
+    app.do("notify", "first", "Printing")
+    note = wait_for(s.notifications, "the app's notification")[0]
+    assert note["visible"] and note["summary"] == "Printing"
+    x, y = note["x"], note["y"]
+    box = (x, y, x + note["width"], y + note["height"])
+
+    def covered():
+        picture = shot_image(agent.cmd("shot", "cursor", cid))
+        return picture.crop(box).getcolors(1) == [(note["width"] * note["height"], (0x33, 0x38, 0x45))]
+
+    assert not covered()
+    second = app.new("second")
+    level(s, cid, "window", second, "box")
+    assert covered()
+    level(s, cid, "window", second, "see")
+    assert not covered()
+    app.do("hide", "first")
+    assert covered()  # A later window cannot stand in for the one that sent it.
+
+
+test_banner_follows_the_apps_windows.dbus = True
+
+
+def test_banner_action_needs_permission_to_use_the_app(s):
+    """A person who can only look does not invoke the app's default action."""
+    window = s.spawn_window(1, "foot")["id"]
+    share, agent = lend(s, "windows=all", "helper")
+    cid = share["cursor"]
+    clicked = os.path.join(s.dir, "clicked")
+    s.type(1, f"notify-send -t 0 -A default=Open Review > {clicked}\n")
+    note = wait_for(s.notifications, "the clickable notification")[0]
+    at = note["x"] + 50, note["y"] + 20
+    for allowed in ("nothing", "see"):
+        level(s, cid, "window", window, allowed)
+        assert refused(agent.cmd("click", cid, *at))
+        assert s.notifications() and not read(clicked)
+    level(s, cid, "window", window, "use")
+    assert agent.cmd("click", cid, *at)["ok"]
+    expect_file(clicked, "default\n")
+
+
+test_banner_action_needs_permission_to_use_the_app.dbus = True
+
+
 def test_recent_several_windows(s):
     app = Told(s, 1)
     a, b = app.new("first"), app.new("second")
@@ -29036,6 +29087,7 @@ TESTS = [
     test_recent_from_apps,
     test_recent_window_access,
     test_recent_desktop_access,
+    test_banner_follows_the_apps_windows, test_banner_action_needs_permission_to_use_the_app,
     test_recent_several_windows,
     test_lock_screen,
     test_display_settings,
