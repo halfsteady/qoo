@@ -147,6 +147,14 @@ then checks binary pipes and exit statuses with a local test directory.
 
 ### Set up access
 
+Open the copy in `/Applications` or `~/Applications` before setting up access.
+The window flags a copy running elsewhere. If both folders contain
+Qoo Mac Host with the same bundle identifier, the window names the
+Applications folder in use. **Show in Finder** selects the running bundle.
+On a [translocated launch](https://developer.apple.com/forums/thread/724969)
+this may be a temporary location. Quit and move the original download
+to Applications yourself. Qoo never moves itself.
+
 Choose **Qoo → Open Qoo…** and scroll to **Access on this Mac**.
 The two rows stay available during sharing. The host checks access
 while its window is visible. A check never starts sharing or grants input.

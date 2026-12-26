@@ -30,6 +30,24 @@ import Foundation
         catch { diagnostic(String(describing: error)); exit(1) }
     }
 
+    static func locationChecks() throws {
+        let home = URL(filePath: "/test-home", directoryHint: .isDirectory)
+        let personal = "/test-home/Applications/Qoo Mac Host.app"
+        let shared = "/Applications/Qoo Mac Host.app"
+        func hint(_ path: String, other: String? = nil) -> HostLocation? {
+            HostLocation.hint(running: URL(filePath: path), home: home) { $0.path == other }
+        }
+        try check(hint(personal) == nil && hint(shared) == nil)
+        try check(hint(personal, other: shared) == .personal)
+        try check(hint(shared, other: personal) == .shared)
+        try check(hint("/Applications/Utilities/Qoo Mac Host.app") == nil)
+        for folder in ["/test-home/Downloads", "/Applications-old", "/test-home/Applications/../Downloads",
+                       "/temporary/AppTranslocation/example/d", "/other/Applications"] {
+            try check(hint(folder + "/Qoo Mac Host.app", other: shared) == .outside)
+        }
+        print("PASS running copy in either Applications folder, two copies, downloads and temporary paths")
+    }
+
     static func guideChecks() throws {
         let full = AccessReport(screen: true, control: true)
         let view = AccessReport(screen: true, control: false)
@@ -84,6 +102,7 @@ import Foundation
     }
 
     static func run() async throws {
+        try locationChecks()
         try guideChecks()
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("qoo-" + UUID().uuidString.prefix(8))
