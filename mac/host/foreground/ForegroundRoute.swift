@@ -5,10 +5,28 @@ typealias WindowTurn = ForegroundTurn<InputWindow, ActorID>
 
 enum ForegroundAction {
     enum Selection { case press, move, release }
+    enum Shortcut { case find, location }
+    case shortcut(Shortcut)
     case key(TextKey)
     case click(CGPoint, button: UInt8, count: Int)
     case selection(Selection, CGPoint)
     case scroll(CGPoint, dx: Float, dy: Float, finger: Bool, end: Bool)
+
+    // Model semantic shortcuts separately from text. Never replay a
+    // modifier or infer a command from a physical key on a different layout.
+    static func keyDown(code: UInt16, letter: UInt32, held: UInt8, text: String,
+                        repeated: Bool) -> Self? {
+        if text.isEmpty && held & ~UInt8(16) == 8 {
+            guard !repeated else { return nil }
+            switch letter {
+            case 102: return .shortcut(.find)
+            case 108: return .shortcut(.location)
+            default: break
+            }
+        }
+        guard let key = TextKey(code, letter: letter, held: held, text: text) else { return nil }
+        return .key(key)
+    }
 }
 
 @MainActor protocol ForegroundPort: AnyObject {

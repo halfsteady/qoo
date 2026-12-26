@@ -19,6 +19,7 @@ import Foundation
         case .click(_, let button, let count):
             let label = button == 1 ? "right" : count == 2 ? "double" : "click"
             effects.append("\(label) \(window.id)")
+        case .shortcut(let command): effects.append("\(command) \(window.id)")
         case .key: effects.append("key \(window.id)")
         case let .scroll(_, dx, dy, finger, end):
             effects.append("scroll \(window.id) \(dx) \(dy) \(finger) \(end)")
@@ -28,7 +29,7 @@ import Foundation
     }
 }
 
-private struct NoDocuments: DocumentDriver {
+struct NoDocuments: DocumentDriver {
     func perform(_ request: DocumentRequest, anchor: SelectionAnchor?) async throws -> DocumentResult {
         fatalError("Unexpected fallback to the document driver")
     }
@@ -36,6 +37,7 @@ private struct NoDocuments: DocumentDriver {
 
 extension MenuTests {
     static func foregroundChecks() async throws {
+        try workflowChecks()
         let port = FakePort()
         let human = ActorID(cursor: 3, who: 1)
         func fixture(_ id: UInt32) -> InputWindow {
