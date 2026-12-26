@@ -3181,8 +3181,10 @@ def test_mac_door_two(s):
                 def listed():
                     files = [run.read(os.path.join(entries, name)) for name in os.listdir(entries)
                              if name.startswith("qoo-mac.") and name.endswith(".desktop")]
+                    # (Each app says whose it is, too: they may have the same name.)
                     return len(files) == 2 * len(devices) and all(
-                        sum(device in text and f"Name={app}\n" in text for text in files) == 1
+                        sum(device in text and f"Name={app}\nComment={device[-6:]} · studio\n" in text
+                            for text in files) == 1
                         for device in devices for app in ("Mac windows", "Notes"))
                 wait_for(listed, "one menu and one Notes entry per Mac")
                 s.cmd("key", 1, "alt+space")

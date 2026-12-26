@@ -153,6 +153,34 @@ static void put_name(FILE *out, const char *name, const char *fallback) {
 	}
 }
 
+static bool mac_path(char *to, size_t size, const char *mac) {
+	char home[700];
+	return data_home(home, sizeof(home)) && snprintf(to, size,
+		"%s/applications/" PREFIX "%08x.desktop", home, sum(mac)) < (int)size;
+}
+
+/* What a paired Mac is called in its own entry: six letters of its number, and its name.
+ * Two may have the same name, and what they are known by here is only a path. */
+static bool paired_label(char *to, size_t size, const char *mac) {
+	char path[1100], line[1200];
+	FILE *in = mac_path(path, sizeof(path), mac) ? fopen(path, "re") : NULL;
+	bool found = false;
+	while (in && !found && fgets(line, sizeof(line), in)) {
+		const char *said = line + 8;
+		size_t n = strcspn(line, "\n");
+		found = !strncmp(line, "Comment=", 8) && line[n] == '\n' && n - 8 < size &&
+			strspn(said, "0123456789abcdef") == 6 && !strncmp(said + 6, " \u00b7 ", 4);
+		if (found) {
+			line[n] = '\0';
+			strcpy(to, said);
+		}
+	}
+	if (in) {
+		fclose(in);
+	}
+	return found;
+}
+
 bool launcher_add(const struct launcher *launcher, const char *bundle, const char *name,
 		const uint8_t *icon, size_t size, FILE *err) {
 	char home[700], folder[800], path[1100], entry[256];
@@ -176,7 +204,9 @@ bool launcher_add(const struct launcher *launcher, const char *bundle, const cha
 	}
 	fputs("[Desktop Entry]\nType=Application\nName=", out);
 	put_name(out, name, bundle);
-	fprintf(out, "\nComment=On the Mac %s\nExec=", launcher->mac);
+	char label[600];
+	bool paired = paired_label(label, sizeof(label), launcher->mac);
+	fprintf(out, "\nComment=%s%s\nExec=", paired ? "" : "On the Mac ", paired ? label : launcher->mac);
 	for (const char *const *word = launcher->words; *word; word++) {
 		fprintf(out, "\"%s\" ", *word);
 	}
@@ -199,12 +229,6 @@ bool launcher_add(const struct launcher *launcher, const char *bundle, const cha
 }
 
 /* (No app's: theirs have one more part.) */
-static bool mac_path(char *to, size_t size, const char *mac) {
-	char home[700];
-	return data_home(home, sizeof(home)) && snprintf(to, size,
-		"%s/applications/" PREFIX "%08x.desktop", home, sum(mac)) < (int)size;
-}
-
 bool launcher_add_mac(const struct launcher *launcher, const char *label, FILE *err) {
 	char path[1100], *text = NULL;
 	size_t length = 0;
