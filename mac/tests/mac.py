@@ -2798,6 +2798,7 @@ def by_door(s, port, name, before=False):
     mac.device = device
     s.macs = getattr(s, "macs", []) + [mac]
     mac.app(1, "com.example.Notes", "Notes")
+    mac.icons[1] = b""  # finish the list of apps without waiting for an icon
     if before:
         launch(s, device)
         wait_for(lambda: s.cmd("notifications")["notifications"], "waiting for the Mac")
@@ -3123,6 +3124,28 @@ def test_mac_door_two(s):
         try:
             b = opened(s, second, 1, 1, title="Book", w=320, h=240, color=RED)
             s.cmd("place", b.here, 700, 100)
+            one, two = first.device["id"], second.device["id"]
+            assert one[-6:] != two[-6:]
+
+            def connected():
+                return {m["id"]: m["connected"] for m in page(port)["macs"]}
+
+            def check_apps(*devices):
+                entries = os.path.join(s.dir, ".local", "share", "applications")
+                def listed():
+                    files = [run.read(os.path.join(entries, name)) for name in os.listdir(entries)
+                             if name.startswith("qoo-mac.") and name.endswith(".desktop")]
+                    return len(files) == 2 * len(devices) and all(
+                        sum(device in text and f"Name={app}\n" in text for text in files) == 1
+                        for device in devices for app in ("Mac windows", "Notes"))
+                wait_for(listed, "one menu and one Notes entry per Mac")
+                s.cmd("key", 1, "alt+space")
+                s.type(1, "mac windows")
+                assert run.sheet(s)["results"].count("Mac windows") == len(devices)
+                s.cmd("key", 1, "Escape")
+
+            assert connected() == {one: True, two: True}
+            check_apps(one, two)
             assert titles(s) == ["Book", "Studio"]
             colour(s, "studio", *spot(s, a), BLUE)
             colour(s, "book", *spot(s, b), RED)
@@ -3130,6 +3153,27 @@ def test_mac_door_two(s):
             wait_for(lambda: titles(s) == ["Book", "Studio" + AWAY], "only one line to end")
             second.change(b, color=GREEN)
             colour(s, "book-live", *spot(s, b), GREEN)
+            assert connected() == {one: False, two: True}
+            s.click_window(1, b.here)
+            s.type(1, "While away")
+            wait_for(lambda: b.text == "While away", "the other Mac to keep typing")
+
+            a.color = RED
+            first.start(port, first.device)
+            wait_for(lambda: first.viewers == 2 and titles(s) == ["Book", "Studio"], "the first Mac back", 15)
+            assert connected() == {one: True, two: True}
+            colour(s, "studio-back", *spot(s, a), RED)
+            assert second.viewers == 1
+            page(port, action="remove", device=one)
+            wait_for(lambda: list(s.windows()) == [b.here], "only the first window to close")
+            assert connected() == {two: True}
+            check_apps(two)
+            second.change(b, color=BLUE)
+            colour(s, "book-only", *spot(s, b), BLUE)
+            s.click_window(1, b.here)
+            s.type(1, " and back")
+            wait_for(lambda: b.text == "While away and back", "the surviving Mac to keep typing")
+            assert second.viewers == 1 and not a.text
         finally:
             second.close()
     finally:
