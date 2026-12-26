@@ -30,31 +30,37 @@ For a first test, follow [Five minutes with one Mac window](first-try.md).
 Pairing is off by default. To compile the optional binary alone, run
 `make -C mac/host build/QooMacHostPairing`. To package it instead, use
 `make -C mac/host PAIRING=1 host-app`. To build and install this variant
-use `make -C mac/host PAIRING=1 install`. It opens the pairing window on
-launch unless you previously chose to start SSH app sharing automatically.
-The SSH menu actions stay separate. Stop any active sharing first.
+use `make -C mac/host PAIRING=1 install`.
+Both builds open the same window each time. Reopen the app or choose
+**Qoo → Open Qoo…** to bring it back. Closing the window leaves sharing
+running. **Stop Sharing** is always at the top. If you already enabled
+automatic SSH sharing, the first line says **SSH on launch**. Stop that
+share to pair or use a saved site. SSH actions are under **Qoo → More**.
 Both builds keep the same app list and SSH relay path. As in the default
 build, a changed list or an app that fails identity verification clears
 automatic sharing on launch. Review your choices before enabling it again.
 
-1. Choose **Qoo → Pair or Share via qoo…**. Enter the full HTTPS site, such as
-   `https://computer.example:6082`, without a page or sign-in details.
-2. Choose **Review Site** to check for a local pairing. For a new pairing,
-   verify the site and Mac name before choosing **Get Pairing Code**.
+1. With one saved site, check its address and Mac ID, then skip to step 4.
+   With several, choose from **Saved Sites** and skip to step 4.
+   To switch, use **Another Site**.
+   Discovery looks up the attributes of this host’s Keychain items.
+2. For a new site use **Paste** or ⌘V under **Connect to qoo**. Enter the
+   full HTTPS site, such as `https://computer.example:6082`, without a page
+   or sign-in details. Choose **Review Site**. Check the site and Mac name
+   before choosing **Get Pairing Code**.
 3. Compare the six digits in the app with the approval page that opens in
    your browser. Approve only if the site, name and digits match.
-4. **Paired** means that the identity is saved. Choose **Share One Window…**
-   to connect, then **Apps → Mac windows** on the intended qoo desktop.
-   Choose one window on the Mac when the viewer arrives. This is view only.
-   Anyone sharing that desktop can see it.
-5. For whole apps, choose **Start App Sharing…** in the pairing window.
-   If no apps are checked, choose which to allow. If screen access is
-   missing, the permission guide opens. After granting it, choose **Back
-   to Pairing** and **Start App Sharing…** again. Confirm the app list
-   for this site. The same per-viewer control restrictions apply as with SSH.
+4. **Paired** means the identity is saved. For a single window, click
+   **Choose…** beside **One window**, then **Apps → Mac windows** on the
+   intended qoo desktop. Pick one window on the Mac when the viewer arrives.
+   Anyone sharing that desktop can see it. The typing switch stays disabled.
+5. For whole apps, use **Add Apps…**, switch on the apps to share and check
+   Screen Recording under **Access on this Mac**. Click **Start** beside
+   **My apps** and confirm the app list for this site. The same per-viewer
+   control restrictions apply as with SSH.
 
-The host reads the saved credential only when starting a share from the
-pairing window. Closing setup or granting access never starts sharing.
+The host reads the saved credential only when starting a paired share.
+Closing setup or granting access never starts sharing.
 A single session holds the account lock without a local SSH listener.
 **Stop Sharing**, lock, sleep and switching
 users end the connection. A viewer leaving ends a single-window share.
@@ -78,15 +84,15 @@ a refused connection stops sharing and leaves the local copy for review.
 
 `make -C mac/host preview-setup` writes light and dark PNGs to the ignored
 `mac/host/build/preview/` folder. The preview renders SwiftUI content
-with invented values, including a long site and Mac name, every pairing
-error and the restart help. It creates no window. It cannot check live
-keyboard focus, VoiceOver speech, or the system’s permission prompts.
+with invented values for each pairing step, error and sharing phase, SSH
+launch, short screens and lists of up to ten apps. The renderer uses
+placeholder icons and an inert Paste control and creates no window.
+It checks the ⌘V menu binding and reports the outer window height for
+two and ten apps. Live keyboard focus, clipboard behavior, VoiceOver
+speech and system prompts still need a manual check.
 
-In the pairing window, Return reviews the address or requests a code.
-Escape goes back or closes the window. On the paired screen use ⌘1 for
-one window or ⌘2 for apps. Return alone never starts sharing or confirms
-Forget. In Permissions, ⌘1 and ⌘2 open the screen and control settings
-respectively, and ⌘R rechecks them.
+Return reviews the address or requests a code. It never starts sharing
+or confirms Forget. Use ⌘R to recheck access and ⌘W to close the window.
 
 ### Loopback door trial
 
@@ -138,13 +144,11 @@ then checks binary pipes and exit statuses with a local test directory.
 
 ### Set up access
 
-Open **Qoo → Permissions…**. In the default build the guide appears on
-first launch, on launch without screen access and when previously available control
-access goes missing. You can dismiss it for view-only or picker use.
-The app checks its own access in the background while the guide is
-visible. A check never switches on sharing or grants input.
+Choose **Qoo → Open Qoo…** and scroll to **Access on this Mac**.
+The two rows stay available during sharing. The host checks access
+while its window is visible. A check never starts sharing or grants input.
 
-Choose a row to open Privacy & Security. If Settings opens at a different
+Choose **Set Up…** or **On** to open Privacy & Security. If Settings opens at a different
 page, follow the name in the guide. Use the floating icon to drag the
 running app into the list where supported. **Show in Finder** identifies
 the exact copy for the Add button. Choose **Already Enabled?** for
@@ -181,7 +185,7 @@ queue with artificial targets. Only a test double can confirm or receive
 actions. The separate `build/QooMacHostForeground` compile check never
 feeds the packaging or installation targets.
 
-The local **Allow typing and clicking from qoo** switch applies to the
+The local **Let qoo type and click** switch applies to the
 current viewer, including its agents. It is off on launch, disconnect
 and Stop Sharing. It requires a connected app viewer and existing
 Accessibility access for **Qoo Mac Host**. The viewer also needs a live
@@ -217,10 +221,10 @@ Later keystrokes can use the existing focus.
 ### Check TextEdit before a supervised trial
 
 With TextEdit checked in Apps, start app sharing and leave one disposable
-TextEdit document open. Click in its text. Choose **Check Typing…** in
-the Mac menu, then click another app on the same desktop within three
+TextEdit document open. Click in its text. Choose **Qoo → More → Check Typing…**
+on the Mac, then click another app on the same desktop within three
 seconds. Keep the document on that desktop. When the menu bar says
-**Check ready**, reopen the Qoo menu for the last result.
+**Check ready**, reopen **Qoo → More** for the last result.
 
 This local check works while waiting for a viewer. It looks up the
 selected app and document, checks the current window and focused text
@@ -233,11 +237,11 @@ choices cancels an outstanding check.
 
 ### Share checked apps
 
-1. In **Qoo Mac Host** choose **Qoo → Apps → Add Apps…**. The list starts
+1. In **Qoo Mac Host** choose **Apps → Add Apps…**. The list starts
    empty. Choose one or more signed applications. **Allow These Apps**
    checks them together. **Add Without Allowing** leaves them unchecked.
    The choices persist locally. Sharing starts off by default.
-2. Choose **Start App Sharing…** and review the names. Viewers using this
+2. Choose **Qoo → More → Share My Apps via SSH…** and review the names. Viewers using this
    Mac account can list and open the checked apps. With Screen Recording
    access for **Qoo Mac Host** they can see **all windows of those apps**,
    including windows opened later. Treat covered windows and windows on
@@ -254,9 +258,8 @@ choices cancels an outstanding check.
    and signals the viewer to keep its places for reconnect. Start again
    locally. Stop before leaving the Mac.
 
-Under **More**, the launch option names the checked apps, for example **Automatically
-Share TextEdit on Launch**. With more than two apps the menu shows
-a count for the rest. The tooltip and confirmation list each app and
+Under **More**, **Share Apps via SSH on Launch** applies to the apps
+switched on in the window. The tooltip and confirmation list each app and
 bundle ID. Confirm the exact apps once to start sharing in view-only
 mode on each launch. Changing the checked list or failing to verify a
 selected app at launch clears this choice. Stop, lock and sleep end
@@ -416,8 +419,8 @@ badge. A `gone` line repeats the last observed values.
 
 ### View one picked window
 
-1. Open **Qoo Mac Host** in the Mac login session. It starts idle.
-   In its **Qoo** menu bar item choose **More → Share One Window…** to wait for
+1. Open **Qoo Mac Host** in the Mac login session. Stop any active share.
+   Choose **Qoo → More → Share One Window via SSH…** to wait for
    one viewer. **Stop Sharing** cancels a wait or ends a connection.
    Alternatively run `mac/host/build/qoo-mac-share` in Terminal and
    press Ctrl-C to stop.
@@ -427,22 +430,22 @@ badge. A `gone` line repeats the last observed values.
    The viewer starts `qoo-mac-host --stdio` over binary pipes. The relay
    has no picker or capture code. Leave Screen Recording off for sshd.
 3. Choose a window in the system picker on the Mac. Cancel if you weren't
-   expecting this connection. The menu shows the app and window number
+   expecting this connection. **More** shows the app and window number
    while sharing. After a disconnect the menu returns to idle and forgets
    the selection. Start again on the Mac for each new connection.
 
 ### Connection and access
 
 In app mode the listener sends HELLO immediately after accepting a
-same-account connection. The menu shows **Checking shared apps** while
+same-account connection. The window shows **Checking shared apps** while
 the host checks Screen Recording access and verifies the app list on a
-background task. It can then show **Waiting for viewer greeting**.
+background task. It can then show **Waiting for qoo to connect…**.
 There is a four-second startup budget. The listener monitors disconnects
 and buffers up to 128 KiB while checking apps. Timeout, Stop or a changed
 selection retires that attempt. The next viewer does not need to wait for
 a late lookup to return. At most two system lookups can remain outstanding.
 Before handoff, the listener attempts to send BYE with a retry message
-on timeout. If both checks are still outstanding, the menu and BYE
+on timeout. If both checks are still outstanding, the window and BYE
 suggest quitting and reopening the host.
 
 During a connection the host renews the checked app list and Screen
