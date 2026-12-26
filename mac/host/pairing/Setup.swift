@@ -13,14 +13,15 @@ protocol PairStore: Sendable {
         case failed(String)
     }
     @Published var address = ""
-    @Published var device = "My Mac"
+    @Published var device: String
     @Published private(set) var step = Step.edit
     private(set) var site: DoorSite?
     private let store: any PairStore
     private let open: (URL) -> Void
     private var task: Task<Void, Never>?
 
-    init(store: any PairStore, open: @escaping (URL) -> Void) {
+    init(store: any PairStore, computerName: String?, open: @escaping (URL) -> Void) {
+        device = computerName.flatMap(DoorLink.deviceName) ?? "My Mac"
         self.store = store
         self.open = open
     }
@@ -34,6 +35,10 @@ protocol PairStore: Sendable {
 
     func review() {
         guard step == .edit else { return }
+        if address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") {
+            step = .failed("Set up HTTPS on qoo first, then paste the HTTPS address here.")
+            return
+        }
         guard let value = DoorSite(address) else {
             step = .failed("Enter the full HTTPS site and port without a page, query or sign-in details.")
             return
@@ -82,7 +87,7 @@ protocol PairStore: Sendable {
                     return
                 }
                 switch error {
-                case DoorFailure.handshake(403): step = .failed("Check that this Mac is signed in as the owner.")
+                case DoorFailure.handshake(403): step = .failed("Sign in to Tailscale on this Mac with the qoo owner’s account.")
                 case DoorFailure.handshake(409): step = .failed("Another request is pending or the Mac list is full.")
                 case DoorFailure.handshake(429): step = .failed("Wait at least a minute before another request.")
                 case DoorFailure.closed(1008): step = .failed("Pairing was declined or expired.")

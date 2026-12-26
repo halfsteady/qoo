@@ -1,8 +1,11 @@
 import AppKit
 import SwiftUI
+import SystemConfiguration
 
 @MainActor final class PairWindow: NSObject, NSWindowDelegate {
-    private let setup = PairSetup(store: LocalPairs()) { _ = NSWorkspace.shared.open($0) }
+    private lazy var setup = PairSetup(
+        store: LocalPairs(), computerName: SCDynamicStoreCopyComputerName(nil, nil) as String?
+    ) { _ = NSWorkspace.shared.open($0) }
     private var window: NSWindow?
 
     func show() {

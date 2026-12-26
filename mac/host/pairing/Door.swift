@@ -142,8 +142,7 @@ final class DoorLink: Sendable {
         return try JSONDecoder().decode(type, from: Data(data.utf8))
     }
 
-    static func pair(site: DoorSite, name: String,
-                     display: @escaping @Sendable (PairOffer) async -> Void) async throws -> DevicePair {
+    static func deviceName(_ name: String) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...64).contains(trimmed.unicodeScalars.count),
               trimmed.unicodeScalars.allSatisfy({ scalar in
@@ -153,7 +152,13 @@ final class DoorLink: Sendable {
                   case .spaceSeparator: return scalar == " "
                   default: return true
                   }
-              }) else { throw DoorFailure.unexpected }
+              }) else { return nil }
+        return trimmed
+    }
+
+    static func pair(site: DoorSite, name: String,
+                     display: @escaping @Sendable (PairOffer) async -> Void) async throws -> DevicePair {
+        guard let trimmed = deviceName(name) else { throw DoorFailure.unexpected }
         let link = try await DoorLink(site: site, pairing: true,
                                       fields: ["Qoo-Mac-Name": Data(trimmed.utf8).base64EncodedString()])
         defer { link.close() }
