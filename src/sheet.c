@@ -4376,7 +4376,7 @@ static bool sheet_run(struct qoo_launcher *launcher, int action,
 	/* What was chosen, of what there is to choose from; or what they may do now, with one
 	 * of its switches the other way. */
 	bool chose = row.cell >= 0 && row.cell < row.nchoices && !(row.not & (1u << row.cell));
-	enum qoo_level level = chose && row.levels ?
+	enum qoo_level level = chose && row.levels && action != row.tail_action ?
 		qoo_level_switch(row.level, row.cans[row.cell]) : QOO_UNSAID;
 	if (row.kind == ROW_CHOICE && action != ACT_NONE && action != row.tail_action && !chose) {
 		action = ACT_NONE;

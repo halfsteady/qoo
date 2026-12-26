@@ -25384,6 +25384,15 @@ def test_two_admins_change_permissions(s):
             wrong.append((menu[0], row, before, after))
     assert not wrong, wrong
 
+    # A click on Reset still means Reset when the keys last chose a switch.
+    for menu in (("desktop", out, 3), ("window", window)):
+        s.cmd("sheet", alex.cursor, *menu)
+        tail = row_in_view(s, target, alex.cursor)["tail"]
+        alex.cmd("move", tail["x"] + tail["width"] // 2, tail["y"] + tail["height"] // 2)
+        alex.cmd("key", "Left")
+        alex.cmd("button", "left")
+        assert not sheet_row(s, target, alex.cursor)["said"]
+
 
 def test_two_admins_choose_the_same_permission(s):
     """Until a second Qooers page catches up, the same press should
