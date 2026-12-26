@@ -2463,6 +2463,17 @@ def test_settings_paging(s):
         row = now["rows"][now["selected"]]
         assert row["visible"], (key, row)
 
+    # Only help text fits at the bottom of this page. When the switch
+    # comes back into view it should have the keyboard again.
+    s.cmd("audience", alex.id, "size", "390x480")
+    s.cmd("sheet", c, "settings", "windows")
+    s.cmd("key", c, "Down")
+    s.cmd("key", c, "Page_Down")
+    assert sheet(s, c)["selected"] < 0 and not sheet_row(s, "fullscreen", c)["visible"]
+    s.cmd("key", c, "Page_Up")
+    now = sheet(s, c)
+    assert now["selected"] >= 0 and now["rows"][now["selected"]]["id"] == "fullscreen"
+
 
 def test_settings_page(s):
     """Settings: a page drawn by qoo, for the cursor that opened it. What is

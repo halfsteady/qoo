@@ -5559,20 +5559,22 @@ void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 static void sheet_keep_in_sight(struct qoo_sheet *sheet, bool keys) {
 	bool list = sheet->kind == SHEET_MENU && (sheet->menu == MENU_DESKTOPS ||
 		sheet->menu == MENU_WINDOWS || sheet->menu == MENU_HOMES);
-	if ((!keys && !list) || sheet->selected < 0 || sheet->selected >= sheet->nrows) return;
+	if (!keys && !list) return;
 	int top = sheet->scroll, bottom = top + sheet->ch - foot_height(sheet), best = -1;
-	struct sheet_row *was = &sheet->rows[sheet->selected];
-	if (was->foot) return;
+	struct sheet_row *was = sheet->selected >= 0 && sheet->selected < sheet->nrows ?
+		&sheet->rows[sheet->selected] : NULL;
+	if (was ? was->foot : sheet->kind != SHEET_SETTINGS) return;
+	int target = was ? was->y : top;
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];
 		if (!row->foot && row_selectable(row) && row->y >= top &&
 				row->y + row->h <= bottom && (best < 0 ||
-				abs(row->y - was->y) < abs(sheet->rows[best].y - was->y))) {
+				abs(row->y - target) < abs(sheet->rows[best].y - target))) {
 			best = i;
 		}
 	}
 	if (best != sheet->selected) {
-		was->cell = -1;
+		if (was) was->cell = -1;
 		sheet->selected = best;
 	}
 }
@@ -5587,7 +5589,8 @@ static void sheet_scroll(struct qoo_launcher *launcher, int rows, bool keys) {
 	int scroll = sheet->scroll + rows * ITEM_H;
 	if (scroll > max) scroll = max;
 	if (scroll < 0) scroll = 0;
-	if (scroll != sheet->scroll) {
+	/* A key can also leave a field or its Remove button at the end of a page. */
+	if (scroll != sheet->scroll || keys) {
 		sheet->scroll = scroll;
 		sheet_keep_in_sight(sheet, keys);
 		qoo_sheet_render(launcher);
