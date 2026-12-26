@@ -14213,6 +14213,31 @@ def test_an_agent_may_use_every_window(s):
     s.alive()
 
 
+def test_everyone_switches_show_their_start(s):
+    """With different permissions below, each switch for Everyone still shows
+    which way pressing it will go. Reset brings those starting values back."""
+    alex = Own(s, "Alex")
+    kim = Own(s, "Kim")
+    s.cmd("person", kim.who, "level", "see")
+    w = s.spawn_window(1, "foot -T notes")["id"]
+
+    def chosen():
+        return {c["name"] for c in sheet_row(s, "who-everyone")["cells"] if c["on"]}
+
+    for which, args in (("window", [w]), ("desktop", [screen_name(s), 1])):
+        s.cmd("sheet", 1, which, *args)
+        row = sheet_row(s, "who-everyone")
+        assert not row["said"] and row["value"] and "tail" not in row
+        usual = may("use+move", window=which == "window")
+        assert chosen() == usual, row
+        press(s, "who-everyone", "move")
+        assert chosen() == usual - {"move"} and sheet_row(s, "who-everyone")["said"]
+        reset(s, "who-everyone")
+        assert chosen() == usual and not sheet_row(s, "who-everyone")["said"]
+        assert sheet_row(s, f"who-{kim.who}")["pick"] == "see"
+        assert sheet_row(s, f"who-{alex.who}")["pick"] != "see"
+
+
 def test_the_menus_open_windows_to_agents(s):
     """A right click on a window, or on a desktop, says which agents can use
     it, and changes that."""
@@ -28440,6 +28465,7 @@ TESTS = [
     test_a_window_is_opened_to_an_agent,
     test_a_desktop_is_opened_to_agents,
     test_an_agent_may_use_every_window,
+    test_everyone_switches_show_their_start,
     test_the_menus_open_windows_to_agents,
     test_an_agents_dialogs_are_its_own,
     test_an_agents_programs_have_a_door_of_their_own,

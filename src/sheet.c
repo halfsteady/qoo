@@ -471,9 +471,10 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		if (!first) {
 			offer(row, level, toplevel != NULL);
 		} else if (level != first) {
+			/* Each switch changes the default. Showing them all off would
+			 * mean pressing See to turn it on could hide the window. */
 			offer(row, usual, toplevel != NULL);
-			row->on = 0;
-			snprintf(row->value, sizeof(row->value), "each as below");
+			snprintf(row->value, sizeof(row->value), "default · varies by person");
 			break;
 		}
 		first = level;
