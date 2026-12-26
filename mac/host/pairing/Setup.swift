@@ -38,9 +38,11 @@ enum TrialStage: String {
     @Published private(set) var sites = [DoorSite]()
     @Published var address = ""
     @Published var device: String
+    var changed: (() -> Void)?
     var progress: (TrialStage) -> Void = { _ in }
     @Published private(set) var step = Step.edit {
         didSet {
+            changed?()
             switch step {
             case .looking: progress(.review)
             case .connecting: progress(.requesting)
@@ -70,11 +72,23 @@ enum TrialStage: String {
     }
     #endif
 
+    func cancelPending() {
+        if case .saved = step { return }
+        reset()
+    }
+
     func reset() {
         task?.cancel()
         task = nil
         site = nil
         step = .edit
+    }
+
+    func enter(_ text: String) {
+        guard step == .edit else { return }
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.utf8.count <= DoorSite.addressLimit else { step = .failed(.address); return }
+        address = value
     }
 
     func discover() {

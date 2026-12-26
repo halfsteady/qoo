@@ -38,17 +38,47 @@ private struct UnusedStore: PairStore {
                     throw VideoError("Cannot encode \(name)")
                 }
                 try png.write(to: folder.appending(path: name + ".png"), options: .atomic)
+                if name == "paired" || name == "apps-ten" {
+                    precondition(view.bounds.size == HostHome.size)
+                    let frame = NSWindow.frameRect(forContentRect: view.bounds, styleMask: HostHome.style)
+                    print(name, "outer height", frame.height)
+                }
                 print(name, Int(view.bounds.width), Int(view.bounds.height))
             }
             let site = DoorSite("https://desktop.example:6082")!
             let long = DoorSite("https://" + String(repeating: String(repeating: "w", count: 60) + ".", count: 4) + "example:6082")!
             let saved = PairSetup.Step.saved("0123456789abcdef01234567")
+            func home(_ name: String, pair: PairSetup? = nil, count: Int = 2, phase: Sharing.Phase = .idle,
+                      apps: Bool = false, ssh: Bool = false, screen: Bool = true, control: Bool = false,
+                      typing: Bool = false, help: Bool = false, fault: String? = nil, height: CGFloat = HostHome.size.height) throws {
+                let guide = PermissionGuide()
+                let report = AccessReport(screen: screen, control: control)
+                guide.preview(report)
+                guide.showHelp = help
+                let model = HomeModel()
+                let setup = pair ?? PairSetup(store: UnusedStore(), computerName: "Sample Mac") { _ in fatalError() }
+                if pair == nil { setup.preview(saved, site: site) }
+                model.setup = setup
+                model.apps = (0..<count).map { index in
+                    let title = index == 0 ? "TextEdit" : (index == 1 ? "Ghostty" : "Example \(index)")
+                    return HomeModel.App(id: "example.\(index)", name: title, icon: nil, enabled: true, textEdit: index == 0)
+                }
+                var state = HostState(phase: phase, pairing: true, ssh: ssh, automatic: ssh,
+                    sharingApps: apps, count: count, hasTextEdit: count > 0,
+                    connected: phase == .connected, allowed: typing, fault: fault, access: report)
+                if case .saved(let id) = setup.step {
+                    state.origin = setup.site?.origin
+                    state.suffix = String(id.suffix(6))
+                }
+                model.state = state
+                try snapshot(name, HostHome(model: model, guide: guide).frame(width: HostHome.size.width, height: height))
+            }
             func pair(_ name: String, _ step: PairSetup.Step, origin: DoorSite?, address: String = "") throws {
                 let device = origin == long ? String(repeating: "W", count: 64) : "Office Mac"
                 let setup = PairSetup(store: UnusedStore(), computerName: device) { _ in fatalError() }
                 setup.address = address
                 setup.preview(step, site: origin)
-                try snapshot(name, PairView(model: setup, close: {}, share: { _ in }))
+                try home(name, pair: setup, count: 2)
             }
             try pair("address", .edit, origin: nil)
             try pair("address-long", .edit, origin: nil, address: long.origin)
@@ -65,22 +95,18 @@ private struct UnusedStore: PairStore {
             for issue in PairSetup.Issue.allCases {
                 try pair("error-\(issue)", .failed(issue), origin: [.http, .address].contains(issue) ? nil : site)
             }
-            for (name, screen, control) in [("needed", false, false), ("screen", true, false),
-                                             ("control", false, true), ("granted", true, true)] {
-                let guide = PermissionGuide()
-                guide.preview(AccessReport(screen: screen, control: control))
-                let content = AccessView(guide: guide)
-                try snapshot("permissions-" + name, content)
-                if name == "needed" || name == "screen" {
-                    guide.backToPairing = {}
-                    try snapshot("return-" + name, content)
-                    guide.backToPairing = nil
-                }
-                if name == "needed" {
-                    guide.showHelp = true
-                    try snapshot("restart-help", content)
-                }
+            for phase in Sharing.Phase.allCases {
+                try home("window-\(phase)", phase: phase)
+                try home("apps-\(phase)", phase: phase, apps: phase != .idle, control: true)
             }
+            try home("ssh-launch", phase: .waiting, apps: true, ssh: true)
+            try home("apps-ten", count: 10)
+            try home("apps-none", count: 0)
+            try home("apps-typing", phase: .connected, apps: true, control: true, typing: true)
+            try home("permissions-needed", screen: false)
+            try home("restart-help", screen: false, help: true)
+            try home("short", count: 10, height: 480)
+            try home("failure", fault: "Check the Tailscale owner account and pairing on qoo.")
         }
         precondition(app.windows.isEmpty)
     }

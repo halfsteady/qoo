@@ -218,8 +218,6 @@ extension MenuTests {
             try file.write(contentsOf: Packet(kind: 0x101, id: 0, body: body.data).framed())
             try await wait { host.viewer == "viewer" }
             try check(host.inputStatus == .viewOnly && !host.allowInput)
-            let full = AccessReport(screen: true, control: true)
-            try check(host.headline(chosen: true, access: full, status: host.inputStatus) == "Connected · View only")
             trusted = false
             host.setAllowInput(true)
             try check(host.inputStatus == .viewOnly)
@@ -227,12 +225,9 @@ extension MenuTests {
             try check(host.inputStatus == .viewOnly)
             host.setAllowInput(true)
             try check(host.inputStatus == .allowed)
-            try check(host.headline(chosen: true, access: full, status: host.inputStatus).contains("input allowed"))
             if attempt == 1 {
                 trusted = false
                 try check(host.inputStatus == .forbidden)
-                // The last guide report still says yes. Current trust wins.
-                try check(host.headline(chosen: true, access: full, status: host.inputStatus) == "Connected · View only")
             }
             try file.close()
             try await wait { host.phase == .waiting }

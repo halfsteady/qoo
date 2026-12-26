@@ -3,6 +3,7 @@ import Foundation
 // The address shown to the owner, the browser page, the credential key
 // and the WebSocket endpoints must all refer to exactly the same origin.
 struct DoorSite: Equatable, Sendable {
+    static let addressLimit = 270
     let origin: String
     private let socketBase: String
     var approvalPage: URL { URL(string: origin + "/mac")! }
@@ -10,7 +11,7 @@ struct DoorSite: Equatable, Sendable {
 
     init?(_ address: String) {
         let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard raw.utf8.count <= 270, raw.utf8.allSatisfy({ $0 < 128 }),
+        guard raw.utf8.count <= Self.addressLimit, raw.utf8.allSatisfy({ $0 < 128 }),
               raw.lowercased().hasPrefix("https://") else { return nil }
         var authority = raw.dropFirst(8)
         if authority.last == "/" { authority = authority.dropLast() }

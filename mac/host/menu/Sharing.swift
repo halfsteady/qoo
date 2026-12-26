@@ -6,7 +6,7 @@ import IOKit.pwr_mgt
 // App mode accepts one viewer at a time until a local Stop. A picker
 // selection belongs to just one connection.
 @MainActor final class Sharing {
-    enum Phase: String {
+    enum Phase: String, CaseIterable {
         case idle = "Not sharing"
         case starting = "Starting…"
         case waiting = "Waiting for one viewer"

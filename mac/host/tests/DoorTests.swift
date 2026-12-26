@@ -3,7 +3,9 @@ import Security
 
 actor MemoryPairs: PairStore {
     private(set) var pair: DevicePair?
-    func sites() -> [DoorSite] { pair.map { [$0.site] } ?? [] }
+    private var extra = [DoorSite]()
+    func include(_ sites: [DoorSite]) { extra = sites }
+    func sites() -> [DoorSite] { (pair.map { [$0.site] } ?? []) + extra }
     func identifier(for site: DoorSite) -> String? { pair?.site == site ? pair?.id : nil }
     private(set) var loads = 0
     func load(_ site: DoorSite, id: String) throws -> DevicePair {
@@ -50,6 +52,15 @@ actor MemoryPairs: PairStore {
             }
             throw DoorFailure.unexpected
         }
+        setup.enter("  https://qoo.example:6082/ \n")
+        guard setup.address == "https://qoo.example:6082/" else { throw DoorFailure.unexpected }
+        setup.enter(String(repeating: "w", count: DoorSite.addressLimit + 1))
+        guard setup.step == .failed(.address) else { throw DoorFailure.unexpected }
+        setup.reset()
+        setup.discover()
+        try await wait { setup.step == .edit }
+        guard setup.sites.isEmpty, await store.loads == 0 else { throw DoorFailure.unexpected }
+        stages = []
         for address in ["http://qoo.example:6082", " HTTP://qoo.example:6082/\n"] {
             setup.address = address
             setup.review()
@@ -79,6 +90,12 @@ actor MemoryPairs: PairStore {
               await store.identifier(for: other) == nil else { throw DoorFailure.unexpected }
         setup.reset()
         setup.address = ""
+        await store.include([other])
+        setup.discover()
+        try await wait { setup.step == .edit }
+        guard setup.address.isEmpty, setup.sites == [site, other], setup.site == nil,
+              await store.loads == 0 else { throw DoorFailure.unexpected }
+        await store.include([])
         setup.discover()
         try await wait { setup.step == .saved(pair.id) }
         guard setup.address == site.origin, await store.loads == 0 else { throw DoorFailure.unexpected }
