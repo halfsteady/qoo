@@ -36,6 +36,8 @@
 - **After an update of the Mac's app** its window says so when an access that worked before no longer does, and what to check. If the saved pairing cannot be read, *Try Again* is beside what you started.
 - **Every window goes back to its own place after a restart.** When an app had several windows open, such as those of a Mac, opening it again put the first where it was and the rest beside it. Now each returns to its own desktop and place, if the app says which is which. *Welcome back* says how many there are.
 - Fixed: after a restart, sharing one window of an app shared its other windows with the same people as well. And a second window that was kept from somebody no longer was. What you share is that window alone, and what you keep back stays so for each.
+- **The Mac's app says where it runs from** if that is not the Applications folder, or if there are two copies of it, and shows it in the Finder.
+- A Mac whose video encoder is taken by something else keeps the last picture and goes on when it is free. Before, such a window got smaller, and could close.
 - **Letters in the bar** for apps without an icon come from the app's name, not from its technical one, and an icon that comes later is shown by itself.
 - **Mac windows are found by their app's name** in *Mine* when they were there before their app was in *Apps*.
 - **The Mac's app is a download.** *Connect a Mac* hands out the finished app, so nobody needs git or Xcode at the Mac. The page says when it was built. macOS asks once before it opens it: the page says where.
