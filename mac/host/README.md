@@ -45,6 +45,27 @@ also runs the quoted relay path through zsh. The production relay stops
 at its terminal check before looking up the account socket. A test relay
 then checks binary pipes and exit statuses with a local test directory.
 
+### Set up access
+
+Open **Qoo → Permissions…**. The guide appears on first launch, on
+launch without screen access and when previously available control
+access goes missing. You can dismiss it for view-only or picker use.
+The app checks its own access in the background while the guide is
+visible. A check never switches on sharing or grants input.
+
+Choose a row to open Privacy & Security. If Settings opens at a different
+page, follow the name in the guide. Use the floating icon to drag the
+running app into the list where supported. **Show in Finder** identifies
+the exact copy for the Add button. If a switch already appears on, quit
+and reopen Qoo Mac Host. If this copy still lacks access after a rebuild,
+remove the old entry and add this one. The host cannot inspect the list
+or tell whether a restart will be needed.
+
+On macOS 27.2 the control page is **Device Control and Data Access**.
+[Apple describes different controls starting in 27.3](https://developer.apple.com/news/?id=oqng0zjk).
+The guide points to the app list there. A global check may not reflect
+limited access to TextEdit. Per-app control on these releases is unverified.
+
 ### Keeping privacy grants across builds
 
 The default [ad hoc signature](https://developer.apple.com/forums/thread/751658)
@@ -135,7 +156,7 @@ choices cancels an outstanding check.
    and signals the viewer to keep its places for reconnect. Start again
    locally. Stop before leaving the Mac.
 
-The launch option names the checked apps, for example **Automatically
+Under **More**, the launch option names the checked apps, for example **Automatically
 Share TextEdit on Launch**. With more than two apps the menu shows
 a count for the rest. The tooltip and confirmation list each app and
 bundle ID. Confirm the exact apps once to start sharing in view-only
@@ -146,7 +167,7 @@ off the setting to prevent sharing at the next launch. A reconnect
 always requires a fresh local typing decision, even if the viewer
 reports the same name.
 
-**Keep Display Awake While Connected** starts off on every launch.
+**More → Keep Display Awake While Connected** starts off on every launch.
 When enabled, the host asks macOS to prevent idle display sleep only
 while a viewer is connected. This can leave the Mac visible and unlocked
 longer. It uses more power. The request ends on disconnect, Stop, or
@@ -291,7 +312,7 @@ badge. A `gone` line repeats the last observed values.
 ### View one picked window
 
 1. Open **Qoo Mac Host** in the Mac login session. It starts idle.
-   In its **Qoo** menu bar item choose **Share One Window…** to wait for
+   In its **Qoo** menu bar item choose **More → Share One Window…** to wait for
    one viewer. **Stop Sharing** cancels a wait or ends a connection.
    Alternatively run `mac/host/build/qoo-mac-share` in Terminal and
    press Ctrl-C to stop.
@@ -347,7 +368,7 @@ If the menu responds, **Stop Sharing** cancels the session. Wait for
 **Not sharing** before restarting. A stalled main queue can still delay
 cleanup after handoff.
 
-The menu shows the verified local account and a program label supplied
+**More** shows the verified local account and a program label supplied
 by the viewer. Anyone who can connect can choose that label. The relay
 provides no authenticated remote user or machine name. Only use the
 picker when you expect the connection.
