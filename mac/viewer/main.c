@@ -329,6 +329,8 @@ static const char USAGE[] =
 	"      --menu           put one entry for this Mac in the launcher: what it\n"
 	"                       shares, whatever that is, and wait for it with --stay.\n"
 	"                       The Mac's apps join it each time the Mac is connected\n"
+	"      --label NAME     show this beside a paired Mac (--menu --socket PATH)\n"
+	"      --paired         a socket set up by qoo-door. Quit when it is unpaired\n"
 	"  -c, --command KEY    which key is Command: alt (default), super or ctrl\n"
 	"  -s, --scale N        pixels for each point, 0.5 to 4 (default 1)\n"
 	"  -p, --program PATH   where the host is on the Mac, if ssh does not find\n"
@@ -381,12 +383,15 @@ int main(int argc, char *argv[]) {
 	const char *words[12] = { ourselves() }; // to start us again
 	int nwords = 1;
 	bool no_launcher = false, menu = false, notify = false;
-	enum { SOCKET = 256, VERSION, NO_LAUNCHER, MENU, NOTIFY, STAY };
+	const char *label = NULL;
+	enum { SOCKET = 256, VERSION, NO_LAUNCHER, MENU, LABEL, PAIRED, NOTIFY, STAY };
 	static const struct option options[] = {
 		{ "list", no_argument, NULL, 'l' },
 		{ "launcher", no_argument, NULL, 'L' },
 		{ "no-launcher", no_argument, NULL, NO_LAUNCHER },
 		{ "menu", no_argument, NULL, MENU },
+		{ "label", required_argument, NULL, LABEL },
+		{ "paired", no_argument, NULL, PAIRED },
 		{ "command", required_argument, NULL, 'c' },
 		{ "notify", no_argument, NULL, NOTIFY },
 		{ "program", required_argument, NULL, 'p' },
@@ -412,6 +417,12 @@ int main(int argc, char *argv[]) {
 			break;
 		case MENU:
 			menu = viewer.stay = true;
+			break;
+		case LABEL:
+			label = optarg;
+			break;
+		case PAIRED:
+			viewer.paired = true;
 			break;
 		case NOTIFY:
 			notify = true;
@@ -454,6 +465,8 @@ int main(int argc, char *argv[]) {
 	int names = argc - optind;
 	if ((!viewer.socket && (!viewer.mac || viewer.mac[0] == '-')) ||
 			(names && (request.kind == REQUEST_LIST || no_launcher || menu)) ||
+			(label && (!menu || !viewer.socket || !*label || strlen(label) > 512)) ||
+			(viewer.paired && !viewer.socket) ||
 			(menu && (no_launcher || request.kind != REQUEST_OPEN))) {
 		fputs(USAGE, stderr);
 		return 2;
@@ -494,6 +507,7 @@ int main(int argc, char *argv[]) {
 	const char *option_words[] = {
 		"--notify", // (nobody would see what we say)
 		viewer.stay ? "--stay" : NULL,
+		viewer.paired || label ? "--paired" : NULL,
 		viewer.command == COMMAND_SUPER ? "--command=super" :
 			viewer.command == COMMAND_CTRL ? "--command=ctrl" : NULL,
 		viewer.scale != 1.0 ? scale : NULL,
@@ -514,7 +528,7 @@ int main(int argc, char *argv[]) {
 	}
 	if (menu) {
 		int lock = launcher_lock(true, stderr);
-		bool good = lock >= 0 && launcher_add_mac(&viewer.launcher, stderr);
+		bool good = lock >= 0 && launcher_add_mac(&viewer.launcher, label, stderr);
 		if (lock >= 0) close(lock);
 		if (good) {
 			printf("\"Mac windows\" is in the launcher, for %s\n", whose);

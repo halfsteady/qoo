@@ -1,0 +1,125 @@
+// Offline check of the owner's Mac page. All requests stay in Playwright.
+const { chromium } = require('playwright-core');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+async function pairing(page, width) {
+  const base = 'https://qoo.invalid', root = path.join(__dirname, '..');
+  const you = { login: 'sam@example.invalid', name: 'Sam', state: 'in', admin: true, owner: true };
+  const here = { ok: true, signin: true, you, people: [], yours: [] };
+  const name = 'Studio Mac', first = 'a'.repeat(24), second = 'b'.repeat(24), third = 'c'.repeat(24);
+  const state = { token: 'test-token', pending: { name, id: second, code: '012345' },
+    macs: [{ id: first, name, connected: false }] };
+  const errors = [], posts = [], questions = [];
+  let unavailable = false;
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', error => errors.push(error));
+  page.on('dialog', dialog => {
+    questions.push(dialog.message());
+    return questions.length === 1 ? dialog.dismiss() : dialog.accept();
+  });
+  await page.route('**/*', route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== base) return route.abort();
+    const at = url.pathname;
+    if (at === '/api/here') return route.fulfill({ json: here });
+    if (at === '/api/macs') {
+      if (unavailable) return route.fulfill({ status: 503, body: 'The list is unavailable.' });
+      if (request.method() === 'POST') {
+        const { action, id } = request.postDataJSON();
+        const headers = request.headers();
+        posts.push({ action, id, token: headers['x-qoo-token'], type: headers['content-type'] });
+        if (action === 'remove') state.macs = state.macs.filter(mac => mac.id !== id);
+        else if (state.pending?.id === id) {
+          if (action === 'approve') state.macs.push({ id, name: state.pending.name, connected: true });
+          state.pending = null;
+        }
+      }
+      return route.fulfill({ json: state });
+    }
+    const file = at === '/' ? 'index.html' : at === '/mac' ? 'mac.html' : at.slice(1);
+    if (!/^(index|page|mac)\.(html|js|css)$/.test(file)) return route.abort();
+    return route.fulfill({ path: path.join(root, file) });
+  });
+  const visible = selector => page.locator(selector).waitFor();
+  const hidden = selector => page.locator(selector).waitFor({ state: 'hidden' });
+  const fits = async () => assert(await page.evaluate(() =>
+    [document.documentElement, ...document.querySelectorAll('.card, .entry, .roster, li')].every(
+      el => el.scrollWidth <= el.clientWidth)), 'Fits across at ' + width);
+
+  // The setting alone and admin rights alone must each leave the link hidden.
+  await page.goto(base);
+  await visible('#identity');
+  assert(await page.isHidden('#connect-mac'));
+  here.macs = true;
+  you.owner = false;
+  await page.reload();
+  await visible('#identity .badge');
+  assert(await page.isHidden('#connect-mac'));
+  you.owner = true;
+  await page.reload();
+  await visible('#connect-mac');
+  await fits();
+  await page.click('#connect-mac');
+  await visible('#code');
+  assert.equal(page.url(), base + '/mac');
+  assert.equal(await page.innerText('#address'), base);
+  assert.equal(await page.innerText('#code'), '012345');
+  assert.equal(await page.innerText('#macs .status'), 'Offline');
+  assert.match(await page.innerText('.build'), /make -C mac\/host install/);
+  await fits();
+
+  await page.click('#approve');
+  await hidden('#approve');
+  await visible('#macs .live');
+  assert.deepEqual(await page.locator('#macs bdi').allTextContents(), [name, name]);
+  assert.deepEqual(await page.locator('#macs .badge').allTextContents(), ['aaaaaa', 'bbbbbb']);
+  assert.deepEqual(await page.locator('#macs .status').allTextContents(), ['Offline', 'Connected']);
+  await fits();
+  if (process.env.SNAPSHOTS) await page.screenshot({ fullPage: true,
+    path: path.join(root, '../../../build', 'connect-a-mac-' + width + '.png') });
+
+  // The next request arrives while the page is open. Keep the name as text.
+  state.pending = { name: '<b>Book</b>', id: third, code: '987654' };
+  await visible('#deny');
+  assert.equal(await page.innerText('#code'), '987654');
+  assert.equal(await page.innerText('#pending bdi'), state.pending.name);
+  await page.click('#deny');
+  await hidden('#deny');
+  assert.equal(await page.locator('#macs li').count(), 2);
+
+  // Cancel once, then remove just the connected Mac with that name.
+  const remove = page.getByRole('button', { name: 'Remove Studio Mac (bbbbbb)' });
+  await remove.click();
+  assert.equal(posts.length, 2);
+  await remove.click();
+  await hidden('#macs .live');
+  assert.equal(questions.length, 2);
+  assert(questions.every(text => text.includes('bbbbbb')));
+  assert.equal(await page.innerText('#macs .badge'), 'aaaaaa');
+  assert.deepEqual(posts, [['approve', second], ['deny', third], ['remove', second]].map(
+    ([action, id]) => ({ action, id, token: state.token, type: 'application/json' })));
+
+  unavailable = true;
+  await visible('#notice');
+  assert.equal(await page.innerText('#notice'), 'The list is unavailable.');
+  assert.equal(await page.locator('#macs button').count(), 0);
+  unavailable = false;
+  await visible('#macs button');
+  assert(await page.isHidden('#notice'));
+  assert.deepEqual(errors, []);
+}
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true,
+    args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
+  try {
+    await Promise.all([
+      browser.newPage({ viewport: { width: 1280, height: 900 } }).then(page => pairing(page, 1280)),
+      browser.newPage({ colorScheme: 'dark', hasTouch: true, isMobile: true,
+        viewport: { width: 390, height: 844 } }).then(page => pairing(page, 390))
+    ]);
+    console.log('PASS Mac page: owner link, approval, denial, same names, removal and reconnection');
+  }
+  finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

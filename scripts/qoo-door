@@ -15,6 +15,8 @@ their own there. No port for each of them, and nothing to install.
                                      millions of points (0: none is sharper)
     qoo-door --stay 60               how many seconds a screen waits for whoever
                                      had it to come back (a page that is reloaded)
+    qoo-door --macs PATH             with --gate, allow the owner to pair Macs.
+                                     PATH is the absolute path to qoo-mac
     qoo-door --gate SOCKET           listen there, for qoo-gate, which says of each
                                      connection who it is from
 
@@ -67,6 +69,7 @@ import asyncio
 import base64
 import collections
 import contextlib
+import fcntl
 import glob
 import hashlib
 import ipaddress
@@ -74,7 +77,9 @@ import json
 import os
 import re
 import shutil
+import secrets
 import signal
+import stat
 import socket
 import struct
 import sys
@@ -277,7 +282,7 @@ class Web:
         except (OSError, asyncio.TimeoutError):
             pass
 
-    async def read(self):
+    async def read(self, maximum=FRAME_MOST):
         """What they say next, whole: (kind, data), or None when they are gone."""
         kind, data, packed = None, bytearray(), False
         while True:
@@ -294,7 +299,7 @@ class Web:
                 if self.deflate and self.at and what in (self.TEXT, self.BINARY):
                     packed = bool(first & 0x40)
                     first &= ~0x40
-                if first & 0x70 or not second & 0x80 or n + len(data) > FRAME_MOST or \
+                if first & 0x70 or not second & 0x80 or n + len(data) > maximum or \
                         (what >= 8 and (n > 125 or not last)) or \
                         (what < 8 and (what == 0) != (kind is not None)) or what not in (0, 1, 2, 8, 9, 10):
                     await self.close("that was not understood", 1002)
@@ -384,11 +389,318 @@ class Screen:
         self.end = None
 
 
+# ---- the owner's Macs ----------------------------------------------------------
+
+MAC_PROTOCOL = "qoo-mac-v1"
+MAC_PAGE = {"/mac": "mac.html", "/mac.css": "mac.css", "/mac.js": "mac.js"}
+MAC_MOST, MAC_WAIT = 8, 120
+
+
+def mac_name(name):
+    return isinstance(name, str) and 0 < len(name) <= 64 and name.strip() == name and name.isprintable()
+
+
+def mac_hash(key):
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+class Macs:
+    """One door, one owner, one waiting request. A label never chooses a socket."""
+
+    def __init__(self, options):
+        self.viewer = options.macs
+        config = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+        settings = os.environ.get("QOO_SETTINGS") or os.path.join(config, "qoo", "settings")
+        self.folder = os.path.dirname(os.path.abspath(settings))
+        self.file = os.path.join(self.folder, "macs.json")
+        self.lock = None
+        runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+        if not os.path.isabs(runtime):
+            raise OSError("--macs needs XDG_RUNTIME_DIR")
+        self.runtime = os.path.join(runtime, "qoo-macs")
+        if len(os.fsencode(self.path("0" * 24))) >= 108:
+            raise OSError("--macs needs a shorter XDG_RUNTIME_DIR")
+        os.makedirs(self.runtime, mode=0o700, exist_ok=True)
+        info = os.lstat(self.runtime)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise PermissionError("qoo-macs needs a private runtime directory")
+        self.pages = {}
+        for path, name in MAC_PAGE.items():
+            with open(os.path.join(options.page, name), "rb") as file:
+                self.pages[path] = TYPES[os.path.splitext(name)[1]], file.read()
+        self.pending = None
+        self.live = {}
+        self.token = secrets.token_hex(24)
+        self.attempts, self.failures = collections.deque(), collections.deque()
+        self.turn = asyncio.Lock()
+
+    def exclusive(self):
+        # One door must see every removal, including during a rolling restart.
+        if self.lock is None:
+            try:
+                os.makedirs(self.folder, mode=0o700, exist_ok=True)
+                flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+                lock = os.fdopen(os.open(self.file + ".lock", flags, 0o600), "r+b")
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    lock.close()
+                    raise
+                self.lock = lock
+            except OSError:
+                raise Refused("Can’t lock the private list of Macs.", 503) from None
+
+    def load(self):
+        """Missing is new. Broken, public or unreadable is never new."""
+        self.exclusive()
+        try:
+            fd = os.open(self.file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as file:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or \
+                        stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 32768:
+                    raise ValueError
+                rows = json.load(file)
+            if isinstance(rows, dict) and len(rows) <= MAC_MOST and all(
+                    re.fullmatch("[0-9a-f]{24}", device) and isinstance(row, dict) and
+                    set(row) == {"account", "name", "hash"} and mac_name(row["name"]) and
+                    isinstance(row["account"], str) and re.fullmatch("[0-9a-f]{64}", row["hash"])
+                    for device, row in rows.items()):
+                return rows
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, TypeError, RecursionError):
+            pass
+        raise Refused("Can’t read the private list of Macs. Check macs.json.", 503)
+
+    def save(self, rows):
+        try:
+            with tempfile.NamedTemporaryFile(dir=self.folder, delete=False) as file:
+                try:
+                    file.write(json.dumps(rows).encode() + b"\n")
+                    file.flush()
+                    os.fsync(file.fileno())
+                    os.replace(file.name, self.file)
+                finally:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(file.name)
+        except OSError:
+            raise Refused("Can’t save the list of Macs. Nothing changed.", 503) from None
+
+    def path(self, device):
+        return os.path.join(self.runtime, device)
+
+    async def menu(self, device, name=None):
+        args = ["--menu", "--label", device[-6:] + " · " + name] if name else ["--no-launcher"]
+        try:
+            proc = await asyncio.create_subprocess_exec(self.viewer, *args, "--socket", self.path(device),
+                                                        stdout=asyncio.subprocess.DEVNULL)
+            try:
+                if await asyncio.wait_for(proc.wait(), 5) == 0:
+                    return
+            finally:
+                if proc.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        proc.kill()
+                    await proc.wait()
+        except (OSError, asyncio.TimeoutError):
+            pass
+        raise Refused("Can’t update Mac windows in Apps.", 503)
+
+    @staticmethod
+    def limit(times, count):
+        now = time.monotonic()
+        while times and times[0] <= now - 60:
+            times.popleft()
+        if len(times) >= count:
+            raise Refused("Too many attempts. Wait a minute.", 429)
+        times.append(now)
+
+    def waiting(self, account):
+        one = self.pending
+        return one and one["account"] == account and one["until"] > time.monotonic() and not one["answer"].done()
+
+    def state(self, account):
+        pending = {k: self.pending[k] for k in ("id", "name", "code")} if self.waiting(account) else None
+        return dict(token=self.token, pending=pending, macs=[
+            dict(id=device, name=row["name"], connected=device in self.live)
+            for device, row in self.load().items() if row["account"] == account])
+
+    async def change(self, account, action, device):
+        async with self.turn:
+            rows = self.load()
+            if action == "remove" and device in rows and rows[device]["account"] == account:
+                del rows[device]
+                self.save(rows)
+                if device in self.live:
+                    self.live[device].cancel("removed")
+                try:
+                    await self.menu(device)
+                except Refused:
+                    raise Refused("Removed the Mac, but couldn’t clear its entry in Apps.", 503) from None
+                return
+            if action not in ("approve", "deny") or not self.waiting(account) or self.pending["id"] != device:
+                raise Refused("That request is no longer here.", 409)
+            one = self.pending
+            if action == "deny":
+                one["answer"].set_result(None)
+                return
+            if len(rows) >= MAC_MOST:
+                raise Refused("Remove a Mac first.", 409)
+            key = secrets.token_hex(32)
+            rows[device] = dict(account=account, name=one["name"], hash=mac_hash(key))
+            await self.menu(device, one["name"])
+            try:
+                if self.pending is not one or not self.waiting(account):
+                    raise Refused("That request has ended.", 409)
+                self.save(rows)
+            except Refused:
+                await self.menu(device)
+                raise
+            one["answer"].set_result(key)
+
+    async def page(self, reader, account, method, path, headers):
+        origin = headers.get("origin")
+        host = headers["host"].lower()
+        if headers.get("sec-fetch-site", "none") not in ("none", "same-origin") or \
+                (origin is not None or method == "POST") and \
+                (origin or "").lower() not in ("http://" + host, "https://" + host):
+            raise Refused("Open this page from qoo.", 403)
+        if path == "/api/macs" and method == "POST":
+            if headers.get("x-qoo-token") != self.token:
+                raise Refused("Reload this page and try again.", 403)
+            if headers.get("content-type") != "application/json" or "transfer-encoding" in headers or \
+                    not re.fullmatch("[0-9]{1,3}", headers.get("content-length", "")):
+                raise Refused("That was not understood.")
+            try:
+                request = json.loads(await asyncio.wait_for(reader.readexactly(int(headers["content-length"])), 5))
+                if not isinstance(request, dict) or not isinstance(request.get("id"), str):
+                    raise ValueError
+            except (ValueError, RecursionError):
+                raise Refused("That was not understood.") from None
+            await self.change(account, request.get("action"), request["id"])
+        elif method not in ("GET", "HEAD"):
+            raise Refused("That is not a page.", 405)
+        if path in self.pages:
+            return self.pages[path]
+        return "application/json", json.dumps(self.state(account)).encode()
+
+    @staticmethod
+    def begin(web, head):
+        head.append("Sec-WebSocket-Protocol: " + MAC_PROTOCOL)
+        web.writer.write("\r\n".join(head).encode() + b"\r\n\r\n")
+
+    async def pair(self, web, head, account, headers):
+        self.limit(self.attempts, 6)
+        try:
+            name = base64.b64decode(headers.get("qoo-mac-name", ""), validate=True).decode()
+        except ValueError:
+            name = ""
+        if not mac_name(name):
+            raise Refused("Choose a short name for the Mac.")
+        rows = self.load()
+        if self.pending or len(rows) >= MAC_MOST:
+            raise Refused("Another Mac is waiting or the list is full.", 409)
+        # The last six digits tell two Macs with the same name apart in Apps.
+        device = secrets.token_hex(12)
+        while any(key[-6:] == device[-6:] for key in rows):
+            device = secrets.token_hex(12)
+        code = f"{secrets.randbelow(1000000):06d}"
+        answer = asyncio.get_running_loop().create_future()
+        self.pending = dict(id=device, name=name, account=account, code=code, answer=answer,
+                            until=time.monotonic() + MAC_WAIT)
+        self.begin(web, head)
+        gone = asyncio.create_task(web.read(125))
+        try:
+            body = json.dumps(dict(id=device, code=code)).encode()
+            await asyncio.wait_for(web.send(Web.TEXT, body), 5)
+            await asyncio.wait([gone, answer], timeout=MAC_WAIT, return_when=asyncio.FIRST_COMPLETED)
+            if answer.done() and answer.result():
+                body = json.dumps(dict(id=device, credential=answer.result())).encode()
+                await asyncio.wait_for(web.send(Web.TEXT, body), 5)
+                await web.close()
+            else:
+                await web.close("Not approved", 1008)
+        finally:
+            self.pending = None
+            gone.cancel()
+            await asyncio.gather(gone, return_exceptions=True)
+
+    async def connect(self, web, head, account, headers):
+        device = headers.get("qoo-mac-id", "")
+        row = self.load().get(device)
+        key = re.fullmatch("Bearer ([0-9a-f]{64})", headers.get("authorization", ""))
+        if not row or row["account"] != account or not key or \
+                not secrets.compare_digest(row["hash"], mac_hash(key[1])):
+            self.limit(self.failures, 12)
+            raise Refused("Pair this Mac again.", 403)
+        if device in self.live:
+            raise Refused("Already connected.", 409)
+        self.live[device] = asyncio.current_task()
+        try:
+            await self.bridge(web, head, self.path(device))
+        finally:
+            del self.live[device]
+
+    async def bridge(self, web, head, path):
+        """The viewer sends the first bytes. Only one can use this connection."""
+        waiting = asyncio.get_running_loop().create_future()
+
+        def attach(reader, writer):
+            if waiting.done():
+                writer.close()
+            else:
+                waiting.set_result((reader, writer))
+
+        async def to_mac():
+            reader, _ = await waiting
+            while data := await reader.read(PIECE):
+                await asyncio.wait_for(web.send(Web.BINARY, data), STUCK)
+
+        async def to_viewer():
+            while message := await web.read(PIECE):
+                kind, data = message
+                if kind != Web.BINARY or not waiting.done():
+                    await web.close("Expected a binary reply to the viewer", 1003)
+                    return
+                _, writer = waiting.result()
+                writer.write(data)
+                await asyncio.wait_for(writer.drain(), STUCK)
+
+        try:
+            server = await asyncio.start_unix_server(attach, path)
+        except OSError:
+            raise Refused("Can’t open the local Mac socket.", 503) from None
+        self.begin(web, head)
+        tasks = [asyncio.create_task(work) for work in (to_mac(), to_viewer(), Door.watch(web))]
+        removed = False
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        except asyncio.CancelledError as why:
+            removed = why.args == ("removed",)
+            raise
+        finally:
+            server.close()
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
+            for task in tasks:
+                task.cancel()
+            if waiting.done() and not waiting.cancelled():
+                waiting.result()[1].close()
+            waiting.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if removed:
+                await web.close("Removed", 4001)
+            else:
+                await web.close()
+
+
 class Door:
     def __init__(self, options, qoo):
         self.options, self.qoo = options, qoo
         self.screens = {}   # by the number of the person
         self.turn = asyncio.Lock()  # of making one, or taking it away
+        self.macs = Macs(options) if options.macs else None
         self.page = {}
         for path, name in PAGE.items():
             with open(os.path.join(options.page, name), "rb") as file:
@@ -467,7 +779,8 @@ class Door:
             name, colon, value = line.partition(":")
             if colon:
                 name = name.strip().lower()
-                if name in headers and name in ("host", "origin", "sec-websocket-key"):
+                if name in headers and (name in ("host", "origin", "sec-websocket-key") or
+                                        (self.macs and first[1].startswith(("/mac", "/api/macs")))):
                     raise Refused("that was not understood")
                 headers[name] = value.strip()
         self.called(headers.get("host", ""))
@@ -487,7 +800,29 @@ class Door:
             if name != "localhost" and name not in self.options.name:
                 raise Refused("this is not known by that name here (see qoo-door --name)", 421) from None
 
+    async def mac(self, reader, writer, visitor, method, path, headers):
+        if not visitor or not visitor.get("account") or visitor.get("owner") is not True:
+            raise Refused("Sign in as the owner.", 403)
+        account = visitor["account"]
+        if path in ("/mac/pair", "/mac/v1"):
+            if "origin" in headers:
+                raise Refused("Use the Mac app.", 403)
+            if method != "GET" or headers.get("sec-websocket-protocol") != MAC_PROTOCOL or \
+                    "upgrade" not in {word.strip().lower() for word in headers.get("connection", "").split(",")}:
+                raise Refused("Expected a Mac connection.")
+            head = self.upgrade(headers)
+            who = await asyncio.wait_for(self.signed(visitor), 10)
+            if who["entry"] != "in" or not who["owner"]:
+                raise Refused("Sign in as the owner.", 403)
+            start = self.macs.pair if path == "/mac/pair" else self.macs.connect
+            await start(Web(reader, writer), head, account, headers)
+        else:
+            kind, body = await self.macs.page(reader, account, method, path, headers)
+            await self.reply(writer, 200, kind, body, method, private=True)
+
     async def answer(self, reader, writer, visitor, method, target, headers):
+        if self.macs and (target in MAC_PAGE or target in ("/api/macs", "/mac/pair", "/mac/v1")):
+            return await self.mac(reader, writer, visitor, method, target, headers)
         if method not in ("GET", "HEAD"):
             raise Refused("there is nothing to send here", 405)
         try:
@@ -526,11 +861,11 @@ class Door:
         except OSError:
             raise Refused("there is no such thing here", 404) from None
 
-    async def reply(self, writer, code, kind, body, method="GET", to=None):
+    async def reply(self, writer, code, kind, body, method="GET", to=None, private=False):
         words = {200: "OK", 302: "Found", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
-                 421: "Misdirected Request", 503: "Service Unavailable"}
+                 409: "Conflict", 421: "Misdirected Request", 429: "Too Many Requests", 503: "Service Unavailable"}
         head = [f"HTTP/1.1 {code} {words.get(code, 'Error')}", f"Content-Type: {kind}",
-                f"Content-Length: {len(body)}", "Cache-Control: no-cache", "Connection: close"]
+                f"Content-Length: {len(body)}", "Cache-Control: no-store" if private else "Cache-Control: no-cache", "Connection: close"]
         head += [f"{name}: {value}" for name, value in SAFE.items()]
         head += [f"Location: {to}"] if to else []
         writer.write("\r\n".join(head).encode() + b"\r\n\r\n" + (b"" if method == "HEAD" else body))
@@ -551,6 +886,8 @@ class Door:
             if state == "in":
                 answer.update(people=(await self.everybody())["people"], main=visitor["owner"] and not self.options.no_main)
             if visitor["owner"]:  # (nobody else is told that there is such a thing)
+                if self.macs:
+                    answer["macs"] = True
                 answer["yours"] = [
                     {"id": one["account"][len(NAMED):], "name": one["name"], "color": one["color"], "here": one["here"],
                      "desktop": self.desktop(one.get("desktop_name") or "")}
@@ -574,8 +911,8 @@ class Door:
 
     # ---- coming in
 
-    async def come_in(self, reader, writer, visitor, query, headers):
-        """A WebSocket, with a VNC server for them alone behind it."""
+    @staticmethod
+    def upgrade(headers):
         key = headers.get("sec-websocket-key", "")
         try:
             proper = len(base64.b64decode(key, validate=True)) == 16
@@ -584,6 +921,14 @@ class Door:
         if headers.get("upgrade", "").lower() != "websocket" or headers.get("sec-websocket-version") != "13" or \
                 not proper:
             raise Refused("this is for a browser's WebSocket")
+        accept = base64.b64encode(hashlib.sha1(
+            (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        return ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade",
+                f"Sec-WebSocket-Accept: {accept}"]
+
+    async def come_in(self, reader, writer, visitor, query, headers):
+        """A WebSocket, with a VNC server for them alone behind it."""
+        head = self.upgrade(headers)
         # Only from our own page: any page can open a WebSocket to anywhere, and
         # a browser says which one it was.
         try:
@@ -593,10 +938,6 @@ class Door:
         if origin.scheme not in ("http", "https") or origin.netloc.lower() != headers["host"].lower():
             raise Refused("not from another page", 403)
         asked = {name: values[-1] for name, values in parse_qs(query, keep_blank_values=True).items()}
-        accept = base64.b64encode(hashlib.sha1(
-            (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
-        head = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade",
-                f"Sec-WebSocket-Accept: {accept}"]
         if "binary" in [one.strip() for one in headers.get("sec-websocket-protocol", "").split(",")]:
             head.append("Sec-WebSocket-Protocol: binary")
         # Accept only the ordinary browser offers. Neither side needs to
@@ -1069,7 +1410,8 @@ class Door:
                 if screen:
                     screen.seen = True
 
-    async def watch(self, web):
+    @staticmethod
+    async def watch(web):
         """A machine that was put to sleep does not say goodbye. (Nor does one
         that has stopped reading: hence no waiting for this to be sent.)"""
         while time.monotonic() - web.heard < SILENT:
@@ -1098,6 +1440,7 @@ def options(argv):
     parser.add_argument("--name", type=str.lower, action="append", default=[], help=argparse.SUPPRESS)
     parser.add_argument("--no-main", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--main", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--macs", help=argparse.SUPPRESS)
     parser.add_argument("--gate", help=argparse.SUPPRESS)
     parser.add_argument("--points", type=float, default=6, help=argparse.SUPPRESS)
     parser.add_argument("--stay", type=float, default=60, help=argparse.SUPPRESS)
@@ -1111,6 +1454,9 @@ def options(argv):
     parser.add_argument("--wayvnc", default="wayvnc", help=argparse.SUPPRESS)
     chosen = parser.parse_args(argv)
     chosen.listen = chosen.listen or ([] if chosen.gate else [("127.0.0.1", 6100)])
+    if chosen.macs and (not chosen.gate or not os.path.isabs(chosen.macs) or
+                        not os.path.isfile(chosen.macs) or not os.access(chosen.macs, os.X_OK)):
+        sys.exit("qoo-door: --macs needs --gate and the absolute path to qoo-mac")
     if chosen.gate and chosen.listen:
         sys.exit("qoo-door: with --gate there is no other way in (qoo-gate has --listen)")
     for what, where in (("the page", os.path.join(chosen.page, "index.html")),
@@ -1167,6 +1513,8 @@ async def run(chosen):
             task.cancel()
         await asyncio.gather(*mine, return_exceptions=True)
         await asyncio.gather(*door.ending, return_exceptions=True)
+        if door.macs and door.macs.lock:
+            door.macs.lock.close()
         shutil.rmtree(door.folder, ignore_errors=True)
     return 0 if stop.is_set() else 1
 

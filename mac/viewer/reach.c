@@ -1,4 +1,5 @@
 /* Getting to the Mac, noticing when it no longer answers, and trying again. */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +60,23 @@ static void say_hello(struct viewer *viewer) {
 	link_send(viewer->link);
 }
 
+/* Opening Mac windows may come before the Mac starts sharing. The door
+ * has no socket to answer then, just as ssh can have no host to start. */
+static bool wait_to_share(struct viewer *viewer) {
+	if (!viewer->stay || viewer->known || viewer->quiet || viewer->met) {
+		return false;
+	}
+	if (!viewer->staying) {
+		viewer->staying = STAY_SECONDS;
+		say(viewer->paired ?
+			"waiting ten minutes for this Mac. Open Qoo Mac Host and choose what to share" :
+			"it shares nothing now. At the Mac: Qoo in the menu bar, then Start "
+			"App Sharing. Its windows come here by themselves (waiting ten minutes)");
+	}
+	viewer->parted = true;
+	return true;
+}
+
 bool reach(struct viewer *viewer) {
 	viewer->met = viewer->listed = false;
 	viewer->pings = viewer->pongs = 0;
@@ -67,6 +85,9 @@ bool reach(struct viewer *viewer) {
 	if (viewer->socket) {
 		viewer->patience = PINGS_MISSED;
 		viewer->link = link_to_socket(viewer->loop, viewer->socket, &host_handler, viewer);
+		if (!viewer->link && viewer->paired && (errno == ENOENT || errno == ECONNREFUSED)) {
+			return wait_to_share(viewer);
+		}
 	} else {
 		char *program = shell_word(viewer->program);
 		const char *config = own_ssh_config();
@@ -128,15 +149,8 @@ static void parted(struct viewer *viewer, const char *why, bool again) {
 static void on_closed(void *data, const char *why, bool broken, int status) {
 	struct viewer *viewer = data;
 	/* (Once it is known, a line that breaks is mended anyway.) */
-	if (status == NOT_SHARED && viewer->stay && !viewer->known && !viewer->quiet &&
-			!viewer->met) {
-		if (!viewer->staying) {
-			viewer->staying = STAY_SECONDS;
-			say("it shares nothing now. At the Mac: Qoo in the menu bar, then Start "
-				"App Sharing. Its windows come here by themselves (waiting ten minutes)");
-		}
+	if ((status == NOT_SHARED || (viewer->paired && broken)) && wait_to_share(viewer)) {
 		viewer->link = NULL;
-		viewer->parted = true;
 		return;
 	}
 	parted(data, why, broken);
@@ -159,6 +173,10 @@ void reach_tend(struct viewer *viewer) {
 	viewer->parted = false;
 	link_destroy(viewer->link); // (there is one if it said goodbye)
 	viewer->link = NULL;
+	if (viewer->paired && !launcher_has_mac(viewer->socket)) {
+		viewer->done = true;
+		return;
+	}
 	// Even an attempt cut short before PONG can have named some apps.
 	if (viewer->met) {
 		apps_lost(viewer);
@@ -236,6 +254,11 @@ static void see_what_is_missing(struct viewer *viewer) {
 }
 
 void reach_second(struct viewer *viewer) {
+	// It can be unpaired even while it is away, between two tries.
+	if (viewer->paired && viewer->lost && !launcher_has_mac(viewer->socket)) {
+		viewer->done = true;
+		return;
+	}
 	if (viewer->link && viewer->met) {
 		if (viewer->pings - viewer->pongs >= PINGS_MISSED) {
 			link_destroy(viewer->link);

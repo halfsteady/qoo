@@ -17,7 +17,7 @@ cp /src/scripts/qoo-apart "$D/bin/qoo-apart"
 cp /src/scripts/qoo-door "$D/bin/qoo-door"
 cp /src/scripts/qoo-gate "$D/bin/qoo-gate"
 mkdir -p "$D/share/qoo/door"
-for file in index.html page.css page.js; do
+for file in index.html page.css page.js mac.html mac.css mac.js; do
 	cp "/src/collaboration/door/page/$file" "$D/share/qoo/door/"
 done
 for tool in foot grim; do
