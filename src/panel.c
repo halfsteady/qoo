@@ -454,9 +454,8 @@ static void list_button(cairo_t *cr, struct qoo_panel *panel,
 		qoo_text_draw(cr, PANEL_FONT, count, x + end, ty, 0, in ? color_dim : color_text);
 	}
 	if (in) {
-		const char *title = qoo_toplevel_title(in), *app_id = in->xdg_toplevel->app_id;
-		qoo_icon_draw(cr, qoo_icon_for_app_id(panel->server, app_id),
-			app_id && app_id[0] ? app_id : title, x + 6, h / 2.0 - 9, 18);
+		const char *title = qoo_toplevel_title(in);
+		qoo_window_icon(cr, in, x + 6, h / 2.0 - 9, 18);
 		if (end - 36 > 16) {
 			qoo_text_draw(cr, PANEL_FONT, title, x + 30, ty, end - 36, color_text);
 		}
@@ -877,7 +876,6 @@ zoom:
 			cairo_fill(cr);
 
 			const char *title = qoo_toplevel_title(toplevel);
-			const char *app_id = toplevel->xdg_toplevel->app_id;
 			cairo_save(cr);
 			if (toplevel->minimized) {
 				cairo_push_group(cr);
@@ -886,9 +884,7 @@ zoom:
 			int room = bw - (seen ? 30 : 8) - 30;
 			bool label = room >= 34; // enough for a few letters and the ellipsis
 			int icon = label ? 6 : (bw - (seen ? 24 : 0) - 18) / 2;
-			qoo_icon_draw(cr, qoo_icon_for_app_id(server, app_id),
-				app_id && app_id[0] ? app_id : title,
-				x + icon, h / 2.0 - 9, 18);
+			qoo_window_icon(cr, toplevel, x + icon, h / 2.0 - 9, 18);
 			if (toplevel->minimized) {
 				cairo_pop_group_to_source(cr);
 				cairo_paint_with_alpha(cr, 0.45);

@@ -555,7 +555,6 @@ static void windows_clear(struct qoo_overview *ov) {
 /* "[icon] title", under a window. */
 static struct wlr_buffer *window_label(struct qoo_toplevel *toplevel, int most) {
 	const char *title = qoo_toplevel_title(toplevel);
-	const char *app_id = toplevel->xdg_toplevel->app_id;
 	char text[200];
 	snprintf(text, sizeof(text), "%.120s%s", title,
 		toplevel->minimized ? "  \xc2\xb7  minimized" : "");
@@ -570,8 +569,7 @@ static struct wlr_buffer *window_label(struct qoo_toplevel *toplevel, int most) 
 	qoo_rounded_rect(cr, 0, 0, tw + 40, 26, 7);
 	cairo_set_source_rgba(cr, 0.06, 0.065, 0.09, 0.85);
 	cairo_fill(cr);
-	qoo_icon_draw(cr, qoo_icon_for_app_id(toplevel->server, app_id),
-		app_id && app_id[0] ? app_id : title, 7, 4, 18);
+	qoo_window_icon(cr, toplevel, 7, 4, 18);
 	qoo_text_draw(cr, "Sans 10", text, 31, (26 - th) / 2.0, most - 40, color_label);
 	qoo_canvas_end(cr);
 	return buffer;

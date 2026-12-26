@@ -16215,6 +16215,50 @@ def test_mine_fixed_sharing_on_a_phone(s):
     assert not any(r["label"] == "Set by an admin" for r in sheet(s, alex.cursor)["rows"])
 
 
+def test_panel_app_letters(s):
+    """The letter and colour come from the app name, including before installation."""
+    s.cmd("move", 1, 600, 400)
+    ids = [Told(s, 1, app).new(f"Letter-{i}") for i, app in enumerate(
+        ("org.example.Sketchpad", "Sketchpad", "com.example.Writer"))]
+    panel_item(s, "window", ids[-1])
+    boxes = {i["id"]: i for i in s.cmd("panel")["items"] if i["kind"] == "window"}
+    picture = shot_image(s.cmd("shot", "screen", "HEADLESS-1"))
+
+    def tile(window):
+        b = boxes[window]
+        x, y = b["x"] + 15, b["y"] + b["height"] // 2
+        return picture.crop((x - 6, y - 6, x + 6, y + 6)).tobytes()
+
+    assert tile(ids[0]) == tile(ids[1]) != tile(ids[2])
+
+
+def test_panel_after_an_app_arrives(s):
+    """A resting bar learns a late icon without somebody opening Apps."""
+    from PIL import Image
+    s.cmd("move", 1, 600, 400)
+    alex = Own(s, "Alex", "390x844")
+    window = Told(s, 1, "org.example.Writer").new("Untitled")
+    Told(s, alex.cursor, "org.example.Writer").new("Other")
+    panel_item(s, "window", window)
+    alex.item("windows")
+    colour = (249, 3, 217)
+
+    def has_icon(image):
+        bar = image.crop((0, 0, image.width, 90))
+        return any(rgb == colour for count, rgb in bar.getcolors(bar.width * bar.height))
+
+    main = lambda: shot_image(s.cmd("shot", "screen", "HEADLESS-1"))
+    assert not has_icon(main()) and not has_icon(alex.picture())
+    icon = os.path.join(s.dir, "icon.png")
+    Image.new("RGB", (32, 32), colour).save(icon)
+    folder = os.path.join(s.dir, ".local", "share", "applications")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "qoo-mac.example.desktop"), "w") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=Field Notes\nExec=true\n"
+                f"StartupWMClass=org.example.Writer\nIcon={icon}\n")
+    wait_for(lambda: has_icon(main()) and has_icon(alex.picture()), "both bars to learn the icon", 4)
+
+
 def test_mine_after_an_app_arrives(s):
     """Mac windows can arrive before the launcher entry that names the app."""
     editor = Told(s, 1, "org.example.Writer")
@@ -30072,6 +30116,8 @@ TESTS = [
     test_what_is_taken_back_is_left_as_it_is,
     test_a_right_is_for_where_a_person_put_it,
     test_everybody_may_do_everything,
+    test_panel_app_letters,
+    test_panel_after_an_app_arrives,
     test_mine_after_an_app_arrives,
     test_how_much_of_a_window, test_each_thing_by_itself, test_what_somebody_shares, test_mine_is_what_somebody_has_open, test_share_with_switches, test_mine_fixed_sharing_on_a_phone, test_mine_with_many_windows, test_bring_what_fills_a_side, test_mine_while_people_go, test_mine_with_a_guest_who_may_only_look, test_what_i_open_from_now_on, test_apply_over_window_exceptions, test_mine_has_live_pictures,
     test_a_dialog_is_shared_with_its_window,

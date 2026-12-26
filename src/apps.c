@@ -681,9 +681,67 @@ struct qoo_app_list *qoo_apps_load(struct qoo_server *server, bool session,
 	/* A Mac window can arrive before its launcher entry. Look again for
 	 * missing names and icons when Apps has read the full list anyway. */
 	for (int i = 0; !contained && i < nknown; i++) {
-		if (!known[i].name) look_up(&known[i], list);
+		if (!known[i].name) {
+			look_up(&known[i], list);
+			if (known[i].name) qoo_panel_update(server);
+		}
 	}
 	return list;
+}
+
+/* A Mac publishes its entries by renaming them into applications. While a
+ * window still lacks a name, check the directories once a second. Only read
+ * the entries again when a directory changed. */
+static struct wl_event_source *watch;
+static uint64_t stamp;
+
+static bool modified(const char *dir, void *data) {
+	char path[1024];
+	struct stat st;
+	snprintf(path, sizeof(path), "%s/applications", dir);
+	if (!stat(path, &st)) {
+		uint64_t *value = data;
+		*value = *value * 33 + st.st_ino + (uint64_t)st.st_mtim.tv_sec * 1000000000 +
+			st.st_mtim.tv_nsec;
+	}
+	return false;
+}
+
+static bool missing_name(struct qoo_server *server) {
+	struct qoo_toplevel *w;
+	wl_list_for_each(w, &server->toplevels, link) {
+		const char *id = w->xdg_toplevel->app_id;
+		if (!w->mapped || !id) continue;
+		for (int i = 0; i < nknown; i++) {
+			if (!known[i].name && !strcmp(known[i].app_id, id)) return true;
+		}
+	}
+	return false;
+}
+
+static int check_apps(void *data) {
+	struct qoo_server *server = data;
+	if (!missing_name(server)) {
+		wl_event_source_remove(watch);
+		watch = NULL;
+		return 0;
+	}
+	uint64_t now = 0;
+	each_data_dir(modified, &now);
+	if (now != stamp) {
+		stamp = now;
+		qoo_apps_free(qoo_apps_load(server, true, true, true, true, false));
+	}
+	wl_event_source_timer_update(watch, 1000);
+	return 0;
+}
+
+static struct known *watch_missing(struct qoo_server *server, struct known *app) {
+	if (!app->name && !watch) {
+		watch = wl_event_loop_add_timer(server->loop, check_apps, server);
+		if (watch) wl_event_source_timer_update(watch, 1000);
+	}
+	return app;
 }
 
 static struct known *known_app(struct qoo_server *server, const char *app_id) {
@@ -692,7 +750,7 @@ static struct known *known_app(struct qoo_server *server, const char *app_id) {
 	}
 	for (int i = 0; i < nknown; i++) {
 		if (!strcmp(known[i].app_id, app_id)) {
-			return &known[i];
+			return watch_missing(server, &known[i]);
 		}
 	}
 	if (nknown == ICON_CACHE_MOST) {
@@ -706,7 +764,7 @@ static struct known *known_app(struct qoo_server *server, const char *app_id) {
 	struct qoo_app_list *list = read_apps(server, true, true, true, true, false);
 	look_up(&known[nknown], list);
 	qoo_apps_free(list);
-	return &known[nknown++];
+	return watch_missing(server, &known[nknown++]);
 }
 
 const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id) {
@@ -732,6 +790,13 @@ const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id) {
 		made[0] = (char)(made[0] - 'a' + 'A');
 	}
 	return made;
+}
+
+void qoo_window_icon(cairo_t *cr, struct qoo_toplevel *w, double x, double y, double size) {
+	const char *id = w->xdg_toplevel->app_id;
+	const char *name = qoo_app_name_for_id(w->server, id);
+	qoo_icon_draw(cr, qoo_icon_for_app_id(w->server, id), name ? name : qoo_toplevel_title(w),
+		x, y, size);
 }
 
 /* Four tiles, one of them round: no theme has an icon for this. */

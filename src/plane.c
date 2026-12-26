@@ -759,11 +759,8 @@ static void map_draw(struct qoo_plane *plane, const struct wlr_box *view) {
 		cairo_set_line_width(cr, 1);
 		cairo_stroke(cr);
 		if (w > 20 && h > 18 && !toplevel->widget) { // (those have none)
-			const char *app_id = toplevel->xdg_toplevel->app_id;
 			double size = fmin(16, fmin(w, h) - 4);
-			qoo_icon_draw(cr, qoo_icon_for_app_id(plane->server, app_id),
-				app_id && app_id[0] ? app_id : qoo_toplevel_title(toplevel),
-				x + (w - size) / 2, y + (h - size) / 2, size);
+			qoo_window_icon(cr, toplevel, x + (w - size) / 2, y + (h - size) / 2, size);
 		}
 	}
 	cairo_rectangle(cr, vx + 0.75, vy + 0.75, fmax(vw - 1.5, 1), fmax(vh - 1.5, 1));

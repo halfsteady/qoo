@@ -111,6 +111,7 @@ bool qoo_program_exists(const char *name);
 const char *qoo_app_name_for_id(struct qoo_server *server, const char *app_id);
 const char *qoo_icon_for_app_id(struct qoo_server *server, const char *app_id);
 cairo_surface_t *qoo_icon(const char *name);
+void qoo_window_icon(cairo_t *cr, struct qoo_toplevel *w, double x, double y, double size);
 void qoo_icon_draw(cairo_t *cr, const char *icon, const char *fallback_name,
 	double x, double y, double size);
 
