@@ -176,8 +176,10 @@ ask again. The installer never grants access.
 build still limits typing to TextEdit.
 
 [Foreground input](foreground-proposal.md) is a proposal for review.
-`make check-foreground` runs an isolated model with artificial targets
-and local activity. It cannot switch apps or send input.
+`make check-foreground` exercises click-to-focus decisions and the input
+queue with artificial targets. Only a test double can confirm or receive
+actions. The separate `build/QooMacHostForeground` compile check never
+feeds the packaging or installation targets.
 
 The local **Allow typing and clicking from qoo** switch applies to the
 current viewer, including its agents. It is off on launch, disconnect

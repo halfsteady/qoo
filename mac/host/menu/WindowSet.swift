@@ -113,12 +113,31 @@ struct ListedWindow {
         })
     }
 
+    #if QOO_FOREGROUND
+    private var lastFront = false
+
+    func setForeground(_ port: (any ForegroundPort)?) throws {
+        input?.interruptForeground(.stop)
+        input?.foreground.setLocally(lastStatus == .allowed ? port : nil)
+        try refreshInput(force: true)
+    }
+
+    func interruptForeground(_ reason: WindowTurn.Block) {
+        input?.interruptForeground(reason)
+    }
+    #endif
+
     private func inputWindow(_ id: UInt32) -> InputWindow? {
         guard !stopped, !peer.ended, permission == true, source.authorized, available(), inputStatus() == .allowed,
               let (number, entry) = entries.first(where: { $0.value.id == id }),
               !entry.session.ended, entry.route.parent == 0, entry.route.role == 0,
               let size = entry.session.points, entry.session.pixels != nil,
-              let app = apps[entry.owner.app], permitted(app), InputWindow.eligible(app) else { return nil }
+              let app = apps[entry.owner.app], permitted(app) else { return nil }
+        #if QOO_FOREGROUND
+        guard InputWindow.eligible(app) || input?.foreground.permits(app) == true else { return nil }
+        #else
+        guard InputWindow.eligible(app) else { return nil }
+        #endif
         return InputWindow(id: id, number: number, owner: entry.owner, app: app, size: size, geometry: entry.session.geometry)
     }
 
@@ -161,10 +180,18 @@ struct ListedWindow {
 
     func refreshInput(force: Bool = false) throws {
         let status = permission == true && available() ? inputStatus() : .viewOnly
+        #if QOO_FOREGROUND
+        let front = status == .allowed && input?.foreground.enabled == true
+        guard force || status != lastStatus || front != lastFront else { return }
+        lastFront = front
+        if status != .allowed { input?.interruptForeground(.permissionLost) }
+        #else
+        let front = false
         guard force || status != lastStatus else { return }
+        #endif
         if status != .allowed { input?.cancel() }
         lastStatus = status
-        try peer.send(.status(permission == true, status, 0, false))
+        try peer.send(.status(permission == true, status, 0, front))
     }
 
     func set(_ id: UInt32, _ app: SharedApp, shown: Bool) throws {
@@ -204,6 +231,9 @@ struct ListedWindow {
 
     func stop() {
         stopped = true
+        #if QOO_FOREGROUND
+        input?.interruptForeground(.disconnect)
+        #endif
         input?.cancel()
         invalidateScan()
         for entry in entries.values {

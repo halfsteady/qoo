@@ -35,6 +35,14 @@ import CoreGraphics
         var moved = false
         func far(_ p: CGPoint) -> Bool { abs(p.x - start.x) > 3 || abs(p.y - start.y) > 3 }
     }
+    #if QOO_FOREGROUND
+    let foreground = ForegroundRoute()
+
+    func interruptForeground(_ reason: WindowTurn.Block) {
+        if let down, !InputWindow.eligible(down.window.app) { cancelPress() }
+        foreground.interrupt(reason)
+    }
+    #endif
     private let driver: any DocumentDriver
     private let now: () -> TimeInterval
     private let target: (UInt32) -> InputWindow?
@@ -107,6 +115,9 @@ import CoreGraphics
         func matches(_ work: Work) -> Bool {
             (id == nil || work.id == id) && (!keyboardOnly || work.keyboard)
         }
+        #if QOO_FOREGROUND
+        foreground.interrupt(.lostFocus, id: id)
+        #endif
         clearCaret(id)
         if !keyboardOnly && (id == nil || down?.window.id == id) { cancelPress() }
         if id == nil || anchor?.id == id { anchor = nil }
@@ -123,6 +134,9 @@ import CoreGraphics
     }
 
     func tick() {
+        #if QOO_FOREGROUND
+        foreground.tick(now())
+        #endif
         if let held = down, now() - held.time >= 5 { cancelPress() }
         if let work = active, .now >= started + .seconds(1) { cancel(work.id, why: .timeout) }
     }
@@ -207,7 +221,13 @@ import CoreGraphics
                 guard old != nil || focus.count < 256 else { return }
                 focus[actor] = id
             } else if old == id { focus.removeValue(forKey: actor) }
-            if actor == turn, let old, focus[actor] != old { clearCaret(old) }
+            if actor == turn, let old, focus[actor] != old {
+                clearCaret(old)
+                #if QOO_FOREGROUND
+                foreground.interrupt(.lostFocus, id: old)
+                if let down, down.window.id == old, !InputWindow.eligible(down.window.app) { cancelPress() }
+                #endif
+            }
         case let .leave(actor):
             if turn == actor && down?.window.id == id { cancelPress() }
         case let .motion(actor, p):
@@ -216,7 +236,22 @@ import CoreGraphics
             if held.far(p.location) { down?.moved = true }
         case let .key(actor, n, code, letter, pressed, _, modifiers, text):
             guard let window = target(id) else { return answer(n, .unsupported) }
+            #if QOO_FOREGROUND
+            if !InputWindow.eligible(window.app), !foreground.person(actor) { return answer(n, .denied) }
+            #endif
             if !pressed || (text.isEmpty && (54...63).contains(code)) { return answer(n, .passed) }
+            #if QOO_FOREGROUND
+            if !InputWindow.eligible(window.app) {
+                var result = InputOutcome.denied
+                if focus[actor] == id, turn == actor, down == nil {
+                    guard let key = TextKey(code, letter: letter, held: modifiers, text: text)
+                    else { return answer(n, .unsupported) }
+                    result = foreground.key(key, in: window, by: actor)
+                }
+                if result != .passed && foreground.needsNotice() { notify(id, .clickAgain) }
+                return answer(n, result)
+            }
+            #endif
             guard focus[actor] == id else { return answer(n, .denied) }
             guard let key = TextKey(code, letter: letter, held: modifiers, text: text) else {
                 return answer(n, .unsupported)
@@ -230,8 +265,14 @@ import CoreGraphics
                 guard let window = target(id) else { return answer(n, .unsupported) }
                 guard window.geometry == p.geometry else { return answer(n, .stale) }
                 guard p.inside(window) else { return answer(n, .unsupported) }
+                #if QOO_FOREGROUND
+                if !InputWindow.eligible(window.app), !foreground.person(actor) { return answer(n, .denied) }
+                #endif
                 guard claim(actor) else { return answer(n, .denied) }
                 cancelPress()
+                #if QOO_FOREGROUND
+                foreground.interrupt(.lostFocus)
+                #endif
                 down = Down(window: window, n: n, start: p.location, time: now())
             } else {
                 guard turn == actor, let held = down else { return answer(n, .denied) }
@@ -239,11 +280,29 @@ import CoreGraphics
                       p.inside(held.window) else { cancelPress(); return answer(n, .dropped) }
                 down = nil
                 if held.moved && !held.far(p.location) { answer(held.n, .dropped); return answer(n, .dropped) }
+                #if QOO_FOREGROUND
+                if !InputWindow.eligible(held.window.app) {
+                    guard !held.moved, !held.far(p.location), task == nil else {
+                        answer(held.n, .dropped)
+                        return answer(n, .dropped)
+                    }
+                    foreground.click(held.window, at: held.start, by: actor, now: now, current: target) {
+                        [reply, notify] outcome in
+                        if outcome == .dropped { notify(id, .clickMissed) }
+                        reply(id, held.n, outcome)
+                        reply(id, n, outcome)
+                    }
+                    return
+                }
+                #endif
                 queue(held.window, [held.n, n], .click(held.start, p.location))
             }
         case let .scroll(actor, n, p, _, dy, _, _):
             guard let window = target(id), p.inside(window) else { return answer(n, .unsupported) }
             guard p.geometry == window.geometry else { return answer(n, .stale) }
+            #if QOO_FOREGROUND
+            guard InputWindow.eligible(window.app) else { return answer(n, .unsupported) }
+            #endif
             guard dy != 0 else { return answer(n, .passed) }
             guard claim(actor) else { return answer(n, .denied) }
             queue(window, [n], .scroll(p.location, Double(dy)))

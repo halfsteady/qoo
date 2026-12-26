@@ -113,6 +113,17 @@ struct AppCatalog: Sendable {
                                          }) }
     }
 
+    #if QOO_FOREGROUND
+    // Local consent and observations only. Never called by a viewer message.
+    func setForeground(_ port: (any ForegroundPort)?) throws {
+        try windows?.setForeground(port)
+    }
+
+    func interruptForeground(_ reason: WindowTurn.Block) {
+        windows?.interruptForeground(reason)
+    }
+    #endif
+
     private func show(_ id: UInt32, _ on: Bool) throws {
         guard let app = known[id] else { return }
         if shown.contains(id) == on {

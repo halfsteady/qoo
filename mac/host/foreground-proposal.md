@@ -1,62 +1,57 @@
-# Use this Mac while nobody is at it
+# Bring a shared app forward on click
 
-**Proposal only.** Leave real input disabled. A browser, Outlook, Claude,
-ChatGPT, VS Code and WhatsApp each need separate owner approval and
-testing. No app has passed this check.
+**Proposal for app sharing. Off by default.** One local switch per viewer
+connection, for a person using their own Mac.
 
-> **Use this Mac while nobody is at it** · Off
+> **Let clicks in qoo bring apps to the front**
 >
-> This viewer and its agents can bring the chosen window to the front,
-> move the pointer, click and type on this Mac. Anyone here can see the
-> changes. Use the mouse or keyboard to take over.
+> Clicking a shared window in qoo moves this Mac’s pointer and keyboard
+> focus to that app. This can interrupt work here. Click elsewhere on
+> the Mac to take over.
 
-**Who can enable it.** Only someone at the Mac, for one connected viewer,
-one checked app and one visible window. Pairing and SSH grant no control.
-Keep **Share One Window…** in the
-[system picker](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker)
-view only. Require app sharing with Screen Recording, Accessibility for
-the target and verified local activity monitoring, including
-[Input Monitoring](https://support.apple.com/guide/mac-help/mchl4cedafb6/mac)
-where needed. Never escalate from background TextEdit input automatically.
-No saved switch, including with Share on Launch.
+**Scope.** Only checked, individually verified apps with Screen Recording
+and Accessibility access. No idle timer or Input Monitoring. Keep the
+system picker view only and TextEdit on its background path. Pairing,
+SSH and Share on Launch never turn this on. Refuse agents and unknown
+sources. The [current viewer](../viewer/input.c) sends zero for both
+cursor and identity. Person-only control needs trustworthy attribution
+from qoo before a live trial. A self-reported flag alone is insufficient.
 
-**Waiting.** Show **Qoo · Waiting for idle** with **Stop** always available.
-Count 60 continuous quiet seconds after consent, then require a fresh
-viewer request. Discard early requests. The
-[Quartz idle clock](https://developer.apple.com/documentation/coregraphics/cgeventsource/secondssincelasteventype%28_%3Aeventtype%3A%29)
-cannot tell whether someone is watching. Require activity coverage both
-inside Qoo and in other apps. Keep no key values or pointer history.
+**First click.** Check the window, point and picture geometry. Request
+[activation](https://developer.apple.com/documentation/appkit/nsrunningapplication/activate%28from%3Aoptions%3A%29)
+and raise the selected window. Wait up to 300 ms for independent confirmation.
+Recheck the app launch, frontmost process, [focused window](https://developer.apple.com/documentation/applicationservices/kaxfocusedwindowattribute),
+control and geometry. Count that same click exactly once or drop it and
+say so. Clicking a second app starts a new turn. A late callback cannot
+complete a newer click.
 
-**Qoo · Checking window.** The app must come forward on the current Space.
-[Activation](https://developer.apple.com/documentation/appkit/nsrunningapplication/activate%28from%3Aoptions%3A%29)
-is a request. Discard the initiating action. Verify the same app launch,
-[focused window](https://developer.apple.com/documentation/applicationservices/kaxfocusedwindowattribute),
-control and fresh geometry before accepting any new action. Show
-**Qoo · In use**. Never wake, unlock, switch Spaces, type into secure
-fields, handle permission dialogs or act through overlays. Stop on
-missing evidence, unknown controls, secure input, focus change, a dark
-display, Space change, sleep, lock, user switch, lost monitoring,
-permission loss or disconnect. Exclude cross-window drags and helper
-processes. A menu or popup ends the turn. Never guess its
-parent from proximity or a matching name.
+**Keys and takeover.** Neither typing nor viewer focus raises a window.
+Check again before each action. Drop keys while waiting or off target and
+show “Key skipped. Click this window in qoo, then type again.” On observed
+local focus loss, cancel pending work and clear holds immediately. Keep
+the switch on, leave the pointer and focus alone and require a fresh qoo
+click even if the original app returns. A verified menu or popup of the
+same app launch and parent keeps the turn. Suspend parent input while
+it is open. A menu that closes on deactivation stays closed.
 
-**Someone returns.** The first observed local or ambiguous key, pointer,
-button, scroll or trackpad activity cancels every phase. Stop accepting
-actions in that same step, discard pending work, clear simulated holds
-and tell the viewer “Input stopped because someone is using the Mac.”
-Never suppress local input, replay work or resume without local consent.
-[Global monitors](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents%28matching%3Ahandler%3A%29)
-are asynchronous. There is no guaranteed cutoff in milliseconds. A focus
-change or password prompt can race delivery. A button release could
-complete a drag in the wrong window. These are blockers for live input.
+**Never** handle secure fields, secure input, permission windows, ambiguous
+controls or unknown overlays. Stop on lock, sleep, user change, lost access,
+disconnect or local switch-off. Never wake or unlock the Mac.
 
-**Finishing.** Leave the pointer alone. Only on a clean viewer finish,
-if locally requested, consider restoring the exact previous window once
-while the target still has focus, both windows remain verified on the
-same desktop and nothing is held. Never restore after takeover or Stop.
-Document edits, sent messages and window changes remain.
+**Public API limits.** Prefer [process-directed events](https://developer.apple.com/documentation/coregraphics/cgevent/posttopid%28_%3A%29)
+only. No global fallback. A PID does not bind an event to a window or
+field, prove which process launch still owns it, or confirm delivery.
+`IsSecureEventInputEnabled` reports system-wide state. A negative result
+cannot certify an editable field. Focus and secure state can change
+between checking and handling a queued event. The [Input Probe](input/Controller.swift)
+targets its own child process. The earlier [fixture](probe/Windows.swift)
+confirmed a key but neither mouse variant in background trials.
+The [TextEdit driver](menu/AXDocument.swift) uses Accessibility. None
+of these results establish foreground delivery in another app.
 
-**Simulation.** `make check-foreground` uses invented observations only.
-Retain exclusive holds and one contention notice per episode. A future
-viewer should get one RESULT per sequence (1 denied, 2 stale geometry,
-4 dropped), without names, key values or typed text.
+**Simulation only.** `make check-foreground` tests the model and input queue.
+`make build/QooMacHostForeground` compiles the separate adapter with
+`QOO_FOREGROUND`. Only tests supply a driver. There is no live switch,
+activation, monitoring or event posting for this mode. Popup association
+is modeled only. The queue accepts simple primary clicks and supported
+text keys with no held input, drags or scrolling.

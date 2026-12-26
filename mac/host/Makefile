@@ -134,7 +134,8 @@ uninstall:
 check-install: build/qoo-mac-host build/relay-tests
 	python3 -B tests/check_install.py
 
-build/menu-tests: $(MENU) tests/MenuTests.swift tests/AppTests.swift tests/WindowSetTests.swift tests/DocumentTests.swift tests/InputSessionTests.swift Makefile
+MENU_TESTS = tests/MenuTests.swift tests/AppTests.swift tests/WindowSetTests.swift tests/DocumentTests.swift tests/InputSessionTests.swift
+build/menu-tests: $(MENU) $(MENU_TESTS) Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 
@@ -168,14 +169,26 @@ build/door-tests: $(MENU) pairing/Site.swift pairing/Door.swift pairing/DoorPipe
 check-door: build/door-tests
 	python3 -B tests/check_door.py
 
-# Pure simulation, independent of the app and input driver.
-.PHONY: check-foreground
-check-foreground: build/foreground-tests
-	build/foreground-tests
-
-build/foreground-tests: tests/ForegroundTests.swift Makefile
+# Separate compile-only host. No packaging or install target selects this
+# variant. Only the simulated queue tests supply a foreground port.
+FOREGROUND = foreground/ForegroundTurn.swift foreground/ForegroundRoute.swift
+build/QooMacHostForeground: $(MENU) menu/main.swift $(wildcard pairing/*.swift) $(FOREGROUND) Makefile
 	mkdir -p build
-	$(SWIFTC) $(FLAGS) -parse-as-library $< -o $@
+	$(SWIFTC) $(FLAGS) -D QOO_PAIRING -D QOO_FOREGROUND $(filter %.swift,$^) -o $@
+
+# Headless simulations only. Do not run the host.
+build/foreground-queue-tests: $(MENU) $(FOREGROUND) $(MENU_TESTS) tests/ForegroundQueueTests.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) -D QOO_FOREGROUND $(filter %.swift,$^) -o $@
+
+.PHONY: check-foreground
+check-foreground: build/foreground-tests build/foreground-queue-tests
+	build/foreground-tests
+	build/foreground-queue-tests
+
+build/foreground-tests: tests/ForegroundTests.swift foreground/ForegroundTurn.swift Makefile
+	mkdir -p build
+	$(SWIFTC) $(FLAGS) -parse-as-library $(filter %.swift,$^) -o $@
 
 # Render SwiftUI content into memory with synthetic state. No NSWindow.
 .PHONY: preview-setup
