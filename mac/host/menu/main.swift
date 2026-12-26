@@ -2,6 +2,10 @@ import AppKit
 import UniformTypeIdentifiers
 
 @MainActor final class HostMenu: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    #if QOO_PAIRING
+    private let pairing = PairWindow()
+    @objc private func pairMac() { pairing.show() }
+    #endif
     private let host = Sharing()
     private let library = AppLibrary()
     private let guide = PermissionGuide()
@@ -50,6 +54,9 @@ import UniformTypeIdentifiers
         }
         let more = NSMenu(title: "More")
         more.autoenablesItems = false
+        #if QOO_PAIRING
+        more.addItem(withTitle: "Pair with qoo…", action: #selector(pairMac), keyEquivalent: "").target = self
+        #endif
         for row in [start, onLaunch, awake, account, viewer, selection, hint] {
             row.target = self
             more.addItem(row)
@@ -73,7 +80,12 @@ import UniformTypeIdentifiers
 
     @objc private nonisolated func unavailable(_ note: Notification) {
         // Also stop a listener between viewers, when there is no Server.
-        Task { @MainActor in self.host.stopListener() }
+        Task { @MainActor in
+            #if QOO_PAIRING
+            self.pairing.close()
+            #endif
+            self.host.stopListener()
+        }
     }
 
     private func rebuild() {
@@ -278,6 +290,9 @@ import UniformTypeIdentifiers
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        #if QOO_PAIRING
+        pairing.close()
+        #endif
         guard host.phase != .idle else { return .terminateNow }
         quitting = true
         host.stop()

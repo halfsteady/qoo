@@ -23,13 +23,36 @@ From the repository root on the Mac, `make -C mac/host host` builds
 identifier is `com.halfsteady.qoo.mac-host`. The two desktop hosts share
 the same socket and lock. Starting a second host leaves the first alone.
 
+### Optional Mac pairing
+
+Pairing is off by default. To compile the optional binary alone, run
+`make -C mac/host build/QooMacHostPairing`. To package it instead, use
+`make -C mac/host PAIRING=1 host-app`. Pairing saves a device identity
+only. Sharing still uses SSH.
+
+1. Choose **More → Pair with qoo…**. Enter the full HTTPS site, such as
+   `https://computer.example:6082`, without a page or sign-in details.
+2. Choose **Review Site** to check for a local pairing. For a new pairing,
+   verify the site and Mac name before choosing **Get Pairing Code**.
+3. Compare the six digits in the app with the approval page that opens in
+   your browser. Approve only if the site, name and digits match.
+
+The app stores one pairing per HTTPS origin in the local Keychain with
+sync disabled. Review the same site and choose **Forget…** to delete the
+local copy. Remove the Mac separately on the qoo site to revoke it there.
+If you cancel after approving or saving fails, check for a leftover entry
+on the site before retrying.
+
 ### Loopback door trial
 
 Run `make -C mac/host check-door` on a Mac. The Swift trial talks to
 the Python gateway and [door](../door.md) on 127.0.0.1. It uses a
 simulated owner, synthetic messages and the real host wire parser.
-It tests both WS and WSS, compares pairing codes, checks idle pongs,
-a busy connection, split records, a multi-message response and removal.
+It exercises the setup steps and Forget with an in-memory store and
+records the approval URL in place of opening a browser. The live UI and
+Keychain remain untested. Both WS and WSS trials compare pairing codes
+and check idle pongs, a busy connection, split records, a multi-message
+response and removal.
 
 The TLS test creates temporary test certificates with OpenSSL. Only
 the test client can add an anchor to a single loopback trust evaluation.

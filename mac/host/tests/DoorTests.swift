@@ -1,8 +1,60 @@
 import Foundation
 import Security
 
+private actor MemoryPairs: PairStore {
+    private(set) var pair: DevicePair?
+    func identifier(for site: DoorSite) -> String? { pair?.site == site ? pair?.id : nil }
+    func add(_ value: DevicePair) throws {
+        guard pair == nil else { throw DoorFailure.unexpected }
+        pair = value
+    }
+    func forget(_ site: DoorSite, id: String) throws {
+        guard pair?.site == site, pair?.id == id else { throw DoorFailure.unexpected }
+        pair = nil
+    }
+}
+
 // The test process has no path to a real account, desktop or Keychain.
 @main struct DoorTests {
+    @MainActor static func simulate(_ site: DoorSite) async throws -> DevicePair {
+        let store = MemoryPairs()
+        var pages = [URL]()
+        let setup = PairSetup(store: store) { pages.append($0) }
+        func wait(_ expected: () -> Bool) async throws {
+            for _ in 0..<1000 {
+                if expected() { return }
+                if case .failed = setup.step { throw DoorFailure.unexpected }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            throw DoorFailure.unexpected
+        }
+        setup.address = "http://qoo.example:6082"
+        setup.review()
+        guard case .failed = setup.step, pages.isEmpty else { throw DoorFailure.unexpected }
+        setup.reset()
+        setup.review(site)
+        try await wait { setup.step == .review }
+        setup.device = "Disposable Mac"
+        setup.pair()
+        try await wait { !pages.isEmpty }
+        guard case .compare(let code) = setup.step, pages == [site.approvalPage],
+              await store.pair == nil else { throw DoorFailure.unexpected }
+        FileHandle.standardOutput.write(Data((code + "\n").utf8))
+        try await wait { if case .saved = setup.step { return true }; return false }
+        guard let pair = await store.pair, pair.site == site, setup.step == .saved(pair.id),
+              let other = DoorSite("https://qoo.example:6082"),
+              await store.identifier(for: other) == nil else { throw DoorFailure.unexpected }
+        setup.reset()
+        setup.review(site)
+        try await wait { setup.step == .saved(pair.id) }
+        setup.pair()
+        guard pages.count == 1 && setup.step == .saved(pair.id) else { throw DoorFailure.unexpected }
+        setup.forget()
+        try await wait { setup.step == .review }
+        guard await store.pair == nil else { throw DoorFailure.unexpected }
+        return pair
+    }
+
     static func main() async {
         do {
             for address in ["ws://qoo.example", "http://qoo.example", "wss://qoo.example",
@@ -19,9 +71,11 @@ import Security
             else { throw DoorFailure.unexpected }
             let anchor = try CommandLine.arguments.dropFirst(2).first.map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
             let site = DoorSite(loopback: port, anchor: anchor)
-            let pair = try await DoorLink.pair(site: site, name: "Disposable Mac") { offer in
-                FileHandle.standardOutput.write(Data((offer.code + "\n").utf8))
+            if CommandLine.arguments.count == 4 {
+                _ = try await DoorLink.pair(site: site, name: "Disposable Mac") { _ in }
+                throw DoorFailure.unexpected
             }
+            let pair = try await simulate(site)
             let link = try await DoorLink.connect(pair)
             defer { link.close() }
             do {
