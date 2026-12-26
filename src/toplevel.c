@@ -1387,6 +1387,12 @@ static pid_t parent_pid(pid_t pid) {
 	return ppid;
 }
 
+/* qoo_spawn_app runs the command through a shell. It can exec the
+ * program, or wait for it as its immediate child. */
+bool qoo_launch_process(struct qoo_launch *launch, pid_t pid) {
+	return pid > 1 && launch->pid > 1 && (launch->pid == pid || parent_pid(pid) == launch->pid);
+}
+
 /* What a program was started with, or "". `key` ends in "=". */
 static const char *environ_of(pid_t pid, const char *key) {
 	char path[64];
@@ -1807,6 +1813,8 @@ static void toplevel_handle_map(struct wl_listener *listener, void *data) {
 	bool by_name = false;
 	toplevel->reopen_id[0] = '\0';
 	toplevel->reopened = 0;
+	toplevel->reopen_group = 0;
+	toplevel->reopen_extra = false;
 	if (qoo_widget_page_awaited(toplevel)) {
 		qoo_widget_page_came(toplevel, environ_of(toplevel->cseat->pid, "QOO_WIDGET_PAGE="));
 	}

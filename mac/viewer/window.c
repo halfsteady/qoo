@@ -325,6 +325,10 @@ static void window_draw(struct window *window) {
 		window->box_height);
 	xdg_surface_set_window_geometry(window->xdg, 0, 0, window->box_width,
 		window->box_height);
+	/* A small window may have its first picture before a large one
+	 * announced first. Give the launch to the first one to map, so
+	 * its connection is known before its other windows arrive. */
+	if (!window->mapped) app_window_opens(window->instance->app, window);
 	wl_surface_commit(window->surface);
 	window->mapped = true;
 	if (window->patience) {
@@ -638,7 +642,6 @@ static void window_open(struct window *window) {
 		if (window->parent && window->parent->toplevel) {
 			xdg_toplevel_set_parent(window->toplevel, window->parent->toplevel);
 		}
-		app_window_opens(instance->app, window);
 	}
 	instance->viewer->opened = true;
 	window->patience = wl_event_loop_add_timer(instance->viewer->loop, out_of_patience, window);

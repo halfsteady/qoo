@@ -5481,6 +5481,13 @@ def delayed_scribble(home, q, cursor, count=1, app_id="different"):
     def start(command):
         with open(os.path.join(home.apps, "scribble.desktop"), "w") as f:
             f.write(f"[Desktop Entry]\nType=Application\nName=scribble\nExec={command}\n")
+        if not count:  # first launch, before there is an offer
+            q.cmd("launcher", cursor, "close")
+            q.cmd("launcher", cursor, "open")
+            q.type(cursor, "scribble")
+            assert sheet(q, cursor)["results"][0] == "scribble"
+            q.cmd("key", cursor, "Return")
+            return
         home.offer(q, count, cursor)
         if count == 1:
             home.back(q, cursor)
@@ -5488,6 +5495,247 @@ def delayed_scribble(home, q, cursor, count=1, app_id="different"):
             q.cmd("key", cursor, "Return")
             click_row(q, "window-1", cursor)
     return Told(q, cursor, app_id, start=start)
+
+
+def test_reopen_tags(s):
+    """One launch, in reverse order. A reused number can restore a position
+    for a different document, once, even when none of the titles match."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        app = delayed_scribble(home, q, 1, count=0)
+        first = app.new("Draft", "tag=one")
+        second = app.new("Notes", "tag=two")
+        q.cmd("send", first, "desktop", 2)
+        q.cmd("place", second, 240, 170)
+        q.cmd("send", second, "desktop", 3)
+    assert len(read(home.state).splitlines()) == 1
+    assert "Draft" not in read(home.state + ".places")
+    with home.session("again") as q:
+        app = delayed_scribble(home, q, 1)
+        other = app.new("Letter", "tag=two")
+        first = app.new("Invoice", "tag=one")
+        duplicate = app.new("Another", "tag=two")
+        unknown = app.new("Untitled", "tag=three")
+        windows = q.windows()
+        assert windows[other]["desktop"] == 3 and place(q, other) == (240, 170), windows
+        assert windows[first]["desktop"] == 2
+        assert windows[duplicate]["desktop"] == windows[unknown]["desktop"] == 1
+        home.offer(q, 0)
+
+
+def test_reopen_tags_first_closed(s):
+    """The first window of a launch may close while others stay open."""
+    home = Reopening(s)
+    with home.session("first", QOO_REOPEN_GONE_MS="0") as q:
+        app = delayed_scribble(home, q, 1, count=0)
+        first = app.new("First", "tag=one")
+        q.cmd("send", app.new("Second", "tag=two"), "desktop", 2)
+        app.do("hide", "First")
+        wait_for(lambda: first not in q.windows(), "the first window to go")
+        q.cmd("send", app.new("Last", "tag=three"), "desktop", 3)
+    assert len(read(home.state).splitlines()) == 1 and "\tone\n" not in read(home.state + ".places")
+    with home.session("again") as q:
+        app = delayed_scribble(home, q, 1)
+        last = app.new("Last", "tag=three")
+        second = app.new("Second", "tag=two")
+        assert q.windows()[last]["desktop"] == 3 and q.windows()[second]["desktop"] == 2
+
+
+def test_reopen_tags_own(s):
+    """A matching string in another program cannot take the place, even
+    from the same person's cursor or with the same app id."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex = Own(q, "Alex")
+        app = delayed_scribble(home, q, alex.cursor, count=0, app_id="scribble")
+        app.new("Front", "tag=one")
+        q.cmd("send", app.new("Back", "tag=two"), "desktop", 2)
+    with home.session("again") as q:
+        alex = Own(q, "Alex")
+        app = delayed_scribble(home, q, alex.cursor, app_id="scribble")
+        app.new("Front", "tag=one")
+        sam = Own(q, "Sam")
+        for viewer in (sam, alex):
+            impostor = Told(q, viewer.cursor, "scribble")
+            window = impostor.new("Other" + str(viewer.who), "tag=two")
+            w = q.windows()[window]
+            assert w["desktop"] == 1 and w["opened_by"] == viewer.who, w
+        window = app.new("Back", "tag=two")
+        w = q.windows()[window]
+        assert w["desktop"] == 2 and w["opened_by"] == alex.who, w
+
+
+def test_reopen_tags_home(s):
+    """Two windows at Home keep their own corners. Forgetting their
+    opener removes their tags immediately, before anyone rejoins."""
+    home = Reopening(s)
+    path = home.state + ".places"
+    with home.session("first") as q:
+        alex = Own(q, "Alex", home=True)
+        app = delayed_scribble(home, q, alex.cursor, count=0)
+        q.cmd("place", app.new("Left", "tag=west"), 120, 140)
+        q.cmd("place", app.new("Right", "tag=east"), 650, 320)
+    assert not read(home.state)
+    with home.session("again") as q:
+        home.offer(q, 0)
+        alex = Own(q, "Alex", home=True)
+        app = delayed_scribble(home, q, alex.cursor)
+        right = app.new("Right", "tag=east")
+        left = app.new("Left", "tag=west")
+        assert place(q, left) == (120, 140) and place(q, right) == (650, 320), q.windows()
+        for w in q.windows().values():
+            assert w["home"] == w["opened_by"] == alex.who and w["output"] is None, w
+    with home.session("forget") as q:
+        assert "\twest\n" in read(path) and "\teast\n" in read(path)
+        q.cmd("person", person(q, "Alex"), "forget")
+        assert "\twest\n" not in read(path) and "\teast\n" not in read(path)
+        home.offer(q, 0, Own(q, "Alex", home=True).cursor)
+
+
+def test_reopen_tags_visibility(s):
+    """A desktop that became more open while the app was starting
+    cannot be chosen by a tag."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        app = delayed_scribble(home, q, 1, count=0)
+        app.new("Front", "tag=one")
+        q.cmd("send", app.new("Back", "tag=two"), "desktop", 2)
+    with home.session("again") as q:
+        robin = Own(q, "Robin")
+        app = delayed_scribble(home, q, 1)
+        level(q, robin.cursor, "desktop", screen_name(q), 1, "nothing")
+        app.new("Front", "tag=one")
+        second = app.new("Back", "tag=two")
+        assert q.windows()[second]["desktop"] == 1, q.windows()
+        robin.cmd("desktop", 2)
+        assert not robin.see()["windows"]
+
+
+def test_reopen_tags_sharing(s):
+    """Only the offer carries what was said of the app. A companion
+    supplies no individual grant, even if its number comes back first."""
+    home = Reopening(s)
+    with home.session("first") as q:
+        alex, kim = Own(q, "Alex"), Own(q, "Kim")
+        app = delayed_scribble(home, q, alex.cursor, count=0)
+        front = app.new("Front", "tag=one")
+        back = app.new("Back", "tag=two")
+        q.cmd("send", back, "desktop", 2)
+        q.cmd("person", kim.who, "shared", back, "use")
+        q.cmd("person", kim.who, "window", front, "nothing")
+        assert "|nothing:n:Kim" in read(home.state)
+        tags = read(home.state + ".places")
+        assert "\ttwo\n" in tags and "Kim" not in tags
+    with home.session("again") as q:
+        alex, kim = Own(q, "Alex"), Own(q, "Kim")
+        app = delayed_scribble(home, q, alex.cursor)
+        back = app.new("New", "tag=two")
+        app.new("Another", "tag=one")
+        assert q.windows()[back]["desktop"] == 2
+        for w in q.windows().values():
+            assert w["access"]["people"] == {str(kim.who): "nothing"} and "shared" not in w, w
+        q.cmd("set", "reopen", "off")
+        assert not os.path.exists(home.state + ".places")
+
+
+def test_reopen_tags_into_home(s):
+    """An own screen may put a companion back in its opener's private Home."""
+    home = Reopening(s)
+    for turn in ("first", "again"):
+        with home.session(turn) as q:
+            alex = Own(q, "Alex", home=True)
+            alex.cmd("desktop", 1)
+            app = delayed_scribble(home, q, alex.cursor, count=int(turn == "again"))
+            app.new("Public", "tag=one")
+            back = app.new("Private", "tag=two")
+            if turn == "first":
+                q.cmd("send", back, "screen", f"home:{alex.who}")
+            assert q.windows()[back]["home"] == alex.who, q.windows()
+
+
+def test_reopen_tags_protocol(s):
+    """Only the first pre-map call can supply a hint, within 128 printable bytes."""
+    home = Reopening(s)
+    path = home.state + ".places"
+    with home.session("first") as q:
+        app = delayed_scribble(home, q, 1, count=0)
+        app.new("First", "tag=one", "tag=ignored")
+        app.new("Longest", "tag=" + "a" * 128)
+        app.new("Longer", "tag=" + "b" * 129, "tag=replaced")
+        app.new("Unicode", "tag=café")
+        app.new("Empty", "tag=", "tag=also-ignored")
+        app.new("Late")
+        app.do("tag", "Late", "late")
+        app.new("Dialog", "First", "tag=child")
+    assert os.stat(path).st_mode & 0o777 == 0o600
+    version, *lines = read(path).splitlines()
+    assert version == "v1" and sorted(row.rsplit("\t", 1)[-1] for row in lines) == ["a" * 128, "one"], lines
+
+
+def test_reopen_tags_record(s):
+    """An entire offer for somebody else is still just printable tag text."""
+    home = Reopening(s)
+    path = home.state + ".places"
+    with home.session("first") as q:
+        app = delayed_scribble(home, q, 1, count=0)
+        app.new("First", "tag=one")
+        q.cmd("send", app.new("Second", "tag=two"), "desktop", 3)
+    record = "c:2|HEADLESS-1|2|30 90 310 220 0 0|notebook|~use:c:1"
+    data = read(path).replace("\tone\n", f"\t{record}\n")
+    with open(path, "w") as f:
+        f.write(data)
+    with home.session("waiting") as q:
+        home.offer(q, 1)
+    assert read(path) == data and record not in read(home.state)
+    with home.session("again") as q:
+        app = delayed_scribble(home, q, 1)
+        second = app.new("Second", "tag=two")
+        w = q.windows()[second]
+        assert w["desktop"] == 3 and "shared" not in w, w
+
+
+def test_reopen_tags_damaged(s):
+    """Missing, newer and partly valid companions leave the old offer usable."""
+    home = Reopening(s)
+    path = home.state + ".places"
+    with home.session("first") as q:
+        app = delayed_scribble(home, q, 1, count=0)
+        q.cmd("send", app.new("First", "tag=one"), "desktop", 2)
+        q.cmd("send", app.new("Second", "tag=two"), "desktop", 3)
+    good, places = read(home.state), read(path)
+    assert "\ttwo\n" in places
+    for case, contents in (("partial", places + "broken\n"), ("newer", "v2" + places[2:]), ("old", None)):
+        with open(home.state, "w") as f:
+            f.write(good)
+        if contents is None:
+            if os.path.exists(path):
+                os.unlink(path)
+        else:
+            with open(path, "w") as f:
+                f.write(contents)
+            os.chmod(path, 0o600)
+        with home.session(case) as q:
+            app = delayed_scribble(home, q, 1)
+            second = app.new("Second", "tag=two")
+            assert q.windows()[second]["desktop"] == 2, (case, q.windows())
+            home.offer(q, 0)
+
+
+def test_reopen_tags_limit(s):
+    """Even the last unanswered primary takes precedence over a second window."""
+    home = Reopening(s)
+    with open(home.state, "w") as f:
+        for i in range(63):
+            f.write(f"c:1|HEADLESS-1|1|20 80 300 200 0 0|waiting-{i}\n")
+    os.chmod(home.state, 0o600)
+    with home.session("full") as q:
+        app = delayed_scribble(home, q, 1, count=0)
+        app.new("First", "tag=one")
+        app.new("Second", "tag=two")
+    lines = read(home.state).splitlines()
+    assert len(lines) == 64 and {line.split("|")[4] for line in lines} == (
+        {"scribble"} | {f"waiting-{i}" for i in range(63)}), lines
+    assert len(read(home.state + ".places").splitlines()[1:]) <= 1
 
 
 def test_reopen_interrupted_launch(s):
@@ -29991,6 +30239,9 @@ TESTS = [
     test_reopen_window_limit_changed, test_reopen_window_limit_overlap, test_reopen_window_limit_exception, test_reopen_window_limit_mixed,
     test_reopen_window_limit_first_frame,
     test_reopen_window_limit_save_failed, test_reopen_window_limit_locked,
+    test_reopen_tags, test_reopen_tags_first_closed, test_reopen_tags_own, test_reopen_tags_home, test_reopen_tags_visibility,
+    test_reopen_tags_sharing, test_reopen_tags_into_home,
+    test_reopen_tags_protocol, test_reopen_tags_record, test_reopen_tags_damaged, test_reopen_tags_limit,
     test_reopen_extra_window, test_reopen_token_over_guess, test_reopen_after_forgetting,
     test_reopen_shown_out, test_reopen_desktop_closed, test_reopen_no_focus_after_leaving,
     test_reopen_closed_to_starter, test_reopen_admin_leaves, test_last_ordinary_desktop,

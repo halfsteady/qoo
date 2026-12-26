@@ -1811,6 +1811,79 @@ def mac_with_apps(s):
     return mac
 
 
+def test_mac_window_tags(s):
+    """Neither a picker, a spare number nor a child identifies a lasting place."""
+    s.env["WAYLAND_DEBUG"] = "client"
+    mac = start(s)
+    for n in (1, 0xffff0000, 0xffffffff, 11):
+        opened(s, mac, n, 1, title=f"Document-{n}", w=300, h=180)
+    opened(s, mac, 12, 1, title="Save", w=200, h=120, role=fakemac.DIALOG, parent=11)
+    tags = [line for line in run.read(s.mac_log).splitlines() if ".set_toplevel_tag(" in line]
+    assert len(tags) == 1 and '.com.example.Notes.11"' in tags[0] and "Document" not in tags[0], tags
+    assert ".com.example.Notes.11" not in str(s.windows())
+
+
+def test_mac_reopen_windows(s):
+    reopen_windows(s, True)
+
+
+def test_mac_reopen_apps(s):
+    reopen_windows(s, False)
+
+
+def reopen_windows(s, together):
+    """One choice of Mac windows reopens two apps, each with two windows.
+    Their numbers stay the same even when the titles and order change."""
+    home = run.Reopening(s)
+    mac = mac_with_apps(s)
+    mac.app(2, "com.example.Browser", "Browser")
+    mac.icons = {1: b"", 2: b""}
+    places = {11: 1, 12: 2, 21: 3, 22: 4}
+    for number in places:
+        # The smaller one may map first, irrespective of announcement order.
+        w, h = (320, 200) if number % 2 == 0 else (1280, 800)
+        mac.windows[number] = fakemac.Window(mac, number, number // 10, f"Page {number}", w=w, h=h)
+
+    q = run.Session(f"{s.name}-first", env={**home.env, "QOO_CAN_RESTART": "1"})
+    try:
+        subprocess.run([BIN, "--socket", mac.path, "--menu" if together else "--launcher"], env=q.env,
+                       check=True, capture_output=True, timeout=10)
+        wait_for(lambda: mac.conn is None, "the launcher to leave")
+        if together:
+            home.launch(q, "Mac windows")
+        else:
+            home.launch(q, "Notes")
+            run.titled(q, "Page 12")
+            home.launch(q, "Browser")
+        for number, desk in places.items():
+            w = run.titled(q, f"Page {number}")
+            if desk != 1:
+                q.cmd("send", w["id"], "desktop", desk)
+        q.cmd("quit", "restart")
+        assert q.proc.wait(timeout=5) == 85
+    finally:
+        q.close()
+    wait_for(lambda: mac.conn is None, "the first viewer to leave")
+
+    # The other app comes first. Each pair of windows has traded titles.
+    mac.windows = dict(reversed(mac.windows.items()))
+    for a, b in ((11, 12), (21, 22)):
+        mac.windows[a].title, mac.windows[b].title = mac.windows[b].title, mac.windows[a].title
+    with home.session("again") as q:
+        home.offer(q, 1 if together else 2)
+        q.cmd("key", 1, "Return")
+        groups, _ = home.card(q)
+        names = [name for rows in groups.values() for name, _ in rows]
+        assert sorted(names) == (["Mac windows"] if together else ["Browser", "Notes"]), groups
+        q.cmd("key", 1, "Return")
+        wait_for(lambda: len(q.windows()) == 4, "all four windows to reopen")
+        here = {w["title"]: w["desktop"] for w in q.windows().values()}
+        assert here == {mac.windows[n].title: desk for n, desk in places.items()}, here
+        home.offer(q, 0)
+    wait_for(lambda: mac.conn is None, "the second viewer to leave")
+    mac.close()
+
+
 def test_mac_windows_again(s):
     """Mac windows is chosen again while all of it is here: that leads to the window that
     was typed in last. With no window open there, it says so."""
