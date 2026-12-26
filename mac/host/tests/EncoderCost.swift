@@ -54,6 +54,10 @@ private func frame(_ pixels: Pixels, phase: Int, scroll: Bool) throws -> CVPixel
     var created = 0
     var times = [Double]()
     var bytes = 0
+    var linkFree = 0.0
+    var caret = [CVPixelBuffer]()
+    var caretArrival = [Double]()
+    var otherArrival = [Double]()
     var start = Double.infinity
     var failure: String?
     let pixels: Pixels
@@ -81,8 +85,9 @@ private func frame(_ pixels: Pixels, phase: Int, scroll: Bool) throws -> CVPixel
         }
     }
 
-    // Read only the fixed fields in the first fragment of a fully framed
-    // picture. Reply immediately as a local viewer with no network delay.
+    // Read the fixed fields in a fully framed picture. Normally the viewer
+    // acknowledges immediately. In link mode model Output's FIFO ordering
+    // with one bottleneck, 10 Mbps and 40 ms propagation each way.
     private func packet(_ data: Data) throws {
         let end = now()
         var fields = Fields(data)
@@ -110,12 +115,27 @@ private func frame(_ pixels: Pixels, phase: Int, scroll: Bool) throws -> CVPixel
             times.append((end - accepted) * 1000)
             bytes += data.count
         }
-        try pumps[Int(id) - 1].session.receive(id: id, message: .shown(number, 0))
+        let session = pumps[Int(id) - 1].session
+        if caret.isEmpty {
+            try session.receive(id: id, message: .shown(number, 0))
+            return
+        }
+        linkFree = max(end, linkFree) + Double(data.count) * 8 / 10_000_000
+        if accepted >= start {
+            let ms = (linkFree + 0.040 - accepted) * 1000
+            if id == 1 { caretArrival.append(ms) } else { otherArrival.append(ms) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, linkFree + 0.080 - now())) { [weak self] in
+            do { try session.receive(id: id, message: .shown(number, 0)) }
+            catch { self?.failure = String(describing: error) }
+        }
     }
 
     func run(_ bank: [CVPixelBuffer], mode: String, duration: Int, baseline: Double) async throws {
         let active = mode == "caret" || mode == "scroll"
         let rate = active ? 30 : 4
+        caretArrival.removeAll()
+        otherArrival.removeAll()
         times.removeAll(keepingCapacity: true)
         counts = counts.map { _ in 0 }
         bytes = 0
@@ -130,7 +150,10 @@ private func frame(_ pixels: Pixels, phase: Int, scroll: Bool) throws -> CVPixel
             if tick >= rate * duration { break }
             if tick % rate == 0 { peak = max(peak, footprint()) }
             for (index, pump) in pumps.enumerated() {
-                if active { pump.accept(bank[(tick + index) % bank.count]) }
+                if active {
+                    let source = index == 0 && !caret.isEmpty ? caret : bank
+                    pump.accept(source[(tick + index) % source.count])
+                }
                 if tick % max(1, rate / 4) == 0 { pump.checkTimeout() }
             }
             if let failure { throw VideoError(failure) }
@@ -148,6 +171,15 @@ private func frame(_ pixels: Pixels, phase: Int, scroll: Bool) throws -> CVPixel
         let sorted = times.sorted()
         func pct(_ n: Int) -> Double { sorted.isEmpty ? 0 : sorted[(sorted.count - 1) * n / 100] }
         func fmt(_ x: Double) -> String { String(format: "%.2f", x) }
+        if !caret.isEmpty {
+            func p95(_ values: [Double]) -> String {
+                values.isEmpty ? "-" : fmt(values.sorted()[(values.count - 1) * 95 / 100])
+            }
+            print("link s=\(fmt(elapsed)) caretFPS=\(fmt(Double(counts[0]) / elapsed))",
+                  "caretArrivalP95ms=\(p95(caretArrival)) otherArrivalP95ms=\(p95(otherArrival))",
+                  "frames=\(counts) Mbps=\(fmt(Double(bytes) * 8e-6 / elapsed))")
+            return
+        }
         print("\(pixels.width)x\(pixels.height) n=\(pumps.count) \(mode) s=\(fmt(elapsed))",
               "cpu=\(fmt(percent)) baseMiB=\(fmt(baseline)) peakMiB=\(fmt(peak)) endMiB=\(fmt(footprint()))",
               "p50ms=\(fmt(pct(50))) p95ms=\(fmt(pct(95))) ticks=\(sent) frames=\(times.count)",
@@ -168,17 +200,20 @@ private func frame(_ pixels: Pixels, phase: Int, scroll: Bool) throws -> CVPixel
     static func measure() async throws {
         let args = CommandLine.arguments
         guard args.count == 5, let n = Int(args[1]), [1, 4, 8].contains(n),
-              let w = Int(args[2]), [1280, 2560].contains(w), ["caret", "scroll", "idle"].contains(args[3]),
+              let w = Int(args[2]), [1280, 2560].contains(w), ["caret", "scroll", "idle", "link"].contains(args[3]),
               let seconds = Int(args[4]), (1...60).contains(seconds) else {
-            throw VideoError("encoder-cost 1|4|8 1280|2560 caret|scroll|idle seconds")
+            throw VideoError("encoder-cost 1|4|8 1280|2560 caret|scroll|idle|link seconds")
         }
         #if QOO_REQUIRE_HARDWARE
         print("Hardware encoding explicitly required")
         #endif
         let pixels = Pixels(width: w, height: w == 1280 ? 800 : 1440)
-        let bank = try (0..<8).map { try frame(pixels, phase: $0, scroll: args[3] == "scroll") }
+        let bank = try (0..<8).map { try frame(pixels, phase: $0, scroll: args[3] == "scroll" || args[3] == "link") }
         let baseline = footprint()
         let trial = try Trial(n, pixels)
+        if args[3] == "link" {
+            trial.caret = try (0..<8).map { try frame(pixels, phase: $0, scroll: false) }
+        }
         let mode = args[3] == "scroll" ? "scroll" : "caret"
         try await trial.run(bank, mode: mode, duration: 2, baseline: baseline)
         if args[3] == "idle" {

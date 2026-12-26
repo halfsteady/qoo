@@ -68,6 +68,22 @@ The app connection, window discovery, eligibility checks and keepalives
 can continue in both states. Real capture may submit additional complete
 frames even with no apparent changes.
 
+## One shared slow connection
+
+At 2560×1440 a caret alone produced 21 fps with an estimated p95 arrival
+of 84 ms. Adding seven scrolling windows reduced the caret to 5.86 fps
+and raised p95 to 389 ms. Each scrolling window produced 5.71–5.80 fps,
+with a pooled p95 of 400 ms. The eight streams submitted 9.61 Mbps.
+Two picture credits per window allow up to sixteen pictures in flight.
+The active window waits behind the others in the same output queue.
+
+The link simulation uses the actual packet sizes and order, one 10 Mbps
+FIFO, 40 ms propagation each way and SHOWN on arrival. Latency is from
+frame acceptance to modeled arrival. Frame rates count pictures submitted
+to the link. There is no real socket, loss, protocol overhead, decode or
+display delay. As in the active tests, two seconds of warmup precede
+the measurement. Queued data from startup can still delay later packets.
+
 ## Capacity and recovery
 
 A separate short test explicitly [required hardware encoding](https://developer.apple.com/documentation/videotoolbox/kvtvideoencoderspecification_requirehardwareacceleratedvideoencoder)
@@ -103,6 +119,8 @@ From `mac/host`, build the headless executables with
 build/encoder-cost 4 1280 caret 55
 build/encoder-cost 8 2560 scroll 55
 build/encoder-cost 8 2560 idle 28
+build/encoder-cost 1 2560 link 18
+build/encoder-cost 8 2560 link 35
 build/encoder-hardware-check 8 2560 scroll 4
 ```
 
@@ -110,7 +128,7 @@ Choose 1, 4 or 8 streams, width 1280 or 2560, then the pattern and
 number of seconds. For idle the duration applies to each phase. Skip
 the first line of timing data, which describes warmup. The test uses
 the real frame pump, H.264 encoder, Annex B converter, window credit
-and wire framing. The sink acknowledges each picture immediately.
+and wire framing. Outside link mode, the sink acknowledges each picture immediately.
 It saves no frames.
 
 During a later supervised session, compare the same windows active,
