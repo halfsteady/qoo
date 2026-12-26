@@ -540,7 +540,7 @@ void window_result(struct window *window, enum wire_result result) {
 	} else if (window->instance->viewer->said.input == WIRE_INPUT_NEVER) {
 		window->said |= 1 << WIRE_RESULT_NO_TURN | 1 << WIRE_RESULT_UNSUPPORTED;
 		say_of(app->bundle, "you can only look at %s for now. To use it from here, switch on "
-			"Allow typing and clicking from qoo in the Qoo menu at the Mac", name);
+			"Let qoo type and click in Qoo Mac Host at the Mac", name);
 	} else if (result == WIRE_RESULT_NO_TURN) {
 		say_of(app->bundle, "%s did not take that. If it is in front on the Mac, click "
 			"another app there; if it is on another Space, bring it back", name);

@@ -2195,7 +2195,7 @@ def test_mac_entry_in_the_launcher(s):
         s.helpers.append(s.viewer)
     pick()
     word = wait_for(lambda: s.cmd("notifications")["notifications"], "a word")[0]
-    assert "Start App Sharing" in word["body"] and word["summary"] == "The Mac studio", word
+    assert "Share My Apps via SSH" in word["body"] and word["summary"] == "The Mac studio", word
     wait_for(lambda: len(run.read(said).splitlines()) == 3, "it to look again", 12)
     assert len(s.cmd("notifications")["notifications"]) == 1 and s.viewer.poll() is None
     assert not any("-F" in l.split() for l in run.read(said).splitlines())

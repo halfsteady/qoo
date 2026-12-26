@@ -29,7 +29,8 @@ To build and test the Linux half: `./dev image`, then `./dev mac test`.
    what the Mac is to be called here. It shows the Mac's key, to be compared with
    what the Mac itself says, and prints one line for `~/.ssh/authorized_keys` there.
    With that line this machine can start the host and do nothing else on the Mac.
-3. **At the Mac**: open Qoo Mac Host, choose the apps, Start App Sharing.
+3. **At the Mac**: open Qoo Mac Host and add the apps. In its menu: **More**, **Share My
+   Apps via SSH**.
 4. **In qoo**: pick **Mac windows** in the Apps menu. Steps 3 and 4 may come in
    either order: it waits ten minutes. The apps shared there then join it in the
    menu, each with its own icon.

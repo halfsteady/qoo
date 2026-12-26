@@ -71,8 +71,8 @@ static bool wait_to_share(struct viewer *viewer) {
 		say(viewer->paired ?
 			"it is not here yet. Open Qoo Mac Host there and choose what to share. "
 			"Its windows open here by themselves in the next ten minutes" :
-			"it shares nothing yet. In the Qoo menu at the Mac choose Start App "
-			"Sharing. Its windows open here by themselves in the next ten minutes");
+			"it shares nothing yet. In the Qoo menu at the Mac choose More, Share My Apps "
+			"via SSH. Its windows open here by themselves in the next ten minutes");
 	}
 	viewer->parted = true;
 	return true;
