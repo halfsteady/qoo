@@ -9,10 +9,11 @@ Use a private qoo desktop. Anyone on it can see the window.
 qoo checkout on `main`, run
 
 ```sh
-git pull --ff-only && make -C mac/host PAIRING=1 install
+git pull --ff-only && make -C mac/host install
 ```
 
-Look for **Previous copy saved** and **Installed**. SSH setup and the app
+Check the last line for **Installed Qoo Mac Host (pairing and SSH)**.
+On replacement, look for **Previous copy saved** too. SSH setup and the app
 list stay in place. Rebuilding can affect existing macOS grants. Leave
 permissions alone. This view-only check needs neither Accessibility nor
 general Screen Recording access.

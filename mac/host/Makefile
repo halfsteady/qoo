@@ -96,12 +96,16 @@ input-app: build/qoo-input-probe input/Info.plist
 
 # The menu-bar host and the command-line picker share a session implementation.
 MENU = $(filter-out live/main.swift,$(LIVE)) $(filter-out menu/main.swift,$(wildcard menu/*.swift))
-# Separate binary paths prevent an opt-in build from leaking into a
-# subsequent ordinary build, even when the source timestamps match.
-PAIRING ?= 0
-HOST_BINARY = build/QooMacHost
+# Separate binary paths keep a previous build of the other variant out of the bundle.
+PAIRING ?= 1
 ifeq ($(PAIRING),1)
 HOST_BINARY = build/QooMacHostPairing
+HOST_MODE = pairing and SSH
+else ifeq ($(PAIRING),0)
+HOST_BINARY = build/QooMacHost
+HOST_MODE = SSH only
+else
+$(error PAIRING must be 1 (pairing and SSH) or 0 (SSH only))
 endif
 HOST_APP = build/Qoo Mac Host.app
 .PHONY: host-app check-menu
@@ -127,6 +131,7 @@ install:
 	python3 install_host.py check
 	$(MAKE) host-app
 	python3 install_host.py install
+	@echo "Installed Qoo Mac Host ($(HOST_MODE))"
 
 uninstall:
 	python3 install_host.py uninstall
