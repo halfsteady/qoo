@@ -11,7 +11,7 @@ $('copy').onclick = async () => {
     $('copied').textContent = 'Copied.';
   } catch { // (not over http, and a browser may say no: then it is there to be copied by hand)
     getSelection().selectAllChildren($('address'));
-    $('copied').textContent = 'Selected. Copy it with ⌘C.';
+    $('copied').textContent = 'Selected. Use Copy on your device.';
   }
 };
 
@@ -33,6 +33,8 @@ function showRequest(next) {
 }
 
 function showApp(app) {
+  // An older host may not provide all the download details.
+  if (!app?.least || typeof app.arch !== 'string' || !app.arch || !(app.size > 0)) app = null;
   $('get').hidden = !app;
   $('make').hidden = !!app;
   if (!app) return;
@@ -43,6 +45,14 @@ function showApp(app) {
     day.toLocaleDateString('en', { day: 'numeric', month: 'long', timeZone: 'UTC' }));
   $('unsigned').hidden = app.signed;
 }
+
+$('setup').onkeydown = event => {
+  const summary = $('setup').querySelector('summary');
+  if (event.key !== 'Escape' || summary.hidden || !$('setup').open) return;
+  event.preventDefault();
+  $('setup').open = false;
+  summary.focus();
+};
 
 let firstList = true;
 function showMacs(macs) {

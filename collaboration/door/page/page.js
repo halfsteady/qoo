@@ -232,6 +232,7 @@ function notice(text) {
 function entry(next, title, intro, main = false, accounts = null) {
   const manual = next === 'manual';
   const admitted = manual || next === 'in';
+  if (next !== 'in') $('connect-mac').hidden = true;
   const ask = next === 'new' || next === 'asked';
   if (manual && mode !== 'manual') field.value = read('name') || '';
   if (!manual) field.value = '';
@@ -389,6 +390,13 @@ function show(id) {
   else stopPolling();
 }
 
+$('accounts').onkeydown = event => {
+  if (event.key !== 'Escape' || event.isComposing || !$('accounts').open) return;
+  event.preventDefault();
+  $('accounts').open = false;
+  $('accounts').querySelector('summary').focus();
+};
+
 function controls(expanded) {
   $('quick').hidden = expanded || $('touch').hidden;
   $('quick-clipboard').hidden = expanded || $('clipboard').hidden;
@@ -406,7 +414,8 @@ function collapseLater() {
   clearTimeout(hideTimer);
   if (!active?.live) return;
   hideTimer = setTimeout(() => {
-    if (following || $('bar').matches(':focus-within, :hover')) return;
+    // A dialog returns focus to the control that opened it.
+    if (following || panel || $('keys').matches(':focus-within') || $('bar').matches(':focus-within, :hover')) return;
     controls(false);
   }, 3000);
 }
@@ -415,7 +424,18 @@ $('handle').onclick = event => {
   if (event.detail === 0) $('leave').focus();
   collapseLater();
 };
-$('bar').onpointerleave = $('bar').onfocusout = collapseLater;
+$('bar').onpointerleave = collapseLater;
+$('bar').addEventListener('focusout', collapseLater);
+$('controls').onkeydown = event => {
+  if (event.key !== 'Escape' || event.isComposing || $('bar').hidden) return;
+  event.preventDefault();
+  if (!$('keys').hidden) {
+    $('clipboard').focus();
+  } else {
+    controls(false);
+    $('handle').focus();
+  }
+};
 
 function fullscreenLabel() {
   const button = $('full');
@@ -471,7 +491,10 @@ let panel = null;
 function clearTransfer() {
   panel?.write?.cancel();
   panel = null;
-  $('transfer').close();
+  if ($('transfer').open) {
+    $('transfer').close();
+    collapseLater();
+  }
   $('outgoing').value = $('incoming').value = '';
   $('incoming').hidden = true;
   for (const status of $('transfer').querySelectorAll('[role=status]')) status.textContent = '';
@@ -516,7 +539,6 @@ function exceedsLimit(text) {
   const limit = 256 * 1024;
   return text.length > limit * 2 || (text.length > limit && [...text].length > limit);
 }
-const tooLong = 'Send up to 262,144 characters at once.';
 function transfer(command, direct, text) {
   if (!current(panel) || active[command]) return;
   const send = command === 'clip';
@@ -526,7 +548,7 @@ function transfer(command, direct, text) {
     return;
   }
   if (send && exceedsLimit(text)) {
-    status.textContent = tooLong;
+    status.textContent = 'Send up to 262,144 characters at once.';
     return;
   }
   active[command] = { target: panel, direct, status };
@@ -619,7 +641,7 @@ async function textReply(session, reply) {
   if (reply.ok !== true) status.textContent = error;
   else if (reply.to === 'clip') status.textContent = 'Sent. Paste in the remote app.';
   else if (typeof reply.text !== 'string' || !reply.text) status.textContent = 'The screen clipboard is empty.';
-  else if (exceedsLimit(reply.text)) status.textContent = tooLong;
+  else if (exceedsLimit(reply.text)) status.textContent = 'Copy up to 262,144 characters at once.';
   else {
     if (direct) {
       const copied = await copyToDevice(target, reply.text);
@@ -655,7 +677,10 @@ $('keys').onpointerdown = $('keys').onmousedown = event => event.preventDefault(
 function typingControls(session) {
   const input = $('typing');
   const { rfb } = session;
-  const ready = () => active === session && session.live && !session.paused && document.activeElement === input;
+  const keys = $('keys');
+  const live = () => active === session && session.live && !session.paused;
+  const ready = () => live() && document.activeElement === input;
+  const canPress = () => live() && (document.activeElement === input || keys.contains(document.activeElement));
   let ctrl = false;
   function arm(on) {
     ctrl = on;
@@ -663,15 +688,15 @@ function typingControls(session) {
   }
   // Ctrl stays local until the next key, then travels as a complete chord.
   function key(symbol, code) {
-    if (!ready()) return;
+    if (!canPress()) return;
     if (!ctrl) return rfb.sendKey(symbol, code);
     arm(false);
     rfb.sendKey(0xffe3, 'ControlLeft', true);
     try { rfb.sendKey(symbol, code); }
     finally { rfb.sendKey(0xffe3, 'ControlLeft', false); }
   }
-  $('keys').onclick = event => {
-    if (!ready()) return;
+  keys.onclick = event => {
+    if (!canPress()) return;
     if (event.target === $('ctrl')) return arm(!ctrl);
     const code = event.target.dataset.key;
     if (code) key(keysyms[code], code);
@@ -697,15 +722,24 @@ function typingControls(session) {
   input.onfocus = () => {
     stopFollowing();
     reset();
-    $('keys').hidden = false;
+    keys.hidden = false;
     tip('Select a text field in the remote app, then choose Type. Your words go straight into the app.', 'seenTypeTip');
   };
   let committed;
-  input.onblur = () => {
+  // Shift+Tab from Type reaches the extra keys. Keep Ctrl armed
+  // while moving between the keys and the field, just as on a tap.
+  function leaveTyping(event) {
+    if (event.relatedTarget === input || keys.contains(event.relatedTarget)) return;
     arm(false);
+    keys.hidden = true;
+    collapseLater();
+  }
+  keys.addEventListener('focusout', leaveTyping);
+  session.stopTyping = () => keys.removeEventListener('focusout', leaveTyping);
+  input.onblur = event => {
     committed = null;
     input.value = '';
-    $('keys').hidden = true;
+    leaveTyping(event);
   };
   input.ondrop = event => event.preventDefault();
   function rejectPaste(event) {
@@ -1153,7 +1187,10 @@ function stop({ keepFullscreen = false } = {}) {
   $('clipboard').hidden = true;
   $('display').replaceChildren();
   $('typing').blur();
+  session?.stopTyping?.();
   $('keys').onclick = null;
+  $('keys').hidden = true;
+  $('ctrl').setAttribute('aria-pressed', 'false');
   $('touch').hidden = true;
   $('typing').value = '';
   $('typing').replaceWith($('typing').cloneNode(false));

@@ -70,12 +70,42 @@ async function deviceClipboard(browser, serve) {
   const calls = () => page.evaluate(() => calls);
   const paste = page.getByRole('button', { name: 'Paste from this device' });
   const copy = page.getByRole('button', { name: 'Copy to this device' });
+  await page.clock.install();
   await open('http');
   assert(await page.isVisible('#outgoing') && await paste.isHidden());
   assert.match(await page.innerText('#transfer'), /HTTPS/);
   assert.deepEqual(await calls(), []);
   await open('https');
   assert(await page.isHidden('#outgoing'));
+  // The expanded controls must outlast the dialog. Escape returns to
+  // the button, even after the usual three-second collapse delay.
+  await page.mouse.move(1, 1);
+  await page.clock.fastForward(3100);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#clipboard:focus');
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForSelector('#typing:focus');
+  for (const id of ['ArrowRight', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'Ctrl', 'Tab', 'Escape']) {
+    await page.keyboard.press('Shift+Tab');
+    const button = id === 'Ctrl' ? '#ctrl' : '[data-key=' + id + ']';
+    await page.waitForSelector(button + ':focus-visible');
+    if (id === 'Ctrl' || id === 'Tab') await page.keyboard.press('Enter');
+  }
+  assert.deepEqual(await page.evaluate(() => view.keys),
+    [[0xffe3, 'ControlLeft', true], [0xff09, 'Tab'], [0xffe3, 'ControlLeft', false]]);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Space');
+  assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'true');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'false');
+  assert(await page.isHidden('#keys') && await page.isVisible('#clipboard:focus'));
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#handle:focus');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#leave:focus');
+  await page.press('#clipboard', 'Enter');
+  await page.waitForSelector('#transfer');
   for (const [width, height] of [[1280, 800], [390, 844]]) {
     await page.setViewportSize({ width, height });
     assert(await paste.isVisible() && await copy.isVisible());
@@ -106,10 +136,10 @@ async function deviceClipboard(browser, serve) {
   assert.equal(await page.inputValue('#incoming'), '');
   await paste.tap();
   await page.evaluate(() => readDone('🙂'.repeat(262145)));
-  await page.getByText(/262,144/).waitFor();
+  await page.getByText('Send up to 262,144 characters at once.').waitFor();
   await copy.tap();
   await reply({ to: 'copy', ok: true, text: 'x'.repeat(262145) });
-  await page.locator('#received-direct').filter({ hasText: '262,144' }).waitFor();
+  await page.locator('#received-direct').filter({ hasText: 'Copy up to 262,144 characters at once.' }).waitFor();
   assert.equal(await page.evaluate(() => copied), 'Qoo 🍵');
   await paste.tap();
   await page.evaluate(() => readDone(''));

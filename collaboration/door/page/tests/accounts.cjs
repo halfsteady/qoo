@@ -23,7 +23,9 @@ const id = digit => digit.repeat(16);
 async function accounts(page, phone) {
   const base = 'https://qoo.invalid', root = path.join(__dirname, '..');
   const you = { login: 'sam@example.com', name: 'Sam', state: 'in', admin: true, owner: true, color: '#8ff2d8' };
-  const here = { ok: true, signin: true, you, main: true, people: [{ name: 'Sam', color: '#8ff2d8' }], yours: [] };
+  const here = { ok: true, signin: true, you, main: true, people: [
+    { name: 'Morgan Summers with a long name', color: '#8ff2d8', desktop: 'Desktop 2', admin: true }
+  ], yours: [] };
   const sockets = [], probes = [], errors = [];
   let refuse = '', silent = false, viewerRequests = 0, unavailable = 0, oldDoor;
   if (phone) await page.addInitScript(() => {
@@ -90,6 +92,8 @@ async function accounts(page, phone) {
   await visible('#accounts summary');
   assert(await page.isHidden('#account') && await page.isHidden('#accounts-count'));
   await picture('none');
+  assert(await page.locator('#people .place bdi').evaluate(el =>
+    el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) * 2), 'A long name leaves room for Desktop');
 
   // Nobody but the owner sees anything of it, whatever the reply says.
   here.yours = [{ id: id('a'), name: 'Coding', color: '#f5c461', here: false, desktop: null }];
@@ -336,6 +340,12 @@ async function accounts(page, phone) {
   await visible('#account-error');
   await page.waitForFunction(() => document.querySelector('#account-error').getBoundingClientRect().bottom <= innerHeight);
   await picture('too-long');
+  await page.keyboard.press('Escape');
+  await visible('#accounts summary:focus-visible');
+  assert(await page.isHidden('#account'));
+  await page.keyboard.press('Enter');
+  await visible('#account');
+  assert.equal(await page.inputValue('#account'), 'W'.repeat(40));
 
   // Only a confirmed restart of this session brings the page back by itself.
   const account = here.yours[1];

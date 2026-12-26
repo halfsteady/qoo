@@ -22,7 +22,7 @@ async function pairing(page, width) {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== base) return route.abort();
     const at = url.pathname;
-    if (at === '/api/here') return route.fulfill({ json: here });
+    if (at === '/api/here') return route.fulfill(unavailable ? { status: 503 } : { json: here });
     if (at === '/api/macs') {
       if (unavailable) return route.fulfill({ status: 503, body: 'The list is unavailable.' });
       if (request.method() === 'POST') {
@@ -60,7 +60,14 @@ async function pairing(page, width) {
   await page.reload();
   await visible('#connect-mac');
   await fits();
-  await page.click('#connect-mac');
+  const refreshAccess = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  unavailable = true;
+  await refreshAccess();
+  await hidden('#connect-mac');
+  unavailable = false;
+  await refreshAccess();
+  await visible('#connect-mac');
+  await page.press('#connect-mac', 'Enter');
   await visible('#code');
   assert.equal(page.url(), base + '/mac');
   if (width <= 730) await page.click('#setup summary');
@@ -74,6 +81,7 @@ async function pairing(page, width) {
   assert.equal(await page.innerText('#macs .status'), 'Offline');
   // Without a copy to hand out it says how to build one. With one, that is all it offers.
   assert.match(await page.innerText('#make'), /make -C mac\/host install/);
+  assert.match(await page.innerText('#make'), /unavailable/);
   assert(await page.isHidden('#get'));
   await fits();
   state.app = { size: 2516582, least: '15.2', arch: 'arm64', signed: false };
@@ -85,7 +93,13 @@ async function pairing(page, width) {
   await page.getByText('macOS 15.2 or later, Apple silicon, 2.4 MB, built on December 1', { exact: true }).waitFor();
   assert.match(await page.innerText('#unsigned'), /Open Anyway/);
   await fits();
-  state.app = { ...state.app, signed: true };
+  const app = state.app;
+  state.app = { least: app.least, size: app.size };
+  await visible('#make');
+  assert(await page.isHidden('#get') && await page.isHidden('#notice'));
+  assert.equal(await page.innerText('#code'), '012345');
+  state.app = { ...app, signed: true };
+  await visible('#get');
   await hidden('#unsigned');
   state.app = { ...state.app, signed: false };
   await visible('#unsigned');
@@ -143,6 +157,11 @@ async function pairing(page, width) {
   if (width <= 730) {
     assert(await page.isVisible('#setup summary') && await page.isHidden('#address'));
     assert(await page.locator('#macs').evaluate(el => el.getBoundingClientRect().top < innerHeight));
+    await page.press('#setup summary', 'Enter');
+    await visible('#address');
+    await page.press('#copy', 'Escape');
+    await visible('#setup summary:focus-visible');
+    assert(await page.isHidden('#address'));
   }
   assert.match(await page.innerText('#match'), /Mac ID/);
   const chosen = page.getByRole('button', { name: 'Remove Kitchen (bbbbbb)' });

@@ -37,7 +37,7 @@
         <p>Run your apps on the Mac and open their windows in qoo.</p>
         <noscript>Enable JavaScript to manage your Macs.</noscript>
         <p id="notice" role="alert" hidden></p>
-        <p id="plain" hidden>The app on your Mac only connects to an https address, and this page came by http. Share qoo with <strong>--secure</strong> first, then open its https address here.</p>
+        <p id="plain" hidden>Your Mac needs an HTTPS address. This page uses HTTP. Share qoo with <strong>--secure</strong>, then open the HTTPS address here.</p>
         <div id="pending" aria-live="polite"></div>
         <template id="request">
           <section aria-labelledby="request-title">
@@ -56,18 +56,20 @@
           <div class="build" id="get" hidden>
             <a class="primary" href="/mac/app" download>Download for Mac</a>
             <p id="about"></p>
-            <p>Open the file, then drag <strong>Qoo Mac Host</strong> into <strong>Applications</strong> and open it there.</p>
+            <p>Open the file, then drag <strong>Qoo Mac Host</strong> into <strong>Applications</strong>.</p>
             <p id="unsigned">The first time, macOS says it could not check the app. Press <strong>Done</strong>, then go to <strong>System Settings → Privacy &amp; Security</strong>, scroll down and press <strong>Open Anyway</strong>.</p>
           </div>
           <div class="build" id="make">
-            <p>Get the app first. Run this in the qoo folder on your Mac. It builds <strong>Qoo Mac Host</strong> and puts it into Applications in your home folder.</p>
+            <p>The Mac download is unavailable here. To build <strong>Qoo Mac Host</strong>, run this command in the qoo folder on your Mac. You’ll find the app in <strong>Applications</strong> in your home folder.</p>
             <code>make -C mac/host install</code>
           </div>
           <ol>
-            <li><div>Open <strong>Qoo Mac Host</strong>. Under <strong>Connect to qoo</strong>, paste this address. It is remembered.<div class="copy"><code id="address"></code><button id="copy" type="button">Copy</button></div><span id="copied" role="status"></span></div></li>
-            <li><div>Press <strong>Review Site</strong>, then <strong>Get Pairing Code</strong>. This page opens on the Mac. If both codes match, approve.</div></li>
-            <li><div>On the Mac, under <strong>Share</strong>: <strong>Choose…</strong> is for one window, to look at. <strong>Start</strong> is for whole apps, and for typing where it works. The access it needs is further down in the same window.</div></li>
-            <li><div>In qoo, open <strong>Apps → Mac windows</strong> on the desktop you want, then choose the window on the Mac. Anyone who shares that desktop may see it.</div></li>
+            <li><div>Open <strong>Qoo Mac Host</strong> on your Mac. Paste this address under <strong>Connect to qoo</strong>.<div class="copy"><code id="address"></code><button id="copy" type="button">Copy</button></div><span id="copied" role="status"></span></div></li>
+            <li><div>Press <strong>Review Site</strong>. Check the address and Mac name, then press <strong>Get Pairing Code</strong>. Approve in the browser only if the site, name and six digits match.</div></li>
+            <li><div>On your Mac, choose what to share.
+              <p><strong>One window</strong> is for viewing only. Press <strong>Choose…</strong>.</p>
+              <p>For <strong>My apps</strong>, use <strong>Add Apps…</strong> and switch on the apps you want. Check Screen Recording under <strong>Access on this Mac</strong>, then press <strong>Start</strong> and confirm. See <strong>Typing and clicking</strong> for input options.</p></div></li>
+            <li><div>In qoo, open <strong>Apps → Mac windows</strong> on the desktop you want. If you chose <strong>One window</strong>, pick it on the Mac now. Other people on that desktop may see what you share.</div></li>
           </ol>
         </details>
         <a class="back" href="/">← Back to qoo</a>

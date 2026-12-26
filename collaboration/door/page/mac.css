@@ -31,6 +31,7 @@ ol li {
   counter-increment: steps; align-items: flex-start; gap: 12px; font-weight: 400;
   min-height: 0; padding: 0; border: 0; text-wrap: pretty;
 }
+ol li p { margin-top: 8px }
 ol li::before {
   content: counter(steps); color: var(--accent); background: var(--hover); border-radius: 50%;
   display: grid; place-items: center; flex: none; width: 26px; height: 26px; font-size: 14px; font-weight: 650;
