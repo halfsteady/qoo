@@ -19448,6 +19448,23 @@ def test_homes_on_a_phone(s):
     s.alive()
 
 
+def test_move_just_one_window(s):
+    """Mine offers the selected window first, and never offers a dead end."""
+    alex = Own(s, "Alex", "390x844", home=True)
+    c = alex.cursor
+    w = s.spawn_window(c, "foot -T notebook -w 320x250 -e cat")["id"]
+    s.cmd("sheet", c, "mine", w)
+    rows = mine_rows(s, c)
+    assert rows["move"]["y"] < rows["home-who"]["y"] and "this window" in rows["move"]["label"]
+    for d in range(1, 5):
+        level(s, c, "desktop", screen_name(s), d, "nothing")
+    wait_for(lambda: "move" not in mine_rows(s, c), "no destination")
+    assert "home-who" in mine_rows(s, c) and "No shared desktop" in json.dumps(sheet(s, c))
+    level(s, c, "desktop", screen_name(s), 2, "all")
+    wait_for(lambda: "move" in mine_rows(s, c), "a new destination")
+    s.alive()
+
+
 def test_homes_in_mine(s):
     """Mine has what is at home first. Sharing one of those starts with who may come there;
     then it can still be kept from them, or from one of them."""
@@ -29769,6 +29786,7 @@ TESTS = [
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
     test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
+    test_move_just_one_window,
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
     test_homes_unreadable, test_homes_unbound, test_homes_signed_again,

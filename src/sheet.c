@@ -1043,6 +1043,22 @@ void qoo_sheet_renumber(struct qoo_output *output, int index, int by) {
 	}
 }
 
+/* Same destinations in Mine and in the ordinary window menu. */
+static bool destination(struct qoo_cursor *by, struct qoo_toplevel *window,
+		struct qoo_output *desks, int d) {
+	return may_do(by->server, by, ACT_WIN_SEND_PLACE, window->id, d, desks->wlr_output->name);
+}
+
+bool qoo_window_can_move_out(struct qoo_cursor *by, struct qoo_toplevel *window) {
+	if (!by->own || !window->output || !window->output->home || window->sticky ||
+			window->fullscreen) return false;
+	struct qoo_output *desks = qoo_cursor_desks(by);
+	for (int d = 0; desks && d < desks->ndesktops; d++) {
+		if (destination(by, window, desks, d)) return true;
+	}
+	return false;
+}
+
 static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 		struct qoo_cursor *by) {
 	struct qoo_toplevel *toplevel = qoo_toplevel_by_id(server, sheet->window);
@@ -1125,7 +1141,7 @@ static bool build_window_menu(struct qoo_sheet *sheet, struct qoo_server *server
 		}
 		bool said = false;
 		for (int d = 0; desks && d < desks->ndesktops; d++) {
-			if (!may_do(server, by, ACT_WIN_SEND_PLACE, toplevel->id, d, desks->wlr_output->name)) {
+			if (!destination(by, toplevel, desks, d)) {
 				continue;
 			}
 			char id[48], label[96], name[40];

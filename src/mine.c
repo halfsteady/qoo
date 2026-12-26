@@ -609,28 +609,36 @@ static void build_share(struct qoo_qooers *app, struct qoo_toplevel *window) {
 	bool shut = home && !qoo_home_shared(home), manage = home && qoo_home_manage(by_of(app), home);
 	if (home) {
 		char whose[140];
-		qoo_home_words(home, by_of(app), whose, sizeof(whose), false);
+		if (qoo_home_owner(home) == by_of(app)->who) {
+			qoo_desktop_label(home, 0, whose, sizeof(whose));
+		} else {
+			qoo_home_words(home, by_of(app), whose, sizeof(whose), false);
+		}
 		snprintf(title, sizeof(title), shut ?
 			"This window is on %.100s. Only the desktop owner and admins have access." :
 			"These settings apply to people with access to %.100s.", whose);
-		y = qoo_page_text(app, PANE_PAGE, title, x, y, w) + 10;
+		y = qoo_page_text(app, PANE_PAGE, title, x, y, w) + 14;
+		if (manage && shut) {
+			const char *note = window->fullscreen ? "Leave full screen to move just this window." :
+				"No shared desktop is available for this window.";
+			if (qoo_window_can_move_out(by_of(app), window)) {
+				const char *label = "Move just this window…";
+				qoo_page_button(app, PANE_PAGE, DO_WIN_MENU, "move", label, STRONG, x, y,
+					qoo_page_button_width(app, label))->window = window->id;
+				y += h + 8;
+				note = "Choose a shared desktop. Other windows stay here.";
+			}
+			y = qoo_page_text(app, PANE_PAGE, note, x, y, w) + 20;
+		}
 		if (manage) {
-			const char *label = shut ? "Share the whole desktop…" : "Who may come there…";
-			qoo_page_button(app, PANE_PAGE, DO_HOME_WHO, "home-who", label, shut ? STRONG : PLAIN, x, y,
+			const char *label = shut ? "Share the whole desktop…" : "Manage desktop access…";
+			qoo_page_button(app, PANE_PAGE, DO_HOME_WHO, "home-who", label, PLAIN, x, y,
 				qoo_page_button_width(app, label))->window = window->id;
 			y += h + 8;
 			y = qoo_page_text(app, PANE_PAGE, "Desktop sharing applies to every window on it.", x, y, w) + 14;
 		}
 	}
 	if (shut) {
-		if (manage) { // (its menu has the ways out)
-			const char *label = "Move only this one…";
-			qoo_page_button(app, PANE_PAGE, DO_WIN_MENU, "move", label, PLAIN, x, y,
-				qoo_page_button_width(app, label))->window = window->id;
-			y += h + 8;
-			qoo_page_text(app, PANE_PAGE, "Move this window to a shared desktop. The rest stay private.",
-				x, y, w);
-		}
 		app->full[PANE_PAGE] += 12;
 		add_last(app, "This desktop is private.", DO_NOTHING, "", "", window->id);
 		return;
