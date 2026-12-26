@@ -1179,6 +1179,27 @@ void qoo_reopen_forget(struct qoo_cursor *cursor) {
 	qoo_panel_update(cursor->server);
 }
 
+/* The next one who is given that number at the main screen is somebody else: what the
+ * one before had open is not theirs to have back. */
+void qoo_reopen_removed(struct qoo_server *server, uint32_t seat) {
+	struct qoo_reopen *r = server->reopen;
+	char key[44];
+	snprintf(key, sizeof(key), "c:%u", seat);
+	for (int i = 0; r && i < r->count; i++) {
+		if (!strcmp(r->offers[i].place.person, key)) {
+			r->offers[i].place.id[0] = '\0';
+		}
+	}
+	for (int i = 0; r && i < LIMIT; i++) {
+		if (!strcmp(r->gone[i].place.person, key)) {
+			r->gone[i].place.id[0] = '\0';
+		}
+	}
+	if (r) {
+		qoo_reopen_changed(server);
+	}
+}
+
 static int by_place(const void *a, const void *b) {
 	const struct qoo_back *p = a, *q = b;
 	int order = p->at - q->at;
