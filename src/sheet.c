@@ -447,7 +447,7 @@ static void add_who_rows(struct qoo_sheet *sheet, struct qoo_server *server,
 		&output->desktop_access[desktop];
 	struct qoo_person *owner = output && output->home ? qoo_home_owner(output) : NULL;
 	bool home = output && output->home;
-	add_header(sheet, toplevel ? "Who may do what with it" : home ? "Who else may come here" :
+	add_header(sheet, toplevel ? "Who may do what with it" : home ? "Share this desktop" :
 		"Who may do what on it");
 	enum qoo_level usual = toplevel ? qoo_level_everyone(toplevel) : qoo_level_chosen(server, false);
 	enum qoo_level all = toplevel ? qoo_window_said(by, toplevel, 0) : access->everyone;
@@ -734,11 +734,11 @@ static bool build_desktop_menu(struct qoo_sheet *sheet,
 	struct qoo_output *back = output->home && !manage && there && own ? qoo_home_of(by->who) : NULL;
 	struct qoo_output *main = there && by && by->visits ? qoo_cursor_desks(by) : NULL;
 	struct sheet_row *row = add_item(sheet, back || main ? "back" : "go", main ? "Back to the main screen" :
-		back ? "Back to your own desktop" : "Go to this desktop", ACT_DESK_GO);
+		back ? "Back to your own desktop" : there ? "You’re here" : "Go to this desktop", ACT_DESK_GO);
 	row->disabled = there && !back && !main;
 	if (home && !manage && qoo_home_owner(output)) {
 		char line[120];
-		snprintf(line, sizeof(line), "It is shared with you. What you may do here: %s.",
+		snprintf(line, sizeof(line), "Shared with you  ·  %s",
 			qoo_level_short(qoo_level_on(by->who, output, d, NULL)));
 		add_text(sheet, line);
 	} else if (home && manage && qoo_home_owner(output) == by->who && !qoo_home_shared(output)) {
@@ -1240,7 +1240,7 @@ static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
 	int screens = wl_list_length(&server->outputs);
 	struct qoo_output *at = NULL;
 	int on = about ? qoo_cursor_desktop(about, &at) : 0;
-	char name[48], line[160], id[48];
+	char name[96], line[160], id[48];
 	if (at && !before_them(by, at, on) && !who->outside &&
 			qoo_desktop_open_to(at, on, by)) {
 		qoo_desktop_words(at, on, by, name, sizeof(name), false);

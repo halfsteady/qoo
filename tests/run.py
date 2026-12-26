@@ -18805,6 +18805,19 @@ def test_homes_in_the_bar(s):
     s.alive()
 
 
+def test_home_menu_names(s):
+    """An existing destination says why Go is unavailable. Another person's
+    long name leaves room for the full description of their desktop."""
+    name = "Alexandra Chen-Henderson Rodriguez"
+    alex = Own(s, name, "390x844", home=True)
+    tap(alex, "desktops", 1)
+    click_row(s, "this", alex.cursor)
+    here = sheet_row(s, "go", alex.cursor)
+    assert not here["enabled"] and here["label"] == "You’re here", here
+    s.cmd("sheet", 1, "person", alex.who)
+    assert f"{name}’s own desktop" in sheet_row(s, "go")["label"]
+
+
 def test_homes_menu(s):
     """How a home is, is for its owner and admins to say, in its menu; a visitor can only go
     there. Nobody can remove one, or make a second."""
@@ -18966,7 +18979,7 @@ def test_homes_shared_with_somebody(s):
     assert where(s, kim) == (alex.who, 1)
     tap(kim, "homes", 1, "right")
     rows = sheet(s, kim.cursor)["rows"]
-    assert any(r["label"] == "It is shared with you. What you may do here: Look only." for r in rows), rows
+    assert any(r["label"] == "Shared with you  ·  Look only" for r in rows), rows
     assert not [r for r in rows if r["id"] == "go"]
     click_row(s, "back", kim.cursor)
     assert where(s, kim) == (kim.who, 1)
@@ -28598,7 +28611,7 @@ TESTS = [
     test_homes_reopen_full_and_pinned, test_homes_atomic_save, test_homes_single_writer,
     test_homes_reserved_records, test_homes_widget_page,
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
-    test_homes_in_the_bar, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
+    test_homes_in_the_bar, test_home_menu_names, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
     test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
