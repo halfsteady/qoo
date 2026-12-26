@@ -1,52 +1,62 @@
 # Use this Mac while nobody is at it
 
-**Proposal for review. Off by default.** The simulation runs only under
-`make check-foreground`. It has no Mac input or window APIs. Background
-TextEdit editing stays separate. Unsupported input never switches modes.
+**Proposal only.** Leave real input disabled. A browser, Outlook, Claude,
+ChatGPT, VS Code and WhatsApp each need separate owner approval and
+testing. No app has passed this check.
 
-## A local choice
+> **Use this Mac while nobody is at it** · Off
+>
+> This viewer and its agents can bring the chosen window to the front,
+> move the pointer, click and type on this Mac. Anyone here can see the
+> changes. Use the mouse or keyboard to take over.
 
-The owner would select one checked app and one window for the current
-viewer, review that the viewer and its agents could move the pointer and
-take focus, then turn on the switch locally. The menu bar would always
-show **Qoo · Waiting for idle** or **Qoo · In use** and offer **Stop**.
-The trial uses 60 seconds of simulated inactivity. A viewer cannot start it,
-restart it, or change the target. Never remember it across a disconnect,
-Stop, sleep, lock, account change, permission loss, app restart or reboot.
+**Who can enable it.** Only someone at the Mac, for one connected viewer,
+one checked app and one visible window. Pairing and SSH grant no control.
+Keep **Share One Window…** in the
+[system picker](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker)
+view only. Require app sharing with Screen Recording, Accessibility for
+the target and verified local activity monitoring, including
+[Input Monitoring](https://support.apple.com/guide/mac-help/mchl4cedafb6/mac)
+where needed. Never escalate from background TextEdit input automatically.
+No saved switch, including with Share on Launch.
 
-## Conditions for a turn
+**Waiting.** Show **Qoo · Waiting for idle** with **Stop** always available.
+Count 60 continuous quiet seconds after consent, then require a fresh
+viewer request. Discard early requests. The
+[Quartz idle clock](https://developer.apple.com/documentation/coregraphics/cgeventsource/secondssincelasteventype%28_%3Aeventtype%3A%29)
+cannot tell whether someone is watching. Require activity coverage both
+inside Qoo and in other apps. Keep no key values or pointer history.
 
-Require positive evidence of the active unlocked login, an awake display,
-current permissions, a verified app launch, one visible shared window,
-fresh geometry, no local activity, and no secure input, password field,
-system prompt or unexpected overlay. Missing evidence means stop. An
-[activation request](https://developer.apple.com/documentation/appkit/nsrunningapplication/activate(from:options:))
-can fail or raise a different window. After a request, wait for verified
-focus. Discard the original action. Immediately before each new action,
-check the target again. Never forward the action to a different window.
+**Qoo · Checking window.** The app must come forward on the current Space.
+[Activation](https://developer.apple.com/documentation/appkit/nsrunningapplication/activate%28from%3Aoptions%3A%29)
+is a request. Discard the initiating action. Verify the same app launch,
+[focused window](https://developer.apple.com/documentation/applicationservices/kaxfocusedwindowattribute),
+control and fresh geometry before accepting any new action. Show
+**Qoo · In use**. Never wake, unlock, switch Spaces, type into secure
+fields, handle permission dialogs or act through overlays. Stop on
+missing evidence, unknown controls, secure input, focus change, a dark
+display, Space change, sleep, lock, user switch, lost monitoring,
+permission loss or disconnect. Exclude cross-window drags and helper
+processes. A menu or popup ends the turn. Never guess its
+parent from proximity or a matching name.
 
-The first local interaction ends the turn, cancels pending work and
-clears the simulated holds. Never replay work after the owner returns.
-Reject another actor while keys or buttons are held. Under the existing
-wire return RESULT 1 for denied, 2 for stale geometry, 4 for dropped
-pending work, exactly once per sequence. Send one NOTICE per contention
-episode saying “Someone else is using this window.” On takeover, return
-to view only and send “Input stopped because someone is using the Mac.”
-No actor names, key values or typed text in notices.
+**Someone returns.** The first observed local or ambiguous key, pointer,
+button, scroll or trackpad activity cancels every phase. Stop accepting
+actions in that same step, discard pending work, clear simulated holds
+and tell the viewer “Input stopped because someone is using the Mac.”
+Never suppress local input, replay work or resume without local consent.
+[Global monitors](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents%28matching%3Ahandler%3A%29)
+are asynchronous. There is no guaranteed cutoff in milliseconds. A focus
+change or password prompt can race delivery. A button release could
+complete a drag in the wrong window. These are blockers for live input.
 
-## Limits before any live trial
+**Finishing.** Leave the pointer alone. Only on a clean viewer finish,
+if locally requested, consider restoring the exact previous window once
+while the target still has focus, both windows remain verified on the
+same desktop and nothing is held. Never restore after takeover or Stop.
+Document edits, sent messages and window changes remain.
 
-The [Quartz elapsed-time API](https://developer.apple.com/documentation/coregraphics/cgeventsource/secondssincelasteventtype%28_%3Aeventtype%3A%29)
-alone cannot prove the owner is absent. Sampling leaves a race with
-a local action, a focus change or a password prompt. A foreground check
-and event delivery are separate operations. Releasing a button in the
-wrong window could complete a drag there. Before any live implementation
-we need evidence of physical takeover, reliable protection of sensitive
-controls and safe release of only this viewer’s holds. Until then, keep
-real event delivery disabled. Never block or suppress local input.
-
-Menus and pop-ups need a separately captured surface, verified owner
-and unambiguous parent, position, stacking and lifetime. Suspend parent
-input while one is present. Do not infer ownership from proximity or
-a matching name. System dialogs, helper processes, cross-window drags,
-unidentified overlays and hidden targets stay out of scope.
+**Simulation.** `make check-foreground` uses invented observations only.
+Retain exclusive holds and one contention notice per episode. A future
+viewer should get one RESULT per sequence (1 denied, 2 stale geometry,
+4 dropped), without names, key values or typed text.
