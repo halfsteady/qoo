@@ -48,7 +48,11 @@ import Foundation
         try check(AccessKind.control.settings(split).query == nil && AccessReport.usesAppList(split))
         let unpaired = HostState(pairing: true, count: 2, access: full)
         try check(!unpaired.canStart && !unpaired.canStartApps)
-        try check(unpaired.oneReason.contains("Connect"))
+        try check(unpaired.oneReason.contains("Connect") && unpaired.siteRows.isEmpty)
+        var pending = HostState(pairing: true, origin: "https://qoo.example", count: 2)
+        try check(pending.appsReason == "Checking access on this Mac…" && !pending.canStartApps)
+        pending.checkingSite = true
+        try check(!pending.canEditSite && !pending.canStart && pending.siteRows == [.address, .actions])
         try check(!HostState(pairing: true, origin: "https://qoo.example", access: full).canStartApps)
         for phase in Sharing.Phase.allCases {
             for sharingApps in [false, true] {
@@ -56,6 +60,8 @@ import Foundation
                                       sharingApps: sharingApps, count: 2, hasTextEdit: true,
                                       connected: true, access: full)
                 try check(state.sections == [.state, .share, .apps, .typing, .access])
+                try check(state.siteRows == [.address, .actions])
+                try check(state.canEditSite == (phase == .idle))
                 try check(state.menu == [.state, .open, .one, .apps, .stop, .more, .quit])
                 try check(state.more == [.check, .report, .awake, .one, .apps, .launch, .account, .viewer, .selection])
                 try check(state.canType == (sharingApps && phase == .connected))

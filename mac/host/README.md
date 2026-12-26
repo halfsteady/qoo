@@ -42,8 +42,11 @@ automatic sharing on launch. Review your choices before enabling it again.
 
 1. With one saved site, check its address and Mac ID, then skip to step 4.
    With several, choose from **Saved Sites** and skip to step 4.
-   To switch, use **Another Site**.
-   Discovery looks up the attributes of this host’s Keychain items.
+   The site stays visible during sharing. After you stop, the host checks
+   that the site is still saved and keeps it selected. To switch sites,
+   choose **Another Site** while idle. Closing the window lets a pending
+   site lookup finish so you can use the menu. These lookups read only
+   the attributes of this host’s Keychain items.
 2. For a new site use **Paste** or ⌘V under **Connect to qoo**. Enter the
    full HTTPS site, such as `https://computer.example:6082`, without a page
    or sign-in details. Choose **Review Site**. Check the site and Mac name
@@ -88,7 +91,7 @@ with invented values for each pairing step, error and sharing phase, SSH
 launch, short screens and lists of up to ten apps. The renderer uses
 placeholder icons and an inert Paste control and creates no window.
 It checks the ⌘V menu binding and reports the outer window height for
-two and ten apps. Live keyboard focus, clipboard behavior, VoiceOver
+two, five and ten apps. Live keyboard focus, clipboard behavior, VoiceOver
 speech and system prompts still need a manual check.
 
 Return reviews the address or requests a code. It never starts sharing
@@ -241,6 +244,8 @@ choices cancels an outstanding check.
    empty. Choose one or more signed applications. **Allow These Apps**
    checks them together. **Add Without Allowing** leaves them unchecked.
    The choices persist locally. Sharing starts off by default.
+   The list grows to five rows. Scroll inside the list for more apps.
+   On smaller screens scroll the window to reach the access controls.
 2. Choose **Qoo → More → Share My Apps via SSH…** and review the names. Viewers using this
    Mac account can list and open the checked apps. With Screen Recording
    access for **Qoo Mac Host** they can see **all windows of those apps**,

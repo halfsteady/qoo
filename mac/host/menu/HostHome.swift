@@ -21,7 +21,20 @@ import SwiftUI
 
 struct HostHome: View {
     static let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
-    static let size = CGSize(width: 560, height: 650)
+    private static let rowHeight: CGFloat = 42
+    private static let maxRows = 5
+
+    // Use the full saved list, including disabled apps. Sharing and access
+    // changes must never resize the window.
+    static func size(apps: Int, visibleHeight: CGFloat? = nil) -> CGSize {
+        let rows = min(maxRows, max(2, apps))
+        var height = 578 + CGFloat(rows) * rowHeight
+        if let visibleHeight {
+            let titleBar = NSWindow.frameRect(forContentRect: .zero, styleMask: style).height
+            height = min(height, max(420, visibleHeight - titleBar - 16))
+        }
+        return CGSize(width: 560, height: height)
+    }
 
     @ObservedObject var model: HomeModel
     @ObservedObject var guide: PermissionGuide
@@ -35,13 +48,13 @@ struct HostHome: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: gap) {
                     #if QOO_PAIRING || QOO_PREVIEW
-                    if let setup = model.setup, state.idle { PairView(model: setup) }
+                    if let setup = model.setup { PairView(model: setup, state: state) }
                     #endif
                     ForEach(state.sections, id: \.self) { section in
                         switch section {
                         case .state: EmptyView() // pinned above the scroll area
                         case .share: group("Share") { share }
-                        case .apps: group("Apps", hint: model.apps.count > 2 ? "Scroll for all \(model.apps.count) apps" : nil) { choices }
+                        case .apps: group("Apps", hint: model.apps.count > Self.maxRows ? "Scroll for all \(model.apps.count) apps" : nil) { choices }
                         case .typing: group("Typing and clicking") { typing }
                         case .access: access
                         }
@@ -62,7 +75,7 @@ struct HostHome: View {
                 .frame(width: 36, height: 36).background(.quaternary, in: Circle()).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(state.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text(verbatim: state.detail).foregroundStyle(.secondary).lineLimit(2)
+                Text(verbatim: state.detail).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
                     .truncationMode(.middle).help(state.detail).textSelection(.enabled)
             }
             Spacer(minLength: 4)
@@ -141,11 +154,12 @@ struct HostHome: View {
                             Toggle(app.name, isOn: Binding(get: { app.enabled }, set: { _ in model.action(.toggle(app.id)) }))
                                 .labelsHidden().toggleStyle(.switch).controlSize(.small)
                         }
-                        .frame(height: 36).padding(.horizontal, 12)
+                        .frame(height: Self.rowHeight).padding(.horizontal, 12)
                     }
                 }
             }
-            .frame(height: CGFloat(min(model.apps.count, 2)) * 36)
+            .scrollDisabled(model.apps.count <= Self.maxRows)
+            .frame(height: CGFloat(min(model.apps.count, Self.maxRows)) * Self.rowHeight)
         }
         Divider()
         HStack {

@@ -33,7 +33,7 @@ enum TrialStage: String {
 
     enum Step: Equatable {
         case edit, looking, review, connecting, compare(String), saving, saved(String), forgetting
-        case failed(Issue), confirmForget(String)
+        case failed(Issue), confirmForget(String), checkingSaved(String)
     }
     @Published private(set) var sites = [DoorSite]()
     @Published var address = ""
@@ -44,7 +44,7 @@ enum TrialStage: String {
         didSet {
             changed?()
             switch step {
-            case .looking: progress(.review)
+            case .looking, .checkingSaved: progress(.review)
             case .connecting: progress(.requesting)
             case .compare: progress(.comparing)
             case .saving: progress(.saving)
@@ -72,9 +72,22 @@ enum TrialStage: String {
     }
     #endif
 
+    var savedID: String? {
+        switch step {
+        case .saved(let id), .checkingSaved(let id): return id
+        default: return nil
+        }
+    }
+
+    var checkingSite: Bool {
+        if case .checkingSaved = step { return true }
+        return step == .looking
+    }
+
     func cancelPending() {
-        if case .saved = step { return }
-        reset()
+        // Attribute lookups can finish with the window closed. They cannot
+        // open a browser or start sharing, and the menu needs their result.
+        if savedID == nil && !checkingSite { reset() }
     }
 
     func reset() {
@@ -92,13 +105,26 @@ enum TrialStage: String {
     }
 
     func discover() {
-        guard step == .edit else { return }
-        step = .looking
+        guard !checkingSite, step == .edit || savedID != nil else { return }
+        let previous = site
+        step = savedID.map(Step.checkingSaved) ?? .looking
         task = Task {
             do {
                 let found = try await store.sites()
                 guard !Task.isCancelled else { return }
                 sites = found
+                if let previous {
+                    // Refresh the selected site after a share, including
+                    // revocation. Never switch silently to a different site.
+                    if found.contains(previous), let id = try await store.identifier(for: previous) {
+                        if !Task.isCancelled { step = .saved(id) }
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
+                    site = nil
+                    step = .edit
+                    return
+                }
                 step = .edit
                 if found.count == 1, let only = found.first { review(only) }
             } catch {
