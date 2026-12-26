@@ -80,7 +80,7 @@ build/qoo-input-probe: $(wildcard input/*.swift) Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 
-build/input-tests: input/Protocol.swift tests/InputTests.swift Makefile
+build/input-tests: input/Protocol.swift input/FrontPlan.swift tests/InputTests.swift Makefile
 	mkdir -p build
 	$(SWIFTC) $(FLAGS) $(filter %.swift,$^) -o $@
 

@@ -744,8 +744,10 @@ connection is involved.
   simulated trials and pipe tests without opening windows or sending input.
 - `make input-app` creates `build/Qoo Input Probe.app`. It uses ad hoc
   signing by default. Use the same reviewed build throughout a run.
+- **Test Foreground** (build 6) runs the [two-window foreground check](front-test.md).
+  It has its own short summary with fixed labels only.
 - Use a disposable desktop with at least 836 × 480 points available on
-  the main display. Keep the windows unobscured. After clicking either
+  the main display. Keep the windows unobscured. After clicking a
   button, leave the mouse and keyboard alone until A selects the summary.
   Press ⌘C to copy it.
 - **Check Setup** needs no permissions. Leave Accessibility off. After a
@@ -761,7 +763,7 @@ connection is involved.
   12 with SwiftUI fields. The summary includes elapsed time. Remove the
   temporary permission when done.
 
-Both modes check focus at each launch. If B becomes active during startup,
+Check Setup and Start check focus at each launch. If B becomes active during startup,
 it can yield focus to A. A checks that both windows belong to its live
 child before accepting the handoff. Once B reports its windows, A waits
 up to three seconds for 200 ms of stable focus. A must be frontmost,
@@ -773,7 +775,7 @@ B from yielding. If another app takes focus and stops the run, the stop
 line can include that app's bundle identifier. Review or redact it before
 sharing. The probe records no app name or window title.
 
-Build 5 sends only fixed requests to B. A checks both live window
+The background test sends only fixed requests to B. A checks both live window
 owners and the target point. An Accessibility (AX) action requires the
 expected child process, window identifier, control identifier and role.
 A can retry the read-only hit test for one second. It never retries a

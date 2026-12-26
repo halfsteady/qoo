@@ -66,6 +66,8 @@ import AppKit
     private let field = NSTextField()
     private let status = NSTextField(wrappingLabelWithString: "")
     private let start = NSButton(title: "Start", target: nil, action: nil)
+    private let frontTest = NSButton(title: "Test Foreground", target: nil, action: nil)
+    private var frontRun: FrontRun?
     private let setup = NSButton(title: "Check Setup", target: nil, action: nil)
     private let summary = NSTextView()
     private var child: Child?
@@ -99,7 +101,10 @@ import AppKit
         setup.action = #selector(begin(_:))
         field.frame = NSRect(x: 236, y: 307, width: 146, height: 27)
         field.placeholderString = "Do not type."
-        let scroll = NSScrollView(frame: NSRect(x: 16, y: 16, width: 368, height: 276))
+        frontTest.target = self
+        frontTest.action = #selector(beginFront)
+        frontTest.frame = NSRect(x: 12, y: 264, width: 196, height: 36)
+        let scroll = NSScrollView(frame: NSRect(x: 16, y: 16, width: 368, height: 238))
         scroll.hasVerticalScroller = true
         summary.isEditable = false
         summary.isSelectable = true
@@ -108,7 +113,7 @@ import AppKit
         summary.isVerticallyResizable = true
         summary.textContainer?.widthTracksTextView = true
         scroll.documentView = summary
-        for view in [status, start, setup, field, scroll] { window.contentView?.addSubview(view) }
+        for view in [status, start, setup, frontTest, field, scroll] { window.contentView?.addSubview(view) }
         let menu = NSMenu()
         let app = menu.addItem(withTitle: "Probe", action: nil, keyEquivalent: "")
         app.submenu = NSMenu()
@@ -118,15 +123,40 @@ import AppKit
         edit.submenu?.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.submenu?.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         NSApp.mainMenu = menu
-        status.stringValue = "Use a disposable desktop. After either choice leave the mouse and keyboard alone until the summary appears."
-        summary.string = "Check Setup opens the test windows without sending input or requiring permissions.\n\nStart runs the full AppKit and SwiftUI tests. Only the two test windows receive edits, keys and control actions. Press Escape in A to interrupt."
+        status.stringValue = "Use a disposable desktop. After choosing a test, leave the mouse and keyboard alone until the summary appears."
+        summary.string = "Test Foreground brings two disposable example windows forward in turn and tries clicks, scrolling, selection and typing. Leave the Mac alone until the result appears. Close an example to stop.\n\nCheck Setup opens the test windows without sending input or requiring permissions.\n\nStart runs the full AppKit and SwiftUI tests. Only the two test windows receive edits, keys and control actions. Press Escape in A to interrupt."
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         NSApp.run()
     }
 
+    @objc private func beginFront() {
+        guard !running, frontRun == nil else { return }
+        guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
+            status.stringValue = "Test Foreground needs temporary Accessibility access for Qoo Input Probe."
+            return
+        }
+        let area = NSScreen.screens[0].visibleFrame
+        guard area.width >= 836, area.height >= 480 else {
+            status.stringValue = "This test needs a desktop at least 836 × 480 points."
+            return
+        }
+        let run = FrontRun()
+        frontRun = run
+        window.orderOut(nil)
+        Task {
+            let result = await run.run()
+            frontRun = nil
+            summary.string = result
+            status.stringValue = "Foreground summary selected. Press ⌘C to copy it."
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(summary)
+            summary.selectAll(nil)
+        }
+    }
+
     @objc private func begin(_ sender: NSButton) {
-        guard !running else { return }
+        guard !running, frontRun == nil else { return }
         setupOnly = sender === setup
         guard setupOnly || AXIsProcessTrusted() else {
             status.stringValue = "Allow Qoo Input Probe in Privacy & Security → Accessibility. Quit and reopen if needed."
@@ -136,6 +166,7 @@ import AppKit
             status.stringValue = "This test needs a desktop at least 836 × 480 points."
             return
         }
+        frontTest.isEnabled = false
         start.isEnabled = false
         setup.isEnabled = false
         groups = ["appkit", "swiftui"].flatMap { toolkit in
@@ -439,6 +470,7 @@ import AppKit
         let elapsed = Int((ProcessInfo.processInfo.systemUptime - started).rounded())
         lines.append("Elapsed \(elapsed) s including countdown")
         status.stringValue = "Summary selected. Press ⌘C to copy it."
+        frontTest.isEnabled = true
         start.isEnabled = true
         setup.isEnabled = true
         summary.string = lines.joined(separator: "\n")
@@ -449,6 +481,6 @@ import AppKit
     func windowDidResignKey(_ notification: Notification) { lostFocus() }
     func applicationDidResignActive(_ notification: Notification) { lostFocus() }
     func windowWillMove(_ notification: Notification) { finish("A moved") }
-    func applicationWillTerminate(_ notification: Notification) { child?.close() }
+    func applicationWillTerminate(_ notification: Notification) { frontRun?.cancel(); child?.close() }
     func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
 }
