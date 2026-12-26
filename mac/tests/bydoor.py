@@ -27,13 +27,16 @@ async def trial():
         door.MAC_WAIT = 0.5
     path = os.path.join(os.environ["XDG_RUNTIME_DIR"], f"gate-{os.getpid()}")
     front = gate.Gate(types.SimpleNamespace(door=path, tailscaled=None))
-    server = await asyncio.start_server(front.meet, "127.0.0.1", 0)
+    way = gate.Way(front, "127.0.0.1", 0)  # (as the gate itself listens)
+    await way.open()
     args = ["--gate", path]
     if len(sys.argv) == 2:
         args.extend(["--macs", sys.argv[1]])
-    async with server:
-        print(server.sockets[0].getsockname()[1], flush=True)
+    try:
+        print(way.port, flush=True)
         return await door.run(door.options(args))
+    finally:
+        await way.close()
 
 
 if __name__ == "__main__":
