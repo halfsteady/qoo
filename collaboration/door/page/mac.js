@@ -32,13 +32,27 @@ function showRequest(next) {
   $('pending').append(panel);
 }
 
+let firstList = true;
 function showMacs(macs) {
+  // On a phone, show returning visitors their Macs first. Never fold the
+  // instructions under somebody while they are following them.
+  if (!macs.length) {
+    $('setup').open = true;
+    $('setup').querySelector('summary').hidden = true;
+  } else if (firstList && matchMedia('(max-width: 730px)').matches &&
+      !$('setup').contains(document.activeElement)) {
+    $('setup').querySelector('summary').hidden = false;
+    $('setup').open = false;
+  }
+  $('match').hidden = !macs.length;
+  const updating = !$('count').hidden;
   $('count').hidden = false;
   $('count').textContent = macs.length;
   $('list-status').hidden = !!macs.length;
   if (!macs.length) $('list-status').textContent = 'No Macs paired yet.';
   // Keep focus on the same Mac when another connects or goes away.
   const rows = new Map([...$('macs').children].map(row => [row.dataset.id, row]));
+  let added;
   for (const mac of macs) {
     let row = rows.get(mac.id);
     if (!row) {
@@ -56,6 +70,7 @@ function showMacs(macs) {
         }
       };
       $('macs').append(row);
+      added = mac;
     }
     const status = row.querySelector('.status');
     status.classList.toggle('live', mac.connected);
@@ -63,6 +78,17 @@ function showMacs(macs) {
     rows.delete(mac.id);
   }
   for (const row of rows.values()) row.remove();
+  // Approval may have happened in a different tab. On a phone the list
+  // can be below the instructions they are still reading.
+  if (added && updating) {
+    const name = document.createElement('bdi');
+    name.textContent = added.name;
+    $('paired').replaceChildren(name, ' paired. Mac ID ' + added.id.slice(-6) + '.');
+    $('paired').dataset.id = added.id;
+  } else if (rows.has($('paired').dataset.id)) {
+    $('paired').replaceChildren();
+  }
+  firstList = false;
 }
 
 async function update(action, id) {
@@ -92,6 +118,8 @@ async function update(action, id) {
     if (current !== request) return;
     showRequest(null);
     $('macs').replaceChildren();
+    $('match').hidden = true;
+    $('paired').replaceChildren();
     $('count').hidden = true;
     $('list-status').hidden = false;
     $('list-status').textContent = 'Checking connections…';

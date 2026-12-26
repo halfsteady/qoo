@@ -50,16 +50,20 @@
             </div>
           </section>
         </template>
-        <div class="build">
-          <p>Get the app first. Run this in the qoo folder on your Mac. It builds <strong>Qoo Mac Host</strong> and puts it into Applications in your home folder.</p>
-          <code>make -C mac/host PAIRING=1 install</code>
-        </div>
-        <ol>
-          <li><div>Open <strong>Qoo Mac Host</strong>. In <strong>Pair with qoo</strong>, enter this address.<div class="copy"><code id="address"></code><button id="copy" type="button">Copy</button></div><span id="copied" role="status"></span></div></li>
-          <li><div>Press <strong>Review Site</strong>, then <strong>Get Pairing Code</strong>. This page opens on the Mac. If both codes match, approve.</div></li>
-          <li><div>On the Mac, <strong>Share One Window…</strong> lets you look at a window. <strong>Start App Sharing…</strong> is for whole apps, and for typing where it works. It needs access on the Mac first.</div></li>
-          <li><div>In qoo, open <strong>Apps → Mac windows</strong> on the desktop you want, then choose the window on the Mac. Anyone who shares that desktop may see it.</div></li>
-        </ol>
+        <p id="paired" role="status"></p>
+        <details id="setup" open>
+          <summary hidden>Set up another Mac</summary>
+          <div class="build">
+            <p>Get the app first. Run this in the qoo folder on your Mac. It builds <strong>Qoo Mac Host</strong> and puts it into Applications in your home folder.</p>
+            <code>make -C mac/host PAIRING=1 install</code>
+          </div>
+          <ol>
+            <li><div>Open <strong>Qoo Mac Host</strong>. In <strong>Pair with qoo</strong>, enter this address.<div class="copy"><code id="address"></code><button id="copy" type="button">Copy</button></div><span id="copied" role="status"></span></div></li>
+            <li><div>Press <strong>Review Site</strong>, then <strong>Get Pairing Code</strong>. This page opens on the Mac. If both codes match, approve.</div></li>
+            <li><div>On the Mac, <strong>Share One Window…</strong> lets you look at a window. <strong>Start App Sharing…</strong> is for whole apps, and for typing where it works. It needs access on the Mac first.</div></li>
+            <li><div>In qoo, open <strong>Apps → Mac windows</strong> on the desktop you want, then choose the window on the Mac. Anyone who shares that desktop may see it.</div></li>
+          </ol>
+        </details>
         <a class="back" href="/">← Back to qoo</a>
       </section>
       <section class="presence" aria-labelledby="your-macs">
@@ -88,6 +92,7 @@
         <div class="roster">
           <h2 id="your-macs">Your Macs <span id="count" hidden></span></h2>
           <p id="list-status" role="status">Checking connections…</p>
+          <p id="match" hidden>In <strong>Apps → Mac windows</strong>, look for the six characters shown here and under <strong>Mac ID</strong> in Qoo Mac Host.</p>
           <ul id="macs" aria-label="Paired Macs"></ul>
           <template id="mac">
             <li>
