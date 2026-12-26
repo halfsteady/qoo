@@ -7,6 +7,11 @@ const IDEAS = ["A countdown to Friday 5 pm", "Rain in the next two hours", "Flig
 
 const says = (w) => (w.name + " " + (w.about ?? "") + " " + w.id).toLowerCase();
 
+function cardWidth(width, minimum) {
+  const cols = Math.max(1, Math.floor((width + 14) / (minimum + 14)));
+  return Math.floor((width - (cols - 1) * 14) / cols);
+}
+
 function Card({ w, width }) {
   const [over, setOver] = useState(false);
   const [a, b] = w.size ?? [300, 200], room = [width - 28, 134], k = Math.min(room[0] / a, room[1] / b, 1);
@@ -26,12 +31,13 @@ function Card({ w, width }) {
   );
 }
 
-function Brought({ b }) {
-  const k = Math.min(300 / b.size[0], 220 / b.size[1], 1);
+function Brought({ b, width }) {
+  const narrow = width < 620, Layout = narrow ? Col : Row, wide = Math.min(320, width - 32), tall = narrow ? 140 : 240;
+  const k = Math.min((wide - 20) / b.size[0], (tall - 20) / b.size[1], 1);
   return (
-    <Row gap={18} p={16} radius={16} bg="text/6" border="accent/40">
-      <Box w={320} h={240} radius={12} bg={["#2b3a5e", "#54416f"]} angle={135} align="center" justify="center"><Image src={b.picture} w={b.size[0] * k} h={b.size[1] * k} fit="contain" /></Box>
-      <Col flex={1} gap={8}>
+    <Layout gap={18} p={16} radius={16} bg="text/6" border="accent/40">
+      <Box w={wide} h={tall} radius={12} bg={["#2b3a5e", "#54416f"]} angle={135} align="center" justify="center"><Image src={b.picture} w={b.size[0] * k} h={b.size[1] * k} fit="contain" /></Box>
+      <Col flex={narrow ? 0 : 1} gap={8}>
         <Text size="lg" weight="semibold">{b.name}</Text><Text color="dim">{b.about}</Text>
         <Divider />
         {b.hosts.length ? <Row gap={8} align="start"><Icon name="globe" size={16} color="warn" /><Text flex={1}>It reads from {b.hosts.join(", ")}. Anything else it has to ask for.</Text></Row>
@@ -41,11 +47,11 @@ function Brought({ b }) {
         <Spacer />
         <Row gap={8}><Button kind="primary" icon="plus" onClick={() => hub({ op: "add-link" })}>Add it</Button></Row>
       </Col>
-    </Row>
+    </Layout>
   );
 }
 
-function Add({ now, width }) {
+function Add({ now, width, compact }) {
   const [text, setText] = useState(""), [tab, setTab] = useState("All");
   const ideas = useMemo(() => IDEAS.map((t) => [Math.random(), t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).slice(0, 3), []);
   const shared = /^https?:\/\/\S+$|export default/.test(text.trim());
@@ -57,25 +63,29 @@ function Add({ now, width }) {
   const mine = now.widgets.filter((w) => w.mine), all = tab === "All" ? now.widgets : tab === "Yours" ? mine : now.widgets.filter((w) => w.kind === tab);
   const tabs = ["All", ...(mine.length ? ["Yours"] : []), ...new Set(now.widgets.filter((w) => !w.mine && w.kind).map((w) => w.kind))];
   const found = words.length ? all.filter((w) => words.some((x) => x.length > 2 && says(w).includes(x))) : all;
-  const cols = Math.max(2, Math.floor((width - 40) / 260)), wide = Math.floor((width - 48 - (cols - 1) * 14) / cols);
+  const wide = cardWidth(width, 250);
+  const Categories = compact ? Col : Row;
   return (
     <Col flex={1} gap={16}>
       <Col gap={12} p={4}>
         <Text size="2xl" weight="semibold">What do you want here?</Text>
-        <Field focus size={16} h={52} minH={52} px={16} radius={16} icon="sparkles" value={text} onChange={setText} onSubmit={go} border="accent/55" placeholder="Say it in your own words, or paste one that somebody shared">
+        <Field focus size={16} h={52} minH={52} px={16} radius={16} icon="sparkles" value={text} onChange={setText} onSubmit={go} border="accent/55" placeholder={width < 650 ? "Describe or paste" : "Say it in your own words, or paste one that somebody shared"}>
           <Button kind="primary" icon="arrow-up" disabled={!ready} onClick={go}>{shared ? "Preview" : "Make it"}</Button>
         </Field>
         {now.trouble ? <Text color="warn">{now.trouble}</Text>
           : shared ? <Text size="sm" color="dim">Review the widget before adding it.</Text>
           : !now.maker ? <Text size="sm" color="dim">{hint}</Text>
-          : <Row gap={8} align="center" clip><Text size="sm" color="faint">Such as</Text>{ideas.map((t) => <Row key={t} h={26} px={11} radius={13} bg="text/7" align="center" onClick={() => setText(t)}><Text size="sm" color="dim" lines={1}>{t}</Text></Row>)}</Row>}
+          : <Row gap={8} align="center" clip><Text size="sm" color="faint">Such as</Text>{ideas.slice(0, Math.max(1, Math.floor((width - 58) / 215))).map((t) => <Row key={t} h={26} px={11} radius={13} bg="text/7" align="center" onClick={() => setText(t)}><Text size="sm" color="dim" lines={1}>{t}</Text></Row>)}</Row>}
       </Col>
       {now.page && <Row gap={14} p={16} radius={16} bg="text/6" border="accent/40" align="center">
         <Icon name="panel-top" size={22} color="accent" /><Col flex={1} gap={2}><Text weight="semibold">{now.page.host} is a page, not a widget</Text><Text size="sm" color="dim">It can lie on the desktop as it is, in a browser without anything around it.</Text></Col>
         <Button kind="primary" icon="plus" onClick={() => hub({ op: "add-page" })}>Put it there</Button></Row>}
-      {now.brought ? <Brought b={now.brought} /> : <>
-        <Row align="center" gap={2}><Text weight="semibold">{words.length && found.length ? "Or one of these" : "Ready to use"}</Text><Spacer />
-          {tabs.map((t) => <Row key={t} h={27} px={11} radius={14} align="center" bg={t === tab ? "accent/26" : undefined} onClick={() => setTab(t)}><Text size="sm" weight="medium" color={t === tab ? "accent" : "dim"}>{t}</Text></Row>)}</Row>
+      {now.brought ? <Scroll flex={1} pb={24}><Brought b={now.brought} width={width} /></Scroll> : <>
+        <Categories align={compact ? "start" : "center"} gap={compact ? 6 : 2}><Text weight="semibold">{words.length && found.length ? "Or one of these" : "Ready to use"}</Text>{!compact && <Spacer />}
+          <Row wrap gap={2}>
+            {tabs.map((t) => <Row key={t} h={27} px={compact ? 7 : 11} radius={14} align="center" bg={t === tab ? "accent/26" : undefined} onClick={() => setTab(t)}><Text size="sm" weight="medium" color={t === tab ? "accent" : "dim"}>{t}</Text></Row>)}
+          </Row>
+        </Categories>
         <Scroll flex={1} pb={24}>
           {found.length === 0 && !now.waiting && <Text color="dim">{!words.length ? "No widgets in this category." : now.maker ? "No matches. Press Enter to request a new widget." : "No matches. Try another search or clear the field to see all widgets."}</Text>}
           <Row wrap gap={14}>{found.map((w) => <Card key={w.id} w={w} width={wide} />)}</Row>
@@ -85,8 +95,8 @@ function Add({ now, width }) {
 }
 
 const Head = ({ children, more }) => <Row align="baseline" gap={8} pt={4}><Text weight="semibold">{children}</Text>{more && <Text size="sm" color="faint">{more}</Text>}</Row>;
-const Pill = ({ on, icon, children, onClick }) => <Row h={32} px={13} gap={7} radius={16} align="center" bg={on ? "accent/22" : undefined} onClick={onClick}>
-  <Icon name={icon} size={15} color={on ? "accent" : "dim"} /><Text size={13} weight="medium" color={on ? "accent" : "dim"} lines={1}>{children}</Text></Row>;
+const Pill = ({ on, icon, children, onClick, compact }) => <Row h={32} px={compact ? 9 : 13} gap={7} radius={16} align="center" bg={on ? "accent/22" : undefined} onClick={onClick}>
+  {!compact && <Icon name={icon} size={15} color={on ? "accent" : "dim"} />}<Text size={13} weight="medium" color={on ? "accent" : "dim"} lines={1}>{children}</Text></Row>;
 
 // ---- those that are on the desktops
 
@@ -113,7 +123,7 @@ function There({ w, width }) {
 function On({ now, width }) {
   const [text, setText] = useState(""), all = now.on, words = text.toLowerCase().split(/\s+/).filter(Boolean);
   const found = (all ?? []).filter((w) => words.every((x) => (w.name + " " + w.where).toLowerCase().includes(x)));
-  const cols = Math.max(2, Math.floor((width - 40) / 210)), wide = Math.floor((width - 48 - (cols - 1) * 14) / cols);
+  const wide = cardWidth(width, 200);
   const places = [...new Set(found.map((w) => w.where))], named = (w) => words.every((x) => w.name.toLowerCase().includes(x)), gone = (now.gone ?? []).filter(named), held = (now.held ?? []).filter(named);
   return (
     <Col flex={1} gap={12}>
@@ -143,7 +153,7 @@ const DID = { made: ["sparkles", "asked for"], changed: ["pencil", "had it chang
   saved: ["bookmark", "saved"], forgotten: ["bookmark-x", "took off the list"], shared: ["share-2", "shared"], allowed: ["shield-check", "allowed"], refused: ["shield-x", "refused"], settings: ["settings", "changed the settings"] };
 const ENDS = { kept: ["Kept", "good"], trial: ["On trial", "accent"], dismissed: ["Dismissed", "faint"], undone: ["Undone", "faint"], stopped: ["Stopped", "faint"], failed: ["Did not work", "bad"], making: ["Being made", "accent"] };
 const money = (c) => (c >= 0.1 ? "$" + c.toFixed(2) : "$" + c.toFixed(3));
-const Sum = ({ children, label, tip }) => <Col flex={1} px={14} py={10} radius={12} bg="text/5" gap={1} tip={tip}><Text size="lg" weight="semibold" tabular lines={1}>{children}</Text><Text size="sm" color="dim" lines={1}>{label}</Text></Col>;
+const Sum = ({ children, label, tip }) => <Col px={10} py={10} radius={12} bg="text/5" gap={1} tip={tip}><Text size="lg" weight="semibold" tabular lines={1}>{children}</Text><Text size="sm" color="dim" lines={1}>{label}</Text></Col>;
 
 function Entry({ a, there, open, onOpen }) {
   const [icon, did] = DID[a.what] ?? ["circle", a.what], asked = a.model !== undefined, end = ENDS[a.end];
@@ -164,15 +174,15 @@ function Entry({ a, there, open, onOpen }) {
   );
 }
 
-function Past({ now }) {
+function Past({ now, width }) {
   const [only, setOnly] = useState("Everything"), [open, setOpen] = useState(null), [sure, setSure] = useState(false), all = now.history, sums = now.sums ?? {};
   const shown = (all ?? []).filter((a) => only === "Everything" || a.model !== undefined);
   return (
     <Col flex={1} gap={12}>
-      <Row gap={10}>
+      <Grid cols={width < 680 ? 2 : 4} gap={10}>
         <Sum label="asked for">{sums.asked ?? "…"}</Sum><Sum label="kept">{sums.kept ?? "…"}</Sum><Sum label="the usual wait">{sums.seconds ? sums.seconds + " s" : "…"}</Sum>
         <Sum label="at the prices of the API" tip="With an account that claude is signed in to it is not charged: it counts on what that account may use">{sums.cost === undefined ? "…" : money(sums.cost)}</Sum>
-      </Row>
+      </Grid>
       <Row align="center"><Choice size="sm" w={200} options={["Everything", "Asked for"]} value={only} onChange={setOnly} /><Spacer />
         {shown.length > 0 && <Button size="sm" kind={sure ? "danger" : "quiet"} onClick={() => { if (sure) hub({ op: "forget-history" }); setSure(!sure); }}>{sure ? "Forget all of it" : "Clear…"}</Button>}</Row>
       <Scroll flex={1} pb={24} gap={1}>
@@ -185,9 +195,15 @@ function Past({ now }) {
 
 // ---- how they are made (admins)
 
-const ABOUT = { "claude-sonnet-5-6": "For everyday widgets", "claude-opus-5-6": "For complex widgets", "claude-fable-5-2": "For demanding tasks", "claude-haiku-5-5": "The cheapest, for simple ones" };
+const ABOUT = { "claude-sonnet-5-6": "For everyday widgets", "claude-opus-5-6": "For complex widgets", "claude-fable-5-2": "For demanding tasks", "claude-haiku-5-5": "For simple widgets" };
 const EFFORT = { low: "A quick response for most widgets.", medium: "Allows more time for planning.", high: "Useful for widgets with several parts.", xhigh: "Complex requests may take several minutes.", max: "The longest wait and the highest usage." };
-const Part = ({ name, about, children }) => <Row gap={20} py={13} align="start"><Col w={190} gap={3} pt={5}><Text weight="medium">{name}</Text>{about && <Text size="sm" color="dim" lines={5}>{about}</Text>}</Col><Col flex={1} gap={8}>{children}</Col></Row>;
+function Part({ name, about, children, narrow }) {
+  const Layout = narrow ? Col : Row;
+  return <Layout gap={narrow ? 8 : 20} py={13} align={narrow ? "stretch" : "start"}>
+    <Col w={narrow ? undefined : 190} gap={3} pt={5}><Text weight="medium">{name}</Text>{about && <Text size="sm" color="dim" lines={5}>{about}</Text>}</Col>
+    <Col flex={narrow ? 0 : 1} gap={8}>{children}</Col>
+  </Layout>;
+}
 
 function account(s) { // what `claude` said of itself
   if (s === undefined) return ["loader-circle", "dim", "Checking your account…"];
@@ -198,37 +214,38 @@ function account(s) { // what `claude` said of itself
   return ["circle-check", "good", "Signed in (" + s.how + ")."];
 }
 
-function How({ now }) {
+function How({ now, width }) {
+  const narrow = width < 680;
   const [key, setKey] = useState(""), [other, setOther] = useState(false), m = now.making;
   if (!m) return <Text color="dim">…</Text>;
   const with_key = m.account === "key", [icon, color, says] = account(now.signed_in), tried = now.tried, put = () => { if (key.trim()) { hub({ op: "key", value: key }); setKey(""); setOther(false); } };
   return (
     <Scroll flex={1} pb={24}>
       {now.trouble && <Text color="warn">{now.trouble}</Text>}
-      <Part name="Account" about="Claude Code makes custom widgets on this computer.">
+      <Part narrow={narrow} name="Account" about="Claude Code makes custom widgets on this computer.">
         <Choice options={[{ value: "claude", label: "Signed-in account" }, { value: "key", label: "An API key" }]} value={with_key || other ? "key" : "claude"}
           onChange={(v) => { if (v === "key" && !m.key) return setOther(true); setOther(false); if (v !== m.account) hub({ op: "making", account: v }); }} />
         {!with_key && !other && <Row gap={8} align="start"><Icon name={icon} size={15} color={color} mt={1} /><Text size="sm" color="dim" flex={1} lines={3}>{says}</Text></Row>}
         {(with_key || other) && (m.key ? <Row gap={10} align="center"><Icon name="key-round" size={15} color="good" /><Text size="sm" font="mono" flex={1}>{m.key}</Text><Button size="sm" kind="quiet" onClick={() => { setOther(false); hub({ op: "key", value: "" }); }}>Take it out</Button></Row>
           : <Field secret focus icon="key-round" value={key} onChange={setKey} onSubmit={put} placeholder="Paste a key: sk-ant-…"><Button size="sm" kind="primary" disabled={!key.trim()} onClick={put}>Use it</Button></Field>)}
-        {(with_key || other) && <Text size="sm" color="faint" lines={2}>It stays on this computer, in a file that only whoever runs qoo can read. What is asked for is charged to that key.</Text>}
+        {(with_key || other) && <Text size="sm" color="faint" lines={narrow ? 4 : 2}>It stays on this computer, in a file that only whoever runs qoo can read. What is asked for is charged to that key.</Text>}
       </Part>
       <Divider />
-      <Part name="Model" about="Choose a model for custom widgets.">
-        <Grid cols={2} gap={8}>{m.models.map(([id, name]) => <Row key={id} px={12} py={9} gap={10} radius={11} align="center" bg={id === m.model ? "accent/16" : "text/5"} border={id === m.model ? "accent/70" : "text/8"} onClick={() => id !== m.model && hub({ op: "making", model: id })}>
+      <Part narrow={narrow} name="Model" about="Choose a model for custom widgets.">
+        <Grid cols={width < 480 ? 1 : 2} gap={8}>{m.models.map(([id, name]) => <Row key={id} px={12} py={9} gap={10} radius={11} align="center" bg={id === m.model ? "accent/16" : "text/5"} border={id === m.model ? "accent/70" : "text/8"} onClick={() => id !== m.model && hub({ op: "making", model: id })}>
           <Col flex={1} gap={1}><Text weight="medium" lines={1}>{name}</Text><Text size="sm" color="dim" lines={1}>{ABOUT[id] ?? "Chosen by its name"}</Text></Col>{id === m.model && <Icon name="check" size={16} color="accent" />}</Row>)}</Grid>
       </Part>
       <Divider />
-      <Part name="Effort" about="How much time to spend on a request.">
-        <Choice options={m.efforts.map((e) => ({ value: e, label: e === "xhigh" ? "Very high" : e[0].toUpperCase() + e.slice(1) }))} value={m.effort} onChange={(effort) => effort !== m.effort && hub({ op: "making", effort })} />
+      <Part narrow={narrow} name="Effort" about="How much time to spend on a request.">
+        <Choice size={narrow ? "sm" : "md"} options={m.efforts.map((e) => ({ value: e, label: e === "xhigh" ? "Very high" : e[0].toUpperCase() + e.slice(1) }))} value={m.effort} onChange={(effort) => effort !== m.effort && hub({ op: "making", effort })} />
         <Text size="sm" color="dim" lines={2}>{EFFORT[m.effort]}</Text>
       </Part>
       <Divider />
-      <Part name="Who may ask" about="Adding a ready one is for everybody who may open things here.">
+      <Part narrow={narrow} name="Who may ask" about="Adding a ready one is for everybody who may open things here.">
         <Choice options={["Everybody", "Admins only"]} value={now.only_admins ? "Admins only" : "Everybody"} onChange={(v) => hub({ op: "who-may-ask", value: v === "Everybody" ? "all" : "admins" })} />
       </Part>
       <Divider />
-      <Part name="Does it work?" about="Ask for a one-word reply using these settings.">
+      <Part narrow={narrow} name="Does it work?" about="Ask for a one-word reply using these settings.">
         <Row gap={12} align="center"><Button icon="zap" disabled={!!now.trying || !m.there} onClick={() => hub({ op: "try-out" })}>{now.trying ? "Asking…" : "Try it"}</Button>
           {!m.there ? <Text size="sm" color="warn" flex={1} lines={2}>Claude Code is unavailable on this computer.</Text> : tried && <Text size="sm" color={tried.well ? "good" : "bad"} flex={1} lines={3}>{tried.well ? `It answered in ${tried.seconds} s.` : tried.why}</Text>}</Row>
       </Part>
@@ -240,17 +257,18 @@ export default function Gallery({ settings, width }) {
   const now = settings.now ?? { widgets: [], maker: true, waiting: true }; // (one can type at once, before it is known what there is)
   const [want, setWant] = useState(null), view = want && want.over === settings.now ? want.view : now.view ?? "add"; // (until it is there)
   const go = (v) => { if (v !== view) { setWant({ view: v, over: settings.now }); hub({ op: "view", view: v }); } };
+  const compact = width < 600, pad = compact ? 14 : 24;
   const View = { on: On, history: Past, settings: How }[view] ?? Add;
   return (
-    <Col flex={1} px={24} pt={14} gap={14}>
+    <Col flex={1} px={pad} pt={14} gap={14}>
       <Row gap={4} align="center">
-        <Pill icon="plus" on={view === "add"} onClick={() => go("add")}>Add one</Pill>
-        <Pill icon="layout-grid" on={view === "on"} onClick={() => go("on")}>{"On the desktops" + (now.count ? "  " + now.count : "")}</Pill>
+        <Pill compact={compact} icon="plus" on={view === "add"} onClick={() => go("add")}>{compact ? "Add" : "Add one"}</Pill>
+        <Pill compact={compact} icon="layout-grid" on={view === "on"} onClick={() => go("on")}>{(compact ? "Desktops" : "On the desktops") + (now.count ? "  " + now.count : "")}</Pill>
         <Spacer />
-        {now.admin && <Pill icon="history" on={view === "history"} onClick={() => go("history")}>History</Pill>}
-        {now.admin && <Pill icon="settings" on={view === "settings"} onClick={() => go("settings")}>Settings</Pill>}
+        {now.admin && <Pill compact={compact} icon="history" on={view === "history"} onClick={() => go("history")}>History</Pill>}
+        {now.admin && <Pill compact={compact} icon="settings" on={view === "settings"} onClick={() => go("settings")}>Settings</Pill>}
       </Row>
-      <View now={view === (now.view ?? "add") ? now : { widgets: now.widgets }} width={width} />
+      <View now={view === (now.view ?? "add") ? now : { widgets: now.widgets }} width={width - 2 * pad} compact={compact} />
     </Col>
   );
 }

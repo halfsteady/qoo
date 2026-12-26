@@ -1701,6 +1701,31 @@ asyncio.run(hub.Hub().serve())
         assert counts() == before, (before, counts())
 
 
+def test_gallery_phone():
+    """The last category and the choices in Settings fit even with a personal library."""
+    with Session("gallery_phone", env={"QOO_HEADLESS_SIZE": "390x844"}) as q:
+        first = q.source(HEARS)
+        q.kept(first)
+        q.call(op="do", id=first, what="save")  # one more category, Yours
+        w = gallery_of(q)
+        assert w["width"] <= 390, w
+
+        def press(x, y):
+            q.cmd("click", 1, w["x"] + x, w["y"] + y)
+            time.sleep(.5)
+
+        press(330, 58)  # Settings
+        q.shot("gallery-phone-settings")
+        press(228, 382)  # second model
+        wait_for(lambda: q.run("settings")["settings"]["model"] == "claude-opus-5-6", "Opus")
+        press(40, 58)  # Add
+        press(337, 285)  # Numbers
+        q.shot("gallery-phone-numbers")
+        press(230, 405)
+        added = wait_for(lambda: next((w for w in q.run("list")["widgets"] if w["id"] != first), None), "a new widget")
+        assert added["name"] == "This computer", added
+
+
 def test_gallery_window():
     """It is a window like any other: moved by its title bar and closed there, by whoever has it."""
     with Session("gallery_window") as q:
