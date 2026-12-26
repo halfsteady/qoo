@@ -19,7 +19,12 @@ private actor MemoryPairs: PairStore {
     @MainActor static func simulate(_ site: DoorSite) async throws -> DevicePair {
         let store = MemoryPairs()
         var pages = [URL]()
-        let setup = PairSetup(store: store) { pages.append($0) }
+        let setup = PairSetup(store: store, computerName: "  Office Mac  ") { pages.append($0) }
+        guard setup.device == "Office Mac" else { throw DoorFailure.unexpected }
+        for name in [nil, "   ", "line\nbreak", String(repeating: "x", count: 65)] {
+            let fallback = PairSetup(store: store, computerName: name) { pages.append($0) }
+            guard fallback.device == "My Mac" else { throw DoorFailure.unexpected }
+        }
         func wait(_ expected: () -> Bool) async throws {
             for _ in 0..<1000 {
                 if expected() { return }
@@ -28,9 +33,17 @@ private actor MemoryPairs: PairStore {
             }
             throw DoorFailure.unexpected
         }
-        setup.address = "http://qoo.example:6082"
+        for address in ["http://qoo.example:6082", " HTTP://qoo.example:6082/\n"] {
+            setup.address = address
+            setup.review()
+            guard case .failed(let message) = setup.step, message.contains("Set up HTTPS"),
+                  pages.isEmpty else { throw DoorFailure.unexpected }
+            setup.reset()
+        }
+        setup.address = "https://qoo.example/wrong"
         setup.review()
-        guard case .failed = setup.step, pages.isEmpty else { throw DoorFailure.unexpected }
+        guard case .failed(let message) = setup.step, message.contains("full HTTPS site"),
+              pages.isEmpty else { throw DoorFailure.unexpected }
         setup.reset()
         setup.review(site)
         try await wait { setup.step == .review }
