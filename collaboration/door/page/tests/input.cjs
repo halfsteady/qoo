@@ -303,6 +303,7 @@ async function run(page, main, phone = false) {
 
   // Transfers require a deliberate request. Leave one reply in flight.
   await page.click('#clipboard');
+  await page.click('#by-hand summary');
   await page.fill('#outgoing', 'sample');
   await page.click('#send');
   await reply({ to: 'clip', ok: true });
@@ -327,6 +328,7 @@ async function run(page, main, phone = false) {
   await visible('#controls');
   await attempt(false);
   await page.click('#clipboard');
+  await page.click('#by-hand summary');
   for (const field of ['#outgoing', '#incoming']) assert.equal(await page.inputValue(field), '');
   await page.fill('#outgoing', 'unsent draft');
 
@@ -357,6 +359,7 @@ async function run(page, main, phone = false) {
   await visible('#controls');
   await attempt(false);
   await page.click('#clipboard');
+  await page.click('#by-hand summary');
   for (const field of ['#outgoing', '#incoming']) assert.equal(await page.inputValue(field), '');
   assert.deepEqual(input.filter(m => typeof m === 'string'),
     ['type q', 'clip sample', 'copy', 'copy', 'type q', 'type q', 'type q'], 'No deferred or repeated transfers');

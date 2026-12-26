@@ -34,6 +34,141 @@ export default class RFB extends EventTarget {
   disconnect() { this.socket.close(); }
 }`;
 
+// Test only invented text. Even on a developer's laptop this never uses the OS clipboard.
+async function deviceClipboard(browser, serve) {
+  const page = await browser.newPage({ hasTouch: true });
+  page.setDefaultTimeout(3000);
+  const sent = [], errors = [];
+  let socket;
+  page.on('pageerror', e => errors.push(e.name));
+  await page.route('**/*', serve);
+  await page.routeWebSocket('**/*', ws => {
+    socket = ws;
+    ws.onMessage(message => {
+      if (!message.startsWith('here ')) sent.push(message);
+    });
+    ws.send(Buffer.from('ready'));
+  });
+  await page.addInitScript(() => {
+    window.calls = [];
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      readText() { calls.push('read'); return new Promise(resolve => window.readDone = resolve); },
+      async write(items) {
+        calls.push('write');
+        const blob = await items[0].getType('text/plain');
+        window.copied = await blob.text();
+      }
+    } });
+  });
+  const open = async protocol => {
+    await page.goto(protocol + '://qoo.invalid');
+    await page.click('#main');
+    await page.waitForSelector('#state.live');
+    await page.click('#clipboard');
+  };
+  const reply = data => socket.send(JSON.stringify(data));
+  const calls = () => page.evaluate(() => calls);
+  const paste = page.getByRole('button', { name: 'Paste from this device' });
+  const copy = page.getByRole('button', { name: 'Copy to this device' });
+  await open('http');
+  assert(await page.isVisible('#outgoing') && await paste.isHidden());
+  assert.match(await page.innerText('#transfer'), /HTTPS/);
+  assert.deepEqual(await calls(), []);
+  await open('https');
+  assert(await page.isHidden('#outgoing'));
+  for (const [width, height] of [[1280, 800], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    assert(await paste.isVisible() && await copy.isVisible());
+    assert(await page.evaluate(() => {
+      const dialog = document.querySelector('#transfer');
+      return dialog.scrollWidth <= dialog.clientWidth && dialog.scrollHeight <= dialog.clientHeight;
+    }));
+    if (process.env.QOO_PREVIEW) await page.screenshot({
+      path: path.join(process.env.QOO_PREVIEW, 'clipboard-' + width + '.png')
+    });
+  }
+  assert.deepEqual(await calls(), []);
+  await page.evaluate(() => document.querySelector('#paste-device').click());
+  assert.deepEqual(await calls(), [], 'A synthetic click never reads the clipboard');
+  await paste.press('Enter');
+  assert(await paste.isDisabled());
+  await page.evaluate(() => readDone('one\n二🍵'));
+  await page.getByText('Sending…').waitFor();
+  await reply({ to: 'clip', ok: true });
+  await page.getByText(/Sent. Paste/).waitFor();
+  assert.equal(await page.inputValue('#outgoing'), '');
+  await copy.tap();
+  assert.deepEqual(await calls(), ['read', 'write'], 'The write starts in the gesture');
+  assert(await copy.isDisabled() && await page.isDisabled('#get'));
+  await reply({ to: 'copy', ok: true, text: 'Qoo 🍵' });
+  await page.getByText('Copied to this device.').waitFor();
+  assert.equal(await page.evaluate(() => copied), 'Qoo 🍵');
+  assert.equal(await page.inputValue('#incoming'), '');
+  await paste.tap();
+  await page.evaluate(() => readDone('🙂'.repeat(262145)));
+  await page.getByText(/262,144/).waitFor();
+  await copy.tap();
+  await reply({ to: 'copy', ok: true, text: 'x'.repeat(262145) });
+  await page.locator('#received-direct').filter({ hasText: '262,144' }).waitFor();
+  assert.equal(await page.evaluate(() => copied), 'Qoo 🍵');
+  await paste.tap();
+  await page.evaluate(() => readDone(''));
+  await page.getByText(/clipboard is empty/).waitFor();
+  await paste.tap();
+  await page.keyboard.press('Escape');
+  await page.click('#clipboard');
+  await page.evaluate(() => readDone('discard this'));
+  await copy.tap();
+  await page.click('#done');
+  await page.click('#clipboard');
+  assert(await copy.isDisabled());
+  await reply({ to: 'copy', ok: true, text: 'discard this too' });
+  await page.waitForSelector('#get:enabled', { state: 'attached' });
+  assert.equal(await page.evaluate(() => copied), 'Qoo 🍵');
+  await copy.tap();
+  await reply({ to: 'copy', ok: false, error: 'Screen locked.' });
+  await page.getByText('Screen locked.').waitFor();
+  assert.equal(await page.evaluate(() => copied), 'Qoo 🍵');
+  await page.evaluate(() => {
+    navigator.clipboard.readText = navigator.clipboard.write = () => Promise.reject(new Error());
+  });
+  await paste.tap();
+  await page.waitForSelector('#outgoing');
+  assert.match(await page.innerText('#transfer'), /browser/i);
+  await copy.tap();
+  await reply({ to: 'copy', ok: true, text: 'manual 🍵' });
+  await page.waitForSelector('#incoming');
+  assert.equal(await page.inputValue('#incoming'), 'manual 🍵');
+  await page.click('#done');
+  await page.evaluate(() => {
+    delete navigator.clipboard.write;
+    navigator.clipboard.writeText = async text => window.copied = text;
+  });
+  await page.click('#clipboard');
+  await copy.press('Space');
+  await reply({ to: 'copy', ok: true, text: 'plain' });
+  await page.getByText('Copied to this device.').waitFor();
+  assert.equal(await page.evaluate(() => copied), 'plain');
+  await page.click('#done');
+  await page.evaluate(() => { delete navigator.clipboard.writeText; });
+  await page.click('#clipboard');
+  assert(await copy.isHidden() && await page.isVisible('#get'));
+  assert.match(await page.innerText('#manual-reason'), /copy/i);
+  await page.evaluate(() => {
+    navigator.clipboard.readText = () => new Promise(resolve => window.finish = resolve);
+  });
+  await paste.tap();
+  await page.evaluate(() => {
+    dispatchEvent(new Event('pagehide'));
+    finish('no longer here');
+  });
+  await page.waitForSelector('#cover');
+  assert(await page.isHidden('#transfer'));
+  assert.deepEqual(sent, ['clip one\n二🍵', 'copy', 'copy', 'copy', 'copy', 'copy', 'copy']);
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function run(page, phone) {
   const base = 'https://qoo.invalid';
   const failures = [];
@@ -49,7 +184,7 @@ async function run(page, phone) {
   page.on('pageerror', err => failures.push(err.message));
   const serve = route => {
     const url = new URL(route.request().url());
-    if (url.origin === base) {
+    if (url.origin === base || url.origin === 'http://qoo.invalid') {
       if (['/', '/page.js', '/page.css'].includes(url.pathname)) {
         return route.fulfill({ path: path.join(__dirname, '..', url.pathname === '/' ? 'index.html' : url.pathname) });
       }
@@ -64,6 +199,7 @@ async function run(page, phone) {
     failures.push(url.href);
     return route.abort();
   };
+  await deviceClipboard(page.context().browser(), serve);
   const connect = ws => {
     sockets.push(ws);
     const index = sockets.length - 1;
@@ -417,6 +553,7 @@ async function run(page, phone) {
   await tapKey('#ctrl');
   const reply = data => sockets[3].send(JSON.stringify(data));
   await page.tap('#clipboard');
+  await page.click('#by-hand summary');
   await visible('#transfer');
   assert(await page.isHidden('#keys'));
   assert.equal(await page.getAttribute('#ctrl', 'aria-pressed'), 'false');
@@ -445,6 +582,7 @@ async function run(page, phone) {
   await page.tap('#get');
   await page.tap('#done');
   await page.tap('#clipboard');
+  await page.click('#by-hand summary');
   assert(await page.isDisabled('#get'));
   await reply({ to: 'copy', ok: true, text: 'late text' });
   await visible('#get:enabled');
@@ -479,6 +617,7 @@ async function run(page, phone) {
   await visible('#shared');
   assert.equal(await page.innerText('#shared'), 'Main, shared');
   await page.tap('#quick-clipboard');
+  await page.click('#by-hand summary');
   await page.fill('#outgoing', 'one\n二');
   await page.tap('#send');
   await mainReply({ to: 'clip', ok: true });
@@ -579,6 +718,7 @@ async function adminPhone(page, base, sockets, frames) {
   const start = frames.length;
   const reply = data => sockets.at(-1).send(JSON.stringify(data));
   await page.tap('#quick-clipboard');
+  await page.click('#by-hand summary');
   await page.fill('#outgoing', 'sample');
   await page.tap('#send');
   await reply({ to: 'clip', ok: false, error: 'Locked for sending.' });
@@ -601,6 +741,7 @@ async function adminPhone(page, base, sockets, frames) {
   await preview('phone');
   await page.keyboard.insertText('à文');
   await page.tap('#clipboard');
+  await page.click('#by-hand summary');
   await page.tap('#get');
   await reply({ to: 'copy', ok: true, text: 'unlocked' });
   await page.locator('#incoming').waitFor();
@@ -979,6 +1120,7 @@ async function phoneBack(page, base) {
   assert.equal(sockets.length, 1, 'Quiet screen stays connected');
   assert(await page.evaluate(() => !view.viewOnly && !document.getElementById('display').inert));
   await page.click('#clipboard');
+  await page.click('#by-hand summary');
   await page.fill('#outgoing', 'discard this draft');
   await seen(true);
   assert.equal(await page.inputValue('#outgoing'), '');
