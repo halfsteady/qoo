@@ -1,0 +1,106 @@
+# Signs a copy of Qoo Mac Host that "Mac app" has built from main, and has Apple check it, so
+# macOS opens it like any other app. Started by hand, with the number of that run.
+#
+# What it signs with is in the environment "mac-signing" (Settings, Environments): only main
+# may use it, and every use waits for somebody named there to say yes. Nothing is built here:
+# no code of ours runs beside the certificate, apart from this file.
+name: Sign the Mac app
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Number of the "Mac app" run on main (the last part of its address)
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency: mac-sign
+
+jobs:
+  sign:
+    runs-on: xcode-27
+    timeout-minutes: 45 # (Apple mostly takes a few minutes)
+    environment: mac-signing
+    env:
+      RUN: ${{ inputs.run }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch the app
+        run: |
+          case "$RUN" in ""|*[!0-9]*) echo "::error::That is not the number of a run"; exit 1 ;; esac
+          mkdir "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
+          said=$(gh run view "$RUN" --json workflowName,headBranch,event,conclusion --jq '[.workflowName, .headBranch, .event, .conclusion] | join("/")')
+          case "$said" in
+            "Mac app/main/push/success"|"Mac app/main/workflow_dispatch/success") ;;
+            *) echo "::error::Only what went well on main is signed. This is: $said"; exit 1 ;;
+          esac
+          gh run download "$RUN" -n Qoo-Mac-Host -D was
+          [ "$(plutil -extract commit raw was/Qoo-Mac-Host.json)" = "$(gh run view "$RUN" --json headSha --jq .headSha)" ]
+          [ "$(plutil -extract sha256 raw was/Qoo-Mac-Host.json)" = "$(shasum -a 256 was/Qoo-Mac-Host.zip | cut -d ' ' -f 1)" ]
+          ditto -x -k was/Qoo-Mac-Host.zip .
+          codesign --verify --deep --strict "Qoo Mac Host.app"
+      - name: Sign it
+        env:
+          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+        run: |
+          umask 077
+          keys="$RUNNER_TEMP/sign.keychain-db" lock=$(openssl rand -hex 24)
+          printf %s "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$lock" "$keys"
+          security set-keychain-settings -lut 1800 "$keys"
+          security unlock-keychain -p "$lock" "$keys"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$PASSWORD" -t cert -f pkcs12 -k "$keys" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$lock" "$keys" > /dev/null
+          security list-keychains -d user -s "$keys" login.keychain-db
+          who=$(security find-identity -v -p codesigning "$keys" | sed -n 's/.*\([0-9A-F]\{40\}\) "Developer ID Application: .*/\1/p')
+          [ "$(printf %s "$who" | wc -w)" -eq 1 ] || { echo "::error::There should be one Developer ID Application certificate"; exit 1; }
+          cd "$RUNNER_TEMP/app"
+          # The same two as in mac/host/Makefile, the inner one first.
+          for part in "Qoo Mac Host.app/Contents/MacOS/qoo-mac-host" "Qoo Mac Host.app"; do
+            codesign --force --options runtime --timestamp --keychain "$keys" --sign "$who" "$part"
+          done
+          codesign --verify --deep --strict "Qoo Mac Host.app"
+      - name: Have Apple check it
+        env:
+          KEY: ${{ secrets.NOTARY_KEY }}
+          KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          umask 077
+          cd "$RUNNER_TEMP/app"
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/notary.p8"
+          ditto -c -k --keepParent "Qoo Mac Host.app" send.zip
+          apple() { xcrun notarytool "$@" --key "$RUNNER_TEMP/notary.p8" --key-id "$KEY_ID" --issuer "$ISSUER"; }
+          apple submit send.zip --wait --timeout 30m --output-format json > told.json || true
+          id=$(plutil -extract id raw told.json) status=$(plutil -extract status raw told.json)
+          echo "Apple says: $status"
+          [ "$status" = Accepted ] || { apple log "$id"; exit 1; }
+          xcrun stapler staple "Qoo Mac Host.app"
+          xcrun stapler validate "Qoo Mac Host.app"
+          spctl --assess --type execute --verbose=2 "Qoo Mac Host.app"
+      - name: Pack
+        run: |
+          cd "$RUNNER_TEMP/app" && mkdir out
+          ditto -c -k --keepParent "Qoo Mac Host.app" out/Qoo-Mac-Host.zip
+          sum=$(shasum -a 256 out/Qoo-Mac-Host.zip | cut -d ' ' -f 1)
+          sed "s/\"sha256\": \"[0-9a-f]*\"/\"sha256\": \"$sum\"/; s/\"signed\": false/\"signed\": true/" \
+            was/Qoo-Mac-Host.json > out/Qoo-Mac-Host.json
+          grep -q "$sum.*\"signed\": true" out/Qoo-Mac-Host.json
+          cat out/Qoo-Mac-Host.json
+      - name: Leave nothing behind
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/sign.keychain-db" || true
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Qoo-Mac-Host-signed
+          path: ${{ runner.temp }}/app/out/
+          if-no-files-found: error
+          retention-days: 30
