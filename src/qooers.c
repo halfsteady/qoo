@@ -1535,12 +1535,23 @@ static void draw_piece(cairo_t *cr, struct qoo_qooers *app, const struct piece *
 		if (p->said) {
 			qoo_page_frame(cr, b, 8, 2, blue, 0.9);
 		}
-		const char *font = p->said || p->on ? "Sans Bold 10" : "Sans 10";
-		if (qoo_page_wide(font, p->label) > b->width - 8) {
-			font = p->said || p->on ? "Sans Bold 8" : "Sans 8";
+		bool bold = p->said || p->on;
+		const float *ink = p->off ? dim_color : text_color;
+		const char *font = bold ? "Sans Bold 10" : "Sans 10";
+		int room = b->width - 6;
+		w = qoo_page_wide(font, p->label);
+		if (w > room) {
+			font = bold ? "Sans Bold 8" : "Sans 8";
+			w = qoo_page_wide(font, p->label);
 		}
-		qoo_text_size(font, p->label, b->width - 6, &w, NULL);
-		qoo_page_line(cr, font, p->label, b->x + (b->width - w) / 2.0, b, b->width - 6, p->n < (int)QOO_BOX ? faint_color : p->said || p->on ? text_color : dim_color);
+		if (w > room && strchr(p->label, ' ')) {
+			/* On a phone the end of “All but close” is the important part. */
+			font = bold ? "Sans Bold 9" : "Sans 9";
+			int h = qoo_text_block(NULL, font, p->label, 0, 0, room, 2, NULL);
+			qoo_text_block(cr, font, p->label, b->x + 4, b->y + (b->height - h) / 2.0, room, 2, ink);
+		} else {
+			qoo_page_line(cr, font, p->label, b->x + (b->width - (w < room ? w : room)) / 2.0, b, room, ink);
+		}
 		radius = 9;
 		break;
 	}
