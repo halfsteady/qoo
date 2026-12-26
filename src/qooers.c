@@ -99,7 +99,7 @@ static void whereabouts(struct qoo_person *who, struct qoo_cursor *by, char *tex
 	const char *how = who->entry == QOO_ENTRY_OUT ? "Is not let in" : !qoo_page_here(who) ?
 		"Not here now" : grant && grant->paused ? "paused" : cursor && cursor == by ?
 		"you" : is_main(who) ? "owner only" : in[0] ? in :
-		grant && grant->view ? "looks only" : qoo_audience_of(who) ? "own screen" :
+		!cursor || (grant && grant->view) ? "Look only" : cursor->own ? "own screen" :
 		cursor && !qoo_cursor_has_devices(cursor) && !who->agent ? "no mouse or keyboard" : "";
 	const char *from = grant && who->agent ? strstr(grant->label, " @ ") : NULL;
 	char line[240];

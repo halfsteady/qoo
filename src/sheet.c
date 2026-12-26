@@ -1177,7 +1177,7 @@ static void about_words(struct qoo_person *who, struct qoo_cursor *by, const cha
 		qoo_grant_for_cursor(who->server, cursor->id) : NULL;
 	struct qoo_output *at = NULL;
 	int on = cursor ? qoo_cursor_desktop(cursor, &at) : 0;
-	char where[48] = "";
+	char where[96] = "";
 	if (at && at->home && qoo_home_owner(at) == who) {
 		snprintf(where, sizeof(where), "At home");
 	} else if (at) {
@@ -1186,6 +1186,7 @@ static void about_words(struct qoo_person *who, struct qoo_cursor *by, const cha
 	const char *screen = at && !at->home && wl_list_length(&who->server->outputs) > 1 ?
 		at->wlr_output->name : NULL;
 	const char *how = grant && grant->paused ? "paused" :
+		!cursor && qoo_audience_of(who) ? "Look only" :
 		who->owner ? (brief ? "owner" : "owner of this machine") :
 		qoo_person_head(who) ? "the admin screen" :
 		who->admin ? (brief ? "admin" : "admin: can change permissions") :
@@ -1199,7 +1200,7 @@ static void about_words(struct qoo_person *who, struct qoo_cursor *by, const cha
 		where[0] && how[0] ? "  ·  " : "", how,
 		who->nkeeps && !who->admin ? "  ·  kept there" : "", more,
 		from ? "  ·  from " : "", from ? from + 3 : "",
-		!who->admin && qoo_audience_of(who) ? "  ·  own screen" : "");
+		!who->admin && cursor && cursor->own ? "  ·  own screen" : "");
 }
 
 static bool build_qooer_menu(struct qoo_sheet *sheet, struct qoo_server *server,
@@ -1911,6 +1912,7 @@ static void add_person(struct qoo_sheet *sheet, struct qoo_person *who,
 	snprintf(label, sizeof(label), "%s%s", qoo_person_called(who), self ? "  (you)" : "");
 	struct sheet_row *row = row_add(sheet, ROW_CHOICE, id, label);
 	row->action = ACT_Q_MORE;
+	row->disabled = !self; // Only the row with More opens a menu.
 	who_is(row, who);
 	about_words(who, by, "", false, row->value, sizeof(row->value));
 	if (who->admin) {
@@ -5247,7 +5249,7 @@ void qoo_sheet_click(struct qoo_launcher *launcher, double lx, double ly) {
 	}
 	struct sheet_row *row = &sheet->rows[index];
 	sheet->selected = index;
-	if (tail_at(sheet, row, x, y)) {
+	if (row->tail_action == ACT_Q_MORE || tail_at(sheet, row, x, y)) {
 		sheet_run(launcher, row->tail_action, row);
 	} else if (row->kind == ROW_SNAP) {
 		int cell = snap_cell_at(sheet, row, x, y);

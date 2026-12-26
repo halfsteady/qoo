@@ -16884,6 +16884,27 @@ def test_what_is_said_of_whom(s):
     s.alive()
 
 
+def test_who_is_here_on_a_phone(s):
+    """A viewer has no cursor. Only your own row opens a menu, with a tap
+    anywhere in it or by going there with the keys."""
+    alex = Own(s, "Alex", "390x844", home=True)
+    s.cmd("audience", "new", "input=off", screen_name(s), 1, "Robin")
+    c = alex.cursor
+    for keys in (False, True):
+        alex.cmd("sheet", "qooers")
+        people = [r for r in sheet(s, c)["rows"] if r["id"].startswith("person-")]
+        viewer = next(r for r in people if r["label"] == "Robin")
+        assert viewer["value"] == "Look only", viewer
+        assert [r["id"] for r in people if r["enabled"]] == [f"person-{alex.who}"]
+        if keys:
+            alex.cmd("key", "Tab")
+            alex.cmd("key", "Return")
+        else:
+            click_row(s, f"person-{alex.who}", c)
+        assert {"rename", "colour"} <= set(ids(s, alex))
+        alex.cmd("key", "Escape")
+
+
 def test_somebody_who_is_no_admin(s):
     """A second person at the main screen is held to what was said of them: with
     the mouse, in the menus, in the settings and with the keys."""
@@ -28520,7 +28541,7 @@ TESTS = [
     test_what_is_said_is_kept_as_it_is, test_what_was_kept_is_read,
     test_a_box_is_a_box_for_their_own_windows, test_what_comes_of_a_window_they_may_use,
     test_what_is_said_of_whom,
-    test_somebody_who_is_no_admin,
+    test_who_is_here_on_a_phone, test_somebody_who_is_no_admin,
     test_nobody_is_stuck_on_a_closed_desktop,
     test_an_admin_is_not_limited, test_what_sleeps_is_not_told, test_who_is_no_admin_is_none_the_next_time,
     test_the_main_screen_has_one_name, test_full_screen_from_an_infinite_desktop,
