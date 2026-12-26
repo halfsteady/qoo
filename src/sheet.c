@@ -5180,6 +5180,8 @@ static void sheet_set_page(struct qoo_launcher *launcher, int page) {
 	qoo_sheet_render(launcher);
 }
 
+static void sheet_scroll(struct qoo_launcher *launcher, int rows, bool keys);
+
 bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		const char *text) {
 	struct qoo_sheet *sheet = launcher->sheet;
@@ -5273,7 +5275,8 @@ bool qoo_sheet_key(struct qoo_launcher *launcher, xkb_keysym_t sym,
 		break;
 	case XKB_KEY_Page_Down:
 	case XKB_KEY_Page_Up:
-		qoo_sheet_scroll(launcher, sym == XKB_KEY_Page_Down ? 6 : -6);
+		if (!sheet_commit(launcher)) return false;
+		sheet_scroll(launcher, sym == XKB_KEY_Page_Down ? 6 : -6, true);
 		return true;
 	case XKB_KEY_Delete:
 		/* In a text field Delete is never a request to remove the row. */
@@ -5514,20 +5517,18 @@ void qoo_sheet_motion(struct qoo_launcher *launcher, double lx, double ly) {
 	}
 }
 
-/* In a list, Enter is for a row that can be seen: when the one it was for has gone
- * out of sight, it is for the nearest that has not. (Elsewhere the rows are of all
- * kinds, and what is chosen stays what somebody chose.) */
-static void sheet_keep_in_sight(struct qoo_sheet *sheet) {
-	if (sheet->kind != SHEET_MENU || (sheet->menu != MENU_DESKTOPS &&
-			sheet->menu != MENU_WINDOWS && sheet->menu != MENU_HOMES) || sheet->selected < 0 ||
-			sheet->selected >= sheet->nrows) {
-		return;
-	}
-	int top = sheet->scroll, bottom = top + sheet->ch, best = -1;
+/* Keep a keyboard selection on a row the person can see. A wheel
+ * scroll in Settings should leave the field being edited alone. */
+static void sheet_keep_in_sight(struct qoo_sheet *sheet, bool keys) {
+	bool list = sheet->kind == SHEET_MENU && (sheet->menu == MENU_DESKTOPS ||
+		sheet->menu == MENU_WINDOWS || sheet->menu == MENU_HOMES);
+	if ((!keys && !list) || sheet->selected < 0 || sheet->selected >= sheet->nrows) return;
+	int top = sheet->scroll, bottom = top + sheet->ch - foot_height(sheet), best = -1;
 	struct sheet_row *was = &sheet->rows[sheet->selected];
+	if (was->foot) return;
 	for (int i = 0; i < sheet->nrows; i++) {
 		struct sheet_row *row = &sheet->rows[i];
-		if (row_selectable(row) && row->y >= top &&
+		if (!row->foot && row_selectable(row) && row->y >= top &&
 				row->y + row->h <= bottom && (best < 0 ||
 				abs(row->y - was->y) < abs(sheet->rows[best].y - was->y))) {
 			best = i;
@@ -5540,6 +5541,10 @@ static void sheet_keep_in_sight(struct qoo_sheet *sheet) {
 }
 
 void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
+	sheet_scroll(launcher, rows, false);
+}
+
+static void sheet_scroll(struct qoo_launcher *launcher, int rows, bool keys) {
 	struct qoo_sheet *sheet = launcher->sheet;
 	int max = sheet->content_h - sheet->ch;
 	int scroll = sheet->scroll + rows * ITEM_H;
@@ -5547,7 +5552,7 @@ void qoo_sheet_scroll(struct qoo_launcher *launcher, int rows) {
 	if (scroll < 0) scroll = 0;
 	if (scroll != sheet->scroll) {
 		sheet->scroll = scroll;
-		sheet_keep_in_sight(sheet);
+		sheet_keep_in_sight(sheet, keys);
 		qoo_sheet_render(launcher);
 		/* The pointer has stayed put but it can be on another row. */
 		if (launcher->drag_list) {

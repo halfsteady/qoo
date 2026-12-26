@@ -2449,6 +2449,21 @@ test_settings_remove_keys.settings = (
     "installs=2\ninstall.1=Here|http://127.0.0.1:1||\ninstall.2=Studio|https://studio.example||\n")
 
 
+def test_settings_paging(s):
+    """After paging with the keyboard the selection is still in sight."""
+    alex = Own(s, "Alex", "390x844")
+    s.cmd("person", alex.who, "admin", "on")
+    c = alex.cursor
+    s.cmd("sheet", c, "settings", "general")
+    s.cmd("key", c, "Down")
+    for key in ("Page_Down", "Page_Down", "Page_Up", "Page_Up"):
+        s.cmd("key", c, key)
+        now = sheet(s, c)
+        assert now["selected"] >= 0, key
+        row = now["rows"][now["selected"]]
+        assert row["visible"], (key, row)
+
+
 def test_settings_page(s):
     """Settings: a page drawn by qoo, for the cursor that opened it. What is
     chosen takes effect at once and is kept for next time."""
@@ -30337,7 +30352,7 @@ TESTS = [
     test_full_screen_desktop,
     test_desktop_menu,
     test_snap_and_pin,
-    test_settings_page,
+    test_settings_paging, test_settings_page,
     test_settings_remove_keys,
     test_appearance,
     test_settings_are_read_at_start,
