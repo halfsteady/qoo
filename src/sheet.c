@@ -5636,7 +5636,7 @@ void qoo_menu_notices(struct qoo_cursor *cursor, int x, int y) {
 		sheet->menu = MENU_NOTICES;
 		sheet->ax = x;
 		sheet->ay = y;
-		if (!cursor->glass && !qoo_cursor_view(cursor)) {
+		if (cursor->visits || (!cursor->glass && !qoo_cursor_view(cursor))) {
 			/* Live notifications have priority in drawing and hit testing. */
 			struct wlr_box area = sheet->launcher->area;
 			int right = area.x + area.width - TOAST_WIDTH - 24 - MENU_WIDTH;

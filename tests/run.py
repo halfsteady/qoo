@@ -19425,6 +19425,42 @@ def test_visit_notices(s):
     assert recent(1) == ["After", "During", "Before"]
 
 
+def test_visit_panel(s):
+    """The home button says how to return. A banner leaves the clock menu
+    readable. A focused window has an underline even behind the count."""
+    alex = Own(s, "Alex", "3384x1440", home=True)
+    desk = Desk(s)
+    at_desk_visit(s, desk, alex.who)
+    inside = desk.visit()["id"]
+    desk.cmd("move", *desk.item("homes", 1))
+    tip = lambda: next(t for t in s.cmd("tips")["cursors"] if t["id"] == inside)
+    wait_for(lambda: tip()["showing"], "the note on the home button")
+    assert "numbered desktop" in tip()["text"], tip()
+    banner = s.cmd("notify", 1, text="Meeting")["id"]
+    desk.cmd("click", *desk.item("clock"))
+    page = sheet(s, inside)
+    assert page["title"] == "Notifications"
+    assert page["x"] + page["width"] <= next(n["x"] for n in s.notifications() if n["id"] == banner)
+    desk.cmd("key", "Escape")
+    s.cmd("dismiss", banner)
+
+    app = Told(s, alex.cursor)
+    windows = [app.new(f"Draft-{n}") for n in range(24)]
+    s.cmd("audience", alex.id, "end")
+    desk.cmd("move", 500, 500)
+    shown = [i["id"] for i in s.cmd("panel", inside)["items"] if i["kind"] == "window"]
+    colour = bytes.fromhex(s.cursors()[inside]["color"][1:])
+
+    def underlined():
+        x, y = desk.item("windows")
+        return near(shot_pixel(s.cmd("shot", "screen", screen_name(s)), x, y + 11), colour, 6)
+
+    s.cmd("focus", inside, next(w for w in windows if w not in shown))
+    wait_for(underlined, "a line under the count")
+    s.cmd("focus", inside, shown[0])
+    wait_for(lambda: not underlined(), "the line to follow focus")
+
+
 def test_visit_asleep(s):
     """An app keeps its pace while a monitor sleeps. A shot and the first
     frame on wake must include changes made while the monitor was off."""
@@ -28391,7 +28427,7 @@ TESTS = [
     test_homes_first_visit, test_homes_already_known, test_homes_accounts, test_homes_lending,
     test_homes_in_the_bar, test_homes_menu, test_homes_carry, test_homes_shared_with_somebody, test_homes_on_a_phone,
     test_visit_from_the_main_screen, test_visit_found, test_visit_two_at_the_desk, test_visit_clipboard,
-    test_visit_full_screen_cursors, test_visit_notices, test_visit_asleep,
+    test_visit_full_screen_cursors, test_visit_notices, test_visit_panel, test_visit_asleep,
     test_visit_leaves_others_alone, test_visit_only_for_admins, test_visit_ends, test_visit_locked, test_visit_drag_icon, test_visit_drag, test_visit_other_monitor,
     test_homes_in_mine, test_homes_stay_unnamed, test_homes_left_behind, test_homes_lend_page,
     test_homes_sharing, test_homes_kept_and_customized,
